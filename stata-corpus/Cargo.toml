@@ -1,0 +1,9 @@
+[package]
+name = "stata-corpus"
+version = "0.1.0"
+edition = "2021"
+description = "Discovery, collection, analysis, and benchmarking tools for the Dodo Stata corpus"
+license = "EUPL-1.2"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
