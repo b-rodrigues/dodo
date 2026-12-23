@@ -1348,3 +1348,78 @@ fn unicode_input_never_panics() {
         }
     }
 }
+
+#[test]
+fn shared_parsed_options_consumes_aliases_and_rejects_unconsumed_with_rc_198() {
+    let mut opts = ParsedOptions::parse("logit", "NOCONS Or nolog level(90) vce(cluster grp)");
+    assert!(opts.flag(&["noconstant", "nocons"]));
+    assert!(opts.flag(&["or"]));
+    opts.accept_flag(&["nolog"]);
+    opts.accept_value(&["level", "l"]);
+    assert_eq!(
+        opts.parse_vce(VcePolicy::MLE).unwrap(),
+        Some(VceMode::Cluster("grp".to_string()))
+    );
+    assert!(opts.finish().is_ok());
+
+    // Unconsumed option fails loudly with rc 198
+    let mut bad = ParsedOptions::parse("logit", "or bogusopt");
+    assert!(bad.flag(&["or"]));
+    let err = bad.finish().unwrap_err();
+    assert_eq!(crate::errors::error_to_rc(&err), 198);
+    assert!(err.contains("bogusopt"), "{err}");
+
+    // Consumed token is never matched twice (e.g. glm link alias `l` before `level` alias `l`)
+    let mut glm_opts = ParsedOptions::parse("glm", "f(bin) l(probit)");
+    assert_eq!(glm_opts.value(&["family", "fam", "f"]).as_deref(), Some("bin"));
+    assert_eq!(glm_opts.value(&["link", "l"]).as_deref(), Some("probit"));
+    glm_opts.accept_value(&["level", "l"]);
+    assert!(glm_opts.finish().is_ok());
+
+    // Numeric helpers parse cleanly and return rc 198 on invalid input
+    let mut num = ParsedOptions::parse("newey", "lag(3) tol(0.05)");
+    assert_eq!(num.value_usize(&["lag"]).unwrap(), Some(3));
+    assert_eq!(num.value_f64(&["tol"]).unwrap(), Some(0.05));
+    assert!(num.finish().is_ok());
+    let mut bad_num = ParsedOptions::parse("newey", "lag(abc)");
+    assert_eq!(crate::errors::error_to_rc(&bad_num.value_usize(&["lag"]).unwrap_err()), 198);
+}
+
+#[test]
+fn shared_parsed_options_enforces_vce_policies() {
+    // HC2/HC3 and bootstrap allowed on regress
+    let mut reg_hc = ParsedOptions::parse("regress", "vce(hc3)");
+    assert_eq!(reg_hc.parse_vce(VcePolicy::OLS_HC_BOOT).unwrap(), Some(VceMode::Hc3));
+    assert!(reg_hc.finish().is_ok());
+
+    let mut reg_bs = ParsedOptions::parse("regress", "vce(bootstrap, reps(50))");
+    let (vce, bs) = reg_bs.parse_vce_ex(VcePolicy::OLS_HC_BOOT).unwrap();
+    assert_eq!(vce, None);
+    assert_eq!(bs.as_deref(), Some("reps(50)"));
+    assert!(reg_bs.finish().is_ok());
+
+    // HC3 rejected on MLE commands
+    let mut mle_hc = ParsedOptions::parse("logit", "vce(hc3)");
+    let err = mle_hc.parse_vce(VcePolicy::MLE).unwrap_err();
+    assert_eq!(crate::errors::error_to_rc(&err), 198);
+
+    // vce(cluster) without variable rejected with rc 198
+    let mut empty_cl = ParsedOptions::parse("regress", "vce(cluster)");
+    let err = empty_cl.parse_vce(VcePolicy::OLS_HC_BOOT).unwrap_err();
+    assert_eq!(crate::errors::error_to_rc(&err), 198);
+
+    // End-to-end: unknown option on migrated estimation commands gives rc 198
+    let mut interp = fuzz_interpreter();
+    interp
+        .exec_snippet("clear\ninput id t y x\n1 1 0 1\n1 2 1 2\n2 1 0 2\n2 2 1 4\n3 1 1 3\n3 2 0 1\nend\nxtset id t")
+        .unwrap();
+    for cmd in [
+        "regress y x, nope",
+        "logit y x, nope",
+        "xtreg y x, fe re",
+        "prais y x, vce(cluster id)",
+    ] {
+        let err = interp.exec_snippet(cmd).unwrap_err();
+        assert_eq!(crate::errors::error_to_rc(&err), 198, "{cmd}: {err}");
+    }
+}

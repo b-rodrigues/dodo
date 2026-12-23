@@ -41,10 +41,12 @@ mod survey_causal;
 mod survival_ts;
 mod resampling;
 mod graphics_cmd;
+mod options;
 mod parser;
 #[cfg(test)]
 mod tests;
 
+use self::options::*;
 use self::parser::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

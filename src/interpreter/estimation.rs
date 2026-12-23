@@ -4,43 +4,12 @@ impl Interpreter {
 
     pub(super) fn exec_regress(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut noconstant = false;
-        let mut vce = VceMode::Ols;
-        let mut boot_vce_opts: Option<String> = None;
-        for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
-                noconstant = true;
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // level(#) is validated and applied centrally in exec_command (self.level)
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype_raw, vrest) = split_word(inner.trim());
-                let vtype = vtype_raw.trim_end_matches(',');
-                let vrest_clean = vrest.trim().trim_start_matches(',').trim();
-                match vtype.to_ascii_lowercase().as_str() {
-                    "ols" => vce = VceMode::Ols,
-                    "robust" | "r" | "hc1" => vce = VceMode::Robust,
-                    "hc2" => vce = VceMode::Hc2,
-                    "hc3" => vce = VceMode::Hc3,
-                    "bootstrap" | "boot" | "bs" => {
-                        boot_vce_opts = Some(vrest_clean.to_string());
-                    }
-                    "cluster" | "cl" => {
-                        let cvar = vrest.trim();
-                        if cvar.is_empty() {
-                            return Err("vce(cluster) requires a cluster variable name".to_string());
-                        }
-                        vce = VceMode::Cluster(cvar.to_string());
-                    }
-                    other => return Err(format!("regress vce({other}) is not implemented")),
-                }
-            } else {
-                return Err(format!("regress option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("regress", options);
+        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        opts.accept_value(&["level", "l"]);
+        let (vce_opt, boot_vce_opts) = opts.parse_vce_ex(VcePolicy::OLS_HC_BOOT)?;
+        let vce = vce_opt.unwrap_or(VceMode::Ols);
+        opts.finish()?;
         if let Some(bopts) = boot_vce_opts {
             let nocons_str = if noconstant { ", noconstant" } else { "" };
             let bs_spec = if bopts.is_empty() {
@@ -150,37 +119,11 @@ impl Interpreter {
 
     pub(super) fn exec_areg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut absorb_var: Option<String> = None;
-        let mut vce = VceMode::Ols;
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["absorb", "a", "ab", "abs", "abso", "absor"]) {
-                absorb_var = Some(inner.trim().to_string());
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "ols" => vce = VceMode::Ols,
-                    "robust" | "r" | "hc1" => vce = VceMode::Robust,
-                    "hc2" => vce = VceMode::Hc2,
-                    "hc3" => vce = VceMode::Hc3,
-                    "cluster" | "cl" => {
-                        let cvar = vrest.trim();
-                        if cvar.is_empty() {
-                            return Err("vce(cluster) requires a cluster variable name".to_string());
-                        }
-                        vce = VceMode::Cluster(cvar.to_string());
-                    }
-                    other => return Err(format!("areg vce({other}) is not implemented")),
-                }
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // level(#) is validated and applied centrally in exec_command (self.level)
-            } else {
-                return Err(format!("areg option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("areg", options);
+        let absorb_var = opts.value(&["absorb", "a", "ab", "abs", "abso", "absor"]).map(|s| s.trim().to_string());
+        let vce = opts.parse_vce(VcePolicy::OLS_HC)?.unwrap_or(VceMode::Ols);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         let absvar = absorb_var.ok_or_else(|| "areg requires absorb(varname)".to_string())?;
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
         let tokens = split_names(&varlist_str);
@@ -218,25 +161,14 @@ impl Interpreter {
 
     pub(super) fn exec_qreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut quantile = 0.5_f64;
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["quantile", "q"]) {
-                let mut q = inner
-                    .trim()
-                    .parse::<f64>()
-                    .map_err(|_| format!("qreg invalid quantile(): {inner}"))?;
-                if q > 1.0 && q < 100.0 {
-                    q /= 100.0;
-                }
-                quantile = q;
-            } else if parse_paren_option(&opt, &["vce", "level", "wlsiter"]).is_some()
-                || opt.eq_ignore_ascii_case("nolog")
-            {
-                // accepted compatibility options
-            } else {
-                return Err(format!("qreg option is not implemented: {opt}"));
-            }
+        let mut opts = ParsedOptions::parse("qreg", options);
+        let mut quantile = opts.value_f64(&["quantile", "q"])?.unwrap_or(0.5);
+        if quantile > 1.0 && quantile < 100.0 {
+            quantile /= 100.0;
         }
+        opts.accept_value(&["vce", "level", "wlsiter"]);
+        opts.accept_flag(&["nolog"]);
+        opts.finish()?;
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
         let tokens = split_names(&varlist_str);
         if tokens.len() < 2 {
@@ -272,28 +204,13 @@ impl Interpreter {
 
     pub(super) fn exec_rreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut tol = 0.01_f64;
-        let mut max_iter = 1000usize;
-        let mut genwt: Option<String> = None;
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["tolerance", "tol"]) {
-                tol = inner
-                    .parse::<f64>()
-                    .map_err(|_| format!("invalid tolerance({inner})"))?;
-            } else if let Some(inner) = parse_paren_option(&opt, &["iterate", "iter"]) {
-                max_iter = inner
-                    .parse::<usize>()
-                    .map_err(|_| format!("invalid iterate({inner})"))?;
-            } else if let Some(inner) = parse_paren_option(&opt, &["genwt", "genweights", "genw"]) {
-                genwt = Some(inner);
-            } else if opt.eq_ignore_ascii_case("nolog") {
-                // accepted
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // level(#) is validated and applied centrally in exec_command (self.level)
-            } else {
-                return Err(format!("rreg option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("rreg", options);
+        let tol = opts.value_f64(&["tolerance", "tol"])?.unwrap_or(0.01);
+        let max_iter = opts.value_usize(&["iterate", "iter"])?.unwrap_or(1000);
+        let genwt = opts.value(&["genwt", "genweights", "genw"]);
+        opts.accept_flag(&["nolog"]);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
         let tokens = split_names(&varlist_str);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
@@ -337,38 +254,12 @@ impl Interpreter {
             return Err(format!("ivregress estimator '{est_word}' is not implemented (use 2sls)"));
         }
         let (main, options) = split_comma(after_est.trim());
-        let mut noconstant = false;
-        let mut small = false;
-        let mut vce = VceMode::Ols;
-        for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
-                noconstant = true;
-            } else if opt.eq_ignore_ascii_case("small") {
-                small = true;
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "unadjusted" | "ols" => vce = VceMode::Ols,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => {
-                        let cvar = vrest.trim();
-                        if cvar.is_empty() {
-                            return Err("vce(cluster) requires a cluster variable name".to_string());
-                        }
-                        vce = VceMode::Cluster(cvar.to_string());
-                    }
-                    other => return Err(format!("ivregress vce({other}) is not implemented")),
-                }
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // level(#) is validated and applied centrally in exec_command (self.level)
-            } else {
-                return Err(format!("ivregress option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("ivregress", options);
+        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let small = opts.flag(&["small"]);
+        let vce = opts.parse_vce(VcePolicy::OLS)?.unwrap_or(VceMode::Ols);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         let (main_spec, qualifiers) = split_qualifiers(main)?;
         let open = main_spec
             .find('(')
@@ -427,33 +318,15 @@ impl Interpreter {
 
     pub(super) fn exec_xtreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut is_fe = false;
-        let mut vce = VceMode::Ols;
-        for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("fe") {
-                is_fe = true;
-            } else if opt.eq_ignore_ascii_case("re") {
-                is_fe = false;
-            } else if opt.eq_ignore_ascii_case("theta") || opt.eq_ignore_ascii_case("sa") {
-                // accepted xtreg, re options
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // level(#) is validated and applied centrally in exec_command (self.level)
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "conventional" | "ols" => vce = VceMode::Ols,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => vce = VceMode::Cluster(vrest.trim().to_string()),
-                    other => return Err(format!("xtreg vce({other}) is not implemented")),
-                }
-            } else {
-                return Err(format!("xtreg option is not implemented: {opt}"));
-            }
+        let mut opts = ParsedOptions::parse("xtreg", options);
+        let is_fe = opts.flag(&["fe"]);
+        if opts.flag(&["re"]) && is_fe {
+            return Err(rc_err(198, "options fe and re may not be combined"));
         }
+        opts.accept_flag(&["theta", "sa"]);
+        opts.accept_value(&["level", "l"]);
+        let vce = opts.parse_vce(VcePolicy::OLS)?.unwrap_or(VceMode::Ols);
+        opts.finish()?;
         let panel_var = self
             .panel_var
             .clone()
@@ -505,46 +378,19 @@ impl Interpreter {
 
     pub(super) fn exec_zip(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut infl_spec: Option<String> = None;
-        let mut use_probit = false;
-        let mut count_nocons = false;
-        let mut show_irr = false;
-        let mut offset_var: Option<(String, bool)> = None;
-        let mut vce = VceMode::Oim;
-
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["inflate", "inf"]) {
-                infl_spec = Some(inner);
-            } else if opt.eq_ignore_ascii_case("probit") {
-                use_probit = true;
-            } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
-                count_nocons = true;
-            } else if opt.eq_ignore_ascii_case("irr") {
-                show_irr = true;
-            } else if let Some(inner) = parse_paren_option(&opt, &["exposure", "exp"]) {
-                offset_var = Some((inner.trim().to_string(), true));
-            } else if let Some(inner) = parse_paren_option(&opt, &["offset", "off"]) {
-                offset_var = Some((inner.trim().to_string(), false));
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "oim" => vce = VceMode::Oim,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => vce = VceMode::Cluster(vrest.trim().to_string()),
-                    other => return Err(format!("vce({other}) is not implemented")),
-                }
-            } else if opt.eq_ignore_ascii_case("nolog")
-                || parse_paren_option(&opt, &["level", "l"]).is_some()
-            {
-                // accepted
-            } else {
-                return Err(format!("zip option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("zip", options);
+        let infl_spec = opts.value(&["inflate", "inf"]);
+        let use_probit = opts.flag(&["probit"]);
+        let count_nocons = opts.flag(&["noconstant", "nocons"]);
+        let show_irr = opts.flag(&["irr"]);
+        let offset_var = opts
+            .value(&["exposure", "exp"])
+            .map(|s| (s.trim().to_string(), true))
+            .or_else(|| opts.value(&["offset", "off"]).map(|s| (s.trim().to_string(), false)));
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_flag(&["nolog"]);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         let infl_raw = infl_spec.ok_or_else(|| "zip requires inflate(varlist | _cons)".to_string())?;
         let (infl_vars_str, infl_opts) = split_comma(&infl_raw);
         let infl_nocons = split_option_tokens(infl_opts)
@@ -623,39 +469,26 @@ impl Interpreter {
 
     pub(super) fn exec_truncreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut ll_limit: Option<f64> = None;
-        let mut ul_limit: Option<f64> = None;
-        let mut noconstant = false;
-        let mut vce = VceMode::Oim;
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["ll"]) {
+        let mut opts = ParsedOptions::parse("truncreg", options);
+        let ll_limit = match opts.value(&["ll"]) {
+            Some(inner) => {
                 let env = self.scalar_env();
-                ll_limit = evaluate(inner.trim(), &env)?.as_number();
-            } else if let Some(inner) = parse_paren_option(&opt, &["ul"]) {
-                let env = self.scalar_env();
-                ul_limit = evaluate(inner.trim(), &env)?.as_number();
-            } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
-                noconstant = true;
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "oim" => vce = VceMode::Oim,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => vce = VceMode::Cluster(vrest.trim().to_string()),
-                    other => return Err(format!("vce({other}) is not implemented")),
-                }
-            } else if opt.eq_ignore_ascii_case("nolog")
-                || parse_paren_option(&opt, &["level", "l"]).is_some()
-            {
-                // accepted
-            } else {
-                return Err(format!("truncreg option is not implemented: {opt}"));
+                evaluate(inner.trim(), &env)?.as_number()
             }
-        }
+            None => None,
+        };
+        let ul_limit = match opts.value(&["ul"]) {
+            Some(inner) => {
+                let env = self.scalar_env();
+                evaluate(inner.trim(), &env)?.as_number()
+            }
+            None => None,
+        };
+        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_flag(&["nolog"]);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
         let tokens = split_names(&varlist_str);
         if tokens.is_empty() {
@@ -708,47 +541,19 @@ impl Interpreter {
 
     pub(super) fn exec_zinb(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut infl_spec: Option<String> = None;
-        let mut use_probit = false;
-        let mut count_nocons = false;
-        let mut show_irr = false;
-        let mut offset_var: Option<(String, bool)> = None;
-        let mut vce = VceMode::Oim;
-
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["inflate", "inf"]) {
-                infl_spec = Some(inner);
-            } else if opt.eq_ignore_ascii_case("probit") {
-                use_probit = true;
-            } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
-                count_nocons = true;
-            } else if opt.eq_ignore_ascii_case("irr") {
-                show_irr = true;
-            } else if let Some(inner) = parse_paren_option(&opt, &["exposure", "exp"]) {
-                offset_var = Some((inner.trim().to_string(), true));
-            } else if let Some(inner) = parse_paren_option(&opt, &["offset", "off"]) {
-                offset_var = Some((inner.trim().to_string(), false));
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "oim" => vce = VceMode::Oim,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => vce = VceMode::Cluster(vrest.trim().to_string()),
-                    other => return Err(format!("vce({other}) is not implemented")),
-                }
-            } else if opt.eq_ignore_ascii_case("nolog")
-                || opt.eq_ignore_ascii_case("zip")
-                || parse_paren_option(&opt, &["level", "l"]).is_some()
-            {
-                // accepted
-            } else {
-                return Err(format!("zinb option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("zinb", options);
+        let infl_spec = opts.value(&["inflate", "inf"]);
+        let use_probit = opts.flag(&["probit"]);
+        let count_nocons = opts.flag(&["noconstant", "nocons"]);
+        let show_irr = opts.flag(&["irr"]);
+        let offset_var = opts
+            .value(&["exposure", "exp"])
+            .map(|s| (s.trim().to_string(), true))
+            .or_else(|| opts.value(&["offset", "off"]).map(|s| (s.trim().to_string(), false)));
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_flag(&["nolog", "zip"]);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         let infl_raw =
             infl_spec.ok_or_else(|| "zinb requires inflate(varlist | _cons)".to_string())?;
         let (infl_vars_str, infl_opts) = split_comma(&infl_raw);
@@ -876,40 +681,18 @@ impl Interpreter {
 
     pub(super) fn exec_binary_mle(&mut self, rest: &str, quiet: bool, kind: ModelKind) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut noconstant = false;
-        let mut or_display = false;
-        let mut vce = VceMode::Oim;
-        for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
-                noconstant = true;
-            } else if opt.eq_ignore_ascii_case("or") {
-                or_display = true;
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // level(#) is validated and applied centrally in exec_command (self.level)
-            } else if opt.eq_ignore_ascii_case("nolog") {
-                // accepted display option (no iteration log is printed)
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "oim" => vce = VceMode::Oim,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => {
-                        let cvar = vrest.trim();
-                        if cvar.is_empty() {
-                            return Err("vce(cluster) requires a cluster variable name".to_string());
-                        }
-                        vce = VceMode::Cluster(cvar.to_string());
-                    }
-                    other => return Err(format!("vce({other}) is not implemented")),
-                }
-            } else {
-                return Err(format!("option is not implemented: {opt}"));
-            }
-        }
+        let cmd_name = match kind {
+            ModelKind::Logit => "logit",
+            ModelKind::Probit => "probit",
+            _ => "binary",
+        };
+        let mut opts = ParsedOptions::parse(cmd_name, options);
+        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let or_display = opts.flag(&["or"]);
+        opts.accept_value(&["level", "l"]);
+        opts.accept_flag(&["nolog"]);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.finish()?;
         let (main_no_w, weight_raw) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
@@ -960,48 +743,20 @@ impl Interpreter {
 
     pub(super) fn exec_poisson(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut noconstant = false;
-        let mut irr = false;
-        let mut vce = VceMode::Oim;
-        let mut offset_var: Option<String> = None;
-        let mut offset_is_log = false;
-        for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
-                noconstant = true;
-            } else if opt.eq_ignore_ascii_case("irr") {
-                irr = true;
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // level(#) is validated and applied centrally in exec_command (self.level)
-            } else if opt.eq_ignore_ascii_case("nolog") || opt.eq_ignore_ascii_case("coef") {
-                // accepted display options
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["exposure", "exp"]) {
-                offset_var = Some(inner);
-                offset_is_log = true;
-            } else if let Some(inner) = parse_paren_option(&opt, &["offset", "off"]) {
-                offset_var = Some(inner);
-                offset_is_log = false;
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "oim" => vce = VceMode::Oim,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => {
-                        let cvar = vrest.trim();
-                        if cvar.is_empty() {
-                            return Err("vce(cluster) requires a cluster variable name".to_string());
-                        }
-                        vce = VceMode::Cluster(cvar.to_string());
-                    }
-                    other => return Err(format!("vce({other}) is not implemented")),
-                }
-            } else {
-                return Err(format!("poisson option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("poisson", options);
+        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let irr = opts.flag(&["irr"]);
+        opts.accept_value(&["level", "l"]);
+        opts.accept_flag(&["nolog", "coef"]);
+        let (offset_var, offset_is_log) = if let Some(inner) = opts.value(&["exposure", "exp"]) {
+            (Some(inner), true)
+        } else if let Some(inner) = opts.value(&["offset", "off"]) {
+            (Some(inner), false)
+        } else {
+            (None, false)
+        };
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.finish()?;
         let (main_no_w, weight_raw) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
@@ -1072,40 +827,13 @@ impl Interpreter {
 
     pub(super) fn exec_ologit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut or_mode = false;
-        let mut vce = VceMode::Oim;
-        let mut offset_var: Option<String> = None;
-        for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("or") {
-                or_mode = true;
-            } else if opt.eq_ignore_ascii_case("nolog") || opt.eq_ignore_ascii_case("coef") {
-                // accepted
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["offset", "off"]) {
-                offset_var = Some(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "oim" => vce = VceMode::Oim,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => {
-                        let cvar = vrest.trim();
-                        if cvar.is_empty() {
-                            return Err("vce(cluster) requires a cluster variable name".to_string());
-                        }
-                        vce = VceMode::Cluster(cvar.to_string());
-                    }
-                    other => return Err(format!("vce({other}) is not implemented")),
-                }
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // level(#) is validated and applied centrally in exec_command (self.level)
-            } else {
-                return Err(format!("ologit option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("ologit", options);
+        let or_mode = opts.flag(&["or"]);
+        opts.accept_flag(&["nolog", "coef"]);
+        let offset_var = opts.value(&["offset", "off"]);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         let (main_no_w, weight_raw) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
@@ -1174,50 +902,14 @@ impl Interpreter {
 
     pub(super) fn exec_mlogit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut noconstant = false;
-        let mut rrr = false;
-        let mut base_outcome_opt: Option<f64> = None;
-        let mut vce = VceMode::Oim;
-        for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
-                noconstant = true;
-            } else if opt.eq_ignore_ascii_case("rrr") {
-                rrr = true;
-            } else if opt.eq_ignore_ascii_case("nolog") || opt.eq_ignore_ascii_case("coef") {
-                // accepted
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) =
-                parse_paren_option(&opt, &["baseoutcome", "base", "b", "basecategory"])
-            {
-                base_outcome_opt = Some(
-                    inner
-                        .trim()
-                        .parse::<f64>()
-                        .map_err(|_| format!("invalid baseoutcome({inner})"))?,
-                );
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "oim" => vce = VceMode::Oim,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => {
-                        let cvar = vrest.trim();
-                        if cvar.is_empty() {
-                            return Err("vce(cluster) requires a cluster variable name".to_string());
-                        }
-                        vce = VceMode::Cluster(cvar.to_string());
-                    }
-                    other => return Err(format!("vce({other}) is not implemented")),
-                }
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // level(#) is validated and applied centrally in exec_command (self.level)
-            } else {
-                return Err(format!("mlogit option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("mlogit", options);
+        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let rrr = opts.flag(&["rrr"]);
+        opts.accept_flag(&["nolog", "coef"]);
+        let base_outcome_opt = opts.value_f64(&["baseoutcome", "base", "b", "basecategory"])?;
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         let (main_no_w, weight_raw) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
@@ -1284,48 +976,20 @@ impl Interpreter {
 
     pub(super) fn exec_nbreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut noconstant = false;
-        let mut irr = false;
-        let mut vce = VceMode::Oim;
-        let mut offset_var: Option<String> = None;
-        let mut offset_is_log = false;
-        for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
-                noconstant = true;
-            } else if opt.eq_ignore_ascii_case("irr") {
-                irr = true;
-            } else if opt.eq_ignore_ascii_case("nolog") || opt.eq_ignore_ascii_case("coef") {
-                // accepted
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["exposure", "exp"]) {
-                offset_var = Some(inner);
-                offset_is_log = true;
-            } else if let Some(inner) = parse_paren_option(&opt, &["offset", "off"]) {
-                offset_var = Some(inner);
-                offset_is_log = false;
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "oim" => vce = VceMode::Oim,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => {
-                        let cvar = vrest.trim();
-                        if cvar.is_empty() {
-                            return Err("vce(cluster) requires a cluster variable name".to_string());
-                        }
-                        vce = VceMode::Cluster(cvar.to_string());
-                    }
-                    other => return Err(format!("vce({other}) is not implemented")),
-                }
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // level(#) is validated and applied centrally in exec_command (self.level)
-            } else {
-                return Err(format!("nbreg option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("nbreg", options);
+        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let irr = opts.flag(&["irr"]);
+        opts.accept_flag(&["nolog", "coef"]);
+        let (offset_var, offset_is_log) = if let Some(inner) = opts.value(&["exposure", "exp"]) {
+            (Some(inner), true)
+        } else if let Some(inner) = opts.value(&["offset", "off"]) {
+            (Some(inner), false)
+        } else {
+            (None, false)
+        };
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         let (main_no_w, weight_raw) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
@@ -1396,67 +1060,46 @@ impl Interpreter {
 
     pub(super) fn exec_tobit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut noconstant = false;
-        let mut vce = VceMode::Oim;
-        let mut ll_limit: Option<Option<f64>> = None; // Some(None) => min(y), Some(Some(v)) => v
-        let mut ul_limit: Option<Option<f64>> = None;
-        for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
-                noconstant = true;
-            } else if opt.eq_ignore_ascii_case("ll") {
-                ll_limit = Some(None);
-            } else if let Some(inner) = parse_paren_option(&opt, &["ll"]) {
-                let v = if inner.trim().is_empty() {
-                    None
-                } else {
-                    Some(
-                        inner
-                            .trim()
-                            .parse::<f64>()
-                            .map_err(|_| format!("invalid ll({inner})"))?,
-                    )
-                };
-                ll_limit = Some(v);
-            } else if opt.eq_ignore_ascii_case("ul") {
-                ul_limit = Some(None);
-            } else if let Some(inner) = parse_paren_option(&opt, &["ul"]) {
-                let v = if inner.trim().is_empty() {
-                    None
-                } else {
-                    Some(
-                        inner
-                            .trim()
-                            .parse::<f64>()
-                            .map_err(|_| format!("invalid ul({inner})"))?,
-                    )
-                };
-                ul_limit = Some(v);
-            } else if opt.eq_ignore_ascii_case("nolog") {
-                // accepted
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "oim" => vce = VceMode::Oim,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => {
-                        let cvar = vrest.trim();
-                        if cvar.is_empty() {
-                            return Err("vce(cluster) requires a cluster variable name".to_string());
-                        }
-                        vce = VceMode::Cluster(cvar.to_string());
-                    }
-                    other => return Err(format!("vce({other}) is not implemented")),
-                }
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // level(#) is validated and applied centrally in exec_command (self.level)
+        let mut opts = ParsedOptions::parse("tobit", options);
+        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let ll_limit = if let Some(inner) = opts.value(&["ll"]) {
+            let v = if inner.trim().is_empty() {
+                None
             } else {
-                return Err(format!("tobit option is not implemented: {opt}"));
-            }
-        }
+                Some(
+                    inner
+                        .trim()
+                        .parse::<f64>()
+                        .map_err(|_| rc_err(198, format!("invalid ll({inner})")))?,
+                )
+            };
+            Some(v)
+        } else if opts.flag(&["ll"]) {
+            Some(None)
+        } else {
+            None
+        };
+        let ul_limit = if let Some(inner) = opts.value(&["ul"]) {
+            let v = if inner.trim().is_empty() {
+                None
+            } else {
+                Some(
+                    inner
+                        .trim()
+                        .parse::<f64>()
+                        .map_err(|_| rc_err(198, format!("invalid ul({inner})")))?,
+                )
+            };
+            Some(v)
+        } else if opts.flag(&["ul"]) {
+            Some(None)
+        } else {
+            None
+        };
+        opts.accept_flag(&["nolog"]);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         let (main_no_w, weight_raw) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
@@ -1533,47 +1176,14 @@ impl Interpreter {
 
     pub(super) fn exec_heckman(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut noconstant = false;
-        let mut twostep = false;
-        let mut vce = VceMode::Oim;
-        let mut select_spec: Option<String> = None;
-        for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
-                noconstant = true;
-            } else if opt.eq_ignore_ascii_case("twostep") || opt.eq_ignore_ascii_case("two") {
-                twostep = true;
-            } else if opt.eq_ignore_ascii_case("mle")
-                || opt.eq_ignore_ascii_case("nolog")
-                || opt.eq_ignore_ascii_case("first")
-                || opt.eq_ignore_ascii_case("noskip")
-            {
-                // accepted
-            } else if let Some(inner) = parse_paren_option(&opt, &["select", "sel"]) {
-                select_spec = Some(inner);
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "oim" => vce = VceMode::Oim,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => {
-                        let cvar = vrest.trim();
-                        if cvar.is_empty() {
-                            return Err("vce(cluster) requires a cluster variable name".to_string());
-                        }
-                        vce = VceMode::Cluster(cvar.to_string());
-                    }
-                    other => return Err(format!("vce({other}) is not implemented")),
-                }
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // level(#) is validated and applied centrally in exec_command (self.level)
-            } else {
-                return Err(format!("heckman option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("heckman", options);
+        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let twostep = opts.flag(&["twostep", "two"]);
+        opts.accept_flag(&["mle", "nolog", "first", "noskip"]);
+        let select_spec = opts.value(&["select", "sel"]);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         let sel_str = select_spec.ok_or_else(|| "heckman requires select(...)".to_string())?;
         let (sel_main, _) = split_comma(&sel_str);
         let (sel_dep_opt, sel_rhs_str) = if let Some(eq_pos) = sel_main.find('=') {
@@ -1745,37 +1355,12 @@ impl Interpreter {
 
     pub(super) fn exec_oprobit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut vce = VceMode::Oim;
-        let mut offset_var: Option<String> = None;
-        for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("nolog") || opt.eq_ignore_ascii_case("coef") {
-                // accepted
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["offset", "off"]) {
-                offset_var = Some(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "oim" => vce = VceMode::Oim,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => {
-                        let cvar = vrest.trim();
-                        if cvar.is_empty() {
-                            return Err("vce(cluster) requires a cluster variable name".to_string());
-                        }
-                        vce = VceMode::Cluster(cvar.to_string());
-                    }
-                    other => return Err(format!("vce({other}) is not implemented")),
-                }
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // level(#) is validated and applied centrally in exec_command (self.level)
-            } else {
-                return Err(format!("oprobit option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("oprobit", options);
+        opts.accept_flag(&["nolog", "coef"]);
+        let offset_var = opts.value(&["offset", "off"]);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         let (main_no_w, weight_raw) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
@@ -1838,50 +1423,26 @@ impl Interpreter {
 
     pub(super) fn exec_glm(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut family = "gaussian".to_string();
-        let mut link: Option<String> = None;
-        let mut noconstant = false;
-        let mut eform = false;
-        let mut vce = VceMode::Oim;
-        let mut vce_opt_str = String::new();
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["family", "fam", "f"]) {
-                family = inner.trim().to_ascii_lowercase();
-            } else if let Some(inner) = parse_paren_option(&opt, &["link", "l"]) {
-                link = Some(inner.trim().to_ascii_lowercase());
-            } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
-                noconstant = true;
-            } else if opt.eq_ignore_ascii_case("eform") {
-                eform = true;
-            } else if opt.eq_ignore_ascii_case("nolog") || opt.eq_ignore_ascii_case("ml") {
-                // accepted
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-                vce_opt_str = "vce(robust)".to_string();
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner.clone());
-                vce_opt_str = format!("vce(cluster {inner})");
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "oim" | "eim" => vce = VceMode::Oim,
-                    "robust" | "r" => {
-                        vce = VceMode::Robust;
-                        vce_opt_str = "vce(robust)".to_string();
-                    }
-                    "cluster" | "cl" => {
-                        let cvar = vrest.trim();
-                        vce = VceMode::Cluster(cvar.to_string());
-                        vce_opt_str = format!("vce(cluster {cvar})");
-                    }
-                    other => return Err(format!("glm vce({other}) is not implemented")),
-                }
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // level(#) is validated and applied centrally in exec_command (self.level)
-            } else {
-                return Err(format!("glm option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("glm", options);
+        let family = opts
+            .value(&["family", "fam", "f"])
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_else(|| "gaussian".to_string());
+        // Consume link()/l() BEFORE level()/l() so `l(...)` maps to link() as before.
+        let link = opts
+            .value(&["link", "l"])
+            .map(|s| s.trim().to_ascii_lowercase());
+        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let eform = opts.flag(&["eform"]);
+        opts.accept_flag(&["nolog", "ml"]);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        let vce_opt_str = match &vce {
+            VceMode::Robust => "vce(robust)".to_string(),
+            VceMode::Cluster(cvar) => format!("vce(cluster {cvar})"),
+            _ => String::new(),
+        };
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         let fam_norm = match family.as_str() {
             "g" | "gau" | "gaus" | "gauss" | "gaussian" | "normal" => "gaussian",
             "b" | "bin" | "binom" | "binomial" | "bernoulli" => "binomial",
@@ -1977,26 +1538,12 @@ impl Interpreter {
 
     pub(super) fn exec_newey(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut lag_opt: Option<usize> = None;
-        let mut noconstant = false;
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["lag", "lags"]) {
-                lag_opt = Some(
-                    inner
-                        .trim()
-                        .parse::<usize>()
-                        .map_err(|_| format!("invalid lag({inner})"))?,
-                );
-            } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
-                noconstant = true;
-            } else if opt.eq_ignore_ascii_case("force")
-                || parse_paren_option(&opt, &["level", "l"]).is_some()
-            {
-                // accepted
-            } else {
-                return Err(format!("newey option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("newey", options);
+        let lag_opt = opts.value_usize(&["lag", "lags"])?;
+        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        opts.accept_flag(&["force"]);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         let lag = lag_opt.ok_or_else(|| "newey requires lag(#)".to_string())?;
         let tname = self
             .time_var
@@ -2064,38 +1611,15 @@ impl Interpreter {
 
     pub(super) fn exec_xtlogit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut is_fe = false;
-        let mut ivar_opt: Option<String> = None;
-        let mut offset_var: Option<String> = None;
-        let mut vce = VceMode::Oim;
-        let mut show_or = false;
-        for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("fe") {
-                is_fe = true;
-            } else if opt.eq_ignore_ascii_case("or") {
-                show_or = true;
-            } else if let Some(inner) = parse_paren_option(&opt, &["i", "group"]) {
-                ivar_opt = Some(inner.trim().to_string());
-            } else if let Some(inner) = parse_paren_option(&opt, &["offset"]) {
-                offset_var = Some(inner.trim().to_string());
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "oim" => vce = VceMode::Oim,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => vce = VceMode::Cluster(vrest.trim().to_string()),
-                    other => return Err(format!("vce({other}) is not implemented")),
-                }
-            } else if opt.eq_ignore_ascii_case("nolog")
-                || parse_paren_option(&opt, &["level", "l"]).is_some()
-            {
-                // accepted
-            } else {
-                return Err(format!("xtlogit option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("xtlogit", options);
+        let is_fe = opts.flag(&["fe"]);
+        let show_or = opts.flag(&["or"]);
+        let ivar_opt = opts.value(&["i", "group"]).map(|s| s.trim().to_string());
+        let offset_var = opts.value(&["offset"]).map(|s| s.trim().to_string());
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_flag(&["nolog"]);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         if !is_fe {
             return Err("xtlogit currently supports the fe option (conditional fixed-effects logit)".to_string());
         }
@@ -2180,43 +1704,19 @@ impl Interpreter {
 
     pub(super) fn exec_xtpoisson(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut is_fe = false;
-        let mut ivar_opt: Option<String> = None;
-        let mut offset_var: Option<(String, bool)> = None;
-        let mut noconstant = false;
-        let mut vce = VceMode::Oim;
-        let mut show_irr = false;
-        for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("fe") {
-                is_fe = true;
-            } else if opt.eq_ignore_ascii_case("re") || opt.eq_ignore_ascii_case("nolog") {
-                // accepted (re is default)
-            } else if opt.eq_ignore_ascii_case("irr") {
-                show_irr = true;
-            } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
-                noconstant = true;
-            } else if let Some(inner) = parse_paren_option(&opt, &["i", "group"]) {
-                ivar_opt = Some(inner.trim().to_string());
-            } else if let Some(inner) = parse_paren_option(&opt, &["exposure", "exp"]) {
-                offset_var = Some((inner.trim().to_string(), true));
-            } else if let Some(inner) = parse_paren_option(&opt, &["offset", "off"]) {
-                offset_var = Some((inner.trim().to_string(), false));
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "oim" => vce = VceMode::Oim,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => vce = VceMode::Cluster(vrest.trim().to_string()),
-                    other => return Err(format!("vce({other}) is not implemented")),
-                }
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // accepted
-            } else {
-                return Err(format!("xtpoisson option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("xtpoisson", options);
+        let is_fe = opts.flag(&["fe"]);
+        opts.accept_flag(&["re", "nolog"]);
+        let show_irr = opts.flag(&["irr"]);
+        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let ivar_opt = opts.value(&["i", "group"]).map(|s| s.trim().to_string());
+        let offset_var = opts
+            .value(&["exposure", "exp"])
+            .map(|s| (s.trim().to_string(), true))
+            .or_else(|| opts.value(&["offset", "off"]).map(|s| (s.trim().to_string(), false)));
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
         let ivar = ivar_opt
             .or_else(|| self.panel_var.clone())
             .ok_or_else(|| "must xtset data or specify i(varname) before xtpoisson".to_string())?;
@@ -2305,36 +1805,18 @@ impl Interpreter {
 
     pub(super) fn exec_prais(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut corc = false;
-        let mut twostep = false;
-        let mut noconstant = false;
-        let mut rhotype = "regress".to_string();
-        let mut vce = VceMode::Ols;
-        for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("corc") {
-                corc = true;
-            } else if opt.eq_ignore_ascii_case("twostep") {
-                twostep = true;
-            } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
-                noconstant = true;
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["rhotype"]) {
-                rhotype = inner.trim().to_ascii_lowercase();
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, _) = split_word(inner.trim());
-                if vtype.eq_ignore_ascii_case("robust") || vtype.eq_ignore_ascii_case("r") {
-                    vce = VceMode::Robust;
-                }
-            } else if opt.eq_ignore_ascii_case("nolog")
-                || opt.eq_ignore_ascii_case("log")
-                || parse_paren_option(&opt, &["level", "l", "iterate", "tol", "tolerance"]).is_some()
-            {
-                // accepted
-            } else {
-                return Err(format!("prais option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("prais", options);
+        let corc = opts.flag(&["corc"]);
+        let twostep = opts.flag(&["twostep"]);
+        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let rhotype = opts
+            .value(&["rhotype"])
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_else(|| "regress".to_string());
+        let vce = opts.parse_vce(VcePolicy::OLS_ROBUST)?.unwrap_or(VceMode::Ols);
+        opts.accept_flag(&["nolog", "log"]);
+        opts.accept_value(&["level", "l", "iterate", "tol", "tolerance"]);
+        opts.finish()?;
         let tname = self
             .time_var
             .clone()
@@ -2561,45 +2043,14 @@ impl Interpreter {
 
     pub(super) fn exec_clogit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut group_var: Option<String> = None;
-        let mut offset_var: Option<String> = None;
-        let mut vce = VceMode::Oim;
-        let mut show_or = false;
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["group", "gr", "strata"]) {
-                group_var = Some(inner.trim().to_string());
-            } else if let Some(inner) = parse_paren_option(&opt, &["offset"]) {
-                offset_var = Some(inner.trim().to_string());
-            } else if opt.eq_ignore_ascii_case("or") {
-                show_or = true;
-            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
-                vce = VceMode::Robust;
-            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
-                vce = VceMode::Cluster(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let (vtype, vrest) = split_word(inner.trim());
-                match vtype.to_ascii_lowercase().as_str() {
-                    "oim" => vce = VceMode::Oim,
-                    "robust" | "r" => vce = VceMode::Robust,
-                    "cluster" | "cl" => {
-                        let cvar = vrest.trim();
-                        if cvar.is_empty() {
-                            return Err("vce(cluster) requires a cluster variable name".to_string());
-                        }
-                        vce = VceMode::Cluster(cvar.to_string());
-                    }
-                    other => return Err(format!("vce({other}) is not implemented")),
-                }
-            } else if opt.eq_ignore_ascii_case("nolog")
-                || opt.eq_ignore_ascii_case("nonest")
-                || opt.eq_ignore_ascii_case("collinear")
-                || parse_paren_option(&opt, &["level", "l"]).is_some()
-            {
-                // accepted
-            } else {
-                return Err(format!("clogit option is not implemented: {opt}"));
-            }
-        }
+        let mut opts = ParsedOptions::parse("clogit", options);
+        let group_var = opts.value(&["group", "gr", "strata"]).map(|s| s.trim().to_string());
+        let offset_var = opts.value(&["offset"]).map(|s| s.trim().to_string());
+        let show_or = opts.flag(&["or"]);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_flag(&["nolog", "nonest", "collinear"]);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
 
         // Replay existing clogit estimates if no varlist given (e.g., `clogit, or`)
         if main.trim().is_empty() {
