@@ -116,6 +116,7 @@ nix build .#stata-corpus
 ├── Cargo.toml
 ├── Cargo.lock
 ├── AGENTS.md
+├── CONTRIBUTING.md
 ├── flake.nix
 ├── flake.lock
 ├── LICENSE
@@ -159,6 +160,12 @@ nix build .#stata-corpus
     └── tests/
         └── corpus_manifest.rs
 ```
+
+## Contributing
+
+Contributions—including LLM-assisted and agent-authored PRs—are very welcome!
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the spec-first, test-driven workflow
+(and [AGENTS.md](AGENTS.md) for agent conventions).
 
 ## License
 
