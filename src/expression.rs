@@ -193,6 +193,7 @@ enum Token {
     LBracket,
     RBracket,
     Comma,
+    Colon,
     Plus,
     Minus,
     Star,
@@ -429,6 +430,10 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                 tokens.push(Token::Slash);
                 index += 1;
             }
+            (':', _) => {
+                tokens.push(Token::Colon);
+                index += 1;
+            }
             ('^', _) => {
                 tokens.push(Token::Caret);
                 index += 1;
@@ -547,6 +552,9 @@ impl Parser {
                                 Token::Ident(s) => term_parts.push_str(&s),
                                 Token::Dot => term_parts.push('.'),
                                 Token::Hash => term_parts.push('#'),
+                                Token::Slash => term_parts.push('/'),
+                                Token::Colon => term_parts.push(':'),
+                                Token::Minus => term_parts.push('-'),
                                 Token::Number(n) => {
                                     if n.fract() == 0.0 {
                                         term_parts.push_str(&format!("{n:.0}"));

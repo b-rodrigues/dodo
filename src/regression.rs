@@ -16,6 +16,9 @@ pub enum ModelKind {
     Areg,
     Logit,
     Probit,
+    Poisson,
+    Ologit,
+    Mlogit,
     IvRegress,
     Rreg,
     Qreg,
@@ -92,10 +95,17 @@ pub struct FittedRegression {
     pub rank: usize,
     pub vce: VceMode,
     pub n_clust: Option<usize>,
+    pub offset_col: Option<usize>,
+    pub offset_is_log: bool,
+    pub categories: Vec<f64>,
+    pub base_outcome: Option<f64>,
 }
 
 impl FittedRegression {
     pub fn param_names(&self) -> Vec<String> {
+        if matches!(self.kind, ModelKind::Mlogit | ModelKind::Ologit) {
+            return self.term_names.clone();
+        }
         let mut names = self.term_names.clone();
         if !self.noconstant {
             names.push("_cons".to_string());
@@ -110,8 +120,19 @@ impl FittedRegression {
             let x = term.eval(cells)?;
             pred += x * self.coefs[idx];
         }
-        if !self.noconstant {
+        if !self.noconstant && !matches!(self.kind, ModelKind::Ologit | ModelKind::Mlogit) {
             pred += *self.coefs.last().unwrap_or(&0.0);
+        }
+        if let Some(ocol) = self.offset_col {
+            let ov = cells.get(ocol).and_then(Cell::as_number)?;
+            if self.offset_is_log {
+                if ov <= 0.0 {
+                    return None;
+                }
+                pred += ov.ln();
+            } else {
+                pred += ov;
+            }
         }
         Some(pred)
     }
@@ -121,8 +142,75 @@ impl FittedRegression {
         match self.kind {
             ModelKind::Logit => Some(logistic(eta)),
             ModelKind::Probit => Some(normal_cdf(eta)),
+            ModelKind::Poisson => Some(eta.exp()),
+            ModelKind::Ologit => {
+                // Default probability of first category P(y == cat[0]) = Lambda(cut1 - eta)
+                let p_x = self.terms.len();
+                let cut1 = *self.coefs.get(p_x)?;
+                Some(logistic(cut1 - eta))
+            }
+            ModelKind::Mlogit => {
+                // Default probability of first category
+                self.predict_mlogit_prob(dataset, row, *self.categories.first()?)
+            }
             ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg | ModelKind::Qreg => Some(eta),
         }
+    }
+
+    pub fn predict_ologit_prob(&self, dataset: &Dataset, row: usize, outcome: f64) -> Option<f64> {
+        let eta = self.predict_xb(dataset, row)?;
+        let k = self.categories.iter().position(|&c| (c - outcome).abs() < 1e-9)?;
+        let p_x = self.terms.len();
+        let n_cats = self.categories.len();
+        let f_u = if k + 1 < n_cats {
+            logistic(self.coefs[p_x + k] - eta)
+        } else {
+            1.0
+        };
+        let f_l = if k > 0 {
+            logistic(self.coefs[p_x + k - 1] - eta)
+        } else {
+            0.0
+        };
+        Some((f_u - f_l).max(0.0))
+    }
+
+    pub fn predict_mlogit_prob(&self, dataset: &Dataset, row: usize, outcome: f64) -> Option<f64> {
+        let cells = dataset.rows.get(row)?;
+        let base = self.base_outcome?;
+        let non_base: Vec<f64> = self
+            .categories
+            .iter()
+            .copied()
+            .filter(|&c| (c - base).abs() >= 1e-9)
+            .collect();
+        let k_per_eq = self.terms.len() + if self.noconstant { 0 } else { 1 };
+        let mut x_vals = Vec::with_capacity(k_per_eq);
+        for term in &self.terms {
+            x_vals.push(term.eval(cells)?);
+        }
+        if !self.noconstant {
+            x_vals.push(1.0);
+        }
+        let mut etas = Vec::with_capacity(non_base.len());
+        let mut max_eta = 0.0_f64;
+        for m in 0..non_base.len() {
+            let mut e = 0.0;
+            for (j, &xv) in x_vals.iter().enumerate() {
+                e += xv * self.coefs[m * k_per_eq + j];
+            }
+            if e > max_eta {
+                max_eta = e;
+            }
+            etas.push(e);
+        }
+        let base_exp = (-max_eta).exp();
+        let sum_exp: f64 = base_exp + etas.iter().map(|&e| (e - max_eta).exp()).sum::<f64>();
+        if (outcome - base).abs() < 1e-9 {
+            return Some(base_exp / sum_exp);
+        }
+        let m_idx = non_base.iter().position(|&c| (c - outcome).abs() < 1e-9)?;
+        Some((etas[m_idx] - max_eta).exp() / sum_exp)
     }
 
     pub fn predict_residual(&self, dataset: &Dataset, row: usize) -> Option<f64> {
@@ -177,14 +265,18 @@ impl FittedRegression {
                     }
                 }
             }
-            ModelKind::Logit | ModelKind::Probit => {
-                let cmd = if self.kind == ModelKind::Logit {
-                    "logit"
-                } else {
-                    "probit"
+            ModelKind::Logit | ModelKind::Probit | ModelKind::Poisson | ModelKind::Ologit | ModelKind::Mlogit => {
+                let cmd = match self.kind {
+                    ModelKind::Logit => "logit",
+                    ModelKind::Probit => "probit",
+                    ModelKind::Poisson => "poisson",
+                    ModelKind::Ologit => "ologit",
+                    ModelKind::Mlogit => "mlogit",
+                    _ => unreachable!(),
                 };
                 map.insert("cmd".to_string(), Cell::String(cmd.to_string()));
                 map.insert("converged".to_string(), Cell::Number(1.0));
+                map.insert("k".to_string(), Cell::Number(self.coefs.len() as f64));
                 if let Some(ll) = self.ll {
                     map.insert("ll".to_string(), Cell::Number(ll));
                 }
@@ -193,9 +285,32 @@ impl FittedRegression {
                 }
                 if let Some(chi2) = self.chi2 {
                     map.insert("chi2".to_string(), Cell::Number(chi2));
+                    if self.df_m > 0 {
+                        map.insert("p".to_string(), Cell::Number(chi2_sf(chi2, self.df_m as f64)));
+                    }
                 }
                 if let Some(r2_p) = self.r2_p {
                     map.insert("r2_p".to_string(), Cell::Number(r2_p));
+                }
+                if self.kind == ModelKind::Ologit {
+                    map.insert("k_cat".to_string(), Cell::Number(self.categories.len() as f64));
+                    map.insert(
+                        "k_aux".to_string(),
+                        Cell::Number(self.categories.len().saturating_sub(1) as f64),
+                    );
+                }
+                if self.kind == ModelKind::Mlogit {
+                    map.insert("k_out".to_string(), Cell::Number(self.categories.len() as f64));
+                    map.insert(
+                        "k_eq".to_string(),
+                        Cell::Number(self.categories.len().saturating_sub(1) as f64),
+                    );
+                    if let Some(base) = self.base_outcome {
+                        map.insert("baseout".to_string(), Cell::Number(base));
+                        if let Some(pos) = self.categories.iter().position(|&c| (c - base).abs() < 1e-9) {
+                            map.insert("ibaseout".to_string(), Cell::Number((pos + 1) as f64));
+                        }
+                    }
                 }
             }
         }
@@ -544,6 +659,10 @@ pub fn fit_ols(
         rank,
         vce: effective_vce,
         n_clust,
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
     })
 }
 
@@ -797,6 +916,10 @@ pub fn fit_areg(
         rank: rank_slopes + 1,
         vce,
         n_clust,
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
     })
 }
 
@@ -1144,6 +1267,10 @@ pub fn fit_binary_mle(
         rank: k_act,
         vce,
         n_clust,
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
     })
 }
 
@@ -2261,6 +2388,10 @@ pub fn fit_ivregress_2sls(
         rank,
         vce,
         n_clust,
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
     })
 }
 
@@ -2503,6 +2634,10 @@ pub fn fit_rreg(
         rank,
         vce: VceMode::Ols,
         n_clust: None,
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
     };
     Ok((fitted, genwt_cells))
 }
@@ -2674,6 +2809,1322 @@ pub fn fit_qreg(
         rank,
         vce: VceMode::Ols,
         n_clust: None,
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
+    })
+}
+
+pub fn expand_rhs_design(
+    dataset: &Dataset,
+    rhs_tokens: &[String],
+    est_rows: &[usize],
+) -> Result<(Vec<String>, Vec<DesignTerm>), String> {
+    let mut terms: Vec<DesignTerm> = Vec::new();
+    let mut term_names: Vec<String> = Vec::new();
+    for token in rhs_tokens {
+        let expanded = expand_rhs_token(dataset, token, est_rows)?;
+        for (name, term) in expanded {
+            if !term_names.contains(&name) {
+                term_names.push(name);
+                terms.push(term);
+            }
+        }
+    }
+    Ok((term_names, terms))
+}
+
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+pub fn fit_poisson_mle(
+    dataset: &Dataset,
+    depvar_col: usize,
+    depvar_name: String,
+    term_names: Vec<String>,
+    terms: Vec<DesignTerm>,
+    row_indices: &[usize],
+    noconstant: bool,
+    vce: VceMode,
+    weights: Option<WeightSpec>,
+    offset_col: Option<usize>,
+    offset_is_log: bool,
+) -> Result<FittedRegression, String> {
+    let cluster_col = match &vce {
+        VceMode::Cluster(cvar) => Some(dataset.column_index(cvar)?),
+        _ => None,
+    };
+
+    let p = terms.len() + if noconstant { 0 } else { 1 };
+    if p == 0 {
+        return Err("poisson requires at least one regressor or constant".to_string());
+    }
+
+    let mut x: Vec<Vec<f64>> = Vec::new();
+    let mut y: Vec<f64> = Vec::new();
+    let mut w_vec: Vec<f64> = Vec::new();
+    let mut o_vec: Vec<f64> = Vec::new();
+    let mut est_rows: Vec<usize> = Vec::new();
+    let mut sample_mask = vec![false; dataset.row_count()];
+
+    for &row_idx in row_indices {
+        let cells = &dataset.rows[row_idx];
+        let Some(yv) = cells[depvar_col].as_number() else {
+            continue;
+        };
+        if yv < 0.0 {
+            return Err("poisson: depvar must be greater than or equal to zero".to_string());
+        }
+        let wv = if let Some(ws) = weights {
+            let Some(raw) = cells[ws.col].as_number() else {
+                continue;
+            };
+            if raw <= 0.0 {
+                continue;
+            }
+            raw
+        } else {
+            1.0
+        };
+        let ov = if let Some(ocol) = offset_col {
+            let Some(raw) = cells[ocol].as_number() else {
+                continue;
+            };
+            if offset_is_log {
+                if raw <= 0.0 {
+                    continue;
+                }
+                raw.ln()
+            } else {
+                raw
+            }
+        } else {
+            0.0
+        };
+        if let Some(ccol) = cluster_col {
+            if cells[ccol].is_missing() {
+                continue;
+            }
+        }
+        let mut xrow = Vec::with_capacity(p);
+        let mut ok = true;
+        for term in &terms {
+            let Some(v) = term.eval(cells) else {
+                ok = false;
+                break;
+            };
+            xrow.push(v);
+        }
+        if !ok {
+            continue;
+        }
+        if !noconstant {
+            xrow.push(1.0);
+        }
+        x.push(xrow);
+        y.push(yv);
+        w_vec.push(wv);
+        o_vec.push(ov);
+        est_rows.push(row_idx);
+        sample_mask[row_idx] = true;
+    }
+
+    let n = y.len();
+    if n <= p {
+        return Err("insufficient observations".to_string());
+    }
+    let sum_w: f64 = w_vec.iter().sum();
+    let sum_wy: f64 = y.iter().zip(&w_vec).map(|(&yi, &wi)| wi * yi).sum();
+    let sum_wexp: f64 = o_vec.iter().zip(&w_vec).map(|(&oi, &wi)| wi * oi.exp()).sum();
+    let ln_fact: Vec<f64> = y.iter().map(|&yi| ln_gamma(yi + 1.0)).collect();
+
+    let ll_0: f64 = if !noconstant {
+        let rate0 = (sum_wy / sum_wexp.max(1e-15)).max(1e-15);
+        let ln_r0 = rate0.ln();
+        (0..n)
+            .map(|i| w_vec[i] * (y[i] * (ln_r0 + o_vec[i]) - (ln_r0 + o_vec[i]).exp() - ln_fact[i]))
+            .sum()
+    } else {
+        (0..n)
+            .map(|i| w_vec[i] * (y[i] * o_vec[i] - o_vec[i].exp() - ln_fact[i]))
+            .sum()
+    };
+
+    // Collinearity detection putting _cons first
+    let mut qr_order: Vec<usize> = Vec::with_capacity(p);
+    if !noconstant {
+        qr_order.push(p - 1);
+        qr_order.extend(0..(p - 1));
+    } else {
+        qr_order.extend(0..p);
+    }
+    let a_qr: Vec<Vec<f64>> = x
+        .iter()
+        .map(|row| qr_order.iter().map(|&col| row[col]).collect())
+        .collect();
+    let (_, r_qr, _) = solve_ols_qr(a_qr, vec![0.0; n]);
+    let mut active_cols: Vec<usize> = Vec::new();
+    for (qr_idx, &orig_col) in qr_order.iter().enumerate() {
+        if qr_idx < r_qr.len() && r_qr[qr_idx][qr_idx].abs() > 1e-10 {
+            active_cols.push(orig_col);
+        }
+    }
+    active_cols.sort_unstable();
+    let k_act = active_cols.len();
+    if k_act == 0 {
+        return Err("poisson: all regressors are collinear".to_string());
+    }
+    let x_sub: Vec<Vec<f64>> = x
+        .iter()
+        .map(|row| active_cols.iter().map(|&c| row[c]).collect())
+        .collect();
+
+    let mut beta_sub = vec![0.0; k_act];
+    if !noconstant {
+        if let Some(pos) = active_cols.iter().position(|&c| c == p - 1) {
+            beta_sub[pos] = (sum_wy / sum_wexp.max(1e-15)).max(1e-8).ln();
+        }
+    }
+
+    let eval_ll = |b: &[f64]| -> f64 {
+        let mut ll = 0.0;
+        for i in 0..n {
+            let mut eta = o_vec[i];
+            for j in 0..k_act {
+                eta += x_sub[i][j] * b[j];
+            }
+            if eta > 50.0 {
+                return f64::NEG_INFINITY;
+            }
+            ll += w_vec[i] * (y[i] * eta - eta.exp() - ln_fact[i]);
+        }
+        ll
+    };
+
+    let mut current_ll = eval_ll(&beta_sub);
+    let mut converged = false;
+    for _iter in 0..80 {
+        let mut grad = vec![0.0; k_act];
+        let mut hess = vec![vec![0.0; k_act]; k_act];
+        for i in 0..n {
+            let mut eta = o_vec[i];
+            for j in 0..k_act {
+                eta += x_sub[i][j] * beta_sub[j];
+            }
+            let mu = eta.clamp(-30.0, 30.0).exp();
+            let s = w_vec[i] * (y[i] - mu);
+            let h = w_vec[i] * mu;
+            for j in 0..k_act {
+                let xij = x_sub[i][j];
+                grad[j] += s * xij;
+                for k in j..k_act {
+                    hess[j][k] += h * xij * x_sub[i][k];
+                }
+            }
+        }
+        for j in 0..k_act {
+            for k in 0..j {
+                hess[j][k] = hess[k][j];
+            }
+        }
+        let step = solve_linear_system(&hess, &grad)?;
+        let max_step = step.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+
+        let mut alpha = 1.0;
+        let mut next_beta = beta_sub.clone();
+        let mut next_ll = current_ll;
+        while alpha >= 1e-6 {
+            for j in 0..k_act {
+                next_beta[j] = beta_sub[j] + alpha * step[j];
+            }
+            let cand_ll = eval_ll(&next_beta);
+            if cand_ll.is_finite() && cand_ll >= current_ll - 1e-12 {
+                next_ll = cand_ll;
+                break;
+            }
+            alpha *= 0.5;
+        }
+        let ll_diff = (next_ll - current_ll).abs();
+        beta_sub = next_beta;
+        current_ll = next_ll;
+        if max_step * alpha < 1e-10 || ll_diff < 1e-12 {
+            converged = true;
+            break;
+        }
+    }
+    if !converged {
+        return Err("poisson did not converge".to_string());
+    }
+
+    // Final negative Hessian and scores
+    let mut hess_sub = vec![vec![0.0; k_act]; k_act];
+    let mut row_scores = vec![0.0; n];
+    for i in 0..n {
+        let mut eta = o_vec[i];
+        for j in 0..k_act {
+            eta += x_sub[i][j] * beta_sub[j];
+        }
+        let mu = eta.clamp(-30.0, 30.0).exp();
+        row_scores[i] = w_vec[i] * (y[i] - mu);
+        let h = w_vec[i] * mu;
+        for j in 0..k_act {
+            for k in j..k_act {
+                hess_sub[j][k] += h * x_sub[i][j] * x_sub[i][k];
+            }
+        }
+    }
+    for j in 0..k_act {
+        for k in 0..j {
+            hess_sub[j][k] = hess_sub[k][j];
+        }
+    }
+    let bread_sub = invert_matrix(&hess_sub)?;
+
+    let mut beta = vec![0.0; p];
+    let mut bread = vec![vec![0.0; p]; p];
+    for (ai, &orig_i) in active_cols.iter().enumerate() {
+        beta[orig_i] = beta_sub[ai];
+        for (aj, &orig_j) in active_cols.iter().enumerate() {
+            bread[orig_i][orig_j] = bread_sub[ai][aj];
+        }
+    }
+
+    let (vcov, n_clust) = match &vce {
+        VceMode::Ols | VceMode::Oim => (bread, None),
+        VceMode::Robust => {
+            let scale = (n as f64) / ((n - 1) as f64);
+            let mut meat = vec![vec![0.0; p]; p];
+            for i in 0..n {
+                let s2 = row_scores[i] * row_scores[i];
+                for j in 0..p {
+                    for k in 0..p {
+                        meat[j][k] += s2 * x[i][j] * x[i][k];
+                    }
+                }
+            }
+            (sandwich_matrix(&bread, &meat, scale), None)
+        }
+        VceMode::Cluster(_) => {
+            let ccol = cluster_col.unwrap();
+            let mut cluster_scores: HashMap<String, Vec<f64>> = HashMap::new();
+            for (i, &row_idx) in est_rows.iter().enumerate() {
+                let ckey = cell_key_string(&dataset.rows[row_idx][ccol]);
+                let sc = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; p]);
+                for j in 0..p {
+                    sc[j] += row_scores[i] * x[i][j];
+                }
+            }
+            let g = cluster_scores.len();
+            if g < 2 {
+                return Err("vce(cluster) requires at least 2 clusters".to_string());
+            }
+            let mut meat = vec![vec![0.0; p]; p];
+            for u in cluster_scores.values() {
+                for j in 0..p {
+                    for k in 0..p {
+                        meat[j][k] += u[j] * u[k];
+                    }
+                }
+            }
+            let scale = (g as f64) / ((g - 1) as f64);
+            (sandwich_matrix(&bread, &meat, scale), Some(g))
+        }
+    };
+
+    let ses = diag_sqrt(&vcov);
+    let chi2 = (2.0 * (current_ll - ll_0)).max(0.0);
+    let r2_p = if ll_0.abs() > 0.0 {
+        1.0 - current_ll / ll_0
+    } else {
+        0.0
+    };
+    let effective_n = if matches!(weights.map(|w| w.kind), Some(WeightKind::FWeight)) {
+        sum_w.round() as usize
+    } else {
+        n
+    };
+
+    Ok(FittedRegression {
+        kind: ModelKind::Poisson,
+        depvar_col,
+        depvar_name,
+        term_names,
+        terms,
+        coefs: beta,
+        ses,
+        vcov,
+        noconstant,
+        sample_mask,
+        n_obs: effective_n,
+        df_m: if noconstant { k_act } else { k_act.saturating_sub(1) },
+        df_r: 0,
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: 0.0,
+        r2: 0.0,
+        r2_a: 0.0,
+        rmse: 0.0,
+        f_stat: None,
+        ll: Some(current_ll),
+        ll_0: Some(ll_0),
+        chi2: Some(chi2),
+        r2_p: Some(r2_p),
+        rank: k_act,
+        vce,
+        n_clust,
+        offset_col,
+        offset_is_log,
+        categories: Vec::new(),
+        base_outcome: None,
+    })
+}
+
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+pub fn fit_ologit_mle(
+    dataset: &Dataset,
+    depvar_col: usize,
+    depvar_name: String,
+    term_names: Vec<String>,
+    terms: Vec<DesignTerm>,
+    row_indices: &[usize],
+    vce: VceMode,
+    weights: Option<WeightSpec>,
+    offset_col: Option<usize>,
+) -> Result<FittedRegression, String> {
+    let cluster_col = match &vce {
+        VceMode::Cluster(cvar) => Some(dataset.column_index(cvar)?),
+        _ => None,
+    };
+
+    let p_x = terms.len();
+    let mut x: Vec<Vec<f64>> = Vec::new();
+    let mut y_raw: Vec<f64> = Vec::new();
+    let mut w_vec: Vec<f64> = Vec::new();
+    let mut o_vec: Vec<f64> = Vec::new();
+    let mut est_rows: Vec<usize> = Vec::new();
+    let mut sample_mask = vec![false; dataset.row_count()];
+
+    for &row_idx in row_indices {
+        let cells = &dataset.rows[row_idx];
+        let Some(yv) = cells[depvar_col].as_number() else {
+            continue;
+        };
+        let wv = if let Some(ws) = weights {
+            let Some(raw) = cells[ws.col].as_number() else {
+                continue;
+            };
+            if raw <= 0.0 {
+                continue;
+            }
+            raw
+        } else {
+            1.0
+        };
+        let ov = if let Some(ocol) = offset_col {
+            let Some(raw) = cells[ocol].as_number() else {
+                continue;
+            };
+            raw
+        } else {
+            0.0
+        };
+        if let Some(ccol) = cluster_col {
+            if cells[ccol].is_missing() {
+                continue;
+            }
+        }
+        let mut xrow = Vec::with_capacity(p_x);
+        let mut ok = true;
+        for term in &terms {
+            let Some(v) = term.eval(cells) else {
+                ok = false;
+                break;
+            };
+            xrow.push(v);
+        }
+        if !ok {
+            continue;
+        }
+        x.push(xrow);
+        y_raw.push(yv);
+        w_vec.push(wv);
+        o_vec.push(ov);
+        est_rows.push(row_idx);
+        sample_mask[row_idx] = true;
+    }
+
+    let n = y_raw.len();
+    if n < 3 {
+        return Err("insufficient observations".to_string());
+    }
+
+    // Collect distinct sorted categories
+    let mut categories: Vec<f64> = Vec::new();
+    for &yv in &y_raw {
+        if !categories.iter().any(|&c| (c - yv).abs() < 1e-9) {
+            categories.push(yv);
+        }
+    }
+    categories.sort_by(|a, b| a.total_cmp(b));
+    let n_cats = categories.len();
+    if n_cats < 2 {
+        return Err("ologit: outcome does not vary".to_string());
+    }
+    let n_cuts = n_cats - 1;
+    let y_idx: Vec<usize> = y_raw
+        .iter()
+        .map(|&yv| {
+            categories
+                .iter()
+                .position(|&c| (c - yv).abs() < 1e-9)
+                .unwrap()
+        })
+        .collect();
+
+    // Null log-likelihood and empirical cutpoints
+    let mut cat_w = vec![0.0; n_cats];
+    let mut sum_w = 0.0;
+    for i in 0..n {
+        cat_w[y_idx[i]] += w_vec[i];
+        sum_w += w_vec[i];
+    }
+    let ll_0: f64 = cat_w
+        .iter()
+        .filter(|&&cw| cw > 0.0)
+        .map(|&cw| cw * (cw / sum_w).ln())
+        .sum();
+
+    // Collinearity detection on X with constant column first (so constant-collinear regressors are dropped)
+    let mut active_x: Vec<usize> = Vec::new();
+    if p_x > 0 {
+        let a_qr: Vec<Vec<f64>> = x
+            .iter()
+            .map(|row| {
+                let mut r = Vec::with_capacity(p_x + 1);
+                r.push(1.0);
+                r.extend_from_slice(row);
+                r
+            })
+            .collect();
+        let (_, r_qr, _) = solve_ols_qr(a_qr, vec![0.0; n]);
+        for j in 0..p_x {
+            let qr_col = j + 1;
+            if qr_col < r_qr.len() && r_qr[qr_col][qr_col].abs() > 1e-10 {
+                active_x.push(j);
+            }
+        }
+    }
+    let k_x = active_x.len();
+    let d_act = k_x + n_cuts;
+
+    let x_sub: Vec<Vec<f64>> = x
+        .iter()
+        .map(|row| active_x.iter().map(|&c| row[c]).collect())
+        .collect();
+
+    // Initialize theta = [0..0, empirical log-odds cutpoints]
+    let mut theta = vec![0.0; d_act];
+    let mut cum = 0.0;
+    for c in 0..n_cuts {
+        cum += cat_w[c] / sum_w;
+        let cp = cum.clamp(1e-6, 1.0 - 1e-6);
+        theta[k_x + c] = (cp / (1.0 - cp)).ln();
+    }
+
+    let eval_ll = |th: &[f64]| -> f64 {
+        for c in 1..n_cuts {
+            if th[k_x + c] <= th[k_x + c - 1] + 1e-12 {
+                return f64::NEG_INFINITY;
+            }
+        }
+        let mut ll = 0.0;
+        for i in 0..n {
+            let mut eta = o_vec[i];
+            for j in 0..k_x {
+                eta += x_sub[i][j] * th[j];
+            }
+            let k = y_idx[i];
+            let f_u = if k < n_cuts {
+                logistic(th[k_x + k] - eta)
+            } else {
+                1.0
+            };
+            let f_l = if k > 0 {
+                logistic(th[k_x + k - 1] - eta)
+            } else {
+                0.0
+            };
+            let prob = f_u - f_l;
+            if prob <= 1e-15 {
+                return f64::NEG_INFINITY;
+            }
+            ll += w_vec[i] * prob.ln();
+        }
+        ll
+    };
+
+    let mut current_ll = eval_ll(&theta);
+    let mut converged = false;
+    for _iter in 0..80 {
+        let mut grad = vec![0.0; d_act];
+        let mut hess = vec![vec![0.0; d_act]; d_act];
+        for i in 0..n {
+            let wi = w_vec[i];
+            let mut eta = o_vec[i];
+            for j in 0..k_x {
+                eta += x_sub[i][j] * theta[j];
+            }
+            let k = y_idx[i];
+            let f_u = if k < n_cuts {
+                logistic(theta[k_x + k] - eta)
+            } else {
+                1.0
+            };
+            let f_l = if k > 0 {
+                logistic(theta[k_x + k - 1] - eta)
+            } else {
+                0.0
+            };
+            let prob = (f_u - f_l).max(1e-15);
+            let d_u = if k < n_cuts { f_u * (1.0 - f_u) } else { 0.0 };
+            let d_l = if k > 0 { f_l * (1.0 - f_l) } else { 0.0 };
+            let dp_u = d_u * (1.0 - 2.0 * f_u);
+            let dp_l = d_l * (1.0 - 2.0 * f_l);
+
+            // Gradient: dl/d(eta) = F_u + F_l - 1
+            let g_eta = wi * (f_u + f_l - 1.0);
+            for j in 0..k_x {
+                grad[j] += g_eta * x_sub[i][j];
+            }
+            if k < n_cuts {
+                grad[k_x + k] += wi * (d_u / prob);
+            }
+            if k > 0 {
+                grad[k_x + k - 1] -= wi * (d_l / prob);
+            }
+
+            // Negative Hessian
+            let h_ee = wi * (d_u + d_l);
+            for j in 0..k_x {
+                let xij = x_sub[i][j];
+                for m in j..k_x {
+                    hess[j][m] += h_ee * xij * x_sub[i][m];
+                }
+                if k < n_cuts {
+                    hess[j][k_x + k] -= wi * d_u * xij;
+                }
+                if k > 0 {
+                    hess[j][k_x + k - 1] -= wi * d_l * xij;
+                }
+            }
+            if k < n_cuts {
+                hess[k_x + k][k_x + k] += wi * ((d_u * d_u) / (prob * prob) - dp_u / prob);
+            }
+            if k > 0 {
+                hess[k_x + k - 1][k_x + k - 1] += wi * ((d_l * d_l) / (prob * prob) + dp_l / prob);
+            }
+            if k > 0 && k < n_cuts {
+                let cross = -wi * (d_u * d_l) / (prob * prob);
+                hess[k_x + k - 1][k_x + k] += cross;
+            }
+        }
+        for j in 0..d_act {
+            for m in 0..j {
+                hess[j][m] = hess[m][j];
+            }
+        }
+        let step = solve_linear_system(&hess, &grad)?;
+        let max_step = step.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+
+        let mut alpha = 1.0;
+        let mut next_theta = theta.clone();
+        let mut next_ll = current_ll;
+        while alpha >= 1e-6 {
+            for j in 0..d_act {
+                next_theta[j] = theta[j] + alpha * step[j];
+            }
+            let cand_ll = eval_ll(&next_theta);
+            if cand_ll.is_finite() && cand_ll >= current_ll - 1e-12 {
+                next_ll = cand_ll;
+                break;
+            }
+            alpha *= 0.5;
+        }
+        let ll_diff = (next_ll - current_ll).abs();
+        theta = next_theta;
+        current_ll = next_ll;
+        if max_step * alpha < 1e-10 || ll_diff < 1e-12 {
+            converged = true;
+            break;
+        }
+    }
+    if !converged {
+        return Err("ologit did not converge".to_string());
+    }
+
+    // Final negative Hessian and per-observation score vectors
+    let mut hess_sub = vec![vec![0.0; d_act]; d_act];
+    let mut obs_scores = vec![vec![0.0; d_act]; n];
+    for i in 0..n {
+        let wi = w_vec[i];
+        let mut eta = o_vec[i];
+        for j in 0..k_x {
+            eta += x_sub[i][j] * theta[j];
+        }
+        let k = y_idx[i];
+        let f_u = if k < n_cuts {
+            logistic(theta[k_x + k] - eta)
+        } else {
+            1.0
+        };
+        let f_l = if k > 0 {
+            logistic(theta[k_x + k - 1] - eta)
+        } else {
+            0.0
+        };
+        let prob = (f_u - f_l).max(1e-15);
+        let d_u = if k < n_cuts { f_u * (1.0 - f_u) } else { 0.0 };
+        let d_l = if k > 0 { f_l * (1.0 - f_l) } else { 0.0 };
+        let dp_u = d_u * (1.0 - 2.0 * f_u);
+        let dp_l = d_l * (1.0 - 2.0 * f_l);
+
+        let g_eta = wi * (f_u + f_l - 1.0);
+        for j in 0..k_x {
+            obs_scores[i][j] = g_eta * x_sub[i][j];
+        }
+        if k < n_cuts {
+            obs_scores[i][k_x + k] = wi * (d_u / prob);
+        }
+        if k > 0 {
+            obs_scores[i][k_x + k - 1] = -wi * (d_l / prob);
+        }
+
+        let h_ee = wi * (d_u + d_l);
+        for j in 0..k_x {
+            let xij = x_sub[i][j];
+            for m in j..k_x {
+                hess_sub[j][m] += h_ee * xij * x_sub[i][m];
+            }
+            if k < n_cuts {
+                hess_sub[j][k_x + k] -= wi * d_u * xij;
+            }
+            if k > 0 {
+                hess_sub[j][k_x + k - 1] -= wi * d_l * xij;
+            }
+        }
+        if k < n_cuts {
+            hess_sub[k_x + k][k_x + k] += wi * ((d_u * d_u) / (prob * prob) - dp_u / prob);
+        }
+        if k > 0 {
+            hess_sub[k_x + k - 1][k_x + k - 1] += wi * ((d_l * d_l) / (prob * prob) + dp_l / prob);
+        }
+        if k > 0 && k < n_cuts {
+            hess_sub[k_x + k - 1][k_x + k] -= wi * (d_u * d_l) / (prob * prob);
+        }
+    }
+    for j in 0..d_act {
+        for m in 0..j {
+            hess_sub[j][m] = hess_sub[m][j];
+        }
+    }
+    let bread_sub = invert_matrix(&hess_sub)?;
+
+    let (vcov_sub, n_clust) = match &vce {
+        VceMode::Ols | VceMode::Oim => (bread_sub, None),
+        VceMode::Robust => {
+            let scale = (n as f64) / ((n - 1) as f64);
+            let mut meat = vec![vec![0.0; d_act]; d_act];
+            for s in &obs_scores {
+                for j in 0..d_act {
+                    for m in 0..d_act {
+                        meat[j][m] += s[j] * s[m];
+                    }
+                }
+            }
+            (sandwich_matrix(&bread_sub, &meat, scale), None)
+        }
+        VceMode::Cluster(_) => {
+            let ccol = cluster_col.unwrap();
+            let mut cluster_scores: HashMap<String, Vec<f64>> = HashMap::new();
+            for (i, &row_idx) in est_rows.iter().enumerate() {
+                let ckey = cell_key_string(&dataset.rows[row_idx][ccol]);
+                let sc = cluster_scores
+                    .entry(ckey)
+                    .or_insert_with(|| vec![0.0; d_act]);
+                for j in 0..d_act {
+                    sc[j] += obs_scores[i][j];
+                }
+            }
+            let g = cluster_scores.len();
+            if g < 2 {
+                return Err("vce(cluster) requires at least 2 clusters".to_string());
+            }
+            let mut meat = vec![vec![0.0; d_act]; d_act];
+            for u in cluster_scores.values() {
+                for j in 0..d_act {
+                    for m in 0..d_act {
+                        meat[j][m] += u[j] * u[m];
+                    }
+                }
+            }
+            let scale = (g as f64) / ((g - 1) as f64);
+            (sandwich_matrix(&bread_sub, &meat, scale), Some(g))
+        }
+    };
+
+    // Expand back to full p_x + n_cuts parameter vector
+    let d_full = p_x + n_cuts;
+    let mut full_map = Vec::with_capacity(d_act);
+    for &c in &active_x {
+        full_map.push(c);
+    }
+    for c in 0..n_cuts {
+        full_map.push(p_x + c);
+    }
+    let mut coefs = vec![0.0; d_full];
+    let mut vcov = vec![vec![0.0; d_full]; d_full];
+    for (ai, &fi) in full_map.iter().enumerate() {
+        coefs[fi] = theta[ai];
+        for (aj, &fj) in full_map.iter().enumerate() {
+            vcov[fi][fj] = vcov_sub[ai][aj];
+        }
+    }
+    let ses = diag_sqrt(&vcov);
+
+    let mut full_names = term_names;
+    for c in 1..=n_cuts {
+        full_names.push(format!("/cut{c}"));
+    }
+
+    let chi2 = (2.0 * (current_ll - ll_0)).max(0.0);
+    let r2_p = if ll_0.abs() > 0.0 {
+        1.0 - current_ll / ll_0
+    } else {
+        0.0
+    };
+    let effective_n = if matches!(weights.map(|w| w.kind), Some(WeightKind::FWeight)) {
+        sum_w.round() as usize
+    } else {
+        n
+    };
+
+    Ok(FittedRegression {
+        kind: ModelKind::Ologit,
+        depvar_col,
+        depvar_name,
+        term_names: full_names,
+        terms,
+        coefs,
+        ses,
+        vcov,
+        noconstant: true,
+        sample_mask,
+        n_obs: effective_n,
+        df_m: k_x,
+        df_r: 0,
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: 0.0,
+        r2: 0.0,
+        r2_a: 0.0,
+        rmse: 0.0,
+        f_stat: None,
+        ll: Some(current_ll),
+        ll_0: Some(ll_0),
+        chi2: Some(chi2),
+        r2_p: Some(r2_p),
+        rank: d_act,
+        vce,
+        n_clust,
+        offset_col,
+        offset_is_log: false,
+        categories,
+        base_outcome: None,
+    })
+}
+
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+pub fn fit_mlogit_mle(
+    dataset: &Dataset,
+    depvar_col: usize,
+    depvar_name: String,
+    term_names: Vec<String>,
+    terms: Vec<DesignTerm>,
+    row_indices: &[usize],
+    noconstant: bool,
+    base_outcome_opt: Option<f64>,
+    vce: VceMode,
+    weights: Option<WeightSpec>,
+) -> Result<FittedRegression, String> {
+    let cluster_col = match &vce {
+        VceMode::Cluster(cvar) => Some(dataset.column_index(cvar)?),
+        _ => None,
+    };
+
+    let k_per_eq = terms.len() + if noconstant { 0 } else { 1 };
+    if k_per_eq == 0 {
+        return Err("mlogit requires at least one regressor or constant".to_string());
+    }
+
+    let mut x: Vec<Vec<f64>> = Vec::new();
+    let mut y_raw: Vec<f64> = Vec::new();
+    let mut w_vec: Vec<f64> = Vec::new();
+    let mut est_rows: Vec<usize> = Vec::new();
+    let mut sample_mask = vec![false; dataset.row_count()];
+
+    for &row_idx in row_indices {
+        let cells = &dataset.rows[row_idx];
+        let Some(yv) = cells[depvar_col].as_number() else {
+            continue;
+        };
+        let wv = if let Some(ws) = weights {
+            let Some(raw) = cells[ws.col].as_number() else {
+                continue;
+            };
+            if raw <= 0.0 {
+                continue;
+            }
+            raw
+        } else {
+            1.0
+        };
+        if let Some(ccol) = cluster_col {
+            if cells[ccol].is_missing() {
+                continue;
+            }
+        }
+        let mut xrow = Vec::with_capacity(k_per_eq);
+        let mut ok = true;
+        for term in &terms {
+            let Some(v) = term.eval(cells) else {
+                ok = false;
+                break;
+            };
+            xrow.push(v);
+        }
+        if !ok {
+            continue;
+        }
+        if !noconstant {
+            xrow.push(1.0);
+        }
+        x.push(xrow);
+        y_raw.push(yv);
+        w_vec.push(wv);
+        est_rows.push(row_idx);
+        sample_mask[row_idx] = true;
+    }
+
+    let n = y_raw.len();
+    if n < 3 {
+        return Err("insufficient observations".to_string());
+    }
+
+    let mut categories: Vec<f64> = Vec::new();
+    for &yv in &y_raw {
+        if !categories.iter().any(|&c| (c - yv).abs() < 1e-9) {
+            categories.push(yv);
+        }
+    }
+    categories.sort_by(|a, b| a.total_cmp(b));
+    let n_cats = categories.len();
+    if n_cats < 2 {
+        return Err("mlogit: outcome does not vary".to_string());
+    }
+
+    let mut cat_w = vec![0.0; n_cats];
+    let mut sum_w = 0.0;
+    for i in 0..n {
+        let pos = categories
+            .iter()
+            .position(|&c| (c - y_raw[i]).abs() < 1e-9)
+            .unwrap();
+        cat_w[pos] += w_vec[i];
+        sum_w += w_vec[i];
+    }
+
+    let base_idx = if let Some(req) = base_outcome_opt {
+        categories
+            .iter()
+            .position(|&c| (c - req).abs() < 1e-9)
+            .ok_or_else(|| format!("baseoutcome({req}) not found in {depvar_name}"))?
+    } else {
+        // Default: most frequent outcome (tie-break smallest value)
+        let mut best_idx = 0;
+        let mut best_w = cat_w[0];
+        for (idx, &cw) in cat_w.iter().enumerate().skip(1) {
+            if cw > best_w {
+                best_w = cw;
+                best_idx = idx;
+            }
+        }
+        best_idx
+    };
+    let base_outcome = categories[base_idx];
+    let non_base: Vec<f64> = categories
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| i != base_idx)
+        .map(|(_, &c)| c)
+        .collect();
+    let n_eq = non_base.len();
+
+    // Map each observation to Some(eq_idx) if non-base, None if base
+    let y_eq: Vec<Option<usize>> = y_raw
+        .iter()
+        .map(|&yv| {
+            if (yv - base_outcome).abs() < 1e-9 {
+                None
+            } else {
+                non_base.iter().position(|&c| (c - yv).abs() < 1e-9)
+            }
+        })
+        .collect();
+
+    let ll_0: f64 = if !noconstant {
+        cat_w
+            .iter()
+            .filter(|&&cw| cw > 0.0)
+            .map(|&cw| cw * (cw / sum_w).ln())
+            .sum()
+    } else {
+        -sum_w * (n_cats as f64).ln()
+    };
+
+    // Collinearity detection on X putting _cons first
+    let mut qr_order: Vec<usize> = Vec::with_capacity(k_per_eq);
+    if !noconstant {
+        qr_order.push(k_per_eq - 1);
+        qr_order.extend(0..(k_per_eq - 1));
+    } else {
+        qr_order.extend(0..k_per_eq);
+    }
+    let a_qr: Vec<Vec<f64>> = x
+        .iter()
+        .map(|row| qr_order.iter().map(|&col| row[col]).collect())
+        .collect();
+    let (_, r_qr, _) = solve_ols_qr(a_qr, vec![0.0; n]);
+    let mut active_cols: Vec<usize> = Vec::new();
+    for (qr_idx, &orig_col) in qr_order.iter().enumerate() {
+        if qr_idx < r_qr.len() && r_qr[qr_idx][qr_idx].abs() > 1e-10 {
+            active_cols.push(orig_col);
+        }
+    }
+    active_cols.sort_unstable();
+    let k_act = active_cols.len();
+    if k_act == 0 {
+        return Err("mlogit: all regressors are collinear".to_string());
+    }
+    let x_sub: Vec<Vec<f64>> = x
+        .iter()
+        .map(|row| active_cols.iter().map(|&c| row[c]).collect())
+        .collect();
+
+    let d_act = n_eq * k_act;
+    let mut beta_sub = vec![0.0; d_act];
+    if !noconstant {
+        if let Some(cpos) = active_cols.iter().position(|&c| c == k_per_eq - 1) {
+            let base_w = cat_w[base_idx].max(1e-12);
+            for (m, &cat_val) in non_base.iter().enumerate() {
+                let cidx = categories
+                    .iter()
+                    .position(|&c| (c - cat_val).abs() < 1e-9)
+                    .unwrap();
+                beta_sub[m * k_act + cpos] = (cat_w[cidx].max(1e-12) / base_w).ln();
+            }
+        }
+    }
+
+    let eval_ll = |b: &[f64]| -> f64 {
+        let mut ll = 0.0;
+        let mut etas = vec![0.0; n_eq];
+        for i in 0..n {
+            let mut max_eta = 0.0_f64;
+            for m in 0..n_eq {
+                let mut e = 0.0;
+                for j in 0..k_act {
+                    e += x_sub[i][j] * b[m * k_act + j];
+                }
+                if e > max_eta {
+                    max_eta = e;
+                }
+                etas[m] = e;
+            }
+            let mut denom = (-max_eta).exp();
+            for m in 0..n_eq {
+                denom += (etas[m] - max_eta).exp();
+            }
+            let log_denom = max_eta + denom.ln();
+            let chosen_eta = match y_eq[i] {
+                Some(m) => etas[m],
+                None => 0.0,
+            };
+            ll += w_vec[i] * (chosen_eta - log_denom);
+        }
+        ll
+    };
+
+    let mut current_ll = eval_ll(&beta_sub);
+    let mut converged = false;
+    let mut probs = vec![0.0; n_eq];
+    for _iter in 0..80 {
+        let mut grad = vec![0.0; d_act];
+        let mut hess = vec![vec![0.0; d_act]; d_act];
+        for i in 0..n {
+            let wi = w_vec[i];
+            let mut max_eta = 0.0_f64;
+            for m in 0..n_eq {
+                let mut e = 0.0;
+                for j in 0..k_act {
+                    e += x_sub[i][j] * beta_sub[m * k_act + j];
+                }
+                if e > max_eta {
+                    max_eta = e;
+                }
+                probs[m] = e;
+            }
+            let mut denom = (-max_eta).exp();
+            for m in 0..n_eq {
+                let ex = (probs[m] - max_eta).exp();
+                probs[m] = ex;
+                denom += ex;
+            }
+            for m in 0..n_eq {
+                probs[m] /= denom;
+            }
+            for m in 0..n_eq {
+                let ind = if y_eq[i] == Some(m) { 1.0 } else { 0.0 };
+                let s = wi * (ind - probs[m]);
+                let m_off = m * k_act;
+                for j in 0..k_act {
+                    grad[m_off + j] += s * x_sub[i][j];
+                }
+                for l in m..n_eq {
+                    let h_ml = wi * probs[m] * (if m == l { 1.0 } else { 0.0 } - probs[l]);
+                    let l_off = l * k_act;
+                    for j in 0..k_act {
+                        let xij = x_sub[i][j];
+                        for k in 0..k_act {
+                            hess[m_off + j][l_off + k] += h_ml * xij * x_sub[i][k];
+                        }
+                    }
+                }
+            }
+        }
+        for r in 0..d_act {
+            for c in 0..r {
+                hess[r][c] = hess[c][r];
+            }
+        }
+        let step = solve_linear_system(&hess, &grad)?;
+        let max_step = step.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+
+        let mut alpha = 1.0;
+        let mut next_beta = beta_sub.clone();
+        let mut next_ll = current_ll;
+        while alpha >= 1e-6 {
+            for j in 0..d_act {
+                next_beta[j] = beta_sub[j] + alpha * step[j];
+            }
+            let cand_ll = eval_ll(&next_beta);
+            if cand_ll.is_finite() && cand_ll >= current_ll - 1e-12 {
+                next_ll = cand_ll;
+                break;
+            }
+            alpha *= 0.5;
+        }
+        let ll_diff = (next_ll - current_ll).abs();
+        beta_sub = next_beta;
+        current_ll = next_ll;
+        if max_step * alpha < 1e-10 || ll_diff < 1e-12 {
+            converged = true;
+            break;
+        }
+    }
+    if !converged {
+        return Err("mlogit did not converge".to_string());
+    }
+
+    // Final negative Hessian and per-observation scores
+    let mut hess_sub = vec![vec![0.0; d_act]; d_act];
+    let mut obs_scores = vec![vec![0.0; d_act]; n];
+    for i in 0..n {
+        let wi = w_vec[i];
+        let mut max_eta = 0.0_f64;
+        for m in 0..n_eq {
+            let mut e = 0.0;
+            for j in 0..k_act {
+                e += x_sub[i][j] * beta_sub[m * k_act + j];
+            }
+            if e > max_eta {
+                max_eta = e;
+            }
+            probs[m] = e;
+        }
+        let mut denom = (-max_eta).exp();
+        for m in 0..n_eq {
+            let ex = (probs[m] - max_eta).exp();
+            probs[m] = ex;
+            denom += ex;
+        }
+        for m in 0..n_eq {
+            probs[m] /= denom;
+        }
+        for m in 0..n_eq {
+            let ind = if y_eq[i] == Some(m) { 1.0 } else { 0.0 };
+            let s = wi * (ind - probs[m]);
+            let m_off = m * k_act;
+            for j in 0..k_act {
+                obs_scores[i][m_off + j] = s * x_sub[i][j];
+            }
+            for l in m..n_eq {
+                let h_ml = wi * probs[m] * (if m == l { 1.0 } else { 0.0 } - probs[l]);
+                let l_off = l * k_act;
+                for j in 0..k_act {
+                    let xij = x_sub[i][j];
+                    for k in 0..k_act {
+                        hess_sub[m_off + j][l_off + k] += h_ml * xij * x_sub[i][k];
+                    }
+                }
+            }
+        }
+    }
+    for r in 0..d_act {
+        for c in 0..r {
+            hess_sub[r][c] = hess_sub[c][r];
+        }
+    }
+    let bread_sub = invert_matrix(&hess_sub)?;
+
+    let (vcov_sub, n_clust) = match &vce {
+        VceMode::Ols | VceMode::Oim => (bread_sub, None),
+        VceMode::Robust => {
+            let scale = (n as f64) / ((n - 1) as f64);
+            let mut meat = vec![vec![0.0; d_act]; d_act];
+            for s in &obs_scores {
+                for j in 0..d_act {
+                    for k in 0..d_act {
+                        meat[j][k] += s[j] * s[k];
+                    }
+                }
+            }
+            (sandwich_matrix(&bread_sub, &meat, scale), None)
+        }
+        VceMode::Cluster(_) => {
+            let ccol = cluster_col.unwrap();
+            let mut cluster_scores: HashMap<String, Vec<f64>> = HashMap::new();
+            for (i, &row_idx) in est_rows.iter().enumerate() {
+                let ckey = cell_key_string(&dataset.rows[row_idx][ccol]);
+                let sc = cluster_scores
+                    .entry(ckey)
+                    .or_insert_with(|| vec![0.0; d_act]);
+                for j in 0..d_act {
+                    sc[j] += obs_scores[i][j];
+                }
+            }
+            let g = cluster_scores.len();
+            if g < 2 {
+                return Err("vce(cluster) requires at least 2 clusters".to_string());
+            }
+            let mut meat = vec![vec![0.0; d_act]; d_act];
+            for u in cluster_scores.values() {
+                for j in 0..d_act {
+                    for k in 0..d_act {
+                        meat[j][k] += u[j] * u[k];
+                    }
+                }
+            }
+            let scale = (g as f64) / ((g - 1) as f64);
+            (sandwich_matrix(&bread_sub, &meat, scale), Some(g))
+        }
+    };
+
+    // Expand back to full n_eq * k_per_eq
+    let d_full = n_eq * k_per_eq;
+    let mut coefs = vec![0.0; d_full];
+    let mut vcov = vec![vec![0.0; d_full]; d_full];
+    for m in 0..n_eq {
+        for (ai, &orig_i) in active_cols.iter().enumerate() {
+            let sub_i = m * k_act + ai;
+            let full_i = m * k_per_eq + orig_i;
+            coefs[full_i] = beta_sub[sub_i];
+            for l in 0..n_eq {
+                for (aj, &orig_j) in active_cols.iter().enumerate() {
+                    let sub_j = l * k_act + aj;
+                    let full_j = l * k_per_eq + orig_j;
+                    vcov[full_i][full_j] = vcov_sub[sub_i][sub_j];
+                }
+            }
+        }
+    }
+    let ses = diag_sqrt(&vcov);
+
+    let mut eq_term_names = Vec::with_capacity(d_full);
+    for &cat_val in &non_base {
+        let cat_lbl = if (cat_val - cat_val.round()).abs() < 1e-9 {
+            format!("{}", cat_val.round() as i64)
+        } else {
+            format!("{cat_val}")
+        };
+        for t in &term_names {
+            eq_term_names.push(format!("{cat_lbl}:{t}"));
+        }
+        if !noconstant {
+            eq_term_names.push(format!("{cat_lbl}:_cons"));
+        }
+    }
+
+    let chi2 = (2.0 * (current_ll - ll_0)).max(0.0);
+    let r2_p = if ll_0.abs() > 0.0 {
+        1.0 - current_ll / ll_0
+    } else {
+        0.0
+    };
+    let effective_n = if matches!(weights.map(|w| w.kind), Some(WeightKind::FWeight)) {
+        sum_w.round() as usize
+    } else {
+        n
+    };
+    let df_per_eq = if noconstant {
+        k_act
+    } else {
+        k_act.saturating_sub(1)
+    };
+
+    Ok(FittedRegression {
+        kind: ModelKind::Mlogit,
+        depvar_col,
+        depvar_name,
+        term_names: eq_term_names,
+        terms,
+        coefs,
+        ses,
+        vcov,
+        noconstant,
+        sample_mask,
+        n_obs: effective_n,
+        df_m: n_eq * df_per_eq,
+        df_r: 0,
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: 0.0,
+        r2: 0.0,
+        r2_a: 0.0,
+        rmse: 0.0,
+        f_stat: None,
+        ll: Some(current_ll),
+        ll_0: Some(ll_0),
+        chi2: Some(chi2),
+        r2_p: Some(r2_p),
+        rank: d_act,
+        vce,
+        n_clust,
+        offset_col: None,
+        offset_is_log: false,
+        categories,
+        base_outcome: Some(base_outcome),
     })
 }
 

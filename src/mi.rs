@@ -2,7 +2,9 @@ use std::cell::RefCell;
 
 use crate::dataset::{Cell, Dataset};
 use crate::matrix::StataMatrix;
-use crate::regression::{fit_binary_mle, fit_ols, ModelKind, VceMode};
+use crate::regression::{
+    expand_rhs_design, fit_binary_mle, fit_ols, fit_poisson_mle, ModelKind, VceMode,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MiStyle {
@@ -329,6 +331,98 @@ pub fn impute_logit_draws(
                 let pr = 1.0 / (1.0 + (-eta).exp());
                 let draw = if rng.uniform() < pr { 1.0 } else { 0.0 };
                 col_vals.push(Cell::Number(draw));
+            } else {
+                col_vals.push(Cell::Missing);
+            }
+        }
+        out.push(col_vals);
+    }
+    Ok(out)
+}
+
+/// Draw from Poisson(lambda) using Knuth's algorithm for small lambda and
+/// normal approximation for large lambda (> 30).
+fn draw_poisson(lambda: f64, rng: &MiRng<'_>) -> f64 {
+    if !lambda.is_finite() || lambda <= 0.0 {
+        return 0.0;
+    }
+    if lambda > 30.0 {
+        return (lambda + lambda.sqrt() * rng.normal()).round().max(0.0);
+    }
+    let l = (-lambda).exp();
+    let mut k = 0.0;
+    let mut p = 1.0;
+    loop {
+        k += 1.0;
+        p *= rng.uniform().max(1e-16);
+        if p <= l {
+            return k - 1.0;
+        }
+    }
+}
+
+/// Generate `m_new` posterior predictive imputations via asymptotic Bayesian Poisson
+/// regression (`mi impute poisson`).
+pub fn impute_poisson_draws(
+    dataset: &Dataset,
+    ivar: &str,
+    rhs_tokens: &[String],
+    m_new: usize,
+    rng: &MiRng<'_>,
+) -> Result<Vec<Vec<Cell>>, String> {
+    let ivar_col = dataset.column_index(ivar)?;
+    let n_rows = dataset.row_count();
+    let obs_rows: Vec<usize> = (0..n_rows)
+        .filter(|&r| !dataset.rows[r][ivar_col].is_missing())
+        .collect();
+    let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &obs_rows)?;
+    let fitted = fit_poisson_mle(
+        dataset,
+        ivar_col,
+        ivar.to_string(),
+        term_names,
+        terms,
+        &obs_rows,
+        false,
+        VceMode::Oim,
+        None,
+        None,
+        false,
+    )?;
+    let p = fitted.coefs.len();
+    let chol = cholesky_lower(&fitted.vcov);
+
+    let mut out = Vec::with_capacity(m_new);
+    for _ in 0..m_new {
+        let z: Vec<f64> = (0..p).map(|_| rng.normal()).collect();
+        let mut beta_star = fitted.coefs.clone();
+        for i in 0..p {
+            let mut delta = 0.0;
+            for j in 0..=i {
+                delta += chol[i][j] * z[j];
+            }
+            beta_star[i] += delta;
+        }
+        let mut col_vals = Vec::with_capacity(n_rows);
+        for row in &dataset.rows {
+            if !row[ivar_col].is_missing() {
+                col_vals.push(row[ivar_col].clone());
+                continue;
+            }
+            let mut eta = 0.0;
+            let mut ok = true;
+            for (j, term) in fitted.terms.iter().enumerate() {
+                if let Some(v) = term.eval(row) {
+                    eta += v * beta_star[j];
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                eta += *beta_star.last().unwrap_or(&0.0);
+                let mu = eta.clamp(-20.0, 20.0).exp();
+                col_vals.push(Cell::Number(draw_poisson(mu, rng)));
             } else {
                 col_vals.push(Cell::Missing);
             }

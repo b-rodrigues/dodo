@@ -13,13 +13,14 @@ use crate::expression::{evaluate, EvalEnv};
 use crate::lexer::prepare_lines;
 use crate::matrix::{resolve_matrix, StataMatrix};
 use crate::mi::{
-    impute_logit_draws, impute_pmm_draws, impute_regress_draws, rubin_combine, sq_to_matrix,
-    vec_to_row_matrix, MiRng, MiState, MiStyle,
+    impute_logit_draws, impute_pmm_draws, impute_poisson_draws, impute_regress_draws,
+    rubin_combine, sq_to_matrix, vec_to_row_matrix, MiRng, MiState, MiStyle,
 };
 use crate::regression::{
-    chi2_sf, compute_lincom, compute_wald_test, f_sf, fit_areg, fit_binary_mle, fit_ivregress_2sls,
-    fit_ols, fit_qreg, fit_rreg, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
-    FittedRegression, ModelKind, VceMode, WeightKind, WeightSpec,
+    chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, f_sf, fit_areg, fit_binary_mle,
+    fit_ivregress_2sls, fit_mlogit_mle, fit_ologit_mle, fit_ols, fit_poisson_mle, fit_qreg,
+    fit_rreg, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided, FittedRegression,
+    ModelKind, VceMode, WeightKind, WeightSpec,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -947,6 +948,18 @@ impl Interpreter {
             }
             "probit" => {
                 self.exec_binary_mle(rest, quiet, ModelKind::Probit)?;
+                Ok(Flow::Normal)
+            }
+            "poisson" | "pois" => {
+                self.exec_poisson(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ologit" => {
+                self.exec_ologit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mlogit" => {
+                self.exec_mlogit(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "lincom" => {
@@ -6429,6 +6442,7 @@ impl Interpreter {
                 let pred = match reg.kind {
                     ModelKind::Logit => 1.0 / (1.0 + (-eta).exp()),
                     ModelKind::Probit => normal_cdf(eta),
+                    ModelKind::Poisson => eta.exp(),
                     _ => eta,
                 };
                 sum += pred;
@@ -6523,6 +6537,7 @@ impl Interpreter {
                                     Some(match reg.kind {
                                         ModelKind::Logit => 1.0 / (1.0 + (-eta).exp()),
                                         ModelKind::Probit => normal_cdf(eta),
+                                        ModelKind::Poisson => eta.exp(),
                                         _ => eta,
                                     })
                                 };
@@ -6817,7 +6832,7 @@ impl Interpreter {
         let mut imputed_var_list: Vec<String> = Vec::new();
 
         match method.as_str() {
-            "regress" | "reg" | "pmm" | "logit" => {
+            "regress" | "reg" | "pmm" | "logit" | "poisson" => {
                 // Syntax: `ivar [=] indepvars`
                 let cleaned = main.replace('=', " ");
                 let toks = split_names(&cleaned);
@@ -6830,6 +6845,7 @@ impl Interpreter {
                 let draws = match method.as_str() {
                     "pmm" => impute_pmm_draws(&base_ds, &ivar, &rhs, add_m, knn, &rng)?,
                     "logit" => impute_logit_draws(&base_ds, &ivar, &rhs, add_m, &rng)?,
+                    "poisson" => impute_poisson_draws(&base_ds, &ivar, &rhs, add_m, &rng)?,
                     _ => impute_regress_draws(&base_ds, &ivar, &rhs, add_m, &rng)?,
                 };
                 for (m_idx, col) in draws.into_iter().enumerate() {
@@ -6909,6 +6925,7 @@ impl Interpreter {
                             let draw = match subm.as_str() {
                                 "pmm" => impute_pmm_draws(&work_ds, vname, &rhs, 1, *sknn, &rng)?,
                                 "logit" => impute_logit_draws(&work_ds, vname, &rhs, 1, &rng)?,
+                                "poisson" => impute_poisson_draws(&work_ds, vname, &rhs, 1, &rng)?,
                                 _ => impute_regress_draws(&work_ds, vname, &rhs, 1, &rng)?,
                             };
                             let col_vals = draw.into_iter().next().unwrap();
@@ -6977,6 +6994,7 @@ impl Interpreter {
                                 let draw = match subm.as_str() {
                                     "pmm" => impute_pmm_draws(&work_ds, vname, &rhs, 1, *sknn, &rng)?,
                                     "logit" => impute_logit_draws(&work_ds, vname, &rhs, 1, &rng)?,
+                                    "poisson" => impute_poisson_draws(&work_ds, vname, &rhs, 1, &rng)?,
                                     _ => impute_regress_draws(&work_ds, vname, &rhs, 1, &rng)?,
                                 };
                                 let col_vals = draw.into_iter().next().unwrap();
@@ -8201,6 +8219,327 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_poisson(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut noconstant = false;
+        let mut irr = false;
+        let mut vce = VceMode::Oim;
+        let mut offset_var: Option<String> = None;
+        let mut offset_is_log = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+                noconstant = true;
+            } else if opt.eq_ignore_ascii_case("irr") {
+                irr = true;
+            } else if opt.eq_ignore_ascii_case("nolog") || opt.eq_ignore_ascii_case("coef") {
+                // accepted display options
+            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
+                vce = VceMode::Robust;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                vce = VceMode::Cluster(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["exposure", "exp"]) {
+                offset_var = Some(inner);
+                offset_is_log = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["offset", "off"]) {
+                offset_var = Some(inner);
+                offset_is_log = false;
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vtype, vrest) = split_word(inner.trim());
+                match vtype.to_ascii_lowercase().as_str() {
+                    "oim" => vce = VceMode::Oim,
+                    "robust" | "r" => vce = VceMode::Robust,
+                    "cluster" | "cl" => {
+                        let cvar = vrest.trim();
+                        if cvar.is_empty() {
+                            return Err("vce(cluster) requires a cluster variable name".to_string());
+                        }
+                        vce = VceMode::Cluster(cvar.to_string());
+                    }
+                    other => return Err(format!("vce({other}) is not implemented")),
+                }
+            } else {
+                return Err(format!("poisson option is not implemented: {opt}"));
+            }
+        }
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err("poisson requires a dependent variable".to_string());
+        };
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let row_indices: Vec<usize> = mask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
+                .collect();
+            let depvar_col = dataset.column_index(depvar)?;
+            let depvar_name = dataset.variables[depvar_col].name.clone();
+            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let weights = match weight_raw {
+                Some((wk, wvar)) => Some(WeightSpec {
+                    kind: wk,
+                    col: dataset.column_index(&wvar)?,
+                }),
+                None => None,
+            };
+            let offset_col = match &offset_var {
+                Some(ov) => Some(dataset.column_index(ov)?),
+                None => None,
+            };
+            fit_poisson_mle(
+                dataset,
+                depvar_col,
+                depvar_name,
+                term_names,
+                terms,
+                &row_indices,
+                noconstant,
+                vce,
+                weights,
+                offset_col,
+                offset_is_log,
+            )?
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        if !quiet {
+            println!(
+                "Poisson regression (N = {}, Log likelihood = {:.6}, Pseudo R2 = {:.4})",
+                fitted.n_obs,
+                fitted.ll.unwrap_or(0.0),
+                fitted.r2_p.unwrap_or(0.0)
+            );
+            for (idx, name) in fitted.param_names().iter().enumerate() {
+                let (c, s) = if irr {
+                    let e = fitted.coefs[idx].exp();
+                    (e, e * fitted.ses[idx])
+                } else {
+                    (fitted.coefs[idx], fitted.ses[idx])
+                };
+                println!("{name:>14} | {:>11.6} {:>10.6}", c, s);
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_ologit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut or_mode = false;
+        let mut vce = VceMode::Oim;
+        let mut offset_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("or") {
+                or_mode = true;
+            } else if opt.eq_ignore_ascii_case("nolog") || opt.eq_ignore_ascii_case("coef") {
+                // accepted
+            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
+                vce = VceMode::Robust;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                vce = VceMode::Cluster(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["offset", "off"]) {
+                offset_var = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vtype, vrest) = split_word(inner.trim());
+                match vtype.to_ascii_lowercase().as_str() {
+                    "oim" => vce = VceMode::Oim,
+                    "robust" | "r" => vce = VceMode::Robust,
+                    "cluster" | "cl" => {
+                        let cvar = vrest.trim();
+                        if cvar.is_empty() {
+                            return Err("vce(cluster) requires a cluster variable name".to_string());
+                        }
+                        vce = VceMode::Cluster(cvar.to_string());
+                    }
+                    other => return Err(format!("vce({other}) is not implemented")),
+                }
+            } else {
+                return Err(format!("ologit option is not implemented: {opt}"));
+            }
+        }
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err("ologit requires a dependent variable".to_string());
+        };
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let row_indices: Vec<usize> = mask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
+                .collect();
+            let depvar_col = dataset.column_index(depvar)?;
+            let depvar_name = dataset.variables[depvar_col].name.clone();
+            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let weights = match weight_raw {
+                Some((wk, wvar)) => Some(WeightSpec {
+                    kind: wk,
+                    col: dataset.column_index(&wvar)?,
+                }),
+                None => None,
+            };
+            let offset_col = match &offset_var {
+                Some(ov) => Some(dataset.column_index(ov)?),
+                None => None,
+            };
+            fit_ologit_mle(
+                dataset,
+                depvar_col,
+                depvar_name,
+                term_names,
+                terms,
+                &row_indices,
+                vce,
+                weights,
+                offset_col,
+            )?
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        if !quiet {
+            println!(
+                "Ordered logistic regression (N = {}, Log likelihood = {:.6}, Pseudo R2 = {:.4})",
+                fitted.n_obs,
+                fitted.ll.unwrap_or(0.0),
+                fitted.r2_p.unwrap_or(0.0)
+            );
+            for (idx, name) in fitted.param_names().iter().enumerate() {
+                let (c, s) = if or_mode && !name.starts_with("/cut") {
+                    let e = fitted.coefs[idx].exp();
+                    (e, e * fitted.ses[idx])
+                } else {
+                    (fitted.coefs[idx], fitted.ses[idx])
+                };
+                println!("{name:>14} | {:>11.6} {:>10.6}", c, s);
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_mlogit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut noconstant = false;
+        let mut rrr = false;
+        let mut base_outcome_opt: Option<f64> = None;
+        let mut vce = VceMode::Oim;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+                noconstant = true;
+            } else if opt.eq_ignore_ascii_case("rrr") {
+                rrr = true;
+            } else if opt.eq_ignore_ascii_case("nolog") || opt.eq_ignore_ascii_case("coef") {
+                // accepted
+            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
+                vce = VceMode::Robust;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                vce = VceMode::Cluster(inner);
+            } else if let Some(inner) =
+                parse_paren_option(&opt, &["baseoutcome", "base", "b", "basecategory"])
+            {
+                base_outcome_opt = Some(
+                    inner
+                        .trim()
+                        .parse::<f64>()
+                        .map_err(|_| format!("invalid baseoutcome({inner})"))?,
+                );
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vtype, vrest) = split_word(inner.trim());
+                match vtype.to_ascii_lowercase().as_str() {
+                    "oim" => vce = VceMode::Oim,
+                    "robust" | "r" => vce = VceMode::Robust,
+                    "cluster" | "cl" => {
+                        let cvar = vrest.trim();
+                        if cvar.is_empty() {
+                            return Err("vce(cluster) requires a cluster variable name".to_string());
+                        }
+                        vce = VceMode::Cluster(cvar.to_string());
+                    }
+                    other => return Err(format!("vce({other}) is not implemented")),
+                }
+            } else {
+                return Err(format!("mlogit option is not implemented: {opt}"));
+            }
+        }
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err("mlogit requires a dependent variable".to_string());
+        };
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let row_indices: Vec<usize> = mask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
+                .collect();
+            let depvar_col = dataset.column_index(depvar)?;
+            let depvar_name = dataset.variables[depvar_col].name.clone();
+            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let weights = match weight_raw {
+                Some((wk, wvar)) => Some(WeightSpec {
+                    kind: wk,
+                    col: dataset.column_index(&wvar)?,
+                }),
+                None => None,
+            };
+            fit_mlogit_mle(
+                dataset,
+                depvar_col,
+                depvar_name,
+                term_names,
+                terms,
+                &row_indices,
+                noconstant,
+                base_outcome_opt,
+                vce,
+                weights,
+            )?
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        if !quiet {
+            println!(
+                "Multinomial logistic regression (N = {}, Base outcome = {}, Log likelihood = {:.6}, Pseudo R2 = {:.4})",
+                fitted.n_obs,
+                fitted.base_outcome.unwrap_or(0.0),
+                fitted.ll.unwrap_or(0.0),
+                fitted.r2_p.unwrap_or(0.0)
+            );
+            for (idx, name) in fitted.param_names().iter().enumerate() {
+                let (c, s) = if rrr && !name.ends_with(":_cons") {
+                    let e = fitted.coefs[idx].exp();
+                    (e, e * fitted.ses[idx])
+                } else {
+                    (fitted.coefs[idx], fitted.ses[idx])
+                };
+                println!("{name:>16} | {:>11.6} {:>10.6}", c, s);
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
     fn exec_lincom(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut level = 95.0_f64;
@@ -8353,10 +8692,23 @@ impl Interpreter {
     fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut mode: Option<&str> = None;
+        let mut outcome_opt: Option<f64> = None;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("xb") {
                 mode = Some("xb");
-            } else if opt.eq_ignore_ascii_case("pr") || opt.eq_ignore_ascii_case("p") {
+            } else if opt.eq_ignore_ascii_case("pr")
+                || opt.eq_ignore_ascii_case("p")
+                || opt.eq_ignore_ascii_case("n")
+                || opt.eq_ignore_ascii_case("ir")
+            {
+                mode = Some("pr");
+            } else if let Some(inner) = parse_paren_option(&opt, &["outcome", "o"]) {
+                outcome_opt = Some(
+                    inner
+                        .trim()
+                        .parse::<f64>()
+                        .map_err(|_| format!("invalid outcome({inner})"))?,
+                );
                 mode = Some("pr");
             } else if opt.eq_ignore_ascii_case("residuals")
                 || opt.eq_ignore_ascii_case("residual")
@@ -8388,7 +8740,7 @@ impl Interpreter {
             .clone()
             .ok_or_else(|| "last estimates not found".to_string())?;
         let effective_mode = mode.unwrap_or(match fitted.kind {
-            ModelKind::Logit | ModelKind::Probit => "pr",
+            ModelKind::Logit | ModelKind::Probit | ModelKind::Poisson | ModelKind::Ologit | ModelKind::Mlogit => "pr",
             ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg | ModelKind::Qreg => "xb",
         });
 
@@ -8406,7 +8758,17 @@ impl Interpreter {
                 }
                 let pred = match effective_mode {
                     "residuals" => fitted.predict_residual(dataset, row_idx),
-                    "pr" => fitted.predict_pr(dataset, row_idx),
+                    "pr" => {
+                        if let Some(oc) = outcome_opt {
+                            match fitted.kind {
+                                ModelKind::Ologit => fitted.predict_ologit_prob(dataset, row_idx, oc),
+                                ModelKind::Mlogit => fitted.predict_mlogit_prob(dataset, row_idx, oc),
+                                _ => fitted.predict_pr(dataset, row_idx),
+                            }
+                        } else {
+                            fitted.predict_pr(dataset, row_idx)
+                        }
+                    }
                     _ => fitted.predict_xb(dataset, row_idx),
                 };
                 vals.push(pred.map(Cell::Number).unwrap_or(Cell::Missing));
