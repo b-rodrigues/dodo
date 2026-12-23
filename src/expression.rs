@@ -1335,6 +1335,43 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             };
             Ok(Cell::Number(if ge_a && le_b { 1.0 } else { 0.0 }))
         }
+        "tin" | "twithin" => {
+            if values.len() != 2 {
+                return Err(format!("{name}() requires 2 arguments"));
+            }
+            let tvar = env
+                .time_var
+                .ok_or_else(|| format!("{name}(): time variable not set (run tsset)"))?;
+            let ds = env
+                .dataset
+                .ok_or_else(|| format!("{name}(): no dataset in memory"))?;
+            let row = env
+                .row
+                .ok_or_else(|| format!("{name}(): requires observation context"))?;
+            let col = ds.column_index(tvar)?;
+            let z = &ds.rows[row][col];
+            if z.is_missing() {
+                return Ok(Cell::Number(0.0));
+            }
+            let a = &values[0];
+            let b = &values[1];
+            let is_strict = name == "twithin";
+            let ok_a = if a.is_missing() {
+                true
+            } else if is_strict {
+                compare_cells(z, a) == Ordering::Greater
+            } else {
+                compare_cells(z, a) != Ordering::Less
+            };
+            let ok_b = if b.is_missing() {
+                true
+            } else if is_strict {
+                compare_cells(z, b) == Ordering::Less
+            } else {
+                compare_cells(z, b) != Ordering::Greater
+            };
+            Ok(Cell::Number(if ok_a && ok_b { 1.0 } else { 0.0 }))
+        }
         "strlen" | "length" | "ustrlen" | "udstrlen" => {
             let s = string_arg(&values, 0)?;
             Ok(Cell::Number(s.len() as f64))

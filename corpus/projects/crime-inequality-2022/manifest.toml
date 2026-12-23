@@ -1,0 +1,64 @@
+datasets = []
+
+[project]
+id = "crime-inequality-2022"
+source = "github"
+repository = "https://github.com/SadraDaneshvar/Econometrics_Research_Project_2022"
+commit = "89826bdd1afc71930d1141b9b612373f23af4530"
+license = "MIT"
+
+[summary]
+file_count = 5
+total_bytes = 670625
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "Econometrics_Research_Project_2022.pdf"
+size = 632584
+sha256 = "2301ab0ae2295b8a05692a7af2d08c3b65a157fa1659a3769f6d09376271c2a3"
+kind = "file"
+
+[[files]]
+path = "Econometrics_Research_Project_Code_2022.do"
+size = 18265
+sha256 = "822a368809d7297aef15a9752609a7edd20d2cfaefec084bf8333c96fb520b42"
+kind = "script"
+
+[[files]]
+path = "Econometrics_Research_Project_Data_2022.csv"
+size = 17021
+sha256 = "e847517a0a7de2177c93e709959e1f501b1f596a05ec25a6e23d8a0112543ade"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1072
+sha256 = "8350c8b273a6873984523c09f109b2a730a621ad2ff51b9e6447b08e4f1fb4e2"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1683
+sha256 = "154605cb26cf11b5d75080802c7d4c7711730211b1c2ace9864a989de5302d9d"
+kind = "file"
+
+[[scripts]]
+path = "Econometrics_Research_Project_Code_2022.do"
+kind = "script"
+sha256 = "822a368809d7297aef15a9752609a7edd20d2cfaefec084bf8333c96fb520b42"
+outputs = [
+    "RegressionTableUSAh.doc",
+    "RegressionTableUSAr.doc",
+    "RegressionTableMexicoh.doc",
+    "RegressionTableMexicor.doc",
+    "RegressionTableBrazilh.doc",
+    "RegressionTableBrazilr.doc",
+    "RegressionTableGermanyh.doc",
+    "RegressionTableGermanyr.doc",
+]
+packages = ["mdesc"]

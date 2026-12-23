@@ -11,10 +11,10 @@ clean-room specifications, see `docs/specs/`.
 
 | Command | Aliases / forms | Supported options & notes | Spec |
 | --- | --- | --- | --- |
-| `use` | `use filename [if] [in] [, clear]` | Auto-appends `.dta`; supports `if`/`in` filtering on load; guards against overwriting data in memory without `, clear` | — |
+| `use` | `use filename [if] [in] [, clear]` | Auto-appends `.dta`; restores `_dta[_TStvar]` / `_dta[_TSpanel]` time-series/panel metadata; supports `if`/`in` filtering on load; guards against overwriting data in memory without `, clear` | — |
 | `sysuse` | `sysuse filename [, clear]` | Loads bundled/local Stata example `.dta` datasets | — |
 | `save` | `save filename [, replace]` | Auto-appends `.dta`; durable atomic temp-file + `sync_all()` + rename; preserves DTA metadata and extended missings (`.a`–`.z`) | — |
-| `import delimited` | `import delimited [using] file [, clear delimiters() varnames() stringcols() numericcols()]` | RFC-4180 CSV/TSV reader with numeric/string type inference | [delimited-io.md](specs/delimited-io.md) |
+| `import delimited` / `insheet` | `import delimited [using] file [, clear delimiters() varnames() stringcols() numericcols()]`, `insheet using file [, comma tab names clear]` | RFC-4180 CSV/TSV reader with numeric/string type inference | [delimited-io.md](specs/delimited-io.md) |
 | `export delimited` | `export delimited [varlist] [using] file [if] [in] [, replace delimiter() novarnames]` | RFC-4180 CSV/TSV writer | [delimited-io.md](specs/delimited-io.md) |
 | `import excel` | `import excel [using] file [, sheet() cellrange() firstrow clear]` | Excel (`.xlsx`/`.xls`/`.ods`) workbook reader via `calamine` | — |
 | `clear` | `clear`, `clear all` | Clears active dataset in memory | — |
@@ -25,6 +25,7 @@ clean-room specifications, see `docs/specs/`.
 | `erase` | `rm` | Deletes a single file relative to working directory | — |
 | `mkdir` | `mkdir dirname` | Creates a directory relative to working directory | — |
 | `cd` / `pwd` | `cd path`, `pwd` | Changes or prints working directory (`cd` bypassed when `--ignore-cd` is passed) | — |
+| `adopath` / `which` | `adopath [+ \| ++ \| - dir]`, `which cmd` | Manages runtime `.ado` search paths and inspects built-in/ado command resolution | — |
 | `confirm` | `confirm [new] file`, `confirm [numeric\|string] variable` | Validates files and variables; sets `_rc` under `capture` | — |
 
 ## 2. Data transformation and metadata
@@ -36,7 +37,7 @@ clean-room specifications, see `docs/specs/`.
 | `egen` | `egen [type] var = fn(...) [if] [in] [, options]` | Functions: `mean`, `median`, `sd`, `min`, `max`, `sum`/`total` (`, missing`), `count`, `pc` (`, prop`), `rank` (`, field\|track\|unique`), `rowmiss`, `rownonmiss` (`, strok`), `rowmean`, `rowmin`, `rowmax`, `rowtotal` (`, missing`), `tag` (`, missing`), `group` (`, missing`); supports `by`/`bysort`, `, by(varlist)`, and `if`/`in` | [egen.md](specs/egen.md) |
 | `xtile` | `xtile newvar = exp [if] [in] [, nquantiles(#)]` | Quantile binning (`nq(#)`, default 2) using Stata percentile cutpoints | [xtile-levelsof.md](specs/xtile-levelsof.md) |
 | `format` | `format varlist %fmt`, `format %fmt varlist` | Sets variable display format | [xtile-levelsof.md](specs/xtile-levelsof.md) |
-| `tsset` / `xtset` | `tsset [panel] time`, `xtset panel [time]` | Sorts panel/time series, enables time-series operators (`L.`, `L#.`, `F.`, `D.`, `S.`) in expressions and `regress`, and stores `r(panelvar)`, `r(timevar)`, `r(tmin)`, `r(tmax)` | [xtile-levelsof.md](specs/xtile-levelsof.md) |
+| `tsset` / `xtset` | `tsset [panel] time`, `xtset panel [time]` | Sorts panel/time series, enables time-series operators (`L.`, `L#.`, `F.`, `D.`, `S.`, grouped `L(a/b).(varlist)`), `tin()`/`twithin()`, and `predict` with TS operators; stores `r(panelvar)`, `r(timevar)`, `r(tmin)`, `r(tmax)` | [xtile-levelsof.md](specs/xtile-levelsof.md) |
 | `fillin` / `tsfill` | `fillin varlist`, `tsfill [, full]` | Completes Cartesian panel grids (creating `_fillin`) and fills time-series gaps per panel or across the full time span | — |
 | `input` | `input [type] varlist ... end` | Inline data entry (supports numeric, fixed-string, quoted values, and `.`/`.a`–`.z` missings in `.do` scripts and `dodo repl`) | — |
 | `levelsof` | `levelsof var [if] [in] [, local() missing separate() clean]` | Collects sorted distinct values; stores `r(levels)`, `r(r)`, `r(N)` | [xtile-levelsof.md](specs/xtile-levelsof.md) |
@@ -72,11 +73,11 @@ clean-room specifications, see `docs/specs/`.
 | `list` | `li`, `l` | `[varlist] [if] [in] [, clean noobs]`; tabular display of observations | [describe-list.md](specs/describe-list.md) |
 | `duplicates` | `duplicates report\|tag\|drop` | `[varlist] [if] [in] [, generate(var) force]`; stores `r(N)`, `r(unique_value)`, `r(N_drop)` | [duplicates.md](specs/duplicates.md) |
 | `summarize` | `sum` | `[varlist] [if] [in] [, detail meanonly]`, `by`/`bysort`; stores `r(N)`, `r(sum_w)`, `r(mean)`, `r(Var)`, `r(sd)`, `r(min)`, `r(max)`, `r(sum)` plus `detail` percentiles `r(p1)`..`r(p99)`, `r(skewness)`, `r(kurtosis)` | [summarize.md](specs/summarize.md) |
-| `tabulate` | `tab` | One-way & two-way `[if] [in] [, missing nolabel summarize(var) chi2 row col cell]`, `by`/`bysort`; stores `r(N)`, `r(r)`, `r(c)`, `r(chi2)` | [tabulate.md](specs/tabulate.md) |
+| `tabulate` | `tab` | One-way & two-way `[if] [in] [, generate(stub) missing nolabel summarize(var) chi2 row col cell]`, `by`/`bysort`; stores `r(N)`, `r(r)`, `r(c)`, `r(chi2)` | [tabulate.md](specs/tabulate.md) |
 | `correlate` / `pwcorr` | `cor`, `corr`, `pwcorr` | Listwise (`correlate`) and pairwise (`pwcorr`) Pearson correlations `[if] [in]`; stores `r(N)`, `r(rho)` | [correlate.md](specs/correlate.md) |
 | `regress` | `reg`, `regr`, `regre`, `regres` | OLS via rank-tracking Householder QR; weights (`[aw=]`, `[fw=]`, `[pw=]`, `[iw=]`), factor/interaction terms (`i.var`, `ib#.var`, `c.a#c.b`, `c.a#i.b`, `c.a##i.b`), `if`/`in`, `noconstant`, `vce(robust)`/`robust` (HC1), `vce(cluster var1 [var2 ...])` (CR1 & Stata 18–19 multiway CGM), `vce(bootstrap, ...)`; stores `e(N)`, `e(N_clust)`, `e(mss)`, `e(df_m)`, `e(rss)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(F)`, `e(rmse)`, `e(rank)`, `e(vce)`, `e(vcetype)`, `e(clustvar)`, `e(cmd)`, `e(depvar)`, `e(model)`, `e(sample)`, and `r(table)` | [regress.md](specs/regress.md) |
 | `areg` | `areg depvar indepvars [if] [in], absorb(var)` | Absorbed fixed-effects linear regression via within-group demeaning; `vce(ols\|robust\|cluster var)`; stores `e(N)`, `e(df_a)`, `e(df_m)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(rmse)`, `e(rss)`, `e(mss)`, `e(F)`, `e(absvar)`, `e(sample)` | [areg.md](specs/areg.md) |
-| `xtreg` | `xtreg depvar indepvars [if] [in], fe \| re [vce(...)]` | Panel fixed-effects (`fe`) and random-effects (`re`) regression after `xtset` | — |
+| `xtreg` | `xtreg depvar indepvars [if] [in], fe \| re [vce(...)]` | Panel fixed-effects (`fe`, with automatic panel-clustered VCE on `robust` and within `e(r2)`/`e(r2_w)`/`e(N_g)`) and random-effects (`re`) regression after `xtset` | — |
 | `xtlogit` | `xtlogit depvar indepvars [if] [in], fe [or i() offset() vce(...)]` | Panel conditional fixed-effects logistic regression (`fe`) after `xtset` | — |
 | `xtpoisson` | `xtpoisson depvar indepvars [if] [in] [, fe re irr exposure() offset() i() noconstant vce(...)]` | Panel conditional fixed-effects (`fe`) and Gamma random-effects (`re`) Poisson regression after `xtset` | — |
 | `newey` | `newey depvar [indepvars] [weight] [if] [in], lag(#) [noconstant]` | OLS with Newey–West (1987) HAC standard errors after `tsset`/`xtset` | — |

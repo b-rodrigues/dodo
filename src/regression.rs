@@ -754,6 +754,33 @@ pub fn fit_areg(
     mask: &[bool],
     vce: VceMode,
 ) -> Result<FittedRegression, String> {
+    fit_areg_inner(dataset, depvar, rhs_tokens, absorb_var, mask, vce, false)
+}
+
+pub fn fit_xtreg_fe(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    panel_var: &str,
+    mask: &[bool],
+    vce: VceMode,
+) -> Result<FittedRegression, String> {
+    let eff_vce = match vce {
+        VceMode::Robust => VceMode::Cluster(panel_var.to_string()),
+        other => other,
+    };
+    fit_areg_inner(dataset, depvar, rhs_tokens, panel_var, mask, eff_vce, true)
+}
+
+fn fit_areg_inner(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    absorb_var: &str,
+    mask: &[bool],
+    vce: VceMode,
+    is_xtreg: bool,
+) -> Result<FittedRegression, String> {
     let depvar_col = dataset.column_index(depvar)?;
     let depvar_name = dataset.variables[depvar_col].name.clone();
     let abs_col = dataset.column_index(absorb_var)?;
@@ -872,14 +899,27 @@ pub fn fit_areg(
         tss += dy * dy;
     }
 
-    let df_r = n.saturating_sub(rank_slopes + df_a + 1);
-    if df_r == 0 {
+    let df_r_ols = n.saturating_sub(rank_slopes + df_a + 1);
+    if df_r_ols == 0 {
         return Err("insufficient degrees of freedom for areg".to_string());
     }
+    let tss_within: f64 = y_dm.iter().map(|v| v * v).sum();
+    let r2_within = if tss_within > 0.0 {
+        (1.0 - rss / tss_within).max(0.0)
+    } else {
+        0.0
+    };
     let mss = (tss - rss).max(0.0);
-    let r2 = if tss > 0.0 { mss / tss } else { 0.0 };
-    let r2_a = 1.0 - (1.0 - r2) * ((n - 1) as f64) / (df_r as f64);
-    let rmse = (rss / (df_r as f64)).sqrt();
+    let (r2, r2_a) = if is_xtreg {
+        let df_w = n.saturating_sub(rank_slopes + 1).max(1) as f64;
+        let r2_a_w = 1.0 - (1.0 - r2_within) * ((n - 1) as f64) / df_w;
+        (r2_within, r2_a_w)
+    } else {
+        let r2_o = if tss > 0.0 { mss / tss } else { 0.0 };
+        let r2_a_o = 1.0 - (1.0 - r2_o) * ((n - 1) as f64) / (df_r_ols as f64);
+        (r2_o, r2_a_o)
+    };
+    let rmse = (rss / (df_r_ols as f64)).sqrt();
 
     let (vcov_slopes, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => {
@@ -887,7 +927,7 @@ pub fn fit_areg(
             (scale_matrix(&xtx_inv, rmse * rmse), None)
         }
         VceMode::Robust => {
-            let scale = (n as f64) / (df_r as f64);
+            let scale = (n as f64) / (df_r_ols as f64);
             let mut meat = vec![vec![0.0; k]; k];
             for i in 0..n {
                 let e2 = resids[i] * resids[i];
@@ -922,10 +962,20 @@ pub fn fit_areg(
                     }
                 }
             }
-            let scale = ((g as f64) / ((g - 1) as f64)) * (((n - 1) as f64) / (df_r as f64));
+            let denom = if is_xtreg {
+                n.saturating_sub(rank_slopes + 1).max(1) as f64
+            } else {
+                df_r_ols as f64
+            };
+            let scale = ((g as f64) / ((g - 1) as f64)) * (((n - 1) as f64) / denom);
             let bread = compute_xtx_inv(&r_mat, k);
             (sandwich_matrix(&bread, &meat, scale), Some(g))
         }
+    };
+    let df_r = if let Some(g) = n_clust {
+        g - 1
+    } else {
+        df_r_ols
     };
 
     // Embed slope vcov into (k+1)x(k+1) vcov including _cons (using Var(cons) = rss/(n*df_r) + x_grand' V_slopes x_grand).
@@ -936,7 +986,11 @@ pub fn fit_areg(
             vcov[j][l] = vcov_slopes[j][l];
         }
     }
-    let mut var_cons = (rmse * rmse) / (n as f64);
+    let mut var_cons = if is_xtreg && matches!(vce, VceMode::Cluster(_)) {
+        0.0
+    } else {
+        (rmse * rmse) / (n as f64)
+    };
     for j in 0..k {
         let mut cov_j_cons = 0.0;
         for l in 0..k {
@@ -966,6 +1020,12 @@ pub fn fit_areg(
     } else {
         None
     };
+
+    let mut extra_e = HashMap::new();
+    if is_xtreg {
+        extra_e.insert("r2_w".to_string(), Cell::Number(r2_within));
+        extra_e.insert("N_g".to_string(), Cell::Number((df_a + 1) as f64));
+    }
 
     Ok(FittedRegression {
         kind: ModelKind::Areg,
@@ -1000,7 +1060,7 @@ pub fn fit_areg(
         offset_is_log: false,
         categories: Vec::new(),
         base_outcome: None,
-        extra_e: HashMap::new(),
+        extra_e,
     })
 }
 

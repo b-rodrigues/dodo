@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+message: "If you use this dataset or code, please cite the published article below."
+title: "NCD-Policy-Implementation"
+authors:
+  - family-names: Allen
+    given-names: Luke
+  - family-names: Holmer
+    given-names: Hampus
+  - family-names: Wigley
+    given-names: Simon
+    orcid: "https://orcid.org/0000-0001-9181-0129"
+repository-code: "https://github.com/drlukeallen/NCD-Policy-Implementation"
+license: CC-BY-4.0
+preferred-citation:
+  type: article
+  title: "Implementation of non-communicable disease policies from 2015 to 2020: a geopolitical analysis of 194 countries"
+  authors:
+    - family-names: Allen
+      given-names: Luke
+    - family-names: Holmer
+      given-names: Hampus
+    - family-names: Wigley
+      given-names: Simon
+      orcid: "https://orcid.org/0000-0001-9181-0129"
+  journal: "The Lancet Global Health"
+  volume: 9
+  issue: 11
+  start: e1528
+  end: e1538
+  year: 2021
+  doi: "10.1016/S2214-109X(21)00359-4"

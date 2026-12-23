@@ -1,0 +1,215 @@
+[project]
+id = "lp-course"
+source = "github"
+repository = "https://github.com/mikkelpm/lp_course"
+commit = "a58829250421d3ba5abce22f2a18c183ebbc8bc1"
+license = "MIT"
+
+[summary]
+file_count = 12
+total_bytes = 2409845
+do_files = 4
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 4
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 23
+sha256 = "c0ad2437789f698866a0bf359971e0b5c4de2be4b37f7efba3aa24c1f85b2839"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1080
+sha256 = "c81bc1aba7d70cc763a48bfe4b175a19cc076c1a1b78d7d51fe3fda7c8a21922"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2486
+sha256 = "f3f6e4270346156e47329e6aebc074496d8759a56806c85b884f88da3e2b704c"
+kind = "file"
+
+[[files]]
+path = "readings/reading_list.pdf"
+size = 113723
+sha256 = "2ccf4543f5c443a44c177875579522ed01504fca2662f17a565268d40c6fe185"
+kind = "file"
+
+[[files]]
+path = "slides/lecture1.pdf"
+size = 870392
+sha256 = "57ed2acc2d99552d80b2e61cb5434ab8694ab903509d2e0bbab74b8b8b126a23"
+kind = "file"
+
+[[files]]
+path = "slides/lecture2.pdf"
+size = 912623
+sha256 = "de9728fdfd188b39fa5b52d5e3455b543fa2ce36ee997dddddd32593d8a9283a"
+kind = "file"
+
+[[files]]
+path = "slides/lecture3.pdf"
+size = 471542
+sha256 = "e0bf827351ca6bb43bdbfa205e9ce535f41c25eb6ea8cbefad82fe52ed313ff3"
+kind = "file"
+
+[[files]]
+path = "stata/lecture1.do"
+size = 3044
+sha256 = "3e4032207b89638daab5fdbadc335deec8f38e140ca4e68f20f16f072fc4b173"
+kind = "script"
+
+[[files]]
+path = "stata/lecture3.do"
+size = 3184
+sha256 = "e5e8185d0cd6e39c8e1a79ca2948b5fa8a98a34b48681c7f23c0303c28d4fb45"
+kind = "script"
+
+[[files]]
+path = "stata/load_data.do"
+size = 81
+sha256 = "88ab6d41890ae10782f1649bb10ec809e21b9e62caa586eb086a2ec7601afbed"
+kind = "script"
+
+[[files]]
+path = "stata/micc_data.dta"
+size = 31481
+sha256 = "5a71f116deb262cddb0554d61fe500dd9e5bded5ff3d86845f6f249f5f0f064e"
+kind = "dataset"
+
+[[files]]
+path = "stata/settings.do"
+size = 186
+sha256 = "1d7d17af1647f7d1568c1bcf271373a39e631adb41af9c39d9eeede12d74a4a8"
+kind = "script"
+
+[[datasets]]
+path = "stata/micc_data.dta"
+sha256 = "5a71f116deb262cddb0554d61fe500dd9e5bded5ff3d86845f6f249f5f0f064e"
+size = 31481
+release = "118"
+observations = 73
+
+[[datasets.variables]]
+name = "year"
+type = "double"
+format = "%10.0g"
+label = "year"
+
+[[datasets.variables]]
+name = "treasury1y"
+type = "double"
+format = "%10.0g"
+label = "1Y US treasury yield"
+
+[[datasets.variables]]
+name = "lnrgdppc_world_pwt"
+type = "float"
+format = "%9.0g"
+label = "log world real gdp per capita (national accounts), pwt"
+
+[[datasets.variables]]
+name = "lnrgdppc_world_wdi"
+type = "float"
+format = "%9.0g"
+label = "log world real gdp per capita, wdi"
+
+[[datasets.variables]]
+name = "lnpoil_wti"
+type = "float"
+format = "%9.0g"
+label = "log WTI crude oil price"
+
+[[datasets.variables]]
+name = "gtmp_noaa_aw"
+type = "double"
+format = "%14.2f"
+label = "global absolute temperature, noaa"
+
+[[datasets.variables]]
+name = "gtmp_bkly_aw"
+type = "double"
+format = "%14.2f"
+label = "global absolute temperature, berkeley, constructed"
+
+[[datasets.variables]]
+name = "gtmp_noaa_aw_dtfe1s"
+type = "double"
+format = "%10.0g"
+label = "Forecast-error h=1, p=2, global temperature anomalies, noaa"
+
+[[datasets.variables]]
+name = "gtmp_bkly_aw_dtfe1s"
+type = "double"
+format = "%10.0g"
+label = "Forecast-error h=1, p=2, global temperature anomalies, berkeley, constructed"
+
+[[datasets.variables]]
+name = "gtmp_noaa_aw_dtfe2s"
+type = "double"
+format = "%10.0g"
+label = "Hamilton FE h=2, p=2, global temperature anomalies, noaa"
+
+[[datasets.variables]]
+name = "gtmp_bkly_aw_dtfe2s"
+type = "double"
+format = "%10.0g"
+label = "Hamilton FE h=2, p=2, global temperature anomalies, berkeley, constructed"
+
+[[datasets.variables]]
+name = "recessiondates"
+type = "float"
+format = "%9.0g"
+label = "Major global recession dates indicator"
+
+[[scripts]]
+path = "stata/lecture1.do"
+kind = "script"
+sha256 = "3e4032207b89638daab5fdbadc335deec8f38e140ca4e68f20f16f072fc4b173"
+inputs = [
+    "lp",
+    "fevd",
+    "lp_iv",
+]
+outputs = [
+    "lecture1.log",
+    "data.pdf",
+    "shock.pdf",
+    "irf.pdf",
+    "irf_iv.pdf",
+]
+script_refs = [
+    "load_data",
+    "settings.do",
+]
+
+[[scripts]]
+path = "stata/lecture3.do"
+kind = "script"
+sha256 = "e5e8185d0cd6e39c8e1a79ca2948b5fa8a98a34b48681c7f23c0303c28d4fb45"
+inputs = ["lp"]
+outputs = [
+    "lecture3.log",
+    "irf_joint.pdf",
+    "irf_fit.pdf",
+    "irf_shrink.pdf",
+]
+script_refs = [
+    "load_data",
+    "settings.do",
+]
+
+[[scripts]]
+path = "stata/load_data.do"
+kind = "script"
+sha256 = "88ab6d41890ae10782f1649bb10ec809e21b9e62caa586eb086a2ec7601afbed"
+inputs = ["micc_data.dta"]
+
+[[scripts]]
+path = "stata/settings.do"
+kind = "script"
+sha256 = "1d7d17af1647f7d1568c1bcf271373a39e631adb41af9c39d9eeede12d74a4a8"

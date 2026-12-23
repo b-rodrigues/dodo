@@ -1,0 +1,318 @@
+[project]
+id = "stata-projects-wasonga"
+source = "github"
+repository = "https://github.com/JWasonga/Stata-Projects"
+commit = "986ed089fe588a65b320bba3cee39fecd56f336d"
+license = "MIT"
+
+[summary]
+file_count = 32
+total_bytes = 4289732
+do_files = 3
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 140
+sha256 = "7917bcbb667572db9697a293a6c132246447197c92ad6726120aa5a855b25ddc"
+kind = "file"
+
+[[files]]
+path = "Avocado price/1_eda&cleaning.log"
+size = 14869
+sha256 = "f0aa80324c30fe41a819b0cbe7118cae6134698503493ae61b2274850f8be22d"
+kind = "file"
+
+[[files]]
+path = "Avocado price/2_Modelling.log"
+size = 5491
+sha256 = "662a4a02950700c2726f75dcaf05ccff2ea97fc29be928fc7f49ddb560a41183"
+kind = "file"
+
+[[files]]
+path = "Avocado price/README.md"
+size = 4599
+sha256 = "d2e193f44db5e18cd41fea1bb493122b87f053609e6d41ee412d9151a23ee916"
+kind = "file"
+
+[[files]]
+path = "Avocado price/data/avocado.csv"
+size = 1989197
+sha256 = "a608b8513343e063a3d7440d863f94a73f99084b3c24205cafb8d02792653cc9"
+kind = "file"
+
+[[files]]
+path = "Avocado price/data/avocado_cleaned.dta"
+size = 1598010
+sha256 = "447b1addac78f536ac89349d5321c224d39a89437189706650bdcba30c1dc22d"
+kind = "dataset"
+
+[[files]]
+path = "Avocado price/requirements.txt"
+size = 256
+sha256 = "0b338554098bae4d2a6493d4d156de06f729c28fa5ded877a1403e8f6bfbb6c4"
+kind = "file"
+
+[[files]]
+path = "Grade Improvement Analysis/1_eda.log"
+size = 11316
+sha256 = "f816f52d3250705eeb2c78a1a1852d620346bd11a633ebc60aae495336d4f5a5"
+kind = "file"
+
+[[files]]
+path = "Grade Improvement Analysis/2_Model.log"
+size = 4834
+sha256 = "e662c1425aa67093a8950561448427d81e0d028c42034914907ccb40fbb2a12d"
+kind = "file"
+
+[[files]]
+path = "Grade Improvement Analysis/README.md"
+size = 1382
+sha256 = "82851f3edd3676b31d1aae76ddb281e4e373a7472137ccf5ffcb12c8ec975e49"
+kind = "file"
+
+[[files]]
+path = "Grade Improvement Analysis/data.xlsx"
+size = 10950
+sha256 = "ae2d039c37b4781d20aa3d6646c73c91da83b578b12b33c32059b1cf2a8dd2ee"
+kind = "file"
+
+[[files]]
+path = "Grade Improvement Analysis/eda_graphs.pdf"
+size = 90572
+sha256 = "8823ef16ea789a0ccc059e69e091995992a2da290b6ee54e52bca466edabbf22"
+kind = "file"
+
+[[files]]
+path = "Grade Improvement Analysis/requirements.txt"
+size = 256
+sha256 = "0b338554098bae4d2a6493d4d156de06f729c28fa5ded877a1403e8f6bfbb6c4"
+kind = "file"
+
+[[files]]
+path = "Grade Improvement Analysis/script.do"
+size = 2496
+sha256 = "7ca943fdfb33d7518573aa47f3bcffdbe3bf6f3dbffe8fa352ea1d31025c7e18"
+kind = "script"
+
+[[files]]
+path = "LICENSE"
+size = 1077
+sha256 = "22f693afc5957bcb1c453650c8016881d4da95d8e42eab62ed02632cf573af34"
+kind = "file"
+
+[[files]]
+path = "Malawi Maize Output Supply Response/Modelling.log"
+size = 22329
+sha256 = "833dbb0f6bfce36880afd2bf0552fac1f0f5b8772c25ae19a10928ddc8320dc1"
+kind = "file"
+
+[[files]]
+path = "Malawi Maize Output Supply Response/README.md"
+size = 3745
+sha256 = "bd96f37ac4a0b4d142555c1dd33001aa62eaf93c552468a4e4c76723e3444566"
+kind = "file"
+
+[[files]]
+path = "Malawi Maize Output Supply Response/graphs.pdf"
+size = 181312
+sha256 = "5e5b4b67c92130851e108c3c516b50ce5790e6d3e006033511526e6d340e79d1"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 148
+sha256 = "d062e5524841c1e3e81e12883c2215a1f66cd406fdfb437301681d161b441fad"
+kind = "file"
+
+[[files]]
+path = "US production/1_eda.txt"
+size = 2202
+sha256 = "18ed51c1d220622d7e72f9c637d07ce7f7fe5ec8ad329814952e5c9df8b61ab8"
+kind = "file"
+
+[[files]]
+path = "US production/2_model.txt"
+size = 6150
+sha256 = "d9c007b90e6ae3b2f3a51d63eca58034c1f78e33a3ee81c92f03de889847e5d2"
+kind = "file"
+
+[[files]]
+path = "US production/README.md"
+size = 3404
+sha256 = "2ac7597fe1de5f20d34bed5bdeb36fd1ebc45612f9b1ec640b0d605cd59051c0"
+kind = "file"
+
+[[files]]
+path = "US production/datat.xlsx"
+size = 10512
+sha256 = "e05f8d6eeea6e57596adb82c7b0026bbdada68f7056e6348319be6f39f5c85e2"
+kind = "file"
+
+[[files]]
+path = "US production/eda_graphs.pptx"
+size = 70071
+sha256 = "bfaf4fe1b53af18a79228df87408106c8b08cee9dd433fc0d02f203507480a26"
+kind = "file"
+
+[[files]]
+path = "US production/requirements.txt"
+size = 256
+sha256 = "0b338554098bae4d2a6493d4d156de06f729c28fa5ded877a1403e8f6bfbb6c4"
+kind = "file"
+
+[[files]]
+path = "US production/script.do"
+size = 293
+sha256 = "81cfd09232c1422b115419b2cf880001ac05cff89c47c9a74e78069ffe4426d5"
+kind = "script"
+
+[[files]]
+path = "health service use/README.md"
+size = 2894
+sha256 = "12aaf44f4f25295b0682695a7ec4f5ce3c221ea3d95fdb03634e54e673ed564c"
+kind = "file"
+
+[[files]]
+path = "health service use/data.xlsx"
+size = 229516
+sha256 = "81d47dd3ab075f6f9e906b4508e882a075f5f37dd95385e575fa43b2f839b09e"
+kind = "file"
+
+[[files]]
+path = "health service use/graph.gph"
+size = 13178
+sha256 = "317f354fcdbcb839dda63ce8ab48cf3dcec8899640e13dcbb4978b88c9be32d4"
+kind = "file"
+
+[[files]]
+path = "health service use/requirements.txt"
+size = 256
+sha256 = "0b338554098bae4d2a6493d4d156de06f729c28fa5ded877a1403e8f6bfbb6c4"
+kind = "file"
+
+[[files]]
+path = "health service use/results.log"
+size = 7741
+sha256 = "0369cbd81d2f4abdaf5db96dcf578a9ae486e9674c641fb77bfb6a90c0965842"
+kind = "file"
+
+[[files]]
+path = "health service use/script.do"
+size = 280
+sha256 = "0f3bd397f97fd8da3d494c6d59cf983da5466730dbfbe039acc7c8cb88db6c32"
+kind = "script"
+
+[[datasets]]
+path = "Avocado price/data/avocado_cleaned.dta"
+sha256 = "447b1addac78f536ac89349d5321c224d39a89437189706650bdcba30c1dc22d"
+size = 1598010
+release = "118"
+observations = 18249
+
+[[datasets.variables]]
+name = "date"
+type = "str10"
+format = "%10s"
+label = "Date"
+
+[[datasets.variables]]
+name = "averageprice"
+type = "float"
+format = "%9.0g"
+label = "AveragePrice"
+
+[[datasets.variables]]
+name = "totalvolume"
+type = "float"
+format = "%9.0g"
+label = "Total Volume"
+
+[[datasets.variables]]
+name = "plu_4046"
+type = "float"
+format = "%9.0g"
+label = "4046"
+
+[[datasets.variables]]
+name = "plu_4225"
+type = "float"
+format = "%9.0g"
+label = "4225"
+
+[[datasets.variables]]
+name = "plu_4770"
+type = "float"
+format = "%9.0g"
+label = "4770"
+
+[[datasets.variables]]
+name = "totalbags"
+type = "float"
+format = "%9.0g"
+label = "Total Bags"
+
+[[datasets.variables]]
+name = "smallbags"
+type = "float"
+format = "%9.0g"
+label = "Small Bags"
+
+[[datasets.variables]]
+name = "largebags"
+type = "float"
+format = "%9.0g"
+label = "Large Bags"
+
+[[datasets.variables]]
+name = "xlargebags"
+type = "float"
+format = "%9.0g"
+label = "XLarge Bags"
+
+[[datasets.variables]]
+name = "type"
+type = "str12"
+format = "%12s"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "str19"
+format = "%19s"
+
+[[datasets.variables]]
+name = "type_numeric"
+type = "long"
+format = "%12.0g"
+value_label = "type_numeric"
+
+[[datasets.variables]]
+name = "date_clean"
+type = "float"
+format = "%td"
+label = "Cleaned Date"
+
+[[scripts]]
+path = "Grade Improvement Analysis/script.do"
+kind = "script"
+sha256 = "7ca943fdfb33d7518573aa47f3bcffdbe3bf6f3dbffe8fa352ea1d31025c7e18"
+outputs = ["1_eda.log"]
+
+[[scripts]]
+path = "US production/script.do"
+kind = "script"
+sha256 = "81cfd09232c1422b115419b2cf880001ac05cff89c47c9a74e78069ffe4426d5"
+
+[[scripts]]
+path = "health service use/script.do"
+kind = "script"
+sha256 = "0f3bd397f97fd8da3d494c6d59cf983da5466730dbfbe039acc7c8cb88db6c32"

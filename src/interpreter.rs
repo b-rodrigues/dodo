@@ -757,6 +757,18 @@ impl Interpreter {
                 if !quiet {
                     println!("({} observations, {} variables)", dataset.row_count(), dataset.variables.len());
                 }
+                self.time_var = dataset
+                    .characteristics
+                    .iter()
+                    .find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Dataset) && c.name() == "_TStvar")
+                    .map(|c| c.value().trim().to_string())
+                    .filter(|s| !s.is_empty());
+                self.panel_var = dataset
+                    .characteristics
+                    .iter()
+                    .find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Dataset) && c.name() == "_TSpanel")
+                    .map(|c| c.value().trim().to_string())
+                    .filter(|s| !s.is_empty());
                 self.dataset = Some(dataset);
                 Ok(Flow::Normal)
             }
@@ -880,6 +892,10 @@ impl Interpreter {
             }
             "import" => {
                 self.exec_import(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "insheet" => {
+                self.exec_insheet(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "export" => {
@@ -1392,6 +1408,10 @@ impl Interpreter {
                 self.exec_which(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "adopath" => {
+                self.exec_adopath(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "codebook" => {
                 self.exec_codebook(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -1593,8 +1613,8 @@ impl Interpreter {
             }
             "notes" | "note" | "notes:" | "note:" => Ok(Flow::Normal),
             "browse" | "br" | "edit" | "ed" | "histogram" | "hist" | "twoway" | "tw"
-            | "graph" | "gr" | "scatter" | "sc" | "kdensity" | "line" | "help" | "avplots"
-            | "rvfplot" | "marginsplot" => {
+            | "graph" | "gr" | "scatter" | "sc" | "kdensity" | "line" | "tsline" | "help"
+            | "avplots" | "rvfplot" | "marginsplot" => {
                 if self.options.allow_gui_noop {
                     if !quiet {
                         println!("[dodo] skipping GUI/graph command: {command}");
@@ -1611,7 +1631,13 @@ impl Interpreter {
                 if raw.is_empty() {
                     return Err(format!("{command} requires a filename"));
                 }
-                let path = self.resolve_path(raw)?;
+                let mut path = self.resolve_path(raw)?;
+                if !path.is_file() && path.extension().is_none() {
+                    let with_do = self.resolve_path(&format!("{raw}.do"))?;
+                    if with_do.is_file() {
+                        path = with_do;
+                    }
+                }
                 if command == "run" {
                     if self.depth >= MAX_NESTING_DEPTH {
                         return Err(format!(
@@ -1623,7 +1649,7 @@ impl Interpreter {
                         workdir: self.cwd.clone(),
                         ignore_cd: self.options.ignore_cd,
                         username: self.options.username.clone(),
-                        quiet,
+                        quiet: true,
                         stata_version: self.options.stata_version,
                         allow_gui_noop: self.options.allow_gui_noop,
                         sandbox: self.options.sandbox,
@@ -1635,12 +1661,15 @@ impl Interpreter {
                     child.depth = self.depth + 1;
                     child.dataset = self.dataset.take();
                     child.globals = std::mem::take(&mut self.globals);
+                    child.programs = std::mem::take(&mut self.programs);
                     let result = child.run_file(&path);
                     self.dataset = child.dataset.take();
                     self.globals = std::mem::take(&mut child.globals);
+                    self.programs = std::mem::take(&mut child.programs);
+                    self.options.adopath = std::mem::take(&mut child.options.adopath);
                     result?;
                 } else {
-                    self.run_nested(&path, quiet)?;
+                    self.run_nested(&path, quiet, command == "include")?;
                 }
                 Ok(Flow::Normal)
             }
@@ -1691,13 +1720,13 @@ impl Interpreter {
         };
         let saved_loading_ado = self.loading_ado;
         self.loading_ado = true;
-        let run_res = self.run_nested(&ado_path, true);
+        let run_res = self.run_nested(&ado_path, true, false);
         self.loading_ado = saved_loading_ado;
         run_res?;
         Ok(self.programs.contains_key(command))
     }
 
-    fn run_nested(&mut self, path: &Path, quiet: bool) -> Result<(), String> {
+    fn run_nested(&mut self, path: &Path, quiet: bool, share_locals: bool) -> Result<(), String> {
         if self.depth >= MAX_NESTING_DEPTH {
             return Err(format!(
                 "do-file nesting limit ({MAX_NESTING_DEPTH}) exceeded while running {}",
@@ -1711,12 +1740,18 @@ impl Interpreter {
             let lines = prepare_lines(&text);
             let mut index = 0usize;
             let statements = parse_statements(&lines, &mut index, false, 0)?;
-            let saved_locals = std::mem::take(&mut self.locals);
+            let saved_locals = if share_locals {
+                None
+            } else {
+                Some(std::mem::take(&mut self.locals))
+            };
             let saved_quiet = self.options.quiet;
             self.options.quiet = quiet || self.options.quiet;
             let outcome = self.exec_block(&statements);
             self.options.quiet = saved_quiet;
-            self.locals = saved_locals;
+            if let Some(prev) = saved_locals {
+                self.locals = prev;
+            }
             match outcome? {
                 Flow::Normal | Flow::Exit(0) => Ok(()),
                 Flow::Exit(code) => Err(format!("do-file {} exited with status {code}", path.display())),
@@ -1758,6 +1793,10 @@ impl Interpreter {
         let (func, rest) = split_word(trimmed);
         match func.to_ascii_lowercase().as_str() {
             "di" | "dis" | "disp" | "display" => Ok(self.format_display(rest.trim())),
+            "env" => {
+                let var_name = strip_quotes(rest.trim());
+                Ok(std::env::var(var_name).unwrap_or_default())
+            }
             "var" | "vari" | "varia" | "variab" | "variabl" | "variable" => {
                 let (sub, vrest) = split_word(rest.trim());
                 if sub.to_ascii_lowercase().starts_with("lab") {
@@ -3364,7 +3403,14 @@ impl Interpreter {
         }
         if allow_using {
             let uval = using_clause
-                .map(|u| format!("using {u}"))
+                .map(|u| {
+                    let unq = strip_quotes(u);
+                    if unq.contains(char::is_whitespace) {
+                        format!("using \"{unq}\"")
+                    } else {
+                        format!("using {unq}")
+                    }
+                })
                 .unwrap_or_default();
             self.locals.insert("using".to_string(), uval);
         }
@@ -4737,10 +4783,20 @@ impl Interpreter {
             .dataset
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?;
-        let names = split_names(&main);
-        if names.is_empty() {
+        if main.trim() == "_all" || main.trim() == "*" {
+            dataset.variables.clear();
+            dataset.rows.clear();
+            dataset.sort_order.clear();
+            return Ok(());
+        }
+        let cols = expand_varlist_columns(dataset, &main)?;
+        if cols.is_empty() {
             return Err("drop requires variable names or an if/in condition".to_string());
         }
+        let names: Vec<String> = cols
+            .into_iter()
+            .map(|c| dataset.variables[c].name.clone())
+            .collect();
         for name in names {
             dataset.drop_variable(&name)?;
         }
@@ -4958,15 +5014,29 @@ impl Interpreter {
         let mut include_missing = false;
         let mut compute_chi2 = false;
         let mut summarize_var: Option<String> = None;
-        for option in options
-            .split(|ch: char| ch == ',' || ch.is_whitespace())
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
+        let mut generate_stub: Option<String> = None;
+        for option_owned in split_option_tokens(options) {
+            let option = option_owned.as_str();
             if option.eq_ignore_ascii_case("missing") || option.eq_ignore_ascii_case("m") {
                 include_missing = true;
             } else if option.eq_ignore_ascii_case("nolabel") {
                 // accepted for one-way and two-way
+            } else if !is_twoway
+                && parse_paren_option(
+                    option,
+                    &[
+                        "generate", "generat", "genera", "gener", "gene", "gen", "ge", "g",
+                    ],
+                )
+                .is_some()
+            {
+                generate_stub = parse_paren_option(
+                    option,
+                    &[
+                        "generate", "generat", "genera", "gener", "gene", "gen", "ge", "g",
+                    ],
+                )
+                .map(|s| s.trim().to_string());
             } else if is_twoway
                 && (option.eq_ignore_ascii_case("row")
                     || option.eq_ignore_ascii_case("col")
@@ -4986,6 +5056,9 @@ impl Interpreter {
                 || option.eq_ignore_ascii_case("obs")
                 || option.eq_ignore_ascii_case("nomeans")
                 || option.eq_ignore_ascii_case("nostandard")
+                || option.eq_ignore_ascii_case("nost")
+                || option.eq_ignore_ascii_case("nostd")
+                || option.eq_ignore_ascii_case("nofreq")
                 || option.eq_ignore_ascii_case("noobs")
             {
                 // tabulate, summarize() display options
@@ -5113,6 +5186,59 @@ impl Interpreter {
                         println!("{value:>12} | {count:>10}");
                     }
                 }
+            }
+        }
+
+        if let Some(stub) = generate_stub {
+            let levels: Vec<Cell> = {
+                let ds = self.dataset.as_ref().unwrap();
+                let mut uniq: Vec<Cell> = Vec::new();
+                for (r, row) in ds.rows.iter().enumerate() {
+                    if !mask[r] {
+                        continue;
+                    }
+                    let c = &row[index];
+                    if !include_missing && c.is_missing() {
+                        continue;
+                    }
+                    if !uniq
+                        .iter()
+                        .any(|u| crate::dataset::compare_cells(u, c) == std::cmp::Ordering::Equal)
+                    {
+                        uniq.push(c.clone());
+                    }
+                }
+                uniq.sort_by(crate::dataset::compare_cells);
+                uniq
+            };
+            let n_rows = self.dataset.as_ref().unwrap().row_count();
+            for (k, lvl) in levels.iter().enumerate() {
+                let new_name = format!("{stub}{}", k + 1);
+                let vals: Vec<Cell> = {
+                    let ds = self.dataset.as_ref().unwrap();
+                    (0..n_rows)
+                        .map(|r| {
+                            if !mask[r] {
+                                Cell::Missing
+                            } else {
+                                let c = &ds.rows[r][index];
+                                if !include_missing && c.is_missing() {
+                                    Cell::Missing
+                                } else if crate::dataset::compare_cells(c, lvl)
+                                    == std::cmp::Ordering::Equal
+                                {
+                                    Cell::Number(1.0)
+                                } else {
+                                    Cell::Number(0.0)
+                                }
+                            }
+                        })
+                        .collect()
+                };
+                self.dataset
+                    .as_mut()
+                    .unwrap()
+                    .add_variable(new_name, VariableType::Byte, vals)?;
             }
         }
 
@@ -8491,9 +8617,10 @@ impl Interpreter {
             }
         };
 
+        let expanded_rhs = expand_grouped_ts_tokens(rhs_tokens)?;
         let eff_dep = maybe_mat(depvar)?;
-        let mut eff_rhs = Vec::with_capacity(rhs_tokens.len());
-        for t in rhs_tokens {
+        let mut eff_rhs = Vec::with_capacity(expanded_rhs.len());
+        for t in &expanded_rhs {
             eff_rhs.push(maybe_mat(t)?);
         }
         Ok((eff_dep, eff_rhs, temp_map))
@@ -8934,7 +9061,7 @@ impl Interpreter {
                 .ok_or_else(|| "no data in memory".to_string())?;
             let mask = self.selected_mask(dataset, &qualifiers)?;
             if is_fe {
-                fit_areg(dataset, depvar, rhs_tokens, &panel_var, &mask, vce)?
+                crate::regression::fit_xtreg_fe(dataset, depvar, rhs_tokens, &panel_var, &mask, vce)?
             } else {
                 fit_ols(dataset, depvar, rhs_tokens, &mask, false, vce, None)?
             }
@@ -15557,7 +15684,31 @@ impl Interpreter {
             }
         }
 
-        let res = compute_wald_test(reg, &r_mat, &q_vec)?;
+        // Drop constraints on omitted/collinear parameters (zero variance in R V R')
+        let mut kept_r: Vec<Vec<f64>> = Vec::with_capacity(r_mat.len());
+        let mut kept_q: Vec<f64> = Vec::with_capacity(q_vec.len());
+        for (row, q) in r_mat.into_iter().zip(q_vec) {
+            let mut quad = 0.0;
+            for i in 0..p {
+                if row[i] == 0.0 {
+                    continue;
+                }
+                for j in 0..p {
+                    if row[j] == 0.0 {
+                        continue;
+                    }
+                    quad += row[i] * reg.vcov[i][j] * row[j];
+                }
+            }
+            if quad > 1e-30 {
+                kept_r.push(row);
+                kept_q.push(q);
+            }
+        }
+        if kept_r.is_empty() {
+            return Err("all constraints dropped in test".to_string());
+        }
+        let res = compute_wald_test(reg, &kept_r, &kept_q)?;
         let mut r_map = HashMap::new();
         r_map.insert("df".to_string(), Cell::Number(res.df as f64));
         r_map.insert("p".to_string(), Cell::Number(res.p_value));
@@ -15634,10 +15785,68 @@ impl Interpreter {
             return Err("predict requires a new variable name".to_string());
         }
 
-        let fitted = self
+        let mut fitted = self
             .last_regression
             .clone()
             .ok_or_else(|| "last estimates not found".to_string())?;
+        // Materialize any time-series operators (L., F., D., S.) in depvar or regressor names
+        let mut pred_ts_temps: Vec<String> = Vec::new();
+        {
+            let panel_var = self.panel_var.clone();
+            let time_var = self.time_var.clone();
+            let mut ts_col_map: HashMap<String, usize> = HashMap::new();
+            let mut ts_names: Vec<String> = Vec::new();
+            if crate::dataset::parse_ts_op(&fitted.depvar_name).is_some() {
+                ts_names.push(fitted.depvar_name.clone());
+            }
+            for tname in &fitted.term_names {
+                if crate::dataset::parse_ts_op(tname).is_some() && !ts_names.contains(tname) {
+                    ts_names.push(tname.clone());
+                }
+            }
+            for ts_tok in ts_names {
+                if let Some((op, order, base_var)) = crate::dataset::parse_ts_op(&ts_tok) {
+                    let vals = {
+                        let ds = self
+                            .dataset
+                            .as_ref()
+                            .ok_or_else(|| "no data in memory".to_string())?;
+                        let vcol = ds.column_index(base_var)?;
+                        let n = ds.row_count();
+                        let mut v = Vec::with_capacity(n);
+                        for r in 0..n {
+                            v.push(crate::dataset::eval_ts_op(
+                                ds,
+                                r,
+                                panel_var.as_deref(),
+                                time_var.as_deref(),
+                                vcol,
+                                op,
+                                order,
+                            )?);
+                        }
+                        v
+                    };
+                    if let Some(ds) = self.dataset.as_mut() {
+                        let tmp_name = format!("__pred_ts_{}", pred_ts_temps.len());
+                        ds.add_variable(tmp_name.clone(), VariableType::Double, vals)?;
+                        let cidx = ds.column_index(&tmp_name)?;
+                        pred_ts_temps.push(tmp_name);
+                        ts_col_map.insert(ts_tok, cidx);
+                    }
+                }
+            }
+            if let Some(&cidx) = ts_col_map.get(&fitted.depvar_name) {
+                fitted.depvar_col = cidx;
+            }
+            for (idx, tname) in fitted.term_names.iter().enumerate() {
+                if let Some(&cidx) = ts_col_map.get(tname) {
+                    if idx < fitted.terms.len() {
+                        fitted.terms[idx] = crate::regression::DesignTerm::Continuous(cidx);
+                    }
+                }
+            }
+        }
         let effective_mode = mode.unwrap_or(match fitted.kind {
             ModelKind::Logit
             | ModelKind::Probit
@@ -15693,6 +15902,11 @@ impl Interpreter {
             vals
         };
 
+        if let Some(ds) = self.dataset.as_mut() {
+            for tmp in &pred_ts_temps {
+                let _ = ds.drop_variable(tmp);
+            }
+        }
         self.dataset
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?
@@ -16763,6 +16977,35 @@ impl Interpreter {
             sort_order,
         });
         Ok(())
+    }
+
+    fn exec_insheet(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut mapped_opts: Vec<String> = Vec::new();
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "clear" {
+                mapped_opts.push("clear".to_string());
+            } else if low == "comma" || low == "c" {
+                mapped_opts.push("delimiters(\",\")".to_string());
+            } else if low == "tab" || low == "t" {
+                mapped_opts.push("delimiters(tab)".to_string());
+            } else if low == "names" || low == "n" || low == "case" || low == "double" {
+                // default behavior / accepted
+            } else if low == "nonames" {
+                mapped_opts.push("varnames(nonames)".to_string());
+            } else if parse_paren_option(&opt, &["delimiter", "delimiters", "delim"]).is_some() {
+                mapped_opts.push(opt);
+            } else {
+                return Err(format!("insheet option is not implemented: {opt}"));
+            }
+        }
+        let import_rest = if mapped_opts.is_empty() {
+            format!("delimited {}", main.trim())
+        } else {
+            format!("delimited {}, {}", main.trim(), mapped_opts.join(" "))
+        };
+        self.exec_import(&import_rest, quiet)
     }
 
     fn exec_import(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
@@ -18417,6 +18660,52 @@ impl Interpreter {
         ))
     }
 
+    fn exec_adopath(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let trimmed = rest.trim();
+        if trimmed.is_empty() {
+            if !quiet {
+                for (i, dir) in self.options.adopath.iter().enumerate() {
+                    println!("  [{}] {}", i + 1, dir.display());
+                }
+            }
+            return Ok(());
+        }
+        let (op, dir_raw) = split_word(trimmed);
+        let dir_str = strip_quotes(dir_raw.trim());
+        match op {
+            "+" => {
+                if !dir_str.is_empty() {
+                    let path = self.resolve_path(dir_str)?;
+                    if !self.options.adopath.contains(&path) {
+                        self.options.adopath.push(path);
+                    }
+                }
+                Ok(())
+            }
+            "++" => {
+                if !dir_str.is_empty() {
+                    let path = self.resolve_path(dir_str)?;
+                    self.options.adopath.retain(|p| p != &path);
+                    self.options.adopath.insert(0, path);
+                }
+                Ok(())
+            }
+            "-" => {
+                if let Ok(idx) = dir_str.parse::<usize>() {
+                    if idx >= 1 && idx <= self.options.adopath.len() {
+                        self.options.adopath.remove(idx - 1);
+                    }
+                } else if !dir_str.is_empty() {
+                    if let Ok(path) = self.resolve_path(dir_str) {
+                        self.options.adopath.retain(|p| p != &path);
+                    }
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn exec_xtile(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut nq: usize = 2;
@@ -19033,7 +19322,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "more" | "linesize" | "trace" | "mem" | "memory" | "varabbrev" => {
+            "more" | "linesize" | "trace" | "mem" | "memory" | "varabbrev" | "logtype" => {
                 Ok(())
             }
             "type" => match value.to_ascii_lowercase().as_str() {
@@ -20046,6 +20335,68 @@ fn compute_grouping(dataset: &Dataset, key_columns: &[usize], sort_keys: bool) -
         groups,
         position,
     }
+}
+
+fn expand_grouped_ts_tokens(tokens: &[String]) -> Result<Vec<String>, String> {
+    // First rejoin tokens that were split inside `OP(numlist).(v1 v2 ...)`
+    let mut joined: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let mut cur = tokens[i].clone();
+        let mut depth = cur.chars().filter(|&c| c == '(').count() as isize
+            - cur.chars().filter(|&c| c == ')').count() as isize;
+        while depth > 0 && i + 1 < tokens.len() {
+            i += 1;
+            cur.push(' ');
+            cur.push_str(&tokens[i]);
+            depth += tokens[i].chars().filter(|&c| c == '(').count() as isize
+                - tokens[i].chars().filter(|&c| c == ')').count() as isize;
+        }
+        joined.push(cur);
+        i += 1;
+    }
+
+    let mut out = Vec::new();
+    for tok in joined {
+        let bytes = tok.as_bytes();
+        if bytes.len() >= 5
+            && matches!(bytes[0], b'L' | b'l' | b'F' | b'f' | b'D' | b'd' | b'S' | b's')
+            && bytes[1] == b'('
+        {
+            if let Some(close_num) = tok[2..].find(").") {
+                let op_ch = (bytes[0] as char).to_ascii_uppercase();
+                let num_spec = &tok[2..2 + close_num];
+                let after_dot = tok[2 + close_num + 2..].trim();
+                let vars: Vec<&str> = if after_dot.starts_with('(') && after_dot.ends_with(')') {
+                    after_dot[1..after_dot.len() - 1].split_whitespace().collect()
+                } else {
+                    vec![after_dot]
+                };
+                let nums = parse_numlist(num_spec)?;
+                for v in vars {
+                    for n_str in &nums {
+                        if let Ok(k) = n_str.parse::<usize>() {
+                            if k == 0 && (op_ch == 'L' || op_ch == 'F') {
+                                out.push(v.to_string());
+                            } else {
+                                out.push(format!("{op_ch}{k}.{v}"));
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+        }
+        // Also normalize L0.x / F0.x -> x
+        if let Some((prefix, base)) = tok.split_once('.') {
+            if prefix.eq_ignore_ascii_case("L0") || prefix.eq_ignore_ascii_case("F0") {
+                out.push(base.to_string());
+                continue;
+            }
+        }
+        out.push(tok);
+    }
+    Ok(out)
 }
 
 fn expand_varlist_columns(dataset: &Dataset, text: &str) -> Result<Vec<usize>, String> {
@@ -22152,7 +22503,20 @@ fn split_option_tokens(options: &str) -> Vec<String> {
     if !current.is_empty() {
         tokens.push(current);
     }
-    tokens
+    // Rejoin `opt (arg)` where a space separates option name and its parenthesized argument
+    let mut merged: Vec<String> = Vec::with_capacity(tokens.len());
+    for tok in tokens {
+        if tok.starts_with('(') {
+            if let Some(prev) = merged.last_mut() {
+                if !prev.contains('(') {
+                    prev.push_str(&tok);
+                    continue;
+                }
+            }
+        }
+        merged.push(tok);
+    }
+    merged
 }
 
 fn parse_paren_option(option: &str, allowed_names: &[&str]) -> Option<String> {
@@ -22624,6 +22988,7 @@ fn is_builtin_command(cmd: &str) -> bool {
             | "hausman"
             | "histogram"
             | "import"
+            | "insheet"
             | "include"
             | "inspect"
             | "isid"
@@ -22727,6 +23092,7 @@ fn is_builtin_command(cmd: &str) -> bool {
             | "vers"
             | "version"
             | "which"
+            | "adopath"
             | "xtile"
             | "xtreg"
             | "xtset"

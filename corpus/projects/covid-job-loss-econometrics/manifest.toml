@@ -1,0 +1,649 @@
+[project]
+id = "covid-job-loss-econometrics"
+source = "github"
+repository = "https://github.com/MJRAnalytics/Covid-Job-Loss-Econometrics-Project"
+commit = "5dbb1d538f41acb0da2f33cd8dfae47c76ed238a"
+license = "MIT"
+
+[summary]
+file_count = 12
+total_bytes = 20328380
+do_files = 1
+dta_files = 2
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "CPS_COVID.csv"
+size = 5379930
+sha256 = "37d945d559df06cd7eb28485fe4dd843135d6e739e9da7270ff9bdbe774b49d2"
+kind = "file"
+
+[[files]]
+path = "CPS_COVID.dta"
+size = 5185256
+sha256 = "1255cc65ba76df41ad6a6a0700b6a2e58f984ba777b9ac9d47f21ad1261cef3e"
+kind = "dataset"
+
+[[files]]
+path = "CPS_COVID2.csv"
+size = 5038215
+sha256 = "fccaf475e88fe76c043c1a4a73e9d02de65cb59ee656488878f09a6b611cfd76"
+kind = "file"
+
+[[files]]
+path = "Comparison of the Models.png"
+size = 67347
+sha256 = "cad55f730d5ed71fbd1f0a932ca95f69473496a6336fcc2ca05c6fe4be560f18"
+kind = "file"
+
+[[files]]
+path = "FinalProj.log"
+size = 21364
+sha256 = "7f6942daccef071a18c68ca32291c595809ecce033fbe5bf79c4499e3c0a4dd3"
+kind = "file"
+
+[[files]]
+path = "FinalProjDo.do"
+size = 2971
+sha256 = "ed71bd4cba789d204edb651bd621b57fbb84d998d94c872cc991ebadd6cce05a"
+kind = "script"
+
+[[files]]
+path = "Finalp.dta"
+size = 4561712
+sha256 = "a01b12ff8ebe4fc7fe1f575e21ad40aa2ba514f459a10438bd02c1fbc4b4787e"
+kind = "dataset"
+
+[[files]]
+path = "General_Summary_Stats.PNG"
+size = 39612
+sha256 = "ad77de08e690b81bda1aae845148a7575cbd070bfaf9c342e1bf41c076a6e351"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1069
+sha256 = "e3a23befa244f39db6c3e1fdf25cb97b5c50add5c55b6a1c7c058e0b0972da3c"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 14080
+sha256 = "844ac03d5a57ff512618b59f3dc9f25da699c55918ba6991148c13ddaae59ad1"
+kind = "file"
+
+[[files]]
+path = "tabfin.doc"
+size = 2523
+sha256 = "2f0644dfa2a0e14be30379599b550c51e5e5f65e5be8e3994536b88062851df4"
+kind = "file"
+
+[[files]]
+path = "table.xlsx"
+size = 14301
+sha256 = "864ab3b9e9d5009b8bc3316987bf2f49a0c930abc2a709028b9c21a7331ddbd7"
+kind = "file"
+
+[[datasets]]
+path = "CPS_COVID.dta"
+sha256 = "1255cc65ba76df41ad6a6a0700b6a2e58f984ba777b9ac9d47f21ad1261cef3e"
+size = 5185256
+release = "118"
+observations = 57243
+
+[[datasets.variables]]
+name = "statefip"
+type = "byte"
+format = "%8.0g"
+label = "state (fips code)"
+value_label = "STATEFIP"
+
+[[datasets.variables]]
+name = "metro"
+type = "byte"
+format = "%8.0g"
+label = "metropolitan central city status"
+value_label = "METRO"
+
+[[datasets.variables]]
+name = "cpsidp"
+type = "double"
+format = "%14.0f"
+label = "cpsid, person record"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+label = "age"
+value_label = "AGE"
+
+[[datasets.variables]]
+name = "sex"
+type = "byte"
+format = "%8.0g"
+label = "sex"
+value_label = "SEX"
+
+[[datasets.variables]]
+name = "nchild"
+type = "byte"
+format = "%8.0g"
+label = "number of own children in household"
+value_label = "NCHILD"
+
+[[datasets.variables]]
+name = "nchlt5"
+type = "byte"
+format = "%8.0g"
+label = "number of own children under age 5 in hh"
+value_label = "NCHLT5"
+
+[[datasets.variables]]
+name = "eldch"
+type = "byte"
+format = "%8.0g"
+label = "age of eldest own child in household"
+value_label = "ELDCH"
+
+[[datasets.variables]]
+name = "yngch"
+type = "byte"
+format = "%8.0g"
+label = "age of youngest own child in household"
+value_label = "YNGCH"
+
+[[datasets.variables]]
+name = "labforce"
+type = "byte"
+format = "%8.0g"
+label = "labor force status"
+value_label = "LABFORCE"
+
+[[datasets.variables]]
+name = "classwkr"
+type = "byte"
+format = "%8.0g"
+label = "class of worker"
+value_label = "CLASSWKR"
+
+[[datasets.variables]]
+name = "uhrsworkt"
+type = "int"
+format = "%8.0g"
+label = "hours usually worked per week at all jobs"
+value_label = "UHRSWORKT"
+
+[[datasets.variables]]
+name = "ahrsworkt"
+type = "int"
+format = "%8.0g"
+label = "hours worked last week"
+
+[[datasets.variables]]
+name = "durunemp"
+type = "int"
+format = "%8.0g"
+label = "continuous weeks unemployed"
+
+[[datasets.variables]]
+name = "whyunemp"
+type = "byte"
+format = "%8.0g"
+label = "reason for unemployment"
+value_label = "WHYUNEMP"
+
+[[datasets.variables]]
+name = "schlcoll"
+type = "byte"
+format = "%8.0g"
+label = "school or college attendance"
+value_label = "SCHLCOLL"
+
+[[datasets.variables]]
+name = "covidtelew"
+type = "byte"
+format = "%8.0g"
+label = "worked remotely for pay due to covid-19 pandemic"
+value_label = "COVIDTELEW"
+
+[[datasets.variables]]
+name = "covidunaw"
+type = "byte"
+format = "%8.0g"
+label = "unable to work due to covid-19 pandemic"
+value_label = "COVIDUNAW"
+
+[[datasets.variables]]
+name = "covidpaid"
+type = "byte"
+format = "%8.0g"
+label = "received pay for hours not worked due to the covid-19 pandemic"
+value_label = "COVIDPAID"
+
+[[datasets.variables]]
+name = "covidmed"
+type = "byte"
+format = "%8.0g"
+label = "did not get needed medical care for condition other than covid-19 due to the cov"
+value_label = "COVIDMED"
+
+[[datasets.variables]]
+name = "familyinc"
+type = "float"
+format = "%17.0g"
+label = "Family Income"
+value_label = "finc1"
+
+[[datasets.variables]]
+name = "hispanic"
+type = "float"
+format = "%12.0g"
+label = "Hispanic"
+value_label = "hispan1"
+
+[[datasets.variables]]
+name = "white"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "black"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "asian"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "otherrace"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "married"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "citizen"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "employed"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "multijobs"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lths"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "hs"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "somecoll"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "ba"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mastersplus"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "Finalp.dta"
+sha256 = "a01b12ff8ebe4fc7fe1f575e21ad40aa2ba514f459a10438bd02c1fbc4b4787e"
+size = 4561712
+release = "118"
+observations = 57243
+
+[[datasets.variables]]
+name = "statefip"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "metro"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "cpsidp"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "sex"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "nchild"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "nchlt5"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "eldch"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "yngch"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "labforce"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "classwkr"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "uhrsworkt"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "ahrsworkt"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "durunemp"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "whyunemp"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "schlcoll"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "covidtelew"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "covidunaw"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "covidpaid"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "covidmed"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "familyinc"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "hispanic"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "white"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "black"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "asian"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "otherrace"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "married"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "citizen"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "employed"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "multijobs"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "lths"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "hs"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "somecoll"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "ba"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "mastersplus"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "metro_dum1"
+type = "byte"
+format = "%8.0g"
+label = "metro==     0.0000"
+
+[[datasets.variables]]
+name = "metro_dum2"
+type = "byte"
+format = "%8.0g"
+label = "metro==     1.0000"
+
+[[datasets.variables]]
+name = "metro_dum3"
+type = "byte"
+format = "%8.0g"
+label = "metro==     2.0000"
+
+[[datasets.variables]]
+name = "metro_dum4"
+type = "byte"
+format = "%8.0g"
+label = "metro==     3.0000"
+
+[[datasets.variables]]
+name = "metro_dum5"
+type = "byte"
+format = "%8.0g"
+label = "metro==     4.0000"
+
+[[datasets.variables]]
+name = "classwkr_dum1"
+type = "byte"
+format = "%8.0g"
+label = "classwkr==     1.0000"
+
+[[datasets.variables]]
+name = "classwkr_dum2"
+type = "byte"
+format = "%8.0g"
+label = "classwkr==    22.0000"
+
+[[datasets.variables]]
+name = "classwkr_dum3"
+type = "byte"
+format = "%8.0g"
+label = "classwkr==    23.0000"
+
+[[datasets.variables]]
+name = "classwkr_dum4"
+type = "byte"
+format = "%8.0g"
+label = "classwkr==    24.0000"
+
+[[datasets.variables]]
+name = "classwkr_dum5"
+type = "byte"
+format = "%8.0g"
+label = "classwkr==    26.0000"
+
+[[datasets.variables]]
+name = "covidunaw_dum1"
+type = "byte"
+format = "%8.0g"
+label = "covidunaw==     0.0000"
+
+[[datasets.variables]]
+name = "covidunaw_dum2"
+type = "byte"
+format = "%8.0g"
+label = "covidunaw==     1.0000"
+
+[[datasets.variables]]
+name = "whyunemp_dum1"
+type = "byte"
+format = "%8.0g"
+label = "whyunemp==     1.0000"
+
+[[datasets.variables]]
+name = "whyunemp_dum2"
+type = "byte"
+format = "%8.0g"
+label = "whyunemp==     2.0000"
+
+[[datasets.variables]]
+name = "whyunemp_dum3"
+type = "byte"
+format = "%8.0g"
+label = "whyunemp==     3.0000"
+
+[[datasets.variables]]
+name = "whyunemp_dum4"
+type = "byte"
+format = "%8.0g"
+label = "whyunemp==     4.0000"
+
+[[datasets.variables]]
+name = "whyunemp_dum5"
+type = "byte"
+format = "%8.0g"
+label = "whyunemp==     5.0000"
+
+[[datasets.variables]]
+name = "whyunemp_dum6"
+type = "byte"
+format = "%8.0g"
+label = "whyunemp==     6.0000"
+
+[[datasets.variables]]
+name = "age2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "dumetro"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mettele"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "_est_modelA"
+type = "byte"
+format = "%8.0g"
+label = "esample() from estimates store"
+
+[[datasets.variables]]
+name = "_est_modelB"
+type = "byte"
+format = "%8.0g"
+label = "esample() from estimates store"
+
+[[datasets.variables]]
+name = "_est_modelC"
+type = "byte"
+format = "%8.0g"
+label = "esample() from estimates store"
+
+[[datasets.variables]]
+name = "_est_modelD"
+type = "byte"
+format = "%8.0g"
+label = "esample() from estimates store"
+
+[[scripts]]
+path = "FinalProjDo.do"
+kind = "script"
+sha256 = "ed71bd4cba789d204edb651bd621b57fbb84d998d94c872cc991ebadd6cce05a"
+outputs = [
+    "FinalProj",
+    "Finalp.dta",
+]

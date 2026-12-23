@@ -1,0 +1,365 @@
+[project]
+id = "malawi-diet-qual"
+source = "github"
+repository = "https://github.com/KateSchneider-FoodPol/MalawiDietQual_SharedMeals"
+commit = "ba6413830fc2c7cc7f318fbfecffe338a794520e"
+license = "Apache-2.0"
+
+[summary]
+file_count = 6
+total_bytes = 3768638
+do_files = 1
+dta_files = 2
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "LICENSE"
+size = 11357
+sha256 = "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+kind = "file"
+
+[[files]]
+path = "MalawiIHPS_DietQual_HH.dta"
+size = 1406928
+sha256 = "d8d09cdeb1e960ddfbdb23e58e1d36e329944651e9995993bd2ae5c0ffa46d94"
+kind = "dataset"
+
+[[files]]
+path = "MalawiIHPS_Foods+FoodComp.xlsx"
+size = 2275324
+sha256 = "dd8800f04d1031f51287b8d1473ee7264ee1609b9d4e7085af13fe6b42353181"
+kind = "file"
+
+[[files]]
+path = "MalawiIHPS_UnitConversionFactors.dta"
+size = 35175
+sha256 = "adedbb5fef1d5e2e4cf1ae24c5d56c860237341fcaf569f34174f05402e3d907"
+kind = "dataset"
+
+[[files]]
+path = "README.md"
+size = 210
+sha256 = "1356a8700ca1fea4a517ec33215bd4549a941a5d21c742d15e37424b3b4e7d50"
+kind = "file"
+
+[[files]]
+path = "Schneider et al 2020_MalawiDietQual_Replication Code.do"
+size = 39644
+sha256 = "2c8d8180e62b15dd9252c2ea83a06ce1260b326c37b4e75ca3d54947d779f410"
+kind = "script"
+
+[[datasets]]
+path = "MalawiIHPS_DietQual_HH.dta"
+sha256 = "d8d09cdeb1e960ddfbdb23e58e1d36e329944651e9995993bd2ae5c0ffa46d94"
+size = 1406928
+release = "118"
+observations = 6102
+
+[[datasets.variables]]
+name = "case_id"
+type = "double"
+format = "%10.0g"
+label = "IHS3 Baseline case_id as in IHS3 Public Data"
+
+[[datasets.variables]]
+name = "HHID"
+type = "double"
+format = "%10.0g"
+label = "Assigned Unique Serial Number for IHS3 Baseline Household"
+
+[[datasets.variables]]
+name = "y2_hhid"
+type = "str8"
+format = "%9s"
+label = "Unique Household Identification IHPS"
+
+[[datasets.variables]]
+name = "y3_hhid"
+type = "str8"
+format = "%9s"
+label = "Unique Household Identification IHS4"
+
+[[datasets.variables]]
+name = "data_round"
+type = "float"
+format = "%9.0g"
+label = "data_round"
+
+[[datasets.variables]]
+name = "pweight"
+type = "float"
+format = "%9.0g"
+label = "pweight"
+
+[[datasets.variables]]
+name = "ea_id"
+type = "long"
+format = "%10.0g"
+label = "Unique EA Identifier"
+
+[[datasets.variables]]
+name = "district"
+type = "int"
+format = "%17.0g"
+label = "DISTRICT"
+
+[[datasets.variables]]
+name = "district_name"
+type = "str17"
+format = "%17s"
+label = "district_name"
+
+[[datasets.variables]]
+name = "ta_code"
+type = "byte"
+format = "%8.0g"
+label = "TA"
+
+[[datasets.variables]]
+name = "hh_a02b"
+type = "int"
+format = "%22.0g"
+label = "DIS+TA"
+
+[[datasets.variables]]
+name = "year"
+type = "float"
+format = "%9.0g"
+label = "year"
+
+[[datasets.variables]]
+name = "hhsize"
+type = "float"
+format = "%9.0g"
+label = "Household size"
+
+[[datasets.variables]]
+name = "qx_type"
+type = "long"
+format = "%8.0g"
+label = "Sample Group (Panel A, Panel B, Cross-Sectional)"
+
+[[datasets.variables]]
+name = "date_consump_MY"
+type = "float"
+format = "%tmCCYY-NN"
+label = "date_consump_MY"
+
+[[datasets.variables]]
+name = "daysate_hh_conv"
+type = "double"
+format = "%9.0g"
+label = "Total Household Days Eaten at home out of past 7 (Max val = 7*hhsize)"
+
+[[datasets.variables]]
+name = "reside"
+type = "byte"
+format = "%8.0g"
+label = "Rural (%)"
+
+[[datasets.variables]]
+name = "stratum"
+type = "float"
+format = "%14.0g"
+label = "Baseline Stratum - Region x Urban/Rural"
+
+[[datasets.variables]]
+name = "fed_others"
+type = "long"
+format = "%8.0g"
+label = "Over the past one week (7 days), did any people that you did not list as househo"
+
+[[datasets.variables]]
+name = "region"
+type = "float"
+format = "%9.0g"
+label = "region"
+
+[[datasets.variables]]
+name = "TA_name"
+type = "str25"
+format = "%25s"
+label = "TA Name"
+
+[[datasets.variables]]
+name = "date_consump"
+type = "float"
+format = "%tdDD-NN-YY"
+label = "date_consump"
+
+[[datasets.variables]]
+name = "head_ed"
+type = "float"
+format = "%9.0g"
+label = "Head Education (Years completed)"
+
+[[datasets.variables]]
+name = "month"
+type = "float"
+format = "%9.0g"
+label = "month"
+
+[[datasets.variables]]
+name = "spouse_ed"
+type = "float"
+format = "%9.0g"
+label = "Spouse Education (Years completed)"
+
+[[datasets.variables]]
+name = "wealth"
+type = "float"
+format = "%9.0g"
+label = "Wealth (Asset index)"
+
+[[datasets.variables]]
+name = "wealth_quintile"
+type = "byte"
+format = "%15.0g"
+label = "5 quantiles of wealth"
+
+[[datasets.variables]]
+name = "education"
+type = "float"
+format = "%9.0g"
+label = "education"
+
+[[datasets.variables]]
+name = "dependency_ratio"
+type = "float"
+format = "%9.0g"
+label = "Dependency Ratio (<15 or >64 defined as dependent)"
+
+[[datasets.variables]]
+name = "fem_male_ratio"
+type = "float"
+format = "%9.0g"
+label = "Female-to-Male working age (15-64) adult ratio"
+
+[[datasets.variables]]
+name = "totalexp_food"
+type = "float"
+format = "%9.0g"
+label = "Annualized Expenditure - Food"
+
+[[datasets.variables]]
+name = "totalexp_durables"
+type = "double"
+format = "%9.0g"
+label = "(sum) annual_use_value_total"
+
+[[datasets.variables]]
+name = "totalexp_consumables"
+type = "double"
+format = "%6.0f"
+label = "Annualized Expenditure - Consumables"
+
+[[datasets.variables]]
+name = "totalexp_housing"
+type = "float"
+format = "%9.0g"
+label = "Annualized Value - Rent"
+
+[[datasets.variables]]
+name = "totalexp_utilities"
+type = "float"
+format = "%9.0g"
+label = "totalexp_utilities"
+
+[[datasets.variables]]
+name = "totalexp_health"
+type = "float"
+format = "%9.0g"
+label = "Annualized Expenditure - Health"
+
+[[datasets.variables]]
+name = "totalexp_edu"
+type = "double"
+format = "%9.0g"
+label = "Annualized Expenditure - Education"
+
+[[datasets.variables]]
+name = "totalexpenditure"
+type = "float"
+format = "%9.0g"
+label = "totalexpenditure"
+
+[[datasets.variables]]
+name = "pctfoodexp"
+type = "float"
+format = "%9.0g"
+label = "Food Spending Share of Total Expenditures"
+
+[[datasets.variables]]
+name = "dateMY"
+type = "float"
+format = "%tmCCYY-NN"
+label = "Date (Month-Year)"
+
+[[datasets]]
+path = "MalawiIHPS_UnitConversionFactors.dta"
+sha256 = "adedbb5fef1d5e2e4cf1ae24c5d56c860237341fcaf569f34174f05402e3d907"
+size = 35175
+release = "118"
+observations = 1326
+
+[[datasets.variables]]
+name = "hh_g02"
+type = "int"
+format = "%10.0g"
+label = "hh_g02"
+
+[[datasets.variables]]
+name = "unit"
+type = "str3"
+format = "%9s"
+label = "unit"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "kg_convwt0"
+type = "double"
+format = "%14.2f"
+label = "0 kg_convwt"
+
+[[datasets.variables]]
+name = "kg_convwt1"
+type = "double"
+format = "%14.2f"
+label = "1 kg_convwt"
+
+[[scripts]]
+path = "Schneider et al 2020_MalawiDietQual_Replication Code.do"
+kind = "script"
+sha256 = "2c8d8180e62b15dd9252c2ea83a06ce1260b326c37b4e75ca3d54947d779f410"
+inputs = [
+    "MalawiIHPS_DietQual_PID",
+    "MalawiIHPS_DietQual_FoodHHExp",
+    "MalawiIHPS_DietQual_HH",
+    "HHNeeds_IndivLevel",
+    "MalawiIHPS_DietQual_Nut_PID",
+    "MalawiIHPS_DietQual_FoodNUT_HHExp",
+]
+outputs = [
+    "Table 1.rtf",
+    "Table 2",
+    "Table 3",
+    "Table 4a",
+    "Table 4b",
+    "Fig 3A.png",
+    "Fig 3B.png",
+    "Fig 4A.png",
+    "Fig 4B.png",
+    "Fig 4A_topbottom RURAL only.png",
+    "Fig 4A_expquint.png",
+    "Fig 4A_expquint topbottom only.png",
+    "Supp Table A",
+    "Supp Table B",
+    "Supp Table C",
+]

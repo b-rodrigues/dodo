@@ -1,0 +1,763 @@
+[project]
+id = "ncd-policy-implementation"
+source = "github"
+repository = "https://github.com/drlukeallen/NCD-Policy-Implementation"
+commit = "11f077bd67c2cef751a4e1a2613a18ab52bd210c"
+license = "CC-BY-4.0"
+
+[summary]
+file_count = 9
+total_bytes = 486799
+do_files = 1
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "2015_dataset.csv"
+size = 21424
+sha256 = "ed9358b0ab1c289ee87d29008f6a3b1121b955373ae346d00abf2a15e355870c"
+kind = "file"
+
+[[files]]
+path = "2017_dataset.csv"
+size = 21918
+sha256 = "2838e715b0ad4dbe41495cd0acf0183a86bbca4ee220b8295ba43e06dc7b4ae9"
+kind = "file"
+
+[[files]]
+path = "2020_dataset.csv"
+size = 21848
+sha256 = "78b3d9bf924808324e6f991a32c7394b5ab427fc5ca2cca35023b8b2ca4db543"
+kind = "file"
+
+[[files]]
+path = "CITATION.cff"
+size = 957
+sha256 = "0b16a477dd4e667795133cf91bf32992184b6aa90a1748e0c6f0ee8bf1a6f216"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 18746
+sha256 = "bcb3712707b0586488d153e4d5f0aed53f7b8de6f3b679ce4afd8fdc89a159f0"
+kind = "file"
+
+[[files]]
+path = "NCD_imp_rcode.txt"
+size = 8368
+sha256 = "d83074f3a51dc7e1728f242207794fb4fc6b7a1fa70a57c8d1de9c980662906a"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2604
+sha256 = "dc05fe2991f086a997c40c08ed004fc4dabb104889b266c1b84607a0967385c1"
+kind = "file"
+
+[[files]]
+path = "ncd_imp_code.do"
+size = 32502
+sha256 = "18303d9a105563356eecca31bda8b27127e7c0f6faca5774ad7694276cf86995"
+kind = "script"
+
+[[files]]
+path = "ncd_imp_data.dta"
+size = 358432
+sha256 = "622a2f5f7cbe948da5f4224015ee80678e9fd1abf141a404274cbc8707354e14"
+kind = "dataset"
+
+[[datasets]]
+path = "ncd_imp_data.dta"
+sha256 = "622a2f5f7cbe948da5f4224015ee80678e9fd1abf141a404274cbc8707354e14"
+size = 358432
+release = "118"
+observations = 582
+
+[[datasets.variables]]
+name = "country"
+type = "str32"
+format = "%32s"
+
+[[datasets.variables]]
+name = "iso3"
+type = "str3"
+format = "%9s"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "location_id"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "target"
+type = "float"
+format = "%9.0g"
+label = "National NCD targets"
+
+[[datasets.variables]]
+name = "mortality_data"
+type = "float"
+format = "%9.0g"
+label = "Mortality data"
+
+[[datasets.variables]]
+name = "risk_factor_surveys"
+type = "float"
+format = "%9.0g"
+label = "Risk factor surveys"
+
+[[datasets.variables]]
+name = "plan"
+type = "float"
+format = "%9.0g"
+label = "National action plan"
+
+[[datasets.variables]]
+name = "tob_tax"
+type = "float"
+format = "%9.0g"
+label = "Tobacco tax"
+
+[[datasets.variables]]
+name = "smoke_free"
+type = "float"
+format = "%9.0g"
+label = "Smoke-free places"
+
+[[datasets.variables]]
+name = "graphic_warnings"
+type = "float"
+format = "%9.0g"
+label = "Graphic warnings"
+
+[[datasets.variables]]
+name = "tob_advert"
+type = "float"
+format = "%9.0g"
+label = "Tobacco advertising bans"
+
+[[datasets.variables]]
+name = "alc_sales"
+type = "float"
+format = "%9.0g"
+label = "Alcohol sale restrictions"
+
+[[datasets.variables]]
+name = "alc_advert"
+type = "float"
+format = "%9.0g"
+label = "Alcohol advertising bans"
+
+[[datasets.variables]]
+name = "alc_tax"
+type = "float"
+format = "%9.0g"
+label = "Alcohol tax"
+
+[[datasets.variables]]
+name = "salt"
+type = "float"
+format = "%9.0g"
+label = "Salt policies"
+
+[[datasets.variables]]
+name = "fat"
+type = "float"
+format = "%9.0g"
+label = "Fat policies"
+
+[[datasets.variables]]
+name = "child_food_market"
+type = "byte"
+format = "%8.0g"
+label = "Child food marketing"
+
+[[datasets.variables]]
+name = "milk_code"
+type = "float"
+format = "%9.0g"
+label = "Breast milk code"
+
+[[datasets.variables]]
+name = "phys_mass_media"
+type = "float"
+format = "%9.0g"
+label = "Physical activity mass media"
+
+[[datasets.variables]]
+name = "clinical_guide"
+type = "float"
+format = "%9.0g"
+label = "Clinical guidelines"
+
+[[datasets.variables]]
+name = "cardio_therapies"
+type = "float"
+format = "%9.0g"
+label = "Cardiovascular therapies"
+
+[[datasets.variables]]
+name = "total_imp"
+type = "float"
+format = "%9.0g"
+label = "Total implementation"
+
+[[datasets.variables]]
+name = "comm_imp"
+type = "float"
+format = "%9.0g"
+label = "Commerical implementation"
+
+[[datasets.variables]]
+name = "paper_policies"
+type = "float"
+format = "%9.0g"
+label = "Target, plan, surveys, mortality data"
+
+[[datasets.variables]]
+name = "risk_policies"
+type = "float"
+format = "%9.0g"
+label = "non-paper excl guidelines & therapies"
+
+[[datasets.variables]]
+name = "no_imp"
+type = "byte"
+format = "%8.0g"
+label = "Number of non-implementations"
+
+[[datasets.variables]]
+name = "tob_imp_total"
+type = "float"
+format = "%9.0g"
+label = "Tobacco policies"
+
+[[datasets.variables]]
+name = "alc_imp_total"
+type = "float"
+format = "%9.0g"
+label = "Alcohol policies"
+
+[[datasets.variables]]
+name = "ldi_pc_2015"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "fedu_yrs_pc_1519"
+type = "float"
+format = "%8.0g"
+label = "Female educational attainment ages 15-19 in 2015"
+
+[[datasets.variables]]
+name = "mx_warterror_10years"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "risk_target_ncds_2015"
+type = "float"
+format = "%8.0g"
+label = "Risk of premature death from target NCDs in 2015"
+
+[[datasets.variables]]
+name = "ghe_gdp_2015_ghe"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "uhc_index_2015"
+type = "float"
+format = "%8.0g"
+label = "UHC index of service coverage in 2015"
+
+[[datasets.variables]]
+name = "ncd_burden_who_2015"
+type = "float"
+format = "%9.0g"
+label = "Percentage of deaths from NCDs in 2015"
+
+[[datasets.variables]]
+name = "who_country_code"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "who_country_name"
+type = "str38"
+format = "%38s"
+
+[[datasets.variables]]
+name = "alcohol_consumption"
+type = "float"
+format = "%8.0g"
+label = "Alcohol consumption per capita (ages 15+) in 2016"
+
+[[datasets.variables]]
+name = "smoking_prevalence"
+type = "float"
+format = "%8.0g"
+label = "Smoking prevalence total (ages 15+) in 2016"
+
+[[datasets.variables]]
+name = "hypertension_average"
+type = "float"
+format = "%8.0g"
+label = "Hypertension prevalence for adults in 2015"
+
+[[datasets.variables]]
+name = "obese_average"
+type = "float"
+format = "%8.0g"
+label = "Prevalence of BMI >30 for adults in 2016"
+
+[[datasets.variables]]
+name = "mean_bmi_average"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "obese_child_average"
+type = "float"
+format = "%8.0g"
+label = "Prevalence of BMI >30 for children"
+
+[[datasets.variables]]
+name = "pop65_pct_wb"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "oilres_regav_2015"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "un_country_code"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "urban_un"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "median_age_un_2015"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "cpi_indexaa"
+type = "float"
+format = "%8.0g"
+label = "Corporate Permeation Index in 2015"
+
+[[datasets.variables]]
+name = "tax_gdp_hf"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "elf1"
+type = "float"
+format = "%8.0g"
+label = "Ethno-linguistic fractionalization"
+
+[[datasets.variables]]
+name = "muslim00"
+type = "float"
+format = "%8.0g"
+label = "Proportion of population Muslim in 2000"
+
+[[datasets.variables]]
+name = "dist_coast"
+type = "float"
+format = "%8.0g"
+label = "Distance to ice-free coast"
+
+[[datasets.variables]]
+name = "cont_africa"
+type = "byte"
+format = "%8.0g"
+label = "Africa"
+
+[[datasets.variables]]
+name = "cont_asia"
+type = "byte"
+format = "%8.0g"
+label = "Asia"
+
+[[datasets.variables]]
+name = "cont_europe"
+type = "byte"
+format = "%8.0g"
+label = "Europe"
+
+[[datasets.variables]]
+name = "cont_oceania"
+type = "byte"
+format = "%8.0g"
+label = "Oceania"
+
+[[datasets.variables]]
+name = "cont_north_america"
+type = "byte"
+format = "%8.0g"
+label = "North America"
+
+[[datasets.variables]]
+name = "cont_south_america"
+type = "byte"
+format = "%8.0g"
+label = "South America"
+
+[[datasets.variables]]
+name = "legor_gbr"
+type = "byte"
+format = "%8.0g"
+label = "British legal origin"
+
+[[datasets.variables]]
+name = "legor_fra"
+type = "byte"
+format = "%8.0g"
+label = "French legal origin"
+
+[[datasets.variables]]
+name = "legor_soc"
+type = "byte"
+format = "%8.0g"
+label = "Socialist legal origin"
+
+[[datasets.variables]]
+name = "legor_deu"
+type = "byte"
+format = "%8.0g"
+label = "German legal origin"
+
+[[datasets.variables]]
+name = "legor_sca"
+type = "byte"
+format = "%8.0g"
+label = "Scandinavian legal origin"
+
+[[datasets.variables]]
+name = "v2x_mpi"
+type = "float"
+format = "%8.0g"
+label = "Multiplicative Polyarchy Index"
+
+[[datasets.variables]]
+name = "v2x_corr"
+type = "float"
+format = "%8.0g"
+label = "Political Corruption Index"
+
+[[datasets.variables]]
+name = "ln_ldi_pc_2015"
+type = "float"
+format = "%9.0g"
+label = "GDP per capita in 2015 (ln)"
+
+[[datasets.variables]]
+name = "ln_urban_un"
+type = "float"
+format = "%8.0g"
+label = "Urban population (%) (ln)"
+
+[[datasets.variables]]
+name = "ln_ghe_gdp_2015_ghe"
+type = "float"
+format = "%9.0g"
+label = "Domestic government health expenditure (% of GDP) in 2015 (ln)"
+
+[[datasets.variables]]
+name = "ln_mx_warterror_10yr"
+type = "float"
+format = "%9.0g"
+label = "Mean war mortality in 2015 (ln)"
+
+[[datasets.variables]]
+name = "ln_tax_gdp_hf"
+type = "float"
+format = "%9.0g"
+label = "Tax revenue (% GDP) (ln)"
+
+[[datasets.variables]]
+name = "ln_pop65_pct_wb"
+type = "float"
+format = "%9.0g"
+label = "Population aged 65+ (%) (ln)"
+
+[[datasets.variables]]
+name = "ln_oilres_regav_2015"
+type = "float"
+format = "%9.0g"
+label = "Regional oil reserve in 2015 (ln)"
+
+[[datasets.variables]]
+name = "cpi_indexaa_rescale"
+type = "float"
+format = "%8.0g"
+label = "CPI rescaled with min value as 0"
+
+[[datasets.variables]]
+name = "country1"
+type = "long"
+format = "%8.0g"
+value_label = "country1"
+
+[[datasets.variables]]
+name = "yr1"
+type = "byte"
+format = "%8.0g"
+label = "year==  2015.0000"
+
+[[datasets.variables]]
+name = "yr2"
+type = "byte"
+format = "%8.0g"
+label = "year==  2017.0000"
+
+[[datasets.variables]]
+name = "yr3"
+type = "byte"
+format = "%8.0g"
+label = "year==  2019.0000"
+
+[[datasets.variables]]
+name = "transparencyindex"
+type = "float"
+format = "%8.0g"
+label = "HRV Transparency Index in 2010"
+
+[[datasets.variables]]
+name = "sids"
+type = "byte"
+format = "%8.0g"
+label = "Small island developing states (UN SDG)"
+
+[[datasets.variables]]
+name = "dd_2015"
+type = "byte"
+format = "%8.0g"
+label = "Democracy-Dictatorship Index for 2015"
+
+[[datasets.variables]]
+name = "dd_mode_201519"
+type = "byte"
+format = "%8.0g"
+label = "Democracy-Dictatorship Index (mode for 2015-2019)"
+
+[[datasets.variables]]
+name = "missing_points"
+type = "byte"
+format = "%8.0g"
+label = "Missing implementation data"
+
+[[datasets.variables]]
+name = "ba_all_label_iso3"
+type = "str3"
+format = "%9s"
+label = "ba plot labels for all policies"
+
+[[datasets.variables]]
+name = "ba_comm_label_iso3"
+type = "str3"
+format = "%9s"
+label = "ba plot labels for comm policies"
+
+[[datasets.variables]]
+name = "gdppc_2005_int_ihme"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "ln_gdppc_2005_int_ihme"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "ictd_taxrev_inclsc_2015"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "ictd_taxrev_exclsc_2015"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "uhc_scaindex_2015"
+type = "float"
+format = "%8.0g"
+label = "UHC components: Service capacity & access in 2015"
+
+[[datasets.variables]]
+name = "prop_imp_wtmm"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "target_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "mortality_data_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "risk_factor_surveys_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "plan_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "tob_tax_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "smoke_free_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "graphic_warnings_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "tob_advert_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "alc_sales_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "alc_advert_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "alc_tax_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "salt_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "fat_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "child_food_market_ms"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "milk_code_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "phys_mass_media_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "clinical_guide_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "cardio_therapies_ms"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "prop_nomiss"
+type = "float"
+format = "%9.0g"
+label = "Implementation as proportion of reported policies"
+
+[[datasets.variables]]
+name = "prop_imp"
+type = "float"
+format = "%9.0g"
+label = "proportion of all w/ zero for missing"
+
+[[datasets.variables]]
+name = "prop_avg"
+type = "float"
+format = "%9.0g"
+label = "Average of proportion reported & proportion for all"
+
+[[datasets.variables]]
+name = "c_pol"
+type = "float"
+format = "%8.0g"
+label = "Corporate political influence"
+
+[[datasets.variables]]
+name = "c_pol_rescale"
+type = "float"
+format = "%8.0g"
+label = "c_pol rescaled with min value as zero"
+
+[[datasets.variables]]
+name = "v2eldonate"
+type = "float"
+format = "%8.0g"
+label = "Disclosure of campaign donations"
+
+[[datasets.variables]]
+name = "ba_all_label_ctry"
+type = "str13"
+format = "%13s"
+
+[[datasets.variables]]
+name = "ba_comm_label_ctry"
+type = "str13"
+format = "%13s"
+
+[[scripts]]
+path = "ncd_imp_code.do"
+kind = "script"
+sha256 = "18303d9a105563356eecca31bda8b27127e7c0f6faca5774ad7694276cf86995"
+inputs = ["ncd_imp_panel.dta"]
+outputs = [
+    "figure_total_imp.pdf",
+    "figure_nonimp.pdf",
+    "baplot_2019.pdf",
+]
+packages = [
+    "center",
+    "coefplot",
+    "estout",
+    "wyoung",
+    "concord",
+    "rhausman",
+]

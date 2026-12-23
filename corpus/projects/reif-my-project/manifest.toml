@@ -1,0 +1,679 @@
+[project]
+id = "reif-my-project"
+source = "github"
+repository = "https://github.com/reifjulian/my-project"
+commit = "f9a37072760f6c5afce2628ebe99d7b5e3c0f45e"
+license = "MIT"
+
+[summary]
+file_count = 51
+total_bytes = 932166
+do_files = 7
+dta_files = 4
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 7
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 59
+sha256 = "4bc668b88fc390d5aae4eca3ddba10bfb142ab6601d9c12f182b1d2ec7371ef4"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1068
+sha256 = "957111b15e178a0b3deda07669da34cc85db339fdeae6931b0fe4f5f36e5744b"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1494
+sha256 = "a485088a8fe08482a57cae8ed213a02cab4885fe1aea94020ff2a205f1449908"
+kind = "file"
+
+[[files]]
+path = "analysis/LICENSE.txt"
+size = 15591
+sha256 = "a4d2f825928a69ae7fcd1fa4aac6db48b26feda32d33a431ac6b98edffed1bc9"
+kind = "file"
+
+[[files]]
+path = "analysis/README.docx"
+size = 28306
+sha256 = "eb8f7b34851892646677c2b526f9a23002187c0b3413d2f4fd9b22e9c494fff9"
+kind = "file"
+
+[[files]]
+path = "analysis/README.pdf"
+size = 151139
+sha256 = "82582f4a08accca315dce00bca53fc8ceb24aa1809f15b4438b46b7de3bf2aad"
+kind = "file"
+
+[[files]]
+path = "analysis/data/README.md"
+size = 192
+sha256 = "f2ec164df668a5733e2f8581c6ffa178982dba0bef7049bf4385a52024841f1b"
+kind = "file"
+
+[[files]]
+path = "analysis/data/auto.csv"
+size = 4761
+sha256 = "1c642630d1850a0375ba98c2de7f444d16253d5a5e49a693de088d9abd0853d6"
+kind = "file"
+
+[[files]]
+path = "analysis/processed/auto.dta"
+size = 18705
+sha256 = "4baa52e153e182dda33299349475eb0e443164be787994a9c8a6dc167edb17b3"
+kind = "dataset"
+
+[[files]]
+path = "analysis/processed/intermediate/auto_uncleaned.dta"
+size = 11565
+sha256 = "ea70056b26103a35ecbf3c4af79bfd7d756334f2dfd4876daee2e9bc24b519fa"
+kind = "dataset"
+
+[[files]]
+path = "analysis/results/figures/price_histogram.pdf"
+size = 56622
+sha256 = "9afc40d07ec461d7b69587b9caff012c2b842f4c858ff8cc0fd9932f18059230"
+kind = "file"
+
+[[files]]
+path = "analysis/results/intermediate/my_lm_regressions.dta"
+size = 8495
+sha256 = "18fb371f1bb2021663a53397d55f685c08e3857b1578fe4618275f4f180b0b5e"
+kind = "dataset"
+
+[[files]]
+path = "analysis/results/intermediate/my_regressions.dta"
+size = 7415
+sha256 = "c3b6a23212b42d92b7800c18add94cc12d9f2ae8fc50b7d58b72a7176802ecf8"
+kind = "dataset"
+
+[[files]]
+path = "analysis/results/tables/my_regressions.pdf"
+size = 67239
+sha256 = "81a98e964ad1ab76518cc7606ef550625f23fa9f586c2df87b44a6fe6158cbba"
+kind = "file"
+
+[[files]]
+path = "analysis/results/tables/my_regressions.tex"
+size = 1460
+sha256 = "8b18e0c0dc06153901a7683501dab7a89782bf430e128c3351ae58a8c9b47f91"
+kind = "file"
+
+[[files]]
+path = "analysis/results/tables/my_regressions_with_r.pdf"
+size = 65454
+sha256 = "c9549985ff9b7f8b815079b05c1a711566807951d2e4742d591126f04577aaa7"
+kind = "file"
+
+[[files]]
+path = "analysis/results/tables/my_regressions_with_r.tex"
+size = 1709
+sha256 = "6a4b111984115cceee647edeae697c462f3ead675da378c5686fef4f87044fdb"
+kind = "file"
+
+[[files]]
+path = "analysis/results/tables/my_summary_stats.pdf"
+size = 31082
+sha256 = "157175d83163098cfbc935eb819a5d88ed9f66b000338b940927ac2804476d7d"
+kind = "file"
+
+[[files]]
+path = "analysis/results/tables/my_summary_stats.tex"
+size = 873
+sha256 = "10c04408320434386946548b91cc54b48914062c1c2967142fdfe403ab99a4be"
+kind = "file"
+
+[[files]]
+path = "analysis/run.do"
+size = 2050
+sha256 = "3b452b83d05bd0b1e81b826c004389496657ec5f3e2d6b8f08be4c781a399dd7"
+kind = "script"
+
+[[files]]
+path = "analysis/scripts/1_process_raw_data.do"
+size = 404
+sha256 = "de995399682248e580c5b7693e6674efaa3b23072d09283504d454335f6bb665"
+kind = "script"
+
+[[files]]
+path = "analysis/scripts/2_clean_data.do"
+size = 631
+sha256 = "51ddeedea39311bbbe86b2e056fae0363a890b1a4dd484099119ae03b02f1a5c"
+kind = "script"
+
+[[files]]
+path = "analysis/scripts/3_regressions.do"
+size = 1064
+sha256 = "35533cb9a8cf188e00bf3f937f87bf9477d31a0c12c00c05c503d898181750fa"
+kind = "script"
+
+[[files]]
+path = "analysis/scripts/4_make_tables_figures.do"
+size = 5319
+sha256 = "9d765e68f5a6b1772e5d5e255afd7a90b0126b185685f31cc5d7b0ce6077317f"
+kind = "script"
+
+[[files]]
+path = "analysis/scripts/_install_stata_packages.do"
+size = 955
+sha256 = "c6e135cab3b05960dadca8e433b12ecf9503c939d8ade5ebc8210373eee2362f"
+kind = "script"
+
+[[files]]
+path = "analysis/scripts/libraries/stata/a/appendfile.ado"
+size = 625
+sha256 = "8f66b24cc14b4350868bbf3770d8d47effb6695435932934259686246bf069b4"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/libraries/stata/a/appendfile.hlp"
+size = 553
+sha256 = "0aff477fd2b2756b11a6a6ed83434bdc7992293729fc88da1f258b7c6a9c54ea"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/libraries/stata/backup.trk"
+size = 6698
+sha256 = "3d85ce1b673f610a9a8ef74e3d572af8318c84e094771118124556f75534f985"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/libraries/stata/i/ingap.ado"
+size = 9936
+sha256 = "96e6af66a9228e95b43568f364d8354bc22f32e924e6f914dd44a337c3a49f72"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/libraries/stata/i/ingap.sthlp"
+size = 17712
+sha256 = "6d5a6c556bdddfdc9beee262d86a50159954739e9646a9a570cb912461862449"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/libraries/stata/r/regsave.ado"
+size = 18644
+sha256 = "d1bf6509e10084eed0e2c26452761ac6033b37821ea7e9da9ceb062c7f0053f8"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/libraries/stata/r/regsave.hlp"
+size = 13027
+sha256 = "7caa97254d28455d2a363e2441673b3547a068745982921d36249676f94d0028"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/libraries/stata/r/regsave_tbl.ado"
+size = 16448
+sha256 = "25c5ace49e90ef84eba85d9340ab73cb60effd97b369142bd7ac50e1f4260c9c"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/libraries/stata/r/regsave_tbl.hlp"
+size = 2000
+sha256 = "cac6fe29280e9e011bbad96be00798156e09ace23f74469f9f73303253b56fda"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/libraries/stata/r/rscript.ado"
+size = 15156
+sha256 = "9c7fc473d72e79e7902c45ac2f5d08ca7aa389555eda3280f27bc990d281dc8a"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/libraries/stata/r/rscript.sthlp"
+size = 3709
+sha256 = "4deeed8741d112ea6f742dcf45a21e87049eafbbdb00f02ef6ada0cbace55d02"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/libraries/stata/stata.trk"
+size = 6969
+sha256 = "d1045f2861e54f7470e6ad257d32f883980cef14f26bb3b79f4e593765bc465b"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/libraries/stata/t/texsave.ado"
+size = 21153
+sha256 = "e3ac140e8da8999609e2c7f452ef060f145ea183dcf98c2867dc401e44a88843"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/libraries/stata/t/texsave.sthlp"
+size = 15411
+sha256 = "58273571ce82118a733130cea1e52d16cd2ca46a10746de7c7243377621b5e44"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/logs/2024.07.15_14.41.27.log.txt"
+size = 27755
+sha256 = "893ada956fb09e77f583f9ed512de069d469b74cca9999841ddc61f747a9861c"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/programs/_config.do"
+size = 1754
+sha256 = "909165498eec7951c5be6787f7afa6c0e58d78d428265e39e0d5d4bdcc4e6d44"
+kind = "script"
+
+[[files]]
+path = "analysis/scripts/programs/_install_R_packages.R"
+size = 2010
+sha256 = "ae6eab1fde4d931b6768ed65a180c4b8260d84ff76f3a41bc13844fafda0d689"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/programs/clean_vars.ado"
+size = 436
+sha256 = "a23d0d8bc69d24eead69b0e5ce87c801e725e710f8a90ce8a64462dc79375b6c"
+kind = "file"
+
+[[files]]
+path = "analysis/scripts/programs/regressions.R"
+size = 2038
+sha256 = "8cc0d08ad1cbc0420185737737429c9198d5df239a51195748673818c06e1dc3"
+kind = "file"
+
+[[files]]
+path = "paper/figures/price_histogram.pdf"
+size = 56622
+sha256 = "9afc40d07ec461d7b69587b9caff012c2b842f4c858ff8cc0fd9932f18059230"
+kind = "file"
+
+[[files]]
+path = "paper/my_paper.pdf"
+size = 202320
+sha256 = "8e2ca8141922606e7fec7df5ae28d2252e05dca1053e2977091491cd6c68e57a"
+kind = "file"
+
+[[files]]
+path = "paper/my_paper.tex"
+size = 3430
+sha256 = "c2dc083b2ef9c1f365fb2b00eacc624ceeea21f0f1a1cc8d66c304bd445b4529"
+kind = "file"
+
+[[files]]
+path = "paper/tables/my_regressions.tex"
+size = 1460
+sha256 = "8b18e0c0dc06153901a7683501dab7a89782bf430e128c3351ae58a8c9b47f91"
+kind = "file"
+
+[[files]]
+path = "paper/tables/my_regressions_with_r.tex"
+size = 1709
+sha256 = "6a4b111984115cceee647edeae697c462f3ead675da378c5686fef4f87044fdb"
+kind = "file"
+
+[[files]]
+path = "paper/tables/my_summary_stats.tex"
+size = 873
+sha256 = "10c04408320434386946548b91cc54b48914062c1c2967142fdfe403ab99a4be"
+kind = "file"
+
+[[datasets]]
+path = "analysis/processed/auto.dta"
+sha256 = "4baa52e153e182dda33299349475eb0e443164be787994a9c8a6dc167edb17b3"
+size = 18705
+release = "118"
+observations = 74
+
+[[datasets.variables]]
+name = "make"
+type = "str17"
+format = "%17s"
+
+[[datasets.variables]]
+name = "price"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "mpg"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "rep78"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "headroom"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "trunk"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "weight"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "length"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "turn"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "displacement"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gear_ratio"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "foreign"
+type = "str8"
+format = "%9s"
+
+[[datasets.variables]]
+name = "imp_price"
+type = "byte"
+format = "%9.0g"
+label = "Imputed value for price"
+
+[[datasets.variables]]
+name = "imp_mpg"
+type = "byte"
+format = "%9.0g"
+label = "Imputed value for mpg"
+
+[[datasets.variables]]
+name = "imp_rep78"
+type = "byte"
+format = "%9.0g"
+label = "Imputed value for rep78"
+
+[[datasets.variables]]
+name = "imp_headroom"
+type = "byte"
+format = "%9.0g"
+label = "Imputed value for headroom"
+
+[[datasets.variables]]
+name = "imp_trunk"
+type = "byte"
+format = "%9.0g"
+label = "Imputed value for trunk"
+
+[[datasets.variables]]
+name = "imp_weight"
+type = "byte"
+format = "%9.0g"
+label = "Imputed value for weight"
+
+[[datasets.variables]]
+name = "imp_length"
+type = "byte"
+format = "%9.0g"
+label = "Imputed value for length"
+
+[[datasets.variables]]
+name = "imp_turn"
+type = "byte"
+format = "%9.0g"
+label = "Imputed value for turn"
+
+[[datasets.variables]]
+name = "imp_displacement"
+type = "byte"
+format = "%9.0g"
+label = "Imputed value for displacement"
+
+[[datasets.variables]]
+name = "imp_gear_ratio"
+type = "byte"
+format = "%9.0g"
+label = "Imputed value for gear_ratio"
+
+[[datasets]]
+path = "analysis/processed/intermediate/auto_uncleaned.dta"
+sha256 = "ea70056b26103a35ecbf3c4af79bfd7d756334f2dfd4876daee2e9bc24b519fa"
+size = 11565
+release = "118"
+observations = 74
+
+[[datasets.variables]]
+name = "make"
+type = "str17"
+format = "%17s"
+
+[[datasets.variables]]
+name = "price"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "mpg"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "rep78"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "headroom"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "trunk"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "weight"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "length"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "turn"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "displacement"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gear_ratio"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "foreign"
+type = "str8"
+format = "%9s"
+
+[[datasets]]
+path = "analysis/results/intermediate/my_lm_regressions.dta"
+sha256 = "18fb371f1bb2021663a53397d55f685c08e3857b1578fe4618275f4f180b0b5e"
+size = 8495
+release = "118"
+observations = 10
+
+[[datasets.variables]]
+name = "term"
+type = "str11"
+format = "%-9s"
+
+[[datasets.variables]]
+name = "estimate"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "std_error"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "statistic"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "p_value"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "conf_low"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "conf_high"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "df"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "outcome"
+type = "str5"
+format = "%-9s"
+
+[[datasets.variables]]
+name = "origin"
+type = "str8"
+format = "%-9s"
+
+[[datasets.variables]]
+name = "rhs"
+type = "str10"
+format = "%-9s"
+
+[[datasets]]
+path = "analysis/results/intermediate/my_regressions.dta"
+sha256 = "c3b6a23212b42d92b7800c18add94cc12d9f2ae8fc50b7d58b72a7176802ecf8"
+size = 7415
+release = "118"
+observations = 10
+
+[[datasets.variables]]
+name = "var"
+type = "str6"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "tstat"
+type = "float"
+format = "%9.0g"
+label = "t-statistic"
+
+[[datasets.variables]]
+name = "pval"
+type = "float"
+format = "%9.0g"
+label = "Two-tailed p-value"
+
+[[datasets.variables]]
+name = "N"
+type = "byte"
+format = "%10.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "r2"
+type = "float"
+format = "%9.0g"
+label = "R-squared"
+
+[[datasets.variables]]
+name = "_id"
+type = "byte"
+format = "%9.0g"
+label = "Regression ID number"
+
+[[datasets.variables]]
+name = "rhs"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "origin"
+type = "str8"
+format = "%9s"
+
+[[scripts]]
+path = "analysis/run.do"
+kind = "script"
+sha256 = "3b452b83d05bd0b1e81b826c004389496657ec5f3e2d6b8f08be4c781a399dd7"
+
+[[scripts]]
+path = "analysis/scripts/1_process_raw_data.do"
+kind = "script"
+sha256 = "de995399682248e580c5b7693e6674efaa3b23072d09283504d454335f6bb665"
+
+[[scripts]]
+path = "analysis/scripts/2_clean_data.do"
+kind = "script"
+sha256 = "51ddeedea39311bbbe86b2e056fae0363a890b1a4dd484099119ae03b02f1a5c"
+
+[[scripts]]
+path = "analysis/scripts/3_regressions.do"
+kind = "script"
+sha256 = "35533cb9a8cf188e00bf3f937f87bf9477d31a0c12c00c05c503d898181750fa"
+
+[[scripts]]
+path = "analysis/scripts/4_make_tables_figures.do"
+kind = "script"
+sha256 = "9d765e68f5a6b1772e5d5e255afd7a90b0126b185685f31cc5d7b0ce6077317f"
+
+[[scripts]]
+path = "analysis/scripts/_install_stata_packages.do"
+kind = "script"
+sha256 = "c6e135cab3b05960dadca8e433b12ecf9503c939d8ade5ebc8210373eee2362f"
+packages = ["`p'"]
+
+[[scripts]]
+path = "analysis/scripts/programs/_config.do"
+kind = "script"
+sha256 = "909165498eec7951c5be6787f7afa6c0e58d78d428265e39e0d5d4bdcc4e6d44"

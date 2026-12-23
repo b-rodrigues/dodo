@@ -1,0 +1,834 @@
+datasets = []
+
+[project]
+id = "stata-omnibus-packt"
+source = "github"
+repository = "https://github.com/PacktPublishing/The-STATA-OMNIBUS-Regression-and-Modelling-with-STATA"
+commit = "824664e4c911a16eeb90bf9ab66c1ac848cda231"
+license = "MIT"
+
+[summary]
+file_count = 112
+total_bytes = 451712
+do_files = 27
+dta_files = 0
+smcl_files = 0
+markup_do_files = 1
+executable_scripts = 26
+input_output_scripts = 0
+
+[[files]]
+path = "LICENSE"
+size = 1062
+sha256 = "937cd422a26027ec3046841b3dde311ddc353ed7a2ff3d724ba400c44cf6ea04"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 134
+sha256 = "4380e1d1c7d54a9d5a91c9196053f729b9e3a1827941e45c554f847eaccf75f5"
+kind = "file"
+
+[[files]]
+path = "Section 10 Linear/11 dofile.do"
+size = 635
+sha256 = "0d675c32dd0194af028867be59fd4b0e975c1d88fb9c3907cb277c4404bc88ac"
+kind = "script"
+
+[[files]]
+path = "Section 10 Linear/7 dofile.do"
+size = 451
+sha256 = "0f0c9e6a16f6963a9cd8c01eec86602635c50d37a8c38eea31c573a7fb513fdf"
+kind = "script"
+
+[[files]]
+path = "Section 10 Linear/8 code.do"
+size = 1280
+sha256 = "5435b407702605dd468ca0b85e1ed5b64182984c152639f6ddccc21e4bd49441"
+kind = "script"
+
+[[files]]
+path = "Section 10 Linear/mixed.do"
+size = 1062
+sha256 = "2be3cd8ea9450623448105d14accda2057c9ee78373cf7b245067e5f953a17f1"
+kind = "script"
+
+[[files]]
+path = "Section 12 Fractional/proportions dofile.do"
+size = 1474
+sha256 = "39944a4c8180121403da4afbf8926bae4312885718dc52e444c7fe2a8f04718a"
+kind = "script"
+
+[[files]]
+path = "Section 17 Difference/7 dofile.do"
+size = 515
+sha256 = "b6e4d2aba29a1f97d299611f352dd01bdd5d6e8a13fa1c9f4df7123cabba166c"
+kind = "script"
+
+[[files]]
+path = "Section 17 Difference/8 dofile.do"
+size = 1615
+sha256 = "fe8ff7d775c3b9a3311f5d48c15908617214aed6cfa81852286c3ee8f019dee8"
+kind = "script"
+
+[[files]]
+path = "Section 17 Difference/9 dofile.do"
+size = 1869
+sha256 = "fc7a4c4dcfad1936bec2516a9e36e8d845b6ddd2b5eb56e431ad2caf4a003af4"
+kind = "script"
+
+[[files]]
+path = "Section 17 Difference/cardkrueger1994.xls"
+size = 123392
+sha256 = "0e80e483897731ee00015c4b74b7afbc51899b88766316edb38ac8bb19a2d05c"
+kind = "file"
+
+[[files]]
+path = "Section 18 Instrumental Variable/session 1.do"
+size = 784
+sha256 = "1349ada6c483e0464f59c5874b349fa2c80f789c5754049ad1a11ce0dc5922ba"
+kind = "script"
+
+[[files]]
+path = "Section 18 Instrumental Variable/session 2.do"
+size = 998
+sha256 = "8f4886bc7464ca06f9a93412599bbe79c4fcda6a07429225064a47376ef62e16"
+kind = "script"
+
+[[files]]
+path = "Section 18 Instrumental Variable/session 3.do"
+size = 1135
+sha256 = "5a653bcacf7ba4e36bcd4468986ecfe415ab7112cf5a6ec9a2b5c07dfeff9dc7"
+kind = "script"
+
+[[files]]
+path = "Section 18 Instrumental Variable/session 4.do"
+size = 915
+sha256 = "2ce1efa2585139fc7d6215d1ea7bc170af67b09c80d593ae9e5d3aa3f60f609b"
+kind = "script"
+
+[[files]]
+path = "Section 19 Epidemiological/session 1.do"
+size = 851
+sha256 = "23a56c085ff8251499566e6942eb039b7cb2d8dd377ba9f546688135683f37ca"
+kind = "script"
+
+[[files]]
+path = "Section 19 Epidemiological/session 2.do"
+size = 772
+sha256 = "c861857c9ab1b9d9016a063d2251e2e206d4478676b07fdb6af69f674f393be7"
+kind = "script"
+
+[[files]]
+path = "Section 19 Epidemiological/session 3.do"
+size = 404
+sha256 = "b0b22e5aa6518976affa34481d62d559aa047779ce14c939f4e1c3e86ac48fb6"
+kind = "script"
+
+[[files]]
+path = "Section 19 Epidemiological/session 4.do"
+size = 361
+sha256 = "e7c6583b41ced10451fdb4898d4e09f529cf1fb6f86148645d84943543ae88e2"
+kind = "script"
+
+[[files]]
+path = "Section 19 Epidemiological/session 5.do"
+size = 374
+sha256 = "22b4491d36334f30c84fde4edf544369af5f64bb4ebdaf581d0c0840f264f7fb"
+kind = "script"
+
+[[files]]
+path = "Section 20 Power/power 1.do"
+size = 860
+sha256 = "e3b33564fa91a7c9e64ff03eaa17d3935518ccb1089b081014e53cfd5ff99bbb"
+kind = "script"
+
+[[files]]
+path = "Section 20 Power/power 2.do"
+size = 608
+sha256 = "9cc0a67ef0f64644ee4b92ee44ebb9e0218abd06e8baca9705b9d2927ce23311"
+kind = "script"
+
+[[files]]
+path = "Section 20 Power/power 3.do"
+size = 841
+sha256 = "837fa6d385f6bf91c25c21e8641dba574cd384fa9ed53bed882f5d094d95b8a7"
+kind = "script"
+
+[[files]]
+path = "Section 21 Matrix/session 1.do"
+size = 1037
+sha256 = "a9dee8111baf436f2187bd17091404a29acd2947866095cab3b47d3f781d012d"
+kind = "script"
+
+[[files]]
+path = "Section 21 Matrix/session 2.do"
+size = 683
+sha256 = "175ce6a4a14535fd49815187c52acde3e9b8b7d1db4d6f5f60b9868103cb5f90"
+kind = "script"
+
+[[files]]
+path = "Section 21 Matrix/session 3.do"
+size = 551
+sha256 = "9ee1d04c1a9cc2275399f8a86945982fb8fc075f1a435e77d802e21cca74d22c"
+kind = "script"
+
+[[files]]
+path = "Section 21 Matrix/session 4.do"
+size = 1204
+sha256 = "8d3fc423bcdf4e27dd19e070e21eadda26107f169ebf810b6d2343fafee491ca"
+kind = "script"
+
+[[files]]
+path = "Section 7 Manipulating/14 dofile.do"
+size = 847
+sha256 = "290707a87fa16060d3e8082ff28424debcbd1250a54f90d5353becbd6c4b89f9"
+kind = "script"
+
+[[files]]
+path = "Section 8 Graphing/14 dofile.do"
+size = 911
+sha256 = "e82e64987c365f54bfb0e2244274b9cdacf2297c39905ec971de2e78390f91c6"
+kind = "smcl_template"
+
+[[files]]
+path = "Section 8 Graphing/15 dofile.do"
+size = 1026
+sha256 = "aede73ac2b9057ab8575f3271ea351be0d767644e296ced423cc31cc0d3d7a8a"
+kind = "script"
+
+[[files]]
+path = "Section10/code10_1.txt"
+size = 311
+sha256 = "fd510279476b1cad877a06958215ac08eabc28083ec941fbf95c86059ee0ad4f"
+kind = "file"
+
+[[files]]
+path = "Section10/code10_2.txt"
+size = 617
+sha256 = "f7dd07b37bbd89370f130580f24563a68cf0399731bf9912f9dcfe490036e6c1"
+kind = "file"
+
+[[files]]
+path = "Section10/code10_3.txt"
+size = 713
+sha256 = "58b059959882438e7a8adb2f25c387fdfde8cc5f772db68187464e3070b0243e"
+kind = "file"
+
+[[files]]
+path = "Section10/code10_4.txt"
+size = 786
+sha256 = "aa4bc183ad3a599dc8803b2e5795fa0401eafaa30b9e391faccad0e940ab083c"
+kind = "file"
+
+[[files]]
+path = "Section10/code10_5.txt"
+size = 493
+sha256 = "0b799ed22f00c258faedce59d0e840e005d59ad624e2f7d90ed3f6a32a34efe4"
+kind = "file"
+
+[[files]]
+path = "Section10/code10_6.txt"
+size = 726
+sha256 = "58a9bb8f166c68b12fe58ec817818700b7a90d8d013acdddd93e70e93ce5b384"
+kind = "file"
+
+[[files]]
+path = "Section11/code11_1.txt"
+size = 410
+sha256 = "fb329dd39b2651729d231f20c9477c943c0244b825052a14756e9b1a1baeb2f8"
+kind = "file"
+
+[[files]]
+path = "Section11/code11_2.txt"
+size = 634
+sha256 = "bb8f650008b9e4fe428187cb0d7ef4a52958920b0b001175e9c21f5459cb43a7"
+kind = "file"
+
+[[files]]
+path = "Section11/code11_3.txt"
+size = 870
+sha256 = "7cedff2ea55007d897d43ee5df4b2760504ef7b1c5b12fbf7c42ff18b9298106"
+kind = "file"
+
+[[files]]
+path = "Section12/code12_1.txt"
+size = 535
+sha256 = "f83d06005edfdccfb715f45019e96e458dab28ff53f75425e2fc60f36eecc8d7"
+kind = "file"
+
+[[files]]
+path = "Section12/code12_2.txt"
+size = 727
+sha256 = "93cef742c4b3af19025180a3a66d905c58a9102b34b92e0c98524c7676f9d243"
+kind = "file"
+
+[[files]]
+path = "Section12/code12_3.txt"
+size = 798
+sha256 = "98f7dab26a29fc6b0aea16482e51f027c4d9bf26b59b9795b97b8aea466d96c2"
+kind = "file"
+
+[[files]]
+path = "Section12/code12_4.txt"
+size = 506
+sha256 = "f94ef1f4daf332aae38f0664a51bec304843dbb4c17937144a2f6ea6285b1e2e"
+kind = "file"
+
+[[files]]
+path = "Section13/code13_1.txt"
+size = 466
+sha256 = "efd4cf9c08c375db333862f133ccc5a0719ca72e35374e8684dfcdaf4825d405"
+kind = "file"
+
+[[files]]
+path = "Section13/code13_2.txt"
+size = 577
+sha256 = "700adbefd51d88b0a0008f7d2f8926d216725412416e914455b58d8925ee22de"
+kind = "file"
+
+[[files]]
+path = "Section13/code13_3.txt"
+size = 310
+sha256 = "2e52978144bab256f7949945c05a73479dda160265ef5b00b7cc9af832c12f61"
+kind = "file"
+
+[[files]]
+path = "Section13/code13_4.txt"
+size = 637
+sha256 = "24b52589241080e677503f0add41c434051bc312e4d2aea430c8929c58f21420"
+kind = "file"
+
+[[files]]
+path = "Section13/code13_5.txt"
+size = 819
+sha256 = "d4144681d85f0c6919adb129fe5f34cb7b293ae44e64ca36e2edae0cb3239a8f"
+kind = "file"
+
+[[files]]
+path = "Section13/sheet13_2.csv"
+size = 108050
+sha256 = "914a64dc06238dcac39605b55c31446f974cce0224aedec11233982b5f21c9a6"
+kind = "file"
+
+[[files]]
+path = "Section14/code14_1.txt"
+size = 419
+sha256 = "9fe90993068f323490a449ff0132a05716e0bb3751c8db4ae3d85dcf09994071"
+kind = "file"
+
+[[files]]
+path = "Section14/code14_2.txt"
+size = 335
+sha256 = "b804411765f03a6fc8c36afb7d94456369756ed6e1de5c90fcdd98d90563ed16"
+kind = "file"
+
+[[files]]
+path = "Section14/code14_3.txt"
+size = 751
+sha256 = "2a7740b67b80d58bef5ff3337fdad4cb5c556f6692df7228c00a53e20c332651"
+kind = "file"
+
+[[files]]
+path = "Section14/code14_4.txt"
+size = 659
+sha256 = "72e4bdb8b1f5fadee98f7fcb4644cc96c79569d8124355c3e0d7b7d889e36113"
+kind = "file"
+
+[[files]]
+path = "Section14/code14_5.txt"
+size = 485
+sha256 = "52aaf0d93ad2e6d67a09e4c5a6c15b56acdd5673f2797777ad16cd5f7aade8ff"
+kind = "file"
+
+[[files]]
+path = "Section14/code14_6.txt"
+size = 593
+sha256 = "9cc043b9d26a4d3486653109953f9fdc613feff9028d6eb752bc93f1662ad507"
+kind = "file"
+
+[[files]]
+path = "Section14/sheet14_2.csv"
+size = 1675
+sha256 = "3cdfbdec193f640edb761433a64b1b54cf9581c9fc73926bc012f221912fb48c"
+kind = "file"
+
+[[files]]
+path = "Section15/code15_1.txt"
+size = 268
+sha256 = "050cd397b8f06732a069f9a9b67a516af6ca217c241ca01384e506d20f44f195"
+kind = "file"
+
+[[files]]
+path = "Section15/code15_2.txt"
+size = 205
+sha256 = "3b82ad7b1508517e629f536cc7175767522773056dc12cbadaeb2605f21fca13"
+kind = "file"
+
+[[files]]
+path = "Section15/code15_3.txt"
+size = 637
+sha256 = "b00cb4d49f13d4406fd22b7d85779266a2b05c9d8c77b7999a84c6d86cd1eeb4"
+kind = "file"
+
+[[files]]
+path = "Section15/code15_4.txt"
+size = 405
+sha256 = "43f40bf6a7f83f463c950a51842e86816117432071eda5ef26a385a00a079e37"
+kind = "file"
+
+[[files]]
+path = "Section15/code15_5.txt"
+size = 289
+sha256 = "b99735ac05d1b849b5aa2b29b7fefa3cf53b97d3a830b9bbf2df7f700d79de2c"
+kind = "file"
+
+[[files]]
+path = "Section15/code15_6.txt"
+size = 595
+sha256 = "3fba97b06cb7b3303736d7965d1f4e86f82343df0868d899d556e0e3633a2ee9"
+kind = "file"
+
+[[files]]
+path = "Section2/code2_26.txt"
+size = 1129
+sha256 = "7388c07e71cbe08663b751cb5202e03f2cb0a9124a3066a039f789ebe6832415"
+kind = "file"
+
+[[files]]
+path = "Section3/code3_22.txt"
+size = 1120
+sha256 = "8783440e6af82fa99a7397d61a3194d4f1a33f5dd08a3afeb8cb882b0882dec4"
+kind = "file"
+
+[[files]]
+path = "Section4/code4_10.txt"
+size = 723
+sha256 = "527097c02c7175f961c3ef0ef61d2df91553100e1496d53496ff384d0c7ff9c0"
+kind = "file"
+
+[[files]]
+path = "Section4/code4_12.txt"
+size = 964
+sha256 = "912410a2c59ede1103cd4155e8fc2e50fef405f71361e4d6f2a7bdce5ffca110"
+kind = "file"
+
+[[files]]
+path = "Section4/code4_14.txt"
+size = 1523
+sha256 = "029fa9ace92ced67a91eb7ae923b29337d53b4fd778690bf569c1b2490a94221"
+kind = "file"
+
+[[files]]
+path = "Section4/code4_4.txt"
+size = 329
+sha256 = "89b73614bbb08b0a546670a44c9f901c18c1478557f36c69f50dd637bbecf1e3"
+kind = "file"
+
+[[files]]
+path = "Section4/code4_6.txt"
+size = 740
+sha256 = "948de15b60147a1e33987bbee84e2268a63ef33459bded5639beb6a8b2d6209d"
+kind = "file"
+
+[[files]]
+path = "Section4/code4_8.txt"
+size = 634
+sha256 = "f6ec2f8f563c368f4ac39c1e9cb42b78c57e4dad37e383fed8b1afd76764c9d5"
+kind = "file"
+
+[[files]]
+path = "Section4/sheet4_4.csv"
+size = 146314
+sha256 = "0ef1ccf918f5ea29a329f4d32c6d06c486c1b2ec1e7b0c93364a6d96a0470e7b"
+kind = "file"
+
+[[files]]
+path = "Section5/code5_1.txt"
+size = 1523
+sha256 = "029fa9ace92ced67a91eb7ae923b29337d53b4fd778690bf569c1b2490a94221"
+kind = "file"
+
+[[files]]
+path = "Section5/code5_2.txt"
+size = 469
+sha256 = "2580bcb3ed62969544b7a74a20c46a27065c553d6fd13cc027600a046f10cbee"
+kind = "file"
+
+[[files]]
+path = "Section5/code5_3.txt"
+size = 403
+sha256 = "b5cbafcb3bd7a30807bc1c67d44ba1e8759af21364cb5bef3d532355eb47284f"
+kind = "file"
+
+[[files]]
+path = "Section5/code5_6.txt"
+size = 381
+sha256 = "a63d9c520f40414675d3f6d3f595b5977a99485efbcec26d60f89a77c692be4b"
+kind = "file"
+
+[[files]]
+path = "Section6/code6_1.txt"
+size = 523
+sha256 = "d9583eeb337932c617f9ed89a7c6ac59a14d0511c3bd34e405829a0e06c8c4fd"
+kind = "file"
+
+[[files]]
+path = "Section6/code6_2.txt"
+size = 214
+sha256 = "e2a133a45fd14e1630cb6070e56b24e270dcbceadcb99f3da7ea8d2ea0ae25b8"
+kind = "file"
+
+[[files]]
+path = "Section6/code6_3.txt"
+size = 369
+sha256 = "bc0444e87b1bcac96a2b4d4f39b5a677a82d88b7cdf8e98e6c22d5d83c379cbf"
+kind = "file"
+
+[[files]]
+path = "Section6/code6_4.txt"
+size = 780
+sha256 = "c679b757fbf4547e8c1f3c619483b349946d49cb1a5a2fbea8c8d66a811d5b75"
+kind = "file"
+
+[[files]]
+path = "Section6/code6_5.txt"
+size = 469
+sha256 = "0a7a9d1ae273402126d78224fe1869b817519474370c788af04f959b6c3937c4"
+kind = "file"
+
+[[files]]
+path = "Section6/code6_6.txt"
+size = 251
+sha256 = "e5f73f05834f244b50f90ad96bea888b4a4ef1e20c536c128eb805804a2e2a3e"
+kind = "file"
+
+[[files]]
+path = "Section6/code6_7.txt"
+size = 447
+sha256 = "7e957b534a966c1ad04575107b3d509cf78ef3d8015fd66e5a589910e0ca4b0a"
+kind = "file"
+
+[[files]]
+path = "Section7/code7_1.txt"
+size = 498
+sha256 = "389e99cf6294b224d73eb4ceb3fe71466eaede73e20c63a62c228b08369d2732"
+kind = "file"
+
+[[files]]
+path = "Section7/code7_10.txt"
+size = 507
+sha256 = "e85d91dd9e578a11129f3eebaa8976f636f7b7ded8e3e718f2a6d020b4ad7051"
+kind = "file"
+
+[[files]]
+path = "Section7/code7_11.txt"
+size = 432
+sha256 = "4cfaadf8c9d9767733fd9d045ea5063b341bc797c18ba43bfc46c582b7dd8466"
+kind = "file"
+
+[[files]]
+path = "Section7/code7_12.txt"
+size = 105
+sha256 = "eeb2bc3c6dd6b0aef9e434b5bc8483d9fed385f6a8dbb4676ee0dec9da601fa6"
+kind = "file"
+
+[[files]]
+path = "Section7/code7_13.txt"
+size = 647
+sha256 = "6e484b2936642d572ee1098efa0a29a8b8c19f7fb8d10895c9834cd5d2317135"
+kind = "file"
+
+[[files]]
+path = "Section7/code7_2.txt"
+size = 603
+sha256 = "b4917cf655e883acad0329b43049e91a1376ca5766d0a9853db24218ee2d989c"
+kind = "file"
+
+[[files]]
+path = "Section7/code7_3.txt"
+size = 825
+sha256 = "41f218cc49cef841948fe333515bb0f92f33d4766de8166ff810ad66d712d175"
+kind = "file"
+
+[[files]]
+path = "Section7/code7_4.txt"
+size = 425
+sha256 = "4e57b0857ce4dbea2b0c54be11b686ef1d99d5ff853bcec343c7ae2065814260"
+kind = "file"
+
+[[files]]
+path = "Section7/code7_5.txt"
+size = 782
+sha256 = "a5d47395a39afaa5f398ac727ad4055434b49e17af8cd4062588e49f060df5df"
+kind = "file"
+
+[[files]]
+path = "Section7/code7_6.txt"
+size = 334
+sha256 = "f1092ac25291988a6aae5b9a9ab0647e276f0f5ce2345a631011f70e69cf4b33"
+kind = "file"
+
+[[files]]
+path = "Section7/code7_7.txt"
+size = 391
+sha256 = "8fdb15e993d3e935b57a017873d6234a65196a6f0c979532eaff2bc7f7262921"
+kind = "file"
+
+[[files]]
+path = "Section7/code7_8.txt"
+size = 669
+sha256 = "5e6f750bf14bf73aba5ab1dd3318a3d1a210659531f792b7e88b5cbc54ebe7e4"
+kind = "file"
+
+[[files]]
+path = "Section7/code7_9.txt"
+size = 376
+sha256 = "fc24fd18e7c244f438ccf4ed2a2afc70af623236ff2ddfb3f0d29e4e1e64c707"
+kind = "file"
+
+[[files]]
+path = "Section8/code8_1.txt"
+size = 455
+sha256 = "2ef7b4fe124896ad1d4dddadb0de1c5d43aa6da26701109738c661ca585065b8"
+kind = "file"
+
+[[files]]
+path = "Section8/code8_10.txt"
+size = 414
+sha256 = "ac90859cca3c1d1be2d836b4511d1a9b9873f5f78a4aee366d94d0ac05b3aa94"
+kind = "file"
+
+[[files]]
+path = "Section8/code8_11.txt"
+size = 547
+sha256 = "66be10ffa9cfe2d795f758b2390ef792abc4e1a6dbc41943e80f2a4ac2ade2ce"
+kind = "file"
+
+[[files]]
+path = "Section8/code8_12.txt"
+size = 1292
+sha256 = "16d087b395c1bc4336ef849bc01033127b3b2ca69da36fb0fab932b64d038dc3"
+kind = "file"
+
+[[files]]
+path = "Section8/code8_13.txt"
+size = 575
+sha256 = "8f64864150e666c2554f23a6c8f0aed503438f21631382e5c70ce6194805df89"
+kind = "file"
+
+[[files]]
+path = "Section8/code8_2.txt"
+size = 725
+sha256 = "8c72f34128537c224d9f087522561399c315d004b68d656fb2e664e98fe24483"
+kind = "file"
+
+[[files]]
+path = "Section8/code8_3.txt"
+size = 640
+sha256 = "d26ff135e30d66d2907d2ba1c26aacf53d593acd540a364b51b9b2fd7b5c6927"
+kind = "file"
+
+[[files]]
+path = "Section8/code8_4.txt"
+size = 509
+sha256 = "42c9537b149f3af1fadde72527f3b7d236ca12fc9df92c787083613c714b1b45"
+kind = "file"
+
+[[files]]
+path = "Section8/code8_5.txt"
+size = 572
+sha256 = "0154b54e6748e245c4f82904d5ddea40f013c3de0226a5670b480fe5a8c6c241"
+kind = "file"
+
+[[files]]
+path = "Section8/code8_6.txt"
+size = 551
+sha256 = "805e955776e3fde4734d3d41ffdc4be3803c2bbadf88c9fa4d490fa38e89dd28"
+kind = "file"
+
+[[files]]
+path = "Section8/code8_7.txt"
+size = 819
+sha256 = "c339b1e78ef3cf53bdf64c5efaaf5300448c16c01fa2a71753ae957ca241255d"
+kind = "file"
+
+[[files]]
+path = "Section8/code8_8.txt"
+size = 344
+sha256 = "f76421c6b178a07171704e06e3fdf614e4d9150d4668c8480da3c63c6393ff3a"
+kind = "file"
+
+[[files]]
+path = "Section8/code8_9.txt"
+size = 1154
+sha256 = "f7995590b48b61de64119bbe229e4b697a45fe14592da1efc5afaba7bdac808a"
+kind = "file"
+
+[[files]]
+path = "Section9/code9_1.txt"
+size = 709
+sha256 = "e01f84dba1d08ce0b1c1cf1094476937ce1d67aa30e7c22e6f19b8bdadc22050"
+kind = "file"
+
+[[files]]
+path = "Section9/code9_2.txt"
+size = 583
+sha256 = "449f1a812396bc0e78164011f71b67551e243f16ede5082d52cd40ba184a905b"
+kind = "file"
+
+[[files]]
+path = "Section9/code9_3.txt"
+size = 650
+sha256 = "462eb83078b2fe5eb65379976d6cacb42ebdccc1d0b3a9d8779a9ca9d2506337"
+kind = "file"
+
+[[files]]
+path = "Section9/code9_4.txt"
+size = 322
+sha256 = "f8a300c2b1fcc9d48ffd54c5664a818c225bebdf3a7fac98a6440e6e38368203"
+kind = "file"
+
+[[scripts]]
+path = "Section 10 Linear/11 dofile.do"
+kind = "script"
+sha256 = "0d675c32dd0194af028867be59fd4b0e975c1d88fb9c3907cb277c4404bc88ac"
+inputs = ["oaxaca.dta"]
+packages = ['"http://www.stata-journal.com/software/sj8-4/st0151.pkg"']
+
+[[scripts]]
+path = "Section 10 Linear/7 dofile.do"
+kind = "script"
+sha256 = "0f0c9e6a16f6963a9cd8c01eec86602635c50d37a8c38eea31c573a7fb513fdf"
+packages = ['"http://fmwww.bc.edu/RePEc/bocode/s/std_beta.pkg"']
+
+[[scripts]]
+path = "Section 10 Linear/8 code.do"
+kind = "script"
+sha256 = "5435b407702605dd468ca0b85e1ed5b64182984c152639f6ddccc21e4bd49441"
+packages = ['"http://www.stata-journal.com/software/sj15-1/gr0059_1.pkg"']
+
+[[scripts]]
+path = "Section 10 Linear/mixed.do"
+kind = "script"
+sha256 = "2be3cd8ea9450623448105d14accda2057c9ee78373cf7b245067e5f953a17f1"
+
+[[scripts]]
+path = "Section 12 Fractional/proportions dofile.do"
+kind = "script"
+sha256 = "39944a4c8180121403da4afbf8926bae4312885718dc52e444c7fe2a8f04718a"
+packages = ['"http://fmwww.bc.edu/RePEc/bocode/z/zoib.pkg"']
+
+[[scripts]]
+path = "Section 17 Difference/7 dofile.do"
+kind = "script"
+sha256 = "b6e4d2aba29a1f97d299611f352dd01bdd5d6e8a13fa1c9f4df7123cabba166c"
+inputs = ["cardkrueger1994.dta"]
+
+[[scripts]]
+path = "Section 17 Difference/8 dofile.do"
+kind = "script"
+sha256 = "fe8ff7d775c3b9a3311f5d48c15908617214aed6cfa81852286c3ee8f019dee8"
+
+[[scripts]]
+path = "Section 17 Difference/9 dofile.do"
+kind = "script"
+sha256 = "fc7a4c4dcfad1936bec2516a9e36e8d845b6ddd2b5eb56e431ad2caf4a003af4"
+
+[[scripts]]
+path = "Section 18 Instrumental Variable/session 1.do"
+kind = "script"
+sha256 = "1349ada6c483e0464f59c5874b349fa2c80f789c5754049ad1a11ce0dc5922ba"
+
+[[scripts]]
+path = "Section 18 Instrumental Variable/session 2.do"
+kind = "script"
+sha256 = "8f4886bc7464ca06f9a93412599bbe79c4fcda6a07429225064a47376ef62e16"
+
+[[scripts]]
+path = "Section 18 Instrumental Variable/session 3.do"
+kind = "script"
+sha256 = "5a653bcacf7ba4e36bcd4468986ecfe415ab7112cf5a6ec9a2b5c07dfeff9dc7"
+
+[[scripts]]
+path = "Section 18 Instrumental Variable/session 4.do"
+kind = "script"
+sha256 = "2ce1efa2585139fc7d6215d1ea7bc170af67b09c80d593ae9e5d3aa3f60f609b"
+
+[[scripts]]
+path = "Section 19 Epidemiological/session 1.do"
+kind = "script"
+sha256 = "23a56c085ff8251499566e6942eb039b7cb2d8dd377ba9f546688135683f37ca"
+
+[[scripts]]
+path = "Section 19 Epidemiological/session 2.do"
+kind = "script"
+sha256 = "c861857c9ab1b9d9016a063d2251e2e206d4478676b07fdb6af69f674f393be7"
+inputs = ["neonatal.dta"]
+
+[[scripts]]
+path = "Section 19 Epidemiological/session 3.do"
+kind = "script"
+sha256 = "b0b22e5aa6518976affa34481d62d559aa047779ce14c939f4e1c3e86ac48fb6"
+inputs = ["lbw1"]
+
+[[scripts]]
+path = "Section 19 Epidemiological/session 4.do"
+kind = "script"
+sha256 = "e7c6583b41ced10451fdb4898d4e09f529cf1fb6f86148645d84943543ae88e2"
+inputs = ["esoph.dta"]
+
+[[scripts]]
+path = "Section 19 Epidemiological/session 5.do"
+kind = "script"
+sha256 = "22b4491d36334f30c84fde4edf544369af5f64bb4ebdaf581d0c0840f264f7fb"
+
+[[scripts]]
+path = "Section 20 Power/power 1.do"
+kind = "script"
+sha256 = "e3b33564fa91a7c9e64ff03eaa17d3935518ccb1089b081014e53cfd5ff99bbb"
+
+[[scripts]]
+path = "Section 20 Power/power 2.do"
+kind = "script"
+sha256 = "9cc0a67ef0f64644ee4b92ee44ebb9e0218abd06e8baca9705b9d2927ce23311"
+
+[[scripts]]
+path = "Section 20 Power/power 3.do"
+kind = "script"
+sha256 = "837fa6d385f6bf91c25c21e8641dba574cd384fa9ed53bed882f5d094d95b8a7"
+
+[[scripts]]
+path = "Section 21 Matrix/session 1.do"
+kind = "script"
+sha256 = "a9dee8111baf436f2187bd17091404a29acd2947866095cab3b47d3f781d012d"
+
+[[scripts]]
+path = "Section 21 Matrix/session 2.do"
+kind = "script"
+sha256 = "175ce6a4a14535fd49815187c52acde3e9b8b7d1db4d6f5f60b9868103cb5f90"
+
+[[scripts]]
+path = "Section 21 Matrix/session 3.do"
+kind = "script"
+sha256 = "9ee1d04c1a9cc2275399f8a86945982fb8fc075f1a435e77d802e21cca74d22c"
+
+[[scripts]]
+path = "Section 21 Matrix/session 4.do"
+kind = "script"
+sha256 = "8d3fc423bcdf4e27dd19e070e21eadda26107f169ebf810b6d2343fafee491ca"
+
+[[scripts]]
+path = "Section 7 Manipulating/14 dofile.do"
+kind = "script"
+sha256 = "290707a87fa16060d3e8082ff28424debcbd1250a54f90d5353becbd6c4b89f9"
+
+[[scripts]]
+path = "Section 8 Graphing/14 dofile.do"
+kind = "smcl_template"
+sha256 = "e82e64987c365f54bfb0e2244274b9cdacf2297c39905ec971de2e78390f91c6"
+
+[[scripts]]
+path = "Section 8 Graphing/15 dofile.do"
+kind = "script"
+sha256 = "aede73ac2b9057ab8575f3271ea351be0d767644e296ced423cc31cc0d3d7a8a"

@@ -68,6 +68,9 @@ pub fn exec_mata_lines(lines: &[String], ctx: &mut MataContext<'_>) -> Result<()
             continue;
         }
         let lower = line.to_ascii_lowercase();
+        if lower.starts_with("mata ") {
+            continue;
+        }
         if skip_fn_depth > 0 || awaiting_fn_brace {
             for ch in line.chars() {
                 if ch == '{' {

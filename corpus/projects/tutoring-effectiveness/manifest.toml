@@ -1,0 +1,60 @@
+datasets = []
+
+[project]
+id = "tutoring-effectiveness"
+source = "github"
+repository = "https://github.com/quemeb/Tutoring-Effectiveness-Study-Deidentified-Data-and-Analysis-Code"
+commit = "428a11a11114edd75306edd25e7471b43185949d"
+license = "Apache-2.0"
+
+[summary]
+file_count = 6
+total_bytes = 177961
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "LICENSE"
+size = 11357
+sha256 = "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+kind = "file"
+
+[[files]]
+path = "Q12_passing_3monthsprior.csv"
+size = 69683
+sha256 = "f10f2d8188f4df8c30b342c423392554416317479208828f52c618bf9cbadb42"
+kind = "file"
+
+[[files]]
+path = "Q1_passing_3monthsprior.csv"
+size = 39306
+sha256 = "8ee63fa027cdb362c526d611fab0ec5709c46f608eb9047c973972a714e7cba8"
+kind = "file"
+
+[[files]]
+path = "Q2_passing_3monthsprior.csv"
+size = 54506
+sha256 = "3be144a0cbd47e924b924add53fe04aecc9c8b45f9b59f5b08b1162e9a92b4dc"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 562
+sha256 = "af941b99730d2e3153c4e08ffec425b9674baf4c46b44fda000a9982f701f533"
+kind = "file"
+
+[[files]]
+path = "Statistical Analysis.do"
+size = 2547
+sha256 = "b73f9f12240b5bc8d5431d6a44507903f2a0d392446e73711bdee00d6d1e6b73"
+kind = "script"
+
+[[scripts]]
+path = "Statistical Analysis.do"
+kind = "script"
+sha256 = "b73f9f12240b5bc8d5431d6a44507903f2a0d392446e73711bdee00d6d1e6b73"
+inputs = ["delimited"]

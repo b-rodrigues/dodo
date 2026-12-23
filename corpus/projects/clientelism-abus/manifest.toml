@@ -1,0 +1,534 @@
+[project]
+id = "clientelism-abus"
+source = "github"
+repository = "https://github.com/murabus/clientelism_data"
+commit = "3a2920f3d223f784a34ac49b9565745db26497ab"
+license = "GPL-3.0"
+
+[summary]
+file_count = 7
+total_bytes = 5889413
+do_files = 1
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 508
+sha256 = "6fcbd4e75288dd69c3f753394649b8c20eafda5c049749e523b9f24e26ac3619"
+kind = "file"
+
+[[files]]
+path = "abus_clientelism.do"
+size = 16555
+sha256 = "0b18b0ae13ad70af457e18eacba354e720d5b74c1041b0cd2352c781cc922588"
+kind = "script"
+
+[[files]]
+path = "abus_clientelism_codebook_1.0.pdf"
+size = 42764
+sha256 = "851880d1817ede6379bc90b6505e646a318cbee40fcc7ae75239897639ccf5f5"
+kind = "file"
+
+[[files]]
+path = "abus_clientelism_dataset1.0.csv"
+size = 3240102
+sha256 = "d198b4b0d872af53e99aeaeaa70d2ad30aed83a3bbb2b50944a88d03b5efc0aa"
+kind = "file"
+
+[[files]]
+path = "abus_clientelism_dataset1.0.dta"
+size = 1143285
+sha256 = "0fc03b32682a2f9cec98c55c56b0046d2b8f93bc948c1d25a39b768ceb37d4d6"
+kind = "dataset"
+
+[[files]]
+path = "abus_clientelism_dataset1.0.rdata"
+size = 1411050
+sha256 = "9ee2d8ed21b6456d1bf712205d50294f4c61cf00bc2bb5f971c5f67ba08c40c0"
+kind = "file"
+
+[[datasets]]
+path = "abus_clientelism_dataset1.0.dta"
+sha256 = "0fc03b32682a2f9cec98c55c56b0046d2b8f93bc948c1d25a39b768ceb37d4d6"
+size = 1143285
+release = "118"
+observations = 6137
+dataset_label = "Dataset compiled by Murat Abus."
+
+[[datasets.variables]]
+name = "ID"
+type = "int"
+format = "%10.0g"
+label = "ID"
+
+[[datasets.variables]]
+name = "Wave"
+type = "str6"
+format = "%9s"
+label = "Wave of Konda Barometer"
+
+[[datasets.variables]]
+name = "Wavedummy"
+type = "float"
+format = "%17.0g"
+label = "Dummy variable for the survey wave"
+value_label = "wave"
+
+[[datasets.variables]]
+name = "province"
+type = "float"
+format = "%9.0g"
+label = "Province"
+
+[[datasets.variables]]
+name = "district"
+type = "str17"
+format = "%17s"
+label = "District"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%19.0g"
+label = "Region"
+value_label = "region"
+
+[[datasets.variables]]
+name = "resarea"
+type = "byte"
+format = "%12.0g"
+label = "Residential Area"
+value_label = "resarea"
+
+[[datasets.variables]]
+name = "resarearural"
+type = "float"
+format = "%9.0g"
+label = "Rural residence"
+value_label = "resarearural"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%10.0g"
+label = "Female"
+value_label = "gender"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%10.0g"
+label = "Age"
+
+[[datasets.variables]]
+name = "agegroup"
+type = "byte"
+format = "%11.0g"
+label = "Age (grouped)"
+value_label = "agegroup"
+
+[[datasets.variables]]
+name = "educstat"
+type = "byte"
+format = "%24.0g"
+label = "Educational Status"
+value_label = "educstat"
+
+[[datasets.variables]]
+name = "educstatgroup"
+type = "byte"
+format = "%17.0g"
+label = "Educational status "
+value_label = "educstatgroup"
+
+[[datasets.variables]]
+name = "hhsize"
+type = "byte"
+format = "%10.0g"
+label = "Household Size"
+
+[[datasets.variables]]
+name = "hhsizegroup"
+type = "byte"
+format = "%19.0g"
+label = "Household Size (grouped)"
+value_label = "hhsizegroup"
+
+[[datasets.variables]]
+name = "lifestyle"
+type = "byte"
+format = "%24.0g"
+label = "Lifestyle Clusters"
+value_label = "lifestyle"
+
+[[datasets.variables]]
+name = "voteintparty"
+type = "byte"
+format = "%13.0g"
+label = "Voting Intention In Case of Election Today"
+value_label = "voteintparty"
+
+[[datasets.variables]]
+name = "voteintakp"
+type = "float"
+format = "%9.0g"
+label = "Vote Intention AKP Dummy"
+value_label = "votedummy"
+
+[[datasets.variables]]
+name = "turnout"
+type = "float"
+format = "%9.0g"
+label = "Voter turnout dummy variable"
+value_label = "votedummy"
+
+[[datasets.variables]]
+name = "vote2015"
+type = "byte"
+format = "%21.0g"
+label = "Vote in 1 Nov 2015 Election"
+value_label = "vote2015"
+
+[[datasets.variables]]
+name = "vote2015akp"
+type = "float"
+format = "%9.0g"
+label = "AKP partisan"
+value_label = "votedummy"
+
+[[datasets.variables]]
+name = "turnout2015"
+type = "float"
+format = "%9.0g"
+label = "Voter turnout 2015 dummy variable"
+value_label = "votedummy"
+
+[[datasets.variables]]
+name = "workstat"
+type = "byte"
+format = "%34.0g"
+label = "Work Status"
+value_label = "workstat"
+
+[[datasets.variables]]
+name = "unemployed"
+type = "byte"
+format = "%8.0g"
+label = "Unemployed"
+
+[[datasets.variables]]
+name = "selfprosper"
+type = "byte"
+format = "%12.0g"
+label = "Self-evaluation of prosperity"
+value_label = "selfplacement"
+
+[[datasets.variables]]
+name = "socialsupport"
+type = "float"
+format = "%9.0g"
+label = "Whether R receives social support"
+value_label = "socialsupport"
+
+[[datasets.variables]]
+name = "supchildeduc"
+type = "byte"
+format = "%10.0g"
+label = "Support - Child / Education"
+value_label = "socialsupport"
+
+[[datasets.variables]]
+name = "suphealth"
+type = "byte"
+format = "%10.0g"
+label = "Support - Conditional Healthcare"
+value_label = "socialsupport"
+
+[[datasets.variables]]
+name = "suppreg"
+type = "byte"
+format = "%10.0g"
+label = "Support - Pregnancy"
+value_label = "socialsupport"
+
+[[datasets.variables]]
+name = "supsenior"
+type = "byte"
+format = "%10.0g"
+label = "Support - Senior Salary"
+value_label = "socialsupport"
+
+[[datasets.variables]]
+name = "supwidow"
+type = "byte"
+format = "%10.0g"
+label = "Support - Widow Salary"
+value_label = "socialsupport"
+
+[[datasets.variables]]
+name = "supdisable"
+type = "byte"
+format = "%10.0g"
+label = "Support - Disability Salary"
+value_label = "socialsupport"
+
+[[datasets.variables]]
+name = "supdinkind"
+type = "byte"
+format = "%10.0g"
+label = "Support - In Kind - Heating Material, Food etc."
+value_label = "socialsupport"
+
+[[datasets.variables]]
+name = "supother"
+type = "byte"
+format = "%10.0g"
+label = "Support - Other"
+value_label = "socialsupport"
+
+[[datasets.variables]]
+name = "supreceive"
+type = "byte"
+format = "%9.0g"
+label = "Summary Support Dummy Variable"
+value_label = "socialsupport"
+
+[[datasets.variables]]
+name = "akpchange"
+type = "byte"
+format = "%30.0g"
+label = "Perceptions of change in social support"
+value_label = "akpchange"
+
+[[datasets.variables]]
+name = "persfinance"
+type = "float"
+format = "%24.0g"
+label = "Current family finances"
+value_label = "famfinance"
+
+[[datasets.variables]]
+name = "crisis"
+type = "byte"
+format = "%10.0g"
+label = "Economic Crisis Expectation Short-Term"
+value_label = "expectation"
+
+[[datasets.variables]]
+name = "hardship"
+type = "byte"
+format = "%10.0g"
+label = "Personal Hardship Expectation Short-Term"
+value_label = "expectation"
+
+[[datasets.variables]]
+name = "retrospers"
+type = "float"
+format = "%19.0g"
+label = "5 years retros eval positive (egotropic)"
+value_label = "longtermevals"
+
+[[datasets.variables]]
+name = "retrossocio"
+type = "float"
+format = "%19.0g"
+label = "5 years retros eval positive (sociotropic)"
+value_label = "longtermevals"
+
+[[datasets.variables]]
+name = "prospers"
+type = "float"
+format = "%19.0g"
+label = "5 years pros eval positive (egotropic)"
+value_label = "longtermevals"
+
+[[datasets.variables]]
+name = "prossocio"
+type = "float"
+format = "%19.0g"
+label = "5 years pros eval positive (sociotropic)"
+value_label = "longtermevals"
+
+[[datasets.variables]]
+name = "headcover"
+type = "byte"
+format = "%14.0g"
+label = "Head Cover "
+value_label = "headcover"
+
+[[datasets.variables]]
+name = "ethnicity"
+type = "byte"
+format = "%10.0g"
+label = "Ethnicity"
+value_label = "ethnicity"
+
+[[datasets.variables]]
+name = "ethnicdummy"
+type = "float"
+format = "%9.0g"
+label = "Kurdish"
+value_label = "ethnicdummy"
+
+[[datasets.variables]]
+name = "religiosity"
+type = "byte"
+format = "%12.0g"
+label = "Religiosity"
+value_label = "religiosity"
+
+[[datasets.variables]]
+name = "hhincome"
+type = "long"
+format = "%10.0g"
+label = "Monthly Household Income"
+
+[[datasets.variables]]
+name = "loghhincome"
+type = "float"
+format = "%9.0g"
+label = "(Logged) Monthly Household Income"
+
+[[datasets.variables]]
+name = "hhincgroup"
+type = "byte"
+format = "%18.0g"
+label = "Monthly Household Income (grouped)"
+value_label = "incomegroup"
+
+[[datasets.variables]]
+name = "incomebrac"
+type = "byte"
+format = "%18.0g"
+label = "Income Brackets"
+value_label = "incomebracket"
+
+[[datasets.variables]]
+name = "tvnews"
+type = "float"
+format = "%21.0g"
+label = "Source of news on TV"
+value_label = "media"
+
+[[datasets.variables]]
+name = "ginip"
+type = "float"
+format = "%9.0g"
+label = "Province Level Income Inequality Index"
+
+[[datasets.variables]]
+name = "sedip"
+type = "float"
+format = "%9.0g"
+label = "Province Level Socio Economic Development Index"
+
+[[datasets.variables]]
+name = "ginir"
+type = "float"
+format = "%9.0g"
+label = "Regional Income Inequality Index"
+
+[[datasets.variables]]
+name = "sedir"
+type = "float"
+format = "%9.0g"
+label = "Regional Socio Economic Development Index"
+
+[[datasets.variables]]
+name = "gdpcap17"
+type = "float"
+format = "%9.0g"
+label = "GDP per capita, USD"
+
+[[datasets.variables]]
+name = "lngdpcap17"
+type = "float"
+format = "%9.0g"
+label = "(Log) GDP per capita, USD"
+
+[[datasets.variables]]
+name = "mosques"
+type = "float"
+format = "%9.0g"
+label = "Number of Mosques in Province"
+
+[[datasets.variables]]
+name = "lnmosques"
+type = "float"
+format = "%9.0g"
+label = "(Log) Number of Mosques"
+
+[[datasets.variables]]
+name = "mosqdens"
+type = "float"
+format = "%9.0g"
+label = "Mosques per 1,000 people"
+
+[[datasets.variables]]
+name = "metro"
+type = "float"
+format = "%9.0g"
+label = "Metrop. Municip. Created in 2012"
+value_label = "metro"
+
+[[datasets.variables]]
+name = "residgroup"
+type = "byte"
+format = "%33.0g"
+label = "Residence Type (grouped)"
+value_label = "residencetype"
+
+[[datasets.variables]]
+name = "prospect"
+type = "float"
+format = "%13.0g"
+label = "Prospective economic evaluation"
+value_label = "prospectindex"
+
+[[datasets.variables]]
+name = "minimumwage"
+type = "float"
+format = "%22.0g"
+label = "minimum wage 2016"
+value_label = "wage"
+
+[[datasets.variables]]
+name = "minimumwage2"
+type = "float"
+format = "%22.0g"
+label = "minimum wage 2017"
+value_label = "wage"
+
+[[scripts]]
+path = "abus_clientelism.do"
+kind = "script"
+sha256 = "0b18b0ae13ad70af457e18eacba354e720d5b74c1041b0cd2352c781cc922588"
+inputs = ["clientelism_dataset1.0.dta"]
+outputs = [
+    "replication",
+    "table2.tex",
+    "table4.tex",
+    "table5.tex",
+    "table6.tex",
+    "table7.tex",
+    "table8.tex",
+    "table9.tex",
+    "table10.tex",
+    "table11.tex",
+    "table12.tex",
+    "table13.tex",
+    "table14.tex",
+    "table15.tex",
+    "table16.tex",
+    "table17.tex",
+]
