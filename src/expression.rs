@@ -553,6 +553,9 @@ impl Parser {
                                     } else {
                                         term_parts.push_str(&format!("{n}"));
                                     }
+                                    if matches!(self.peek(), Some(Token::Ident(_))) {
+                                        term_parts.push('.');
+                                    }
                                 }
                                 other => {
                                     return Err(format!("unexpected token {other:?} inside {name}[...]"));

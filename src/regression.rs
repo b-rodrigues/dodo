@@ -1711,13 +1711,21 @@ fn expand_rhs_token(
         }
         return Ok(out);
     }
+    // In Stata [U] 11.4.3, unprefixed variables in # / ## interactions default to i. (factor).
+    let as_interaction_part = |part: &str| -> String {
+        if part.contains('.') {
+            part.to_string()
+        } else {
+            format!("i.{part}")
+        }
+    };
     if token.contains("##") {
         let parts: Vec<&str> = token.split("##").collect();
         if parts.len() != 2 {
             return Err(format!("only two-way ## interactions are supported: {token}"));
         }
-        let left = expand_single_factor(dataset, parts[0], est_rows)?;
-        let right = expand_single_factor(dataset, parts[1], est_rows)?;
+        let left = expand_single_factor(dataset, &as_interaction_part(parts[0]), est_rows)?;
+        let right = expand_single_factor(dataset, &as_interaction_part(parts[1]), est_rows)?;
         let mut out = Vec::new();
         out.extend(left.clone());
         out.extend(right.clone());
@@ -1735,7 +1743,7 @@ fn expand_rhs_token(
         let parts: Vec<&str> = token.split('#').collect();
         let mut acc: Vec<Vec<(String, DesignTerm)>> = vec![Vec::new()];
         for part in parts {
-            let expanded = expand_single_factor(dataset, part, est_rows)?;
+            let expanded = expand_single_factor(dataset, &as_interaction_part(part), est_rows)?;
             let mut next = Vec::new();
             for acc_pairs in &acc {
                 for (en, et) in &expanded {

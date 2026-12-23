@@ -3305,7 +3305,20 @@ impl Interpreter {
             return format_cell_for_display(&cell);
         }
 
-        // Handle mixed string literals and expressions such as `display "result=" 3 * 4`.
+        // Handle mixed string literals and expressions such as `display "result=" %9.3f 3 * 4`.
+        let eval_seg = |seg: &str| -> Option<String> {
+            let s = seg.trim();
+            if s.is_empty() {
+                return None;
+            }
+            let (tok, after) = split_word(s);
+            if tok.starts_with('%') && !after.trim().is_empty() {
+                if let Ok(cell) = evaluate(after.trim(), &env) {
+                    return Some(format_cell_with_stata_fmt(&cell, tok));
+                }
+            }
+            evaluate(s, &env).ok().map(|c| format_cell_for_display(&c))
+        };
         let mut output = String::new();
         let mut expr_buf = String::new();
         let mut in_string = false;
@@ -3315,11 +3328,8 @@ impl Interpreter {
                 if in_string {
                     in_string = false;
                 } else {
-                    let candidate = expr_buf.trim();
-                    if !candidate.is_empty() {
-                        if let Ok(cell) = evaluate(candidate, &env) {
-                            output.push_str(&format_cell_for_display(&cell));
-                        }
+                    if let Some(formatted) = eval_seg(&expr_buf) {
+                        output.push_str(&formatted);
                     }
                     expr_buf.clear();
                     in_string = true;
@@ -3331,12 +3341,9 @@ impl Interpreter {
                 expr_buf.push(ch);
             }
         }
-        let trailing = expr_buf.trim();
-        if !trailing.is_empty() {
-            if let Ok(cell) = evaluate(trailing, &env) {
-                output.push_str(&format_cell_for_display(&cell));
-                matched_any = true;
-            }
+        if let Some(formatted) = eval_seg(&expr_buf) {
+            output.push_str(&formatted);
+            matched_any = true;
         }
         if matched_any {
             output
@@ -7268,8 +7275,7 @@ impl Interpreter {
             .dataset
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?;
-        let names = split_names(main.trim());
-        let indices: Vec<usize> = if names.is_empty() {
+        let indices: Vec<usize> = if main.trim().is_empty() {
             dataset
                 .variables
                 .iter()
@@ -7278,11 +7284,7 @@ impl Interpreter {
                 .map(|(i, _)| i)
                 .collect()
         } else {
-            let mut out = Vec::new();
-            for name in &names {
-                out.push(dataset.column_index(name)?);
-            }
-            out
+            expand_varlist_columns(dataset, main.trim())?
         };
         if let Some(ref gvars) = gen_vars {
             if gvars.len() != indices.len() {
@@ -7371,14 +7373,10 @@ impl Interpreter {
             .dataset
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?;
-        let names = split_names(main.trim());
-        if names.is_empty() {
+        if main.trim().is_empty() {
             return Err("tostring requires a varlist".to_string());
         }
-        let mut indices = Vec::with_capacity(names.len());
-        for name in &names {
-            indices.push(dataset.column_index(name)?);
-        }
+        let indices = expand_varlist_columns(dataset, main.trim())?;
         if let Some(ref gvars) = gen_vars {
             if gvars.len() != indices.len() {
                 return Err("tostring generate() count must match varlist count".to_string());
@@ -8008,6 +8006,10 @@ impl Interpreter {
         let mut clear = false;
         let mut delim: Option<char> = None;
         let mut varnames_first_row = true;
+        let mut stringcols_all = false;
+        let mut stringcols: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        let mut numericcols_all = false;
+        let mut numericcols: std::collections::HashSet<usize> = std::collections::HashSet::new();
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("clear") {
                 clear = true;
@@ -8023,6 +8025,32 @@ impl Interpreter {
                     varnames_first_row = false;
                 } else if inner.trim() == "1" {
                     varnames_first_row = true;
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["stringcols", "stringc"]) {
+                let s = inner.trim();
+                if s.eq_ignore_ascii_case("_all") {
+                    stringcols_all = true;
+                } else {
+                    for tok in parse_numlist(s)? {
+                        if let Ok(v) = tok.parse::<usize>() {
+                            if v >= 1 {
+                                stringcols.insert(v);
+                            }
+                        }
+                    }
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["numericcols", "numericc"]) {
+                let s = inner.trim();
+                if s.eq_ignore_ascii_case("_all") {
+                    numericcols_all = true;
+                } else {
+                    for tok in parse_numlist(s)? {
+                        if let Ok(v) = tok.parse::<usize>() {
+                            if v >= 1 {
+                                numericcols.insert(v);
+                            }
+                        }
+                    }
                 }
             } else if parse_paren_option(&opt, &["encoding", "case"]).is_some()
                 || opt.eq_ignore_ascii_case("asdouble")
@@ -8074,27 +8102,37 @@ impl Interpreter {
         let mut variables: Vec<VariableMeta> = Vec::with_capacity(ncols);
         let mut columns: Vec<Vec<Cell>> = Vec::with_capacity(ncols);
         for (c, vname) in var_names.iter().enumerate() {
-            let mut all_numeric = true;
+            let col_1based = c + 1;
+            let force_string = stringcols_all || stringcols.contains(&col_1based);
+            let force_numeric = numericcols_all || numericcols.contains(&col_1based);
+            let mut all_numeric = !force_string;
             let mut max_str_len = 1usize;
             for r in data_rows {
                 let raw = r.get(c).map(String::as_str).unwrap_or("").trim();
                 max_str_len = max_str_len.max(raw.len());
-                if !raw.is_empty()
+                if !force_numeric
+                    && !raw.is_empty()
                     && raw != "."
                     && !raw.parse::<f64>().is_ok_and(f64::is_finite)
                 {
                     all_numeric = false;
                 }
             }
-            if all_numeric {
+            if all_numeric || force_numeric {
                 let vals: Vec<Cell> = data_rows
                     .iter()
                     .map(|r| {
                         let raw = r.get(c).map(String::as_str).unwrap_or("").trim();
                         if raw.is_empty() || raw == "." {
                             Cell::Missing
+                        } else if let Ok(v) = raw.parse::<f64>() {
+                            if v.is_finite() {
+                                Cell::Number(v)
+                            } else {
+                                Cell::Missing
+                            }
                         } else {
-                            Cell::Number(raw.parse::<f64>().unwrap())
+                            Cell::Missing
                         }
                     })
                     .collect();
@@ -9698,7 +9736,47 @@ impl Interpreter {
                 dataset.dataset_label = strip_quotes(rest.trim()).to_string();
                 Ok(())
             }
-            "save" | "list" => Ok(()),
+            "save" => Ok(()),
+            "list" => {
+                let dataset = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let names = split_names(rest.trim());
+                let sets: Vec<_> = if names.is_empty() {
+                    dataset.value_labels.iter().collect()
+                } else {
+                    let mut out = Vec::new();
+                    for name in &names {
+                        if let Some(set) = dataset.value_labels.iter().find(|s| s.name() == name) {
+                            out.push(set);
+                        } else {
+                            return Err(format!("value label {name} not found"));
+                        }
+                    }
+                    out
+                };
+                self.r_results.clear();
+                if let Some(last_set) = sets.last() {
+                    let entries = last_set.entries();
+                    let k = entries.len();
+                    self.r_results.insert("k".to_string(), Cell::Number(k as f64));
+                    if let (Some(min_v), Some(max_v)) = (
+                        entries.iter().map(|e| e.value()).min(),
+                        entries.iter().map(|e| e.value()).max(),
+                    ) {
+                        self.r_results
+                            .insert("min".to_string(), Cell::Number(min_v as f64));
+                        self.r_results
+                            .insert("max".to_string(), Cell::Number(max_v as f64));
+                    }
+                    self.r_results
+                        .insert("nemiss".to_string(), Cell::Number(0.0));
+                    self.r_results
+                        .insert("hasemiss".to_string(), Cell::Number(0.0));
+                }
+                Ok(())
+            }
             other => Err(format!("label subcommand '{other}' is not implemented")),
         }
     }
@@ -10516,7 +10594,29 @@ fn expand_varlist_columns(dataset: &Dataset, text: &str) -> Result<Vec<usize>, S
     let mut columns = Vec::new();
     for name in split_names(text) {
         if name == "_all" || name == "*" {
-            columns.extend(0..dataset.variables.len());
+            for idx in 0..dataset.variables.len() {
+                if !columns.contains(&idx) {
+                    columns.push(idx);
+                }
+            }
+        } else if let Some((start_name, end_name)) = name.split_once('-') {
+            if !start_name.is_empty() && !end_name.is_empty() && !end_name.contains('-') {
+                let start_idx = dataset.column_index(start_name)?;
+                let end_idx = dataset.column_index(end_name)?;
+                if start_idx > end_idx {
+                    return Err(format!("variables out of order in varlist range: {name}"));
+                }
+                for idx in start_idx..=end_idx {
+                    if !columns.contains(&idx) {
+                        columns.push(idx);
+                    }
+                }
+            } else {
+                let index = dataset.column_index(&name)?;
+                if !columns.contains(&index) {
+                    columns.push(index);
+                }
+            }
         } else if name.contains('*') || name.contains('?') {
             for (index, variable) in dataset.variables.iter().enumerate() {
                 if wildcard_match(&name, &variable.name) && !columns.contains(&index) {

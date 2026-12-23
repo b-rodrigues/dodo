@@ -68,6 +68,22 @@ code, confirm they fail, then implement until they pass:
     or explicit-tolerance values, extended missing tags `.a`–`.z`, variable and
     value labels, and Stata display formats).
 
+  - **Be careful when using R as an independent numerical oracle:** R's
+    defaults do **not** always match Stata's exact definitions! Always prefer
+    real Stata logs/CSVs or the official Stata manual *Methods and formulas*
+    first, and when cross-checking with R, match Stata's exact formulas:
+    - `regress ..., vce(robust)` uses **HC1** (`N / (N - K)`), whereas
+      `sandwich::vcovHC` defaults to HC3 and `estimatr::lm_robust` defaults to
+      HC2.
+    - `regress ..., vce(cluster g)` uses `(G / (G - 1)) * ((N - 1) / (N - K))`
+      with `t(G - 1)` inference, while `ivregress 2sls ..., vce(cluster g)`
+      omits the finite-sample correction unless `, small` is specified.
+    - Quantiles (`summarize, detail`, `xtile`, `_pctile`) use Stata's
+      definition (analogous to R's `quantile(..., type = 2)`), not R's default
+      `type = 7`.
+    - `rreg` (Cook's D > 1 screening, Huber + biweight IRLS, Street–Carroll–Ruppert
+      pseudovalue SEs) differs from `MASS::rlm`.
+
 ### 4. Run all checks locally
 
 Enter the Nix development shell (which provides Rust, Clippy, `poppler-utils`,
