@@ -43,6 +43,9 @@ clean-room specifications, see `docs/specs/`.
 | Command | Aliases / forms | Supported options & stored results | Spec |
 | --- | --- | --- | --- |
 | `count` | `count [if] [in]` | Stores `r(N)` | — |
+| `describe` | `des`, `d` | `[varlist] [, short simple]`; prints dataset/variable metadata; stores `r(N)`, `r(k)`, `r(datalabel)`, `r(sortlist)` | [describe-list.md](specs/describe-list.md) |
+| `list` | `li`, `l` | `[varlist] [if] [in] [, clean noobs]`; tabular display of observations | [describe-list.md](specs/describe-list.md) |
+| `duplicates` | `duplicates report\|tag\|drop` | `[varlist] [if] [in] [, generate(var) force]`; stores `r(N)`, `r(unique_value)`, `r(N_drop)` | [duplicates.md](specs/duplicates.md) |
 | `summarize` | `sum` | `[varlist] [if] [in] [, detail meanonly]`, `by`/`bysort`; stores `r(N)`, `r(sum_w)`, `r(mean)`, `r(Var)`, `r(sd)`, `r(min)`, `r(max)`, `r(sum)` | [summarize.md](specs/summarize.md) |
 | `tabulate` | `tab` | One-way `[if] [in] [, missing nolabel summarize(var)]`, `by`/`bysort`; stores `r(N)`, `r(r)` | [tabulate.md](specs/tabulate.md) |
 | `correlate` | `cor`, `corr` | `[varlist] [if] [in]`; listwise deletion; stores `r(N)`, `r(sum_w)`, `r(rho)` | [correlate.md](specs/correlate.md) |
@@ -81,7 +84,5 @@ These commands are parsed and succeed without side effects so corpus scripts
 can execute past them; full implementations are tracked in
 [roadmap.md](roadmap.md):
 
-- `describe` / `des`
-- `list`
 - `log`
 - `notes` / `note` / `note:`

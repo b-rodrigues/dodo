@@ -429,7 +429,10 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "version" => self.exec_version(rest, quiet),
-            "describe" | "des" => Ok(Flow::Normal),
+            "describe" | "des" | "d" => {
+                self.exec_describe(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "set" => {
                 self.exec_set(rest)?;
                 Ok(Flow::Normal)
@@ -562,7 +565,14 @@ impl Interpreter {
                 self.exec_tabulate(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "list" => Ok(Flow::Normal),
+            "list" | "li" | "l" => {
+                self.exec_list(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "duplicates" => {
+                self.exec_duplicates(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "confirm" => {
                 self.exec_confirm(rest)?;
                 Ok(Flow::Normal)
@@ -2513,6 +2523,302 @@ impl Interpreter {
             .add_variable(newvar, storage_type, values)
     }
 
+    fn exec_describe(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut short_mode = false;
+        let mut simple_mode = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("short") || opt.eq_ignore_ascii_case("s") {
+                short_mode = true;
+            } else if opt.eq_ignore_ascii_case("simple") {
+                simple_mode = true;
+            } else if opt.eq_ignore_ascii_case("fullnames") || opt.eq_ignore_ascii_case("numbers") {
+                // accepted formatting options
+            } else {
+                return Err(format!("describe option is not implemented: {opt}"));
+            }
+        }
+        let names = split_names(main.trim());
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let indices: Vec<usize> = if names.is_empty() {
+            (0..dataset.variables.len()).collect()
+        } else {
+            let mut out = Vec::new();
+            for name in &names {
+                out.push(dataset.column_index(name)?);
+            }
+            out
+        };
+
+        let n = dataset.row_count();
+        let k = dataset.variables.len();
+        let sortlist: String = dataset
+            .sort_order
+            .iter()
+            .filter_map(|&idx| dataset.variables.get(idx as usize).map(|v| v.name.as_str()))
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        let mut r_map = HashMap::new();
+        r_map.insert("N".to_string(), Cell::Number(n as f64));
+        r_map.insert("k".to_string(), Cell::Number(k as f64));
+        r_map.insert(
+            "datalabel".to_string(),
+            Cell::String(dataset.dataset_label.clone()),
+        );
+        r_map.insert("sortlist".to_string(), Cell::String(sortlist.clone()));
+        self.r_results = r_map;
+
+        if !quiet {
+            if simple_mode {
+                let line: Vec<&str> = indices
+                    .iter()
+                    .map(|&i| dataset.variables[i].name.as_str())
+                    .collect();
+                println!("{}", line.join("  "));
+            } else {
+                println!("Observations: {:>10}", n);
+                println!("   Variables: {:>10}", k);
+                if !short_mode {
+                    println!(
+                        "{:<16} {:<8} {:<10} {:<12} Variable label",
+                        "Variable name", "Storage", "Display", "Value label"
+                    );
+                    for &i in &indices {
+                        let v = &dataset.variables[i];
+                        println!(
+                            "{:<16} {:<8} {:<10} {:<12} {}",
+                            v.name,
+                            storage_type_label(v.storage_type),
+                            v.format,
+                            v.value_label,
+                            v.label
+                        );
+                    }
+                }
+                if !sortlist.is_empty() {
+                    println!("Sorted by: {sortlist}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_list(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut noobs = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("noobs") {
+                noobs = true;
+            } else if opt.eq_ignore_ascii_case("clean")
+                || opt.eq_ignore_ascii_case("nolabel")
+                || opt.eq_ignore_ascii_case("table")
+                || parse_paren_option(&opt, &["abbreviate", "ab", "abb", "sep", "separator", "sepby"]).is_some()
+            {
+                // accepted formatting options
+            } else {
+                return Err(format!("list option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&varlist_str);
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let indices: Vec<usize> = if names.is_empty() {
+            (0..dataset.variables.len()).collect()
+        } else {
+            let mut out = Vec::new();
+            for name in &names {
+                out.push(dataset.column_index(name)?);
+            }
+            out
+        };
+        let mask = self.selected_mask(dataset, &qualifiers)?;
+        if quiet {
+            return Ok(());
+        }
+        if !noobs {
+            print!("{:>6} ", "");
+        }
+        for &i in &indices {
+            print!("{:>12} ", dataset.variables[i].name);
+        }
+        println!();
+        for (row_idx, &selected) in mask.iter().enumerate() {
+            if !selected {
+                continue;
+            }
+            if !noobs {
+                print!("{:>5}. ", row_idx + 1);
+            }
+            for &col in &indices {
+                let s = format_cell_for_display(&dataset.rows[row_idx][col]);
+                print!("{s:>12} ");
+            }
+            println!();
+        }
+        Ok(())
+    }
+
+    fn exec_duplicates(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (subcmd, after_sub) = split_word(rest.trim());
+        let sub_lower = subcmd.to_ascii_lowercase();
+        let (main, options) = split_comma(after_sub.trim());
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&varlist_str);
+
+        let mut gen_var: Option<String> = None;
+        let mut force = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("force") {
+                force = true;
+            } else if let Some(inner) = parse_paren_option(
+                &opt,
+                &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
+            ) {
+                gen_var = Some(inner);
+            } else {
+                return Err(format!("duplicates option is not implemented: {opt}"));
+            }
+        }
+
+        let (indices, mask, n_selected, counts_by_key) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let indices: Vec<usize> = if names.is_empty() {
+                (0..dataset.variables.len()).collect()
+            } else {
+                let mut out = Vec::new();
+                for name in &names {
+                    out.push(dataset.column_index(name)?);
+                }
+                out
+            };
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut counts: HashMap<Vec<KeyVal>, usize> = HashMap::new();
+            let mut n_sel = 0usize;
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                n_sel += 1;
+                let key: Vec<KeyVal> = indices
+                    .iter()
+                    .map(|&c| KeyVal::from_cell(&dataset.rows[r][c]))
+                    .collect();
+                *counts.entry(key).or_insert(0) += 1;
+            }
+            (indices, mask, n_sel, counts)
+        };
+
+        match sub_lower.as_str() {
+            "report" | "rep" | "r" => {
+                let unique_val = counts_by_key.len();
+                let mut r_map = HashMap::new();
+                r_map.insert("N".to_string(), Cell::Number(n_selected as f64));
+                r_map.insert("unique_value".to_string(), Cell::Number(unique_val as f64));
+                self.r_results = r_map;
+                if !quiet {
+                    let mut by_copies: std::collections::BTreeMap<usize, usize> =
+                        std::collections::BTreeMap::new();
+                    for &c in counts_by_key.values() {
+                        *by_copies.entry(c).or_insert(0) += c;
+                    }
+                    println!("Duplicates in terms of {}", if names.is_empty() { "all variables".to_string() } else { names.join(" ") });
+                    println!("{:>10} | {:>12} {:>10}", "Copies", "Observations", "Surplus");
+                    for (copies, obs) in by_copies {
+                        let surplus = obs - (obs / copies);
+                        println!("{copies:>10} | {obs:>12} {surplus:>10}");
+                    }
+                }
+                Ok(())
+            }
+            "tag" => {
+                let gname = gen_var
+                    .ok_or_else(|| "duplicates tag requires generate(newvar)".to_string())?;
+                let values = {
+                    let dataset = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| "no data in memory".to_string())?;
+                    let mut vals = Vec::with_capacity(dataset.row_count());
+                    for (r, &sel) in mask.iter().enumerate() {
+                        if !sel {
+                            vals.push(Cell::Missing);
+                            continue;
+                        }
+                        let key: Vec<KeyVal> = indices
+                            .iter()
+                            .map(|&c| KeyVal::from_cell(&dataset.rows[r][c]))
+                            .collect();
+                        let copies = counts_by_key.get(&key).copied().unwrap_or(1);
+                        vals.push(Cell::Number((copies.saturating_sub(1)) as f64));
+                    }
+                    vals
+                };
+                self.dataset
+                    .as_mut()
+                    .ok_or_else(|| "no data in memory".to_string())?
+                    .add_variable(gname, VariableType::Long, values)?;
+                let mut r_map = HashMap::new();
+                r_map.insert("N".to_string(), Cell::Number(n_selected as f64));
+                self.r_results = r_map;
+                Ok(())
+            }
+            "drop" => {
+                if !names.is_empty() && !force {
+                    return Err("force option required when dropping duplicates by varlist".to_string());
+                }
+                let dataset = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mut seen: std::collections::HashSet<Vec<KeyVal>> =
+                    std::collections::HashSet::new();
+                let mut dropped = 0usize;
+                let mut keep_flags = Vec::with_capacity(dataset.row_count());
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        keep_flags.push(true);
+                        continue;
+                    }
+                    let key: Vec<KeyVal> = indices
+                        .iter()
+                        .map(|&c| KeyVal::from_cell(&dataset.rows[r][c]))
+                        .collect();
+                    if seen.insert(key) {
+                        keep_flags.push(true);
+                    } else {
+                        keep_flags.push(false);
+                        dropped += 1;
+                    }
+                }
+                let mut row_i = 0usize;
+                dataset.rows.retain(|_| {
+                    let keep = keep_flags[row_i];
+                    row_i += 1;
+                    keep
+                });
+                let mut r_map = HashMap::new();
+                r_map.insert("N".to_string(), Cell::Number(n_selected as f64));
+                r_map.insert("N_drop".to_string(), Cell::Number(dropped as f64));
+                self.r_results = r_map;
+                if !quiet {
+                    println!("({dropped} observations deleted)");
+                }
+                Ok(())
+            }
+            other => Err(format!("duplicates subcommand '{other}' is not implemented")),
+        }
+    }
+
     fn exec_rename(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let trimmed = main.trim();
@@ -3970,6 +4276,18 @@ fn display_text(rest: &str) -> String {
         rest.to_string()
     } else {
         output
+    }
+}
+
+fn storage_type_label(t: VariableType) -> String {
+    match t {
+        VariableType::Byte => "byte".to_string(),
+        VariableType::Int => "int".to_string(),
+        VariableType::Long => "long".to_string(),
+        VariableType::Float => "float".to_string(),
+        VariableType::Double => "double".to_string(),
+        VariableType::FixedString(w) => format!("str{w}"),
+        VariableType::LongString => "strL".to_string(),
     }
 }
 

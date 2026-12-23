@@ -53,6 +53,9 @@ after the correctness, safety, and initial language/command passes.
   rejecting undocumented versions), numeric `c(stata_version)` / `c(version)`,
   and `[P] version` (`version`, `version #`, `version #: command`; see
   [specs/version.md](specs/version.md)).
+- Implemented `describe`/`des` (with `r(N)`, `r(k)`, `r(datalabel)`,
+  `r(sortlist)`), `list`/`li` (`if`/`in`, `clean`, `noobs`), and `duplicates`
+  (`report`, `tag`, `drop`, with `r(N)`, `r(unique_value)`, `r(N_drop)`).
 - Implemented `while` loops (with `break`/`continue` and iteration guard),
   `scalar` (`define`/`drop`/`list`), `tempfile`/`tempvar`, nested local macros
   (`` `spec`s'' ``), inline expression macros (`` `=exp' ``), extended macro
@@ -105,13 +108,12 @@ after the correctness, safety, and initial language/command passes.
   `r(kurtosis)` under `summarize, detail`.
 - **`program define` / `program drop`:** support user-defined programs,
   arguments, `syntax`, return values, and `capture program drop`.
-- **Data manipulation commands:** add `reshape`, `duplicates`, `destring`,
-  `tostring`, `merge` `update`/`replace`/`keep()`/`assert()`, and related
-  common workflow commands.
+- **Data manipulation commands:** add `reshape`, `destring`, `tostring`,
+  `encode`, `decode`, `recode`, `merge` `update`/`replace`/`keep()`/`assert()`,
+  and related common workflow commands.
 - **Output/statistics commands:** implement common reporting and estimation
-  commands (`describe`, `list`, `logit`/`probit`, robust/clustered SEs on
-  `regress`, `log`, `notes`, etc.) or explicitly reject their unsupported
-  options.
+  commands (`logit`/`probit`, robust/clustered SEs on `regress`, `log`, `notes`,
+  etc.) or explicitly reject their unsupported options.
 - **Control-flow completeness:** support `return`, `exit` variants, and any
   remaining loop/program control-flow semantics.
 
