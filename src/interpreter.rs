@@ -111,6 +111,7 @@ pub struct Interpreter {
     scalars: HashMap<String, Cell>,
     programs: HashMap<String, UserProgram>,
     staged_return: Option<HashMap<String, Cell>>,
+    open_logs: HashMap<String, PathBuf>,
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
@@ -146,6 +147,7 @@ impl Interpreter {
             scalars: HashMap::new(),
             programs: HashMap::new(),
             staged_return: None,
+            open_logs: HashMap::new(),
             b_coefs: None,
             se_coefs: None,
             last_regression: None,
@@ -662,6 +664,10 @@ impl Interpreter {
                 self.exec_correlate(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "pwcorr" => {
+                self.exec_pwcorr(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "regress" | "reg" | "regr" | "regre" | "regres" => {
                 self.exec_regress(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -789,7 +795,11 @@ impl Interpreter {
                 dataset.compress();
                 Ok(Flow::Normal)
             }
-            "log" | "notes" | "note" | "note:" => Ok(Flow::Normal),
+            "log" => {
+                self.exec_log(rest)?;
+                Ok(Flow::Normal)
+            }
+            "notes" | "note" | "note:" => Ok(Flow::Normal),
             "do" | "run" | "include" => {
                 let raw = strip_quotes(rest.trim());
                 if raw.is_empty() {
@@ -1789,31 +1799,52 @@ impl Interpreter {
         }
         Ok(())
     }
-
     fn exec_tabulate(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
+        let (main, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&main);
+        let Some(name) = names.first() else {
+            return Err("tabulate requires a variable name".to_string());
+        };
+        let is_twoway = names.len() == 2;
         let mut include_missing = false;
+        let mut compute_chi2 = false;
         let mut summarize_var: Option<String> = None;
         for option in options
             .split(|ch: char| ch == ',' || ch.is_whitespace())
             .map(str::trim)
             .filter(|value| !value.is_empty())
         {
-            if option.eq_ignore_ascii_case("missing") {
+            if option.eq_ignore_ascii_case("missing") || option.eq_ignore_ascii_case("m") {
                 include_missing = true;
             } else if option.eq_ignore_ascii_case("nolabel") {
-                // Numeric codes are already printed directly.
+                // accepted for one-way and two-way
+            } else if is_twoway
+                && (option.eq_ignore_ascii_case("row")
+                    || option.eq_ignore_ascii_case("col")
+                    || option.eq_ignore_ascii_case("column")
+                    || option.eq_ignore_ascii_case("cell")
+                    || option.eq_ignore_ascii_case("nofreq"))
+            {
+                // two-way formatting options
+            } else if is_twoway && option.eq_ignore_ascii_case("chi2") {
+                compute_chi2 = true;
             } else if let Some(inner) = parse_tab_summarize_option(option) {
                 summarize_var = Some(inner);
             } else {
                 return Err(format!("tabulate option is not implemented: {option}"));
             }
         }
-        let (main, qualifiers) = split_qualifiers(main)?;
-        let names = split_names(&main);
-        let Some(name) = names.first() else {
-            return Err("tabulate requires a variable name".to_string());
-        };
+        if is_twoway && summarize_var.is_none() {
+            return self.exec_tabulate_twoway(
+                &names[0],
+                &names[1],
+                &qualifiers,
+                include_missing,
+                compute_chi2,
+                quiet,
+            );
+        }
         let (index, summarize_index, mask, partitions, key_columns) = {
             let dataset = self
                 .dataset
@@ -1931,6 +1962,269 @@ impl Interpreter {
             self.r_results = r_map;
         }
         Ok(())
+    }
+
+    fn exec_tabulate_twoway(
+        &mut self,
+        row_var: &str,
+        col_var: &str,
+        qualifiers: &Qualifiers,
+        include_missing: bool,
+        compute_chi2: bool,
+        quiet: bool,
+    ) -> Result<(), String> {
+        let (row_keys, col_keys, table, total_obs) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let r_col = dataset.column_index(row_var)?;
+            let c_col = dataset.column_index(col_var)?;
+            let mask = self.selected_mask(dataset, qualifiers)?;
+
+            let mut row_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+            let mut col_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+            let mut counts: HashMap<(String, String), usize> = HashMap::new();
+            let mut total = 0usize;
+
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let rc = &dataset.rows[r][r_col];
+                let cc = &dataset.rows[r][c_col];
+                if !include_missing && (rc.is_missing() || cc.is_missing()) {
+                    continue;
+                }
+                let rk = format_cell_for_display(rc);
+                let ck = format_cell_for_display(cc);
+                row_set.insert(rk.clone());
+                col_set.insert(ck.clone());
+                *counts.entry((rk, ck)).or_insert(0) += 1;
+                total += 1;
+            }
+            let rkeys: Vec<String> = row_set.into_iter().collect();
+            let ckeys: Vec<String> = col_set.into_iter().collect();
+            let mut tbl = vec![vec![0usize; ckeys.len()]; rkeys.len()];
+            for (ri, rk) in rkeys.iter().enumerate() {
+                for (ci, ck) in ckeys.iter().enumerate() {
+                    tbl[ri][ci] = counts.get(&(rk.clone(), ck.clone())).copied().unwrap_or(0);
+                }
+            }
+            (rkeys, ckeys, tbl, total)
+        };
+
+        let mut r_map = HashMap::new();
+        r_map.insert("N".to_string(), Cell::Number(total_obs as f64));
+        r_map.insert("r".to_string(), Cell::Number(row_keys.len() as f64));
+        r_map.insert("c".to_string(), Cell::Number(col_keys.len() as f64));
+
+        if compute_chi2 && total_obs > 0 && !row_keys.is_empty() && !col_keys.is_empty() {
+            let row_totals: Vec<f64> = table
+                .iter()
+                .map(|row| row.iter().sum::<usize>() as f64)
+                .collect();
+            let col_totals: Vec<f64> = (0..col_keys.len())
+                .map(|ci| table.iter().map(|row| row[ci]).sum::<usize>() as f64)
+                .collect();
+            let n_f = total_obs as f64;
+            let mut chi2 = 0.0;
+            for (ri, row) in table.iter().enumerate() {
+                for (ci, &obs) in row.iter().enumerate() {
+                    let expected = row_totals[ri] * col_totals[ci] / n_f;
+                    if expected > 0.0 {
+                        let diff = (obs as f64) - expected;
+                        chi2 += diff * diff / expected;
+                    }
+                }
+            }
+            r_map.insert("chi2".to_string(), Cell::Number(chi2));
+        }
+
+        self.r_results = r_map;
+
+        if !quiet {
+            print!("{:>12} |", row_var);
+            for ck in &col_keys {
+                print!(" {:>9}", ck);
+            }
+            println!(" |     Total");
+            for (ri, rk) in row_keys.iter().enumerate() {
+                print!("{rk:>12} |");
+                let mut rsum = 0usize;
+                for &v in &table[ri] {
+                    print!(" {v:>9}");
+                    rsum += v;
+                }
+                println!(" | {rsum:>9}");
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_pwcorr(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        for opt in split_option_tokens(options) {
+            if !opt.eq_ignore_ascii_case("obs") && !opt.eq_ignore_ascii_case("sig") {
+                return Err(format!("pwcorr option is not implemented: {opt}"));
+            }
+        }
+        let (main, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&main);
+        let (var_names, corr, n_pair_01) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let indices: Vec<usize> = if names.is_empty() {
+                dataset
+                    .variables
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| !is_string_type(v.storage_type))
+                    .map(|(i, _)| i)
+                    .collect()
+            } else {
+                let mut out = Vec::new();
+                for name in &names {
+                    out.push(dataset.column_index(name)?);
+                }
+                out
+            };
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let k = indices.len();
+            let mut corr = vec![vec![f64::NAN; k]; k];
+            let mut n01 = 0usize;
+            for i in 0..k {
+                corr[i][i] = 1.0;
+                for j in 0..i {
+                    let mut xs = Vec::new();
+                    let mut ys = Vec::new();
+                    for (r, &sel) in mask.iter().enumerate() {
+                        if !sel {
+                            continue;
+                        }
+                        if let (Some(x), Some(y)) = (
+                            dataset.rows[r][indices[i]].as_number(),
+                            dataset.rows[r][indices[j]].as_number(),
+                        ) {
+                            xs.push(x);
+                            ys.push(y);
+                        }
+                    }
+                    let n = xs.len();
+                    if i == 1 && j == 0 {
+                        n01 = n;
+                    }
+                    if n >= 2 {
+                        let mx = xs.iter().sum::<f64>() / n as f64;
+                        let my = ys.iter().sum::<f64>() / n as f64;
+                        let mut cov = 0.0;
+                        let mut vx = 0.0;
+                        let mut vy = 0.0;
+                        for (x, y) in xs.iter().zip(&ys) {
+                            let dx = x - mx;
+                            let dy = y - my;
+                            cov += dx * dy;
+                            vx += dx * dx;
+                            vy += dy * dy;
+                        }
+                        let denom = (vx * vy).sqrt();
+                        let val = if denom > 0.0 { cov / denom } else { f64::NAN };
+                        corr[i][j] = val;
+                        corr[j][i] = val;
+                    }
+                }
+            }
+            let var_names: Vec<String> = indices
+                .iter()
+                .map(|&i| dataset.variables[i].name.clone())
+                .collect();
+            (var_names, corr, n01)
+        };
+
+        let mut r_map = HashMap::new();
+        r_map.insert("N".to_string(), Cell::Number(n_pair_01 as f64));
+        if corr.len() >= 2 && corr[0][1].is_finite() {
+            r_map.insert("rho".to_string(), Cell::Number(corr[0][1]));
+        }
+        self.r_results = r_map;
+
+        if !quiet {
+            print!("{:>12} |", "");
+            for name in &var_names {
+                print!(" {:>9}", name);
+            }
+            println!();
+            for (i, row_corr) in corr.iter().enumerate() {
+                print!("{:>12} |", var_names[i]);
+                for &val in row_corr.iter().take(i + 1) {
+                    if val.is_finite() {
+                        print!(" {:>9.4}", val);
+                    } else {
+                        print!(" {:>9}", ".");
+                    }
+                }
+                println!();
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_log(&mut self, rest: &str) -> Result<(), String> {
+        let (subcmd, after_sub) = split_word(rest.trim());
+        match subcmd.to_ascii_lowercase().as_str() {
+            "using" => {
+                let (file_part, options) = split_comma(after_sub.trim());
+                let raw = strip_quotes(file_part.trim());
+                if raw.is_empty() {
+                    return Err("log using requires a filename".to_string());
+                }
+                let mut replace = false;
+                let mut append = false;
+                let mut log_name = "default".to_string();
+                for opt in split_option_tokens(options) {
+                    if opt.eq_ignore_ascii_case("replace") {
+                        replace = true;
+                    } else if opt.eq_ignore_ascii_case("append") {
+                        append = true;
+                    } else if opt.eq_ignore_ascii_case("text") || opt.eq_ignore_ascii_case("smcl") {
+                        // format accepted
+                    } else if let Some(inner) = parse_paren_option(&opt, &["name"]) {
+                        log_name = inner;
+                    } else {
+                        return Err(format!("log using option is not implemented: {opt}"));
+                    }
+                }
+                if self.open_logs.contains_key(&log_name) {
+                    return Err(format!("log '{log_name}' already open"));
+                }
+                let path = self.resolve_path(raw);
+                if path.exists() && !replace && !append {
+                    return Err(format!("file already exists: {}", path.display()));
+                }
+                if !append {
+                    fs::write(&path, format!("log: {}\n", path.display()))
+                        .map_err(|err| format!("{}: {err}", path.display()))?;
+                }
+                self.open_logs.insert(log_name, path);
+                Ok(())
+            }
+            "close" => {
+                let target = after_sub.trim();
+                if target == "_all" {
+                    self.open_logs.clear();
+                    return Ok(());
+                }
+                let name = if target.is_empty() { "default" } else { target };
+                if self.open_logs.remove(name).is_none() {
+                    return Err(format!("log '{name}' not open"));
+                }
+                Ok(())
+            }
+            "off" | "on" | "query" => Ok(()),
+            other => Err(format!("log subcommand '{other}' is not implemented")),
+        }
     }
 
     fn exec_confirm(&self, rest: &str) -> Result<(), String> {

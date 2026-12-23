@@ -54,8 +54,8 @@ clean-room specifications, see `docs/specs/`.
 | `list` | `li`, `l` | `[varlist] [if] [in] [, clean noobs]`; tabular display of observations | [describe-list.md](specs/describe-list.md) |
 | `duplicates` | `duplicates report\|tag\|drop` | `[varlist] [if] [in] [, generate(var) force]`; stores `r(N)`, `r(unique_value)`, `r(N_drop)` | [duplicates.md](specs/duplicates.md) |
 | `summarize` | `sum` | `[varlist] [if] [in] [, detail meanonly]`, `by`/`bysort`; stores `r(N)`, `r(sum_w)`, `r(mean)`, `r(Var)`, `r(sd)`, `r(min)`, `r(max)`, `r(sum)` plus `detail` percentiles `r(p1)`..`r(p99)`, `r(skewness)`, `r(kurtosis)` | [summarize.md](specs/summarize.md) |
-| `tabulate` | `tab` | One-way `[if] [in] [, missing nolabel summarize(var)]`, `by`/`bysort`; stores `r(N)`, `r(r)` | [tabulate.md](specs/tabulate.md) |
-| `correlate` | `cor`, `corr` | `[varlist] [if] [in]`; listwise deletion; stores `r(N)`, `r(sum_w)`, `r(rho)` | [correlate.md](specs/correlate.md) |
+| `tabulate` | `tab` | One-way & two-way `[if] [in] [, missing nolabel summarize(var) chi2 row col cell]`, `by`/`bysort`; stores `r(N)`, `r(r)`, `r(c)`, `r(chi2)` | [tabulate.md](specs/tabulate.md) |
+| `correlate` / `pwcorr` | `cor`, `corr`, `pwcorr` | Listwise (`correlate`) and pairwise (`pwcorr`) Pearson correlations `[if] [in]`; stores `r(N)`, `r(rho)` | [correlate.md](specs/correlate.md) |
 | `regress` | `reg`, `regr`, `regre`, `regres` | OLS via Householder QR; factor/interaction terms (`i.var`, `c.a#c.b`, `c.a#i.b`, `c.a##i.b`), `if`/`in`, `noconstant`, `vce(robust)`/`robust` (HC1), `vce(cluster var)`/`cluster(var)` (CR1); stores `e(N)`, `e(N_clust)`, `e(mss)`, `e(df_m)`, `e(rss)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(F)`, `e(rmse)`, `e(rank)`, `e(vce)`, `e(vcetype)`, `e(clustvar)`, `e(cmd)`, `e(depvar)`, `e(model)`, `e(sample)` | [regress.md](specs/regress.md) |
 | `predict` | `predict [type] newvar [if] [in] [, xb residuals]` | Postestimation after `regress`: fitted values (`xb`, default) and `residuals` (`resid`, `r`); honors `if e(sample)` | [regress.md](specs/regress.md) |
 
@@ -76,6 +76,7 @@ clean-room specifications, see `docs/specs/`.
 | `display` | `di` — evaluates scalar expressions and mixed string/expression items | — |
 | `do` / `run` / `include` | Nested script execution with nesting depth limit | — |
 | `exit` | `exit [code]` — exits current script with status code | — |
+| `log` | `log using file [, replace append text smcl name()]`, `log close [name \| _all]` | — |
 | `version` | `version`, `version #`, `version #: command`; `--stata-version` CLI flag (default `19`) | [version.md](specs/version.md) |
 | Prefixes | `capture` (sets `_rc`), `quietly`/`qui`, `noisily`/`noi`, `by`, `bysort` | — |
 | Comments & continuations | `*`, `//`, `/* ... */` (multi-line), `///` line continuations | — |
@@ -92,5 +93,4 @@ These commands are parsed and succeed without side effects so corpus scripts
 can execute past them; full implementations are tracked in
 [roadmap.md](roadmap.md):
 
-- `log`
 - `notes` / `note` / `note:`

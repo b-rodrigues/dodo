@@ -167,3 +167,33 @@ test_that("intro-to-stata extension module_A_loops_locals.do runs end-to-end", {
   res_a <- run_dodo(script_a, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
   expect_identical(res_a$status, 0L, info = res_a$output)
 })
+
+test_that("intro-to-stata 00_smoke_test.do and module_C_endogeneity.do run end-to-end", {
+  root <- repo_root()
+  project_dir <- file.path(root, "corpus", "projects", "intro-to-stata", "files")
+  script_00 <- file.path(project_dir, "code", "00_smoke_test.do")
+  script_02 <- file.path(project_dir, "code", "02_cleaning_missings.do")
+  script_03 <- file.path(project_dir, "code", "03_generate_variables.do")
+  script_c <- file.path(project_dir, "extensions", "module_C_endogeneity.do")
+  raw_dta <- file.path(project_dir, "data", "simulated", "wage_survey_raw.dta")
+
+  skip_if_not(file.exists(script_00), "00_smoke_test.do not present")
+  skip_if_not(file.exists(script_c), "module_C_endogeneity.do not present")
+  skip_if_not(file.exists(raw_dta), "wage_survey_raw.dta not present")
+
+  workdir <- tempfile("dodo-intro-00-c-")
+  dir.create(file.path(workdir, "data", "simulated"), recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+  file.copy(raw_dta, file.path(workdir, "data", "simulated", "wage_survey_raw.dta"))
+
+  res_00 <- run_dodo(script_00, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
+  expect_identical(res_00$status, 0L, info = res_00$output)
+  expect_true(file.exists(file.path(workdir, "my_first_log.log")))
+
+  res_02 <- run_dodo(script_02, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
+  expect_identical(res_02$status, 0L, info = res_02$output)
+  res_03 <- run_dodo(script_03, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
+  expect_identical(res_03$status, 0L, info = res_03$output)
+  res_c <- run_dodo(script_c, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
+  expect_identical(res_c$status, 0L, info = res_c$output)
+})

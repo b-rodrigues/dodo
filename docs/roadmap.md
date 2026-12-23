@@ -53,6 +53,10 @@ after the correctness, safety, and initial language/command passes.
   rejecting undocumented versions), numeric `c(stata_version)` / `c(version)`,
   and `[P] version` (`version`, `version #`, `version #: command`; see
   [specs/version.md](specs/version.md)).
+- Implemented `pwcorr` (pairwise deletion, `r(N)`, `r(rho)`), two-way
+  `tabulate var1 var2` (`r(N)`, `r(r)`, `r(c)`, exact Pearson `r(chi2)`), and
+  real `log using` / `log close` file management; unlocked `00_smoke_test.do`
+  and `extensions/module_C_endogeneity.do` end-to-end.
 - Implemented `regress, vce(robust)` (HC1) and `vce(cluster var)` (CR1 with
   `e(N_clust)`), plus `program define [, rclass]` ... `end`, `program drop`,
   `args`, and `return scalar`/`return local`/`return clear`.
@@ -121,8 +125,8 @@ after the correctness, safety, and initial language/command passes.
 - **Data manipulation commands:** add `merge` `update`/`replace`/`keep()`/`assert()`,
   and related common workflow commands.
 - **Output/statistics commands:** implement additional estimation and inference
-  commands (`logit`/`probit`, `ttest`, `pwcorr`, `log`, `notes`, etc.) or
-  explicitly reject their unsupported options.
+  commands (`logit`/`probit`, `ttest`, `tabstat`, `notes`, etc.) or explicitly
+  reject their unsupported options.
 - **Control-flow completeness:** support `return`, `exit` variants, and any
   remaining loop/program control-flow semantics.
 
