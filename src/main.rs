@@ -1,3 +1,4 @@
+mod config;
 mod dataset;
 mod expression;
 mod interpreter;
@@ -9,6 +10,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
+use crate::config::{scaffold_project, DodoConfig};
 use crate::interpreter::{Interpreter, RunOptions, StataVersion};
 
 #[derive(Parser)]
@@ -24,25 +26,42 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Run a Stata do-file non-interactively
+    /// Scaffold a new Dodo Stata project with dodo-config.toml
+    Init {
+        /// Initialize a project directory (matches `t init --project`)
+        #[arg(long)]
+        project: bool,
+        /// Target directory (defaults to current directory; creates directory if needed)
+        path: Option<PathBuf>,
+        /// Project name to record in dodo-config.toml (defaults to directory name)
+        #[arg(long)]
+        name: Option<String>,
+        /// Overwrite existing dodo-config.toml and starter script
+        #[arg(long)]
+        force: bool,
+    },
+    /// Run a Stata do-file non-interactively (uses dodo-config.toml when present)
     Run {
-        /// Path to the .do file
-        script: PathBuf,
-        /// Working directory used for relative paths (defaults to the current directory)
+        /// Path to the .do file (optional when [project].entrypoint is set in dodo-config.toml)
+        script: Option<PathBuf>,
+        /// Explicit path to a dodo-config.toml file
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Working directory used for relative paths (defaults to config workdir or current directory)
         #[arg(long)]
         workdir: Option<PathBuf>,
         /// Ignore cd commands so machine-specific paths do not block execution
         #[arg(long)]
         ignore_cd: bool,
         /// Value returned by c(username)
-        #[arg(long, default_value = "dodo")]
-        username: String,
+        #[arg(long)]
+        username: Option<String>,
         /// Suppress command output
         #[arg(long)]
         quiet: bool,
         /// Emulated Stata version (currently supported: 19)
-        #[arg(long, default_value = "19")]
-        stata_version: String,
+        #[arg(long)]
+        stata_version: Option<String>,
         /// Treat GUI/plotting commands (browse, histogram, twoway, graph) as non-fatal no-ops
         #[arg(long)]
         allow_gui_noop: bool,
@@ -50,11 +69,11 @@ enum Commands {
         #[arg(long)]
         sandbox: bool,
         /// Maximum number of observations allowed (default: 10000000)
-        #[arg(long, default_value_t = 10_000_000)]
-        max_obs: usize,
+        #[arg(long)]
+        max_obs: Option<usize>,
         /// Maximum iterations for a while loop (default: 1000000)
-        #[arg(long, default_value_t = 1_000_000)]
-        max_loop_iters: usize,
+        #[arg(long)]
+        max_loop_iters: Option<usize>,
     },
 }
 
@@ -62,8 +81,31 @@ fn main() -> Result<(), String> {
     let cli = Cli::parse();
 
     match cli.command {
+        Commands::Init {
+            project: _,
+            path,
+            name,
+            force,
+        } => {
+            let invocation_dir =
+                env::current_dir().map_err(|err| format!("current directory: {err}"))?;
+            let target_dir = match path {
+                Some(p) if p.is_absolute() => p,
+                Some(p) => invocation_dir.join(p),
+                None => invocation_dir,
+            };
+            scaffold_project(&target_dir, name.as_deref(), force)?;
+            println!(
+                "Initialized Dodo project in {}",
+                target_dir.display()
+            );
+            println!("  config:     {}", target_dir.join("dodo-config.toml").display());
+            println!("  entrypoint: {}", target_dir.join("do/main.do").display());
+            println!("Run `dodo run` inside the project directory to execute.");
+        }
         Commands::Run {
             script,
+            config: explicit_config,
             workdir,
             ignore_cd,
             username,
@@ -74,33 +116,102 @@ fn main() -> Result<(), String> {
             max_obs,
             max_loop_iters,
         } => {
-            let stata_version = StataVersion::parse(&stata_version)?;
             let invocation_dir =
                 env::current_dir().map_err(|err| format!("current directory: {err}"))?;
-            let script_path = if script.is_absolute() {
-                script
+
+            // Load dodo-config.toml: explicit --config, or discover upward from script/workdir/cwd.
+            let loaded_cfg: Option<(PathBuf, DodoConfig)> = if let Some(cfg_path) = explicit_config {
+                let full_cfg = if cfg_path.is_absolute() {
+                    cfg_path
+                } else {
+                    invocation_dir.join(cfg_path)
+                };
+                let cfg = DodoConfig::from_file(&full_cfg)?;
+                let root = full_cfg
+                    .parent()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| invocation_dir.clone());
+                Some((root, cfg))
             } else {
-                invocation_dir.join(script)
+                let search_start = workdir
+                    .as_ref()
+                    .map(|w| if w.is_absolute() { w.clone() } else { invocation_dir.join(w) })
+                    .unwrap_or_else(|| invocation_dir.clone());
+                DodoConfig::discover(&search_start)?
             };
-            let workdir = match workdir {
+
+            let (project_root, cfg) = match loaded_cfg {
+                Some((root, cfg)) => (Some(root), cfg),
+                None => (None, DodoConfig::default()),
+            };
+
+            // Precedence: explicit CLI flag > dodo-config.toml > built-in default.
+            let stata_version_str = stata_version
+                .or(cfg.runtime.stata_version.clone())
+                .unwrap_or_else(|| "19".to_string());
+            let stata_version = StataVersion::parse(&stata_version_str)?;
+
+            let eff_ignore_cd = ignore_cd || cfg.runtime.ignore_cd.unwrap_or(false);
+            let eff_username = username
+                .or(cfg.runtime.username.clone())
+                .unwrap_or_else(|| "dodo".to_string());
+            let eff_quiet = quiet || cfg.runtime.quiet.unwrap_or(false);
+            let eff_allow_gui_noop = allow_gui_noop || cfg.runtime.allow_gui_noop.unwrap_or(false);
+            let eff_sandbox = sandbox || cfg.runtime.sandbox.unwrap_or(false);
+            let eff_max_obs = max_obs.or(cfg.runtime.max_obs).unwrap_or(10_000_000);
+            let eff_max_loop_iters = max_loop_iters
+                .or(cfg.runtime.max_loop_iters)
+                .unwrap_or(1_000_000);
+
+            let resolved_workdir = match workdir {
                 Some(path) if path.is_absolute() => path,
                 Some(path) => invocation_dir.join(path),
-                None => invocation_dir,
+                None => match (&project_root, &cfg.runtime.workdir) {
+                    (Some(root), Some(rel)) => {
+                        let p = PathBuf::from(rel);
+                        if p.is_absolute() { p } else { root.join(p) }
+                    }
+                    (Some(root), None) => root.clone(),
+                    (None, _) => invocation_dir.clone(),
+                },
             };
-            let workdir = workdir
+            let resolved_workdir = resolved_workdir
                 .canonicalize()
-                .map_err(|err| format!("{}: {err}", workdir.display()))?;
+                .map_err(|err| format!("{}: {err}", resolved_workdir.display()))?;
+
+            let script_path = match script {
+                Some(s) if s.is_absolute() => s,
+                Some(s) => invocation_dir.join(s),
+                None => match (&project_root, &cfg.project.entrypoint) {
+                    (Some(root), Some(entry)) => {
+                        let p = PathBuf::from(entry);
+                        if p.is_absolute() { p } else { root.join(p) }
+                    }
+                    _ => {
+                        return Err(
+                            "no script specified and no [project].entrypoint found in dodo-config.toml"
+                                .to_string(),
+                        );
+                    }
+                },
+            };
+
+            let adopath = project_root
+                .as_ref()
+                .map(|root| cfg.resolved_adopaths(root))
+                .unwrap_or_default();
 
             let mut interpreter = Interpreter::new(RunOptions {
-                workdir,
-                ignore_cd,
-                username,
-                quiet,
+                workdir: resolved_workdir,
+                ignore_cd: eff_ignore_cd,
+                username: eff_username,
+                quiet: eff_quiet,
                 stata_version,
-                allow_gui_noop,
-                sandbox,
-                max_obs,
-                max_loop_iters,
+                allow_gui_noop: eff_allow_gui_noop,
+                sandbox: eff_sandbox,
+                max_obs: eff_max_obs,
+                max_loop_iters: eff_max_loop_iters,
+                adopath,
             });
             interpreter.run_file(&script_path)?;
         }

@@ -50,6 +50,7 @@ pub struct RunOptions {
     pub sandbox: bool,
     pub max_obs: usize,
     pub max_loop_iters: usize,
+    pub adopath: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -1058,6 +1059,7 @@ impl Interpreter {
                         sandbox: self.options.sandbox,
                         max_obs: self.options.max_obs,
                         max_loop_iters: self.options.max_loop_iters,
+                        adopath: self.options.adopath.clone(),
                     });
                     child.depth = self.depth + 1;
                     child.dataset = self.dataset.take();
@@ -1074,11 +1076,41 @@ impl Interpreter {
             _ => {
                 if let Some(prog) = self.programs.get(&command).cloned() {
                     self.call_user_program(&prog, rest, quiet)
+                } else if self.try_load_ado(&command)? {
+                    let prog = self.programs.get(&command).cloned().ok_or_else(|| {
+                        format!("ado-file for '{command}' did not define program '{command}'")
+                    })?;
+                    self.call_user_program(&prog, rest, quiet)
                 } else {
                     Err(format!("command '{command}' is not implemented"))
                 }
             }
         }
+    }
+
+    fn try_load_ado(&mut self, command: &str) -> Result<bool, String> {
+        let filename = format!("{command}.ado");
+        let mut found: Option<PathBuf> = None;
+        for dir in &self.options.adopath {
+            let candidate = dir.join(&filename);
+            if candidate.is_file() {
+                found = Some(candidate);
+                break;
+            }
+            // Also check single-letter subdirectory convention (e.g. ado/e/esttab.ado) used by SSC.
+            if let Some(first_ch) = command.chars().next() {
+                let sub = dir.join(first_ch.to_string()).join(&filename);
+                if sub.is_file() {
+                    found = Some(sub);
+                    break;
+                }
+            }
+        }
+        let Some(ado_path) = found else {
+            return Ok(false);
+        };
+        self.run_nested(&ado_path, true)?;
+        Ok(self.programs.contains_key(command))
     }
 
     fn run_nested(&mut self, path: &Path, quiet: bool) -> Result<(), String> {
@@ -10346,6 +10378,7 @@ global ok yes
             sandbox: false,
             max_obs: 10_000_000,
             max_loop_iters: 1_000_000,
+            adopath: Vec::new(),
         });
         let error = interpreter
             .run_file(&target.join("rec.do"))
@@ -10389,6 +10422,7 @@ global ok yes
             sandbox: false,
             max_obs: 10_000_000,
             max_loop_iters: 1_000_000,
+            adopath: Vec::new(),
         });
         interpreter
             .run_file(&target.join("code/02_cleaning_missings.do"))
@@ -10436,6 +10470,7 @@ global ok yes
             sandbox: false,
             max_obs: 10_000_000,
             max_loop_iters: 1_000_000,
+            adopath: Vec::new(),
         });
         interpreter.dataset = Some(dataset);
         interpreter

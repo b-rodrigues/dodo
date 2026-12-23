@@ -154,6 +154,8 @@ version = "0.0.999"
 dependencies = [
  "clap",
  "dta",
+ "serde",
+ "toml",
 ]
 
 [[package]]

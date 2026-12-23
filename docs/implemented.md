@@ -107,7 +107,7 @@ clean-room specifications, see `docs/specs/`.
 | `version` | `version`, `version #`, `version #: command`; `--stata-version` CLI flag (default `19`) | [version.md](specs/version.md) |
 | Prefixes | `capture` (sets `_rc`), `quietly`/`qui`, `noisily`/`noi`, `by`, `bysort`/`bys` (supports `generate`, `replace`, `egen`, `summarize`, `tabulate`, `count`, `list`, `correlate`, `pwcorr`, `regress`, `tabstat`, `ttest`, `drop`, `keep`, `assert`) | — |
 | Comments, continuations & delimiters | `*`, `//`, `/* ... */` (multi-line), `///` line continuations, compound double quotes `` `"..."' ``, `#delimit ;` / `#delimit cr` | — |
-| CLI safety & runtime flags | `--stata-version 19`, `--ignore-cd`, `--allow-gui-noop`, `--sandbox`, `--max-obs`, `--max-loop-iters` | — |
+| CLI safety & runtime flags | `dodo init --project`, `dodo-config.toml` (`[project]`, `[runtime]`, `[packages]` + `adopath` / `[[packages.community]]`), `--config`, `--stata-version 19`, `--ignore-cd`, `--allow-gui-noop`, `--sandbox`, `--max-obs`, `--max-loop-iters` | [project-config.md](specs/project-config.md) |
 
 ## 5. Expressions, operators, and functions
 
