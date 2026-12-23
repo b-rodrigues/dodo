@@ -1268,10 +1268,19 @@ impl Interpreter {
     fn exec_tabulate(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut include_missing = false;
-        for option in options.split(',').map(str::trim).filter(|value| !value.is_empty()) {
+        let mut summarize_var: Option<String> = None;
+        for option in options
+            .split(|ch: char| ch == ',' || ch.is_whitespace())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
             if option.eq_ignore_ascii_case("missing") {
                 include_missing = true;
-            } else if !option.eq_ignore_ascii_case("nolabel") {
+            } else if option.eq_ignore_ascii_case("nolabel") {
+                // Numeric codes are already printed directly.
+            } else if let Some(inner) = parse_tab_summarize_option(option) {
+                summarize_var = Some(inner);
+            } else {
                 return Err(format!("tabulate option is not implemented: {option}"));
             }
         }
@@ -1280,12 +1289,16 @@ impl Interpreter {
         let Some(name) = names.first() else {
             return Err("tabulate requires a variable name".to_string());
         };
-        let (index, mask, partitions, key_columns) = {
+        let (index, summarize_index, mask, partitions, key_columns) = {
             let dataset = self
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let index = dataset.column_index(name)?;
+            let summarize_index = match &summarize_var {
+                Some(var_name) => Some(dataset.column_index(var_name)?),
+                None => None,
+            };
             let mask = self.selected_mask(dataset, &qualifiers)?;
             let grouping = self.active_groups.clone();
             let partitions: Vec<Vec<usize>> = grouping
@@ -1296,7 +1309,7 @@ impl Interpreter {
                 .as_ref()
                 .map(|grouping| grouping.key_columns.clone())
                 .unwrap_or_default();
-            (index, mask, partitions, key_columns)
+            (index, summarize_index, mask, partitions, key_columns)
         };
 
         let mut last_r: Option<HashMap<String, Cell>> = None;
@@ -1305,39 +1318,86 @@ impl Interpreter {
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
 
-        for rows_in_group in &partitions {
-            let mut counts: HashMap<String, usize> = HashMap::new();
-            let mut total_obs = 0usize;
-            for &row_index in rows_in_group {
-                if !mask[row_index] {
-                    continue;
+        if let Some(sum_col) = summarize_index {
+            let sum_name = &dataset.variables[sum_col].name;
+            for rows_in_group in &partitions {
+                let mut grouped: HashMap<String, Vec<f64>> = HashMap::new();
+                let mut all_values: Vec<f64> = Vec::new();
+                for &row_index in rows_in_group {
+                    if !mask[row_index] {
+                        continue;
+                    }
+                    let cat_cell = &dataset.rows[row_index][index];
+                    if !include_missing && cat_cell.is_missing() {
+                        continue;
+                    }
+                    let Cell::Number(val) = dataset.rows[row_index][sum_col] else {
+                        continue;
+                    };
+                    let key = match cat_cell {
+                        Cell::Missing => ".".to_string(),
+                        Cell::ExtendedMissing(value) => value.to_string(),
+                        Cell::Number(value) => format_stata_number(*value),
+                        Cell::String(value) => value.clone(),
+                    };
+                    grouped.entry(key).or_default().push(val);
+                    all_values.push(val);
                 }
-                let cell = &dataset.rows[row_index][index];
-                if !include_missing && cell.is_missing() {
-                    continue;
+
+                let mut r_map = HashMap::new();
+                r_map.insert("N".to_string(), Cell::Number(all_values.len() as f64));
+                r_map.insert("r".to_string(), Cell::Number(grouped.len() as f64));
+                last_r = Some(r_map);
+
+                if !quiet {
+                    print_group_header(dataset, &key_columns, rows_in_group);
+                    println!("             Summary of {sum_name}");
+                    println!("{:>12} |        Mean    Std. dev.       Freq.", name);
+                    let mut entries: Vec<_> = grouped.into_iter().collect();
+                    entries.sort_by(|left, right| left.0.cmp(&right.0));
+                    for (key, vals) in entries {
+                        print_tab_summary_row(&key, &vals);
+                    }
+                    if !all_values.is_empty() {
+                        print_tab_summary_row("Total", &all_values);
+                    }
                 }
-                let key = match cell {
-                    Cell::Missing => ".".to_string(),
-                    Cell::ExtendedMissing(value) => value.to_string(),
-                    Cell::Number(value) => format_stata_number(*value),
-                    Cell::String(value) => value.clone(),
-                };
-                *counts.entry(key).or_insert(0) += 1;
-                total_obs += 1;
             }
+        } else {
+            for rows_in_group in &partitions {
+                let mut counts: HashMap<String, usize> = HashMap::new();
+                let mut total_obs = 0usize;
+                for &row_index in rows_in_group {
+                    if !mask[row_index] {
+                        continue;
+                    }
+                    let cell = &dataset.rows[row_index][index];
+                    if !include_missing && cell.is_missing() {
+                        continue;
+                    }
+                    let key = match cell {
+                        Cell::Missing => ".".to_string(),
+                        Cell::ExtendedMissing(value) => value.to_string(),
+                        Cell::Number(value) => format_stata_number(*value),
+                        Cell::String(value) => value.clone(),
+                    };
+                    *counts.entry(key).or_insert(0) += 1;
+                    total_obs += 1;
+                }
 
-            let mut r_map = HashMap::new();
-            r_map.insert("N".to_string(), Cell::Number(total_obs as f64));
-            r_map.insert("r".to_string(), Cell::Number(counts.len() as f64));
-            last_r = Some(r_map);
+                let mut r_map = HashMap::new();
+                r_map.insert("N".to_string(), Cell::Number(total_obs as f64));
+                r_map.insert("r".to_string(), Cell::Number(counts.len() as f64));
+                last_r = Some(r_map);
 
-            if !quiet {
-                print_group_header(dataset, &key_columns, rows_in_group);
-                let mut entries: Vec<_> = counts.into_iter().collect();
-                entries.sort_by(|left, right| left.0.cmp(&right.0));
-                println!("    {} |      Freq.", name);
-                for (value, count) in entries {
-                    println!("{value:>12} | {count:>10}");
+                if !quiet {
+                    print_group_header(dataset, &key_columns, rows_in_group);
+                    let mut entries: Vec<_> = counts.into_iter().collect();
+                    entries.sort_by(|left, right| left.0.cmp(&right.0));
+                    println!("    {} |      Freq.", name);
+                    for (value, count) in entries {
+                        println!("{value:>12} | {count:>10}");
+                    }
                 }
             }
         }
@@ -2763,6 +2823,38 @@ fn display_text(rest: &str) -> String {
         rest.to_string()
     } else {
         output
+    }
+}
+
+fn parse_tab_summarize_option(option: &str) -> Option<String> {
+    let open = option.find('(')?;
+    if !option.ends_with(')') {
+        return None;
+    }
+    let name = option[..open].trim().to_ascii_lowercase();
+    if !matches!(
+        name.as_str(),
+        "su" | "sum" | "summ" | "summa" | "summar" | "summari" | "summariz" | "summarize"
+    ) {
+        return None;
+    }
+    let inner = option[open + 1..option.len() - 1].trim();
+    if inner.is_empty() {
+        None
+    } else {
+        Some(inner.to_string())
+    }
+}
+
+fn print_tab_summary_row(label: &str, vals: &[f64]) {
+    let count = vals.len();
+    let mean = vals.iter().sum::<f64>() / count as f64;
+    if count > 1 {
+        let variance = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / ((count - 1) as f64);
+        let sd = variance.sqrt();
+        println!("{label:>12} | {mean:>11.4} {sd:>11.4} {count:>10}");
+    } else {
+        println!("{label:>12} | {mean:>11.4}           . {count:>10}");
     }
 }
 

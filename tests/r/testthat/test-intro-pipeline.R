@@ -1,0 +1,81 @@
+test_that("intro-to-stata pipeline 02_cleaning_missings -> 03_generate_variables matches ground truth", {
+  root <- repo_root()
+  project_dir <- file.path(root, "corpus", "projects", "intro-to-stata", "files")
+  script_02 <- file.path(project_dir, "code", "02_cleaning_missings.do")
+  script_03 <- file.path(project_dir, "code", "03_generate_variables.do")
+  raw_dta <- file.path(project_dir, "data", "simulated", "wage_survey_raw.dta")
+
+  skip_if_not(file.exists(script_02), "02_cleaning_missings.do not present")
+  skip_if_not(file.exists(script_03), "03_generate_variables.do not present")
+  skip_if_not(file.exists(raw_dta), "wage_survey_raw.dta not present")
+
+  workdir <- tempfile("dodo-intro-pipeline-")
+  dir.create(file.path(workdir, "data", "simulated"), recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+  file.copy(raw_dta, file.path(workdir, "data", "simulated", "wage_survey_raw.dta"))
+
+  res_02 <- run_dodo(
+    script = script_02,
+    workdir = workdir,
+    ignore_cd = TRUE,
+    username = "adefebriady",
+    quiet = TRUE
+  )
+  expect_identical(res_02$status, 0L, info = res_02$output)
+
+  res_03 <- run_dodo(
+    script = script_03,
+    workdir = workdir,
+    ignore_cd = TRUE,
+    username = "adefebriady",
+    quiet = TRUE
+  )
+  expect_identical(res_03$status, 0L, info = res_03$output)
+
+  out_dta <- file.path(workdir, "data", "simulated", "wage_survey_clean.dta")
+  expect_true(file.exists(out_dta))
+
+  actual <- haven::read_dta(out_dta)
+  raw <- haven::read_dta(raw_dta)
+
+  # Independently compute ground-truth expectations in R from wage_survey_raw.dta
+  hwage <- as.numeric(raw$hwage)
+  hwage[!is.na(hwage) & (hwage > 1000000 | hwage <= 100)] <- NA_real_
+
+  schooling <- as.numeric(raw$schooling)
+  schooling[!is.na(schooling) & schooling < 0] <- NA_real_
+
+  age <- as.numeric(raw$age)
+  province <- as.numeric(raw$province)
+
+  # 1. lhwage = ln(hwage)
+  expect_equal(as.numeric(actual$lhwage), log(hwage), tolerance = 1e-12)
+  expect_identical(
+    attr(actual$lhwage, "label", exact = TRUE),
+    "Log hourly wage (rebuilt after cleaning)"
+  )
+
+  # 2. exper = age - schooling - 6 (byte)
+  expect_identical(as.numeric(actual$exper), age - schooling - 6)
+  expect_identical(
+    attr(actual$exper, "label", exact = TRUE),
+    "Potential experience (age - schooling - 6)"
+  )
+
+  # 3. finished_hs = schooling >= 12 if !missing(schooling)
+  expected_hs <- ifelse(is.na(schooling), NA_real_, as.numeric(schooling >= 12))
+  expect_identical(as.numeric(actual$finished_hs), expected_hs)
+
+  # 4. prov_wage = province mean of hwage (egen double prov_wage = mean(hwage), by(province))
+  prov_means <- tapply(hwage, province, mean, na.rm = TRUE)
+  expected_prov_wage <- as.numeric(prov_means[as.character(province)])
+  expect_equal(as.numeric(actual$prov_wage), expected_prov_wage, tolerance = 1e-12)
+
+  # 5. agegroup (1: <22, 2: 22..28, 3: >=29) + value labels agelbl
+  expected_agegroup <- ifelse(age < 22, 1, ifelse(age < 29, 2, 3))
+  expect_identical(as.numeric(haven::zap_labels(actual$agegroup)), expected_agegroup)
+  expect_identical(
+    attr(actual$agegroup, "labels", exact = TRUE),
+    c("15-21" = 1, "22-28" = 2, "29-35" = 3)
+  )
+})

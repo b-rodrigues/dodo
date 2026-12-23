@@ -46,8 +46,12 @@ after the correctness, safety, and initial language/command passes.
 - Stored results `r()` populated by `summarize` (`r(N)`, `r(sum_w)`, `r(mean)`,
   `r(Var)`, `r(sd)`, `r(min)`, `r(max)`, `r(sum)`, including `quietly`,
   `meanonly`, and `N <= 1` missing variance/SD), `count` (`r(N)`), and
-  `tabulate` (`r(N)`, `r(r)`, honoring `, missing`); `r(name)` accessible in
-  expressions and `display` (with scalar expression evaluation).
+  `tabulate` (`r(N)`, `r(r)`, honoring `, missing` and `summarize(varname)`);
+  `r(name)` accessible in expressions and `display` (with scalar expression
+  evaluation).
+- End-to-end `intro-to-stata` pipeline (`02_cleaning_missings.do` →
+  `03_generate_variables.do`) runs cleanly and is verified against independent
+  R/`haven` ground truth in `tests/r/testthat/test-intro-pipeline.R`.
 
 ## Remaining fixes
 

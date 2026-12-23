@@ -58,6 +58,40 @@ test_that("tabulate / tab prints frequency counts including missing values", {
   expect_match(res$output, "b\\s*\\|\\s*3")
 })
 
+test_that("tabulate, summarize(var) computes per-group Mean, Std. dev., Freq., Total, and r()", {
+  df <- data.frame(
+    grp = c(1, 1, 1, 2, 2, NA_real_),
+    val = c(10, 20, 30, 5, NA_real_, 99)
+  )
+
+  res <- run_do_string(
+    c(
+      'qui use "input.dta", clear',
+      "tabulate grp, summarize(val)",
+      "assert r(N) == 4",
+      "assert r(r) == 2"
+    ),
+    input_df = df,
+    quiet = FALSE
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+  expect_identical(res$status, 0L, info = res$output)
+
+  expect_match(res$output, "Summary of val")
+  expect_match(res$output, "Mean\\s+Std\\. dev\\.\\s+Freq\\.")
+  expect_match(res$output, "1\\s*\\|\\s*20\\.0000\\s+10\\.0000\\s+3")
+  expect_match(res$output, "2\\s*\\|\\s*5\\.0000\\s+\\.\\s+1")
+  expect_match(res$output, "Total\\s*\\|\\s*16\\.2500")
+
+  # Unknown summarize variable must error
+  res_err <- run_do_string(
+    c('qui use "input.dta", clear', "tabulate grp, summarize(no_such_var)"),
+    input_df = df
+  )
+  on.exit(unlink(res_err$workdir, recursive = TRUE), add = TRUE)
+  expect_true(res_err$status != 0L)
+})
+
 test_that("display / di respects quietly and noisily prefixes", {
   res <- run_do_string(
     c(
