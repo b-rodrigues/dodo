@@ -3990,6 +3990,9 @@ impl Interpreter {
         if trimmed.is_empty() {
             return Ok(String::new());
         }
+        if let Some(problem) = display_syntax_problem(trimmed) {
+            return Err(crate::errors::rc_err(198, format!("invalid syntax: {problem}")));
+        }
         let env = self.scalar_env();
         // Handle leading Stata numeric/string format directive: e.g. `%9.3f 2.0` or `%9.0g 1.234`
         let (first_tok, after_fmt) = split_word(trimmed);
@@ -5222,22 +5225,29 @@ impl Interpreter {
                 return Err(format!("summarize option is not implemented: {option}"));
             }
         }
-        let (main, qualifiers) = split_qualifiers(main)?;
-        let names = split_names(&main);
-        let (indices, mask, partitions, key_columns) = {
+        let (main_nw, weight_raw) = split_weight_clause(main)?;
+        let (main, qualifiers) = split_qualifiers(&main_nw)?;
+        let (indices, mask, partitions, key_columns, weight_spec) = {
             let dataset = self
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
-            let indices: Vec<usize> = if names.is_empty() {
+            // Varlist: names, abbreviations, wildcards (ann*), ranges (a-b) and _all
+            let indices: Vec<usize> = if main.trim().is_empty() {
                 (0..dataset.variables.len()).collect()
             } else {
-                let mut indices = Vec::new();
-                for name in &names {
-                    indices.push(dataset.column_index(name)?);
-                }
-                indices
+                expand_varlist_columns(dataset, main.trim())?
             };
+            let weight_spec = match &weight_raw {
+                Some((kind, wvar)) => Some((*kind, dataset.column_index(wvar)?)),
+                None => None,
+            };
+            if detail && matches!(weight_spec, Some((k, _)) if k != WeightKind::FWeight) {
+                return Err(crate::errors::rc_err(
+                    198,
+                    "summarize, detail is only implemented with fweights",
+                ));
+            }
             let mask = self.selected_mask(dataset, &qualifiers)?;
             let grouping = self.active_groups.clone();
             let partitions: Vec<Vec<usize>> = grouping
@@ -5248,7 +5258,7 @@ impl Interpreter {
                 .as_ref()
                 .map(|grouping| grouping.key_columns.clone())
                 .unwrap_or_default();
-            (indices, mask, partitions, key_columns)
+            (indices, mask, partitions, key_columns, weight_spec)
         };
 
         let suppress_output = quiet || meanonly;
@@ -5266,20 +5276,34 @@ impl Interpreter {
             for &index in &indices {
                 let variable = &dataset.variables[index];
                 let mut values = Vec::new();
+                let mut wts: Vec<f64> = Vec::new();
                 for &row_index in rows_in_group {
                     if !mask[row_index] {
                         continue;
                     }
-                    if let Cell::Number(value) = dataset.rows[row_index][index] {
-                        values.push(value);
+                    let Cell::Number(value) = dataset.rows[row_index][index] else {
+                        continue;
+                    };
+                    if let Some((_, wcol)) = weight_spec {
+                        // zero/missing weights drop the observation, as in Stata
+                        match dataset.rows[row_index][wcol].as_number() {
+                            Some(w) if w > 0.0 => wts.push(w),
+                            _ => continue,
+                        }
                     }
+                    values.push(value);
                 }
-                let count = values.len();
+                let stats = summary_stats(
+                    &values,
+                    weight_spec.map(|(_, _)| wts.as_slice()),
+                    weight_spec.map(|(k, _)| k),
+                );
+                let count_f = stats.n;
                 let mut r_map = HashMap::new();
-                r_map.insert("N".to_string(), Cell::Number(count as f64));
-                r_map.insert("sum_w".to_string(), Cell::Number(count as f64));
+                r_map.insert("N".to_string(), Cell::Number(count_f));
+                r_map.insert("sum_w".to_string(), Cell::Number(stats.sum_w));
 
-                if count == 0 {
+                if values.is_empty() {
                     if !suppress_output {
                         println!("{:>12} | {:>10}           .", variable.name, 0);
                     }
@@ -5287,39 +5311,49 @@ impl Interpreter {
                     continue;
                 }
 
-                let sum: f64 = values.iter().sum();
-                let mean = sum / count as f64;
-                let min = values.iter().copied().fold(f64::INFINITY, f64::min);
-                let max = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                r_map.insert("sum".to_string(), Cell::Number(sum));
+                let (mean, min, max) = (stats.mean, stats.min, stats.max);
+                r_map.insert("sum".to_string(), Cell::Number(stats.sum));
                 r_map.insert("mean".to_string(), Cell::Number(mean));
                 r_map.insert("min".to_string(), Cell::Number(min));
                 r_map.insert("max".to_string(), Cell::Number(max));
 
-                if count > 1 && !meanonly {
-                    let variance = values
-                        .iter()
-                        .map(|value| (value - mean).powi(2))
-                        .sum::<f64>()
-                        / ((count - 1) as f64);
+                if let (Some(variance), false) = (stats.var, meanonly) {
                     let sd = variance.sqrt();
                     r_map.insert("Var".to_string(), Cell::Number(variance));
                     r_map.insert("sd".to_string(), Cell::Number(sd));
                     if !suppress_output {
                         println!(
-                            "{:>12} | {:>10} {:>11.4} {:>11.4} {:>10.4} {:>10.4}",
-                            variable.name, count, mean, sd, min, max
+                            "{:>12} | {:>10.0} {:>11.4} {:>11.4} {:>10.4} {:>10.4}",
+                            variable.name, count_f, mean, sd, min, max
                         );
                     }
                 } else if !suppress_output {
                     println!(
-                        "{:>12} | {:>10} {:>11.4}           . {:>10.4} {:>10.4}",
-                        variable.name, count, mean, min, max
+                        "{:>12} | {:>10.0} {:>11.4}           . {:>10.4} {:>10.4}",
+                        variable.name, count_f, mean, min, max
                     );
                 }
 
                 if detail && !meanonly {
-                    let mut sorted = values.clone();
+                    // fweights: percentiles of the data with each value replicated w times
+                    let mut sorted: Vec<f64> = if weight_spec.is_some() {
+                        let total: f64 = wts.iter().sum();
+                        if total > 5.0e7 {
+                            return Err(crate::errors::rc_err(
+                                198,
+                                "summarize, detail: frequency weights sum to too many observations",
+                            ));
+                        }
+                        let mut v = Vec::with_capacity(total as usize);
+                        for (x, w) in values.iter().zip(&wts) {
+                            for _ in 0..(w.round() as usize) {
+                                v.push(*x);
+                            }
+                        }
+                        v
+                    } else {
+                        values.clone()
+                    };
                     sorted.sort_by(|a, b| a.total_cmp(b));
                     for &(p, key) in &[
                         (1.0, "p1"),
@@ -5334,13 +5368,9 @@ impl Interpreter {
                     ] {
                         r_map.insert(key.to_string(), Cell::Number(stata_percentile(&sorted, p)));
                     }
-                    let n_f = count as f64;
-                    let m2 = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n_f;
-                    if m2 > 0.0 {
-                        let m3 = values.iter().map(|v| (v - mean).powi(3)).sum::<f64>() / n_f;
-                        let m4 = values.iter().map(|v| (v - mean).powi(4)).sum::<f64>() / n_f;
-                        r_map.insert("skewness".to_string(), Cell::Number(m3 / m2.powf(1.5)));
-                        r_map.insert("kurtosis".to_string(), Cell::Number(m4 / (m2 * m2)));
+                    if let (Some(skew), Some(kurt)) = (stats.skew, stats.kurt) {
+                        r_map.insert("skewness".to_string(), Cell::Number(skew));
+                        r_map.insert("kurtosis".to_string(), Cell::Number(kurt));
                     }
                 }
 
@@ -5355,6 +5385,12 @@ impl Interpreter {
     }
     fn exec_tabulate(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
+        if split_weight_clause(main)?.1.is_some() {
+            return Err(crate::errors::rc_err(
+                198,
+                "tabulate with frequency/analytic weights is not implemented",
+            ));
+        }
         let (main, qualifiers) = split_qualifiers(main)?;
         let names = split_names(&main);
         let Some(name) = names.first() else {
@@ -12339,18 +12375,29 @@ impl Interpreter {
                 return Err(format!("option is not implemented: {opt}"));
             }
         }
-        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err("model requires a dependent variable".to_string());
         };
+        if matches!(weight_raw, Some((WeightKind::AWeight, _))) {
+            return Err(crate::errors::rc_err(101, "aweights not allowed"));
+        }
         let fitted = {
             let dataset = self
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let mask = self.selected_mask(dataset, &qualifiers)?;
-            fit_binary_mle(dataset, depvar, rhs_tokens, &mask, noconstant, vce, kind)?
+            let weights = match weight_raw {
+                Some((wk, wvar)) => Some(WeightSpec {
+                    kind: wk,
+                    col: dataset.column_index(&wvar)?,
+                }),
+                None => None,
+            };
+            fit_binary_mle(dataset, depvar, rhs_tokens, &mask, noconstant, vce, kind, weights)?
         };
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
@@ -24248,6 +24295,111 @@ fn format_coef_table(
     lines
 }
 
+/// Detect obviously malformed `display` arguments (Stata: r(198) "invalid syntax")
+/// instead of echoing the raw text: unbalanced parentheses outside quotes, or an
+/// expression that ends in a binary operator.
+fn display_syntax_problem(text: &str) -> Option<&'static str> {
+    let mut depth: i32 = 0;
+    let mut in_quote = false;
+    for ch in text.chars() {
+        match ch {
+            '"' => in_quote = !in_quote,
+            '(' if !in_quote => depth += 1,
+            ')' if !in_quote => {
+                depth -= 1;
+                if depth < 0 {
+                    return Some("unmatched )");
+                }
+            }
+            _ => {}
+        }
+    }
+    if depth > 0 {
+        return Some("unmatched (");
+    }
+    if !in_quote {
+        if let Some(last) = text.trim_end().chars().last() {
+            if matches!(last, '+' | '-' | '*' | '/' | '^' | '&' | '|' | '=' | '<' | '>' | '!') {
+                return Some("expression ends with an operator");
+            }
+        }
+    }
+    None
+}
+
+/// Moments reported by `summarize`, optionally weighted (`[fw|aw|pw|iw=wvar]`).
+///
+/// * unweighted: `N` = count, variance denominator `N - 1`
+/// * `fweight` / `iweight`: `N` = sum of weights (each observation counts `w` times),
+///   variance denominator `sum(w) - 1`
+/// * `aweight` / `pweight`: `N` = number of observations, weights are normalised to
+///   sum to `N`, so the variance is `sum(w (x - mean)^2) / sum(w) * N / (N - 1)`
+struct SummaryStats {
+    n: f64,
+    sum_w: f64,
+    sum: f64,
+    mean: f64,
+    var: Option<f64>,
+    min: f64,
+    max: f64,
+    skew: Option<f64>,
+    kurt: Option<f64>,
+}
+
+fn summary_stats(values: &[f64], weights: Option<&[f64]>, kind: Option<WeightKind>) -> SummaryStats {
+    let count = values.len() as f64;
+    let w_at = |i: usize| weights.map(|w| w[i]).unwrap_or(1.0);
+    let sum_w: f64 = (0..values.len()).map(w_at).sum();
+    let n = match kind {
+        Some(WeightKind::FWeight) | Some(WeightKind::IWeight) => sum_w,
+        _ => count,
+    };
+    let sum: f64 = values.iter().enumerate().map(|(i, v)| w_at(i) * v).sum();
+    let mean = if sum_w > 0.0 { sum / sum_w } else { f64::NAN };
+    let min = values.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let ss: f64 = values
+        .iter()
+        .enumerate()
+        .map(|(i, v)| w_at(i) * (v - mean).powi(2))
+        .sum();
+    let var = match kind {
+        Some(WeightKind::AWeight) | Some(WeightKind::PWeight) => {
+            if count > 1.0 {
+                Some(ss / sum_w * count / (count - 1.0))
+            } else {
+                None
+            }
+        }
+        _ => {
+            if n > 1.0 {
+                Some(ss / (n - 1.0))
+            } else {
+                None
+            }
+        }
+    };
+    let m2 = ss / sum_w;
+    let (skew, kurt) = if m2 > 0.0 && m2.is_finite() {
+        let m3: f64 = values
+            .iter()
+            .enumerate()
+            .map(|(i, v)| w_at(i) * (v - mean).powi(3))
+            .sum::<f64>()
+            / sum_w;
+        let m4: f64 = values
+            .iter()
+            .enumerate()
+            .map(|(i, v)| w_at(i) * (v - mean).powi(4))
+            .sum::<f64>()
+            / sum_w;
+        (Some(m3 / m2.powf(1.5)), Some(m4 / (m2 * m2)))
+    } else {
+        (None, None)
+    };
+    SummaryStats { n, sum_w, sum, mean, var, min, max, skew, kurt }
+}
+
 fn strip_prefix_word<'a>(text: &'a str, word: &str) -> Option<&'a str> {
     if text.len() <= word.len() {
         return None;
@@ -28443,6 +28595,151 @@ global ok yes
         let ds = interp.dataset.as_ref().unwrap();
         let v = ds.rows[0][ds.column_index("v").unwrap()].as_number().unwrap();
         assert!((v - (10.0 + 10.0 * 0.713028143573182)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn review_summary_stats_weighted_moments_match_hand_calculation() {
+        let x = [10.0, 20.0, 30.0, 40.0, 50.0, 60.0];
+        let w = [2.0, 1.0, 3.0, 1.0, 2.0, 1.0];
+        // unweighted
+        let s = summary_stats(&x, None, None);
+        assert_eq!((s.n, s.sum_w, s.mean), (6.0, 6.0, 35.0));
+        assert!((s.var.unwrap().sqrt() - 18.708286933869708).abs() < 1e-12);
+        // fweight: N = sum(w) = 10, mean = 330/10, var = 2610/9
+        let s = summary_stats(&x, Some(&w), Some(WeightKind::FWeight));
+        assert_eq!((s.n, s.sum_w, s.sum, s.mean), (10.0, 10.0, 330.0, 33.0));
+        assert!((s.var.unwrap() - 290.0).abs() < 1e-12);
+        // iweight behaves like fweight for N and variance
+        let s = summary_stats(&x, Some(&w), Some(WeightKind::IWeight));
+        assert_eq!((s.n, s.mean), (10.0, 33.0));
+        assert!((s.var.unwrap() - 290.0).abs() < 1e-12);
+        // aweight/pweight: N = 6 observations, var = 2610/10 * 6/5
+        for kind in [WeightKind::AWeight, WeightKind::PWeight] {
+            let s = summary_stats(&x, Some(&w), Some(kind));
+            assert_eq!((s.n, s.sum_w, s.mean), (6.0, 10.0, 33.0));
+            assert!((s.var.unwrap() - 313.2).abs() < 1e-12);
+        }
+        // a single observation has no variance
+        assert!(summary_stats(&[5.0], None, None).var.is_none());
+        // weights equal to 1 reproduce the unweighted result for every kind
+        let ones = [1.0; 6];
+        for kind in [WeightKind::FWeight, WeightKind::AWeight, WeightKind::PWeight, WeightKind::IWeight] {
+            let s = summary_stats(&x, Some(&ones), Some(kind));
+            assert!((s.var.unwrap() - 350.0).abs() < 1e-9, "{kind:?}");
+        }
+    }
+
+    const WEIGHT_DATA: &str = "clear\ninput annual_inc annual_exp wt y x\n10 1 2 0 1\n20 2 1 0 2\n30 3 3 1 3\n40 4 1 1 4\n50 5 2 1 2\n60 6 1 0 5\nend\n";
+
+    fn r_num(interp: &Interpreter, key: &str) -> f64 {
+        interp.r_results[key].as_number().unwrap_or_else(|| panic!("r({key}) not numeric"))
+    }
+
+    #[test]
+    fn review_summarize_supports_weights_wildcards_and_abbreviations() {
+        let mut interp = fuzz_interpreter();
+        interp.exec_snippet(WEIGHT_DATA).unwrap();
+        // fweight
+        interp.exec_snippet("summarize annual_inc [fweight=wt]").unwrap();
+        assert_eq!(r_num(&interp, "N"), 10.0);
+        assert_eq!(r_num(&interp, "sum_w"), 10.0);
+        assert_eq!(r_num(&interp, "mean"), 33.0);
+        assert!((r_num(&interp, "sd") - 290.0_f64.sqrt()).abs() < 1e-12);
+        // aweight / pweight: N stays the number of observations
+        interp.exec_snippet("summarize annual_inc [aweight=wt]").unwrap();
+        assert_eq!(r_num(&interp, "N"), 6.0);
+        assert_eq!(r_num(&interp, "sum_w"), 10.0);
+        assert!((r_num(&interp, "Var") - 313.2).abs() < 1e-9);
+        // detail percentiles with fweights replicate each value w times: median of
+        // 10 10 20 30 30 30 40 50 50 60 is (30 + 30) / 2
+        interp.exec_snippet("summarize annual_inc [fweight=wt], detail").unwrap();
+        assert_eq!(r_num(&interp, "p50"), 30.0);
+        assert_eq!(r_num(&interp, "p25"), 20.0);
+        // weights other than fweight cannot silently produce unweighted percentiles
+        assert!(interp.exec_snippet("summarize annual_inc [aweight=wt], detail").is_err());
+        // wildcard, abbreviation, abbreviation list
+        interp.exec_snippet("summarize annual*").unwrap();
+        assert_eq!(r_num(&interp, "N"), 6.0);
+        assert_eq!(r_num(&interp, "mean"), 3.5); // last variable summarised: annual_exp
+        interp.exec_snippet("summarize annual_i").unwrap();
+        assert_eq!(r_num(&interp, "mean"), 35.0);
+        interp.exec_snippet("summarize annual_i annual_e").unwrap();
+        assert_eq!(r_num(&interp, "mean"), 3.5);
+        // an ambiguous abbreviation is Stata's rc 111, not a silent pick
+        let err = interp.exec_snippet("summarize ann").unwrap_err();
+        assert_eq!(crate::errors::error_to_rc(&err), 111);
+        assert!(crate::errors::strip_rc(&err).contains("ambiguous abbreviation"));
+    }
+
+    #[test]
+    fn review_abbreviations_resolve_in_estimation_commands_but_not_for_new_variables() {
+        let mut interp = fuzz_interpreter();
+        interp.exec_snippet(WEIGHT_DATA).unwrap();
+        interp.exec_snippet("regress y annual_i").unwrap();
+        assert_eq!(interp.last_regression.as_ref().unwrap().term_names, vec!["annual_inc".to_string()]);
+        // creating a variable whose name is only a *prefix* of an existing one is allowed
+        interp.exec_snippet("generate annual = 1").unwrap();
+        assert!(interp.dataset.as_ref().unwrap().variable_index("annual").is_some());
+        // an exact name always wins over longer names it prefixes
+        interp.exec_snippet("summarize annual").unwrap();
+        assert_eq!(r_num(&interp, "mean"), 1.0);
+    }
+
+    #[test]
+    fn review_logit_fweight_equals_logit_on_replicated_observations() {
+        let mut weighted = fuzz_interpreter();
+        weighted.exec_snippet(WEIGHT_DATA).unwrap();
+        weighted.exec_snippet("logit y x [fweight=wt]").unwrap();
+        let mut replicated = fuzz_interpreter();
+        replicated.exec_snippet(WEIGHT_DATA).unwrap();
+        replicated.exec_snippet("expand wt\nlogit y x").unwrap();
+        let a = weighted.last_regression.as_ref().unwrap();
+        let b = replicated.last_regression.as_ref().unwrap();
+        assert_eq!(a.n_obs, 10);
+        assert_eq!(a.n_obs, b.n_obs);
+        for i in 0..a.coefs.len() {
+            assert!((a.coefs[i] - b.coefs[i]).abs() < 1e-8, "coef {i}");
+            assert!((a.ses[i] - b.ses[i]).abs() < 1e-7, "se {i}");
+        }
+        assert!((a.ll.unwrap() - b.ll.unwrap()).abs() < 1e-9);
+        assert!((a.ll_0.unwrap() - b.ll_0.unwrap()).abs() < 1e-9);
+        assert!((a.chi2.unwrap() - b.chi2.unwrap()).abs() < 1e-8);
+        // robust variance with fweights also matches the replicated data
+        let mut w2 = fuzz_interpreter();
+        w2.exec_snippet(WEIGHT_DATA).unwrap();
+        w2.exec_snippet("logit y x [fweight=wt], vce(robust)").unwrap();
+        let mut r2 = fuzz_interpreter();
+        r2.exec_snippet(WEIGHT_DATA).unwrap();
+        r2.exec_snippet("expand wt\nlogit y x, vce(robust)").unwrap();
+        let (a, b) = (w2.last_regression.as_ref().unwrap(), r2.last_regression.as_ref().unwrap());
+        for i in 0..a.ses.len() {
+            assert!((a.ses[i] - b.ses[i]).abs() < 1e-7, "robust se {i}");
+        }
+        // pweights: same point estimates as fweights, but a (different) robust variance
+        let mut pw = fuzz_interpreter();
+        pw.exec_snippet(WEIGHT_DATA).unwrap();
+        pw.exec_snippet("logit y x [pweight=wt]").unwrap();
+        let p = pw.last_regression.as_ref().unwrap();
+        assert_eq!(p.n_obs, 6);
+        assert!(matches!(p.vce, VceMode::Robust));
+        assert!((p.coefs[0] - weighted.last_regression.as_ref().unwrap().coefs[0]).abs() < 1e-8);
+        // aweights are not allowed for logit (rc 101)
+        let err = weighted.exec_snippet("logit y x [aweight=wt]").unwrap_err();
+        assert_eq!(crate::errors::error_to_rc(&err), 101);
+    }
+
+    #[test]
+    fn review_malformed_display_is_a_syntax_error_not_an_echo() {
+        let interp = fuzz_interpreter();
+        for bad in ["(((", "(1+2", "1 +", "1 + (2 *", "2)", "\"a\" +"] {
+            let err = interp.format_display(bad).unwrap_err();
+            assert_eq!(crate::errors::error_to_rc(&err), 198, "{bad}");
+        }
+        // well-formed forms still work
+        assert_eq!(interp.format_display("(1+2)*3").unwrap(), "9");
+        assert_eq!(interp.format_display("\"a (b\" 1+1").unwrap(), "a (b2");
+        assert_eq!(interp.format_display("\"unbalanced ( inside quotes\"").unwrap(), "unbalanced ( inside quotes");
+        assert_eq!(interp.format_display("1 - 1").unwrap(), "0");
     }
 
     fn fuzz_interpreter() -> Interpreter {

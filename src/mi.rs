@@ -286,6 +286,7 @@ pub fn impute_logit_draws(
         false,
         VceMode::Oim,
         ModelKind::Logit,
+        None,
     )?;
     let p = fitted.coefs.len();
     let chol = cholesky_lower(&fitted.vcov);

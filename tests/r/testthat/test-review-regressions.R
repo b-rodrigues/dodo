@@ -87,3 +87,104 @@ test_that("regress with robust/cluster VCE prints Linear regression header with 
   # classical OLS keeps the ANOVA block
   expect_true(grepl("Residual |", out, fixed = TRUE))
 })
+
+# ---------------------------------------------------------------------------
+# Weights, abbreviations, wildcards: independent checks against R
+# ---------------------------------------------------------------------------
+weight_do <- c(
+  "clear",
+  "input annual_inc annual_exp wt y x",
+  "10 1 2 0 1", "20 2 1 0 2", "30 3 3 1 3", "40 4 1 1 4", "50 5 2 1 2", "60 6 1 0 5",
+  "end"
+)
+wd <- data.frame(
+  annual_inc = c(10, 20, 30, 40, 50, 60), annual_exp = 1:6,
+  wt = c(2, 1, 3, 1, 2, 1), y = c(0, 0, 1, 1, 1, 0), x = c(1, 2, 3, 4, 2, 5)
+)
+
+table_row <- function(out, name) {
+  line <- grep(paste0("^\\s*", name, " [|]"), out, value = TRUE)[1]
+  as.numeric(strsplit(trimws(sub("^[^|]*[|]", "", line)), "\\s+")[[1]])
+}
+
+split_lines <- function(res) unlist(strsplit(paste(res$output, collapse = "\n"), "\n", fixed = TRUE))
+
+test_that("summarize [fweight|aweight] matches R on the replicated / normalised data", {
+  res <- run_snippet(c(
+    weight_do,
+    "summarize annual_inc [fweight=wt]",
+    "display \"FW_N=\" r(N) \" FW_MEAN=\" r(mean) \" FW_SD=\" %12.8f r(sd)",
+    "summarize annual_inc [aweight=wt]",
+    "display \"AW_N=\" r(N) \" AW_MEAN=\" r(mean) \" AW_SD=\" %12.8f r(sd)"
+  ))
+  expect_equal(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  out <- paste(res$output, collapse = "\n")
+  num <- function(key) as.numeric(sub(paste0(".*", key, "=\\s*([-0-9.]+).*"), "\\1", regmatches(out, regexpr(paste0(key, "=\\s*[-0-9.]+"), out))))
+
+  rep_x <- rep(wd$annual_inc, wd$wt)
+  expect_equal(num("FW_N"), length(rep_x))
+  expect_equal(num("FW_MEAN"), mean(rep_x), tolerance = 1e-10)
+  expect_equal(num("FW_SD"), sd(rep_x), tolerance = 1e-7)
+
+  m <- weighted.mean(wd$annual_inc, wd$wt)
+  aw_var <- sum(wd$wt * (wd$annual_inc - m)^2) / sum(wd$wt) * 6 / 5
+  expect_equal(num("AW_N"), 6)
+  expect_equal(num("AW_MEAN"), m, tolerance = 1e-10)
+  expect_equal(num("AW_SD"), sqrt(aw_var), tolerance = 1e-7)
+})
+
+test_that("logit [fweight] and [pweight] match R glm and a hand-built sandwich", {
+  res <- run_snippet(c(weight_do, "logit y x [fweight=wt]", "logit y x [pweight=wt]"))
+  expect_equal(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  out <- split_lines(res)
+  xr <- grep("^\\s*x [|]", out, value = TRUE)
+  expect_equal(length(xr), 2L)
+  parse <- function(line) as.numeric(strsplit(trimws(sub("^[^|]*[|]", "", line)), "\\s+")[[1]])
+
+  fit <- glm(y ~ x, data = wd, family = binomial(), weights = wt)
+  s <- summary(fit)$coefficients
+  fw <- parse(xr[1])
+  expect_equal(fw[1], unname(s["x", "Estimate"]), tolerance = 1e-5)
+  expect_equal(fw[2], unname(s["x", "Std. Error"]), tolerance = 1e-5)
+
+  # pweights: same coefficients, Stata-style robust variance with n/(n-1), n = #obs
+  X <- cbind(x = wd$x, `(Intercept)` = 1)
+  mu <- fitted(fit)
+  bread <- solve(crossprod(X, X * (wd$wt * mu * (1 - mu))))
+  sc <- X * (wd$wt * (wd$y - mu))
+  V <- bread %*% crossprod(sc) %*% bread * (6 / 5)
+  pw <- parse(xr[2])
+  expect_equal(pw[1], fw[1], tolerance = 1e-8)
+  expect_equal(pw[2], sqrt(V[1, 1]), tolerance = 1e-5)
+})
+
+test_that("variable abbreviations and wildcards resolve; ambiguity is an error", {
+  res <- run_snippet(c(
+    weight_do,
+    "summarize annual_i annual_e",
+    "summarize annual*",
+    "regress y annual_i",
+    "capture summarize ann",
+    "display \"RC=\" _rc"
+  ))
+  expect_equal(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  out <- paste(res$output, collapse = "\n")
+  expect_true(grepl("annual_inc", out, fixed = TRUE))
+  expect_true(grepl("annual_exp", out, fixed = TRUE))
+  expect_true(grepl("RC=111", out, fixed = TRUE))
+  fit <- lm(y ~ annual_inc, data = wd)
+  line <- split_lines(res)
+  coef_start <- grep("Coefficient", line, fixed = TRUE)[1]
+  expect_false(is.na(coef_start))
+  b <- table_row(line[seq.int(coef_start, length(line))], "annual_inc")
+  expect_equal(b[1], unname(coef(fit)["annual_inc"]), tolerance = 1e-5)
+})
+
+test_that("malformed display arguments are errors with rc 198", {
+  for (bad in c("display (((", "display 1 +", "display (1+2")) {
+    res <- run_snippet(c("capture noisily display 1", bad))
+    expect_true(res$status != 0L, info = bad)
+  }
+  res <- run_snippet(c("capture display (((", "display \"RC=\" _rc"))
+  expect_true(grepl("RC=198", paste(res$output, collapse = "\n"), fixed = TRUE))
+})

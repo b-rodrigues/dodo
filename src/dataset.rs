@@ -267,8 +267,32 @@ impl Dataset {
     }
 
     pub fn column_index(&self, name: &str) -> Result<usize, String> {
-        self.variable_index(name)
-            .ok_or_else(|| crate::errors::rc_err(111, format!("variable '{name}' not found")))
+        if let Some(index) = self.variable_index(name) {
+            return Ok(index);
+        }
+        // Stata variable abbreviations (`set varabbrev on`, the default): a name that is
+        // a unique prefix of exactly one variable refers to that variable.
+        let lower = name.to_ascii_lowercase();
+        if !lower.is_empty() && lower.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            let hits: Vec<usize> = self
+                .variables
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| v.name.to_ascii_lowercase().starts_with(&lower))
+                .map(|(i, _)| i)
+                .collect();
+            match hits.len() {
+                1 => return Ok(hits[0]),
+                n if n > 1 => {
+                    return Err(crate::errors::rc_err(
+                        111,
+                        format!("ambiguous abbreviation: {name}"),
+                    ))
+                }
+                _ => {}
+            }
+        }
+        Err(crate::errors::rc_err(111, format!("variable '{name}' not found")))
     }
 
     pub fn row_count(&self) -> usize {

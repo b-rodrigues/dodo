@@ -1355,6 +1355,7 @@ pub fn fit_melogit(
         false,
         VceMode::Oim,
         ModelKind::Logit,
+        None,
     )?;
     let n_par = p_fe + 1; // [beta_0..beta_{p_fe-1}, ln_sigma_u]
     let mut theta = Vec::with_capacity(n_par);
@@ -2598,6 +2599,7 @@ fn fit_areg_inner(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn fit_binary_mle(
     dataset: &Dataset,
     depvar: &str,
@@ -2606,6 +2608,7 @@ pub fn fit_binary_mle(
     noconstant: bool,
     vce: VceMode,
     kind: ModelKind,
+    weights: Option<WeightSpec>,
 ) -> Result<FittedRegression, String> {
     let depvar_col = dataset.column_index(depvar)?;
     let depvar_name = dataset.variables[depvar_col].name.clone();
@@ -2615,6 +2618,8 @@ pub fn fit_binary_mle(
     };
 
     let referenced_cols = collect_referenced_columns(dataset, rhs_tokens)?;
+    let wt_col = weights.map(|w| w.col);
+    let wt_kind = weights.map(|w| w.kind);
     let mut est_rows = Vec::new();
     let mut sample_mask = vec![false; dataset.row_count()];
     for (row_idx, row) in dataset.rows.iter().enumerate() {
@@ -2635,6 +2640,12 @@ pub fn fit_binary_mle(
         {
             continue;
         }
+        if let Some(wc) = wt_col {
+            match row[wc].as_number() {
+                Some(w) if w > 0.0 => {}
+                _ => continue,
+            }
+        }
         est_rows.push(row_idx);
         sample_mask[row_idx] = true;
     }
@@ -2644,6 +2655,11 @@ pub fn fit_binary_mle(
         return Err("no observations".to_string());
     }
 
+    let wt: Vec<f64> = est_rows
+        .iter()
+        .map(|&r| wt_col.and_then(|c| dataset.rows[r][c].as_number()).unwrap_or(1.0))
+        .collect();
+    let n_w: f64 = wt.iter().sum();
     let mut terms: Vec<DesignTerm> = Vec::new();
     let mut term_names: Vec<String> = Vec::new();
     for token in rhs_tokens {
@@ -2667,12 +2683,14 @@ pub fn fit_binary_mle(
     let mut x = vec![vec![0.0_f64; p]; n];
     let mut y = vec![0.0_f64; n];
     let mut n_pos = 0usize;
+    let mut n_pos_w = 0.0_f64;
     for (i, &row_idx) in est_rows.iter().enumerate() {
         let row = &dataset.rows[row_idx];
         let yv = row[depvar_col].as_number().unwrap();
         if yv != 0.0 {
             y[i] = 1.0;
             n_pos += 1;
+            n_pos_w += wt[i];
         }
         for (j, term) in terms.iter().enumerate() {
             x[i][j] = term.eval(row).unwrap();
@@ -2685,8 +2703,8 @@ pub fn fit_binary_mle(
         return Err("outcome does not vary; remember: 0 = negative outcome, all other nonmissing values = positive outcome".to_string());
     }
 
-    let p_bar = (n_pos as f64) / (n as f64);
-    let ll_0 = (n_pos as f64) * p_bar.ln() + ((n - n_pos) as f64) * (1.0 - p_bar).ln();
+    let p_bar = n_pos_w / n_w;
+    let ll_0 = n_pos_w * p_bar.ln() + (n_w - n_pos_w) * (1.0 - p_bar).ln();
 
     // Newton-Raphson / Fisher scoring with step-halving.
     // Identify full-rank columns before Newton-Raphson (keeping _cons first so
@@ -2751,7 +2769,7 @@ pub fn fit_binary_mle(
                 _ => 0.5,
             }
             .clamp(1e-15, 1.0 - 1e-15);
-            ll += y[i] * pr.ln() + (1.0 - y[i]) * (1.0 - pr).ln();
+            ll += wt[i] * (y[i] * pr.ln() + (1.0 - y[i]) * (1.0 - pr).ln());
         }
         ll
     };
@@ -2796,8 +2814,8 @@ pub fn fit_binary_mle(
             };
             row_scores[i] = s_i;
             for j in 0..k_act {
-                grad[j] += s_i * x_sub[i][j];
-                let wx = w_i * x_sub[i][j];
+                grad[j] += wt[i] * s_i * x_sub[i][j];
+                let wx = wt[i] * w_i * x_sub[i][j];
                 for k in j..k_act {
                     info_sub[j][k] += wx * x_sub[i][k];
                 }
@@ -2873,7 +2891,7 @@ pub fn fit_binary_mle(
         };
         row_scores[i] = s_i;
         for j in 0..k_act {
-            let wx = w_i * x_sub[i][j];
+            let wx = wt[i] * w_i * x_sub[i][j];
             for k in 0..k_act {
                 info_sub[j][k] += wx * x_sub[i][k];
             }
@@ -2889,13 +2907,17 @@ pub fn fit_binary_mle(
         }
     }
 
+    // pweights imply a robust (sandwich) variance, as in Stata
+    let vce = if matches!(wt_kind, Some(WeightKind::PWeight)) && vce == VceMode::Oim { VceMode::Robust } else { vce };
     let (vcov, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread, None),
         VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
-            let scale = (n as f64) / ((n - 1) as f64);
+            let n_scale = if matches!(wt_kind, Some(WeightKind::FWeight)) { n_w } else { n as f64 };
+            let scale = n_scale / (n_scale - 1.0);
             let mut meat = vec![vec![0.0; p]; p];
             for i in 0..n {
-                let s2 = row_scores[i] * row_scores[i];
+                let wq = if matches!(wt_kind, Some(WeightKind::FWeight)) { wt[i] } else { wt[i] * wt[i] };
+                let s2 = wq * row_scores[i] * row_scores[i];
                 for j in 0..p {
                     for k in 0..p {
                         meat[j][k] += s2 * x[i][j] * x[i][k];
@@ -2911,7 +2933,7 @@ pub fn fit_binary_mle(
                 let ckey = cell_key_string(&dataset.rows[row_idx][ccol]);
                 let sc = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; p]);
                 for j in 0..p {
-                    sc[j] += row_scores[i] * x[i][j];
+                    sc[j] += wt[i] * row_scores[i] * x[i][j];
                 }
             }
             let g = cluster_scores.len();
@@ -2950,7 +2972,7 @@ pub fn fit_binary_mle(
         vcov,
         noconstant,
         sample_mask,
-        n_obs: n,
+        n_obs: if matches!(wt_kind, Some(WeightKind::FWeight | WeightKind::IWeight)) { n_w.round() as usize } else { n },
         df_m: if noconstant { k_act } else { k_act.saturating_sub(1) },
         df_r: 0,
         df_a: None,
