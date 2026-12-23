@@ -5,6 +5,8 @@
 ```sh
 dodo init --project [DIR] [--name NAME] [--force]
 dodo run [SCRIPT] [--config PATH] [OPTIONS]
+dodo pkg list [--config PATH]
+dodo pkg sync [--config PATH] [--force]
 ```
 
 ## Scaffolded Project Layout

@@ -121,16 +121,23 @@ impl DodoConfig {
             if !pkg.enabled {
                 continue;
             }
-            if let Some(ref local_path) = pkg.path {
-                let p = Path::new(local_path);
-                let full = if p.is_absolute() {
-                    p.to_path_buf()
-                } else {
-                    project_root.join(p)
-                };
-                if !paths.contains(&full) {
-                    paths.push(full);
+            let full = if pkg.source.eq_ignore_ascii_case("local") {
+                match pkg.path {
+                    Some(ref local_path) if !local_path.trim().is_empty() => {
+                        let p = Path::new(local_path);
+                        if p.is_absolute() {
+                            p.to_path_buf()
+                        } else {
+                            project_root.join(p)
+                        }
+                    }
+                    _ => continue,
                 }
+            } else {
+                project_root.join(".dodo").join("packages").join(&pkg.name)
+            };
+            if !paths.contains(&full) {
+                paths.push(full);
             }
         }
         paths
@@ -172,7 +179,6 @@ adopath = ["ado"]
 # repo = ""             # e.g. "sergiocorreia/reghdfe" for source = "github"
 # path = ""             # local directory for source = "local"
 # enabled = true
-community = []
 "#
     )
 }
@@ -236,7 +242,7 @@ save "output/results.dta", replace
 
     let gitignore = target_dir.join(".gitignore");
     if !gitignore.exists() {
-        fs::write(&gitignore, "output/*.log\noutput/*.dta\n.dodo-tmp/\n")
+        fs::write(&gitignore, "output/*.log\noutput/*.dta\n.dodo/\n.dodo-tmp/\n")
             .map_err(|err| format!("failed to write {}: {err}", gitignore.display()))?;
     }
 
@@ -308,6 +314,8 @@ path = "third_party/my_local_pkg"
             vec![
                 PathBuf::from("/proj/ado"),
                 PathBuf::from("/proj/vendor/ado"),
+                PathBuf::from("/proj/.dodo/packages/estout"),
+                PathBuf::from("/proj/.dodo/packages/reghdfe"),
                 PathBuf::from("/proj/third_party/my_local_pkg"),
             ]
         );

@@ -862,6 +862,10 @@ impl Interpreter {
                 self.exec_estimates(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "which" => {
+                self.exec_which(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "codebook" => {
                 self.exec_codebook(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -6892,6 +6896,48 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_which(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let cmd = strip_quotes(main.trim()).to_ascii_lowercase();
+        if cmd.is_empty() {
+            return Err("which requires a command name".to_string());
+        }
+        if is_builtin_command(&cmd) {
+            if !quiet {
+                println!("built-in command:  {cmd}");
+            }
+            return Ok(());
+        }
+        if self.programs.contains_key(&cmd) {
+            if !quiet {
+                println!("program in memory: {cmd}");
+            }
+            return Ok(());
+        }
+        let filename = format!("{cmd}.ado");
+        for dir in &self.options.adopath {
+            let direct = dir.join(&filename);
+            if direct.is_file() {
+                if !quiet {
+                    println!("{}", direct.display());
+                }
+                return Ok(());
+            }
+            if let Some(first_ch) = cmd.chars().next() {
+                let sub = dir.join(first_ch.to_string()).join(&filename);
+                if sub.is_file() {
+                    if !quiet {
+                        println!("{}", sub.display());
+                    }
+                    return Ok(());
+                }
+            }
+        }
+        Err(format!(
+            "command {cmd} not found as either built-in or ado-file"
+        ))
+    }
+
     fn exec_xtile(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut nq: usize = 2;
@@ -9157,6 +9203,7 @@ fn split_single_line_if(line: &str) -> Option<(String, String)> {
         "encode ", "decode ", "save ", "use ", "do ", "run ", "post ", "postclose ", "tabulate ",
         "tab ", "summarize ", "sum ", "regress ", "reg ", "count ", "merge ", "append ",
         "rename ", "label ", "sort ", "mkdir ", "erase ", "rm ", "format ", "log ",
+        "ssc ", "net ", "which ", "estimates ", "confirm ",
     ];
     let lower = rest.to_ascii_lowercase();
     let mut best: Option<usize> = None;
@@ -9997,6 +10044,173 @@ fn format_stata_number(value: f64) -> String {
     } else {
         format!("{value}")
     }
+}
+
+fn is_builtin_command(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "append"
+            | "areg"
+            | "args"
+            | "assert"
+            | "browse"
+            | "by"
+            | "bys"
+            | "bysort"
+            | "cap"
+            | "capt"
+            | "captu"
+            | "captur"
+            | "capture"
+            | "cd"
+            | "clear"
+            | "codebook"
+            | "collapse"
+            | "compress"
+            | "confirm"
+            | "contract"
+            | "cor"
+            | "corr"
+            | "correlate"
+            | "count"
+            | "d"
+            | "des"
+            | "describe"
+            | "destring"
+            | "di"
+            | "dis"
+            | "disp"
+            | "display"
+            | "do"
+            | "drop"
+            | "dtable"
+            | "duplicates"
+            | "egen"
+            | "encode"
+            | "erase"
+            | "ereturn"
+            | "est"
+            | "estat"
+            | "esti"
+            | "estimates"
+            | "etable"
+            | "exit"
+            | "expand"
+            | "export"
+            | "format"
+            | "g"
+            | "gen"
+            | "gene"
+            | "gener"
+            | "genera"
+            | "generat"
+            | "generate"
+            | "glo"
+            | "global"
+            | "graph"
+            | "hausman"
+            | "histogram"
+            | "import"
+            | "include"
+            | "inspect"
+            | "isid"
+            | "ivregress"
+            | "keep"
+            | "l"
+            | "la"
+            | "lab"
+            | "label"
+            | "levelsof"
+            | "lincom"
+            | "list"
+            | "loc"
+            | "local"
+            | "log"
+            | "logit"
+            | "macro"
+            | "margins"
+            | "mark"
+            | "markout"
+            | "matrix"
+            | "merge"
+            | "misstable"
+            | "mkdir"
+            | "mvdecode"
+            | "mvencode"
+            | "noi"
+            | "noisily"
+            | "note"
+            | "notes"
+            | "order"
+            | "post"
+            | "postclose"
+            | "postfile"
+            | "predict"
+            | "preserve"
+            | "probit"
+            | "program"
+            | "prtest"
+            | "pwcorr"
+            | "qui"
+            | "quietly"
+            | "recast"
+            | "recode"
+            | "reg"
+            | "regr"
+            | "regre"
+            | "regres"
+            | "regress"
+            | "ren"
+            | "rename"
+            | "replace"
+            | "reshape"
+            | "restore"
+            | "return"
+            | "rm"
+            | "rreg"
+            | "run"
+            | "save"
+            | "scalar"
+            | "set"
+            | "sort"
+            | "sreturn"
+            | "su"
+            | "sum"
+            | "summ"
+            | "summa"
+            | "summar"
+            | "summari"
+            | "summariz"
+            | "summarize"
+            | "syntax"
+            | "sysuse"
+            | "ta"
+            | "tab"
+            | "tab1"
+            | "tab2"
+            | "table"
+            | "tabstat"
+            | "tabu"
+            | "tabul"
+            | "tabula"
+            | "tabulat"
+            | "tabulate"
+            | "tempfile"
+            | "tempname"
+            | "tempvar"
+            | "test"
+            | "tostring"
+            | "tsset"
+            | "ttest"
+            | "twoway"
+            | "use"
+            | "vers"
+            | "version"
+            | "which"
+            | "xtile"
+            | "xtreg"
+            | "xtset"
+    )
 }
 
 #[cfg(test)]

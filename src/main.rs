@@ -3,6 +3,7 @@ mod dataset;
 mod expression;
 mod interpreter;
 mod lexer;
+mod pkg;
 mod regression;
 
 use std::env;
@@ -12,6 +13,7 @@ use clap::{Parser, Subcommand};
 
 use crate::config::{scaffold_project, DodoConfig};
 use crate::interpreter::{Interpreter, RunOptions, StataVersion};
+use crate::pkg::{list_packages, sync_packages};
 
 #[derive(Parser)]
 #[command(
@@ -74,6 +76,30 @@ enum Commands {
         /// Maximum iterations for a while loop (default: 1000000)
         #[arg(long)]
         max_loop_iters: Option<usize>,
+    },
+    /// Manage community packages declared in dodo-config.toml
+    Pkg {
+        #[command(subcommand)]
+        action: PkgCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum PkgCommands {
+    /// List community packages declared in dodo-config.toml and their status
+    List {
+        /// Explicit path to a dodo-config.toml file
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+    /// Download/verify enabled community packages into .dodo/packages/
+    Sync {
+        /// Explicit path to a dodo-config.toml file
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Re-download packages even if already cached
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -214,6 +240,63 @@ fn main() -> Result<(), String> {
                 adopath,
             });
             interpreter.run_file(&script_path)?;
+        }
+        Commands::Pkg { action } => {
+            let invocation_dir =
+                env::current_dir().map_err(|err| format!("current directory: {err}"))?;
+            let (config_opt, is_sync, force) = match action {
+                PkgCommands::List { config } => (config, false, false),
+                PkgCommands::Sync { config, force } => (config, true, force),
+            };
+            let (project_root, cfg) = if let Some(cfg_path) = config_opt {
+                let full_cfg = if cfg_path.is_absolute() {
+                    cfg_path
+                } else {
+                    invocation_dir.join(cfg_path)
+                };
+                let cfg = DodoConfig::from_file(&full_cfg)?;
+                let root = full_cfg
+                    .parent()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| invocation_dir.clone());
+                (root, cfg)
+            } else {
+                DodoConfig::discover(&invocation_dir)?.ok_or_else(|| {
+                    "no dodo-config.toml found in current or parent directories".to_string()
+                })?
+            };
+
+            if is_sync {
+                if cfg.packages.community.is_empty() {
+                    println!("No community packages declared in dodo-config.toml.");
+                } else {
+                    for line in sync_packages(&project_root, &cfg, force)? {
+                        println!("{line}");
+                    }
+                }
+            } else {
+                let statuses = list_packages(&project_root, &cfg);
+                if statuses.is_empty() {
+                    println!("No community packages declared in dodo-config.toml.");
+                } else {
+                    for st in statuses {
+                        let state = if !st.enabled {
+                            "disabled"
+                        } else if st.installed {
+                            "installed"
+                        } else {
+                            "missing"
+                        };
+                        println!(
+                            "{:<18} {:<8} {:<10} {}",
+                            st.name,
+                            st.source,
+                            state,
+                            st.install_dir.display()
+                        );
+                    }
+                }
+            }
         }
     }
 
