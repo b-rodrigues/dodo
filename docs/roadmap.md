@@ -53,6 +53,8 @@ after the correctness, safety, and initial language/command passes.
   rejecting undocumented versions), numeric `c(stata_version)` / `c(version)`,
   and `[P] version` (`version`, `version #`, `version #: command`; see
   [specs/version.md](specs/version.md)).
+- Implemented `reshape wide` and `reshape long` (numeric and `, string` `j()`,
+  unbalanced panels, uniqueness and constant-within-`i` validation).
 - Implemented `destring` (`generate()`, `replace`, `ignore()`, `force`),
   `tostring`, `encode`/`decode`, and `recode`.
 - Implemented `describe`/`des` (with `r(N)`, `r(k)`, `r(datalabel)`,
@@ -110,8 +112,9 @@ after the correctness, safety, and initial language/command passes.
   `r(kurtosis)` under `summarize, detail`.
 - **`program define` / `program drop`:** support user-defined programs,
   arguments, `syntax`, return values, and `capture program drop`.
-- **Data manipulation commands:** add `reshape`, `merge`
-  `update`/`replace`/`keep()`/`assert()`, and related common workflow commands.
+- **Data manipulation commands:** add `import delimited` / `export delimited`,
+  `merge` `update`/`replace`/`keep()`/`assert()`, and related common workflow
+  commands.
 - **Output/statistics commands:** implement common reporting and estimation
   commands (`logit`/`probit`, robust/clustered SEs on `regress`, `log`, `notes`,
   etc.) or explicitly reject their unsupported options.

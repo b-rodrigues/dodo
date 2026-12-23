@@ -593,6 +593,10 @@ impl Interpreter {
                 self.exec_recode(rest)?;
                 Ok(Flow::Normal)
             }
+            "reshape" => {
+                self.exec_reshape(rest)?;
+                Ok(Flow::Normal)
+            }
             "confirm" => {
                 self.exec_confirm(rest)?;
                 Ok(Flow::Normal)
@@ -3230,6 +3234,373 @@ impl Interpreter {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn exec_reshape(&mut self, rest: &str) -> Result<(), String> {
+        let (subcmd, after_sub) = split_word(rest.trim());
+        let sub_lower = subcmd.to_ascii_lowercase();
+        let (main, options) = split_comma(after_sub.trim());
+        let stubs = split_names(main.trim());
+        if stubs.is_empty() {
+            return Err("reshape requires at least one stub variable name".to_string());
+        }
+
+        let mut i_vars: Vec<String> = Vec::new();
+        let mut j_var: Option<String> = None;
+        let mut j_string = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("string") {
+                j_string = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["i"]) {
+                i_vars = split_names(&inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["j"]) {
+                let parts = split_names(&inner);
+                j_var = parts.first().cloned();
+            } else {
+                return Err(format!("reshape option is not implemented: {opt}"));
+            }
+        }
+        if i_vars.is_empty() {
+            return Err("reshape requires i(varlist)".to_string());
+        }
+        let j_name = j_var.ok_or_else(|| "reshape requires j(varname)".to_string())?;
+
+        match sub_lower.as_str() {
+            "wide" => self.exec_reshape_wide(&stubs, &i_vars, &j_name),
+            "long" => self.exec_reshape_long(&stubs, &i_vars, &j_name, j_string),
+            other => Err(format!("reshape subcommand '{other}' is not implemented")),
+        }
+    }
+
+    fn exec_reshape_wide(
+        &mut self,
+        stubs: &[String],
+        i_vars: &[String],
+        j_name: &str,
+    ) -> Result<(), String> {
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mut i_cols = Vec::with_capacity(i_vars.len());
+        for name in i_vars {
+            i_cols.push(dataset.column_index(name)?);
+        }
+        let j_col = dataset.column_index(j_name)?;
+        let mut stub_cols = Vec::with_capacity(stubs.len());
+        for s in stubs {
+            stub_cols.push(dataset.column_index(s)?);
+        }
+
+        // Unmentioned columns must be constant within i.
+        let const_cols: Vec<usize> = (0..dataset.variables.len())
+            .filter(|c| !i_cols.contains(c) && *c != j_col && !stub_cols.contains(c))
+            .collect();
+
+        // Collect sorted unique j values and sorted unique i groups.
+        let mut j_vals: Vec<(KeyVal, Cell, String)> = Vec::new();
+        let mut seen_j: HashMap<KeyVal, usize> = HashMap::new();
+        for row in &dataset.rows {
+            let cell = &row[j_col];
+            if cell.is_missing() {
+                return Err(format!("reshape wide: j variable '{j_name}' contains missing values"));
+            }
+            let kv = KeyVal::from_cell(cell);
+            if !seen_j.contains_key(&kv) {
+                let suffix = format_cell_for_display(cell);
+                seen_j.insert(kv.clone(), j_vals.len());
+                j_vals.push((kv, cell.clone(), suffix));
+            }
+        }
+        j_vals.sort_by(|a, b| compare_cells(&a.1, &b.1));
+        let j_pos_map: HashMap<KeyVal, usize> = j_vals
+            .iter()
+            .enumerate()
+            .map(|(pos, (kv, _, _))| (kv.clone(), pos))
+            .collect();
+
+        let mut row_indices: Vec<usize> = (0..dataset.row_count()).collect();
+        row_indices.sort_by(|&a, &b| {
+            for &c in &i_cols {
+                let ord = compare_cells(&dataset.rows[a][c], &dataset.rows[b][c]);
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            std::cmp::Ordering::Equal
+        });
+
+        let mut i_groups: Vec<Vec<usize>> = Vec::new();
+        let mut i_map: HashMap<Vec<KeyVal>, usize> = HashMap::new();
+        for r in row_indices {
+            let ikey: Vec<KeyVal> = i_cols
+                .iter()
+                .map(|&c| KeyVal::from_cell(&dataset.rows[r][c]))
+                .collect();
+            if let Some(&gidx) = i_map.get(&ikey) {
+                i_groups[gidx].push(r);
+            } else {
+                let gidx = i_groups.len();
+                i_map.insert(ikey, gidx);
+                i_groups.push(vec![r]);
+            }
+        }
+
+        // Output columns: i_vars, then for each j_val each stub, then const_cols.
+        let mut new_variables: Vec<VariableMeta> = Vec::new();
+        for &c in &i_cols {
+            new_variables.push(dataset.variables[c].clone());
+        }
+        for (_, _, suffix) in &j_vals {
+            for (s_idx, &scol) in stub_cols.iter().enumerate() {
+                let mut meta = dataset.variables[scol].clone();
+                meta.name = format!("{}{}", stubs[s_idx], suffix);
+                new_variables.push(meta);
+            }
+        }
+        for &c in &const_cols {
+            new_variables.push(dataset.variables[c].clone());
+        }
+
+        let mut new_rows: Vec<Vec<Cell>> = Vec::with_capacity(i_groups.len());
+        for group in &i_groups {
+            let first_row = group[0];
+            // Check constant-within-i for unmentioned variables.
+            for &ccol in &const_cols {
+                let expected_kv = KeyVal::from_cell(&dataset.rows[first_row][ccol]);
+                for &r in &group[1..] {
+                    if KeyVal::from_cell(&dataset.rows[r][ccol]) != expected_kv {
+                        return Err(format!(
+                            "variable '{}' not constant within i({})",
+                            dataset.variables[ccol].name,
+                            i_vars.join(" ")
+                        ));
+                    }
+                }
+            }
+
+            let mut out_row: Vec<Cell> = Vec::with_capacity(new_variables.len());
+            for &c in &i_cols {
+                out_row.push(dataset.rows[first_row][c].clone());
+            }
+            let stub_start = out_row.len();
+            for _ in 0..j_vals.len() {
+                for &scol in &stub_cols {
+                    out_row.push(default_missing_cell(dataset.variables[scol].storage_type));
+                }
+            }
+
+            let mut seen_j_in_group: std::collections::HashSet<usize> =
+                std::collections::HashSet::new();
+            for &r in group {
+                let jkv = KeyVal::from_cell(&dataset.rows[r][j_col]);
+                let jpos = j_pos_map[&jkv];
+                if !seen_j_in_group.insert(jpos) {
+                    return Err(format!(
+                        "values of variable '{j_name}' not unique within i({})",
+                        i_vars.join(" ")
+                    ));
+                }
+                for (s_idx, &scol) in stub_cols.iter().enumerate() {
+                    out_row[stub_start + jpos * stub_cols.len() + s_idx] =
+                        dataset.rows[r][scol].clone();
+                }
+            }
+
+            for &c in &const_cols {
+                out_row.push(dataset.rows[first_row][c].clone());
+            }
+            new_rows.push(out_row);
+        }
+
+        let sort_order: Vec<u32> = (0..i_cols.len()).map(|idx| idx as u32).collect();
+        self.dataset = Some(Dataset {
+            release: dataset.release,
+            byte_order: dataset.byte_order,
+            dataset_label: dataset.dataset_label.clone(),
+            timestamp: dataset.timestamp,
+            variables: new_variables,
+            rows: new_rows,
+            value_labels: dataset.value_labels.clone(),
+            characteristics: Vec::new(),
+            sort_order,
+        });
+        Ok(())
+    }
+
+    fn exec_reshape_long(
+        &mut self,
+        stubs: &[String],
+        i_vars: &[String],
+        j_name: &str,
+        j_string: bool,
+    ) -> Result<(), String> {
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mut i_cols = Vec::with_capacity(i_vars.len());
+        for name in i_vars {
+            i_cols.push(dataset.column_index(name)?);
+        }
+
+        // Check i uniqueness in wide form.
+        let mut seen_i: std::collections::HashSet<Vec<KeyVal>> = std::collections::HashSet::new();
+        for row in &dataset.rows {
+            let ikey: Vec<KeyVal> = i_cols
+                .iter()
+                .map(|&c| KeyVal::from_cell(&row[c]))
+                .collect();
+            if !seen_i.insert(ikey) {
+                return Err(format!(
+                    "variable(s) {} do not uniquely identify observations",
+                    i_vars.join(" ")
+                ));
+            }
+        }
+
+        // Find matching stub columns and collect unique j suffixes.
+        let mut matched_cols: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        let mut stub_j_col: HashMap<(usize, String), usize> = HashMap::new();
+        let mut j_suffixes: Vec<(String, Cell)> = Vec::new();
+        let mut seen_suffix: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+        for (col_idx, var) in dataset.variables.iter().enumerate() {
+            if i_cols.contains(&col_idx) {
+                continue;
+            }
+            for (s_idx, stub) in stubs.iter().enumerate() {
+                if var.name.len() > stub.len()
+                    && var.name[..stub.len()].eq_ignore_ascii_case(stub)
+                {
+                    let suffix = &var.name[stub.len()..];
+                    let j_cell = if j_string {
+                        Cell::String(suffix.to_string())
+                    } else if let Ok(num) = suffix.parse::<f64>() {
+                        Cell::Number(num)
+                    } else {
+                        continue;
+                    };
+                    matched_cols.insert(col_idx);
+                    stub_j_col.insert((s_idx, suffix.to_string()), col_idx);
+                    if seen_suffix.insert(suffix.to_string()) {
+                        j_suffixes.push((suffix.to_string(), j_cell));
+                    }
+                    break;
+                }
+            }
+        }
+
+        if j_suffixes.is_empty() {
+            return Err("reshape long: no variables matched the specified stub(s)".to_string());
+        }
+        j_suffixes.sort_by(|a, b| compare_cells(&a.1, &b.1));
+
+        let const_cols: Vec<usize> = (0..dataset.variables.len())
+            .filter(|c| !i_cols.contains(c) && !matched_cols.contains(c))
+            .collect();
+
+        // Determine j storage type.
+        let j_type = if j_string {
+            let max_w = j_suffixes
+                .iter()
+                .map(|(s, _)| s.len())
+                .max()
+                .unwrap_or(1)
+                .max(1) as u16;
+            VariableType::FixedString(max_w)
+        } else {
+            VariableType::Double
+        };
+
+        // Determine each stub's output storage type.
+        let mut stub_types: Vec<VariableType> = Vec::with_capacity(stubs.len());
+        for s_idx in 0..stubs.len() {
+            let mut stype: Option<VariableType> = None;
+            for (suffix, _) in &j_suffixes {
+                if let Some(&col) = stub_j_col.get(&(s_idx, suffix.clone())) {
+                    let t = dataset.variables[col].storage_type;
+                    stype = Some(match stype {
+                        None => t,
+                        Some(prev) => promote_storage_type(prev, t, true)?,
+                    });
+                }
+            }
+            stub_types.push(stype.unwrap_or(VariableType::Double));
+        }
+
+        // Output columns: i_vars, j_var, const_cols, stubs.
+        let mut new_variables: Vec<VariableMeta> = Vec::new();
+        for &c in &i_cols {
+            new_variables.push(dataset.variables[c].clone());
+        }
+        new_variables.push(VariableMeta {
+            name: j_name.to_string(),
+            storage_type: j_type,
+            format: default_format(j_type).to_string(),
+            label: String::new(),
+            value_label: String::new(),
+        });
+        for &c in &const_cols {
+            new_variables.push(dataset.variables[c].clone());
+        }
+        for (s_idx, stub) in stubs.iter().enumerate() {
+            let st = stub_types[s_idx];
+            new_variables.push(VariableMeta {
+                name: stub.clone(),
+                storage_type: st,
+                format: default_format(st).to_string(),
+                label: String::new(),
+                value_label: String::new(),
+            });
+        }
+
+        let mut row_indices: Vec<usize> = (0..dataset.row_count()).collect();
+        row_indices.sort_by(|&a, &b| {
+            for &c in &i_cols {
+                let ord = compare_cells(&dataset.rows[a][c], &dataset.rows[b][c]);
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            std::cmp::Ordering::Equal
+        });
+
+        let mut new_rows: Vec<Vec<Cell>> = Vec::with_capacity(row_indices.len() * j_suffixes.len());
+        for r in row_indices {
+            for (suffix, j_cell) in &j_suffixes {
+                let mut out_row = Vec::with_capacity(new_variables.len());
+                for &c in &i_cols {
+                    out_row.push(dataset.rows[r][c].clone());
+                }
+                out_row.push(j_cell.clone());
+                for &c in &const_cols {
+                    out_row.push(dataset.rows[r][c].clone());
+                }
+                for (s_idx, &st) in stub_types.iter().enumerate() {
+                    if let Some(&col) = stub_j_col.get(&(s_idx, suffix.clone())) {
+                        out_row.push(dataset.rows[r][col].clone());
+                    } else {
+                        out_row.push(default_missing_cell(st));
+                    }
+                }
+                new_rows.push(out_row);
+            }
+        }
+
+        let sort_order: Vec<u32> = (0..=i_cols.len()).map(|idx| idx as u32).collect();
+        self.dataset = Some(Dataset {
+            release: dataset.release,
+            byte_order: dataset.byte_order,
+            dataset_label: dataset.dataset_label.clone(),
+            timestamp: dataset.timestamp,
+            variables: new_variables,
+            rows: new_rows,
+            value_labels: dataset.value_labels.clone(),
+            characteristics: Vec::new(),
+            sort_order,
+        });
         Ok(())
     }
 

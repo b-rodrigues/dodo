@@ -31,6 +31,7 @@ clean-room specifications, see `docs/specs/`.
 | `drop` | `drop varlist`, `drop if ...`, `drop in ...` | Drops variables or observations; remaps `sort_order` | — |
 | `keep` | `keep varlist`, `keep if ...`, `keep in ...` | Keeps variables or observations; remaps `sort_order` | — |
 | `collapse` | `collapse clist [if] [in] [, by(varlist)]` | Stats: `mean` (default), `median`/`p50`, `sd`, `sum`, `rawsum`, `count`, `min`, `max`, `first`, `last`, `firstnm`, `lastnm` | [collapse.md](specs/collapse.md) |
+| `reshape` | `reshape wide\|long stubs, i(varlist) j(var) [string]` | Wide↔long conversion with uniqueness & constant-within-`i` checks and unbalanced-panel support | [reshape.md](specs/reshape.md) |
 | `sort` / `gsort` | `sort varlist`, `gsort [+\|-]var ...` | Ascending/descending sorting with Stata missing-value ordering | — |
 | `order` | `order varlist [, first last before(var) after(var)]` | Reorders variables and remaps `sort_order` | — |
 | `rename` | `rename old new`, `rename (olds) (news)`, `, upper \| lower` | Renames variables with Stata identifier validation | — |
