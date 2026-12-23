@@ -19,9 +19,10 @@ use crate::mi::{
 };
 use crate::regression::{
     chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, f_sf, fit_areg, fit_binary_mle,
-    fit_heckman, fit_ivregress_2sls, fit_mlogit_mle, fit_nbreg_mle, fit_ologit_mle, fit_ols,
-    fit_poisson_mle, fit_qreg, fit_rreg, fit_tobit_mle, invert_matrix, normal_cdf, normal_inv_cdf,
-    t_inv_two_sided, t_two_sided_p, FittedRegression, ModelKind, VceMode, WeightKind, WeightSpec,
+    fit_heckman, fit_ivregress_2sls, fit_mixed, fit_mlogit_mle, fit_nbreg_mle, fit_ologit_mle,
+    fit_ols, fit_poisson_mle, fit_qreg, fit_rreg, fit_stcox, fit_tobit_mle, invert_matrix,
+    normal_cdf, normal_inv_cdf, t_inv_two_sided, t_two_sided_p, FittedRegression, ModelKind,
+    VceMode, WeightKind, WeightSpec,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1031,6 +1032,18 @@ impl Interpreter {
             }
             "heckman" => {
                 self.exec_heckman(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stset" => {
+                self.exec_stset(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stcox" => {
+                self.exec_stcox(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mixed" | "xtmixed" => {
+                self.exec_mixed(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "lincom" => {
@@ -10017,6 +10030,343 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_stset(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut fail_var: Option<String> = None;
+        let mut fail_vals: Option<Vec<f64>> = None;
+        let mut enter_var: Option<String> = None;
+        let mut origin_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["failure", "fail", "f"]) {
+                if let Some((v, rhs)) = inner.split_once("==") {
+                    fail_var = Some(v.trim().to_string());
+                    let vals: Vec<f64> = rhs
+                        .split_whitespace()
+                        .filter_map(|t| t.parse::<f64>().ok())
+                        .collect();
+                    fail_vals = Some(vals);
+                } else {
+                    fail_var = Some(inner.trim().to_string());
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["enter", "time0"]) {
+                enter_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["origin"]) {
+                origin_var = Some(inner.trim().to_string());
+            } else if parse_paren_option(&opt, &["id", "scale", "exit"]).is_some()
+                || opt.eq_ignore_ascii_case("noshow")
+            {
+                // accepted
+            } else {
+                return Err(format!("stset option is not implemented: {opt}"));
+            }
+        }
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let timevar = var_str.trim();
+        if timevar.is_empty() {
+            return Err("stset requires a time variable".to_string());
+        }
+        let (st_col, d_col, t_col, t0_col, n_obs, n_fail, total_risk) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let tv_idx = ds.column_index(timevar)?;
+            let fv_idx = match &fail_var {
+                Some(fv) => Some(ds.column_index(fv)?),
+                None => None,
+            };
+            let ev_idx = match &enter_var {
+                Some(ev) => Some(ds.column_index(ev)?),
+                None => None,
+            };
+            let ov_idx = match &origin_var {
+                Some(ov) => Some(ds.column_index(ov)?),
+                None => None,
+            };
+            let n = ds.row_count();
+            let mut st_vals = Vec::with_capacity(n);
+            let mut d_vals = Vec::with_capacity(n);
+            let mut t_vals = Vec::with_capacity(n);
+            let mut t0_vals = Vec::with_capacity(n);
+            let mut cnt_ok = 0usize;
+            let mut cnt_fail = 0usize;
+            let mut risk_sum = 0.0;
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    st_vals.push(Cell::Number(0.0));
+                    d_vals.push(Cell::Missing);
+                    t_vals.push(Cell::Missing);
+                    t0_vals.push(Cell::Missing);
+                    continue;
+                }
+                let origin = ov_idx
+                    .and_then(|c| row[c].as_number())
+                    .unwrap_or(0.0);
+                let Some(raw_t) = row[tv_idx].as_number() else {
+                    st_vals.push(Cell::Number(0.0));
+                    d_vals.push(Cell::Missing);
+                    t_vals.push(Cell::Missing);
+                    t0_vals.push(Cell::Missing);
+                    continue;
+                };
+                let t = raw_t - origin;
+                let t0 = ev_idx
+                    .and_then(|c| row[c].as_number())
+                    .map(|v| v - origin)
+                    .unwrap_or(0.0);
+                if t <= t0 {
+                    st_vals.push(Cell::Number(0.0));
+                    d_vals.push(Cell::Missing);
+                    t_vals.push(Cell::Missing);
+                    t0_vals.push(Cell::Missing);
+                    continue;
+                }
+                let failed = if let Some(fc) = fv_idx {
+                    match row[fc].as_number() {
+                        Some(v) => {
+                            if let Some(ref targets) = fail_vals {
+                                targets.iter().any(|&tv| (tv - v).abs() < 1e-9)
+                            } else {
+                                v != 0.0
+                            }
+                        }
+                        None => false,
+                    }
+                } else {
+                    true
+                };
+                cnt_ok += 1;
+                if failed {
+                    cnt_fail += 1;
+                }
+                risk_sum += t - t0;
+                st_vals.push(Cell::Number(1.0));
+                d_vals.push(Cell::Number(if failed { 1.0 } else { 0.0 }));
+                t_vals.push(Cell::Number(t));
+                t0_vals.push(Cell::Number(t0));
+            }
+            (st_vals, d_vals, t_vals, t0_vals, cnt_ok, cnt_fail, risk_sum)
+        };
+        let ds = self.dataset.as_mut().unwrap();
+        for v in ["_st", "_d", "_t", "_t0"] {
+            let _ = ds.drop_variable(v);
+        }
+        ds.add_variable("_st".to_string(), VariableType::Byte, st_col)?;
+        ds.add_variable("_d".to_string(), VariableType::Byte, d_col)?;
+        ds.add_variable("_t".to_string(), VariableType::Double, t_col)?;
+        ds.add_variable("_t0".to_string(), VariableType::Double, t0_col)?;
+        if !quiet {
+            println!("stset: {n_obs} observations, {n_fail} failures, total time at risk = {total_risk:.4}");
+        }
+        Ok(())
+    }
+
+    fn exec_stcox(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut efron = false;
+        let mut nohr = false;
+        let mut vce = VceMode::Oim;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("efron") {
+                efron = true;
+            } else if opt.eq_ignore_ascii_case("breslow")
+                || opt.eq_ignore_ascii_case("hr")
+                || opt.eq_ignore_ascii_case("nolog")
+                || opt.eq_ignore_ascii_case("noshow")
+            {
+                // accepted
+            } else if opt.eq_ignore_ascii_case("nohr") {
+                nohr = true;
+            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
+                vce = VceMode::Robust;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                vce = VceMode::Cluster(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vtype, vrest) = split_word(inner.trim());
+                match vtype.to_ascii_lowercase().as_str() {
+                    "oim" => vce = VceMode::Oim,
+                    "robust" | "r" => vce = VceMode::Robust,
+                    "cluster" | "cl" => {
+                        let cvar = vrest.trim();
+                        if cvar.is_empty() {
+                            return Err("vce(cluster) requires a cluster variable name".to_string());
+                        }
+                        vce = VceMode::Cluster(cvar.to_string());
+                    }
+                    other => return Err(format!("vce({other}) is not implemented")),
+                }
+            } else {
+                return Err(format!("stcox option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let rhs_tokens = split_names(&varlist_str);
+        if rhs_tokens.is_empty() {
+            return Err("stcox requires at least one covariate".to_string());
+        }
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let t_col = dataset
+                .variable_index("_t")
+                .ok_or_else(|| "data not stset (missing _t)".to_string())?;
+            let d_col = dataset
+                .variable_index("_d")
+                .ok_or_else(|| "data not stset (missing _d)".to_string())?;
+            let t0_col = dataset.variable_index("_t0");
+            let st_col = dataset.variable_index("_st");
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let row_indices: Vec<usize> = mask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
+                .collect();
+            let (term_names, terms) = expand_rhs_design(dataset, &rhs_tokens, &row_indices)?;
+            fit_stcox(
+                dataset,
+                t_col,
+                t0_col,
+                d_col,
+                st_col,
+                term_names,
+                terms,
+                &row_indices,
+                efron,
+                vce,
+            )?
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
+        if !quiet {
+            println!(
+                "Cox regression (N = {}, Failures = {}, Log likelihood = {:.6})",
+                fitted.n_obs,
+                fitted
+                    .extra_e
+                    .get("N_fail")
+                    .and_then(Cell::as_number)
+                    .unwrap_or(0.0) as usize,
+                fitted.ll.unwrap_or(0.0)
+            );
+            for (idx, name) in fitted.param_names().iter().enumerate() {
+                let (c, s) = if !nohr {
+                    let hr = fitted.coefs[idx].exp();
+                    (hr, hr * fitted.ses[idx])
+                } else {
+                    (fitted.coefs[idx], fitted.ses[idx])
+                };
+                println!("{name:>14} | {:>11.6} {:>10.6}", c, s);
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_mixed(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let Some(bar_pos) = rest.find("||") else {
+            return Err("mixed requires '|| groupvar:' random-effects specification".to_string());
+        };
+        let fe_part = rest[..bar_pos].trim();
+        let re_and_opts = rest[bar_pos + 2..].trim();
+        let (re_part, options) = split_comma(re_and_opts);
+        let mut noconstant = false;
+        let mut re_noconstant = false;
+        let mut reml = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("reml") {
+                reml = true;
+            } else if opt.eq_ignore_ascii_case("mle")
+                || opt.eq_ignore_ascii_case("ml")
+                || opt.eq_ignore_ascii_case("nolog")
+                || opt.eq_ignore_ascii_case("variance")
+                || opt.eq_ignore_ascii_case("stddeviations")
+                || parse_paren_option(&opt, &["cov", "covariance"]).is_some()
+            {
+                // accepted
+            } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+                re_noconstant = true;
+            } else {
+                return Err(format!("mixed option is not implemented: {opt}"));
+            }
+        }
+        let (fe_main, fe_opts) = split_comma(fe_part);
+        for opt in split_option_tokens(fe_opts) {
+            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+                noconstant = true;
+            }
+        }
+        let Some(colon_pos) = re_part.find(':') else {
+            return Err("mixed random-effects part requires 'groupvar: [varlist]'".to_string());
+        };
+        let group_var = re_part[..colon_pos].trim();
+        let re_rhs_str = re_part[colon_pos + 1..].trim();
+        let z_tokens = split_names(re_rhs_str);
+
+        let (varlist_str, qualifiers) = split_qualifiers(fe_main)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, x_tokens)) = tokens.split_first() else {
+            return Err("mixed requires a dependent variable".to_string());
+        };
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let row_indices: Vec<usize> = mask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
+                .collect();
+            let depvar_col = dataset.column_index(depvar)?;
+            let depvar_name = dataset.variables[depvar_col].name.clone();
+            let group_col = dataset.column_index(group_var)?;
+            let (x_term_names, x_terms) = expand_rhs_design(dataset, x_tokens, &row_indices)?;
+            let (z_term_names, z_terms) = expand_rhs_design(dataset, &z_tokens, &row_indices)?;
+            fit_mixed(
+                dataset,
+                depvar_col,
+                depvar_name,
+                x_term_names,
+                x_terms,
+                group_col,
+                z_term_names,
+                z_terms,
+                &row_indices,
+                noconstant,
+                re_noconstant,
+                reml,
+            )?
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
+        if !quiet {
+            println!(
+                "Mixed-effects {} regression (N = {}, Groups = {}, Log likelihood = {:.4})",
+                if reml { "REML" } else { "ML" },
+                fitted.n_obs,
+                fitted
+                    .extra_e
+                    .get("N_g")
+                    .and_then(Cell::as_number)
+                    .unwrap_or(0.0) as usize,
+                fitted.ll.unwrap_or(0.0)
+            );
+            for (idx, name) in fitted.param_names().iter().enumerate() {
+                println!("{name:>14} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
     fn exec_lincom(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut level = 95.0_f64;
@@ -10221,6 +10571,7 @@ impl Interpreter {
             | ModelKind::Probit
             | ModelKind::Poisson
             | ModelKind::Nbreg
+            | ModelKind::Stcox
             | ModelKind::Ologit
             | ModelKind::Mlogit => "pr",
             ModelKind::Ols
@@ -10229,7 +10580,8 @@ impl Interpreter {
             | ModelKind::Rreg
             | ModelKind::Qreg
             | ModelKind::Tobit
-            | ModelKind::Heckman => "xb",
+            | ModelKind::Heckman
+            | ModelKind::Mixed => "xb",
         });
 
         let values = {
