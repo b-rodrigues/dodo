@@ -298,7 +298,19 @@ fn main() -> Result<(), String> {
                 adopath,
             });
             println!(
-                "Dodo {} interactive REPL (Stata {} mode). Type `exit` or Ctrl-D to quit.",
+                r#"  ____   ___  ____   ___
+ |  _ \ / _ \|  _ \ / _ \
+ | | | | | | | | | | | | |
+ | |_| | |_| | |_| | |_| |
+ |____/ \___/|____/ \___/   v{} (Stata {} mode)
+
+  Open-source Stata-compatible runtime — EXPERIMENTAL
+  https://github.com/b-rodrigues/dodo
+
+  Distributed under the EUPL-1.2 license WITHOUT ANY WARRANTY.
+  Not affiliated with StataCorp LLC. Verify critical results independently.
+  Type `exit` or press Ctrl-D to quit.
+"#,
                 env!("CARGO_PKG_VERSION"),
                 sv.as_f64()
             );
