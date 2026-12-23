@@ -23,6 +23,7 @@ pub enum ModelKind {
     Stcox,
     Mixed,
     Ologit,
+    Oprobit,
     Mlogit,
     IvRegress,
     Rreg,
@@ -113,6 +114,7 @@ impl FittedRegression {
             self.kind,
             ModelKind::Mlogit
                 | ModelKind::Ologit
+                | ModelKind::Oprobit
                 | ModelKind::Nbreg
                 | ModelKind::Tobit
                 | ModelKind::Heckman
@@ -139,6 +141,7 @@ impl FittedRegression {
             && !matches!(
                 self.kind,
                 ModelKind::Ologit
+                    | ModelKind::Oprobit
                     | ModelKind::Mlogit
                     | ModelKind::Nbreg
                     | ModelKind::Tobit
@@ -177,10 +180,14 @@ impl FittedRegression {
             ModelKind::Probit => Some(normal_cdf(eta)),
             ModelKind::Poisson | ModelKind::Nbreg | ModelKind::Stcox => Some(eta.exp()),
             ModelKind::Ologit => {
-                // Default probability of first category P(y == cat[0]) = Lambda(cut1 - eta)
                 let p_x = self.terms.len();
                 let cut1 = *self.coefs.get(p_x)?;
                 Some(logistic(cut1 - eta))
+            }
+            ModelKind::Oprobit => {
+                let p_x = self.terms.len();
+                let cut1 = *self.coefs.get(p_x)?;
+                Some(normal_cdf(cut1 - eta))
             }
             ModelKind::Mlogit => {
                 // Default probability of first category
@@ -202,13 +209,20 @@ impl FittedRegression {
         let k = self.categories.iter().position(|&c| (c - outcome).abs() < 1e-9)?;
         let p_x = self.terms.len();
         let n_cats = self.categories.len();
+        let cdf = |z: f64| {
+            if self.kind == ModelKind::Oprobit {
+                normal_cdf(z)
+            } else {
+                logistic(z)
+            }
+        };
         let f_u = if k + 1 < n_cats {
-            logistic(self.coefs[p_x + k] - eta)
+            cdf(self.coefs[p_x + k] - eta)
         } else {
             1.0
         };
         let f_l = if k > 0 {
-            logistic(self.coefs[p_x + k - 1] - eta)
+            cdf(self.coefs[p_x + k - 1] - eta)
         } else {
             0.0
         };
@@ -314,6 +328,7 @@ impl FittedRegression {
             | ModelKind::Stcox
             | ModelKind::Mixed
             | ModelKind::Ologit
+            | ModelKind::Oprobit
             | ModelKind::Mlogit => {
                 let cmd = match self.kind {
                     ModelKind::Logit => "logit",
@@ -325,6 +340,7 @@ impl FittedRegression {
                     ModelKind::Stcox => "stcox",
                     ModelKind::Mixed => "mixed",
                     ModelKind::Ologit => "ologit",
+                    ModelKind::Oprobit => "oprobit",
                     ModelKind::Mlogit => "mlogit",
                     _ => unreachable!(),
                 };
@@ -349,7 +365,7 @@ impl FittedRegression {
                 if let Some(r2_p) = self.r2_p {
                     map.insert("r2_p".to_string(), Cell::Number(r2_p));
                 }
-                if self.kind == ModelKind::Ologit {
+                if matches!(self.kind, ModelKind::Ologit | ModelKind::Oprobit) {
                     map.insert("k_cat".to_string(), Cell::Number(self.categories.len() as f64));
                     map.insert(
                         "k_aux".to_string(),
@@ -6285,6 +6301,520 @@ pub fn fit_mixed(
         rank: p + d_psi,
         vce: VceMode::Oim,
         n_clust: None,
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
+        extra_e,
+    })
+}
+
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+pub fn fit_oprobit_mle(
+    dataset: &Dataset,
+    depvar_col: usize,
+    depvar_name: String,
+    term_names: Vec<String>,
+    terms: Vec<DesignTerm>,
+    row_indices: &[usize],
+    vce: VceMode,
+    weights: Option<WeightSpec>,
+    offset_col: Option<usize>,
+) -> Result<FittedRegression, String> {
+    let cluster_col = match &vce {
+        VceMode::Cluster(cvar) => Some(dataset.column_index(cvar)?),
+        _ => None,
+    };
+    let p_x = terms.len();
+    let mut x: Vec<Vec<f64>> = Vec::new();
+    let mut y_raw: Vec<f64> = Vec::new();
+    let mut w_vec: Vec<f64> = Vec::new();
+    let mut o_vec: Vec<f64> = Vec::new();
+    let mut est_rows: Vec<usize> = Vec::new();
+    let mut sample_mask = vec![false; dataset.row_count()];
+
+    for &row_idx in row_indices {
+        let cells = &dataset.rows[row_idx];
+        let Some(yv) = cells[depvar_col].as_number() else {
+            continue;
+        };
+        let wv = if let Some(ws) = weights {
+            let Some(raw) = cells[ws.col].as_number() else {
+                continue;
+            };
+            if raw <= 0.0 {
+                continue;
+            }
+            raw
+        } else {
+            1.0
+        };
+        let ov = offset_col
+            .and_then(|c| cells[c].as_number())
+            .unwrap_or(0.0);
+        if let Some(ccol) = cluster_col {
+            if cells[ccol].is_missing() {
+                continue;
+            }
+        }
+        let mut xrow = Vec::with_capacity(p_x);
+        let mut ok = true;
+        for t in &terms {
+            if let Some(v) = t.eval(cells) {
+                xrow.push(v);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        x.push(xrow);
+        y_raw.push(yv);
+        w_vec.push(wv);
+        o_vec.push(ov);
+        est_rows.push(row_idx);
+        sample_mask[row_idx] = true;
+    }
+
+    let n = y_raw.len();
+    if n < 3 {
+        return Err("insufficient observations".to_string());
+    }
+    let mut categories: Vec<f64> = Vec::new();
+    for &yv in &y_raw {
+        if !categories.iter().any(|&c| (c - yv).abs() < 1e-9) {
+            categories.push(yv);
+        }
+    }
+    categories.sort_by(|a, b| a.total_cmp(b));
+    let n_cats = categories.len();
+    if n_cats < 2 {
+        return Err("oprobit: outcome does not vary".to_string());
+    }
+    let n_cuts = n_cats - 1;
+    let y_idx: Vec<usize> = y_raw
+        .iter()
+        .map(|&yv| categories.iter().position(|&c| (c - yv).abs() < 1e-9).unwrap())
+        .collect();
+
+    let mut cat_w = vec![0.0; n_cats];
+    let mut sum_w = 0.0;
+    for i in 0..n {
+        cat_w[y_idx[i]] += w_vec[i];
+        sum_w += w_vec[i];
+    }
+    let ll_0: f64 = cat_w
+        .iter()
+        .filter(|&&cw| cw > 0.0)
+        .map(|&cw| cw * (cw / sum_w).ln())
+        .sum();
+
+    let mut active_x: Vec<usize> = Vec::new();
+    if p_x > 0 {
+        let a_qr: Vec<Vec<f64>> = x
+            .iter()
+            .map(|row| {
+                let mut r = Vec::with_capacity(p_x + 1);
+                r.push(1.0);
+                r.extend_from_slice(row);
+                r
+            })
+            .collect();
+        let (_, r_qr, _) = solve_ols_qr(a_qr, vec![0.0; n]);
+        for j in 0..p_x {
+            let qr_col = j + 1;
+            if qr_col < r_qr.len() && r_qr[qr_col][qr_col].abs() > 1e-10 {
+                active_x.push(j);
+            }
+        }
+    }
+    let k_x = active_x.len();
+    let d_act = k_x + n_cuts;
+    let x_sub: Vec<Vec<f64>> = x
+        .iter()
+        .map(|row| active_x.iter().map(|&c| row[c]).collect())
+        .collect();
+
+    let mut init = vec![0.0; d_act];
+    let mut cum = 0.0;
+    for c in 0..n_cuts {
+        cum += cat_w[c] / sum_w;
+        init[k_x + c] = normal_inv_cdf(cum.clamp(1e-6, 1.0 - 1e-6));
+    }
+
+    let eval_ll = |th: &[f64]| -> f64 {
+        for c in 1..n_cuts {
+            if th[k_x + c] <= th[k_x + c - 1] + 1e-12 {
+                return f64::NEG_INFINITY;
+            }
+        }
+        let mut ll = 0.0;
+        for i in 0..n {
+            let mut eta = o_vec[i];
+            for j in 0..k_x {
+                eta += x_sub[i][j] * th[j];
+            }
+            let k = y_idx[i];
+            let f_u = if k < n_cuts { normal_cdf(th[k_x + k] - eta) } else { 1.0 };
+            let f_l = if k > 0 { normal_cdf(th[k_x + k - 1] - eta) } else { 0.0 };
+            let pr = f_u - f_l;
+            if pr <= 1e-15 {
+                return f64::NEG_INFINITY;
+            }
+            ll += w_vec[i] * pr.ln();
+        }
+        ll
+    };
+
+    let eval_scores = |th: &[f64]| -> Vec<Vec<f64>> {
+        let mut scores = vec![vec![0.0; d_act]; n];
+        for i in 0..n {
+            let mut eta = o_vec[i];
+            for j in 0..k_x {
+                eta += x_sub[i][j] * th[j];
+            }
+            let k = y_idx[i];
+            let f_u = if k < n_cuts { normal_cdf(th[k_x + k] - eta) } else { 1.0 };
+            let f_l = if k > 0 { normal_cdf(th[k_x + k - 1] - eta) } else { 0.0 };
+            let pr = (f_u - f_l).max(1e-15);
+            let d_u = if k < n_cuts { normal_pdf(th[k_x + k] - eta) } else { 0.0 };
+            let d_l = if k > 0 { normal_pdf(th[k_x + k - 1] - eta) } else { 0.0 };
+            let g_eta = w_vec[i] * (d_l - d_u) / pr;
+            for j in 0..k_x {
+                scores[i][j] = g_eta * x_sub[i][j];
+            }
+            if k < n_cuts {
+                scores[i][k_x + k] = w_vec[i] * d_u / pr;
+            }
+            if k > 0 {
+                scores[i][k_x + k - 1] = -w_vec[i] * d_l / pr;
+            }
+        }
+        scores
+    };
+
+    let (theta_sub, current_ll, neg_h_sub) = optimize_mle_nr(
+        init,
+        &eval_ll,
+        &|th| {
+            let sc = eval_scores(th);
+            let mut g = vec![0.0; d_act];
+            for row in &sc {
+                for j in 0..d_act {
+                    g[j] += row[j];
+                }
+            }
+            g
+        },
+        80,
+    )?;
+    let bread_sub = invert_matrix(&neg_h_sub)?;
+    let obs_scores = eval_scores(&theta_sub);
+
+    let (vcov_sub, n_clust) = match &vce {
+        VceMode::Ols | VceMode::Oim => (bread_sub, None),
+        VceMode::Robust => {
+            let scale = (n as f64) / ((n - 1) as f64);
+            let mut meat = vec![vec![0.0; d_act]; d_act];
+            for s in &obs_scores {
+                for j in 0..d_act {
+                    for m in 0..d_act {
+                        meat[j][m] += s[j] * s[m];
+                    }
+                }
+            }
+            (sandwich_matrix(&bread_sub, &meat, scale), None)
+        }
+        VceMode::Cluster(_) => {
+            let ccol = cluster_col.unwrap();
+            let mut cluster_scores: HashMap<String, Vec<f64>> = HashMap::new();
+            for (i, &row_idx) in est_rows.iter().enumerate() {
+                let ckey = cell_key_string(&dataset.rows[row_idx][ccol]);
+                let sc = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; d_act]);
+                for j in 0..d_act {
+                    sc[j] += obs_scores[i][j];
+                }
+            }
+            let g = cluster_scores.len();
+            if g < 2 {
+                return Err("vce(cluster) requires at least 2 clusters".to_string());
+            }
+            let mut meat = vec![vec![0.0; d_act]; d_act];
+            for u in cluster_scores.values() {
+                for j in 0..d_act {
+                    for m in 0..d_act {
+                        meat[j][m] += u[j] * u[m];
+                    }
+                }
+            }
+            let scale = (g as f64) / ((g - 1) as f64);
+            (sandwich_matrix(&bread_sub, &meat, scale), Some(g))
+        }
+    };
+
+    let d_full = p_x + n_cuts;
+    let mut full_map = active_x.clone();
+    for c in 0..n_cuts {
+        full_map.push(p_x + c);
+    }
+    let mut coefs = vec![0.0; d_full];
+    let mut vcov = vec![vec![0.0; d_full]; d_full];
+    for (ai, &fi) in full_map.iter().enumerate() {
+        coefs[fi] = theta_sub[ai];
+        for (aj, &fj) in full_map.iter().enumerate() {
+            vcov[fi][fj] = vcov_sub[ai][aj];
+        }
+    }
+    let ses = diag_sqrt(&vcov);
+    let mut full_names = term_names;
+    for c in 1..=n_cuts {
+        full_names.push(format!("/cut{c}"));
+    }
+    let chi2 = (2.0 * (current_ll - ll_0)).max(0.0);
+    let r2_p = if ll_0.abs() > 0.0 { 1.0 - current_ll / ll_0 } else { 0.0 };
+
+    Ok(FittedRegression {
+        kind: ModelKind::Oprobit,
+        depvar_col,
+        depvar_name,
+        term_names: full_names,
+        terms,
+        coefs,
+        ses,
+        vcov,
+        noconstant: true,
+        sample_mask,
+        n_obs: n,
+        df_m: k_x,
+        df_r: 0,
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: 0.0,
+        r2: 0.0,
+        r2_a: 0.0,
+        rmse: 0.0,
+        f_stat: None,
+        ll: Some(current_ll),
+        ll_0: Some(ll_0),
+        chi2: Some(chi2),
+        r2_p: Some(r2_p),
+        rank: d_act,
+        vce,
+        n_clust,
+        offset_col,
+        offset_is_log: false,
+        categories,
+        base_outcome: None,
+        extra_e: HashMap::new(),
+    })
+}
+
+/// Gamma GLM with log link (`glm y x, family(gamma) link(log)`), exact IRLS/MLE.
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+pub fn fit_glm_gamma_log(
+    dataset: &Dataset,
+    depvar_col: usize,
+    depvar_name: String,
+    term_names: Vec<String>,
+    terms: Vec<DesignTerm>,
+    row_indices: &[usize],
+    noconstant: bool,
+    vce: VceMode,
+) -> Result<FittedRegression, String> {
+    let cluster_col = match &vce {
+        VceMode::Cluster(cvar) => Some(dataset.column_index(cvar)?),
+        _ => None,
+    };
+    let p = terms.len() + if noconstant { 0 } else { 1 };
+    let mut x: Vec<Vec<f64>> = Vec::new();
+    let mut y: Vec<f64> = Vec::new();
+    let mut est_rows: Vec<usize> = Vec::new();
+    let mut sample_mask = vec![false; dataset.row_count()];
+
+    for &row_idx in row_indices {
+        let cells = &dataset.rows[row_idx];
+        let Some(yv) = cells[depvar_col].as_number() else {
+            continue;
+        };
+        if yv <= 0.0 {
+            return Err("glm family(gamma): depvar must be strictly positive".to_string());
+        }
+        if let Some(ccol) = cluster_col {
+            if cells[ccol].is_missing() {
+                continue;
+            }
+        }
+        let mut xrow = Vec::with_capacity(p);
+        let mut ok = true;
+        for t in &terms {
+            if let Some(v) = t.eval(cells) {
+                xrow.push(v);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        if !noconstant {
+            xrow.push(1.0);
+        }
+        x.push(xrow);
+        y.push(yv);
+        est_rows.push(row_idx);
+        sample_mask[row_idx] = true;
+    }
+    let n = y.len();
+    if n <= p {
+        return Err("insufficient observations".to_string());
+    }
+
+    // Gamma log-link IRLS: score = sum ((y - mu)/mu) * x = 0, Fisher info = sum x x'
+    // Note: score and Fisher info are independent of dispersion phi!
+    let mut beta = vec![0.0; p];
+    if !noconstant {
+        let ybar = y.iter().sum::<f64>() / (n as f64);
+        beta[p - 1] = ybar.ln();
+    }
+    let mut xtx = vec![vec![0.0; p]; p];
+    for i in 0..n {
+        for j in 0..p {
+            for k in 0..p {
+                xtx[j][k] += x[i][j] * x[i][k];
+            }
+        }
+    }
+    let xtx_inv = invert_matrix(&xtx)?;
+
+    for _iter in 0..60 {
+        let mut grad = vec![0.0; p];
+        let mut hess = vec![vec![0.0; p]; p];
+        for i in 0..n {
+            let eta: f64 = x[i].iter().zip(&beta).map(|(a, b)| a * b).sum();
+            let mu = eta.clamp(-30.0, 30.0).exp();
+            let ratio = y[i] / mu;
+            let s = ratio - 1.0;
+            for j in 0..p {
+                grad[j] += s * x[i][j];
+                for k in j..p {
+                    hess[j][k] += ratio * x[i][j] * x[i][k];
+                }
+            }
+        }
+        for j in 0..p {
+            for k in 0..j {
+                hess[j][k] = hess[k][j];
+            }
+        }
+        let step = solve_linear_system(&hess, &grad)?;
+        let max_step = step.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+        for j in 0..p {
+            beta[j] += step[j];
+        }
+        if max_step < 1e-11 {
+            break;
+        }
+    }
+
+    // Pearson dispersion phi = (1 / (n - p)) * sum ((y - mu) / mu)^2
+    let mut pearson = 0.0;
+    let mut dev = 0.0;
+    let mut resid = vec![0.0; n];
+    for i in 0..n {
+        let eta: f64 = x[i].iter().zip(&beta).map(|(a, b)| a * b).sum();
+        let mu = eta.clamp(-30.0, 30.0).exp();
+        let r = (y[i] - mu) / mu;
+        resid[i] = r;
+        pearson += r * r;
+        dev += 2.0 * ((y[i] - mu) / mu - (y[i] / mu).ln());
+    }
+    let phi = pearson / ((n - p) as f64);
+
+    let (vcov, n_clust) = match &vce {
+        VceMode::Ols | VceMode::Oim => {
+            let mut v = xtx_inv.clone();
+            for row in &mut v {
+                for val in row.iter_mut() {
+                    *val *= phi;
+                }
+            }
+            (v, None)
+        }
+        VceMode::Robust => {
+            let scale = (n as f64) / ((n - 1) as f64);
+            let mut meat = vec![vec![0.0; p]; p];
+            for i in 0..n {
+                let s2 = resid[i] * resid[i];
+                for j in 0..p {
+                    for k in 0..p {
+                        meat[j][k] += s2 * x[i][j] * x[i][k];
+                    }
+                }
+            }
+            (sandwich_matrix(&xtx_inv, &meat, scale), None)
+        }
+        VceMode::Cluster(_) => {
+            let ccol = cluster_col.unwrap();
+            let mut cscores: HashMap<String, Vec<f64>> = HashMap::new();
+            for (i, &row_idx) in est_rows.iter().enumerate() {
+                let ckey = cell_key_string(&dataset.rows[row_idx][ccol]);
+                let sc = cscores.entry(ckey).or_insert_with(|| vec![0.0; p]);
+                for j in 0..p {
+                    sc[j] += resid[i] * x[i][j];
+                }
+            }
+            let g = cscores.len();
+            let mut meat = vec![vec![0.0; p]; p];
+            for u in cscores.values() {
+                for j in 0..p {
+                    for k in 0..p {
+                        meat[j][k] += u[j] * u[k];
+                    }
+                }
+            }
+            let scale = (g as f64) / ((g.saturating_sub(1).max(1)) as f64);
+            (sandwich_matrix(&xtx_inv, &meat, scale), Some(g))
+        }
+    };
+    let ses = diag_sqrt(&vcov);
+    let mut extra_e = HashMap::new();
+    extra_e.insert("cmd".to_string(), Cell::String("glm".to_string()));
+    extra_e.insert("phi".to_string(), Cell::Number(phi));
+    extra_e.insert("deviance".to_string(), Cell::Number(dev));
+
+    Ok(FittedRegression {
+        kind: ModelKind::Poisson, // exp(eta) link for predict
+        depvar_col,
+        depvar_name,
+        term_names,
+        terms,
+        coefs: beta,
+        ses,
+        vcov,
+        noconstant,
+        sample_mask,
+        n_obs: n,
+        df_m: if noconstant { p } else { p.saturating_sub(1) },
+        df_r: 0,
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: 0.0,
+        r2: 0.0,
+        r2_a: 0.0,
+        rmse: 0.0,
+        f_stat: None,
+        ll: None,
+        ll_0: None,
+        chi2: None,
+        r2_p: None,
+        rank: p,
+        vce,
+        n_clust,
         offset_col: None,
         offset_is_log: false,
         categories: Vec::new(),
