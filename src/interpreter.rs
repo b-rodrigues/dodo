@@ -13,8 +13,9 @@ use crate::expression::{evaluate, EvalEnv};
 use crate::lexer::prepare_lines;
 use crate::matrix::{resolve_matrix, StataMatrix};
 use crate::mi::{
-    impute_logit_draws, impute_pmm_draws, impute_poisson_draws, impute_regress_draws,
-    rubin_combine, sq_to_matrix, vec_to_row_matrix, MiRng, MiState, MiStyle,
+    impute_logit_draws, impute_mlogit_draws, impute_mvn_draws, impute_ologit_draws,
+    impute_pmm_draws, impute_poisson_draws, impute_regress_draws, rubin_combine, sq_to_matrix,
+    vec_to_row_matrix, MiRng, MiState, MiStyle,
 };
 use crate::regression::{
     chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, f_sf, fit_areg, fit_binary_mle,
@@ -947,6 +948,10 @@ impl Interpreter {
             }
             "bsample" => {
                 self.exec_bsample(rest)?;
+                Ok(Flow::Normal)
+            }
+            "ipolate" => {
+                self.exec_ipolate(rest)?;
                 Ok(Flow::Normal)
             }
             "ivregress" => {
@@ -3710,6 +3715,7 @@ impl Interpreter {
                 | "drop"
                 | "keep"
                 | "assert"
+                | "ipolate"
         );
         let iter_group_aware = matches!(
             command_name.as_str(),
@@ -6755,6 +6761,8 @@ impl Interpreter {
             "extract" | "ext" => self.exec_mi_extract(rest_after_sub.trim()),
             "test" => self.exec_mi_test(rest_after_sub.trim(), quiet),
             "passive" | "pas" => self.exec_mi_passive(rest_after_sub.trim(), quiet),
+            "xeq" => self.exec_mi_xeq(rest_after_sub.trim(), quiet),
+            "describe" | "des" | "d" => self.exec_mi_describe(quiet),
             other => Err(format!("mi subcommand '{other}' is not implemented")),
         }
     }
@@ -6847,8 +6855,10 @@ impl Interpreter {
 
         let mut add_m: usize = 0;
         let mut knn: usize = 1;
-        let mut burnin: usize = 10;
+        let mut burnin: usize = if method == "mvn" { 100 } else { 10 };
+        let mut burnbetween: usize = 100;
         let mut seed_opt: Option<u64> = None;
+        let mut by_vars: Vec<String> = Vec::new();
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["add"]) {
                 add_m = inner
@@ -6865,6 +6875,14 @@ impl Interpreter {
                     .trim()
                     .parse::<usize>()
                     .map_err(|_| format!("mi impute invalid burnin(): {inner}"))?;
+            } else if let Some(inner) = parse_paren_option(&opt, &["burnbetween", "burnb"]) {
+                burnbetween = inner
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| format!("mi impute invalid burnbetween(): {inner}"))?;
+            } else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                let (by_main, _) = split_comma(&inner);
+                by_vars = split_names(by_main);
             } else if let Some(inner) = parse_paren_option(&opt, &["rseed", "seed"]) {
                 seed_opt = Some(
                     inner
@@ -6898,9 +6916,38 @@ impl Interpreter {
         let mut per_m_vals: Vec<HashMap<String, Vec<Cell>>> =
             (0..add_m).map(|_| HashMap::new()).collect();
         let mut imputed_var_list: Vec<String> = Vec::new();
+        let n_base = base_ds.row_count();
+
+        // Build row-index subgroups (single group if `by()` was not specified)
+        let subgroups: Vec<Vec<usize>> = if by_vars.is_empty() {
+            vec![(0..n_base).collect()]
+        } else {
+            let by_cols: Vec<usize> = by_vars
+                .iter()
+                .map(|v| base_ds.column_index(v))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut gmap: HashMap<String, Vec<usize>> = HashMap::new();
+            for r in 0..n_base {
+                let key = by_cols
+                    .iter()
+                    .map(|&c| format!("{:?}", base_ds.rows[r][c]))
+                    .collect::<Vec<_>>()
+                    .join("\x1f");
+                gmap.entry(key).or_default().push(r);
+            }
+            let mut gs: Vec<Vec<usize>> = gmap.into_values().collect();
+            gs.sort_by_key(|g| g[0]);
+            gs
+        };
+
+        let make_sub_ds = |rows_idx: &[usize]| -> Dataset {
+            let mut sub = base_ds.clone();
+            sub.rows = rows_idx.iter().map(|&r| base_ds.rows[r].clone()).collect();
+            sub
+        };
 
         match method.as_str() {
-            "regress" | "reg" | "pmm" | "logit" | "poisson" => {
+            "regress" | "reg" | "pmm" | "logit" | "poisson" | "ologit" | "mlogit" => {
                 // Syntax: `ivar [=] indepvars`
                 let cleaned = main.replace('=', " ");
                 let toks = split_names(&cleaned);
@@ -6910,14 +6957,73 @@ impl Interpreter {
                 let ivar = toks[0].clone();
                 let rhs: Vec<String> = toks[1..].to_vec();
                 imputed_var_list.push(ivar.clone());
-                let draws = match method.as_str() {
-                    "pmm" => impute_pmm_draws(&base_ds, &ivar, &rhs, add_m, knn, &rng)?,
-                    "logit" => impute_logit_draws(&base_ds, &ivar, &rhs, add_m, &rng)?,
-                    "poisson" => impute_poisson_draws(&base_ds, &ivar, &rhs, add_m, &rng)?,
-                    _ => impute_regress_draws(&base_ds, &ivar, &rhs, add_m, &rng)?,
-                };
-                for (m_idx, col) in draws.into_iter().enumerate() {
+                let ivar_col = base_ds.column_index(&ivar)?;
+                let mut combined: Vec<Vec<Cell>> = (0..add_m)
+                    .map(|_| (0..n_base).map(|r| base_ds.rows[r][ivar_col].clone()).collect())
+                    .collect();
+                for grp in &subgroups {
+                    let sub_ds = make_sub_ds(grp);
+                    let draws = match method.as_str() {
+                        "pmm" => impute_pmm_draws(&sub_ds, &ivar, &rhs, add_m, knn, &rng)?,
+                        "logit" => impute_logit_draws(&sub_ds, &ivar, &rhs, add_m, &rng)?,
+                        "poisson" => impute_poisson_draws(&sub_ds, &ivar, &rhs, add_m, &rng)?,
+                        "ologit" => impute_ologit_draws(&sub_ds, &ivar, &rhs, add_m, &rng)?,
+                        "mlogit" => impute_mlogit_draws(&sub_ds, &ivar, &rhs, add_m, &rng)?,
+                        _ => impute_regress_draws(&sub_ds, &ivar, &rhs, add_m, &rng)?,
+                    };
+                    for (m_idx, col) in draws.into_iter().enumerate() {
+                        for (sub_r, &orig_r) in grp.iter().enumerate() {
+                            combined[m_idx][orig_r] = col[sub_r].clone();
+                        }
+                    }
+                }
+                for (m_idx, col) in combined.into_iter().enumerate() {
                     per_m_vals[m_idx].insert(ivar.clone(), col);
+                }
+            }
+            "mvn" => {
+                // Syntax: `ivarlist [= indepvars]`
+                let (lhs_str, rhs_str) = if let Some(eq_pos) = main.find('=') {
+                    (&main[..eq_pos], main[eq_pos + 1..].trim())
+                } else {
+                    (main.trim(), "")
+                };
+                let ivars = split_names(lhs_str);
+                if ivars.is_empty() {
+                    return Err("mi impute mvn requires at least one imputation variable".to_string());
+                }
+                let rhs = split_names(rhs_str);
+                for v in &ivars {
+                    imputed_var_list.push(v.clone());
+                }
+                let ivar_cols: Vec<usize> = ivars
+                    .iter()
+                    .map(|v| base_ds.column_index(v))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut combined: Vec<Vec<Vec<Cell>>> = (0..add_m)
+                    .map(|_| {
+                        ivar_cols
+                            .iter()
+                            .map(|&c| (0..n_base).map(|r| base_ds.rows[r][c].clone()).collect())
+                            .collect()
+                    })
+                    .collect();
+                for grp in &subgroups {
+                    let sub_ds = make_sub_ds(grp);
+                    let draws =
+                        impute_mvn_draws(&sub_ds, &ivars, &rhs, add_m, burnin, burnbetween, &rng)?;
+                    for (m_idx, m_cols) in draws.into_iter().enumerate() {
+                        for (v_idx, col) in m_cols.into_iter().enumerate() {
+                            for (sub_r, &orig_r) in grp.iter().enumerate() {
+                                combined[m_idx][v_idx][orig_r] = col[sub_r].clone();
+                            }
+                        }
+                    }
+                }
+                for (m_idx, m_cols) in combined.into_iter().enumerate() {
+                    for (v_idx, col) in m_cols.into_iter().enumerate() {
+                        per_m_vals[m_idx].insert(ivars[v_idx].clone(), col);
+                    }
                 }
             }
             "monotone" | "chained" => {
@@ -6994,6 +7100,8 @@ impl Interpreter {
                                 "pmm" => impute_pmm_draws(&work_ds, vname, &rhs, 1, *sknn, &rng)?,
                                 "logit" => impute_logit_draws(&work_ds, vname, &rhs, 1, &rng)?,
                                 "poisson" => impute_poisson_draws(&work_ds, vname, &rhs, 1, &rng)?,
+                                "ologit" => impute_ologit_draws(&work_ds, vname, &rhs, 1, &rng)?,
+                                "mlogit" => impute_mlogit_draws(&work_ds, vname, &rhs, 1, &rng)?,
                                 _ => impute_regress_draws(&work_ds, vname, &rhs, 1, &rng)?,
                             };
                             let col_vals = draw.into_iter().next().unwrap();
@@ -7063,6 +7171,8 @@ impl Interpreter {
                                     "pmm" => impute_pmm_draws(&work_ds, vname, &rhs, 1, *sknn, &rng)?,
                                     "logit" => impute_logit_draws(&work_ds, vname, &rhs, 1, &rng)?,
                                     "poisson" => impute_poisson_draws(&work_ds, vname, &rhs, 1, &rng)?,
+                                    "ologit" => impute_ologit_draws(&work_ds, vname, &rhs, 1, &rng)?,
+                                    "mlogit" => impute_mlogit_draws(&work_ds, vname, &rhs, 1, &rng)?,
                                     _ => impute_regress_draws(&work_ds, vname, &rhs, 1, &rng)?,
                                 };
                                 let col_vals = draw.into_iter().next().unwrap();
@@ -7695,6 +7805,257 @@ impl Interpreter {
             println!("mi test ({}): F({k}, {df_r:.2}) = {f_stat:.4}, Prob > F = {p_val:.4}", test_vars.join(" "));
         }
         Ok(())
+    }
+
+    fn exec_mi_describe(&mut self, quiet: bool) -> Result<(), String> {
+        let style_str = match self.mi.style {
+            Some(MiStyle::Wide) => "wide",
+            Some(MiStyle::Mlong) => "mlong",
+            Some(MiStyle::Flong) => "flong",
+            None => "none",
+        };
+        let m_count = self.detect_mi_m_count();
+        let (n_total, n_incomplete) = if let Some(ds) = self.dataset.as_ref() {
+            let m0_rows: Vec<&Vec<Cell>> = if let Some(mc) = ds.variable_index("_mi_m") {
+                ds.rows
+                    .iter()
+                    .filter(|r| r[mc].as_number().unwrap_or(-1.0) == 0.0)
+                    .collect()
+            } else {
+                ds.rows.iter().collect()
+            };
+            let n_tot = m0_rows.len();
+            let imp_cols: Vec<usize> = self
+                .mi
+                .imputed_vars
+                .iter()
+                .filter_map(|v| ds.variable_index(v))
+                .collect();
+            let n_inc = m0_rows
+                .iter()
+                .filter(|r| imp_cols.iter().any(|&c| r[c].is_missing()))
+                .count();
+            (n_tot, n_inc)
+        } else {
+            (0, 0)
+        };
+        let n_complete = n_total.saturating_sub(n_incomplete);
+        self.r_results.clear();
+        self.r_results
+            .insert("style".to_string(), Cell::String(style_str.to_string()));
+        self.r_results
+            .insert("M".to_string(), Cell::Number(m_count as f64));
+        self.r_results
+            .insert("N".to_string(), Cell::Number(n_total as f64));
+        self.r_results
+            .insert("N_complete".to_string(), Cell::Number(n_complete as f64));
+        self.r_results
+            .insert("N_incomplete".to_string(), Cell::Number(n_incomplete as f64));
+        if !quiet {
+            println!(
+                "Style: {style_str}, M = {m_count}, Obs: {n_complete} complete + {n_incomplete} incomplete = {n_total} total"
+            );
+            println!("  Imputed: {}", self.mi.imputed_vars.join(" "));
+            if !self.mi.passive_vars.is_empty() {
+                println!("  Passive: {}", self.mi.passive_vars.join(" "));
+            }
+            if !self.mi.regular_vars.is_empty() {
+                println!("  Regular: {}", self.mi.regular_vars.join(" "));
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_mi_xeq(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let Some(colon_pos) = find_top_level_char(rest, ':') else {
+            return Err("mi xeq requires ': command'".to_string());
+        };
+        let numlist_str = rest[..colon_pos].trim();
+        let cmds_str = rest[colon_pos + 1..].trim();
+        if cmds_str.is_empty() {
+            return Err("mi xeq requires a command after ':'".to_string());
+        }
+        let total_m = self.detect_mi_m_count();
+        let m_list: Vec<usize> = if numlist_str.is_empty() {
+            (0..=total_m).collect()
+        } else {
+            let mut list = Vec::new();
+            for tok in numlist_str.split_whitespace() {
+                if let Some((a, b)) = tok.split_once('/') {
+                    let lo: usize = a.parse().map_err(|_| format!("invalid mi xeq numlist: {tok}"))?;
+                    let hi: usize = b.parse().map_err(|_| format!("invalid mi xeq numlist: {tok}"))?;
+                    for v in lo..=hi {
+                        list.push(v);
+                    }
+                } else {
+                    let v: usize = tok.parse().map_err(|_| format!("invalid mi xeq numlist: {tok}"))?;
+                    list.push(v);
+                }
+            }
+            list
+        };
+        let saved_ds = self.dataset.clone();
+        for m_num in m_list {
+            if m_num > total_m {
+                self.dataset = saved_ds;
+                return Err(format!("mi xeq: m={m_num} exceeds M={total_m}"));
+            }
+            self.dataset = saved_ds.clone();
+            let ds_m = if m_num == 0 {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                if let Some(m_col) = ds.variable_index("_mi_m") {
+                    let mut out = ds.clone();
+                    out.rows = ds
+                        .rows
+                        .iter()
+                        .filter(|r| r[m_col].as_number().unwrap_or(-1.0) == 0.0)
+                        .cloned()
+                        .collect();
+                    out
+                } else {
+                    ds.clone()
+                }
+            } else {
+                self.build_completed_dataset(m_num)?
+            };
+            self.dataset = Some(ds_m);
+            if !quiet {
+                println!("m={m_num} data:");
+            }
+            for subcmd in cmds_str.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+                if let Err(err) = self.exec_command(subcmd, quiet) {
+                    self.dataset = saved_ds;
+                    return Err(err);
+                }
+            }
+        }
+        self.dataset = saved_ds;
+        Ok(())
+    }
+
+    fn exec_ipolate(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut gen_var: Option<String> = None;
+        let mut epolate = false;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(
+                &opt,
+                &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
+            ) {
+                gen_var = Some(inner.trim().to_string());
+            } else if opt.eq_ignore_ascii_case("epolate") || opt.eq_ignore_ascii_case("ep") {
+                epolate = true;
+            } else {
+                return Err(format!("ipolate option is not implemented: {opt}"));
+            }
+        }
+        let newvar = gen_var.ok_or_else(|| "ipolate requires generate(newvar)".to_string())?;
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let vars = split_names(&varlist_str);
+        if vars.len() != 2 {
+            return Err("ipolate requires exactly 2 variables: yvar xvar".to_string());
+        }
+        let values = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let y_col = dataset.column_index(&vars[0])?;
+            let x_col = dataset.column_index(&vars[1])?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let n_rows = dataset.row_count();
+            let mut out = vec![Cell::Missing; n_rows];
+
+            let groups: Vec<Vec<usize>> = if let Some(ref g) = self.active_groups {
+                g.groups.clone()
+            } else {
+                vec![(0..n_rows).collect()]
+            };
+
+            for grp in &groups {
+                let mut pairs: Vec<(f64, f64)> = Vec::new();
+                for &r in grp {
+                    if !mask[r] {
+                        continue;
+                    }
+                    if let (Some(xv), Some(yv)) = (
+                        dataset.rows[r][x_col].as_number(),
+                        dataset.rows[r][y_col].as_number(),
+                    ) {
+                        pairs.push((xv, yv));
+                    }
+                }
+                pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut knots: Vec<(f64, f64)> = Vec::new();
+                let mut idx = 0usize;
+                while idx < pairs.len() {
+                    let x0 = pairs[idx].0;
+                    let mut sum_y = pairs[idx].1;
+                    let mut cnt = 1usize;
+                    idx += 1;
+                    while idx < pairs.len() && (pairs[idx].0 - x0).abs() == 0.0 {
+                        sum_y += pairs[idx].1;
+                        cnt += 1;
+                        idx += 1;
+                    }
+                    knots.push((x0, sum_y / (cnt as f64)));
+                }
+
+                for &r in grp {
+                    if !mask[r] {
+                        continue;
+                    }
+                    let Some(xv) = dataset.rows[r][x_col].as_number() else {
+                        continue;
+                    };
+                    if let Some(yv) = dataset.rows[r][y_col].as_number() {
+                        out[r] = Cell::Number(yv);
+                        continue;
+                    }
+                    if knots.is_empty() {
+                        continue;
+                    }
+                    if let Some(&(_, yk)) = knots.iter().find(|&&(xk, _)| (xk - xv).abs() == 0.0) {
+                        out[r] = Cell::Number(yk);
+                        continue;
+                    }
+                    if knots.len() < 2 {
+                        continue;
+                    }
+                    let first = knots[0];
+                    let last = knots[knots.len() - 1];
+                    if xv < first.0 {
+                        if epolate {
+                            let second = knots[1];
+                            let y_interp = first.1
+                                + (xv - first.0) * (second.1 - first.1) / (second.0 - first.0);
+                            out[r] = Cell::Number(y_interp);
+                        }
+                    } else if xv > last.0 {
+                        if epolate {
+                            let prev = knots[knots.len() - 2];
+                            let y_interp = last.1
+                                + (xv - last.0) * (last.1 - prev.1) / (last.0 - prev.0);
+                            out[r] = Cell::Number(y_interp);
+                        }
+                    } else {
+                        let pos = knots.partition_point(|&(xk, _)| xk < xv);
+                        let (x0, y0) = knots[pos - 1];
+                        let (x1, y1) = knots[pos];
+                        let y_interp = y0 + (xv - x0) * (y1 - y0) / (x1 - x0);
+                        out[r] = Cell::Number(y_interp);
+                    }
+                }
+            }
+            out
+        };
+        self.dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?
+            .add_variable(newvar, VariableType::Float, values)
     }
 
     fn exec_rreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {

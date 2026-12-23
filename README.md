@@ -175,35 +175,62 @@ per-command specification format.
 
 ## Status
 
-Dodo is at an early stage. The repository currently provides:
+Dodo is in active development and already executes a wide range of real-world
+Stata 19 workflows end-to-end. The repository currently provides:
 
-- A Nix flake with a Rust development shell and package builds for `dodo` and
-  `stata-corpus`.
-- A non-interactive `dodo run` CLI that parses a `.do` file, executes a growing
-  subset of Stata commands, and writes datasets with the Rust `dta` crate.
-- An initial `stata-corpus` CLI with inventory, corpus import, and `inspect-dta`
-  commands.
-- An initial committed corpus of 8 Stata projects, including 351 `.do` files
-  and 25 `.dta` datasets, with generated manifests and DTA metadata.
-- The initial project plan for building the Stata compatibility corpus and a
-  report from inspecting the first seed repositories.
+- A Nix flake with a Rust development shell, R/`haven`/`mice`/`testthat` oracle
+  harness, and package builds for `dodo` and `stata-corpus`.
+- A non-interactive `dodo` CLI (`dodo run`, `dodo init --project`, `dodo pkg list`,
+  `dodo pkg sync`) targeting **Stata 19** (`--stata-version 19`), with
+  `dodo-config.toml` project configuration and unmodified community `.ado`
+  package support (e.g., SSC `estout`).
+- A committed corpus of **14 open-licensed Stata projects** (**438 `.do` files**
+  and **47 `.dta` datasets**) with manifests, DTA metadata, and provenance-tracked
+  oracle tests across **38 R/`testthat` suites** + **47 Rust unit/manifest tests**.
 
-The runtime currently supports enough of Stata to run the corpus's full
-`intro-to-stata` master pipeline (`extensions/module_E_project_structure.do`:
-`code/02_cleaning_missings.do` → `code/03_generate_variables.do` →
-`code/04_mincer_regression.do`) as well as `extensions/module_B_merge_append.do`,
-including `use`, `save`, `erase`, `confirm` + `_rc`, `append`, `collapse`,
-`merge` (`1:1`, `m:1`, `1:m`), `correlate`, `regress` (OLS with factor and
-interaction terms `i.`, `c.#c.`, `c.##i.`, and `e()` / `e(sample)`), `predict`
-(`xb` and `residuals`), `generate`, `replace`, `drop`, `keep`, `sort`/`gsort`,
-`order`, `compress`, `count`, `summarize` (with `meanonly` and `r()` results),
-`tabulate` (with `missing` and `summarize()`), `display` expressions, `version`,
-value labels, `if`/`else` blocks, `foreach`/`forvalues` loops with
-`break`/`continue`, `by`/`bysort` grouped commands, basic `egen` functions,
-grouped `summarize`/`tabulate`, `rename`, `assert`, `preserve`/`restore`,
-variable subscripts, macros, expressions, extended missing-value handling, and
-preserved DTA metadata. Many commands and language features are still
-unimplemented, and corpus discovery/analysis tooling is at an early stage.
+### Highlights of currently supported Stata features
+
+- **Data I/O & manipulation:** `use` (with `if`/`in`), `save` (atomic + `sync_all`),
+  `sysuse`, `import delimited` / `export delimited`, `import excel` (`.xlsx`/`.xls`/`.ods`),
+  `append`, `merge` (`1:1`, `m:1`, `1:m`, full options), `joinby`, `collapse`,
+  `contract`, `reshape` (`wide`/`long`), `ipolate` (with `epolate` & `by`),
+  `generate`/`replace` (sequential lag/carry-forward & subscript assignment),
+  `egen`, `destring`/`tostring`, `encode`/`decode`, `recode`, `mvencode`/`mvdecode`,
+  `misstable`, `duplicates`, `sort`/`gsort`/`order`/`compress`, `expand`, `recast`,
+  `preserve`/`restore`, `[D] frames` (`frame create|change|post|copy|drop|dir|reset`,
+  `cwf`, `pwf`, `frame <name>: <cmd>`), `postfile`/`post`/`postclose`, value labels,
+  and native extended missings (`.a`–`.z`).
+- **Estimation, inference & resampling:** `regress` (Householder QR with rank-tracking
+  collinearity omission, factor/interaction terms `i.`/`c.`/`#`/`##`/`ib#.`, weights,
+  OLS/HC1/CR1/Stata 18–19 multiway `vce(cluster)`/`vce(bootstrap)`), `areg`,
+  `xtreg` (`fe`/`re`), `ivregress 2sls`, `rreg`, `qreg`, `logit`, `probit`,
+  `poisson` (`exposure()`/`offset()`/`irr`), `ologit`, `mlogit` (`baseoutcome()`/`rrr`),
+  `margins` (`dydx` & predictive margins with delta-method SEs), `predict`,
+  `lincom`, `test`, `estat hettest`, `hausman`, `estimates`, `bootstrap`,
+  `bsample`, `simulate`, `loneway`, `power twomeans` (unclustered & clustered),
+  `ttest`, `prtest`, `correlate`/`pwcorr`, `summarize` (with `detail`), `tabulate`,
+  and `tabstat`.
+- **Multiple Imputation (`[MI]`):** `mi set` (`wide`/`mlong`/`flong`), `mi register`,
+  `mi query`, `mi describe`, `mi unset`, `mi passive`, `mi impute` (`regress`, `pmm`,
+  `logit`, `poisson`, `ologit`, `mlogit`, `mvn` MCMC data augmentation, `monotone`,
+  `chained`, and `by()`), `mi estimate` (Rubin's Rules + Barnard–Rubin small-sample
+  df), `mi convert`, `mi extract`, `mi test` (Li et al. 1991), and `mi xeq`.
+- **Programming & scripting:** `#delimit`, compound double quotes, nested/inline
+  macros, `if`/`else`, `foreach`/`forvalues`/`while`, `by`/`bysort`, `capture`/`_rc`,
+  `program`/`syntax`/`args`/`return`/`ereturn`/`sreturn`, `[P] matrix`, `file`,
+  `tokenize`/`gettoken`, `c_local`, `numlist`, `log`, and `version`.
+
+### Verification highlights
+
+- **Real Stata 19 CSVs:** Full `eu-regional-ageing-productivity-stata` pipeline
+  (`00`–`07`, 30 models, 102,572 sample keys) verified against all 7 real Stata 19 CSVs.
+- **Real Stata logs & tables:** Verified against `bertrand-mullainathan-replication`
+  (`capstone.log`), `stataguide-accounting` printed Stata tables (DiD, 50-var collinear
+  `logit`, and unmodified Ch5 bootstrap scripts), `mi-making-up` real Stata `estimates.dta`,
+  and UCLA OARC's published `poisson`, `ologit`, and `mlogit` Stata output tables.
+
+See [docs/implemented.md](docs/implemented.md) for the full command inventory and
+[docs/roadmap.md](docs/roadmap.md) for remaining work.
 
 ## Development
 

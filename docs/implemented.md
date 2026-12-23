@@ -93,7 +93,8 @@ clean-room specifications, see `docs/specs/`.
 | `margins` | `margins [marginlist] [, dydx(varlist) at(...)]` | Average marginal effects (`dydx`) and predictive margins with delta-method SEs | — |
 | `loneway` | `loneway depvar groupvar [if] [in]` | Large one-way ANOVA with intraclass correlation (`r(rho)`, `r(sd_b)`, `r(sd_w)`) | — |
 | `power twomeans` | `power twomeans m1 [m2] [, diff() sd() power() alpha() n() k1() k2() m1() m2() rho() cluster]` | Unclustered and cluster-randomized two-sample means power & sample size | — |
-| `mi` suite | `mi set (wide\|mlong\|flong)`, `mi register`, `mi query`, `mi unset`, `mi passive`, `mi impute (regress\|pmm\|logit\|monotone\|chained)`, `mi estimate`, `mi convert`, `mi extract`, `mi test` | Full Stata multiple imputation workflow with Rubin's Rules, Barnard–Rubin df, Li et al. (1991) `mi test`, and style conversion | — |
+| `mi` suite | `mi set (wide\|mlong\|flong)`, `mi register`, `mi query`, `mi describe`, `mi unset`, `mi passive`, `mi impute (regress\|pmm\|logit\|poisson\|ologit\|mlogit\|mvn\|monotone\|chained)` with `by()`, `mi estimate`, `mi convert`, `mi extract`, `mi test`, `mi xeq` | Full Stata multiple imputation workflow with Rubin's Rules, Barnard–Rubin df, Li et al. (1991) `mi test`, MVN MCMC data augmentation, and style conversion | — |
+| `ipolate` | `[by varlist:] ipolate yvar xvar [if] [in], generate(newvar) [epolate]` | Linear interpolation/extrapolation of missing values with duplicate-`x` averaging and `by` support | — |
 
 ## 4. Programming, control flow, and output
 

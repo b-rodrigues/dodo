@@ -469,3 +469,123 @@ test_that("mi extract, mi test, and wide-mode mi passive work accurately", {
   expect_equal(get_val("EXT_N"), 200)
   expect_equal(get_val("EXT_MISS"), 0)
 })
+
+test_that("mi impute ologit, mlogit, mvn, by(), mi xeq, and mi describe work accurately", {
+  set.seed(20260730)
+  n <- 320
+  grp <- rep(c(0, 1), each = n / 2)
+  z <- rnorm(n)
+  # MVN bivariate (x1, x2) correlated with z and each other
+  x1 <- 0.6 * z + rnorm(n)
+  x2 <- 0.8 * x1 - 0.4 * z + rnorm(n)
+  # Different slope by group for by(grp) test
+  w <- ifelse(grp == 0, 1.0 + 2.0 * z, -1.0 - 2.0 * z) + rnorm(n, 0, 0.5)
+  # Ordered 3-category variable driven by z
+  lat <- 1.0 * z + rlogis(n)
+  ord_y <- ifelse(lat < -0.5, 1, ifelse(lat < 0.8, 2, 3))
+  # Nominal 3-category variable driven by z
+  e1 <- 0.8 * z; e3 <- -0.8 * z; d <- 1 + exp(e1) + exp(e3)
+  u <- runif(n)
+  nom_y <- ifelse(u < exp(e1) / d, 1, ifelse(u < (exp(e1) + 1) / d, 2, 3))
+
+  # Introduce MAR missingness
+  x1[runif(n) < 0.25] <- NA_real_
+  x2[runif(n) < 0.25] <- NA_real_
+  w[runif(n) < 0.25] <- NA_real_
+  ord_y[runif(n) < 0.20] <- NA_real_
+  nom_y[runif(n) < 0.20] <- NA_real_
+
+  df <- data.frame(grp = grp, z = z, x1 = x1, x2 = x2, w = w, ord_y = ord_y, nom_y = nom_y)
+  tmp <- tempfile("dodo-mi-ext-")
+  dir.create(tmp, recursive = TRUE)
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+  haven::write_dta(df, file.path(tmp, "mi_ext.dta"))
+
+  s <- file.path(tmp, "test_mi_ext.do")
+  writeLines(c(
+    'use "mi_ext.dta", clear',
+    'mi set wide',
+    'mi register imputed x1 x2',
+    'mi impute mvn x1 x2 = z, add(10) burnin(40) burnbetween(20) rseed(101)',
+    'mi describe',
+    'display "DESC_M=" r(M) " DESC_N=" r(N) " DESC_INC=" r(N_incomplete)',
+    'mi estimate, post: regress x2 x1 z',
+    'display "MVN_BX1=" %18.10f _b[x1]',
+    'display "MVN_BZ=" %18.10f _b[z]',
+    'mi xeq 1 2: count if missing(x1)',
+    'display "XEQ_MISS=" r(N)',
+    'use "mi_ext.dta", clear',
+    'mi set wide',
+    'mi register imputed w',
+    'mi impute regress w z, add(8) by(grp) rseed(202)',
+    'mi estimate, post: regress w z if grp==0',
+    'display "BY0_BZ=" %18.10f _b[z]',
+    'mi estimate, post: regress w z if grp==1',
+    'display "BY1_BZ=" %18.10f _b[z]',
+    'use "mi_ext.dta", clear',
+    'mi set wide',
+    'mi register imputed ord_y nom_y',
+    'mi impute ologit ord_y z, add(5) rseed(303)',
+    'mi estimate, post: ologit ord_y z',
+    'display "OLOG_BZ=" %18.10f _b[z]',
+    'use "mi_ext.dta", clear',
+    'mi set wide',
+    'mi register imputed nom_y',
+    'mi impute mlogit nom_y z, add(5) rseed(404)',
+    'mi estimate, post: mlogit nom_y z, baseoutcome(2)',
+    'display "MLOG_1Z=" %18.10f _b[1:z]'
+  ), s)
+
+  res <- run_dodo(s, workdir = tmp, quiet = FALSE)
+  expect_identical(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  out <- paste(res$output, collapse = "\n")
+  get_val <- function(key) {
+    m <- regmatches(out, regexpr(paste0(key, "=\\s*([-0-9.eE+]+)"), out))
+    as.numeric(sub(paste0(key, "=\\s*"), "", m[1]))
+  }
+
+  expect_equal(get_val("DESC_M"), 10)
+  expect_equal(get_val("DESC_N"), 320)
+  expect_gt(get_val("DESC_INC"), 50)
+  expect_equal(get_val("XEQ_MISS"), 0)
+  # True x2 = 0.8*x1 - 0.4*z + eps
+  expect_equal(get_val("MVN_BX1"), 0.8, tolerance = 0.25)
+  expect_equal(get_val("MVN_BZ"), -0.4, tolerance = 0.25)
+  # Subgroup imputation preserves opposite slopes (+2 vs -2)
+  expect_equal(get_val("BY0_BZ"), 2.0, tolerance = 0.25)
+  expect_equal(get_val("BY1_BZ"), -2.0, tolerance = 0.25)
+  # ologit & mlogit imputation recover positive z effect
+  expect_equal(get_val("OLOG_BZ"), 1.0, tolerance = 0.4)
+  expect_equal(get_val("MLOG_1Z"), 0.8, tolerance = 0.45)
+})
+
+test_that("ipolate matches exact Stata linear interpolation, extrapolation, duplicate-x averaging, and by-groups", {
+  tmp <- tempfile("dodo-ipolate-")
+  dir.create(tmp, recursive = TRUE)
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+  df_in <- data.frame(
+    id = c(1, 1, 1, 1, 1, 2, 2, 2, 2),
+    x = c(0, 1, 2, 3, 4, 1, 1, 2, 3),
+    y = c(NA, 10, NA, 30, NA, 100, 200, NA, 250)
+  )
+  haven::write_dta(df_in, file.path(tmp, "ipol_in.dta"))
+  s <- file.path(tmp, "test_ipolate.do")
+  writeLines(c(
+    'use "ipol_in.dta", clear',
+    'bysort id: ipolate y x, gen(yi)',
+    'bysort id: ipolate y x, gen(ye) epolate',
+    'save "ipol.dta", replace'
+  ), s)
+
+  res <- run_dodo(s, workdir = tmp, quiet = FALSE)
+  expect_identical(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  df <- haven::read_dta(file.path(tmp, "ipol.dta"))
+  # Panel 1: knots (1,10), (3,30) -> x=0: NA/0, x=1: 10, x=2: 20, x=3: 30, x=4: NA/40
+  expect_true(is.na(df$yi[1]))
+  expect_equal(as.numeric(df$ye[1]), 0, tolerance = 1e-5)
+  expect_equal(as.numeric(df$yi[3]), 20, tolerance = 1e-5)
+  expect_true(is.na(df$yi[5]))
+  expect_equal(as.numeric(df$ye[5]), 40, tolerance = 1e-5)
+  # Panel 2: duplicate x=1 averaged to (100+200)/2 = 150; knot (3,250) -> x=2 interpolates to 200
+  expect_equal(as.numeric(df$yi[8]), 200, tolerance = 1e-5)
+})
