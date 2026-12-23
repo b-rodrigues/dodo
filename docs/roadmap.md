@@ -49,6 +49,10 @@ after the correctness, safety, and initial language/command passes.
   `tabulate` (`r(N)`, `r(r)`, honoring `, missing` and `summarize(varname)`);
   `r(name)` accessible in expressions and `display` (with scalar expression
   evaluation).
+- Implemented `--stata-version` CLI flag (targeting Stata **19** by default and
+  rejecting undocumented versions), numeric `c(stata_version)` / `c(version)`,
+  and `[P] version` (`version`, `version #`, `version #: command`; see
+  [specs/version.md](specs/version.md)).
 - End-to-end `intro-to-stata` pipeline (`02_cleaning_missings.do` →
   `03_generate_variables.do` → `extensions/module_B_merge_append.do`) runs
   cleanly and is verified against independent R/`haven` ground truth in

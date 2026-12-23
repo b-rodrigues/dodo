@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
-use crate::interpreter::{Interpreter, RunOptions};
+use crate::interpreter::{Interpreter, RunOptions, StataVersion};
 
 #[derive(Parser)]
 #[command(
@@ -38,6 +38,9 @@ enum Commands {
         /// Suppress command output
         #[arg(long)]
         quiet: bool,
+        /// Emulated Stata version (currently supported: 19)
+        #[arg(long, default_value = "19")]
+        stata_version: String,
     },
 }
 
@@ -51,7 +54,9 @@ fn main() -> Result<(), String> {
             ignore_cd,
             username,
             quiet,
+            stata_version,
         } => {
+            let stata_version = StataVersion::parse(&stata_version)?;
             let invocation_dir =
                 env::current_dir().map_err(|err| format!("current directory: {err}"))?;
             let script_path = if script.is_absolute() {
@@ -73,6 +78,7 @@ fn main() -> Result<(), String> {
                 ignore_cd,
                 username,
                 quiet,
+                stata_version,
             });
             interpreter.run_file(&script_path)?;
         }

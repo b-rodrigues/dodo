@@ -16,6 +16,8 @@ pub struct EvalEnv<'a> {
     pub group_size: Option<usize>,
     pub r_results: Option<&'a HashMap<String, Cell>>,
     pub last_rc: i32,
+    pub stata_version: f64,
+    pub active_version: f64,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -30,6 +32,8 @@ impl<'a> EvalEnv<'a> {
             group_size: None,
             r_results: None,
             last_rc: 0,
+            stata_version: 19.0,
+            active_version: 19.0,
         }
     }
 
@@ -44,6 +48,8 @@ impl<'a> EvalEnv<'a> {
             group_size: None,
             r_results: None,
             last_rc: 0,
+            stata_version: 19.0,
+            active_version: 19.0,
         }
     }
 
@@ -66,6 +72,8 @@ impl<'a> EvalEnv<'a> {
             group_size,
             r_results: None,
             last_rc: 0,
+            stata_version: 19.0,
+            active_version: 19.0,
         }
     }
 
@@ -76,6 +84,12 @@ impl<'a> EvalEnv<'a> {
 
     pub fn with_rc(mut self, last_rc: i32) -> Self {
         self.last_rc = last_rc;
+        self
+    }
+
+    pub fn with_versions(mut self, stata_version: f64, active_version: f64) -> Self {
+        self.stata_version = stata_version;
+        self.active_version = active_version;
         self
     }
 }
@@ -473,14 +487,14 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
         Expr::String(value) => Ok(Cell::String(value.clone())),
         Expr::Characteristic(name) => {
             let lower = name.to_ascii_lowercase();
-            let value = match lower.as_str() {
-                "username" => env.username.to_string(),
-                "pwd" => env.cwd.display().to_string(),
-                "stata_version" => "14".to_string(),
-                "os" => "Unix".to_string(),
-                other => return Err(format!("characteristic c({other}) is not supported")),
-            };
-            Ok(Cell::String(value))
+            match lower.as_str() {
+                "username" => Ok(Cell::String(env.username.to_string())),
+                "pwd" => Ok(Cell::String(env.cwd.display().to_string())),
+                "stata_version" => Ok(Cell::Number(env.stata_version)),
+                "version" => Ok(Cell::Number(env.active_version)),
+                "os" => Ok(Cell::String("Unix".to_string())),
+                other => Err(format!("characteristic c({other}) is not supported")),
+            }
         }
         Expr::StoredResult { class, name } => match class {
             'r' => Ok(env

@@ -37,6 +37,10 @@ This file defines working conventions for agents and contributors developing
      `e()`, `s()`), along with data/metadata effects, error return codes, and
      edge cases (missing values `.` and `.a`..`.z`, strings, empty datasets,
      `if`/`in` qualifiers).
+- **Target Stata version policy:** target **Stata 19** (`--stata-version 19`,
+  the default) as the baseline specification. Only add previous versions to
+  `StataVersion` when specific, clearly documented version-gated compatibility
+  behaviors are implemented and tested (see [docs/specs/version.md](docs/specs/version.md)).
 
 ## 3. Fetching and converting Stata manuals locally
 

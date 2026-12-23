@@ -9,11 +9,37 @@ use dta::stata::dta::variable_type::VariableType;
 use crate::dataset::{compare_cells, default_format, Cell, Dataset, VariableMeta};
 use crate::expression::{evaluate, EvalEnv};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StataVersion {
+    V19,
+}
+
+impl StataVersion {
+    pub const SUPPORTED_LIST: &'static str = "19";
+
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim() {
+            "19" | "19.0" => Ok(Self::V19),
+            other => Err(format!(
+                "unsupported --stata-version '{other}'; currently supported versions: {}",
+                Self::SUPPORTED_LIST
+            )),
+        }
+    }
+
+    pub fn as_f64(self) -> f64 {
+        match self {
+            Self::V19 => 19.0,
+        }
+    }
+}
+
 pub struct RunOptions {
     pub workdir: PathBuf,
     pub ignore_cd: bool,
     pub username: String,
     pub quiet: bool,
+    pub stata_version: StataVersion,
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +92,7 @@ pub struct Interpreter {
     locals: HashMap<String, String>,
     r_results: HashMap<String, Cell>,
     last_rc: i32,
+    active_version: f64,
     depth: usize,
     active_groups: Option<Grouping>,
     preserves: Vec<Option<Dataset>>,
@@ -74,6 +101,7 @@ pub struct Interpreter {
 impl Interpreter {
     pub fn new(options: RunOptions) -> Self {
         let cwd = options.workdir.clone();
+        let active_version = options.stata_version.as_f64();
         Self {
             dataset: None,
             cwd,
@@ -82,6 +110,7 @@ impl Interpreter {
             locals: HashMap::new(),
             r_results: HashMap::new(),
             last_rc: 0,
+            active_version,
             depth: 0,
             active_groups: None,
             preserves: Vec::new(),
@@ -350,7 +379,8 @@ impl Interpreter {
                 self.dataset = dataset;
                 Ok(Flow::Normal)
             }
-            "version" | "describe" | "des" => Ok(Flow::Normal),
+            "version" => self.exec_version(rest, quiet),
+            "describe" | "des" => Ok(Flow::Normal),
             "set" => {
                 self.exec_set(rest)?;
                 Ok(Flow::Normal)
@@ -601,6 +631,7 @@ impl Interpreter {
                         ignore_cd: self.options.ignore_cd,
                         username: self.options.username.clone(),
                         quiet,
+                        stata_version: self.options.stata_version,
                     });
                     child.depth = self.depth + 1;
                     child.dataset = self.dataset.take();
@@ -653,6 +684,52 @@ impl Interpreter {
         EvalEnv::scalar(&self.options.username, &self.cwd)
             .with_r_results(&self.r_results)
             .with_rc(self.last_rc)
+            .with_versions(self.options.stata_version.as_f64(), self.active_version)
+    }
+
+    fn exec_version(&mut self, rest: &str, quiet: bool) -> Result<Flow, String> {
+        let trimmed = rest.trim();
+        if trimmed.is_empty() {
+            if !quiet {
+                println!("version {}", format_stata_number(self.active_version));
+            }
+            return Ok(Flow::Normal);
+        }
+
+        if let Some(colon_pos) = trimmed.find(':') {
+            let ver_part = trimmed[..colon_pos].trim();
+            let cmd_part = trimmed[colon_pos + 1..].trim();
+            let version_num = self.parse_requested_version(ver_part)?;
+            let previous = self.active_version;
+            self.active_version = version_num;
+            let result = self.exec_command_line(cmd_part, quiet);
+            self.active_version = previous;
+            return result;
+        }
+
+        let version_num = self.parse_requested_version(trimmed)?;
+        self.active_version = version_num;
+        Ok(Flow::Normal)
+    }
+
+    fn parse_requested_version(&self, raw: &str) -> Result<f64, String> {
+        let (main, _) = split_comma(raw);
+        let token = main.trim();
+        let requested = token
+            .parse::<f64>()
+            .map_err(|_| format!("invalid version number '{token}'"))?;
+        let runtime_version = self.options.stata_version.as_f64();
+        if !requested.is_finite() || requested <= 0.0 {
+            return Err(format!("invalid version number '{token}'"));
+        }
+        if requested > runtime_version {
+            return Err(format!(
+                "version {} not supported; running Stata {}",
+                format_stata_number(requested),
+                format_stata_number(runtime_version)
+            ));
+        }
+        Ok(requested)
     }
 
     fn format_display(&self, rest: &str) -> String {
@@ -723,7 +800,9 @@ impl Interpreter {
         } else {
             EvalEnv::row(dataset, row, &self.options.username, &self.cwd)
         };
-        env.with_r_results(&self.r_results).with_rc(self.last_rc)
+        env.with_r_results(&self.r_results)
+            .with_rc(self.last_rc)
+            .with_versions(self.options.stata_version.as_f64(), self.active_version)
     }
 
     fn selected_mask(&self, dataset: &Dataset, qualifiers: &Qualifiers) -> Result<Vec<bool>, String> {
@@ -4141,6 +4220,7 @@ global ok yes
             ignore_cd: true,
             username: "tester".to_string(),
             quiet: true,
+            stata_version: StataVersion::V19,
         });
         let error = interpreter
             .run_file(&target.join("rec.do"))
@@ -4179,6 +4259,7 @@ global ok yes
             ignore_cd: true,
             username: "adefebriady".to_string(),
             quiet: true,
+            stata_version: StataVersion::V19,
         });
         interpreter
             .run_file(&target.join("code/02_cleaning_missings.do"))
@@ -4221,6 +4302,7 @@ global ok yes
             ignore_cd: true,
             username: "tester".to_string(),
             quiet: true,
+            stata_version: StataVersion::V19,
         });
         interpreter.dataset = Some(dataset);
         interpreter
