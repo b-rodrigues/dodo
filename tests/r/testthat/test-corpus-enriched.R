@@ -1,4 +1,4 @@
-test_that("stataguide-accounting ch4_did & ch4_clustering match exact Stata clustered SE and invttail formulas", {
+test_that("stataguide-accounting ch4_did matches author-published Stata tables in Veenman PDF (pp. 89-90)", {
   root <- repo_root()
   ifrs_dta <- file.path(root, "corpus", "projects", "stataguide-accounting", "files", "Ch4 data", "data_ifrs_liq.dta")
   skip_if_not(file.exists(ifrs_dta), "data_ifrs_liq.dta not present")
@@ -16,13 +16,27 @@ test_that("stataguide-accounting ch4_did & ch4_clustering match exact Stata clus
     'tabulate ifrs post, summarize(zeroreturn) means',
     'gen post_ifrs = post * ifrs',
     'reg zeroreturn ifrs post post_ifrs, cluster(countryid)',
-    'display "DID_B=" %18.10f _b[post_ifrs]',
-    'display "DID_SE=" %18.10f _se[post_ifrs]',
     'display "DID_N=" %18.0f e(N)',
     'display "DID_G=" %18.0f e(N_clust)',
+    'display "DID_R2=" %18.10f e(r2)',
+    'display "DID_RMSE=" %18.10f e(rmse)',
+    'display "DID_B_IFRS=" %18.10f _b[ifrs]',
+    'display "DID_SE_IFRS=" %18.10f _se[ifrs]',
+    'display "DID_B_POST=" %18.10f _b[post]',
+    'display "DID_SE_POST=" %18.10f _se[post]',
+    'display "DID_B_INT=" %18.10f _b[post_ifrs]',
+    'display "DID_SE_INT=" %18.10f _se[post_ifrs]',
+    'display "DID_B_CONS=" %18.10f _b[_cons]',
+    'display "DID_SE_CONS=" %18.10f _se[_cons]',
     'reg zeroreturn ifrs##post, cluster(countryid)',
-    'display "FAC_B=" %18.10f _b[1.ifrs#1.post]',
-    'display "FAC_SE=" %18.10f _se[1.ifrs#1.post]',
+    'display "FAC_B_IFRS=" %18.10f _b[1.ifrs]',
+    'display "FAC_SE_IFRS=" %18.10f _se[1.ifrs]',
+    'display "FAC_B_POST=" %18.10f _b[1.post]',
+    'display "FAC_SE_POST=" %18.10f _se[1.post]',
+    'display "FAC_B_INT=" %18.10f _b[1.ifrs#1.post]',
+    'display "FAC_SE_INT=" %18.10f _se[1.ifrs#1.post]',
+    'display "FAC_B_CONS=" %18.10f _b[_cons]',
+    'display "FAC_SE_CONS=" %18.10f _se[_cons]',
     'display "INVTT_9=" %18.10f invttail(9, 0.009)',
     'display "INVTT_9999=" %18.10f invttail(9999, 0.009)',
     'display "INVT_500=" %18.10f invt(498, 0.025)'
@@ -35,29 +49,31 @@ test_that("stataguide-accounting ch4_did & ch4_clustering match exact Stata clus
     as.numeric(sub(paste0(key, "=\\s*"), "", m, perl = TRUE))
   }
 
-  # Exact Stata clustered SE oracle: (G/(G-1)) * ((N-1)/(N-K)) * (X'X)^-1 (sum_g s_g s_g') (X'X)^-1
-  df <- as.data.frame(haven::read_dta(ifrs_dta))
-  df$post <- ifelse(df$year < 2005, 0, ifelse(df$year > 2005, 1, NA_real_))
-  df <- df[!is.na(df$post) & !is.na(df$zeroreturn) & !is.na(df$ifrs) & !is.na(df$countryid), ]
-  df$post_ifrs <- df$post * df$ifrs
-  fit <- lm(zeroreturn ~ ifrs + post + post_ifrs, data = df)
-  X <- model.matrix(fit)
-  u <- residuals(fit)
-  N <- nrow(X)
-  K <- ncol(X)
-  bread <- solve(crossprod(X))
-  scores <- rowsum(X * u, group = df$countryid, reorder = FALSE)
-  G <- nrow(scores)
-  meat <- crossprod(scores)
-  vcov_cl <- (G / (G - 1)) * ((N - 1) / (N - K)) * (bread %*% meat %*% bread)
-  se_cl <- sqrt(diag(vcov_cl))
+  # Provenance: author_published — Stata Guide - David Veenman v5.0 (Sept 2023).pdf, pp. 89-90
+  expect_equal(get_val(res$output, "DID_N"), 111301)
+  expect_equal(get_val(res$output, "DID_G"), 21)
+  expect_equal(get_val(res$output, "DID_R2"), 0.0779, tolerance = 1e-4)
+  expect_equal(get_val(res$output, "DID_RMSE"), 0.2327, tolerance = 1e-4)
+  expect_equal(get_val(res$output, "DID_B_IFRS"), 0.1945425, tolerance = 1e-6)
+  expect_equal(get_val(res$output, "DID_SE_IFRS"), 0.0436291, tolerance = 1e-6)
+  expect_equal(get_val(res$output, "DID_B_POST"), -0.0159949, tolerance = 1e-6)
+  expect_equal(get_val(res$output, "DID_SE_POST"), 0.0164295, tolerance = 1e-6)
+  expect_equal(get_val(res$output, "DID_B_INT"), -0.0867924, tolerance = 1e-6)
+  expect_equal(get_val(res$output, "DID_SE_INT"), 0.0179522, tolerance = 1e-6)
+  expect_equal(get_val(res$output, "DID_B_CONS"), 0.2323835, tolerance = 1e-6)
+  expect_equal(get_val(res$output, "DID_SE_CONS"), 0.0237324, tolerance = 1e-6)
 
-  expect_equal(get_val(res$output, "DID_B"), unname(coef(fit)["post_ifrs"]), tolerance = 1e-6)
-  expect_equal(get_val(res$output, "DID_SE"), unname(se_cl["post_ifrs"]), tolerance = 1e-5)
-  expect_equal(get_val(res$output, "DID_N"), N)
-  expect_equal(get_val(res$output, "DID_G"), G)
-  expect_equal(get_val(res$output, "FAC_B"), unname(coef(fit)["post_ifrs"]), tolerance = 1e-6)
-  expect_equal(get_val(res$output, "FAC_SE"), unname(se_cl["post_ifrs"]), tolerance = 1e-5)
+  # Identical numbers via factor interaction syntax `reg zeroreturn ifrs##post, cluster(countryid)`
+  expect_equal(get_val(res$output, "FAC_B_IFRS"), 0.1945425, tolerance = 1e-6)
+  expect_equal(get_val(res$output, "FAC_SE_IFRS"), 0.0436291, tolerance = 1e-6)
+  expect_equal(get_val(res$output, "FAC_B_POST"), -0.0159949, tolerance = 1e-6)
+  expect_equal(get_val(res$output, "FAC_SE_POST"), 0.0164295, tolerance = 1e-6)
+  expect_equal(get_val(res$output, "FAC_B_INT"), -0.0867924, tolerance = 1e-6)
+  expect_equal(get_val(res$output, "FAC_SE_INT"), 0.0179522, tolerance = 1e-6)
+  expect_equal(get_val(res$output, "FAC_B_CONS"), 0.2323835, tolerance = 1e-6)
+  expect_equal(get_val(res$output, "FAC_SE_CONS"), 0.0237324, tolerance = 1e-6)
+
+  # Exact mathematical quantiles for Student's t distribution
   expect_equal(get_val(res$output, "INVTT_9"), qt(1 - 0.009, df = 9), tolerance = 1e-4)
   expect_equal(get_val(res$output, "INVTT_9999"), qt(1 - 0.009, df = 9999), tolerance = 1e-4)
   expect_equal(get_val(res$output, "INVT_500"), qt(0.025, df = 498), tolerance = 1e-4)
