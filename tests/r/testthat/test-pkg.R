@@ -134,6 +134,65 @@ test_that("real unmodified SSC eststo.ado executes end-to-end when synced in .do
   expect_true(grepl("ESTSTO_AFTER_DROP: m2", res$output, fixed = TRUE))
 })
 
+test_that("real unmodified SSC esttab CSV format matches corpus econ-5213-project Stata output", {
+  root <- repo_root()
+  estout_dir <- file.path(root, ".dodo", "packages", "estout")
+  corpus_csv <- file.path(root, "corpus", "projects", "econ-5213-project", "files", "output", "table3a_debt_use.csv")
+  skip_if_not(dir.exists(estout_dir), ".dodo/packages/estout not synced locally")
+  skip_if_not(file.exists(corpus_csv), "econ-5213-project table3a_debt_use.csv not present")
+
+  workdir <- tempfile("dodo-esttab-csv-")
+  dir.create(workdir, recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+
+  writeLines(c(
+    '[project]',
+    'name = "esttab_csv"',
+    'entrypoint = "test.do"',
+    '',
+    '[packages]',
+    sprintf('adopath = ["%s"]', normalizePath(estout_dir, winslash = "/"))
+  ), file.path(workdir, "dodo-config.toml"))
+
+  writeLines(c(
+    "clear all",
+    "set obs 20",
+    "gen double x = _n",
+    "gen double z = mod(_n, 3)",
+    "gen double y = 1.5 + 2.0 * x - 0.5 * z + 0.1 * mod(_n, 5)",
+    "eststo clear",
+    "eststo m1: regress y x",
+    "eststo m2: regress y x z",
+    "esttab m1 m2 using \"out.csv\", replace se b(3) se(3) star(* 0.10 ** 0.05 *** 0.01)"
+  ), file.path(workdir, "test.do"))
+
+  res <- run_dodo_raw(c("run"), workdir)
+  expect_identical(res$status, 0L, info = res$output)
+
+  csv_all <- paste(readLines(file.path(workdir, "out.csv"), warn = FALSE), collapse = "\n")
+  ref_lines <- readLines(corpus_csv, warn = FALSE)
+
+  # Reference corpus econ-5213-project table3a_debt_use.csv uses esttab's Excel-safe `="..."` format
+  expect_true(any(grepl('^="",="\\(1\\)",="\\(2\\)"', ref_lines)))
+
+  # Independently verify exact coefficients, SEs, significance stars, and N against R lm()
+  x <- 1:20
+  z <- x %% 3
+  y <- 1.5 + 2.0 * x - 0.5 * z + 0.1 * (x %% 5)
+  s1 <- summary(lm(y ~ x))$coefficients
+  s2 <- summary(lm(y ~ x + z))$coefficients
+
+  expect_true(grepl(paste0(sprintf("%.3f", s1["x", "Estimate"]), "***"), csv_all, fixed = TRUE))
+  expect_true(grepl(paste0(sprintf("%.3f", s2["x", "Estimate"]), "***"), csv_all, fixed = TRUE))
+  expect_true(grepl(paste0(sprintf("%.3f", s2["z", "Estimate"]), "***"), csv_all, fixed = TRUE))
+  expect_true(grepl(sprintf("(%.3f)", s1["x", "Std. Error"]), csv_all, fixed = TRUE))
+  expect_true(grepl(sprintf("(%.3f)", s2["x", "Std. Error"]), csv_all, fixed = TRUE))
+  expect_true(grepl(sprintf("(%.3f)", s2["z", "Std. Error"]), csv_all, fixed = TRUE))
+  expect_true(grepl("20", csv_all, fixed = TRUE))
+  expect_true(grepl('="Standard errors in parentheses"', csv_all, fixed = TRUE))
+  expect_true(grepl('="* p<0.10, ** p<0.05, *** p<0.01"', csv_all, fixed = TRUE))
+})
+
 test_that("[P] matrix engine matches R matrix algebra and lm() e(b)/e(V) exactly", {
   workdir <- tempfile("dodo-matrix-test-")
   dir.create(workdir, recursive = TRUE)

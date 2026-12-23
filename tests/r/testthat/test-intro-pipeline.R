@@ -335,9 +335,11 @@ test_that("intro-to-stata module_D_export_results.do runs end-to-end with real u
   rtf_path <- file.path(workdir, "results", "mincer_table.rtf")
   expect_true(file.exists(rtf_path))
   rtf <- paste(readLines(rtf_path, warn = FALSE), collapse = "\n")
+  expect_true(grepl("{\\rtf1\\ansi\\deff0", rtf, fixed = TRUE))
   expect_true(grepl("Returns to schooling by childhood poverty", rtf, fixed = TRUE))
   expect_true(grepl("Simulated data. OLS estimates", rtf, fixed = TRUE))
   expect_true(grepl("schooling", rtf, fixed = TRUE))
+  expect_true(grepl("1.cpoor#c.schooling", rtf, fixed = TRUE))
   expect_true(grepl("7785", rtf, fixed = TRUE))
 
   # Independently fit all three OLS models in R and verify exact coefficients, SEs, stars, and N
@@ -359,16 +361,16 @@ test_that("intro-to-stata module_D_export_results.do runs end-to-end with real u
   expect_identical(stats::nobs(m2_fit), 7785L)
   expect_identical(stats::nobs(m3_fit), 7785L)
 
-  # Exact coefficients + *** significance stars (all p < 0.01 -> ***)
+  # Exact coefficients + RTF superscript *** significance stars (all p < 0.01 -> {\super ***})
   expect_true(s1["schooling", "Pr(>|t|)"] < 0.01)
   expect_true(s2["schooling", "Pr(>|t|)"] < 0.01)
   expect_true(s3["schooling", "Pr(>|t|)"] < 0.01)
   expect_true(s3["schooling:factor(cpoor)1", "Pr(>|t|)"] < 0.01)
 
-  expect_true(grepl(paste0(sprintf("%.4f", s1["schooling", "Estimate"]), "***"), rtf, fixed = TRUE))
-  expect_true(grepl(paste0(sprintf("%.4f", s2["schooling", "Estimate"]), "***"), rtf, fixed = TRUE))
-  expect_true(grepl(paste0(sprintf("%.4f", s3["schooling", "Estimate"]), "***"), rtf, fixed = TRUE))
-  expect_true(grepl(paste0(sprintf("%.4f", s3["schooling:factor(cpoor)1", "Estimate"]), "***"), rtf, fixed = TRUE))
+  expect_true(grepl(paste0(sprintf("%.4f", s1["schooling", "Estimate"]), "{\\super ***}"), rtf, fixed = TRUE))
+  expect_true(grepl(paste0(sprintf("%.4f", s2["schooling", "Estimate"]), "{\\super ***}"), rtf, fixed = TRUE))
+  expect_true(grepl(paste0(sprintf("%.4f", s3["schooling", "Estimate"]), "{\\super ***}"), rtf, fixed = TRUE))
+  expect_true(grepl(paste0(sprintf("%.4f", s3["schooling:factor(cpoor)1", "Estimate"]), "{\\super ***}"), rtf, fixed = TRUE))
 
   # Exact standard errors in parentheses (esttab a2 format -> 5 decimals for ~0.002..0.005)
   expect_true(grepl(sprintf("(%.5f)", s1["schooling", "Std. Error"]), rtf, fixed = TRUE))

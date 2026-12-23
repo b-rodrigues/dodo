@@ -947,7 +947,7 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "_getfilename" => {
-                let raw = strip_quotes(rest.trim());
+                let raw = strip_quotes(strip_quotes(rest.trim()));
                 let basename = Path::new(raw)
                     .file_name()
                     .and_then(|s| s.to_str())
@@ -2213,6 +2213,11 @@ impl Interpreter {
                 let n: usize = tok[3..tok.len() - 1].trim().parse().unwrap_or(1);
                 for _ in 0..n {
                     out.push('\n');
+                }
+            } else if tok.starts_with("_skip(") && tok.ends_with(')') {
+                let n: usize = tok[6..tok.len() - 1].trim().parse().unwrap_or(0);
+                for _ in 0..n {
+                    out.push(' ');
                 }
             } else {
                 out.push_str(&tok);
@@ -9665,6 +9670,18 @@ impl Interpreter {
                         index = close + 1;
                         continue;
                     }
+                    if let Some(ret_inner) = inner
+                        .strip_prefix("return(")
+                        .and_then(|s| s.strip_suffix(')'))
+                    {
+                        if let Some(cell) = self.r_results.get(ret_inner.trim()) {
+                            if !cell.is_missing() {
+                                output.push_str(&format_cell_for_display(cell));
+                            }
+                        }
+                        index = close + 1;
+                        continue;
+                    }
                     if (inner.starts_with("c(")
                         || inner.starts_with("e(")
                         || inner.starts_with("r(")
@@ -12040,8 +12057,8 @@ fn split_quoted_tokens(text: &str) -> Vec<String> {
             tokens.push(buf);
             continue;
         }
-        // Regular double-quoted token: "..."
-        if chars[i] == '"' {
+        // Regular double-quoted token: "..." (only if a closing quote exists)
+        if chars[i] == '"' && chars[i + 1..].contains(&'"') {
             i += 1;
             let mut buf = String::new();
             while i < chars.len() && chars[i] != '"' {
@@ -12057,7 +12074,7 @@ fn split_quoted_tokens(text: &str) -> Vec<String> {
         // Unquoted token
         let mut buf = String::new();
         while i < chars.len() && !chars[i].is_whitespace() {
-            if chars[i] == '"' {
+            if chars[i] == '"' && chars[i + 1..].contains(&'"') {
                 i += 1;
                 while i < chars.len() && chars[i] != '"' {
                     buf.push(chars[i]);
@@ -12077,27 +12094,53 @@ fn split_quoted_tokens(text: &str) -> Vec<String> {
 }
 
 fn split_option_tokens(options: &str) -> Vec<String> {
+    let chars: Vec<char> = options.chars().collect();
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut paren_depth = 0usize;
     let mut in_quotes = false;
-    for ch in options.chars() {
-        if ch == '"' {
+    let mut compound_depth = 0usize;
+    let mut i = 0usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        if !in_quotes && ch == '`' && chars.get(i + 1) == Some(&'"') {
+            compound_depth += 1;
+            current.push('`');
+            current.push('"');
+            i += 2;
+            continue;
+        }
+        if compound_depth > 0 && ch == '"' && chars.get(i + 1) == Some(&'\'') {
+            compound_depth -= 1;
+            current.push('"');
+            current.push('\'');
+            i += 2;
+            continue;
+        }
+        if compound_depth == 0 && ch == '"' {
             in_quotes = !in_quotes;
             current.push(ch);
-        } else if !in_quotes && ch == '(' {
-            paren_depth += 1;
-            current.push(ch);
-        } else if !in_quotes && ch == ')' {
-            paren_depth = paren_depth.saturating_sub(1);
-            current.push(ch);
-        } else if !in_quotes && paren_depth == 0 && (ch.is_whitespace() || ch == ',') {
-            if !current.is_empty() {
-                tokens.push(std::mem::take(&mut current));
+            i += 1;
+            continue;
+        }
+        if compound_depth == 0 && !in_quotes {
+            if ch == '(' {
+                paren_depth += 1;
+                current.push(ch);
+            } else if ch == ')' {
+                paren_depth = paren_depth.saturating_sub(1);
+                current.push(ch);
+            } else if paren_depth == 0 && (ch.is_whitespace() || ch == ',') {
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+            } else {
+                current.push(ch);
             }
         } else {
             current.push(ch);
         }
+        i += 1;
     }
     if !current.is_empty() {
         tokens.push(current);
