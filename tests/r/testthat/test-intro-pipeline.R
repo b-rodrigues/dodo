@@ -289,3 +289,94 @@ test_that("intro-to-stata 99_instructor_check.do, make_classroom_data.do, and se
   )
   expect_identical(res_sess$status, 0L, info = res_sess$output)
 })
+
+test_that("intro-to-stata module_D_export_results.do runs end-to-end with real unmodified SSC estout (15/15)", {
+  root <- repo_root()
+  estout_dir <- file.path(root, ".dodo", "packages", "estout")
+  project_dir <- file.path(root, "corpus", "projects", "intro-to-stata", "files")
+  script_02 <- file.path(project_dir, "code", "02_cleaning_missings.do")
+  script_03 <- file.path(project_dir, "code", "03_generate_variables.do")
+  script_d <- file.path(project_dir, "extensions", "module_D_export_results.do")
+  raw_dta <- file.path(project_dir, "data", "simulated", "wage_survey_raw.dta")
+
+  skip_if_not(dir.exists(estout_dir), ".dodo/packages/estout not synced locally")
+  skip_if_not(file.exists(script_d), "module_D_export_results.do not present")
+  skip_if_not(file.exists(raw_dta), "wage_survey_raw.dta not present")
+
+  workdir <- tempfile("dodo-intro-modd-")
+  dir.create(file.path(workdir, "data", "simulated"), recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+  file.copy(raw_dta, file.path(workdir, "data", "simulated", "wage_survey_raw.dta"))
+
+  writeLines(c(
+    '[project]',
+    'name = "intro_mod_d"',
+    '',
+    '[runtime]',
+    'ignore_cd = true',
+    'username = "adefebriady"',
+    '',
+    '[packages]',
+    sprintf('adopath = ["%s"]', normalizePath(estout_dir, winslash = "/"))
+  ), file.path(workdir, "dodo-config.toml"))
+
+  res_02 <- run_dodo(script_02, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
+  expect_identical(res_02$status, 0L, info = res_02$output)
+  res_03 <- run_dodo(script_03, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
+  expect_identical(res_03$status, 0L, info = res_03$output)
+
+  res_d <- run_dodo(script_d, workdir = workdir, ignore_cd = TRUE, username = "adefebriady", quiet = FALSE)
+  expect_identical(res_d$status, 0L, info = res_d$output)
+  expect_true(grepl("Bivariate", res_d$output, fixed = TRUE))
+  expect_true(grepl("Controls", res_d$output, fixed = TRUE))
+  expect_true(grepl("Interaction", res_d$output, fixed = TRUE))
+  expect_true(grepl("Module D done", res_d$output, fixed = TRUE))
+
+  rtf_path <- file.path(workdir, "results", "mincer_table.rtf")
+  expect_true(file.exists(rtf_path))
+  rtf <- paste(readLines(rtf_path, warn = FALSE), collapse = "\n")
+  expect_true(grepl("Returns to schooling by childhood poverty", rtf, fixed = TRUE))
+  expect_true(grepl("Simulated data. OLS estimates", rtf, fixed = TRUE))
+  expect_true(grepl("schooling", rtf, fixed = TRUE))
+  expect_true(grepl("7785", rtf, fixed = TRUE))
+
+  # Independently fit all three OLS models in R and verify exact coefficients, SEs, stars, and N
+  clean_df <- haven::read_dta(file.path(workdir, "data", "simulated", "wage_survey_clean.dta"))
+  m1_fit <- lm(lhwage ~ schooling, data = clean_df)
+  m2_fit <- lm(
+    lhwage ~ schooling + female + urban + age + I(age^2) + factor(province),
+    data = clean_df
+  )
+  m3_fit <- lm(
+    lhwage ~ schooling * factor(cpoor) + female + urban + age + I(age^2) + factor(province),
+    data = clean_df
+  )
+  s1 <- summary(m1_fit)$coefficients
+  s2 <- summary(m2_fit)$coefficients
+  s3 <- summary(m3_fit)$coefficients
+
+  expect_identical(stats::nobs(m1_fit), 7785L)
+  expect_identical(stats::nobs(m2_fit), 7785L)
+  expect_identical(stats::nobs(m3_fit), 7785L)
+
+  # Exact coefficients + *** significance stars (all p < 0.01 -> ***)
+  expect_true(s1["schooling", "Pr(>|t|)"] < 0.01)
+  expect_true(s2["schooling", "Pr(>|t|)"] < 0.01)
+  expect_true(s3["schooling", "Pr(>|t|)"] < 0.01)
+  expect_true(s3["schooling:factor(cpoor)1", "Pr(>|t|)"] < 0.01)
+
+  expect_true(grepl(paste0(sprintf("%.4f", s1["schooling", "Estimate"]), "***"), rtf, fixed = TRUE))
+  expect_true(grepl(paste0(sprintf("%.4f", s2["schooling", "Estimate"]), "***"), rtf, fixed = TRUE))
+  expect_true(grepl(paste0(sprintf("%.4f", s3["schooling", "Estimate"]), "***"), rtf, fixed = TRUE))
+  expect_true(grepl(paste0(sprintf("%.4f", s3["schooling:factor(cpoor)1", "Estimate"]), "***"), rtf, fixed = TRUE))
+
+  # Exact standard errors in parentheses (esttab a2 format -> 5 decimals for ~0.002..0.005)
+  expect_true(grepl(sprintf("(%.5f)", s1["schooling", "Std. Error"]), rtf, fixed = TRUE))
+  expect_true(grepl(sprintf("(%.5f)", s2["schooling", "Std. Error"]), rtf, fixed = TRUE))
+  expect_true(grepl(sprintf("(%.5f)", s3["schooling", "Std. Error"]), rtf, fixed = TRUE))
+  expect_true(grepl(sprintf("(%.5f)", s3["schooling:factor(cpoor)1", "Std. Error"]), rtf, fixed = TRUE))
+
+  # Nuisance controls must be excluded by keep(schooling 1.cpoor#c.schooling)
+  expect_false(grepl("female", rtf, fixed = TRUE))
+  expect_false(grepl("2.province", rtf, fixed = TRUE))
+})

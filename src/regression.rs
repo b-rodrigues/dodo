@@ -1724,7 +1724,7 @@ fn expand_rhs_token(
         for (ln, lt) in &left {
             for (rn, rt) in &right {
                 out.push((
-                    format!("{ln}#{rn}"),
+                    format_interaction_name(&[(ln.as_str(), lt), (rn.as_str(), rt)]),
                     DesignTerm::Product(vec![lt.clone(), rt.clone()]),
                 ));
             }
@@ -1733,30 +1733,52 @@ fn expand_rhs_token(
     }
     if token.contains('#') {
         let parts: Vec<&str> = token.split('#').collect();
-        let mut acc: Vec<(String, Vec<DesignTerm>)> = vec![(String::new(), Vec::new())];
+        let mut acc: Vec<Vec<(String, DesignTerm)>> = vec![Vec::new()];
         for part in parts {
             let expanded = expand_single_factor(dataset, part, est_rows)?;
             let mut next = Vec::new();
-            for (acc_name, acc_terms) in &acc {
+            for acc_pairs in &acc {
                 for (en, et) in &expanded {
-                    let name = if acc_name.is_empty() {
-                        en.clone()
-                    } else {
-                        format!("{acc_name}#{en}")
-                    };
-                    let mut combined = acc_terms.clone();
-                    combined.push(et.clone());
-                    next.push((name, combined));
+                    let mut combined = acc_pairs.clone();
+                    combined.push((en.clone(), et.clone()));
+                    next.push(combined);
                 }
             }
             acc = next;
         }
         return Ok(acc
             .into_iter()
-            .map(|(name, terms)| (name, DesignTerm::Product(terms)))
+            .map(|pairs| {
+                let refs: Vec<(&str, &DesignTerm)> =
+                    pairs.iter().map(|(n, t)| (n.as_str(), t)).collect();
+                let name = format_interaction_name(&refs);
+                let terms: Vec<DesignTerm> = pairs.into_iter().map(|(_, t)| t).collect();
+                (name, DesignTerm::Product(terms))
+            })
             .collect());
     }
     expand_single_factor(dataset, token, est_rows)
+}
+
+fn format_interaction_name(parts: &[(&str, &DesignTerm)]) -> String {
+    // Stata canonical interaction stripe order: factor indicators before continuous terms,
+    // with `c.` prefix on continuous terms inside interactions (e.g. `1.cpoor#c.schooling`, `c.age#c.age`).
+    let mut factors = Vec::new();
+    let mut continuous = Vec::new();
+    for (name, term) in parts {
+        match term {
+            DesignTerm::Continuous(_) => {
+                if name.starts_with("c.") || name.starts_with("C.") {
+                    continuous.push((*name).to_string());
+                } else {
+                    continuous.push(format!("c.{name}"));
+                }
+            }
+            _ => factors.push((*name).to_string()),
+        }
+    }
+    factors.extend(continuous);
+    factors.join("#")
 }
 
 /// Householder QR least-squares solver for `min ||A b - y||_2`.

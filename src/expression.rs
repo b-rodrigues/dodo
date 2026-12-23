@@ -6,6 +6,8 @@ use std::path::Path;
 use dta::stata::missing_value::MissingValue;
 
 use crate::dataset::{compare_cells, Cell, Dataset};
+use crate::matrix::{resolve_matrix, StataMatrix};
+use crate::regression::FittedRegression;
 
 pub struct EvalEnv<'a> {
     pub dataset: Option<&'a Dataset>,
@@ -27,6 +29,10 @@ pub struct EvalEnv<'a> {
     pub stata_version: f64,
     pub active_version: f64,
     pub caller_version: f64,
+    pub matrices: Option<&'a HashMap<String, StataMatrix>>,
+    pub r_matrices: Option<&'a HashMap<String, StataMatrix>>,
+    pub e_matrices: Option<&'a HashMap<String, StataMatrix>>,
+    pub last_regression: Option<&'a FittedRegression>,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -51,6 +57,10 @@ impl<'a> EvalEnv<'a> {
             stata_version: 19.0,
             active_version: 19.0,
             caller_version: 19.0,
+            matrices: None,
+            r_matrices: None,
+            e_matrices: None,
+            last_regression: None,
         }
     }
 
@@ -75,6 +85,10 @@ impl<'a> EvalEnv<'a> {
             stata_version: 19.0,
             active_version: 19.0,
             caller_version: 19.0,
+            matrices: None,
+            r_matrices: None,
+            e_matrices: None,
+            last_regression: None,
         }
     }
 
@@ -107,6 +121,10 @@ impl<'a> EvalEnv<'a> {
             stata_version: 19.0,
             active_version: 19.0,
             caller_version: 19.0,
+            matrices: None,
+            r_matrices: None,
+            e_matrices: None,
+            last_regression: None,
         }
     }
 
@@ -201,6 +219,11 @@ enum Expr {
     Subscript {
         name: String,
         index: Box<Expr>,
+    },
+    MatrixIndex {
+        name: String,
+        row: Box<Expr>,
+        col: Box<Expr>,
     },
     Characteristic(String),
     StoredResult {
@@ -542,6 +565,18 @@ impl Parser {
                         });
                     }
                     let index = self.parse_expr(0)?;
+                    if matches!(self.peek(), Some(Token::Comma)) {
+                        self.next();
+                        let col = self.parse_expr(0)?;
+                        if !matches!(self.next(), Some(Token::RBracket)) {
+                            return Err(format!("expected ']' after {name}[...,..."));
+                        }
+                        return Ok(Expr::MatrixIndex {
+                            name,
+                            row: Box::new(index),
+                            col: Box::new(col),
+                        });
+                    }
                     if !matches!(self.next(), Some(Token::RBracket)) {
                         return Err(format!("expected ']' after {name}[..."));
                     }
@@ -740,6 +775,39 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
             let _column = dataset.column_index(name)?;
             unreachable!()
         }
+        Expr::MatrixIndex { name, row, col } => {
+            let empty_map = HashMap::new();
+            let mat = resolve_matrix(
+                name,
+                env.matrices.unwrap_or(&empty_map),
+                env.r_matrices.unwrap_or(&empty_map),
+                env.e_matrices.unwrap_or(&empty_map),
+                env.last_regression,
+            )
+            .ok_or_else(|| format!("matrix '{name}' not found"))?;
+            let r_cell = eval_expr(row, env)?;
+            let c_cell = eval_expr(col, env)?;
+            let r_idx = match r_cell {
+                Cell::Number(n) if n >= 1.0 && (n as usize) <= mat.rows => (n as usize) - 1,
+                Cell::String(s) => mat
+                    .rownumb(&s)
+                    .ok_or_else(|| format!("row '{s}' not found in matrix '{name}'"))?,
+                _ => return Ok(Cell::Missing),
+            };
+            let c_idx = match c_cell {
+                Cell::Number(n) if n >= 1.0 && (n as usize) <= mat.cols => (n as usize) - 1,
+                Cell::String(s) => mat
+                    .colnumb(&s)
+                    .ok_or_else(|| format!("column '{s}' not found in matrix '{name}'"))?,
+                _ => return Ok(Cell::Missing),
+            };
+            let v = mat.get(r_idx, c_idx);
+            if v.is_nan() {
+                Ok(Cell::Missing)
+            } else {
+                Ok(Cell::Number(v))
+            }
+        }
         Expr::Subscript { name, index } => {
             let dataset = env
                 .dataset
@@ -914,15 +982,106 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         };
     }
 
-    if lower == "colsof" {
-        if args.len() != 1 {
-            return Err("colsof() expects 1 argument".to_string());
+    if matches!(
+        lower.as_str(),
+        "colsof" | "rowsof" | "diag0cnt" | "matmissing" | "rownumb" | "colnumb" | "el"
+    ) {
+        let empty_map = HashMap::new();
+        let resolve_arg_matrix = |arg: &Expr| -> Result<StataMatrix, String> {
+            let mname = match arg {
+                Expr::Variable(n) => n.clone(),
+                Expr::StoredResult { class, name } => format!("{class}({name})"),
+                other => match eval_expr(other, env)? {
+                    Cell::String(s) => s,
+                    _ => return Err(format!("{lower}() expects a matrix name")),
+                },
+            };
+            resolve_matrix(
+                &mname,
+                env.matrices.unwrap_or(&empty_map),
+                env.r_matrices.unwrap_or(&empty_map),
+                env.e_matrices.unwrap_or(&empty_map),
+                env.last_regression,
+            )
+            .ok_or_else(|| format!("matrix '{mname}' not found"))
+        };
+        match lower.as_str() {
+            "colsof" => {
+                if args.len() != 1 {
+                    return Err("colsof() expects 1 argument".to_string());
+                }
+                let mat = resolve_arg_matrix(&args[0])?;
+                return Ok(Cell::Number(mat.cols as f64));
+            }
+            "rowsof" => {
+                if args.len() != 1 {
+                    return Err("rowsof() expects 1 argument".to_string());
+                }
+                let mat = resolve_arg_matrix(&args[0])?;
+                return Ok(Cell::Number(mat.rows as f64));
+            }
+            "diag0cnt" => {
+                if args.len() != 1 {
+                    return Err("diag0cnt() expects 1 argument".to_string());
+                }
+                let mat = resolve_arg_matrix(&args[0])?;
+                return Ok(Cell::Number(mat.diag0cnt() as f64));
+            }
+            "matmissing" => {
+                if args.len() != 1 {
+                    return Err("matmissing() expects 1 argument".to_string());
+                }
+                let mat = resolve_arg_matrix(&args[0])?;
+                let has_miss = mat.data.iter().any(|v| v.is_nan());
+                return Ok(Cell::Number(if has_miss { 1.0 } else { 0.0 }));
+            }
+            "rownumb" | "colnumb" => {
+                if args.len() != 2 {
+                    return Err(format!("{lower}() expects 2 arguments"));
+                }
+                let mat = resolve_arg_matrix(&args[0])?;
+                let target = match eval_expr(&args[1], env)? {
+                    Cell::String(s) => s,
+                    _ => return Err(format!("{lower}() expects a string name")),
+                };
+                let found = if lower == "rownumb" {
+                    mat.rownumb(&target)
+                } else {
+                    mat.colnumb(&target)
+                };
+                return Ok(match found {
+                    Some(idx) => Cell::Number((idx + 1) as f64),
+                    None => Cell::Missing,
+                });
+            }
+            "el" => {
+                if args.len() != 3 {
+                    return Err("el() expects 3 arguments".to_string());
+                }
+                let mat = resolve_arg_matrix(&args[0])?;
+                let r_cell = eval_expr(&args[1], env)?;
+                let c_cell = eval_expr(&args[2], env)?;
+                let r_idx = match r_cell {
+                    Cell::Number(n) if n >= 1.0 && (n as usize) <= mat.rows => (n as usize) - 1,
+                    Cell::String(s) => match mat.rownumb(&s) {
+                        Some(i) => i,
+                        None => return Ok(Cell::Missing),
+                    },
+                    _ => return Ok(Cell::Missing),
+                };
+                let c_idx = match c_cell {
+                    Cell::Number(n) if n >= 1.0 && (n as usize) <= mat.cols => (n as usize) - 1,
+                    Cell::String(s) => match mat.colnumb(&s) {
+                        Some(i) => i,
+                        None => return Ok(Cell::Missing),
+                    },
+                    _ => return Ok(Cell::Missing),
+                };
+                let v = mat.get(r_idx, c_idx);
+                return Ok(if v.is_nan() { Cell::Missing } else { Cell::Number(v) });
+            }
+            _ => unreachable!(),
         }
-        if matches!(&args[0], Expr::StoredResult { class: 'e', name } if name == "b") {
-            let k = env.b_coefs.map_or(0, HashMap::len);
-            return Ok(Cell::Number(k as f64));
-        }
-        return Err("colsof() is currently supported for e(b)".to_string());
     }
 
     let values: Vec<Cell> = args
@@ -1065,7 +1224,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             };
             Ok(Cell::Number(if ge_a && le_b { 1.0 } else { 0.0 }))
         }
-        "strlen" | "length" => {
+        "strlen" | "length" | "ustrlen" | "udstrlen" => {
             let s = string_arg(&values, 0)?;
             Ok(Cell::Number(s.len() as f64))
         }
@@ -1079,7 +1238,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let collapsed = s.split_whitespace().collect::<Vec<_>>().join(" ");
             Ok(Cell::String(collapsed))
         }
-        "substr" => {
+        "substr" | "usubstr" | "udsubstr" => {
             let s = string_arg(&values, 0)?;
             let chars: Vec<char> = s.chars().collect();
             let len = chars.len() as i64;
@@ -1119,6 +1278,23 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             } else {
                 0.0
             }))
+        }
+        "abbrev" => {
+            let s = string_arg(&values, 0)?;
+            let n = numeric_arg(&values, 1)?.unwrap_or(12.0).max(1.0) as usize;
+            let chars: Vec<char> = s.chars().collect();
+            if chars.len() <= n {
+                Ok(Cell::String(s.to_string()))
+            } else if n <= 5 {
+                Ok(Cell::String(chars[..n].iter().collect()))
+            } else {
+                let keep_end = 2usize.min(n - 3);
+                let keep_start = n - 1 - keep_end;
+                let mut res: String = chars[..keep_start].iter().collect();
+                res.push('~');
+                res.extend(&chars[chars.len() - keep_end..]);
+                Ok(Cell::String(res))
+            }
         }
         "strpos" | "index" => {
             let haystack = string_arg(&values, 0)?;

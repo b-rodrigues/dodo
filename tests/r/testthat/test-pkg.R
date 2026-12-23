@@ -133,3 +133,83 @@ test_that("real unmodified SSC eststo.ado executes end-to-end when synced in .do
   expect_true(grepl("(m1 dropped)", res$output, fixed = TRUE))
   expect_true(grepl("ESTSTO_AFTER_DROP: m2", res$output, fixed = TRUE))
 })
+
+test_that("[P] matrix engine matches R matrix algebra and lm() e(b)/e(V) exactly", {
+  workdir <- tempfile("dodo-matrix-test-")
+  dir.create(workdir, recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+
+  script <- file.path(workdir, "matrix_test.do")
+  writeLines(c(
+    "clear all",
+    "set obs 15",
+    "gen double x = _n",
+    "gen double z = mod(_n, 4)",
+    "gen double y = 1.5 + 2.25 * x - 0.75 * z + 0.3 * mod(_n, 3)",
+    "regress y x z",
+    "matrix B = e(b)",
+    "matrix V = e(V)",
+    "matrix SE = vecdiag(V)",
+    "assert rowsof(B) == 1",
+    "assert colsof(B) == 3",
+    "assert rowsof(V) == 3",
+    "assert colsof(V) == 3",
+    "assert colnumb(B, \"x\") == 1",
+    "assert colnumb(B, \"z\") == 2",
+    "assert colnumb(B, \"_cons\") == 3",
+    "matrix Vinv = syminv(V)",
+    "assert diag0cnt(Vinv) == 0",
+    "matrix Id = V * Vinv",
+    "matrix A = (1, 2 \\ 3, 4)",
+    "matrix At = A'",
+    "matrix rownames A = r1 r2",
+    "matrix colnames A = c1 c2",
+    "matrix C = (10 \\ 20)",
+    "matrix rownames C = r2 r3",
+    "matrix colnames C = c3",
+    "mat_capp M : A C, miss(-99)",
+    "assert rowsof(M) == 3",
+    "assert colsof(M) == 3",
+    "clear",
+    "set obs 1",
+    "gen double bx = B[1, 1]",
+    "gen double bz = B[1, 2]",
+    "gen double b0 = B[1, 3]",
+    "gen double vx = SE[1, 1]",
+    "gen double vz = SE[1, 2]",
+    "gen double v0 = SE[1, 3]",
+    "gen double id11 = Id[1, 1]",
+    "gen double id12 = Id[1, 2]",
+    "gen double at12 = At[1, 2]",
+    "gen double m_r1_c3 = M[\"r1\", \"c3\"]",
+    "gen double m_r2_c3 = M[\"r2\", \"c3\"]",
+    "gen double m_r3_c1 = M[\"r3\", \"c1\"]",
+    "gen double m_r3_c3 = M[\"r3\", \"c3\"]",
+    "save \"mat_out.dta\", replace"
+  ), script)
+
+  res <- run_dodo(script, workdir = workdir)
+  expect_identical(res$status, 0L, info = res$output)
+
+  out <- haven::read_dta(file.path(workdir, "mat_out.dta"))
+  x <- 1:15
+  z <- x %% 4
+  y <- 1.5 + 2.25 * x - 0.75 * z + 0.3 * (x %% 3)
+  fit <- lm(y ~ x + z)
+  cc <- coef(fit)
+  vv <- diag(vcov(fit))
+
+  expect_equal(as.numeric(out$bx), unname(cc[["x"]]), tolerance = 1e-10)
+  expect_equal(as.numeric(out$bz), unname(cc[["z"]]), tolerance = 1e-10)
+  expect_equal(as.numeric(out$b0), unname(cc[["(Intercept)"]]), tolerance = 1e-10)
+  expect_equal(as.numeric(out$vx), unname(vv[["x"]]), tolerance = 1e-10)
+  expect_equal(as.numeric(out$vz), unname(vv[["z"]]), tolerance = 1e-10)
+  expect_equal(as.numeric(out$v0), unname(vv[["(Intercept)"]]), tolerance = 1e-10)
+  expect_equal(as.numeric(out$id11), 1.0, tolerance = 1e-9)
+  expect_equal(as.numeric(out$id12), 0.0, tolerance = 1e-9)
+  expect_equal(as.numeric(out$at12), 3.0, tolerance = 1e-12)
+  expect_equal(as.numeric(out$m_r1_c3), -99.0, tolerance = 1e-12)
+  expect_equal(as.numeric(out$m_r2_c3), 10.0, tolerance = 1e-12)
+  expect_equal(as.numeric(out$m_r3_c1), -99.0, tolerance = 1e-12)
+  expect_equal(as.numeric(out$m_r3_c3), 20.0, tolerance = 1e-12)
+})

@@ -108,8 +108,19 @@ after the correctness, safety, and initial language/command passes.
   `04_endogeneity_test`, `05_first_stage_iv`, `06_fe_2sls`) against real
   Stata 19 ground truth (`data_audit.csv` and `stata_results.csv`, 82 passing
   assertions), `bertrand-mullainathan-replication` (4/4 scripts),
-  `intro-to-stata` (14/15 scripts), `intro-stata-econ`, `ipa-stata-trainings`,
-  `modi-promises-replication`, and `beio-tmle`.
+  `intro-to-stata` (15/15 scripts, including `module_D_export_results.do`
+  executed with the real unmodified SSC `estout` `.ado` package),
+  `intro-stata-econ`, `ipa-stata-trainings`, `modi-promises-replication`, and
+  `beio-tmle`.
+- Implemented project scaffolding (`dodo init --project`), `dodo-config.toml`,
+  declarative community package management (`dodo pkg list`, `dodo pkg sync`
+  for SSC/GitHub/local `.ado` packages loaded as-is into `.dodo/packages/`),
+  and Stata `[P]` programming & `[P] matrix` primitives (`src/matrix.rs`,
+  `mat_capp`, `file`, `tokenize`, `gettoken`, `c_local`, `numlist`, `which`,
+  `_on_colon_parse`, `_parse comma`, `_return`, `_estimates`, `est_expand`,
+  `_getfilename`, macro lists/subinstr/re-expansion/escapes) enabling real
+  upstream SSC `eststo.ado`, `esttab.ado`, and `estout.ado` to execute
+  unmodified end-to-end.
 - Implemented Track 3 architecture & safety hardening: dedicated unified lexer
   (`src/lexer.rs`) with `#delimit ;`/`#delimit cr` and nested compound double
   quotes `` `"..."' ``, typed columnar storage (`ColumnData` with native

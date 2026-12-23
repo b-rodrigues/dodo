@@ -60,8 +60,8 @@ pub fn prepare_lines(text: &str) -> Vec<String> {
                 } else {
                     current.push_str(trimmed.trim_start());
                 }
-                if continuation {
-                    if !current.ends_with(' ') {
+                if continuation || block_comment_depth > 0 {
+                    if !current.is_empty() && !current.ends_with(' ') {
                         current.push(' ');
                     }
                     continue;
