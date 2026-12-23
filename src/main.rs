@@ -1,6 +1,7 @@
 mod config;
 mod dataset;
 mod expression;
+mod graphics;
 mod interpreter;
 mod lexer;
 mod mata;
