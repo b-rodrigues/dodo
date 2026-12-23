@@ -77,6 +77,46 @@ test_that("stataguide-accounting ch4_did matches author-published Stata tables i
   expect_equal(get_val(res$output, "INVTT_9"), qt(1 - 0.009, df = 9), tolerance = 1e-4)
   expect_equal(get_val(res$output, "INVTT_9999"), qt(1 - 0.009, df = 9999), tolerance = 1e-4)
   expect_equal(get_val(res$output, "INVT_500"), qt(0.025, df = 498), tolerance = 1e-4)
+
+  # Pre-trend DiD interaction on data_ifrs_liq.dta (Veenman PDF p. 94, author_published)
+  s_pre <- file.path(workdir, "pretrend.do")
+  writeLines(c(
+    'use "data_ifrs_liq.dta", clear',
+    'summarize year, meanonly',
+    'gen time = 1 + year - r(min)',
+    'reg zeroreturn i.ifrs##c.time if year < 2005, cluster(countryid)',
+    'display "PRE_N=" %18.0f e(N)',
+    'display "PRE_R2=" %18.6f e(r2)',
+    'display "PRE_RMSE=" %18.6f e(rmse)',
+    'display "PRE_B_IFRS=" %18.7f _b[1.ifrs]',
+    'display "PRE_SE_IFRS=" %18.7f _se[1.ifrs]',
+    'display "PRE_B_TIME=" %18.7f _b[time]',
+    'display "PRE_SE_TIME=" %18.7f _se[time]',
+    'display "PRE_B_INT=" %18.7f _b[1.ifrs#c.time]',
+    'display "PRE_SE_INT=" %18.7f _se[1.ifrs#c.time]',
+    'display "PRE_B_CONS=" %18.7f _b[_cons]',
+    'display "PRE_SE_CONS=" %18.7f _se[_cons]',
+    '* Stata 18/19 multiway clustering (ch4_clustering.do): vce(cluster countryid year)',
+    'reg zeroreturn ifrs, vce(cluster countryid year)',
+    'display "MW_DFR=" %18.0f e(df_r)',
+    'display "MW_SE=" %18.10f _se[ifrs]'
+  ), s_pre)
+  r_pre <- run_dodo(s_pre, workdir = workdir, quiet = FALSE)
+  expect_identical(r_pre$status, 0L, info = r_pre$output)
+  expect_equal(get_val(r_pre$output, "PRE_N"), 56263)
+  expect_equal(get_val(r_pre$output, "PRE_R2"), 0.1145, tolerance = 1e-4)
+  expect_equal(get_val(r_pre$output, "PRE_RMSE"), 0.23115, tolerance = 1e-4)
+  expect_equal(get_val(r_pre$output, "PRE_B_IFRS"), 0.1370058, tolerance = 1e-6)
+  expect_equal(get_val(r_pre$output, "PRE_SE_IFRS"), 0.052788, tolerance = 1e-5)
+  expect_equal(get_val(r_pre$output, "PRE_B_TIME"), -0.0083804, tolerance = 1e-6)
+  expect_equal(get_val(r_pre$output, "PRE_SE_TIME"), 0.0067808, tolerance = 1e-6)
+  expect_equal(get_val(r_pre$output, "PRE_B_INT"), 0.0118943, tolerance = 1e-6)
+  expect_equal(get_val(r_pre$output, "PRE_SE_INT"), 0.0069317, tolerance = 1e-6)
+  expect_equal(get_val(r_pre$output, "PRE_B_CONS"), 0.273432, tolerance = 1e-5)
+  expect_equal(get_val(r_pre$output, "PRE_SE_CONS"), 0.0327904, tolerance = 1e-6)
+  # 21 countries, 16 years -> min(G_1, G_2) - 1 = 15
+  expect_equal(get_val(r_pre$output, "MW_DFR"), 15)
+  expect_true(get_val(r_pre$output, "MW_SE") > 0)
 })
 
 test_that("stataguide-accounting 50-variable collinear logit on lvdata.dta matches Veenman PDF (p. 104)", {

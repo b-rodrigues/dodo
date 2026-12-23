@@ -261,9 +261,15 @@ pub fn fit_ols(
         (Some(WeightSpec { kind: WeightKind::PWeight, .. }), VceMode::Ols) => VceMode::Robust,
         (_, v) => v,
     };
-    let cluster_col = match &effective_vce {
-        VceMode::Cluster(cvar) => Some(dataset.column_index(cvar)?),
-        _ => None,
+    let cluster_cols: Vec<usize> = match &effective_vce {
+        VceMode::Cluster(cvar) => {
+            let mut cols = Vec::new();
+            for name in cvar.split_whitespace() {
+                cols.push(dataset.column_index(name)?);
+            }
+            cols
+        }
+        _ => Vec::new(),
     };
 
     let referenced_cols = collect_referenced_columns(dataset, rhs_tokens)?;
@@ -277,10 +283,8 @@ pub fn fit_ols(
         if row[depvar_col].as_number().is_none() {
             continue;
         }
-        if let Some(ccol) = cluster_col {
-            if row[ccol].is_missing() {
-                continue;
-            }
+        if cluster_cols.iter().any(|&ccol| row[ccol].is_missing()) {
+            continue;
         }
         if referenced_cols
             .iter()
@@ -446,37 +450,59 @@ pub fn fit_ols(
             (vcov, ses, None)
         }
         VceMode::Cluster(_) => {
-            let ccol = cluster_col.unwrap();
-            let mut cluster_scores: HashMap<String, Vec<f64>> = HashMap::new();
-            for (i, &row_idx) in est_rows.iter().enumerate() {
-                let ckey = cell_key_string(&dataset.rows[row_idx][ccol]);
-                let score = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; p]);
-                let we = norm_w[i] * resids[i];
-                for j in 0..p {
-                    score[j] += we * a[i][j];
+            let k_cl = cluster_cols.len();
+            if k_cl == 0 || k_cl > 6 {
+                return Err("vce(cluster) supports 1 to 6 cluster variables".to_string());
+            }
+            let bread = compute_xtx_inv(&r_mat, p);
+            let mut total_meat = vec![vec![0.0; p]; p];
+            let mut min_g = usize::MAX;
+            for mask_bits in 1usize..(1usize << k_cl) {
+                let subset: Vec<usize> = (0..k_cl)
+                    .filter(|&b| (mask_bits & (1usize << b)) != 0)
+                    .map(|b| cluster_cols[b])
+                    .collect();
+                let sign = if subset.len() % 2 == 1 { 1.0 } else { -1.0 };
+                let mut cluster_scores: HashMap<String, Vec<f64>> = HashMap::new();
+                for (i, &row_idx) in est_rows.iter().enumerate() {
+                    let ckey = if subset.len() == 1 {
+                        cell_key_string(&dataset.rows[row_idx][subset[0]])
+                    } else {
+                        subset
+                            .iter()
+                            .map(|&c| cell_key_string(&dataset.rows[row_idx][c]))
+                            .collect::<Vec<_>>()
+                            .join("\x1f")
+                    };
+                    let score = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; p]);
+                    let we = norm_w[i] * resids[i];
+                    for j in 0..p {
+                        score[j] += we * a[i][j];
+                    }
                 }
-            }
-            let g = cluster_scores.len();
-            if g < 2 {
-                return Err("vce(cluster) requires at least 2 clusters".to_string());
-            }
-            let mut meat = vec![vec![0.0; p]; p];
-            for u in cluster_scores.values() {
-                for j in 0..p {
-                    for k in 0..p {
-                        meat[j][k] += u[j] * u[k];
+                let g = cluster_scores.len();
+                if g < 2 {
+                    return Err("vce(cluster) requires at least 2 clusters".to_string());
+                }
+                if subset.len() == 1 {
+                    min_g = min_g.min(g);
+                }
+                let scale = if df_r > 0 {
+                    ((g as f64) / ((g - 1) as f64)) * (((eff_n - 1) as f64) / (df_r as f64))
+                } else {
+                    1.0
+                };
+                for u in cluster_scores.values() {
+                    for j in 0..p {
+                        for k in 0..p {
+                            total_meat[j][k] += sign * scale * u[j] * u[k];
+                        }
                     }
                 }
             }
-            let scale = if df_r > 0 {
-                ((g as f64) / ((g - 1) as f64)) * (((eff_n - 1) as f64) / (df_r as f64))
-            } else {
-                1.0
-            };
-            let bread = compute_xtx_inv(&r_mat, p);
-            let vcov = sandwich_matrix(&bread, &meat, scale);
+            let vcov = sandwich_matrix(&bread, &total_meat, 1.0);
             let ses = diag_sqrt(&vcov);
-            (vcov, ses, Some(g))
+            (vcov, ses, Some(min_g))
         }
     };
 
