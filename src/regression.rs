@@ -1192,6 +1192,632 @@ pub fn jacobi_eigen_symmetric(a_in: &[Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
     (evals, evecs)
 }
 
+/// Random-intercept mixed-effects logistic regression (`melogit depvar indepvars || group:`)
+/// via 15-point Gauss-Hermite quadrature and BFGS / Newton-Raphson MLE.
+#[allow(clippy::needless_range_loop)]
+pub fn fit_melogit(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    group_var: &str,
+    mask: &[bool],
+    vce: VceMode,
+) -> Result<(FittedRegression, usize, f64, f64), String> {
+    // 15-point physicists' Gauss-Hermite nodes x_q and weights w_q (integral of f(x) exp(-x^2) dx)
+    // Transformed to standard normal: z_q = sqrt(2) * x_q, weight = w_q / sqrt(pi)
+    const GH_NODES: [f64; 15] = [
+        -4.499990707309391,
+        -3.669950373404453,
+        -2.967166927905603,
+        -2.325732486173858,
+        -1.719992575186489,
+        -1.136115585210921,
+        -0.565069583255576,
+        0.0,
+        0.565069583255576,
+        1.136115585210921,
+        1.719992575186489,
+        2.325732486173858,
+        2.967166927905603,
+        3.669950373404453,
+        4.499990707309391,
+    ];
+    const GH_WEIGHTS: [f64; 15] = [
+        1.522475804253517e-9,
+        1.059115547711067e-6,
+        1.000044412324999e-4,
+        2.778068842912776e-3,
+        3.078003387254608e-2,
+        1.584889157959357e-1,
+        4.120286874988986e-1,
+        5.641003087264175e-1,
+        4.120286874988986e-1,
+        1.584889157959357e-1,
+        3.078003387254608e-2,
+        2.778068842912776e-3,
+        1.000044412324999e-4,
+        1.059115547711067e-6,
+        1.522475804253517e-9,
+    ];
+    let inv_sqrt_pi = 1.0 / std::f64::consts::PI.sqrt();
+    let sqrt2 = std::f64::consts::SQRT_2;
+    let z_nodes: Vec<f64> = GH_NODES.iter().map(|&x| sqrt2 * x).collect();
+    let log_w: Vec<f64> = GH_WEIGHTS.iter().map(|&w| (w * inv_sqrt_pi).ln()).collect();
+
+    let depvar_col = dataset.column_index(depvar)?;
+    let depvar_name = dataset.variables[depvar_col].name.clone();
+    let grp_col = dataset.column_index(group_var)?;
+    let sel_rows: Vec<usize> = mask
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &s)| if s { Some(i) } else { None })
+        .collect();
+    let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &sel_rows)?;
+    let k = terms.len();
+    let p_fe = k + 1;
+
+    let mut sample_mask = vec![false; dataset.row_count()];
+    let mut y_all: Vec<f64> = Vec::new();
+    let mut x_all: Vec<Vec<f64>> = Vec::new();
+    let mut g_keys: Vec<String> = Vec::new();
+    for (r, &sel) in mask.iter().enumerate() {
+        if !sel {
+            continue;
+        }
+        let cells = &dataset.rows[r];
+        let Some(yv) = cells[depvar_col].as_number() else {
+            continue;
+        };
+        if cells[grp_col].is_missing() {
+            continue;
+        }
+        let mut xrow = Vec::with_capacity(p_fe);
+        let mut ok = true;
+        for term in &terms {
+            if let Some(xv) = term.eval(cells) {
+                xrow.push(xv);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        xrow.push(1.0);
+        sample_mask[r] = true;
+        y_all.push(if yv != 0.0 { 1.0 } else { 0.0 });
+        x_all.push(xrow);
+        g_keys.push(cell_key_string(&cells[grp_col]));
+    }
+    let n = y_all.len();
+    if n <= p_fe {
+        return Err("insufficient observations for melogit".to_string());
+    }
+    let mut group_map: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut group_order: Vec<String> = Vec::new();
+    for (i, gk) in g_keys.iter().enumerate() {
+        if !group_map.contains_key(gk) {
+            group_order.push(gk.clone());
+        }
+        group_map.entry(gk.clone()).or_default().push(i);
+    }
+    let groups: Vec<Vec<usize>> = group_order.iter().map(|gk| group_map[gk].clone()).collect();
+    let n_g = groups.len();
+
+    // Initialize fixed effects from standard logit
+    let init_logit = fit_binary_mle(
+        dataset,
+        depvar,
+        rhs_tokens,
+        mask,
+        false,
+        VceMode::Oim,
+        ModelKind::Logit,
+    )?;
+    let n_par = p_fe + 1; // [beta_0..beta_{p_fe-1}, ln_sigma_u]
+    let mut theta = Vec::with_capacity(n_par);
+    theta.extend_from_slice(&init_logit.coefs);
+    theta.push((-0.5_f64).ln().max(-1.0)); // initial ln(sigma_u) ~ -0.7 (sigma_u ~ 0.5)
+
+    // Evaluate per-group log-likelihood and gradient analytically
+    let eval_ll_grad = |th: &[f64]| -> (f64, Vec<f64>, Vec<Vec<f64>>) {
+        let beta = &th[..p_fe];
+        let ln_sig = th[p_fe].clamp(-12.0, 5.0);
+        let sig = ln_sig.exp();
+        let mut total_ll = 0.0;
+        let mut total_g = vec![0.0; n_par];
+        let mut group_scores = Vec::with_capacity(n_g);
+        let q_n = z_nodes.len();
+        for g_idxs in &groups {
+            let mut log_terms = vec![0.0; q_n];
+            let mut d_beta_q = vec![vec![0.0; p_fe]; q_n];
+            let mut d_lnsig_q = vec![0.0; q_n];
+            let mut max_lt = f64::NEG_INFINITY;
+            for q in 0..q_n {
+                let u = sig * z_nodes[q];
+                let mut lp = log_w[q];
+                for &i in g_idxs {
+                    let eta: f64 = (0..p_fe).map(|j| x_all[i][j] * beta[j]).sum::<f64>() + u;
+                    let prob = if eta >= 0.0 {
+                        1.0 / (1.0 + (-eta).exp())
+                    } else {
+                        let e = eta.exp();
+                        e / (1.0 + e)
+                    };
+                    // log(prob) or log(1 - prob) stably
+                    lp += if y_all[i] > 0.5 {
+                        if eta >= 0.0 {
+                            -(-eta).exp().ln_1p()
+                        } else {
+                            eta - eta.exp().ln_1p()
+                        }
+                    } else if eta >= 0.0 {
+                        -eta - (-eta).exp().ln_1p()
+                    } else {
+                        -eta.exp().ln_1p()
+                    };
+                    let resid = y_all[i] - prob;
+                    for j in 0..p_fe {
+                        d_beta_q[q][j] += resid * x_all[i][j];
+                    }
+                    d_lnsig_q[q] += resid * u;
+                }
+                log_terms[q] = lp;
+                if lp > max_lt {
+                    max_lt = lp;
+                }
+            }
+            let mut sum_exp = 0.0;
+            let mut post_w = vec![0.0; q_n];
+            for q in 0..q_n {
+                let w = (log_terms[q] - max_lt).exp();
+                post_w[q] = w;
+                sum_exp += w;
+            }
+            let ll_g = max_lt + sum_exp.ln();
+            total_ll += ll_g;
+            let mut sc = vec![0.0; n_par];
+            for q in 0..q_n {
+                let pw = post_w[q] / sum_exp;
+                for j in 0..p_fe {
+                    sc[j] += pw * d_beta_q[q][j];
+                }
+                sc[p_fe] += pw * d_lnsig_q[q];
+            }
+            for j in 0..n_par {
+                total_g[j] += sc[j];
+            }
+            group_scores.push(sc);
+        }
+        (total_ll, total_g, group_scores)
+    };
+
+    // Maximize via BFGS with backtracking line search
+    let mut h_inv = vec![vec![0.0; n_par]; n_par];
+    for i in 0..n_par {
+        h_inv[i][i] = 1.0;
+    }
+    let (mut cur_ll, mut cur_g, _) = eval_ll_grad(&theta);
+    for _iter in 0..120 {
+        let g_norm = cur_g.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if g_norm < 1e-6 {
+            break;
+        }
+        let mut dir = vec![0.0; n_par];
+        for i in 0..n_par {
+            for j in 0..n_par {
+                dir[i] += h_inv[i][j] * cur_g[j];
+            }
+        }
+        let slope: f64 = (0..n_par).map(|i| dir[i] * cur_g[i]).sum();
+        if slope <= 0.0 {
+            for i in 0..n_par {
+                dir[i] = cur_g[i];
+                for j in 0..n_par {
+                    h_inv[i][j] = if i == j { 1.0 } else { 0.0 };
+                }
+            }
+        }
+        let mut step = 1.0;
+        let mut next_theta = theta.clone();
+        let mut next_ll = cur_ll;
+        let mut next_g = cur_g.clone();
+        let mut accepted = false;
+        for _ls in 0..25 {
+            for i in 0..n_par {
+                next_theta[i] = theta[i] + step * dir[i];
+            }
+            let (ll_try, g_try, _) = eval_ll_grad(&next_theta);
+            if ll_try.is_finite() && ll_try >= cur_ll + 1e-4 * step * slope.max(0.0) {
+                next_ll = ll_try;
+                next_g = g_try;
+                accepted = true;
+                break;
+            }
+            step *= 0.5;
+        }
+        if !accepted {
+            break;
+        }
+        let s_vec: Vec<f64> = (0..n_par).map(|i| next_theta[i] - theta[i]).collect();
+        let y_vec: Vec<f64> = (0..n_par).map(|i| cur_g[i] - next_g[i]).collect();
+        let sy: f64 = (0..n_par).map(|i| s_vec[i] * y_vec[i]).sum();
+        if sy > 1e-12 {
+            let rho_b = 1.0 / sy;
+            let mut hy = vec![0.0; n_par];
+            for i in 0..n_par {
+                for j in 0..n_par {
+                    hy[i] += h_inv[i][j] * y_vec[j];
+                }
+            }
+            let yhy: f64 = (0..n_par).map(|i| y_vec[i] * hy[i]).sum();
+            for i in 0..n_par {
+                for j in 0..n_par {
+                    h_inv[i][j] += (sy + yhy) * rho_b * rho_b * s_vec[i] * s_vec[j]
+                        - rho_b * (hy[i] * s_vec[j] + s_vec[i] * hy[j]);
+                }
+            }
+        }
+        let delta_ll = (next_ll - cur_ll).abs();
+        theta = next_theta;
+        cur_ll = next_ll;
+        cur_g = next_g;
+        if delta_ll < 1e-10 {
+            break;
+        }
+    }
+
+    // Compute exact OIM Hessian via central differences of analytical gradient
+    let mut neg_hess = vec![vec![0.0; n_par]; n_par];
+    for j in 0..n_par {
+        let eps = 1e-5 * theta[j].abs().max(1.0);
+        let mut tp = theta.clone();
+        tp[j] += eps;
+        let (_, gp, _) = eval_ll_grad(&tp);
+        let mut tm = theta.clone();
+        tm[j] -= eps;
+        let (_, gm, _) = eval_ll_grad(&tm);
+        for i in 0..n_par {
+            neg_hess[i][j] = -(gp[i] - gm[i]) / (2.0 * eps);
+        }
+    }
+    for i in 0..n_par {
+        for j in (i + 1)..n_par {
+            let avg = 0.5 * (neg_hess[i][j] + neg_hess[j][i]);
+            neg_hess[i][j] = avg;
+            neg_hess[j][i] = avg;
+        }
+    }
+    let bread_full = invert_matrix(&neg_hess)
+        .map_err(|_| "melogit: singular Hessian at optimum".to_string())?;
+    let (_, _, group_scores) = eval_ll_grad(&theta);
+    let vcov_full = match &vce {
+        VceMode::Robust | VceMode::Cluster(_) => {
+            let mut meat = vec![vec![0.0; n_par]; n_par];
+            for sc in &group_scores {
+                for i in 0..n_par {
+                    for j in 0..n_par {
+                        meat[i][j] += sc[i] * sc[j];
+                    }
+                }
+            }
+            let scale = (n_g as f64) / ((n_g.saturating_sub(1).max(1)) as f64);
+            sandwich_matrix(&bread_full, &meat, scale)
+        }
+        _ => bread_full,
+    };
+
+    let coefs_fe = theta[..p_fe].to_vec();
+    let mut vcov_fe = vec![vec![0.0; p_fe]; p_fe];
+    for i in 0..p_fe {
+        for j in 0..p_fe {
+            vcov_fe[i][j] = vcov_full[i][j];
+        }
+    }
+    let ses_fe = diag_sqrt(&vcov_fe);
+    let sigma_u = theta[p_fe].exp();
+    let var_u = sigma_u * sigma_u;
+    // Delta-method SE of var_u = exp(2 * ln_sig): 2 * var_u * se(ln_sig)
+    let se_var_u = 2.0 * var_u * vcov_full[p_fe][p_fe].max(0.0).sqrt();
+
+    let chi2 = if k > 0 {
+        let r_ident: Vec<Vec<f64>> = (0..k)
+            .map(|i| {
+                let mut row = vec![0.0; p_fe];
+                row[i] = 1.0;
+                row
+            })
+            .collect();
+        let q_zero = vec![0.0; k];
+        wald_stat(&coefs_fe, &vcov_fe, &r_ident, &q_zero).ok()
+    } else {
+        None
+    };
+
+    let mut extra_e = HashMap::new();
+    extra_e.insert("N_g".to_string(), Cell::Number(n_g as f64));
+    extra_e.insert("sigma_u".to_string(), Cell::Number(sigma_u));
+    extra_e.insert("var_u".to_string(), Cell::Number(var_u));
+    extra_e.insert("se_var_u".to_string(), Cell::Number(se_var_u));
+
+    let fitted = FittedRegression {
+        kind: ModelKind::Logit,
+        depvar_col,
+        depvar_name,
+        term_names,
+        terms,
+        coefs: coefs_fe,
+        ses: ses_fe,
+        vcov: vcov_fe,
+        noconstant: false,
+        sample_mask,
+        n_obs: n,
+        df_m: k,
+        df_r: n.saturating_sub(p_fe),
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: 0.0,
+        r2: 0.0,
+        r2_a: 0.0,
+        rmse: 0.0,
+        f_stat: None,
+        ll: Some(cur_ll),
+        ll_0: init_logit.ll,
+        chi2,
+        r2_p: None,
+        rank: p_fe,
+        vce,
+        n_clust: Some(n_g),
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
+        extra_e,
+    };
+    Ok((fitted, n_g, var_u, se_var_u))
+}
+
+/// Survey-weighted Taylor-linearized OLS regression (`svy: regress`) following
+/// Stata `[SVY] svy: regress` (stratified PSU cluster-robust linearization).
+#[allow(clippy::needless_range_loop)]
+pub fn fit_svy_regress(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    mask: &[bool],
+    psu_var: Option<&str>,
+    strata_var: Option<&str>,
+    pweight_var: Option<&str>,
+) -> Result<(FittedRegression, usize, usize, f64), String> {
+    let depvar_col = dataset.column_index(depvar)?;
+    let depvar_name = dataset.variables[depvar_col].name.clone();
+    let psu_col = match psu_var {
+        Some(v) if v != "_n" => Some(dataset.column_index(v)?),
+        _ => None,
+    };
+    let strata_col = match strata_var {
+        Some(v) => Some(dataset.column_index(v)?),
+        None => None,
+    };
+    let pw_col = match pweight_var {
+        Some(v) => Some(dataset.column_index(v)?),
+        None => None,
+    };
+    let sel_rows: Vec<usize> = mask
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &s)| if s { Some(i) } else { None })
+        .collect();
+    let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &sel_rows)?;
+    let k = terms.len();
+    let p = k + 1;
+
+    let mut sample_mask = vec![false; dataset.row_count()];
+    let mut y_raw: Vec<f64> = Vec::new();
+    let mut x_raw: Vec<Vec<f64>> = Vec::new();
+    let mut w_raw: Vec<f64> = Vec::new();
+    let mut strat_keys: Vec<String> = Vec::new();
+    let mut psu_keys: Vec<String> = Vec::new();
+    for (r, &sel) in mask.iter().enumerate() {
+        if !sel {
+            continue;
+        }
+        let cells = &dataset.rows[r];
+        let Some(yv) = cells[depvar_col].as_number() else {
+            continue;
+        };
+        let wv = if let Some(wc) = pw_col {
+            match cells[wc].as_number() {
+                Some(w) if w > 0.0 => w,
+                _ => continue,
+            }
+        } else {
+            1.0
+        };
+        if let Some(sc) = strata_col {
+            if cells[sc].is_missing() {
+                continue;
+            }
+        }
+        if let Some(pc) = psu_col {
+            if cells[pc].is_missing() {
+                continue;
+            }
+        }
+        let mut xrow = Vec::with_capacity(p);
+        let mut ok = true;
+        for term in &terms {
+            if let Some(xv) = term.eval(cells) {
+                xrow.push(xv);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        xrow.push(1.0);
+        sample_mask[r] = true;
+        y_raw.push(yv);
+        x_raw.push(xrow);
+        w_raw.push(wv);
+        strat_keys.push(
+            strata_col
+                .map(|c| cell_key_string(&cells[c]))
+                .unwrap_or_else(|| "1".to_string()),
+        );
+        psu_keys.push(
+            psu_col
+                .map(|c| cell_key_string(&cells[c]))
+                .unwrap_or_else(|| r.to_string()),
+        );
+    }
+    let n = y_raw.len();
+    if n <= p {
+        return Err("insufficient observations for svy: regress".to_string());
+    }
+    let pop_size: f64 = w_raw.iter().sum();
+
+    // WLS via sqrt(w) scaling
+    let mut x_w = vec![vec![0.0; p]; n];
+    let mut y_w = vec![0.0; n];
+    for i in 0..n {
+        let sw = w_raw[i].sqrt();
+        y_w[i] = y_raw[i] * sw;
+        for j in 0..p {
+            x_w[i][j] = x_raw[i][j] * sw;
+        }
+    }
+    let (coefs, r_mat, rank) = solve_ols_qr(x_w, y_w);
+    let bread = compute_xtx_inv(&r_mat, p);
+
+    let y_mean_w: f64 = (0..n).map(|i| w_raw[i] * y_raw[i]).sum::<f64>() / pop_size;
+    let mut rss_w = 0.0;
+    let mut tss_w = 0.0;
+    let mut resids = vec![0.0; n];
+    for i in 0..n {
+        let yhat: f64 = (0..p).map(|j| x_raw[i][j] * coefs[j]).sum();
+        let e = y_raw[i] - yhat;
+        resids[i] = e;
+        rss_w += w_raw[i] * e * e;
+        tss_w += w_raw[i] * (y_raw[i] - y_mean_w).powi(2);
+    }
+    let r2 = if tss_w > 0.0 { 1.0 - rss_w / tss_w } else { 0.0 };
+
+    // Taylor-linearized stratified PSU variance
+    let mut strata_psus: HashMap<String, HashMap<String, Vec<f64>>> = HashMap::new();
+    for i in 0..n {
+        let psu_map = strata_psus.entry(strat_keys[i].clone()).or_default();
+        let z = psu_map
+            .entry(psu_keys[i].clone())
+            .or_insert_with(|| vec![0.0; p]);
+        let we = w_raw[i] * resids[i];
+        for j in 0..p {
+            z[j] += we * x_raw[i][j];
+        }
+    }
+    let n_strata = strata_psus.len();
+    let n_psu: usize = strata_psus.values().map(|m| m.len()).sum();
+    let df_r = n_psu.saturating_sub(n_strata).max(1);
+
+    let mut meat = vec![vec![0.0; p]; p];
+    for psu_map in strata_psus.values() {
+        let n_h = psu_map.len();
+        if n_h < 2 {
+            continue;
+        }
+        let mut z_bar = vec![0.0; p];
+        for z in psu_map.values() {
+            for j in 0..p {
+                z_bar[j] += z[j];
+            }
+        }
+        for v in &mut z_bar {
+            *v /= n_h as f64;
+        }
+        let mult = (n_h as f64) / ((n_h - 1) as f64);
+        for z in psu_map.values() {
+            for a in 0..p {
+                let da = z[a] - z_bar[a];
+                for b in 0..p {
+                    meat[a][b] += mult * da * (z[b] - z_bar[b]);
+                }
+            }
+        }
+    }
+    let vcov = sandwich_matrix(&bread, &meat, 1.0);
+    let ses = diag_sqrt(&vcov);
+
+    let df_m = rank.saturating_sub(1);
+    let f_stat = if df_m > 0 {
+        let r_ident: Vec<Vec<f64>> = (0..k)
+            .map(|i| {
+                let mut row = vec![0.0; p];
+                row[i] = 1.0;
+                row
+            })
+            .collect();
+        let q_zero = vec![0.0; k];
+        // Stata svy adjusted Wald F = (df_r - df_m + 1) / (df_r * df_m) * W
+        wald_stat(&coefs, &vcov, &r_ident, &q_zero).ok().map(|w| {
+            let num = (df_r as f64) - (df_m as f64) + 1.0;
+            if num > 0.0 {
+                w * num / ((df_r as f64) * (df_m as f64))
+            } else {
+                w / (df_m as f64)
+            }
+        })
+    } else {
+        None
+    };
+
+    let mut extra_e = HashMap::new();
+    extra_e.insert("N_strata".to_string(), Cell::Number(n_strata as f64));
+    extra_e.insert("N_psu".to_string(), Cell::Number(n_psu as f64));
+    extra_e.insert("N_pop".to_string(), Cell::Number(pop_size));
+    extra_e.insert("df_r".to_string(), Cell::Number(df_r as f64));
+
+    let fitted = FittedRegression {
+        kind: ModelKind::Ols,
+        depvar_col,
+        depvar_name,
+        term_names,
+        terms,
+        coefs,
+        ses,
+        vcov,
+        noconstant: false,
+        sample_mask,
+        n_obs: n,
+        df_m,
+        df_r,
+        df_a: None,
+        absvar: None,
+        mss: tss_w - rss_w,
+        rss: rss_w,
+        r2,
+        r2_a: r2,
+        rmse: (rss_w / pop_size).sqrt(),
+        f_stat,
+        ll: None,
+        ll_0: None,
+        chi2: None,
+        r2_p: None,
+        rank,
+        vce: VceMode::Robust,
+        n_clust: Some(n_psu),
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
+        extra_e,
+    };
+    Ok((fitted, n_strata, n_psu, pop_size))
+}
+
 fn fit_areg_inner(
     dataset: &Dataset,
     depvar: &str,
@@ -2022,7 +2648,7 @@ fn wald_stat(
     Ok(w.max(0.0))
 }
 
-fn cell_key_string(cell: &Cell) -> String {
+pub fn cell_key_string(cell: &Cell) -> String {
     match cell {
         Cell::Number(v) => format!("{v}"),
         Cell::String(s) => s.clone(),

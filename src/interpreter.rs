@@ -145,6 +145,13 @@ struct PostFileHandle {
     rows: Vec<Vec<Cell>>,
 }
 
+#[derive(Clone, Default)]
+struct SvyDesign {
+    psu: Option<String>,
+    strata: Option<String>,
+    pweight: Option<String>,
+}
+
 #[derive(Clone)]
 struct FactorModel {
     var_names: Vec<String>,
@@ -181,6 +188,7 @@ pub struct Interpreter {
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
     last_factor: Option<FactorModel>,
+    svy_design: Option<SvyDesign>,
     stored_estimates: HashMap<String, FittedRegression>,
     held_estimates: HashMap<String, Option<FittedRegression>>,
     postfiles: HashMap<String, PostFileHandle>,
@@ -247,6 +255,7 @@ impl Interpreter {
             se_coefs: None,
             last_regression: None,
             last_factor: None,
+            svy_design: None,
             stored_estimates: HashMap::new(),
             held_estimates: HashMap::new(),
             postfiles: HashMap::new(),
@@ -1112,6 +1121,18 @@ impl Interpreter {
             }
             "varsoc" => {
                 self.exec_varsoc(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "melogit" => {
+                self.exec_melogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "svyset" => {
+                self.exec_svyset(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "svy" | "svy:" => {
+                self.exec_svy(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xtlogit" => {
@@ -9229,6 +9250,7 @@ impl Interpreter {
             "bgodfrey" | "bgod" => return self.exec_estat_bgodfrey(&full_after, quiet),
             "durbinalt" | "durbina" | "durbin" => return self.exec_estat_durbina(&full_after, quiet),
             "gof" => return self.exec_estat_gof(quiet),
+            "icc" => return self.exec_estat_icc(quiet),
             other => return Err(format!("estat {other} is not implemented")),
         }
         let reg = self
@@ -16771,6 +16793,314 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_estat_icc(&mut self, quiet: bool) -> Result<(), String> {
+        let Some(Cell::Number(var_u)) = self.e_results.get("var_u").cloned() else {
+            return Err("estat icc requires a preceding melogit or mixed model".to_string());
+        };
+        let pi2_3 = std::f64::consts::PI * std::f64::consts::PI / 3.0;
+        let icc = var_u / (var_u + pi2_3);
+        if !quiet {
+            println!("Residual intraclass correlation");
+            println!("  ICC = {icc:.7}");
+        }
+        let mut r_map = HashMap::new();
+        r_map.insert("icc2".to_string(), Cell::Number(icc));
+        r_map.insert("icc".to_string(), Cell::Number(icc));
+        self.r_results = r_map;
+        Ok(())
+    }
+
+    fn exec_melogit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (fe_part, re_and_opts) = rest
+            .split_once("||")
+            .ok_or_else(|| "melogit requires random-effects equation: melogit y x || group:".to_string())?;
+        let (re_part, options) = split_comma(re_and_opts);
+        let group_var = re_part
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if group_var.is_empty() {
+            return Err("melogit requires a group variable before ':'".to_string());
+        }
+        let mut vce = VceMode::Oim;
+        let mut show_or = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "or" {
+                show_or = true;
+            } else if low == "robust" || low == "r" {
+                vce = VceMode::Robust;
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vt, vr) = split_word(inner.trim());
+                match vt.to_ascii_lowercase().as_str() {
+                    "oim" | "conventional" => vce = VceMode::Oim,
+                    "robust" | "r" => vce = VceMode::Robust,
+                    "cluster" | "cl" => vce = VceMode::Cluster(vr.trim().to_string()),
+                    other => return Err(format!("melogit vce({other}) is not implemented")),
+                }
+            } else if parse_paren_option(&opt, &["intpoints", "intmethod", "level", "covariance"]).is_some()
+                || low == "nolog"
+                || low == "nofvlabel"
+            {
+                // accepted
+            } else {
+                return Err(format!("melogit option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(fe_part.trim())?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err("melogit requires a dependent variable".to_string());
+        };
+        let (fitted, n_g, var_u, se_var_u) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            crate::regression::fit_melogit(ds, depvar, rhs_tokens, &group_var, &mask, vce)?
+        };
+        if !quiet {
+            println!(
+                "Mixed-effects logistic regression    Number of obs = {}, Groups = {}, LL = {:.4}",
+                fitted.n_obs,
+                n_g,
+                fitted.ll.unwrap_or(f64::NAN)
+            );
+            for (i, name) in fitted.term_names.iter().enumerate() {
+                let b = fitted.coefs[i];
+                let se = fitted.ses[i];
+                if show_or {
+                    println!("  {:14} | OR = {:10.6}  SE = {:10.6}", name, b.exp(), b.exp() * se);
+                } else {
+                    println!("  {:14} | {:10.6}  {:10.6}", name, b, se);
+                }
+            }
+            let c_idx = fitted.coefs.len() - 1;
+            println!("  {:14} | {:10.6}  {:10.6}", "_cons", fitted.coefs[c_idx], fitted.ses[c_idx]);
+            println!("  {group_var}: var(_cons) = {var_u:.6}  (SE = {se_var_u:.6})");
+        }
+        self.e_results = fitted.to_e_results();
+        self.e_results
+            .insert("cmd".to_string(), Cell::String("melogit".to_string()));
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_svyset(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let trimmed = rest.trim();
+        if trimmed.eq_ignore_ascii_case("clear") {
+            self.svy_design = None;
+            return Ok(());
+        }
+        let (main, options) = split_comma(trimmed);
+        let (main_no_w, weight_spec) = split_weight_clause(main)?;
+        let psu = split_names(&main_no_w)
+            .into_iter()
+            .next()
+            .filter(|s| !s.is_empty());
+        let pweight = weight_spec.map(|(_, w)| w);
+        let mut strata: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["strata", "strat", "str"]) {
+                strata = Some(inner.trim().to_string());
+            } else if parse_paren_option(&opt, &["singleunit", "fpc", "vce", "poststrata", "postweight"]).is_some() {
+                // accepted
+            } else {
+                return Err(format!("svyset option is not implemented: {opt}"));
+            }
+        }
+        if !quiet {
+            println!(
+                "Survey design set: psu = {}, strata = {}, pweight = {}",
+                psu.as_deref().unwrap_or("_n"),
+                strata.as_deref().unwrap_or("<one>"),
+                pweight.as_deref().unwrap_or("<none>")
+            );
+        }
+        self.svy_design = Some(SvyDesign { psu, strata, pweight });
+        Ok(())
+    }
+
+    fn exec_svy(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let design = self
+            .svy_design
+            .clone()
+            .ok_or_else(|| "data not set up for svy, use svyset".to_string())?;
+        let after_colon = rest
+            .split_once(':')
+            .map(|(_, rhs)| rhs)
+            .unwrap_or(rest)
+            .trim();
+        let (subcmd, subrest) = split_word(after_colon);
+        let low = subcmd.to_ascii_lowercase();
+        if matches!(low.as_str(), "regress" | "reg" | "regr" | "regre" | "regres") {
+            let (main, _opts) = split_comma(subrest);
+            let (varlist_str, qualifiers) = split_qualifiers(main)?;
+            let tokens = split_names(&varlist_str);
+            let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+                return Err("svy: regress requires a dependent variable".to_string());
+            };
+            let (fitted, n_strata, n_psu, pop_size) = {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mask = self.selected_mask(ds, &qualifiers)?;
+                crate::regression::fit_svy_regress(
+                    ds,
+                    depvar,
+                    rhs_tokens,
+                    &mask,
+                    design.psu.as_deref(),
+                    design.strata.as_deref(),
+                    design.pweight.as_deref(),
+                )?
+            };
+            if !quiet {
+                println!(
+                    "Survey: Linear regression   Strata = {n_strata}, PSUs = {n_psu}, Obs = {}, Pop = {pop_size:.0}, R2 = {:.4}",
+                    fitted.n_obs, fitted.r2
+                );
+                for (i, name) in fitted.term_names.iter().enumerate() {
+                    println!("  {:14} | {:11.7}  {:10.7}", name, fitted.coefs[i], fitted.ses[i]);
+                }
+                let ci = fitted.coefs.len() - 1;
+                println!("  {:14} | {:11.7}  {:10.7}", "_cons", fitted.coefs[ci], fitted.ses[ci]);
+            }
+            self.e_results = fitted.to_e_results();
+            self.e_results
+                .insert("prefix".to_string(), Cell::String("svy".to_string()));
+            self.b_coefs = Some(fitted.coef_map());
+            self.se_coefs = Some(fitted.se_map());
+            self.last_regression = Some(fitted);
+            Ok(())
+        } else if low == "mean" || low == "total" {
+            let (main, _opts) = split_comma(subrest);
+            let (varlist_str, qualifiers) = split_qualifiers(main)?;
+            let is_mean = low == "mean";
+            let (var_names, ests, ses, n_obs, n_strata, n_psu, pop_size) = {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let cols = expand_varlist_columns(ds, &varlist_str)?;
+                let mask = self.selected_mask(ds, &qualifiers)?;
+                let psu_col = match design.psu.as_deref() {
+                    Some(v) if v != "_n" => Some(ds.column_index(v)?),
+                    _ => None,
+                };
+                let strata_col = match design.strata.as_deref() {
+                    Some(v) => Some(ds.column_index(v)?),
+                    None => None,
+                };
+                let pw_col = match design.pweight.as_deref() {
+                    Some(v) => Some(ds.column_index(v)?),
+                    None => None,
+                };
+                let mut rows_idx = Vec::new();
+                let mut ws = Vec::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    if !cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
+                        continue;
+                    }
+                    let w = if let Some(wc) = pw_col {
+                        match ds.rows[r][wc].as_number() {
+                            Some(x) if x > 0.0 => x,
+                            _ => continue,
+                        }
+                    } else {
+                        1.0
+                    };
+                    rows_idx.push(r);
+                    ws.push(w);
+                }
+                let pop: f64 = ws.iter().sum();
+                let mut ests = Vec::with_capacity(cols.len());
+                let mut ses = Vec::with_capacity(cols.len());
+                let mut n_st = 1usize;
+                let mut n_p = rows_idx.len();
+                for &c in &cols {
+                    let tot: f64 = rows_idx
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &r)| ws[i] * ds.rows[r][c].as_number().unwrap())
+                        .sum();
+                    let est = if is_mean { tot / pop } else { tot };
+                    let mut strata_psus: HashMap<String, HashMap<String, f64>> = HashMap::new();
+                    for (i, &r) in rows_idx.iter().enumerate() {
+                        let sk = strata_col
+                            .map(|sc| crate::regression::cell_key_string(&ds.rows[r][sc]))
+                            .unwrap_or_else(|| "1".to_string());
+                        let pk = psu_col
+                            .map(|pc| crate::regression::cell_key_string(&ds.rows[r][pc]))
+                            .unwrap_or_else(|| r.to_string());
+                        let y = ds.rows[r][c].as_number().unwrap();
+                        let score = if is_mean {
+                            ws[i] * (y - est) / pop
+                        } else {
+                            ws[i] * y
+                        };
+                        *strata_psus.entry(sk).or_default().entry(pk).or_insert(0.0) += score;
+                    }
+                    n_st = strata_psus.len();
+                    n_p = strata_psus.values().map(|m| m.len()).sum();
+                    let mut var = 0.0;
+                    for pm in strata_psus.values() {
+                        let nh = pm.len();
+                        if nh < 2 {
+                            continue;
+                        }
+                        let zbar: f64 = pm.values().sum::<f64>() / (nh as f64);
+                        let mult = (nh as f64) / ((nh - 1) as f64);
+                        for &z in pm.values() {
+                            var += mult * (z - zbar).powi(2);
+                        }
+                    }
+                    ests.push(est);
+                    ses.push(var.max(0.0).sqrt());
+                }
+                let names: Vec<String> = cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
+                (names, ests, ses, rows_idx.len(), n_st, n_p, pop)
+            };
+            if !quiet {
+                println!(
+                    "Survey: {} estimation   Strata = {n_strata}, PSUs = {n_psu}, Obs = {n_obs}, Pop = {pop_size:.0}",
+                    if is_mean { "Mean" } else { "Total" }
+                );
+                for i in 0..var_names.len() {
+                    println!("  {:14} | {:12.6}  {:10.6}", var_names[i], ests[i], ses[i]);
+                }
+            }
+            let mut bmap = HashMap::new();
+            let mut semap = HashMap::new();
+            for i in 0..var_names.len() {
+                bmap.insert(var_names[i].clone(), ests[i]);
+                semap.insert(var_names[i].clone(), ses[i]);
+            }
+            self.b_coefs = Some(bmap);
+            self.se_coefs = Some(semap);
+            let mut e_map = HashMap::new();
+            e_map.insert("cmd".to_string(), Cell::String(low));
+            e_map.insert("prefix".to_string(), Cell::String("svy".to_string()));
+            e_map.insert("N".to_string(), Cell::Number(n_obs as f64));
+            e_map.insert("N_strata".to_string(), Cell::Number(n_strata as f64));
+            e_map.insert("N_psu".to_string(), Cell::Number(n_psu as f64));
+            e_map.insert("N_pop".to_string(), Cell::Number(pop_size));
+            self.e_results = e_map;
+            Ok(())
+        } else {
+            Err(format!("svy: {subcmd} is not implemented (supported: regress, mean, total)"))
+        }
+    }
+
     fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
         if let Some(Cell::String(cmd)) = self.e_results.get("cmd") {
             if cmd == "factor" {
@@ -24213,6 +24543,10 @@ fn is_builtin_command(cmd: &str) -> bool {
             | "factor"
             | "alpha"
             | "varsoc"
+            | "melogit"
+            | "svyset"
+            | "svy"
+            | "svy:"
             | "xtset"
     )
 }
