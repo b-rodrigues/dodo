@@ -1,6 +1,10 @@
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
+
+thread_local! {
+    static LAST_REGEX_CAPS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
 use std::path::Path;
 
 use dta::stata::missing_value::MissingValue;
@@ -1612,7 +1616,9 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             Some(Cell::Missing) => Ok(Cell::String(".".to_string())),
             Some(Cell::ExtendedMissing(m)) => Ok(Cell::String(m.to_string())),
             Some(Cell::Number(n)) => {
-                if n.fract() == 0.0 {
+                if let Some(Cell::String(fmt)) = values.get(1) {
+                    Ok(Cell::String(format_with_stata_fmt(*n, fmt)))
+                } else if n.fract() == 0.0 {
                     Ok(Cell::String(format!("{n:.0}")))
                 } else {
                     Ok(Cell::String(format!("{n}")))
@@ -1620,6 +1626,52 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             Some(Cell::String(s)) => Ok(Cell::String(s.clone())),
         },
+        "regexm" | "ustrregexm" => {
+            if values.len() < 2 {
+                return Err(format!("{name}() requires 2 arguments"));
+            }
+            let s = string_arg(&values, 0)?;
+            let pat = string_arg(&values, 1)?;
+            let re = regex::Regex::new(pat)
+                .map_err(|e| format!("{name}(): invalid regular expression '{pat}': {e}"))?;
+            if let Some(caps) = re.captures(s) {
+                let captured: Vec<String> = (0..caps.len())
+                    .map(|i| caps.get(i).map(|m| m.as_str().to_string()).unwrap_or_default())
+                    .collect();
+                LAST_REGEX_CAPS.with(|c| *c.borrow_mut() = captured);
+                Ok(Cell::Number(1.0))
+            } else {
+                LAST_REGEX_CAPS.with(|c| c.borrow_mut().clear());
+                Ok(Cell::Number(0.0))
+            }
+        }
+        "regexs" | "ustrregexs" => {
+            let idx = numeric_arg(&values, 0)?.unwrap_or(0.0) as usize;
+            let val = LAST_REGEX_CAPS.with(|c| c.borrow().get(idx).cloned().unwrap_or_default());
+            Ok(Cell::String(val))
+        }
+        "regexr" | "ustrregexrf" => {
+            if values.len() < 3 {
+                return Err(format!("{name}() requires 3 arguments"));
+            }
+            let s = string_arg(&values, 0)?;
+            let pat = string_arg(&values, 1)?;
+            let rep = string_arg(&values, 2)?;
+            let re = regex::Regex::new(pat)
+                .map_err(|e| format!("{name}(): invalid regular expression '{pat}': {e}"))?;
+            Ok(Cell::String(re.replace(s, rep).into_owned()))
+        }
+        "ustrregexra" => {
+            if values.len() < 3 {
+                return Err("ustrregexra() requires 3 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let pat = string_arg(&values, 1)?;
+            let rep = string_arg(&values, 2)?;
+            let re = regex::Regex::new(pat)
+                .map_err(|e| format!("ustrregexra(): invalid regular expression '{pat}': {e}"))?;
+            Ok(Cell::String(re.replace_all(s, rep).into_owned()))
+        }
         "runiform" | "uniform" => {
             let u = next_uniform(env.rng_state);
             if values.is_empty() {
@@ -1698,6 +1750,7 @@ fn string_arg(values: &[Cell], index: usize) -> Result<&str, String> {
     };
     match value {
         Cell::String(s) => Ok(s.as_str()),
+        Cell::Missing => Ok(""),
         _ => Err("expected string argument".to_string()),
     }
 }
@@ -1803,6 +1856,67 @@ fn canonicalize_est_term(term: &str) -> Vec<String> {
         .collect();
     parts.sort();
     parts
+}
+
+pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
+    let f = fmt.trim();
+    let body = f.strip_prefix('%').unwrap_or(f);
+    let body = body.strip_prefix('-').unwrap_or(body);
+    let body = body.strip_prefix('0').unwrap_or(body);
+    let commas = body.ends_with('c') || body.ends_with('C');
+    let body = if commas { &body[..body.len() - 1] } else { body };
+    let spec = body.chars().last().unwrap_or('g').to_ascii_lowercase();
+    let num_part = if !body.is_empty() && body.chars().last().unwrap().is_ascii_alphabetic() {
+        &body[..body.len() - 1]
+    } else {
+        body
+    };
+    let decimals: usize = num_part
+        .split_once('.')
+        .and_then(|(_, d)| d.parse::<usize>().ok())
+        .unwrap_or(0);
+
+    let raw = match spec {
+        'f' => format!("{val:.decimals$}"),
+        'e' => format!("{val:.decimals$e}"),
+        _ => {
+            // 'g': format with up to `decimals` significant/fractional digits cleanly
+            if decimals == 0 {
+                format!("{:.0}", val.round())
+            } else {
+                let s = format!("{val:.decimals$}");
+                if s.contains('.') {
+                    s.trim_end_matches('0').trim_end_matches('.').to_string()
+                } else {
+                    s
+                }
+            }
+        }
+    };
+    if !commas {
+        return raw;
+    }
+    let (sign, rest) = if let Some(r) = raw.strip_prefix('-') {
+        ("-", r)
+    } else {
+        ("", raw.as_str())
+    };
+    let (int_part, frac_part) = match rest.split_once('.') {
+        Some((i, fr)) => (i, Some(fr)),
+        None => (rest, None),
+    };
+    let mut with_commas = String::with_capacity(int_part.len() + int_part.len() / 3);
+    let len = int_part.len();
+    for (idx, ch) in int_part.chars().enumerate() {
+        if idx > 0 && (len - idx).is_multiple_of(3) {
+            with_commas.push(',');
+        }
+        with_commas.push(ch);
+    }
+    match frac_part {
+        Some(fr) => format!("{sign}{with_commas}.{fr}"),
+        None => format!("{sign}{with_commas}"),
+    }
 }
 
 #[cfg(test)]

@@ -645,7 +645,7 @@ impl Interpreter {
                 self.exec_xtile(rest)?;
                 Ok(Flow::Normal)
             }
-            "levelsof" => {
+            "levelsof" | "levels" => {
                 self.exec_levelsof(rest, quiet)?;
                 Ok(Flow::Normal)
             }
@@ -927,6 +927,14 @@ impl Interpreter {
             }
             "export" => {
                 self.exec_export(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "outsheet" => {
+                self.exec_outsheet(rest)?;
+                Ok(Flow::Normal)
+            }
+            "filefilter" => {
+                self.exec_filefilter(rest)?;
                 Ok(Flow::Normal)
             }
             "clonevar" => {
@@ -1684,6 +1692,14 @@ impl Interpreter {
                 self.exec_order(rest)?;
                 Ok(Flow::Normal)
             }
+            "move" => {
+                let parts = split_names(rest.trim());
+                if parts.len() != 2 {
+                    return Err("move requires exactly two variable names".to_string());
+                }
+                self.exec_order(&format!("{}, before({})", parts[0], parts[1]))?;
+                Ok(Flow::Normal)
+            }
             "compress" => {
                 if !rest.trim().is_empty() {
                     return Err(format!(
@@ -1704,23 +1720,63 @@ impl Interpreter {
             }
             "notes" | "note" | "notes:" | "note:" => Ok(Flow::Normal),
             "histogram" | "hist" => {
-                self.exec_histogram(rest, quiet)?;
+                if let Err(err) = self.exec_histogram(rest, quiet) {
+                    if self.options.allow_gui_noop {
+                        if !quiet {
+                            println!("[dodo] skipping GUI/graph command: {command}");
+                        }
+                    } else {
+                        return Err(err);
+                    }
+                }
                 Ok(Flow::Normal)
             }
             "scatter" | "sc" => {
-                self.exec_twoway(&format!("scatter {rest}"), quiet)?;
+                if let Err(err) = self.exec_twoway(&format!("scatter {rest}"), quiet) {
+                    if self.options.allow_gui_noop {
+                        if !quiet {
+                            println!("[dodo] skipping GUI/graph command: {command}");
+                        }
+                    } else {
+                        return Err(err);
+                    }
+                }
                 Ok(Flow::Normal)
             }
             "line" => {
-                self.exec_twoway(&format!("line {rest}"), quiet)?;
+                if let Err(err) = self.exec_twoway(&format!("line {rest}"), quiet) {
+                    if self.options.allow_gui_noop {
+                        if !quiet {
+                            println!("[dodo] skipping GUI/graph command: {command}");
+                        }
+                    } else {
+                        return Err(err);
+                    }
+                }
                 Ok(Flow::Normal)
             }
             "tsline" => {
-                self.exec_tsline(rest, quiet)?;
+                if let Err(err) = self.exec_tsline(rest, quiet) {
+                    if self.options.allow_gui_noop {
+                        if !quiet {
+                            println!("[dodo] skipping GUI/graph command: {command}");
+                        }
+                    } else {
+                        return Err(err);
+                    }
+                }
                 Ok(Flow::Normal)
             }
             "twoway" | "tw" => {
-                self.exec_twoway(rest, quiet)?;
+                if let Err(err) = self.exec_twoway(rest, quiet) {
+                    if self.options.allow_gui_noop {
+                        if !quiet {
+                            println!("[dodo] skipping GUI/graph command: {command}");
+                        }
+                    } else {
+                        return Err(err);
+                    }
+                }
                 Ok(Flow::Normal)
             }
             "graph" | "gr" => {
@@ -3513,16 +3569,40 @@ impl Interpreter {
             }
         }
 
-        let (arg_main_no_using, using_clause) = if allow_using {
-            split_optional_using(arg_main)
+        let (arg_main_no_using, using_clause): (String, Option<String>) = if allow_using {
+            let (before, u_opt) = split_optional_using(arg_main);
+            if let Some(u_raw) = u_opt {
+                let ut = u_raw.trim();
+                let (fname, trailing) = if let Some(rest_q) = ut.strip_prefix('"') {
+                    if let Some(end_q) = rest_q.find('"') {
+                        (&rest_q[..end_q], rest_q[end_q + 1..].trim())
+                    } else {
+                        (strip_quotes(ut), "")
+                    }
+                } else {
+                    let (f, r) = split_word(ut);
+                    (f, r.trim())
+                };
+                let combined = if trailing.is_empty() {
+                    before.trim().to_string()
+                } else if before.trim().is_empty() {
+                    trailing.to_string()
+                } else {
+                    format!("{} {}", before.trim(), trailing)
+                };
+                (combined, Some(fname.to_string()))
+            } else {
+                (before.trim().to_string(), None)
+            }
         } else {
-            (arg_main.trim(), None)
+            (arg_main.trim().to_string(), None)
         };
         if require_using && using_clause.is_none() {
             return Err("using required".to_string());
         }
         if allow_using {
             let uval = using_clause
+                .as_deref()
                 .map(|u| {
                     let unq = strip_quotes(u);
                     if using_no_keyword {
@@ -3538,7 +3618,7 @@ impl Interpreter {
         }
 
         let (arg_body, qualifiers) = if allow_if || allow_in {
-            split_qualifiers(arg_main_no_using)?
+            split_qualifiers(&arg_main_no_using)?
         } else {
             (arg_main_no_using.trim().to_string(), Qualifiers::default())
         };
@@ -4003,12 +4083,48 @@ impl Interpreter {
         let row_count = dataset.row_count();
         let mut values = Vec::with_capacity(row_count);
 
-        for (row, &assign) in mask.iter().enumerate() {
-            if assign {
-                let env = self.row_env(dataset, row);
-                values.push(evaluate(&expression, &env)?);
+        let trimmed_expr = expression.trim();
+        let running_sum_inner = if let Some(rest_s) = trimmed_expr
+            .strip_prefix("sum(")
+            .or_else(|| trimmed_expr.strip_prefix("SUM("))
+        {
+            rest_s.strip_suffix(')').map(str::trim)
+        } else {
+            None
+        };
+
+        if let Some(inner_expr) = running_sum_inner {
+            let mut acc = 0.0_f64;
+            for (row, &assign) in mask.iter().enumerate() {
+                if assign {
+                    let env = self.row_env(dataset, row);
+                    if let Some(v) = evaluate(inner_expr, &env)?.as_number() {
+                        acc += v;
+                    }
+                    values.push(Cell::Number(acc));
+                } else {
+                    values.push(Cell::Missing);
+                }
+            }
+        } else {
+            let sync_regex_cond = if expression.to_ascii_lowercase().contains("regexs") {
+                qualifiers
+                    .condition
+                    .as_deref()
+                    .filter(|c| c.to_ascii_lowercase().contains("regexm"))
             } else {
-                values.push(Cell::Missing);
+                None
+            };
+            for (row, &assign) in mask.iter().enumerate() {
+                if assign {
+                    let env = self.row_env(dataset, row);
+                    if let Some(cond) = sync_regex_cond {
+                        let _ = evaluate(cond, &env);
+                    }
+                    values.push(evaluate(&expression, &env)?);
+                } else {
+                    values.push(Cell::Missing);
+                }
             }
         }
         if type_name.is_none() && values.iter().any(|c| matches!(c, Cell::String(_))) {
@@ -4093,9 +4209,20 @@ impl Interpreter {
             // Stata evaluates `replace` sequentially observation-by-observation
             // so recursive lag/carry-forward expressions like `replace x = x[_n-1] if year > 1`
             // observe the updated values from earlier rows.
+            let sync_regex_cond = if expression.to_ascii_lowercase().contains("regexs") {
+                qualifiers
+                    .condition
+                    .as_deref()
+                    .filter(|c| c.to_ascii_lowercase().contains("regexm"))
+            } else {
+                None
+            };
             for (row, &should_replace) in mask.iter().enumerate() {
                 if should_replace {
                     let env = self.row_env(&dataset, row);
+                    if let Some(cond) = sync_regex_cond {
+                        let _ = evaluate(cond, &env);
+                    }
                     let value = evaluate(&expression, &env)?;
                     if let (VariableType::FixedString(w), Cell::String(s)) = (storage_type, &value) {
                         if s.len() > usize::from(w) {
@@ -6097,12 +6224,15 @@ impl Interpreter {
     fn exec_merge(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let (merge_type_raw, after_type) = split_word(main.trim());
-        let merge_type = merge_type_raw.to_ascii_lowercase();
-        if !matches!(merge_type.as_str(), "1:1" | "m:1" | "1:m") {
-            return Err(format!("merge type '{merge_type_raw}' is not supported (use 1:1, m:1, or 1:m)"));
-        }
+        let (mut merge_type, is_legacy_merge, keys_and_using) =
+            match merge_type_raw.to_ascii_lowercase().as_str() {
+                "1:1" | "m:1" | "1:m" => {
+                    (merge_type_raw.to_ascii_lowercase(), false, after_type.trim())
+                }
+                _ => ("1:1".to_string(), true, main.trim()),
+            };
 
-        let (keys_str, using_file_raw) = split_using_clause(after_type.trim())?;
+        let (keys_str, using_file_raw) = split_using_clause(keys_and_using)?;
         let key_names = split_names(&keys_str);
         if key_names.is_empty() {
             return Err("merge requires key variable(s) before 'using'".to_string());
@@ -6127,7 +6257,19 @@ impl Interpreter {
                 noreport = true;
             } else if opt.eq_ignore_ascii_case("nolabel") {
                 nolabel = true;
-            } else if opt.eq_ignore_ascii_case("nonotes") || opt.eq_ignore_ascii_case("sorted") {
+            } else if opt.eq_ignore_ascii_case("uniqusing") {
+                if is_legacy_merge {
+                    merge_type = "m:1".to_string();
+                }
+            } else if opt.eq_ignore_ascii_case("uniqmaster") {
+                if is_legacy_merge {
+                    merge_type = "1:m".to_string();
+                }
+            } else if opt.eq_ignore_ascii_case("nonotes")
+                || opt.eq_ignore_ascii_case("sorted")
+                || opt.eq_ignore_ascii_case("sort")
+                || opt.eq_ignore_ascii_case("unique")
+            {
                 // accepted compatibility options
             } else if opt.eq_ignore_ascii_case("update") {
                 update = true;
@@ -17958,6 +18100,255 @@ impl Interpreter {
         }
     }
 
+    fn exec_outsheet(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut replace = false;
+        let mut nonames = false;
+        let mut noquote = false;
+        let mut nolabel = false;
+        let mut delim = "\t".to_string();
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "replace" {
+                replace = true;
+            } else if low == "nonames" || low == "non" {
+                nonames = true;
+            } else if low == "noquote" || low == "noq" {
+                noquote = true;
+            } else if low == "nolabel" || low == "nol" {
+                nolabel = true;
+            } else if low == "comma" || low == "c" {
+                delim = ",".to_string();
+            } else if let Some(inner) = parse_paren_option(&opt, &["delimiter", "delim", "d"]) {
+                delim = strip_quotes(inner.trim()).to_string();
+            }
+        }
+        // Extract `using filename` from anywhere in `main`
+        let (before_using, after_using) = main
+            .split_once(" using ")
+            .or_else(|| main.strip_prefix("using ").map(|r| ("", r)))
+            .ok_or_else(|| "outsheet requires `using filename`".to_string())?;
+        // Split filename from any trailing if/in after `using`
+        let after_trim = after_using.trim();
+        let (raw_fname, trailing_qual) = if let Some(rest_q) = after_trim.strip_prefix('"') {
+            if let Some(end_q) = rest_q.find('"') {
+                (&rest_q[..end_q], rest_q[end_q + 1..].trim())
+            } else {
+                (strip_quotes(after_trim), "")
+            }
+        } else {
+            let (f, r) = split_word(after_trim);
+            (f, r.trim())
+        };
+        let combined_main = if trailing_qual.is_empty() {
+            before_using.trim().to_string()
+        } else {
+            format!("{} {}", before_using.trim(), trailing_qual)
+        };
+        let (varlist_str, qualifiers) = split_qualifiers(&combined_main)?;
+        let path = self.resolve_path(raw_fname)?;
+        if path.exists() && !replace {
+            return Err(format!(
+                "file {} already exists; specify replace",
+                path.display()
+            ));
+        }
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let cols = if varlist_str.trim().is_empty() {
+            (0..ds.variables.len()).collect::<Vec<_>>()
+        } else {
+            expand_varlist_columns(ds, &varlist_str)?
+        };
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let mut out = String::new();
+        if !nonames {
+            let hdr: Vec<&str> = cols.iter().map(|&c| ds.variables[c].name.as_str()).collect();
+            out.push_str(&hdr.join(&delim));
+            out.push('\n');
+        }
+        for (r, &sel) in mask.iter().enumerate() {
+            if !sel {
+                continue;
+            }
+            let mut fields = Vec::with_capacity(cols.len());
+            for &c in &cols {
+                let cell = &ds.rows[r][c];
+                let s = match cell {
+                    Cell::String(st) => {
+                        if noquote {
+                            st.clone()
+                        } else {
+                            format!("\"{}\"", st.replace('"', "\"\""))
+                        }
+                    }
+                    Cell::Number(v) => {
+                        if !nolabel {
+                            let lbl_name = &ds.variables[c].value_label;
+                            if !lbl_name.is_empty() {
+                                if let Some(lbl_set) =
+                                    ds.value_labels.iter().find(|s| s.name() == *lbl_name)
+                                {
+                                    if (v - v.round()).abs() < 1e-12 {
+                                        if let Some(entry) = lbl_set
+                                            .entries()
+                                            .iter()
+                                            .find(|e| e.value() == v.round() as i32)
+                                        {
+                                            let txt = entry.label();
+                                            fields.push(if noquote {
+                                                txt.to_string()
+                                            } else {
+                                                format!("\"{}\"", txt.replace('"', "\"\""))
+                                            });
+                                            continue;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        format_stata_number(*v)
+                    }
+                    Cell::Missing | Cell::ExtendedMissing(_) => String::new(),
+                };
+                fields.push(s);
+            }
+            out.push_str(&fields.join(&delim));
+            out.push('\n');
+        }
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = fs::create_dir_all(parent);
+            }
+        }
+        fs::write(&path, out).map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        Ok(())
+    }
+
+    fn exec_filefilter(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut from_pat: Option<String> = None;
+        let mut to_pat: Option<String> = None;
+        let mut replace = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("replace") {
+                replace = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["from", "f"]) {
+                from_pat = Some(strip_quotes(inner.trim()).to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["to", "t"]) {
+                to_pat = Some(strip_quotes(inner.trim()).to_string());
+            }
+        }
+        let from_raw = from_pat.ok_or_else(|| "filefilter requires from()".to_string())?;
+        let to_raw = to_pat.ok_or_else(|| "filefilter requires to()".to_string())?;
+
+        // Parse two file arguments (possibly quoted)
+        let mut files = Vec::new();
+        let mut chars = main.trim().chars().peekable();
+        while let Some(&ch) = chars.peek() {
+            if ch.is_whitespace() {
+                chars.next();
+                continue;
+            }
+            if ch == '"' {
+                chars.next();
+                let mut s = String::new();
+                for c in chars.by_ref() {
+                    if c == '"' {
+                        break;
+                    }
+                    s.push(c);
+                }
+                files.push(s);
+            } else {
+                let mut s = String::new();
+                while let Some(&c) = chars.peek() {
+                    if c.is_whitespace() {
+                        break;
+                    }
+                    s.push(c);
+                    chars.next();
+                }
+                files.push(s);
+            }
+        }
+        if files.len() < 2 {
+            return Err("filefilter requires oldfile and newfile".to_string());
+        }
+        let src_path = self.resolve_path(&files[0])?;
+        let dst_path = self.resolve_path(&files[1])?;
+        if dst_path.exists() && !replace {
+            return Err(format!(
+                "file {} already exists; specify replace",
+                dst_path.display()
+            ));
+        }
+
+        let decode_ff = |raw: &str| -> String {
+            let mut out = String::new();
+            let bytes = raw.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    let rem = &raw[i + 1..];
+                    if rem.starts_with("BS") {
+                        out.push('\\');
+                        i += 3;
+                        continue;
+                    } else if rem.starts_with("LQ") {
+                        out.push('`');
+                        i += 3;
+                        continue;
+                    } else if rem.starts_with("RQ") {
+                        out.push('\'');
+                        i += 3;
+                        continue;
+                    } else if rem.starts_with('n') || rem.starts_with('U') {
+                        out.push('\n');
+                        i += 2;
+                        continue;
+                    } else if rem.starts_with('r') || rem.starts_with('M') {
+                        out.push('\r');
+                        i += 2;
+                        continue;
+                    } else if rem.starts_with('W') {
+                        out.push_str("\r\n");
+                        i += 2;
+                        continue;
+                    } else if rem.starts_with('t') {
+                        out.push('\t');
+                        i += 2;
+                        continue;
+                    } else if rem.starts_with('Q') {
+                        out.push('"');
+                        i += 2;
+                        continue;
+                    }
+                }
+                let ch = raw[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+            out
+        };
+
+        let from_str = decode_ff(&from_raw);
+        let to_str = decode_ff(&to_raw);
+        let content = fs::read_to_string(&src_path)
+            .map_err(|e| format!("filefilter: could not read {}: {e}", src_path.display()))?;
+        let replaced = content.replace(&from_str, &to_str);
+        if let Some(parent) = dst_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = fs::create_dir_all(parent);
+            }
+        }
+        fs::write(&dst_path, replaced)
+            .map_err(|e| format!("filefilter: could not write {}: {e}", dst_path.display()))?;
+        Ok(())
+    }
+
     fn exec_svyset(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let trimmed = rest.trim();
         if trimmed.eq_ignore_ascii_case("clear") {
@@ -18956,11 +19347,24 @@ impl Interpreter {
                 return Err(format!("describe option is not implemented: {opt}"));
             }
         }
-        let names = split_names(main.trim());
-        let dataset = self
-            .dataset
-            .as_ref()
-            .ok_or_else(|| "no data in memory".to_string())?;
+        let (using_main, using_opt) = split_optional_using(main);
+        let temp_using_ds: Option<Dataset> = if let Some(u_raw) = using_opt {
+            let mut path = self.resolve_path(strip_quotes(u_raw.trim()))?;
+            if path.extension().is_none() {
+                path.set_extension("dta");
+            }
+            Some(Dataset::from_dta(&path)?)
+        } else {
+            None
+        };
+        let names = split_names(using_main.trim());
+        let dataset = match temp_using_ds.as_ref() {
+            Some(ds) => ds,
+            None => self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?,
+        };
         let indices: Vec<usize> = if names.is_empty() {
             (0..dataset.variables.len()).collect()
         } else {
@@ -19361,11 +19765,19 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let mut replace = false;
         let mut gen_vars: Option<Vec<String>> = None;
+        let mut fmt_opt: Option<String> = None;
+        let mut use_display_fmt = false;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("replace") {
                 replace = true;
             } else if opt.eq_ignore_ascii_case("force") {
                 // accepted
+            } else if opt.eq_ignore_ascii_case("usedisplayformat")
+                || opt.eq_ignore_ascii_case("usedisplayf")
+            {
+                use_display_fmt = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["format", "fmt", "f"]) {
+                fmt_opt = Some(strip_quotes(inner.trim()).to_string());
             } else if let Some(inner) = parse_paren_option(
                 &opt,
                 &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
@@ -19395,10 +19807,20 @@ impl Interpreter {
 
         let mut converted: Vec<(usize, Option<String>, u16, Vec<Cell>)> = Vec::new();
         for (pos, &col) in indices.iter().enumerate() {
+            let eff_fmt = fmt_opt.as_deref().or_else(|| {
+                if use_display_fmt {
+                    Some(dataset.variables[col].format.as_str())
+                } else {
+                    None
+                }
+            });
             let mut max_len = 1usize;
             let mut vals = Vec::with_capacity(dataset.row_count());
             for row in &dataset.rows {
-                let s = format_cell_for_display(&row[col]);
+                let s = match (&row[col], eff_fmt) {
+                    (Cell::Number(v), Some(f)) => crate::expression::format_with_stata_fmt(*v, f),
+                    _ => format_cell_for_display(&row[col]),
+                };
                 max_len = max_len.max(s.len());
                 vals.push(Cell::String(s));
             }
@@ -22344,9 +22766,18 @@ impl Interpreter {
                         dataset.rows.len()
                     ));
                 }
-                let width = dataset.variables.len();
+                let blank_row: Vec<Cell> = dataset
+                    .variables
+                    .iter()
+                    .map(|v| match v.storage_type {
+                        VariableType::FixedString(_) | VariableType::LongString => {
+                            Cell::String(String::new())
+                        }
+                        _ => Cell::Missing,
+                    })
+                    .collect();
                 while dataset.rows.len() < target {
-                    dataset.rows.push(vec![Cell::Missing; width]);
+                    dataset.rows.push(blank_row.clone());
                 }
                 Ok(())
             }
@@ -22493,11 +22924,10 @@ impl Interpreter {
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?;
         let (main, options) = split_comma(rest);
-        if !options.trim().is_empty() {
-            return Err(format!(
-                "sort options are not implemented: {}",
-                options.trim()
-            ));
+        for opt in split_option_tokens(options) {
+            if !opt.eq_ignore_ascii_case("stable") {
+                return Err(format!("sort options are not implemented: {opt}"));
+            }
         }
         let names = split_names(main);
         if names.is_empty() {
@@ -22564,6 +22994,48 @@ impl Interpreter {
                     if !order.contains(&index) {
                         order.push(index);
                     }
+                }
+            } else if let Some(target_var) =
+                parse_paren_option(options.trim(), &["before", "b", "be", "bef", "befo", "befor"])
+            {
+                let target_idx = dataset.column_index(target_var.trim())?;
+                let mut unique = Vec::new();
+                for index in listed {
+                    if !unique.contains(&index) {
+                        unique.push(index);
+                    }
+                }
+                let mut inserted = false;
+                for idx in remaining {
+                    if idx == target_idx && !inserted {
+                        order.extend(unique.iter().copied());
+                        inserted = true;
+                    }
+                    order.push(idx);
+                }
+                if !inserted {
+                    order.extend(unique);
+                }
+            } else if let Some(target_var) =
+                parse_paren_option(options.trim(), &["after", "a", "af", "aft", "afte"])
+            {
+                let target_idx = dataset.column_index(target_var.trim())?;
+                let mut unique = Vec::new();
+                for index in listed {
+                    if !unique.contains(&index) {
+                        unique.push(index);
+                    }
+                }
+                let mut inserted = false;
+                for idx in remaining {
+                    order.push(idx);
+                    if idx == target_idx && !inserted {
+                        order.extend(unique.iter().copied());
+                        inserted = true;
+                    }
+                }
+                if !inserted {
+                    order.extend(unique);
                 }
             } else {
                 return Err(format!("order option is not implemented: {}", options.trim()));
