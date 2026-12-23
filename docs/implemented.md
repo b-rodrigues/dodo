@@ -46,7 +46,7 @@ clean-room specifications, see `docs/specs/`.
 | `isid` | `isid varlist [, sort missok]` | Verifies unique non-missing ID keys (optionally sorting) | [utility-commands.md](specs/utility-commands.md) |
 | `mvencode` / `mvdecode` | `mvencode varlist, mv(...) [override]`, `mvdecode varlist, mv(...)` | Converts between `.`/`.a`–`.z` missing values and numeric sentinel codes | [utility-commands.md](specs/utility-commands.md) |
 | `label` | `label variable`, `label define`, `label values`, `label drop`, `label data` | Round-trips variable labels and value label sets through `.dta` | — |
-| `set` | `set obs #`, `set more off\|on` | Expands observations (fills with missing); rejects unsupported settings | — |
+| `set` | `set obs #`, `set seed #`, `set more off\|on` | Expands observations, seeds PRNG, rejects unsupported settings | — |
 
 ## 3. Summary, statistics, and estimation
 
@@ -61,6 +61,8 @@ clean-room specifications, see `docs/specs/`.
 | `correlate` / `pwcorr` | `cor`, `corr`, `pwcorr` | Listwise (`correlate`) and pairwise (`pwcorr`) Pearson correlations `[if] [in]`; stores `r(N)`, `r(rho)` | [correlate.md](specs/correlate.md) |
 | `regress` | `reg`, `regr`, `regre`, `regres` | OLS via Householder QR; factor/interaction terms (`i.var`, `c.a#c.b`, `c.a#i.b`, `c.a##i.b`), `if`/`in`, `noconstant`, `vce(robust)`/`robust` (HC1), `vce(cluster var)`/`cluster(var)` (CR1); stores `e(N)`, `e(N_clust)`, `e(mss)`, `e(df_m)`, `e(rss)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(F)`, `e(rmse)`, `e(rank)`, `e(vce)`, `e(vcetype)`, `e(clustvar)`, `e(cmd)`, `e(depvar)`, `e(model)`, `e(sample)` | [regress.md](specs/regress.md) |
 | `predict` | `predict [type] newvar [if] [in] [, xb residuals]` | Postestimation after `regress`: fitted values (`xb`, default) and `residuals` (`resid`, `r`); honors `if e(sample)` | [regress.md](specs/regress.md) |
+| `ttest` | `ttest var == #`, `ttest var, by(grp) [unequal\|welch]` | One-sample and two-sample equal/Welch t-tests; stores `r(N_1)`, `r(N_2)`, `r(mu_1)`, `r(mu_2)`, `r(sd_1)`, `r(sd_2)`, `r(se)`, `r(t)`, `r(df_t)` | [ttest-tabstat-rng.md](specs/ttest-tabstat-rng.md) |
+| `tabstat` | `tabstat varlist [if] [in] [, statistics() by()]` | Summary statistics table (`n`/`count`, `mean`, `sd`, `variance`, `min`, `max`, `sum`, `median`/`p50`, `p10`/`p25`/`p75`/`p90`) | [ttest-tabstat-rng.md](specs/ttest-tabstat-rng.md) |
 
 ## 4. Programming, control flow, and output
 
@@ -88,7 +90,7 @@ clean-room specifications, see `docs/specs/`.
 
 - **Operators (`[U] 13.2.5` precedence):** `!`/`~`, `^`, unary `-`/`+`, `/` and `*` (including string duplication `"a" * 3`), `-` and `+` (including string concatenation), relational (`!=`/`~=`, `>`, `<`, `<=`, `>=`, `==` with Stata missing ordering `finite < . < .a < ... < .z`), `&`, `|` (missing values are truthy per `[U] 13.2.4`).
 - **System variables & accessors:** `_n`, `_N`, `_rc`, `_b[term]`, `_se[term]`, variable subscripts `var[expr]`, `c(username)`, `c(pwd)`, `c(stata_version)`, `c(version)`, `c(os)`, `r(name)`, `e(name)`, `e(sample)`.
-- **Functions:** `cond()`, `missing()`, `inlist()`, `inrange()`, `ln()`/`log()`, `log10()`, `exp()`, `sqrt()`, `abs()`, `floor()`, `ceil()`, `round()`, `int()`, `mod()`, `sign()`, `min()`, `max()` (missing-ignoring per Stata), `strlen()`, `strlower()`, `strupper()`, `strtrim()`, `strltrim()`, `strrtrim()`, `stritrim()`, `substr()`, `strpos()`, `subinstr()`, `real()`, `string()`.
+- **Functions:** `cond()`, `missing()`, `inlist()`, `inrange()`, `ln()`/`log()`, `log10()`, `exp()`, `sqrt()`, `abs()`, `floor()`, `ceil()`, `round()`, `int()`, `mod()`, `sign()`, `min()`, `max()` (missing-ignoring per Stata), `runiform()`, `rnormal()`, `strlen()`, `strlower()`, `strupper()`, `strtrim()`, `strltrim()`, `strrtrim()`, `stritrim()`, `substr()`, `strpos()`, `subinstr()`, `real()`, `string()`.
 
 ## 6. Currently accepted as no-op stubs
 

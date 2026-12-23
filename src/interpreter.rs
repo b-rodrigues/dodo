@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -112,6 +113,7 @@ pub struct Interpreter {
     programs: HashMap<String, UserProgram>,
     staged_return: Option<HashMap<String, Cell>>,
     open_logs: HashMap<String, PathBuf>,
+    rng_state: RefCell<u64>,
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
@@ -148,6 +150,7 @@ impl Interpreter {
             programs: HashMap::new(),
             staged_return: None,
             open_logs: HashMap::new(),
+            rng_state: RefCell::new(123456789),
             b_coefs: None,
             se_coefs: None,
             last_regression: None,
@@ -692,6 +695,14 @@ impl Interpreter {
                 self.exec_predict(rest)?;
                 Ok(Flow::Normal)
             }
+            "ttest" => {
+                self.exec_ttest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "tabstat" => {
+                self.exec_tabstat(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "label" => {
                 self.exec_label(rest)?;
                 Ok(Flow::Normal)
@@ -898,6 +909,7 @@ impl Interpreter {
             )
             .with_scalars(&self.scalars)
             .with_est_coefs(self.b_coefs.as_ref(), self.se_coefs.as_ref())
+            .with_rng(&self.rng_state)
             .with_rc(self.last_rc)
             .with_versions(self.options.stata_version.as_f64(), self.active_version)
     }
@@ -1205,6 +1217,7 @@ impl Interpreter {
             )
             .with_scalars(&self.scalars)
             .with_est_coefs(self.b_coefs.as_ref(), self.se_coefs.as_ref())
+            .with_rng(&self.rng_state)
             .with_rc(self.last_rc)
             .with_versions(self.options.stata_version.as_f64(), self.active_version)
     }
@@ -4455,6 +4468,230 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_ttest(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut by_var: Option<String> = None;
+        let mut unequal = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("unequal") || opt.eq_ignore_ascii_case("welch") {
+                unequal = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_var = Some(inner);
+            } else if parse_paren_option(&opt, &["level"]).is_some() {
+                // accepted
+            } else {
+                return Err(format!("ttest option is not implemented: {opt}"));
+            }
+        }
+        let (spec_str, qualifiers) = split_qualifiers(main)?;
+
+        if let Some(group_var) = by_var {
+            let var_name = spec_str.trim();
+            let (g1_vals, g2_vals) = {
+                let dataset = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let y_col = dataset.column_index(var_name)?;
+                let g_col = dataset.column_index(&group_var)?;
+                let mask = self.selected_mask(dataset, &qualifiers)?;
+                let mut groups: std::collections::BTreeMap<String, (Cell, Vec<f64>)> =
+                    std::collections::BTreeMap::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    let gcell = &dataset.rows[r][g_col];
+                    if gcell.is_missing() {
+                        continue;
+                    }
+                    let Some(y) = dataset.rows[r][y_col].as_number() else {
+                        continue;
+                    };
+                    let key = format_cell_for_display(gcell);
+                    groups
+                        .entry(key)
+                        .or_insert_with(|| (gcell.clone(), Vec::new()))
+                        .1
+                        .push(y);
+                }
+                let mut list: Vec<(Cell, Vec<f64>)> = groups.into_values().collect();
+                list.sort_by(|a, b| compare_cells(&a.0, &b.0));
+                if list.len() != 2 {
+                    return Err(format!(
+                        "ttest by({group_var}) requires exactly 2 groups, found {}",
+                        list.len()
+                    ));
+                }
+                (list[0].1.clone(), list[1].1.clone())
+            };
+            let n1 = g1_vals.len();
+            let n2 = g2_vals.len();
+            if n1 < 2 || n2 < 2 {
+                return Err("ttest requires at least 2 observations per group".to_string());
+            }
+            let mu1 = g1_vals.iter().sum::<f64>() / n1 as f64;
+            let mu2 = g2_vals.iter().sum::<f64>() / n2 as f64;
+            let var1 = g1_vals.iter().map(|v| (v - mu1).powi(2)).sum::<f64>() / (n1 - 1) as f64;
+            let var2 = g2_vals.iter().map(|v| (v - mu2).powi(2)).sum::<f64>() / (n2 - 1) as f64;
+            let (se, df_t) = if unequal {
+                let s1_n1 = var1 / n1 as f64;
+                let s2_n2 = var2 / n2 as f64;
+                let se = (s1_n1 + s2_n2).sqrt();
+                let df = (s1_n1 + s2_n2).powi(2)
+                    / (s1_n1.powi(2) / (n1 - 1) as f64 + s2_n2.powi(2) / (n2 - 1) as f64);
+                (se, df)
+            } else {
+                let df = (n1 + n2 - 2) as f64;
+                let sp2 = ((n1 - 1) as f64 * var1 + (n2 - 1) as f64 * var2) / df;
+                let se = (sp2 * (1.0 / n1 as f64 + 1.0 / n2 as f64)).sqrt();
+                (se, df)
+            };
+            let t = (mu1 - mu2) / se;
+            let mut r_map = HashMap::new();
+            r_map.insert("N_1".to_string(), Cell::Number(n1 as f64));
+            r_map.insert("N_2".to_string(), Cell::Number(n2 as f64));
+            r_map.insert("N_combined".to_string(), Cell::Number((n1 + n2) as f64));
+            r_map.insert("mu_1".to_string(), Cell::Number(mu1));
+            r_map.insert("mu_2".to_string(), Cell::Number(mu2));
+            r_map.insert("sd_1".to_string(), Cell::Number(var1.sqrt()));
+            r_map.insert("sd_2".to_string(), Cell::Number(var2.sqrt()));
+            r_map.insert("se".to_string(), Cell::Number(se));
+            r_map.insert("t".to_string(), Cell::Number(t));
+            r_map.insert("df_t".to_string(), Cell::Number(df_t));
+            self.r_results = r_map;
+            if !quiet {
+                println!("Two-sample t test: t = {t:.4}, df = {df_t:.2}, diff = {:.4}", mu1 - mu2);
+            }
+            return Ok(());
+        }
+
+        // One-sample ttest varname == #
+        let eq_pos = spec_str
+            .find("==")
+            .ok_or_else(|| "ttest requires 'varname == #' or ', by(groupvar)'".to_string())?;
+        let var_name = spec_str[..eq_pos].trim();
+        let mu0: f64 = spec_str[eq_pos + 2..]
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| "ttest requires a numeric null hypothesis value".to_string())?;
+        let vals = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let col = dataset.column_index(var_name)?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut out = Vec::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel {
+                    if let Some(v) = dataset.rows[r][col].as_number() {
+                        out.push(v);
+                    }
+                }
+            }
+            out
+        };
+        let n = vals.len();
+        if n < 2 {
+            return Err("ttest requires at least 2 observations".to_string());
+        }
+        let mu = vals.iter().sum::<f64>() / n as f64;
+        let var = vals.iter().map(|v| (v - mu).powi(2)).sum::<f64>() / (n - 1) as f64;
+        let sd = var.sqrt();
+        let se = sd / (n as f64).sqrt();
+        let df_t = (n - 1) as f64;
+        let t = (mu - mu0) / se;
+        let mut r_map = HashMap::new();
+        r_map.insert("N_1".to_string(), Cell::Number(n as f64));
+        r_map.insert("mu_1".to_string(), Cell::Number(mu));
+        r_map.insert("sd_1".to_string(), Cell::Number(sd));
+        r_map.insert("se".to_string(), Cell::Number(se));
+        r_map.insert("t".to_string(), Cell::Number(t));
+        r_map.insert("df_t".to_string(), Cell::Number(df_t));
+        self.r_results = r_map;
+        if !quiet {
+            println!("One-sample t test: mean = {mu:.4}, t = {t:.4}, df = {df_t:.0}");
+        }
+        Ok(())
+    }
+
+    fn exec_tabstat(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut stats: Vec<String> = vec!["mean".to_string()];
+        let mut by_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["statistics", "stats", "stat", "s"]) {
+                stats = split_names(&inner)
+                    .into_iter()
+                    .map(|s| s.to_ascii_lowercase())
+                    .collect();
+            } else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_var = Some(inner);
+            } else if opt.eq_ignore_ascii_case("nototal") {
+                // accepted
+            } else {
+                return Err(format!("tabstat option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&varlist_str);
+        if names.is_empty() {
+            return Err("tabstat requires a varlist".to_string());
+        }
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mut cols = Vec::with_capacity(names.len());
+        for name in &names {
+            cols.push(dataset.column_index(name)?);
+        }
+        let mask = self.selected_mask(dataset, &qualifiers)?;
+        if quiet {
+            return Ok(());
+        }
+
+        let groups: Vec<(String, Vec<usize>)> = if let Some(gvar) = by_var {
+            let gcol = dataset.column_index(&gvar)?;
+            let mut map: std::collections::BTreeMap<String, Vec<usize>> =
+                std::collections::BTreeMap::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel || dataset.rows[r][gcol].is_missing() {
+                    continue;
+                }
+                let key = format_cell_for_display(&dataset.rows[r][gcol]);
+                map.entry(key).or_default().push(r);
+            }
+            map.into_iter().collect()
+        } else {
+            let rows: Vec<usize> = (0..dataset.row_count()).filter(|&r| mask[r]).collect();
+            vec![("Total".to_string(), rows)]
+        };
+
+        for (glabel, rows) in groups {
+            println!("{glabel}:");
+            print!("{:>12} |", "stats");
+            for &c in &cols {
+                print!(" {:>11}", dataset.variables[c].name);
+            }
+            println!();
+            for stat in &stats {
+                print!("{stat:>12} |");
+                for &c in &cols {
+                    let cells: Vec<&Cell> = rows.iter().map(|&r| &dataset.rows[r][c]).collect();
+                    let val = compute_tabstat_value(stat, &cells)?;
+                    match val {
+                        Cell::Number(n) => print!(" {n:>11.4}"),
+                        _ => print!(" {:>11}", "."),
+                    }
+                }
+                println!();
+            }
+        }
+        Ok(())
+    }
+
     fn exec_mvdecode(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut mv_spec: Option<String> = None;
@@ -4698,6 +4935,13 @@ impl Interpreter {
         let setting = setting.to_ascii_lowercase();
         let value = strip_quotes(value.trim());
         match setting.as_str() {
+            "seed" => {
+                let seed: u64 = value
+                    .parse::<u64>()
+                    .map_err(|_| format!("invalid set seed value '{value}'"))?;
+                *self.rng_state.borrow_mut() = seed;
+                Ok(())
+            }
             "obs" => {
                 let target: usize = value
                     .parse()
@@ -4725,7 +4969,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "more" | "linesize" | "trace" | "mem" | "memory" | "varabbrev" | "seed" => {
+            "more" | "linesize" | "trace" | "mem" | "memory" | "varabbrev" => {
                 Ok(())
             }
             "type" => Err("set type is not implemented".to_string()),
@@ -6217,6 +6461,33 @@ fn parse_program_define_header(line: &str) -> Result<(String, bool), String> {
         .iter()
         .any(|opt| opt.eq_ignore_ascii_case("rclass"));
     Ok((name.to_string(), rclass))
+}
+
+fn compute_tabstat_value(stat: &str, cells: &[&Cell]) -> Result<Cell, String> {
+    match stat {
+        "n" | "count" => compute_collapse_stat("count", cells),
+        "v" | "variance" => {
+            let nums: Vec<f64> = cells.iter().filter_map(|c| c.as_number()).collect();
+            if nums.len() <= 1 {
+                Ok(Cell::Missing)
+            } else {
+                let m = nums.iter().sum::<f64>() / nums.len() as f64;
+                let v = nums.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (nums.len() - 1) as f64;
+                Ok(Cell::Number(v))
+            }
+        }
+        "p25" | "p75" | "p10" | "p90" => {
+            let mut nums: Vec<f64> = cells.iter().filter_map(|c| c.as_number()).collect();
+            if nums.is_empty() {
+                Ok(Cell::Missing)
+            } else {
+                nums.sort_by(|a, b| a.total_cmp(b));
+                let p: f64 = stat[1..].parse().unwrap_or(50.0);
+                Ok(Cell::Number(stata_percentile(&nums, p)))
+            }
+        }
+        other => compute_collapse_stat(other, cells),
+    }
 }
 
 fn parse_missing_literal(tok: &str) -> Result<Cell, String> {

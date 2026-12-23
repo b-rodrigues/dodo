@@ -53,6 +53,8 @@ after the correctness, safety, and initial language/command passes.
   rejecting undocumented versions), numeric `c(stata_version)` / `c(version)`,
   and `[P] version` (`version`, `version #`, `version #: command`; see
   [specs/version.md](specs/version.md)).
+- Implemented `set seed` + deterministic `runiform()`/`rnormal()`, `ttest`
+  (one-sample and two-sample equal/Welch with `r()` scalars), and `tabstat`.
 - Implemented core string & utility functions (`substr`, `strlen`, `strlower`,
   `strupper`, `strtrim`/`strltrim`/`strrtrim`/`stritrim`, `strpos`, `subinstr`,
   `string`, `real`, `inlist`, `inrange`, `log10`, `mod`, `sign`, plus Stata
@@ -129,9 +131,9 @@ after the correctness, safety, and initial language/command passes.
   programs (`ereturn`).
 - **Data manipulation commands:** add `merge` `update`/`replace`/`keep()`/`assert()`,
   and related common workflow commands.
-- **Output/statistics commands:** implement additional estimation and inference
-  commands (`logit`/`probit`, `ttest`, `tabstat`, `notes`, etc.) or explicitly
-  reject their unsupported options.
+- **Output/statistics commands:** implement additional estimation commands
+  (`logit`/`probit`, `notes`, etc.) or explicitly reject their unsupported
+  options.
 - **Control-flow completeness:** support `return`, `exit` variants, and any
   remaining loop/program control-flow semantics.
 

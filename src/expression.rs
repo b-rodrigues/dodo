@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::Path;
@@ -20,6 +21,7 @@ pub struct EvalEnv<'a> {
     pub scalars: Option<&'a HashMap<String, Cell>>,
     pub b_coefs: Option<&'a HashMap<String, f64>>,
     pub se_coefs: Option<&'a HashMap<String, f64>>,
+    pub rng_state: Option<&'a RefCell<u64>>,
     pub last_rc: i32,
     pub stata_version: f64,
     pub active_version: f64,
@@ -41,6 +43,7 @@ impl<'a> EvalEnv<'a> {
             scalars: None,
             b_coefs: None,
             se_coefs: None,
+            rng_state: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -62,6 +65,7 @@ impl<'a> EvalEnv<'a> {
             scalars: None,
             b_coefs: None,
             se_coefs: None,
+            rng_state: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -91,6 +95,7 @@ impl<'a> EvalEnv<'a> {
             scalars: None,
             b_coefs: None,
             se_coefs: None,
+            rng_state: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -124,6 +129,11 @@ impl<'a> EvalEnv<'a> {
     ) -> Self {
         self.b_coefs = b_coefs;
         self.se_coefs = se_coefs;
+        self
+    }
+
+    pub fn with_rng(mut self, rng_state: &'a RefCell<u64>) -> Self {
+        self.rng_state = Some(rng_state);
         self
     }
 
@@ -1036,8 +1046,58 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             Some(Cell::String(s)) => Ok(Cell::String(s.clone())),
         },
+        "runiform" | "uniform" => {
+            let u = next_uniform(env.rng_state);
+            if values.is_empty() {
+                Ok(Cell::Number(u))
+            } else if values.len() == 2 {
+                match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                    (Some(a), Some(b)) => Ok(Cell::Number(a + (b - a) * u)),
+                    _ => Ok(Cell::Missing),
+                }
+            } else {
+                Err("runiform() expects 0 or 2 arguments".to_string())
+            }
+        }
+        "rnormal" => {
+            let u1 = next_uniform(env.rng_state).max(1e-15);
+            let u2 = next_uniform(env.rng_state);
+            let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+            let mean = if !values.is_empty() {
+                match numeric_arg(&values, 0)? {
+                    Some(m) => m,
+                    None => return Ok(Cell::Missing),
+                }
+            } else {
+                0.0
+            };
+            let sd = if values.len() > 1 {
+                match numeric_arg(&values, 1)? {
+                    Some(s) if s >= 0.0 => s,
+                    _ => return Ok(Cell::Missing),
+                }
+            } else {
+                1.0
+            };
+            Ok(Cell::Number(mean + sd * z))
+        }
         _ => Err(format!("function '{name}()' is not supported")),
     }
+}
+
+fn next_uniform(rng_state: Option<&RefCell<u64>>) -> f64 {
+    let bits = if let Some(cell) = rng_state {
+        let mut s = cell.borrow_mut();
+        *s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = *s;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    } else {
+        0x5555_5555_5555_5555
+    };
+    // Map to open interval (0, 1) using top 53 bits.
+    ((bits >> 11) as f64 + 0.5) / ((1u64 << 53) as f64)
 }
 
 fn string_arg(values: &[Cell], index: usize) -> Result<&str, String> {
