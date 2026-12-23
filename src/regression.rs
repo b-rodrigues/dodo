@@ -8720,6 +8720,794 @@ pub fn fit_sureg(
     Ok((fitted, final_sigma, chi2_bp, df_bp))
 }
 
+/// Zero-inflated Poisson regression (`[R] zip`, Lambert 1992).
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+pub fn fit_zip_mle(
+    dataset: &Dataset,
+    depvar_col: usize,
+    depvar_name: String,
+    count_names: Vec<String>,
+    count_terms: Vec<DesignTerm>,
+    count_nocons: bool,
+    infl_names: Vec<String>,
+    infl_terms: Vec<DesignTerm>,
+    infl_nocons: bool,
+    row_indices: &[usize],
+    use_probit: bool,
+    offset_col: Option<usize>,
+    offset_is_log: bool,
+    vce: VceMode,
+) -> Result<FittedRegression, String> {
+    let p1_x = count_terms.len();
+    let p1 = p1_x + usize::from(!count_nocons);
+    let p2_x = infl_terms.len();
+    let p2 = p2_x + usize::from(!infl_nocons);
+    let k_total = p1 + p2;
+
+    let cluster_col = match &vce {
+        VceMode::Cluster(cvar) => Some(dataset.column_index(cvar)?),
+        _ => None,
+    };
+
+    let mut est_rows: Vec<usize> = Vec::new();
+    let mut y_vec: Vec<f64> = Vec::new();
+    let mut x1_mat: Vec<Vec<f64>> = Vec::new();
+    let mut x2_mat: Vec<Vec<f64>> = Vec::new();
+    let mut offsets: Vec<f64> = Vec::new();
+    let mut clusters: Vec<String> = Vec::new();
+    let mut sample_mask = vec![false; dataset.rows.len()];
+
+    for &row_idx in row_indices {
+        let cells = &dataset.rows[row_idx];
+        let Some(yv) = cells.get(depvar_col).and_then(Cell::as_number) else {
+            continue;
+        };
+        if yv < 0.0 {
+            return Err(format!("depvar {depvar_name} must be nonnegative"));
+        }
+        let off = if let Some(oc) = offset_col {
+            match cells.get(oc).and_then(Cell::as_number) {
+                Some(v) => {
+                    if offset_is_log {
+                        if v <= 0.0 {
+                            continue;
+                        }
+                        v.ln()
+                    } else {
+                        v
+                    }
+                }
+                None => continue,
+            }
+        } else {
+            0.0
+        };
+        let ckey = if let Some(cc) = cluster_col {
+            match cells.get(cc) {
+                Some(c) if !c.is_missing() => cell_key_string(c),
+                _ => continue,
+            }
+        } else {
+            String::new()
+        };
+        let mut r1 = Vec::with_capacity(p1);
+        let mut ok = true;
+        for term in &count_terms {
+            if let Some(xv) = term.eval(cells) {
+                r1.push(xv);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        if !count_nocons {
+            r1.push(1.0);
+        }
+        let mut r2 = Vec::with_capacity(p2);
+        for term in &infl_terms {
+            if let Some(xv) = term.eval(cells) {
+                r2.push(xv);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        if !infl_nocons {
+            r2.push(1.0);
+        }
+        sample_mask[row_idx] = true;
+        est_rows.push(row_idx);
+        y_vec.push(yv);
+        x1_mat.push(r1);
+        x2_mat.push(r2);
+        offsets.push(off);
+        clusters.push(ckey);
+    }
+
+    let n = est_rows.len();
+    if n <= k_total {
+        return Err("zip: insufficient observations".to_string());
+    }
+    let n_zero = y_vec.iter().filter(|&&y| y == 0.0).count();
+    let lg_y: Vec<f64> = y_vec.iter().map(|&y| ln_gamma(y + 1.0)).collect();
+
+    let eval_zip_core = |params: &[f64],
+                         x1: &[Vec<f64>],
+                         k1: usize,
+                         x2: &[Vec<f64>],
+                         k2: usize|
+     -> (f64, Vec<f64>, Vec<Vec<f64>>) {
+        let kt = k1 + k2;
+        let b1 = &params[..k1];
+        let b2 = &params[k1..];
+        let mut total_ll = 0.0;
+        let mut grad = vec![0.0; kt];
+        let mut scores = Vec::with_capacity(n);
+
+        for i in 0..n {
+            let mut eta1 = offsets[i];
+            for j in 0..k1 {
+                eta1 += x1[i][j] * b1[j];
+            }
+            eta1 = eta1.clamp(-40.0, 40.0);
+            let lam = eta1.exp();
+
+            let mut eta2 = 0.0;
+            for j in 0..k2 {
+                eta2 += x2[i][j] * b2[j];
+            }
+            eta2 = eta2.clamp(-30.0, 30.0);
+            let (f_i, df_i) = if use_probit {
+                let p = normal_cdf(eta2).clamp(1e-15, 1.0 - 1e-15);
+                let pdf = (-0.5 * eta2 * eta2).exp() / (2.0 * std::f64::consts::PI).sqrt();
+                (p, pdf)
+            } else {
+                let p = logistic(eta2).clamp(1e-15, 1.0 - 1e-15);
+                (p, p * (1.0 - p))
+            };
+
+            let mut sc = vec![0.0; kt];
+            if y_vec[i] == 0.0 {
+                let e_ml = (-lam).exp();
+                let p0 = (f_i + (1.0 - f_i) * e_ml).max(1e-300);
+                total_ll += p0.ln();
+                let d_eta1 = -(1.0 - f_i) * e_ml * lam / p0;
+                let d_eta2 = (1.0 - e_ml) * df_i / p0;
+                for j in 0..k1 {
+                    let g = d_eta1 * x1[i][j];
+                    grad[j] += g;
+                    sc[j] = g;
+                }
+                for j in 0..k2 {
+                    let g = d_eta2 * x2[i][j];
+                    grad[k1 + j] += g;
+                    sc[k1 + j] = g;
+                }
+            } else {
+                total_ll += (1.0 - f_i).ln() - lam + y_vec[i] * eta1 - lg_y[i];
+                let d_eta1 = y_vec[i] - lam;
+                let d_eta2 = -df_i / (1.0 - f_i);
+                for j in 0..k1 {
+                    let g = d_eta1 * x1[i][j];
+                    grad[j] += g;
+                    sc[j] = g;
+                }
+                for j in 0..k2 {
+                    let g = d_eta2 * x2[i][j];
+                    grad[k1 + j] += g;
+                    sc[k1 + j] = g;
+                }
+            }
+            scores.push(sc);
+        }
+        (total_ll, grad, scores)
+    };
+
+    type ZipOptResult = (Vec<f64>, f64, Vec<Vec<f64>>, Vec<Vec<f64>>);
+    let optimize_zip = |init: Vec<f64>, x1: &[Vec<f64>], k1: usize, x2: &[Vec<f64>], k2: usize|
+     -> ZipOptResult {
+        let kt = k1 + k2;
+        let mut params = init;
+        let eps = 1e-5;
+        let eval_neg_hess = |p: &[f64]| -> Vec<Vec<f64>> {
+            let mut h = vec![vec![0.0; kt]; kt];
+            for j in 0..kt {
+                let mut pp = p.to_vec();
+                let mut pm = p.to_vec();
+                pp[j] += eps;
+                pm[j] -= eps;
+                let (_, gp, _) = eval_zip_core(&pp, x1, k1, x2, k2);
+                let (_, gm, _) = eval_zip_core(&pm, x1, k1, x2, k2);
+                for i in 0..kt {
+                    h[i][j] = -(gp[i] - gm[i]) / (2.0 * eps);
+                }
+            }
+            for i in 0..kt {
+                for j in (i + 1)..kt {
+                    let avg = 0.5 * (h[i][j] + h[j][i]);
+                    h[i][j] = avg;
+                    h[j][i] = avg;
+                }
+            }
+            h
+        };
+
+        for _ in 0..80 {
+            let (cur_ll, grad, _) = eval_zip_core(&params, x1, k1, x2, k2);
+            if grad.iter().map(|g| g.abs()).fold(0.0_f64, f64::max) < 1e-8 {
+                break;
+            }
+            let info = eval_neg_hess(&params);
+            let mut lambda = 1e-8;
+            let mut step = vec![0.0; kt];
+            let mut solved = false;
+            for _ in 0..10 {
+                let mut reg_info = info.clone();
+                for i in 0..kt {
+                    reg_info[i][i] += lambda;
+                }
+                if let Ok(inv) = invert_matrix(&reg_info) {
+                    let mut cand_step = vec![0.0; kt];
+                    let mut dot = 0.0;
+                    for i in 0..kt {
+                        for j in 0..kt {
+                            cand_step[i] += inv[i][j] * grad[j];
+                        }
+                        dot += cand_step[i] * grad[i];
+                    }
+                    if dot > 0.0 {
+                        step = cand_step;
+                        solved = true;
+                        break;
+                    }
+                }
+                lambda *= 10.0;
+            }
+            if !solved {
+                break;
+            }
+            if step.iter().map(|s| s.abs()).fold(0.0_f64, f64::max) < 1e-10 {
+                break;
+            }
+            let mut alpha = 1.0;
+            let mut accepted = false;
+            for _ in 0..30 {
+                let cand: Vec<f64> = (0..kt).map(|i| params[i] + alpha * step[i]).collect();
+                let (cand_ll, _, _) = eval_zip_core(&cand, x1, k1, x2, k2);
+                if cand_ll.is_finite() && cand_ll >= cur_ll - 1e-12 {
+                    params = cand;
+                    accepted = true;
+                    break;
+                }
+                alpha *= 0.5;
+            }
+            if !accepted {
+                break;
+            }
+        }
+        let (ll, _, scores) = eval_zip_core(&params, x1, k1, x2, k2);
+        let info = eval_neg_hess(&params);
+        (params, ll, info, scores)
+    };
+
+    // Constant-only model (intercept-only count + full inflate()) per Stata [R] zip
+    let mean_pos: f64 = {
+        let pos: Vec<f64> = y_vec.iter().copied().filter(|&y| y > 0.0).collect();
+        if pos.is_empty() {
+            1.0
+        } else {
+            pos.iter().sum::<f64>() / (pos.len() as f64)
+        }
+    };
+    let x1_null: Vec<Vec<f64>> = vec![vec![1.0]; n];
+    let mut null_init = vec![mean_pos.ln()];
+    null_init.extend(vec![0.0; p2]);
+    let (null_params, ll_0, _, _) = optimize_zip(null_init, &x1_null, 1, &x2_mat, p2);
+
+    // Full model initialized from null model
+    let mut full_init = vec![0.0; k_total];
+    if !count_nocons {
+        full_init[p1 - 1] = null_params[0];
+    }
+    full_init[p1..(p1 + p2)].copy_from_slice(&null_params[1..(1 + p2)]);
+    let (params, ll, final_info, obs_scores) =
+        optimize_zip(full_init, &x1_mat, p1, &x2_mat, p2);
+
+    let bread = invert_matrix(&final_info)
+        .map_err(|_| "zip: singular information matrix".to_string())?;
+    let (vcov, n_clust) = match &vce {
+        VceMode::Ols | VceMode::Oim => (bread, None),
+        VceMode::Robust => {
+            let mut meat = vec![vec![0.0; k_total]; k_total];
+            for sc in &obs_scores {
+                for a in 0..k_total {
+                    for b in 0..k_total {
+                        meat[a][b] += sc[a] * sc[b];
+                    }
+                }
+            }
+            let scale = (n as f64) / ((n.saturating_sub(1).max(1)) as f64);
+            (sandwich_matrix(&bread, &meat, scale), None)
+        }
+        VceMode::Cluster(_) => {
+            let mut cscores: HashMap<String, Vec<f64>> = HashMap::new();
+            for (i, sc) in obs_scores.iter().enumerate() {
+                let entry = cscores
+                    .entry(clusters[i].clone())
+                    .or_insert_with(|| vec![0.0; k_total]);
+                for a in 0..k_total {
+                    entry[a] += sc[a];
+                }
+            }
+            let g = cscores.len();
+            let mut meat = vec![vec![0.0; k_total]; k_total];
+            for u in cscores.values() {
+                for a in 0..k_total {
+                    for b in 0..k_total {
+                        meat[a][b] += u[a] * u[b];
+                    }
+                }
+            }
+            let scale = (g as f64) / ((g.saturating_sub(1).max(1)) as f64);
+            (sandwich_matrix(&bread, &meat, scale), Some(g))
+        }
+    };
+    let ses = diag_sqrt(&vcov);
+
+    let mut full_names = Vec::with_capacity(k_total);
+    for tname in &count_names {
+        full_names.push(format!("{depvar_name}:{tname}"));
+    }
+    if !count_nocons {
+        full_names.push(format!("{depvar_name}:_cons"));
+    }
+    for tname in &infl_names {
+        full_names.push(format!("inflate:{tname}"));
+    }
+    if !infl_nocons {
+        full_names.push("inflate:_cons".to_string());
+    }
+
+    let (chi2, chi2type) = if matches!(vce, VceMode::Ols | VceMode::Oim) && !count_nocons {
+        ((2.0 * (ll - ll_0)).max(0.0), "LR")
+    } else if p1_x > 0 {
+        let mut vs = vec![vec![0.0; p1_x]; p1_x];
+        for a in 0..p1_x {
+            for b in 0..p1_x {
+                vs[a][b] = vcov[a][b];
+            }
+        }
+        let w = if let Ok(vinv) = invert_matrix(&vs) {
+            let mut q = 0.0;
+            for a in 0..p1_x {
+                for b in 0..p1_x {
+                    q += params[a] * vinv[a][b] * params[b];
+                }
+            }
+            q.max(0.0)
+        } else {
+            0.0
+        };
+        (w, "Wald")
+    } else {
+        (0.0, "LR")
+    };
+
+    let mut extra_e = HashMap::new();
+    extra_e.insert("cmd".to_string(), Cell::String("zip".to_string()));
+    extra_e.insert(
+        "inflate".to_string(),
+        Cell::String(if use_probit { "probit" } else { "logit" }.to_string()),
+    );
+    extra_e.insert("N_zero".to_string(), Cell::Number(n_zero as f64));
+    extra_e.insert("chi2type".to_string(), Cell::String(chi2type.to_string()));
+
+    Ok(FittedRegression {
+        kind: ModelKind::Mlogit, // uses full_names as-is (eq:var format)
+        depvar_col,
+        depvar_name,
+        term_names: full_names,
+        terms: count_terms,
+        coefs: params,
+        ses,
+        vcov,
+        noconstant: true,
+        sample_mask,
+        n_obs: n,
+        df_m: p1_x,
+        df_r: 0,
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: 0.0,
+        r2: 0.0,
+        r2_a: 0.0,
+        rmse: 0.0,
+        f_stat: None,
+        ll: Some(ll),
+        ll_0: Some(ll_0),
+        chi2: Some(chi2),
+        r2_p: None,
+        rank: k_total,
+        vce,
+        n_clust,
+        offset_col,
+        offset_is_log,
+        categories: Vec::new(),
+        base_outcome: None,
+        extra_e,
+    })
+}
+
+/// Truncated normal linear regression (`[R] truncreg`).
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+pub fn fit_truncreg_mle(
+    dataset: &Dataset,
+    depvar_col: usize,
+    depvar_name: String,
+    term_names: Vec<String>,
+    terms: Vec<DesignTerm>,
+    row_indices: &[usize],
+    noconstant: bool,
+    ll_limit: Option<f64>,
+    ul_limit: Option<f64>,
+    vce: VceMode,
+) -> Result<FittedRegression, String> {
+    let p_x = terms.len();
+    let p_beta = p_x + usize::from(!noconstant);
+    let k_total = p_beta + 1; // beta + /sigma
+
+    let cluster_col = match &vce {
+        VceMode::Cluster(cvar) => Some(dataset.column_index(cvar)?),
+        _ => None,
+    };
+
+    let mut est_rows: Vec<usize> = Vec::new();
+    let mut y_vec: Vec<f64> = Vec::new();
+    let mut x_mat: Vec<Vec<f64>> = Vec::new();
+    let mut clusters: Vec<String> = Vec::new();
+    let mut sample_mask = vec![false; dataset.rows.len()];
+    let mut n_bf = 0usize;
+
+    for &row_idx in row_indices {
+        let cells = &dataset.rows[row_idx];
+        let Some(yv) = cells.get(depvar_col).and_then(Cell::as_number) else {
+            continue;
+        };
+        let ckey = if let Some(cc) = cluster_col {
+            match cells.get(cc) {
+                Some(c) if !c.is_missing() => cell_key_string(c),
+                _ => continue,
+            }
+        } else {
+            String::new()
+        };
+        let mut xrow = Vec::with_capacity(p_beta);
+        let mut ok = true;
+        for term in &terms {
+            if let Some(xv) = term.eval(cells) {
+                xrow.push(xv);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        if !noconstant {
+            xrow.push(1.0);
+        }
+        n_bf += 1;
+        if let Some(lo) = ll_limit {
+            if yv <= lo {
+                continue;
+            }
+        }
+        if let Some(hi) = ul_limit {
+            if yv >= hi {
+                continue;
+            }
+        }
+        sample_mask[row_idx] = true;
+        est_rows.push(row_idx);
+        y_vec.push(yv);
+        x_mat.push(xrow);
+        clusters.push(ckey);
+    }
+
+    let n = est_rows.len();
+    if n <= k_total {
+        return Err("truncreg: insufficient observations after truncation".to_string());
+    }
+
+    // Initialize from OLS on the truncated sample
+    let mut xtx = vec![vec![0.0; p_beta]; p_beta];
+    let mut xty = vec![0.0; p_beta];
+    for i in 0..n {
+        for a in 0..p_beta {
+            xty[a] += x_mat[i][a] * y_vec[i];
+            for b in a..p_beta {
+                xtx[a][b] += x_mat[i][a] * x_mat[i][b];
+            }
+        }
+    }
+    for a in 0..p_beta {
+        for b in 0..a {
+            xtx[a][b] = xtx[b][a];
+        }
+    }
+    let inv_xtx = invert_matrix(&xtx).map_err(|_| "truncreg: singular X'X matrix".to_string())?;
+    let mut init = vec![0.0; k_total];
+    for a in 0..p_beta {
+        for b in 0..p_beta {
+            init[a] += inv_xtx[a][b] * xty[b];
+        }
+    }
+    let mut rss0 = 0.0;
+    for i in 0..n {
+        let xb: f64 = x_mat[i].iter().zip(&init[..p_beta]).map(|(x, b)| x * b).sum();
+        rss0 += (y_vec[i] - xb).powi(2);
+    }
+    init[p_beta] = (rss0 / (n as f64)).sqrt().max(1e-3);
+
+    let inv_sqrt_2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
+    let half_ln_2pi = 0.5 * (2.0 * std::f64::consts::PI).ln();
+
+    let eval_trunc = |params: &[f64]| -> (f64, Vec<f64>, Vec<Vec<f64>>) {
+        let beta = &params[..p_beta];
+        let sigma = params[p_beta];
+        if sigma <= 1e-12 {
+            return (f64::NEG_INFINITY, vec![0.0; k_total], Vec::new());
+        }
+        let mut total_ll = 0.0;
+        let mut grad = vec![0.0; k_total];
+        let mut scores = Vec::with_capacity(n);
+
+        for i in 0..n {
+            let mut xb = 0.0;
+            for j in 0..p_beta {
+                xb += x_mat[i][j] * beta[j];
+            }
+            let z = (y_vec[i] - xb) / sigma;
+            let (phi_u, pdf_u, zu) = match ul_limit {
+                Some(hi) => {
+                    let u = (hi - xb) / sigma;
+                    (normal_cdf(u), (-0.5 * u * u).exp() * inv_sqrt_2pi, u)
+                }
+                None => (1.0, 0.0, 0.0),
+            };
+            let (phi_l, pdf_l, zl) = match ll_limit {
+                Some(lo) => {
+                    let l = (lo - xb) / sigma;
+                    (normal_cdf(l), (-0.5 * l * l).exp() * inv_sqrt_2pi, l)
+                }
+                None => (0.0, 0.0, 0.0),
+            };
+            let prob = (phi_u - phi_l).max(1e-300);
+            total_ll += -half_ln_2pi - sigma.ln() - 0.5 * z * z - prob.ln();
+
+            let d_xb = (z + (pdf_u - pdf_l) / prob) / sigma;
+            let d_sig = (-1.0 + z * z + (zu * pdf_u - zl * pdf_l) / prob) / sigma;
+            let mut sc = vec![0.0; k_total];
+            for j in 0..p_beta {
+                let g = d_xb * x_mat[i][j];
+                grad[j] += g;
+                sc[j] = g;
+            }
+            grad[p_beta] += d_sig;
+            sc[p_beta] = d_sig;
+            scores.push(sc);
+        }
+        (total_ll, grad, scores)
+    };
+
+    let eval_neg_hess = |params: &[f64]| -> Vec<Vec<f64>> {
+        let mut h = vec![vec![0.0; k_total]; k_total];
+        for j in 0..k_total {
+            let eps = 1e-5 * params[j].abs().max(1.0);
+            let mut pp = params.to_vec();
+            let mut pm = params.to_vec();
+            pp[j] += eps;
+            pm[j] -= eps;
+            let (_, gp, _) = eval_trunc(&pp);
+            let (_, gm, _) = eval_trunc(&pm);
+            for i in 0..k_total {
+                h[i][j] = -(gp[i] - gm[i]) / (2.0 * eps);
+            }
+        }
+        for i in 0..k_total {
+            for j in (i + 1)..k_total {
+                let avg = 0.5 * (h[i][j] + h[j][i]);
+                h[i][j] = avg;
+                h[j][i] = avg;
+            }
+        }
+        h
+    };
+
+    let mut params = init;
+    for _ in 0..100 {
+        let (cur_ll, grad, _) = eval_trunc(&params);
+        if grad.iter().map(|g| g.abs()).fold(0.0_f64, f64::max) < 1e-8 {
+            break;
+        }
+        let info = eval_neg_hess(&params);
+        let mut lambda = 1e-8;
+        let mut step = vec![0.0; k_total];
+        let mut solved = false;
+        for _ in 0..12 {
+            let mut reg_info = info.clone();
+            for i in 0..k_total {
+                reg_info[i][i] += lambda;
+            }
+            if let Ok(inv) = invert_matrix(&reg_info) {
+                let mut cand_step = vec![0.0; k_total];
+                let mut dot = 0.0;
+                for i in 0..k_total {
+                    for j in 0..k_total {
+                        cand_step[i] += inv[i][j] * grad[j];
+                    }
+                    dot += cand_step[i] * grad[i];
+                }
+                if dot > 0.0 {
+                    step = cand_step;
+                    solved = true;
+                    break;
+                }
+            }
+            lambda *= 10.0;
+        }
+        if !solved {
+            break;
+        }
+        let max_rel = step
+            .iter()
+            .zip(&params)
+            .map(|(s, p)| s.abs() / p.abs().max(1.0))
+            .fold(0.0_f64, f64::max);
+        if max_rel < 1e-10 {
+            break;
+        }
+        let mut alpha = 1.0;
+        let mut accepted = false;
+        for _ in 0..30 {
+            let cand: Vec<f64> = (0..k_total).map(|i| params[i] + alpha * step[i]).collect();
+            if cand[p_beta] > 1e-10 {
+                let (cand_ll, _, _) = eval_trunc(&cand);
+                if cand_ll.is_finite() && cand_ll >= cur_ll - 1e-12 {
+                    params = cand;
+                    accepted = true;
+                    break;
+                }
+            }
+            alpha *= 0.5;
+        }
+        if !accepted {
+            break;
+        }
+    }
+
+    let (ll, _, obs_scores) = eval_trunc(&params);
+    let final_info = eval_neg_hess(&params);
+    let bread = invert_matrix(&final_info)
+        .map_err(|_| "truncreg: singular information matrix".to_string())?;
+    let (vcov, n_clust) = match &vce {
+        VceMode::Ols | VceMode::Oim => (bread, None),
+        VceMode::Robust => {
+            let mut meat = vec![vec![0.0; k_total]; k_total];
+            for sc in &obs_scores {
+                for a in 0..k_total {
+                    for b in 0..k_total {
+                        meat[a][b] += sc[a] * sc[b];
+                    }
+                }
+            }
+            let scale = (n as f64) / ((n.saturating_sub(1).max(1)) as f64);
+            (sandwich_matrix(&bread, &meat, scale), None)
+        }
+        VceMode::Cluster(_) => {
+            let mut cscores: HashMap<String, Vec<f64>> = HashMap::new();
+            for (i, sc) in obs_scores.iter().enumerate() {
+                let entry = cscores
+                    .entry(clusters[i].clone())
+                    .or_insert_with(|| vec![0.0; k_total]);
+                for a in 0..k_total {
+                    entry[a] += sc[a];
+                }
+            }
+            let g = cscores.len();
+            let mut meat = vec![vec![0.0; k_total]; k_total];
+            for u in cscores.values() {
+                for a in 0..k_total {
+                    for b in 0..k_total {
+                        meat[a][b] += u[a] * u[b];
+                    }
+                }
+            }
+            let scale = (g as f64) / ((g.saturating_sub(1).max(1)) as f64);
+            (sandwich_matrix(&bread, &meat, scale), Some(g))
+        }
+    };
+    let ses = diag_sqrt(&vcov);
+
+    let mut full_names = term_names;
+    if !noconstant {
+        full_names.push("_cons".to_string());
+    }
+    full_names.push("/sigma".to_string());
+
+    let chi2 = if p_x > 0 {
+        let mut vs = vec![vec![0.0; p_x]; p_x];
+        for a in 0..p_x {
+            for b in 0..p_x {
+                vs[a][b] = vcov[a][b];
+            }
+        }
+        if let Ok(vinv) = invert_matrix(&vs) {
+            let mut q = 0.0;
+            for a in 0..p_x {
+                for b in 0..p_x {
+                    q += params[a] * vinv[a][b] * params[b];
+                }
+            }
+            q.max(0.0)
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+
+    let mut extra_e = HashMap::new();
+    extra_e.insert("cmd".to_string(), Cell::String("truncreg".to_string()));
+    extra_e.insert("N_bf".to_string(), Cell::Number(n_bf as f64));
+    extra_e.insert("sigma".to_string(), Cell::Number(params[p_beta]));
+    extra_e.insert("chi2type".to_string(), Cell::String("Wald".to_string()));
+
+    Ok(FittedRegression {
+        kind: ModelKind::Tobit, // shares (beta..., _cons, /sigma) param layout
+        depvar_col,
+        depvar_name,
+        term_names: full_names,
+        terms,
+        coefs: params,
+        ses,
+        vcov,
+        noconstant,
+        sample_mask,
+        n_obs: n,
+        df_m: p_x,
+        df_r: 0,
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: 0.0,
+        r2: 0.0,
+        r2_a: 0.0,
+        rmse: 0.0,
+        f_stat: None,
+        ll: Some(ll),
+        ll_0: None,
+        chi2: Some(chi2),
+        r2_p: None,
+        rank: k_total,
+        vce,
+        n_clust,
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
+        extra_e,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

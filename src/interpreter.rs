@@ -23,9 +23,9 @@ use crate::regression::{
     chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, f_sf, fit_areg, fit_binary_mle,
     fit_clogit, fit_glm_gamma_log, fit_heckman, fit_ivregress_2sls, fit_mixed, fit_mlogit_mle,
     fit_nbreg_mle, fit_newey, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_prais,
-    fit_qreg, fit_rreg, fit_stcox, fit_sureg, fit_tobit_mle, fit_xtpoisson_fe, fit_xtpoisson_re,
-    invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided, t_two_sided_p, FittedRegression,
-    ModelKind, SuregEqSpec, VceMode, WeightKind, WeightSpec,
+    fit_qreg, fit_rreg, fit_stcox, fit_sureg, fit_tobit_mle, fit_truncreg_mle, fit_xtpoisson_fe,
+    fit_xtpoisson_re, fit_zip_mle, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
+    t_two_sided_p, FittedRegression, ModelKind, SuregEqSpec, VceMode, WeightKind, WeightSpec,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1170,6 +1170,14 @@ impl Interpreter {
                 self.exec_tobit(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "truncreg" => {
+                self.exec_truncreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "zip" => {
+                self.exec_zip(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "heckman" => {
                 self.exec_heckman(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -1228,6 +1236,10 @@ impl Interpreter {
             }
             "sdtest" => {
                 self.exec_sdtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sktest" => {
+                self.exec_sktest(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "lincom" => {
@@ -9691,6 +9703,350 @@ impl Interpreter {
         if !quiet {
             println!("Variance ratio test: F({df1:.0}, {df2:.0}) = {f:.4}, p = {p:.4}");
         }
+        Ok(())
+    }
+
+    fn exec_zip(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut infl_spec: Option<String> = None;
+        let mut use_probit = false;
+        let mut count_nocons = false;
+        let mut show_irr = false;
+        let mut offset_var: Option<(String, bool)> = None;
+        let mut vce = VceMode::Oim;
+
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["inflate", "inf"]) {
+                infl_spec = Some(inner);
+            } else if opt.eq_ignore_ascii_case("probit") {
+                use_probit = true;
+            } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+                count_nocons = true;
+            } else if opt.eq_ignore_ascii_case("irr") {
+                show_irr = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["exposure", "exp"]) {
+                offset_var = Some((inner.trim().to_string(), true));
+            } else if let Some(inner) = parse_paren_option(&opt, &["offset", "off"]) {
+                offset_var = Some((inner.trim().to_string(), false));
+            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
+                vce = VceMode::Robust;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                vce = VceMode::Cluster(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vtype, vrest) = split_word(inner.trim());
+                match vtype.to_ascii_lowercase().as_str() {
+                    "oim" => vce = VceMode::Oim,
+                    "robust" | "r" => vce = VceMode::Robust,
+                    "cluster" | "cl" => vce = VceMode::Cluster(vrest.trim().to_string()),
+                    other => return Err(format!("vce({other}) is not implemented")),
+                }
+            } else if opt.eq_ignore_ascii_case("nolog")
+                || parse_paren_option(&opt, &["level", "l"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("zip option is not implemented: {opt}"));
+            }
+        }
+        let infl_raw = infl_spec.ok_or_else(|| "zip requires inflate(varlist | _cons)".to_string())?;
+        let (infl_vars_str, infl_opts) = split_comma(&infl_raw);
+        let infl_nocons = split_option_tokens(infl_opts)
+            .iter()
+            .any(|o| o.eq_ignore_ascii_case("noconstant") || o.eq_ignore_ascii_case("nocons"));
+        let infl_tokens: Vec<String> = if infl_vars_str.trim().eq_ignore_ascii_case("_cons") {
+            Vec::new()
+        } else {
+            split_names(infl_vars_str)
+        };
+
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let tokens = split_names(&varlist_str);
+        if tokens.is_empty() {
+            return Err("zip requires a dependent variable".to_string());
+        }
+        let depvar_name = tokens[0].clone();
+        let rhs_tokens = &tokens[1..];
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let depvar_col = dataset.column_index(&depvar_name)?;
+            let (offset_col, offset_is_log) = match offset_var {
+                Some((ref ov, is_log)) => (Some(dataset.column_index(ov)?), is_log),
+                None => (None, false),
+            };
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let row_indices: Vec<usize> = mask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
+                .collect();
+            let (c_names, c_terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (i_names, i_terms) = expand_rhs_design(dataset, &infl_tokens, &row_indices)?;
+            fit_zip_mle(
+                dataset,
+                depvar_col,
+                depvar_name,
+                c_names,
+                c_terms,
+                count_nocons,
+                i_names,
+                i_terms,
+                infl_nocons,
+                &row_indices,
+                use_probit,
+                offset_col,
+                offset_is_log,
+                vce,
+            )?
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.r_matrices
+            .insert("table".to_string(), build_r_table(&fitted));
+        if !quiet {
+            println!(
+                "Zero-inflated Poisson regression (N = {}, Log likelihood = {:.6})",
+                fitted.n_obs,
+                fitted.ll.unwrap_or(0.0)
+            );
+            for (idx, name) in fitted.param_names().iter().enumerate() {
+                let is_infl = name.starts_with("inflate:");
+                let (c, s) = if show_irr && !is_infl {
+                    let irr = fitted.coefs[idx].exp();
+                    (irr, irr * fitted.ses[idx])
+                } else {
+                    (fitted.coefs[idx], fitted.ses[idx])
+                };
+                println!("{name:>20} | {:>11.6} {:>10.6}", c, s);
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_truncreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut ll_limit: Option<f64> = None;
+        let mut ul_limit: Option<f64> = None;
+        let mut noconstant = false;
+        let mut vce = VceMode::Oim;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["ll"]) {
+                let env = self.scalar_env();
+                ll_limit = evaluate(inner.trim(), &env)?.as_number();
+            } else if let Some(inner) = parse_paren_option(&opt, &["ul"]) {
+                let env = self.scalar_env();
+                ul_limit = evaluate(inner.trim(), &env)?.as_number();
+            } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+                noconstant = true;
+            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
+                vce = VceMode::Robust;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                vce = VceMode::Cluster(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vtype, vrest) = split_word(inner.trim());
+                match vtype.to_ascii_lowercase().as_str() {
+                    "oim" => vce = VceMode::Oim,
+                    "robust" | "r" => vce = VceMode::Robust,
+                    "cluster" | "cl" => vce = VceMode::Cluster(vrest.trim().to_string()),
+                    other => return Err(format!("vce({other}) is not implemented")),
+                }
+            } else if opt.eq_ignore_ascii_case("nolog")
+                || parse_paren_option(&opt, &["level", "l"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("truncreg option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let tokens = split_names(&varlist_str);
+        if tokens.is_empty() {
+            return Err("truncreg requires a dependent variable".to_string());
+        }
+        let depvar_name = tokens[0].clone();
+        let rhs_tokens = &tokens[1..];
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let depvar_col = dataset.column_index(&depvar_name)?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let row_indices: Vec<usize> = mask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
+                .collect();
+            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            fit_truncreg_mle(
+                dataset,
+                depvar_col,
+                depvar_name,
+                term_names,
+                terms,
+                &row_indices,
+                noconstant,
+                ll_limit,
+                ul_limit,
+                vce,
+            )?
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.r_matrices
+            .insert("table".to_string(), build_r_table(&fitted));
+        if !quiet {
+            println!(
+                "Truncated regression (N = {}, Log likelihood = {:.6})",
+                fitted.n_obs,
+                fitted.ll.unwrap_or(0.0)
+            );
+            for (idx, name) in fitted.param_names().iter().enumerate() {
+                println!("{name:>14} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_sktest(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut noadjust = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("noadjust") {
+                noadjust = true;
+            } else {
+                return Err(format!("sktest option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let series: Vec<(String, Vec<f64>)> = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let cols = expand_varlist_columns(ds, &varlist_str)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut out = Vec::with_capacity(cols.len());
+            for c in cols {
+                let vals: Vec<f64> = ds
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|&(r, _)| mask[r])
+                    .filter_map(|(_, row)| row[c].as_number())
+                    .collect();
+                out.push((ds.variables[c].name.clone(), vals));
+            }
+            out
+        };
+        if series.is_empty() {
+            return Err("sktest requires at least one variable".to_string());
+        }
+
+        let mut last_n = 0usize;
+        let mut last_pskew = 1.0;
+        let mut last_pkurt = 1.0;
+        let mut last_chi2 = 0.0;
+        let mut last_pchi2 = 1.0;
+
+        if !quiet {
+            println!("Skewness and kurtosis tests for normality");
+            println!("    Variable |   Obs  Pr(skewness)  Pr(kurtosis)   chi2(2)  Prob>chi2");
+        }
+        for (name, vals) in &series {
+            let n = vals.len();
+            if n < 8 {
+                return Err(format!("sktest requires at least 8 observations for {name}"));
+            }
+            let nf = n as f64;
+            let mean = vals.iter().sum::<f64>() / nf;
+            let m2 = vals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / nf;
+            let m3 = vals.iter().map(|&x| (x - mean).powi(3)).sum::<f64>() / nf;
+            let m4 = vals.iter().map(|&x| (x - mean).powi(4)).sum::<f64>() / nf;
+            let g1 = m3 / m2.powf(1.5);
+            let b2 = m4 / (m2 * m2);
+
+            // Skewness Z1 (D'Agostino, Belanger & D'Agostino 1990)
+            let y = g1 * (((nf + 1.0) * (nf + 3.0)) / (6.0 * (nf - 2.0))).sqrt();
+            let beta2_g1 = (3.0 * (nf * nf + 27.0 * nf - 70.0) * (nf + 1.0) * (nf + 3.0))
+                / ((nf - 2.0) * (nf + 5.0) * (nf + 7.0) * (nf + 9.0));
+            let w2 = -1.0 + (2.0 * (beta2_g1 - 1.0)).sqrt();
+            let delta = 1.0 / (0.5 * w2.ln()).sqrt();
+            let alpha = (2.0 / (w2 - 1.0)).sqrt();
+            let ya = y / alpha;
+            let z1 = delta * (ya + (ya * ya + 1.0).sqrt()).ln();
+            let p_skew = 2.0 * (1.0 - normal_cdf(z1.abs()));
+
+            // Kurtosis Z2 (Anscombe & Glynn 1983 / D'Agostino 1990)
+            let e_b2 = 3.0 * (nf - 1.0) / (nf + 1.0);
+            let var_b2 = (24.0 * nf * (nf - 2.0) * (nf - 3.0))
+                / ((nf + 1.0).powi(2) * (nf + 3.0) * (nf + 5.0));
+            let x_k = (b2 - e_b2) / var_b2.sqrt();
+            let sqrt_beta1 = (6.0 * (nf * nf - 5.0 * nf + 2.0) / ((nf + 7.0) * (nf + 9.0)))
+                * ((6.0 * (nf + 3.0) * (nf + 5.0)) / (nf * (nf - 2.0) * (nf - 3.0))).sqrt();
+            let a_k = 6.0
+                + (8.0 / sqrt_beta1)
+                    * (2.0 / sqrt_beta1 + (1.0 + 4.0 / (sqrt_beta1 * sqrt_beta1)).sqrt());
+            let inner = (1.0 - 2.0 / a_k) / (1.0 + x_k * (2.0 / (a_k - 4.0)).sqrt());
+            let cbrt_inner = inner.signum() * inner.abs().powf(1.0 / 3.0);
+            let z2 = ((1.0 - 2.0 / (9.0 * a_k)) - cbrt_inner) / (2.0 / (9.0 * a_k)).sqrt();
+            let p_kurt = 2.0 * (1.0 - normal_cdf(z2.abs()));
+
+            let k2_raw = z1 * z1 + z2 * z2;
+            let (chi2, p_chi2) = if noadjust {
+                (k2_raw, (-0.5 * k2_raw).exp())
+            } else {
+                // Royston (1991c) empirical adjustment (Stata 19 [R] sktest p. 5)
+                let p_raw = (-0.5 * k2_raw).exp().clamp(1e-300, 1.0 - 1e-16);
+                let zc = -normal_inv_cdf(p_raw);
+                let lnn = nf.ln();
+                let zt = 0.55 * nf.powf(0.2) - 0.21;
+                let a1 = (-5.0 + 3.46 * lnn) * (-1.37 * lnn).exp();
+                let b1 = 1.0 + (0.854 - 0.148 * lnn) * (-0.55 * lnn).exp();
+                let denom = 1.0 - 2.37 * lnn;
+                let a2 = a1 - (2.13 / denom) * zt;
+                let b2_r = 2.13 / denom + b1;
+                let z_adj = if zc < -1.0 {
+                    zc
+                } else if zc < zt {
+                    a1 + b1 * zc
+                } else {
+                    a2 + b2_r * zc
+                };
+                let p_adj = (1.0 - normal_cdf(z_adj)).clamp(1e-300, 1.0);
+                (-2.0 * p_adj.ln(), p_adj)
+            };
+
+            if !quiet {
+                println!(
+                    "{name:>12} | {:>5}        {p_skew:>6.4}        {p_kurt:>6.4}    {chi2:>6.2}     {p_chi2:>6.4}",
+                    n
+                );
+            }
+            last_n = n;
+            last_pskew = p_skew;
+            last_pkurt = p_kurt;
+            last_chi2 = chi2;
+            last_pchi2 = p_chi2;
+        }
+
+        self.r_results.clear();
+        self.r_results
+            .insert("N".to_string(), Cell::Number(last_n as f64));
+        self.r_results
+            .insert("p_skew".to_string(), Cell::Number(last_pskew));
+        self.r_results
+            .insert("p_kurt".to_string(), Cell::Number(last_pkurt));
+        self.r_results
+            .insert("chi2".to_string(), Cell::Number(last_chi2));
+        self.r_results
+            .insert("p_chi2".to_string(), Cell::Number(last_pchi2));
         Ok(())
     }
 
