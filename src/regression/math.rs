@@ -1,0 +1,765 @@
+use super::*;
+
+
+/// Jacobi eigendecomposition of a symmetric `p x p` matrix.
+/// Returns `(eigenvalues, eigenvectors_as_columns)` sorted in descending eigenvalue order.
+#[allow(clippy::needless_range_loop)]
+pub fn jacobi_eigen_symmetric(a_in: &[Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
+    let p = a_in.len();
+    let mut a = a_in.to_vec();
+    let mut v = vec![vec![0.0; p]; p];
+    for (i, row) in v.iter_mut().enumerate().take(p) {
+        row[i] = 1.0;
+    }
+    for _ in 0..100 * p.max(1) * p.max(1) {
+        let mut max_off = 0.0;
+        let mut ip = 0;
+        let mut iq = 0;
+        for i in 0..p {
+            for j in (i + 1)..p {
+                let val = a[i][j].abs();
+                if val > max_off {
+                    max_off = val;
+                    ip = i;
+                    iq = j;
+                }
+            }
+        }
+        if max_off < 1e-14 {
+            break;
+        }
+        let app = a[ip][ip];
+        let aqq = a[iq][iq];
+        let apq = a[ip][iq];
+        let tau = (aqq - app) / (2.0 * apq);
+        let t = if tau >= 0.0 {
+            1.0 / (tau + (1.0 + tau * tau).sqrt())
+        } else {
+            -1.0 / (-tau + (1.0 + tau * tau).sqrt())
+        };
+        let c = 1.0 / (1.0 + t * t).sqrt();
+        let s = t * c;
+        for k in 0..p {
+            if k != ip && k != iq {
+                let akp = a[k][ip];
+                let akq = a[k][iq];
+                a[k][ip] = c * akp - s * akq;
+                a[ip][k] = a[k][ip];
+                a[k][iq] = s * akp + c * akq;
+                a[iq][k] = a[k][iq];
+            }
+        }
+        a[ip][ip] = app - t * apq;
+        a[iq][iq] = aqq + t * apq;
+        a[ip][iq] = 0.0;
+        a[iq][ip] = 0.0;
+        for row in v.iter_mut().take(p) {
+            let vip = row[ip];
+            let viq = row[iq];
+            row[ip] = c * vip - s * viq;
+            row[iq] = s * vip + c * viq;
+        }
+    }
+    let mut order: Vec<usize> = (0..p).collect();
+    order.sort_by(|&i, &j| a[j][j].total_cmp(&a[i][i]));
+    let evals: Vec<f64> = order.iter().map(|&i| a[i][i]).collect();
+    let mut evecs = vec![vec![0.0; p]; p];
+    for (col_new, &col_old) in order.iter().enumerate() {
+        for r in 0..p {
+            evecs[r][col_new] = v[r][col_old];
+        }
+    }
+    (evals, evecs)
+}
+
+pub fn cell_key_string(cell: &Cell) -> String {
+    match cell {
+        Cell::Number(v) => format!("{v}"),
+        Cell::String(s) => s.clone(),
+        Cell::Missing => ".".to_string(),
+        Cell::ExtendedMissing(e) => e.to_string(),
+    }
+}
+
+pub(super) fn scale_matrix(m: &[Vec<f64>], s: f64) -> Vec<Vec<f64>> {
+    m.iter()
+        .map(|row| row.iter().map(|&v| v * s).collect())
+        .collect()
+}
+
+pub(super) fn diag_sqrt(m: &[Vec<f64>]) -> Vec<f64> {
+    (0..m.len()).map(|i| m[i][i].max(0.0).sqrt()).collect()
+}
+
+pub(super) fn sandwich_matrix(bread: &[Vec<f64>], meat: &[Vec<f64>], scale: f64) -> Vec<Vec<f64>> {
+    let p = bread.len();
+    let mut bm = vec![vec![0.0; p]; p];
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..p {
+        for j in 0..p {
+            let mut s = 0.0;
+            for k in 0..p {
+                s += bread[i][k] * meat[k][j];
+            }
+            bm[i][j] = s;
+        }
+    }
+    let mut out = vec![vec![0.0; p]; p];
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..p {
+        for j in 0..p {
+            let mut s = 0.0;
+            for k in 0..p {
+                s += bm[i][k] * bread[k][j];
+            }
+            out[i][j] = scale * s;
+        }
+    }
+    out
+}
+
+pub(super) fn solve_linear_system(a: &[Vec<f64>], b: &[f64]) -> Result<Vec<f64>, String> {
+    let n = a.len();
+    let mut aug = vec![vec![0.0; n + 1]; n];
+    for i in 0..n {
+        for j in 0..n {
+            aug[i][j] = a[i][j];
+        }
+        aug[i][n] = b[i];
+    }
+    for col in 0..n {
+        let mut pivot = col;
+        let mut max_val = aug[col][col].abs();
+        for (r, row) in aug.iter().enumerate().skip(col + 1) {
+            if row[col].abs() > max_val {
+                max_val = row[col].abs();
+                pivot = r;
+            }
+        }
+        if max_val < 1e-14 {
+            return Err("singular matrix in estimation/test".to_string());
+        }
+        aug.swap(col, pivot);
+        let div = aug[col][col];
+        for v in aug[col].iter_mut().skip(col) {
+            *v /= div;
+        }
+        for r in 0..n {
+            if r == col {
+                continue;
+            }
+            let factor = aug[r][col];
+            if factor == 0.0 {
+                continue;
+            }
+            #[allow(clippy::needless_range_loop)]
+            for c in col..=n {
+                aug[r][c] -= factor * aug[col][c];
+            }
+        }
+    }
+    Ok((0..n).map(|i| aug[i][n]).collect())
+}
+
+pub fn invert_matrix(a: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, String> {
+    let n = a.len();
+    let mut inv = vec![vec![0.0; n]; n];
+    for col in 0..n {
+        let mut e = vec![0.0; n];
+        e[col] = 1.0;
+        let sol = solve_linear_system(a, &e)?;
+        for row in 0..n {
+            inv[row][col] = sol[row];
+        }
+    }
+    Ok(inv)
+}
+
+pub(super) fn logistic(x: f64) -> f64 {
+    if x >= 0.0 {
+        1.0 / (1.0 + (-x).exp())
+    } else {
+        let ex = x.exp();
+        ex / (1.0 + ex)
+    }
+}
+
+pub(super) fn normal_pdf(x: f64) -> f64 {
+    const INV_SQRT_2PI: f64 = 0.3989422804014327;
+    INV_SQRT_2PI * (-0.5 * x * x).exp()
+}
+
+pub fn normal_cdf(x: f64) -> f64 {
+    // Double-precision standard normal CDF (~1e-15 absolute): Taylor series near
+    // the centre and a continued fraction for the tails, instead of the ~1e-7
+    // Abramowitz-Stegun approximation (Stata's normal(0) is exactly 0.5).
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    let ax = x.abs();
+    if ax > 38.0 {
+        return if x > 0.0 { 1.0 } else { 0.0 };
+    }
+    if ax <= 3.0 {
+        // Phi(a) = 1/2 + phi(a) * sum_{n>=0} a^(2n+1) / (1*3*5*...*(2n+1))
+        let x2 = ax * ax;
+        let mut term = ax;
+        let mut sum = ax;
+        let mut k = 1.0;
+        for _ in 0..200 {
+            k += 2.0;
+            term *= x2 / k;
+            sum += term;
+            if term <= 1e-17 * sum {
+                break;
+            }
+        }
+        let upper = 0.5 + normal_pdf(ax) * sum;
+        return if x >= 0.0 { upper } else { 1.0 - upper };
+    }
+    // Upper tail Q(a) = phi(a) / (a + 1/(a + 2/(a + 3/(a + ...))))
+    let mut f = 0.0;
+    for n in (1..=300).rev() {
+        f = n as f64 / (ax + f);
+    }
+    let q = normal_pdf(ax) / (ax + f);
+    if x > 0.0 {
+        1.0 - q
+    } else {
+        q
+    }
+}
+
+// Acklam's rational approximation for standard normal quantile.
+pub fn normal_inv_cdf(p: f64) -> f64 {
+    let p = p.clamp(1e-15, 1.0 - 1e-15);
+    #[allow(clippy::excessive_precision)]
+    const A: [f64; 6] = [
+        -3.969683028665376e1,
+        2.209460984245205e2,
+        -2.759285104469687e2,
+        1.383577518672690e2,
+        -3.066479806614716e1,
+        2.506628277459239e0,
+    ];
+    const B: [f64; 5] = [
+        -5.447609879822406e1,
+        1.615858368580409e2,
+        -1.556989798598866e2,
+        6.680131188771972e1,
+        -1.328068155288572e1,
+    ];
+    const C: [f64; 6] = [
+        -7.784894002430293e-3,
+        -3.223964580411365e-1,
+        -2.400758277161838e0,
+        -2.549732539343734e0,
+        4.374664141464968e0,
+        2.938163982698783e0,
+    ];
+    const D: [f64; 4] = [
+        7.784695709041462e-3,
+        3.224671290700398e-1,
+        2.445134137142996e0,
+        3.754408661907416e0,
+    ];
+    let p_low = 0.02425;
+    let p_high = 1.0 - p_low;
+    if p < p_low {
+        let q = (-2.0 * p.ln()).sqrt();
+        (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
+            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
+    } else if p <= p_high {
+        let q = p - 0.5;
+        let r = q * q;
+        (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
+            / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
+    } else {
+        let q = (-2.0 * (1.0 - p).ln()).sqrt();
+        -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
+            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
+    }
+}
+
+pub(super) fn ln_gamma(z: f64) -> f64 {
+    // Lanczos approximation (g = 7, n = 9).
+    const COEFFS: [f64; 9] = [
+        0.9999999999998099,
+        676.5203681218851,
+        -1259.1392167224028,
+        771.3234287776531,
+        -176.6150291621406,
+        12.507343278686905,
+        -0.13857109526572012,
+        9.984369578019572e-6,
+        1.5056327351493116e-7,
+    ];
+    if z < 0.5 {
+        std::f64::consts::PI.ln() - (std::f64::consts::PI * z).sin().ln() - ln_gamma(1.0 - z)
+    } else {
+        let zm = z - 1.0;
+        let mut x = COEFFS[0];
+        for (i, &c) in COEFFS.iter().enumerate().skip(1) {
+            x += c / (zm + i as f64);
+        }
+        let t = zm + 7.5;
+        0.5 * (2.0 * std::f64::consts::PI).ln() + (zm + 0.5) * t.ln() - t + x.ln()
+    }
+}
+
+// Regularized incomplete beta I_x(a, b) via Lentz's continued fraction.
+pub(super) fn reg_incomplete_beta(x: f64, a: f64, b: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    let bt = (ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * x.ln() + b * (1.0 - x).ln()).exp();
+    if x < (a + 1.0) / (a + b + 2.0) {
+        bt * betacf(x, a, b) / a
+    } else {
+        1.0 - bt * betacf(1.0 - x, b, a) / b
+    }
+}
+
+pub(super) fn betacf(x: f64, a: f64, b: f64) -> f64 {
+    const EPS: f64 = 3e-12;
+    const FPMIN: f64 = 1e-30;
+    let qab = a + b;
+    let qap = a + 1.0;
+    let qam = a - 1.0;
+    let mut c = 1.0;
+    let mut d = 1.0 - qab * x / qap;
+    if d.abs() < FPMIN {
+        d = FPMIN;
+    }
+    d = 1.0 / d;
+    let mut h = d;
+    for m in 1..=200 {
+        let mf = m as f64;
+        let m2 = 2.0 * mf;
+        let aa = mf * (b - mf) * x / ((qam + m2) * (a + m2));
+        d = 1.0 + aa * d;
+        if d.abs() < FPMIN {
+            d = FPMIN;
+        }
+        c = 1.0 + aa / c;
+        if c.abs() < FPMIN {
+            c = FPMIN;
+        }
+        d = 1.0 / d;
+        h *= d * c;
+        let aa = -(a + mf) * (qab + mf) * x / ((a + m2) * (qap + m2));
+        d = 1.0 + aa * d;
+        if d.abs() < FPMIN {
+            d = FPMIN;
+        }
+        c = 1.0 + aa / c;
+        if c.abs() < FPMIN {
+            c = FPMIN;
+        }
+        d = 1.0 / d;
+        let del = d * c;
+        h *= del;
+        if (del - 1.0).abs() < EPS {
+            break;
+        }
+    }
+    h
+}
+
+pub fn t_two_sided_p(abs_t: f64, df: f64) -> f64 {
+    if !abs_t.is_finite() || df <= 0.0 {
+        return f64::NAN;
+    }
+    let x = df / (df + abs_t * abs_t);
+    reg_incomplete_beta(x, 0.5 * df, 0.5)
+}
+
+pub fn t_inv_two_sided(alpha: f64, df: f64) -> f64 {
+    // Bisection on t_two_sided_p(t, df) == alpha.
+    let mut lo = 0.0_f64;
+    let mut hi = normal_inv_cdf(1.0 - alpha / 2.0).max(2.0);
+    while t_two_sided_p(hi, df) > alpha {
+        hi *= 2.0;
+    }
+    for _ in 0..80 {
+        let mid = 0.5 * (lo + hi);
+        if t_two_sided_p(mid, df) > alpha {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+pub fn f_sf(f: f64, d1: f64, d2: f64) -> f64 {
+    if !f.is_finite() || f < 0.0 || d1 <= 0.0 || d2 <= 0.0 {
+        return f64::NAN;
+    }
+    if f == 0.0 {
+        return 1.0;
+    }
+    let x = d2 / (d2 + d1 * f);
+    reg_incomplete_beta(x, 0.5 * d2, 0.5 * d1)
+}
+
+// Regularized upper incomplete gamma Q(a, x) for chi2 survival function.
+pub fn chi2_sf(x: f64, df: f64) -> f64 {
+    if !x.is_finite() || x < 0.0 || df <= 0.0 {
+        return f64::NAN;
+    }
+    if x == 0.0 {
+        return 1.0;
+    }
+    let a = 0.5 * df;
+    let z = 0.5 * x;
+    if z < a + 1.0 {
+        // Series representation for P(a, z), return 1 - P.
+        let mut ap = a;
+        let mut sum = 1.0 / a;
+        let mut del = sum;
+        for _ in 0..200 {
+            ap += 1.0;
+            del *= z / ap;
+            sum += del;
+            if del.abs() < sum.abs() * 1e-12 {
+                break;
+            }
+        }
+        let p = sum * (-z + a * z.ln() - ln_gamma(a)).exp();
+        (1.0 - p).clamp(0.0, 1.0)
+    } else {
+        // Continued fraction for Q(a, z).
+        const FPMIN: f64 = 1e-30;
+        let mut b = z + 1.0 - a;
+        let mut c = 1.0 / FPMIN;
+        let mut d = 1.0 / b;
+        let mut h = d;
+        for i in 1..=200 {
+            let an = -(i as f64) * ((i as f64) - a);
+            b += 2.0;
+            d = an * d + b;
+            if d.abs() < FPMIN {
+                d = FPMIN;
+            }
+            c = b + an / c;
+            if c.abs() < FPMIN {
+                c = FPMIN;
+            }
+            d = 1.0 / d;
+            let del = d * c;
+            h *= del;
+            if (del - 1.0).abs() < 1e-12 {
+                break;
+            }
+        }
+        ((-z + a * z.ln() - ln_gamma(a)).exp() * h).clamp(0.0, 1.0)
+    }
+}
+
+/// Householder QR least-squares solver for `min ||A b - y||_2` with
+/// left-to-right rank tracking so linearly dependent columns are omitted
+/// cleanly without corrupting subsequent columns.
+pub fn solve_ols_qr(a: Vec<Vec<f64>>, mut y: Vec<f64>) -> (Vec<f64>, Vec<Vec<f64>>, usize) {
+    let n = a.len();
+    let p = a[0].len();
+
+    // Pack into contiguous column-major storage for cache-friendly Householder updates.
+    let mut cols = vec![0.0; p * n];
+    let mut col_norms = vec![0.0; p];
+    for (i, row) in a.iter().enumerate() {
+        for (j, &val) in row.iter().enumerate() {
+            cols[j * n + i] = val;
+            col_norms[j] += val * val;
+        }
+    }
+    for norm in &mut col_norms {
+        *norm = norm.sqrt();
+    }
+
+    let mut kept_cols: Vec<usize> = Vec::with_capacity(p);
+    let mut rank_row = 0usize;
+
+    for (col, &col_norm) in col_norms.iter().enumerate() {
+        if rank_row >= n {
+            break;
+        }
+        let col_start = col * n;
+        let col_slice = &cols[col_start + rank_row..col_start + n];
+        let norm_sq: f64 = col_slice.iter().map(|&x| x * x).sum();
+        let norm = norm_sq.sqrt();
+        let tol = (1e-10 * col_norm).max(1e-14);
+        if col_norm == 0.0 || norm <= tol {
+            continue;
+        }
+
+        kept_cols.push(col);
+        let head = cols[col_start + rank_row];
+        let sign = if head >= 0.0 { 1.0 } else { -1.0 };
+        let u0 = head + sign * norm;
+        let mut v = col_slice.to_vec();
+        v[0] = u0;
+        let v_norm_sq: f64 = v.iter().map(|&x| x * x).sum();
+        if v_norm_sq < 1e-30 {
+            rank_row += 1;
+            continue;
+        }
+        let beta = 2.0 / v_norm_sq;
+
+        for j in col..p {
+            let j_slice = &mut cols[j * n + rank_row..(j + 1) * n];
+            let dot: f64 = v.iter().zip(j_slice.iter()).map(|(&vi, &ai)| vi * ai).sum();
+            let scale = beta * dot;
+            if scale != 0.0 {
+                for (ai, &vi) in j_slice.iter_mut().zip(v.iter()) {
+                    *ai -= scale * vi;
+                }
+            }
+        }
+
+        let y_slice = &mut y[rank_row..n];
+        let dot_y: f64 = v.iter().zip(y_slice.iter()).map(|(&vi, &yi)| vi * yi).sum();
+        let scale_y = beta * dot_y;
+        if scale_y != 0.0 {
+            for (yi, &vi) in y_slice.iter_mut().zip(v.iter()) {
+                *yi -= scale_y * vi;
+            }
+        }
+        rank_row += 1;
+    }
+
+    let rank = kept_cols.len();
+    let mut r_mat = vec![vec![0.0; p]; p];
+    for (ri, &ci) in kept_cols.iter().enumerate() {
+        for &cj in &kept_cols[ri..] {
+            r_mat[ci][cj] = cols[cj * n + ri];
+        }
+    }
+
+    let mut coefs = vec![0.0; p];
+    for ri in (0..rank).rev() {
+        let ci = kept_cols[ri];
+        let mut sum = y[ri];
+        for &cj in &kept_cols[(ri + 1)..] {
+            sum -= r_mat[ci][cj] * coefs[cj];
+        }
+        coefs[ci] = sum / r_mat[ci][ci];
+    }
+
+    (coefs, r_mat, rank)
+}
+
+pub fn compute_xtx_inv_pub(r_mat: &[Vec<f64>], p: usize) -> Vec<Vec<f64>> {
+    compute_xtx_inv(r_mat, p)
+}
+
+pub fn t_inv_cdf(p: f64, df: f64) -> f64 {
+    if (p - 0.5).abs() < 1e-15 {
+        0.0
+    } else if p > 0.5 {
+        t_inv_two_sided(2.0 * (1.0 - p), df)
+    } else {
+        -t_inv_two_sided(2.0 * p, df)
+    }
+}
+
+pub(super) fn compute_xtx_inv(r_mat: &[Vec<f64>], p: usize) -> Vec<Vec<f64>> {
+    let mut r_inv = vec![vec![0.0; p]; p];
+    #[allow(clippy::needless_range_loop)]
+    for col in 0..p {
+        if r_mat[col][col] == 0.0 {
+            continue;
+        }
+        for i in (0..=col).rev() {
+            if r_mat[i][i] == 0.0 {
+                continue;
+            }
+            let mut sum = if i == col { 1.0 } else { 0.0 };
+            for j in (i + 1)..=col {
+                sum -= r_mat[i][j] * r_inv[j][col];
+            }
+            r_inv[i][col] = sum / r_mat[i][i];
+        }
+    }
+    let mut xtx_inv = vec![vec![0.0; p]; p];
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..p {
+        for j in 0..p {
+            let mut sum = 0.0;
+            for k in 0..p {
+                sum += r_inv[i][k] * r_inv[j][k];
+            }
+            xtx_inv[i][j] = sum;
+        }
+    }
+    xtx_inv
+}
+
+/// Digamma function psi(x) = d/dx ln(Gamma(x)), accurate to ~1e-14 for x > 0.
+pub(super) fn digamma(mut x: f64) -> f64 {
+    let mut result = 0.0;
+    while x < 7.0 {
+        result -= 1.0 / x;
+        x += 1.0;
+    }
+    let inv = 1.0 / x;
+    let inv2 = inv * inv;
+    result
+        + x.ln()
+        - 0.5 * inv
+        - inv2 * (1.0 / 12.0 - inv2 * (1.0 / 120.0 - inv2 * (1.0 / 252.0 - inv2 / 240.0)))
+}
+
+/// Numerically stable log(Phi(z)) = ln(normal_cdf(z)) for all finite z.
+pub(super) fn ln_normal_cdf(z: f64) -> f64 {
+    if z > -6.0 {
+        normal_cdf(z).max(1e-300).ln()
+    } else {
+        // Asymptotic expansion: Phi(z) ≈ phi(z) / |z| * (1 - 1/z^2 + 3/z^4 - 15/z^6)
+        let inv_z2 = 1.0 / (z * z);
+        let series = 1.0 - inv_z2 + 3.0 * inv_z2 * inv_z2 - 15.0 * inv_z2 * inv_z2 * inv_z2;
+        -0.5 * (2.0 * std::f64::consts::PI).ln() - 0.5 * z * z - (-z).ln() + series.max(1e-12).ln()
+    }
+}
+
+/// Numerically stable inverse Mills ratio phi(z) / Phi(z) for all finite z.
+pub(super) fn inv_mills(z: f64) -> f64 {
+    if z > -6.0 {
+        normal_pdf(z) / normal_cdf(z).max(1e-300)
+    } else {
+        // Asymptotic: phi(z)/Phi(z) ≈ -z - 1/z + 2/z^3
+        -z - 1.0 / z + 2.0 / (z * z * z)
+    }
+}
+
+pub(super) type MleOptResult = (Vec<f64>, f64, Vec<Vec<f64>>);
+
+/// Generic damped Newton-Raphson optimizer using exact analytical gradient +
+/// central-difference Jacobian of the analytical gradient (accurate to ~1e-10).
+#[allow(clippy::needless_range_loop)]
+pub(super) fn optimize_mle_nr<F, G>(
+    init: Vec<f64>,
+    eval_ll: &F,
+    eval_grad: &G,
+    max_iter: usize,
+) -> Result<MleOptResult, String>
+where
+    F: Fn(&[f64]) -> f64,
+    G: Fn(&[f64]) -> Vec<f64>,
+{
+    let d = init.len();
+    let mut theta = init;
+    let mut current_ll = eval_ll(&theta);
+    if !current_ll.is_finite() {
+        return Err("MLE initialization failed: non-finite log-likelihood".to_string());
+    }
+
+    let compute_neg_hess = |th: &[f64]| -> Vec<Vec<f64>> {
+        let mut h = vec![vec![0.0; d]; d];
+        let mut t_plus = th.to_vec();
+        let mut t_minus = th.to_vec();
+        for j in 0..d {
+            let eps = 1e-6 * th[j].abs().max(1.0);
+            t_plus[j] = th[j] + eps;
+            t_minus[j] = th[j] - eps;
+            let gp = eval_grad(&t_plus);
+            let gm = eval_grad(&t_minus);
+            t_plus[j] = th[j];
+            t_minus[j] = th[j];
+            for i in 0..d {
+                h[i][j] = -(gp[i] - gm[i]) / (2.0 * eps);
+            }
+        }
+        // Symmetrize
+        for i in 0..d {
+            for j in (i + 1)..d {
+                let avg = 0.5 * (h[i][j] + h[j][i]);
+                h[i][j] = avg;
+                h[j][i] = avg;
+            }
+        }
+        h
+    };
+
+    for _iter in 0..max_iter {
+        let grad = eval_grad(&theta);
+        let grad_norm = grad.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+        if grad_norm < 1e-9 {
+            let neg_h = compute_neg_hess(&theta);
+            return Ok((theta, current_ll, neg_h));
+        }
+        let neg_h = compute_neg_hess(&theta);
+        // Solve with Levenberg-Marquardt damping if Hessian is not positive definite along grad
+        let mut step = None;
+        let mut damp = 0.0_f64;
+        for _ in 0..10 {
+            let mut h_try = neg_h.clone();
+            if damp > 0.0 {
+                for j in 0..d {
+                    h_try[j][j] += damp * h_try[j][j].abs().max(1.0);
+                }
+            }
+            if let Ok(s) = solve_linear_system(&h_try, &grad) {
+                let directional: f64 = s.iter().zip(&grad).map(|(a, b)| a * b).sum();
+                if directional > 0.0 && s.iter().all(|v| v.is_finite()) {
+                    step = Some(s);
+                    break;
+                }
+            }
+            damp = if damp == 0.0 { 1e-4 } else { damp * 10.0 };
+        }
+        let step = step.unwrap_or_else(|| {
+            let scale = 1.0 / grad_norm.max(1.0);
+            grad.iter().map(|&g| g * scale).collect()
+        });
+        let max_step = step.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+
+        let mut alpha = 1.0;
+        let mut next_theta = theta.clone();
+        let mut next_ll = current_ll;
+        while alpha >= 1e-8 {
+            for j in 0..d {
+                next_theta[j] = theta[j] + alpha * step[j];
+            }
+            let cand_ll = eval_ll(&next_theta);
+            if cand_ll.is_finite() && cand_ll >= current_ll - 1e-12 {
+                next_ll = cand_ll;
+                break;
+            }
+            alpha *= 0.5;
+        }
+        let ll_diff = (next_ll - current_ll).abs();
+        theta = next_theta;
+        current_ll = next_ll;
+        if max_step * alpha < 1e-9 || (ll_diff < 1e-12 && grad_norm < 1e-5) {
+            break;
+        }
+    }
+    let neg_h = compute_neg_hess(&theta);
+    Ok((theta, current_ll, neg_h))
+}
+
+pub(super) fn ln_gamma_lanczos(z: f64) -> f64 {
+    // Lanczos approximation (g = 7, n = 9), accurate to ~1e-15 for z > 0
+    const P: [f64; 9] = [
+        0.999_999_999_999_809_9,
+        676.520_368_121_885_1,
+        -1_259.139_216_722_402_8,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
+        12.507_343_278_686_905,
+        -0.138_571_095_265_720_12,
+        9.984_369_578_019_572e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    let z = z - 1.0;
+    let mut x = P[0];
+    for (i, &c) in P.iter().enumerate().skip(1) {
+        x += c / (z + i as f64);
+    }
+    let t = z + 7.5;
+    0.5 * (2.0 * std::f64::consts::PI).ln() + (z + 0.5) * t.ln() - t + x.ln()
+}

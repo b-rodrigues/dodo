@@ -1,0 +1,808 @@
+use super::*;
+
+impl Interpreter {
+
+    pub(super) fn exec_svyset(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let trimmed = rest.trim();
+        if trimmed.eq_ignore_ascii_case("clear") {
+            self.svy_design = None;
+            return Ok(());
+        }
+        let (main, options) = split_comma(trimmed);
+        let (main_no_w, weight_spec) = split_weight_clause(main)?;
+        let psu = split_names(&main_no_w)
+            .into_iter()
+            .next()
+            .filter(|s| !s.is_empty());
+        let pweight = weight_spec.map(|(_, w)| w);
+        let mut strata: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["strata", "strat", "str"]) {
+                strata = Some(inner.trim().to_string());
+            } else if parse_paren_option(&opt, &["singleunit", "fpc", "vce", "poststrata", "postweight"]).is_some() {
+                // accepted
+            } else {
+                return Err(format!("svyset option is not implemented: {opt}"));
+            }
+        }
+        if !quiet {
+            println!(
+                "Survey design set: psu = {}, strata = {}, pweight = {}",
+                psu.as_deref().unwrap_or("_n"),
+                strata.as_deref().unwrap_or("<one>"),
+                pweight.as_deref().unwrap_or("<none>")
+            );
+        }
+        self.svy_design = Some(SvyDesign { psu, strata, pweight });
+        Ok(())
+    }
+
+    pub(super) fn exec_svmat(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let tokens = split_names(main.trim());
+        if tokens.is_empty() {
+            return Err("svmat requires a matrix name".to_string());
+        }
+        let (storage_type, mat_name) = if is_type_name(&tokens[0]) && tokens.len() >= 2 {
+            (storage_type_from_name(Some(&tokens[0]))?, tokens[1].as_str())
+        } else {
+            (self.default_type, tokens[0].as_str())
+        };
+        let mut names_opt: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["names", "name", "n"]) {
+                names_opt = Some(inner.trim().to_string());
+            } else {
+                return Err(format!("svmat option is not implemented: {opt}"));
+            }
+        }
+        let mat = self
+            .matrices
+            .get(mat_name)
+            .cloned()
+            .ok_or_else(|| format!("matrix {mat_name} not found"))?;
+        let ds = self.dataset.get_or_insert_with(|| Dataset {
+            release: Release::V118,
+            byte_order: ByteOrder::LittleEndian,
+            dataset_label: String::new(),
+            timestamp: None,
+            variables: Vec::new(),
+            rows: Vec::new(),
+            value_labels: Vec::new(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+        });
+        let width = ds.variables.len();
+        while ds.rows.len() < mat.rows {
+            ds.rows.push(vec![Cell::Missing; width]);
+        }
+        let n_rows = ds.rows.len();
+        for c in 0..mat.cols {
+            let var_name = match names_opt.as_deref() {
+                Some("col") => mat
+                    .col_names
+                    .get(c)
+                    .cloned()
+                    .unwrap_or_else(|| format!("{mat_name}{}", c + 1)),
+                Some("eqcol") => {
+                    let eq = mat.col_eqs.get(c).map(String::as_str).unwrap_or("");
+                    let cn = mat.col_names.get(c).map(String::as_str).unwrap_or("");
+                    if !eq.is_empty() && eq != "_" {
+                        format!("{eq}{cn}")
+                    } else {
+                        cn.to_string()
+                    }
+                }
+                Some("matcol") => {
+                    let cn = mat.col_names.get(c).map(String::as_str).unwrap_or("");
+                    format!("{mat_name}{cn}")
+                }
+                Some(stub) => format!("{stub}{}", c + 1),
+                None => format!("{mat_name}{}", c + 1),
+            };
+            let mut vals = vec![Cell::Missing; n_rows];
+            for (r, cell) in vals.iter_mut().enumerate().take(mat.rows) {
+                let v = mat.data[r * mat.cols + c];
+                if !v.is_nan() {
+                    *cell = Cell::Number(v);
+                }
+            }
+            ds.add_variable(var_name, storage_type, vals)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_unab(&mut self, rest: &str) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let (lmac, varlist) = main
+            .split_once(':')
+            .ok_or_else(|| "unab requires syntax: unab lmacname : varlist".to_string())?;
+        let lmac = lmac.trim();
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let cols = expand_varlist_columns(ds, varlist.trim())?;
+        let names: Vec<String> = cols
+            .into_iter()
+            .map(|c| ds.variables[c].name.clone())
+            .collect();
+        self.locals.insert(lmac.to_string(), names.join(" "));
+        Ok(())
+    }
+
+    pub(super) fn exec_svy(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let design = self
+            .svy_design
+            .clone()
+            .ok_or_else(|| "data not set up for svy, use svyset".to_string())?;
+        let (prefix_part, after_colon) = match rest.split_once(':') {
+            Some((lhs, rhs)) => (lhs.trim(), rhs.trim()),
+            None => ("", rest.trim()),
+        };
+
+        // Parse optional svy prefix options, e.g. subpop(varname [if exp]) or subpop(if exp)
+        let mut subpop_expr: Option<String> = None;
+        if !prefix_part.is_empty() {
+            let p_opts = prefix_part
+                .split_once(',')
+                .map(|(_, o)| o)
+                .unwrap_or(prefix_part);
+            for opt in split_option_tokens(p_opts) {
+                if let Some(inner) = parse_paren_option(&opt, &["subpop", "sub"]) {
+                    subpop_expr = Some(inner.trim().to_string());
+                }
+            }
+        }
+
+        let compute_subpop = |interp: &Interpreter,
+                              ds: &Dataset,
+                              base_mask: &mut [bool]|
+         -> Result<Option<Vec<bool>>, String> {
+            let Some(ref expr) = subpop_expr else {
+                return Ok(None);
+            };
+            // Parse "[varname] [if exp]"
+            let (var_part, if_part) = if let Some(rest_if) = expr.strip_prefix("if ") {
+                ("", Some(rest_if.trim()))
+            } else if let Some(idx) = expr.find(" if ") {
+                (expr[..idx].trim(), Some(expr[idx + 4..].trim()))
+            } else {
+                (expr.trim(), None)
+            };
+            let var_col = if !var_part.is_empty() {
+                Some(ds.column_index(var_part)?)
+            } else {
+                None
+            };
+            let if_mask = if let Some(cond) = if_part {
+                let q = Qualifiers {
+                    condition: Some(cond.to_string()),
+                    in_range: None,
+                };
+                Some(interp.selected_mask(ds, &q)?)
+            } else {
+                None
+            };
+            let mut sm = vec![false; ds.row_count()];
+            for r in 0..ds.row_count() {
+                if !base_mask[r] {
+                    continue;
+                }
+                let mut in_sub = true;
+                if let Some(vc) = var_col {
+                    match ds.rows[r][vc].as_number() {
+                        Some(v) => {
+                            if v == 0.0 {
+                                in_sub = false;
+                            }
+                        }
+                        None => {
+                            // Missing subpop indicator omits the observation from estimation entirely
+                            base_mask[r] = false;
+                            continue;
+                        }
+                    }
+                }
+                if let Some(ref im) = if_mask {
+                    if !im[r] {
+                        in_sub = false;
+                    }
+                }
+                sm[r] = in_sub;
+            }
+            Ok(Some(sm))
+        };
+
+        let (subcmd, subrest) = split_word(after_colon);
+        let low = subcmd.to_ascii_lowercase();
+        if matches!(low.as_str(), "regress" | "reg" | "regr" | "regre" | "regres") {
+            let (main, _opts) = split_comma(subrest);
+            let (varlist_str, qualifiers) = split_qualifiers(main)?;
+            let tokens = split_names(&varlist_str);
+            let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+                return Err("svy: regress requires a dependent variable".to_string());
+            };
+            let (fitted, n_strata, n_psu, pop_size) = {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mut mask = self.selected_mask(ds, &qualifiers)?;
+                let sm = compute_subpop(self, ds, &mut mask)?;
+                crate::regression::fit_svy_regress(
+                    ds,
+                    depvar,
+                    rhs_tokens,
+                    &mask,
+                    sm.as_deref(),
+                    design.psu.as_deref(),
+                    design.strata.as_deref(),
+                    design.pweight.as_deref(),
+                )?
+            };
+            if !quiet {
+                println!(
+                    "Survey: Linear regression   Strata = {n_strata}, PSUs = {n_psu}, Obs = {}, Pop = {pop_size:.0}, R2 = {:.4}",
+                    fitted.n_obs, fitted.r2
+                );
+                for (i, name) in fitted.term_names.iter().enumerate() {
+                    println!("  {:14} | {:11.7}  {:10.7}", name, fitted.coefs[i], fitted.ses[i]);
+                }
+                let ci = fitted.coefs.len() - 1;
+                println!("  {:14} | {:11.7}  {:10.7}", "_cons", fitted.coefs[ci], fitted.ses[ci]);
+            }
+            self.e_results = fitted.to_e_results();
+            self.e_results
+                .insert("prefix".to_string(), Cell::String("svy".to_string()));
+            self.b_coefs = Some(fitted.coef_map());
+            self.se_coefs = Some(fitted.se_map());
+            self.last_regression = Some(fitted);
+            Ok(())
+        } else if matches!(
+            low.as_str(),
+            "logit" | "logistic" | "probit" | "poisson" | "pois" | "poiss" | "poisso"
+        ) {
+            let (main, _opts) = split_comma(subrest);
+            let (varlist_str, qualifiers) = split_qualifiers(main)?;
+            let tokens = split_names(&varlist_str);
+            let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+                return Err(format!("svy: {subcmd} requires a dependent variable"));
+            };
+            let is_logistic = low == "logistic";
+            let kind = match low.as_str() {
+                "logit" | "logistic" => crate::regression::ModelKind::Logit,
+                "probit" => crate::regression::ModelKind::Probit,
+                _ => crate::regression::ModelKind::Poisson,
+            };
+            let (fitted, n_strata, n_psu, pop_size, n_sub, n_subpop) = {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mut mask = self.selected_mask(ds, &qualifiers)?;
+                let sm = compute_subpop(self, ds, &mut mask)?;
+                crate::regression::fit_svy_mle(
+                    ds,
+                    depvar,
+                    rhs_tokens,
+                    &mask,
+                    sm.as_deref(),
+                    kind,
+                    design.psu.as_deref(),
+                    design.strata.as_deref(),
+                    design.pweight.as_deref(),
+                )?
+            };
+            if !quiet {
+                let title = match kind {
+                    crate::regression::ModelKind::Logit => "Logistic regression",
+                    crate::regression::ModelKind::Probit => "Probit regression",
+                    crate::regression::ModelKind::Poisson => "Poisson regression",
+                    _ => "Regression",
+                };
+                println!(
+                    "Survey: {title}   Strata = {n_strata}, PSUs = {n_psu}, Obs = {}, Pop = {pop_size:.0}",
+                    fitted.n_obs
+                );
+                if subpop_expr.is_some() {
+                    println!("  Subpop obs = {n_sub}, Subpop size = {n_subpop:.0}");
+                }
+                for (i, name) in fitted.term_names.iter().enumerate() {
+                    if is_logistic {
+                        let or = fitted.coefs[i].exp();
+                        let se_or = or * fitted.ses[i];
+                        println!("  {:14} | {:11.7}  {:10.7}", name, or, se_or);
+                    } else {
+                        println!("  {:14} | {:11.7}  {:10.7}", name, fitted.coefs[i], fitted.ses[i]);
+                    }
+                }
+                let ci = fitted.coefs.len() - 1;
+                if is_logistic {
+                    let or = fitted.coefs[ci].exp();
+                    let se_or = or * fitted.ses[ci];
+                    println!("  {:14} | {:11.7}  {:10.7}", "_cons", or, se_or);
+                } else {
+                    println!("  {:14} | {:11.7}  {:10.7}", "_cons", fitted.coefs[ci], fitted.ses[ci]);
+                }
+            }
+            self.e_results = fitted.to_e_results();
+            self.e_results
+                .insert("prefix".to_string(), Cell::String("svy".to_string()));
+            if is_logistic {
+                self.e_results
+                    .insert("cmd".to_string(), Cell::String("logistic".to_string()));
+            }
+            self.b_coefs = Some(fitted.coef_map());
+            self.se_coefs = Some(fitted.se_map());
+            self.last_regression = Some(fitted);
+            Ok(())
+        } else if low == "mean" || low == "total" || low == "proportion" || low == "prop" {
+            let (main, _opts) = split_comma(subrest);
+            let (varlist_str, qualifiers) = split_qualifiers(main)?;
+            let is_mean = low == "mean";
+            let is_prop = low == "proportion" || low == "prop";
+            let (var_names, ests, ses, n_obs, n_strata, n_psu, pop_size, n_sub, n_subpop) = {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let cols = expand_varlist_columns(ds, &varlist_str)?;
+                let mut mask = self.selected_mask(ds, &qualifiers)?;
+                let sm = compute_subpop(self, ds, &mut mask)?;
+                let psu_col = match design.psu.as_deref() {
+                    Some(v) if v != "_n" => Some(ds.column_index(v)?),
+                    _ => None,
+                };
+                let strata_col = match design.strata.as_deref() {
+                    Some(v) => Some(ds.column_index(v)?),
+                    None => None,
+                };
+                let pw_col = match design.pweight.as_deref() {
+                    Some(v) => Some(ds.column_index(v)?),
+                    None => None,
+                };
+                let mut rows_idx = Vec::new();
+                let mut ws = Vec::new();
+                let mut in_sub_v = Vec::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    let is_sub = sm.as_ref().map(|m| m[r]).unwrap_or(true);
+                    if is_sub && !cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
+                        continue;
+                    }
+                    let w = if let Some(wc) = pw_col {
+                        match ds.rows[r][wc].as_number() {
+                            Some(x) if x > 0.0 => x,
+                            _ => continue,
+                        }
+                    } else {
+                        1.0
+                    };
+                    if let Some(sc) = strata_col {
+                        if ds.rows[r][sc].is_missing() {
+                            continue;
+                        }
+                    }
+                    if let Some(pc) = psu_col {
+                        if ds.rows[r][pc].is_missing() {
+                            continue;
+                        }
+                    }
+                    rows_idx.push(r);
+                    ws.push(w);
+                    in_sub_v.push(is_sub);
+                }
+                let pop: f64 = ws.iter().sum();
+                let sub_n = in_sub_v.iter().filter(|&&b| b).count();
+                let sub_pop: f64 = (0..rows_idx.len())
+                    .filter(|&i| in_sub_v[i])
+                    .map(|i| ws[i])
+                    .sum();
+                let mut names = Vec::new();
+                let mut ests = Vec::new();
+                let mut ses = Vec::new();
+                let mut n_st = 1usize;
+                let mut n_p = rows_idx.len();
+
+                let calc_svy_se = |scores: &[f64]| -> (f64, usize, usize) {
+                    let mut strata_psus: HashMap<String, HashMap<String, f64>> = HashMap::new();
+                    for (i, &r) in rows_idx.iter().enumerate() {
+                        let sk = strata_col
+                            .map(|sc| crate::regression::cell_key_string(&ds.rows[r][sc]))
+                            .unwrap_or_else(|| "1".to_string());
+                        let pk = psu_col
+                            .map(|pc| crate::regression::cell_key_string(&ds.rows[r][pc]))
+                            .unwrap_or_else(|| r.to_string());
+                        *strata_psus.entry(sk).or_default().entry(pk).or_insert(0.0) += scores[i];
+                    }
+                    let st = strata_psus.len();
+                    let ps: usize = strata_psus.values().map(|m| m.len()).sum();
+                    let mut var = 0.0;
+                    for pm in strata_psus.values() {
+                        let nh = pm.len();
+                        if nh < 2 {
+                            continue;
+                        }
+                        let zbar: f64 = pm.values().sum::<f64>() / (nh as f64);
+                        let mult = (nh as f64) / ((nh - 1) as f64);
+                        for &z in pm.values() {
+                            var += mult * (z - zbar).powi(2);
+                        }
+                    }
+                    (var.max(0.0).sqrt(), st, ps)
+                };
+
+                if is_prop {
+                    for &c in &cols {
+                        let vname = &ds.variables[c].name;
+                        let mut vals: Vec<f64> = Vec::new();
+                        for (i, &r) in rows_idx.iter().enumerate() {
+                            if !in_sub_v[i] {
+                                continue;
+                            }
+                            let v = ds.rows[r][c].as_number().unwrap();
+                            if !vals.iter().any(|&x| (x - v).abs() < 1e-12) {
+                                vals.push(v);
+                            }
+                        }
+                        vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                        for v in vals {
+                            let tot_cat: f64 = rows_idx
+                                .iter()
+                                .enumerate()
+                                .filter(|&(i, &r)| {
+                                    in_sub_v[i]
+                                        && (ds.rows[r][c].as_number().unwrap() - v).abs() < 1e-12
+                                })
+                                .map(|(i, _)| ws[i])
+                                .sum();
+                            let prop = tot_cat / sub_pop;
+                            let scores: Vec<f64> = rows_idx
+                                .iter()
+                                .enumerate()
+                                .map(|(i, &r)| {
+                                    if !in_sub_v[i] {
+                                        0.0
+                                    } else {
+                                        let ind = if (ds.rows[r][c].as_number().unwrap() - v).abs()
+                                            < 1e-12
+                                        {
+                                            1.0
+                                        } else {
+                                            0.0
+                                        };
+                                        ws[i] * (ind - prop) / sub_pop
+                                    }
+                                })
+                                .collect();
+                            let (se, st, ps) = calc_svy_se(&scores);
+                            n_st = st;
+                            n_p = ps;
+                            let v_str = if (v - v.round()).abs() < 1e-12 {
+                                format!("{}", v.round() as i64)
+                            } else {
+                                format!("{v}")
+                            };
+                            names.push(format!("{v_str}.{vname}"));
+                            ests.push(prop);
+                            ses.push(se);
+                        }
+                    }
+                } else {
+                    for &c in &cols {
+                        let tot: f64 = rows_idx
+                            .iter()
+                            .enumerate()
+                            .filter(|&(i, _)| in_sub_v[i])
+                            .map(|(i, &r)| ws[i] * ds.rows[r][c].as_number().unwrap())
+                            .sum();
+                        let est = if is_mean { tot / sub_pop } else { tot };
+                        let scores: Vec<f64> = rows_idx
+                            .iter()
+                            .enumerate()
+                            .map(|(i, &r)| {
+                                if !in_sub_v[i] {
+                                    0.0
+                                } else {
+                                    let y = ds.rows[r][c].as_number().unwrap();
+                                    if is_mean {
+                                        ws[i] * (y - est) / sub_pop
+                                    } else {
+                                        ws[i] * y
+                                    }
+                                }
+                            })
+                            .collect();
+                        let (se, st, ps) = calc_svy_se(&scores);
+                        n_st = st;
+                        n_p = ps;
+                        names.push(ds.variables[c].name.clone());
+                        ests.push(est);
+                        ses.push(se);
+                    }
+                }
+                (names, ests, ses, rows_idx.len(), n_st, n_p, pop, sub_n, sub_pop)
+            };
+            if !quiet {
+                let label = if is_prop {
+                    "Proportion"
+                } else if is_mean {
+                    "Mean"
+                } else {
+                    "Total"
+                };
+                println!(
+                    "Survey: {label} estimation   Strata = {n_strata}, PSUs = {n_psu}, Obs = {n_obs}, Pop = {pop_size:.0}"
+                );
+                for i in 0..var_names.len() {
+                    println!("  {:14} | {:12.6}  {:10.6}", var_names[i], ests[i], ses[i]);
+                }
+            }
+            let mut bmap = HashMap::new();
+            let mut semap = HashMap::new();
+            for i in 0..var_names.len() {
+                bmap.insert(var_names[i].clone(), ests[i]);
+                semap.insert(var_names[i].clone(), ses[i]);
+            }
+            self.b_coefs = Some(bmap);
+            self.se_coefs = Some(semap);
+            let mut e_map = HashMap::new();
+            e_map.insert(
+                "cmd".to_string(),
+                Cell::String(if is_prop { "proportion".to_string() } else { low }),
+            );
+            e_map.insert("prefix".to_string(), Cell::String("svy".to_string()));
+            e_map.insert("N".to_string(), Cell::Number(n_obs as f64));
+            e_map.insert("N_strata".to_string(), Cell::Number(n_strata as f64));
+            e_map.insert("N_psu".to_string(), Cell::Number(n_psu as f64));
+            e_map.insert("N_pop".to_string(), Cell::Number(pop_size));
+            e_map.insert(
+                "df_r".to_string(),
+                Cell::Number(n_psu.saturating_sub(n_strata).max(1) as f64),
+            );
+            if subpop_expr.is_some() {
+                e_map.insert("N_sub".to_string(), Cell::Number(n_sub as f64));
+                e_map.insert("N_subpop".to_string(), Cell::Number(n_subpop));
+            }
+            self.e_results = e_map;
+            Ok(())
+        } else {
+            Err(format!(
+                "svy: {subcmd} is not implemented (supported: regress, logit, logistic, probit, poisson, mean, total, proportion)"
+            ))
+        }
+    }
+
+    pub(super) fn exec_teffects(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (subcmd, after_sub) = split_word(rest);
+        let method = match subcmd.to_ascii_lowercase().as_str() {
+            "ra" => crate::regression::TeffectsMethod::Ra,
+            "ipw" => crate::regression::TeffectsMethod::Ipw,
+            "aipw" => crate::regression::TeffectsMethod::Aipw,
+            other => {
+                return Err(format!(
+                    "teffects {other} is not implemented (supported: ra, ipw, aipw)"
+                ))
+            }
+        };
+
+        // Extract two parenthesized groups: (ovar [omvars] [, omodel]) (tvar [tmvars] [, tmodel])
+        let extract_paren = |s: &str| -> Result<(String, String), String> {
+            let s = s.trim_start();
+            if !s.starts_with('(') {
+                return Err(format!("expected '(' in teffects syntax: {s}"));
+            }
+            let mut depth = 0usize;
+            for (idx, ch) in s.char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Ok((s[1..idx].trim().to_string(), s[idx + 1..].trim().to_string()));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Err("unclosed '(' in teffects".to_string())
+        };
+
+        let (om_spec, rem1) = extract_paren(after_sub)?;
+        let (tm_spec, rem2) = extract_paren(&rem1)?;
+
+        let (om_main, om_opts) = split_comma(&om_spec);
+        let om_tokens = split_names(om_main);
+        let Some((ovar, om_rhs)) = om_tokens.split_first() else {
+            return Err("teffects outcome model requires an outcome variable".to_string());
+        };
+        let mut omodel = crate::regression::TeffectsOutcomeModel::Linear;
+        for opt in split_option_tokens(om_opts) {
+            match opt.to_ascii_lowercase().as_str() {
+                "linear" => omodel = crate::regression::TeffectsOutcomeModel::Linear,
+                "logit" => omodel = crate::regression::TeffectsOutcomeModel::Logit,
+                "probit" => omodel = crate::regression::TeffectsOutcomeModel::Probit,
+                "poisson" => omodel = crate::regression::TeffectsOutcomeModel::Poisson,
+                _ => {}
+            }
+        }
+
+        let (tm_main, tm_opts) = split_comma(&tm_spec);
+        let tm_tokens = split_names(tm_main);
+        let Some((tvar, tm_rhs)) = tm_tokens.split_first() else {
+            return Err("teffects treatment model requires a treatment variable".to_string());
+        };
+        let mut tmodel = crate::regression::TeffectsTreatModel::Logit;
+        for opt in split_option_tokens(tm_opts) {
+            match opt.to_ascii_lowercase().as_str() {
+                "logit" => tmodel = crate::regression::TeffectsTreatModel::Logit,
+                "probit" => tmodel = crate::regression::TeffectsTreatModel::Probit,
+                _ => {}
+            }
+        }
+
+        let (qual_str, cmd_opts) = split_comma(&rem2);
+        let (_, qualifiers) = split_qualifiers(qual_str)?;
+        let mut stat = crate::regression::TeffectsStat::Ate;
+        for opt in split_option_tokens(cmd_opts) {
+            match opt.to_ascii_lowercase().as_str() {
+                "ate" => stat = crate::regression::TeffectsStat::Ate,
+                "atet" => stat = crate::regression::TeffectsStat::Atet,
+                "pomeans" => stat = crate::regression::TeffectsStat::Pomeans,
+                _ => {}
+            }
+        }
+
+        let res = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            crate::regression::fit_teffects(
+                ds, method, stat, ovar, om_rhs, omodel, tvar, tm_rhs, tmodel, &mask,
+            )?
+        };
+
+        if !quiet {
+            let mname = match res.method {
+                crate::regression::TeffectsMethod::Ra => "regression adjustment",
+                crate::regression::TeffectsMethod::Ipw => "inverse-probability weights",
+                crate::regression::TeffectsMethod::Aipw => "augmented IPW",
+            };
+            println!(
+                "Treatment-effects estimation ({mname})   Number of obs = {}",
+                res.n_obs
+            );
+            for i in 0..res.coef_names.len() {
+                println!(
+                    "  {:28} | {:11.6}  {:10.6}",
+                    res.coef_names[i], res.coefs[i], res.ses[i]
+                );
+            }
+        }
+
+        let mut bmap = HashMap::new();
+        let mut semap = HashMap::new();
+        for i in 0..res.coef_names.len() {
+            bmap.insert(res.coef_names[i].clone(), res.coefs[i]);
+            semap.insert(res.coef_names[i].clone(), res.ses[i]);
+            if let Some((_, short)) = res.coef_names[i].split_once(':') {
+                bmap.entry(short.to_string()).or_insert(res.coefs[i]);
+                semap.entry(short.to_string()).or_insert(res.ses[i]);
+            }
+        }
+        self.b_coefs = Some(bmap);
+        self.se_coefs = Some(semap);
+        let mut e_map = HashMap::new();
+        e_map.insert("cmd".to_string(), Cell::String("teffects".to_string()));
+        e_map.insert("subcmd".to_string(), Cell::String(subcmd.to_ascii_lowercase()));
+        e_map.insert("depvar".to_string(), Cell::String(res.depvar));
+        e_map.insert("tvar".to_string(), Cell::String(res.tvar));
+        e_map.insert("N".to_string(), Cell::Number(res.n_obs as f64));
+        self.e_results = e_map;
+        Ok(())
+    }
+
+    pub(super) fn exec_didregress(&mut self, rest: &str, is_xt: bool, quiet: bool) -> Result<(), String> {
+        let extract_paren = |s: &str| -> Result<(String, String), String> {
+            let s = s.trim_start();
+            if !s.starts_with('(') {
+                return Err(format!("expected '(' in didregress syntax: {s}"));
+            }
+            let mut depth = 0usize;
+            for (idx, ch) in s.char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Ok((s[1..idx].trim().to_string(), s[idx + 1..].trim().to_string()));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Err("unclosed '(' in didregress".to_string())
+        };
+
+        let (om_spec, rem1) = extract_paren(rest)?;
+        let (tm_spec, rem2) = extract_paren(&rem1)?;
+        let om_tokens = split_names(&om_spec);
+        let Some((ovar, covars)) = om_tokens.split_first() else {
+            return Err("didregress requires an outcome variable".to_string());
+        };
+        let tm_tokens = split_names(&tm_spec);
+        let Some(tvar) = tm_tokens.first() else {
+            return Err("didregress requires a treatment variable".to_string());
+        };
+
+        let (qual_str, opts_str) = split_comma(&rem2);
+        let (_, qualifiers) = split_qualifiers(qual_str)?;
+        let mut group_var: Option<String> = None;
+        let mut time_var: Option<String> = None;
+        for opt in split_option_tokens(opts_str) {
+            if let Some(g) = parse_paren_option(&opt, &["group", "gr", "gro", "grou"]) {
+                group_var = Some(g.trim().to_string());
+            } else if let Some(t) = parse_paren_option(&opt, &["time", "ti", "tim"]) {
+                time_var = Some(t.trim().to_string());
+            }
+        }
+        if is_xt {
+            if group_var.is_none() {
+                group_var = self.panel_var.clone();
+            }
+            if time_var.is_none() {
+                time_var = self.time_var.clone();
+            }
+        }
+        let gvar = group_var.ok_or_else(|| "didregress requires group(varname)".to_string())?;
+        let tvar_time = time_var.ok_or_else(|| "didregress requires time(varname)".to_string())?;
+
+        let (fitted, n_ctrl, n_trt) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            crate::regression::fit_didregress(ds, ovar, covars, tvar, &gvar, &tvar_time, &mask)?
+        };
+
+        let atet = fitted.coefs[0];
+        let se = fitted.ses[0];
+        if !quiet {
+            println!(
+                "Difference-in-differences regression   Number of obs = {}   Clusters ({gvar}) = {} (Control = {n_ctrl}, Treated = {n_trt})",
+                fitted.n_obs,
+                n_ctrl + n_trt
+            );
+            println!("  ATET ({tvar})        | {:11.7}  {:10.7}", atet, se);
+        }
+
+        let mut bmap = fitted.coef_map();
+        let mut semap = fitted.se_map();
+        bmap.insert(format!("ATET:r1vs0.{tvar}"), atet);
+        semap.insert(format!("ATET:r1vs0.{tvar}"), se);
+        bmap.insert(format!("r1vs0.{tvar}"), atet);
+        semap.insert(format!("r1vs0.{tvar}"), se);
+        self.b_coefs = Some(bmap);
+        self.se_coefs = Some(semap);
+
+        self.e_results = fitted.to_e_results();
+        self.e_results.insert(
+            "cmd".to_string(),
+            Cell::String(if is_xt { "xtdidregress" } else { "didregress" }.to_string()),
+        );
+        self.e_results
+            .insert("N_clust".to_string(), Cell::Number((n_ctrl + n_trt) as f64));
+        self.e_results
+            .insert("N_ctrl".to_string(), Cell::Number(n_ctrl as f64));
+        self.e_results
+            .insert("N_trt".to_string(), Cell::Number(n_trt as f64));
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+}

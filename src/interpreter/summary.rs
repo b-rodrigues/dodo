@@ -1,0 +1,3985 @@
+use super::*;
+
+impl Interpreter {
+
+    pub(super) fn exec_summarize(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut meanonly = false;
+        let mut detail = false;
+        for option in options.split(',').map(str::trim).filter(|value| !value.is_empty()) {
+            if option.eq_ignore_ascii_case("meanonly") {
+                meanonly = true;
+            } else if option.eq_ignore_ascii_case("detail") || option.eq_ignore_ascii_case("d") {
+                detail = true;
+            } else {
+                return Err(format!("summarize option is not implemented: {option}"));
+            }
+        }
+        let (main_nw, weight_raw) = split_weight_clause(main)?;
+        let (main, qualifiers) = split_qualifiers(&main_nw)?;
+        let (indices, mask, partitions, key_columns, weight_spec) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            // Varlist: names, abbreviations, wildcards (ann*), ranges (a-b) and _all
+            let indices: Vec<usize> = if main.trim().is_empty() {
+                (0..dataset.variables.len()).collect()
+            } else {
+                expand_varlist_columns(dataset, main.trim())?
+            };
+            let weight_spec = match &weight_raw {
+                Some((kind, wvar)) => Some((*kind, dataset.column_index(wvar)?)),
+                None => None,
+            };
+            if detail && matches!(weight_spec, Some((k, _)) if k != WeightKind::FWeight) {
+                return Err(crate::errors::rc_err(
+                    198,
+                    "summarize, detail is only implemented with fweights",
+                ));
+            }
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let grouping = self.active_groups.clone();
+            let partitions: Vec<Vec<usize>> = grouping
+                .as_ref()
+                .map(|grouping| grouping.groups.clone())
+                .unwrap_or_else(|| vec![(0..dataset.row_count()).collect()]);
+            let key_columns = grouping
+                .as_ref()
+                .map(|grouping| grouping.key_columns.clone())
+                .unwrap_or_default();
+            (indices, mask, partitions, key_columns, weight_spec)
+        };
+
+        let suppress_output = quiet || meanonly;
+        let mut last_r: Option<HashMap<String, Cell>> = None;
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+
+        for rows_in_group in &partitions {
+            if !suppress_output {
+                print_group_header(dataset, &key_columns, rows_in_group);
+                println!("    Variable |        Obs        Mean    Std. dev.       Min        Max");
+            }
+            for &index in &indices {
+                let variable = &dataset.variables[index];
+                let mut values = Vec::new();
+                let mut wts: Vec<f64> = Vec::new();
+                for &row_index in rows_in_group {
+                    if !mask[row_index] {
+                        continue;
+                    }
+                    let Cell::Number(value) = dataset.rows[row_index][index] else {
+                        continue;
+                    };
+                    if let Some((_, wcol)) = weight_spec {
+                        // zero/missing weights drop the observation, as in Stata
+                        match dataset.rows[row_index][wcol].as_number() {
+                            Some(w) if w > 0.0 => wts.push(w),
+                            _ => continue,
+                        }
+                    }
+                    values.push(value);
+                }
+                let stats = summary_stats(
+                    &values,
+                    weight_spec.map(|(_, _)| wts.as_slice()),
+                    weight_spec.map(|(k, _)| k),
+                );
+                let count_f = stats.n;
+                let mut r_map = HashMap::new();
+                r_map.insert("N".to_string(), Cell::Number(count_f));
+                r_map.insert("sum_w".to_string(), Cell::Number(stats.sum_w));
+
+                if values.is_empty() {
+                    if !suppress_output {
+                        println!("{:>12} | {:>10}           .", variable.name, 0);
+                    }
+                    last_r = Some(r_map);
+                    continue;
+                }
+
+                let (mean, min, max) = (stats.mean, stats.min, stats.max);
+                r_map.insert("sum".to_string(), Cell::Number(stats.sum));
+                r_map.insert("mean".to_string(), Cell::Number(mean));
+                r_map.insert("min".to_string(), Cell::Number(min));
+                r_map.insert("max".to_string(), Cell::Number(max));
+
+                if let (Some(variance), false) = (stats.var, meanonly) {
+                    let sd = variance.sqrt();
+                    r_map.insert("Var".to_string(), Cell::Number(variance));
+                    r_map.insert("sd".to_string(), Cell::Number(sd));
+                    if !suppress_output {
+                        println!(
+                            "{:>12} | {:>10.0} {:>11.4} {:>11.4} {:>10.4} {:>10.4}",
+                            variable.name, count_f, mean, sd, min, max
+                        );
+                    }
+                } else if !suppress_output {
+                    println!(
+                        "{:>12} | {:>10.0} {:>11.4}           . {:>10.4} {:>10.4}",
+                        variable.name, count_f, mean, min, max
+                    );
+                }
+
+                if detail && !meanonly {
+                    // fweights: percentiles of the data with each value replicated w times
+                    let mut sorted: Vec<f64> = if weight_spec.is_some() {
+                        let total: f64 = wts.iter().sum();
+                        if total > 5.0e7 {
+                            return Err(crate::errors::rc_err(
+                                198,
+                                "summarize, detail: frequency weights sum to too many observations",
+                            ));
+                        }
+                        let mut v = Vec::with_capacity(total as usize);
+                        for (x, w) in values.iter().zip(&wts) {
+                            for _ in 0..(w.round() as usize) {
+                                v.push(*x);
+                            }
+                        }
+                        v
+                    } else {
+                        values.clone()
+                    };
+                    sorted.sort_by(|a, b| a.total_cmp(b));
+                    for &(p, key) in &[
+                        (1.0, "p1"),
+                        (5.0, "p5"),
+                        (10.0, "p10"),
+                        (25.0, "p25"),
+                        (50.0, "p50"),
+                        (75.0, "p75"),
+                        (90.0, "p90"),
+                        (95.0, "p95"),
+                        (99.0, "p99"),
+                    ] {
+                        r_map.insert(key.to_string(), Cell::Number(stata_percentile(&sorted, p)));
+                    }
+                    if let (Some(skew), Some(kurt)) = (stats.skew, stats.kurt) {
+                        r_map.insert("skewness".to_string(), Cell::Number(skew));
+                        r_map.insert("kurtosis".to_string(), Cell::Number(kurt));
+                    }
+                }
+
+                last_r = Some(r_map);
+            }
+        }
+
+        if let Some(r_map) = last_r {
+            self.r_results = r_map;
+        }
+        Ok(())
+    }
+    pub(super) fn exec_tabulate(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (main, weight_opt) = split_weight_clause(main)?;
+        let fweight_var = match weight_opt {
+            None => None,
+            Some((WeightKind::FWeight, wvar)) => Some(wvar),
+            Some((WeightKind::AWeight, _)) => {
+                return Err(crate::errors::rc_err(101, "aweights not allowed"));
+            }
+            Some((WeightKind::PWeight, _)) => {
+                return Err(crate::errors::rc_err(101, "pweights not allowed"));
+            }
+            Some((WeightKind::IWeight, _)) => {
+                return Err(crate::errors::rc_err(101, "iweights not allowed"));
+            }
+        };
+        let (main, qualifiers) = split_qualifiers(&main)?;
+        let names = split_names(&main);
+        let Some(name) = names.first() else {
+            return Err("tabulate requires a variable name".to_string());
+        };
+        let is_twoway = names.len() == 2;
+        let mut include_missing = false;
+        let mut compute_chi2 = false;
+        let mut summarize_var: Option<String> = None;
+        let mut generate_stub: Option<String> = None;
+        for option_owned in split_option_tokens(options) {
+            let option = option_owned.as_str();
+            if option.eq_ignore_ascii_case("missing") || option.eq_ignore_ascii_case("m") {
+                include_missing = true;
+            } else if option.eq_ignore_ascii_case("nolabel") {
+                // accepted for one-way and two-way
+            } else if !is_twoway
+                && parse_paren_option(
+                    option,
+                    &[
+                        "generate", "generat", "genera", "gener", "gene", "gen", "ge", "g",
+                    ],
+                )
+                .is_some()
+            {
+                generate_stub = parse_paren_option(
+                    option,
+                    &[
+                        "generate", "generat", "genera", "gener", "gene", "gen", "ge", "g",
+                    ],
+                )
+                .map(|s| s.trim().to_string());
+            } else if is_twoway
+                && (option.eq_ignore_ascii_case("row")
+                    || option.eq_ignore_ascii_case("col")
+                    || option.eq_ignore_ascii_case("column")
+                    || option.eq_ignore_ascii_case("cell")
+                    || option.eq_ignore_ascii_case("nofreq")
+                    || option.eq_ignore_ascii_case("nokey"))
+            {
+                // two-way formatting options
+            } else if is_twoway && option.eq_ignore_ascii_case("chi2") {
+                compute_chi2 = true;
+            } else if let Some(inner) = parse_tab_summarize_option(option) {
+                summarize_var = Some(inner);
+            } else if option.eq_ignore_ascii_case("means")
+                || option.eq_ignore_ascii_case("standard")
+                || option.eq_ignore_ascii_case("freq")
+                || option.eq_ignore_ascii_case("obs")
+                || option.eq_ignore_ascii_case("nomeans")
+                || option.eq_ignore_ascii_case("nostandard")
+                || option.eq_ignore_ascii_case("nost")
+                || option.eq_ignore_ascii_case("nostd")
+                || option.eq_ignore_ascii_case("nofreq")
+                || option.eq_ignore_ascii_case("noobs")
+            {
+                // tabulate, summarize() display options
+            } else {
+                return Err(format!("tabulate option is not implemented: {option}"));
+            }
+        }
+        if is_twoway && summarize_var.is_none() {
+            return self.exec_tabulate_twoway(
+                &names[0],
+                &names[1],
+                &qualifiers,
+                fweight_var.as_deref(),
+                include_missing,
+                compute_chi2,
+                quiet,
+            );
+        }
+        let (index, summarize_index, weight_index, mask, partitions, key_columns) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let index = dataset.column_index(name)?;
+            let summarize_index = match &summarize_var {
+                Some(var_name) => Some(dataset.column_index(var_name)?),
+                None => None,
+            };
+            let weight_index = match &fweight_var {
+                Some(wvar) => Some(dataset.column_index(wvar)?),
+                None => None,
+            };
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let grouping = self.active_groups.clone();
+            let partitions: Vec<Vec<usize>> = grouping
+                .as_ref()
+                .map(|grouping| grouping.groups.clone())
+                .unwrap_or_else(|| vec![(0..dataset.row_count()).collect()]);
+            let key_columns = grouping
+                .as_ref()
+                .map(|grouping| grouping.key_columns.clone())
+                .unwrap_or_default();
+            (index, summarize_index, weight_index, mask, partitions, key_columns)
+        };
+
+        let mut last_r: Option<HashMap<String, Cell>> = None;
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+
+        if let Some(sum_col) = summarize_index {
+            let sum_name = &dataset.variables[sum_col].name;
+            for rows_in_group in &partitions {
+                let mut grouped: HashMap<String, (Vec<f64>, Vec<f64>)> = HashMap::new();
+                let mut all_values: Vec<f64> = Vec::new();
+                let mut all_weights: Vec<f64> = Vec::new();
+                let mut total_w = 0usize;
+                for &row_index in rows_in_group {
+                    if !mask[row_index] {
+                        continue;
+                    }
+                    let cat_cell = &dataset.rows[row_index][index];
+                    if !include_missing && cat_cell.is_missing() {
+                        continue;
+                    }
+                    let Cell::Number(val) = dataset.rows[row_index][sum_col] else {
+                        continue;
+                    };
+                    let w = match weight_index {
+                        Some(wcol) => fweight_for_row(dataset, wcol, row_index)?,
+                        None => 1,
+                    };
+                    if w == 0 {
+                        continue;
+                    }
+                    let key = match cat_cell {
+                        Cell::Missing => ".".to_string(),
+                        Cell::ExtendedMissing(value) => value.to_string(),
+                        Cell::Number(value) => format_stata_number(*value),
+                        Cell::String(value) => value.clone(),
+                    };
+                    let entry = grouped.entry(key).or_default();
+                    entry.0.push(val);
+                    entry.1.push(w as f64);
+                    all_values.push(val);
+                    all_weights.push(w as f64);
+                    total_w += w;
+                }
+
+                let mut r_map = HashMap::new();
+                r_map.insert("N".to_string(), Cell::Number(total_w as f64));
+                r_map.insert("r".to_string(), Cell::Number(grouped.len() as f64));
+                last_r = Some(r_map);
+
+                if !quiet {
+                    print_group_header(dataset, &key_columns, rows_in_group);
+                    println!("             Summary of {sum_name}");
+                    println!("{:>12} |        Mean    Std. dev.       Freq.", name);
+                    let mut entries: Vec<_> = grouped.into_iter().collect();
+                    entries.sort_by(|left, right| left.0.cmp(&right.0));
+                    for (key, (vals, ws)) in entries {
+                        let w_opt = weight_index.map(|_| ws.as_slice());
+                        print_tab_summary_row(&key, &vals, w_opt);
+                    }
+                    if !all_values.is_empty() {
+                        let w_opt = weight_index.map(|_| all_weights.as_slice());
+                        print_tab_summary_row("Total", &all_values, w_opt);
+                    }
+                }
+            }
+        } else {
+            for rows_in_group in &partitions {
+                let mut counts: HashMap<String, usize> = HashMap::new();
+                let mut total_obs = 0usize;
+                for &row_index in rows_in_group {
+                    if !mask[row_index] {
+                        continue;
+                    }
+                    let cell = &dataset.rows[row_index][index];
+                    if !include_missing && cell.is_missing() {
+                        continue;
+                    }
+                    let w = match weight_index {
+                        Some(wcol) => fweight_for_row(dataset, wcol, row_index)?,
+                        None => 1,
+                    };
+                    if w == 0 {
+                        continue;
+                    }
+                    let key = match cell {
+                        Cell::Missing => ".".to_string(),
+                        Cell::ExtendedMissing(value) => value.to_string(),
+                        Cell::Number(value) => format_stata_number(*value),
+                        Cell::String(value) => value.clone(),
+                    };
+                    *counts.entry(key).or_insert(0) += w;
+                    total_obs += w;
+                }
+
+                let mut r_map = HashMap::new();
+                r_map.insert("N".to_string(), Cell::Number(total_obs as f64));
+                r_map.insert("r".to_string(), Cell::Number(counts.len() as f64));
+                last_r = Some(r_map);
+
+                if !quiet {
+                    print_group_header(dataset, &key_columns, rows_in_group);
+                    let mut entries: Vec<_> = counts.into_iter().collect();
+                    entries.sort_by(|left, right| left.0.cmp(&right.0));
+                    println!("    {} |      Freq.", name);
+                    for (value, count) in entries {
+                        println!("{value:>12} | {count:>10}");
+                    }
+                }
+            }
+        }
+
+        if let Some(stub) = generate_stub {
+            let levels: Vec<Cell> = {
+                let ds = self.dataset.as_ref().unwrap();
+                let mut uniq: Vec<Cell> = Vec::new();
+                for (r, row) in ds.rows.iter().enumerate() {
+                    if !mask[r] {
+                        continue;
+                    }
+                    let c = &row[index];
+                    if !include_missing && c.is_missing() {
+                        continue;
+                    }
+                    if !uniq
+                        .iter()
+                        .any(|u| crate::dataset::compare_cells(u, c) == std::cmp::Ordering::Equal)
+                    {
+                        uniq.push(c.clone());
+                    }
+                }
+                uniq.sort_by(crate::dataset::compare_cells);
+                uniq
+            };
+            let n_rows = self.dataset.as_ref().unwrap().row_count();
+            for (k, lvl) in levels.iter().enumerate() {
+                let new_name = format!("{stub}{}", k + 1);
+                let vals: Vec<Cell> = {
+                    let ds = self.dataset.as_ref().unwrap();
+                    (0..n_rows)
+                        .map(|r| {
+                            if !mask[r] {
+                                Cell::Missing
+                            } else {
+                                let c = &ds.rows[r][index];
+                                if !include_missing && c.is_missing() {
+                                    Cell::Missing
+                                } else if crate::dataset::compare_cells(c, lvl)
+                                    == std::cmp::Ordering::Equal
+                                {
+                                    Cell::Number(1.0)
+                                } else {
+                                    Cell::Number(0.0)
+                                }
+                            }
+                        })
+                        .collect()
+                };
+                self.dataset
+                    .as_mut()
+                    .unwrap()
+                    .add_variable(new_name, VariableType::Byte, vals)?;
+            }
+        }
+
+        if let Some(r_map) = last_r {
+            self.r_results = r_map;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn exec_tabulate_twoway(
+        &mut self,
+        row_var: &str,
+        col_var: &str,
+        qualifiers: &Qualifiers,
+        fweight_var: Option<&str>,
+        include_missing: bool,
+        compute_chi2: bool,
+        quiet: bool,
+    ) -> Result<(), String> {
+        let (row_keys, col_keys, table, total_obs) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let r_col = dataset.column_index(row_var)?;
+            let c_col = dataset.column_index(col_var)?;
+            let w_col = match fweight_var {
+                Some(wvar) => Some(dataset.column_index(wvar)?),
+                None => None,
+            };
+            let mask = self.selected_mask(dataset, qualifiers)?;
+
+            let mut row_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+            let mut col_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+            let mut counts: HashMap<(String, String), usize> = HashMap::new();
+            let mut total = 0usize;
+
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let rc = &dataset.rows[r][r_col];
+                let cc = &dataset.rows[r][c_col];
+                if !include_missing && (rc.is_missing() || cc.is_missing()) {
+                    continue;
+                }
+                let w = match w_col {
+                    Some(wc) => fweight_for_row(dataset, wc, r)?,
+                    None => 1,
+                };
+                if w == 0 {
+                    continue;
+                }
+                let rk = format_cell_for_display(rc);
+                let ck = format_cell_for_display(cc);
+                row_set.insert(rk.clone());
+                col_set.insert(ck.clone());
+                *counts.entry((rk, ck)).or_insert(0) += w;
+                total += w;
+            }
+            let rkeys: Vec<String> = row_set.into_iter().collect();
+            let ckeys: Vec<String> = col_set.into_iter().collect();
+            let mut tbl = vec![vec![0usize; ckeys.len()]; rkeys.len()];
+            for (ri, rk) in rkeys.iter().enumerate() {
+                for (ci, ck) in ckeys.iter().enumerate() {
+                    tbl[ri][ci] = counts.get(&(rk.clone(), ck.clone())).copied().unwrap_or(0);
+                }
+            }
+            (rkeys, ckeys, tbl, total)
+        };
+
+        let mut r_map = HashMap::new();
+        r_map.insert("N".to_string(), Cell::Number(total_obs as f64));
+        r_map.insert("r".to_string(), Cell::Number(row_keys.len() as f64));
+        r_map.insert("c".to_string(), Cell::Number(col_keys.len() as f64));
+
+        if compute_chi2 && total_obs > 0 && !row_keys.is_empty() && !col_keys.is_empty() {
+            let row_totals: Vec<f64> = table
+                .iter()
+                .map(|row| row.iter().sum::<usize>() as f64)
+                .collect();
+            let col_totals: Vec<f64> = (0..col_keys.len())
+                .map(|ci| table.iter().map(|row| row[ci]).sum::<usize>() as f64)
+                .collect();
+            let n_f = total_obs as f64;
+            let mut chi2 = 0.0;
+            for (ri, row) in table.iter().enumerate() {
+                for (ci, &obs) in row.iter().enumerate() {
+                    let expected = row_totals[ri] * col_totals[ci] / n_f;
+                    if expected > 0.0 {
+                        let diff = (obs as f64) - expected;
+                        chi2 += diff * diff / expected;
+                    }
+                }
+            }
+            r_map.insert("chi2".to_string(), Cell::Number(chi2));
+        }
+
+        self.r_results = r_map;
+
+        if !quiet {
+            print!("{:>12} |", row_var);
+            for ck in &col_keys {
+                print!(" {:>9}", ck);
+            }
+            println!(" |     Total");
+            for (ri, rk) in row_keys.iter().enumerate() {
+                print!("{rk:>12} |");
+                let mut rsum = 0usize;
+                for &v in &table[ri] {
+                    print!(" {v:>9}");
+                    rsum += v;
+                }
+                println!(" | {rsum:>9}");
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_pwcorr(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        for opt in split_option_tokens(options) {
+            if !opt.eq_ignore_ascii_case("obs") && !opt.eq_ignore_ascii_case("sig") {
+                return Err(format!("pwcorr option is not implemented: {opt}"));
+            }
+        }
+        let (main, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&main);
+        let (var_names, corr, n_pair_01) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let indices: Vec<usize> = if names.is_empty() {
+                dataset
+                    .variables
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| !is_string_type(v.storage_type))
+                    .map(|(i, _)| i)
+                    .collect()
+            } else {
+                let mut out = Vec::new();
+                for name in &names {
+                    out.push(dataset.column_index(name)?);
+                }
+                out
+            };
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let k = indices.len();
+            let mut corr = vec![vec![f64::NAN; k]; k];
+            let mut n01 = 0usize;
+            for i in 0..k {
+                corr[i][i] = 1.0;
+                for j in 0..i {
+                    let mut xs = Vec::new();
+                    let mut ys = Vec::new();
+                    for (r, &sel) in mask.iter().enumerate() {
+                        if !sel {
+                            continue;
+                        }
+                        if let (Some(x), Some(y)) = (
+                            dataset.rows[r][indices[i]].as_number(),
+                            dataset.rows[r][indices[j]].as_number(),
+                        ) {
+                            xs.push(x);
+                            ys.push(y);
+                        }
+                    }
+                    let n = xs.len();
+                    if i == 1 && j == 0 {
+                        n01 = n;
+                    }
+                    if n >= 2 {
+                        let mx = xs.iter().sum::<f64>() / n as f64;
+                        let my = ys.iter().sum::<f64>() / n as f64;
+                        let mut cov = 0.0;
+                        let mut vx = 0.0;
+                        let mut vy = 0.0;
+                        for (x, y) in xs.iter().zip(&ys) {
+                            let dx = x - mx;
+                            let dy = y - my;
+                            cov += dx * dy;
+                            vx += dx * dx;
+                            vy += dy * dy;
+                        }
+                        let denom = (vx * vy).sqrt();
+                        let val = if denom > 0.0 { cov / denom } else { f64::NAN };
+                        corr[i][j] = val;
+                        corr[j][i] = val;
+                    }
+                }
+            }
+            let var_names: Vec<String> = indices
+                .iter()
+                .map(|&i| dataset.variables[i].name.clone())
+                .collect();
+            (var_names, corr, n01)
+        };
+
+        let mut r_map = HashMap::new();
+        r_map.insert("N".to_string(), Cell::Number(n_pair_01 as f64));
+        if corr.len() >= 2 && corr[0][1].is_finite() {
+            r_map.insert("rho".to_string(), Cell::Number(corr[0][1]));
+        }
+        self.r_results = r_map;
+
+        if !quiet {
+            print!("{:>12} |", "");
+            for name in &var_names {
+                print!(" {:>9}", name);
+            }
+            println!();
+            for (i, row_corr) in corr.iter().enumerate() {
+                print!("{:>12} |", var_names[i]);
+                for &val in row_corr.iter().take(i + 1) {
+                    if val.is_finite() {
+                        print!(" {:>9.4}", val);
+                    } else {
+                        print!(" {:>9}", ".");
+                    }
+                }
+                println!();
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_correlate(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        if let Some(opt) = split_option_tokens(options).into_iter().next() {
+            return Err(format!("correlate option is not implemented: {opt}"));
+        }
+        let (main, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&main);
+        let (indices, var_names, complete_rows) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let indices: Vec<usize> = if names.is_empty() {
+                dataset
+                    .variables
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| !is_string_type(v.storage_type))
+                    .map(|(i, _)| i)
+                    .collect()
+            } else {
+                let mut out = Vec::new();
+                for name in &names {
+                    out.push(dataset.column_index(name)?);
+                }
+                out
+            };
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut complete_rows: Vec<Vec<f64>> = Vec::new();
+            for (r, row) in dataset.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                let mut vals = Vec::with_capacity(indices.len());
+                let mut ok = true;
+                for &col in &indices {
+                    if let Some(v) = row[col].as_number() {
+                        vals.push(v);
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    complete_rows.push(vals);
+                }
+            }
+            let var_names: Vec<String> = indices
+                .iter()
+                .map(|&i| dataset.variables[i].name.clone())
+                .collect();
+            (indices, var_names, complete_rows)
+        };
+
+        let n = complete_rows.len();
+        let k = indices.len();
+        let mut r_map = HashMap::new();
+        r_map.insert("N".to_string(), Cell::Number(n as f64));
+        r_map.insert("sum_w".to_string(), Cell::Number(n as f64));
+
+        let mut means = vec![0.0; k];
+        if n > 0 {
+            for row in &complete_rows {
+                for j in 0..k {
+                    means[j] += row[j];
+                }
+            }
+            for mean in &mut means {
+                *mean /= n as f64;
+            }
+        }
+
+        let mut corr = vec![vec![f64::NAN; k]; k];
+        if n >= 2 {
+            let mut sds = vec![0.0; k];
+            for row in &complete_rows {
+                for j in 0..k {
+                    let d = row[j] - means[j];
+                    sds[j] += d * d;
+                }
+            }
+            for s in &mut sds {
+                *s = s.sqrt();
+            }
+            for i in 0..k {
+                corr[i][i] = 1.0;
+                for j in 0..i {
+                    let mut cov = 0.0;
+                    for row in &complete_rows {
+                        cov += (row[i] - means[i]) * (row[j] - means[j]);
+                    }
+                    let denom = sds[i] * sds[j];
+                    let val = if denom > 0.0 { cov / denom } else { f64::NAN };
+                    corr[i][j] = val;
+                    corr[j][i] = val;
+                }
+            }
+        }
+
+        if k >= 2 && corr[0][1].is_finite() {
+            r_map.insert("rho".to_string(), Cell::Number(corr[0][1]));
+        }
+        self.r_results = r_map;
+
+        if !quiet {
+            println!("(obs={n})");
+            print!("{:>12} |", "");
+            for name in &var_names {
+                print!(" {:>9}", name);
+            }
+            println!();
+            for (i, row_corr) in corr.iter().enumerate() {
+                print!("{:>12} |", var_names[i]);
+                for &val in row_corr.iter().take(i + 1) {
+                    if val.is_finite() {
+                        print!(" {:>9.4}", val);
+                    } else {
+                        print!(" {:>9}", ".");
+                    }
+                }
+                println!();
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::needless_range_loop)]
+    pub(super) fn exec_spearman(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut pairwise = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("pw") {
+                pairwise = true;
+            } else if opt.eq_ignore_ascii_case("matrix")
+                || opt.eq_ignore_ascii_case("bonferroni")
+                || opt.eq_ignore_ascii_case("sidak")
+                || parse_paren_option(&opt, &["stats", "print", "star"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("spearman option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (cols, col_names, data_cols) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let cols = expand_varlist_columns(ds, &varlist_str)?;
+            if cols.len() < 2 {
+                return Err("spearman requires at least 2 variables".to_string());
+            }
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut raw_cols: Vec<Vec<Option<f64>>> = vec![Vec::new(); cols.len()];
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                if !pairwise && cols.iter().any(|&c| row[c].as_number().is_none()) {
+                    continue;
+                }
+                for (j, &c) in cols.iter().enumerate() {
+                    raw_cols[j].push(row[c].as_number());
+                }
+            }
+            let names: Vec<String> = cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
+            (cols.len(), names, raw_cols)
+        };
+
+        let compute_midranks = |vals: &[f64]| -> Vec<f64> {
+            let n = vals.len();
+            let mut idx: Vec<usize> = (0..n).collect();
+            idx.sort_by(|&a, &b| vals[a].total_cmp(&vals[b]));
+            let mut ranks = vec![0.0; n];
+            let mut i = 0usize;
+            while i < n {
+                let mut j = i + 1;
+                while j < n && (vals[idx[j]] - vals[idx[i]]).abs() == 0.0 {
+                    j += 1;
+                }
+                let avg = 0.5 * ((i + 1) as f64 + (j as f64));
+                for &k in &idx[i..j] {
+                    ranks[k] = avg;
+                }
+                i = j;
+            }
+            ranks
+        };
+
+        let mut rho_mat = vec![0.0; cols * cols];
+        let mut last_n = 0usize;
+        let mut last_rho = 0.0;
+        let mut last_p = 1.0;
+
+        for a in 0..cols {
+            rho_mat[a * cols + a] = 1.0;
+            for b in (a + 1)..cols {
+                let mut xv = Vec::new();
+                let mut yv = Vec::new();
+                for i in 0..data_cols[a].len() {
+                    if let (Some(x), Some(y)) = (data_cols[a][i], data_cols[b][i]) {
+                        xv.push(x);
+                        yv.push(y);
+                    }
+                }
+                let n = xv.len();
+                let (rho, p) = if n >= 3 {
+                    let rx = compute_midranks(&xv);
+                    let ry = compute_midranks(&yv);
+                    let mx = rx.iter().sum::<f64>() / (n as f64);
+                    let my = ry.iter().sum::<f64>() / (n as f64);
+                    let mut sxx = 0.0;
+                    let mut syy = 0.0;
+                    let mut sxy = 0.0;
+                    for i in 0..n {
+                        let dx = rx[i] - mx;
+                        let dy = ry[i] - my;
+                        sxx += dx * dx;
+                        syy += dy * dy;
+                        sxy += dx * dy;
+                    }
+                    let r = if sxx > 0.0 && syy > 0.0 {
+                        (sxy / (sxx * syy).sqrt()).clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let p_val = if r.abs() >= 1.0 {
+                        0.0
+                    } else {
+                        let t = r * (((n - 2) as f64) / (1.0 - r * r)).sqrt();
+                        t_two_sided_p(t.abs(), (n - 2) as f64)
+                    };
+                    (r, p_val)
+                } else {
+                    (0.0, 1.0)
+                };
+                rho_mat[a * cols + b] = rho;
+                rho_mat[b * cols + a] = rho;
+                last_n = n;
+                last_rho = rho;
+                last_p = p;
+            }
+        }
+
+        self.r_results.clear();
+        self.r_results
+            .insert("N".to_string(), Cell::Number(last_n as f64));
+        self.r_results
+            .insert("rho".to_string(), Cell::Number(last_rho));
+        self.r_results
+            .insert("p".to_string(), Cell::Number(last_p));
+        self.r_matrices.insert(
+            "Rho".to_string(),
+            StataMatrix {
+                rows: cols,
+                cols,
+                data: rho_mat,
+                row_names: col_names.clone(),
+                col_names,
+                row_eqs: vec![String::new(); cols],
+                col_eqs: vec![String::new(); cols],
+            },
+        );
+        if !quiet {
+            println!(
+                "Number of observations = {last_n}, Spearman's rho = {last_rho:.4}, Prob > |t| = {last_p:.4}"
+            );
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::needless_range_loop)]
+    pub(super) fn exec_ktau(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut pairwise = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("pw") {
+                pairwise = true;
+            } else if opt.eq_ignore_ascii_case("matrix")
+                || opt.eq_ignore_ascii_case("bonferroni")
+                || opt.eq_ignore_ascii_case("sidak")
+                || parse_paren_option(&opt, &["stats", "print", "star"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("ktau option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (cols, data_cols) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let cols = expand_varlist_columns(ds, &varlist_str)?;
+            if cols.len() < 2 {
+                return Err("ktau requires at least 2 variables".to_string());
+            }
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut raw_cols: Vec<Vec<Option<f64>>> = vec![Vec::new(); cols.len()];
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                if !pairwise && cols.iter().any(|&c| row[c].as_number().is_none()) {
+                    continue;
+                }
+                for (j, &c) in cols.iter().enumerate() {
+                    raw_cols[j].push(row[c].as_number());
+                }
+            }
+            (cols.len(), raw_cols)
+        };
+
+        let tie_terms = |vals: &[f64]| -> (f64, f64, f64, f64) {
+            let mut s = vals.to_vec();
+            s.sort_by(|a, b| a.total_cmp(b));
+            let mut t_pairs = 0.0;
+            let mut v1 = 0.0;
+            let mut v2 = 0.0;
+            let mut v3 = 0.0;
+            let mut i = 0usize;
+            while i < s.len() {
+                let mut j = i + 1;
+                while j < s.len() && (s[j] - s[i]).abs() == 0.0 {
+                    j += 1;
+                }
+                let t = (j - i) as f64;
+                if t > 1.0 {
+                    t_pairs += t * (t - 1.0) / 2.0;
+                    v1 += t * (t - 1.0) * (2.0 * t + 5.0);
+                    v2 += t * (t - 1.0) * (t - 2.0);
+                    v3 += t * (t - 1.0);
+                }
+                i = j;
+            }
+            (t_pairs, v1, v2, v3)
+        };
+
+        let mut last_n = 0usize;
+        let mut last_tau_a = 0.0;
+        let mut last_tau_b = 0.0;
+        let mut last_score = 0.0;
+        let mut last_se = 0.0;
+        let mut last_p = 1.0;
+
+        for a in 0..cols {
+            for b in (a + 1)..cols {
+                let mut xv = Vec::new();
+                let mut yv = Vec::new();
+                for i in 0..data_cols[a].len() {
+                    if let (Some(x), Some(y)) = (data_cols[a][i], data_cols[b][i]) {
+                        xv.push(x);
+                        yv.push(y);
+                    }
+                }
+                let n = xv.len();
+                let nf = n as f64;
+                let mut concordant = 0.0;
+                let mut discordant = 0.0;
+                for i in 0..n {
+                    for j in (i + 1)..n {
+                        let dx = xv[j] - xv[i];
+                        let dy = yv[j] - yv[i];
+                        let prod = dx * dy;
+                        if prod > 0.0 {
+                            concordant += 1.0;
+                        } else if prod < 0.0 {
+                            discordant += 1.0;
+                        }
+                    }
+                }
+                let score = concordant - discordant;
+                let n0 = nf * (nf - 1.0) / 2.0;
+                let (tx, vx1, vx2, vx3) = tie_terms(&xv);
+                let (ty, vy1, vy2, vy3) = tie_terms(&yv);
+                let tau_a = if n0 > 0.0 { score / n0 } else { 0.0 };
+                let denom_b = ((n0 - tx) * (n0 - ty)).max(0.0).sqrt();
+                let tau_b = if denom_b > 0.0 { score / denom_b } else { 0.0 };
+                let var_s = if n >= 3 {
+                    (nf * (nf - 1.0) * (2.0 * nf + 5.0) - vx1 - vy1) / 18.0
+                        + (vx2 * vy2) / (9.0 * nf * (nf - 1.0) * (nf - 2.0))
+                        + (vx3 * vy3) / (2.0 * nf * (nf - 1.0))
+                } else {
+                    0.0
+                };
+                let se_score = var_s.max(0.0).sqrt();
+                let p_val = if se_score > 0.0 {
+                    let z = ((score.abs() - 1.0).max(0.0)) / se_score;
+                    2.0 * (1.0 - normal_cdf(z))
+                } else {
+                    1.0
+                };
+                last_n = n;
+                last_tau_a = tau_a;
+                last_tau_b = tau_b;
+                last_score = score;
+                last_se = se_score;
+                last_p = p_val;
+            }
+        }
+
+        self.r_results.clear();
+        self.r_results
+            .insert("N".to_string(), Cell::Number(last_n as f64));
+        self.r_results
+            .insert("tau_a".to_string(), Cell::Number(last_tau_a));
+        self.r_results
+            .insert("tau_b".to_string(), Cell::Number(last_tau_b));
+        self.r_results
+            .insert("score".to_string(), Cell::Number(last_score));
+        self.r_results
+            .insert("se_score".to_string(), Cell::Number(last_se));
+        self.r_results
+            .insert("p".to_string(), Cell::Number(last_p));
+        if !quiet {
+            println!(
+                "Number of observations = {last_n}, Kendall's tau-a = {last_tau_a:.4}, tau-b = {last_tau_b:.4}, Prob > |z| = {last_p:.4}"
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_sdtest(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut by_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_var = Some(inner.trim().to_string());
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // accepted
+            } else {
+                return Err(format!("sdtest option is not implemented: {opt}"));
+            }
+        }
+        let (spec_str, qualifiers) = split_qualifiers(main)?;
+        let sample_sd = |vals: &[f64]| -> (usize, f64) {
+            let n = vals.len();
+            if n < 2 {
+                return (n, 0.0);
+            }
+            let mean = vals.iter().sum::<f64>() / (n as f64);
+            let var = vals.iter().map(|&v| (v - mean).powi(2)).sum::<f64>() / ((n - 1) as f64);
+            (n, var.sqrt())
+        };
+
+        if let Some(eq_pos) = spec_str.find("==") {
+            let lhs = spec_str[..eq_pos].trim();
+            let rhs = spec_str[eq_pos + 2..].trim();
+            let (v1, rhs_is_var, v2, sd0) = {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let c1 = ds.column_index(lhs)?;
+                let mask = self.selected_mask(ds, &qualifiers)?;
+                let vals1: Vec<f64> = ds
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|&(r, _)| mask[r])
+                    .filter_map(|(_, row)| row[c1].as_number())
+                    .collect();
+                if let Some(c2) = ds.variable_index(rhs) {
+                    let vals2: Vec<f64> = ds
+                        .rows
+                        .iter()
+                        .enumerate()
+                        .filter(|&(r, _)| mask[r])
+                        .filter_map(|(_, row)| row[c2].as_number())
+                        .collect();
+                    (vals1, true, vals2, 0.0)
+                } else {
+                    let env = self.scalar_env();
+                    let sd0 = evaluate(rhs, &env)?
+                        .as_number()
+                        .ok_or_else(|| format!("invalid sdtest null value: {rhs}"))?;
+                    (vals1, false, Vec::new(), sd0)
+                }
+            };
+            self.r_results.clear();
+            if !rhs_is_var {
+                let (n, sd) = sample_sd(&v1);
+                if n < 2 || sd0 <= 0.0 {
+                    return Err("sdtest requires at least 2 observations and positive null sd".to_string());
+                }
+                let df = (n - 1) as f64;
+                let chi2 = df * (sd * sd) / (sd0 * sd0);
+                let p_u = chi2_sf(chi2, df);
+                let p_l = 1.0 - p_u;
+                let p = (2.0 * p_l.min(p_u)).min(1.0);
+                self.r_results.insert("N".to_string(), Cell::Number(n as f64));
+                self.r_results.insert("sd".to_string(), Cell::Number(sd));
+                self.r_results.insert("df".to_string(), Cell::Number(df));
+                self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
+                self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+                self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+                self.r_results.insert("p".to_string(), Cell::Number(p));
+                if !quiet {
+                    println!("One-sample test of variance: sd = {sd:.6}, chi2({df:.0}) = {chi2:.4}, p = {p:.4}");
+                }
+                return Ok(());
+            } else {
+                let (n1, sd1) = sample_sd(&v1);
+                let (n2, sd2) = sample_sd(&v2);
+                if n1 < 2 || n2 < 2 || sd2 <= 0.0 {
+                    return Err("sdtest requires at least 2 observations per group".to_string());
+                }
+                let df1 = (n1 - 1) as f64;
+                let df2 = (n2 - 1) as f64;
+                let f = (sd1 * sd1) / (sd2 * sd2);
+                let p_u = f_sf(f, df1, df2);
+                let p_l = 1.0 - p_u;
+                let p = (2.0 * p_l.min(p_u)).min(1.0);
+                self.r_results.insert("N_1".to_string(), Cell::Number(n1 as f64));
+                self.r_results.insert("N_2".to_string(), Cell::Number(n2 as f64));
+                self.r_results.insert("sd_1".to_string(), Cell::Number(sd1));
+                self.r_results.insert("sd_2".to_string(), Cell::Number(sd2));
+                self.r_results.insert("df_1".to_string(), Cell::Number(df1));
+                self.r_results.insert("df_2".to_string(), Cell::Number(df2));
+                self.r_results.insert("F".to_string(), Cell::Number(f));
+                self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+                self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+                self.r_results.insert("p".to_string(), Cell::Number(p));
+                if !quiet {
+                    println!("Variance ratio test: F({df1:.0}, {df2:.0}) = {f:.4}, p = {p:.4}");
+                }
+                return Ok(());
+            }
+        }
+
+        let gvar = by_var.ok_or_else(|| "sdtest requires '== #' or 'by(groupvar)'".to_string())?;
+        let vname = spec_str.trim();
+        let (v1, v2) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let vc = ds.column_index(vname)?;
+            let gc = ds.column_index(&gvar)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut gmap: HashMap<String, Vec<f64>> = HashMap::new();
+            let mut gkeys: Vec<String> = Vec::new();
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                if let Some(xv) = row[vc].as_number() {
+                    if !row[gc].is_missing() {
+                        let k = match &row[gc] {
+                            Cell::Number(v) => format!("{v:020.6}"),
+                            Cell::String(s) => s.clone(),
+                            _ => continue,
+                        };
+                        if !gmap.contains_key(&k) {
+                            gkeys.push(k.clone());
+                        }
+                        gmap.entry(k).or_default().push(xv);
+                    }
+                }
+            }
+            gkeys.sort();
+            if gkeys.len() != 2 {
+                return Err(format!("sdtest by({gvar}) requires exactly 2 groups, found {}", gkeys.len()));
+            }
+            (
+                gmap.remove(&gkeys[0]).unwrap_or_default(),
+                gmap.remove(&gkeys[1]).unwrap_or_default(),
+            )
+        };
+        let (n1, sd1) = sample_sd(&v1);
+        let (n2, sd2) = sample_sd(&v2);
+        let df1 = (n1 - 1) as f64;
+        let df2 = (n2 - 1) as f64;
+        let f = (sd1 * sd1) / (sd2 * sd2);
+        let p_u = f_sf(f, df1, df2);
+        let p_l = 1.0 - p_u;
+        let p = (2.0 * p_l.min(p_u)).min(1.0);
+        self.r_results.clear();
+        self.r_results.insert("N_1".to_string(), Cell::Number(n1 as f64));
+        self.r_results.insert("N_2".to_string(), Cell::Number(n2 as f64));
+        self.r_results.insert("sd_1".to_string(), Cell::Number(sd1));
+        self.r_results.insert("sd_2".to_string(), Cell::Number(sd2));
+        self.r_results.insert("df_1".to_string(), Cell::Number(df1));
+        self.r_results.insert("df_2".to_string(), Cell::Number(df2));
+        self.r_results.insert("F".to_string(), Cell::Number(f));
+        self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+        self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+        self.r_results.insert("p".to_string(), Cell::Number(p));
+        if !quiet {
+            println!("Variance ratio test: F({df1:.0}, {df2:.0}) = {f:.4}, p = {p:.4}");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_sktest(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut noadjust = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("noadjust") {
+                noadjust = true;
+            } else {
+                return Err(format!("sktest option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let series: Vec<(String, Vec<f64>)> = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let cols = expand_varlist_columns(ds, &varlist_str)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut out = Vec::with_capacity(cols.len());
+            for c in cols {
+                let vals: Vec<f64> = ds
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|&(r, _)| mask[r])
+                    .filter_map(|(_, row)| row[c].as_number())
+                    .collect();
+                out.push((ds.variables[c].name.clone(), vals));
+            }
+            out
+        };
+        if series.is_empty() {
+            return Err("sktest requires at least one variable".to_string());
+        }
+
+        let mut last_n = 0usize;
+        let mut last_pskew = 1.0;
+        let mut last_pkurt = 1.0;
+        let mut last_chi2 = 0.0;
+        let mut last_pchi2 = 1.0;
+
+        if !quiet {
+            println!("Skewness and kurtosis tests for normality");
+            println!("    Variable |   Obs  Pr(skewness)  Pr(kurtosis)   chi2(2)  Prob>chi2");
+        }
+        for (name, vals) in &series {
+            let n = vals.len();
+            if n < 8 {
+                return Err(format!("sktest requires at least 8 observations for {name}"));
+            }
+            let nf = n as f64;
+            let mean = vals.iter().sum::<f64>() / nf;
+            let m2 = vals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / nf;
+            let m3 = vals.iter().map(|&x| (x - mean).powi(3)).sum::<f64>() / nf;
+            let m4 = vals.iter().map(|&x| (x - mean).powi(4)).sum::<f64>() / nf;
+            let g1 = m3 / m2.powf(1.5);
+            let b2 = m4 / (m2 * m2);
+
+            // Skewness Z1 (D'Agostino, Belanger & D'Agostino 1990)
+            let y = g1 * (((nf + 1.0) * (nf + 3.0)) / (6.0 * (nf - 2.0))).sqrt();
+            let beta2_g1 = (3.0 * (nf * nf + 27.0 * nf - 70.0) * (nf + 1.0) * (nf + 3.0))
+                / ((nf - 2.0) * (nf + 5.0) * (nf + 7.0) * (nf + 9.0));
+            let w2 = -1.0 + (2.0 * (beta2_g1 - 1.0)).sqrt();
+            let delta = 1.0 / (0.5 * w2.ln()).sqrt();
+            let alpha = (2.0 / (w2 - 1.0)).sqrt();
+            let ya = y / alpha;
+            let z1 = delta * (ya + (ya * ya + 1.0).sqrt()).ln();
+            let p_skew = 2.0 * (1.0 - normal_cdf(z1.abs()));
+
+            // Kurtosis Z2 (Anscombe & Glynn 1983 / D'Agostino 1990)
+            let e_b2 = 3.0 * (nf - 1.0) / (nf + 1.0);
+            let var_b2 = (24.0 * nf * (nf - 2.0) * (nf - 3.0))
+                / ((nf + 1.0).powi(2) * (nf + 3.0) * (nf + 5.0));
+            let x_k = (b2 - e_b2) / var_b2.sqrt();
+            let sqrt_beta1 = (6.0 * (nf * nf - 5.0 * nf + 2.0) / ((nf + 7.0) * (nf + 9.0)))
+                * ((6.0 * (nf + 3.0) * (nf + 5.0)) / (nf * (nf - 2.0) * (nf - 3.0))).sqrt();
+            let a_k = 6.0
+                + (8.0 / sqrt_beta1)
+                    * (2.0 / sqrt_beta1 + (1.0 + 4.0 / (sqrt_beta1 * sqrt_beta1)).sqrt());
+            let inner = (1.0 - 2.0 / a_k) / (1.0 + x_k * (2.0 / (a_k - 4.0)).sqrt());
+            let cbrt_inner = inner.signum() * inner.abs().powf(1.0 / 3.0);
+            let z2 = ((1.0 - 2.0 / (9.0 * a_k)) - cbrt_inner) / (2.0 / (9.0 * a_k)).sqrt();
+            let p_kurt = 2.0 * (1.0 - normal_cdf(z2.abs()));
+
+            let k2_raw = z1 * z1 + z2 * z2;
+            let (chi2, p_chi2) = if noadjust {
+                (k2_raw, (-0.5 * k2_raw).exp())
+            } else {
+                // Royston (1991c) empirical adjustment (Stata 19 [R] sktest p. 5)
+                let p_raw = (-0.5 * k2_raw).exp().clamp(1e-300, 1.0 - 1e-16);
+                let zc = -normal_inv_cdf(p_raw);
+                let lnn = nf.ln();
+                let zt = 0.55 * nf.powf(0.2) - 0.21;
+                let a1 = (-5.0 + 3.46 * lnn) * (-1.37 * lnn).exp();
+                let b1 = 1.0 + (0.854 - 0.148 * lnn) * (-0.55 * lnn).exp();
+                let denom = 1.0 - 2.37 * lnn;
+                let a2 = a1 - (2.13 / denom) * zt;
+                let b2_r = 2.13 / denom + b1;
+                let z_adj = if zc < -1.0 {
+                    zc
+                } else if zc < zt {
+                    a1 + b1 * zc
+                } else {
+                    a2 + b2_r * zc
+                };
+                let p_adj = (1.0 - normal_cdf(z_adj)).clamp(1e-300, 1.0);
+                (-2.0 * p_adj.ln(), p_adj)
+            };
+
+            if !quiet {
+                println!(
+                    "{name:>12} | {:>5}        {p_skew:>6.4}        {p_kurt:>6.4}    {chi2:>6.2}     {p_chi2:>6.4}",
+                    n
+                );
+            }
+            last_n = n;
+            last_pskew = p_skew;
+            last_pkurt = p_kurt;
+            last_chi2 = chi2;
+            last_pchi2 = p_chi2;
+        }
+
+        self.r_results.clear();
+        self.r_results
+            .insert("N".to_string(), Cell::Number(last_n as f64));
+        self.r_results
+            .insert("p_skew".to_string(), Cell::Number(last_pskew));
+        self.r_results
+            .insert("p_kurt".to_string(), Cell::Number(last_pkurt));
+        self.r_results
+            .insert("chi2".to_string(), Cell::Number(last_chi2));
+        self.r_results
+            .insert("p_chi2".to_string(), Cell::Number(last_pchi2));
+        Ok(())
+    }
+
+    pub(super) fn exec_ksmirnov(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut by_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_var = Some(inner.trim().to_string());
+            } else if opt.eq_ignore_ascii_case("exact") {
+                return Err(crate::errors::rc_err(
+                    198,
+                    "ksmirnov option is not implemented: exact",
+                ));
+            } else {
+                return Err(format!("ksmirnov option is not implemented: {opt}"));
+            }
+        }
+        let (spec_str, qualifiers) = split_qualifiers(main)?;
+
+        let ks_asymp_p = |d: f64, m_eff: f64| -> f64 {
+            if d <= 0.0 {
+                return 1.0;
+            }
+            let z2 = m_eff * d * d;
+            let mut sum = 0.0;
+            for i in 1..=5 {
+                let sign = if i % 2 == 1 { 1.0 } else { -1.0 };
+                sum += sign * (-2.0 * (i as f64).powi(2) * z2).exp();
+            }
+            (2.0 * sum).clamp(0.0, 1.0)
+        };
+
+        if let Some(eq_pos) = find_top_level_char(&spec_str, '=') {
+            // One-sample test: ksmirnov varname = exp
+            let vname = spec_str[..eq_pos].trim();
+            let rhs_expr = spec_str[eq_pos + 1..].trim();
+            let mut pairs: Vec<(f64, f64)> = {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let vc = ds.column_index(vname)?;
+                let mask = self.selected_mask(ds, &qualifiers)?;
+                let mut out = Vec::new();
+                for (r, row) in ds.rows.iter().enumerate() {
+                    if !mask[r] {
+                        continue;
+                    }
+                    if let Some(xv) = row[vc].as_number() {
+                        let env = self.row_env(ds, r);
+                        if let Some(gv) = evaluate(rhs_expr, &env)?.as_number() {
+                            out.push((xv, gv));
+                        }
+                    }
+                }
+                out
+            };
+            let n = pairs.len();
+            if n == 0 {
+                return Err("ksmirnov: no observations".to_string());
+            }
+            pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let nf = n as f64;
+            let mut d1 = 0.0_f64;
+            let mut d2 = 0.0_f64;
+            for (i, &(_, g)) in pairs.iter().enumerate() {
+                let f_hi = ((i + 1) as f64) / nf;
+                let f_lo = (i as f64) / nf;
+                d1 = d1.max(f_hi - g);
+                d2 = d2.min(f_lo - g);
+            }
+            let d = d1.abs().max(d2.abs());
+            let p1 = (-2.0 * nf * d1 * d1).exp().clamp(0.0, 1.0);
+            let p2 = (-2.0 * nf * d2 * d2).exp().clamp(0.0, 1.0);
+            let p = ks_asymp_p(d, nf);
+
+            self.r_results.clear();
+            self.r_results.insert("D_1".to_string(), Cell::Number(d1));
+            self.r_results.insert("p_1".to_string(), Cell::Number(p1));
+            self.r_results.insert("D_2".to_string(), Cell::Number(d2));
+            self.r_results.insert("p_2".to_string(), Cell::Number(p2));
+            self.r_results.insert("D".to_string(), Cell::Number(d));
+            self.r_results.insert("p".to_string(), Cell::Number(p));
+            if !quiet {
+                println!(
+                    "One-sample Kolmogorov-Smirnov test: D = {d:.4}, p = {p:.3} (D1={d1:.4}, D2={d2:.4})"
+                );
+            }
+            return Ok(());
+        }
+
+        // Two-sample test: ksmirnov varname, by(groupvar)
+        let gvar = by_var.ok_or_else(|| "ksmirnov requires '= exp' or 'by(groupvar)'".to_string())?;
+        let vname = spec_str.trim();
+        let (mut v1, mut v2) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let vc = ds.column_index(vname)?;
+            let gc = ds.column_index(&gvar)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut gmap: HashMap<String, Vec<f64>> = HashMap::new();
+            let mut gkeys: Vec<String> = Vec::new();
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                if let Some(xv) = row[vc].as_number() {
+                    if !row[gc].is_missing() {
+                        let k = match &row[gc] {
+                            Cell::Number(v) => format!("{v:020.6}"),
+                            Cell::String(s) => s.clone(),
+                            _ => continue,
+                        };
+                        if !gmap.contains_key(&k) {
+                            gkeys.push(k.clone());
+                        }
+                        gmap.entry(k).or_default().push(xv);
+                    }
+                }
+            }
+            gkeys.sort();
+            if gkeys.len() != 2 {
+                return Err(format!(
+                    "ksmirnov by({gvar}) requires exactly 2 groups, found {}",
+                    gkeys.len()
+                ));
+            }
+            (
+                gmap.remove(&gkeys[0]).unwrap_or_default(),
+                gmap.remove(&gkeys[1]).unwrap_or_default(),
+            )
+        };
+        v1.sort_by(|a, b| a.total_cmp(b));
+        v2.sort_by(|a, b| a.total_cmp(b));
+        let n1 = v1.len() as f64;
+        let n2 = v2.len() as f64;
+        let mut all_x: Vec<f64> = v1.iter().chain(&v2).copied().collect();
+        all_x.sort_by(|a, b| a.total_cmp(b));
+        all_x.dedup_by(|a, b| (*a - *b).abs() == 0.0);
+
+        let mut d1 = 0.0_f64;
+        let mut d2 = 0.0_f64;
+        for x in all_x {
+            let f1 = (v1.iter().filter(|&&v| v <= x).count() as f64) / n1;
+            let f2 = (v2.iter().filter(|&&v| v <= x).count() as f64) / n2;
+            let diff = f1 - f2;
+            d1 = d1.max(diff);
+            d2 = d2.min(diff);
+        }
+        let d = d1.abs().max(d2.abs());
+        let m_eff = (n1 * n2) / (n1 + n2);
+        let p1 = (-2.0 * m_eff * d1 * d1).exp().clamp(0.0, 1.0);
+        let p2 = (-2.0 * m_eff * d2 * d2).exp().clamp(0.0, 1.0);
+        let p = ks_asymp_p(d, m_eff);
+
+        self.r_results.clear();
+        self.r_results.insert("D_1".to_string(), Cell::Number(d1));
+        self.r_results.insert("p_1".to_string(), Cell::Number(p1));
+        self.r_results.insert("D_2".to_string(), Cell::Number(d2));
+        self.r_results.insert("p_2".to_string(), Cell::Number(p2));
+        self.r_results.insert("D".to_string(), Cell::Number(d));
+        self.r_results.insert("p".to_string(), Cell::Number(p));
+        if !quiet {
+            println!(
+                "Two-sample Kolmogorov-Smirnov test: D = {d:.4}, p = {p:.3} (D1={d1:.4}, D2={d2:.4})"
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_swilk(&mut self, rest: &str, quiet: bool, is_francia: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut noties = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("noties") {
+                noties = true;
+            } else if opt.eq_ignore_ascii_case("lnnormal")
+                || opt.eq_ignore_ascii_case("boxcox")
+                || parse_paren_option(&opt, &["generate", "gen"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("swilk/sfrancia option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let series: Vec<(String, Vec<f64>)> = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let cols = expand_varlist_columns(ds, &varlist_str)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut out = Vec::with_capacity(cols.len());
+            for c in cols {
+                let vals: Vec<f64> = ds
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|&(r, _)| mask[r])
+                    .filter_map(|(_, row)| row[c].as_number())
+                    .collect();
+                out.push((ds.variables[c].name.clone(), vals));
+            }
+            out
+        };
+        if series.is_empty() {
+            return Err("swilk/sfrancia requires at least one variable".to_string());
+        }
+
+        let mut last_n = 0usize;
+        let mut last_w = 1.0;
+        let mut last_v = 1.0;
+        let mut last_z = 0.0;
+        let mut last_p = 1.0;
+
+        if !quiet {
+            let title = if is_francia {
+                "Shapiro-Francia W' test for normal data"
+            } else {
+                "Shapiro-Wilk W test for normal data"
+            };
+            println!("{title}");
+        }
+
+        for (name, mut vals) in series {
+            let n = vals.len();
+            if n < 4 {
+                return Err(format!("swilk requires at least 4 observations for {name}"));
+            }
+            vals.sort_by(|a, b| a.total_cmp(b));
+            let nf = n as f64;
+            let mean = vals.iter().sum::<f64>() / nf;
+            let ss_x: f64 = vals.iter().map(|&x| (x - mean).powi(2)).sum();
+
+            // Blom normal scores m_i = invnormal((r_i - 3/8)/(n + 1/4)), using average midranks for ties by default
+            let mut ranks: Vec<f64> = (1..=n).map(|i| i as f64).collect();
+            if !noties {
+                let mut i = 0usize;
+                while i < n {
+                    let mut j = i + 1;
+                    while j < n && (vals[j] - vals[i]).abs() == 0.0 {
+                        j += 1;
+                    }
+                    if j > i + 1 {
+                        let avg_r = 0.5 * ((i + 1) as f64 + (j as f64));
+                        for rk in ranks.iter_mut().take(j).skip(i) {
+                            *rk = avg_r;
+                        }
+                    }
+                    i = j;
+                }
+            }
+            let m: Vec<f64> = ranks
+                .iter()
+                .map(|&r| normal_inv_cdf((r - 0.375) / (nf + 0.25)))
+                .collect();
+            let sum_m2: f64 = m.iter().map(|&v| v * v).sum();
+
+            let sq_corr = |w_vec: &[f64], x_vec: &[f64]| -> f64 {
+                let mw = w_vec.iter().sum::<f64>() / (w_vec.len() as f64);
+                let mx = x_vec.iter().sum::<f64>() / (x_vec.len() as f64);
+                let mut sww = 0.0;
+                let mut sxx = 0.0;
+                let mut swx = 0.0;
+                for (&wi, &xi) in w_vec.iter().zip(x_vec) {
+                    let dw = wi - mw;
+                    let dx = xi - mx;
+                    sww += dw * dw;
+                    sxx += dx * dx;
+                    swx += dw * dx;
+                }
+                if sww > 0.0 && sxx > 0.0 {
+                    ((swx * swx) / (sww * sxx)).min(1.0)
+                } else {
+                    1.0
+                }
+            };
+
+            let (w_stat, v_stat, z_stat, p_val) = if is_francia {
+                let wp = sq_corr(&m, &vals);
+                let u = nf.ln();
+                let v_t = u.ln() - u;
+                let mu = -1.2725 + 1.0521 * v_t;
+                let w_t = u.ln() + 2.0 / u;
+                let sig = 1.0308 - 0.26758 * w_t;
+                let y = (1.0 - wp).max(1e-300).ln();
+                let z = (y - mu) / sig;
+                let p = (1.0 - normal_cdf(z)).clamp(0.0, 1.0);
+                let v = (1.0 - wp) / mu.exp();
+                (wp, v, z, p)
+            } else {
+                // Royston (1992) AS R94 weights a_i
+                let u = 1.0 / nf.sqrt();
+                let c_n = m[n - 1] / sum_m2.sqrt();
+                let a_n = c_n
+                    + (-2.706056 * u.powi(5)
+                        + 4.434685 * u.powi(4)
+                        - 2.071190 * u.powi(3)
+                        - 0.147981 * u.powi(2)
+                        + 0.221157 * u);
+                let mut a = vec![0.0; n];
+                a[n - 1] = a_n;
+                a[0] = -a_n;
+                if n >= 6 {
+                    let c_nm1 = m[n - 2] / sum_m2.sqrt();
+                    let a_nm1 = c_nm1
+                        + (-3.582633 * u.powi(5)
+                            + 5.682633 * u.powi(4)
+                            - 1.752461 * u.powi(3)
+                            - 0.293762 * u.powi(2)
+                            + 0.042981 * u);
+                    a[n - 2] = a_nm1;
+                    a[1] = -a_nm1;
+                    let phi = (sum_m2 - 2.0 * m[n - 1].powi(2) - 2.0 * m[n - 2].powi(2))
+                        / (1.0 - 2.0 * a_n * a_n - 2.0 * a_nm1 * a_nm1);
+                    let sqrt_phi = phi.max(1e-30).sqrt();
+                    for i in 2..(n - 2) {
+                        a[i] = m[i] / sqrt_phi;
+                    }
+                } else {
+                    let phi = (sum_m2 - 2.0 * m[n - 1].powi(2)) / (1.0 - 2.0 * a_n * a_n);
+                    let sqrt_phi = phi.max(1e-30).sqrt();
+                    for i in 1..(n - 1) {
+                        a[i] = m[i] / sqrt_phi;
+                    }
+                }
+                let w = sq_corr(&a, &vals);
+                let _ = ss_x;
+                let (mu, sig, y) = if n >= 12 {
+                    let x = nf.ln();
+                    let mu = 0.0038915 * x.powi(3) - 0.083751 * x.powi(2) - 0.31082 * x - 1.5861;
+                    let sig = (0.0030302 * x.powi(2) - 0.082676 * x - 0.4803).exp();
+                    (mu, sig, (1.0 - w).max(1e-300).ln())
+                } else {
+                    let gamma = 0.459 * nf - 2.273;
+                    let y = -(gamma - (1.0 - w).max(1e-300).ln()).max(1e-300).ln();
+                    let mu = -0.0006714 * nf.powi(3) + 0.025054 * nf.powi(2) - 0.39978 * nf + 0.5440;
+                    let sig = (-0.0020322 * nf.powi(3) + 0.062767 * nf.powi(2) - 0.77857 * nf + 1.3822).exp();
+                    (mu, sig, y)
+                };
+                let z = (y - mu) / sig;
+                let p = (1.0 - normal_cdf(z)).clamp(0.0, 1.0);
+                let v = if n >= 12 {
+                    (1.0 - w) / mu.exp()
+                } else {
+                    1.0
+                };
+                (w, v, z, p)
+            };
+
+            if !quiet {
+                println!(
+                    "{name:>12} | {:>5}  {w_stat:>8.5}  {v_stat:>7.3}  {z_stat:>7.3}  {p_val:>8.5}",
+                    n
+                );
+            }
+            last_n = n;
+            last_w = w_stat;
+            last_v = v_stat;
+            last_z = z_stat;
+            last_p = p_val;
+        }
+
+        self.r_results.clear();
+        self.r_results
+            .insert("N".to_string(), Cell::Number(last_n as f64));
+        self.r_results
+            .insert("W".to_string(), Cell::Number(last_w));
+        self.r_results
+            .insert("V".to_string(), Cell::Number(last_v));
+        self.r_results
+            .insert("z".to_string(), Cell::Number(last_z));
+        self.r_results
+            .insert("p".to_string(), Cell::Number(last_p));
+        Ok(())
+    }
+
+    pub(super) fn exec_robvar(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut by_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_var = Some(inner.trim().to_string());
+            } else {
+                return Err(format!("robvar option is not implemented: {opt}"));
+            }
+        }
+        let gvar = by_var.ok_or_else(|| "robvar requires by(groupvar)".to_string())?;
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let vname = var_str.trim();
+
+        let groups: Vec<Vec<f64>> = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let vc = ds.column_index(vname)?;
+            let gc = ds.column_index(&gvar)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut gmap: HashMap<String, Vec<f64>> = HashMap::new();
+            let mut gkeys: Vec<String> = Vec::new();
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                if let Some(xv) = row[vc].as_number() {
+                    if !row[gc].is_missing() {
+                        let k = match &row[gc] {
+                            Cell::Number(v) => format!("{v:020.6}"),
+                            Cell::String(s) => s.clone(),
+                            _ => continue,
+                        };
+                        if !gmap.contains_key(&k) {
+                            gkeys.push(k.clone());
+                        }
+                        gmap.entry(k).or_default().push(xv);
+                    }
+                }
+            }
+            gkeys.sort();
+            gkeys
+                .into_iter()
+                .filter_map(|k| gmap.remove(&k))
+                .filter(|g| !g.is_empty())
+                .collect()
+        };
+
+        let k = groups.len();
+        let n: usize = groups.iter().map(Vec::len).sum();
+        if k < 2 || n <= k {
+            return Err("robvar requires at least 2 groups and N > k observations".to_string());
+        }
+
+        let anova_f = |z_groups: &[Vec<f64>]| -> f64 {
+            let mut all_sum = 0.0;
+            let mut all_n = 0usize;
+            for g in z_groups {
+                all_sum += g.iter().sum::<f64>();
+                all_n += g.len();
+            }
+            let grand_mean = all_sum / (all_n as f64);
+            let mut ss_between = 0.0;
+            let mut ss_within = 0.0;
+            for g in z_groups {
+                let gm = g.iter().sum::<f64>() / (g.len() as f64);
+                ss_between += (g.len() as f64) * (gm - grand_mean).powi(2);
+                ss_within += g.iter().map(|&z| (z - gm).powi(2)).sum::<f64>();
+            }
+            let df1 = (z_groups.len() - 1) as f64;
+            let df2 = (all_n - z_groups.len()) as f64;
+            if ss_within > 0.0 {
+                (ss_between / df1) / (ss_within / df2)
+            } else {
+                0.0
+            }
+        };
+
+        let mut z0_groups: Vec<Vec<f64>> = Vec::with_capacity(k);
+        let mut z50_groups: Vec<Vec<f64>> = Vec::with_capacity(k);
+        let mut z10_groups: Vec<Vec<f64>> = Vec::with_capacity(k);
+
+        for g in &groups {
+            let mut sorted = g.clone();
+            sorted.sort_by(|a, b| a.total_cmp(b));
+            let gn = sorted.len();
+            let mean = sorted.iter().sum::<f64>() / (gn as f64);
+            let median = if gn % 2 == 1 {
+                sorted[gn / 2]
+            } else {
+                0.5 * (sorted[gn / 2 - 1] + sorted[gn / 2])
+            };
+            let stata_pctile = |s: &[f64], p: f64| -> f64 {
+                let n_f = s.len() as f64;
+                let h = p * n_f;
+                let k = h.floor() as usize;
+                if (h - (k as f64)).abs() < 1e-12 && k >= 1 && k < s.len() {
+                    0.5 * (s[k - 1] + s[k])
+                } else {
+                    s[k.min(s.len() - 1)]
+                }
+            };
+            let q10 = stata_pctile(&sorted, 0.10);
+            let q90 = stata_pctile(&sorted, 0.90);
+            let kept: Vec<f64> = sorted
+                .iter()
+                .copied()
+                .filter(|&v| v >= q10 && v <= q90)
+                .collect();
+            let mean10 = if kept.is_empty() {
+                mean
+            } else {
+                kept.iter().sum::<f64>() / (kept.len() as f64)
+            };
+
+            z0_groups.push(g.iter().map(|&x| (x - mean).abs()).collect());
+            z50_groups.push(g.iter().map(|&x| (x - median).abs()).collect());
+            z10_groups.push(g.iter().map(|&x| (x - mean10).abs()).collect());
+        }
+
+        let df1 = (k - 1) as f64;
+        let df2 = (n - k) as f64;
+        let w0 = anova_f(&z0_groups);
+        let p_w0 = f_sf(w0, df1, df2);
+        let w50 = anova_f(&z50_groups);
+        let p_w50 = f_sf(w50, df1, df2);
+        let w10 = anova_f(&z10_groups);
+        let p_w10 = f_sf(w10, df1, df2);
+
+        self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(n as f64));
+        self.r_results.insert("df_1".to_string(), Cell::Number(df1));
+        self.r_results.insert("df_2".to_string(), Cell::Number(df2));
+        self.r_results.insert("w0".to_string(), Cell::Number(w0));
+        self.r_results.insert("p_w0".to_string(), Cell::Number(p_w0));
+        self.r_results.insert("w50".to_string(), Cell::Number(w50));
+        self.r_results.insert("p_w50".to_string(), Cell::Number(p_w50));
+        self.r_results.insert("w10".to_string(), Cell::Number(w10));
+        self.r_results.insert("p_w10".to_string(), Cell::Number(p_w10));
+
+        if !quiet {
+            println!("W0  = {w0:.8}   df({df1:.0}, {df2:.0})   Pr > F = {p_w0:.8}");
+            println!("W50 = {w50:.8}   df({df1:.0}, {df2:.0})   Pr > F = {p_w50:.8}");
+            println!("W10 = {w10:.8}   df({df1:.0}, {df2:.0})   Pr > F = {p_w10:.8}");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_misstable(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        if !sub.eq_ignore_ascii_case("summarize") && !sub.eq_ignore_ascii_case("sum") {
+            return Err(format!("misstable {sub} is not implemented"));
+        }
+        let (main, _options) = split_comma(after.trim());
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let cols: Vec<usize> = if varlist_str.trim().is_empty() {
+            (0..dataset.variables.len()).collect()
+        } else {
+            expand_varlist_columns(dataset, varlist_str.trim())?
+        };
+        let mask = self.selected_mask(dataset, &qualifiers)?;
+        if quiet {
+            return Ok(());
+        }
+        for col in cols {
+            let mut n_miss = 0usize;
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel && dataset.rows[r][col].is_missing() {
+                    n_miss += 1;
+                }
+            }
+            if n_miss > 0 {
+                println!("{:>20} | {:>10} missing", dataset.variables[col].name, n_miss);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_ranksum(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut by_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_var = Some(inner.trim().to_string());
+            } else if opt.eq_ignore_ascii_case("porder") {
+                // accepted
+            } else {
+                return Err(format!("ranksum option is not implemented: {opt}"));
+            }
+        }
+        let gvar = by_var.ok_or_else(|| "ranksum requires by(groupvar)".to_string())?;
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let vname = var_str.trim();
+        let (obs_pairs, g1_val) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let vcol = ds.column_index(vname)?;
+            let gcol = ds.column_index(&gvar)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut pairs: Vec<(f64, f64)> = Vec::new();
+            let mut gvals: Vec<f64> = Vec::new();
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                if let (Some(xv), Some(gv)) = (row[vcol].as_number(), row[gcol].as_number()) {
+                    pairs.push((xv, gv));
+                    if !gvals.iter().any(|&v| (v - gv).abs() < 1e-9) {
+                        gvals.push(gv);
+                    }
+                }
+            }
+            gvals.sort_by(|a, b| a.total_cmp(b));
+            if gvals.len() != 2 {
+                return Err(format!("ranksum requires exactly 2 groups in {gvar}, found {}", gvals.len()));
+            }
+            (pairs, gvals[0])
+        };
+        let n = obs_pairs.len();
+        let mut sorted: Vec<(f64, bool)> = obs_pairs
+            .iter()
+            .map(|&(x, g)| (x, (g - g1_val).abs() < 1e-9))
+            .collect();
+        sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        // Assign average midranks 1..=N
+        let mut ranks = vec![0.0; n];
+        let mut i = 0usize;
+        while i < n {
+            let mut j = i + 1;
+            while j < n && (sorted[j].0 - sorted[i].0).abs() == 0.0 {
+                j += 1;
+            }
+            let avg_rank = 0.5 * ((i + 1) as f64 + (j as f64));
+            for rank in ranks.iter_mut().take(j).skip(i) {
+                *rank = avg_rank;
+            }
+            i = j;
+        }
+        let n1 = sorted.iter().filter(|&&(_, is_g1)| is_g1).count();
+        let n2 = n - n1;
+        let sum_obs: f64 = sorted
+            .iter()
+            .zip(&ranks)
+            .filter(|&(&(_, is_g1), _)| is_g1)
+            .map(|(_, &r)| r)
+            .sum();
+        let sum_exp = (n1 as f64) * ((n + 1) as f64) / 2.0;
+        let mean_r = ((n + 1) as f64) / 2.0;
+        let s2_r: f64 = ranks.iter().map(|&r| (r - mean_r).powi(2)).sum();
+        let var_a = ((n1 * n2) as f64) * s2_r / ((n * (n - 1)) as f64);
+        let z = if var_a > 0.0 {
+            (sum_obs - sum_exp) / var_a.sqrt()
+        } else {
+            0.0
+        };
+        let p_two = 2.0 * (1.0 - normal_cdf(z.abs()));
+        let p_l = normal_cdf(z);
+        let p_u = 1.0 - normal_cdf(z);
+
+        self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(n as f64));
+        self.r_results.insert("N_1".to_string(), Cell::Number(n1 as f64));
+        self.r_results.insert("N_2".to_string(), Cell::Number(n2 as f64));
+        self.r_results.insert("group1".to_string(), Cell::Number(g1_val));
+        self.r_results.insert("sum_obs".to_string(), Cell::Number(sum_obs));
+        self.r_results.insert("sum_exp".to_string(), Cell::Number(sum_exp));
+        self.r_results.insert("Var_a".to_string(), Cell::Number(var_a));
+        self.r_results.insert("z".to_string(), Cell::Number(z));
+        self.r_results.insert("p".to_string(), Cell::Number(p_two));
+        self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+        self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+        if !quiet {
+            println!("Two-sample Wilcoxon rank-sum (Mann-Whitney) test: z = {z:.3}, Prob > |z| = {p_two:.4}");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_kwallis(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut by_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_var = Some(inner.trim().to_string());
+            } else {
+                return Err(format!("kwallis option is not implemented: {opt}"));
+            }
+        }
+        let gvar = by_var.ok_or_else(|| "kwallis requires by(groupvar)".to_string())?;
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let vname = var_str.trim();
+        let obs_pairs: Vec<(f64, String)> = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let vcol = ds.column_index(vname)?;
+            let gcol = ds.column_index(&gvar)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut pairs = Vec::new();
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                if let Some(xv) = row[vcol].as_number() {
+                    if !row[gcol].is_missing() {
+                        let gkey = match &row[gcol] {
+                            Cell::Number(v) => format!("N:{v:.12}"),
+                            Cell::String(s) => format!("S:{s}"),
+                            _ => continue,
+                        };
+                        pairs.push((xv, gkey));
+                    }
+                }
+            }
+            pairs
+        };
+        let n = obs_pairs.len();
+        if n < 2 {
+            return Err("kwallis requires at least 2 observations".to_string());
+        }
+        let mut sorted = obs_pairs;
+        sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        // Assign average midranks 1..=N
+        let mut ranks = vec![0.0; n];
+        let mut i = 0usize;
+        while i < n {
+            let mut j = i + 1;
+            while j < n && (sorted[j].0 - sorted[i].0).abs() == 0.0 {
+                j += 1;
+            }
+            let avg_rank = 0.5 * ((i + 1) as f64 + (j as f64));
+            for rank in ranks.iter_mut().take(j).skip(i) {
+                *rank = avg_rank;
+            }
+            i = j;
+        }
+
+        let mut group_stats: HashMap<String, (usize, f64)> = HashMap::new();
+        for ((_, gkey), &rk) in sorted.iter().zip(&ranks) {
+            let entry = group_stats.entry(gkey.clone()).or_insert((0, 0.0));
+            entry.0 += 1;
+            entry.1 += rk;
+        }
+        let m = group_stats.len();
+        if m < 2 {
+            return Err("kwallis requires at least 2 groups".to_string());
+        }
+        let nf = n as f64;
+        let sum_rj2_nj: f64 = group_stats
+            .values()
+            .map(|&(nj, rj)| (rj * rj) / (nj as f64))
+            .sum();
+        let chi2 = (12.0 / (nf * (nf + 1.0))) * sum_rj2_nj - 3.0 * (nf + 1.0);
+        let c_term = nf * (nf + 1.0) * (nf + 1.0) / 4.0;
+        let sum_r2: f64 = ranks.iter().map(|&r| r * r).sum();
+        let s2 = (sum_r2 - c_term) / (nf - 1.0);
+        let chi2_adj = if s2 > 0.0 {
+            (sum_rj2_nj - c_term) / s2
+        } else {
+            chi2
+        };
+        let df = (m - 1) as f64;
+        let p = chi2_sf(chi2.max(0.0), df);
+        let p_adj = chi2_sf(chi2_adj.max(0.0), df);
+
+        self.r_results.clear();
+        self.r_results.insert("df".to_string(), Cell::Number(df));
+        self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
+        self.r_results
+            .insert("chi2_adj".to_string(), Cell::Number(chi2_adj));
+        self.r_results.insert("p".to_string(), Cell::Number(p));
+        self.r_results
+            .insert("p_adj".to_string(), Cell::Number(p_adj));
+
+        if !quiet {
+            println!("Kruskal-Wallis equality-of-populations rank test");
+            println!("  chi2({}) = {:.3}, Prob = {:.4}", m - 1, chi2, p);
+            println!(
+                "  chi2({}) with ties = {:.3}, Prob = {:.4}",
+                m - 1,
+                chi2_adj,
+                p_adj
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_signrank(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _) = split_comma(rest);
+        let (expr_part, qualifiers) = split_qualifiers(main)?;
+        let Some(eq_pos) = find_top_level_char(&expr_part, '=') else {
+            return Err("signrank requires 'varname = exp'".to_string());
+        };
+        let lhs = expr_part[..eq_pos].trim();
+        let rhs = expr_part[eq_pos + 1..].trim();
+        let diffs: Vec<f64> = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut ds_vec = Vec::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let env = self.row_env(ds, r);
+                if let (Ok(lv), Ok(rv)) = (evaluate(lhs, &env), evaluate(rhs, &env)) {
+                    if let (Some(a), Some(b)) = (lv.as_number(), rv.as_number()) {
+                        ds_vec.push(a - b);
+                    }
+                }
+            }
+            ds_vec
+        };
+        let n = diffs.len();
+        if n == 0 {
+            return Err("no observations".to_string());
+        }
+        let mut abs_signed: Vec<(f64, i8)> = diffs
+            .iter()
+            .map(|&d| {
+                if d > 0.0 {
+                    (d, 1)
+                } else if d < 0.0 {
+                    (-d, -1)
+                } else {
+                    (0.0, 0)
+                }
+            })
+            .collect();
+        abs_signed.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let mut ranks = vec![0.0; n];
+        let mut i = 0usize;
+        while i < n {
+            let mut j = i + 1;
+            while j < n && (abs_signed[j].0 - abs_signed[i].0).abs() == 0.0 {
+                j += 1;
+            }
+            let avg_r = 0.5 * ((i + 1) as f64 + (j as f64));
+            for rank in ranks.iter_mut().take(j).skip(i) {
+                *rank = avg_r;
+            }
+            i = j;
+        }
+        let mut n_pos = 0usize;
+        let mut n_neg = 0usize;
+        let mut n_tie = 0usize;
+        let mut sum_pos = 0.0;
+        let mut sum_neg = 0.0;
+        let mut var_a = 0.0;
+        for (&(_, sgn), &r) in abs_signed.iter().zip(&ranks) {
+            match sgn {
+                1 => {
+                    n_pos += 1;
+                    sum_pos += r;
+                    var_a += 0.25 * r * r;
+                }
+                -1 => {
+                    n_neg += 1;
+                    sum_neg += r;
+                    var_a += 0.25 * r * r;
+                }
+                _ => {
+                    n_tie += 1;
+                }
+            }
+        }
+        let z = if var_a > 0.0 {
+            (sum_pos - sum_neg) / (2.0 * var_a.sqrt())
+        } else {
+            0.0
+        };
+        let p_val = 2.0 * (1.0 - normal_cdf(z.abs()));
+        self.r_results.clear();
+        self.r_results.insert("N_pos".to_string(), Cell::Number(n_pos as f64));
+        self.r_results.insert("N_neg".to_string(), Cell::Number(n_neg as f64));
+        self.r_results.insert("N_tie".to_string(), Cell::Number(n_tie as f64));
+        self.r_results.insert("sum_pos".to_string(), Cell::Number(sum_pos));
+        self.r_results.insert("sum_neg".to_string(), Cell::Number(sum_neg));
+        self.r_results.insert("Var_a".to_string(), Cell::Number(var_a));
+        self.r_results.insert("z".to_string(), Cell::Number(z));
+        self.r_results.insert("p".to_string(), Cell::Number(p_val));
+        if !quiet {
+            println!("Wilcoxon signed-rank test: z = {z:.3}, Prob > |z| = {p_val:.4}");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_oneway(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let vars = split_names(&varlist_str);
+        if vars.len() != 2 {
+            return Err("oneway requires exactly 2 variables: response groupvar".to_string());
+        }
+        let groups_data: Vec<Vec<f64>> = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let ycol = ds.column_index(&vars[0])?;
+            let gcol = ds.column_index(&vars[1])?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut gmap: HashMap<String, Vec<f64>> = HashMap::new();
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                if let Some(yv) = row[ycol].as_number() {
+                    if !row[gcol].is_missing() {
+                        gmap.entry(format!("{:?}", row[gcol])).or_default().push(yv);
+                    }
+                }
+            }
+            gmap.into_values().collect()
+        };
+        let k = groups_data.len();
+        let n: usize = groups_data.iter().map(Vec::len).sum();
+        if k < 2 || n <= k {
+            return Err("oneway: insufficient groups or observations".to_string());
+        }
+        let grand_mean = groups_data.iter().flatten().sum::<f64>() / (n as f64);
+        let mut ss_b = 0.0;
+        let mut ss_w = 0.0;
+        let mut sum_df_ln_s2 = 0.0;
+        let mut sum_inv_df = 0.0;
+        let mut bart_valid = true;
+        for grp in &groups_data {
+            let ng = grp.len();
+            let gm = grp.iter().sum::<f64>() / (ng as f64);
+            ss_b += (ng as f64) * (gm - grand_mean).powi(2);
+            let ssw_g: f64 = grp.iter().map(|&v| (v - gm).powi(2)).sum();
+            ss_w += ssw_g;
+            if ng >= 2 && ssw_g > 0.0 {
+                let df_g = (ng - 1) as f64;
+                sum_df_ln_s2 += df_g * (ssw_g / df_g).ln();
+                sum_inv_df += 1.0 / df_g;
+            } else {
+                bart_valid = false;
+            }
+        }
+        let df_m = (k - 1) as f64;
+        let df_r = (n - k) as f64;
+        let ms_b = ss_b / df_m;
+        let ms_w = ss_w / df_r;
+        let f_stat = if ms_w > 0.0 { ms_b / ms_w } else { f64::NAN };
+        let p_val = if f_stat.is_finite() {
+            f_sf(f_stat, df_m, df_r)
+        } else {
+            f64::NAN
+        };
+
+        self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(n as f64));
+        self.r_results.insert("df_m".to_string(), Cell::Number(df_m));
+        self.r_results.insert("df_r".to_string(), Cell::Number(df_r));
+        self.r_results.insert("mss".to_string(), Cell::Number(ss_b));
+        self.r_results.insert("rss".to_string(), Cell::Number(ss_w));
+        self.r_results.insert("F".to_string(), Cell::Number(f_stat));
+        if bart_valid && ms_w > 0.0 {
+            let num = df_r * ms_w.ln() - sum_df_ln_s2;
+            let den = 1.0 + (sum_inv_df - 1.0 / df_r) / (3.0 * df_m);
+            let chi2_bart = (num / den).max(0.0);
+            self.r_results.insert("chi2bart".to_string(), Cell::Number(chi2_bart));
+            self.r_results.insert("df_bart".to_string(), Cell::Number(df_m));
+        }
+        if !quiet {
+            println!("One-way ANOVA (N = {n}, F({df_m:.0}, {df_r:.0}) = {f_stat:.4}, Prob > F = {p_val:.4})");
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::needless_range_loop)]
+    pub(super) fn exec_factor(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (var_part, qualifiers) = split_qualifiers(main)?;
+        let mut max_factors: Option<usize> = None;
+        let mut mineigen: Option<f64> = None;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "pcf" || low == "pf" || low == "ipf" || low == "ml" || low == "blank" {
+                // accepted factor methods
+            } else if let Some(inner) = parse_paren_option(&opt, &["factors", "fac", "f"]) {
+                max_factors = Some(
+                    inner
+                        .trim()
+                        .parse::<usize>()
+                        .map_err(|_| format!("invalid factors({inner})"))?,
+                );
+            } else if let Some(inner) = parse_paren_option(&opt, &["mineigen", "mine"]) {
+                mineigen = Some(
+                    inner
+                        .trim()
+                        .parse::<f64>()
+                        .map_err(|_| format!("invalid mineigen({inner})"))?,
+                );
+            } else {
+                return Err(format!("factor option is not implemented: {opt}"));
+            }
+        }
+        let (var_names, means, sds, corr, n_obs) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let cols = expand_varlist_columns(ds, &var_part)?;
+            if cols.len() < 2 {
+                return Err("factor requires at least 2 variables".to_string());
+            }
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut rows_data: Vec<Vec<f64>> = Vec::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let mut vals = Vec::with_capacity(cols.len());
+                let mut ok = true;
+                for &c in &cols {
+                    if let Some(v) = ds.rows[r][c].as_number() {
+                        vals.push(v);
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    rows_data.push(vals);
+                }
+            }
+            let n = rows_data.len();
+            let p = cols.len();
+            if n < p + 1 {
+                return Err("insufficient observations for factor".to_string());
+            }
+            let mut means = vec![0.0; p];
+            for row in &rows_data {
+                for j in 0..p {
+                    means[j] += row[j];
+                }
+            }
+            for m in &mut means {
+                *m /= n as f64;
+            }
+            let mut sds = vec![0.0; p];
+            for row in &rows_data {
+                for j in 0..p {
+                    let d = row[j] - means[j];
+                    sds[j] += d * d;
+                }
+            }
+            for s in &mut sds {
+                *s = (*s / ((n - 1) as f64)).sqrt();
+            }
+            let mut corr = vec![vec![0.0; p]; p];
+            for row in &rows_data {
+                for i in 0..p {
+                    let zi = (row[i] - means[i]) / sds[i];
+                    for j in i..p {
+                        let zj = (row[j] - means[j]) / sds[j];
+                        corr[i][j] += zi * zj;
+                    }
+                }
+            }
+            for i in 0..p {
+                for j in i..p {
+                    corr[i][j] /= (n - 1) as f64;
+                    corr[j][i] = corr[i][j];
+                }
+                corr[i][i] = 1.0;
+            }
+            let names: Vec<String> = cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
+            (names, means, sds, corr, n)
+        };
+
+        let p = var_names.len();
+        let (evals, mut evecs) = crate::regression::jacobi_eigen_symmetric(&corr);
+        for k in 0..p {
+            let s: f64 = (0..p).map(|j| evecs[j][k]).sum();
+            if s < 0.0 {
+                for row in evecs.iter_mut().take(p) {
+                    row[k] = -row[k];
+                }
+            }
+        }
+        let min_ev = mineigen.unwrap_or(1.0);
+        let mut n_fac = evals.iter().filter(|&&ev| ev >= min_ev).count().max(1);
+        if let Some(mf) = max_factors {
+            n_fac = n_fac.min(mf).max(1);
+        }
+        n_fac = n_fac.min(p);
+
+        let mut loadings = vec![vec![0.0; n_fac]; p];
+        let mut scoring = vec![vec![0.0; n_fac]; p];
+        let mut uniqueness = vec![0.0; p];
+        for j in 0..p {
+            let mut h2 = 0.0;
+            for k in 0..n_fac {
+                let lam = evals[k].max(0.0);
+                let l_jk = lam.sqrt() * evecs[j][k];
+                loadings[j][k] = l_jk;
+                scoring[j][k] = if lam > 1e-12 { evecs[j][k] / lam.sqrt() } else { 0.0 };
+                h2 += l_jk * l_jk;
+            }
+            uniqueness[j] = (1.0 - h2).max(0.0);
+        }
+
+        let det_r: f64 = evals.iter().copied().filter(|&v| v > 1e-15).product();
+        let df_i = (p * (p - 1)) / 2;
+        let chi2_i = if det_r > 0.0 {
+            -((n_obs as f64) - 1.0 - (2.0 * (p as f64) + 5.0) / 6.0) * det_r.ln()
+        } else {
+            f64::NAN
+        };
+        let p_i = if chi2_i.is_finite() {
+            chi2_sf(chi2_i, df_i as f64)
+        } else {
+            f64::NAN
+        };
+
+        if !quiet {
+            println!("Factor analysis/correlation (pcf)       Number of obs    = {n_obs}");
+            println!("  Retained factors = {n_fac}");
+            for (k, &ev) in evals.iter().enumerate() {
+                println!(
+                    "  Factor{:2}  Eigenvalue = {:9.5}  Proportion = {:7.4}",
+                    k + 1,
+                    ev,
+                    ev / (p as f64)
+                );
+            }
+            println!("  LR test: independent vs. saturated: chi2({df_i}) = {chi2_i:.2}  Prob>chi2 = {p_i:.4}");
+            for j in 0..p {
+                let ls: Vec<String> = (0..n_fac).map(|k| format!("{:8.4}", loadings[j][k])).collect();
+                println!("  {:14} {}  Uniq = {:6.4}", var_names[j], ls.join(" "), uniqueness[j]);
+            }
+        }
+
+        let mut e_map = HashMap::new();
+        e_map.insert("cmd".to_string(), Cell::String("factor".to_string()));
+        e_map.insert("N".to_string(), Cell::Number(n_obs as f64));
+        e_map.insert("f".to_string(), Cell::Number(n_fac as f64));
+        e_map.insert("chi2_i".to_string(), Cell::Number(chi2_i));
+        e_map.insert("df_i".to_string(), Cell::Number(df_i as f64));
+        e_map.insert("p_i".to_string(), Cell::Number(p_i));
+        self.e_results = e_map;
+
+        self.e_matrices
+            .insert("ev".to_string(), StataMatrix::new(1, p, evals));
+        let mut l_flat = Vec::with_capacity(p * n_fac);
+        for row in &loadings {
+            l_flat.extend_from_slice(row);
+        }
+        self.e_matrices
+            .insert("L".to_string(), StataMatrix::new(p, n_fac, l_flat));
+
+        self.last_factor = Some(FactorModel {
+            var_names,
+            means,
+            sds,
+            scoring,
+            n_factors: n_fac,
+        });
+        Ok(())
+    }
+
+    pub(super) fn exec_predict_factor(&mut self, rest: &str) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let (spec, qualifiers) = split_qualifiers(main)?;
+        let newvars = split_names(&spec);
+        if newvars.is_empty() {
+            return Err("predict after factor requires at least one new variable name".to_string());
+        }
+        let fm = self
+            .last_factor
+            .clone()
+            .ok_or_else(|| "no factor estimates found".to_string())?;
+        let n_out = newvars.len().min(fm.n_factors);
+        let cols_out: Vec<Vec<Cell>> = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let var_cols: Vec<usize> = fm
+                .var_names
+                .iter()
+                .map(|v| ds.column_index(v))
+                .collect::<Result<Vec<_>, _>>()?;
+            let n_rows = ds.row_count();
+            let mut out = vec![vec![Cell::Missing; n_rows]; n_out];
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let mut zs = Vec::with_capacity(var_cols.len());
+                let mut ok = true;
+                for (j, &c) in var_cols.iter().enumerate() {
+                    if let Some(v) = ds.rows[r][c].as_number() {
+                        zs.push((v - fm.means[j]) / fm.sds[j]);
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                for (k, col_out) in out.iter_mut().enumerate().take(n_out) {
+                    let score: f64 = (0..zs.len()).map(|j| zs[j] * fm.scoring[j][k]).sum();
+                    col_out[r] = Cell::Number(score);
+                }
+            }
+            out
+        };
+        let ds = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        for (k, vals) in cols_out.into_iter().enumerate() {
+            ds.add_variable(newvars[k].clone(), VariableType::Float, vals)?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::needless_range_loop)]
+    pub(super) fn exec_alpha(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (var_part, qualifiers) = split_qualifiers(main)?;
+        let mut std_items = false;
+        let mut asis = false;
+        let mut casewise = false;
+        let mut gen_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "std" || low == "s" {
+                std_items = true;
+            } else if low == "asis" {
+                asis = true;
+            } else if low == "casewise" || low == "c" {
+                casewise = true;
+            } else if low == "item" || low == "i" || low == "detail" || low == "d" || low == "label" {
+                // accepted display options
+            } else if let Some(inner) = parse_paren_option(
+                &opt,
+                &["generate", "generat", "genera", "gener", "gene", "gen", "ge", "g"],
+            ) {
+                gen_var = Some(inner.trim().to_string());
+            } else {
+                return Err(format!("alpha option is not implemented: {opt}"));
+            }
+        }
+        let (k, alpha_val, avg_off, scale_vals, n_obs) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let cols = expand_varlist_columns(ds, &var_part)?;
+            let k = cols.len();
+            if k < 2 {
+                return Err("alpha requires at least 2 variables".to_string());
+            }
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let n_rows = ds.row_count();
+            let mut valid_row = vec![false; n_rows];
+            for r in 0..n_rows {
+                if !mask[r] {
+                    continue;
+                }
+                if casewise {
+                    valid_row[r] = cols.iter().all(|&c| ds.rows[r][c].as_number().is_some());
+                } else {
+                    valid_row[r] = cols.iter().any(|&c| ds.rows[r][c].as_number().is_some());
+                }
+            }
+            let mut means = vec![0.0; k];
+            let mut sds = vec![0.0; k];
+            let mut cnts = vec![0usize; k];
+            for r in 0..n_rows {
+                if !valid_row[r] {
+                    continue;
+                }
+                for (j, &c) in cols.iter().enumerate() {
+                    if let Some(v) = ds.rows[r][c].as_number() {
+                        means[j] += v;
+                        cnts[j] += 1;
+                    }
+                }
+            }
+            for j in 0..k {
+                if cnts[j] > 0 {
+                    means[j] /= cnts[j] as f64;
+                }
+            }
+            for r in 0..n_rows {
+                if !valid_row[r] {
+                    continue;
+                }
+                for (j, &c) in cols.iter().enumerate() {
+                    if let Some(v) = ds.rows[r][c].as_number() {
+                        let d = v - means[j];
+                        sds[j] += d * d;
+                    }
+                }
+            }
+            for j in 0..k {
+                sds[j] = if cnts[j] > 1 {
+                    (sds[j] / ((cnts[j] - 1) as f64)).sqrt()
+                } else {
+                    0.0
+                };
+            }
+            let mut corr = vec![vec![0.0; k]; k];
+            let mut cov = vec![vec![0.0; k]; k];
+            for i in 0..k {
+                corr[i][i] = 1.0;
+                cov[i][i] = sds[i] * sds[i];
+                for j in (i + 1)..k {
+                    let mut xs = Vec::new();
+                    let mut ys = Vec::new();
+                    for r in 0..n_rows {
+                        if !valid_row[r] {
+                            continue;
+                        }
+                        if let (Some(x), Some(y)) = (ds.rows[r][cols[i]].as_number(), ds.rows[r][cols[j]].as_number()) {
+                            xs.push(x);
+                            ys.push(y);
+                        }
+                    }
+                    let m = xs.len();
+                    if m > 1 {
+                        let mx = xs.iter().sum::<f64>() / (m as f64);
+                        let my = ys.iter().sum::<f64>() / (m as f64);
+                        let mut sxy = 0.0;
+                        let mut sxx = 0.0;
+                        let mut syy = 0.0;
+                        for t in 0..m {
+                            let dx = xs[t] - mx;
+                            let dy = ys[t] - my;
+                            sxy += dx * dy;
+                            sxx += dx * dx;
+                            syy += dy * dy;
+                        }
+                        cov[i][j] = sxy / ((m - 1) as f64);
+                        cov[j][i] = cov[i][j];
+                        corr[i][j] = if sxx > 0.0 && syy > 0.0 {
+                            sxy / (sxx * syy).sqrt()
+                        } else {
+                            0.0
+                        };
+                        corr[j][i] = corr[i][j];
+                    }
+                }
+            }
+            let mut signs = vec![1.0; k];
+            if !asis {
+                let (_, evecs) = crate::regression::jacobi_eigen_symmetric(&corr);
+                let s_sum: f64 = (0..k).map(|j| evecs[j][0]).sum();
+                let flip = if s_sum < 0.0 { -1.0 } else { 1.0 };
+                for j in 0..k {
+                    if evecs[j][0] * flip < 0.0 {
+                        signs[j] = -1.0;
+                    }
+                }
+            }
+            let n_pairs = (k * (k - 1)) as f64;
+            let (alpha_val, avg_off) = if std_items {
+                let mut sum_r = 0.0;
+                for i in 0..k {
+                    for j in 0..k {
+                        if i != j {
+                            sum_r += signs[i] * signs[j] * corr[i][j];
+                        }
+                    }
+                }
+                let r_bar = sum_r / n_pairs;
+                let a = ((k as f64) * r_bar) / (1.0 + ((k - 1) as f64) * r_bar);
+                (a, r_bar)
+            } else {
+                let v_bar: f64 = (0..k).map(|i| cov[i][i]).sum::<f64>() / (k as f64);
+                let mut sum_c = 0.0;
+                for i in 0..k {
+                    for j in 0..k {
+                        if i != j {
+                            sum_c += signs[i] * signs[j] * cov[i][j];
+                        }
+                    }
+                }
+                let c_bar = sum_c / n_pairs;
+                let a = ((k as f64) * c_bar) / (v_bar + ((k - 1) as f64) * c_bar);
+                (a, c_bar)
+            };
+            let mut scale_vals = vec![Cell::Missing; n_rows];
+            if gen_var.is_some() {
+                for r in 0..n_rows {
+                    if !valid_row[r] {
+                        continue;
+                    }
+                    let mut sum = 0.0;
+                    let mut c = 0usize;
+                    for (j, &col) in cols.iter().enumerate() {
+                        if let Some(v) = ds.rows[r][col].as_number() {
+                            let val = if std_items && sds[j] > 0.0 {
+                                signs[j] * (v - means[j]) / sds[j]
+                            } else {
+                                signs[j] * v
+                            };
+                            sum += val;
+                            c += 1;
+                        }
+                    }
+                    if c > 0 {
+                        scale_vals[r] = Cell::Number(sum / (c as f64));
+                    }
+                }
+            }
+            let n_obs = valid_row.iter().filter(|&&b| b).count();
+            (k, alpha_val, avg_off, scale_vals, n_obs)
+        };
+
+        if let Some(gname) = gen_var {
+            self.dataset
+                .as_mut()
+                .ok_or_else(|| "no data in memory".to_string())?
+                .add_variable(gname, VariableType::Float, scale_vals)?;
+        }
+        if !quiet {
+            println!(
+                "Test scale = mean({})",
+                if std_items { "standardized items" } else { "unstandardized items" }
+            );
+            println!(
+                "  Average interitem {}: {:.4}",
+                if std_items { "correlation" } else { "covariance" },
+                avg_off
+            );
+            println!("  Number of items in the scale: {k}");
+            println!("  Scale reliability coefficient: {alpha_val:.4}");
+        }
+        let mut r_map = HashMap::new();
+        r_map.insert("alpha".to_string(), Cell::Number(alpha_val));
+        r_map.insert("k".to_string(), Cell::Number(k as f64));
+        r_map.insert("N".to_string(), Cell::Number(n_obs as f64));
+        if std_items {
+            r_map.insert("r".to_string(), Cell::Number(avg_off));
+        } else {
+            r_map.insert("cov".to_string(), Cell::Number(avg_off));
+        }
+        self.r_results = r_map;
+        Ok(())
+    }
+
+    pub(super) fn exec_ttest(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut by_var: Option<String> = None;
+        let mut unequal = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("unequal") || opt.eq_ignore_ascii_case("welch") {
+                unequal = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_var = Some(inner);
+            } else if parse_paren_option(&opt, &["level"]).is_some() {
+                // accepted
+            } else {
+                return Err(format!("ttest option is not implemented: {opt}"));
+            }
+        }
+        let (spec_str, qualifiers) = split_qualifiers(main)?;
+
+        if let Some(group_var) = by_var {
+            let var_name = spec_str.trim();
+            let (g1_vals, g2_vals) = {
+                let dataset = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let y_col = dataset.column_index(var_name)?;
+                let g_col = dataset.column_index(&group_var)?;
+                let mask = self.selected_mask(dataset, &qualifiers)?;
+                let mut groups: std::collections::BTreeMap<String, (Cell, Vec<f64>)> =
+                    std::collections::BTreeMap::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    let gcell = &dataset.rows[r][g_col];
+                    if gcell.is_missing() {
+                        continue;
+                    }
+                    let Some(y) = dataset.rows[r][y_col].as_number() else {
+                        continue;
+                    };
+                    let key = format_cell_for_display(gcell);
+                    groups
+                        .entry(key)
+                        .or_insert_with(|| (gcell.clone(), Vec::new()))
+                        .1
+                        .push(y);
+                }
+                let mut list: Vec<(Cell, Vec<f64>)> = groups.into_values().collect();
+                list.sort_by(|a, b| compare_cells(&a.0, &b.0));
+                if list.len() != 2 {
+                    return Err(format!(
+                        "ttest by({group_var}) requires exactly 2 groups, found {}",
+                        list.len()
+                    ));
+                }
+                (list[0].1.clone(), list[1].1.clone())
+            };
+            let n1 = g1_vals.len();
+            let n2 = g2_vals.len();
+            if n1 < 2 || n2 < 2 {
+                return Err("ttest requires at least 2 observations per group".to_string());
+            }
+            let mu1 = g1_vals.iter().sum::<f64>() / n1 as f64;
+            let mu2 = g2_vals.iter().sum::<f64>() / n2 as f64;
+            let var1 = g1_vals.iter().map(|v| (v - mu1).powi(2)).sum::<f64>() / (n1 - 1) as f64;
+            let var2 = g2_vals.iter().map(|v| (v - mu2).powi(2)).sum::<f64>() / (n2 - 1) as f64;
+            let (se, df_t) = if unequal {
+                let s1_n1 = var1 / n1 as f64;
+                let s2_n2 = var2 / n2 as f64;
+                let se = (s1_n1 + s2_n2).sqrt();
+                let df = (s1_n1 + s2_n2).powi(2)
+                    / (s1_n1.powi(2) / (n1 - 1) as f64 + s2_n2.powi(2) / (n2 - 1) as f64);
+                (se, df)
+            } else {
+                let df = (n1 + n2 - 2) as f64;
+                let sp2 = ((n1 - 1) as f64 * var1 + (n2 - 1) as f64 * var2) / df;
+                let se = (sp2 * (1.0 / n1 as f64 + 1.0 / n2 as f64)).sqrt();
+                (se, df)
+            };
+            let t = (mu1 - mu2) / se;
+            let mut r_map = HashMap::new();
+            r_map.insert("N_1".to_string(), Cell::Number(n1 as f64));
+            r_map.insert("N_2".to_string(), Cell::Number(n2 as f64));
+            r_map.insert("N_combined".to_string(), Cell::Number((n1 + n2) as f64));
+            r_map.insert("mu_1".to_string(), Cell::Number(mu1));
+            r_map.insert("mu_2".to_string(), Cell::Number(mu2));
+            r_map.insert("sd_1".to_string(), Cell::Number(var1.sqrt()));
+            r_map.insert("sd_2".to_string(), Cell::Number(var2.sqrt()));
+            r_map.insert("se".to_string(), Cell::Number(se));
+            r_map.insert("t".to_string(), Cell::Number(t));
+            r_map.insert("df_t".to_string(), Cell::Number(df_t));
+            self.r_results = r_map;
+            if !quiet {
+                println!("Two-sample t test: t = {t:.4}, df = {df_t:.2}, diff = {:.4}", mu1 - mu2);
+            }
+            return Ok(());
+        }
+
+        // One-sample ttest varname == #
+        let eq_pos = spec_str
+            .find("==")
+            .ok_or_else(|| "ttest requires 'varname == #' or ', by(groupvar)'".to_string())?;
+        let var_name = spec_str[..eq_pos].trim();
+        let mu0: f64 = spec_str[eq_pos + 2..]
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| "ttest requires a numeric null hypothesis value".to_string())?;
+        let vals = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let col = dataset.column_index(var_name)?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut out = Vec::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel {
+                    if let Some(v) = dataset.rows[r][col].as_number() {
+                        out.push(v);
+                    }
+                }
+            }
+            out
+        };
+        let n = vals.len();
+        if n < 2 {
+            return Err("ttest requires at least 2 observations".to_string());
+        }
+        let mu = vals.iter().sum::<f64>() / n as f64;
+        let var = vals.iter().map(|v| (v - mu).powi(2)).sum::<f64>() / (n - 1) as f64;
+        let sd = var.sqrt();
+        let se = sd / (n as f64).sqrt();
+        let df_t = (n - 1) as f64;
+        let t = (mu - mu0) / se;
+        let mut r_map = HashMap::new();
+        r_map.insert("N_1".to_string(), Cell::Number(n as f64));
+        r_map.insert("mu_1".to_string(), Cell::Number(mu));
+        r_map.insert("sd_1".to_string(), Cell::Number(sd));
+        r_map.insert("se".to_string(), Cell::Number(se));
+        r_map.insert("t".to_string(), Cell::Number(t));
+        r_map.insert("df_t".to_string(), Cell::Number(df_t));
+        self.r_results = r_map;
+        if !quiet {
+            println!("One-sample t test: mean = {mu:.4}, t = {t:.4}, df = {df_t:.0}");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_loneway(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let (vars_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&vars_str);
+        if names.len() != 2 {
+            return Err("loneway requires response_var and group_var".to_string());
+        }
+        let (n_total, g_count, ssb, ssw, sum_ng2) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let y_col = dataset.column_index(&names[0])?;
+            let g_col = dataset.column_index(&names[1])?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut groups: HashMap<String, Vec<f64>> = HashMap::new();
+            let mut total_sum = 0.0;
+            let mut n_total = 0usize;
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let Some(y) = dataset.rows[r][y_col].as_number() else {
+                    continue;
+                };
+                if dataset.rows[r][g_col].is_missing() {
+                    continue;
+                }
+                let gk = format_cell_for_display(&dataset.rows[r][g_col]);
+                groups.entry(gk).or_default().push(y);
+                total_sum += y;
+                n_total += 1;
+            }
+            if groups.len() < 2 || n_total <= groups.len() {
+                return Err("loneway: insufficient groups or observations".to_string());
+            }
+            let grand_mean = total_sum / (n_total as f64);
+            let mut ssb = 0.0;
+            let mut ssw = 0.0;
+            let mut sum_ng2 = 0.0;
+            for vals in groups.values() {
+                let ng = vals.len() as f64;
+                sum_ng2 += ng * ng;
+                let gmean = vals.iter().sum::<f64>() / ng;
+                ssb += ng * (gmean - grand_mean).powi(2);
+                for &v in vals {
+                    ssw += (v - gmean).powi(2);
+                }
+            }
+            (n_total, groups.len(), ssb, ssw, sum_ng2)
+        };
+        let df1 = (g_count - 1) as f64;
+        let df2 = (n_total - g_count) as f64;
+        let msb = ssb / df1;
+        let msw = ssw / df2;
+        let f_stat = if msw > 0.0 { msb / msw } else { 0.0 };
+        let n0 = (1.0 / df1) * ((n_total as f64) - sum_ng2 / (n_total as f64));
+        let denom = msb + (n0 - 1.0) * msw;
+        let rho = if denom > 0.0 {
+            ((msb - msw) / denom).max(0.0)
+        } else {
+            0.0
+        };
+        self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(n_total as f64));
+        self.r_results.insert("rho".to_string(), Cell::Number(rho));
+        self.r_results.insert("F".to_string(), Cell::Number(f_stat));
+        self.r_results.insert("df_1".to_string(), Cell::Number(df1));
+        self.r_results.insert("df_2".to_string(), Cell::Number(df2));
+        if !quiet {
+            println!(
+                "One-way Analysis of Variance for {}: N = {}, G = {}, F({:.0}, {:.0}) = {:.2}, rho = {:.5}",
+                names[0], n_total, g_count, df1, df2, f_stat, rho
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_power(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (subcmd, after) = split_word(rest.trim());
+        let sub_lower = subcmd.to_ascii_lowercase();
+        if !matches!(sub_lower.as_str(), "twomeans" | "twomean" | "onemean" | "twoproportions") {
+            return Err(format!("power subcommand '{subcmd}' is not implemented"));
+        }
+        let (main, options) = split_comma(after.trim());
+        let args: Vec<f64> = main
+            .split_whitespace()
+            .filter_map(|t| t.parse::<f64>().ok())
+            .collect();
+        let m1_base = args.first().copied().unwrap_or(0.0);
+        let m2_opt = args.get(1).copied();
+
+        let mut alpha = 0.05_f64;
+        let mut power_opt: Option<f64> = Some(0.8);
+        let mut n_opt: Option<f64> = None;
+        let mut nratio = 1.0_f64;
+        let mut sd_vals: Vec<f64> = vec![1.0];
+        let mut diff_vals: Vec<f64> = Vec::new();
+        let mut cluster = false;
+        let mut m1_cl: Option<f64> = None;
+        let mut mratio = 1.0_f64;
+        let mut k1_cl: Option<f64> = None;
+        let mut kratio = 1.0_f64;
+        let mut rho = 0.0_f64;
+
+        let parse_f64_list = |s: &str| -> Result<Vec<f64>, String> {
+            let mut out = Vec::new();
+            for tok in s.split_whitespace() {
+                if let (Some(lp), Some(rp)) = (tok.find('('), tok.find(')')) {
+                    if lp > 0 && rp > lp + 1 && rp + 1 < tok.len() {
+                        let start: f64 = tok[..lp].parse().map_err(|_| format!("invalid numlist: {tok}"))?;
+                        let step: f64 = tok[lp + 1..rp].parse().map_err(|_| format!("invalid numlist: {tok}"))?;
+                        let end: f64 = tok[rp + 1..].parse().map_err(|_| format!("invalid numlist: {tok}"))?;
+                        if step > 0.0 {
+                            let mut v = start;
+                            while v <= end + 1e-12 {
+                                out.push(v);
+                                v += step;
+                            }
+                            continue;
+                        }
+                    }
+                }
+                if let Ok(v) = tok.parse::<f64>() {
+                    out.push(v);
+                }
+            }
+            Ok(out)
+        };
+
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("table")
+                || opt.eq_ignore_ascii_case("notable")
+                || opt.eq_ignore_ascii_case("onesided")
+                || opt.eq_ignore_ascii_case("knownsds")
+            {
+                // accepted
+            } else if opt.eq_ignore_ascii_case("cluster") {
+                cluster = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["alpha", "a"]) {
+                alpha = parse_f64_list(&inner)?.last().copied().unwrap_or(0.05);
+            } else if let Some(inner) = parse_paren_option(&opt, &["power", "p"]) {
+                power_opt = Some(parse_f64_list(&inner)?.last().copied().unwrap_or(0.8));
+            } else if let Some(inner) = parse_paren_option(&opt, &["n"]) {
+                n_opt = Some(parse_f64_list(&inner)?.last().copied().unwrap_or(100.0));
+            } else if let Some(inner) = parse_paren_option(&opt, &["nratio", "nrat"]) {
+                nratio = parse_f64_list(&inner)?.last().copied().unwrap_or(1.0);
+            } else if let Some(inner) = parse_paren_option(&opt, &["sd", "sd1", "sd2"]) {
+                let vals = parse_f64_list(&inner)?;
+                if !vals.is_empty() {
+                    sd_vals = vals;
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["diff", "d"]) {
+                diff_vals = parse_f64_list(&inner)?;
+            } else if let Some(inner) = parse_paren_option(&opt, &["m1", "m"]) {
+                m1_cl = parse_f64_list(&inner)?.last().copied();
+                cluster = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["mratio", "mrat"]) {
+                mratio = parse_f64_list(&inner)?.last().copied().unwrap_or(1.0);
+                cluster = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["k1", "k"]) {
+                k1_cl = parse_f64_list(&inner)?.last().copied();
+                cluster = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["kratio", "krat"]) {
+                kratio = parse_f64_list(&inner)?.last().copied().unwrap_or(1.0);
+                cluster = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["rho"]) {
+                rho = parse_f64_list(&inner)?.last().copied().unwrap_or(0.0);
+                cluster = true;
+            } else {
+                return Err(format!("power option is not implemented: {opt}"));
+            }
+        }
+
+        let sd = *sd_vals.last().unwrap_or(&1.0);
+        let pwr = power_opt.unwrap_or(0.8);
+        let z_a = normal_inv_cdf(1.0 - alpha / 2.0);
+        let z_b = normal_inv_cdf(pwr);
+
+        let delta_opt = if let Some(d) = diff_vals.last().copied() {
+            Some(d.abs())
+        } else {
+            m2_opt.map(|m2| (m2 - m1_base).abs())
+        };
+
+        self.r_results.clear();
+        self.r_results.insert("alpha".to_string(), Cell::Number(alpha));
+        self.r_results.insert("power".to_string(), Cell::Number(pwr));
+        self.r_results.insert("m1".to_string(), Cell::Number(m1_base));
+        self.r_results.insert("sd".to_string(), Cell::Number(sd));
+
+        if cluster {
+            self.r_results.insert("rho".to_string(), Cell::Number(rho));
+            if let (Some(m1_size), Some(delta)) = (m1_cl, delta_opt) {
+                if let Some(k1_given) = k1_cl {
+                    // Compute power or MDE given K1 and M1
+                    let k2 = (k1_given * kratio).ceil().max(1.0);
+                    let m2_size = (m1_size * mratio).max(1.0);
+                    let n1 = k1_given * m1_size;
+                    let n2 = k2 * m2_size;
+                    self.r_results.insert("K1".to_string(), Cell::Number(k1_given));
+                    self.r_results.insert("K2".to_string(), Cell::Number(k2));
+                    self.r_results.insert("M1".to_string(), Cell::Number(m1_size));
+                    self.r_results.insert("M2".to_string(), Cell::Number(m2_size));
+                    self.r_results.insert("N1".to_string(), Cell::Number(n1));
+                    self.r_results.insert("N2".to_string(), Cell::Number(n2));
+                    self.r_results.insert("N".to_string(), Cell::Number(n1 + n2));
+                    self.r_results.insert("delta".to_string(), Cell::Number(delta));
+                    self.r_results.insert("diff".to_string(), Cell::Number(delta));
+                } else {
+                    // Solve for number of clusters K1, K2
+                    let m2_size = (m1_size * mratio).max(1.0);
+                    let deff1 = 1.0 + (m1_size - 1.0) * rho;
+                    let deff2 = 1.0 + (m2_size - 1.0) * rho;
+                    let var_term = sd * sd * (deff1 / m1_size + deff2 / (m2_size * kratio));
+                    let mut k1 = ((z_a + z_b).powi(2) * var_term / (delta * delta)).ceil().max(2.0);
+                    for _ in 0..3 {
+                        let df = (k1 + (k1 * kratio).ceil() - 2.0).max(2.0);
+                        let t_crit = t_inv_two_sided(alpha, df);
+                        k1 = ((t_crit + z_b).powi(2) * var_term / (delta * delta)).ceil().max(2.0);
+                    }
+                    let k2 = (k1 * kratio).ceil().max(2.0);
+                    let n1 = k1 * m1_size;
+                    let n2 = k2 * m2_size;
+                    self.r_results.insert("K1".to_string(), Cell::Number(k1));
+                    self.r_results.insert("K2".to_string(), Cell::Number(k2));
+                    self.r_results.insert("M1".to_string(), Cell::Number(m1_size));
+                    self.r_results.insert("M2".to_string(), Cell::Number(m2_size));
+                    self.r_results.insert("N1".to_string(), Cell::Number(n1));
+                    self.r_results.insert("N2".to_string(), Cell::Number(n2));
+                    self.r_results.insert("N".to_string(), Cell::Number(n1 + n2));
+                    self.r_results.insert("delta".to_string(), Cell::Number(delta));
+                    self.r_results.insert("diff".to_string(), Cell::Number(delta));
+                }
+            } else if let (Some(k1_given), Some(delta)) = (k1_cl, delta_opt) {
+                // Solve for cluster size M1, M2 given K1
+                let k2 = (k1_given * kratio).ceil().max(2.0);
+                let df = (k1_given + k2 - 2.0).max(2.0);
+                let t_crit = t_inv_two_sided(alpha, df);
+                let req_var = (delta / (t_crit + z_b)).powi(2) / (sd * sd);
+                let inv_k = 1.0 / k1_given + 1.0 / k2;
+                let denom = (req_var / inv_k) - rho;
+                let m1_solved = if denom > 1e-12 {
+                    ((1.0 - rho) / denom).ceil().max(1.0)
+                } else {
+                    1.0
+                };
+                let m2_solved = (m1_solved * mratio).ceil().max(1.0);
+                let n1 = k1_given * m1_solved;
+                let n2 = k2 * m2_solved;
+                self.r_results.insert("K1".to_string(), Cell::Number(k1_given));
+                self.r_results.insert("K2".to_string(), Cell::Number(k2));
+                self.r_results.insert("M1".to_string(), Cell::Number(m1_solved));
+                self.r_results.insert("M2".to_string(), Cell::Number(m2_solved));
+                self.r_results.insert("N1".to_string(), Cell::Number(n1));
+                self.r_results.insert("N2".to_string(), Cell::Number(n2));
+                self.r_results.insert("N".to_string(), Cell::Number(n1 + n2));
+                self.r_results.insert("delta".to_string(), Cell::Number(delta));
+                self.r_results.insert("diff".to_string(), Cell::Number(delta));
+            } else if let (Some(k1_given), Some(m1_size)) = (k1_cl, m1_cl) {
+                // Solve for MDE (delta) given K1 and M1
+                let k2 = (k1_given * kratio).ceil().max(2.0);
+                let m2_size = (m1_size * mratio).max(1.0);
+                let df = (k1_given + k2 - 2.0).max(2.0);
+                let t_crit = t_inv_two_sided(alpha, df);
+                let deff1 = 1.0 + (m1_size - 1.0) * rho;
+                let deff2 = 1.0 + (m2_size - 1.0) * rho;
+                let se = sd * (deff1 / (k1_given * m1_size) + deff2 / (k2 * m2_size)).sqrt();
+                let mde = (t_crit + z_b) * se;
+                let n1 = k1_given * m1_size;
+                let n2 = k2 * m2_size;
+                self.r_results.insert("K1".to_string(), Cell::Number(k1_given));
+                self.r_results.insert("K2".to_string(), Cell::Number(k2));
+                self.r_results.insert("M1".to_string(), Cell::Number(m1_size));
+                self.r_results.insert("M2".to_string(), Cell::Number(m2_size));
+                self.r_results.insert("N1".to_string(), Cell::Number(n1));
+                self.r_results.insert("N2".to_string(), Cell::Number(n2));
+                self.r_results.insert("N".to_string(), Cell::Number(n1 + n2));
+                self.r_results.insert("delta".to_string(), Cell::Number(mde));
+                self.r_results.insert("diff".to_string(), Cell::Number(mde));
+                self.r_results.insert("m2".to_string(), Cell::Number(m1_base + mde));
+            }
+        } else if let Some(n_given) = n_opt {
+            // Solve for MDE (delta) given N
+            let n1 = (n_given / (1.0 + nratio)).round().max(2.0);
+            let n2 = (n_given - n1).max(2.0);
+            let df = (n1 + n2 - 2.0).max(2.0);
+            let t_crit = t_inv_two_sided(alpha, df);
+            let mde = sd * (1.0 / n1 + 1.0 / n2).sqrt() * (t_crit + z_b);
+            self.r_results.insert("N".to_string(), Cell::Number(n1 + n2));
+            self.r_results.insert("N1".to_string(), Cell::Number(n1));
+            self.r_results.insert("N2".to_string(), Cell::Number(n2));
+            self.r_results.insert("delta".to_string(), Cell::Number(mde));
+            self.r_results.insert("diff".to_string(), Cell::Number(mde));
+            self.r_results.insert("m2".to_string(), Cell::Number(m1_base + mde));
+        } else if let Some(delta) = delta_opt {
+            // Solve for sample size N1, N2 given delta
+            let var_factor = (1.0 + 1.0 / nratio) * sd * sd;
+            let mut n1 = ((z_a + z_b).powi(2) * var_factor / (delta * delta)).ceil().max(2.0);
+            for _ in 0..3 {
+                let df = (n1 + (n1 * nratio).ceil() - 2.0).max(2.0);
+                let t_crit = t_inv_two_sided(alpha, df);
+                n1 = ((t_crit + z_b).powi(2) * var_factor / (delta * delta)).ceil().max(2.0);
+            }
+            let n2 = (n1 * nratio).ceil().max(2.0);
+            self.r_results.insert("N".to_string(), Cell::Number(n1 + n2));
+            self.r_results.insert("N1".to_string(), Cell::Number(n1));
+            self.r_results.insert("N2".to_string(), Cell::Number(n2));
+            self.r_results.insert("delta".to_string(), Cell::Number(delta));
+            self.r_results.insert("diff".to_string(), Cell::Number(delta));
+            self.r_results.insert("m2".to_string(), Cell::Number(m1_base + delta));
+        }
+
+        if !quiet {
+            let n_disp = self.r_results.get("N").and_then(Cell::as_number).unwrap_or(0.0);
+            let d_disp = self.r_results.get("delta").and_then(Cell::as_number).unwrap_or(0.0);
+            println!("power {subcmd}: alpha = {alpha:.4}, power = {pwr:.4}, N = {n_disp:.0}, delta = {d_disp:.4}");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_prtest(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut by_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_var = Some(inner);
+            } else if parse_paren_option(&opt, &["level", "l", "lev"]).is_some() {
+                // accepted
+            } else {
+                return Err(format!("prtest option is not implemented: {opt}"));
+            }
+        }
+        let (spec, qualifiers) = split_qualifiers(main)?;
+        let spec = spec.trim();
+
+        let (r_map, summary_line) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut r_map = HashMap::new();
+
+            if let Some(gvar) = by_var {
+                let col = dataset.column_index(spec)?;
+                let gcol = dataset.column_index(&gvar)?;
+                let mut groups: std::collections::BTreeMap<String, (f64, Vec<f64>)> =
+                    std::collections::BTreeMap::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    let Some(val) = dataset.rows[r][col].as_number() else {
+                        continue;
+                    };
+                    let Some(gval) = dataset.rows[r][gcol].as_number() else {
+                        continue;
+                    };
+                    let key = format!("{gval:020.6}");
+                    let entry = groups.entry(key).or_insert_with(|| (gval, Vec::new()));
+                    entry.1.push(if val != 0.0 { 1.0 } else { 0.0 });
+                }
+                if groups.len() != 2 {
+                    return Err(format!(
+                        "prtest by({gvar}): expected exactly 2 groups, found {}",
+                        groups.len()
+                    ));
+                }
+                let mut iter = groups.into_values();
+                let (_, g1) = iter.next().unwrap();
+                let (_, g2) = iter.next().unwrap();
+                let n1 = g1.len() as f64;
+                let n2 = g2.len() as f64;
+                let p1 = g1.iter().sum::<f64>() / n1;
+                let p2 = g2.iter().sum::<f64>() / n2;
+                let p_pool = (g1.iter().sum::<f64>() + g2.iter().sum::<f64>()) / (n1 + n2);
+                let se0 = (p_pool * (1.0 - p_pool) * (1.0 / n1 + 1.0 / n2)).sqrt();
+                let z = if se0 > 0.0 { (p1 - p2) / se0 } else { 0.0 };
+                let p_l = normal_cdf(z);
+                let p_u = 1.0 - p_l;
+                let p_two = (2.0 * (1.0 - normal_cdf(z.abs()))).clamp(0.0, 1.0);
+
+                r_map.insert("N_1".to_string(), Cell::Number(n1));
+                r_map.insert("N_2".to_string(), Cell::Number(n2));
+                r_map.insert("P_1".to_string(), Cell::Number(p1));
+                r_map.insert("P_2".to_string(), Cell::Number(p2));
+                r_map.insert("z".to_string(), Cell::Number(z));
+                r_map.insert("p".to_string(), Cell::Number(p_two));
+                r_map.insert("p_l".to_string(), Cell::Number(p_l));
+                r_map.insert("p_u".to_string(), Cell::Number(p_u));
+                (
+                    r_map,
+                    format!(
+                        "Two-sample test of proportions ({spec} by {gvar}): P1={p1:.4} (N={n1:.0}), P2={p2:.4} (N={n2:.0}), z={z:.4}, p={p_two:.4}"
+                    ),
+                )
+            } else if let Some(eq_pos) = spec.find("==") {
+                let var = spec[..eq_pos].trim();
+                let p0_str = spec[eq_pos + 2..].trim();
+                let p0: f64 = p0_str
+                    .parse()
+                    .map_err(|_| format!("invalid hypothesized proportion '{p0_str}'"))?;
+                let col = dataset.column_index(var)?;
+                let mut vals = Vec::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    if let Some(v) = dataset.rows[r][col].as_number() {
+                        vals.push(if v != 0.0 { 1.0 } else { 0.0 });
+                    }
+                }
+                let n = vals.len() as f64;
+                if n == 0.0 {
+                    return Err("no observations".to_string());
+                }
+                let p = vals.iter().sum::<f64>() / n;
+                let se0 = (p0 * (1.0 - p0) / n).sqrt();
+                let z = if se0 > 0.0 { (p - p0) / se0 } else { 0.0 };
+                let p_l = normal_cdf(z);
+                let p_u = 1.0 - p_l;
+                let p_two = (2.0 * (1.0 - normal_cdf(z.abs()))).clamp(0.0, 1.0);
+
+                r_map.insert("N".to_string(), Cell::Number(n));
+                r_map.insert("P".to_string(), Cell::Number(p));
+                r_map.insert("z".to_string(), Cell::Number(z));
+                r_map.insert("p".to_string(), Cell::Number(p_two));
+                r_map.insert("p_l".to_string(), Cell::Number(p_l));
+                r_map.insert("p_u".to_string(), Cell::Number(p_u));
+                (
+                    r_map,
+                    format!(
+                        "One-sample test of proportion ({var} == {p0}): P={p:.4} (N={n:.0}), z={z:.4}, p={p_two:.4}"
+                    ),
+                )
+            } else {
+                return Err("prtest requires either 'var == #' or ', by(groupvar)'".to_string());
+            }
+        };
+
+        self.r_results = r_map;
+        if !quiet {
+            println!("{summary_line}");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_codebook(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let cols: Vec<usize> = if varlist_str.trim().is_empty() {
+            (0..dataset.variables.len()).collect()
+        } else {
+            expand_varlist_columns(dataset, varlist_str.trim())?
+        };
+        let mask = self.selected_mask(dataset, &qualifiers)?;
+        if quiet {
+            return Ok(());
+        }
+        let n_sel = mask.iter().filter(|&&b| b).count();
+        for col in cols {
+            let meta = &dataset.variables[col];
+            let mut missing = 0usize;
+            let mut unique: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut nums: Vec<f64> = Vec::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                match &dataset.rows[r][col] {
+                    Cell::Missing | Cell::ExtendedMissing(_) => missing += 1,
+                    Cell::Number(v) => {
+                        nums.push(*v);
+                        unique.insert(format!("{v}"));
+                    }
+                    Cell::String(s) => {
+                        if s.is_empty() {
+                            missing += 1;
+                        } else {
+                            unique.insert(s.clone());
+                        }
+                    }
+                }
+            }
+            println!("-------------------------------------------------------------------------------");
+            println!("{}  ({:?})  {}", meta.name, meta.storage_type, meta.label);
+            println!("  unique values: {}   missing: {}/{}", unique.len(), missing, n_sel);
+            if !nums.is_empty() {
+                let min = nums.iter().copied().fold(f64::INFINITY, f64::min);
+                let max = nums.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let mean = nums.iter().sum::<f64>() / nums.len() as f64;
+                println!("  range: [{min}, {max}]   mean: {mean:.4}");
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_dtable(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let cols = expand_varlist_columns(dataset, varlist_str.trim())?;
+        let mask = self.selected_mask(dataset, &qualifiers)?;
+        let mut export_path: Option<PathBuf> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["export"]) {
+                let (raw_file, _) = split_comma(&inner);
+                let cleaned = strip_quotes(raw_file.trim());
+                if !cleaned.is_empty() {
+                    export_path = Some(self.resolve_path(cleaned)?);
+                }
+            }
+        }
+        let mut lines = Vec::new();
+        lines.push(format!("{:<20} {:>10} {:>12} {:>12}", "Variable", "N", "Mean", "SD"));
+        for col in cols {
+            let mut nums = Vec::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel {
+                    if let Some(v) = dataset.rows[r][col].as_number() {
+                        nums.push(v);
+                    }
+                }
+            }
+            let n = nums.len();
+            let mean = if n > 0 {
+                nums.iter().sum::<f64>() / n as f64
+            } else {
+                f64::NAN
+            };
+            let sd = if n > 1 {
+                (nums.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1) as f64).sqrt()
+            } else {
+                f64::NAN
+            };
+            lines.push(format!(
+                "{:<20} {:>10} {:>12.4} {:>12.4}",
+                dataset.variables[col].name, n, mean, sd
+            ));
+        }
+        let content = lines.join("\n") + "\n";
+        if let Some(path) = export_path {
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if ext == "xlsx" {
+                let mut wb = rust_xlsxwriter::Workbook::new();
+                let ws = wb.add_worksheet();
+                ws.write_string(0, 0, "Variable").map_err(|e| e.to_string())?;
+                ws.write_string(0, 1, "N").map_err(|e| e.to_string())?;
+                ws.write_string(0, 2, "Mean").map_err(|e| e.to_string())?;
+                ws.write_string(0, 3, "SD").map_err(|e| e.to_string())?;
+                let cols_re = expand_varlist_columns(dataset, varlist_str.trim())?;
+                for (r_idx, col) in cols_re.iter().enumerate() {
+                    let row_num = (r_idx + 1) as u32;
+                    let mut nums = Vec::new();
+                    for (r, &sel) in mask.iter().enumerate() {
+                        if sel {
+                            if let Some(v) = dataset.rows[r][*col].as_number() {
+                                nums.push(v);
+                            }
+                        }
+                    }
+                    let n = nums.len();
+                    ws.write_string(row_num, 0, &dataset.variables[*col].name)
+                        .map_err(|e| e.to_string())?;
+                    ws.write_number(row_num, 1, n as f64)
+                        .map_err(|e| e.to_string())?;
+                    if n > 0 {
+                        let mean = nums.iter().sum::<f64>() / n as f64;
+                        ws.write_number(row_num, 2, mean).map_err(|e| e.to_string())?;
+                        if n > 1 {
+                            let sd = (nums.iter().map(|x| (x - mean).powi(2)).sum::<f64>()
+                                / (n - 1) as f64)
+                                .sqrt();
+                            ws.write_number(row_num, 3, sd).map_err(|e| e.to_string())?;
+                        }
+                    }
+                }
+                wb.save(&path)
+                    .map_err(|err| format!("{}: {err}", path.display()))?;
+            } else if ext == "docx" {
+                let mut rows_docx: Vec<Vec<String>> = Vec::new();
+                let cols_re = expand_varlist_columns(dataset, varlist_str.trim())?;
+                for col in cols_re {
+                    let mut nums = Vec::new();
+                    for (r, &sel) in mask.iter().enumerate() {
+                        if sel {
+                            if let Some(v) = dataset.rows[r][col].as_number() {
+                                nums.push(v);
+                            }
+                        }
+                    }
+                    let n = nums.len();
+                    let mean_s = if n > 0 {
+                        format!("{:.4}", nums.iter().sum::<f64>() / n as f64)
+                    } else {
+                        String::new()
+                    };
+                    let sd_s = if n > 1 {
+                        let m = nums.iter().sum::<f64>() / n as f64;
+                        format!(
+                            "{:.4}",
+                            (nums.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (n - 1) as f64)
+                                .sqrt()
+                        )
+                    } else {
+                        String::new()
+                    };
+                    rows_docx.push(vec![
+                        dataset.variables[col].name.clone(),
+                        n.to_string(),
+                        mean_s,
+                        sd_s,
+                    ]);
+                }
+                write_table_docx(
+                    &path,
+                    None,
+                    &[
+                        "Variable".to_string(),
+                        "N".to_string(),
+                        "Mean".to_string(),
+                        "SD".to_string(),
+                    ],
+                    &rows_docx,
+                    None,
+                )?;
+            } else if matches!(ext.as_str(), "pdf" | "xls") {
+                return Err(format!(
+                    "dtable export format '.{ext}' is not supported (supported: .xlsx, .docx, .txt, .md, .tex, .csv, .html)"
+                ));
+            } else {
+                fs::write(&path, &content)
+                    .map_err(|err| format!("{}: {err}", path.display()))?;
+            }
+        }
+        if !quiet {
+            print!("{content}");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_etable(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (_main, options) = split_comma(rest);
+        let mut est_names: Vec<String> = Vec::new();
+        let mut export_path: Option<PathBuf> = None;
+        let mut export_replace = false;
+        let mut mstats: Vec<String> = Vec::new();
+        let mut showstars = false;
+        let mut showstarsnote = false;
+        let mut title: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "showstars" {
+                showstars = true;
+            } else if low == "showstarsnote" {
+                showstarsnote = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["estimates", "estimate"]) {
+                est_names = split_names(&inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["mstat"]) {
+                mstats.push(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["title"]) {
+                title = Some(strip_quotes(inner.trim()).to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["export"]) {
+                let (raw_file, eopts) = split_comma(&inner);
+                export_replace = eopts.to_ascii_lowercase().contains("replace");
+                let cleaned = strip_quotes(raw_file.trim());
+                if !cleaned.is_empty() {
+                    export_path = Some(self.resolve_path(cleaned)?);
+                }
+            }
+        }
+        let mut regs = Vec::with_capacity(est_names.len());
+        for name in &est_names {
+            let reg = self
+                .stored_estimates
+                .get(name)
+                .ok_or_else(|| format!("etable: stored estimation '{name}' not found"))?;
+            regs.push((name.as_str(), reg));
+        }
+
+        // Collect union of parameter names across all models (keeping _cons last)
+        let mut all_params: Vec<String> = Vec::new();
+        let mut has_cons = false;
+        for &(_, reg) in &regs {
+            for pname in reg.param_names() {
+                if pname == "_cons" {
+                    has_cons = true;
+                } else if !all_params.contains(&pname) {
+                    all_params.push(pname);
+                }
+            }
+        }
+        if has_cons {
+            all_params.push("_cons".to_string());
+        }
+
+        let fmt_coef = |reg: &crate::regression::FittedRegression, idx: usize| -> String {
+            let b = reg.coefs[idx];
+            let se = reg.ses[idx];
+            let stars = if showstars && se > 0.0 && se.is_finite() {
+                let t = (b / se).abs();
+                let p = if reg.df_r > 0 {
+                    crate::regression::t_two_sided_p(t, reg.df_r as f64)
+                } else {
+                    2.0 * (1.0 - crate::regression::normal_cdf(t))
+                };
+                if p < 0.01 {
+                    "***"
+                } else if p < 0.05 {
+                    "**"
+                } else if p < 0.10 {
+                    "*"
+                } else {
+                    ""
+                }
+            } else {
+                ""
+            };
+            format!("{b:.4}{stars}")
+        };
+
+        let mut lines = Vec::new();
+        if let Some(ref t) = title {
+            lines.push(t.clone());
+        }
+        for &(name, reg) in &regs {
+            lines.push(format!("=== {name} (N = {}) ===", reg.n_obs));
+            for (idx, pname) in reg.param_names().iter().enumerate() {
+                lines.push(format!(
+                    "  {pname:<16} {:>10} ({:.4})",
+                    fmt_coef(reg, idx),
+                    reg.ses[idx]
+                ));
+            }
+        }
+        let content = lines.join("\n") + "\n";
+
+        if let Some(path) = export_path {
+            if path.exists() && !export_replace {
+                return Err(format!(
+                    "file {} already exists; specify replace",
+                    path.display()
+                ));
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if ext == "xlsx" {
+                let mut wb = rust_xlsxwriter::Workbook::new();
+                let ws = wb.add_worksheet();
+                let mut row_out: u32 = 0;
+                if let Some(ref t) = title {
+                    ws.write_string(row_out, 0, t).map_err(|e| e.to_string())?;
+                    row_out += 1;
+                }
+                for (c_idx, &(name, reg)) in regs.iter().enumerate() {
+                    let hdr = format!("{name} ({})", reg.depvar_name);
+                    ws.write_string(row_out, (c_idx + 1) as u16, &hdr)
+                        .map_err(|e| e.to_string())?;
+                }
+                row_out += 1;
+                for pname in &all_params {
+                    ws.write_string(row_out, 0, pname)
+                        .map_err(|e| e.to_string())?;
+                    for (c_idx, &(_, reg)) in regs.iter().enumerate() {
+                        let pnames = reg.param_names();
+                        if let Some(idx) = pnames.iter().position(|p| p == pname) {
+                            ws.write_string(row_out, (c_idx + 1) as u16, fmt_coef(reg, idx))
+                                .map_err(|e| e.to_string())?;
+                            ws.write_string(
+                                row_out + 1,
+                                (c_idx + 1) as u16,
+                                format!("({:.4})", reg.ses[idx]),
+                            )
+                            .map_err(|e| e.to_string())?;
+                        }
+                    }
+                    row_out += 2;
+                }
+                let eff_mstats: Vec<&str> = if mstats.is_empty() {
+                    vec!["N"]
+                } else {
+                    mstats.iter().map(String::as_str).collect()
+                };
+                for ms in eff_mstats {
+                    let label = match ms {
+                        "N" => "Number of observations",
+                        "r2" => "R-squared",
+                        "r2_a" => "Adjusted R-squared",
+                        other => other,
+                    };
+                    ws.write_string(row_out, 0, label)
+                        .map_err(|e| e.to_string())?;
+                    for (c_idx, &(_, reg)) in regs.iter().enumerate() {
+                        let val_opt = match ms {
+                            "N" => Some(reg.n_obs as f64),
+                            "r2" => Some(reg.r2),
+                            "r2_a" => Some(reg.r2_a),
+                            "rmse" => Some(reg.rmse),
+                            "F" => reg.f_stat,
+                            "ll" => reg.ll,
+                            _ => None,
+                        };
+                        if let Some(v) = val_opt {
+                            ws.write_number(row_out, (c_idx + 1) as u16, v)
+                                .map_err(|e| e.to_string())?;
+                        }
+                    }
+                    row_out += 1;
+                }
+                if showstarsnote {
+                    ws.write_string(row_out, 0, "*** p<.01, ** p<.05, * p<.1")
+                        .map_err(|e| e.to_string())?;
+                }
+                if let Some(parent) = path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                }
+                wb.save(&path)
+                    .map_err(|err| format!("{}: {err}", path.display()))?;
+            } else if ext == "docx" {
+                let mut headers = vec![String::new()];
+                for &(name, reg) in &regs {
+                    headers.push(format!("{name} ({})", reg.depvar_name));
+                }
+                let mut rows_docx: Vec<Vec<String>> = Vec::new();
+                for pname in &all_params {
+                    let mut coef_row = vec![pname.clone()];
+                    let mut se_row = vec![String::new()];
+                    for &(_, reg) in &regs {
+                        let pnames = reg.param_names();
+                        if let Some(idx) = pnames.iter().position(|p| p == pname) {
+                            coef_row.push(fmt_coef(reg, idx));
+                            se_row.push(format!("({:.4})", reg.ses[idx]));
+                        } else {
+                            coef_row.push(String::new());
+                            se_row.push(String::new());
+                        }
+                    }
+                    rows_docx.push(coef_row);
+                    rows_docx.push(se_row);
+                }
+                let eff_mstats: Vec<&str> = if mstats.is_empty() {
+                    vec!["N"]
+                } else {
+                    mstats.iter().map(String::as_str).collect()
+                };
+                for ms in eff_mstats {
+                    let label = match ms {
+                        "N" => "Number of observations",
+                        "r2" => "R-squared",
+                        "r2_a" => "Adjusted R-squared",
+                        other => other,
+                    };
+                    let mut mrow = vec![label.to_string()];
+                    for &(_, reg) in &regs {
+                        let s = match ms {
+                            "N" => reg.n_obs.to_string(),
+                            "r2" => format!("{:.4}", reg.r2),
+                            "r2_a" => format!("{:.4}", reg.r2_a),
+                            "rmse" => format!("{:.4}", reg.rmse),
+                            "F" => reg.f_stat.map(|v| format!("{v:.4}")).unwrap_or_default(),
+                            "ll" => reg.ll.map(|v| format!("{v:.4}")).unwrap_or_default(),
+                            _ => String::new(),
+                        };
+                        mrow.push(s);
+                    }
+                    rows_docx.push(mrow);
+                }
+                let note = if showstarsnote {
+                    Some("*** p<.01, ** p<.05, * p<.1")
+                } else {
+                    None
+                };
+                write_table_docx(&path, title.as_deref(), &headers, &rows_docx, note)?;
+            } else if matches!(ext.as_str(), "pdf" | "xls") {
+                return Err(format!(
+                    "etable export format '.{ext}' is not supported (supported: .xlsx, .docx, .txt, .md, .tex, .csv, .html)"
+                ));
+            } else {
+                fs::write(&path, &content)
+                    .map_err(|err| format!("{}: {err}", path.display()))?;
+            }
+        }
+        if !quiet {
+            print!("{content}");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_tabstat(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut stats: Vec<String> = vec!["mean".to_string()];
+        let mut by_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["statistics", "stats", "stat", "s"]) {
+                stats = split_names(&inner)
+                    .into_iter()
+                    .map(|s| s.to_ascii_lowercase())
+                    .collect();
+            } else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_var = Some(inner);
+            } else if opt.eq_ignore_ascii_case("nototal")
+                || parse_paren_option(&opt, &["format", "f", "fmt"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("tabstat option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&varlist_str);
+        if names.is_empty() {
+            return Err("tabstat requires a varlist".to_string());
+        }
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mut cols = Vec::with_capacity(names.len());
+        for name in &names {
+            cols.push(dataset.column_index(name)?);
+        }
+        let mask = self.selected_mask(dataset, &qualifiers)?;
+        if quiet {
+            return Ok(());
+        }
+
+        let groups: Vec<(String, Vec<usize>)> = if let Some(gvar) = by_var {
+            let gcol = dataset.column_index(&gvar)?;
+            let mut map: std::collections::BTreeMap<String, Vec<usize>> =
+                std::collections::BTreeMap::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel || dataset.rows[r][gcol].is_missing() {
+                    continue;
+                }
+                let key = format_cell_for_display(&dataset.rows[r][gcol]);
+                map.entry(key).or_default().push(r);
+            }
+            map.into_iter().collect()
+        } else {
+            let rows: Vec<usize> = (0..dataset.row_count()).filter(|&r| mask[r]).collect();
+            vec![("Total".to_string(), rows)]
+        };
+
+        for (glabel, rows) in groups {
+            println!("{glabel}:");
+            print!("{:>12} |", "stats");
+            for &c in &cols {
+                print!(" {:>11}", dataset.variables[c].name);
+            }
+            println!();
+            for stat in &stats {
+                print!("{stat:>12} |");
+                for &c in &cols {
+                    let cells: Vec<&Cell> = rows.iter().map(|&r| &dataset.rows[r][c]).collect();
+                    let val = compute_tabstat_value(stat, &cells)?;
+                    match val {
+                        Cell::Number(n) => print!(" {n:>11.4}"),
+                        _ => print!(" {:>11}", "."),
+                    }
+                }
+                println!();
+            }
+        }
+        Ok(())
+    }
+}
