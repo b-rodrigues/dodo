@@ -331,3 +331,76 @@ test_that("_pctile matches exact Stata percentiles and unlocks unmodified SSC wi
     expect_equal(gv2("W_MAX"), 95.5, tolerance = 1e-6)
   }
 })
+
+test_that("mark/markout/marksample and syntax int defaults unlock unmodified SSC distinct.ado", {
+  tmp <- tempfile("dodo-mark-distinct-")
+  dir.create(tmp, recursive = TRUE)
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+
+  # Self-contained test for mark, markout, marksample, and syntax int defaults
+  s1 <- file.path(tmp, "mark_test.do")
+  writeLines(c(
+    'clear',
+    'set obs 6',
+    'gen x = _n',
+    'replace x = . in 3',
+    'gen str5 s = "a"',
+    'replace s = "" in 5',
+    'program define mymark, rclass',
+    '  syntax varlist [if] [in] [, MINimum(int -1)]',
+    '  marksample touse',
+    '  count if `touse\'',
+    '  return scalar n_ok = r(N)',
+    '  return scalar minval = `minimum\'',
+    'end',
+    'mymark x s if _n >= 2',
+    'display "N_OK=" r(n_ok) " MINVAL=" r(minval)'
+  ), s1)
+  r1 <- run_dodo(s1, workdir = tmp, quiet = FALSE)
+  expect_identical(r1$status, 0L, info = r1$output)
+  out1 <- paste(r1$output, collapse = "\n")
+  gv1 <- function(key) {
+    m <- regmatches(out1, regexpr(paste0(key, "=\\s*([-0-9.eE+]+)"), out1))
+    as.numeric(sub(paste0(key, "=\\s*"), "", m[1]))
+  }
+  # obs 2..6 (5 obs), minus obs 3 (x=.) and obs 5 (s="") => 3 obs
+  expect_equal(gv1("N_OK"), 3)
+  expect_equal(gv1("MINVAL"), -1)
+
+  # If SSC distinct is synced locally in .dodo/packages/distinct, execute it unmodified
+  dist_dir <- file.path(repo_root(), ".dodo", "packages", "distinct")
+  if (dir.exists(dist_dir)) {
+    cfg <- file.path(tmp, "dodo-config.toml")
+    writeLines(c(
+      '[project]',
+      'name = "distinct-test"',
+      'entrypoint = "run_distinct.do"',
+      '[runtime]',
+      'workdir = "."',
+      '[packages]',
+      sprintf('adopath = ["%s"]', dist_dir)
+    ), cfg)
+    s2 <- file.path(tmp, "run_distinct.do")
+    writeLines(c(
+      'clear',
+      'set obs 10',
+      'gen x = mod(_n, 3)',
+      'gen y = _n',
+      'distinct x y',
+      'display "D1_N=" r(N) " D1_ND=" r(ndistinct)',
+      'distinct x y, joint',
+      'display "D2_N=" r(N) " D2_ND=" r(ndistinct)'
+    ), s2)
+    r2 <- run_dodo(s2, workdir = tmp, quiet = FALSE, extra_args = c("--config", shQuote(cfg)))
+    expect_identical(r2$status, 0L, info = r2$output)
+    out2 <- paste(r2$output, collapse = "\n")
+    gv2 <- function(key) {
+      m <- regmatches(out2, regexpr(paste0(key, "=\\s*([-0-9.eE+]+)"), out2))
+      as.numeric(sub(paste0(key, "=\\s*"), "", m[1]))
+    }
+    expect_equal(gv2("D1_N"), 10)
+    expect_equal(gv2("D1_ND"), 10)
+    expect_equal(gv2("D2_N"), 10)
+    expect_equal(gv2("D2_ND"), 10)
+  }
+})

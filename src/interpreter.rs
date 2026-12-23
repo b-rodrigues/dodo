@@ -1026,6 +1026,18 @@ impl Interpreter {
                 self.exec_tsfill(rest)?;
                 Ok(Flow::Normal)
             }
+            "mark" => {
+                self.exec_mark(rest)?;
+                Ok(Flow::Normal)
+            }
+            "markout" => {
+                self.exec_markout(rest)?;
+                Ok(Flow::Normal)
+            }
+            "marksample" => {
+                self.exec_marksample(rest)?;
+                Ok(Flow::Normal)
+            }
             "mata:" | "mata" => {
                 if !rest.trim().is_empty() && self.exec_mata(&[rest.trim().to_string()], quiet).is_err() {
                     self.exec_mata_inline(rest)?;
@@ -3356,13 +3368,13 @@ impl Interpreter {
                         format!("option {}() requires an argument", spec_entry.full_lower)
                     })?;
                     let validated = match arg_kind.as_str() {
-                        "integer" => {
+                        "integer" | "int" => {
                             let n: i64 = raw.parse().map_err(|_| {
                                 format!("option {}() requires an integer", spec_entry.full_lower)
                             })?;
                             n.to_string()
                         }
-                        "real" => {
+                        "real" | "cilevel" => {
                             let x: f64 = raw.parse().map_err(|_| {
                                 format!("option {}() requires a real number", spec_entry.full_lower)
                             })?;
@@ -12296,6 +12308,182 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_mark(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut zeroweight = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("zeroweight") {
+                zeroweight = true;
+            } else {
+                return Err(format!("mark option is not implemented: {opt}"));
+            }
+        }
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let vname = var_str.trim();
+        if vname.is_empty() {
+            return Err("mark requires a variable name".to_string());
+        }
+        let (mask, w_vals) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let wv: Option<Vec<Option<f64>>> = match weight_raw {
+                Some((_, ref wvar)) => {
+                    let wcol = ds.column_index(wvar)?;
+                    Some(ds.rows.iter().map(|r| r[wcol].as_number()).collect())
+                }
+                None => None,
+            };
+            (mask, wv)
+        };
+        let ds = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let existing_col = ds.variable_index(vname);
+        let col_idx = match existing_col {
+            Some(c) => c,
+            None => {
+                ds.variables.push(VariableMeta {
+                    name: vname.to_string(),
+                    storage_type: VariableType::Byte,
+                    format: default_format(VariableType::Byte).to_string(),
+                    value_label: String::new(),
+                    label: String::new(),
+                });
+                for row in &mut ds.rows {
+                    row.push(Cell::Number(0.0));
+                }
+                ds.variables.len() - 1
+            }
+        };
+        for (i, row) in ds.rows.iter_mut().enumerate() {
+            let mut keep = mask[i];
+            if keep {
+                if let Some(ref wv) = w_vals {
+                    match wv[i] {
+                        Some(w) if zeroweight || w > 0.0 => {}
+                        _ => keep = false,
+                    }
+                }
+            }
+            row[col_idx] = Cell::Number(if keep { 1.0 } else { 0.0 });
+        }
+        Ok(())
+    }
+
+    fn exec_markout(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut strok = false;
+        let mut sysmissok = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("strok") {
+                strok = true;
+            } else if opt.eq_ignore_ascii_case("sysmissok") {
+                sysmissok = true;
+            } else {
+                return Err(format!("markout option is not implemented: {opt}"));
+            }
+        }
+        let tokens = split_names(main);
+        let Some((markvar, varlist)) = tokens.split_first() else {
+            return Err("markout requires a mark variable name".to_string());
+        };
+        let ds = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mcol = ds.column_index(markvar)?;
+        let check_cols = if varlist.is_empty() {
+            Vec::new()
+        } else {
+            expand_varlist_columns(ds, &varlist.join(" "))?
+        };
+        for row in &mut ds.rows {
+            if row[mcol].as_number().unwrap_or(0.0) == 0.0 {
+                continue;
+            }
+            let mut bad = false;
+            for &c in &check_cols {
+                match &row[c] {
+                    Cell::Missing => {
+                        if !sysmissok {
+                            bad = true;
+                            break;
+                        }
+                    }
+                    Cell::ExtendedMissing(_) => {
+                        bad = true;
+                        break;
+                    }
+                    Cell::String(s) => {
+                        if !strok && s.is_empty() {
+                            bad = true;
+                            break;
+                        }
+                    }
+                    Cell::Number(_) => {}
+                }
+            }
+            if bad {
+                row[mcol] = Cell::Number(0.0);
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_marksample(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let vname = main.trim();
+        if vname.is_empty() {
+            return Err("marksample requires a variable name".to_string());
+        }
+        let mut strok = false;
+        let mut novarlist = false;
+        let mut zeroweight = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("strok") {
+                strok = true;
+            } else if opt.eq_ignore_ascii_case("novarlist") {
+                novarlist = true;
+            } else if opt.eq_ignore_ascii_case("zeroweight") {
+                zeroweight = true;
+            } else {
+                return Err(format!("marksample option is not implemented: {opt}"));
+            }
+        }
+        self.temp_counter += 1;
+        let temp_name = format!("__00{:04}", self.temp_counter);
+        self.locals.insert(vname.to_string(), temp_name.clone());
+        let if_cl = self.locals.get("if").cloned().unwrap_or_default();
+        let in_cl = self.locals.get("in").cloned().unwrap_or_default();
+        let wt = self.locals.get("weight").cloned().unwrap_or_default();
+        let ex = self.locals.get("exp").cloned().unwrap_or_default();
+        let mut mark_cmd = format!("{temp_name} {if_cl} {in_cl}");
+        if !wt.trim().is_empty() && !ex.trim().is_empty() {
+            mark_cmd.push_str(&format!(" [{wt}{ex}]"));
+        }
+        if zeroweight {
+            mark_cmd.push_str(", zeroweight");
+        }
+        self.exec_mark(&mark_cmd)?;
+
+        if !novarlist {
+            let vlist = self.locals.get("varlist").cloned().unwrap_or_default();
+            if !vlist.trim().is_empty() {
+                let mut mo_cmd = format!("{temp_name} {vlist}");
+                if strok {
+                    mo_cmd.push_str(", strok");
+                }
+                self.exec_markout(&mo_cmd)?;
+            }
+        }
+        Ok(())
+    }
+
     fn exec_signrank(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, _) = split_comma(rest);
         let (expr_part, qualifiers) = split_qualifiers(main)?;
@@ -18514,9 +18702,18 @@ fn parse_syntax_option_specs(
             let (kind, rest) = split_word(inner);
             let kind_lower = kind.to_ascii_lowercase();
             let rest_trimmed = rest.trim();
-            let def = if rest_trimmed.is_empty() {
+            let def = if kind_lower == "cilevel" {
+                Some(if rest_trimmed.is_empty() {
+                    "95".to_string()
+                } else {
+                    strip_quotes(rest_trimmed).to_string()
+                })
+            } else if rest_trimmed.is_empty() {
                 None
-            } else if matches!(kind_lower.as_str(), "real" | "integer") {
+            } else if matches!(kind_lower.as_str(), "real" | "integer" | "int")
+                || (matches!(kind_lower.as_str(), "string" | "str")
+                    && !rest_trimmed.eq_ignore_ascii_case("asis"))
+            {
                 Some(strip_quotes(rest_trimmed).to_string())
             } else {
                 None
@@ -19559,6 +19756,7 @@ fn is_builtin_command(cmd: &str) -> bool {
             | "margins"
             | "mark"
             | "markout"
+            | "marksample"
             | "matrix"
             | "merge"
             | "mi"

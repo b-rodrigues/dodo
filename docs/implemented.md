@@ -125,7 +125,7 @@ clean-room specifications, see `docs/specs/`.
 | `foreach` | `foreach v in list`, `of local`, `of global`, `of varlist`, `of numlist` | — |
 | `forvalues` | `forval` — numeric ranges (`a/b`, `a(step)b`, `a b : c`, `a b to c`) | — |
 | `while` | `while exp { ... }` with `break`/`continue` and iteration guard | [programming-primitives.md](specs/programming-primitives.md) |
-| `program` / `syntax` / `args` / `return` / `ereturn` / `sreturn` | `program [define] name [, rclass eclass sclass]` ... `end`, `program drop`, `syntax` (`varlist`/`varname`/`namelist`/`anything`, `[if]`, `[in]`, typed/default/required/optional options), `args`, `return`/`ereturn`/`sreturn` (`scalar`/`local`/`clear`) | [syntax.md](specs/syntax.md) |
+| `program` / `syntax` / `args` / `mark` / `markout` / `marksample` / `return` / `ereturn` / `sreturn` | `program [define] name [, rclass eclass sclass]` ... `end`, `program drop`, `syntax` (`varlist`/`varname`/`namelist`/`anything`, `[if]`, `[in]`, typed/default/required/optional options including `int`/`integer`/`real`/`cilevel`/`string`), `args`, `mark`/`markout`/`marksample` (unlocks unmodified SSC `distinct.ado`), `return`/`ereturn`/`sreturn` (`scalar`/`local`/`clear`) | [syntax.md](specs/syntax.md) |
 | `break` / `continue` | Loop control inside `foreach` / `forvalues` | — |
 | `assert` | `assert exp [if] [in]` — verifies row-wise or scalar condition | — |
 | `display` | `di` — evaluates scalar expressions and mixed string/expression items | — |
