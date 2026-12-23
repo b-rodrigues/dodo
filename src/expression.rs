@@ -1,0 +1,600 @@
+use std::cmp::Ordering;
+use std::path::Path;
+
+use crate::dataset::{Cell, Dataset};
+
+pub struct EvalEnv<'a> {
+    pub dataset: Option<&'a Dataset>,
+    pub row: Option<usize>,
+    pub username: &'a str,
+    pub cwd: &'a Path,
+}
+
+impl<'a> EvalEnv<'a> {
+    pub fn scalar(username: &'a str, cwd: &'a Path) -> Self {
+        Self {
+            dataset: None,
+            row: None,
+            username,
+            cwd,
+        }
+    }
+
+    pub fn row(dataset: &'a Dataset, row: usize, username: &'a str, cwd: &'a Path) -> Self {
+        Self {
+            dataset: Some(dataset),
+            row: Some(row),
+            username,
+            cwd,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Token {
+    Number(f64),
+    String(String),
+    Ident(String),
+    Dot,
+    LParen,
+    RParen,
+    Comma,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Caret,
+    Bang,
+    Amp,
+    Pipe,
+    Eq,
+    NotEq,
+    Less,
+    LessEq,
+    Greater,
+    GreaterEq,
+}
+
+#[derive(Debug, Clone)]
+enum Expr {
+    Number(f64),
+    Missing,
+    String(String),
+    Variable(String),
+    Characteristic(String),
+    Unary {
+        op: String,
+        expr: Box<Expr>,
+    },
+    Binary {
+        op: String,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+    Call {
+        name: String,
+        args: Vec<Expr>,
+    },
+}
+
+pub fn evaluate(text: &str, env: &EvalEnv<'_>) -> Result<Cell, String> {
+    let tokens = tokenize(text)?;
+    let mut parser = Parser { tokens, pos: 0 };
+    let expr = parser.parse_expr(0)?;
+    if parser.pos != parser.tokens.len() {
+        return Err(format!("unexpected token in expression: {text}"));
+    }
+    eval_expr(&expr, env)
+}
+
+fn tokenize(text: &str) -> Result<Vec<Token>, String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut tokens = Vec::new();
+    let mut index = 0usize;
+
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch.is_whitespace() {
+            index += 1;
+            continue;
+        }
+
+        if ch == '"' {
+            index += 1;
+            let mut value = String::new();
+            while index < chars.len() {
+                if chars[index] == '"' {
+                    index += 1;
+                    break;
+                }
+                value.push(chars[index]);
+                index += 1;
+            }
+            tokens.push(Token::String(value));
+            continue;
+        }
+
+        if ch.is_ascii_digit() || (ch == '.' && index + 1 < chars.len() && chars[index + 1].is_ascii_digit()) {
+            let start = index;
+            let mut seen_dot = false;
+            while index < chars.len() {
+                let current = chars[index];
+                if current.is_ascii_digit() {
+                    index += 1;
+                } else if current == '.' && !seen_dot {
+                    seen_dot = true;
+                    index += 1;
+                } else if (current == 'e' || current == 'E') && index + 1 < chars.len() {
+                    index += 1;
+                    if index < chars.len() && (chars[index] == '+' || chars[index] == '-') {
+                        index += 1;
+                    }
+                } else {
+                    break;
+                }
+            }
+            let raw: String = chars[start..index].iter().collect();
+            let value = raw
+                .parse::<f64>()
+                .map_err(|_| format!("invalid number '{raw}'"))?;
+            tokens.push(Token::Number(value));
+            continue;
+        }
+
+        if ch.is_alphabetic() || ch == '_' {
+            let start = index;
+            index += 1;
+            while index < chars.len()
+                && (chars[index].is_alphanumeric() || chars[index] == '_')
+            {
+                index += 1;
+            }
+            let raw: String = chars[start..index].iter().collect();
+            tokens.push(Token::Ident(raw));
+            continue;
+        }
+
+        let next = chars.get(index + 1).copied();
+        match (ch, next) {
+            ('=', Some('=')) => {
+                tokens.push(Token::Eq);
+                index += 2;
+            }
+            ('!', Some('=')) | ('~', Some('=')) => {
+                tokens.push(Token::NotEq);
+                index += 2;
+            }
+            ('<', Some('=')) => {
+                tokens.push(Token::LessEq);
+                index += 2;
+            }
+            ('>', Some('=')) => {
+                tokens.push(Token::GreaterEq);
+                index += 2;
+            }
+            ('<', _) => {
+                tokens.push(Token::Less);
+                index += 1;
+            }
+            ('>', _) => {
+                tokens.push(Token::Greater);
+                index += 1;
+            }
+            ('!', _) | ('~', _) => {
+                tokens.push(Token::Bang);
+                index += 1;
+            }
+            ('&', _) => {
+                tokens.push(Token::Amp);
+                index += 1;
+            }
+            ('|', _) => {
+                tokens.push(Token::Pipe);
+                index += 1;
+            }
+            ('+', _) => {
+                tokens.push(Token::Plus);
+                index += 1;
+            }
+            ('-', _) => {
+                tokens.push(Token::Minus);
+                index += 1;
+            }
+            ('*', _) => {
+                tokens.push(Token::Star);
+                index += 1;
+            }
+            ('/', _) => {
+                tokens.push(Token::Slash);
+                index += 1;
+            }
+            ('^', _) => {
+                tokens.push(Token::Caret);
+                index += 1;
+            }
+            ('(', _) => {
+                tokens.push(Token::LParen);
+                index += 1;
+            }
+            (')', _) => {
+                tokens.push(Token::RParen);
+                index += 1;
+            }
+            (',', _) => {
+                tokens.push(Token::Comma);
+                index += 1;
+            }
+            ('.', _) => {
+                tokens.push(Token::Dot);
+                index += 1;
+            }
+            _ => return Err(format!("unexpected character '{ch}' in expression")),
+        }
+    }
+
+    Ok(tokens)
+}
+
+struct Parser {
+    tokens: Vec<Token>,
+    pos: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.pos)
+    }
+
+    fn next(&mut self) -> Option<Token> {
+        let token = self.tokens.get(self.pos).cloned();
+        if token.is_some() {
+            self.pos += 1;
+        }
+        token
+    }
+
+    fn parse_expr(&mut self, min_precedence: u8) -> Result<Expr, String> {
+        let mut left = self.parse_prefix()?;
+
+        loop {
+            let Some((op, precedence)) = self.peek_binary_op() else {
+                break;
+            };
+            if precedence < min_precedence {
+                break;
+            }
+            self.next();
+            let right = self.parse_expr(precedence + 1)?;
+            left = Expr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn peek_binary_op(&self) -> Option<(String, u8)> {
+        let (op, precedence) = match self.peek()? {
+            Token::Pipe => ("|", 1),
+            Token::Amp => ("&", 2),
+            Token::Eq => ("==", 3),
+            Token::NotEq => ("!=", 3),
+            Token::Less => ("<", 3),
+            Token::LessEq => ("<=", 3),
+            Token::Greater => (">", 3),
+            Token::GreaterEq => (">=", 3),
+            Token::Plus => ("+", 4),
+            Token::Minus => ("-", 4),
+            Token::Star => ("*", 5),
+            Token::Slash => ("/", 5),
+            Token::Caret => ("^", 6),
+            _ => return None,
+        };
+        Some((op.to_string(), precedence))
+    }
+
+    fn parse_prefix(&mut self) -> Result<Expr, String> {
+        let Some(token) = self.next() else {
+            return Err("unexpected end of expression".to_string());
+        };
+
+        match token {
+            Token::Number(value) => Ok(Expr::Number(value)),
+            Token::Dot => Ok(Expr::Missing),
+            Token::String(value) => Ok(Expr::String(value)),
+            Token::Ident(name) => {
+                if matches!(self.peek(), Some(Token::LParen)) {
+                    if name == "c" {
+                        self.next();
+                        let Some(Token::Ident(characteristic)) = self.next() else {
+                            return Err("expected c(name)".to_string());
+                        };
+                        if !matches!(self.next(), Some(Token::RParen)) {
+                            return Err("expected ')' after c(name".to_string());
+                        }
+                        return Ok(Expr::Characteristic(characteristic));
+                    }
+
+                    self.next();
+                    let mut args = Vec::new();
+                    if !matches!(self.peek(), Some(Token::RParen)) {
+                        loop {
+                            args.push(self.parse_expr(0)?);
+                            if matches!(self.peek(), Some(Token::Comma)) {
+                                self.next();
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    if !matches!(self.next(), Some(Token::RParen)) {
+                        return Err(format!("expected ')' after {name}(...)"));
+                    }
+                    Ok(Expr::Call { name, args })
+                } else {
+                    Ok(Expr::Variable(name))
+                }
+            }
+            Token::Minus => Ok(Expr::Unary {
+                op: "-".to_string(),
+                expr: Box::new(self.parse_expr(7)?),
+            }),
+            Token::Plus => Ok(Expr::Unary {
+                op: "+".to_string(),
+                expr: Box::new(self.parse_expr(7)?),
+            }),
+            Token::Bang => Ok(Expr::Unary {
+                op: "!".to_string(),
+                expr: Box::new(self.parse_expr(7)?),
+            }),
+            Token::LParen => {
+                let expr = self.parse_expr(0)?;
+                if !matches!(self.next(), Some(Token::RParen)) {
+                    return Err("expected ')'".to_string());
+                }
+                Ok(expr)
+            }
+            _ => Err("unexpected token in expression".to_string()),
+        }
+    }
+}
+
+fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
+    match expr {
+        Expr::Number(value) => Ok(Cell::Number(*value)),
+        Expr::Missing => Ok(Cell::Missing),
+        Expr::String(value) => Ok(Cell::String(value.clone())),
+        Expr::Characteristic(name) => {
+            let lower = name.to_ascii_lowercase();
+            let value = match lower.as_str() {
+                "username" => env.username.to_string(),
+                "pwd" => env.cwd.display().to_string(),
+                "stata_version" => "14".to_string(),
+                "os" => "Unix".to_string(),
+                other => return Err(format!("characteristic c({other}) is not supported")),
+            };
+            Ok(Cell::String(value))
+        }
+        Expr::Variable(name) => {
+            if name == "_N" {
+                let count = env
+                    .dataset
+                    .map(Dataset::row_count)
+                    .ok_or_else(|| "_N is not available without data in memory".to_string())?;
+                return Ok(Cell::Number(count as f64));
+            }
+            if name == "_n" {
+                let row = env
+                    .row
+                    .ok_or_else(|| "_n is not available outside a data row".to_string())?;
+                return Ok(Cell::Number((row + 1) as f64));
+            }
+
+            let dataset = env
+                .dataset
+                .ok_or_else(|| format!("variable '{name}' used without data in memory"))?;
+            let row = env
+                .row
+                .ok_or_else(|| format!("variable '{name}' used outside a data row"))?;
+            let column = dataset.column_index(name)?;
+            Ok(dataset
+                .get_value(row, column)
+                .cloned()
+                .unwrap_or(Cell::Missing))
+        }
+        Expr::Unary { op, expr } => {
+            let value = eval_expr(expr, env)?;
+            match op.as_str() {
+                "-" => match value {
+                    Cell::Missing => Ok(Cell::Missing),
+                    Cell::Number(number) => Ok(Cell::Number(-number)),
+                    Cell::String(_) => Err("cannot negate a string".to_string()),
+                },
+                "+" => Ok(value),
+                "!" => Ok(Cell::Number(if value.truthy() { 0.0 } else { 1.0 })),
+                _ => Err(format!("unsupported unary operator '{op}'")),
+            }
+        }
+        Expr::Binary { op, left, right } => {
+            let left_value = eval_expr(left, env)?;
+            let right_value = eval_expr(right, env)?;
+            match op.as_str() {
+                "+" | "-" | "*" | "/" | "^" => eval_arithmetic(op, left_value, right_value),
+                "==" | "!=" | "<" | "<=" | ">" | ">=" => {
+                    eval_comparison(op, &left_value, &right_value)
+                }
+                "&" => Ok(Cell::Number(if left_value.truthy() && right_value.truthy() {
+                    1.0
+                } else {
+                    0.0
+                })),
+                "|" => Ok(Cell::Number(if left_value.truthy() || right_value.truthy() {
+                    1.0
+                } else {
+                    0.0
+                })),
+                _ => Err(format!("unsupported operator '{op}'")),
+            }
+        }
+        Expr::Call { name, args } => eval_call(name, args, env),
+    }
+}
+
+fn eval_arithmetic(op: &str, left: Cell, right: Cell) -> Result<Cell, String> {
+    if matches!(left, Cell::Missing) || matches!(right, Cell::Missing) {
+        return Ok(Cell::Missing);
+    }
+    if let (Cell::String(left), Cell::String(right)) = (&left, &right) {
+        if op == "+" {
+            return Ok(Cell::String(format!("{left}{right}")));
+        }
+        return Err("string arithmetic is only supported for +".to_string());
+    }
+    let left = left
+        .as_number()
+        .ok_or_else(|| "expected numeric operand".to_string())?;
+    let right = right
+        .as_number()
+        .ok_or_else(|| "expected numeric operand".to_string())?;
+    let value = match op {
+        "+" => left + right,
+        "-" => left - right,
+        "*" => left * right,
+        "/" => {
+            if right == 0.0 {
+                return Ok(Cell::Missing);
+            }
+            left / right
+        }
+        "^" => left.powf(right),
+        _ => return Err(format!("unsupported operator '{op}'")),
+    };
+    Ok(Cell::Number(value))
+}
+
+fn compare_cells(left: &Cell, right: &Cell) -> Result<Ordering, String> {
+    match (left, right) {
+        (Cell::Missing, Cell::Missing) => Ok(Ordering::Equal),
+        (Cell::Missing, _) => Ok(Ordering::Greater),
+        (_, Cell::Missing) => Ok(Ordering::Less),
+        (Cell::Number(left), Cell::Number(right)) => Ok(left.partial_cmp(right).unwrap_or(Ordering::Equal)),
+        (Cell::String(left), Cell::String(right)) => Ok(left.cmp(right)),
+        _ => Err("type mismatch in comparison".to_string()),
+    }
+}
+
+fn eval_comparison(op: &str, left: &Cell, right: &Cell) -> Result<Cell, String> {
+    let ordering = compare_cells(left, right)?;
+    let result = match op {
+        "==" => ordering == Ordering::Equal,
+        "!=" => ordering != Ordering::Equal,
+        "<" => ordering == Ordering::Less,
+        "<=" => ordering != Ordering::Greater,
+        ">" => ordering == Ordering::Greater,
+        ">=" => ordering != Ordering::Less,
+        _ => return Err(format!("unsupported comparison '{op}'")),
+    };
+    Ok(Cell::Number(if result { 1.0 } else { 0.0 }))
+}
+
+fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, String> {
+    let lower = name.to_ascii_lowercase();
+
+    if lower == "cond" {
+        if args.len() != 3 {
+            return Err("cond() expects 3 arguments".to_string());
+        }
+        let condition = eval_expr(&args[0], env)?;
+        return if condition.truthy() {
+            eval_expr(&args[1], env)
+        } else {
+            eval_expr(&args[2], env)
+        };
+    }
+
+    let values: Vec<Cell> = args
+        .iter()
+        .map(|arg| eval_expr(arg, env))
+        .collect::<Result<_, _>>()?;
+
+    match lower.as_str() {
+        "missing" => {
+            if values.len() != 1 {
+                return Err("missing() expects 1 argument".to_string());
+            }
+            Ok(Cell::Number(if values[0].is_missing() { 1.0 } else { 0.0 }))
+        }
+        "ln" | "log" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(value) if value <= 0.0 => Ok(Cell::Missing),
+            Some(value) => Ok(Cell::Number(value.ln())),
+        },
+        "exp" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(value) => Ok(Cell::Number(value.exp())),
+        },
+        "sqrt" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(value) if value < 0.0 => Ok(Cell::Missing),
+            Some(value) => Ok(Cell::Number(value.sqrt())),
+        },
+        "abs" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(value) => Ok(Cell::Number(value.abs())),
+        },
+        "floor" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(value) => Ok(Cell::Number(value.floor())),
+        },
+        "ceil" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(value) => Ok(Cell::Number(value.ceil())),
+        },
+        "round" => {
+            let Some(value) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let unit = if values.len() > 1 {
+                match numeric_arg(&values, 1)? {
+                    Some(unit) => unit,
+                    None => return Ok(Cell::Missing),
+                }
+            } else {
+                1.0
+            };
+            Ok(Cell::Number((value / unit).round() * unit))
+        }
+        "int" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(value) => Ok(Cell::Number(value.trunc())),
+        },
+        "min" | "max" => {
+            let mut result: Option<f64> = None;
+            for index in 0..values.len() {
+                let Some(value) = numeric_arg(&values, index)? else {
+                    return Ok(Cell::Missing);
+                };
+                result = Some(match result {
+                    None => value,
+                    Some(current) if lower == "min" => current.min(value),
+                    Some(current) => current.max(value),
+                });
+            }
+            Ok(result.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        _ => Err(format!("function '{name}()' is not supported")),
+    }
+}
+
+fn numeric_arg(values: &[Cell], index: usize) -> Result<Option<f64>, String> {
+    let Some(value) = values.get(index) else {
+        return Err(format!("missing argument {}", index + 1));
+    };
+    match value {
+        Cell::Number(value) => Ok(Some(*value)),
+        Cell::Missing => Ok(None),
+        Cell::String(_) => Err("expected numeric argument".to_string()),
+    }
+}

@@ -35,7 +35,8 @@ Dodo is at an early stage. The repository currently provides:
 
 - A Nix flake with a Rust development shell and package builds for `dodo` and
   `stata-corpus`.
-- A minimal Rust binary scaffold for Dodo.
+- A non-interactive `dodo run` CLI that parses a `.do` file, executes a growing
+  subset of Stata commands, and writes datasets with the Rust `dta` crate.
 - An initial `stata-corpus` CLI with inventory, corpus import, and `inspect-dta`
   commands.
 - An initial committed corpus of 8 Stata projects, including 351 `.do` files
@@ -43,8 +44,31 @@ Dodo is at an early stage. The repository currently provides:
 - The initial project plan for building the Stata compatibility corpus and a
   report from inspecting the first seed repositories.
 
-The interpreter is not implemented yet, and corpus discovery/analysis tooling is
-still at an early stage.
+The runtime currently supports enough of Stata to run the corpus's
+`code/02_cleaning_missings.do` input-to-output transformation, including `use`,
+`save`, `generate`, `replace`, `drop`, `if`/`else` blocks, macros, expressions,
+missing-value handling, and preserved DTA metadata. Many commands and language
+features are still unimplemented, and corpus discovery/analysis tooling is at
+an early stage.
+
+## Running a do-file
+
+Dodo is non-interactive for now. Run a do-file against a project working
+directory:
+
+```sh
+cargo run -p dodo -- run path/to/script.do \
+  --workdir path/to/project \
+  --ignore-cd \
+  --username adefebriady \
+  --quiet
+```
+
+`--ignore-cd` skips machine-specific `cd` commands so corpus scripts can be run
+from a reproducible working directory. The runner currently writes output
+files relative to `--workdir`; the repository's first end-to-end example runs
+`corpus/projects/intro-to-stata/files/code/02_cleaning_missings.do` and writes
+`data/simulated/wage_survey_clean.dta`.
 
 ## Development
 
@@ -59,7 +83,8 @@ Build, test, and run:
 ```sh
 cargo build --workspace
 cargo test --workspace
-cargo run -p dodo
+cargo run -p dodo -- --help
+cargo run -p dodo -- run path/to/script.do --workdir path/to/project --ignore-cd --quiet
 cargo run -p stata-corpus -- --help
 cargo run -p stata-corpus -- inventory path/to/project
 ```
@@ -93,6 +118,9 @@ nix build .#stata-corpus
 │   ├── corpus-seed-inspection.md
 │   └── plan.md
 ├── src/
+│   ├── dataset.rs
+│   ├── expression.rs
+│   ├── interpreter.rs
 │   └── main.rs
 └── stata-corpus/
     ├── Cargo.toml
