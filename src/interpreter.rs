@@ -24,7 +24,7 @@ use crate::regression::{
     fit_clogit, fit_glm_gamma_log, fit_heckman, fit_ivregress_2sls, fit_mixed, fit_mlogit_mle,
     fit_nbreg_mle, fit_newey, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_prais,
     fit_qreg, fit_rreg, fit_stcox, fit_sureg, fit_tobit_mle, fit_truncreg_mle, fit_xtpoisson_fe,
-    fit_xtpoisson_re, fit_zip_mle, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
+    fit_xtpoisson_re, fit_zinb_mle, fit_zip_mle, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
     t_two_sided_p, FittedRegression, ModelKind, SuregEqSpec, VceMode, WeightKind, WeightSpec,
 };
 
@@ -1178,6 +1178,10 @@ impl Interpreter {
                 self.exec_zip(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "zinb" => {
+                self.exec_zinb(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "heckman" => {
                 self.exec_heckman(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -1240,6 +1244,18 @@ impl Interpreter {
             }
             "sktest" => {
                 self.exec_sktest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ksmirnov" => {
+                self.exec_ksmirnov(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "swilk" => {
+                self.exec_swilk(rest, quiet, false)?;
+                Ok(Flow::Normal)
+            }
+            "sfrancia" => {
+                self.exec_swilk(rest, quiet, true)?;
                 Ok(Flow::Normal)
             }
             "lincom" => {
@@ -10047,6 +10063,504 @@ impl Interpreter {
             .insert("chi2".to_string(), Cell::Number(last_chi2));
         self.r_results
             .insert("p_chi2".to_string(), Cell::Number(last_pchi2));
+        Ok(())
+    }
+
+    fn exec_zinb(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut infl_spec: Option<String> = None;
+        let mut use_probit = false;
+        let mut count_nocons = false;
+        let mut show_irr = false;
+        let mut offset_var: Option<(String, bool)> = None;
+        let mut vce = VceMode::Oim;
+
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["inflate", "inf"]) {
+                infl_spec = Some(inner);
+            } else if opt.eq_ignore_ascii_case("probit") {
+                use_probit = true;
+            } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+                count_nocons = true;
+            } else if opt.eq_ignore_ascii_case("irr") {
+                show_irr = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["exposure", "exp"]) {
+                offset_var = Some((inner.trim().to_string(), true));
+            } else if let Some(inner) = parse_paren_option(&opt, &["offset", "off"]) {
+                offset_var = Some((inner.trim().to_string(), false));
+            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
+                vce = VceMode::Robust;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                vce = VceMode::Cluster(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vtype, vrest) = split_word(inner.trim());
+                match vtype.to_ascii_lowercase().as_str() {
+                    "oim" => vce = VceMode::Oim,
+                    "robust" | "r" => vce = VceMode::Robust,
+                    "cluster" | "cl" => vce = VceMode::Cluster(vrest.trim().to_string()),
+                    other => return Err(format!("vce({other}) is not implemented")),
+                }
+            } else if opt.eq_ignore_ascii_case("nolog")
+                || opt.eq_ignore_ascii_case("zip")
+                || parse_paren_option(&opt, &["level", "l"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("zinb option is not implemented: {opt}"));
+            }
+        }
+        let infl_raw =
+            infl_spec.ok_or_else(|| "zinb requires inflate(varlist | _cons)".to_string())?;
+        let (infl_vars_str, infl_opts) = split_comma(&infl_raw);
+        let infl_nocons = split_option_tokens(infl_opts)
+            .iter()
+            .any(|o| o.eq_ignore_ascii_case("noconstant") || o.eq_ignore_ascii_case("nocons"));
+        let infl_tokens: Vec<String> = if infl_vars_str.trim().eq_ignore_ascii_case("_cons") {
+            Vec::new()
+        } else {
+            split_names(infl_vars_str)
+        };
+
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let tokens = split_names(&varlist_str);
+        if tokens.is_empty() {
+            return Err("zinb requires a dependent variable".to_string());
+        }
+        let depvar_name = tokens[0].clone();
+        let rhs_tokens = &tokens[1..];
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let depvar_col = dataset.column_index(&depvar_name)?;
+            let (offset_col, offset_is_log) = match offset_var {
+                Some((ref ov, is_log)) => (Some(dataset.column_index(ov)?), is_log),
+                None => (None, false),
+            };
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let row_indices: Vec<usize> = mask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
+                .collect();
+            let (c_names, c_terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (i_names, i_terms) = expand_rhs_design(dataset, &infl_tokens, &row_indices)?;
+            fit_zinb_mle(
+                dataset,
+                depvar_col,
+                depvar_name,
+                c_names,
+                c_terms,
+                count_nocons,
+                i_names,
+                i_terms,
+                infl_nocons,
+                &row_indices,
+                use_probit,
+                offset_col,
+                offset_is_log,
+                vce,
+            )?
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.r_matrices
+            .insert("table".to_string(), build_r_table(&fitted));
+        if !quiet {
+            println!(
+                "Zero-inflated negative binomial regression (N = {}, Log likelihood = {:.6})",
+                fitted.n_obs,
+                fitted.ll.unwrap_or(0.0)
+            );
+            for (idx, name) in fitted.param_names().iter().enumerate() {
+                let is_other = name.starts_with("inflate:") || name.starts_with('/');
+                let (c, s) = if show_irr && !is_other {
+                    let irr = fitted.coefs[idx].exp();
+                    (irr, irr * fitted.ses[idx])
+                } else {
+                    (fitted.coefs[idx], fitted.ses[idx])
+                };
+                println!("{name:>20} | {:>11.6} {:>10.6}", c, s);
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_ksmirnov(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut by_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_var = Some(inner.trim().to_string());
+            } else if opt.eq_ignore_ascii_case("exact") {
+                // accepted
+            } else {
+                return Err(format!("ksmirnov option is not implemented: {opt}"));
+            }
+        }
+        let (spec_str, qualifiers) = split_qualifiers(main)?;
+
+        let ks_asymp_p = |d: f64, m_eff: f64| -> f64 {
+            if d <= 0.0 {
+                return 1.0;
+            }
+            let z2 = m_eff * d * d;
+            let mut sum = 0.0;
+            for i in 1..=5 {
+                let sign = if i % 2 == 1 { 1.0 } else { -1.0 };
+                sum += sign * (-2.0 * (i as f64).powi(2) * z2).exp();
+            }
+            (2.0 * sum).clamp(0.0, 1.0)
+        };
+
+        if let Some(eq_pos) = find_top_level_char(&spec_str, '=') {
+            // One-sample test: ksmirnov varname = exp
+            let vname = spec_str[..eq_pos].trim();
+            let rhs_expr = spec_str[eq_pos + 1..].trim();
+            let mut pairs: Vec<(f64, f64)> = {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let vc = ds.column_index(vname)?;
+                let mask = self.selected_mask(ds, &qualifiers)?;
+                let mut out = Vec::new();
+                for (r, row) in ds.rows.iter().enumerate() {
+                    if !mask[r] {
+                        continue;
+                    }
+                    if let Some(xv) = row[vc].as_number() {
+                        let env = self.row_env(ds, r);
+                        if let Some(gv) = evaluate(rhs_expr, &env)?.as_number() {
+                            out.push((xv, gv));
+                        }
+                    }
+                }
+                out
+            };
+            let n = pairs.len();
+            if n == 0 {
+                return Err("ksmirnov: no observations".to_string());
+            }
+            pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let nf = n as f64;
+            let mut d1 = 0.0_f64;
+            let mut d2 = 0.0_f64;
+            for (i, &(_, g)) in pairs.iter().enumerate() {
+                let f_hi = ((i + 1) as f64) / nf;
+                let f_lo = (i as f64) / nf;
+                d1 = d1.max(f_hi - g);
+                d2 = d2.min(f_lo - g);
+            }
+            let d = d1.abs().max(d2.abs());
+            let p1 = (-2.0 * nf * d1 * d1).exp().clamp(0.0, 1.0);
+            let p2 = (-2.0 * nf * d2 * d2).exp().clamp(0.0, 1.0);
+            let p = ks_asymp_p(d, nf);
+
+            self.r_results.clear();
+            self.r_results.insert("D_1".to_string(), Cell::Number(d1));
+            self.r_results.insert("p_1".to_string(), Cell::Number(p1));
+            self.r_results.insert("D_2".to_string(), Cell::Number(d2));
+            self.r_results.insert("p_2".to_string(), Cell::Number(p2));
+            self.r_results.insert("D".to_string(), Cell::Number(d));
+            self.r_results.insert("p".to_string(), Cell::Number(p));
+            if !quiet {
+                println!(
+                    "One-sample Kolmogorov-Smirnov test: D = {d:.4}, p = {p:.3} (D1={d1:.4}, D2={d2:.4})"
+                );
+            }
+            return Ok(());
+        }
+
+        // Two-sample test: ksmirnov varname, by(groupvar)
+        let gvar = by_var.ok_or_else(|| "ksmirnov requires '= exp' or 'by(groupvar)'".to_string())?;
+        let vname = spec_str.trim();
+        let (mut v1, mut v2) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let vc = ds.column_index(vname)?;
+            let gc = ds.column_index(&gvar)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut gmap: HashMap<String, Vec<f64>> = HashMap::new();
+            let mut gkeys: Vec<String> = Vec::new();
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                if let Some(xv) = row[vc].as_number() {
+                    if !row[gc].is_missing() {
+                        let k = match &row[gc] {
+                            Cell::Number(v) => format!("{v:020.6}"),
+                            Cell::String(s) => s.clone(),
+                            _ => continue,
+                        };
+                        if !gmap.contains_key(&k) {
+                            gkeys.push(k.clone());
+                        }
+                        gmap.entry(k).or_default().push(xv);
+                    }
+                }
+            }
+            gkeys.sort();
+            if gkeys.len() != 2 {
+                return Err(format!(
+                    "ksmirnov by({gvar}) requires exactly 2 groups, found {}",
+                    gkeys.len()
+                ));
+            }
+            (
+                gmap.remove(&gkeys[0]).unwrap_or_default(),
+                gmap.remove(&gkeys[1]).unwrap_or_default(),
+            )
+        };
+        v1.sort_by(|a, b| a.total_cmp(b));
+        v2.sort_by(|a, b| a.total_cmp(b));
+        let n1 = v1.len() as f64;
+        let n2 = v2.len() as f64;
+        let mut all_x: Vec<f64> = v1.iter().chain(&v2).copied().collect();
+        all_x.sort_by(|a, b| a.total_cmp(b));
+        all_x.dedup_by(|a, b| (*a - *b).abs() == 0.0);
+
+        let mut d1 = 0.0_f64;
+        let mut d2 = 0.0_f64;
+        for x in all_x {
+            let f1 = (v1.iter().filter(|&&v| v <= x).count() as f64) / n1;
+            let f2 = (v2.iter().filter(|&&v| v <= x).count() as f64) / n2;
+            let diff = f1 - f2;
+            d1 = d1.max(diff);
+            d2 = d2.min(diff);
+        }
+        let d = d1.abs().max(d2.abs());
+        let m_eff = (n1 * n2) / (n1 + n2);
+        let p1 = (-2.0 * m_eff * d1 * d1).exp().clamp(0.0, 1.0);
+        let p2 = (-2.0 * m_eff * d2 * d2).exp().clamp(0.0, 1.0);
+        let p = ks_asymp_p(d, m_eff);
+
+        self.r_results.clear();
+        self.r_results.insert("D_1".to_string(), Cell::Number(d1));
+        self.r_results.insert("p_1".to_string(), Cell::Number(p1));
+        self.r_results.insert("D_2".to_string(), Cell::Number(d2));
+        self.r_results.insert("p_2".to_string(), Cell::Number(p2));
+        self.r_results.insert("D".to_string(), Cell::Number(d));
+        self.r_results.insert("p".to_string(), Cell::Number(p));
+        if !quiet {
+            println!(
+                "Two-sample Kolmogorov-Smirnov test: D = {d:.4}, p = {p:.3} (D1={d1:.4}, D2={d2:.4})"
+            );
+        }
+        Ok(())
+    }
+
+    fn exec_swilk(&mut self, rest: &str, quiet: bool, is_francia: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut noties = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("noties") {
+                noties = true;
+            } else if opt.eq_ignore_ascii_case("lnnormal")
+                || opt.eq_ignore_ascii_case("boxcox")
+                || parse_paren_option(&opt, &["generate", "gen"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("swilk/sfrancia option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let series: Vec<(String, Vec<f64>)> = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let cols = expand_varlist_columns(ds, &varlist_str)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut out = Vec::with_capacity(cols.len());
+            for c in cols {
+                let vals: Vec<f64> = ds
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|&(r, _)| mask[r])
+                    .filter_map(|(_, row)| row[c].as_number())
+                    .collect();
+                out.push((ds.variables[c].name.clone(), vals));
+            }
+            out
+        };
+        if series.is_empty() {
+            return Err("swilk/sfrancia requires at least one variable".to_string());
+        }
+
+        let mut last_n = 0usize;
+        let mut last_w = 1.0;
+        let mut last_v = 1.0;
+        let mut last_z = 0.0;
+        let mut last_p = 1.0;
+
+        if !quiet {
+            let title = if is_francia {
+                "Shapiro-Francia W' test for normal data"
+            } else {
+                "Shapiro-Wilk W test for normal data"
+            };
+            println!("{title}");
+        }
+
+        for (name, mut vals) in series {
+            let n = vals.len();
+            if n < 4 {
+                return Err(format!("swilk requires at least 4 observations for {name}"));
+            }
+            vals.sort_by(|a, b| a.total_cmp(b));
+            let nf = n as f64;
+            let mean = vals.iter().sum::<f64>() / nf;
+            let ss_x: f64 = vals.iter().map(|&x| (x - mean).powi(2)).sum();
+
+            // Blom normal scores m_i = invnormal((r_i - 3/8)/(n + 1/4)), using average midranks for ties by default
+            let mut ranks: Vec<f64> = (1..=n).map(|i| i as f64).collect();
+            if !noties {
+                let mut i = 0usize;
+                while i < n {
+                    let mut j = i + 1;
+                    while j < n && (vals[j] - vals[i]).abs() == 0.0 {
+                        j += 1;
+                    }
+                    if j > i + 1 {
+                        let avg_r = 0.5 * ((i + 1) as f64 + (j as f64));
+                        for rk in ranks.iter_mut().take(j).skip(i) {
+                            *rk = avg_r;
+                        }
+                    }
+                    i = j;
+                }
+            }
+            let m: Vec<f64> = ranks
+                .iter()
+                .map(|&r| normal_inv_cdf((r - 0.375) / (nf + 0.25)))
+                .collect();
+            let sum_m2: f64 = m.iter().map(|&v| v * v).sum();
+
+            let sq_corr = |w_vec: &[f64], x_vec: &[f64]| -> f64 {
+                let mw = w_vec.iter().sum::<f64>() / (w_vec.len() as f64);
+                let mx = x_vec.iter().sum::<f64>() / (x_vec.len() as f64);
+                let mut sww = 0.0;
+                let mut sxx = 0.0;
+                let mut swx = 0.0;
+                for (&wi, &xi) in w_vec.iter().zip(x_vec) {
+                    let dw = wi - mw;
+                    let dx = xi - mx;
+                    sww += dw * dw;
+                    sxx += dx * dx;
+                    swx += dw * dx;
+                }
+                if sww > 0.0 && sxx > 0.0 {
+                    ((swx * swx) / (sww * sxx)).min(1.0)
+                } else {
+                    1.0
+                }
+            };
+
+            let (w_stat, v_stat, z_stat, p_val) = if is_francia {
+                let wp = sq_corr(&m, &vals);
+                let u = nf.ln();
+                let v_t = u.ln() - u;
+                let mu = -1.2725 + 1.0521 * v_t;
+                let w_t = u.ln() + 2.0 / u;
+                let sig = 1.0308 - 0.26758 * w_t;
+                let y = (1.0 - wp).max(1e-300).ln();
+                let z = (y - mu) / sig;
+                let p = (1.0 - normal_cdf(z)).clamp(0.0, 1.0);
+                let v = (1.0 - wp) / mu.exp();
+                (wp, v, z, p)
+            } else {
+                // Royston (1992) AS R94 weights a_i
+                let u = 1.0 / nf.sqrt();
+                let c_n = m[n - 1] / sum_m2.sqrt();
+                let a_n = c_n
+                    + (-2.706056 * u.powi(5)
+                        + 4.434685 * u.powi(4)
+                        - 2.071190 * u.powi(3)
+                        - 0.147981 * u.powi(2)
+                        + 0.221157 * u);
+                let mut a = vec![0.0; n];
+                a[n - 1] = a_n;
+                a[0] = -a_n;
+                if n >= 6 {
+                    let c_nm1 = m[n - 2] / sum_m2.sqrt();
+                    let a_nm1 = c_nm1
+                        + (-3.582633 * u.powi(5)
+                            + 5.682633 * u.powi(4)
+                            - 1.752461 * u.powi(3)
+                            - 0.293762 * u.powi(2)
+                            + 0.042981 * u);
+                    a[n - 2] = a_nm1;
+                    a[1] = -a_nm1;
+                    let phi = (sum_m2 - 2.0 * m[n - 1].powi(2) - 2.0 * m[n - 2].powi(2))
+                        / (1.0 - 2.0 * a_n * a_n - 2.0 * a_nm1 * a_nm1);
+                    let sqrt_phi = phi.max(1e-30).sqrt();
+                    for i in 2..(n - 2) {
+                        a[i] = m[i] / sqrt_phi;
+                    }
+                } else {
+                    let phi = (sum_m2 - 2.0 * m[n - 1].powi(2)) / (1.0 - 2.0 * a_n * a_n);
+                    let sqrt_phi = phi.max(1e-30).sqrt();
+                    for i in 1..(n - 1) {
+                        a[i] = m[i] / sqrt_phi;
+                    }
+                }
+                let w = sq_corr(&a, &vals);
+                let _ = ss_x;
+                let (mu, sig, y) = if n >= 12 {
+                    let x = nf.ln();
+                    let mu = 0.0038915 * x.powi(3) - 0.083751 * x.powi(2) - 0.31082 * x - 1.5861;
+                    let sig = (0.0030302 * x.powi(2) - 0.082676 * x - 0.4803).exp();
+                    (mu, sig, (1.0 - w).max(1e-300).ln())
+                } else {
+                    let gamma = 0.459 * nf - 2.273;
+                    let y = -(gamma - (1.0 - w).max(1e-300).ln()).max(1e-300).ln();
+                    let mu = -0.0006714 * nf.powi(3) + 0.025054 * nf.powi(2) - 0.39978 * nf + 0.5440;
+                    let sig = (-0.0020322 * nf.powi(3) + 0.062767 * nf.powi(2) - 0.77857 * nf + 1.3822).exp();
+                    (mu, sig, y)
+                };
+                let z = (y - mu) / sig;
+                let p = (1.0 - normal_cdf(z)).clamp(0.0, 1.0);
+                let v = if n >= 12 {
+                    (1.0 - w) / mu.exp()
+                } else {
+                    1.0
+                };
+                (w, v, z, p)
+            };
+
+            if !quiet {
+                println!(
+                    "{name:>12} | {:>5}  {w_stat:>8.5}  {v_stat:>7.3}  {z_stat:>7.3}  {p_val:>8.5}",
+                    n
+                );
+            }
+            last_n = n;
+            last_w = w_stat;
+            last_v = v_stat;
+            last_z = z_stat;
+            last_p = p_val;
+        }
+
+        self.r_results.clear();
+        self.r_results
+            .insert("N".to_string(), Cell::Number(last_n as f64));
+        self.r_results
+            .insert("W".to_string(), Cell::Number(last_w));
+        self.r_results
+            .insert("V".to_string(), Cell::Number(last_v));
+        self.r_results
+            .insert("z".to_string(), Cell::Number(last_z));
+        self.r_results
+            .insert("p".to_string(), Cell::Number(last_p));
         Ok(())
     }
 
