@@ -42,6 +42,9 @@ enum Commands {
         /// Emulated Stata version (currently supported: 19)
         #[arg(long, default_value = "19")]
         stata_version: String,
+        /// Treat GUI/plotting commands (browse, histogram, twoway, graph) as non-fatal no-ops
+        #[arg(long)]
+        allow_gui_noop: bool,
     },
 }
 
@@ -56,6 +59,7 @@ fn main() -> Result<(), String> {
             username,
             quiet,
             stata_version,
+            allow_gui_noop,
         } => {
             let stata_version = StataVersion::parse(&stata_version)?;
             let invocation_dir =
@@ -80,6 +84,7 @@ fn main() -> Result<(), String> {
                 username,
                 quiet,
                 stata_version,
+                allow_gui_noop,
             });
             interpreter.run_file(&script_path)?;
         }

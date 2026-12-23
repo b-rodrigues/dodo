@@ -139,7 +139,13 @@ test_that("merge m:1 and 1:1 join columns, populate _merge, and enforce key uniq
   )
   expect_identical(
     attr(actual$`_merge`, "labels", exact = TRUE),
-    c("Master only (1)" = 1, "Using only (2)" = 2, "Matched (3)" = 3)
+    c(
+      "Master only (1)" = 1,
+      "Using only (2)" = 2,
+      "Matched (3)" = 3,
+      "Matched (update) (4)" = 4,
+      "Matched (conflict) (5)" = 5
+    )
   )
 
   # 1:1 merge must reject duplicate keys in master (grp == 10 appears twice)

@@ -18,8 +18,9 @@ clean-room specifications, see `docs/specs/`.
 | `clear` | `clear`, `clear all` | Clears active dataset in memory | — |
 | `preserve` / `restore` | `preserve`, `restore` | Stack-based snapshot/restore of active dataset | — |
 | `append` | `append using file [...]` | `generate(newvar)`, `keep(varlist)`, `nolabel`, `nonotes`, `force`; aligns disjoint columns and widens types | [append.md](specs/append.md) |
-| `merge` | `merge {1:1 \| m:1 \| 1:m} keys using file` | `generate(newvar)`, `nogenerate`, `noreport`; `_merge` (`1`/`2`/`3`) with value labels; enforces key uniqueness | [merge.md](specs/merge.md) |
+| `merge` | `merge {1:1 \| m:1 \| 1:m} keys using file` | `generate(newvar)`, `nogenerate`, `noreport`, `nolabel`, `nonotes`, `sorted`, `keepusing(varlist)`, `update`, `replace`, `assert(results)`, `keep(results)`; `_merge` (`1`–`5`) with value labels; enforces key uniqueness | [merge.md](specs/merge.md) |
 | `erase` | `rm` | Deletes a single file relative to working directory | — |
+| `mkdir` | `mkdir dirname` | Creates a directory relative to working directory | — |
 | `cd` | `cd path` | Changes working directory (bypassed when `--ignore-cd` is passed) | — |
 | `confirm` | `confirm [new] file`, `confirm [numeric\|string] variable` | Validates files and variables; sets `_rc` under `capture` | — |
 
@@ -29,7 +30,9 @@ clean-room specifications, see `docs/specs/`.
 | --- | --- | --- | --- |
 | `generate` | `gen` | `[type] var = exp [if] [in]`; types `byte`, `int`, `long`, `float` (default), `double`, `str#`; Stata float coercion | — |
 | `replace` | `replace var = exp [if] [in]` | Row-wise conditional replacement with storage-type coercion | — |
-| `egen` | `egen [type] var = fn(...) [if] [in] [, by(varlist)]` | Functions: `mean`, `median`, `min`, `max`, `sum`/`total`, `count`, `rowmiss`, `rownonmiss`, `rowmean`, `rowtotal`, `tag`, `group` | — |
+| `egen` | `egen [type] var = fn(...) [if] [in] [, options]` | Functions: `mean`, `median`, `sd`, `min`, `max`, `sum`/`total` (`, missing`), `count`, `pc` (`, prop`), `rank` (`, field\|track\|unique`), `rowmiss`, `rownonmiss` (`, strok`), `rowmean`, `rowmin`, `rowmax`, `rowtotal` (`, missing`), `tag` (`, missing`), `group` (`, missing`); supports `by`/`bysort`, `, by(varlist)`, and `if`/`in` | [egen.md](specs/egen.md) |
+| `expand` | `expand [=]exp [if] [in] [, generate(newvar)]` | Appends duplicate copies to end of dataset; `n < 1` or missing treated as `1` | [expand.md](specs/expand.md) |
+| `recast` | `recast type varlist [, force]` | Safe storage-type promotion/demotion with precision/truncation guard unless `, force` | [recast.md](specs/recast.md) |
 | `drop` | `drop varlist`, `drop if ...`, `drop in ...` | Drops variables or observations; remaps `sort_order` | — |
 | `keep` | `keep varlist`, `keep if ...`, `keep in ...` | Keeps variables or observations; remaps `sort_order` | — |
 | `collapse` | `collapse clist [if] [in] [, by(varlist)]` | Stats: `mean` (default), `median`/`p50`, `sd`, `sum`, `rawsum`, `count`, `min`, `max`, `first`, `last`, `firstnm`, `lastnm` | [collapse.md](specs/collapse.md) |
@@ -70,7 +73,7 @@ clean-room specifications, see `docs/specs/`.
 | --- | --- | --- |
 | `local` / `global` | `local name value`, `local name = exp`, `local name : label lbl #`, `local name : word count ...`; nested local expansion (`` `a`i'' ``), inline expressions (`` `=exp' ``), `$name`, `${name}` | [programming-primitives.md](specs/programming-primitives.md) |
 | `scalar` | `scalar [define] name = exp`, `scalar drop { _all \| names }`, `scalar list\|dir` | [programming-primitives.md](specs/programming-primitives.md) |
-| `tempfile` / `tempvar` | Allocates unique temporary file paths (auto-cleaned on exit) and variable names | [programming-primitives.md](specs/programming-primitives.md) |
+| `tempfile` / `tempvar` / `tempname` | Allocates unique temporary file paths (auto-cleaned on exit), variable names, and scalar/matrix names | [programming-primitives.md](specs/programming-primitives.md) |
 | `if` / `else if` / `else` | Block conditionals (`{ ... }`) | — |
 | `foreach` | `foreach v in list`, `of local`, `of global`, `of varlist`, `of numlist` | — |
 | `forvalues` | `forval` — numeric ranges (`a/b`, `a(step)b`, `a b : c`, `a b to c`) | — |
@@ -83,7 +86,7 @@ clean-room specifications, see `docs/specs/`.
 | `exit` | `exit [code]` — exits current script with status code | — |
 | `log` | `log using file [, replace append text smcl name()]`, `log close [name \| _all]` | — |
 | `version` | `version`, `version #`, `version #: command`; `--stata-version` CLI flag (default `19`) | [version.md](specs/version.md) |
-| Prefixes | `capture` (sets `_rc`), `quietly`/`qui`, `noisily`/`noi`, `by`, `bysort` | — |
+| Prefixes | `capture` (sets `_rc`), `quietly`/`qui`, `noisily`/`noi`, `by`, `bysort`/`bys` (supports `generate`, `replace`, `egen`, `summarize`, `tabulate`, `count`, `list`, `correlate`, `pwcorr`, `regress`, `tabstat`, `ttest`, `drop`, `keep`, `assert`) | — |
 | Comments & continuations | `*`, `//`, `/* ... */` (multi-line), `///` line continuations | — |
 
 ## 5. Expressions, operators, and functions
@@ -98,4 +101,5 @@ These commands are parsed and succeed without side effects so corpus scripts
 can execute past them; full implementations are tracked in
 [roadmap.md](roadmap.md):
 
-- `notes` / `note` / `note:`
+- `notes` / `note` / `notes:` / `note:`
+- GUI/plotting commands (`browse`, `edit`, `histogram`, `twoway`, `graph`, `scatter`, `kdensity`, `line`) when `--allow-gui-noop` is passed (otherwise rejected with a clear error)

@@ -42,6 +42,7 @@ pub struct RunOptions {
     pub username: String,
     pub quiet: bool,
     pub stata_version: StataVersion,
+    pub allow_gui_noop: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -123,6 +124,7 @@ pub struct Interpreter {
     active_version: f64,
     depth: usize,
     active_groups: Option<Grouping>,
+    active_by_rows: Option<Vec<bool>>,
     preserves: Vec<Option<Dataset>>,
 }
 
@@ -160,6 +162,7 @@ impl Interpreter {
             active_version,
             depth: 0,
             active_groups: None,
+            active_by_rows: None,
             preserves: Vec::new(),
         }
     }
@@ -420,7 +423,7 @@ impl Interpreter {
                 self.exec_by(rest, false, quiet)?;
                 Ok(Flow::Normal)
             }
-            "bysort" => {
+            "bysort" | "bys" => {
                 self.exec_by(rest, true, quiet)?;
                 Ok(Flow::Normal)
             }
@@ -436,7 +439,15 @@ impl Interpreter {
                 self.exec_egen(rest)?;
                 Ok(Flow::Normal)
             }
-            "rename" => {
+            "expand" => {
+                self.exec_expand(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "recast" => {
+                self.exec_recast(rest)?;
+                Ok(Flow::Normal)
+            }
+            "rename" | "ren" => {
                 self.exec_rename(rest)?;
                 Ok(Flow::Normal)
             }
@@ -461,7 +472,7 @@ impl Interpreter {
                 self.dataset = dataset;
                 Ok(Flow::Normal)
             }
-            "version" => self.exec_version(rest, quiet),
+            "version" | "vers" => self.exec_version(rest, quiet),
             "describe" | "des" | "d" => {
                 self.exec_describe(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -564,11 +575,11 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "gen" | "generate" => {
+            "gen" | "generate" | "g" | "ge" => {
                 self.exec_generate(rest)?;
                 Ok(Flow::Normal)
             }
-            "replace" => {
+            "replace" | "rep" => {
                 self.exec_replace(rest)?;
                 Ok(Flow::Normal)
             }
@@ -580,7 +591,7 @@ impl Interpreter {
                 self.exec_keep(rest)?;
                 Ok(Flow::Normal)
             }
-            "count" => {
+            "count" | "cou" => {
                 let count = self.count_rows(rest)?;
                 self.r_results.clear();
                 self.r_results
@@ -590,11 +601,11 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "summarize" | "sum" => {
+            "summarize" | "sum" | "su" | "summ" => {
                 self.exec_summarize(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "tabulate" | "tab" => {
+            "tabulate" | "tab" | "ta" => {
                 self.exec_tabulate(rest, quiet)?;
                 Ok(Flow::Normal)
             }
@@ -654,8 +665,19 @@ impl Interpreter {
                 self.exec_mvdecode(rest)?;
                 Ok(Flow::Normal)
             }
-            "confirm" => {
+            "confirm" | "conf" => {
                 self.exec_confirm(rest)?;
+                Ok(Flow::Normal)
+            }
+            "mkdir" => {
+                let (main, _options) = split_comma(rest);
+                let raw = strip_quotes(main.trim());
+                if raw.is_empty() {
+                    return Err("mkdir requires a directory name".to_string());
+                }
+                let path = self.resolve_path(raw);
+                fs::create_dir(&path)
+                    .map_err(|err| format!("could not create directory {}: {err}", path.display()))?;
                 Ok(Flow::Normal)
             }
             "erase" | "rm" => {
@@ -707,7 +729,7 @@ impl Interpreter {
                 self.exec_label(rest)?;
                 Ok(Flow::Normal)
             }
-            "global" => {
+            "global" | "glo" => {
                 let (name, value) = split_word(rest);
                 if name.is_empty() {
                     return Err("global requires a name".to_string());
@@ -716,7 +738,7 @@ impl Interpreter {
                     .insert(name.to_string(), strip_quotes(value.trim()).to_string());
                 Ok(Flow::Normal)
             }
-            "local" => {
+            "local" | "loc" => {
                 let (name, value) = split_word(rest);
                 if name.is_empty() {
                     return Err("local requires a name".to_string());
@@ -755,7 +777,7 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "tempvar" => {
+            "tempvar" | "tempname" => {
                 for name in split_names(rest) {
                     self.temp_counter += 1;
                     self.locals
@@ -826,7 +848,20 @@ impl Interpreter {
                 self.exec_log(rest)?;
                 Ok(Flow::Normal)
             }
-            "notes" | "note" | "note:" => Ok(Flow::Normal),
+            "notes" | "note" | "notes:" | "note:" => Ok(Flow::Normal),
+            "browse" | "br" | "edit" | "ed" | "histogram" | "hist" | "twoway" | "tw"
+            | "graph" | "gr" | "scatter" | "sc" | "kdensity" | "line" => {
+                if self.options.allow_gui_noop {
+                    if !quiet {
+                        println!("[dodo] skipping GUI/graph command: {command}");
+                    }
+                    Ok(Flow::Normal)
+                } else {
+                    Err(format!(
+                        "GUI/graph command '{command}' is not supported in headless mode (pass --allow-gui-noop to skip)"
+                    ))
+                }
+            }
             "do" | "run" | "include" => {
                 let raw = strip_quotes(rest.trim());
                 if raw.is_empty() {
@@ -846,6 +881,7 @@ impl Interpreter {
                         username: self.options.username.clone(),
                         quiet,
                         stata_version: self.options.stata_version,
+                        allow_gui_noop: self.options.allow_gui_noop,
                     });
                     child.depth = self.depth + 1;
                     child.dataset = self.dataset.take();
@@ -1239,6 +1275,13 @@ impl Interpreter {
                 }
             }
         }
+        if let Some(by_rows) = &self.active_by_rows {
+            for (row, selected) in mask.iter_mut().enumerate() {
+                if !by_rows.get(row).copied().unwrap_or(false) {
+                    *selected = false;
+                }
+            }
+        }
         Ok(mask)
     }
 
@@ -1347,11 +1390,11 @@ impl Interpreter {
                 for pair in dataset.rows.windows(2) {
                     for &column in &group_columns {
                         match crate::dataset::compare_cells(&pair[0][column], &pair[1][column]) {
-                            std::cmp::Ordering::Less => {
+                            std::cmp::Ordering::Greater => {
                                 return Err("data are not sorted for by; use bysort".to_string())
                             }
                             std::cmp::Ordering::Equal => {}
-                            std::cmp::Ordering::Greater => break,
+                            std::cmp::Ordering::Less => break,
                         }
                     }
                 }
@@ -1362,16 +1405,68 @@ impl Interpreter {
             compute_grouping(dataset, &group_columns, false)
         };
         let command_name = command_word(command);
-        if !matches!(
+        let direct_group_aware = matches!(
             command_name.as_str(),
-            "gen" | "generate" | "replace" | "egen" | "summarize" | "sum" | "tabulate" | "tab"
-        ) {
+            "gen"
+                | "generate"
+                | "g"
+                | "ge"
+                | "replace"
+                | "rep"
+                | "egen"
+                | "summarize"
+                | "sum"
+                | "su"
+                | "summ"
+                | "tabulate"
+                | "tab"
+                | "ta"
+                | "drop"
+                | "keep"
+                | "assert"
+        );
+        let iter_group_aware = matches!(
+            command_name.as_str(),
+            "count"
+                | "cou"
+                | "list"
+                | "li"
+                | "l"
+                | "correlate"
+                | "cor"
+                | "corr"
+                | "pwcorr"
+                | "regress"
+                | "reg"
+                | "tabstat"
+                | "ttest"
+        );
+        if !direct_group_aware && !iter_group_aware {
             return Err(format!(
                 "by prefix is not implemented for command '{command_name}'"
             ));
         }
-        let previous = self.active_groups.replace(grouping);
-        let result = self.exec_command_line(command, quiet);
+        let previous = self.active_groups.replace(grouping.clone());
+        let result = if direct_group_aware {
+            self.exec_command_line(command, quiet).map(|_| ())
+        } else {
+            let row_count = self.dataset.as_ref().unwrap().row_count();
+            let mut outcome = Ok(());
+            for group in &grouping.groups {
+                let mut mask = vec![false; row_count];
+                for &r in group {
+                    mask[r] = true;
+                }
+                let prev_by = self.active_by_rows.replace(mask);
+                let step = self.exec_command_line(command, quiet);
+                self.active_by_rows = prev_by;
+                if let Err(err) = step {
+                    outcome = Err(err);
+                    break;
+                }
+            }
+            outcome
+        };
         self.active_groups = previous;
         result?;
         Ok(())
@@ -1379,7 +1474,7 @@ impl Interpreter {
 
     fn exec_egen(&mut self, rest: &str) -> Result<(), String> {
         let (main, options_text) = split_comma(rest);
-        let (by_option, strok) = parse_egen_options(options_text)?;
+        let opts = parse_egen_options(options_text)?;
         let trimmed = main.trim();
         let (first, after_first) = split_word(trimmed);
         let (type_name, after_type) = if is_type_name(first) {
@@ -1399,10 +1494,31 @@ impl Interpreter {
         let open = expression_text
             .find('(')
             .ok_or_else(|| format!("egen requires a function: {expression_text}"))?;
-        let close = expression_text
-            .rfind(')')
+        // Find matching closing ')' for the function call so trailing if/in qualifiers parse cleanly.
+        let mut depth = 0usize;
+        let mut close_opt = None;
+        for (byte_idx, ch) in expression_text[open..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close_opt = Some(open + byte_idx);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let close = close_opt
             .ok_or_else(|| format!("egen function is missing ')': {expression_text}"))?;
-        if !expression_text[close + 1..].trim().is_empty() {
+        let trailing = expression_text[close + 1..].trim();
+        let (trailing_rem, qualifiers) = if trailing.is_empty() {
+            (String::new(), Qualifiers::default())
+        } else {
+            split_qualifiers(trailing)?
+        };
+        if !trailing_rem.trim().is_empty() {
             return Err(format!("unexpected text after egen function: {expression_text}"));
         }
         let function = expression_text[..open].trim().to_ascii_lowercase();
@@ -1419,7 +1535,7 @@ impl Interpreter {
                 .as_ref()
                 .map(|grouping| grouping.key_columns.clone())
                 .unwrap_or_default();
-            if let Some(by) = &by_option {
+            if let Some(by) = &opts.by {
                 for variable in split_names(by) {
                     let column = dataset.column_index(&variable)?;
                     if !keys.contains(&column) {
@@ -1438,33 +1554,41 @@ impl Interpreter {
         let values_result = (|| -> Result<Vec<Cell>, String> {
             let dataset = self.dataset.as_ref().unwrap();
             let row_count = dataset.row_count();
+            let mask = self.selected_mask(dataset, &qualifiers)?;
             let grouping = self.active_groups.as_ref().unwrap();
             let mut values = vec![Cell::Missing; row_count];
             match function.as_str() {
-                "rowmiss" | "rownonmiss" | "rowmean" | "rowtotal" => {
+                "rowmiss" | "rownonmiss" | "rowmean" | "rowtotal" | "rowmin" | "rowmax" => {
                     let columns = expand_varlist_columns(dataset, args)?;
                     for (row, slot) in values.iter_mut().enumerate() {
-                        let mut missing = 0usize;
+                        if !mask[row] {
+                            continue;
+                        }
+                        let mut missing_cnt = 0usize;
                         let mut total = 0.0f64;
                         let mut count = 0usize;
+                        let mut min_v: Option<f64> = None;
+                        let mut max_v: Option<f64> = None;
                         for &column in &columns {
                             match &dataset.rows[row][column] {
                                 Cell::Number(value) => {
                                     total += *value;
                                     count += 1;
+                                    min_v = Some(min_v.map_or(*value, |m| m.min(*value)));
+                                    max_v = Some(max_v.map_or(*value, |m| m.max(*value)));
                                 }
-                                Cell::Missing | Cell::ExtendedMissing(_) => missing += 1,
+                                Cell::Missing | Cell::ExtendedMissing(_) => missing_cnt += 1,
                                 Cell::String(value) => {
-                                    if strok && !value.is_empty() {
+                                    if opts.strok && !value.is_empty() {
                                         count += 1;
                                     } else {
-                                        missing += 1;
+                                        missing_cnt += 1;
                                     }
                                 }
                             }
                         }
                         *slot = match function.as_str() {
-                            "rowmiss" => Cell::Number(missing as f64),
+                            "rowmiss" => Cell::Number(missing_cnt as f64),
                             "rownonmiss" => Cell::Number(count as f64),
                             "rowmean" => {
                                 if count == 0 {
@@ -1473,7 +1597,15 @@ impl Interpreter {
                                     Cell::Number(total / count as f64)
                                 }
                             }
-                            _ => Cell::Number(total),
+                            "rowmin" => min_v.map(Cell::Number).unwrap_or(Cell::Missing),
+                            "rowmax" => max_v.map(Cell::Number).unwrap_or(Cell::Missing),
+                            _ => {
+                                if count == 0 && opts.missing {
+                                    Cell::Missing
+                                } else {
+                                    Cell::Number(total)
+                                }
+                            }
                         };
                     }
                 }
@@ -1491,8 +1623,21 @@ impl Interpreter {
                     let combined = compute_grouping(dataset, &keys, false);
                     values.fill(Cell::Number(0.0));
                     for group in &combined.groups {
-                        if let Some(&first) = group.first() {
-                            values[first] = Cell::Number(1.0);
+                        for &row in group {
+                            if !mask[row] {
+                                continue;
+                            }
+                            let has_missing = keys.iter().any(|&c| {
+                                matches!(
+                                    &dataset.rows[row][c],
+                                    Cell::Missing | Cell::ExtendedMissing(_)
+                                ) || matches!(&dataset.rows[row][c], Cell::String(s) if s.is_empty())
+                            });
+                            if has_missing && !opts.missing {
+                                continue;
+                            }
+                            values[row] = Cell::Number(1.0);
+                            break;
                         }
                     }
                 }
@@ -1507,17 +1652,166 @@ impl Interpreter {
                             keys.push(column);
                         }
                     }
-                    let combined = compute_grouping(dataset, &keys, true);
-                    for (row, slot) in values.iter_mut().enumerate() {
-                        *slot = Cell::Number((combined.group_of_row[row] + 1) as f64);
+                    // Eligible rows: selected by if/in, and non-missing unless , missing.
+                    let mut eligible_rows: Vec<usize> = (0..row_count)
+                        .filter(|&row| {
+                            if !mask[row] {
+                                return false;
+                            }
+                            if opts.missing {
+                                return true;
+                            }
+                            !keys.iter().any(|&c| {
+                                matches!(
+                                    &dataset.rows[row][c],
+                                    Cell::Missing | Cell::ExtendedMissing(_)
+                                ) || matches!(&dataset.rows[row][c], Cell::String(s) if s.is_empty())
+                            })
+                        })
+                        .collect();
+                    eligible_rows.sort_by(|&a, &b| {
+                        for &c in &keys {
+                            let ord = compare_cells(&dataset.rows[a][c], &dataset.rows[b][c]);
+                            if ord != std::cmp::Ordering::Equal {
+                                return ord;
+                            }
+                        }
+                        a.cmp(&b)
+                    });
+                    let mut group_num = 0usize;
+                    let mut prev_row: Option<usize> = None;
+                    for row in eligible_rows {
+                        let same = prev_row.is_some_and(|p| {
+                            keys.iter().all(|&c| {
+                                compare_cells(&dataset.rows[p][c], &dataset.rows[row][c])
+                                    == std::cmp::Ordering::Equal
+                            })
+                        });
+                        if !same {
+                            group_num += 1;
+                        }
+                        values[row] = Cell::Number(group_num as f64);
+                        prev_row = Some(row);
                     }
                 }
-                "mean" | "median" | "min" | "max" | "sum" | "total" | "count" => {
+                "pc" => {
+                    if args.is_empty() {
+                        return Err("egen pc() requires an argument".to_string());
+                    }
+                    let mut row_vals: Vec<Option<f64>> = vec![None; row_count];
+                    let mut group_totals = vec![0.0f64; grouping.groups.len()];
+                    let mut group_counts = vec![0usize; grouping.groups.len()];
+                    for row in 0..row_count {
+                        if !mask[row] {
+                            continue;
+                        }
+                        let env = self.row_env(dataset, row);
+                        match evaluate(args, &env)? {
+                            Cell::Number(v) => {
+                                row_vals[row] = Some(v);
+                                let gid = grouping.group_of_row[row];
+                                group_totals[gid] += v;
+                                group_counts[gid] += 1;
+                            }
+                            Cell::Missing | Cell::ExtendedMissing(_) => {}
+                            Cell::String(_) => {
+                                return Err("egen pc() requires a numeric expression".to_string())
+                            }
+                        }
+                    }
+                    let scale = if opts.prop { 1.0 } else { 100.0 };
+                    for row in 0..row_count {
+                        if let Some(v) = row_vals[row] {
+                            let gid = grouping.group_of_row[row];
+                            let tot = group_totals[gid];
+                            if group_counts[gid] > 0 && tot != 0.0 {
+                                values[row] = Cell::Number(scale * v / tot);
+                            }
+                        }
+                    }
+                }
+                "rank" => {
+                    if args.is_empty() {
+                        return Err("egen rank() requires an argument".to_string());
+                    }
+                    let mut per_group: Vec<Vec<(usize, f64)>> =
+                        vec![Vec::new(); grouping.groups.len()];
+                    for (row, &selected) in mask.iter().enumerate() {
+                        if !selected {
+                            continue;
+                        }
+                        let env = self.row_env(dataset, row);
+                        match evaluate(args, &env)? {
+                            Cell::Number(v) => {
+                                let gid = grouping.group_of_row[row];
+                                per_group[gid].push((row, v));
+                            }
+                            Cell::Missing | Cell::ExtendedMissing(_) => {}
+                            Cell::String(_) => {
+                                return Err("egen rank() requires a numeric expression".to_string())
+                            }
+                        }
+                    }
+                    for entries in &mut per_group {
+                        if opts.field {
+                            entries.sort_by(|a, b| {
+                                b.1.partial_cmp(&a.1)
+                                    .unwrap_or(std::cmp::Ordering::Equal)
+                                    .then_with(|| a.0.cmp(&b.0))
+                            });
+                            let mut i = 0;
+                            while i < entries.len() {
+                                let mut j = i + 1;
+                                while j < entries.len() && entries[j].1 == entries[i].1 {
+                                    j += 1;
+                                }
+                                let rank_val = (i + 1) as f64;
+                                for &(row, _) in &entries[i..j] {
+                                    values[row] = Cell::Number(rank_val);
+                                }
+                                i = j;
+                            }
+                        } else {
+                            entries.sort_by(|a, b| {
+                                a.1.partial_cmp(&b.1)
+                                    .unwrap_or(std::cmp::Ordering::Equal)
+                                    .then_with(|| a.0.cmp(&b.0))
+                            });
+                            if opts.unique {
+                                for (idx, &(row, _)) in entries.iter().enumerate() {
+                                    values[row] = Cell::Number((idx + 1) as f64);
+                                }
+                            } else {
+                                let mut i = 0;
+                                while i < entries.len() {
+                                    let mut j = i + 1;
+                                    while j < entries.len() && entries[j].1 == entries[i].1 {
+                                        j += 1;
+                                    }
+                                    let rank_val = if opts.track {
+                                        (i + 1) as f64
+                                    } else {
+                                        // Average rank for ties: mean of (i+1)..=j
+                                        ((i + 1) + j) as f64 / 2.0
+                                    };
+                                    for &(row, _) in &entries[i..j] {
+                                        values[row] = Cell::Number(rank_val);
+                                    }
+                                    i = j;
+                                }
+                            }
+                        }
+                    }
+                }
+                "mean" | "median" | "sd" | "min" | "max" | "sum" | "total" | "count" => {
                     if args.is_empty() {
                         return Err(format!("egen {function}() requires an argument"));
                     }
                     let mut per_group: Vec<Vec<f64>> = vec![Vec::new(); grouping.groups.len()];
-                    for row in 0..row_count {
+                    for (row, &selected) in mask.iter().enumerate() {
+                        if !selected {
+                            continue;
+                        }
                         let env = self.row_env(dataset, row);
                         let cell = evaluate(args, &env)?;
                         let value = match cell {
@@ -1540,6 +1834,20 @@ impl Interpreter {
                                     Cell::Number(
                                         group_values.iter().sum::<f64>() / group_values.len() as f64,
                                     )
+                                }
+                            }
+                            "sd" => {
+                                if group_values.len() < 2 {
+                                    Cell::Missing
+                                } else {
+                                    let mean = group_values.iter().sum::<f64>()
+                                        / group_values.len() as f64;
+                                    let var = group_values
+                                        .iter()
+                                        .map(|x| (x - mean).powi(2))
+                                        .sum::<f64>()
+                                        / (group_values.len() - 1) as f64;
+                                    Cell::Number(var.sqrt())
                                 }
                             }
                             "median" => {
@@ -1570,13 +1878,21 @@ impl Interpreter {
                                 .map(Cell::Number)
                                 .unwrap_or(Cell::Missing),
                             "count" => Cell::Number(group_values.len() as f64),
-                            "sum" | "total" => Cell::Number(group_values.iter().sum()),
+                            "sum" | "total" => {
+                                if group_values.is_empty() && opts.missing {
+                                    Cell::Missing
+                                } else {
+                                    Cell::Number(group_values.iter().sum())
+                                }
+                            }
                             _ => Cell::Missing,
                         })
                         .collect();
                     for (group_id, group) in grouping.groups.iter().enumerate() {
                         for &row in group {
-                            values[row] = results[group_id].clone();
+                            if mask[row] {
+                                values[row] = results[group_id].clone();
+                            }
                         }
                     }
                 }
@@ -1590,6 +1906,155 @@ impl Interpreter {
             .as_mut()
             .unwrap()
             .add_variable(name.to_string(), storage_type, values)
+    }
+
+    fn exec_expand(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut gen_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(
+                &opt,
+                &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
+            ) {
+                gen_var = Some(inner);
+            } else {
+                return Err(format!("expand option is not implemented: {opt}"));
+            }
+        }
+        let main = main.trim().strip_prefix('=').unwrap_or(main.trim()).trim();
+        let (expr_str, qualifiers) = split_qualifiers(main)?;
+        let expr_str = expr_str.trim();
+        if expr_str.is_empty() {
+            return Err("expand requires an expression".to_string());
+        }
+        let (extra_rows, orig_count) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            if let Some(ref g) = gen_var {
+                if dataset.variable_index(g).is_some() {
+                    return Err(format!("variable '{g}' already defined"));
+                }
+            }
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let orig_count = dataset.row_count();
+            let mut extra_rows: Vec<Vec<Cell>> = Vec::new();
+            for (row_idx, &selected) in mask.iter().enumerate() {
+                if !selected {
+                    continue;
+                }
+                let env = self.row_env(dataset, row_idx);
+                let cell = evaluate(expr_str, &env)?;
+                let n = match cell {
+                    Cell::Number(v) => v.round() as i64,
+                    Cell::Missing | Cell::ExtendedMissing(_) => 1,
+                    Cell::String(_) => return Err("expand expression must be numeric".to_string()),
+                };
+                if n > 1 {
+                    for _ in 1..n {
+                        extra_rows.push(dataset.rows[row_idx].clone());
+                    }
+                }
+            }
+            (extra_rows, orig_count)
+        };
+        let created = extra_rows.len();
+        let dataset = self.dataset.as_mut().unwrap();
+        if created > 0 {
+            dataset.rows.extend(extra_rows);
+            dataset.sort_order.clear();
+        }
+        if let Some(g) = gen_var {
+            let mut flags = Vec::with_capacity(orig_count + created);
+            flags.resize(orig_count, Cell::Number(0.0));
+            flags.resize(orig_count + created, Cell::Number(1.0));
+            dataset.add_variable(g, VariableType::Byte, flags)?;
+        }
+        if !quiet {
+            println!("({created} observations created)");
+        }
+        Ok(())
+    }
+
+    fn exec_recast(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut force = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("force") {
+                force = true;
+            } else {
+                return Err(format!("recast option is not implemented: {opt}"));
+            }
+        }
+        let (type_word, vars_str) = split_word(main.trim());
+        if type_word.is_empty() || vars_str.trim().is_empty() {
+            return Err("recast requires a type and varlist".to_string());
+        }
+        let target_type = storage_type_from_name(Some(type_word))?;
+        let target_is_str = is_string_type(target_type);
+        let dataset = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let col_indices = expand_varlist_columns(dataset, vars_str.trim())?;
+        for col in col_indices {
+            let src_type = dataset.variables[col].storage_type;
+            let src_is_str = is_string_type(src_type);
+            if src_is_str != target_is_str {
+                return Err(format!(
+                    "{}: cannot recast between string and numeric types",
+                    dataset.variables[col].name
+                ));
+            }
+            let mut changed_count = 0usize;
+            let mut new_vals: Vec<Cell> = Vec::with_capacity(dataset.row_count());
+            for row in &dataset.rows {
+                match &row[col] {
+                    Cell::Missing => new_vals.push(Cell::Missing),
+                    Cell::ExtendedMissing(ext) => new_vals.push(Cell::ExtendedMissing(*ext)),
+                    Cell::Number(v) => {
+                        let coerced = coerce_number_to_type(*v, target_type);
+                        let changed = match coerced {
+                            Cell::Number(nv) => nv != *v,
+                            _ => true,
+                        };
+                        if changed {
+                            changed_count += 1;
+                        }
+                        new_vals.push(coerced);
+                    }
+                    Cell::String(s) => {
+                        let max_len = match target_type {
+                            VariableType::FixedString(w) => w as usize,
+                            _ => s.len(),
+                        };
+                        if s.len() > max_len {
+                            changed_count += 1;
+                            let mut end = max_len;
+                            while end > 0 && !s.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            new_vals.push(Cell::String(s[..end].to_string()));
+                        } else {
+                            new_vals.push(Cell::String(s.clone()));
+                        }
+                    }
+                }
+            }
+            if changed_count > 0 && !force {
+                return Err(format!(
+                    "{}: {changed_count} values would be changed; not changed",
+                    dataset.variables[col].name
+                ));
+            }
+            for (row, val) in dataset.rows.iter_mut().zip(new_vals) {
+                row[col] = val;
+            }
+            dataset.variables[col].storage_type = target_type;
+            dataset.variables[col].format = default_format(target_type).to_string();
+        }
+        Ok(())
     }
 
     fn exec_drop(&mut self, rest: &str) -> Result<(), String> {
@@ -2619,16 +3084,42 @@ impl Interpreter {
 
         let mut merge_var_name = Some("_merge".to_string());
         let mut noreport = false;
+        let mut nolabel = false;
+        let mut update = false;
+        let mut replace_opt = false;
+        let mut keepusing: Option<Vec<String>> = None;
+        let mut assert_codes: Option<Vec<u8>> = None;
+        let mut keep_codes: Option<Vec<u8>> = None;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("nogenerate") || opt.eq_ignore_ascii_case("nogen") {
                 merge_var_name = None;
             } else if opt.eq_ignore_ascii_case("noreport") {
                 noreport = true;
-            } else if let Some(inner) = parse_paren_option(&opt, &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"]) {
+            } else if opt.eq_ignore_ascii_case("nolabel") {
+                nolabel = true;
+            } else if opt.eq_ignore_ascii_case("nonotes") || opt.eq_ignore_ascii_case("sorted") {
+                // accepted compatibility options
+            } else if opt.eq_ignore_ascii_case("update") {
+                update = true;
+            } else if opt.eq_ignore_ascii_case("replace") {
+                replace_opt = true;
+            } else if let Some(inner) = parse_paren_option(
+                &opt,
+                &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
+            ) {
                 merge_var_name = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["keepusing", "keepus", "keepu"]) {
+                keepusing = Some(split_names(&inner));
+            } else if let Some(inner) = parse_paren_option(&opt, &["assert", "asse", "ass"]) {
+                assert_codes = Some(parse_merge_result_codes(&inner)?);
+            } else if let Some(inner) = parse_paren_option(&opt, &["keep", "kee"]) {
+                keep_codes = Some(parse_merge_result_codes(&inner)?);
             } else {
                 return Err(format!("merge option is not implemented: {opt}"));
             }
+        }
+        if replace_opt && !update {
+            return Err("merge option replace requires update".to_string());
         }
 
         let mut using_path = self.resolve_path(raw_path);
@@ -2654,6 +3145,16 @@ impl Interpreter {
             master_key_cols.push(master.column_index(k)?);
             using_key_cols.push(using_ds.column_index(k)?);
         }
+
+        let keepusing_set: Option<std::collections::HashSet<usize>> = if let Some(ref ku) = keepusing {
+            let mut set = std::collections::HashSet::new();
+            for v in ku {
+                set.insert(using_ds.column_index(v)?);
+            }
+            Some(set)
+        } else {
+            None
+        };
 
         // Check master key uniqueness for 1:1 and 1:m.
         if merge_type == "1:1" || merge_type == "1:m" {
@@ -2690,11 +3191,22 @@ impl Interpreter {
             entry.push(row_idx);
         }
 
-        // Build output schema: master vars + using-only vars + optional _merge.
+        // Build output schema: master vars + selected using-only vars + optional _merge.
         let mut new_variables = master.variables.clone();
         let mut using_only_cols: Vec<usize> = Vec::new();
+        let mut overlap_cols: Vec<(usize, usize)> = Vec::new();
         for (uidx, uvar) in using_ds.variables.iter().enumerate() {
-            if master.variable_index(&uvar.name).is_none() {
+            if using_key_cols.contains(&uidx) {
+                continue;
+            }
+            if let Some(ref allowed) = keepusing_set {
+                if !allowed.contains(&uidx) {
+                    continue;
+                }
+            }
+            if let Some(mcol) = master.variable_index(&uvar.name) {
+                overlap_cols.push((mcol, uidx));
+            } else {
                 using_only_cols.push(uidx);
                 new_variables.push(uvar.clone());
             }
@@ -2712,9 +3224,8 @@ impl Interpreter {
 
         let mut using_matched = vec![false; using_ds.row_count()];
         let mut new_rows: Vec<Vec<Cell>> = Vec::new();
-        let mut n_master_only = 0usize;
-        let mut n_using_only = 0usize;
-        let mut n_matched = 0usize;
+        let mut row_codes: Vec<u8> = Vec::new();
+        let mut counts = [0usize; 6];
 
         for mrow in &master.rows {
             let key: Vec<KeyVal> = master_key_cols
@@ -2725,14 +3236,41 @@ impl Interpreter {
                 for &uidx in uro_indices {
                     using_matched[uidx] = true;
                     let mut out_row = mrow.clone();
+                    let mut code: u8 = 3;
+                    if update {
+                        let mut had_update = false;
+                        let mut had_conflict = false;
+                        for &(mcol, ucol) in &overlap_cols {
+                            let mval = &out_row[mcol];
+                            let uval = &using_ds.rows[uidx][ucol];
+                            if uval.is_missing() {
+                                continue;
+                            }
+                            if mval.is_missing() {
+                                out_row[mcol] = uval.clone();
+                                had_update = true;
+                            } else if compare_cells(mval, uval) != std::cmp::Ordering::Equal {
+                                had_conflict = true;
+                                if replace_opt {
+                                    out_row[mcol] = uval.clone();
+                                }
+                            }
+                        }
+                        if had_conflict {
+                            code = 5;
+                        } else if had_update {
+                            code = 4;
+                        }
+                    }
                     for &ucol in &using_only_cols {
                         out_row.push(using_ds.rows[uidx][ucol].clone());
                     }
                     if has_merge_col {
-                        out_row.push(Cell::Number(3.0));
+                        out_row.push(Cell::Number(code as f64));
                     }
                     new_rows.push(out_row);
-                    n_matched += 1;
+                    row_codes.push(code);
+                    counts[code as usize] += 1;
                 }
             } else {
                 let mut out_row = mrow.clone();
@@ -2743,7 +3281,8 @@ impl Interpreter {
                     out_row.push(Cell::Number(1.0));
                 }
                 new_rows.push(out_row);
-                n_master_only += 1;
+                row_codes.push(1);
+                counts[1] += 1;
             }
         }
 
@@ -2756,8 +3295,10 @@ impl Interpreter {
                 .iter()
                 .map(|v| default_missing_cell(v.storage_type))
                 .collect();
-            // Fill key columns from using row.
             for (&mcol, &ucol) in master_key_cols.iter().zip(&using_key_cols) {
+                out_row[mcol] = using_ds.rows[uidx][ucol].clone();
+            }
+            for &(mcol, ucol) in &overlap_cols {
                 out_row[mcol] = using_ds.rows[uidx][ucol].clone();
             }
             for &ucol in &using_only_cols {
@@ -2767,7 +3308,8 @@ impl Interpreter {
                 out_row.push(Cell::Number(2.0));
             }
             new_rows.push(out_row);
-            n_using_only += 1;
+            row_codes.push(2);
+            counts[2] += 1;
         }
 
         let mut merged = Dataset {
@@ -2781,9 +3323,11 @@ impl Interpreter {
             characteristics: master.characteristics.clone(),
             sort_order: Vec::new(),
         };
-        for set in using_ds.value_labels {
-            if !merged.value_labels.iter().any(|s| s.name() == set.name()) {
-                merged.value_labels.push(set);
+        if !nolabel {
+            for set in using_ds.value_labels {
+                if !merged.value_labels.iter().any(|s| s.name() == set.name()) {
+                    merged.value_labels.push(set);
+                }
             }
         }
         if has_merge_col {
@@ -2793,19 +3337,53 @@ impl Interpreter {
                     (1, "Master only (1)".to_string()),
                     (2, "Using only (2)".to_string()),
                     (3, "Matched (3)".to_string()),
+                    (4, "Matched (update) (4)".to_string()),
+                    (5, "Matched (conflict) (5)".to_string()),
                 ],
                 false,
             );
         }
 
+        // Leave merged dataset in memory even if assert() fails, matching Stata [D] merge.
         self.dataset = Some(merged);
+
+        if let Some(ref allowed) = assert_codes {
+            for code in 1u8..=5 {
+                if counts[code as usize] > 0 && !allowed.contains(&code) {
+                    return Err(format!(
+                        "merge: after merge, not all observations matched assert() (unexpected _merge=={code}, {} obs)",
+                        counts[code as usize]
+                    ));
+                }
+            }
+        }
+
+        if let Some(ref keep) = keep_codes {
+            if let Some(ds) = self.dataset.as_mut() {
+                let mut filtered = Vec::new();
+                for (row, code) in ds.rows.drain(..).zip(row_codes) {
+                    if keep.contains(&code) {
+                        filtered.push(row);
+                    }
+                }
+                ds.rows = filtered;
+            }
+        }
+
         if !quiet && !noreport {
+            let n_unmatched = counts[1] + counts[2];
+            let n_matched = counts[3] + counts[4] + counts[5];
             println!("    Result                      Number of obs");
             println!("    -----------------------------------------");
-            println!("    Not matched                 {:>13}", n_master_only + n_using_only);
-            println!("        from master             {:>13}  (_merge==1)", n_master_only);
-            println!("        from using              {:>13}  (_merge==2)", n_using_only);
-            println!("    Matched                     {:>13}  (_merge==3)", n_matched);
+            println!("    Not matched                 {:>13}", n_unmatched);
+            println!("        from master             {:>13}  (_merge==1)", counts[1]);
+            println!("        from using              {:>13}  (_merge==2)", counts[2]);
+            println!("    Matched                     {:>13}", n_matched);
+            if update {
+                println!("        not updated             {:>13}  (_merge==3)", counts[3]);
+                println!("        missing updated         {:>13}  (_merge==4)", counts[4]);
+                println!("        nonmissing conflict     {:>13}  (_merge==5)", counts[5]);
+            }
             println!("    -----------------------------------------");
         }
         Ok(())
@@ -5722,71 +6300,108 @@ fn expand_varlist_columns(dataset: &Dataset, text: &str) -> Result<Vec<usize>, S
     Ok(columns)
 }
 
-fn parse_egen_options(text: &str) -> Result<(Option<String>, bool), String> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut index = 0usize;
-    let mut by = None;
-    let mut strok = false;
-    while index < chars.len() {
-        while index < chars.len() && (chars[index].is_whitespace() || chars[index] == ',') {
-            index += 1;
-        }
-        if index >= chars.len() {
-            break;
-        }
-        let start = index;
-        while index < chars.len()
-            && !chars[index].is_whitespace()
-            && chars[index] != ','
-            && chars[index] != '('
-        {
-            index += 1;
-        }
-        let word: String = chars[start..index].iter().collect::<String>().to_ascii_lowercase();
-        if word == "strok" {
-            strok = true;
-            continue;
-        }
-        if word == "by" {
-            while index < chars.len() && chars[index].is_whitespace() {
-                index += 1;
-            }
-            if index >= chars.len() || chars[index] != '(' {
-                return Err("egen by() requires parentheses".to_string());
-            }
-            index += 1;
-            let content_start = index;
-            let mut depth = 1usize;
-            while index < chars.len() && depth > 0 {
-                match chars[index] {
-                    '(' => depth += 1,
-                    ')' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-                index += 1;
-            }
-            if depth != 0 {
-                return Err("unclosed ')' in egen by()".to_string());
-            }
-            let content: String = chars[content_start..index].iter().collect();
-            if content.trim().is_empty() {
+#[derive(Default)]
+struct EgenOptions {
+    by: Option<String>,
+    strok: bool,
+    missing: bool,
+    prop: bool,
+    field: bool,
+    track: bool,
+    unique: bool,
+}
+
+fn parse_egen_options(text: &str) -> Result<EgenOptions, String> {
+    let mut opts = EgenOptions::default();
+    for tok in split_option_tokens(text) {
+        if tok.eq_ignore_ascii_case("strok") {
+            opts.strok = true;
+        } else if tok.eq_ignore_ascii_case("missing") || tok.eq_ignore_ascii_case("m") {
+            opts.missing = true;
+        } else if tok.eq_ignore_ascii_case("prop") {
+            opts.prop = true;
+        } else if tok.eq_ignore_ascii_case("field") {
+            opts.field = true;
+        } else if tok.eq_ignore_ascii_case("track") {
+            opts.track = true;
+        } else if tok.eq_ignore_ascii_case("unique") {
+            opts.unique = true;
+        } else if let Some(inner) = parse_paren_option(&tok, &["by"]) {
+            if inner.trim().is_empty() {
                 return Err("egen by() requires variables".to_string());
             }
-            by = Some(content);
-            index += 1;
-            continue;
+            opts.by = Some(inner);
+        } else {
+            return Err(format!("egen option is not implemented: {tok}"));
         }
-        if word.is_empty() {
-            return Err(format!("invalid egen option near: {text}"));
-        }
-        return Err(format!("egen option is not implemented: {word}"));
     }
-    Ok((by, strok))
+    Ok(opts)
+}
+
+fn parse_merge_result_codes(spec: &str) -> Result<Vec<u8>, String> {
+    let mut codes = Vec::new();
+    for tok in spec.split_whitespace() {
+        let code = match tok.to_ascii_lowercase().as_str() {
+            "1" | "master" | "masters" => 1,
+            "2" | "using" | "usings" => 2,
+            "3" | "match" | "matches" | "matched" => 3,
+            "4" | "match_update" | "match_updates" => 4,
+            "5" | "match_conflict" | "match_conflicts" => 5,
+            other => return Err(format!("invalid merge result code '{other}'")),
+        };
+        if !codes.contains(&code) {
+            codes.push(code);
+        }
+    }
+    if codes.is_empty() {
+        return Err("merge assert()/keep() requires at least one result code".to_string());
+    }
+    Ok(codes)
+}
+
+fn coerce_number_to_type(v: f64, target: VariableType) -> Cell {
+    match target {
+        VariableType::Byte => {
+            let r = v.trunc();
+            if (-127.0..=100.0).contains(&r) {
+                Cell::Number(r)
+            } else {
+                Cell::Missing
+            }
+        }
+        VariableType::Int => {
+            let r = v.trunc();
+            if (-32767.0..=32740.0).contains(&r) {
+                Cell::Number(r)
+            } else {
+                Cell::Missing
+            }
+        }
+        VariableType::Long => {
+            let r = v.trunc();
+            if (-2_147_483_647.0..=2_147_483_620.0).contains(&r) {
+                Cell::Number(r)
+            } else {
+                Cell::Missing
+            }
+        }
+        VariableType::Float => {
+            let f = v as f32;
+            if f.is_finite() {
+                Cell::Number(f as f64)
+            } else {
+                Cell::Missing
+            }
+        }
+        VariableType::Double => {
+            if v.is_finite() {
+                Cell::Number(v)
+            } else {
+                Cell::Missing
+            }
+        }
+        _ => Cell::Missing,
+    }
 }
 
 fn parse_foreach_list(text: &str) -> Result<Vec<String>, String> {
@@ -7390,6 +8005,7 @@ global ok yes
             username: "tester".to_string(),
             quiet: true,
             stata_version: StataVersion::V19,
+            allow_gui_noop: false,
         });
         let error = interpreter
             .run_file(&target.join("rec.do"))
@@ -7429,6 +8045,7 @@ global ok yes
             username: "adefebriady".to_string(),
             quiet: true,
             stata_version: StataVersion::V19,
+            allow_gui_noop: false,
         });
         interpreter
             .run_file(&target.join("code/02_cleaning_missings.do"))
@@ -7472,6 +8089,7 @@ global ok yes
             username: "tester".to_string(),
             quiet: true,
             stata_version: StataVersion::V19,
+            allow_gui_noop: false,
         });
         interpreter.dataset = Some(dataset);
         interpreter

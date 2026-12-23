@@ -95,6 +95,17 @@ after the correctness, safety, and initial language/command passes.
   `e(F)`, `e(df_m)`, `e(df_r)`, `e(mss)`, `e(rss)`, `e(rank)`, `e(sample)`),
   and `predict` (`xb` and `, residuals`), plus `e(name)` / `e(sample)` in
   expressions.
+- Implemented Track 1 corpus-driven commands & options: full `merge` options
+  (`keepusing()`, `update`, `replace`, `assert()`, `keep()`, `nolabel`,
+  `nonotes`, `sorted`, `_merge` codes 1–5), expanded `egen` (`rowmin`,
+  `rowmax`, `sd`, `pc`, `rank`, `if`/`in`, `missing`/`prop`/`field`/`track`/
+  `unique` options, Stata-compliant missing handling in `group()`/`tag()`),
+  `expand`, `recast`, `mkdir`, `tempname`, `notes:`, expanded `by`/`bysort`
+  coverage (fixing ascending sort-order check and supporting `count`, `list`,
+  `correlate`, `pwcorr`, `regress`, `tabstat`, `ttest`, `drop`, `keep`,
+  `assert`), common corpus abbreviations, and `--allow-gui-noop` for headless
+  GUI/graph commands; unlocked `01_open_inspect.do`, `simulate_data.do`, and
+  `exercises/solutions/solutions.do` end-to-end.
 - Implemented `_rc` (populated by `capture`), `confirm` (`file`, `new file`,
   `variable`/`numeric variable`/`string variable`), `erase`/`rm`, `append using`
   (`generate()`, `keep()`, `nolabel`, `force`), `collapse` (`mean`, `median`/
@@ -115,13 +126,8 @@ after the correctness, safety, and initial language/command passes.
   references, and statement/block boundaries.
 - **Left-side subscripts and assignments:** support commands such as
   `replace var[i] = ...` and matrix/estimation subscript expressions.
-- **Grouped command coverage:** support `by`/`bysort` for more commands (for
-  example grouped `count`, `list`, and additional `egen` functions) and preserve
-  exact Stata group ordering/missing-value edge cases.
 - **Storage coercion edge cases:** verify rounding, overflow-to-missing, string
   truncation, and type-specific `compress` behavior against Stata.
-- **Additional `egen` functions and options:** implement the remaining commonly
-  used functions and options rather than only the current basic subset.
 
 ### 2. Language and command gaps
 
@@ -129,11 +135,9 @@ after the correctness, safety, and initial language/command passes.
 - **`syntax` command for user-defined programs:** extend `program define`
   beyond `args` to full `[P] syntax` argument/option parsing and `eclass`
   programs (`ereturn`).
-- **Data manipulation commands:** add `merge` `update`/`replace`/`keep()`/`assert()`,
-  and related common workflow commands.
 - **Output/statistics commands:** implement additional estimation commands
-  (`logit`/`probit`, `notes`, etc.) or explicitly reject their unsupported
-  options.
+  (`logit`/`probit`, `areg`, `test`/`lincom`, weighted `regress`) or explicitly
+  reject their unsupported options.
 - **Control-flow completeness:** support `return`, `exit` variants, and any
   remaining loop/program control-flow semantics.
 
