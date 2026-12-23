@@ -608,6 +608,24 @@ impl Parser {
                         if !matches!(self.next(), Some(Token::RParen)) {
                             return Err(format!("expected ')' after {class}(name"));
                         }
+                        if (class == 'e' || class == 'r')
+                            && matches!(self.peek(), Some(Token::LBracket))
+                        {
+                            self.next();
+                            let row = self.parse_expr(0)?;
+                            if !matches!(self.next(), Some(Token::Comma)) {
+                                return Err(format!("expected ',' in {class}({result_name})[r, c]"));
+                            }
+                            let col = self.parse_expr(0)?;
+                            if !matches!(self.next(), Some(Token::RBracket)) {
+                                return Err(format!("expected ']' in {class}({result_name})[r, c]"));
+                            }
+                            return Ok(Expr::MatrixIndex {
+                                name: format!("{class}({result_name})"),
+                                row: Box::new(row),
+                                col: Box::new(col),
+                            });
+                        }
                         return Ok(Expr::StoredResult {
                             class,
                             name: result_name,

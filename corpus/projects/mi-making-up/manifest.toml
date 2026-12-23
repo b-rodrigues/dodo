@@ -1,0 +1,331 @@
+[project]
+id = "mi-making-up"
+source = "github"
+repository = "https://github.com/tpmorris/MI-making-up"
+commit = "2431a35415f92bdb5b8fbebc0e563820a714b70c"
+license = "MIT"
+
+[summary]
+file_count = 16
+total_bytes = 10473385
+do_files = 1
+dta_files = 4
+smcl_files = 0
+markup_do_files = 1
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = ".DS_Store"
+size = 6148
+sha256 = "6013cfadb326d0568388211ece40db0ccf6031e9122794fbc22e60ede822d315"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1067
+sha256 = "3ed02bc88a477bf4b45cddb1ca778e9b71384df58270217b159027071f4b9f4e"
+kind = "file"
+
+[[files]]
+path = "R/MI-not-making-up-data-sim.R"
+size = 5990
+sha256 = "3c3482f5a7b1aa27aaed9507c4d1fa18b0bb62af63ca1fd5e0df756ad6d4f4a5"
+kind = "file"
+
+[[files]]
+path = "R/estimates.rds"
+size = 4780380
+sha256 = "4d33a362cc5619acd59c3bcd907ec775abdcff89df3f2dcb4426d647faa2b831"
+kind = "file"
+
+[[files]]
+path = "R/perf_final.rds"
+size = 1025
+sha256 = "8153174e0355c9ea841a8f5455911323f3fc259e88fa394eb46972ec867b42e5"
+kind = "file"
+
+[[files]]
+path = "R/performance.pdf"
+size = 16172
+sha256 = "a6ef323765b374efce3492fba3984c8342bed5818b0dd1baf08a589845385a9b"
+kind = "file"
+
+[[files]]
+path = "R/performance.png"
+size = 139021
+sha256 = "c52989682dcff7aab6944d61561e6c056ea6701b267bd88c99bbfd9c6264e62b"
+kind = "file"
+
+[[files]]
+path = "R/session-info.txt"
+size = 7445
+sha256 = "54b645791da74110137b01e7c93ea4210cc855ff25072b4330e67f6147efc793"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1502
+sha256 = "f87d8333b6eec661642c7b2eb086467d857029ca8eeabb76fa083b10cbb54ae6"
+kind = "file"
+
+[[files]]
+path = "Stata/MI-not-making-up-data-sim.do"
+size = 4149
+sha256 = "ef57eababe70bbd1740cb7ca962019073ffe02a6027266b2f99f1c92c20c8f9f"
+kind = "smcl_template"
+
+[[files]]
+path = "Stata/estimates.dta"
+size = 175035
+sha256 = "5a9a08abe15bc4e1066d5f90e64dca1185f2d707af8994efa0d562702e16830b"
+kind = "dataset"
+
+[[files]]
+path = "Stata/perf_fmi.dta"
+size = 10200
+sha256 = "8e2bf6e09ca2a0b724996ebd27590fd35f1486d689b3597b3ce06f8b6d23c8b9"
+kind = "dataset"
+
+[[files]]
+path = "Stata/perf_relprec.dta"
+size = 10206
+sha256 = "a63127595301c9e5531af5b18ffde610478bdbd1ecd1a1e837a4da7b5b0cf8e7"
+kind = "dataset"
+
+[[files]]
+path = "Stata/performance.pdf"
+size = 21083
+sha256 = "8da787e297a1dcc97ff0c4693e3efb9172770e3859d2e99efba7acb1bc3fefcb"
+kind = "file"
+
+[[files]]
+path = "Stata/performance.png"
+size = 90207
+sha256 = "db9b879dfaf9e6bf45612454b4f1e03f95099f8e24ac32e5c68563976468d8fd"
+kind = "file"
+
+[[files]]
+path = "Stata/sim_data.dta"
+size = 5203755
+sha256 = "67b70e0278feebc8c649957ee3a876636389ca0d3420d5bf89d727fa8806afc7"
+kind = "dataset"
+
+[[datasets]]
+path = "Stata/estimates.dta"
+sha256 = "5a9a08abe15bc4e1066d5f90e64dca1185f2d707af8994efa0d562702e16830b"
+size = 175035
+release = "118"
+observations = 4800
+dataset_label = "Estimates dataset from simulation study to see whether multiple imputation is ma"
+
+[[datasets.variables]]
+name = "rep_id"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "method"
+type = "str4"
+format = "%9s"
+
+[[datasets.variables]]
+name = "nimps"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "target"
+type = "str3"
+format = "%9s"
+
+[[datasets.variables]]
+name = "est"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "se"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "df"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "rvi"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "fmi"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "true"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "Stata/perf_fmi.dta"
+sha256 = "8e2bf6e09ca2a0b724996ebd27590fd35f1486d689b3597b3ce06f8b6d23c8b9"
+size = 10200
+release = "118"
+observations = 2
+dataset_label = "Estimates dataset from simulation study to see whether multiple imputation is ma"
+
+[[datasets.variables]]
+name = "perfmeasnum"
+type = "float"
+format = "%40.0g"
+label = "Performance measure"
+value_label = "perfmeasnum"
+
+[[datasets.variables]]
+name = "target"
+type = "str3"
+format = "%9s"
+
+[[datasets.variables]]
+name = "fmi0"
+type = "float"
+format = "%9.0g"
+label = "0"
+
+[[datasets.variables]]
+name = "fmi0_mcse"
+type = "float"
+format = "%9.0g"
+label = "0 (MCse)"
+
+[[datasets.variables]]
+name = "fmi5"
+type = "float"
+format = "%9.0g"
+label = "5"
+
+[[datasets.variables]]
+name = "fmi5_mcse"
+type = "float"
+format = "%9.0g"
+label = "5 (MCse)"
+
+[[datasets.variables]]
+name = "fmi100"
+type = "float"
+format = "%9.0g"
+label = "100"
+
+[[datasets.variables]]
+name = "fmi100_mcse"
+type = "float"
+format = "%9.0g"
+label = "100 (MCse)"
+
+[[datasets.variables]]
+name = "perfmeascode"
+type = "str9"
+format = "%9s"
+label = "Performance measure"
+
+[[datasets]]
+path = "Stata/perf_relprec.dta"
+sha256 = "a63127595301c9e5531af5b18ffde610478bdbd1ecd1a1e837a4da7b5b0cf8e7"
+size = 10206
+release = "118"
+observations = 2
+dataset_label = "Estimates dataset from simulation study to see whether multiple imputation is ma"
+
+[[datasets.variables]]
+name = "perfmeasnum"
+type = "float"
+format = "%40.0g"
+label = "Performance measure"
+value_label = "perfmeasnum"
+
+[[datasets.variables]]
+name = "target"
+type = "str3"
+format = "%9s"
+
+[[datasets.variables]]
+name = "est0"
+type = "float"
+format = "%9.0g"
+label = "0"
+
+[[datasets.variables]]
+name = "est0_mcse"
+type = "float"
+format = "%9.0g"
+label = "0 (MCse)"
+
+[[datasets.variables]]
+name = "est5"
+type = "float"
+format = "%9.0g"
+label = "5"
+
+[[datasets.variables]]
+name = "est5_mcse"
+type = "float"
+format = "%9.0g"
+label = "5 (MCse)"
+
+[[datasets.variables]]
+name = "est100"
+type = "float"
+format = "%9.0g"
+label = "100"
+
+[[datasets.variables]]
+name = "est100_mcse"
+type = "float"
+format = "%9.0g"
+label = "100 (MCse)"
+
+[[datasets.variables]]
+name = "perfmeascode"
+type = "str12"
+format = "%12s"
+label = "Performance measure"
+
+[[datasets]]
+path = "Stata/sim_data.dta"
+sha256 = "67b70e0278feebc8c649957ee3a876636389ca0d3420d5bf89d727fa8806afc7"
+size = 5203755
+release = "118"
+observations = 400000
+
+[[datasets.variables]]
+name = "rep_id"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "z"
+type = "byte"
+format = "%8.0g"
+
+[[scripts]]
+path = "Stata/MI-not-making-up-data-sim.do"
+kind = "smcl_template"
+sha256 = "ef57eababe70bbd1740cb7ca962019073ffe02a6027266b2f99f1c92c20c8f9f"

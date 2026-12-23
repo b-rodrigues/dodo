@@ -4,6 +4,7 @@ mod expression;
 mod interpreter;
 mod lexer;
 mod matrix;
+mod mi;
 mod pkg;
 mod regression;
 
