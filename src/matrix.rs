@@ -34,10 +34,14 @@ impl StataMatrix {
     }
 
     pub fn filled(rows: usize, cols: usize, val: f64) -> Self {
+        Self::new(rows, cols, vec![val; rows * cols])
+    }
+
+    pub fn new(rows: usize, cols: usize, data: Vec<f64>) -> Self {
         Self {
             rows,
             cols,
-            data: vec![val; rows * cols],
+            data,
             row_names: (1..=rows).map(|i| format!("r{i}")).collect(),
             row_eqs: vec!["_".to_string(); rows],
             col_names: (1..=cols).map(|j| format!("c{j}")).collect(),

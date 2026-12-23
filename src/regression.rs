@@ -772,6 +772,426 @@ pub fn fit_xtreg_fe(
     fit_areg_inner(dataset, depvar, rhs_tokens, panel_var, mask, eff_vce, true)
 }
 
+/// Random-effects GLS panel regression (`xtreg ..., re`) following Stata's default
+/// Swamy-Arora / Baltagi-Chang variance component estimator.
+pub fn fit_xtreg_re(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    panel_var: &str,
+    mask: &[bool],
+    vce: VceMode,
+) -> Result<FittedRegression, String> {
+    let eff_vce = match vce {
+        VceMode::Robust => VceMode::Cluster(panel_var.to_string()),
+        other => other,
+    };
+    let depvar_col = dataset.column_index(depvar)?;
+    let depvar_name = dataset.variables[depvar_col].name.clone();
+    let panel_col = dataset.column_index(panel_var)?;
+    let cluster_col = match &eff_vce {
+        VceMode::Cluster(name) => Some(dataset.column_index(name)?),
+        _ => None,
+    };
+    let sel_rows: Vec<usize> = mask
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &s)| if s { Some(i) } else { None })
+        .collect();
+    let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &sel_rows)?;
+    let k = terms.len();
+
+    let mut sample_mask = vec![false; dataset.row_count()];
+    let mut est_rows: Vec<usize> = Vec::new();
+    let mut y_raw: Vec<f64> = Vec::new();
+    let mut x_raw: Vec<Vec<f64>> = Vec::new();
+    let mut g_keys: Vec<String> = Vec::new();
+    for (r, &sel) in mask.iter().enumerate() {
+        if !sel {
+            continue;
+        }
+        let cells = &dataset.rows[r];
+        let Some(yv) = cells[depvar_col].as_number() else {
+            continue;
+        };
+        if cells[panel_col].is_missing() {
+            continue;
+        }
+        if let Some(ccol) = cluster_col {
+            if cells[ccol].is_missing() {
+                continue;
+            }
+        }
+        let mut xrow = Vec::with_capacity(k);
+        let mut ok = true;
+        for term in &terms {
+            if let Some(xv) = term.eval(cells) {
+                xrow.push(xv);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        sample_mask[r] = true;
+        est_rows.push(r);
+        y_raw.push(yv);
+        x_raw.push(xrow);
+        g_keys.push(cell_key_string(&cells[panel_col]));
+    }
+    let n = est_rows.len();
+    let p = k + 1;
+    if n <= p {
+        return Err("insufficient observations for xtreg, re".to_string());
+    }
+
+    // Group observations by panel
+    let mut panel_map: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut panel_order: Vec<String> = Vec::new();
+    for (i, gk) in g_keys.iter().enumerate() {
+        if !panel_map.contains_key(gk) {
+            panel_order.push(gk.clone());
+        }
+        panel_map.entry(gk.clone()).or_default().push(i);
+    }
+    let n_g = panel_order.len();
+
+    // Panel means
+    let mut y_bar_g: HashMap<String, f64> = HashMap::with_capacity(n_g);
+    let mut x_bar_g: HashMap<String, Vec<f64>> = HashMap::with_capacity(n_g);
+    let mut t_g: HashMap<String, usize> = HashMap::with_capacity(n_g);
+    let mut sum_inv_t = 0.0;
+    for gk in &panel_order {
+        let idxs = &panel_map[gk];
+        let ti = idxs.len();
+        t_g.insert(gk.clone(), ti);
+        sum_inv_t += 1.0 / (ti as f64);
+        let mut sy = 0.0;
+        let mut sx = vec![0.0; k];
+        for &i in idxs {
+            sy += y_raw[i];
+            for j in 0..k {
+                sx[j] += x_raw[i][j];
+            }
+        }
+        y_bar_g.insert(gk.clone(), sy / (ti as f64));
+        for v in &mut sx {
+            *v /= ti as f64;
+        }
+        x_bar_g.insert(gk.clone(), sx);
+    }
+    let t_bar_h = (n_g as f64) / sum_inv_t;
+
+    // 1. Within (FE) regression -> sigma_e^2
+    let mut y_dm = vec![0.0; n];
+    let mut x_dm = vec![vec![0.0; k]; n];
+    for i in 0..n {
+        let gk = &g_keys[i];
+        y_dm[i] = y_raw[i] - y_bar_g[gk];
+        let xb = &x_bar_g[gk];
+        for j in 0..k {
+            x_dm[i][j] = x_raw[i][j] - xb[j];
+        }
+    }
+    let (beta_w, _, rank_w) = solve_ols_qr(x_dm.clone(), y_dm.clone());
+    let mut rss_w = 0.0;
+    for i in 0..n {
+        let yhat: f64 = (0..k).map(|j| x_dm[i][j] * beta_w[j]).sum();
+        let e = y_dm[i] - yhat;
+        rss_w += e * e;
+    }
+    let df_w = n.saturating_sub(n_g + rank_w).max(1) as f64;
+    let sigma_e2 = rss_w / df_w;
+
+    // 2. Between regression on group means -> sigma_b^2
+    let mut y_b = Vec::with_capacity(n_g);
+    let mut x_b = Vec::with_capacity(n_g);
+    for gk in &panel_order {
+        y_b.push(y_bar_g[gk]);
+        let mut row = x_bar_g[gk].clone();
+        row.push(1.0);
+        x_b.push(row);
+    }
+    let (beta_b, _, rank_b) = solve_ols_qr(x_b.clone(), y_b.clone());
+    let mut rss_b = 0.0;
+    for i in 0..n_g {
+        let yhat: f64 = (0..p).map(|j| x_b[i][j] * beta_b[j]).sum();
+        let e = y_b[i] - yhat;
+        rss_b += e * e;
+    }
+    let df_b = n_g.saturating_sub(rank_b).max(1) as f64;
+    let sigma_b2 = rss_b / df_b;
+    let sigma_u2 = (sigma_b2 - sigma_e2 / t_bar_h).max(0.0);
+
+    // 3. Quasi-demeaning transform (GLS)
+    let mut y_gls = vec![0.0; n];
+    let mut x_gls = vec![vec![0.0; p]; n];
+    for i in 0..n {
+        let gk = &g_keys[i];
+        let ti = t_g[gk] as f64;
+        let denom = ti * sigma_u2 + sigma_e2;
+        let theta = if denom > 0.0 {
+            1.0 - (sigma_e2 / denom).sqrt()
+        } else {
+            0.0
+        };
+        y_gls[i] = y_raw[i] - theta * y_bar_g[gk];
+        let xb = &x_bar_g[gk];
+        for j in 0..k {
+            x_gls[i][j] = x_raw[i][j] - theta * xb[j];
+        }
+        x_gls[i][k] = 1.0 - theta;
+    }
+
+    let (coefs, r_mat, rank) = solve_ols_qr(x_gls.clone(), y_gls.clone());
+    let mut resids_gls = vec![0.0; n];
+    let mut rss_gls = 0.0;
+    for i in 0..n {
+        let yhat: f64 = (0..p).map(|j| x_gls[i][j] * coefs[j]).sum();
+        let e = y_gls[i] - yhat;
+        resids_gls[i] = e;
+        rss_gls += e * e;
+    }
+
+    let (vcov, n_clust) = match &eff_vce {
+        VceMode::Ols | VceMode::Oim => {
+            let s2_gls = rss_gls / (n.saturating_sub(rank).max(1) as f64);
+            let xtx_inv = compute_xtx_inv(&r_mat, p);
+            (scale_matrix(&xtx_inv, s2_gls), None)
+        }
+        VceMode::Robust => {
+            let scale = (n as f64) / (n.saturating_sub(rank).max(1) as f64);
+            let mut meat = vec![vec![0.0; p]; p];
+            for i in 0..n {
+                let e2 = resids_gls[i] * resids_gls[i];
+                for j in 0..p {
+                    for l in 0..p {
+                        meat[j][l] += e2 * x_gls[i][j] * x_gls[i][l];
+                    }
+                }
+            }
+            let bread = compute_xtx_inv(&r_mat, p);
+            (sandwich_matrix(&bread, &meat, scale), None)
+        }
+        VceMode::Cluster(_) => {
+            let ccol = cluster_col.unwrap();
+            let mut cluster_scores: HashMap<String, Vec<f64>> = HashMap::new();
+            for (i, &row_idx) in est_rows.iter().enumerate() {
+                let ckey = cell_key_string(&dataset.rows[row_idx][ccol]);
+                let score = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; p]);
+                for j in 0..p {
+                    score[j] += resids_gls[i] * x_gls[i][j];
+                }
+            }
+            let g = cluster_scores.len();
+            if g < 2 {
+                return Err("vce(cluster) requires at least 2 clusters".to_string());
+            }
+            let mut meat = vec![vec![0.0; p]; p];
+            for u in cluster_scores.values() {
+                for j in 0..p {
+                    for l in 0..p {
+                        meat[j][l] += u[j] * u[l];
+                    }
+                }
+            }
+            let scale = (g as f64) / ((g - 1) as f64);
+            let bread = compute_xtx_inv(&r_mat, p);
+            (sandwich_matrix(&bread, &meat, scale), Some(g))
+        }
+    };
+    let ses = diag_sqrt(&vcov);
+
+    // Compute R2 within, between, overall (squared correlation)
+    let corr_sq = |a: &[f64], b: &[f64]| -> f64 {
+        let m = a.len() as f64;
+        if m < 2.0 {
+            return 0.0;
+        }
+        let ma = a.iter().sum::<f64>() / m;
+        let mb = b.iter().sum::<f64>() / m;
+        let mut sxy = 0.0;
+        let mut sxx = 0.0;
+        let mut syy = 0.0;
+        for i in 0..a.len() {
+            let da = a[i] - ma;
+            let db = b[i] - mb;
+            sxy += da * db;
+            sxx += da * da;
+            syy += db * db;
+        }
+        if sxx > 0.0 && syy > 0.0 {
+            (sxy * sxy) / (sxx * syy)
+        } else {
+            0.0
+        }
+    };
+    let xb_all: Vec<f64> = (0..n)
+        .map(|i| (0..k).map(|j| x_raw[i][j] * coefs[j]).sum::<f64>() + coefs[k])
+        .collect();
+    let xb_dm: Vec<f64> = (0..n)
+        .map(|i| (0..k).map(|j| x_dm[i][j] * coefs[j]).sum::<f64>())
+        .collect();
+    let xb_grp: Vec<f64> = panel_order
+        .iter()
+        .map(|gk| {
+            let xb = &x_bar_g[gk];
+            (0..k).map(|j| xb[j] * coefs[j]).sum::<f64>() + coefs[k]
+        })
+        .collect();
+    let r2_w = corr_sq(&xb_dm, &y_dm);
+    let r2_b = corr_sq(&xb_grp, &y_b);
+    let r2_o = corr_sq(&xb_all, &y_raw);
+
+    let df_m = rank.saturating_sub(1);
+    let chi2 = if df_m > 0 {
+        let mut r_ident: Vec<Vec<f64>> = Vec::new();
+        for i in 0..k {
+            if vcov[i][i] > 1e-30 {
+                let mut row = vec![0.0; p];
+                row[i] = 1.0;
+                r_ident.push(row);
+            }
+        }
+        let q_zero = vec![0.0; r_ident.len()];
+        if !r_ident.is_empty() {
+            wald_stat(&coefs, &vcov, &r_ident, &q_zero).ok()
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let sigma_u = sigma_u2.sqrt();
+    let sigma_e = sigma_e2.sqrt();
+    let rho = if sigma_u2 + sigma_e2 > 0.0 {
+        sigma_u2 / (sigma_u2 + sigma_e2)
+    } else {
+        0.0
+    };
+    let mut extra_e = HashMap::new();
+    extra_e.insert("N_g".to_string(), Cell::Number(n_g as f64));
+    extra_e.insert("sigma_u".to_string(), Cell::Number(sigma_u));
+    extra_e.insert("sigma_e".to_string(), Cell::Number(sigma_e));
+    extra_e.insert("rho".to_string(), Cell::Number(rho));
+    extra_e.insert("r2_w".to_string(), Cell::Number(r2_w));
+    extra_e.insert("r2_b".to_string(), Cell::Number(r2_b));
+    extra_e.insert("r2_o".to_string(), Cell::Number(r2_o));
+    if let Some(c2) = chi2 {
+        extra_e.insert("chi2".to_string(), Cell::Number(c2));
+    }
+
+    Ok(FittedRegression {
+        kind: ModelKind::Ols,
+        depvar_col,
+        depvar_name,
+        term_names,
+        terms,
+        coefs,
+        ses,
+        vcov,
+        noconstant: false,
+        sample_mask,
+        n_obs: n,
+        df_m,
+        df_r: n.saturating_sub(rank),
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: rss_gls,
+        r2: r2_o,
+        r2_a: r2_o,
+        rmse: sigma_e,
+        f_stat: None,
+        ll: None,
+        ll_0: None,
+        chi2,
+        r2_p: None,
+        rank,
+        vce: eff_vce,
+        n_clust,
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
+        extra_e,
+    })
+}
+
+/// Jacobi eigendecomposition of a symmetric `p x p` matrix.
+/// Returns `(eigenvalues, eigenvectors_as_columns)` sorted in descending eigenvalue order.
+#[allow(clippy::needless_range_loop)]
+pub fn jacobi_eigen_symmetric(a_in: &[Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
+    let p = a_in.len();
+    let mut a = a_in.to_vec();
+    let mut v = vec![vec![0.0; p]; p];
+    for (i, row) in v.iter_mut().enumerate().take(p) {
+        row[i] = 1.0;
+    }
+    for _ in 0..100 * p.max(1) * p.max(1) {
+        let mut max_off = 0.0;
+        let mut ip = 0;
+        let mut iq = 0;
+        for i in 0..p {
+            for j in (i + 1)..p {
+                let val = a[i][j].abs();
+                if val > max_off {
+                    max_off = val;
+                    ip = i;
+                    iq = j;
+                }
+            }
+        }
+        if max_off < 1e-14 {
+            break;
+        }
+        let app = a[ip][ip];
+        let aqq = a[iq][iq];
+        let apq = a[ip][iq];
+        let tau = (aqq - app) / (2.0 * apq);
+        let t = if tau >= 0.0 {
+            1.0 / (tau + (1.0 + tau * tau).sqrt())
+        } else {
+            -1.0 / (-tau + (1.0 + tau * tau).sqrt())
+        };
+        let c = 1.0 / (1.0 + t * t).sqrt();
+        let s = t * c;
+        for k in 0..p {
+            if k != ip && k != iq {
+                let akp = a[k][ip];
+                let akq = a[k][iq];
+                a[k][ip] = c * akp - s * akq;
+                a[ip][k] = a[k][ip];
+                a[k][iq] = s * akp + c * akq;
+                a[iq][k] = a[k][iq];
+            }
+        }
+        a[ip][ip] = app - t * apq;
+        a[iq][iq] = aqq + t * apq;
+        a[ip][iq] = 0.0;
+        a[iq][ip] = 0.0;
+        for row in v.iter_mut().take(p) {
+            let vip = row[ip];
+            let viq = row[iq];
+            row[ip] = c * vip - s * viq;
+            row[iq] = s * vip + c * viq;
+        }
+    }
+    let mut order: Vec<usize> = (0..p).collect();
+    order.sort_by(|&i, &j| a[j][j].total_cmp(&a[i][i]));
+    let evals: Vec<f64> = order.iter().map(|&i| a[i][i]).collect();
+    let mut evecs = vec![vec![0.0; p]; p];
+    for (col_new, &col_old) in order.iter().enumerate() {
+        for r in 0..p {
+            evecs[r][col_new] = v[r][col_old];
+        }
+    }
+    (evals, evecs)
+}
+
 fn fit_areg_inner(
     dataset: &Dataset,
     depvar: &str,
@@ -2162,7 +2582,7 @@ fn format_interaction_name(parts: &[(&str, &DesignTerm)]) -> String {
 /// Householder QR least-squares solver for `min ||A b - y||_2` with
 /// left-to-right rank tracking so linearly dependent columns are omitted
 /// cleanly without corrupting subsequent columns.
-fn solve_ols_qr(a: Vec<Vec<f64>>, mut y: Vec<f64>) -> (Vec<f64>, Vec<Vec<f64>>, usize) {
+pub fn solve_ols_qr(a: Vec<Vec<f64>>, mut y: Vec<f64>) -> (Vec<f64>, Vec<Vec<f64>>, usize) {
     let n = a.len();
     let p = a[0].len();
 
