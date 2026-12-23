@@ -62,4 +62,39 @@ test_that("bertrand-mullainathan-replication 01_clean -> 02_table1 -> 03_table4 
   ), check_pr)
   res_pr <- run_dodo(check_pr, workdir = workdir)
   expect_identical(res_pr$status, 0L, info = res_pr$output)
+
+  # Cross-check ALL 7 Table 1 and 2 Table 4 regressions against real Stata ground truth in output/capstone.log
+  table1_txt <- paste(readLines(file.path(workdir, "out", "Table_1.docx"), warn = FALSE), collapse = "\n")
+  table4_txt <- paste(readLines(file.path(workdir, "out", "Table_4.docx"), warn = FALSE), collapse = "\n")
+
+  # Real Stata capstone.log Table 1 values (coef, robust SE, intercept, robust SE, N)
+  t1_expected <- list(
+    all          = c("-0.0320", "(0.0078)", "0.0965", "(0.0060)", "N = 4870"),
+    Chicago      = c("-0.0266", "(0.0096)", "0.0806", "(0.0074)", "N = 2704"),
+    Boston       = c("-0.0388", "(0.0127)", "0.1163", "(0.0097)", "N = 2166"),
+    Female       = c("-0.0326", "(0.0090)", "0.0989", "(0.0069)", "N = 3746"),
+    Female_admin = c("-0.0391", "(0.0107)", "0.1046", "(0.0083)", "N = 2717"),
+    Female_sales = c("-0.0154", "(0.0166)", "0.0837", "(0.0124)", "N = 1029"),
+    Male         = c("-0.0304", "(0.0155)", "0.0887", "(0.0119)", "N = 1124")
+  )
+  for (nm in names(t1_expected)) {
+    for (needle in t1_expected[[nm]]) {
+      expect_true(
+        grepl(needle, table1_txt, fixed = TRUE),
+        info = sprintf("Table 1 (%s) missing Stata capstone.log value: %s", nm, needle)
+      )
+    }
+  }
+
+  # Real Stata capstone.log Table 4 values (White_names & African_American_names)
+  for (needle in c(
+    "N = 2435",
+    "0.0229", "(0.0120)", "0.0850", "(0.0080)",
+    "0.0052", "(0.0100)", "0.0619", "(0.0069)"
+  )) {
+    expect_true(
+      grepl(needle, table4_txt, fixed = TRUE),
+      info = sprintf("Table 4 missing Stata capstone.log value: %s", needle)
+    )
+  }
 })
