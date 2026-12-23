@@ -148,3 +148,74 @@ test_that("simulate runs Monte Carlo program and produces calibrated sampling di
   expect_equal(get_val("MEAN_SE"), 0.10, tolerance = 0.015)
   expect_equal(get_val("SD_B"), get_val("MEAN_SE"), tolerance = 0.03)
 })
+
+test_that("stataguide-accounting Ch5 bootstrap scripts run 100% unmodified", {
+  root <- repo_root()
+  ch5_dir <- file.path(root, "corpus", "projects", "stataguide-accounting", "files", "Ch5 code")
+  s3 <- file.path(ch5_dir, "ch5_sim_example3_boot.do")
+  s4 <- file.path(ch5_dir, "ch5_sim_example4_boot_cluster.do")
+
+  r3 <- run_dodo(s3, workdir = ch5_dir, quiet = FALSE)
+  expect_identical(r3$status, 0L, info = paste(r3$output, collapse = "\n"))
+  out3 <- paste(r3$output, collapse = "\n")
+  expect_true(grepl("Bootstrap results \\(N = 1000, Replications = 1000\\)", out3))
+
+  r4 <- run_dodo(s4, workdir = ch5_dir, quiet = FALSE)
+  expect_identical(r4$status, 0L, info = paste(r4$output, collapse = "\n"))
+  out4 <- paste(r4$output, collapse = "\n")
+  expect_true(grepl("Bootstrap results \\(N = 1000, Replications = 1000\\)", out4))
+})
+
+test_that("MI-making-up frame + MI simulation pipeline matches real Stata estimates.dta schema", {
+  root <- repo_root()
+  sim_dta <- file.path(root, "corpus", "projects", "mi-making-up", "files", "Stata", "sim_data.dta")
+  est_dta <- file.path(root, "corpus", "projects", "mi-making-up", "files", "Stata", "estimates.dta")
+  skip_if_not(file.exists(sim_dta) && file.exists(est_dta))
+
+  tmp <- tempfile("dodo-mi-frames-")
+  dir.create(tmp, recursive = TRUE)
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+  s <- file.path(tmp, "mi_frames.do")
+  writeLines(c(
+    'clear',
+    'set seed 1',
+    'frame create estimates int(rep_id) str4(method) int(nimps) str3(target) float(est se df rvi fmi)',
+    'forval i = 1/3 {',
+    sprintf('    use "%s" if rep_id==`i\', clear', sim_dta),
+    '    expand 2, gen(miss)',
+    '    replace y = . if miss',
+    '    replace x = . if miss',
+    '    sort rep_id miss id',
+    '    regress y x',
+    '    frame post estimates (`i\') ("Full") (0) ("x") (_b[x]) (_se[x]) (`e(df_r)\') (0) (0)',
+    '    regress y x z',
+    '    frame post estimates (`i\') ("Full") (0) ("z") (_b[z]) (_se[z]) (`e(df_r)\') (0) (0)',
+    '    mi set wide',
+    '    mi register imputed y x',
+    '    mi impute monotone (regress) y x = i.z, add(10)',
+    '    mi estimate, post nimp(5): regress y x',
+    '    frame post estimates (`i\') ("MI") (5) ("x") (_b[x]) (_se[x]) (e(df_mi)[1,1]) (e(rvi_mi)[1,1]) (e(fmi_mi)[1,1])',
+    '    mi estimate, post nimp(5): regress y x z',
+    '    frame post estimates (`i\') ("MI") (5) ("z") (_b[z]) (_se[z]) (e(df_mi)[1,2]) (e(rvi_mi)[1,2]) (e(fmi_mi)[1,2])',
+    '}',
+    'frame change estimates',
+    'gen float true = .5 if target == "x"',
+    'replace true = 0 if target == "z"',
+    'save "dodo_estimates.dta", replace'
+  ), s)
+
+  res <- run_dodo(s, workdir = tmp, quiet = FALSE)
+  expect_identical(res$status, 0L, info = paste(res$output, collapse = "\n"))
+
+  dodo_est <- haven::read_dta(file.path(tmp, "dodo_estimates.dta"))
+  stata_est <- haven::read_dta(est_dta)
+  # Exact column names match real Stata estimates.dta
+  expect_identical(names(dodo_est), names(stata_est))
+  expect_equal(nrow(dodo_est), 12L)
+  # Full-data estimates on reps 1..3 must match real Stata estimates.dta exactly!
+  dodo_full <- dodo_est[dodo_est$method == "Full", ]
+  stata_full <- stata_est[stata_est$rep_id %in% 1:3 & stata_est$method == "Full", ]
+  expect_equal(as.numeric(dodo_full$est), as.numeric(stata_full$est), tolerance = 1e-6)
+  expect_equal(as.numeric(dodo_full$se), as.numeric(stata_full$se), tolerance = 1e-6)
+  expect_equal(as.numeric(dodo_full$df), as.numeric(stata_full$df), tolerance = 1e-6)
+})

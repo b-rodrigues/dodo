@@ -19,8 +19,8 @@ use crate::mi::{
 use crate::regression::{
     chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, f_sf, fit_areg, fit_binary_mle,
     fit_ivregress_2sls, fit_mlogit_mle, fit_ologit_mle, fit_ols, fit_poisson_mle, fit_qreg,
-    fit_rreg, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided, FittedRegression,
-    ModelKind, VceMode, WeightKind, WeightSpec,
+    fit_rreg, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided, t_two_sided_p,
+    FittedRegression, ModelKind, VceMode, WeightKind, WeightSpec,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -659,7 +659,8 @@ impl Interpreter {
             }
             "use" => {
                 let (main, options) = split_comma(rest);
-                let raw_path = strip_quotes(main.trim());
+                let (path_part, qualifiers) = split_qualifiers(main)?;
+                let raw_path = strip_quotes(path_part.trim());
                 if raw_path.is_empty() {
                     return Err("use requires a filename".to_string());
                 }
@@ -678,7 +679,17 @@ impl Interpreter {
                 if path.extension().is_none() {
                     path.set_extension("dta");
                 }
-                let dataset = Dataset::from_dta(&path)?;
+                let mut dataset = Dataset::from_dta(&path)?;
+                if qualifiers.condition.is_some() || qualifiers.in_range.is_some() {
+                    let mask = self.selected_mask(&dataset, &qualifiers)?;
+                    let filtered: Vec<Vec<Cell>> = dataset
+                        .rows
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(i, r)| if mask[i] { Some(r) } else { None })
+                        .collect();
+                    dataset.rows = filtered;
+                }
                 if !quiet {
                     println!("({} observations, {} variables)", dataset.row_count(), dataset.variables.len());
                 }
@@ -932,6 +943,10 @@ impl Interpreter {
             }
             "simulate:" | "simul:" => {
                 self.exec_simulate(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bsample" => {
+                self.exec_bsample(rest)?;
                 Ok(Flow::Normal)
             }
             "ivregress" => {
@@ -3333,15 +3348,15 @@ impl Interpreter {
     }
 
     fn define_scalar(&mut self, assignment: &str) -> Result<(), String> {
-        let (name, after_name) = split_word(assignment);
+        let trimmed = assignment.trim();
+        let Some(eq_pos) = trimmed.find('=') else {
+            return Err(format!("scalar '{trimmed}' requires '='"));
+        };
+        let name = trimmed[..eq_pos].trim();
         if name.is_empty() {
             return Err("scalar requires a name".to_string());
         }
-        let expr = after_name
-            .trim_start()
-            .strip_prefix('=')
-            .ok_or_else(|| format!("scalar '{name}' requires '='"))?
-            .trim();
+        let expr = trimmed[eq_pos + 1..].trim();
         let env = self.scalar_env();
         let val = evaluate(expr, &env)?;
         self.scalars.insert(name.to_string(), val);
@@ -3590,33 +3605,29 @@ impl Interpreter {
             return Ok(());
         }
 
-        let dataset = self
+        let mut dataset = self
             .dataset
-            .as_ref()
+            .take()
             .ok_or_else(|| "no data in memory".to_string())?;
-        let column = dataset.column_index(&variable)?;
-        let storage_type = dataset.variables[column].storage_type;
-        let mask = self.selected_mask(dataset, &qualifiers)?;
-        let row_count = dataset.row_count();
-        let mut replacements = Vec::with_capacity(row_count);
-
-        for (row, &should_replace) in mask.iter().enumerate() {
-            if should_replace {
-                let env = self.row_env(dataset, row);
-                replacements.push(Some(evaluate(&expression, &env)?));
-            } else {
-                replacements.push(None);
+        let res = (|| -> Result<(), String> {
+            let column = dataset.column_index(&variable)?;
+            let storage_type = dataset.variables[column].storage_type;
+            let mask = self.selected_mask(&dataset, &qualifiers)?;
+            // Stata evaluates `replace` sequentially observation-by-observation
+            // so recursive lag/carry-forward expressions like `replace x = x[_n-1] if year > 1`
+            // observe the updated values from earlier rows.
+            for (row, &should_replace) in mask.iter().enumerate() {
+                if should_replace {
+                    let env = self.row_env(&dataset, row);
+                    let value = evaluate(&expression, &env)?;
+                    dataset.rows[row][column] =
+                        crate::dataset::coerce_cell(value, storage_type);
+                }
             }
-        }
-
-        let dataset = self.dataset.as_mut().unwrap();
-        for (row, replacement) in replacements.into_iter().enumerate() {
-            if let Some(value) = replacement {
-                dataset.rows[row][column] =
-                    crate::dataset::coerce_cell(value, storage_type);
-            }
-        }
-        Ok(())
+            Ok(())
+        })();
+        self.dataset = Some(dataset);
+        res
     }
 
     fn exec_by(&mut self, rest: &str, sort: bool, quiet: bool) -> Result<(), String> {
@@ -6250,6 +6261,7 @@ impl Interpreter {
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
+        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
             println!("      Source |       SS           df       MS      Number of obs   = {:>9}", fitted.n_obs);
             println!("-------------+----------------------------------   R-squared       = {:>9.4}", fitted.r2);
@@ -6333,6 +6345,7 @@ impl Interpreter {
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
+        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
             println!(
                 "Linear regression, absorbing indicators (N = {}, R2 = {:.4}, absorb = {})",
@@ -6385,6 +6398,7 @@ impl Interpreter {
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
+        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
             println!("Median/Quantile regression (q = {quantile:.2})   Number of obs = {}", fitted.n_obs);
             for (name, (&b, &se)) in fitted
@@ -7727,6 +7741,7 @@ impl Interpreter {
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
+        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
             println!("Robust regression (N = {})", fitted.n_obs);
             for (idx, name) in fitted.term_names.iter().enumerate() {
@@ -7814,6 +7829,7 @@ impl Interpreter {
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
+        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
             println!("Instrumental variables 2SLS regression (N = {})", fitted.n_obs);
             for (idx, name) in fitted.term_names.iter().enumerate() {
@@ -8575,6 +8591,97 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_bsample(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut cluster_var: Option<String> = None;
+        let mut strata_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                cluster_var = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["strata", "st"]) {
+                strata_var = Some(inner);
+            } else if parse_paren_option(&opt, &["idcluster"]).is_some() {
+                // accepted
+            } else {
+                return Err(format!("bsample option is not implemented: {opt}"));
+            }
+        }
+        let n_req_opt: Option<usize> = if !main.trim().is_empty() {
+            let env = self.scalar_env();
+            let v = evaluate(main.trim(), &env)?
+                .as_number()
+                .ok_or_else(|| "bsample sample size must be numeric".to_string())?;
+            Some(v.round().max(0.0) as usize)
+        } else {
+            None
+        };
+        let ds = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let n_orig = ds.row_count();
+        if n_orig == 0 {
+            return Err("no observations".to_string());
+        }
+        let draw_idx = |rng: &RefCell<u64>, upper: usize| -> usize {
+            let u = {
+                let mut st = rng.borrow_mut();
+                let mut x = *st;
+                if x == 0 {
+                    x = 0x9e37_79b9_7f4a_7c15;
+                }
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                *st = x;
+                (x >> 11) as f64 / ((1u64 << 53) as f64)
+            };
+            ((u * (upper as f64)).floor() as usize).min(upper - 1)
+        };
+        let mut new_rows = Vec::with_capacity(n_orig);
+        if let Some(ref cvar) = cluster_var {
+            let ccol = ds.column_index(cvar)?;
+            let mut map: HashMap<String, Vec<usize>> = HashMap::new();
+            for (r, row) in ds.rows.iter().enumerate() {
+                map.entry(format!("{:?}", row[ccol])).or_default().push(r);
+            }
+            let mut groups: Vec<Vec<usize>> = map.into_values().collect();
+            groups.sort_by_key(|g| g[0]);
+            let g_cnt = groups.len();
+            let draw_g = n_req_opt.unwrap_or(g_cnt);
+            for _ in 0..draw_g {
+                let g_idx = draw_idx(&self.rng_state, g_cnt);
+                for &r in &groups[g_idx] {
+                    new_rows.push(ds.rows[r].clone());
+                }
+            }
+        } else if let Some(ref svar) = strata_var {
+            let scol = ds.column_index(svar)?;
+            let mut map: HashMap<String, Vec<usize>> = HashMap::new();
+            for (r, row) in ds.rows.iter().enumerate() {
+                map.entry(format!("{:?}", row[scol])).or_default().push(r);
+            }
+            let mut groups: Vec<Vec<usize>> = map.into_values().collect();
+            groups.sort_by_key(|g| g[0]);
+            for grp in &groups {
+                let ng = grp.len();
+                let draw_n = n_req_opt.unwrap_or(ng);
+                for _ in 0..draw_n {
+                    let pick = grp[draw_idx(&self.rng_state, ng)];
+                    new_rows.push(ds.rows[pick].clone());
+                }
+            }
+        } else {
+            let draw_n = n_req_opt.unwrap_or(n_orig);
+            for _ in 0..draw_n {
+                let pick = draw_idx(&self.rng_state, n_orig);
+                new_rows.push(ds.rows[pick].clone());
+            }
+        }
+        ds.rows = new_rows;
+        Ok(())
+    }
+
     fn exec_postfile(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut replace = false;
@@ -8835,6 +8942,7 @@ impl Interpreter {
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
+        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
             let label = if kind == ModelKind::Logit { "Logistic" } else { "Probit" };
             println!(
@@ -8941,6 +9049,7 @@ impl Interpreter {
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
+        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
             println!(
                 "Poisson regression (N = {}, Log likelihood = {:.6}, Pseudo R2 = {:.4})",
@@ -9042,6 +9151,7 @@ impl Interpreter {
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
+        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
             println!(
                 "Ordered logistic regression (N = {}, Log likelihood = {:.6}, Pseudo R2 = {:.4})",
@@ -9150,6 +9260,7 @@ impl Interpreter {
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
+        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
             println!(
                 "Multinomial logistic regression (N = {}, Base outcome = {}, Log likelihood = {:.6}, Pseudo R2 = {:.4})",
@@ -14198,6 +14309,59 @@ fn parse_postfile_varlist(spec: &str) -> Result<Vec<VariableMeta>, String> {
         return Err("postfile requires at least one variable".to_string());
     }
     Ok(vars)
+}
+
+fn build_r_table(fitted: &FittedRegression) -> StataMatrix {
+    let col_names = fitted.param_names();
+    let k = col_names.len();
+    let use_t = matches!(
+        fitted.kind,
+        ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg | ModelKind::Qreg
+    ) && fitted.df_r > 0;
+    let crit = if use_t {
+        t_inv_two_sided(0.05, fitted.df_r as f64)
+    } else {
+        normal_inv_cdf(0.975)
+    };
+    let mut data = vec![f64::NAN; 6 * k];
+    for j in 0..k {
+        let b = fitted.coefs[j];
+        let se = fitted.ses[j];
+        let stat = if se > 0.0 { b / se } else { f64::NAN };
+        let pval = if stat.is_finite() {
+            if use_t {
+                t_two_sided_p(stat.abs(), fitted.df_r as f64)
+            } else {
+                2.0 * (1.0 - normal_cdf(stat.abs()))
+            }
+        } else {
+            f64::NAN
+        };
+        let ll = if se > 0.0 { b - crit * se } else { f64::NAN };
+        let ul = if se > 0.0 { b + crit * se } else { f64::NAN };
+        data[j] = b;
+        data[k + j] = se;
+        data[2 * k + j] = stat;
+        data[3 * k + j] = pval;
+        data[4 * k + j] = ll;
+        data[5 * k + j] = ul;
+    }
+    StataMatrix {
+        rows: 6,
+        cols: k,
+        data,
+        row_names: vec![
+            "b".to_string(),
+            "se".to_string(),
+            if use_t { "t" } else { "z" }.to_string(),
+            "pvalue".to_string(),
+            "ll".to_string(),
+            "ul".to_string(),
+        ],
+        row_eqs: vec![String::new(); 6],
+        col_names,
+        col_eqs: vec![String::new(); k],
+    }
 }
 
 fn parse_exp_list(spec: &str) -> Result<Vec<(String, String)>, String> {

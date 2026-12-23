@@ -300,3 +300,112 @@ test_that("mi impute poisson + mi estimate: poisson recovers count slope under M
   expect_equal(get_val("MI_BX"), 0.6, tolerance = 0.15)
   expect_gt(get_val("MI_SEX"), 0.01)
 })
+
+test_that("poisson, ologit, and mlogit match UCLA OARC published real Stata output tables digit-for-digit", {
+  root <- repo_root()
+  ucla_dir <- file.path(root, "references", "ucla")
+  pois_dta <- file.path(ucla_dir, "poisson_sim.dta")
+  olog_dta <- file.path(ucla_dir, "ologit.dta")
+  mlog_dta <- file.path(ucla_dir, "mlogit.dta")
+  skip_if_not(
+    file.exists(pois_dta) && file.exists(olog_dta) && file.exists(mlog_dta),
+    "Local UCLA OARC reference .dta files not present in references/ucla/"
+  )
+
+  tmp <- tempfile("dodo-ucla-")
+  dir.create(tmp, recursive = TRUE)
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+  s <- file.path(tmp, "ucla_oracle.do")
+  writeLines(c(
+    sprintf('use "%s", clear', pois_dta),
+    'poisson num_awards i.prog math, vce(robust)',
+    'display "P_LL=" %18.10f e(ll)',
+    'display "P_R2P=" %18.10f e(r2_p)',
+    'display "P_B2=" %18.10f _b[2.prog]',
+    'display "P_SE2=" %18.10f _se[2.prog]',
+    'display "P_B3=" %18.10f _b[3.prog]',
+    'display "P_SE3=" %18.10f _se[3.prog]',
+    'display "P_BM=" %18.10f _b[math]',
+    'display "P_SEM=" %18.10f _se[math]',
+    'display "P_BC=" %18.10f _b[_cons]',
+    'display "P_SEC=" %18.10f _se[_cons]',
+    sprintf('use "%s", clear', olog_dta),
+    'ologit apply i.pared i.public gpa',
+    'display "O_LL=" %18.10f e(ll)',
+    'display "O_R2P=" %18.10f e(r2_p)',
+    'display "O_B1=" %18.10f _b[1.pared]',
+    'display "O_SE1=" %18.10f _se[1.pared]',
+    'display "O_B2=" %18.10f _b[1.public]',
+    'display "O_SE2=" %18.10f _se[1.public]',
+    'display "O_BG=" %18.10f _b[gpa]',
+    'display "O_SEG=" %18.10f _se[gpa]',
+    'display "O_C1=" %18.10f _b[/cut1]',
+    'display "O_SEC1=" %18.10f _se[/cut1]',
+    'display "O_C2=" %18.10f _b[/cut2]',
+    'display "O_SEC2=" %18.10f _se[/cut2]',
+    sprintf('use "%s", clear', mlog_dta),
+    'mlogit ice_cream video puzzle female',
+    'display "M_LL=" %18.10f e(ll)',
+    'display "M_R2P=" %18.10f e(r2_p)',
+    'display "M_BASE=" e(baseout)',
+    'display "M_1V=" %18.10f _b[1:video]',
+    'display "M_1VSE=" %18.10f _se[1:video]',
+    'display "M_1P=" %18.10f _b[1:puzzle]',
+    'display "M_1F=" %18.10f _b[1:female]',
+    'display "M_1C=" %18.10f _b[1:_cons]',
+    'display "M_3V=" %18.10f _b[3:video]',
+    'display "M_3P=" %18.10f _b[3:puzzle]',
+    'display "M_3F=" %18.10f _b[3:female]',
+    'display "M_3C=" %18.10f _b[3:_cons]',
+    'display "M_3CSE=" %18.10f _se[3:_cons]'
+  ), s)
+
+  res <- run_dodo(s, workdir = tmp, quiet = FALSE)
+  expect_identical(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  out <- paste(res$output, collapse = "\n")
+  get_val <- function(key) {
+    m <- regmatches(out, regexpr(paste0(key, "=\\s*([-0-9.eE+]+)"), out))
+    as.numeric(sub(paste0(key, "=\\s*"), "", m[1]))
+  }
+
+  # UCLA OARC Stata DAE: poisson num_awards i.prog math, vce(robust)
+  expect_equal(get_val("P_LL"), -182.75225, tolerance = 1e-5)
+  expect_equal(get_val("P_R2P"), 0.2118, tolerance = 1e-4)
+  expect_equal(get_val("P_B2"), 1.083859, tolerance = 1e-5)
+  expect_equal(get_val("P_SE2"), 0.3218538, tolerance = 1e-5)
+  expect_equal(get_val("P_B3"), 0.3698092, tolerance = 1e-5)
+  expect_equal(get_val("P_SE3"), 0.4014221, tolerance = 1e-5)
+  expect_equal(get_val("P_BM"), 0.0701524, tolerance = 1e-5)
+  expect_equal(get_val("P_SEM"), 0.0104614, tolerance = 1e-5)
+  expect_equal(get_val("P_BC"), -5.247124, tolerance = 1e-5)
+  expect_equal(get_val("P_SEC"), 0.6476195, tolerance = 1e-5)
+
+  # UCLA OARC Stata DAE: ologit apply i.pared i.public gpa
+  expect_equal(get_val("O_LL"), -358.51244, tolerance = 1e-5)
+  expect_equal(get_val("O_R2P"), 0.0326, tolerance = 1e-4)
+  expect_equal(get_val("O_B1"), 1.047664, tolerance = 1e-5)
+  expect_equal(get_val("O_SE1"), 0.2657891, tolerance = 1e-5)
+  expect_equal(get_val("O_B2"), -0.0586828, tolerance = 1e-5)
+  expect_equal(get_val("O_SE2"), 0.2978588, tolerance = 1e-5)
+  expect_equal(get_val("O_BG"), 0.6157458, tolerance = 1e-5)
+  expect_equal(get_val("O_SEG"), 0.2606311, tolerance = 1e-5)
+  expect_equal(get_val("O_C1"), 2.203323, tolerance = 1e-5)
+  expect_equal(get_val("O_SEC1"), 0.7795353, tolerance = 1e-5)
+  expect_equal(get_val("O_C2"), 4.298767, tolerance = 1e-5)
+  expect_equal(get_val("O_SEC2"), 0.8043147, tolerance = 1e-5)
+
+  # UCLA OARC Stata Annotated Output: mlogit ice_cream video puzzle female
+  expect_equal(get_val("M_LL"), -194.03485, tolerance = 1e-5)
+  expect_equal(get_val("M_R2P"), 0.0786, tolerance = 1e-4)
+  expect_equal(get_val("M_BASE"), 2)
+  expect_equal(get_val("M_1V"), -0.0235647, tolerance = 1e-5)
+  expect_equal(get_val("M_1VSE"), 0.0209747, tolerance = 1e-5)
+  expect_equal(get_val("M_1P"), -0.0389243, tolerance = 1e-5)
+  expect_equal(get_val("M_1F"), 0.8166202, tolerance = 1e-5)
+  expect_equal(get_val("M_1C"), 1.912256, tolerance = 1e-5)
+  expect_equal(get_val("M_3V"), 0.022922, tolerance = 1e-5)
+  expect_equal(get_val("M_3P"), 0.0430036, tolerance = 1e-5)
+  expect_equal(get_val("M_3F"), -0.032862, tolerance = 1e-5)
+  expect_equal(get_val("M_3C"), -4.057323, tolerance = 1e-5)
+  expect_equal(get_val("M_3CSE"), 1.222939, tolerance = 1e-5)
+})

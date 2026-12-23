@@ -46,7 +46,7 @@ run_dodo <- function(script,
                      quiet = TRUE,
                      extra_args = character()) {
   bin <- dodo_bin()
-  args <- c("run", normalizePath(script, mustWork = TRUE), "--workdir", workdir)
+  args <- c("run", shQuote(normalizePath(script, mustWork = TRUE)), "--workdir", shQuote(workdir))
   if (isTRUE(ignore_cd)) {
     args <- c(args, "--ignore-cd")
   }

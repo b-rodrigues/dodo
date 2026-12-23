@@ -1443,6 +1443,24 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             };
             Ok(Cell::Number(mean + sd * z))
         }
+        "rbinomial" => {
+            if values.len() != 2 {
+                return Err("rbinomial() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(n_f), Some(p)) if n_f >= 0.0 && (0.0..=1.0).contains(&p) => {
+                    let n_trials = n_f.round() as usize;
+                    let mut successes = 0usize;
+                    for _ in 0..n_trials {
+                        if next_uniform(env.rng_state) < p {
+                            successes += 1;
+                        }
+                    }
+                    Ok(Cell::Number(successes as f64))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
         _ => Err(format!("function '{name}()' is not supported")),
     }
 }
