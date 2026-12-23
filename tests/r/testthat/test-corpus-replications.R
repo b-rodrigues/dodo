@@ -174,6 +174,8 @@ test_that("corpus: stata-projects-wasonga reproduces all 4 included Stata logs",
     'display "G_B_PSI=" %12.6f _b[psi] " G_SE_PSI=" %12.6f _se[psi]',
     'display "G_B_CONS=" %12.6f _b[_cons] " G_SE_CONS=" %12.6f _se[_cons]',
     'margins, dydx(*)',
+    'estat gof',
+    'display "G_GOF_CHI2=" %10.4f r(chi2) " G_GOF_DF=" r(df) " G_GOF_P=" %8.4f r(p)',
     '* B. US Production (2_model.txt)',
     'import excel "usprod.xlsx", firstrow clear',
     'reg Output Labor Capital',
@@ -185,6 +187,8 @@ test_that("corpus: stata-projects-wasonga reproduces all 4 included Stata logs",
     'display "U_SF_W=" %10.5f r(W) " U_SF_V=" %10.3f r(V) " U_SF_Z=" %10.3f r(z)',
     'estat hettest',
     'display "U_HET_CHI2=" %10.4f r(chi2) " U_HET_P=" %10.4f r(p)',
+    'estat durbina',
+    'display "U_DURB_CHI2=" %10.4f r(chi2) " U_DURB_P=" %8.4f r(p)',
     'estat vif',
     'display "U_VIF1=" %10.4f r(vif_1) " U_VIF2=" %10.4f r(vif_2)',
     '* C. Health Service Use (results.log)',
@@ -192,6 +196,9 @@ test_that("corpus: stata-projects-wasonga reproduces all 4 included Stata logs",
     'poisson ILLNESS NONDOCCO i.SEX AGE INCOME i.LEVYPLUS i.FREEPOOR i.FREEREPA ACTDAYS i.HSCORE i.CHCOND1 i.CHCOND2',
     'display "H_N=" e(N) " H_LL=" %14.4f e(ll) " H_CHI2=" %10.2f e(chi2) " H_R2P=" %10.4f e(r2_p)',
     'display "H_B_NON=" %12.7f _b[NONDOCCO] " H_B_SEX=" %12.7f _b[1.SEX] " H_B_INC=" %12.7f _b[INCOME] " H_B_CH1=" %12.7f _b[1.CHCOND1] " H_B_CONS=" %12.7f _b[_cons]',
+    'estat gof',
+    'display "H_GOF_DEV=" %10.3f r(chi2_d) " H_GOF_PEAR=" %10.2f r(chi2_p) " H_GOF_PP=" %8.4f r(p_p)',
+    'margins, dydx(*) atmeans',
     '* D. Avocado Price (2_Modelling.log)',
     'use "avocado_cleaned.dta", clear',
     'regress averageprice totalvolume i.type_numeric i.year',
@@ -216,6 +223,10 @@ test_that("corpus: stata-projects-wasonga reproduces all 4 included Stata logs",
   expect_equal(get_tagged_num(res$output, "G_B_TUCE"), 0.0951577, tolerance = 1e-5)
   expect_equal(get_tagged_num(res$output, "G_B_PSI"), 2.378688, tolerance = 1e-5)
   expect_equal(get_tagged_num(res$output, "G_B_CONS"), -13.02135, tolerance = 1e-4)
+  expect_equal(get_tagged_num(res$output, "G_GOF_CHI2"), 27.26, tolerance = 1e-2)
+  expect_equal(get_tagged_num(res$output, "G_GOF_DF"), 28)
+  expect_equal(get_tagged_num(res$output, "G_GOF_P"), 0.5043, tolerance = 1e-3)
+  expect_true(grepl("psi\\s*\\|\\s*0\\.305178\\s+0\\.09237", res$output))
 
   # B. US Production (2_model.txt)
   expect_equal(get_tagged_num(res$output, "U_N"), 39)
@@ -231,6 +242,8 @@ test_that("corpus: stata-projects-wasonga reproduces all 4 included Stata logs",
   expect_equal(get_tagged_num(res$output, "U_SF_Z"), 4.712, tolerance = 1e-2)
   expect_equal(get_tagged_num(res$output, "U_HET_CHI2"), 0.49, tolerance = 1e-2)
   expect_equal(get_tagged_num(res$output, "U_HET_P"), 0.4830, tolerance = 1e-3)
+  expect_equal(get_tagged_num(res$output, "U_DURB_CHI2"), 1.336, tolerance = 0.01)
+  expect_equal(get_tagged_num(res$output, "U_DURB_P"), 0.2478, tolerance = 0.005)
   expect_equal(get_tagged_num(res$output, "U_VIF1"), 8.60, tolerance = 1e-2)
 
   # C. Health Service Use (results.log)
@@ -243,6 +256,13 @@ test_that("corpus: stata-projects-wasonga reproduces all 4 included Stata logs",
   expect_equal(get_tagged_num(res$output, "H_B_INC"), -0.1403016, tolerance = 1e-5)
   expect_equal(get_tagged_num(res$output, "H_B_CH1"), 0.6006674, tolerance = 1e-5)
   expect_equal(get_tagged_num(res$output, "H_B_CONS"), -0.3460476, tolerance = 1e-5)
+  expect_equal(get_tagged_num(res$output, "H_GOF_DEV"), 5811.532, tolerance = 0.05)
+  expect_equal(get_tagged_num(res$output, "H_GOF_PEAR"), 5247.69, tolerance = 0.05)
+  expect_equal(get_tagged_num(res$output, "H_GOF_PP"), 0.2130, tolerance = 1e-3)
+  expect_true(grepl("1\\.sex\\s*\\|\\s*0\\.085088\\s+0\\.032297", res$output))
+  expect_true(grepl("1\\.hscore\\s*\\|\\s*0\\.487355\\s+0\\.045237", res$output))
+  expect_true(grepl("12\\.hscore\\s*\\|\\s*0\\.919991\\s+0\\.287412", res$output))
+  expect_true(grepl("1\\.chcond1\\s*\\|\\s*0\\.815702\\s+0\\.040914", res$output))
 
   # D. Avocado Price (2_Modelling.log)
   expect_equal(get_tagged_num(res$output, "A_N"), 18249)

@@ -127,7 +127,20 @@ enum PkgCommands {
     },
 }
 
+#[cfg(unix)]
+fn reset_sigpipe() {
+    extern "C" {
+        fn signal(sig: i32, handler: usize) -> usize;
+    }
+    // SIGPIPE = 13 on Linux/macOS; SIG_DFL = 0 so piping `dodo run ... | head` exits cleanly
+    unsafe {
+        signal(13, 0);
+    }
+}
+
 fn main() -> Result<(), String> {
+    #[cfg(unix)]
+    reset_sigpipe();
     let cli = Cli::parse();
 
     match cli.command {

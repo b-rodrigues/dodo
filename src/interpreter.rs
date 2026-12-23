@@ -1569,7 +1569,7 @@ impl Interpreter {
             }
             "display" | "di" => {
                 if !quiet {
-                    println!("{}", self.format_display(rest));
+                    println!("{}", render_smcl(&self.format_display(rest)));
                 }
                 Ok(Flow::Normal)
             }
@@ -6882,6 +6882,7 @@ impl Interpreter {
 
         let mut dydx_vars: Option<Vec<String>> = None;
         let mut at_specs: Vec<(String, Vec<f64>)> = Vec::new();
+        let mut atmeans = false;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["dydx"]) {
                 let t = inner.trim();
@@ -6917,9 +6918,10 @@ impl Interpreter {
                         at_specs.push((vname, vals));
                     }
                 }
+            } else if opt.eq_ignore_ascii_case("atmeans") {
+                atmeans = true;
             } else if parse_paren_option(&opt, &["saving", "predict", "level"]).is_some()
                 || opt.eq_ignore_ascii_case("post")
-                || opt.eq_ignore_ascii_case("atmeans")
             {
                 // accepted options
             } else {
@@ -7001,7 +7003,46 @@ impl Interpreter {
         let mut ses: Vec<f64> = Vec::new();
 
         if let Some(dvars) = dydx_vars {
-            // Average marginal effects (dy/dx): discrete 0->1 for binary/indicator, central diff for continuous
+            // Precompute mean design vector z_bar for atmeans evaluation
+            let k_terms = reg.terms.len();
+            let mut z_bar = vec![0.0; k_terms];
+            if atmeans {
+                for &row_idx in &est_rows {
+                    let row = &dataset.rows[row_idx];
+                    for (j, term) in reg.terms.iter().enumerate() {
+                        z_bar[j] += term.eval(row).unwrap_or(0.0);
+                    }
+                }
+                let nf = est_rows.len() as f64;
+                for v in &mut z_bar {
+                    *v /= nf;
+                }
+            }
+            let eval_mu = |eta: f64| -> f64 {
+                match reg.kind {
+                    ModelKind::Logit => 1.0 / (1.0 + (-eta).exp()),
+                    ModelKind::Probit => normal_cdf(eta),
+                    ModelKind::Cloglog => 1.0 - (-eta.exp()).exp(),
+                    ModelKind::Poisson => eta.exp(),
+                    _ => eta,
+                }
+            };
+            let eval_dmu = |eta: f64| -> f64 {
+                match reg.kind {
+                    ModelKind::Logit => {
+                        let p = 1.0 / (1.0 + (-eta).exp());
+                        p * (1.0 - p)
+                    }
+                    ModelKind::Probit => (-0.5 * eta * eta).exp() / (2.0 * std::f64::consts::PI).sqrt(),
+                    ModelKind::Cloglog => {
+                        let ee = eta.exp();
+                        ee * (-ee).exp()
+                    }
+                    ModelKind::Poisson => eta.exp(),
+                    _ => 1.0,
+                }
+            };
+
             let at_grid: Vec<Vec<(usize, f64, String)>> = if at_specs.is_empty() {
                 vec![Vec::new()]
             } else {
@@ -7013,64 +7054,125 @@ impl Interpreter {
             };
             for dv in &dvars {
                 let dcol = dataset.column_index(dv)?;
-                // Detect binary 0/1 variable
-                let mut uniq: Vec<f64> = Vec::new();
-                for &r in &est_rows {
-                    if let Some(v) = dataset.rows[r][dcol].as_number() {
-                        if !uniq.iter().any(|&u| (u - v).abs() < 1e-12) {
-                            uniq.push(v);
-                            if uniq.len() > 3 {
-                                break;
+                // Check if dv entered the model as an explicit factor variable (e.g. `1.SEX`, `1.HSCORE`..`12.HSCORE`)
+                let mut factor_levels: Vec<(usize, String, f64)> = Vec::new();
+                for (j, tname) in reg.term_names.iter().enumerate() {
+                    if !tname.contains('#') {
+                        if let Some((lvl_str, vbase)) = tname.rsplit_once('.') {
+                            if vbase.eq_ignore_ascii_case(dv) {
+                                if let Ok(lv) = lvl_str.parse::<f64>() {
+                                    factor_levels.push((j, tname.clone(), lv));
+                                }
                             }
                         }
                     }
                 }
-                uniq.sort_by(|a, b| a.total_cmp(b));
-                let is_binary = uniq.len() == 2 && (uniq[0] - 0.0).abs() < 1e-12 && (uniq[1] - 1.0).abs() < 1e-12;
+                if !factor_levels.is_empty() {
+                    // Find base level (smallest distinct value of dcol in est_rows not in factor_levels)
+                    let mut all_lvls: Vec<f64> = Vec::new();
+                    for &r in &est_rows {
+                        if let Some(v) = dataset.rows[r][dcol].as_number() {
+                            if !all_lvls.iter().any(|&u| (u - v).abs() < 1e-12) {
+                                all_lvls.push(v);
+                            }
+                        }
+                    }
+                    all_lvls.sort_by(|a, b| a.total_cmp(b));
+                    let base_lv = all_lvls
+                        .iter()
+                        .copied()
+                        .find(|&v| !factor_levels.iter().any(|(_, _, fl)| (*fl - v).abs() < 1e-12))
+                        .unwrap_or(0.0);
+                    let factor_term_indices: Vec<usize> = factor_levels.iter().map(|(j, _, _)| *j).collect();
+
+                    for (term_idx, tname, lv) in &factor_levels {
+                        for at_point in &at_grid {
+                            let base_overrides: Vec<(usize, f64)> =
+                                at_point.iter().map(|&(c, v, _)| (c, v)).collect();
+                            let me_fn = |coefs: &[f64]| -> f64 {
+                                if atmeans && base_overrides.is_empty() {
+                                    let mut eta_base = 0.0;
+                                    for j in 0..k_terms {
+                                        if !factor_term_indices.contains(&j) {
+                                            eta_base += z_bar[j] * coefs[j];
+                                        }
+                                    }
+                                    if !reg.noconstant {
+                                        eta_base += *coefs.last().unwrap_or(&0.0);
+                                    }
+                                    let eta_lvl = eta_base + coefs[*term_idx];
+                                    eval_mu(eta_lvl) - eval_mu(eta_base)
+                                } else {
+                                    let mut o1 = base_overrides.clone();
+                                    o1.push((dcol, *lv));
+                                    let mut o0 = base_overrides.clone();
+                                    o0.push((dcol, base_lv));
+                                    avg_pred(coefs, &o1) - avg_pred(coefs, &o0)
+                                }
+                            };
+                            let est = me_fn(&reg.coefs);
+                            let se = delta_se(&me_fn);
+                            let lbl = if at_point.is_empty() {
+                                tname.clone()
+                            } else {
+                                format!("{tname}@{}", at_point[0].2)
+                            };
+                            labels.push(lbl);
+                            estimates.push(est);
+                            ses.push(se);
+                        }
+                    }
+                    continue;
+                }
+
+                // Continuous variable (even if 0/1 when entered without `i.`): analytical/central-diff derivative
+                let cont_term_idx = reg
+                    .term_names
+                    .iter()
+                    .position(|n| n.eq_ignore_ascii_case(dv));
                 for at_point in &at_grid {
                     let base_overrides: Vec<(usize, f64)> = at_point.iter().map(|&(c, v, _)| (c, v)).collect();
                     let me_fn = |coefs: &[f64]| -> f64 {
-                        if is_binary {
-                            let mut o1 = base_overrides.clone();
-                            o1.push((dcol, 1.0));
-                            let mut o0 = base_overrides.clone();
-                            o0.push((dcol, 0.0));
-                            avg_pred(coefs, &o1) - avg_pred(coefs, &o0)
-                        } else {
-                            let mut sum = 0.0;
-                            let mut cnt = 0usize;
-                            for &row_idx in &est_rows {
-                                let Some(x0) = dataset.rows[row_idx][dcol].as_number() else {
-                                    continue;
-                                };
-                                let h = 1e-4 * x0.abs().max(1.0);
-                                let eval_at = |x_val: f64| -> Option<f64> {
-                                    let mut row = dataset.rows[row_idx].clone();
-                                    for &(c, val) in &base_overrides {
-                                        row[c] = Cell::Number(val);
-                                    }
-                                    row[dcol] = Cell::Number(x_val);
-                                    let mut eta = 0.0;
-                                    for (j, term) in reg.terms.iter().enumerate() {
-                                        eta += term.eval(&row)? * coefs[j];
-                                    }
-                                    if !reg.noconstant {
-                                        eta += *coefs.last().unwrap_or(&0.0);
-                                    }
-                                    Some(match reg.kind {
-                                        ModelKind::Logit => 1.0 / (1.0 + (-eta).exp()),
-                                        ModelKind::Probit => normal_cdf(eta),
-                                        ModelKind::Poisson => eta.exp(),
-                                        _ => eta,
-                                    })
-                                };
-                                if let (Some(fp), Some(fm)) = (eval_at(x0 + h), eval_at(x0 - h)) {
-                                    sum += (fp - fm) / (2.0 * h);
-                                    cnt += 1;
+                        if atmeans && base_overrides.is_empty() {
+                            if let Some(j_c) = cont_term_idx {
+                                let mut eta = 0.0;
+                                for j in 0..k_terms {
+                                    eta += z_bar[j] * coefs[j];
                                 }
+                                if !reg.noconstant {
+                                    eta += *coefs.last().unwrap_or(&0.0);
+                                }
+                                return eval_dmu(eta) * coefs[j_c];
                             }
-                            if cnt > 0 { sum / (cnt as f64) } else { f64::NAN }
                         }
+                        let mut sum = 0.0;
+                        let mut cnt = 0usize;
+                        for &row_idx in &est_rows {
+                            let Some(x0) = dataset.rows[row_idx][dcol].as_number() else {
+                                continue;
+                            };
+                            let h = 1e-4 * x0.abs().max(1.0);
+                            let eval_at = |x_val: f64| -> Option<f64> {
+                                let mut row = dataset.rows[row_idx].clone();
+                                for &(c, val) in &base_overrides {
+                                    row[c] = Cell::Number(val);
+                                }
+                                row[dcol] = Cell::Number(x_val);
+                                let mut eta = 0.0;
+                                for (j, term) in reg.terms.iter().enumerate() {
+                                    eta += term.eval(&row)? * coefs[j];
+                                }
+                                if !reg.noconstant {
+                                    eta += *coefs.last().unwrap_or(&0.0);
+                                }
+                                Some(eval_mu(eta))
+                            };
+                            if let (Some(fp), Some(fm)) = (eval_at(x0 + h), eval_at(x0 - h)) {
+                                sum += (fp - fm) / (2.0 * h);
+                                cnt += 1;
+                            }
+                        }
+                        if cnt > 0 { sum / (cnt as f64) } else { f64::NAN }
                     };
                     let est = me_fn(&reg.coefs);
                     let se = delta_se(&me_fn);
@@ -9100,6 +9202,8 @@ impl Interpreter {
             "vif" => return self.exec_estat_vif(quiet),
             "dwatson" | "dwat" => return self.exec_estat_dwatson(quiet),
             "bgodfrey" | "bgod" => return self.exec_estat_bgodfrey(&full_after, quiet),
+            "durbinalt" | "durbina" | "durbin" => return self.exec_estat_durbina(&full_after, quiet),
+            "gof" => return self.exec_estat_gof(quiet),
             other => return Err(format!("estat {other} is not implemented")),
         }
         let reg = self
@@ -15739,6 +15843,257 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_estat_durbina(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (_, options) = split_comma(rest);
+        let mut lag_order: usize = 1;
+        let mut nomiss0 = false;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["lags", "lag"]) {
+                let first = inner.split_whitespace().next().unwrap_or("1");
+                lag_order = first
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid lags({inner})"))?
+                    .max(1);
+            } else if opt.eq_ignore_ascii_case("nomiss0") {
+                nomiss0 = true;
+            } else if opt.eq_ignore_ascii_case("small") || opt.eq_ignore_ascii_case("robust") {
+                // accepted
+            } else {
+                return Err(format!("estat durbinalt option is not implemented: {opt}"));
+            }
+        }
+        let reg = self
+            .last_regression
+            .clone()
+            .ok_or_else(|| "last estimates not found".to_string())?;
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let tcol = self
+            .time_var
+            .as_ref()
+            .and_then(|tv| dataset.variable_index(tv));
+
+        let k_x = reg.terms.len() + usize::from(!reg.noconstant);
+        let mut obs: Vec<(f64, f64, Vec<f64>)> = Vec::new();
+        for (r, &in_s) in reg.sample_mask.iter().enumerate() {
+            if !in_s {
+                continue;
+            }
+            let Some(res) = reg.predict_residual(dataset, r) else {
+                continue;
+            };
+            let tval = tcol
+                .and_then(|c| dataset.rows[r][c].as_number())
+                .unwrap_or(r as f64);
+            let cells = &dataset.rows[r];
+            let mut xrow = Vec::with_capacity(k_x + lag_order);
+            for term in &reg.terms {
+                xrow.push(term.eval(cells).unwrap_or(0.0));
+            }
+            if !reg.noconstant {
+                xrow.push(1.0);
+            }
+            obs.push((tval, res, xrow));
+        }
+        obs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let n_all = obs.len();
+        let k_aux = k_x + lag_order;
+        let start_t = if nomiss0 { lag_order } else { 0 };
+        let n_eff = n_all.saturating_sub(start_t);
+        if n_eff <= k_aux {
+            return Err("insufficient observations for estat durbinalt".to_string());
+        }
+        let e: Vec<f64> = obs.iter().map(|o| o.1).collect();
+        let mut z: Vec<Vec<f64>> = Vec::with_capacity(n_eff);
+        let mut y_eff: Vec<f64> = Vec::with_capacity(n_eff);
+        for t in start_t..n_all {
+            let mut row = obs[t].2.clone();
+            for l in 1..=lag_order {
+                row.push(if t >= l { e[t - l] } else { 0.0 });
+            }
+            z.push(row);
+            y_eff.push(e[t]);
+        }
+        let mut ztz = vec![vec![0.0; k_aux]; k_aux];
+        let mut zte = vec![0.0; k_aux];
+        for t in 0..n_eff {
+            for a in 0..k_aux {
+                zte[a] += z[t][a] * y_eff[t];
+                for b in 0..k_aux {
+                    ztz[a][b] += z[t][a] * z[t][b];
+                }
+            }
+        }
+        let inv = invert_matrix(&ztz)
+            .map_err(|_| "estat durbinalt: singular auxiliary design matrix".to_string())?;
+        let mut g = vec![0.0; k_aux];
+        for a in 0..k_aux {
+            for b in 0..k_aux {
+                g[a] += inv[a][b] * zte[b];
+            }
+        }
+        let mut rss_aux = 0.0;
+        for t in 0..n_eff {
+            let yhat: f64 = (0..k_aux).map(|a| z[t][a] * g[a]).sum();
+            let diff = y_eff[t] - yhat;
+            rss_aux += diff * diff;
+        }
+        let s2 = rss_aux / ((n_eff - k_aux) as f64);
+        // Wald chi2 test of H0: gamma_1 = ... = gamma_p = 0
+        let mut v_sub = vec![vec![0.0; lag_order]; lag_order];
+        for a in 0..lag_order {
+            for b in 0..lag_order {
+                v_sub[a][b] = s2 * inv[k_x + a][k_x + b];
+            }
+        }
+        let v_sub_inv = invert_matrix(&v_sub)
+            .map_err(|_| "estat durbinalt: singular lag covariance submatrix".to_string())?;
+        let mut chi2 = 0.0;
+        for a in 0..lag_order {
+            for b in 0..lag_order {
+                chi2 += g[k_x + a] * v_sub_inv[a][b] * g[k_x + b];
+            }
+        }
+        let pval = chi2_sf(chi2, lag_order as f64);
+        if !quiet {
+            println!("Durbin's alternative test for autocorrelation");
+            println!("  lags({lag_order}): chi2({lag_order}) = {chi2:.3}, Prob > chi2 = {pval:.4}");
+        }
+        let mut r_map = HashMap::new();
+        r_map.insert("chi2".to_string(), Cell::Number(chi2));
+        r_map.insert("df".to_string(), Cell::Number(lag_order as f64));
+        r_map.insert("p".to_string(), Cell::Number(pval));
+        self.r_results = r_map;
+        Ok(())
+    }
+
+    fn exec_estat_gof(&mut self, quiet: bool) -> Result<(), String> {
+        let reg = self
+            .last_regression
+            .clone()
+            .ok_or_else(|| "last estimates not found".to_string())?;
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        match reg.kind {
+            ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog => {
+                // Group by unique covariate pattern
+                let mut patterns: HashMap<String, (f64, f64, f64)> = HashMap::new();
+                let mut n_obs = 0usize;
+                for (r, &in_s) in reg.sample_mask.iter().enumerate() {
+                    if !in_s {
+                        continue;
+                    }
+                    let Some(y) = dataset.rows[r][reg.depvar_col].as_number() else {
+                        continue;
+                    };
+                    let Some(pr) = reg.predict_pr(dataset, r) else {
+                        continue;
+                    };
+                    let mut key = String::new();
+                    for term in &reg.terms {
+                        let v = term.eval(&dataset.rows[r]).unwrap_or(f64::NAN);
+                        key.push_str(&format!("{:.12e}|", v));
+                    }
+                    let entry = patterns.entry(key).or_insert((0.0, 0.0, pr));
+                    entry.0 += 1.0;
+                    entry.1 += if y > 0.0 { 1.0 } else { 0.0 };
+                    n_obs += 1;
+                }
+                let m = patterns.len();
+                let k = reg.coefs.len();
+                let df = m.saturating_sub(k);
+                let mut chi2 = 0.0;
+                for (mj, yj, pj) in patterns.values() {
+                    let denom = mj * pj * (1.0 - pj);
+                    if denom > 1e-15 {
+                        let diff = yj - mj * pj;
+                        chi2 += (diff * diff) / denom;
+                    }
+                }
+                let pval = if df > 0 {
+                    chi2_sf(chi2, df as f64)
+                } else {
+                    f64::NAN
+                };
+                if !quiet {
+                    println!("Goodness-of-fit test after binary model");
+                    println!("  Number of observations       = {n_obs}");
+                    println!("  Number of covariate patterns = {m}");
+                    println!("  Pearson chi2({df})            = {chi2:.2}");
+                    println!("  Prob > chi2                  = {pval:.4}");
+                }
+                let mut r_map = HashMap::new();
+                r_map.insert("N".to_string(), Cell::Number(n_obs as f64));
+                r_map.insert("m".to_string(), Cell::Number(m as f64));
+                r_map.insert("df".to_string(), Cell::Number(df as f64));
+                r_map.insert("chi2".to_string(), Cell::Number(chi2));
+                r_map.insert("p".to_string(), Cell::Number(pval));
+                self.r_results = r_map;
+                Ok(())
+            }
+            ModelKind::Poisson => {
+                let mut dev = 0.0;
+                let mut pearson = 0.0;
+                let mut n_obs = 0usize;
+                for (r, &in_s) in reg.sample_mask.iter().enumerate() {
+                    if !in_s {
+                        continue;
+                    }
+                    let Some(y) = dataset.rows[r][reg.depvar_col].as_number() else {
+                        continue;
+                    };
+                    let Some(mu) = reg.predict_pr(dataset, r) else {
+                        continue;
+                    };
+                    if mu <= 0.0 {
+                        continue;
+                    }
+                    if y > 0.0 {
+                        dev += 2.0 * (y * (y / mu).ln() - (y - mu));
+                    } else {
+                        dev += 2.0 * mu;
+                    }
+                    pearson += (y - mu).powi(2) / mu;
+                    n_obs += 1;
+                }
+                let df = n_obs.saturating_sub(reg.coefs.len());
+                let p_d = if df > 0 {
+                    chi2_sf(dev, df as f64)
+                } else {
+                    f64::NAN
+                };
+                let p_p = if df > 0 {
+                    chi2_sf(pearson, df as f64)
+                } else {
+                    f64::NAN
+                };
+                if !quiet {
+                    println!("  Deviance goodness-of-fit = {dev:.3}");
+                    println!("  Prob > chi2({df})        = {p_d:.4}");
+                    println!("  Pearson goodness-of-fit  = {pearson:.2}");
+                    println!("  Prob > chi2({df})        = {p_p:.4}");
+                }
+                let mut r_map = HashMap::new();
+                r_map.insert("chi2_d".to_string(), Cell::Number(dev));
+                r_map.insert("df_d".to_string(), Cell::Number(df as f64));
+                r_map.insert("p_d".to_string(), Cell::Number(p_d));
+                r_map.insert("chi2_p".to_string(), Cell::Number(pearson));
+                r_map.insert("df_p".to_string(), Cell::Number(df as f64));
+                r_map.insert("p_p".to_string(), Cell::Number(p_p));
+                r_map.insert("chi2".to_string(), Cell::Number(dev));
+                r_map.insert("df".to_string(), Cell::Number(df as f64));
+                r_map.insert("p".to_string(), Cell::Number(p_d));
+                self.r_results = r_map;
+                Ok(())
+            }
+            _ => Err("estat gof is supported after logit, probit, cloglog, and poisson".to_string()),
+        }
+    }
+
     fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut mode: Option<&str> = None;
@@ -21394,6 +21749,84 @@ fn storage_type_from_name(name: Option<&str>) -> Result<VariableType, String> {
             other => Err(format!("unsupported variable type '{other}'")),
         },
     }
+}
+
+fn render_smcl(input: &str) -> String {
+    if !input.contains('{') {
+        return input.to_string();
+    }
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '{' {
+            if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == '}') {
+                let tag: String = chars[i + 1..i + 1 + rel_end].iter().collect();
+                let t = tag.trim();
+                let low = t.to_ascii_lowercase();
+                if matches!(
+                    low.as_str(),
+                    "txt" | "res" | "err" | "inp" | "text" | "result" | "error" | "input"
+                        | "bf" | "it" | "sf" | "ul" | "ul off" | "ul on" | "smcl" | "asis"
+                        | "p_end" | "reset"
+                ) {
+                    i += rel_end + 2;
+                    continue;
+                }
+                if let Some(n_str) = low.strip_prefix("hline") {
+                    let n: usize = n_str.trim().parse().unwrap_or(78).min(200);
+                    for _ in 0..n {
+                        out.push('-');
+                    }
+                    i += rel_end + 2;
+                    continue;
+                }
+                if let Some(n_str) = low.strip_prefix("space") {
+                    let n: usize = n_str.trim().parse().unwrap_or(1).min(200);
+                    for _ in 0..n {
+                        out.push(' ');
+                    }
+                    i += rel_end + 2;
+                    continue;
+                }
+                if let Some(n_str) = low.strip_prefix("col") {
+                    if let Ok(target) = n_str.trim().parse::<usize>() {
+                        let cur = out.rsplit('\n').next().map(|l| l.chars().count()).unwrap_or(0);
+                        if target > cur + 1 {
+                            for _ in 0..(target - 1 - cur) {
+                                out.push(' ');
+                            }
+                        }
+                        i += rel_end + 2;
+                        continue;
+                    }
+                }
+                if let Some(rest_after_colon) = t.split_once(':').and_then(|(k, v)| {
+                    let kl = k.trim().to_ascii_lowercase();
+                    if kl.starts_with("ralign")
+                        || kl.starts_with("lalign")
+                        || kl.starts_with("center")
+                        || matches!(kl.as_str(), "bf" | "it" | "txt" | "res" | "err" | "inp")
+                    {
+                        Some(v)
+                    } else {
+                        None
+                    }
+                }) {
+                    out.push_str(rest_after_colon);
+                    i += rel_end + 2;
+                    continue;
+                }
+                if low.starts_with("ralign") || low.starts_with("lalign") || low.starts_with("center") {
+                    i += rel_end + 2;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }
 
 fn display_text(rest: &str) -> String {
