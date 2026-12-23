@@ -118,6 +118,17 @@ after the correctness, safety, and initial language/command passes.
 - Implemented `[D] joinby` and fixed left-to-right rank-tracking Householder QR
   in `solve_ols_qr` (omitting interleaved collinear columns without corrupting
   subsequent regressors, with column-major layout).
+- Implemented `[D] import excel` (via `calamine`), `sysuse`, `pwd`,
+  `estimates table`, `[R] loneway`, `[PSS] power twomeans` (unclustered &
+  clustered), `[R] qreg`, `[R] margins` (`dydx` & predictive margins with
+  delta-method SEs), Stata 18/19 multiway `vce(cluster)`, `[R] poisson`,
+  `[R] ologit`, `[R] mlogit`, the `[MI]` multiple-imputation suite (`mi set`,
+  `mi register`, `mi query`, `mi unset`, `mi passive`, `mi impute`
+  `regress|pmm|logit|poisson|monotone|chained`, `mi estimate` with Rubin's
+  Rules & Barnard–Rubin df, `mi convert`, `mi extract`, `mi test`), `[D] frames`
+  (`frame create|change|post|copy|drop|dir|reset`, `cwf`, `pwf`,
+  `frame <name>: <cmd>`), `[R] bootstrap` (including `vce(bootstrap, ...)`),
+  and `[R] simulate`.
 - Implemented project scaffolding (`dodo init --project`), `dodo-config.toml`,
   declarative community package management (`dodo pkg list`, `dodo pkg sync`
   for SSC/GitHub/local `.ado` packages loaded as-is into `.dodo/packages/`),
@@ -172,8 +183,8 @@ after the correctness, safety, and initial language/command passes.
 
 ### 2. Language and command gaps
 
-- **Additional estimation & postestimation:** `margins`, multi-equation / IV
-  (`ivregress`), panel (`xtreg`), and `ereturn post` with user matrices.
+- **Additional estimation & postestimation:** `nbreg`, `tobit`, `heckman`,
+  `mixed`/`xtmixed`, and `ereturn post` with user matrices.
 - **Control-flow completeness:** support remaining `exit` variants and
   advanced `#delimit` / program control-flow edge cases.
 
