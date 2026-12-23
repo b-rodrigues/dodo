@@ -5,8 +5,32 @@ use crate::dataset::{Cell, Dataset};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VceMode {
     Ols,
+    Oim,
     Robust,
     Cluster(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelKind {
+    Ols,
+    Areg,
+    Logit,
+    Probit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)]
+pub enum WeightKind {
+    AWeight,
+    FWeight,
+    PWeight,
+    IWeight,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct WeightSpec {
+    pub kind: WeightKind,
+    pub col: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -37,29 +61,45 @@ impl DesignTerm {
 
 #[derive(Debug, Clone)]
 pub struct FittedRegression {
+    pub kind: ModelKind,
     pub depvar_col: usize,
     pub depvar_name: String,
     pub term_names: Vec<String>,
     pub terms: Vec<DesignTerm>,
     pub coefs: Vec<f64>,
     pub ses: Vec<f64>,
+    pub vcov: Vec<Vec<f64>>,
     pub noconstant: bool,
     pub sample_mask: Vec<bool>,
     pub n_obs: usize,
     pub df_m: usize,
     pub df_r: usize,
+    pub df_a: Option<usize>,
+    pub absvar: Option<String>,
     pub mss: f64,
     pub rss: f64,
     pub r2: f64,
     pub r2_a: f64,
     pub rmse: f64,
     pub f_stat: Option<f64>,
+    pub ll: Option<f64>,
+    pub ll_0: Option<f64>,
+    pub chi2: Option<f64>,
+    pub r2_p: Option<f64>,
     pub rank: usize,
     pub vce: VceMode,
     pub n_clust: Option<usize>,
 }
 
 impl FittedRegression {
+    pub fn param_names(&self) -> Vec<String> {
+        let mut names = self.term_names.clone();
+        if !self.noconstant {
+            names.push("_cons".to_string());
+        }
+        names
+    }
+
     pub fn predict_xb(&self, dataset: &Dataset, row: usize) -> Option<f64> {
         let cells = dataset.rows.get(row)?;
         let mut pred = 0.0;
@@ -73,6 +113,15 @@ impl FittedRegression {
         Some(pred)
     }
 
+    pub fn predict_pr(&self, dataset: &Dataset, row: usize) -> Option<f64> {
+        let eta = self.predict_xb(dataset, row)?;
+        match self.kind {
+            ModelKind::Logit => Some(logistic(eta)),
+            ModelKind::Probit => Some(normal_cdf(eta)),
+            ModelKind::Ols | ModelKind::Areg => Some(eta),
+        }
+    }
+
     pub fn predict_residual(&self, dataset: &Dataset, row: usize) -> Option<f64> {
         let y = dataset.rows.get(row)?.get(self.depvar_col)?.as_number()?;
         let xb = self.predict_xb(dataset, row)?;
@@ -83,22 +132,62 @@ impl FittedRegression {
         let mut map = HashMap::new();
         map.insert("N".to_string(), Cell::Number(self.n_obs as f64));
         map.insert("df_m".to_string(), Cell::Number(self.df_m as f64));
-        map.insert("df_r".to_string(), Cell::Number(self.df_r as f64));
-        map.insert("mss".to_string(), Cell::Number(self.mss));
-        map.insert("rss".to_string(), Cell::Number(self.rss));
-        map.insert("r2".to_string(), Cell::Number(self.r2));
-        map.insert("r2_a".to_string(), Cell::Number(self.r2_a));
-        map.insert("rmse".to_string(), Cell::Number(self.rmse));
         map.insert("rank".to_string(), Cell::Number(self.rank as f64));
-        if let Some(f) = self.f_stat {
-            map.insert("F".to_string(), Cell::Number(f));
-        }
-        map.insert("cmd".to_string(), Cell::String("regress".to_string()));
         map.insert("depvar".to_string(), Cell::String(self.depvar_name.clone()));
-        map.insert("model".to_string(), Cell::String("ols".to_string()));
+
+        match self.kind {
+            ModelKind::Ols | ModelKind::Areg => {
+                map.insert("df_r".to_string(), Cell::Number(self.df_r as f64));
+                map.insert("mss".to_string(), Cell::Number(self.mss));
+                map.insert("rss".to_string(), Cell::Number(self.rss));
+                map.insert("r2".to_string(), Cell::Number(self.r2));
+                map.insert("r2_a".to_string(), Cell::Number(self.r2_a));
+                map.insert("rmse".to_string(), Cell::Number(self.rmse));
+                if let Some(f) = self.f_stat {
+                    map.insert("F".to_string(), Cell::Number(f));
+                }
+                if self.kind == ModelKind::Areg {
+                    map.insert("cmd".to_string(), Cell::String("areg".to_string()));
+                    if let Some(df_a) = self.df_a {
+                        map.insert("df_a".to_string(), Cell::Number(df_a as f64));
+                    }
+                    if let Some(ref absvar) = self.absvar {
+                        map.insert("absvar".to_string(), Cell::String(absvar.clone()));
+                    }
+                } else {
+                    map.insert("cmd".to_string(), Cell::String("regress".to_string()));
+                    map.insert("model".to_string(), Cell::String("ols".to_string()));
+                }
+            }
+            ModelKind::Logit | ModelKind::Probit => {
+                let cmd = if self.kind == ModelKind::Logit {
+                    "logit"
+                } else {
+                    "probit"
+                };
+                map.insert("cmd".to_string(), Cell::String(cmd.to_string()));
+                map.insert("converged".to_string(), Cell::Number(1.0));
+                if let Some(ll) = self.ll {
+                    map.insert("ll".to_string(), Cell::Number(ll));
+                }
+                if let Some(ll_0) = self.ll_0 {
+                    map.insert("ll_0".to_string(), Cell::Number(ll_0));
+                }
+                if let Some(chi2) = self.chi2 {
+                    map.insert("chi2".to_string(), Cell::Number(chi2));
+                }
+                if let Some(r2_p) = self.r2_p {
+                    map.insert("r2_p".to_string(), Cell::Number(r2_p));
+                }
+            }
+        }
+
         match &self.vce {
             VceMode::Ols => {
                 map.insert("vce".to_string(), Cell::String("ols".to_string()));
+            }
+            VceMode::Oim => {
+                map.insert("vce".to_string(), Cell::String("oim".to_string()));
             }
             VceMode::Robust => {
                 map.insert("vce".to_string(), Cell::String("robust".to_string()));
@@ -150,6 +239,526 @@ pub fn fit_ols(
     mask: &[bool],
     noconstant: bool,
     vce: VceMode,
+    weight: Option<WeightSpec>,
+) -> Result<FittedRegression, String> {
+    let depvar_col = dataset.column_index(depvar)?;
+    let depvar_name = dataset.variables[depvar_col].name.clone();
+    let effective_vce = match (&weight, vce) {
+        (Some(WeightSpec { kind: WeightKind::PWeight, .. }), VceMode::Ols) => VceMode::Robust,
+        (_, v) => v,
+    };
+    let cluster_col = match &effective_vce {
+        VceMode::Cluster(cvar) => Some(dataset.column_index(cvar)?),
+        _ => None,
+    };
+
+    let referenced_cols = collect_referenced_columns(dataset, rhs_tokens)?;
+    let mut est_rows = Vec::new();
+    let mut raw_weights = Vec::new();
+    let mut sample_mask = vec![false; dataset.row_count()];
+    for (row_idx, row) in dataset.rows.iter().enumerate() {
+        if !mask[row_idx] {
+            continue;
+        }
+        if row[depvar_col].as_number().is_none() {
+            continue;
+        }
+        if let Some(ccol) = cluster_col {
+            if row[ccol].is_missing() {
+                continue;
+            }
+        }
+        if referenced_cols
+            .iter()
+            .any(|&col| row[col].as_number().is_none())
+        {
+            continue;
+        }
+        let w = if let Some(ws) = weight {
+            let Some(wv) = row[ws.col].as_number() else {
+                continue;
+            };
+            if wv <= 0.0 {
+                return Err("weights must be strictly positive".to_string());
+            }
+            if ws.kind == WeightKind::FWeight && (wv.fract()).abs() > 1e-12 {
+                return Err("fweight must be positive integers".to_string());
+            }
+            wv
+        } else {
+            1.0
+        };
+        est_rows.push(row_idx);
+        raw_weights.push(w);
+        sample_mask[row_idx] = true;
+    }
+
+    let n_rows = est_rows.len();
+    if n_rows == 0 {
+        return Err("no observations".to_string());
+    }
+
+    let mut terms: Vec<DesignTerm> = Vec::new();
+    let mut term_names: Vec<String> = Vec::new();
+    for token in rhs_tokens {
+        let expanded = expand_rhs_token(dataset, token, &est_rows)?;
+        for (name, term) in expanded {
+            if !term_names.contains(&name) {
+                term_names.push(name);
+                terms.push(term);
+            }
+        }
+    }
+
+    let p = terms.len() + if noconstant { 0 } else { 1 };
+    if p == 0 {
+        return Err("regress requires at least one regressor or constant".to_string());
+    }
+
+    // Normalize weights according to weight kind.
+    let (eff_n, norm_w): (usize, Vec<f64>) = match weight.map(|w| w.kind) {
+        None => (n_rows, vec![1.0; n_rows]),
+        Some(WeightKind::AWeight) => {
+            let sum_w: f64 = raw_weights.iter().sum();
+            let scale = (n_rows as f64) / sum_w;
+            (n_rows, raw_weights.iter().map(|&w| w * scale).collect())
+        }
+        Some(WeightKind::FWeight) => {
+            let sum_w: f64 = raw_weights.iter().sum();
+            (sum_w.round() as usize, raw_weights.clone())
+        }
+        Some(WeightKind::PWeight) | Some(WeightKind::IWeight) => (n_rows, raw_weights.clone()),
+    };
+
+    if eff_n < p {
+        return Err(format!("insufficient observations ({eff_n}) for {p} parameters"));
+    }
+
+    // Build unweighted design matrix A and response y, and sqrt(w)-scaled versions for QR.
+    let mut a = vec![vec![0.0_f64; p]; n_rows];
+    let mut y = vec![0.0_f64; n_rows];
+    let mut a_w = vec![vec![0.0_f64; p]; n_rows];
+    let mut y_w = vec![0.0_f64; n_rows];
+    for (i, &row_idx) in est_rows.iter().enumerate() {
+        let row = &dataset.rows[row_idx];
+        let sw = norm_w[i].sqrt();
+        y[i] = row[depvar_col].as_number().unwrap();
+        y_w[i] = y[i] * sw;
+        for (j, term) in terms.iter().enumerate() {
+            let xij = term.eval(row).unwrap();
+            a[i][j] = xij;
+            a_w[i][j] = xij * sw;
+        }
+        if !noconstant {
+            a[i][p - 1] = 1.0;
+            a_w[i][p - 1] = sw;
+        }
+    }
+
+    let (coefs, r_mat, rank) = solve_ols_qr(a_w, y_w);
+
+    let sum_w: f64 = norm_w.iter().sum();
+    let y_mean = y.iter().zip(&norm_w).map(|(&yi, &wi)| yi * wi).sum::<f64>() / sum_w;
+    let mut rss = 0.0;
+    let mut tss = 0.0;
+    let mut resids = Vec::with_capacity(n_rows);
+    for i in 0..n_rows {
+        let mut xb = 0.0;
+        for j in 0..p {
+            xb += a[i][j] * coefs[j];
+        }
+        let resid = y[i] - xb;
+        resids.push(resid);
+        rss += norm_w[i] * resid * resid;
+        if noconstant {
+            tss += norm_w[i] * y[i] * y[i];
+        } else {
+            let dy = y[i] - y_mean;
+            tss += norm_w[i] * dy * dy;
+        }
+    }
+    let mss = (tss - rss).max(0.0);
+    let df_m = if noconstant { rank } else { rank.saturating_sub(1) };
+    let df_r = eff_n.saturating_sub(rank);
+    let r2 = if tss > 0.0 { mss / tss } else { 0.0 };
+    let r2_a = if df_r > 0 {
+        let denom_df = if noconstant { eff_n } else { eff_n.saturating_sub(1) };
+        if denom_df > 0 {
+            1.0 - (1.0 - r2) * (denom_df as f64) / (df_r as f64)
+        } else {
+            r2
+        }
+    } else {
+        f64::NAN
+    };
+    let rmse = if df_r > 0 {
+        (rss / (df_r as f64)).sqrt()
+    } else {
+        0.0
+    };
+    let f_stat = if df_m > 0 && df_r > 0 && rss > 0.0 {
+        Some((mss / (df_m as f64)) / (rss / (df_r as f64)))
+    } else {
+        None
+    };
+
+    let (vcov, ses, n_clust) = match &effective_vce {
+        VceMode::Ols | VceMode::Oim => {
+            let xtx_inv = compute_xtx_inv(&r_mat, p);
+            let s2 = rmse * rmse;
+            let vcov = scale_matrix(&xtx_inv, s2);
+            let ses = diag_sqrt(&vcov);
+            (vcov, ses, None)
+        }
+        VceMode::Robust => {
+            let scale = if df_r > 0 {
+                (eff_n as f64) / (df_r as f64)
+            } else {
+                1.0
+            };
+            let mut meat = vec![vec![0.0; p]; p];
+            for i in 0..n_rows {
+                let we = norm_w[i] * resids[i];
+                let w2e2 = we * we;
+                for j in 0..p {
+                    for k in 0..p {
+                        meat[j][k] += w2e2 * a[i][j] * a[i][k];
+                    }
+                }
+            }
+            let bread = compute_xtx_inv(&r_mat, p);
+            let vcov = sandwich_matrix(&bread, &meat, scale);
+            let ses = diag_sqrt(&vcov);
+            (vcov, ses, None)
+        }
+        VceMode::Cluster(_) => {
+            let ccol = cluster_col.unwrap();
+            let mut cluster_scores: HashMap<String, Vec<f64>> = HashMap::new();
+            for (i, &row_idx) in est_rows.iter().enumerate() {
+                let ckey = cell_key_string(&dataset.rows[row_idx][ccol]);
+                let score = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; p]);
+                let we = norm_w[i] * resids[i];
+                for j in 0..p {
+                    score[j] += we * a[i][j];
+                }
+            }
+            let g = cluster_scores.len();
+            if g < 2 {
+                return Err("vce(cluster) requires at least 2 clusters".to_string());
+            }
+            let mut meat = vec![vec![0.0; p]; p];
+            for u in cluster_scores.values() {
+                for j in 0..p {
+                    for k in 0..p {
+                        meat[j][k] += u[j] * u[k];
+                    }
+                }
+            }
+            let scale = if df_r > 0 {
+                ((g as f64) / ((g - 1) as f64)) * (((eff_n - 1) as f64) / (df_r as f64))
+            } else {
+                1.0
+            };
+            let bread = compute_xtx_inv(&r_mat, p);
+            let vcov = sandwich_matrix(&bread, &meat, scale);
+            let ses = diag_sqrt(&vcov);
+            (vcov, ses, Some(g))
+        }
+    };
+
+    Ok(FittedRegression {
+        kind: ModelKind::Ols,
+        depvar_col,
+        depvar_name,
+        term_names,
+        terms,
+        coefs,
+        ses,
+        vcov,
+        noconstant,
+        sample_mask,
+        n_obs: eff_n,
+        df_m,
+        df_r,
+        df_a: None,
+        absvar: None,
+        mss,
+        rss,
+        r2,
+        r2_a,
+        rmse,
+        f_stat,
+        ll: None,
+        ll_0: None,
+        chi2: None,
+        r2_p: None,
+        rank,
+        vce: effective_vce,
+        n_clust,
+    })
+}
+
+pub fn fit_areg(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    absorb_var: &str,
+    mask: &[bool],
+    vce: VceMode,
+) -> Result<FittedRegression, String> {
+    let depvar_col = dataset.column_index(depvar)?;
+    let depvar_name = dataset.variables[depvar_col].name.clone();
+    let abs_col = dataset.column_index(absorb_var)?;
+    let abs_name = dataset.variables[abs_col].name.clone();
+    let cluster_col = match &vce {
+        VceMode::Cluster(cvar) => Some(dataset.column_index(cvar)?),
+        _ => None,
+    };
+
+    let referenced_cols = collect_referenced_columns(dataset, rhs_tokens)?;
+    let mut est_rows = Vec::new();
+    let mut sample_mask = vec![false; dataset.row_count()];
+    for (row_idx, row) in dataset.rows.iter().enumerate() {
+        if !mask[row_idx] {
+            continue;
+        }
+        if row[depvar_col].as_number().is_none() || row[abs_col].is_missing() {
+            continue;
+        }
+        if let Some(ccol) = cluster_col {
+            if row[ccol].is_missing() {
+                continue;
+            }
+        }
+        if referenced_cols
+            .iter()
+            .any(|&col| row[col].as_number().is_none())
+        {
+            continue;
+        }
+        est_rows.push(row_idx);
+        sample_mask[row_idx] = true;
+    }
+
+    let n = est_rows.len();
+    if n == 0 {
+        return Err("no observations".to_string());
+    }
+
+    let mut terms: Vec<DesignTerm> = Vec::new();
+    let mut term_names: Vec<String> = Vec::new();
+    for token in rhs_tokens {
+        let expanded = expand_rhs_token(dataset, token, &est_rows)?;
+        for (name, term) in expanded {
+            if !term_names.contains(&name) {
+                term_names.push(name);
+                terms.push(term);
+            }
+        }
+    }
+    let k = terms.len();
+    if k == 0 {
+        return Err("areg requires at least one independent variable".to_string());
+    }
+
+    // Group observations by absorbed variable.
+    let mut abs_groups: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, &row_idx) in est_rows.iter().enumerate() {
+        let key = cell_key_string(&dataset.rows[row_idx][abs_col]);
+        abs_groups.entry(key).or_default().push(i);
+    }
+    let g_abs = abs_groups.len();
+    let df_a = g_abs.saturating_sub(1);
+
+    let mut x_raw = vec![vec![0.0_f64; k]; n];
+    let mut y_raw = vec![0.0_f64; n];
+    for (i, &row_idx) in est_rows.iter().enumerate() {
+        let row = &dataset.rows[row_idx];
+        y_raw[i] = row[depvar_col].as_number().unwrap();
+        for (j, term) in terms.iter().enumerate() {
+            x_raw[i][j] = term.eval(row).unwrap();
+        }
+    }
+
+    // Within-group demeaning.
+    let mut x_dm = x_raw.clone();
+    let mut y_dm = y_raw.clone();
+    for members in abs_groups.values() {
+        let m = members.len() as f64;
+        let ym: f64 = members.iter().map(|&i| y_raw[i]).sum::<f64>() / m;
+        for &i in members {
+            y_dm[i] -= ym;
+        }
+        for j in 0..k {
+            let xm: f64 = members.iter().map(|&i| x_raw[i][j]).sum::<f64>() / m;
+            for &i in members {
+                x_dm[i][j] -= xm;
+            }
+        }
+    }
+
+    let (beta_slopes, r_mat, rank_slopes) = solve_ols_qr(x_dm.clone(), y_dm.clone());
+
+    let y_grand = y_raw.iter().sum::<f64>() / (n as f64);
+    let mut x_grand = vec![0.0_f64; k];
+    for j in 0..k {
+        x_grand[j] = x_raw.iter().map(|row| row[j]).sum::<f64>() / (n as f64);
+    }
+    let mut cons = y_grand;
+    for j in 0..k {
+        cons -= beta_slopes[j] * x_grand[j];
+    }
+
+    let mut resids = Vec::with_capacity(n);
+    let mut rss = 0.0;
+    let mut tss = 0.0;
+    for i in 0..n {
+        let mut xb = 0.0;
+        for j in 0..k {
+            xb += x_dm[i][j] * beta_slopes[j];
+        }
+        let e = y_dm[i] - xb;
+        resids.push(e);
+        rss += e * e;
+        let dy = y_raw[i] - y_grand;
+        tss += dy * dy;
+    }
+
+    let df_r = n.saturating_sub(rank_slopes + df_a + 1);
+    if df_r == 0 {
+        return Err("insufficient degrees of freedom for areg".to_string());
+    }
+    let mss = (tss - rss).max(0.0);
+    let r2 = if tss > 0.0 { mss / tss } else { 0.0 };
+    let r2_a = 1.0 - (1.0 - r2) * ((n - 1) as f64) / (df_r as f64);
+    let rmse = (rss / (df_r as f64)).sqrt();
+
+    let (vcov_slopes, n_clust) = match &vce {
+        VceMode::Ols | VceMode::Oim => {
+            let xtx_inv = compute_xtx_inv(&r_mat, k);
+            (scale_matrix(&xtx_inv, rmse * rmse), None)
+        }
+        VceMode::Robust => {
+            let scale = (n as f64) / (df_r as f64);
+            let mut meat = vec![vec![0.0; k]; k];
+            for i in 0..n {
+                let e2 = resids[i] * resids[i];
+                for j in 0..k {
+                    for l in 0..k {
+                        meat[j][l] += e2 * x_dm[i][j] * x_dm[i][l];
+                    }
+                }
+            }
+            let bread = compute_xtx_inv(&r_mat, k);
+            (sandwich_matrix(&bread, &meat, scale), None)
+        }
+        VceMode::Cluster(_) => {
+            let ccol = cluster_col.unwrap();
+            let mut cluster_scores: HashMap<String, Vec<f64>> = HashMap::new();
+            for (i, &row_idx) in est_rows.iter().enumerate() {
+                let ckey = cell_key_string(&dataset.rows[row_idx][ccol]);
+                let score = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; k]);
+                for j in 0..k {
+                    score[j] += resids[i] * x_dm[i][j];
+                }
+            }
+            let g = cluster_scores.len();
+            if g < 2 {
+                return Err("vce(cluster) requires at least 2 clusters".to_string());
+            }
+            let mut meat = vec![vec![0.0; k]; k];
+            for u in cluster_scores.values() {
+                for j in 0..k {
+                    for l in 0..k {
+                        meat[j][l] += u[j] * u[l];
+                    }
+                }
+            }
+            let scale = ((g as f64) / ((g - 1) as f64)) * (((n - 1) as f64) / (df_r as f64));
+            let bread = compute_xtx_inv(&r_mat, k);
+            (sandwich_matrix(&bread, &meat, scale), Some(g))
+        }
+    };
+
+    // Embed slope vcov into (k+1)x(k+1) vcov including _cons (using Var(cons) = rss/(n*df_r) + x_grand' V_slopes x_grand).
+    let p = k + 1;
+    let mut vcov = vec![vec![0.0; p]; p];
+    for j in 0..k {
+        for l in 0..k {
+            vcov[j][l] = vcov_slopes[j][l];
+        }
+    }
+    let mut var_cons = (rmse * rmse) / (n as f64);
+    for j in 0..k {
+        let mut cov_j_cons = 0.0;
+        for l in 0..k {
+            cov_j_cons -= vcov_slopes[j][l] * x_grand[l];
+            var_cons += x_grand[j] * vcov_slopes[j][l] * x_grand[l];
+        }
+        vcov[j][k] = cov_j_cons;
+        vcov[k][j] = cov_j_cons;
+    }
+    vcov[k][k] = var_cons.max(0.0);
+
+    let mut coefs = beta_slopes;
+    coefs.push(cons);
+    let ses = diag_sqrt(&vcov);
+
+    let f_stat = if rank_slopes > 0 && rss > 0.0 {
+        // Joint Wald F test of all non-absorbed slopes = 0.
+        let r_ident: Vec<Vec<f64>> = (0..k)
+            .map(|i| {
+                let mut row = vec![0.0; p];
+                row[i] = 1.0;
+                row
+            })
+            .collect();
+        let q_zero = vec![0.0; k];
+        wald_stat(&coefs, &vcov, &r_ident, &q_zero).ok().map(|w| w / (k as f64))
+    } else {
+        None
+    };
+
+    Ok(FittedRegression {
+        kind: ModelKind::Areg,
+        depvar_col,
+        depvar_name,
+        term_names,
+        terms,
+        coefs,
+        ses,
+        vcov,
+        noconstant: false,
+        sample_mask,
+        n_obs: n,
+        df_m: rank_slopes,
+        df_r,
+        df_a: Some(df_a),
+        absvar: Some(abs_name),
+        mss,
+        rss,
+        r2,
+        r2_a,
+        rmse,
+        f_stat,
+        ll: None,
+        ll_0: None,
+        chi2: None,
+        r2_p: None,
+        rank: rank_slopes + 1,
+        vce,
+        n_clust,
+    })
+}
+
+pub fn fit_binary_mle(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    mask: &[bool],
+    noconstant: bool,
+    vce: VceMode,
+    kind: ModelKind,
 ) -> Result<FittedRegression, String> {
     let depvar_col = dataset.column_index(depvar)?;
     let depvar_name = dataset.variables[depvar_col].name.clone();
@@ -158,7 +767,6 @@ pub fn fit_ols(
         _ => None,
     };
 
-    // First identify rows where mask is true and all referenced variables are non-missing.
     let referenced_cols = collect_referenced_columns(dataset, rhs_tokens)?;
     let mut est_rows = Vec::new();
     let mut sample_mask = vec![false; dataset.row_count()];
@@ -189,7 +797,6 @@ pub fn fit_ols(
         return Err("no observations".to_string());
     }
 
-    // Expand RHS tokens (including i.var, c.a#c.b, c.a##i.b, etc.) using est_rows levels.
     let mut terms: Vec<DesignTerm> = Vec::new();
     let mut term_names: Vec<String> = Vec::new();
     for token in rhs_tokens {
@@ -204,100 +811,188 @@ pub fn fit_ols(
 
     let p = terms.len() + if noconstant { 0 } else { 1 };
     if p == 0 {
-        return Err("regress requires at least one regressor or constant".to_string());
+        return Err("model requires at least one regressor or constant".to_string());
     }
     if n < p {
         return Err(format!("insufficient observations ({n}) for {p} parameters"));
     }
 
-    // Build design matrix A (row-major n x p) and response y (length n).
-    let mut a = vec![vec![0.0_f64; p]; n];
+    let mut x = vec![vec![0.0_f64; p]; n];
     let mut y = vec![0.0_f64; n];
+    let mut n_pos = 0usize;
     for (i, &row_idx) in est_rows.iter().enumerate() {
         let row = &dataset.rows[row_idx];
-        y[i] = row[depvar_col].as_number().unwrap();
+        let yv = row[depvar_col].as_number().unwrap();
+        if yv != 0.0 {
+            y[i] = 1.0;
+            n_pos += 1;
+        }
         for (j, term) in terms.iter().enumerate() {
-            a[i][j] = term.eval(row).unwrap();
+            x[i][j] = term.eval(row).unwrap();
         }
         if !noconstant {
-            a[i][p - 1] = 1.0;
+            x[i][p - 1] = 1.0;
         }
     }
+    if n_pos == 0 || n_pos == n {
+        return Err("outcome does not vary; remember: 0 = negative outcome, all other nonmissing values = positive outcome".to_string());
+    }
 
-    let (coefs, r_mat, rank) = solve_ols_qr(a.clone(), y.clone());
+    let p_bar = (n_pos as f64) / (n as f64);
+    let ll_0 = (n_pos as f64) * p_bar.ln() + ((n - n_pos) as f64) * (1.0 - p_bar).ln();
 
-    // Compute fitted values, residuals, RSS, TSS, MSS, R^2, adj R^2, RMSE, F, and SEs.
-    let mut rss = 0.0;
-    let y_mean = y.iter().sum::<f64>() / (n as f64);
-    let mut tss = 0.0;
-    let mut resids = Vec::with_capacity(n);
-    for i in 0..n {
-        let mut xb = 0.0;
+    // Newton-Raphson / Fisher scoring with step-halving.
+    let mut beta = vec![0.0_f64; p];
+    if !noconstant {
+        beta[p - 1] = match kind {
+            ModelKind::Logit => (p_bar / (1.0 - p_bar)).ln(),
+            ModelKind::Probit => normal_inv_cdf(p_bar),
+            _ => 0.0,
+        };
+    }
+
+    let eval_ll = |b: &[f64]| -> f64 {
+        let mut ll = 0.0;
+        for i in 0..n {
+            let mut eta = 0.0;
+            for j in 0..p {
+                eta += x[i][j] * b[j];
+            }
+            let pr = match kind {
+                ModelKind::Logit => logistic(eta),
+                ModelKind::Probit => normal_cdf(eta),
+                _ => 0.5,
+            }
+            .clamp(1e-15, 1.0 - 1e-15);
+            ll += y[i] * pr.ln() + (1.0 - y[i]) * (1.0 - pr).ln();
+        }
+        ll
+    };
+
+    let mut current_ll = eval_ll(&beta);
+    let mut converged = false;
+    let mut info = vec![vec![0.0; p]; p];
+    let mut row_scores = vec![0.0; n];
+
+    for _iter in 0..100 {
+        info = vec![vec![0.0; p]; p];
+        let mut grad = vec![0.0; p];
+        for i in 0..n {
+            let mut eta = 0.0;
+            for j in 0..p {
+                eta += x[i][j] * beta[j];
+            }
+            let (s_i, w_i) = match kind {
+                ModelKind::Logit => {
+                    let pr = logistic(eta).clamp(1e-15, 1.0 - 1e-15);
+                    (y[i] - pr, pr * (1.0 - pr))
+                }
+                ModelKind::Probit => {
+                    let pr = normal_cdf(eta).clamp(1e-15, 1.0 - 1e-15);
+                    let phi = normal_pdf(eta);
+                    let denom = (pr * (1.0 - pr)).max(1e-15);
+                    ((y[i] - pr) * phi / denom, (phi * phi) / denom)
+                }
+                _ => (0.0, 1.0),
+            };
+            row_scores[i] = s_i;
+            for j in 0..p {
+                grad[j] += s_i * x[i][j];
+                let wx = w_i * x[i][j];
+                for k in j..p {
+                    info[j][k] += wx * x[i][k];
+                }
+            }
+        }
+        #[allow(clippy::needless_range_loop)]
         for j in 0..p {
-            xb += a[i][j] * coefs[j];
+            for k in 0..j {
+                info[j][k] = info[k][j];
+            }
         }
-        let resid = y[i] - xb;
-        resids.push(resid);
-        rss += resid * resid;
-        if noconstant {
-            tss += y[i] * y[i];
-        } else {
-            let dy = y[i] - y_mean;
-            tss += dy * dy;
+
+        let step = solve_linear_system(&info, &grad)?;
+        let max_step = step.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+
+        let mut alpha = 1.0;
+        let mut next_beta = beta.clone();
+        let mut next_ll = current_ll;
+        for _ in 0..25 {
+            for j in 0..p {
+                next_beta[j] = beta[j] + alpha * step[j];
+            }
+            next_ll = eval_ll(&next_beta);
+            if next_ll >= current_ll - 1e-12 {
+                break;
+            }
+            alpha *= 0.5;
+        }
+        beta = next_beta;
+        let ll_diff = (next_ll - current_ll).abs();
+        current_ll = next_ll;
+        if max_step < 1e-9 && ll_diff < 1e-10 {
+            converged = true;
+            break;
         }
     }
-    let mss = (tss - rss).max(0.0);
-    let df_m = if noconstant { rank } else { rank.saturating_sub(1) };
-    let df_r = n.saturating_sub(rank);
-    let r2 = if tss > 0.0 { mss / tss } else { 0.0 };
-    let r2_a = if df_r > 0 {
-        let denom_df = if noconstant { n } else { n.saturating_sub(1) };
-        if denom_df > 0 {
-            1.0 - (1.0 - r2) * (denom_df as f64) / (df_r as f64)
-        } else {
-            r2
-        }
-    } else {
-        f64::NAN
-    };
-    let rmse = if df_r > 0 {
-        (rss / (df_r as f64)).sqrt()
-    } else {
-        0.0
-    };
-    let f_stat = if df_m > 0 && df_r > 0 && rss > 0.0 {
-        Some((mss / (df_m as f64)) / (rss / (df_r as f64)))
-    } else {
-        None
-    };
 
-    let (ses, n_clust) = match &vce {
-        VceMode::Ols => (compute_standard_errors(&r_mat, p, rmse), None),
+    if !converged {
+        return Err("maximum likelihood estimation did not converge".to_string());
+    }
+
+    // Recompute final Fisher information & observation scores at converged beta.
+    info = vec![vec![0.0; p]; p];
+    for i in 0..n {
+        let mut eta = 0.0;
+        for j in 0..p {
+            eta += x[i][j] * beta[j];
+        }
+        let (s_i, w_i) = match kind {
+            ModelKind::Logit => {
+                let pr = logistic(eta).clamp(1e-15, 1.0 - 1e-15);
+                (y[i] - pr, pr * (1.0 - pr))
+            }
+            ModelKind::Probit => {
+                let pr = normal_cdf(eta).clamp(1e-15, 1.0 - 1e-15);
+                let phi = normal_pdf(eta);
+                let denom = (pr * (1.0 - pr)).max(1e-15);
+                ((y[i] - pr) * phi / denom, (phi * phi) / denom)
+            }
+            _ => (0.0, 1.0),
+        };
+        row_scores[i] = s_i;
+        for j in 0..p {
+            let wx = w_i * x[i][j];
+            for k in 0..p {
+                info[j][k] += wx * x[i][k];
+            }
+        }
+    }
+    let bread = invert_matrix(&info)?;
+
+    let (vcov, n_clust) = match &vce {
+        VceMode::Ols | VceMode::Oim => (bread, None),
         VceMode::Robust => {
-            let scale = if df_r > 0 { (n as f64) / (df_r as f64) } else { 1.0 };
+            let scale = (n as f64) / ((n - 1) as f64);
             let mut meat = vec![vec![0.0; p]; p];
             for i in 0..n {
-                let e2 = resids[i] * resids[i];
+                let s2 = row_scores[i] * row_scores[i];
                 for j in 0..p {
                     for k in 0..p {
-                        meat[j][k] += e2 * a[i][j] * a[i][k];
+                        meat[j][k] += s2 * x[i][j] * x[i][k];
                     }
                 }
             }
-            (compute_sandwich_ses(&r_mat, &meat, p, scale), None)
+            (sandwich_matrix(&bread, &meat, scale), None)
         }
         VceMode::Cluster(_) => {
             let ccol = cluster_col.unwrap();
             let mut cluster_scores: HashMap<String, Vec<f64>> = HashMap::new();
             for (i, &row_idx) in est_rows.iter().enumerate() {
-                let ckey = match &dataset.rows[row_idx][ccol] {
-                    Cell::Number(v) => format!("{v}"),
-                    Cell::String(s) => s.clone(),
-                    _ => String::new(),
-                };
-                let score = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; p]);
+                let ckey = cell_key_string(&dataset.rows[row_idx][ccol]);
+                let sc = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; p]);
                 for j in 0..p {
-                    score[j] += resids[i] * a[i][j];
+                    sc[j] += row_scores[i] * x[i][j];
                 }
             }
             let g = cluster_scores.len();
@@ -312,37 +1007,579 @@ pub fn fit_ols(
                     }
                 }
             }
-            let scale = if df_r > 0 {
-                ((g as f64) / ((g - 1) as f64)) * (((n - 1) as f64) / (df_r as f64))
-            } else {
-                1.0
-            };
-            (compute_sandwich_ses(&r_mat, &meat, p, scale), Some(g))
+            let scale = (g as f64) / ((g - 1) as f64);
+            (sandwich_matrix(&bread, &meat, scale), Some(g))
         }
     };
 
+    let ses = diag_sqrt(&vcov);
+    let df_m = if noconstant { p } else { p.saturating_sub(1) };
+    let chi2 = (2.0 * (current_ll - ll_0)).max(0.0);
+    let r2_p = if ll_0.abs() > 0.0 {
+        1.0 - current_ll / ll_0
+    } else {
+        0.0
+    };
+
     Ok(FittedRegression {
+        kind,
         depvar_col,
         depvar_name,
         term_names,
         terms,
-        coefs,
+        coefs: beta,
         ses,
+        vcov,
         noconstant,
         sample_mask,
         n_obs: n,
         df_m,
-        df_r,
-        mss,
-        rss,
-        r2,
-        r2_a,
-        rmse,
-        f_stat,
-        rank,
+        df_r: 0,
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: 0.0,
+        r2: 0.0,
+        r2_a: 0.0,
+        rmse: 0.0,
+        f_stat: None,
+        ll: Some(current_ll),
+        ll_0: Some(ll_0),
+        chi2: Some(chi2),
+        r2_p: Some(r2_p),
+        rank: p,
         vce,
         n_clust,
     })
+}
+
+pub struct LincomResult {
+    pub estimate: f64,
+    pub se: f64,
+    pub stat: f64,
+    pub is_t: bool,
+    pub df: Option<usize>,
+    pub p_value: f64,
+    pub lb: f64,
+    pub ub: f64,
+    pub level: f64,
+}
+
+pub fn compute_lincom(
+    reg: &FittedRegression,
+    weights: &[f64],
+    constant: f64,
+    level: f64,
+    eform: bool,
+) -> Result<LincomResult, String> {
+    let p = reg.coefs.len();
+    if weights.len() != p {
+        return Err("internal lincom dimension mismatch".to_string());
+    }
+    let mut est = constant;
+    for (w, b) in weights.iter().zip(&reg.coefs) {
+        est += w * b;
+    }
+    let mut var = 0.0;
+    #[allow(clippy::needless_range_loop)]
+    for j in 0..p {
+        for k in 0..p {
+            var += weights[j] * reg.vcov[j][k] * weights[k];
+        }
+    }
+    let se = var.max(0.0).sqrt();
+    let stat = if se > 0.0 { est / se } else { f64::NAN };
+    let alpha = 1.0 - level / 100.0;
+    let (is_t, df, p_value, crit) = match reg.kind {
+        ModelKind::Ols | ModelKind::Areg if reg.df_r > 0 => {
+            let pval = t_two_sided_p(stat.abs(), reg.df_r as f64);
+            let c = t_inv_two_sided(alpha, reg.df_r as f64);
+            (true, Some(reg.df_r), pval, c)
+        }
+        _ => {
+            let pval = 2.0 * (1.0 - normal_cdf(stat.abs()));
+            let c = normal_inv_cdf(1.0 - alpha / 2.0);
+            (false, None, pval, c)
+        }
+    };
+    let (out_est, out_se, lb, ub) = if eform {
+        let e = est.exp();
+        (e, e * se, (est - crit * se).exp(), (est + crit * se).exp())
+    } else {
+        (est, se, est - crit * se, est + crit * se)
+    };
+    Ok(LincomResult {
+        estimate: out_est,
+        se: out_se,
+        stat,
+        is_t,
+        df,
+        p_value,
+        lb,
+        ub,
+        level,
+    })
+}
+
+pub struct WaldTestResult {
+    pub stat: f64,
+    pub is_f: bool,
+    pub df: usize,
+    pub df_r: Option<usize>,
+    pub p_value: f64,
+}
+
+pub fn compute_wald_test(
+    reg: &FittedRegression,
+    r_mat: &[Vec<f64>],
+    q_vec: &[f64],
+) -> Result<WaldTestResult, String> {
+    let m = r_mat.len();
+    if m == 0 {
+        return Err("test requires at least one constraint".to_string());
+    }
+    let w = wald_stat(&reg.coefs, &reg.vcov, r_mat, q_vec)?;
+    match reg.kind {
+        ModelKind::Ols | ModelKind::Areg if reg.df_r > 0 => {
+            let f_val = w / (m as f64);
+            let p_val = f_sf(f_val, m as f64, reg.df_r as f64);
+            Ok(WaldTestResult {
+                stat: f_val,
+                is_f: true,
+                df: m,
+                df_r: Some(reg.df_r),
+                p_value: p_val,
+            })
+        }
+        _ => {
+            let p_val = chi2_sf(w, m as f64);
+            Ok(WaldTestResult {
+                stat: w,
+                is_f: false,
+                df: m,
+                df_r: None,
+                p_value: p_val,
+            })
+        }
+    }
+}
+
+fn wald_stat(
+    coefs: &[f64],
+    vcov: &[Vec<f64>],
+    r_mat: &[Vec<f64>],
+    q_vec: &[f64],
+) -> Result<f64, String> {
+    let m = r_mat.len();
+    let p = coefs.len();
+    let mut diff = vec![0.0; m];
+    for i in 0..m {
+        let mut s = -q_vec[i];
+        for j in 0..p {
+            s += r_mat[i][j] * coefs[j];
+        }
+        diff[i] = s;
+    }
+    // M = R V R' (m x m)
+    let mut rv = vec![vec![0.0; p]; m];
+    for i in 0..m {
+        for j in 0..p {
+            let mut s = 0.0;
+            for k in 0..p {
+                s += r_mat[i][k] * vcov[k][j];
+            }
+            rv[i][j] = s;
+        }
+    }
+    let mut rvr = vec![vec![0.0; m]; m];
+    for i in 0..m {
+        for j in 0..m {
+            let mut s = 0.0;
+            for k in 0..p {
+                s += rv[i][k] * r_mat[j][k];
+            }
+            rvr[i][j] = s;
+        }
+    }
+    let sol = solve_linear_system(&rvr, &diff)?;
+    let mut w = 0.0;
+    for i in 0..m {
+        w += diff[i] * sol[i];
+    }
+    Ok(w.max(0.0))
+}
+
+fn cell_key_string(cell: &Cell) -> String {
+    match cell {
+        Cell::Number(v) => format!("{v}"),
+        Cell::String(s) => s.clone(),
+        Cell::Missing => ".".to_string(),
+        Cell::ExtendedMissing(e) => e.to_string(),
+    }
+}
+
+fn scale_matrix(m: &[Vec<f64>], s: f64) -> Vec<Vec<f64>> {
+    m.iter()
+        .map(|row| row.iter().map(|&v| v * s).collect())
+        .collect()
+}
+
+fn diag_sqrt(m: &[Vec<f64>]) -> Vec<f64> {
+    (0..m.len()).map(|i| m[i][i].max(0.0).sqrt()).collect()
+}
+
+fn sandwich_matrix(bread: &[Vec<f64>], meat: &[Vec<f64>], scale: f64) -> Vec<Vec<f64>> {
+    let p = bread.len();
+    let mut bm = vec![vec![0.0; p]; p];
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..p {
+        for j in 0..p {
+            let mut s = 0.0;
+            for k in 0..p {
+                s += bread[i][k] * meat[k][j];
+            }
+            bm[i][j] = s;
+        }
+    }
+    let mut out = vec![vec![0.0; p]; p];
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..p {
+        for j in 0..p {
+            let mut s = 0.0;
+            for k in 0..p {
+                s += bm[i][k] * bread[k][j];
+            }
+            out[i][j] = scale * s;
+        }
+    }
+    out
+}
+
+fn solve_linear_system(a: &[Vec<f64>], b: &[f64]) -> Result<Vec<f64>, String> {
+    let n = a.len();
+    let mut aug = vec![vec![0.0; n + 1]; n];
+    for i in 0..n {
+        for j in 0..n {
+            aug[i][j] = a[i][j];
+        }
+        aug[i][n] = b[i];
+    }
+    for col in 0..n {
+        let mut pivot = col;
+        let mut max_val = aug[col][col].abs();
+        for (r, row) in aug.iter().enumerate().skip(col + 1) {
+            if row[col].abs() > max_val {
+                max_val = row[col].abs();
+                pivot = r;
+            }
+        }
+        if max_val < 1e-14 {
+            return Err("singular matrix in estimation/test".to_string());
+        }
+        aug.swap(col, pivot);
+        let div = aug[col][col];
+        for v in aug[col].iter_mut().skip(col) {
+            *v /= div;
+        }
+        for r in 0..n {
+            if r == col {
+                continue;
+            }
+            let factor = aug[r][col];
+            if factor == 0.0 {
+                continue;
+            }
+            #[allow(clippy::needless_range_loop)]
+            for c in col..=n {
+                aug[r][c] -= factor * aug[col][c];
+            }
+        }
+    }
+    Ok((0..n).map(|i| aug[i][n]).collect())
+}
+
+fn invert_matrix(a: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, String> {
+    let n = a.len();
+    let mut inv = vec![vec![0.0; n]; n];
+    for col in 0..n {
+        let mut e = vec![0.0; n];
+        e[col] = 1.0;
+        let sol = solve_linear_system(a, &e)?;
+        for row in 0..n {
+            inv[row][col] = sol[row];
+        }
+    }
+    Ok(inv)
+}
+
+fn logistic(x: f64) -> f64 {
+    if x >= 0.0 {
+        1.0 / (1.0 + (-x).exp())
+    } else {
+        let ex = x.exp();
+        ex / (1.0 + ex)
+    }
+}
+
+fn normal_pdf(x: f64) -> f64 {
+    const INV_SQRT_2PI: f64 = 0.3989422804014327;
+    INV_SQRT_2PI * (-0.5 * x * x).exp()
+}
+
+pub fn normal_cdf(x: f64) -> f64 {
+    0.5 * erfc_approx(-x / std::f64::consts::SQRT_2)
+}
+
+// Accurate complementary error function (Abramowitz & Stegun 7.1.26 / Chebyshev).
+fn erfc_approx(x: f64) -> f64 {
+    let z = x.abs();
+    let t = 1.0 / (1.0 + 0.5 * z);
+    let ans = t
+        * (-z * z - 1.26551223
+            + t * (1.00002368
+                + t * (0.37409196
+                    + t * (0.09678418
+                        + t * (-0.18628806
+                            + t * (0.27886807
+                                + t * (-1.13520398
+                                    + t * (1.48851587
+                                        + t * (-0.82215223 + t * 0.17087277)))))))))
+            .exp();
+    if x >= 0.0 {
+        ans
+    } else {
+        2.0 - ans
+    }
+}
+
+// Acklam's rational approximation for standard normal quantile.
+pub fn normal_inv_cdf(p: f64) -> f64 {
+    let p = p.clamp(1e-15, 1.0 - 1e-15);
+    #[allow(clippy::excessive_precision)]
+    const A: [f64; 6] = [
+        -3.969683028665376e1,
+        2.209460984245205e2,
+        -2.759285104469687e2,
+        1.383577518672690e2,
+        -3.066479806614716e1,
+        2.506628277459239e0,
+    ];
+    const B: [f64; 5] = [
+        -5.447609879822406e1,
+        1.615858368580409e2,
+        -1.556989798598866e2,
+        6.680131188771972e1,
+        -1.328068155288572e1,
+    ];
+    const C: [f64; 6] = [
+        -7.784894002430293e-3,
+        -3.223964580411365e-1,
+        -2.400758277161838e0,
+        -2.549732539343734e0,
+        4.374664141464968e0,
+        2.938163982698783e0,
+    ];
+    const D: [f64; 4] = [
+        7.784695709041462e-3,
+        3.224671290700398e-1,
+        2.445134137142996e0,
+        3.754408661907416e0,
+    ];
+    let p_low = 0.02425;
+    let p_high = 1.0 - p_low;
+    if p < p_low {
+        let q = (-2.0 * p.ln()).sqrt();
+        (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
+            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
+    } else if p <= p_high {
+        let q = p - 0.5;
+        let r = q * q;
+        (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
+            / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
+    } else {
+        let q = (-2.0 * (1.0 - p).ln()).sqrt();
+        -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
+            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
+    }
+}
+
+fn ln_gamma(z: f64) -> f64 {
+    // Lanczos approximation (g = 7, n = 9).
+    const COEFFS: [f64; 9] = [
+        0.9999999999998099,
+        676.5203681218851,
+        -1259.1392167224028,
+        771.3234287776531,
+        -176.6150291621406,
+        12.507343278686905,
+        -0.13857109526572012,
+        9.984369578019572e-6,
+        1.5056327351493116e-7,
+    ];
+    if z < 0.5 {
+        std::f64::consts::PI.ln() - (std::f64::consts::PI * z).sin().ln() - ln_gamma(1.0 - z)
+    } else {
+        let zm = z - 1.0;
+        let mut x = COEFFS[0];
+        for (i, &c) in COEFFS.iter().enumerate().skip(1) {
+            x += c / (zm + i as f64);
+        }
+        let t = zm + 7.5;
+        0.5 * (2.0 * std::f64::consts::PI).ln() + (zm + 0.5) * t.ln() - t + x.ln()
+    }
+}
+
+// Regularized incomplete beta I_x(a, b) via Lentz's continued fraction.
+fn reg_incomplete_beta(x: f64, a: f64, b: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    let bt = (ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * x.ln() + b * (1.0 - x).ln()).exp();
+    if x < (a + 1.0) / (a + b + 2.0) {
+        bt * betacf(x, a, b) / a
+    } else {
+        1.0 - bt * betacf(1.0 - x, b, a) / b
+    }
+}
+
+fn betacf(x: f64, a: f64, b: f64) -> f64 {
+    const EPS: f64 = 3e-12;
+    const FPMIN: f64 = 1e-30;
+    let qab = a + b;
+    let qap = a + 1.0;
+    let qam = a - 1.0;
+    let mut c = 1.0;
+    let mut d = 1.0 - qab * x / qap;
+    if d.abs() < FPMIN {
+        d = FPMIN;
+    }
+    d = 1.0 / d;
+    let mut h = d;
+    for m in 1..=200 {
+        let mf = m as f64;
+        let m2 = 2.0 * mf;
+        let aa = mf * (b - mf) * x / ((qam + m2) * (a + m2));
+        d = 1.0 + aa * d;
+        if d.abs() < FPMIN {
+            d = FPMIN;
+        }
+        c = 1.0 + aa / c;
+        if c.abs() < FPMIN {
+            c = FPMIN;
+        }
+        d = 1.0 / d;
+        h *= d * c;
+        let aa = -(a + mf) * (qab + mf) * x / ((a + m2) * (qap + m2));
+        d = 1.0 + aa * d;
+        if d.abs() < FPMIN {
+            d = FPMIN;
+        }
+        c = 1.0 + aa / c;
+        if c.abs() < FPMIN {
+            c = FPMIN;
+        }
+        d = 1.0 / d;
+        let del = d * c;
+        h *= del;
+        if (del - 1.0).abs() < EPS {
+            break;
+        }
+    }
+    h
+}
+
+pub fn t_two_sided_p(abs_t: f64, df: f64) -> f64 {
+    if !abs_t.is_finite() || df <= 0.0 {
+        return f64::NAN;
+    }
+    let x = df / (df + abs_t * abs_t);
+    reg_incomplete_beta(x, 0.5 * df, 0.5)
+}
+
+pub fn t_inv_two_sided(alpha: f64, df: f64) -> f64 {
+    // Bisection on t_two_sided_p(t, df) == alpha.
+    let mut lo = 0.0_f64;
+    let mut hi = normal_inv_cdf(1.0 - alpha / 2.0).max(2.0);
+    while t_two_sided_p(hi, df) > alpha {
+        hi *= 2.0;
+    }
+    for _ in 0..80 {
+        let mid = 0.5 * (lo + hi);
+        if t_two_sided_p(mid, df) > alpha {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+pub fn f_sf(f: f64, d1: f64, d2: f64) -> f64 {
+    if !f.is_finite() || f < 0.0 || d1 <= 0.0 || d2 <= 0.0 {
+        return f64::NAN;
+    }
+    if f == 0.0 {
+        return 1.0;
+    }
+    let x = d2 / (d2 + d1 * f);
+    reg_incomplete_beta(x, 0.5 * d2, 0.5 * d1)
+}
+
+// Regularized upper incomplete gamma Q(a, x) for chi2 survival function.
+pub fn chi2_sf(x: f64, df: f64) -> f64 {
+    if !x.is_finite() || x < 0.0 || df <= 0.0 {
+        return f64::NAN;
+    }
+    if x == 0.0 {
+        return 1.0;
+    }
+    let a = 0.5 * df;
+    let z = 0.5 * x;
+    if z < a + 1.0 {
+        // Series representation for P(a, z), return 1 - P.
+        let mut ap = a;
+        let mut sum = 1.0 / a;
+        let mut del = sum;
+        for _ in 0..200 {
+            ap += 1.0;
+            del *= z / ap;
+            sum += del;
+            if del.abs() < sum.abs() * 1e-12 {
+                break;
+            }
+        }
+        let p = sum * (-z + a * z.ln() - ln_gamma(a)).exp();
+        (1.0 - p).clamp(0.0, 1.0)
+    } else {
+        // Continued fraction for Q(a, z).
+        const FPMIN: f64 = 1e-30;
+        let mut b = z + 1.0 - a;
+        let mut c = 1.0 / FPMIN;
+        let mut d = 1.0 / b;
+        let mut h = d;
+        for i in 1..=200 {
+            let an = -(i as f64) * ((i as f64) - a);
+            b += 2.0;
+            d = an * d + b;
+            if d.abs() < FPMIN {
+                d = FPMIN;
+            }
+            c = b + an / c;
+            if c.abs() < FPMIN {
+                c = FPMIN;
+            }
+            d = 1.0 / d;
+            let del = d * c;
+            h *= del;
+            if (del - 1.0).abs() < 1e-12 {
+                break;
+            }
+        }
+        ((-z + a * z.ln() - ln_gamma(a)).exp() * h).clamp(0.0, 1.0)
+    }
 }
 
 fn collect_referenced_columns(
@@ -394,7 +1631,6 @@ fn expand_single_factor(
         }
     }
     levels.sort_by(|a, b| a.total_cmp(b));
-    // Omit lowest level as Stata's default base category.
     let mut out = Vec::new();
     for level in levels.into_iter().skip(1) {
         let label = if level.fract() == 0.0 {
@@ -461,7 +1697,6 @@ fn expand_rhs_token(
 }
 
 /// Householder QR least-squares solver for `min ||A b - y||_2`.
-/// Returns `(coefs, R_upper_p_by_p, rank)`.
 fn solve_ols_qr(mut a: Vec<Vec<f64>>, mut y: Vec<f64>) -> (Vec<f64>, Vec<Vec<f64>>, usize) {
     let n = a.len();
     let p = a[0].len();
@@ -488,7 +1723,6 @@ fn solve_ols_qr(mut a: Vec<Vec<f64>>, mut y: Vec<f64>) -> (Vec<f64>, Vec<Vec<f64
         }
         let beta = 2.0 / v_norm_sq;
 
-        // Apply reflector to remaining columns k..p
         #[allow(clippy::needless_range_loop)]
         for j in k..p {
             let mut dot = 0.0;
@@ -501,7 +1735,6 @@ fn solve_ols_qr(mut a: Vec<Vec<f64>>, mut y: Vec<f64>) -> (Vec<f64>, Vec<Vec<f64
             }
         }
 
-        // Apply reflector to y
         let mut dot_y = 0.0;
         for i in 0..(n - k) {
             dot_y += v[i] * y[k + i];
@@ -523,7 +1756,6 @@ fn solve_ols_qr(mut a: Vec<Vec<f64>>, mut y: Vec<f64>) -> (Vec<f64>, Vec<Vec<f64
         }
     }
 
-    // Back-substitution for R b = Q^T y
     let mut coefs = vec![0.0; p];
     for i in (0..p).rev() {
         if r_mat[i][i].abs() <= 1e-10 {
@@ -540,34 +1772,7 @@ fn solve_ols_qr(mut a: Vec<Vec<f64>>, mut y: Vec<f64>) -> (Vec<f64>, Vec<Vec<f64
     (coefs, r_mat, rank)
 }
 
-fn compute_standard_errors(r_mat: &[Vec<f64>], p: usize, rmse: f64) -> Vec<f64> {
-    let xtx_inv = compute_xtx_inv(r_mat, p);
-    let mut ses = vec![0.0; p];
-    for i in 0..p {
-        ses[i] = rmse * xtx_inv[i][i].max(0.0).sqrt();
-    }
-    ses
-}
-
-fn compute_sandwich_ses(r_mat: &[Vec<f64>], meat: &[Vec<f64>], p: usize, scale: f64) -> Vec<f64> {
-    let bread = compute_xtx_inv(r_mat, p);
-    // V_ii = scale * sum_{j,k} bread[i][j] * meat[j][k] * bread[k][i]
-    let mut ses = vec![0.0; p];
-    for i in 0..p {
-        let mut var_i = 0.0;
-        for j in 0..p {
-            let bij = bread[i][j];
-            for k in 0..p {
-                var_i += bij * meat[j][k] * bread[k][i];
-            }
-        }
-        ses[i] = (scale * var_i).max(0.0).sqrt();
-    }
-    ses
-}
-
 fn compute_xtx_inv(r_mat: &[Vec<f64>], p: usize) -> Vec<Vec<f64>> {
-    // Solve R * r_inv = I via back-substitution; (X'X)^-1 = r_inv * r_inv^T.
     let mut r_inv = vec![vec![0.0; p]; p];
     #[allow(clippy::needless_range_loop)]
     for col in 0..p {
@@ -602,7 +1807,6 @@ mod tests {
 
     #[test]
     fn qr_solves_exact_linear_system() {
-        // y = 2 + 3*x
         let a = vec![
             vec![1.0, 1.0],
             vec![2.0, 1.0],
@@ -614,5 +1818,19 @@ mod tests {
         assert_eq!(rank, 2);
         assert!((coefs[0] - 3.0).abs() < 1e-12);
         assert!((coefs[1] - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn distribution_functions_match_known_quantiles() {
+        assert!((normal_cdf(0.0) - 0.5).abs() < 1e-7);
+        assert!((normal_cdf(1.95996398454) - 0.975).abs() < 1e-6);
+        assert!((normal_inv_cdf(0.975) - 1.95996398454).abs() < 1e-6);
+        // chi2(1) at 3.841459 has p ≈ 0.05
+        assert!((chi2_sf(3.841459, 1.0) - 0.05).abs() < 1e-5);
+        // t(10) at 2.228139 has two-sided p ≈ 0.05
+        assert!((t_two_sided_p(2.228139, 10.0) - 0.05).abs() < 1e-5);
+        assert!((t_inv_two_sided(0.05, 10.0) - 2.228139).abs() < 1e-4);
+        // F(2, 20) at 3.492828 has p ≈ 0.05
+        assert!((f_sf(3.492828, 2.0, 20.0) - 0.05).abs() < 1e-5);
     }
 }

@@ -17,6 +17,7 @@ pub struct EvalEnv<'a> {
     pub group_size: Option<usize>,
     pub r_results: Option<&'a HashMap<String, Cell>>,
     pub e_results: Option<&'a HashMap<String, Cell>>,
+    pub s_results: Option<&'a HashMap<String, Cell>>,
     pub e_sample: Option<&'a [bool]>,
     pub scalars: Option<&'a HashMap<String, Cell>>,
     pub b_coefs: Option<&'a HashMap<String, f64>>,
@@ -39,6 +40,7 @@ impl<'a> EvalEnv<'a> {
             group_size: None,
             r_results: None,
             e_results: None,
+            s_results: None,
             e_sample: None,
             scalars: None,
             b_coefs: None,
@@ -61,6 +63,7 @@ impl<'a> EvalEnv<'a> {
             group_size: None,
             r_results: None,
             e_results: None,
+            s_results: None,
             e_sample: None,
             scalars: None,
             b_coefs: None,
@@ -91,6 +94,7 @@ impl<'a> EvalEnv<'a> {
             group_size,
             r_results: None,
             e_results: None,
+            s_results: None,
             e_sample: None,
             scalars: None,
             b_coefs: None,
@@ -114,6 +118,11 @@ impl<'a> EvalEnv<'a> {
     ) -> Self {
         self.e_results = Some(e_results);
         self.e_sample = e_sample;
+        self
+    }
+
+    pub fn with_s_results(mut self, s_results: &'a HashMap<String, Cell>) -> Self {
+        self.s_results = Some(s_results);
         self
     }
 
@@ -502,7 +511,7 @@ impl Parser {
                         }
                         return Ok(Expr::Characteristic(characteristic));
                     }
-                    if name == "r" || name == "e" {
+                    if name == "r" || name == "e" || name == "s" {
                         let class = name.chars().next().unwrap();
                         self.next();
                         let Some(Token::Ident(result_name)) = self.next() else {
@@ -602,6 +611,11 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                         .unwrap_or(Cell::Missing))
                 }
             }
+            's' => Ok(env
+                .s_results
+                .and_then(|map| map.get(name))
+                .cloned()
+                .unwrap_or(Cell::Missing)),
             other => Err(format!("stored result class {other}({name}) is not supported")),
         },
         Expr::EstCoef { is_se, term } => {

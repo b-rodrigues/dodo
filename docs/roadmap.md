@@ -95,6 +95,13 @@ after the correctness, safety, and initial language/command passes.
   `e(F)`, `e(df_m)`, `e(df_r)`, `e(mss)`, `e(rss)`, `e(rank)`, `e(sample)`),
   and `predict` (`xb` and `, residuals`), plus `e(name)` / `e(sample)` in
   expressions.
+- Implemented Track 2 core estimation & programming features: `[P] syntax`
+  option/varlist/if/in parser, `eclass`/`ereturn`, `sclass`/`sreturn` + `s()`
+  stored results, left-side subscript assignment (`replace var[i] = ...`),
+  weighted `regress` (`[aw=]`, `[fw=]`, `[pw=]`, `[iw=]`), `areg` with
+  `absorb()` and OLS/HC1/CR1 VCE, `logit` and `probit` binary MLE with
+  `predict, pr`/`xb`, and full-VCE postestimation `lincom` and `test` (Wald F
+  and chi2 tests with exact t/F/chi2/normal distribution p-values).
 - Implemented Track 1 corpus-driven commands & options: full `merge` options
   (`keepusing()`, `update`, `replace`, `assert()`, `keep()`, `nolabel`,
   `nonotes`, `sorted`, `_merge` codes 1–5), expanded `egen` (`rowmin`,
@@ -124,22 +131,15 @@ after the correctness, safety, and initial language/command passes.
 - **Full lexer:** replace remaining ad-hoc line/string parsing with a single
   lexer that consistently handles comments, continuations, quoting, macro
   references, and statement/block boundaries.
-- **Left-side subscripts and assignments:** support commands such as
-  `replace var[i] = ...` and matrix/estimation subscript expressions.
 - **Storage coercion edge cases:** verify rounding, overflow-to-missing, string
   truncation, and type-specific `compress` behavior against Stata.
 
 ### 2. Language and command gaps
 
-- **Stored/returned results (`s()`):** extend stored results to `s()`.
-- **`syntax` command for user-defined programs:** extend `program define`
-  beyond `args` to full `[P] syntax` argument/option parsing and `eclass`
-  programs (`ereturn`).
-- **Output/statistics commands:** implement additional estimation commands
-  (`logit`/`probit`, `areg`, `test`/`lincom`, weighted `regress`) or explicitly
-  reject their unsupported options.
-- **Control-flow completeness:** support `return`, `exit` variants, and any
-  remaining loop/program control-flow semantics.
+- **Additional estimation & postestimation:** `margins`, multi-equation / IV
+  (`ivregress`), panel (`xtreg`), and `ereturn post` with user matrices.
+- **Control-flow completeness:** support remaining `exit` variants and
+  advanced `#delimit` / program control-flow edge cases.
 
 ### 3. Safety and deployment
 

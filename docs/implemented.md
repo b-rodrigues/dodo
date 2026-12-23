@@ -29,7 +29,7 @@ clean-room specifications, see `docs/specs/`.
 | Command | Aliases / forms | Supported options & notes | Spec |
 | --- | --- | --- | --- |
 | `generate` | `gen` | `[type] var = exp [if] [in]`; types `byte`, `int`, `long`, `float` (default), `double`, `str#`; Stata float coercion | — |
-| `replace` | `replace var = exp [if] [in]` | Row-wise conditional replacement with storage-type coercion | — |
+| `replace` | `replace var = exp [if] [in]`, `replace var[i] = exp` | Row-wise conditional replacement and left-side subscript assignment with storage-type coercion | — |
 | `egen` | `egen [type] var = fn(...) [if] [in] [, options]` | Functions: `mean`, `median`, `sd`, `min`, `max`, `sum`/`total` (`, missing`), `count`, `pc` (`, prop`), `rank` (`, field\|track\|unique`), `rowmiss`, `rownonmiss` (`, strok`), `rowmean`, `rowmin`, `rowmax`, `rowtotal` (`, missing`), `tag` (`, missing`), `group` (`, missing`); supports `by`/`bysort`, `, by(varlist)`, and `if`/`in` | [egen.md](specs/egen.md) |
 | `expand` | `expand [=]exp [if] [in] [, generate(newvar)]` | Appends duplicate copies to end of dataset; `n < 1` or missing treated as `1` | [expand.md](specs/expand.md) |
 | `recast` | `recast type varlist [, force]` | Safe storage-type promotion/demotion with precision/truncation guard unless `, force` | [recast.md](specs/recast.md) |
@@ -62,8 +62,12 @@ clean-room specifications, see `docs/specs/`.
 | `summarize` | `sum` | `[varlist] [if] [in] [, detail meanonly]`, `by`/`bysort`; stores `r(N)`, `r(sum_w)`, `r(mean)`, `r(Var)`, `r(sd)`, `r(min)`, `r(max)`, `r(sum)` plus `detail` percentiles `r(p1)`..`r(p99)`, `r(skewness)`, `r(kurtosis)` | [summarize.md](specs/summarize.md) |
 | `tabulate` | `tab` | One-way & two-way `[if] [in] [, missing nolabel summarize(var) chi2 row col cell]`, `by`/`bysort`; stores `r(N)`, `r(r)`, `r(c)`, `r(chi2)` | [tabulate.md](specs/tabulate.md) |
 | `correlate` / `pwcorr` | `cor`, `corr`, `pwcorr` | Listwise (`correlate`) and pairwise (`pwcorr`) Pearson correlations `[if] [in]`; stores `r(N)`, `r(rho)` | [correlate.md](specs/correlate.md) |
-| `regress` | `reg`, `regr`, `regre`, `regres` | OLS via Householder QR; factor/interaction terms (`i.var`, `c.a#c.b`, `c.a#i.b`, `c.a##i.b`), `if`/`in`, `noconstant`, `vce(robust)`/`robust` (HC1), `vce(cluster var)`/`cluster(var)` (CR1); stores `e(N)`, `e(N_clust)`, `e(mss)`, `e(df_m)`, `e(rss)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(F)`, `e(rmse)`, `e(rank)`, `e(vce)`, `e(vcetype)`, `e(clustvar)`, `e(cmd)`, `e(depvar)`, `e(model)`, `e(sample)` | [regress.md](specs/regress.md) |
-| `predict` | `predict [type] newvar [if] [in] [, xb residuals]` | Postestimation after `regress`: fitted values (`xb`, default) and `residuals` (`resid`, `r`); honors `if e(sample)` | [regress.md](specs/regress.md) |
+| `regress` | `reg`, `regr`, `regre`, `regres` | OLS via Householder QR; weights (`[aw=]`, `[fw=]`, `[pw=]`, `[iw=]`), factor/interaction terms (`i.var`, `c.a#c.b`, `c.a#i.b`, `c.a##i.b`), `if`/`in`, `noconstant`, `vce(robust)`/`robust` (HC1), `vce(cluster var)`/`cluster(var)` (CR1); stores `e(N)`, `e(N_clust)`, `e(mss)`, `e(df_m)`, `e(rss)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(F)`, `e(rmse)`, `e(rank)`, `e(vce)`, `e(vcetype)`, `e(clustvar)`, `e(cmd)`, `e(depvar)`, `e(model)`, `e(sample)` | [regress.md](specs/regress.md) |
+| `areg` | `areg depvar indepvars [if] [in], absorb(var)` | Absorbed fixed-effects linear regression via within-group demeaning; `vce(ols\|robust\|cluster var)`; stores `e(N)`, `e(df_a)`, `e(df_m)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(rmse)`, `e(rss)`, `e(mss)`, `e(F)`, `e(absvar)`, `e(sample)` | [areg.md](specs/areg.md) |
+| `logit` / `probit` | `logit depvar [indepvars]`, `probit depvar [indepvars]` | Binary MLE via Newton-Raphson/IRLS with `noconstant`, `vce(oim\|robust\|cluster var)`; stores `e(N)`, `e(ll)`, `e(ll_0)`, `e(chi2)`, `e(r2_p)`, `e(df_m)`, `e(converged)`, `e(cmd)`, `e(sample)` | [logit-probit.md](specs/logit-probit.md) |
+| `predict` | `predict [type] newvar [if] [in] [, pr xb residuals]` | Postestimation after `regress`/`areg`/`logit`/`probit`: predicted probabilities (`pr`, default for `logit`/`probit`), linear predictor (`xb`, default for `regress`/`areg`), and `residuals`; honors `if e(sample)` | [regress.md](specs/regress.md) |
+| `lincom` | `lincom exp [, level(#) or eform]` | Linear combinations of active estimation coefficients using full VCE; stores `r(estimate)`, `r(se)`, `r(t)`/`r(z)`, `r(df)`, `r(p)`, `r(lb)`, `r(ub)`, `r(level)` | [test-lincom.md](specs/test-lincom.md) |
+| `test` | `test varlist`, `test exp = exp`, `test (...) (...)` | Single and joint Wald F (`regress`/`areg`) and chi2 (`logit`/`probit`) tests; stores `r(F)`/`r(chi2)`, `r(df)`, `r(df_r)`, `r(p)` | [test-lincom.md](specs/test-lincom.md) |
 | `ttest` | `ttest var == #`, `ttest var, by(grp) [unequal\|welch]` | One-sample and two-sample equal/Welch t-tests; stores `r(N_1)`, `r(N_2)`, `r(mu_1)`, `r(mu_2)`, `r(sd_1)`, `r(sd_2)`, `r(se)`, `r(t)`, `r(df_t)` | [ttest-tabstat-rng.md](specs/ttest-tabstat-rng.md) |
 | `tabstat` | `tabstat varlist [if] [in] [, statistics() by()]` | Summary statistics table (`n`/`count`, `mean`, `sd`, `variance`, `min`, `max`, `sum`, `median`/`p50`, `p10`/`p25`/`p75`/`p90`) | [ttest-tabstat-rng.md](specs/ttest-tabstat-rng.md) |
 
@@ -78,7 +82,7 @@ clean-room specifications, see `docs/specs/`.
 | `foreach` | `foreach v in list`, `of local`, `of global`, `of varlist`, `of numlist` | — |
 | `forvalues` | `forval` — numeric ranges (`a/b`, `a(step)b`, `a b : c`, `a b to c`) | — |
 | `while` | `while exp { ... }` with `break`/`continue` and iteration guard | [programming-primitives.md](specs/programming-primitives.md) |
-| `program` / `args` / `return` | `program [define] name [, rclass]` ... `end`, `program drop`, `args`, `return scalar\|local\|clear` | [program.md](specs/program.md) |
+| `program` / `syntax` / `args` / `return` / `ereturn` / `sreturn` | `program [define] name [, rclass eclass sclass]` ... `end`, `program drop`, `syntax` (`varlist`/`varname`/`namelist`/`anything`, `[if]`, `[in]`, typed/default/required/optional options), `args`, `return`/`ereturn`/`sreturn` (`scalar`/`local`/`clear`) | [syntax.md](specs/syntax.md) |
 | `break` / `continue` | Loop control inside `foreach` / `forvalues` | — |
 | `assert` | `assert exp [if] [in]` — verifies row-wise or scalar condition | — |
 | `display` | `di` — evaluates scalar expressions and mixed string/expression items | — |
@@ -92,7 +96,7 @@ clean-room specifications, see `docs/specs/`.
 ## 5. Expressions, operators, and functions
 
 - **Operators (`[U] 13.2.5` precedence):** `!`/`~`, `^`, unary `-`/`+`, `/` and `*` (including string duplication `"a" * 3`), `-` and `+` (including string concatenation), relational (`!=`/`~=`, `>`, `<`, `<=`, `>=`, `==` with Stata missing ordering `finite < . < .a < ... < .z`), `&`, `|` (missing values are truthy per `[U] 13.2.4`).
-- **System variables & accessors:** `_n`, `_N`, `_rc`, `_b[term]`, `_se[term]`, variable subscripts `var[expr]`, `c(username)`, `c(pwd)`, `c(stata_version)`, `c(version)`, `c(os)`, `r(name)`, `e(name)`, `e(sample)`.
+- **System variables & accessors:** `_n`, `_N`, `_rc`, `_b[term]`, `_se[term]`, variable subscripts `var[expr]`, `c(username)`, `c(pwd)`, `c(stata_version)`, `c(version)`, `c(os)`, `r(name)`, `e(name)`, `e(sample)`, `s(name)`.
 - **Functions:** `cond()`, `missing()`, `inlist()`, `inrange()`, `ln()`/`log()`, `log10()`, `exp()`, `sqrt()`, `abs()`, `floor()`, `ceil()`, `round()`, `int()`, `mod()`, `sign()`, `min()`, `max()` (missing-ignoring per Stata), `runiform()`, `rnormal()`, `strlen()`, `strlower()`, `strupper()`, `strtrim()`, `strltrim()`, `strrtrim()`, `stritrim()`, `substr()`, `strpos()`, `subinstr()`, `real()`, `string()`.
 
 ## 6. Currently accepted as no-op stubs
