@@ -95,6 +95,19 @@ struct PendingFile {
     absolute: PathBuf,
 }
 
+struct TempDirGuard {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
 pub fn import_project(options: ImportOptions) -> Result<PathBuf, String> {
     if options.id.is_empty()
         || options.id.contains('/')
@@ -114,20 +127,28 @@ pub fn import_project(options: ImportOptions) -> Result<PathBuf, String> {
     }
 
     let project_dir = options.corpus.join("projects").join(&options.id);
-    if project_dir.exists() {
-        if options.replace {
-            fs::remove_dir_all(&project_dir)
-                .map_err(|err| format!("{}: {err}", project_dir.display()))?;
-        } else {
-            return Err(format!(
-                "project '{}' already exists at {} (use --replace to overwrite)",
-                options.id,
-                project_dir.display()
-            ));
-        }
+    if project_dir.exists() && !options.replace {
+        return Err(format!(
+            "project '{}' already exists at {} (use --replace to overwrite)",
+            options.id,
+            project_dir.display()
+        ));
     }
 
-    let files_dir = project_dir.join("files");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let staging_dir = project_dir.with_file_name(format!(
+        ".{}.import-{}-{stamp}",
+        options.id,
+        std::process::id()
+    ));
+    let mut guard = TempDirGuard {
+        path: staging_dir.clone(),
+        keep: false,
+    };
+    let files_dir = staging_dir.join("files");
     fs::create_dir_all(&files_dir).map_err(|err| format!("{}: {err}", files_dir.display()))?;
 
     let mut pending = Vec::new();
@@ -276,10 +297,19 @@ pub fn import_project(options: ImportOptions) -> Result<PathBuf, String> {
     };
 
     let manifest_path = project_dir.join("manifest.toml");
+    let staging_manifest_path = staging_dir.join("manifest.toml");
     let serialized = toml::to_string_pretty(&manifest)
         .map_err(|err| format!("failed to serialize manifest: {err}"))?;
-    fs::write(&manifest_path, serialized)
-        .map_err(|err| format!("{}: {err}", manifest_path.display()))?;
+    fs::write(&staging_manifest_path, serialized)
+        .map_err(|err| format!("{}: {err}", staging_manifest_path.display()))?;
+
+    if project_dir.exists() {
+        fs::remove_dir_all(&project_dir)
+            .map_err(|err| format!("{}: {err}", project_dir.display()))?;
+    }
+    fs::rename(&staging_dir, &project_dir)
+        .map_err(|err| format!("{}: {err}", project_dir.display()))?;
+    guard.keep = true;
 
     println!("Imported {} into {}", manifest.project.id, project_dir.display());
     println!(
@@ -420,6 +450,54 @@ fn detect_license(root: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replace_import_can_read_from_the_projects_own_files_directory() {
+        let base = std::env::temp_dir().join(format!(
+            "stata-corpus-reimport-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let source = base.join("source");
+        let corpus = base.join("corpus");
+        fs::create_dir_all(source.join("sub")).unwrap();
+        fs::write(source.join("sub/a.do"), "display 1\n").unwrap();
+
+        import_project(ImportOptions {
+            path: source,
+            id: "proj".to_string(),
+            corpus: corpus.clone(),
+            source: None,
+            repository: None,
+            commit: None,
+            license: None,
+            replace: false,
+        })
+        .unwrap();
+
+        let project_files = corpus.join("projects/proj/files");
+        let manifest_path = import_project(ImportOptions {
+            path: project_files.clone(),
+            id: "proj".to_string(),
+            corpus,
+            source: None,
+            repository: None,
+            commit: None,
+            license: None,
+            replace: true,
+        })
+        .unwrap();
+        let manifest = fs::read_to_string(&manifest_path).unwrap();
+        assert!(manifest.contains("file_count = 1"), "{manifest}");
+        assert_eq!(
+            fs::read_to_string(project_files.join("sub/a.do")).unwrap(),
+            "display 1\n"
+        );
+        fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn detects_license_text() {

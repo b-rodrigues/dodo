@@ -1,13 +1,18 @@
 use std::cmp::Ordering;
 use std::path::Path;
 
-use crate::dataset::{Cell, Dataset};
+use dta::stata::missing_value::MissingValue;
+
+use crate::dataset::{compare_cells, Cell, Dataset};
 
 pub struct EvalEnv<'a> {
     pub dataset: Option<&'a Dataset>,
     pub row: Option<usize>,
     pub username: &'a str,
     pub cwd: &'a Path,
+    pub group_rows: Option<&'a [usize]>,
+    pub group_position: Option<usize>,
+    pub group_size: Option<usize>,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -17,6 +22,9 @@ impl<'a> EvalEnv<'a> {
             row: None,
             username,
             cwd,
+            group_rows: None,
+            group_position: None,
+            group_size: None,
         }
     }
 
@@ -26,6 +34,29 @@ impl<'a> EvalEnv<'a> {
             row: Some(row),
             username,
             cwd,
+            group_rows: None,
+            group_position: None,
+            group_size: None,
+        }
+    }
+
+    pub fn row_grouped(
+        dataset: &'a Dataset,
+        row: usize,
+        username: &'a str,
+        cwd: &'a Path,
+        group_rows: Option<&'a [usize]>,
+        group_position: Option<usize>,
+        group_size: Option<usize>,
+    ) -> Self {
+        Self {
+            dataset: Some(dataset),
+            row: Some(row),
+            username,
+            cwd,
+            group_rows,
+            group_position,
+            group_size,
         }
     }
 }
@@ -36,8 +67,11 @@ enum Token {
     String(String),
     Ident(String),
     Dot,
+    ExtendedMissing(MissingValue),
     LParen,
     RParen,
+    LBracket,
+    RBracket,
     Comma,
     Plus,
     Minus,
@@ -59,8 +93,13 @@ enum Token {
 enum Expr {
     Number(f64),
     Missing,
+    MissingValue(MissingValue),
     String(String),
     Variable(String),
+    Subscript {
+        name: String,
+        index: Box<Expr>,
+    },
     Characteristic(String),
     Unary {
         op: String,
@@ -111,6 +150,15 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                 index += 1;
             }
             tokens.push(Token::String(value));
+            continue;
+        }
+
+        if ch == '.' && index + 1 < chars.len() && chars[index + 1].is_ascii_lowercase() {
+            let offset = chars[index + 1] as u8 - b'a' + 1;
+            let value = MissingValue::try_from(0x65u8 + offset)
+                .map_err(|_| "invalid missing value".to_string())?;
+            tokens.push(Token::ExtendedMissing(value));
+            index += 2;
             continue;
         }
 
@@ -220,6 +268,14 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                 tokens.push(Token::RParen);
                 index += 1;
             }
+            ('[', _) => {
+                tokens.push(Token::LBracket);
+                index += 1;
+            }
+            (']', _) => {
+                tokens.push(Token::RBracket);
+                index += 1;
+            }
             (',', _) => {
                 tokens.push(Token::Comma);
                 index += 1;
@@ -256,10 +312,7 @@ impl Parser {
     fn parse_expr(&mut self, min_precedence: u8) -> Result<Expr, String> {
         let mut left = self.parse_prefix()?;
 
-        loop {
-            let Some((op, precedence)) = self.peek_binary_op() else {
-                break;
-            };
+        while let Some((op, precedence)) = self.peek_binary_op() {
             if precedence < min_precedence {
                 break;
             }
@@ -303,8 +356,20 @@ impl Parser {
         match token {
             Token::Number(value) => Ok(Expr::Number(value)),
             Token::Dot => Ok(Expr::Missing),
+            Token::ExtendedMissing(value) => Ok(Expr::MissingValue(value)),
             Token::String(value) => Ok(Expr::String(value)),
             Token::Ident(name) => {
+                if matches!(self.peek(), Some(Token::LBracket)) {
+                    self.next();
+                    let index = self.parse_expr(0)?;
+                    if !matches!(self.next(), Some(Token::RBracket)) {
+                        return Err(format!("expected ']' after {name}[..."));
+                    }
+                    return Ok(Expr::Subscript {
+                        name,
+                        index: Box::new(index),
+                    });
+                }
                 if matches!(self.peek(), Some(Token::LParen)) {
                     if name == "c" {
                         self.next();
@@ -339,11 +404,11 @@ impl Parser {
             }
             Token::Minus => Ok(Expr::Unary {
                 op: "-".to_string(),
-                expr: Box::new(self.parse_expr(7)?),
+                expr: Box::new(self.parse_expr(6)?),
             }),
             Token::Plus => Ok(Expr::Unary {
                 op: "+".to_string(),
-                expr: Box::new(self.parse_expr(7)?),
+                expr: Box::new(self.parse_expr(6)?),
             }),
             Token::Bang => Ok(Expr::Unary {
                 op: "!".to_string(),
@@ -365,6 +430,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
     match expr {
         Expr::Number(value) => Ok(Cell::Number(*value)),
         Expr::Missing => Ok(Cell::Missing),
+        Expr::MissingValue(value) => Ok(Cell::from_missing_value(*value)),
         Expr::String(value) => Ok(Cell::String(value.clone())),
         Expr::Characteristic(name) => {
             let lower = name.to_ascii_lowercase();
@@ -379,6 +445,9 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
         }
         Expr::Variable(name) => {
             if name == "_N" {
+                if let Some(size) = env.group_size {
+                    return Ok(Cell::Number(size as f64));
+                }
                 let count = env
                     .dataset
                     .map(Dataset::row_count)
@@ -386,6 +455,9 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 return Ok(Cell::Number(count as f64));
             }
             if name == "_n" {
+                if let Some(position) = env.group_position {
+                    return Ok(Cell::Number((position + 1) as f64));
+                }
                 let row = env
                     .row
                     .ok_or_else(|| "_n is not available outside a data row".to_string())?;
@@ -404,11 +476,55 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 .cloned()
                 .unwrap_or(Cell::Missing))
         }
+        Expr::Subscript { name, index } => {
+            let dataset = env
+                .dataset
+                .ok_or_else(|| format!("variable '{name}' used without data in memory"))?;
+            let column = dataset.column_index(name)?;
+            let index_value = eval_expr(index, env)?;
+            let Some(index_value) = index_value.as_number() else {
+                return Ok(Cell::Missing);
+            };
+            if !index_value.is_finite() {
+                return Ok(Cell::Missing);
+            }
+            let index_value = index_value.trunc() as i64;
+            if index_value == 0 {
+                return Ok(Cell::Missing);
+            }
+            let row = if let Some(group_rows) = env.group_rows {
+                let length = group_rows.len() as i64;
+                let local = if index_value > 0 {
+                    index_value - 1
+                } else {
+                    length + index_value
+                };
+                if local < 0 || local >= length {
+                    return Ok(Cell::Missing);
+                }
+                group_rows[local as usize]
+            } else {
+                let length = dataset.row_count() as i64;
+                let local = if index_value > 0 {
+                    index_value - 1
+                } else {
+                    length + index_value
+                };
+                if local < 0 || local >= length {
+                    return Ok(Cell::Missing);
+                }
+                local as usize
+            };
+            Ok(dataset
+                .get_value(row, column)
+                .cloned()
+                .unwrap_or(Cell::Missing))
+        }
         Expr::Unary { op, expr } => {
             let value = eval_expr(expr, env)?;
             match op.as_str() {
                 "-" => match value {
-                    Cell::Missing => Ok(Cell::Missing),
+                    Cell::Missing | Cell::ExtendedMissing(_) => Ok(Cell::Missing),
                     Cell::Number(number) => Ok(Cell::Number(-number)),
                     Cell::String(_) => Err("cannot negate a string".to_string()),
                 },
@@ -443,7 +559,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
 }
 
 fn eval_arithmetic(op: &str, left: Cell, right: Cell) -> Result<Cell, String> {
-    if matches!(left, Cell::Missing) || matches!(right, Cell::Missing) {
+    if left.is_missing() || right.is_missing() {
         return Ok(Cell::Missing);
     }
     if let (Cell::String(left), Cell::String(right)) = (&left, &right) {
@@ -474,19 +590,19 @@ fn eval_arithmetic(op: &str, left: Cell, right: Cell) -> Result<Cell, String> {
     Ok(Cell::Number(value))
 }
 
-fn compare_cells(left: &Cell, right: &Cell) -> Result<Ordering, String> {
-    match (left, right) {
-        (Cell::Missing, Cell::Missing) => Ok(Ordering::Equal),
-        (Cell::Missing, _) => Ok(Ordering::Greater),
-        (_, Cell::Missing) => Ok(Ordering::Less),
-        (Cell::Number(left), Cell::Number(right)) => Ok(left.partial_cmp(right).unwrap_or(Ordering::Equal)),
-        (Cell::String(left), Cell::String(right)) => Ok(left.cmp(right)),
-        _ => Err("type mismatch in comparison".to_string()),
-    }
-}
-
 fn eval_comparison(op: &str, left: &Cell, right: &Cell) -> Result<Cell, String> {
-    let ordering = compare_cells(left, right)?;
+    if matches!(
+        (left, right),
+        (Cell::String(_), Cell::Number(_))
+            | (Cell::Number(_), Cell::String(_))
+            | (Cell::String(_), Cell::Missing)
+            | (Cell::Missing, Cell::String(_))
+            | (Cell::String(_), Cell::ExtendedMissing(_))
+            | (Cell::ExtendedMissing(_), Cell::String(_))
+    ) {
+        return Err("type mismatch in comparison".to_string());
+    }
+    let ordering = compare_cells(left, right);
     let result = match op {
         "==" => ordering == Ordering::Equal,
         "!=" => ordering != Ordering::Equal,
@@ -594,7 +710,7 @@ fn numeric_arg(values: &[Cell], index: usize) -> Result<Option<f64>, String> {
     };
     match value {
         Cell::Number(value) => Ok(Some(*value)),
-        Cell::Missing => Ok(None),
+        Cell::Missing | Cell::ExtendedMissing(_) => Ok(None),
         Cell::String(_) => Err("expected numeric argument".to_string()),
     }
 }

@@ -12,3 +12,6 @@ license = "EUPL-1.2"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 dta = "0.6.0"
+
+[patch.crates-io]
+dta = { path = "vendor/dta" }

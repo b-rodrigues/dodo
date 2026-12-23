@@ -165,7 +165,7 @@ fn strip_word_prefix<'a>(text: &'a str, word: &str) -> Option<&'a str> {
 }
 
 fn first_token(text: &str) -> Option<&str> {
-    text.trim_start().split_whitespace().next()
+    text.split_whitespace().next()
 }
 
 fn first_file_ref(text: &str) -> Option<String> {
@@ -196,7 +196,7 @@ fn quoted_strings(text: &str) -> Vec<String> {
     while let Some(ch) = chars.next() {
         if ch == '"' {
             let mut value = String::new();
-            while let Some(next) = chars.next() {
+            for next in chars.by_ref() {
                 if next == '"' {
                     break;
                 }

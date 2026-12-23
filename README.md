@@ -50,10 +50,13 @@ Dodo is at an early stage. The repository currently provides:
 
 The runtime currently supports enough of Stata to run the corpus's
 `code/02_cleaning_missings.do` input-to-output transformation, including `use`,
-`save`, `generate`, `replace`, `drop`, `if`/`else` blocks, macros, expressions,
-missing-value handling, and preserved DTA metadata. Many commands and language
-features are still unimplemented, and corpus discovery/analysis tooling is at
-an early stage.
+`save`, `generate`, `replace`, `drop`, `keep`, `sort`/`gsort`, `order`,
+`compress`, `summarize`, `tabulate`, value labels, `if`/`else` blocks,
+`foreach`/`forvalues` loops with `break`/`continue`, `by`/`bysort` grouped
+commands, basic `egen` functions, grouped `summarize`/`tabulate`, `rename`,
+`assert`, `preserve`/`restore`, variable subscripts, macros, expressions,
+extended missing-value handling, and preserved DTA metadata. Many commands and language features are still
+unimplemented, and corpus discovery/analysis tooling is at an early stage.
 
 ## Running a do-file
 
@@ -120,16 +123,27 @@ nix build .#stata-corpus
 │           └── manifest.toml
 ├── docs/
 │   ├── corpus-seed-inspection.md
-│   └── plan.md
+│   ├── plan.md
+│   └── roadmap.md
 ├── src/
 │   ├── dataset.rs
 │   ├── expression.rs
 │   ├── interpreter.rs
 │   └── main.rs
+├── tests/
+│   └── critical_bugs.rs
+├── vendor/
+│   └── dta/
 └── stata-corpus/
     ├── Cargo.toml
-    └── src/
-        └── main.rs
+    ├── src/
+    │   ├── analyzer.rs
+    │   ├── dta_info.rs
+    │   ├── import.rs
+    │   ├── inventory.rs
+    │   └── main.rs
+    └── tests/
+        └── corpus_manifest.rs
 ```
 
 ## License

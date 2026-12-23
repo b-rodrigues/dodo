@@ -9,7 +9,7 @@ use dta::stata::dta::header::Header;
 use dta::stata::dta::release::Release;
 use dta::stata::dta::schema::Schema;
 use dta::stata::dta::value::Value;
-use dta::stata::dta::value_label::ValueLabelSet;
+use dta::stata::dta::value_label::{ValueLabelEntry, ValueLabelSet};
 use dta::stata::dta::variable::Variable;
 use dta::stata::dta::variable_type::VariableType;
 use dta::stata::missing_value::MissingValue;
@@ -23,11 +23,20 @@ use dta::stata::stata_timestamp::StataTimestamp;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cell {
     Missing,
+    ExtendedMissing(MissingValue),
     Number(f64),
     String(String),
 }
 
 impl Cell {
+    pub fn from_missing_value(value: MissingValue) -> Self {
+        if value == MissingValue::System {
+            Cell::Missing
+        } else {
+            Cell::ExtendedMissing(value)
+        }
+    }
+
     pub fn as_number(&self) -> Option<f64> {
         match self {
             Cell::Number(value) => Some(*value),
@@ -35,20 +44,13 @@ impl Cell {
         }
     }
 
-    pub fn as_string(&self) -> Option<&str> {
-        match self {
-            Cell::String(value) => Some(value),
-            _ => None,
-        }
-    }
-
     pub fn is_missing(&self) -> bool {
-        matches!(self, Cell::Missing)
+        matches!(self, Cell::Missing | Cell::ExtendedMissing(_))
     }
 
     pub fn truthy(&self) -> bool {
         match self {
-            Cell::Missing => false,
+            Cell::Missing | Cell::ExtendedMissing(_) => false,
             Cell::Number(value) => *value != 0.0 && !value.is_nan(),
             Cell::String(value) => !value.is_empty(),
         }
@@ -110,26 +112,26 @@ impl Dataset {
             let mut row = Vec::with_capacity(record.values().len());
             for value in record.values() {
                 let cell = match value {
-                    Value::Byte(value) => value
-                        .present()
-                        .map(|value| Cell::Number(f64::from(value)))
-                        .unwrap_or(Cell::Missing),
-                    Value::Int(value) => value
-                        .present()
-                        .map(|value| Cell::Number(f64::from(value)))
-                        .unwrap_or(Cell::Missing),
-                    Value::Long(value) => value
-                        .present()
-                        .map(|value| Cell::Number(f64::from(value)))
-                        .unwrap_or(Cell::Missing),
-                    Value::Float(value) => value
-                        .present()
-                        .map(|value| Cell::Number(f64::from(value)))
-                        .unwrap_or(Cell::Missing),
-                    Value::Double(value) => value
-                        .present()
-                        .map(Cell::Number)
-                        .unwrap_or(Cell::Missing),
+                    Value::Byte(value) => match *value {
+                        StataByte::Present(value) => Cell::Number(f64::from(value)),
+                        StataByte::Missing(value) => Cell::from_missing_value(value),
+                    },
+                    Value::Int(value) => match *value {
+                        StataInt::Present(value) => Cell::Number(f64::from(value)),
+                        StataInt::Missing(value) => Cell::from_missing_value(value),
+                    },
+                    Value::Long(value) => match *value {
+                        StataLong::Present(value) => Cell::Number(f64::from(value)),
+                        StataLong::Missing(value) => Cell::from_missing_value(value),
+                    },
+                    Value::Float(value) => match *value {
+                        StataFloat::Present(value) => Cell::Number(f64::from(value)),
+                        StataFloat::Missing(value) => Cell::from_missing_value(value),
+                    },
+                    Value::Double(value) => match *value {
+                        StataDouble::Present(value) => Cell::Number(value),
+                        StataDouble::Missing(value) => Cell::from_missing_value(value),
+                    },
                     Value::String(value) => Cell::String(value.to_string()),
                     Value::LongStringRef(_) => {
                         return Err(format!(
@@ -188,7 +190,7 @@ impl Dataset {
     pub fn to_dta(&self, path: &Path) -> Result<(), String> {
         let header = Header::builder(self.release, self.byte_order)
             .dataset_label(self.dataset_label.clone())
-            .timestamp(self.timestamp.clone())
+            .timestamp(self.timestamp)
             .build();
 
         let mut schema_builder = Schema::builder().sort_order(self.sort_order.clone());
@@ -233,7 +235,8 @@ impl Dataset {
             }
             let mut values = Vec::with_capacity(row.len());
             for (variable, cell) in self.variables.iter().zip(row) {
-                values.push(cell_to_value(cell, variable.storage_type)?);
+                let cell = coerce_cell(cell.clone(), variable.storage_type);
+                values.push(cell_to_value(&cell, variable.storage_type)?);
             }
             record_writer
                 .write_record(&values)
@@ -298,26 +301,196 @@ impl Dataset {
             value_label: String::new(),
         });
         for (row, value) in self.rows.iter_mut().zip(values) {
-            row.push(value);
+            row.push(coerce_cell(value, storage_type));
         }
         Ok(())
     }
 
-    pub fn set_column(&mut self, column: usize, values: Vec<Cell>) -> Result<(), String> {
-        if column >= self.variables.len() {
-            return Err(format!("column index {column} out of range"));
+    pub fn rename_variables(&mut self, pairs: &[(String, String)]) -> Result<(), String> {
+        let mut names: Vec<String> = self.variables.iter().map(|variable| variable.name.clone()).collect();
+        for (old_name, new_name) in pairs {
+            let index = self.variable_index(old_name).ok_or_else(|| {
+                format!("variable '{old_name}' not found")
+            })?;
+            names[index] = new_name.clone();
         }
-        if values.len() != self.rows.len() {
-            return Err(format!(
-                "replacement column has {} values for {} observations",
-                values.len(),
-                self.rows.len()
-            ));
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for name in &names {
+            if !valid_variable_name(name) {
+                return Err(format!("invalid variable name '{name}'"));
+            }
+            let lower = name.to_ascii_lowercase();
+            if !seen.insert(lower) {
+                return Err(format!("variable name '{name}' already defined"));
+            }
         }
-        for (row, value) in self.rows.iter_mut().zip(values) {
-            row[column] = value;
+        for (variable, name) in self.variables.iter_mut().zip(names) {
+            variable.name = name;
         }
         Ok(())
+    }
+
+    pub fn set_value_label_name(&mut self, variable: &str, label_name: &str) -> Result<(), String> {
+        let index = self.column_index(variable)?;
+        self.variables[index].value_label = if label_name == "." {
+            String::new()
+        } else {
+            label_name.to_string()
+        };
+        Ok(())
+    }
+
+    pub fn define_value_label(&mut self, name: &str, pairs: &[(i32, String)], add: bool) {
+        let mut entries: Vec<(i32, String)> = Vec::new();
+        if add {
+            if let Some(existing) = self.value_labels.iter().find(|set| set.name() == name) {
+                entries.extend(
+                    existing
+                        .entries()
+                        .iter()
+                        .map(|entry| (entry.value(), entry.label().to_string())),
+                );
+            }
+        }
+        for (value, label) in pairs {
+            if let Some(existing) = entries.iter_mut().find(|(v, _)| v == value) {
+                existing.1 = label.clone();
+            } else {
+                entries.push((*value, label.clone()));
+            }
+        }
+        entries.sort_by_key(|(value, _)| *value);
+        self.value_labels
+            .retain(|set| set.name() != name);
+        let entries = entries
+            .into_iter()
+            .map(|(value, label)| ValueLabelEntry::new(value, label))
+            .collect();
+        self.value_labels.push(ValueLabelSet::new(name.to_string(), entries));
+    }
+
+    pub fn drop_value_label(&mut self, name: &str) {
+        self.value_labels.retain(|set| set.name() != name);
+        for variable in &mut self.variables {
+            if variable.value_label == name {
+                variable.value_label.clear();
+            }
+        }
+    }
+
+    pub fn reorder_variables(&mut self, new_order: &[usize]) -> Result<(), String> {
+        if new_order.len() != self.variables.len() {
+            return Err("variable order must include every variable exactly once".to_string());
+        }
+        let mut seen = vec![false; self.variables.len()];
+        for &index in new_order {
+            if index >= seen.len() || seen[index] {
+                return Err("variable order contains duplicate or invalid indices".to_string());
+            }
+            seen[index] = true;
+        }
+        let mut old_to_new = vec![usize::MAX; self.variables.len()];
+        for (new_index, &old_index) in new_order.iter().enumerate() {
+            old_to_new[old_index] = new_index;
+        }
+        let old_variables = std::mem::take(&mut self.variables);
+        self.variables = new_order.iter().map(|&index| old_variables[index].clone()).collect();
+        for row in &mut self.rows {
+            let old_row = std::mem::take(row);
+            *row = new_order.iter().map(|&index| old_row[index].clone()).collect();
+        }
+        let mut sort_order = Vec::new();
+        for &entry in &self.sort_order {
+            let old_index = entry as usize;
+            if old_index < old_to_new.len() && old_to_new[old_index] != usize::MAX {
+                sort_order.push(old_to_new[old_index] as u32);
+            }
+        }
+        self.sort_order = sort_order;
+        Ok(())
+    }
+
+    pub fn retain_variables(&mut self, keep: &[usize]) -> Result<(), String> {
+        let mut seen = vec![false; self.variables.len()];
+        for &index in keep {
+            if index >= seen.len() || seen[index] {
+                return Err("kept variables contain duplicate or invalid indices".to_string());
+            }
+            seen[index] = true;
+        }
+        let mut old_to_new = vec![usize::MAX; self.variables.len()];
+        for (new_index, &old_index) in keep.iter().enumerate() {
+            old_to_new[old_index] = new_index;
+        }
+        let old_variables = std::mem::take(&mut self.variables);
+        self.variables = keep.iter().map(|&index| old_variables[index].clone()).collect();
+        for row in &mut self.rows {
+            let old_row = std::mem::take(row);
+            *row = keep.iter().map(|&index| old_row[index].clone()).collect();
+        }
+        let mut sort_order = Vec::new();
+        for &entry in &self.sort_order {
+            let old_index = entry as usize;
+            if old_index < old_to_new.len() && old_to_new[old_index] != usize::MAX {
+                sort_order.push(old_to_new[old_index] as u32);
+            }
+        }
+        self.sort_order = sort_order;
+        Ok(())
+    }
+
+    pub fn sort_rows(&mut self, keys: &[(usize, bool)]) {
+        let mut order: Vec<usize> = (0..self.rows.len()).collect();
+        order.sort_by(|&left, &right| {
+            for &(column, ascending) in keys {
+                let ordering = compare_cells(&self.rows[left][column], &self.rows[right][column]);
+                if ordering != std::cmp::Ordering::Equal {
+                    return if ascending { ordering } else { ordering.reverse() };
+                }
+            }
+            std::cmp::Ordering::Equal
+        });
+        let old_rows = std::mem::take(&mut self.rows);
+        let mut slots: Vec<Option<Vec<Cell>>> = old_rows.into_iter().map(Some).collect();
+        self.rows = order
+            .into_iter()
+            .map(|index| slots[index].take().expect("row index appears once"))
+            .collect();
+        self.sort_order = keys.iter().map(|&(column, _)| column as u32).collect();
+    }
+
+    pub fn compress(&mut self) {
+        for column in 0..self.variables.len() {
+            let current = self.variables[column].storage_type;
+            let target = match current {
+                VariableType::Byte
+                | VariableType::Int
+                | VariableType::Long
+                | VariableType::Float
+                | VariableType::Double => compress_numeric_type(
+                    self.rows.iter().map(|row| &row[column]),
+                    current,
+                ),
+                VariableType::FixedString(width) => {
+                    let max_len = self
+                        .rows
+                        .iter()
+                        .filter_map(|row| match &row[column] {
+                            Cell::String(value) => Some(value.len()),
+                            _ => None,
+                        })
+                        .max()
+                        .unwrap_or(0);
+                    let width = usize::from(width).min(max_len.max(1)).max(1);
+                    VariableType::FixedString(width as u16)
+                }
+                VariableType::LongString => VariableType::LongString,
+            };
+            if target != current && type_size(target) <= type_size(current) {
+                self.variables[column].storage_type = target;
+                self.variables[column].format = default_format(target).to_string();
+            }
+        }
     }
 
     pub fn drop_variable(&mut self, name: &str) -> Result<(), String> {
@@ -335,23 +508,20 @@ impl Dataset {
         Ok(())
     }
 
-    pub fn drop_rows_where(&mut self, predicate: impl Fn(usize) -> bool) {
-        let mut index = 0usize;
-        self.rows.retain(|_| {
-            let keep = !predicate(index);
-            index += 1;
-            keep
-        });
-    }
+}
 
-    pub fn keep_rows_where(&mut self, predicate: impl Fn(usize) -> bool) {
-        let mut index = 0usize;
-        self.rows.retain(|_| {
-            let keep = predicate(index);
-            index += 1;
-            keep
-        });
+fn valid_variable_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > 32 {
+        return false;
     }
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return false;
+    }
+    chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
 pub fn default_format(storage_type: VariableType) -> &'static str {
@@ -365,10 +535,140 @@ pub fn default_format(storage_type: VariableType) -> &'static str {
     }
 }
 
+pub fn compare_cells(left: &Cell, right: &Cell) -> std::cmp::Ordering {
+    let left_rank = match left {
+        Cell::Missing => Some(0i32),
+        Cell::ExtendedMissing(value) => Some(i32::from(value.code())),
+        _ => None,
+    };
+    let right_rank = match right {
+        Cell::Missing => Some(0i32),
+        Cell::ExtendedMissing(value) => Some(i32::from(value.code())),
+        _ => None,
+    };
+    match (left_rank, right_rank) {
+        (Some(left), Some(right)) => left.cmp(&right),
+        (Some(_), None) => std::cmp::Ordering::Greater,
+        (None, Some(_)) => std::cmp::Ordering::Less,
+        (None, None) => match (left, right) {
+            (Cell::Number(left), Cell::Number(right)) => {
+                left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal)
+            }
+            (Cell::String(left), Cell::String(right)) => left.cmp(right),
+            _ => std::cmp::Ordering::Equal,
+        },
+    }
+}
+
+pub fn coerce_cell(cell: Cell, storage_type: VariableType) -> Cell {
+    match storage_type {
+        VariableType::Byte => coerce_integer(cell, -128.0, 100.0),
+        VariableType::Int => coerce_integer(cell, -32768.0, 32740.0),
+        VariableType::Long => coerce_integer(cell, -2_147_483_648.0, 2_147_483_620.0),
+        VariableType::Float => match cell {
+            Cell::Number(value) => {
+                let value = value as f32;
+                if value.is_finite() {
+                    Cell::Number(f64::from(value))
+                } else {
+                    Cell::Missing
+                }
+            }
+            other => other,
+        },
+        VariableType::Double => cell,
+        VariableType::FixedString(width) => match cell {
+            Cell::String(mut value) => {
+                let width = usize::from(width);
+                while value.len() > width {
+                    if value.pop().is_none() {
+                        break;
+                    }
+                }
+                Cell::String(value)
+            }
+            other => other,
+        },
+        VariableType::LongString => cell,
+    }
+}
+
+fn coerce_integer(cell: Cell, minimum: f64, maximum: f64) -> Cell {
+    match cell {
+        Cell::Number(value) => {
+            let value = value.trunc();
+            if value.is_finite() && (minimum..=maximum).contains(&value) {
+                Cell::Number(value)
+            } else {
+                Cell::Missing
+            }
+        }
+        other => other,
+    }
+}
+
+fn type_size(storage_type: VariableType) -> u32 {
+    match storage_type {
+        VariableType::Byte => 1,
+        VariableType::Int => 2,
+        VariableType::Long | VariableType::Float => 4,
+        VariableType::Double => 8,
+        VariableType::FixedString(width) => u32::from(width),
+        VariableType::LongString => 255,
+    }
+}
+
+fn compress_numeric_type<'a>(
+    cells: impl Iterator<Item = &'a Cell>,
+    current: VariableType,
+) -> VariableType {
+    let mut all_integer = true;
+    let mut fits_float = true;
+    let mut minimum = f64::INFINITY;
+    let mut maximum = f64::NEG_INFINITY;
+    for cell in cells {
+        let Cell::Number(value) = cell else {
+            if matches!(cell, Cell::String(_)) {
+                return current;
+            }
+            continue;
+        };
+        if value.fract() != 0.0 || !value.is_finite() {
+            all_integer = false;
+        }
+        if f64::from(*value as f32) != *value {
+            fits_float = false;
+        }
+        minimum = minimum.min(*value);
+        maximum = maximum.max(*value);
+    }
+    if minimum == f64::INFINITY {
+        return VariableType::Byte;
+    }
+    if all_integer {
+        if minimum >= -128.0 && maximum <= 100.0 {
+            VariableType::Byte
+        } else if minimum >= -32768.0 && maximum <= 32740.0 {
+            VariableType::Int
+        } else if minimum >= -2_147_483_648.0 && maximum <= 2_147_483_620.0 {
+            VariableType::Long
+        } else if fits_float {
+            VariableType::Float
+        } else {
+            VariableType::Double
+        }
+    } else if fits_float {
+        VariableType::Float
+    } else {
+        VariableType::Double
+    }
+}
+
 fn cell_to_value(cell: &Cell, storage_type: VariableType) -> Result<Value<'static>, String> {
     match storage_type {
         VariableType::Byte => match cell {
             Cell::Missing => Ok(Value::Byte(StataByte::Missing(MissingValue::System))),
+            Cell::ExtendedMissing(value) => Ok(Value::Byte(StataByte::Missing(*value))),
             Cell::String(_) => Err("cannot write string to byte variable".to_string()),
             Cell::Number(value) => {
                 let value = value.trunc();
@@ -380,6 +680,7 @@ fn cell_to_value(cell: &Cell, storage_type: VariableType) -> Result<Value<'stati
         },
         VariableType::Int => match cell {
             Cell::Missing => Ok(Value::Int(StataInt::Missing(MissingValue::System))),
+            Cell::ExtendedMissing(value) => Ok(Value::Int(StataInt::Missing(*value))),
             Cell::String(_) => Err("cannot write string to int variable".to_string()),
             Cell::Number(value) => {
                 let value = value.trunc();
@@ -391,6 +692,7 @@ fn cell_to_value(cell: &Cell, storage_type: VariableType) -> Result<Value<'stati
         },
         VariableType::Long => match cell {
             Cell::Missing => Ok(Value::Long(StataLong::Missing(MissingValue::System))),
+            Cell::ExtendedMissing(value) => Ok(Value::Long(StataLong::Missing(*value))),
             Cell::String(_) => Err("cannot write string to long variable".to_string()),
             Cell::Number(value) => {
                 let value = value.trunc();
@@ -402,16 +704,18 @@ fn cell_to_value(cell: &Cell, storage_type: VariableType) -> Result<Value<'stati
         },
         VariableType::Float => match cell {
             Cell::Missing => Ok(Value::Float(StataFloat::Missing(MissingValue::System))),
+            Cell::ExtendedMissing(value) => Ok(Value::Float(StataFloat::Missing(*value))),
             Cell::String(_) => Err("cannot write string to float variable".to_string()),
             Cell::Number(value) => Ok(Value::Float(StataFloat::Present(*value as f32))),
         },
         VariableType::Double => match cell {
             Cell::Missing => Ok(Value::Double(StataDouble::Missing(MissingValue::System))),
+            Cell::ExtendedMissing(value) => Ok(Value::Double(StataDouble::Missing(*value))),
             Cell::String(_) => Err("cannot write string to double variable".to_string()),
             Cell::Number(value) => Ok(Value::Double(StataDouble::Present(*value))),
         },
         VariableType::FixedString(width) => match cell {
-            Cell::Missing => Ok(Value::String(Cow::Owned(String::new()))),
+            Cell::Missing | Cell::ExtendedMissing(_) => Ok(Value::String(Cow::Owned(String::new()))),
             Cell::Number(value) => Ok(Value::String(Cow::Owned(format!("{value}")))),
             Cell::String(value) => {
                 let mut truncated = value.clone();
