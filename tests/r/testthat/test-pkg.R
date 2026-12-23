@@ -404,3 +404,55 @@ test_that("mark/markout/marksample and syntax int defaults unlock unmodified SSC
     expect_equal(gv2("D2_ND"), 10)
   }
 })
+
+test_that("unmodified SSC simsum.ado computes exact bias, empse, modelse, mse, rmse, and cover", {
+  simsum_dir <- file.path(repo_root(), ".dodo", "packages", "simsum")
+  skip_if_not(dir.exists(simsum_dir))
+
+  tmp <- tempfile("dodo-simsum-")
+  dir.create(tmp, recursive = TRUE)
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+
+  set.seed(2025)
+  b <- rnorm(50, mean = 1.05, sd = 0.2)
+  se <- rep(0.2, 50)
+  haven::write_dta(data.frame(b = b, se = se), file.path(tmp, "sim.dta"))
+
+  cfg <- file.path(tmp, "dodo-config.toml")
+  writeLines(c(
+    '[project]',
+    'name = "simsum-test"',
+    'entrypoint = "run_simsum.do"',
+    '[runtime]',
+    'workdir = "."',
+    '[packages]',
+    sprintf('adopath = ["%s"]', simsum_dir)
+  ), cfg)
+
+  s <- file.path(tmp, "run_simsum.do")
+  writeLines(c(
+    'use sim.dta, clear',
+    'simsum b, true(1) se(se) bias empse modelse mse rmse cover nomemcheck clear',
+    'save simsum_out.dta, replace'
+  ), s)
+
+  r <- run_dodo(s, workdir = tmp, quiet = FALSE, extra_args = c("--config", shQuote(cfg)))
+  expect_identical(r$status, 0L, info = r$output)
+
+  out <- haven::read_dta(file.path(tmp, "simsum_out.dta"))
+  get_pm <- function(code) {
+    idx <- which(out$perfmeascode == code)
+    expect_true(length(idx) == 1)
+    as.numeric(out$b[idx])
+  }
+  # Exact closed-form formulas from Ian White's simsum (Stata Journal 2010):
+  true_val <- 1.0
+  expect_equal(get_pm("bias"), mean(b - true_val), tolerance = 1e-6)
+  expect_equal(get_pm("empse"), sd(b), tolerance = 1e-6)
+  expect_equal(get_pm("modelse"), sqrt(mean(se^2)), tolerance = 1e-6)
+  expect_equal(get_pm("mse"), mean((b - true_val)^2), tolerance = 1e-6)
+  expect_equal(get_pm("rmse"), sqrt(mean((b - true_val)^2)), tolerance = 1e-6)
+  zcrit <- qnorm(0.975)
+  cov_pct <- 100 * mean(abs(b - true_val) <= zcrit * se)
+  expect_equal(get_pm("cover"), cov_pct, tolerance = 1e-4)
+})

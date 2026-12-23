@@ -657,13 +657,27 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "restore" => {
-                if !rest.trim().is_empty() {
-                    return Err(format!("restore options are not implemented: {}", rest.trim()));
+                let (_, opts) = split_comma(rest);
+                let mut cancel_not = false;
+                let mut re_preserve = false;
+                for opt in split_option_tokens(opts) {
+                    if opt.eq_ignore_ascii_case("not") {
+                        cancel_not = true;
+                    } else if opt.eq_ignore_ascii_case("preserve") {
+                        re_preserve = true;
+                    } else {
+                        return Err(format!("restore options are not implemented: {opt}"));
+                    }
                 }
                 let Some(dataset) = self.preserves.pop() else {
                     return Err("no preserved dataset to restore".to_string());
                 };
-                self.dataset = dataset;
+                if !cancel_not {
+                    if re_preserve {
+                        self.preserves.push(dataset.clone());
+                    }
+                    self.dataset = dataset;
+                }
                 Ok(Flow::Normal)
             }
             "version" | "vers" => self.exec_version(rest, quiet),
@@ -1036,6 +1050,10 @@ impl Interpreter {
             }
             "marksample" => {
                 self.exec_marksample(rest)?;
+                Ok(Flow::Normal)
+            }
+            "char" => {
+                self.exec_char(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "mata:" | "mata" => {
@@ -1659,6 +1677,61 @@ impl Interpreter {
         let (func, rest) = split_word(trimmed);
         match func.to_ascii_lowercase().as_str() {
             "di" | "dis" | "disp" | "display" => Ok(self.format_display(rest.trim())),
+            "var" | "vari" | "varia" | "variab" | "variabl" | "variable" => {
+                let (sub, vrest) = split_word(rest.trim());
+                if sub.to_ascii_lowercase().starts_with("lab") {
+                    let vname = vrest.trim();
+                    if let Some(ds) = &self.dataset {
+                        if let Ok(col) = ds.column_index(vname) {
+                            return Ok(ds.variables[col].label.clone());
+                        }
+                    }
+                    Ok(String::new())
+                } else {
+                    Err(format!("extended macro function 'variable {sub}' is not implemented"))
+                }
+            }
+            "val" | "valu" | "value" => {
+                let (sub, vrest) = split_word(rest.trim());
+                if sub.to_ascii_lowercase().starts_with("lab") {
+                    let vname = vrest.trim();
+                    if let Some(ds) = &self.dataset {
+                        if let Ok(col) = ds.column_index(vname) {
+                            return Ok(ds.variables[col].value_label.clone());
+                        }
+                    }
+                    Ok(String::new())
+                } else {
+                    Err(format!("extended macro function 'value {sub}' is not implemented"))
+                }
+            }
+            "format" | "for" | "form" => {
+                let vname = rest.trim();
+                if let Some(ds) = &self.dataset {
+                    if let Ok(col) = ds.column_index(vname) {
+                        return Ok(ds.variables[col].format.clone());
+                    }
+                }
+                Ok(String::new())
+            }
+            "type" => {
+                let vname = rest.trim();
+                if let Some(ds) = &self.dataset {
+                    if let Ok(col) = ds.column_index(vname) {
+                        let t = match ds.variables[col].storage_type {
+                            VariableType::Byte => "byte".to_string(),
+                            VariableType::Int => "int".to_string(),
+                            VariableType::Long => "long".to_string(),
+                            VariableType::Float => "float".to_string(),
+                            VariableType::Double => "double".to_string(),
+                            VariableType::FixedString(n) => format!("str{n}"),
+                            VariableType::LongString => "strL".to_string(),
+                        };
+                        return Ok(t);
+                    }
+                }
+                Ok(String::new())
+            }
             "sortedby" => {
                 if let Some(ds) = &self.dataset {
                     let names: Vec<String> = ds
@@ -1811,35 +1884,6 @@ impl Interpreter {
                 } else {
                     Ok(String::new())
                 }
-            }
-            "format" => {
-                let varname = rest.trim();
-                if let Some(ds) = &self.dataset {
-                    if let Some(idx) = ds.variable_index(varname) {
-                        return Ok(ds.variables[idx].format.clone());
-                    }
-                }
-                Ok(String::new())
-            }
-            "value" => {
-                // value label <varname>
-                let (_, varname) = split_word(rest.trim());
-                if let Some(ds) = &self.dataset {
-                    if let Some(idx) = ds.variable_index(varname.trim()) {
-                        return Ok(ds.variables[idx].value_label.clone());
-                    }
-                }
-                Ok(String::new())
-            }
-            "variable" => {
-                // variable label <varname>
-                let (_, varname) = split_word(rest.trim());
-                if let Some(ds) = &self.dataset {
-                    if let Some(idx) = ds.variable_index(varname.trim()) {
-                        return Ok(ds.variables[idx].label.clone());
-                    }
-                }
-                Ok(String::new())
             }
             "rownames" | "colnames" | "roweq" | "coleq" | "rowfullnames" | "colfullnames" => {
                 let (main, options) = split_comma(rest.trim());
@@ -2284,11 +2328,7 @@ impl Interpreter {
                 parse_chars = Some(strip_quotes(inner.trim()).to_string());
             }
         }
-        let source = if main.trim().is_empty() {
-            self.locals.get("0").cloned().unwrap_or_default()
-        } else {
-            strip_quotes(main.trim()).to_string()
-        };
+        let source = strip_quotes(main.trim()).to_string();
         let tokens: Vec<String> = if let Some(ref pchars) = parse_chars {
             tokenize_with_parse(&source, pchars)
         } else {
@@ -3046,7 +3086,14 @@ impl Interpreter {
     }
 
     fn exec_return(&mut self, rest: &str) -> Result<(), String> {
-        let (sub, after) = split_word(rest.trim());
+        let mut cur = rest.trim();
+        let (mut sub, mut after) = split_word(cur);
+        while matches!(sub.to_ascii_lowercase().as_str(), "hidden" | "historical") {
+            cur = after.trim();
+            let pair = split_word(cur);
+            sub = pair.0;
+            after = pair.1;
+        }
         match sub.to_ascii_lowercase().as_str() {
             "clear" => {
                 if let Some(staged) = self.staged_return.as_mut() {
@@ -5347,6 +5394,30 @@ impl Interpreter {
                     } else {
                         Ok(())
                     }
+                } else if matches!(
+                    second.to_ascii_lowercase().as_str(),
+                    "variable" | "var" | "v"
+                ) {
+                    let names = split_names(after_second.trim());
+                    if names.is_empty() {
+                        return Err("confirm new variable requires a variable name".to_string());
+                    }
+                    for n in names {
+                        let valid = n
+                            .chars()
+                            .next()
+                            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                            && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                        if !valid {
+                            return Err(format!("{n} invalid name"));
+                        }
+                        if let Some(ref ds) = self.dataset {
+                            if ds.variable_index(&n).is_some() {
+                                return Err(format!("variable {n} already defined"));
+                            }
+                        }
+                    }
+                    Ok(())
                 } else {
                     Err(format!("confirm new {second} is not implemented"))
                 }
@@ -12484,6 +12555,39 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_char(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let trimmed = rest.trim();
+        let (first, after) = split_word(trimmed);
+        let lower = first.to_ascii_lowercase();
+        if lower == "list" || lower == "l" {
+            let _ = quiet;
+            return Ok(());
+        }
+        if lower == "rename" || lower == "copy" {
+            return Ok(());
+        }
+        let spec = if lower == "define" || lower == "def" {
+            after.trim()
+        } else {
+            trimmed
+        };
+        let (lhs, val) = split_word(spec);
+        if let (Some(lb), Some(rb)) = (lhs.find('['), lhs.rfind(']')) {
+            if rb > lb {
+                let var = lhs[..lb].trim().to_string();
+                let cname = lhs[lb + 1..rb].trim().to_string();
+                let text = strip_quotes(val.trim()).to_string();
+                let key = format!("{var}[{cname}]");
+                if text.is_empty() {
+                    self.globals.remove(&format!("__char_{key}"));
+                } else {
+                    self.globals.insert(format!("__char_{key}"), text);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn exec_signrank(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, _) = split_comma(rest);
         let (expr_part, qualifiers) = split_qualifiers(main)?;
@@ -13018,12 +13122,30 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let mut noobs = false;
         for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("noobs") {
+            if matches!(
+                opt.to_ascii_lowercase().as_str(),
+                "noo" | "noob" | "noobs"
+            ) {
                 noobs = true;
-            } else if opt.eq_ignore_ascii_case("clean")
-                || opt.eq_ignore_ascii_case("nolabel")
-                || opt.eq_ignore_ascii_case("table")
-                || parse_paren_option(&opt, &["abbreviate", "ab", "abb", "sep", "separator", "sepby"]).is_some()
+            } else if matches!(
+                opt.to_ascii_lowercase().as_str(),
+                "clean"
+                    | "nolabel"
+                    | "nol"
+                    | "table"
+                    | "subvarname"
+                    | "subvar"
+                    | "compress"
+                    | "comp"
+                    | "header"
+                    | "noheader"
+                    | "divider"
+                    | "nodivider"
+            ) || parse_paren_option(
+                &opt,
+                &["abbreviate", "ab", "abb", "sep", "separator", "sepby"],
+            )
+            .is_some()
             {
                 // accepted formatting options
             } else {
@@ -16294,7 +16416,7 @@ impl Interpreter {
                 dataset.define_value_label(name, &pairs, add);
                 Ok(())
             }
-            "values" => {
+            "val" | "valu" | "value" | "values" => {
                 let dataset = self
                     .dataset
                     .as_mut()
@@ -16318,7 +16440,7 @@ impl Interpreter {
                 dataset.drop_value_label(name);
                 Ok(())
             }
-            "data" => {
+            "da" | "dat" | "data" => {
                 let dataset = self
                     .dataset
                     .as_mut()
@@ -16327,7 +16449,7 @@ impl Interpreter {
                 Ok(())
             }
             "save" => Ok(()),
-            "list" => {
+            "l" | "li" | "lis" | "list" => {
                 let dataset = self
                     .dataset
                     .as_ref()
@@ -16863,6 +16985,52 @@ fn parse_statements(
                 body,
             });
             continue;
+        }
+        // Handle prefixed compound block openers like `quietly if ... {`, `qui foreach ... {`, `cap forvalues ... {`
+        if line.ends_with('{') {
+            if let Some((capture, quiet, inner_line)) = strip_prefix_before_block(&line) {
+                let mut tmp_lines = vec![inner_line];
+                let saved_idx = *index + 1;
+                // Re-parse inner opener + remaining lines
+                let mut inner_stmt_opt = None;
+                let il = &tmp_lines[0];
+                if il.starts_with("if ") {
+                    *index = saved_idx;
+                    inner_stmt_opt = Some(parse_if_block(il, lines, index, depth + 1)?);
+                } else if il.starts_with("foreach ")
+                    || il.starts_with("forvalues ")
+                    || il.starts_with("forval ")
+                    || il.starts_with("forv ")
+                {
+                    let is_forvalues = il.starts_with("forvalues ")
+                        || il.starts_with("forval ")
+                        || il.starts_with("forv ");
+                    let open = il.rfind('{').unwrap();
+                    let header = il[..open].trim().to_string();
+                    *index = saved_idx;
+                    let body = parse_statements(lines, index, true, depth + 1)?;
+                    inner_stmt_opt = Some(if is_forvalues {
+                        Stmt::ForValues { header, body }
+                    } else {
+                        Stmt::ForEach { header, body }
+                    });
+                } else if il.starts_with("while ") {
+                    let open = il.rfind('{').unwrap();
+                    let condition = il[..open].trim().strip_prefix("while ").unwrap().trim().to_string();
+                    *index = saved_idx;
+                    let body = parse_statements(lines, index, true, depth + 1)?;
+                    inner_stmt_opt = Some(Stmt::While { condition, body });
+                }
+                let _ = &mut tmp_lines;
+                if let Some(inner_stmt) = inner_stmt_opt {
+                    statements.push(Stmt::PrefixBlock {
+                        capture,
+                        quiet,
+                        body: vec![inner_stmt],
+                    });
+                    continue;
+                }
+            }
         }
         if line.starts_with("if ") && line.ends_with('{') {
             *index += 1;
@@ -18607,6 +18775,51 @@ fn parse_prefix_block_opener(line: &str) -> Option<(bool, Option<bool>)> {
         }
     }
     Some((capture, quiet))
+}
+
+fn strip_prefix_before_block(line: &str) -> Option<(bool, Option<bool>, String)> {
+    let mut capture = false;
+    let mut quiet: Option<bool> = None;
+    let mut rest = line.trim();
+    let mut saw_prefix = false;
+    loop {
+        let (word, after) = split_word(rest);
+        let lower = word.trim_end_matches(':').to_ascii_lowercase();
+        match lower.as_str() {
+            "capture" | "captur" | "captu" | "capt" | "cap" => {
+                capture = true;
+                saw_prefix = true;
+                rest = after.trim();
+            }
+            "quietly" | "quietl" | "quiet" | "quie" | "qui" => {
+                quiet = Some(true);
+                saw_prefix = true;
+                rest = after.trim();
+            }
+            "noisily" | "noisil" | "noisi" | "nois" | "noi" => {
+                quiet = Some(false);
+                saw_prefix = true;
+                rest = after.trim();
+            }
+            "nobreak" | "break" => {
+                saw_prefix = true;
+                rest = after.trim();
+            }
+            _ => break,
+        }
+    }
+    if saw_prefix
+        && (rest.starts_with("if ")
+            || rest.starts_with("foreach ")
+            || rest.starts_with("forvalues ")
+            || rest.starts_with("forval ")
+            || rest.starts_with("forv ")
+            || rest.starts_with("while "))
+    {
+        Some((capture, quiet, rest.to_string()))
+    } else {
+        None
+    }
 }
 
 fn split_syntax_tokens(s: &str) -> Vec<String> {

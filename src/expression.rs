@@ -1168,7 +1168,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         .collect::<Result<_, _>>()?;
 
     match lower.as_str() {
-        "missing" => {
+        "missing" | "mi" => {
             if values.is_empty() {
                 return Err("missing() expects at least 1 argument".to_string());
             }
@@ -1179,11 +1179,11 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             });
             Ok(Cell::Number(if any_missing { 1.0 } else { 0.0 }))
         }
-        "normal" => match numeric_arg(&values, 0)? {
+        "normal" | "norm" => match numeric_arg(&values, 0)? {
             None => Ok(Cell::Missing),
             Some(z) => Ok(Cell::Number(crate::regression::normal_cdf(z))),
         },
-        "invnormal" => match numeric_arg(&values, 0)? {
+        "invnormal" | "invnorm" => match numeric_arg(&values, 0)? {
             Some(p) if p > 0.0 && p < 1.0 => {
                 Ok(Cell::Number(crate::regression::normal_inv_cdf(p)))
             }
