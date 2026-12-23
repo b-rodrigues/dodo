@@ -573,6 +573,26 @@ impl Interpreter {
                 self.exec_duplicates(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "destring" => {
+                self.exec_destring(rest)?;
+                Ok(Flow::Normal)
+            }
+            "tostring" => {
+                self.exec_tostring(rest)?;
+                Ok(Flow::Normal)
+            }
+            "encode" => {
+                self.exec_encode(rest)?;
+                Ok(Flow::Normal)
+            }
+            "decode" => {
+                self.exec_decode(rest)?;
+                Ok(Flow::Normal)
+            }
+            "recode" => {
+                self.exec_recode(rest)?;
+                Ok(Flow::Normal)
+            }
             "confirm" => {
                 self.exec_confirm(rest)?;
                 Ok(Flow::Normal)
@@ -2819,6 +2839,400 @@ impl Interpreter {
         }
     }
 
+    fn exec_destring(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut replace = false;
+        let mut force = false;
+        let mut gen_vars: Option<Vec<String>> = None;
+        let mut ignore_chars = String::new();
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("replace") {
+                replace = true;
+            } else if opt.eq_ignore_ascii_case("force") {
+                force = true;
+            } else if let Some(inner) = parse_paren_option(
+                &opt,
+                &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
+            ) {
+                gen_vars = Some(split_names(&inner));
+            } else if let Some(inner) = parse_paren_option(&opt, &["ignore", "i"]) {
+                ignore_chars = strip_quotes(&inner).to_string();
+            } else {
+                return Err(format!("destring option is not implemented: {opt}"));
+            }
+        }
+        if !replace && gen_vars.is_none() {
+            return Err("destring requires either replace or generate()".to_string());
+        }
+
+        let dataset = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let names = split_names(main.trim());
+        let indices: Vec<usize> = if names.is_empty() {
+            dataset
+                .variables
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| is_string_type(v.storage_type))
+                .map(|(i, _)| i)
+                .collect()
+        } else {
+            let mut out = Vec::new();
+            for name in &names {
+                out.push(dataset.column_index(name)?);
+            }
+            out
+        };
+        if let Some(ref gvars) = gen_vars {
+            if gvars.len() != indices.len() {
+                return Err("destring generate() count must match varlist count".to_string());
+            }
+        }
+
+        let mut converted: Vec<(usize, Option<String>, Vec<Cell>)> = Vec::new();
+        for (pos, &col) in indices.iter().enumerate() {
+            if !is_string_type(dataset.variables[col].storage_type) {
+                continue;
+            }
+            let mut vals = Vec::with_capacity(dataset.row_count());
+            for row in &dataset.rows {
+                let text = match &row[col] {
+                    Cell::String(s) => s.as_str(),
+                    Cell::Missing | Cell::ExtendedMissing(_) => "",
+                    Cell::Number(n) => {
+                        vals.push(Cell::Number(*n));
+                        continue;
+                    }
+                };
+                let cleaned: String = if ignore_chars.is_empty() {
+                    text.trim().to_string()
+                } else {
+                    text.chars()
+                        .filter(|c| !ignore_chars.contains(*c))
+                        .collect::<String>()
+                        .trim()
+                        .to_string()
+                };
+                if cleaned.is_empty() || cleaned == "." {
+                    vals.push(Cell::Missing);
+                } else if let Ok(num) = cleaned.parse::<f64>() {
+                    vals.push(Cell::Number(num));
+                } else if force {
+                    vals.push(Cell::Missing);
+                } else {
+                    return Err(format!(
+                        "{}: contains nonnumeric characters ('{text}'); specify , force to convert to missing",
+                        dataset.variables[col].name
+                    ));
+                }
+            }
+            let target = gen_vars.as_ref().map(|g| g[pos].clone());
+            converted.push((col, target, vals));
+        }
+
+        for (col, target, vals) in converted {
+            if let Some(new_name) = target {
+                dataset.add_variable(new_name, VariableType::Double, vals)?;
+            } else {
+                dataset.variables[col].storage_type = VariableType::Double;
+                dataset.variables[col].format = default_format(VariableType::Double).to_string();
+                for (row, val) in dataset.rows.iter_mut().zip(vals) {
+                    row[col] = val;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_tostring(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut replace = false;
+        let mut gen_vars: Option<Vec<String>> = None;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("replace") {
+                replace = true;
+            } else if opt.eq_ignore_ascii_case("force") {
+                // accepted
+            } else if let Some(inner) = parse_paren_option(
+                &opt,
+                &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
+            ) {
+                gen_vars = Some(split_names(&inner));
+            } else {
+                return Err(format!("tostring option is not implemented: {opt}"));
+            }
+        }
+        if !replace && gen_vars.is_none() {
+            return Err("tostring requires either replace or generate()".to_string());
+        }
+
+        let dataset = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let names = split_names(main.trim());
+        if names.is_empty() {
+            return Err("tostring requires a varlist".to_string());
+        }
+        let mut indices = Vec::with_capacity(names.len());
+        for name in &names {
+            indices.push(dataset.column_index(name)?);
+        }
+        if let Some(ref gvars) = gen_vars {
+            if gvars.len() != indices.len() {
+                return Err("tostring generate() count must match varlist count".to_string());
+            }
+        }
+
+        let mut converted: Vec<(usize, Option<String>, u16, Vec<Cell>)> = Vec::new();
+        for (pos, &col) in indices.iter().enumerate() {
+            let mut max_len = 1usize;
+            let mut vals = Vec::with_capacity(dataset.row_count());
+            for row in &dataset.rows {
+                let s = format_cell_for_display(&row[col]);
+                max_len = max_len.max(s.len());
+                vals.push(Cell::String(s));
+            }
+            let width = max_len.min(2045) as u16;
+            let target = gen_vars.as_ref().map(|g| g[pos].clone());
+            converted.push((col, target, width, vals));
+        }
+
+        for (col, target, width, vals) in converted {
+            let stype = VariableType::FixedString(width);
+            if let Some(new_name) = target {
+                dataset.add_variable(new_name, stype, vals)?;
+            } else {
+                dataset.variables[col].storage_type = stype;
+                dataset.variables[col].format = default_format(stype).to_string();
+                dataset.variables[col].value_label.clear();
+                for (row, val) in dataset.rows.iter_mut().zip(vals) {
+                    row[col] = val;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_encode(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut gen_var: Option<String> = None;
+        let mut label_name: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(
+                &opt,
+                &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
+            ) {
+                gen_var = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["label", "lab", "l"]) {
+                label_name = Some(inner);
+            } else {
+                return Err(format!("encode option is not implemented: {opt}"));
+            }
+        }
+        let newvar = gen_var.ok_or_else(|| "encode requires generate(newvar)".to_string())?;
+        let lbl_name = label_name.unwrap_or_else(|| newvar.clone());
+
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&varlist_str);
+        let Some(src_name) = names.first() else {
+            return Err("encode requires a string variable name".to_string());
+        };
+
+        let (pairs, vals) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let col = dataset.column_index(src_name)?;
+            if !is_string_type(dataset.variables[col].storage_type) {
+                return Err(format!("encode: '{src_name}' is not a string variable"));
+            }
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut unique: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                if let Cell::String(s) = &dataset.rows[r][col] {
+                    if !s.is_empty() {
+                        unique.insert(s.clone());
+                    }
+                }
+            }
+            let code_map: HashMap<String, i32> = unique
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (s.clone(), (i + 1) as i32))
+                .collect();
+            let pairs: Vec<(i32, String)> = unique
+                .into_iter()
+                .enumerate()
+                .map(|(i, s)| ((i + 1) as i32, s))
+                .collect();
+            let mut vals = Vec::with_capacity(dataset.row_count());
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    vals.push(Cell::Missing);
+                    continue;
+                }
+                if let Cell::String(s) = &dataset.rows[r][col] {
+                    if let Some(&code) = code_map.get(s) {
+                        vals.push(Cell::Number(f64::from(code)));
+                    } else {
+                        vals.push(Cell::Missing);
+                    }
+                } else {
+                    vals.push(Cell::Missing);
+                }
+            }
+            (pairs, vals)
+        };
+
+        let dataset = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        dataset.add_variable(newvar.clone(), VariableType::Long, vals)?;
+        dataset.define_value_label(&lbl_name, &pairs, false);
+        dataset.set_value_label_name(&newvar, &lbl_name)?;
+        Ok(())
+    }
+
+    fn exec_decode(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut gen_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(
+                &opt,
+                &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
+            ) {
+                gen_var = Some(inner);
+            } else {
+                return Err(format!("decode option is not implemented: {opt}"));
+            }
+        }
+        let newvar = gen_var.ok_or_else(|| "decode requires generate(newvar)".to_string())?;
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&varlist_str);
+        let Some(src_name) = names.first() else {
+            return Err("decode requires a variable name".to_string());
+        };
+
+        let (width, vals) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let col = dataset.column_index(src_name)?;
+            let lbl_name = &dataset.variables[col].value_label;
+            if lbl_name.is_empty() {
+                return Err(format!("decode: '{src_name}' has no value label attached"));
+            }
+            let set = dataset
+                .value_labels
+                .iter()
+                .find(|s| s.name() == lbl_name)
+                .ok_or_else(|| format!("value label '{lbl_name}' not found"))?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut max_len = 1usize;
+            let mut vals = Vec::with_capacity(dataset.row_count());
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    vals.push(Cell::String(String::new()));
+                    continue;
+                }
+                let text = if let Some(num) = dataset.rows[r][col].as_number() {
+                    let code = num.trunc() as i32;
+                    set.entries()
+                        .iter()
+                        .find(|e| e.value() == code)
+                        .map(|e| e.label().to_string())
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                max_len = max_len.max(text.len());
+                vals.push(Cell::String(text));
+            }
+            (max_len.min(2045) as u16, vals)
+        };
+
+        self.dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?
+            .add_variable(newvar, VariableType::FixedString(width), vals)
+    }
+
+    fn exec_recode(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut gen_vars: Option<Vec<String>> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(
+                &opt,
+                &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
+            ) {
+                gen_vars = Some(split_names(&inner));
+            } else {
+                return Err(format!("recode option is not implemented: {opt}"));
+            }
+        }
+
+        let (spec_str, qualifiers) = split_qualifiers(main)?;
+        let (var_names, rules) = parse_recode_spec(&spec_str)?;
+        if var_names.is_empty() || rules.is_empty() {
+            return Err("recode requires varlist and at least one (rule)".to_string());
+        }
+        if let Some(ref gvars) = gen_vars {
+            if gvars.len() != var_names.len() {
+                return Err("recode generate() count must match varlist count".to_string());
+            }
+        }
+
+        let (indices, recoded_cols) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mut indices = Vec::with_capacity(var_names.len());
+            for name in &var_names {
+                indices.push(dataset.column_index(name)?);
+            }
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut out_cols = Vec::with_capacity(indices.len());
+            for &col in &indices {
+                let mut vals = Vec::with_capacity(dataset.row_count());
+                for (r, &sel) in mask.iter().enumerate() {
+                    let orig = &dataset.rows[r][col];
+                    if !sel {
+                        vals.push(orig.clone());
+                        continue;
+                    }
+                    vals.push(apply_recode_rules(orig, &rules));
+                }
+                out_cols.push(vals);
+            }
+            (indices, out_cols)
+        };
+
+        let dataset = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        for (pos, (&col, vals)) in indices.iter().zip(recoded_cols).enumerate() {
+            if let Some(ref gvars) = gen_vars {
+                dataset.add_variable(gvars[pos].clone(), VariableType::Double, vals)?;
+            } else {
+                for (row, val) in dataset.rows.iter_mut().zip(vals) {
+                    row[col] = val;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn exec_rename(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let trimmed = main.trim();
@@ -4277,6 +4691,119 @@ fn display_text(rest: &str) -> String {
     } else {
         output
     }
+}
+
+#[derive(Debug, Clone)]
+enum RecodeMatcher {
+    Value(f64),
+    Range(f64, f64),
+    Missing,
+    NonMissing,
+    Else,
+}
+
+#[derive(Debug, Clone)]
+struct RecodeRule {
+    matchers: Vec<RecodeMatcher>,
+    target: Cell,
+}
+
+fn parse_recode_spec(text: &str) -> Result<(Vec<String>, Vec<RecodeRule>), String> {
+    let first_paren = text
+        .find('(')
+        .ok_or_else(|| "recode requires parenthesized rules such as (1=2)".to_string())?;
+    let var_names = split_names(text[..first_paren].trim());
+    let rules_str = &text[first_paren..];
+
+    let mut rules = Vec::new();
+    let mut depth = 0usize;
+    let mut start = None;
+    for (i, ch) in rules_str.char_indices() {
+        if ch == '(' {
+            if depth == 0 {
+                start = Some(i + 1);
+            }
+            depth += 1;
+        } else if ch == ')' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                if let Some(s) = start.take() {
+                    rules.push(parse_single_recode_rule(rules_str[s..i].trim())?);
+                }
+            }
+        }
+    }
+    Ok((var_names, rules))
+}
+
+fn parse_single_recode_rule(rule: &str) -> Result<RecodeRule, String> {
+    let eq = rule
+        .find('=')
+        .ok_or_else(|| format!("invalid recode rule (missing '='): ({rule})"))?;
+    let lhs = rule[..eq].trim();
+    let rhs_raw = rule[eq + 1..].trim();
+    // Ignore optional trailing value label in quotes on RHS.
+    let (rhs_tok, _) = split_word(rhs_raw);
+    let target = if rhs_tok == "." {
+        Cell::Missing
+    } else {
+        let num = rhs_tok
+            .parse::<f64>()
+            .map_err(|_| format!("invalid recode target '{rhs_tok}'"))?;
+        Cell::Number(num)
+    };
+
+    let mut matchers = Vec::new();
+    for tok in lhs.split_whitespace() {
+        let lower = tok.to_ascii_lowercase();
+        if lower == "missing" || lower == "miss" || lower == "." {
+            matchers.push(RecodeMatcher::Missing);
+        } else if lower == "nonmissing" || lower == "nonmiss" {
+            matchers.push(RecodeMatcher::NonMissing);
+        } else if lower == "else" {
+            matchers.push(RecodeMatcher::Else);
+        } else if let Some(slash) = tok.find('/') {
+            let lo_str = tok[..slash].trim().to_ascii_lowercase();
+            let hi_str = tok[slash + 1..].trim().to_ascii_lowercase();
+            let lo = if lo_str == "min" {
+                f64::NEG_INFINITY
+            } else {
+                lo_str
+                    .parse::<f64>()
+                    .map_err(|_| format!("invalid recode bound '{lo_str}'"))?
+            };
+            let hi = if hi_str == "max" {
+                f64::INFINITY
+            } else {
+                hi_str
+                    .parse::<f64>()
+                    .map_err(|_| format!("invalid recode bound '{hi_str}'"))?
+            };
+            matchers.push(RecodeMatcher::Range(lo, hi));
+        } else {
+            let val = tok
+                .parse::<f64>()
+                .map_err(|_| format!("invalid recode value '{tok}'"))?;
+            matchers.push(RecodeMatcher::Value(val));
+        }
+    }
+    Ok(RecodeRule { matchers, target })
+}
+
+fn apply_recode_rules(cell: &Cell, rules: &[RecodeRule]) -> Cell {
+    for rule in rules {
+        let matched = rule.matchers.iter().any(|m| match m {
+            RecodeMatcher::Value(v) => cell.as_number().is_some_and(|n| (n - *v).abs() == 0.0),
+            RecodeMatcher::Range(lo, hi) => cell.as_number().is_some_and(|n| n >= *lo && n <= *hi),
+            RecodeMatcher::Missing => cell.is_missing(),
+            RecodeMatcher::NonMissing => !cell.is_missing(),
+            RecodeMatcher::Else => true,
+        });
+        if matched {
+            return rule.target.clone();
+        }
+    }
+    cell.clone()
 }
 
 fn storage_type_label(t: VariableType) -> String {

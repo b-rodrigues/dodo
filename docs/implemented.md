@@ -35,6 +35,10 @@ clean-room specifications, see `docs/specs/`.
 | `order` | `order varlist [, first last before(var) after(var)]` | Reorders variables and remaps `sort_order` | — |
 | `rename` | `rename old new`, `rename (olds) (news)`, `, upper \| lower` | Renames variables with Stata identifier validation | — |
 | `compress` | `compress` | Shrinks numeric and fixed-string storage types without data loss | — |
+| `destring` | `destring [varlist], {generate() \| replace}` | `ignore("chars")`, `force`; parses strings to `double` | [data-conversions.md](specs/data-conversions.md) |
+| `tostring` | `tostring varlist, {generate() \| replace}` | Formats numeric variables to `str#` (`.` -> `"."`) | [data-conversions.md](specs/data-conversions.md) |
+| `encode` / `decode` | `encode var, gen(newvar) [label()]`, `decode var, gen(newvar)` | Alphabetical `1..K` encoding with value labels and inverse string decoding | [data-conversions.md](specs/data-conversions.md) |
+| `recode` | `recode varlist (rule) ... [if] [in] [, generate()]` | Ordered `(lhs = rhs)` rules (`val`, `a/b`, `min/b`, `a/max`, `missing`, `nonmissing`, `else`) | [data-conversions.md](specs/data-conversions.md) |
 | `label` | `label variable`, `label define`, `label values`, `label drop`, `label data` | Round-trips variable labels and value label sets through `.dta` | — |
 | `set` | `set obs #`, `set more off\|on` | Expands observations (fills with missing); rejects unsupported settings | — |
 
