@@ -18,7 +18,7 @@ rust_xlsxwriter = "0.93"
 rustyline = "15"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
-zip = "7"
+zip = { version = "7", default-features = false, features = ["deflate"] }
 
 [patch.crates-io]
 dta = { path = "vendor/dta" }
