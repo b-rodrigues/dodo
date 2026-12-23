@@ -1152,6 +1152,18 @@ impl Interpreter {
                 self.exec_svy(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "teffects" => {
+                self.exec_teffects(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "didregress" => {
+                self.exec_didregress(rest, false, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtdidregress" => {
+                self.exec_didregress(rest, true, quiet)?;
+                Ok(Flow::Normal)
+            }
             "svmat" => {
                 self.exec_svmat(rest)?;
                 Ok(Flow::Normal)
@@ -18016,6 +18028,236 @@ impl Interpreter {
                 "svy: {subcmd} is not implemented (supported: regress, logit, logistic, probit, poisson, mean, total, proportion)"
             ))
         }
+    }
+
+    fn exec_teffects(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (subcmd, after_sub) = split_word(rest);
+        let method = match subcmd.to_ascii_lowercase().as_str() {
+            "ra" => crate::regression::TeffectsMethod::Ra,
+            "ipw" => crate::regression::TeffectsMethod::Ipw,
+            "aipw" => crate::regression::TeffectsMethod::Aipw,
+            other => {
+                return Err(format!(
+                    "teffects {other} is not implemented (supported: ra, ipw, aipw)"
+                ))
+            }
+        };
+
+        // Extract two parenthesized groups: (ovar [omvars] [, omodel]) (tvar [tmvars] [, tmodel])
+        let extract_paren = |s: &str| -> Result<(String, String), String> {
+            let s = s.trim_start();
+            if !s.starts_with('(') {
+                return Err(format!("expected '(' in teffects syntax: {s}"));
+            }
+            let mut depth = 0usize;
+            for (idx, ch) in s.char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Ok((s[1..idx].trim().to_string(), s[idx + 1..].trim().to_string()));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Err("unclosed '(' in teffects".to_string())
+        };
+
+        let (om_spec, rem1) = extract_paren(after_sub)?;
+        let (tm_spec, rem2) = extract_paren(&rem1)?;
+
+        let (om_main, om_opts) = split_comma(&om_spec);
+        let om_tokens = split_names(om_main);
+        let Some((ovar, om_rhs)) = om_tokens.split_first() else {
+            return Err("teffects outcome model requires an outcome variable".to_string());
+        };
+        let mut omodel = crate::regression::TeffectsOutcomeModel::Linear;
+        for opt in split_option_tokens(om_opts) {
+            match opt.to_ascii_lowercase().as_str() {
+                "linear" => omodel = crate::regression::TeffectsOutcomeModel::Linear,
+                "logit" => omodel = crate::regression::TeffectsOutcomeModel::Logit,
+                "probit" => omodel = crate::regression::TeffectsOutcomeModel::Probit,
+                "poisson" => omodel = crate::regression::TeffectsOutcomeModel::Poisson,
+                _ => {}
+            }
+        }
+
+        let (tm_main, tm_opts) = split_comma(&tm_spec);
+        let tm_tokens = split_names(tm_main);
+        let Some((tvar, tm_rhs)) = tm_tokens.split_first() else {
+            return Err("teffects treatment model requires a treatment variable".to_string());
+        };
+        let mut tmodel = crate::regression::TeffectsTreatModel::Logit;
+        for opt in split_option_tokens(tm_opts) {
+            match opt.to_ascii_lowercase().as_str() {
+                "logit" => tmodel = crate::regression::TeffectsTreatModel::Logit,
+                "probit" => tmodel = crate::regression::TeffectsTreatModel::Probit,
+                _ => {}
+            }
+        }
+
+        let (qual_str, cmd_opts) = split_comma(&rem2);
+        let (_, qualifiers) = split_qualifiers(qual_str)?;
+        let mut stat = crate::regression::TeffectsStat::Ate;
+        for opt in split_option_tokens(cmd_opts) {
+            match opt.to_ascii_lowercase().as_str() {
+                "ate" => stat = crate::regression::TeffectsStat::Ate,
+                "atet" => stat = crate::regression::TeffectsStat::Atet,
+                "pomeans" => stat = crate::regression::TeffectsStat::Pomeans,
+                _ => {}
+            }
+        }
+
+        let res = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            crate::regression::fit_teffects(
+                ds, method, stat, ovar, om_rhs, omodel, tvar, tm_rhs, tmodel, &mask,
+            )?
+        };
+
+        if !quiet {
+            let mname = match res.method {
+                crate::regression::TeffectsMethod::Ra => "regression adjustment",
+                crate::regression::TeffectsMethod::Ipw => "inverse-probability weights",
+                crate::regression::TeffectsMethod::Aipw => "augmented IPW",
+            };
+            println!(
+                "Treatment-effects estimation ({mname})   Number of obs = {}",
+                res.n_obs
+            );
+            for i in 0..res.coef_names.len() {
+                println!(
+                    "  {:28} | {:11.6}  {:10.6}",
+                    res.coef_names[i], res.coefs[i], res.ses[i]
+                );
+            }
+        }
+
+        let mut bmap = HashMap::new();
+        let mut semap = HashMap::new();
+        for i in 0..res.coef_names.len() {
+            bmap.insert(res.coef_names[i].clone(), res.coefs[i]);
+            semap.insert(res.coef_names[i].clone(), res.ses[i]);
+            if let Some((_, short)) = res.coef_names[i].split_once(':') {
+                bmap.entry(short.to_string()).or_insert(res.coefs[i]);
+                semap.entry(short.to_string()).or_insert(res.ses[i]);
+            }
+        }
+        self.b_coefs = Some(bmap);
+        self.se_coefs = Some(semap);
+        let mut e_map = HashMap::new();
+        e_map.insert("cmd".to_string(), Cell::String("teffects".to_string()));
+        e_map.insert("subcmd".to_string(), Cell::String(subcmd.to_ascii_lowercase()));
+        e_map.insert("depvar".to_string(), Cell::String(res.depvar));
+        e_map.insert("tvar".to_string(), Cell::String(res.tvar));
+        e_map.insert("N".to_string(), Cell::Number(res.n_obs as f64));
+        self.e_results = e_map;
+        Ok(())
+    }
+
+    fn exec_didregress(&mut self, rest: &str, is_xt: bool, quiet: bool) -> Result<(), String> {
+        let extract_paren = |s: &str| -> Result<(String, String), String> {
+            let s = s.trim_start();
+            if !s.starts_with('(') {
+                return Err(format!("expected '(' in didregress syntax: {s}"));
+            }
+            let mut depth = 0usize;
+            for (idx, ch) in s.char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Ok((s[1..idx].trim().to_string(), s[idx + 1..].trim().to_string()));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Err("unclosed '(' in didregress".to_string())
+        };
+
+        let (om_spec, rem1) = extract_paren(rest)?;
+        let (tm_spec, rem2) = extract_paren(&rem1)?;
+        let om_tokens = split_names(&om_spec);
+        let Some((ovar, covars)) = om_tokens.split_first() else {
+            return Err("didregress requires an outcome variable".to_string());
+        };
+        let tm_tokens = split_names(&tm_spec);
+        let Some(tvar) = tm_tokens.first() else {
+            return Err("didregress requires a treatment variable".to_string());
+        };
+
+        let (qual_str, opts_str) = split_comma(&rem2);
+        let (_, qualifiers) = split_qualifiers(qual_str)?;
+        let mut group_var: Option<String> = None;
+        let mut time_var: Option<String> = None;
+        for opt in split_option_tokens(opts_str) {
+            if let Some(g) = parse_paren_option(&opt, &["group", "gr", "gro", "grou"]) {
+                group_var = Some(g.trim().to_string());
+            } else if let Some(t) = parse_paren_option(&opt, &["time", "ti", "tim"]) {
+                time_var = Some(t.trim().to_string());
+            }
+        }
+        if is_xt {
+            if group_var.is_none() {
+                group_var = self.panel_var.clone();
+            }
+            if time_var.is_none() {
+                time_var = self.time_var.clone();
+            }
+        }
+        let gvar = group_var.ok_or_else(|| "didregress requires group(varname)".to_string())?;
+        let tvar_time = time_var.ok_or_else(|| "didregress requires time(varname)".to_string())?;
+
+        let (fitted, n_ctrl, n_trt) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            crate::regression::fit_didregress(ds, ovar, covars, tvar, &gvar, &tvar_time, &mask)?
+        };
+
+        let atet = fitted.coefs[0];
+        let se = fitted.ses[0];
+        if !quiet {
+            println!(
+                "Difference-in-differences regression   Number of obs = {}   Clusters ({gvar}) = {} (Control = {n_ctrl}, Treated = {n_trt})",
+                fitted.n_obs,
+                n_ctrl + n_trt
+            );
+            println!("  ATET ({tvar})        | {:11.7}  {:10.7}", atet, se);
+        }
+
+        let mut bmap = fitted.coef_map();
+        let mut semap = fitted.se_map();
+        bmap.insert(format!("ATET:r1vs0.{tvar}"), atet);
+        semap.insert(format!("ATET:r1vs0.{tvar}"), se);
+        bmap.insert(format!("r1vs0.{tvar}"), atet);
+        semap.insert(format!("r1vs0.{tvar}"), se);
+        self.b_coefs = Some(bmap);
+        self.se_coefs = Some(semap);
+
+        self.e_results = fitted.to_e_results();
+        self.e_results.insert(
+            "cmd".to_string(),
+            Cell::String(if is_xt { "xtdidregress" } else { "didregress" }.to_string()),
+        );
+        self.e_results
+            .insert("N_clust".to_string(), Cell::Number((n_ctrl + n_trt) as f64));
+        self.e_results
+            .insert("N_ctrl".to_string(), Cell::Number(n_ctrl as f64));
+        self.e_results
+            .insert("N_trt".to_string(), Cell::Number(n_trt as f64));
+        self.last_regression = Some(fitted);
+        Ok(())
     }
 
     fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
