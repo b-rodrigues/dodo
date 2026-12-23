@@ -15,6 +15,8 @@ pub struct EvalEnv<'a> {
     pub group_position: Option<usize>,
     pub group_size: Option<usize>,
     pub r_results: Option<&'a HashMap<String, Cell>>,
+    pub e_results: Option<&'a HashMap<String, Cell>>,
+    pub e_sample: Option<&'a [bool]>,
     pub last_rc: i32,
     pub stata_version: f64,
     pub active_version: f64,
@@ -31,6 +33,8 @@ impl<'a> EvalEnv<'a> {
             group_position: None,
             group_size: None,
             r_results: None,
+            e_results: None,
+            e_sample: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -47,6 +51,8 @@ impl<'a> EvalEnv<'a> {
             group_position: None,
             group_size: None,
             r_results: None,
+            e_results: None,
+            e_sample: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -71,6 +77,8 @@ impl<'a> EvalEnv<'a> {
             group_position,
             group_size,
             r_results: None,
+            e_results: None,
+            e_sample: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -79,6 +87,16 @@ impl<'a> EvalEnv<'a> {
 
     pub fn with_r_results(mut self, r_results: &'a HashMap<String, Cell>) -> Self {
         self.r_results = Some(r_results);
+        self
+    }
+
+    pub fn with_e_results(
+        mut self,
+        e_results: &'a HashMap<String, Cell>,
+        e_sample: Option<&'a [bool]>,
+    ) -> Self {
+        self.e_results = Some(e_results);
+        self.e_sample = e_sample;
         self
     }
 
@@ -418,16 +436,17 @@ impl Parser {
                         }
                         return Ok(Expr::Characteristic(characteristic));
                     }
-                    if name == "r" {
+                    if name == "r" || name == "e" {
+                        let class = name.chars().next().unwrap();
                         self.next();
                         let Some(Token::Ident(result_name)) = self.next() else {
-                            return Err("expected r(name)".to_string());
+                            return Err(format!("expected {class}(name)"));
                         };
                         if !matches!(self.next(), Some(Token::RParen)) {
-                            return Err("expected ')' after r(name".to_string());
+                            return Err(format!("expected ')' after {class}(name"));
                         }
                         return Ok(Expr::StoredResult {
-                            class: 'r',
+                            class,
                             name: result_name,
                         });
                     }
@@ -502,6 +521,21 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 .and_then(|map| map.get(name))
                 .cloned()
                 .unwrap_or(Cell::Missing)),
+            'e' => {
+                if name == "sample" {
+                    let in_sample = env
+                        .row
+                        .and_then(|r| env.e_sample.and_then(|mask| mask.get(r).copied()))
+                        .unwrap_or(false);
+                    Ok(Cell::Number(if in_sample { 1.0 } else { 0.0 }))
+                } else {
+                    Ok(env
+                        .e_results
+                        .and_then(|map| map.get(name))
+                        .cloned()
+                        .unwrap_or(Cell::Missing))
+                }
+            }
             other => Err(format!("stored result class {other}({name}) is not supported")),
         },
         Expr::Variable(name) => {

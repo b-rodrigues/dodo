@@ -1,6 +1,7 @@
 mod dataset;
 mod expression;
 mod interpreter;
+mod regression;
 
 use std::env;
 use std::path::PathBuf;

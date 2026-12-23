@@ -110,3 +110,35 @@ test_that("intro-to-stata extension module_B_merge_append.do runs end-to-end", {
   expect_false(file.exists(file.path(workdir, "data", "simulated", "tmp_rural.dta")))
   expect_false(file.exists(file.path(workdir, "data", "simulated", "tmp_province.dta")))
 })
+
+test_that("intro-to-stata master pipeline module_E_project_structure.do (02 -> 03 -> 04) runs end-to-end", {
+  root <- repo_root()
+  project_dir <- file.path(root, "corpus", "projects", "intro-to-stata", "files")
+  master_do <- file.path(project_dir, "extensions", "module_E_project_structure.do")
+  raw_dta <- file.path(project_dir, "data", "simulated", "wage_survey_raw.dta")
+
+  skip_if_not(file.exists(master_do), "module_E_project_structure.do not present")
+  skip_if_not(file.exists(raw_dta), "wage_survey_raw.dta not present")
+
+  workdir <- tempfile("dodo-intro-master-")
+  dir.create(file.path(workdir, "code"), recursive = TRUE)
+  dir.create(file.path(workdir, "extensions"), recursive = TRUE)
+  dir.create(file.path(workdir, "data", "simulated"), recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+
+  for (f in c("02_cleaning_missings.do", "03_generate_variables.do", "04_mincer_regression.do")) {
+    file.copy(file.path(project_dir, "code", f), file.path(workdir, "code", f))
+  }
+  file.copy(master_do, file.path(workdir, "extensions", "module_E_project_structure.do"))
+  file.copy(raw_dta, file.path(workdir, "data", "simulated", "wage_survey_raw.dta"))
+
+  res <- run_dodo(
+    script = file.path(workdir, "extensions", "module_E_project_structure.do"),
+    workdir = workdir,
+    ignore_cd = TRUE,
+    username = "adefebriady",
+    quiet = TRUE
+  )
+  expect_identical(res$status, 0L, info = res$output)
+  expect_true(file.exists(file.path(workdir, "data", "simulated", "wage_survey_clean.dta")))
+})

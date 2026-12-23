@@ -53,10 +53,18 @@ after the correctness, safety, and initial language/command passes.
   rejecting undocumented versions), numeric `c(stata_version)` / `c(version)`,
   and `[P] version` (`version`, `version #`, `version #: command`; see
   [specs/version.md](specs/version.md)).
-- End-to-end `intro-to-stata` pipeline (`02_cleaning_missings.do` →
-  `03_generate_variables.do` → `extensions/module_B_merge_append.do`) runs
-  cleanly and is verified against independent R/`haven` ground truth in
+- End-to-end `intro-to-stata` master pipeline
+  (`extensions/module_E_project_structure.do`: `02_cleaning_missings.do` →
+  `03_generate_variables.do` → `04_mincer_regression.do`) and
+  `extensions/module_B_merge_append.do` all run cleanly and are verified
+  against independent R/`haven`/`lm()` ground truth in
   `tests/r/testthat/test-intro-pipeline.R`.
+- Implemented `correlate`/`corr` (`r(N)`, `r(sum_w)`, `r(rho)`), `regress`/`reg`
+  (Householder QR OLS with factor/interaction terms `i.var`, `c.a#c.b`,
+  `c.a#i.b`, `c.a##i.b`, `noconstant`, `e(N)`, `e(r2)`, `e(r2_a)`, `e(rmse)`,
+  `e(F)`, `e(df_m)`, `e(df_r)`, `e(mss)`, `e(rss)`, `e(rank)`, `e(sample)`),
+  and `predict` (`xb` and `, residuals`), plus `e(name)` / `e(sample)` in
+  expressions.
 - Implemented `_rc` (populated by `capture`), `confirm` (`file`, `new file`,
   `variable`/`numeric variable`/`string variable`), `erase`/`rm`, `append using`
   (`generate()`, `keep()`, `nolabel`, `force`), `collapse` (`mean`, `median`/
@@ -87,9 +95,9 @@ after the correctness, safety, and initial language/command passes.
 
 ### 2. Language and command gaps
 
-- **Stored/returned results (`e()`, `s()`, `summarize, detail`):** extend
-  stored results beyond `r()` to `e()`/`s()` for estimation and parsing
-  commands, and populate `r(p1)`..`r(p99)`, `r(skewness)`, `r(kurtosis)` under
+- **Stored/returned results (`s()`, `_b[]`/`_se[]`, `summarize, detail`):**
+  extend stored results to `s()`, coefficient/SE accessors `_b[var]`/`_se[var]`,
+  and populate `r(p1)`..`r(p99)`, `r(skewness)`, `r(kurtosis)` under
   `summarize, detail`.
 - **`program define` / `program drop`:** support user-defined programs,
   arguments, `syntax`, return values, and `capture program drop`.
@@ -100,9 +108,9 @@ after the correctness, safety, and initial language/command passes.
   `tostring`, `merge` `update`/`replace`/`keep()`/`assert()`, and related
   common workflow commands.
 - **Output/statistics commands:** implement common reporting and estimation
-  commands (`describe`, `list`, `regress`, `log`, `notes`, etc.) or explicitly
-  reject their unsupported options; currently several output-only commands
-  remain no-ops.
+  commands (`describe`, `list`, `logit`/`probit`, robust/clustered SEs on
+  `regress`, `log`, `notes`, etc.) or explicitly reject their unsupported
+  options.
 - **Control-flow completeness:** support `return`, `exit` variants, and any
   remaining loop/program control-flow semantics.
 

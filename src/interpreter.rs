@@ -8,6 +8,7 @@ use dta::stata::dta::variable_type::VariableType;
 
 use crate::dataset::{compare_cells, default_format, Cell, Dataset, VariableMeta};
 use crate::expression::{evaluate, EvalEnv};
+use crate::regression::{fit_ols, FittedRegression};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StataVersion {
@@ -91,6 +92,8 @@ pub struct Interpreter {
     globals: HashMap<String, String>,
     locals: HashMap<String, String>,
     r_results: HashMap<String, Cell>,
+    e_results: HashMap<String, Cell>,
+    last_regression: Option<FittedRegression>,
     last_rc: i32,
     active_version: f64,
     depth: usize,
@@ -109,6 +112,8 @@ impl Interpreter {
             globals: HashMap::new(),
             locals: HashMap::new(),
             r_results: HashMap::new(),
+            e_results: HashMap::new(),
+            last_regression: None,
             last_rc: 0,
             active_version,
             depth: 0,
@@ -539,6 +544,18 @@ impl Interpreter {
                 self.exec_merge(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "correlate" | "cor" | "corr" | "corre" | "correl" | "correla" | "correlat" => {
+                self.exec_correlate(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "regress" | "reg" | "regr" | "regre" | "regres" => {
+                self.exec_regress(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "predict" => {
+                self.exec_predict(rest)?;
+                Ok(Flow::Normal)
+            }
             "label" => {
                 self.exec_label(rest)?;
                 Ok(Flow::Normal)
@@ -683,6 +700,10 @@ impl Interpreter {
     fn scalar_env(&self) -> EvalEnv<'_> {
         EvalEnv::scalar(&self.options.username, &self.cwd)
             .with_r_results(&self.r_results)
+            .with_e_results(
+                &self.e_results,
+                self.last_regression.as_ref().map(|r| r.sample_mask.as_slice()),
+            )
             .with_rc(self.last_rc)
             .with_versions(self.options.stata_version.as_f64(), self.active_version)
     }
@@ -801,6 +822,10 @@ impl Interpreter {
             EvalEnv::row(dataset, row, &self.options.username, &self.cwd)
         };
         env.with_r_results(&self.r_results)
+            .with_e_results(
+                &self.e_results,
+                self.last_regression.as_ref().map(|r| r.sample_mask.as_slice()),
+            )
             .with_rc(self.last_rc)
             .with_versions(self.options.stata_version.as_f64(), self.active_version)
     }
@@ -2079,6 +2104,259 @@ impl Interpreter {
             println!("    -----------------------------------------");
         }
         Ok(())
+    }
+
+    fn exec_correlate(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        if let Some(opt) = split_option_tokens(options).into_iter().next() {
+            return Err(format!("correlate option is not implemented: {opt}"));
+        }
+        let (main, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&main);
+        let (indices, var_names, complete_rows) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let indices: Vec<usize> = if names.is_empty() {
+                dataset
+                    .variables
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| !is_string_type(v.storage_type))
+                    .map(|(i, _)| i)
+                    .collect()
+            } else {
+                let mut out = Vec::new();
+                for name in &names {
+                    out.push(dataset.column_index(name)?);
+                }
+                out
+            };
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut complete_rows: Vec<Vec<f64>> = Vec::new();
+            for (r, row) in dataset.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                let mut vals = Vec::with_capacity(indices.len());
+                let mut ok = true;
+                for &col in &indices {
+                    if let Some(v) = row[col].as_number() {
+                        vals.push(v);
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    complete_rows.push(vals);
+                }
+            }
+            let var_names: Vec<String> = indices
+                .iter()
+                .map(|&i| dataset.variables[i].name.clone())
+                .collect();
+            (indices, var_names, complete_rows)
+        };
+
+        let n = complete_rows.len();
+        let k = indices.len();
+        let mut r_map = HashMap::new();
+        r_map.insert("N".to_string(), Cell::Number(n as f64));
+        r_map.insert("sum_w".to_string(), Cell::Number(n as f64));
+
+        let mut means = vec![0.0; k];
+        if n > 0 {
+            for row in &complete_rows {
+                for j in 0..k {
+                    means[j] += row[j];
+                }
+            }
+            for mean in &mut means {
+                *mean /= n as f64;
+            }
+        }
+
+        let mut corr = vec![vec![f64::NAN; k]; k];
+        if n >= 2 {
+            let mut sds = vec![0.0; k];
+            for row in &complete_rows {
+                for j in 0..k {
+                    let d = row[j] - means[j];
+                    sds[j] += d * d;
+                }
+            }
+            for s in &mut sds {
+                *s = s.sqrt();
+            }
+            for i in 0..k {
+                corr[i][i] = 1.0;
+                for j in 0..i {
+                    let mut cov = 0.0;
+                    for row in &complete_rows {
+                        cov += (row[i] - means[i]) * (row[j] - means[j]);
+                    }
+                    let denom = sds[i] * sds[j];
+                    let val = if denom > 0.0 { cov / denom } else { f64::NAN };
+                    corr[i][j] = val;
+                    corr[j][i] = val;
+                }
+            }
+        }
+
+        if k >= 2 && corr[0][1].is_finite() {
+            r_map.insert("rho".to_string(), Cell::Number(corr[0][1]));
+        }
+        self.r_results = r_map;
+
+        if !quiet {
+            println!("(obs={n})");
+            print!("{:>12} |", "");
+            for name in &var_names {
+                print!(" {:>9}", name);
+            }
+            println!();
+            for (i, row_corr) in corr.iter().enumerate() {
+                print!("{:>12} |", var_names[i]);
+                for &val in row_corr.iter().take(i + 1) {
+                    if val.is_finite() {
+                        print!(" {:>9.4}", val);
+                    } else {
+                        print!(" {:>9}", ".");
+                    }
+                }
+                println!();
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_regress(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut noconstant = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+                noconstant = true;
+            } else {
+                return Err(format!("regress option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err("regress requires a dependent variable".to_string());
+        };
+
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            fit_ols(dataset, depvar, rhs_tokens, &mask, noconstant)?
+        };
+
+        self.e_results = fitted.to_e_results();
+        if !quiet {
+            println!("      Source |       SS           df       MS      Number of obs   = {:>9}", fitted.n_obs);
+            println!("-------------+----------------------------------   R-squared       = {:>9.4}", fitted.r2);
+            println!(
+                "       Model | {:>11.4} {:>8} {:>11.4}   Adj R-squared   = {:>9.4}",
+                fitted.mss,
+                fitted.df_m,
+                if fitted.df_m > 0 { fitted.mss / fitted.df_m as f64 } else { 0.0 },
+                fitted.r2_a
+            );
+            println!(
+                "    Residual | {:>11.4} {:>8} {:>11.4}   Root MSE        = {:>9.4}",
+                fitted.rss,
+                fitted.df_r,
+                if fitted.df_r > 0 { fitted.rss / fitted.df_r as f64 } else { 0.0 },
+                fitted.rmse
+            );
+            println!("-------------+----------------------------------");
+            println!("{:>12} | Coefficient  Std. err.      t", fitted.depvar_name);
+            for (idx, name) in fitted.term_names.iter().enumerate() {
+                let b = fitted.coefs[idx];
+                let se = fitted.ses[idx];
+                let t = if se > 0.0 { b / se } else { 0.0 };
+                println!("{name:>12} | {b:>11.6} {se:>10.6} {t:>7.2}");
+            }
+            if !fitted.noconstant {
+                let idx = fitted.coefs.len() - 1;
+                let b = fitted.coefs[idx];
+                let se = fitted.ses[idx];
+                let t = if se > 0.0 { b / se } else { 0.0 };
+                println!("{:>12} | {b:>11.6} {se:>10.6} {t:>7.2}", "_cons");
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut residuals = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("xb") {
+                residuals = false;
+            } else if opt.eq_ignore_ascii_case("residuals")
+                || opt.eq_ignore_ascii_case("residual")
+                || opt.eq_ignore_ascii_case("resid")
+                || opt.eq_ignore_ascii_case("r")
+            {
+                residuals = true;
+            } else {
+                return Err(format!("predict option is not implemented: {opt}"));
+            }
+        }
+
+        let (spec_str, qualifiers) = split_qualifiers(main)?;
+        let trimmed = spec_str.trim();
+        let (first, after_first) = split_word(trimmed);
+        let (storage_type, newvar) = if is_type_name(first) {
+            let st = storage_type_from_name(Some(first))?;
+            let (name, _) = split_word(after_first.trim());
+            (st, name.to_string())
+        } else {
+            (VariableType::Float, first.to_string())
+        };
+        if newvar.is_empty() {
+            return Err("predict requires a new variable name".to_string());
+        }
+
+        let fitted = self
+            .last_regression
+            .clone()
+            .ok_or_else(|| "last estimates not found".to_string())?;
+
+        let values = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut vals = Vec::with_capacity(dataset.row_count());
+            for (row_idx, &selected) in mask.iter().enumerate() {
+                if !selected {
+                    vals.push(Cell::Missing);
+                    continue;
+                }
+                let pred = if residuals {
+                    fitted.predict_residual(dataset, row_idx)
+                } else {
+                    fitted.predict_xb(dataset, row_idx)
+                };
+                vals.push(pred.map(Cell::Number).unwrap_or(Cell::Missing));
+            }
+            vals
+        };
+
+        self.dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?
+            .add_variable(newvar, storage_type, values)
     }
 
     fn exec_rename(&mut self, rest: &str) -> Result<(), String> {
