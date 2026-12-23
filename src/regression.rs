@@ -2758,7 +2758,7 @@ pub fn fit_binary_mle(
 
     let mut current_ll = eval_ll(&beta_sub);
     let mut converged = false;
-    let mut info_sub = vec![vec![0.0; k_act]; k_act];
+    let mut info_sub: Vec<Vec<f64>>;
     let mut row_scores = vec![0.0; n];
 
     for _iter in 0..100 {
@@ -3254,28 +3254,43 @@ fn normal_pdf(x: f64) -> f64 {
 }
 
 pub fn normal_cdf(x: f64) -> f64 {
-    0.5 * erfc_approx(-x / std::f64::consts::SQRT_2)
-}
-
-// Accurate complementary error function (Abramowitz & Stegun 7.1.26 / Chebyshev).
-fn erfc_approx(x: f64) -> f64 {
-    let z = x.abs();
-    let t = 1.0 / (1.0 + 0.5 * z);
-    let ans = t
-        * (-z * z - 1.26551223
-            + t * (1.00002368
-                + t * (0.37409196
-                    + t * (0.09678418
-                        + t * (-0.18628806
-                            + t * (0.27886807
-                                + t * (-1.13520398
-                                    + t * (1.48851587
-                                        + t * (-0.82215223 + t * 0.17087277)))))))))
-            .exp();
-    if x >= 0.0 {
-        ans
+    // Double-precision standard normal CDF (~1e-15 absolute): Taylor series near
+    // the centre and a continued fraction for the tails, instead of the ~1e-7
+    // Abramowitz-Stegun approximation (Stata's normal(0) is exactly 0.5).
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    let ax = x.abs();
+    if ax > 38.0 {
+        return if x > 0.0 { 1.0 } else { 0.0 };
+    }
+    if ax <= 3.0 {
+        // Phi(a) = 1/2 + phi(a) * sum_{n>=0} a^(2n+1) / (1*3*5*...*(2n+1))
+        let x2 = ax * ax;
+        let mut term = ax;
+        let mut sum = ax;
+        let mut k = 1.0;
+        for _ in 0..200 {
+            k += 2.0;
+            term *= x2 / k;
+            sum += term;
+            if term <= 1e-17 * sum {
+                break;
+            }
+        }
+        let upper = 0.5 + normal_pdf(ax) * sum;
+        return if x >= 0.0 { upper } else { 1.0 - upper };
+    }
+    // Upper tail Q(a) = phi(a) / (a + 1/(a + 2/(a + 3/(a + ...))))
+    let mut f = 0.0;
+    for n in (1..=300).rev() {
+        f = n as f64 / (ax + f);
+    }
+    let q = normal_pdf(ax) / (ax + f);
+    if x > 0.0 {
+        1.0 - q
     } else {
-        2.0 - ans
+        q
     }
 }
 

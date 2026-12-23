@@ -607,7 +607,11 @@ impl Interpreter {
         if line.is_empty() {
             return Ok(Flow::Normal);
         }
-        let (command, rest) = if line.len() > 7 && line[..7].eq_ignore_ascii_case("assert(") {
+        let assert_paren = line.len() > 7
+            && line
+                .get(..7)
+                .is_some_and(|head| head.eq_ignore_ascii_case("assert("));
+        let (command, rest) = if assert_paren {
             ("assert", &line[6..])
         } else {
             let (raw_cmd, raw_rest) = split_word(line);
@@ -7050,37 +7054,50 @@ impl Interpreter {
         self.se_coefs = Some(fitted.se_map());
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
-            println!("      Source |       SS           df       MS      Number of obs   = {:>9}", fitted.n_obs);
-            println!("-------------+----------------------------------   R-squared       = {:>9.4}", fitted.r2);
-            println!(
-                "       Model | {:>11.4} {:>8} {:>11.4}   Adj R-squared   = {:>9.4}",
-                fitted.mss,
-                fitted.df_m,
-                if fitted.df_m > 0 { fitted.mss / fitted.df_m as f64 } else { 0.0 },
-                fitted.r2_a
-            );
-            println!(
-                "    Residual | {:>11.4} {:>8} {:>11.4}   Root MSE        = {:>9.4}",
-                fitted.rss,
-                fitted.df_r,
-                if fitted.df_r > 0 { fitted.rss / fitted.df_r as f64 } else { 0.0 },
-                fitted.rmse
-            );
-            println!("-------------+----------------------------------");
-            println!("{:>12} | Coefficient  Std. err.      t", fitted.depvar_name);
-            for (idx, name) in fitted.term_names.iter().enumerate() {
-                let b = fitted.coefs[idx];
-                let se = fitted.ses[idx];
-                let t = if se > 0.0 { b / se } else { 0.0 };
-                println!("{name:>12} | {b:>11.6} {se:>10.6} {t:>7.2}");
+            if matches!(fitted.vce, VceMode::Ols | VceMode::Oim) {
+                println!("      Source |       SS           df       MS      Number of obs   = {:>9}", fitted.n_obs);
+                println!("-------------+----------------------------------   R-squared       = {:>9.4}", fitted.r2);
+                println!(
+                    "       Model | {:>11.4} {:>8} {:>11.4}   Adj R-squared   = {:>9.4}",
+                    fitted.mss,
+                    fitted.df_m,
+                    if fitted.df_m > 0 { fitted.mss / fitted.df_m as f64 } else { 0.0 },
+                    fitted.r2_a
+                );
+                println!(
+                    "    Residual | {:>11.4} {:>8} {:>11.4}   Root MSE        = {:>9.4}",
+                    fitted.rss,
+                    fitted.df_r,
+                    if fitted.df_r > 0 { fitted.rss / fitted.df_r as f64 } else { 0.0 },
+                    fitted.rmse
+                );
+                println!("-------------+----------------------------------");
+            } else {
+                // Robust / cluster VCE: Stata prints a "Linear regression" header
+                // with the Wald F test instead of the (meaningless) ANOVA table.
+                println!("Linear regression                               Number of obs   = {:>9}", fitted.n_obs);
+                if let Some(f) = fitted.f_stat {
+                    let p = crate::regression::f_sf(f, fitted.df_m as f64, fitted.df_r as f64);
+                    println!(
+                        "                                                F({:>3}, {:>6})  = {:>9.2}",
+                        fitted.df_m, fitted.df_r, f
+                    );
+                    println!("                                                Prob > F        = {:>9.4}", p);
+                }
+                println!("                                                R-squared       = {:>9.4}", fitted.r2);
+                println!("                                                Root MSE        = {:>9.4}", fitted.rmse);
+                if let VceMode::Cluster(cv) = &fitted.vce {
+                    if let Some(g) = fitted.n_clust {
+                        println!("(Std. err. adjusted for {g} clusters in {cv})");
+                    }
+                }
             }
-            if !fitted.noconstant {
-                let idx = fitted.coefs.len() - 1;
-                let b = fitted.coefs[idx];
-                let se = fitted.ses[idx];
-                let t = if se > 0.0 { b / se } else { 0.0 };
-                println!("{:>12} | {b:>11.6} {se:>10.6} {t:>7.2}", "_cons");
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
+                None,
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -12281,12 +12298,15 @@ impl Interpreter {
     fn exec_binary_mle(&mut self, rest: &str, quiet: bool, kind: ModelKind) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut noconstant = false;
+        let mut or_display = false;
         let mut vce = VceMode::Oim;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
                 noconstant = true;
-            } else if opt.eq_ignore_ascii_case("or") || opt.eq_ignore_ascii_case("nolog") {
-                // accepted display options
+            } else if opt.eq_ignore_ascii_case("or") {
+                or_display = true;
+            } else if opt.eq_ignore_ascii_case("nolog") {
+                // accepted display option (no iteration log is printed)
             } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
                 vce = VceMode::Robust;
             } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
@@ -12334,9 +12354,12 @@ impl Interpreter {
                 fitted.ll.unwrap_or(0.0),
                 fitted.r2_p.unwrap_or(0.0)
             );
-            for (idx, name) in fitted.term_names.iter().enumerate() {
-                println!("{name:>12} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                None,
+                if or_display && kind == ModelKind::Logit { Some("Odds ratio") } else { None },
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -12440,15 +12463,12 @@ impl Interpreter {
                 fitted.ll.unwrap_or(0.0),
                 fitted.r2_p.unwrap_or(0.0)
             );
-            for (idx, name) in fitted.param_names().iter().enumerate() {
-                let (c, s) = if irr {
-                    let e = fitted.coefs[idx].exp();
-                    (e, e * fitted.ses[idx])
-                } else {
-                    (fitted.coefs[idx], fitted.ses[idx])
-                };
-                println!("{name:>14} | {:>11.6} {:>10.6}", c, s);
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                None,
+                if irr { Some("IRR") } else { None },
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -20332,7 +20352,10 @@ impl Interpreter {
             }
             for (s_idx, stub) in stubs.iter().enumerate() {
                 if var.name.len() > stub.len()
-                    && var.name[..stub.len()].eq_ignore_ascii_case(stub)
+                    && var
+                        .name
+                        .get(..stub.len())
+                        .is_some_and(|head| head.eq_ignore_ascii_case(stub))
                 {
                     let suffix = &var.name[stub.len()..];
                     let j_cell = if j_string {
@@ -24095,25 +24118,94 @@ fn condition_from_if_line(line: &str) -> Result<String, String> {
     Ok(condition.to_string())
 }
 
+/// Stata-style coefficient table with z/t statistics, p-values and 95% CIs.
+/// `t_df = Some(df)` uses the t distribution; `None` uses the normal (z).
+/// `eform = Some(label)` exponentiates coefficients/SEs/CIs (odds ratio, IRR, ...).
+fn print_coef_table(
+    fitted: &crate::regression::FittedRegression,
+    depvar: &str,
+    t_df: Option<f64>,
+    eform: Option<&str>,
+) {
+    for line in format_coef_table(fitted, depvar, t_df, eform) {
+        println!("{line}");
+    }
+}
+
+/// Pure formatter behind [`print_coef_table`] (header line followed by one line per
+/// coefficient) so the table layout and numbers can be unit-tested.
+fn format_coef_table(
+    fitted: &crate::regression::FittedRegression,
+    depvar: &str,
+    t_df: Option<f64>,
+    eform: Option<&str>,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut names: Vec<String> = fitted.term_names.clone();
+    if !fitted.noconstant && fitted.coefs.len() > names.len() {
+        names.push("_cons".to_string());
+    }
+    let n = names.len().min(fitted.coefs.len()).min(fitted.ses.len());
+    let stat = if t_df.is_some() { "t" } else { "z" };
+    let first = eform.unwrap_or("Coefficient");
+    lines.push(format!(
+        "{depvar:>12} | {first:>11} {:>10} {stat:>7} {:>8}    [95% conf. interval]",
+        "Std. err.",
+        format!("P>|{stat}|")
+    ));
+    let crit = match t_df {
+        Some(df) => crate::regression::t_inv_two_sided(0.05, df),
+        None => crate::regression::normal_inv_cdf(0.975),
+    };
+    for (i, name) in names.iter().enumerate().take(n) {
+        let b = fitted.coefs[i];
+        let se = fitted.ses[i];
+        let s = if se > 0.0 && se.is_finite() { b / se } else { f64::NAN };
+        let p = if s.is_finite() {
+            match t_df {
+                Some(df) => crate::regression::t_two_sided_p(s.abs(), df),
+                None => 2.0 * (1.0 - crate::regression::normal_cdf(s.abs())),
+            }
+        } else {
+            f64::NAN
+        };
+        let (lo, hi) = (b - crit * se, b + crit * se);
+        let (c, e, l, h) = if eform.is_some() {
+            let eb = b.exp();
+            (eb, eb * se, lo.exp(), hi.exp())
+        } else {
+            (b, se, lo, hi)
+        };
+        lines.push(format!(
+            "{name:>12} | {c:>11.6} {e:>10.6} {s:>7.2} {p:>8.3} {l:>11.6} {h:>11.6}"
+        ));
+    }
+    lines
+}
+
 fn strip_prefix_word<'a>(text: &'a str, word: &str) -> Option<&'a str> {
     if text.len() <= word.len() {
         return None;
     }
-    if !text[..word.len()].eq_ignore_ascii_case(word) {
+    // `get` returns None when `word.len()` falls inside a multi-byte character
+    // (e.g. accented identifiers), instead of panicking like direct slicing.
+    let head = text.get(..word.len())?;
+    if !head.eq_ignore_ascii_case(word) {
         return None;
     }
+    let tail = text.get(word.len()..)?;
     let well_formed_prefix = word.len() == 3;
-    let next = text[word.len()..].chars().next()?;
+    let next = tail.chars().next()?;
     if well_formed_prefix {
         // Short aliases such as "qui" require the next character to be
         // whitespace so we do not accidentally match "quickly".
         if next.is_whitespace() {
-            Some(text[word.len()..].trim_start())
+            Some(tail.trim_start())
         } else {
             None
         }
     } else if next.is_whitespace() || word == "capture" && next == ',' {
-        Some(text[word.len()..].trim_start())
+        Some(tail.trim_start())
     } else {
         None
     }
@@ -26920,6 +27012,11 @@ fn format_cell_with_stata_fmt(cell: &Cell, fmt: &str) -> String {
             if !val.is_finite() {
                 return ".".to_string();
             }
+            let trimmed_fmt = fmt.trim();
+            if trimmed_fmt.ends_with('c') || trimmed_fmt.ends_with('C') {
+                // %9.2fc / %12.0gc: thousands separators
+                return crate::expression::format_with_stata_fmt(*val, trimmed_fmt);
+            }
             let spec = fmt.trim_start_matches('%').trim_start_matches('-');
             let lower = spec.to_ascii_lowercase();
             if let Some(dot) = lower.find('.') {
@@ -27893,5 +27990,311 @@ global ok yes
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn review_strip_prefix_word_is_multibyte_safe() {
+        // 3-byte word prefix lands inside the 2-byte "é": must be None, not a panic
+        assert_eq!(strip_prefix_word("\u{e9}\u{e9}x foo", "qui"), None);
+        assert_eq!(strip_prefix_word("\u{e9}\u{e9}\u{e9}\u{e9}\u{e9} foo", "capture"), None);
+        assert_eq!(strip_prefix_word("qui d\u{e9}but", "qui"), Some("d\u{e9}but"));
+        assert_eq!(strip_prefix_word("quickly x", "qui"), None);
+        assert_eq!(strip_prefix_word("capture, x", "capture"), Some(", x"));
+        assert_eq!(strip_prefix_word("capture r\u{e9}gress y x", "capture"), Some("r\u{e9}gress y x"));
+    }
+
+    #[test]
+    fn review_multibyte_command_lines_return_errors_not_panics() {
+        let mut interp = fuzz_interpreter();
+        // 7th byte falls inside a multi-byte char (the old `line[..7]` slice panicked)
+        assert!(interp.exec_snippet("\u{e9}\u{e9}\u{e9}\u{e9} x").is_err());
+        assert!(interp.exec_snippet("clear\nset obs 3\ngen r\u{e9}gion = _n\nkeep r\u{e9}gion").is_ok());
+        assert!(interp.exec_snippet("summarize r\u{e9}gion").is_ok());
+        assert!(interp.exec_snippet("assert(r\u{e9}gion > 0)").is_ok());
+        assert!(interp.exec_snippet("display \"n\u{e9}\"").is_ok());
+    }
+
+    fn fit_small_logit() -> Interpreter {
+        let mut interp = fuzz_interpreter();
+        interp
+            .exec_snippet(
+                "clear\ninput y x\n0 1\n0 2\n1 3\n0 4\n1 5\n1 6\n0 2\n1 4\n1 7\n0 3\nend\nlogit y x",
+            )
+            .unwrap();
+        interp
+    }
+
+    fn first_number(line: &str, col: usize) -> f64 {
+        line.split('|').nth(1).unwrap().split_whitespace().nth(col).unwrap().parse().unwrap()
+    }
+
+    #[test]
+    fn review_coef_table_prints_cons_z_p_and_ci() {
+        let interp = fit_small_logit();
+        let fitted = interp.last_regression.as_ref().unwrap();
+        let lines = format_coef_table(fitted, "y", None, None);
+        assert_eq!(lines.len(), 3, "header + x + _cons: {lines:?}");
+        assert!(lines[0].contains("Coefficient") && lines[0].contains("P>|z|"));
+        assert!(lines[0].contains("[95% conf. interval]"));
+        assert!(lines[1].trim_start().starts_with("x |"));
+        assert!(lines[2].trim_start().starts_with("_cons |"));
+        let (b, se) = (fitted.coefs[0], fitted.ses[0]);
+        assert!((first_number(&lines[1], 0) - b).abs() < 1e-5);
+        assert!((first_number(&lines[1], 1) - se).abs() < 1e-5);
+        assert!((first_number(&lines[1], 2) - b / se).abs() < 5e-3); // z, 2 decimals
+        let z = (b / se).abs();
+        let p = 2.0 * (1.0 - crate::regression::normal_cdf(z));
+        assert!((first_number(&lines[1], 3) - p).abs() < 5e-4); // p, 3 decimals
+        assert!((first_number(&lines[1], 4) - (b - 1.959964 * se)).abs() < 1e-4);
+        assert!((first_number(&lines[1], 5) - (b + 1.959964 * se)).abs() < 1e-4);
+        // _cons uses the last coefficient
+        let ci = fitted.coefs.len() - 1;
+        assert!((first_number(&lines[2], 0) - fitted.coefs[ci]).abs() < 1e-5);
+    }
+
+    #[test]
+    fn review_logit_or_prints_odds_ratios() {
+        let interp = fit_small_logit();
+        let fitted = interp.last_regression.as_ref().unwrap();
+        let (b, se) = (fitted.coefs[0], fitted.ses[0]);
+        let lines = format_coef_table(fitted, "y", None, Some("Odds ratio"));
+        assert!(lines[0].contains("Odds ratio"));
+        let or = first_number(&lines[1], 0);
+        assert!((or - b.exp()).abs() < 1e-5, "odds ratio {or} vs exp(b) {}", b.exp());
+        assert!((first_number(&lines[1], 1) - b.exp() * se).abs() < 1e-5); // delta-method SE
+        // z and p are unchanged by exponentiation; CI is exponentiated
+        assert!((first_number(&lines[1], 2) - b / se).abs() < 5e-3);
+        assert!((first_number(&lines[1], 4) - (b - 1.959964 * se).exp()).abs() < 1e-3);
+        assert!((first_number(&lines[1], 5) - (b + 1.959964 * se).exp()).abs() < 1e-2);
+        // The real regression must differ from the raw coefficient table
+        let raw = format_coef_table(fitted, "y", None, None);
+        assert_ne!(raw[1], lines[1]);
+    }
+
+    #[test]
+    fn review_regress_t_table_uses_t_distribution() {
+        let mut interp = fuzz_interpreter();
+        interp
+            .exec_snippet("clear\ninput y x\n1 1\n3 2\n2 3\n5 4\n4 5\n8 6\nend\nregress y x, vce(hc3)")
+            .unwrap();
+        let fitted = interp.last_regression.as_ref().unwrap();
+        let lines = format_coef_table(fitted, "y", Some(fitted.df_r as f64), None);
+        assert!(lines[0].contains("P>|t|"));
+        let t = fitted.coefs[0] / fitted.ses[0];
+        let p = crate::regression::t_two_sided_p(t.abs(), 4.0);
+        assert!((first_number(&lines[1], 3) - p).abs() < 5e-4);
+    }
+
+    #[test]
+    fn issue2_vce_hc2_hc3_match_stata_18_mp() {
+        // Stata 18 MP: regress y x, vce(hc3|hc2) on the data from GitHub issue #2
+        let data = "clear\ninput y x\n1 1\n3 2\n2 3\n5 4\n4 5\n8 6\nend\n";
+        let mut interp = fuzz_interpreter();
+        interp.exec_snippet(&format!("{data}regress y x, vce(hc3)")).unwrap();
+        let se = interp.se_coefs.clone().unwrap();
+        let b = interp.b_coefs.clone().unwrap();
+        assert!((b["x"] - 1.171428571428571).abs() < 1e-12);
+        assert!((b["_cons"] - -0.2666666666666667).abs() < 1e-12);
+        assert!((se["x"] - 0.437174604292545).abs() < 1e-12);
+        assert!((se["_cons"] - 1.183578135292057).abs() < 1e-12);
+        assert_eq!(interp.e_results.get("vce"), Some(&Cell::String("hc3".into())));
+        assert_eq!(interp.e_results.get("vcetype"), Some(&Cell::String("Robust HC3".into())));
+
+        let mut interp = fuzz_interpreter();
+        interp.exec_snippet(&format!("{data}regress y x, vce(hc2)")).unwrap();
+        let se = interp.se_coefs.clone().unwrap();
+        assert!((se["x"] - 0.3213075472445065).abs() < 1e-12);
+        assert!((se["_cons"] - 0.9113931176081268).abs() < 1e-12);
+        assert_eq!(interp.e_results.get("vce"), Some(&Cell::String("hc2".into())));
+        assert_eq!(interp.e_results.get("vcetype"), Some(&Cell::String("Robust HC2".into())));
+
+        // HC1 (robust) is unchanged and distinct from HC2/HC3
+        let mut interp = fuzz_interpreter();
+        interp.exec_snippet(&format!("{data}regress y x, vce(robust)")).unwrap();
+        let se1 = interp.se_coefs.clone().unwrap()["x"];
+        assert!(se1 != 0.437174604292545 && se1 != 0.3213075472445065);
+    }
+
+    #[test]
+    fn issue3_display_evaluates_functions_and_propagates_errors() {
+        let interp = fuzz_interpreter();
+        assert_eq!(interp.format_display("date(\"2024-03-15\", \"YMD\")").unwrap(), "23450");
+        assert_eq!(
+            interp.format_display("\"D1=\" date(\"2024-03-15\", \"YMD\")").unwrap(),
+            "D1=23450"
+        );
+        assert_eq!(interp.format_display("\"BAD=\" date(\"not a date\", \"YMD\")").unwrap(), "BAD=.");
+        // unknown function: error, never echoes the arguments (old: "2024-03-15YMD")
+        let err = interp.format_display("nosuchfunc(\"2024-03-15\", \"YMD\")").unwrap_err();
+        assert!(err.contains("is not supported"), "{err}");
+    }
+
+    #[test]
+    fn review_display_format_with_commas() {
+        let interp = fuzz_interpreter();
+        assert_eq!(interp.format_display("%12.0fc 1234567").unwrap(), "1,234,567");
+        assert_eq!(interp.format_display("%9.2fc -1234.5").unwrap(), "-1,234.50");
+        assert_eq!(interp.format_display("%9.2f 3.14159").unwrap(), "3.14");
+    }
+
+    #[test]
+    fn issue4_docx_writer_produces_valid_escaped_openxml() {
+        use std::io::Read;
+        let path = std::env::temp_dir().join(format!("dodo-docx-{}.docx", std::process::id()));
+        write_table_docx(
+            &path,
+            Some("Title & <More>"),
+            &["Var".to_string(), "N".to_string()],
+            &[vec!["a&b".to_string(), "3".to_string()], vec!["\u{e9}t\u{e9}".to_string(), "4".to_string()]],
+            Some("*** p<.01"),
+        )
+        .unwrap();
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(&bytes[..2], b"PK");
+        let mut zip = zip::ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
+        for part in ["[Content_Types].xml", "_rels/.rels", "word/document.xml"] {
+            assert!(zip.by_name(part).is_ok(), "missing part {part}");
+        }
+        let mut doc = String::new();
+        zip.by_name("word/document.xml").unwrap().read_to_string(&mut doc).unwrap();
+        assert!(doc.contains("Title &amp; &lt;More&gt;"));
+        assert!(doc.contains("a&amp;b"));
+        assert!(doc.contains("\u{e9}t\u{e9}"));
+        assert!(doc.contains("*** p&lt;.01"));
+        assert_eq!(doc.matches("<w:tr>").count(), 3); // header + 2 rows
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn issue4_etable_dtable_export_real_office_files_and_reject_unsupported() {
+        let dir = std::env::temp_dir().join(format!("dodo-etable-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut interp = fuzz_interpreter();
+        interp
+            .exec_snippet(
+                "clear\ninput y x\n1 1\n3 2\n2 3\n5 4\n4 5\n8 6\nend\nregress y x\nestimates store m1",
+            )
+            .unwrap();
+        for ext in ["xlsx", "docx"] {
+            let file = dir.join(format!("t.{ext}"));
+            interp
+                .exec_snippet(&format!(
+                    "etable, estimates(m1) mstat(N) showstars export(\"{}\", replace)",
+                    file.display()
+                ))
+                .unwrap();
+            assert_eq!(&fs::read(&file).unwrap()[..2], b"PK", "etable .{ext} must be a ZIP package");
+            let dfile = dir.join(format!("d.{ext}"));
+            interp
+                .exec_snippet(&format!("dtable y x, export(\"{}\", replace)", dfile.display()))
+                .unwrap();
+            assert_eq!(&fs::read(&dfile).unwrap()[..2], b"PK", "dtable .{ext} must be a ZIP package");
+        }
+        // .xlsx must open as a workbook with the expected xml parts
+        let mut zip = zip::ZipArchive::new(fs::File::open(dir.join("t.xlsx")).unwrap()).unwrap();
+        assert!(zip.by_name("xl/workbook.xml").is_ok());
+        // unsupported binary formats fail loudly instead of writing text with a wrong extension
+        for ext in ["pdf", "xls"] {
+            let file = dir.join(format!("t.{ext}"));
+            let err = interp
+                .exec_snippet(&format!("etable, estimates(m1) export(\"{}\", replace)", file.display()))
+                .unwrap_err();
+            assert!(err.contains("not supported"), "{err}");
+            assert!(!file.exists());
+        }
+        // plain-text export keeps working and refuses to overwrite without `replace`
+        let txt = dir.join("t.txt");
+        interp
+            .exec_snippet(&format!("etable, estimates(m1) export(\"{}\", replace)", txt.display()))
+            .unwrap();
+        assert!(fs::read_to_string(&txt).unwrap().contains("m1"));
+        let err = interp
+            .exec_snippet(&format!("etable, estimates(m1) export(\"{}\")", txt.display()))
+            .unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn issue4_export_excel_writes_a_workbook() {
+        let dir = std::env::temp_dir().join(format!("dodo-xlsx-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("data.xlsx");
+        let mut interp = fuzz_interpreter();
+        interp
+            .exec_snippet(&format!(
+                "clear\nset obs 3\ngen a = _n\ngen s = \"r\" + string(_n)\nexport excel using \"{}\", firstrow(variables) replace",
+                file.display()
+            ))
+            .unwrap();
+        assert_eq!(&fs::read(&file).unwrap()[..2], b"PK");
+        // round trip through import excel
+        interp
+            .exec_snippet(&format!("import excel \"{}\", firstrow clear", file.display()))
+            .unwrap();
+        assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 3);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn fuzz_interpreter() -> Interpreter {
+        Interpreter::new(RunOptions {
+            workdir: std::env::temp_dir(),
+            ignore_cd: true,
+            username: "fuzz".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: true,
+            sandbox: false,
+            max_obs: 10_000,
+            max_loop_iters: 1_000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        })
+    }
+
+    /// Unicode (multi-byte) names and strings must never panic the dispatcher or
+    /// command parsers: they may succeed or return `Err`, but not abort the process.
+    #[test]
+    fn unicode_input_never_panics() {
+        let names = ["\u{e2}ge", "r\u{e9}gion", "\u{e9}t\u{e9}", "\u{4e2d}\u{6587}", "caf\u{e9}_1", "\u{1f600}x"];
+        let templates = [
+            "gen {n} = 1",
+            "generate double {n} = _n",
+            "keep {n}",
+            "drop {n}",
+            "summarize {n}",
+            "sum {n}",
+            "tabulate {n}",
+            "regress {n} {n}",
+            "logit {n} {n}",
+            "rename {n} {n}x",
+            "label variable {n} \"d\u{e9}scription\"",
+            "display \"{n}\"",
+            "display \"n\u{e9}\"",
+            "local m \"{n}\"",
+            "scalar {n} = 3",
+            "sort {n}",
+            "replace {n} = 2 if {n} == 1",
+            "assert({n} == 1)",
+            "capture {n}",
+            "quietly summarize {n}",
+            "{n} foo bar",
+            "keep in 1/2",
+            "egen {n}2 = mean({n})",
+            "reshape wide {n}, i(_n) j(_n)",
+            "foreach v in {n} { \n display \"`v'\" \n }",
+        ];
+        for name in names {
+            for template in templates {
+                let cmd = template.replace("{n}", name);
+                let result = std::panic::catch_unwind(|| {
+                    let mut interp = fuzz_interpreter();
+                    let _ = interp.exec_snippet("clear\nset obs 3\ngen id = _n");
+                    let _ = interp.exec_snippet(&format!("gen {name} = _n"));
+                    let _ = interp.exec_snippet(&cmd);
+                });
+                assert!(result.is_ok(), "interpreter panicked on: {cmd}");
+            }
+        }
     }
 }

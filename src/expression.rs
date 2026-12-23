@@ -1558,9 +1558,63 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             };
             Ok(Cell::Number(if ok_a && ok_b { 1.0 } else { 0.0 }))
         }
-        "strlen" | "length" | "ustrlen" | "udstrlen" => {
+        "strlen" | "length" => {
             let s = string_arg(&values, 0)?;
+            // Stata strlen() counts bytes (so "é" has length 2)
             Ok(Cell::Number(s.len() as f64))
+        }
+        "ustrlen" | "udstrlen" => {
+            let s = string_arg(&values, 0)?;
+            // ustrlen() counts Unicode code points ("é" has length 1)
+            Ok(Cell::Number(s.chars().count() as f64))
+        }
+        "float" => match numeric_arg(&values, 0)? {
+            Some(v) => Ok(Cell::Number(f64::from(v as f32))),
+            None => Ok(Cell::Missing),
+        },
+        "chi2tail" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+            (Some(df), Some(x)) if df > 0.0 => {
+                Ok(Cell::Number(crate::regression::chi2_sf(x.max(0.0), df)))
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "word" => {
+            let s = string_arg(&values, 0)?;
+            let words: Vec<&str> = s.split_whitespace().collect();
+            let n = numeric_arg(&values, 1)?.map(|v| v as i64).unwrap_or(0);
+            let idx = if n > 0 {
+                Some((n - 1) as usize)
+            } else if n < 0 {
+                words.len().checked_sub((-n) as usize)
+            } else {
+                None
+            };
+            Ok(Cell::String(
+                idx.and_then(|i| words.get(i).copied()).unwrap_or("").to_string(),
+            ))
+        }
+        "wordcount" => {
+            let s = string_arg(&values, 0)?;
+            Ok(Cell::Number(s.split_whitespace().count() as f64))
+        }
+        "proper" => {
+            let s = string_arg(&values, 0)?;
+            let mut out = String::with_capacity(s.len());
+            let mut start_of_word = true;
+            for ch in s.chars() {
+                if ch.is_alphabetic() {
+                    if start_of_word {
+                        out.extend(ch.to_uppercase());
+                    } else {
+                        out.extend(ch.to_lowercase());
+                    }
+                    start_of_word = false;
+                } else {
+                    out.push(ch);
+                    start_of_word = true;
+                }
+            }
+            Ok(Cell::String(out))
         }
         "strlower" | "lower" => Ok(Cell::String(string_arg(&values, 0)?.to_lowercase())),
         "strupper" | "upper" => Ok(Cell::String(string_arg(&values, 0)?.to_uppercase())),
@@ -1849,12 +1903,27 @@ fn parse_stata_date_mask(s: &str, mask: &str, topyear: Option<i32>) -> Option<f6
         return None;
     }
 
-    // Tokenize date string on non-alphanumeric separators; fallback to fixed-width digits (e.g. 20240315)
-    let mut parts: Vec<String> = s
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|t| !t.is_empty())
-        .map(str::to_string)
-        .collect();
+    // Tokenize into runs of digits and runs of letters (separators dropped), so both
+    // "15 mar 2024", "15-03-2024" and "15mar2024" yield three tokens; a lone 8-digit
+    // token (e.g. 20240315) falls back to fixed-width parsing below.
+    let mut parts: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut current_is_digit = false;
+    for ch in s.chars() {
+        if ch.is_ascii_alphanumeric() {
+            let is_digit = ch.is_ascii_digit();
+            if !current.is_empty() && is_digit != current_is_digit {
+                parts.push(std::mem::take(&mut current));
+            }
+            current_is_digit = is_digit;
+            current.push(ch);
+        } else if !current.is_empty() {
+            parts.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
     if parts.len() == 1 && parts[0].len() == 8 && parts[0].chars().all(|c| c.is_ascii_digit()) {
         let raw = &parts[0];
         parts = match (order[0], order[1], order[2]) {
@@ -1932,6 +2001,22 @@ fn parse_stata_date_mask(s: &str, mask: &str, topyear: Option<i32>) -> Option<f6
 
 fn stata_mdy(m: i32, d: i32, y: i32) -> Option<f64> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Reject impossible calendar dates (e.g. 30feb2023, 31apr2024): Stata returns missing
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days_in_month = match m {
+        2 => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if d > days_in_month {
         return None;
     }
     // Howard Hinnant's civil-from-days algorithm shifted to Stata epoch 1960-01-01 (day 0)
@@ -2212,6 +2297,80 @@ mod tests {
         assert_eq!(eval_num("!5"), 0.0);
         assert_eq!(eval_num("~0"), 1.0);
         assert_eq!(eval_num("~5"), 0.0);
+    }
+
+    #[test]
+    fn issue3_date_mofd_dofm_match_stata_18() {
+        // Values reported from Stata 18 MP in GitHub issue #3
+        assert_eq!(eval_num("date(\"2024-03-15\", \"YMD\")"), 23450.0);
+        assert_eq!(eval_num("mofd(date(\"2024-03-15\", \"YMD\"))"), 770.0);
+        assert_eq!(eval_num("dofm(770)"), 23436.0);
+        assert!(matches!(eval("date(\"not a date\", \"YMD\")"), Ok(Cell::Missing)));
+        assert!(matches!(eval("mofd(.)"), Ok(Cell::Missing)));
+        // other masks and consistency with mdy()
+        assert_eq!(eval_num("date(\"15mar2024\", \"DMY\")"), 23450.0);
+        assert_eq!(eval_num("date(\"03/15/2024\", \"MDY\")"), 23450.0);
+        assert_eq!(eval_num("date(\"20240315\", \"YMD\")"), 23450.0);
+        assert_eq!(eval_num("date(\"15mar24\", \"DM20Y\")"), 23450.0);
+        assert_eq!(eval_num("date(\"2024-03-15\", \"YMD\")"), eval_num("mdy(3, 15, 2024)"));
+        // invalid calendar dates are missing
+        assert!(matches!(eval("date(\"2023-02-30\", \"YMD\")"), Ok(Cell::Missing)));
+        // quarters and years
+        assert_eq!(eval_num("qofd(23450)"), 256.0);
+        assert_eq!(eval_num("dofq(256)"), 23376.0);
+        assert_eq!(eval_num("yofd(23450)"), 2024.0);
+        // dofm is the first day of the month; round trip through mofd
+        assert_eq!(eval_num("mofd(dofm(770))"), 770.0);
+        assert_eq!(eval_num("dofm(0)"), 0.0);
+    }
+
+    #[test]
+    fn review_normal_cdf_is_double_precision() {
+        assert_eq!(eval_num("normal(0)"), 0.5);
+        assert!((eval_num("normal(1.959963984540054)") - 0.975).abs() < 1e-14);
+        assert!((eval_num("normal(1)") - 0.8413447460685429).abs() < 1e-14);
+        assert!((eval_num("normal(-1)") - 0.15865525393145707).abs() < 1e-14);
+        // deep tail, relative accuracy
+        let tail = eval_num("normal(-5)");
+        assert!((tail / 2.866515718791939e-7 - 1.0).abs() < 1e-10, "normal(-5) = {tail}");
+        assert_eq!(eval_num("normal(-40)"), 0.0);
+        assert_eq!(eval_num("normal(40)"), 1.0);
+        // symmetry
+        assert!((eval_num("normal(2.5) + normal(-2.5)") - 1.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn review_unicode_string_functions() {
+        // strlen counts bytes, ustrlen counts code points
+        assert_eq!(eval_num("strlen(\"é\")"), 2.0);
+        assert_eq!(eval_num("ustrlen(\"é\")"), 1.0);
+        assert_eq!(eval_num("ustrlen(\"café\")"), 4.0);
+        assert_eq!(eval_num("strlen(\"abc\")"), 3.0);
+        assert_eq!(eval_str("proper(\"jOHN o'neil-smith émile\")"), "John O'Neil-Smith Émile");
+        assert_eq!(eval_str("word(\"alpha beta  gamma\", 2)"), "beta");
+        assert_eq!(eval_str("word(\"alpha beta gamma\", -1)"), "gamma");
+        assert_eq!(eval_str("word(\"alpha beta\", 5)"), "");
+        assert_eq!(eval_num("wordcount(\"  a b   c \")"), 3.0);
+    }
+
+    #[test]
+    fn review_float_and_chi2tail() {
+        // float() rounds to single precision
+        assert_eq!(eval_num("float(0.1)"), f64::from(0.1_f32));
+        assert_ne!(eval_num("float(0.1)"), 0.1);
+        assert_eq!(eval_num("float(2)"), 2.0);
+        // chi2tail(1, 3.841459) ~ 0.05; chi2tail(2, x) = exp(-x/2)
+        assert!((eval_num("chi2tail(1, 3.841458820694124)") - 0.05).abs() < 1e-6);
+        assert!((eval_num("chi2tail(2, 4)") - (-2.0_f64).exp()).abs() < 1e-8);
+        assert!(matches!(eval("chi2tail(0, 1)"), Ok(Cell::Missing)));
+    }
+
+    #[test]
+    fn review_string_with_numeric_format_inserts_thousands_separators() {
+        assert_eq!(eval_str("string(1234567.4, \"%12.0fc\")"), "1,234,567");
+        assert_eq!(eval_str("string(-1234.5, \"%9.2fc\")"), "-1,234.50");
+        assert_eq!(eval_str("string(999, \"%9.0fc\")"), "999");
+        assert_eq!(eval_str("string(1234.5678, \"%9.2f\")"), "1234.57");
     }
 
     #[test]
