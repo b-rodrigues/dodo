@@ -1148,7 +1148,7 @@ impl Interpreter {
                 self.exec_svyset(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "svy" | "svy:" => {
+            "svy" | "svy:" | "svy," => {
                 self.exec_svy(rest, quiet)?;
                 Ok(Flow::Normal)
             }
@@ -17578,11 +17578,84 @@ impl Interpreter {
             .svy_design
             .clone()
             .ok_or_else(|| "data not set up for svy, use svyset".to_string())?;
-        let after_colon = rest
-            .split_once(':')
-            .map(|(_, rhs)| rhs)
-            .unwrap_or(rest)
-            .trim();
+        let (prefix_part, after_colon) = match rest.split_once(':') {
+            Some((lhs, rhs)) => (lhs.trim(), rhs.trim()),
+            None => ("", rest.trim()),
+        };
+
+        // Parse optional svy prefix options, e.g. subpop(varname [if exp]) or subpop(if exp)
+        let mut subpop_expr: Option<String> = None;
+        if !prefix_part.is_empty() {
+            let p_opts = prefix_part
+                .split_once(',')
+                .map(|(_, o)| o)
+                .unwrap_or(prefix_part);
+            for opt in split_option_tokens(p_opts) {
+                if let Some(inner) = parse_paren_option(&opt, &["subpop", "sub"]) {
+                    subpop_expr = Some(inner.trim().to_string());
+                }
+            }
+        }
+
+        let compute_subpop = |interp: &Interpreter,
+                              ds: &Dataset,
+                              base_mask: &mut [bool]|
+         -> Result<Option<Vec<bool>>, String> {
+            let Some(ref expr) = subpop_expr else {
+                return Ok(None);
+            };
+            // Parse "[varname] [if exp]"
+            let (var_part, if_part) = if let Some(rest_if) = expr.strip_prefix("if ") {
+                ("", Some(rest_if.trim()))
+            } else if let Some(idx) = expr.find(" if ") {
+                (expr[..idx].trim(), Some(expr[idx + 4..].trim()))
+            } else {
+                (expr.trim(), None)
+            };
+            let var_col = if !var_part.is_empty() {
+                Some(ds.column_index(var_part)?)
+            } else {
+                None
+            };
+            let if_mask = if let Some(cond) = if_part {
+                let q = Qualifiers {
+                    condition: Some(cond.to_string()),
+                    in_range: None,
+                };
+                Some(interp.selected_mask(ds, &q)?)
+            } else {
+                None
+            };
+            let mut sm = vec![false; ds.row_count()];
+            for r in 0..ds.row_count() {
+                if !base_mask[r] {
+                    continue;
+                }
+                let mut in_sub = true;
+                if let Some(vc) = var_col {
+                    match ds.rows[r][vc].as_number() {
+                        Some(v) => {
+                            if v == 0.0 {
+                                in_sub = false;
+                            }
+                        }
+                        None => {
+                            // Missing subpop indicator omits the observation from estimation entirely
+                            base_mask[r] = false;
+                            continue;
+                        }
+                    }
+                }
+                if let Some(ref im) = if_mask {
+                    if !im[r] {
+                        in_sub = false;
+                    }
+                }
+                sm[r] = in_sub;
+            }
+            Ok(Some(sm))
+        };
+
         let (subcmd, subrest) = split_word(after_colon);
         let low = subcmd.to_ascii_lowercase();
         if matches!(low.as_str(), "regress" | "reg" | "regr" | "regre" | "regres") {
@@ -17597,12 +17670,14 @@ impl Interpreter {
                     .dataset
                     .as_ref()
                     .ok_or_else(|| "no data in memory".to_string())?;
-                let mask = self.selected_mask(ds, &qualifiers)?;
+                let mut mask = self.selected_mask(ds, &qualifiers)?;
+                let sm = compute_subpop(self, ds, &mut mask)?;
                 crate::regression::fit_svy_regress(
                     ds,
                     depvar,
                     rhs_tokens,
                     &mask,
+                    sm.as_deref(),
                     design.psu.as_deref(),
                     design.strata.as_deref(),
                     design.pweight.as_deref(),
@@ -17626,17 +17701,97 @@ impl Interpreter {
             self.se_coefs = Some(fitted.se_map());
             self.last_regression = Some(fitted);
             Ok(())
-        } else if low == "mean" || low == "total" {
+        } else if matches!(
+            low.as_str(),
+            "logit" | "logistic" | "probit" | "poisson" | "pois" | "poiss" | "poisso"
+        ) {
+            let (main, _opts) = split_comma(subrest);
+            let (varlist_str, qualifiers) = split_qualifiers(main)?;
+            let tokens = split_names(&varlist_str);
+            let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+                return Err(format!("svy: {subcmd} requires a dependent variable"));
+            };
+            let is_logistic = low == "logistic";
+            let kind = match low.as_str() {
+                "logit" | "logistic" => crate::regression::ModelKind::Logit,
+                "probit" => crate::regression::ModelKind::Probit,
+                _ => crate::regression::ModelKind::Poisson,
+            };
+            let (fitted, n_strata, n_psu, pop_size, n_sub, n_subpop) = {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mut mask = self.selected_mask(ds, &qualifiers)?;
+                let sm = compute_subpop(self, ds, &mut mask)?;
+                crate::regression::fit_svy_mle(
+                    ds,
+                    depvar,
+                    rhs_tokens,
+                    &mask,
+                    sm.as_deref(),
+                    kind,
+                    design.psu.as_deref(),
+                    design.strata.as_deref(),
+                    design.pweight.as_deref(),
+                )?
+            };
+            if !quiet {
+                let title = match kind {
+                    crate::regression::ModelKind::Logit => "Logistic regression",
+                    crate::regression::ModelKind::Probit => "Probit regression",
+                    crate::regression::ModelKind::Poisson => "Poisson regression",
+                    _ => "Regression",
+                };
+                println!(
+                    "Survey: {title}   Strata = {n_strata}, PSUs = {n_psu}, Obs = {}, Pop = {pop_size:.0}",
+                    fitted.n_obs
+                );
+                if subpop_expr.is_some() {
+                    println!("  Subpop obs = {n_sub}, Subpop size = {n_subpop:.0}");
+                }
+                for (i, name) in fitted.term_names.iter().enumerate() {
+                    if is_logistic {
+                        let or = fitted.coefs[i].exp();
+                        let se_or = or * fitted.ses[i];
+                        println!("  {:14} | {:11.7}  {:10.7}", name, or, se_or);
+                    } else {
+                        println!("  {:14} | {:11.7}  {:10.7}", name, fitted.coefs[i], fitted.ses[i]);
+                    }
+                }
+                let ci = fitted.coefs.len() - 1;
+                if is_logistic {
+                    let or = fitted.coefs[ci].exp();
+                    let se_or = or * fitted.ses[ci];
+                    println!("  {:14} | {:11.7}  {:10.7}", "_cons", or, se_or);
+                } else {
+                    println!("  {:14} | {:11.7}  {:10.7}", "_cons", fitted.coefs[ci], fitted.ses[ci]);
+                }
+            }
+            self.e_results = fitted.to_e_results();
+            self.e_results
+                .insert("prefix".to_string(), Cell::String("svy".to_string()));
+            if is_logistic {
+                self.e_results
+                    .insert("cmd".to_string(), Cell::String("logistic".to_string()));
+            }
+            self.b_coefs = Some(fitted.coef_map());
+            self.se_coefs = Some(fitted.se_map());
+            self.last_regression = Some(fitted);
+            Ok(())
+        } else if low == "mean" || low == "total" || low == "proportion" || low == "prop" {
             let (main, _opts) = split_comma(subrest);
             let (varlist_str, qualifiers) = split_qualifiers(main)?;
             let is_mean = low == "mean";
-            let (var_names, ests, ses, n_obs, n_strata, n_psu, pop_size) = {
+            let is_prop = low == "proportion" || low == "prop";
+            let (var_names, ests, ses, n_obs, n_strata, n_psu, pop_size, n_sub, n_subpop) = {
                 let ds = self
                     .dataset
                     .as_ref()
                     .ok_or_else(|| "no data in memory".to_string())?;
                 let cols = expand_varlist_columns(ds, &varlist_str)?;
-                let mask = self.selected_mask(ds, &qualifiers)?;
+                let mut mask = self.selected_mask(ds, &qualifiers)?;
+                let sm = compute_subpop(self, ds, &mut mask)?;
                 let psu_col = match design.psu.as_deref() {
                     Some(v) if v != "_n" => Some(ds.column_index(v)?),
                     _ => None,
@@ -17651,11 +17806,13 @@ impl Interpreter {
                 };
                 let mut rows_idx = Vec::new();
                 let mut ws = Vec::new();
+                let mut in_sub_v = Vec::new();
                 for (r, &sel) in mask.iter().enumerate() {
                     if !sel {
                         continue;
                     }
-                    if !cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
+                    let is_sub = sm.as_ref().map(|m| m[r]).unwrap_or(true);
+                    if is_sub && !cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
                         continue;
                     }
                     let w = if let Some(wc) = pw_col {
@@ -17666,21 +17823,33 @@ impl Interpreter {
                     } else {
                         1.0
                     };
+                    if let Some(sc) = strata_col {
+                        if ds.rows[r][sc].is_missing() {
+                            continue;
+                        }
+                    }
+                    if let Some(pc) = psu_col {
+                        if ds.rows[r][pc].is_missing() {
+                            continue;
+                        }
+                    }
                     rows_idx.push(r);
                     ws.push(w);
+                    in_sub_v.push(is_sub);
                 }
                 let pop: f64 = ws.iter().sum();
-                let mut ests = Vec::with_capacity(cols.len());
-                let mut ses = Vec::with_capacity(cols.len());
+                let sub_n = in_sub_v.iter().filter(|&&b| b).count();
+                let sub_pop: f64 = (0..rows_idx.len())
+                    .filter(|&i| in_sub_v[i])
+                    .map(|i| ws[i])
+                    .sum();
+                let mut names = Vec::new();
+                let mut ests = Vec::new();
+                let mut ses = Vec::new();
                 let mut n_st = 1usize;
                 let mut n_p = rows_idx.len();
-                for &c in &cols {
-                    let tot: f64 = rows_idx
-                        .iter()
-                        .enumerate()
-                        .map(|(i, &r)| ws[i] * ds.rows[r][c].as_number().unwrap())
-                        .sum();
-                    let est = if is_mean { tot / pop } else { tot };
+
+                let calc_svy_se = |scores: &[f64]| -> (f64, usize, usize) {
                     let mut strata_psus: HashMap<String, HashMap<String, f64>> = HashMap::new();
                     for (i, &r) in rows_idx.iter().enumerate() {
                         let sk = strata_col
@@ -17689,16 +17858,10 @@ impl Interpreter {
                         let pk = psu_col
                             .map(|pc| crate::regression::cell_key_string(&ds.rows[r][pc]))
                             .unwrap_or_else(|| r.to_string());
-                        let y = ds.rows[r][c].as_number().unwrap();
-                        let score = if is_mean {
-                            ws[i] * (y - est) / pop
-                        } else {
-                            ws[i] * y
-                        };
-                        *strata_psus.entry(sk).or_default().entry(pk).or_insert(0.0) += score;
+                        *strata_psus.entry(sk).or_default().entry(pk).or_insert(0.0) += scores[i];
                     }
-                    n_st = strata_psus.len();
-                    n_p = strata_psus.values().map(|m| m.len()).sum();
+                    let st = strata_psus.len();
+                    let ps: usize = strata_psus.values().map(|m| m.len()).sum();
                     let mut var = 0.0;
                     for pm in strata_psus.values() {
                         let nh = pm.len();
@@ -17711,16 +17874,110 @@ impl Interpreter {
                             var += mult * (z - zbar).powi(2);
                         }
                     }
-                    ests.push(est);
-                    ses.push(var.max(0.0).sqrt());
+                    (var.max(0.0).sqrt(), st, ps)
+                };
+
+                if is_prop {
+                    for &c in &cols {
+                        let vname = &ds.variables[c].name;
+                        let mut vals: Vec<f64> = Vec::new();
+                        for (i, &r) in rows_idx.iter().enumerate() {
+                            if !in_sub_v[i] {
+                                continue;
+                            }
+                            let v = ds.rows[r][c].as_number().unwrap();
+                            if !vals.iter().any(|&x| (x - v).abs() < 1e-12) {
+                                vals.push(v);
+                            }
+                        }
+                        vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                        for v in vals {
+                            let tot_cat: f64 = rows_idx
+                                .iter()
+                                .enumerate()
+                                .filter(|&(i, &r)| {
+                                    in_sub_v[i]
+                                        && (ds.rows[r][c].as_number().unwrap() - v).abs() < 1e-12
+                                })
+                                .map(|(i, _)| ws[i])
+                                .sum();
+                            let prop = tot_cat / sub_pop;
+                            let scores: Vec<f64> = rows_idx
+                                .iter()
+                                .enumerate()
+                                .map(|(i, &r)| {
+                                    if !in_sub_v[i] {
+                                        0.0
+                                    } else {
+                                        let ind = if (ds.rows[r][c].as_number().unwrap() - v).abs()
+                                            < 1e-12
+                                        {
+                                            1.0
+                                        } else {
+                                            0.0
+                                        };
+                                        ws[i] * (ind - prop) / sub_pop
+                                    }
+                                })
+                                .collect();
+                            let (se, st, ps) = calc_svy_se(&scores);
+                            n_st = st;
+                            n_p = ps;
+                            let v_str = if (v - v.round()).abs() < 1e-12 {
+                                format!("{}", v.round() as i64)
+                            } else {
+                                format!("{v}")
+                            };
+                            names.push(format!("{v_str}.{vname}"));
+                            ests.push(prop);
+                            ses.push(se);
+                        }
+                    }
+                } else {
+                    for &c in &cols {
+                        let tot: f64 = rows_idx
+                            .iter()
+                            .enumerate()
+                            .filter(|&(i, _)| in_sub_v[i])
+                            .map(|(i, &r)| ws[i] * ds.rows[r][c].as_number().unwrap())
+                            .sum();
+                        let est = if is_mean { tot / sub_pop } else { tot };
+                        let scores: Vec<f64> = rows_idx
+                            .iter()
+                            .enumerate()
+                            .map(|(i, &r)| {
+                                if !in_sub_v[i] {
+                                    0.0
+                                } else {
+                                    let y = ds.rows[r][c].as_number().unwrap();
+                                    if is_mean {
+                                        ws[i] * (y - est) / sub_pop
+                                    } else {
+                                        ws[i] * y
+                                    }
+                                }
+                            })
+                            .collect();
+                        let (se, st, ps) = calc_svy_se(&scores);
+                        n_st = st;
+                        n_p = ps;
+                        names.push(ds.variables[c].name.clone());
+                        ests.push(est);
+                        ses.push(se);
+                    }
                 }
-                let names: Vec<String> = cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
-                (names, ests, ses, rows_idx.len(), n_st, n_p, pop)
+                (names, ests, ses, rows_idx.len(), n_st, n_p, pop, sub_n, sub_pop)
             };
             if !quiet {
+                let label = if is_prop {
+                    "Proportion"
+                } else if is_mean {
+                    "Mean"
+                } else {
+                    "Total"
+                };
                 println!(
-                    "Survey: {} estimation   Strata = {n_strata}, PSUs = {n_psu}, Obs = {n_obs}, Pop = {pop_size:.0}",
-                    if is_mean { "Mean" } else { "Total" }
+                    "Survey: {label} estimation   Strata = {n_strata}, PSUs = {n_psu}, Obs = {n_obs}, Pop = {pop_size:.0}"
                 );
                 for i in 0..var_names.len() {
                     println!("  {:14} | {:12.6}  {:10.6}", var_names[i], ests[i], ses[i]);
@@ -17735,16 +17992,29 @@ impl Interpreter {
             self.b_coefs = Some(bmap);
             self.se_coefs = Some(semap);
             let mut e_map = HashMap::new();
-            e_map.insert("cmd".to_string(), Cell::String(low));
+            e_map.insert(
+                "cmd".to_string(),
+                Cell::String(if is_prop { "proportion".to_string() } else { low }),
+            );
             e_map.insert("prefix".to_string(), Cell::String("svy".to_string()));
             e_map.insert("N".to_string(), Cell::Number(n_obs as f64));
             e_map.insert("N_strata".to_string(), Cell::Number(n_strata as f64));
             e_map.insert("N_psu".to_string(), Cell::Number(n_psu as f64));
             e_map.insert("N_pop".to_string(), Cell::Number(pop_size));
+            e_map.insert(
+                "df_r".to_string(),
+                Cell::Number(n_psu.saturating_sub(n_strata).max(1) as f64),
+            );
+            if subpop_expr.is_some() {
+                e_map.insert("N_sub".to_string(), Cell::Number(n_sub as f64));
+                e_map.insert("N_subpop".to_string(), Cell::Number(n_subpop));
+            }
             self.e_results = e_map;
             Ok(())
         } else {
-            Err(format!("svy: {subcmd} is not implemented (supported: regress, mean, total)"))
+            Err(format!(
+                "svy: {subcmd} is not implemented (supported: regress, logit, logistic, probit, poisson, mean, total, proportion)"
+            ))
         }
     }
 

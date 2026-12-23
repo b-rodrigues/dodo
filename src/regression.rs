@@ -1582,11 +1582,13 @@ pub fn fit_melogit(
 /// Survey-weighted Taylor-linearized OLS regression (`svy: regress`) following
 /// Stata `[SVY] svy: regress` (stratified PSU cluster-robust linearization).
 #[allow(clippy::needless_range_loop)]
+#[allow(clippy::too_many_arguments)]
 pub fn fit_svy_regress(
     dataset: &Dataset,
     depvar: &str,
     rhs_tokens: &[String],
     mask: &[bool],
+    subpop_mask: Option<&[bool]>,
     psu_var: Option<&str>,
     strata_var: Option<&str>,
     pweight_var: Option<&str>,
@@ -1608,7 +1610,14 @@ pub fn fit_svy_regress(
     let sel_rows: Vec<usize> = mask
         .iter()
         .enumerate()
-        .filter_map(|(i, &s)| if s { Some(i) } else { None })
+        .filter_map(|(i, &s)| {
+            let in_sub = subpop_mask.map(|sm| sm[i]).unwrap_or(true);
+            if s && in_sub {
+                Some(i)
+            } else {
+                None
+            }
+        })
         .collect();
     let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &sel_rows)?;
     let k = terms.len();
@@ -1618,6 +1627,7 @@ pub fn fit_svy_regress(
     let mut y_raw: Vec<f64> = Vec::new();
     let mut x_raw: Vec<Vec<f64>> = Vec::new();
     let mut w_raw: Vec<f64> = Vec::new();
+    let mut in_sub_raw: Vec<bool> = Vec::new();
     let mut strat_keys: Vec<String> = Vec::new();
     let mut psu_keys: Vec<String> = Vec::new();
     for (r, &sel) in mask.iter().enumerate() {
@@ -1625,9 +1635,6 @@ pub fn fit_svy_regress(
             continue;
         }
         let cells = &dataset.rows[r];
-        let Some(yv) = cells[depvar_col].as_number() else {
-            continue;
-        };
         let wv = if let Some(wc) = pw_col {
             match cells[wc].as_number() {
                 Some(w) if w > 0.0 => w,
@@ -1646,24 +1653,34 @@ pub fn fit_svy_regress(
                 continue;
             }
         }
-        let mut xrow = Vec::with_capacity(p);
-        let mut ok = true;
-        for term in &terms {
-            if let Some(xv) = term.eval(cells) {
-                xrow.push(xv);
-            } else {
-                ok = false;
-                break;
+        let is_sub = subpop_mask.map(|sm| sm[r]).unwrap_or(true);
+        let (yv, xrow) = if is_sub {
+            let Some(yv) = cells[depvar_col].as_number() else {
+                continue;
+            };
+            let mut xrow = Vec::with_capacity(p);
+            let mut ok = true;
+            for term in &terms {
+                if let Some(xv) = term.eval(cells) {
+                    xrow.push(xv);
+                } else {
+                    ok = false;
+                    break;
+                }
             }
-        }
-        if !ok {
-            continue;
-        }
-        xrow.push(1.0);
+            if !ok {
+                continue;
+            }
+            xrow.push(1.0);
+            (yv, xrow)
+        } else {
+            (0.0, vec![0.0; p])
+        };
         sample_mask[r] = true;
         y_raw.push(yv);
         x_raw.push(xrow);
         w_raw.push(wv);
+        in_sub_raw.push(is_sub);
         strat_keys.push(
             strata_col
                 .map(|c| cell_key_string(&cells[c]))
@@ -1676,29 +1693,42 @@ pub fn fit_svy_regress(
         );
     }
     let n = y_raw.len();
-    if n <= p {
+    let n_sub = in_sub_raw.iter().filter(|&&b| b).count();
+    if n_sub <= p {
         return Err("insufficient observations for svy: regress".to_string());
     }
     let pop_size: f64 = w_raw.iter().sum();
+    let subpop_size: f64 = (0..n)
+        .filter(|&i| in_sub_raw[i])
+        .map(|i| w_raw[i])
+        .sum();
 
-    // WLS via sqrt(w) scaling
-    let mut x_w = vec![vec![0.0; p]; n];
-    let mut y_w = vec![0.0; n];
+    // WLS via sqrt(w) scaling on subpopulation rows
+    let mut x_w = Vec::with_capacity(n_sub);
+    let mut y_w = Vec::with_capacity(n_sub);
     for i in 0..n {
-        let sw = w_raw[i].sqrt();
-        y_w[i] = y_raw[i] * sw;
-        for j in 0..p {
-            x_w[i][j] = x_raw[i][j] * sw;
+        if !in_sub_raw[i] {
+            continue;
         }
+        let sw = w_raw[i].sqrt();
+        y_w.push(y_raw[i] * sw);
+        x_w.push(x_raw[i].iter().map(|&v| v * sw).collect::<Vec<f64>>());
     }
     let (coefs, r_mat, rank) = solve_ols_qr(x_w, y_w);
     let bread = compute_xtx_inv(&r_mat, p);
 
-    let y_mean_w: f64 = (0..n).map(|i| w_raw[i] * y_raw[i]).sum::<f64>() / pop_size;
+    let y_mean_w: f64 = (0..n)
+        .filter(|&i| in_sub_raw[i])
+        .map(|i| w_raw[i] * y_raw[i])
+        .sum::<f64>()
+        / subpop_size;
     let mut rss_w = 0.0;
     let mut tss_w = 0.0;
     let mut resids = vec![0.0; n];
     for i in 0..n {
+        if !in_sub_raw[i] {
+            continue;
+        }
         let yhat: f64 = (0..p).map(|j| x_raw[i][j] * coefs[j]).sum();
         let e = y_raw[i] - yhat;
         resids[i] = e;
@@ -1707,16 +1737,18 @@ pub fn fit_svy_regress(
     }
     let r2 = if tss_w > 0.0 { 1.0 - rss_w / tss_w } else { 0.0 };
 
-    // Taylor-linearized stratified PSU variance
+    // Taylor-linearized stratified PSU variance (all strata/PSUs retained; zero score outside subpop)
     let mut strata_psus: HashMap<String, HashMap<String, Vec<f64>>> = HashMap::new();
     for i in 0..n {
         let psu_map = strata_psus.entry(strat_keys[i].clone()).or_default();
         let z = psu_map
             .entry(psu_keys[i].clone())
             .or_insert_with(|| vec![0.0; p]);
-        let we = w_raw[i] * resids[i];
-        for j in 0..p {
-            z[j] += we * x_raw[i][j];
+        if in_sub_raw[i] {
+            let we = w_raw[i] * resids[i];
+            for j in 0..p {
+                z[j] += we * x_raw[i][j];
+            }
         }
     }
     let n_strata = strata_psus.len();
@@ -1779,6 +1811,13 @@ pub fn fit_svy_regress(
     extra_e.insert("N_psu".to_string(), Cell::Number(n_psu as f64));
     extra_e.insert("N_pop".to_string(), Cell::Number(pop_size));
     extra_e.insert("df_r".to_string(), Cell::Number(df_r as f64));
+    if let Some(f) = f_stat {
+        extra_e.insert("F".to_string(), Cell::Number(f));
+    }
+    if subpop_mask.is_some() {
+        extra_e.insert("N_sub".to_string(), Cell::Number(n_sub as f64));
+        extra_e.insert("N_subpop".to_string(), Cell::Number(subpop_size));
+    }
 
     let fitted = FittedRegression {
         kind: ModelKind::Ols,
@@ -1800,7 +1839,7 @@ pub fn fit_svy_regress(
         rss: rss_w,
         r2,
         r2_a: r2,
-        rmse: (rss_w / pop_size).sqrt(),
+        rmse: (rss_w / subpop_size).sqrt(),
         f_stat,
         ll: None,
         ll_0: None,
@@ -1816,6 +1855,414 @@ pub fn fit_svy_regress(
         extra_e,
     };
     Ok((fitted, n_strata, n_psu, pop_size))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn fit_svy_mle(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    mask: &[bool],
+    subpop_mask: Option<&[bool]>,
+    kind: ModelKind,
+    psu_var: Option<&str>,
+    strata_var: Option<&str>,
+    pweight_var: Option<&str>,
+) -> Result<(FittedRegression, usize, usize, f64, usize, f64), String> {
+    let depvar_col = dataset.column_index(depvar)?;
+    let depvar_name = dataset.variables[depvar_col].name.clone();
+    let psu_col = match psu_var {
+        Some(v) if v != "_n" => Some(dataset.column_index(v)?),
+        _ => None,
+    };
+    let strata_col = match strata_var {
+        Some(v) => Some(dataset.column_index(v)?),
+        None => None,
+    };
+    let pw_col = match pweight_var {
+        Some(v) => Some(dataset.column_index(v)?),
+        None => None,
+    };
+    let sel_rows: Vec<usize> = mask
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &s)| {
+            let in_sub = subpop_mask.map(|sm| sm[i]).unwrap_or(true);
+            if s && in_sub {
+                Some(i)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &sel_rows)?;
+    let k = terms.len();
+    let p = k + 1;
+
+    let mut sample_mask = vec![false; dataset.row_count()];
+    let mut y_raw: Vec<f64> = Vec::new();
+    let mut x_raw: Vec<Vec<f64>> = Vec::new();
+    let mut w_raw: Vec<f64> = Vec::new();
+    let mut in_sub_raw: Vec<bool> = Vec::new();
+    let mut strat_keys: Vec<String> = Vec::new();
+    let mut psu_keys: Vec<String> = Vec::new();
+    for (r, &sel) in mask.iter().enumerate() {
+        if !sel {
+            continue;
+        }
+        let cells = &dataset.rows[r];
+        let wv = if let Some(wc) = pw_col {
+            match cells[wc].as_number() {
+                Some(w) if w > 0.0 => w,
+                _ => continue,
+            }
+        } else {
+            1.0
+        };
+        if let Some(sc) = strata_col {
+            if cells[sc].is_missing() {
+                continue;
+            }
+        }
+        if let Some(pc) = psu_col {
+            if cells[pc].is_missing() {
+                continue;
+            }
+        }
+        let is_sub = subpop_mask.map(|sm| sm[r]).unwrap_or(true);
+        let (yv, xrow) = if is_sub {
+            let Some(raw_y) = cells[depvar_col].as_number() else {
+                continue;
+            };
+            let yv = match kind {
+                ModelKind::Logit | ModelKind::Probit => {
+                    if raw_y != 0.0 { 1.0 } else { 0.0 }
+                }
+                ModelKind::Poisson => {
+                    if raw_y < 0.0 {
+                        continue;
+                    }
+                    raw_y
+                }
+                _ => raw_y,
+            };
+            let mut xrow = Vec::with_capacity(p);
+            let mut ok = true;
+            for term in &terms {
+                if let Some(xv) = term.eval(cells) {
+                    xrow.push(xv);
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                continue;
+            }
+            xrow.push(1.0);
+            (yv, xrow)
+        } else {
+            (0.0, vec![0.0; p])
+        };
+        sample_mask[r] = true;
+        y_raw.push(yv);
+        x_raw.push(xrow);
+        w_raw.push(wv);
+        in_sub_raw.push(is_sub);
+        strat_keys.push(
+            strata_col
+                .map(|c| cell_key_string(&cells[c]))
+                .unwrap_or_else(|| "1".to_string()),
+        );
+        psu_keys.push(
+            psu_col
+                .map(|c| cell_key_string(&cells[c]))
+                .unwrap_or_else(|| r.to_string()),
+        );
+    }
+
+    let n = y_raw.len();
+    let n_sub = in_sub_raw.iter().filter(|&&b| b).count();
+    if n_sub <= p {
+        return Err("insufficient observations for svy estimation".to_string());
+    }
+    let pop_size: f64 = w_raw.iter().sum();
+    let subpop_size: f64 = (0..n)
+        .filter(|&i| in_sub_raw[i])
+        .map(|i| w_raw[i])
+        .sum();
+
+    let mut beta = vec![0.0; p];
+    // Initialize intercept to weighted mean link
+    let ybar_w: f64 = (0..n)
+        .filter(|&i| in_sub_raw[i])
+        .map(|i| w_raw[i] * y_raw[i])
+        .sum::<f64>()
+        / subpop_size;
+    beta[p - 1] = match kind {
+        ModelKind::Logit => {
+            let c = ybar_w.clamp(1e-6, 1.0 - 1e-6);
+            (c / (1.0 - c)).ln()
+        }
+        ModelKind::Probit => 0.0,
+        ModelKind::Poisson => ybar_w.max(1e-6).ln(),
+        _ => 0.0,
+    };
+
+    let eval_ll = |b: &[f64]| -> f64 {
+        let mut ll = 0.0;
+        for i in 0..n {
+            if !in_sub_raw[i] {
+                continue;
+            }
+            let eta: f64 = (0..p).map(|j| x_raw[i][j] * b[j]).sum();
+            let y = y_raw[i];
+            let w = w_raw[i];
+            match kind {
+                ModelKind::Logit => {
+                    let prob = 1.0 / (1.0 + (-eta.clamp(-35.0, 35.0)).exp());
+                    let pc = prob.clamp(1e-15, 1.0 - 1e-15);
+                    ll += w * (y * pc.ln() + (1.0 - y) * (1.0 - pc).ln());
+                }
+                ModelKind::Probit => {
+                    let prob = normal_cdf(eta.clamp(-8.0, 8.0)).clamp(1e-15, 1.0 - 1e-15);
+                    ll += w * (y * prob.ln() + (1.0 - y) * (1.0 - prob).ln());
+                }
+                ModelKind::Poisson => {
+                    let ec = eta.clamp(-30.0, 30.0);
+                    ll += w * (y * ec - ec.exp());
+                }
+                _ => {}
+            }
+        }
+        ll
+    };
+
+    let mut cur_ll = eval_ll(&beta);
+    for _iter in 0..50 {
+        let mut grad = vec![0.0; p];
+        let mut hess = vec![vec![0.0; p]; p];
+        for i in 0..n {
+            if !in_sub_raw[i] {
+                continue;
+            }
+            let eta: f64 = (0..p).map(|j| x_raw[i][j] * beta[j]).sum();
+            let y = y_raw[i];
+            let w = w_raw[i];
+            let (u, h_w) = match kind {
+                ModelKind::Logit => {
+                    let prob = 1.0 / (1.0 + (-eta.clamp(-35.0, 35.0)).exp());
+                    (w * (y - prob), w * (prob * (1.0 - prob)).max(1e-12))
+                }
+                ModelKind::Probit => {
+                    let ec = eta.clamp(-8.0, 8.0);
+                    let prob = normal_cdf(ec).clamp(1e-15, 1.0 - 1e-15);
+                    let phi = normal_pdf(ec);
+                    let (u_val, hw_val) = if y > 0.5 {
+                        let r = phi / prob;
+                        (w * r, w * (r * (ec + r)).max(1e-12))
+                    } else {
+                        let r = phi / (1.0 - prob);
+                        (-w * r, w * (r * (-ec + r)).max(1e-12))
+                    };
+                    (u_val, hw_val)
+                }
+                ModelKind::Poisson => {
+                    let mu = eta.clamp(-30.0, 30.0).exp();
+                    (w * (y - mu), w * mu.max(1e-12))
+                }
+                _ => (0.0, 1.0),
+            };
+            for a in 0..p {
+                grad[a] += u * x_raw[i][a];
+                let hxa = h_w * x_raw[i][a];
+                for b in 0..p {
+                    hess[a][b] += hxa * x_raw[i][b];
+                }
+            }
+        }
+        let Ok(step) = solve_linear_system(&hess, &grad) else {
+            break;
+        };
+        let max_step = step.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+        let mut alpha = 1.0;
+        let mut accepted = false;
+        for _ in 0..20 {
+            let cand: Vec<f64> = (0..p).map(|j| beta[j] + alpha * step[j]).collect();
+            let cand_ll = eval_ll(&cand);
+            if cand_ll.is_finite() && cand_ll >= cur_ll - 1e-10 {
+                beta = cand;
+                cur_ll = cand_ll;
+                accepted = true;
+                break;
+            }
+            alpha *= 0.5;
+        }
+        if !accepted || max_step * alpha < 1e-11 {
+            break;
+        }
+    }
+
+    // Final OIM negative Hessian (bread = H^{-1}) and observation scores u_i
+    let mut hess = vec![vec![0.0; p]; p];
+    let mut scores = vec![0.0; n];
+    for i in 0..n {
+        if !in_sub_raw[i] {
+            continue;
+        }
+        let eta: f64 = (0..p).map(|j| x_raw[i][j] * beta[j]).sum();
+        let y = y_raw[i];
+        let w = w_raw[i];
+        let (u, h_w) = match kind {
+            ModelKind::Logit => {
+                let prob = 1.0 / (1.0 + (-eta.clamp(-35.0, 35.0)).exp());
+                (w * (y - prob), w * prob * (1.0 - prob))
+            }
+            ModelKind::Probit => {
+                let ec = eta.clamp(-8.0, 8.0);
+                let prob = normal_cdf(ec).clamp(1e-15, 1.0 - 1e-15);
+                let phi = normal_pdf(ec);
+                if y > 0.5 {
+                    let r = phi / prob;
+                    (w * r, w * r * (ec + r))
+                } else {
+                    let r = phi / (1.0 - prob);
+                    (-w * r, w * r * (-ec + r))
+                }
+            }
+            ModelKind::Poisson => {
+                let mu = eta.clamp(-30.0, 30.0).exp();
+                (w * (y - mu), w * mu)
+            }
+            _ => (0.0, 1.0),
+        };
+        scores[i] = u;
+        for a in 0..p {
+            let hxa = h_w * x_raw[i][a];
+            for b in 0..p {
+                hess[a][b] += hxa * x_raw[i][b];
+            }
+        }
+    }
+    let bread = invert_matrix(&hess)?;
+
+    // Taylor-linearized stratified PSU variance
+    let mut strata_psus: HashMap<String, HashMap<String, Vec<f64>>> = HashMap::new();
+    for i in 0..n {
+        let psu_map = strata_psus.entry(strat_keys[i].clone()).or_default();
+        let z = psu_map
+            .entry(psu_keys[i].clone())
+            .or_insert_with(|| vec![0.0; p]);
+        if in_sub_raw[i] {
+            let u = scores[i];
+            for j in 0..p {
+                z[j] += u * x_raw[i][j];
+            }
+        }
+    }
+    let n_strata = strata_psus.len();
+    let n_psu: usize = strata_psus.values().map(|m| m.len()).sum();
+    let df_r = n_psu.saturating_sub(n_strata).max(1);
+
+    let mut meat = vec![vec![0.0; p]; p];
+    for psu_map in strata_psus.values() {
+        let n_h = psu_map.len();
+        if n_h < 2 {
+            continue;
+        }
+        let mut z_bar = vec![0.0; p];
+        for z in psu_map.values() {
+            for j in 0..p {
+                z_bar[j] += z[j];
+            }
+        }
+        for v in &mut z_bar {
+            *v /= n_h as f64;
+        }
+        let mult = (n_h as f64) / ((n_h - 1) as f64);
+        for z in psu_map.values() {
+            for a in 0..p {
+                let da = z[a] - z_bar[a];
+                for b in 0..p {
+                    meat[a][b] += mult * da * (z[b] - z_bar[b]);
+                }
+            }
+        }
+    }
+    let vcov = sandwich_matrix(&bread, &meat, 1.0);
+    let ses = diag_sqrt(&vcov);
+
+    let df_m = k;
+    let f_stat = if df_m > 0 {
+        let r_ident: Vec<Vec<f64>> = (0..k)
+            .map(|i| {
+                let mut row = vec![0.0; p];
+                row[i] = 1.0;
+                row
+            })
+            .collect();
+        let q_zero = vec![0.0; k];
+        wald_stat(&beta, &vcov, &r_ident, &q_zero).ok().map(|w| {
+            let num = (df_r as f64) - (df_m as f64) + 1.0;
+            if num > 0.0 {
+                w * num / ((df_r as f64) * (df_m as f64))
+            } else {
+                w / (df_m as f64)
+            }
+        })
+    } else {
+        None
+    };
+
+    let mut extra_e = HashMap::new();
+    extra_e.insert("N_strata".to_string(), Cell::Number(n_strata as f64));
+    extra_e.insert("N_psu".to_string(), Cell::Number(n_psu as f64));
+    extra_e.insert("N_pop".to_string(), Cell::Number(pop_size));
+    extra_e.insert("df_r".to_string(), Cell::Number(df_r as f64));
+    if let Some(f) = f_stat {
+        extra_e.insert("F".to_string(), Cell::Number(f));
+    }
+    if subpop_mask.is_some() {
+        extra_e.insert("N_sub".to_string(), Cell::Number(n_sub as f64));
+        extra_e.insert("N_subpop".to_string(), Cell::Number(subpop_size));
+    }
+
+    let fitted = FittedRegression {
+        kind,
+        depvar_col,
+        depvar_name,
+        term_names,
+        terms,
+        coefs: beta,
+        ses,
+        vcov,
+        noconstant: false,
+        sample_mask,
+        n_obs: n,
+        df_m,
+        df_r,
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: 0.0,
+        r2: 0.0,
+        r2_a: 0.0,
+        rmse: 0.0,
+        f_stat,
+        ll: None,
+        ll_0: None,
+        chi2: None,
+        r2_p: None,
+        rank: p,
+        vce: VceMode::Robust,
+        n_clust: Some(n_psu),
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
+        extra_e,
+    };
+    Ok((fitted, n_strata, n_psu, pop_size, n_sub, subpop_size))
 }
 
 fn fit_areg_inner(

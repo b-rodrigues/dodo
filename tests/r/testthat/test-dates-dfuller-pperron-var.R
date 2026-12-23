@@ -18,7 +18,7 @@ test_that("Stata date functions match Stata 19 epoch (01jan1960 = 0)", {
   writeLines(c(
     'display "TD0=" td(1jan1960) " TD70=" td(1jan1970) " TD2020=" td(15mar2020) " MDY=" mdy(3,15,2020)',
     'display "TQ78=" tq(1978q4) " YQ78=" yq(1978,4) " TM60=" tm(1960m1) " YM20=" ym(2020,3)',
-    'display "YR=" year(td(15mar2020)) " MO=" month(td(15mar2020)) " DY=" day(td(15mar2020)) " QTR=" quarter(td(15mar2020)) " DOW=" dow(td(1jan1960))'
+    'display "YR=" year(td(15mar2020)) " MO=" month(td(15mar2020)) " DAY_VAL=" day(td(15mar2020)) " QTR=" quarter(td(15mar2020)) " DOW=" dow(td(1jan1960))'
   ), s)
 
   res <- run_dodo(s, workdir = workdir, quiet = FALSE)
@@ -34,7 +34,7 @@ test_that("Stata date functions match Stata 19 epoch (01jan1960 = 0)", {
   expect_equal(get_num(res$output, "YM20"), 722)
   expect_equal(get_num(res$output, "YR"), 2020)
   expect_equal(get_num(res$output, "MO"), 3)
-  expect_equal(get_num(res$output, "DY"), 15)
+  expect_equal(get_num(res$output, "DAY_VAL"), 15)
   expect_equal(get_num(res$output, "QTR"), 1)
   expect_equal(get_num(res$output, "DOW"), 5) # 01jan1960 was a Friday
 })
