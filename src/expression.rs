@@ -1465,6 +1465,62 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             Ok(parse_stata_td(&s).map(Cell::Number).unwrap_or(Cell::Missing))
         }
+        "date" => {
+            if values.len() < 2 {
+                return Err("date() requires at least 2 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let mask = string_arg(&values, 1)?;
+            let topyear = if values.len() >= 3 {
+                numeric_arg(&values, 2)?.map(|v| v as i32)
+            } else {
+                None
+            };
+            Ok(parse_stata_date_mask(s, mask, topyear)
+                .map(Cell::Number)
+                .unwrap_or(Cell::Missing))
+        }
+        "mofd" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let (y, m, _) = stata_days_to_ymd(d.floor() as i64);
+                Ok(Cell::Number(((y - 1960) * 12 + (m - 1)) as f64))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "dofm" => match numeric_arg(&values, 0)? {
+            Some(m) => {
+                let mi = m.floor() as i64;
+                let y = 1960 + mi.div_euclid(12);
+                let mo = mi.rem_euclid(12) + 1;
+                Ok(stata_mdy(mo as i32, 1, y as i32)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "qofd" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let (y, m, _) = stata_days_to_ymd(d.floor() as i64);
+                let q = (m - 1) / 3;
+                Ok(Cell::Number(((y - 1960) * 4 + q) as f64))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "dofq" => match numeric_arg(&values, 0)? {
+            Some(q) => {
+                let qi = q.floor() as i64;
+                let y = 1960 + qi.div_euclid(4);
+                let mo = qi.rem_euclid(4) * 3 + 1;
+                Ok(stata_mdy(mo as i32, 1, y as i32)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "yofd" => match numeric_arg(&values, 0)? {
+            Some(d) => Ok(Cell::Number(stata_days_to_ymd(d.floor() as i64).0 as f64)),
+            None => Ok(Cell::Missing),
+        },
         "tin" | "twithin" => {
             if values.len() != 2 {
                 return Err(format!("{name}() requires 2 arguments"));
@@ -1753,6 +1809,125 @@ fn string_arg(values: &[Cell], index: usize) -> Result<&str, String> {
         Cell::Missing => Ok(""),
         _ => Err("expected string argument".to_string()),
     }
+}
+
+fn parse_stata_date_mask(s: &str, mask: &str, topyear: Option<i32>) -> Option<f64> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    // Extract order of Y, M, D from mask (also capture optional 2-digit century prefix like "19Y" or "20Y")
+    let mut order: Vec<char> = Vec::new();
+    let mut century_prefix: Option<i32> = None;
+    let m_up = mask.to_ascii_uppercase();
+    let m_bytes = m_up.as_bytes();
+    let mut idx = 0;
+    while idx < m_bytes.len() {
+        let ch = m_bytes[idx] as char;
+        if ch == 'Y' || ch == 'M' || ch == 'D' {
+            if !order.contains(&ch) {
+                order.push(ch);
+            }
+            idx += 1;
+        } else if idx + 2 < m_bytes.len()
+            && m_bytes[idx].is_ascii_digit()
+            && m_bytes[idx + 1].is_ascii_digit()
+            && m_bytes[idx + 2] == b'Y'
+        {
+            if let Ok(c) = m_up[idx..idx + 2].parse::<i32>() {
+                century_prefix = Some(c * 100);
+            }
+            if !order.contains(&'Y') {
+                order.push('Y');
+            }
+            idx += 3;
+        } else {
+            idx += 1;
+        }
+    }
+    if order.len() != 3 {
+        return None;
+    }
+
+    // Tokenize date string on non-alphanumeric separators; fallback to fixed-width digits (e.g. 20240315)
+    let mut parts: Vec<String> = s
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect();
+    if parts.len() == 1 && parts[0].len() == 8 && parts[0].chars().all(|c| c.is_ascii_digit()) {
+        let raw = &parts[0];
+        parts = match (order[0], order[1], order[2]) {
+            ('Y', 'M', 'D') => vec![raw[0..4].into(), raw[4..6].into(), raw[6..8].into()],
+            ('M', 'D', 'Y') | ('D', 'M', 'Y') => {
+                vec![raw[0..2].into(), raw[2..4].into(), raw[4..8].into()]
+            }
+            _ => return None,
+        };
+    }
+    if parts.len() != 3 {
+        return None;
+    }
+
+    let parse_month = |tok: &str| -> Option<i32> {
+        if let Ok(m) = tok.parse::<i32>() {
+            return Some(m);
+        }
+        let low = tok.to_ascii_lowercase();
+        let m = if low.starts_with("jan") {
+            1
+        } else if low.starts_with("feb") {
+            2
+        } else if low.starts_with("mar") {
+            3
+        } else if low.starts_with("apr") {
+            4
+        } else if low.starts_with("may") {
+            5
+        } else if low.starts_with("jun") {
+            6
+        } else if low.starts_with("jul") {
+            7
+        } else if low.starts_with("aug") {
+            8
+        } else if low.starts_with("sep") {
+            9
+        } else if low.starts_with("oct") {
+            10
+        } else if low.starts_with("nov") {
+            11
+        } else if low.starts_with("dec") {
+            12
+        } else {
+            return None;
+        };
+        Some(m)
+    };
+
+    let mut year_v: Option<i32> = None;
+    let mut month_v: Option<i32> = None;
+    let mut day_v: Option<i32> = None;
+    for (slot, tok) in order.iter().zip(parts.iter()) {
+        match slot {
+            'Y' => {
+                let mut y = tok.parse::<i32>().ok()?;
+                if tok.len() <= 2 && y < 100 {
+                    if let Some(cp) = century_prefix {
+                        y += cp;
+                    } else {
+                        let ty = topyear?;
+                        let base = (ty / 100) * 100;
+                        y = if base + y <= ty { base + y } else { base - 100 + y };
+                    }
+                }
+                year_v = Some(y);
+            }
+            'M' => month_v = parse_month(tok),
+            'D' => day_v = tok.parse::<i32>().ok(),
+            _ => {}
+        }
+    }
+    stata_mdy(month_v?, day_v?, year_v?)
 }
 
 fn stata_mdy(m: i32, d: i32, y: i32) -> Option<f64> {

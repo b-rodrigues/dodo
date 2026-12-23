@@ -1,0 +1,274 @@
+[project]
+id = "worldbank-lfs-dsanchezp18"
+source = "github"
+repository = "https://gist.github.com/dsanchezp18/a087ca31ca53308d835ea6098463c4be"
+commit = "87c65ec04e371661731f6af06d894dff429b4248"
+license = "MIT"
+
+[summary]
+file_count = 14
+total_bytes = 554575
+do_files = 2
+dta_files = 2
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 2
+input_output_scripts = 2
+
+[[files]]
+path = "01_corruption_worldbank.do"
+size = 4337
+sha256 = "77cba21c953a90da3c1414d158aebae0cab941db842dbf7abc30a20326d3b583"
+kind = "script"
+
+[[files]]
+path = "02_lfs_maplestats.do"
+size = 4701
+sha256 = "71e55f81ea5b240cd75c8b265f2eed18faed31987b45b0c57800e5559add6965"
+kind = "script"
+
+[[files]]
+path = "LICENSE"
+size = 1080
+sha256 = "41956795c897a603d605fd757027299c9c997cd5a0b74c02a93fc0cfc5bb0c24"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1855
+sha256 = "74783048c82e9481ae513f061faddefa622437295b01db46f84e266573c90ffc"
+kind = "file"
+
+[[files]]
+path = "corruption_final.csv"
+size = 39137
+sha256 = "1701f534022de4188a7943ce39c9a2c63dfecd04ab6f839de524106a3e2c3e88"
+kind = "file"
+
+[[files]]
+path = "corruption_worldbank.dta"
+size = 41370
+sha256 = "577cc6d13e2bc8eb8f8f48fa8030be810909b8b5886c5f35dd64ef936dd50d7e"
+kind = "dataset"
+
+[[files]]
+path = "lfs_alberta_gap.png"
+size = 176006
+sha256 = "c3c3149d2672a054de6dff99afb2db7294df3b0613246d24ceb67e8b1c008d19"
+kind = "file"
+
+[[files]]
+path = "lfs_rates.csv"
+size = 69783
+sha256 = "8246029fef50feb34e28772cc8dd14cfdbf9c4fbc26266cb9cb73e9d2d2cb512"
+kind = "file"
+
+[[files]]
+path = "lfs_rates.dta"
+size = 21222
+sha256 = "ea8be529a81a2525c2cc30d1cf247e8633c281e1ce358d5cea40f0148a3fc433"
+kind = "dataset"
+
+[[files]]
+path = "lfs_summary.xlsx"
+size = 3721
+sha256 = "f022fd51129008973220239e75b7d2748bf0d88e9475aa17ce2597d69915f2ab"
+kind = "file"
+
+[[files]]
+path = "lfs_unemployment.png"
+size = 157869
+sha256 = "609fa26f8d145dcdd3f2465f716cdf1349d269b50aa1a597e0d1dfbf109e690e"
+kind = "file"
+
+[[files]]
+path = "regressions_cci.xlsx"
+size = 8390
+sha256 = "24da48618f1c6c41fd7caed8f0d159404afd37c75b8764f619b1cc146a971681"
+kind = "file"
+
+[[files]]
+path = "regressions_cpi.xlsx"
+size = 10603
+sha256 = "707b0890108c496440ffe7e396e5e925ddfa06b61b20e880bfb80209cc62a8f8"
+kind = "file"
+
+[[files]]
+path = "worldbank_2018.csv"
+size = 14501
+sha256 = "b0a6da1dafb5fa3a2867267fe5728ccc2e5ffbd4081481762942a19175ff3101"
+kind = "file"
+
+[[datasets]]
+path = "corruption_worldbank.dta"
+sha256 = "577cc6d13e2bc8eb8f8f48fa8030be810909b8b5886c5f35dd64ef936dd50d7e"
+size = 41370
+release = "118"
+observations = 162
+
+[[datasets.variables]]
+name = "code"
+type = "str3"
+format = "%9s"
+
+[[datasets.variables]]
+name = "country"
+type = "str24"
+format = "%24s"
+
+[[datasets.variables]]
+name = "region"
+type = "str26"
+format = "%26s"
+
+[[datasets.variables]]
+name = "cpi"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "scandinavia"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "reg"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "prot"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "govexp"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pres"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "legint"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "agedem"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "col_uk"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gdp_pc"
+type = "float"
+format = "%9.0g"
+label = "NY.GDP.PCAP.PP.KD"
+
+[[datasets.variables]]
+name = "pop"
+type = "double"
+format = "%10.0g"
+label = "SP.POP.TOTL"
+
+[[datasets.variables]]
+name = "nat"
+type = "float"
+format = "%8.0g"
+label = "NY.GDP.TOTL.RT.ZS"
+
+[[datasets.variables]]
+name = "oil"
+type = "float"
+format = "%8.0g"
+label = "NY.GDP.PETR.RT.ZS"
+
+[[datasets.variables]]
+name = "min"
+type = "float"
+format = "%8.0g"
+label = "NY.GDP.MINR.RT.ZS"
+
+[[datasets.variables]]
+name = "cci"
+type = "float"
+format = "%9.0g"
+label = "GOV_WGI_CC.EST"
+
+[[datasets.variables]]
+name = "lgdp_pc"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lpop"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "lfs_rates.dta"
+sha256 = "ea8be529a81a2525c2cc30d1cf247e8633c281e1ce358d5cea40f0148a3fc433"
+size = 21222
+release = "118"
+observations = 475
+
+[[datasets.variables]]
+name = "geography"
+type = "str16"
+format = "%16s"
+
+[[datasets.variables]]
+name = "month"
+type = "float"
+format = "%tm"
+
+[[datasets.variables]]
+name = "employment"
+type = "float"
+format = "%9.0g"
+label = "employment value"
+
+[[datasets.variables]]
+name = "participation"
+type = "float"
+format = "%9.0g"
+label = "participation value"
+
+[[datasets.variables]]
+name = "unemployment"
+type = "float"
+format = "%9.0g"
+label = "unemployment value"
+
+[[scripts]]
+path = "01_corruption_worldbank.do"
+kind = "script"
+sha256 = "77cba21c953a90da3c1414d158aebae0cab941db842dbf7abc30a20326d3b583"
+inputs = ["corruption_final.csv"]
+outputs = [
+    "worldbank_2018.csv",
+    "corruption_worldbank.dta",
+]
+packages = ["wbopendata"]
+
+[[scripts]]
+path = "02_lfs_maplestats.do"
+kind = "script"
+sha256 = "71e55f81ea5b240cd75c8b265f2eed18faed31987b45b0c57800e5559add6965"
+inputs = [
+    "csv",
+    "lfs_rates.csv",
+]
+outputs = [
+    "lfs_summary.xlsx",
+    "lfs_rates.dta",
+    "lfs_unemployment.png",
+    "lfs_alberta_gap.png",
+]

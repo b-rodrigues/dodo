@@ -1,0 +1,1801 @@
+geography,indicator,refper,value
+Canada,unemployment,2016-12-01,6.9
+Canada,unemployment,2017-01-01,6.9
+Canada,unemployment,2017-02-01,6.6
+Canada,unemployment,2017-03-01,6.7
+Canada,unemployment,2017-04-01,6.5
+Canada,unemployment,2017-05-01,6.6
+Canada,unemployment,2017-06-01,6.5
+Canada,unemployment,2017-07-01,6.3
+Canada,unemployment,2017-08-01,6.2
+Canada,unemployment,2017-09-01,6.2
+Canada,unemployment,2017-10-01,6.3
+Canada,unemployment,2017-11-01,6.2
+Canada,unemployment,2017-12-01,6.0
+Canada,unemployment,2018-01-01,5.9
+Canada,unemployment,2018-02-01,6.0
+Canada,unemployment,2018-03-01,5.8
+Canada,unemployment,2018-04-01,5.8
+Canada,unemployment,2018-05-01,5.9
+Canada,unemployment,2018-06-01,6.0
+Canada,unemployment,2018-07-01,5.9
+Canada,unemployment,2018-08-01,6.0
+Canada,unemployment,2018-09-01,5.8
+Canada,unemployment,2018-10-01,5.6
+Canada,unemployment,2018-11-01,5.7
+Canada,unemployment,2018-12-01,5.6
+Canada,unemployment,2019-01-01,5.7
+Canada,unemployment,2019-02-01,5.8
+Canada,unemployment,2019-03-01,5.8
+Canada,unemployment,2019-04-01,5.7
+Canada,unemployment,2019-05-01,5.5
+Canada,unemployment,2019-06-01,5.6
+Canada,unemployment,2019-07-01,5.7
+Canada,unemployment,2019-08-01,5.7
+Canada,unemployment,2019-09-01,5.6
+Canada,unemployment,2019-10-01,5.6
+Canada,unemployment,2019-11-01,5.9
+Canada,unemployment,2019-12-01,5.6
+Canada,unemployment,2020-01-01,5.5
+Canada,unemployment,2020-02-01,5.8
+Canada,unemployment,2020-03-01,8.5
+Canada,unemployment,2020-04-01,13.7
+Canada,unemployment,2020-05-01,14.2
+Canada,unemployment,2020-06-01,12.6
+Canada,unemployment,2020-07-01,10.9
+Canada,unemployment,2020-08-01,10.1
+Canada,unemployment,2020-09-01,9.1
+Canada,unemployment,2020-10-01,9.0
+Canada,unemployment,2020-11-01,8.6
+Canada,unemployment,2020-12-01,8.9
+Canada,unemployment,2021-01-01,9.2
+Canada,unemployment,2021-02-01,8.5
+Canada,unemployment,2021-03-01,7.7
+Canada,unemployment,2021-04-01,8.2
+Canada,unemployment,2021-05-01,8.3
+Canada,unemployment,2021-06-01,7.9
+Canada,unemployment,2021-07-01,7.4
+Canada,unemployment,2021-08-01,7.1
+Canada,unemployment,2021-09-01,7.0
+Canada,unemployment,2021-10-01,6.5
+Canada,unemployment,2021-11-01,6.1
+Canada,unemployment,2021-12-01,5.9
+Canada,unemployment,2022-01-01,6.4
+Canada,unemployment,2022-02-01,5.5
+Canada,unemployment,2022-03-01,5.4
+Canada,unemployment,2022-04-01,5.4
+Canada,unemployment,2022-05-01,5.2
+Canada,unemployment,2022-06-01,4.9
+Canada,unemployment,2022-07-01,4.8
+Canada,unemployment,2022-08-01,5.2
+Canada,unemployment,2022-09-01,5.1
+Canada,unemployment,2022-10-01,5.1
+Canada,unemployment,2022-11-01,5.0
+Canada,unemployment,2022-12-01,5.0
+Canada,unemployment,2023-01-01,5.1
+Canada,unemployment,2023-02-01,5.2
+Canada,unemployment,2023-03-01,5.1
+Canada,unemployment,2023-04-01,5.1
+Canada,unemployment,2023-05-01,5.2
+Canada,unemployment,2023-06-01,5.4
+Canada,unemployment,2023-07-01,5.4
+Canada,unemployment,2023-08-01,5.4
+Canada,unemployment,2023-09-01,5.5
+Canada,unemployment,2023-10-01,5.7
+Canada,unemployment,2023-11-01,5.8
+Canada,unemployment,2023-12-01,5.8
+Canada,unemployment,2024-01-01,5.7
+Canada,unemployment,2024-02-01,5.9
+Canada,unemployment,2024-03-01,6.1
+Canada,unemployment,2024-04-01,6.2
+Canada,unemployment,2024-05-01,6.3
+Canada,unemployment,2024-06-01,6.4
+Canada,unemployment,2024-07-01,6.4
+Canada,unemployment,2024-08-01,6.6
+Canada,unemployment,2024-09-01,6.5
+Canada,unemployment,2024-10-01,6.6
+Canada,unemployment,2024-11-01,7.0
+Canada,unemployment,2024-12-01,6.7
+Canada,unemployment,2025-01-01,6.7
+Canada,unemployment,2025-02-01,6.6
+Canada,unemployment,2025-03-01,6.8
+Canada,unemployment,2025-04-01,6.9
+Canada,unemployment,2025-05-01,7.0
+Canada,unemployment,2025-06-01,6.9
+Canada,unemployment,2025-07-01,6.9
+Canada,unemployment,2025-08-01,7.1
+Canada,unemployment,2025-09-01,7.1
+Canada,unemployment,2025-10-01,6.9
+Canada,unemployment,2025-11-01,6.6
+Canada,unemployment,2025-12-01,6.8
+Canada,unemployment,2026-01-01,6.5
+Canada,unemployment,2026-02-01,6.7
+Canada,unemployment,2026-03-01,6.7
+Canada,unemployment,2026-04-01,6.9
+Canada,unemployment,2026-05-01,6.6
+Canada,unemployment,2026-06-01,6.5
+Canada,unemployment,2026-07-01,6.4
+Canada,unemployment,2026-08-01,6.4
+Canada,unemployment,2026-09-01,6.5
+Canada,unemployment,2026-10-01,6.7
+Canada,unemployment,2026-11-01,6.4
+Canada,participation,2016-12-01,65.8
+Canada,participation,2017-01-01,66.0
+Canada,participation,2017-02-01,65.9
+Canada,participation,2017-03-01,66.0
+Canada,participation,2017-04-01,65.9
+Canada,participation,2017-05-01,66.0
+Canada,participation,2017-06-01,66.1
+Canada,participation,2017-07-01,66.0
+Canada,participation,2017-08-01,65.9
+Canada,participation,2017-09-01,65.9
+Canada,participation,2017-10-01,66.0
+Canada,participation,2017-11-01,66.1
+Canada,participation,2017-12-01,66.2
+Canada,participation,2018-01-01,65.8
+Canada,participation,2018-02-01,65.8
+Canada,participation,2018-03-01,65.8
+Canada,participation,2018-04-01,65.6
+Canada,participation,2018-05-01,65.6
+Canada,participation,2018-06-01,65.8
+Canada,participation,2018-07-01,65.9
+Canada,participation,2018-08-01,65.7
+Canada,participation,2018-09-01,65.8
+Canada,participation,2018-10-01,65.7
+Canada,participation,2018-11-01,65.9
+Canada,participation,2018-12-01,65.9
+Canada,participation,2019-01-01,66.0
+Canada,participation,2019-02-01,66.1
+Canada,participation,2019-03-01,66.0
+Canada,participation,2019-04-01,66.2
+Canada,participation,2019-05-01,66.0
+Canada,participation,2019-06-01,66.0
+Canada,participation,2019-07-01,66.0
+Canada,participation,2019-08-01,66.1
+Canada,participation,2019-09-01,66.0
+Canada,participation,2019-10-01,65.8
+Canada,participation,2019-11-01,65.8
+Canada,participation,2019-12-01,65.8
+Canada,participation,2020-01-01,65.8
+Canada,participation,2020-02-01,65.9
+Canada,participation,2020-03-01,63.7
+Canada,participation,2020-04-01,60.1
+Canada,participation,2020-05-01,61.6
+Canada,participation,2020-06-01,64.3
+Canada,participation,2020-07-01,64.6
+Canada,participation,2020-08-01,64.8
+Canada,participation,2020-09-01,65.5
+Canada,participation,2020-10-01,65.6
+Canada,participation,2020-11-01,65.4
+Canada,participation,2020-12-01,65.4
+Canada,participation,2021-01-01,64.9
+Canada,participation,2021-02-01,65.2
+Canada,participation,2021-03-01,65.5
+Canada,participation,2021-04-01,65.1
+Canada,participation,2021-05-01,65.0
+Canada,participation,2021-06-01,65.6
+Canada,participation,2021-07-01,65.6
+Canada,participation,2021-08-01,65.5
+Canada,participation,2021-09-01,66.0
+Canada,participation,2021-10-01,65.6
+Canada,participation,2021-11-01,65.8
+Canada,participation,2021-12-01,65.8
+Canada,participation,2022-01-01,65.4
+Canada,participation,2022-02-01,65.7
+Canada,participation,2022-03-01,65.6
+Canada,participation,2022-04-01,65.7
+Canada,participation,2022-05-01,65.7
+Canada,participation,2022-06-01,65.4
+Canada,participation,2022-07-01,65.3
+Canada,participation,2022-08-01,65.4
+Canada,participation,2022-09-01,65.3
+Canada,participation,2022-10-01,65.5
+Canada,participation,2022-11-01,65.5
+Canada,participation,2022-12-01,65.6
+Canada,participation,2023-01-01,65.8
+Canada,participation,2023-02-01,65.8
+Canada,participation,2023-03-01,65.8
+Canada,participation,2023-04-01,65.7
+Canada,participation,2023-05-01,65.7
+Canada,participation,2023-06-01,65.9
+Canada,participation,2023-07-01,65.8
+Canada,participation,2023-08-01,65.8
+Canada,participation,2023-09-01,65.8
+Canada,participation,2023-10-01,65.9
+Canada,participation,2023-11-01,65.8
+Canada,participation,2023-12-01,65.7
+Canada,participation,2024-01-01,65.5
+Canada,participation,2024-02-01,65.6
+Canada,participation,2024-03-01,65.6
+Canada,participation,2024-04-01,65.6
+Canada,participation,2024-05-01,65.6
+Canada,participation,2024-06-01,65.5
+Canada,participation,2024-07-01,65.3
+Canada,participation,2024-08-01,65.4
+Canada,participation,2024-09-01,65.2
+Canada,participation,2024-10-01,65.2
+Canada,participation,2024-11-01,65.5
+Canada,participation,2024-12-01,65.4
+Canada,participation,2025-01-01,65.5
+Canada,participation,2025-02-01,65.3
+Canada,participation,2025-03-01,65.3
+Canada,participation,2025-04-01,65.3
+Canada,participation,2025-05-01,65.3
+Canada,participation,2025-06-01,65.3
+Canada,participation,2025-07-01,65.2
+Canada,participation,2025-08-01,65.1
+Canada,participation,2025-09-01,65.2
+Canada,participation,2025-10-01,65.2
+Canada,participation,2025-11-01,65.2
+Canada,participation,2025-12-01,65.4
+Canada,participation,2026-01-01,65.0
+Canada,participation,2026-02-01,64.9
+Canada,participation,2026-03-01,64.9
+Canada,participation,2026-04-01,65.0
+Canada,participation,2026-05-01,65.0
+Canada,participation,2026-06-01,65.0
+Canada,participation,2026-07-01,65.1
+Canada,participation,2026-08-01,65.0
+Canada,participation,2026-09-01,64.8
+Canada,participation,2026-10-01,64.8
+Canada,participation,2026-11-01,64.7
+Canada,employment,2016-12-01,61.3
+Canada,employment,2017-01-01,61.4
+Canada,employment,2017-02-01,61.5
+Canada,employment,2017-03-01,61.6
+Canada,employment,2017-04-01,61.6
+Canada,employment,2017-05-01,61.6
+Canada,employment,2017-06-01,61.8
+Canada,employment,2017-07-01,61.9
+Canada,employment,2017-08-01,61.8
+Canada,employment,2017-09-01,61.8
+Canada,employment,2017-10-01,61.8
+Canada,employment,2017-11-01,62.0
+Canada,employment,2017-12-01,62.2
+Canada,employment,2018-01-01,61.9
+Canada,employment,2018-02-01,61.8
+Canada,employment,2018-03-01,62.0
+Canada,employment,2018-04-01,61.8
+Canada,employment,2018-05-01,61.8
+Canada,employment,2018-06-01,61.9
+Canada,employment,2018-07-01,62.0
+Canada,employment,2018-08-01,61.8
+Canada,employment,2018-09-01,62.0
+Canada,employment,2018-10-01,62.0
+Canada,employment,2018-11-01,62.1
+Canada,employment,2018-12-01,62.2
+Canada,employment,2019-01-01,62.2
+Canada,employment,2019-02-01,62.3
+Canada,employment,2019-03-01,62.1
+Canada,employment,2019-04-01,62.4
+Canada,employment,2019-05-01,62.4
+Canada,employment,2019-06-01,62.4
+Canada,employment,2019-07-01,62.2
+Canada,employment,2019-08-01,62.3
+Canada,employment,2019-09-01,62.3
+Canada,employment,2019-10-01,62.1
+Canada,employment,2019-11-01,61.9
+Canada,employment,2019-12-01,62.2
+Canada,employment,2020-01-01,62.1
+Canada,employment,2020-02-01,62.1
+Canada,employment,2020-03-01,58.3
+Canada,employment,2020-04-01,51.9
+Canada,employment,2020-05-01,52.9
+Canada,employment,2020-06-01,56.2
+Canada,employment,2020-07-01,57.5
+Canada,employment,2020-08-01,58.2
+Canada,employment,2020-09-01,59.6
+Canada,employment,2020-10-01,59.7
+Canada,employment,2020-11-01,59.8
+Canada,employment,2020-12-01,59.6
+Canada,employment,2021-01-01,58.9
+Canada,employment,2021-02-01,59.7
+Canada,employment,2021-03-01,60.4
+Canada,employment,2021-04-01,59.8
+Canada,employment,2021-05-01,59.6
+Canada,employment,2021-06-01,60.4
+Canada,employment,2021-07-01,60.7
+Canada,employment,2021-08-01,60.8
+Canada,employment,2021-09-01,61.3
+Canada,employment,2021-10-01,61.4
+Canada,employment,2021-11-01,61.8
+Canada,employment,2021-12-01,61.9
+Canada,employment,2022-01-01,61.2
+Canada,employment,2022-02-01,62.1
+Canada,employment,2022-03-01,62.1
+Canada,employment,2022-04-01,62.2
+Canada,employment,2022-05-01,62.3
+Canada,employment,2022-06-01,62.1
+Canada,employment,2022-07-01,62.2
+Canada,employment,2022-08-01,62.0
+Canada,employment,2022-09-01,62.0
+Canada,employment,2022-10-01,62.1
+Canada,employment,2022-11-01,62.1
+Canada,employment,2022-12-01,62.3
+Canada,employment,2023-01-01,62.4
+Canada,employment,2023-02-01,62.4
+Canada,employment,2023-03-01,62.5
+Canada,employment,2023-04-01,62.4
+Canada,employment,2023-05-01,62.3
+Canada,employment,2023-06-01,62.3
+Canada,employment,2023-07-01,62.2
+Canada,employment,2023-08-01,62.3
+Canada,employment,2023-09-01,62.2
+Canada,employment,2023-10-01,62.1
+Canada,employment,2023-11-01,62.0
+Canada,employment,2023-12-01,61.9
+Canada,employment,2024-01-01,61.8
+Canada,employment,2024-02-01,61.7
+Canada,employment,2024-03-01,61.6
+Canada,employment,2024-04-01,61.6
+Canada,employment,2024-05-01,61.5
+Canada,employment,2024-06-01,61.3
+Canada,employment,2024-07-01,61.1
+Canada,employment,2024-08-01,61.1
+Canada,employment,2024-09-01,61.0
+Canada,employment,2024-10-01,60.9
+Canada,employment,2024-11-01,60.9
+Canada,employment,2024-12-01,61.1
+Canada,employment,2025-01-01,61.1
+Canada,employment,2025-02-01,61.0
+Canada,employment,2025-03-01,60.9
+Canada,employment,2025-04-01,60.8
+Canada,employment,2025-05-01,60.7
+Canada,employment,2025-06-01,60.9
+Canada,employment,2025-07-01,60.7
+Canada,employment,2025-08-01,60.5
+Canada,employment,2025-09-01,60.6
+Canada,employment,2025-10-01,60.8
+Canada,employment,2025-11-01,60.9
+Canada,employment,2025-12-01,60.9
+Canada,employment,2026-01-01,60.8
+Canada,employment,2026-02-01,60.6
+Canada,employment,2026-03-01,60.6
+Canada,employment,2026-04-01,60.5
+Canada,employment,2026-05-01,60.7
+Canada,employment,2026-06-01,60.8
+Canada,employment,2026-07-01,60.9
+Canada,employment,2026-08-01,60.8
+Canada,employment,2026-09-01,60.6
+Canada,employment,2026-10-01,60.5
+Canada,employment,2026-11-01,60.5
+Quebec,unemployment,2016-12-01,6.6
+Quebec,unemployment,2017-01-01,6.5
+Quebec,unemployment,2017-02-01,6.4
+Quebec,unemployment,2017-03-01,6.0
+Quebec,unemployment,2017-04-01,6.3
+Quebec,unemployment,2017-05-01,6.1
+Quebec,unemployment,2017-06-01,6.2
+Quebec,unemployment,2017-07-01,5.9
+Quebec,unemployment,2017-08-01,6.2
+Quebec,unemployment,2017-09-01,5.9
+Quebec,unemployment,2017-10-01,6.1
+Quebec,unemployment,2017-11-01,5.5
+Quebec,unemployment,2017-12-01,5.3
+Quebec,unemployment,2018-01-01,5.3
+Quebec,unemployment,2018-02-01,5.9
+Quebec,unemployment,2018-03-01,5.5
+Quebec,unemployment,2018-04-01,5.4
+Quebec,unemployment,2018-05-01,5.3
+Quebec,unemployment,2018-06-01,5.4
+Quebec,unemployment,2018-07-01,5.6
+Quebec,unemployment,2018-08-01,5.8
+Quebec,unemployment,2018-09-01,5.4
+Quebec,unemployment,2018-10-01,5.0
+Quebec,unemployment,2018-11-01,5.2
+Quebec,unemployment,2018-12-01,5.2
+Quebec,unemployment,2019-01-01,5.2
+Quebec,unemployment,2019-02-01,5.2
+Quebec,unemployment,2019-03-01,5.3
+Quebec,unemployment,2019-04-01,4.8
+Quebec,unemployment,2019-05-01,5.0
+Quebec,unemployment,2019-06-01,4.9
+Quebec,unemployment,2019-07-01,4.8
+Quebec,unemployment,2019-08-01,4.6
+Quebec,unemployment,2019-09-01,5.1
+Quebec,unemployment,2019-10-01,5.1
+Quebec,unemployment,2019-11-01,5.5
+Quebec,unemployment,2019-12-01,5.0
+Quebec,unemployment,2020-01-01,4.8
+Quebec,unemployment,2020-02-01,4.5
+Quebec,unemployment,2020-03-01,8.6
+Quebec,unemployment,2020-04-01,18.2
+Quebec,unemployment,2020-05-01,14.2
+Quebec,unemployment,2020-06-01,11.0
+Quebec,unemployment,2020-07-01,9.4
+Quebec,unemployment,2020-08-01,8.4
+Quebec,unemployment,2020-09-01,7.2
+Quebec,unemployment,2020-10-01,7.6
+Quebec,unemployment,2020-11-01,7.2
+Quebec,unemployment,2020-12-01,6.8
+Quebec,unemployment,2021-01-01,8.2
+Quebec,unemployment,2021-02-01,6.6
+Quebec,unemployment,2021-03-01,6.7
+Quebec,unemployment,2021-04-01,6.7
+Quebec,unemployment,2021-05-01,6.6
+Quebec,unemployment,2021-06-01,6.2
+Quebec,unemployment,2021-07-01,6.2
+Quebec,unemployment,2021-08-01,5.7
+Quebec,unemployment,2021-09-01,5.9
+Quebec,unemployment,2021-10-01,5.3
+Quebec,unemployment,2021-11-01,4.5
+Quebec,unemployment,2021-12-01,4.6
+Quebec,unemployment,2022-01-01,5.0
+Quebec,unemployment,2022-02-01,4.4
+Quebec,unemployment,2022-03-01,4.2
+Quebec,unemployment,2022-04-01,4.4
+Quebec,unemployment,2022-05-01,4.4
+Quebec,unemployment,2022-06-01,4.3
+Quebec,unemployment,2022-07-01,4.1
+Quebec,unemployment,2022-08-01,4.3
+Quebec,unemployment,2022-09-01,4.4
+Quebec,unemployment,2022-10-01,4.0
+Quebec,unemployment,2022-11-01,3.8
+Quebec,unemployment,2022-12-01,4.1
+Quebec,unemployment,2023-01-01,4.3
+Quebec,unemployment,2023-02-01,4.3
+Quebec,unemployment,2023-03-01,4.2
+Quebec,unemployment,2023-04-01,4.2
+Quebec,unemployment,2023-05-01,4.1
+Quebec,unemployment,2023-06-01,4.2
+Quebec,unemployment,2023-07-01,4.4
+Quebec,unemployment,2023-08-01,4.3
+Quebec,unemployment,2023-09-01,4.5
+Quebec,unemployment,2023-10-01,4.9
+Quebec,unemployment,2023-11-01,5.1
+Quebec,unemployment,2023-12-01,4.8
+Quebec,unemployment,2024-01-01,4.7
+Quebec,unemployment,2024-02-01,4.9
+Quebec,unemployment,2024-03-01,4.9
+Quebec,unemployment,2024-04-01,5.1
+Quebec,unemployment,2024-05-01,5.2
+Quebec,unemployment,2024-06-01,5.6
+Quebec,unemployment,2024-07-01,5.6
+Quebec,unemployment,2024-08-01,5.5
+Quebec,unemployment,2024-09-01,5.4
+Quebec,unemployment,2024-10-01,5.7
+Quebec,unemployment,2024-11-01,5.9
+Quebec,unemployment,2024-12-01,5.5
+Quebec,unemployment,2025-01-01,5.5
+Quebec,unemployment,2025-02-01,5.4
+Quebec,unemployment,2025-03-01,5.8
+Quebec,unemployment,2025-04-01,6.0
+Quebec,unemployment,2025-05-01,5.8
+Quebec,unemployment,2025-06-01,6.2
+Quebec,unemployment,2025-07-01,5.5
+Quebec,unemployment,2025-08-01,5.9
+Quebec,unemployment,2025-09-01,5.7
+Quebec,unemployment,2025-10-01,5.3
+Quebec,unemployment,2025-11-01,5.1
+Quebec,unemployment,2025-12-01,5.3
+Quebec,unemployment,2026-01-01,5.2
+Quebec,unemployment,2026-02-01,5.9
+Quebec,unemployment,2026-03-01,5.4
+Quebec,unemployment,2026-04-01,6.2
+Quebec,unemployment,2026-05-01,5.6
+Quebec,unemployment,2026-06-01,5.4
+Quebec,unemployment,2026-07-01,5.6
+Quebec,unemployment,2026-08-01,5.6
+Quebec,unemployment,2026-09-01,6.0
+Quebec,unemployment,2026-10-01,5.7
+Quebec,unemployment,2026-11-01,5.3
+Quebec,participation,2016-12-01,64.7
+Quebec,participation,2017-01-01,64.5
+Quebec,participation,2017-02-01,64.6
+Quebec,participation,2017-03-01,64.5
+Quebec,participation,2017-04-01,64.8
+Quebec,participation,2017-05-01,64.5
+Quebec,participation,2017-06-01,65.1
+Quebec,participation,2017-07-01,64.9
+Quebec,participation,2017-08-01,65.2
+Quebec,participation,2017-09-01,64.9
+Quebec,participation,2017-10-01,65.3
+Quebec,participation,2017-11-01,64.9
+Quebec,participation,2017-12-01,65.0
+Quebec,participation,2018-01-01,65.1
+Quebec,participation,2018-02-01,65.4
+Quebec,participation,2018-03-01,65.3
+Quebec,participation,2018-04-01,65.0
+Quebec,participation,2018-05-01,65.2
+Quebec,participation,2018-06-01,65.1
+Quebec,participation,2018-07-01,65.0
+Quebec,participation,2018-08-01,65.0
+Quebec,participation,2018-09-01,64.6
+Quebec,participation,2018-10-01,64.6
+Quebec,participation,2018-11-01,65.0
+Quebec,participation,2018-12-01,65.1
+Quebec,participation,2019-01-01,65.0
+Quebec,participation,2019-02-01,65.2
+Quebec,participation,2019-03-01,65.0
+Quebec,participation,2019-04-01,65.3
+Quebec,participation,2019-05-01,65.0
+Quebec,participation,2019-06-01,65.0
+Quebec,participation,2019-07-01,65.2
+Quebec,participation,2019-08-01,65.2
+Quebec,participation,2019-09-01,65.4
+Quebec,participation,2019-10-01,65.1
+Quebec,participation,2019-11-01,64.7
+Quebec,participation,2019-12-01,65.0
+Quebec,participation,2020-01-01,64.9
+Quebec,participation,2020-02-01,64.9
+Quebec,participation,2020-03-01,63.5
+Quebec,participation,2020-04-01,61.1
+Quebec,participation,2020-05-01,62.0
+Quebec,participation,2020-06-01,64.2
+Quebec,participation,2020-07-01,64.3
+Quebec,participation,2020-08-01,64.4
+Quebec,participation,2020-09-01,64.8
+Quebec,participation,2020-10-01,64.5
+Quebec,participation,2020-11-01,64.2
+Quebec,participation,2020-12-01,63.7
+Quebec,participation,2021-01-01,63.5
+Quebec,participation,2021-02-01,63.9
+Quebec,participation,2021-03-01,64.2
+Quebec,participation,2021-04-01,64.0
+Quebec,participation,2021-05-01,64.0
+Quebec,participation,2021-06-01,64.9
+Quebec,participation,2021-07-01,64.7
+Quebec,participation,2021-08-01,64.3
+Quebec,participation,2021-09-01,64.7
+Quebec,participation,2021-10-01,64.5
+Quebec,participation,2021-11-01,64.5
+Quebec,participation,2021-12-01,64.4
+Quebec,participation,2022-01-01,63.9
+Quebec,participation,2022-02-01,64.5
+Quebec,participation,2022-03-01,64.5
+Quebec,participation,2022-04-01,64.4
+Quebec,participation,2022-05-01,64.6
+Quebec,participation,2022-06-01,64.2
+Quebec,participation,2022-07-01,64.3
+Quebec,participation,2022-08-01,64.6
+Quebec,participation,2022-09-01,64.5
+Quebec,participation,2022-10-01,64.5
+Quebec,participation,2022-11-01,64.6
+Quebec,participation,2022-12-01,64.8
+Quebec,participation,2023-01-01,65.4
+Quebec,participation,2023-02-01,65.2
+Quebec,participation,2023-03-01,65.2
+Quebec,participation,2023-04-01,65.2
+Quebec,participation,2023-05-01,65.0
+Quebec,participation,2023-06-01,65.2
+Quebec,participation,2023-07-01,65.2
+Quebec,participation,2023-08-01,65.2
+Quebec,participation,2023-09-01,65.4
+Quebec,participation,2023-10-01,65.5
+Quebec,participation,2023-11-01,65.4
+Quebec,participation,2023-12-01,65.2
+Quebec,participation,2024-01-01,64.8
+Quebec,participation,2024-02-01,65.1
+Quebec,participation,2024-03-01,64.8
+Quebec,participation,2024-04-01,64.8
+Quebec,participation,2024-05-01,64.8
+Quebec,participation,2024-06-01,64.7
+Quebec,participation,2024-07-01,64.5
+Quebec,participation,2024-08-01,64.7
+Quebec,participation,2024-09-01,64.7
+Quebec,participation,2024-10-01,65.0
+Quebec,participation,2024-11-01,65.3
+Quebec,participation,2024-12-01,65.1
+Quebec,participation,2025-01-01,65.1
+Quebec,participation,2025-02-01,64.9
+Quebec,participation,2025-03-01,65.1
+Quebec,participation,2025-04-01,65.3
+Quebec,participation,2025-05-01,64.9
+Quebec,participation,2025-06-01,65.4
+Quebec,participation,2025-07-01,64.6
+Quebec,participation,2025-08-01,64.9
+Quebec,participation,2025-09-01,64.6
+Quebec,participation,2025-10-01,64.6
+Quebec,participation,2025-11-01,64.5
+Quebec,participation,2025-12-01,64.8
+Quebec,participation,2026-01-01,64.8
+Quebec,participation,2026-02-01,64.5
+Quebec,participation,2026-03-01,64.4
+Quebec,participation,2026-04-01,64.4
+Quebec,participation,2026-05-01,64.1
+Quebec,participation,2026-06-01,64.2
+Quebec,participation,2026-07-01,64.4
+Quebec,participation,2026-08-01,64.2
+Quebec,participation,2026-09-01,63.7
+Quebec,participation,2026-10-01,63.6
+Quebec,participation,2026-11-01,63.6
+Quebec,employment,2016-12-01,60.5
+Quebec,employment,2017-01-01,60.4
+Quebec,employment,2017-02-01,60.5
+Quebec,employment,2017-03-01,60.6
+Quebec,employment,2017-04-01,60.7
+Quebec,employment,2017-05-01,60.5
+Quebec,employment,2017-06-01,61.0
+Quebec,employment,2017-07-01,61.1
+Quebec,employment,2017-08-01,61.2
+Quebec,employment,2017-09-01,61.1
+Quebec,employment,2017-10-01,61.3
+Quebec,employment,2017-11-01,61.3
+Quebec,employment,2017-12-01,61.6
+Quebec,employment,2018-01-01,61.7
+Quebec,employment,2018-02-01,61.5
+Quebec,employment,2018-03-01,61.7
+Quebec,employment,2018-04-01,61.5
+Quebec,employment,2018-05-01,61.7
+Quebec,employment,2018-06-01,61.6
+Quebec,employment,2018-07-01,61.4
+Quebec,employment,2018-08-01,61.2
+Quebec,employment,2018-09-01,61.1
+Quebec,employment,2018-10-01,61.4
+Quebec,employment,2018-11-01,61.6
+Quebec,employment,2018-12-01,61.8
+Quebec,employment,2019-01-01,61.6
+Quebec,employment,2019-02-01,61.8
+Quebec,employment,2019-03-01,61.5
+Quebec,employment,2019-04-01,62.1
+Quebec,employment,2019-05-01,61.7
+Quebec,employment,2019-06-01,61.8
+Quebec,employment,2019-07-01,62.0
+Quebec,employment,2019-08-01,62.2
+Quebec,employment,2019-09-01,62.0
+Quebec,employment,2019-10-01,61.8
+Quebec,employment,2019-11-01,61.2
+Quebec,employment,2019-12-01,61.7
+Quebec,employment,2020-01-01,61.8
+Quebec,employment,2020-02-01,62.0
+Quebec,employment,2020-03-01,58.0
+Quebec,employment,2020-04-01,50.0
+Quebec,employment,2020-05-01,53.2
+Quebec,employment,2020-06-01,57.2
+Quebec,employment,2020-07-01,58.3
+Quebec,employment,2020-08-01,59.0
+Quebec,employment,2020-09-01,60.1
+Quebec,employment,2020-10-01,59.6
+Quebec,employment,2020-11-01,59.6
+Quebec,employment,2020-12-01,59.4
+Quebec,employment,2021-01-01,58.3
+Quebec,employment,2021-02-01,59.7
+Quebec,employment,2021-03-01,60.0
+Quebec,employment,2021-04-01,59.7
+Quebec,employment,2021-05-01,59.7
+Quebec,employment,2021-06-01,60.9
+Quebec,employment,2021-07-01,60.7
+Quebec,employment,2021-08-01,60.7
+Quebec,employment,2021-09-01,60.9
+Quebec,employment,2021-10-01,61.1
+Quebec,employment,2021-11-01,61.6
+Quebec,employment,2021-12-01,61.5
+Quebec,employment,2022-01-01,60.8
+Quebec,employment,2022-02-01,61.6
+Quebec,employment,2022-03-01,61.8
+Quebec,employment,2022-04-01,61.6
+Quebec,employment,2022-05-01,61.7
+Quebec,employment,2022-06-01,61.5
+Quebec,employment,2022-07-01,61.6
+Quebec,employment,2022-08-01,61.8
+Quebec,employment,2022-09-01,61.7
+Quebec,employment,2022-10-01,62.0
+Quebec,employment,2022-11-01,62.2
+Quebec,employment,2022-12-01,62.1
+Quebec,employment,2023-01-01,62.6
+Quebec,employment,2023-02-01,62.4
+Quebec,employment,2023-03-01,62.5
+Quebec,employment,2023-04-01,62.5
+Quebec,employment,2023-05-01,62.4
+Quebec,employment,2023-06-01,62.4
+Quebec,employment,2023-07-01,62.4
+Quebec,employment,2023-08-01,62.4
+Quebec,employment,2023-09-01,62.5
+Quebec,employment,2023-10-01,62.3
+Quebec,employment,2023-11-01,62.1
+Quebec,employment,2023-12-01,62.1
+Quebec,employment,2024-01-01,61.8
+Quebec,employment,2024-02-01,61.9
+Quebec,employment,2024-03-01,61.6
+Quebec,employment,2024-04-01,61.5
+Quebec,employment,2024-05-01,61.5
+Quebec,employment,2024-06-01,61.1
+Quebec,employment,2024-07-01,60.9
+Quebec,employment,2024-08-01,61.1
+Quebec,employment,2024-09-01,61.2
+Quebec,employment,2024-10-01,61.3
+Quebec,employment,2024-11-01,61.4
+Quebec,employment,2024-12-01,61.5
+Quebec,employment,2025-01-01,61.5
+Quebec,employment,2025-02-01,61.4
+Quebec,employment,2025-03-01,61.3
+Quebec,employment,2025-04-01,61.4
+Quebec,employment,2025-05-01,61.1
+Quebec,employment,2025-06-01,61.3
+Quebec,employment,2025-07-01,61.0
+Quebec,employment,2025-08-01,61.1
+Quebec,employment,2025-09-01,61.0
+Quebec,employment,2025-10-01,61.2
+Quebec,employment,2025-11-01,61.2
+Quebec,employment,2025-12-01,61.4
+Quebec,employment,2026-01-01,61.5
+Quebec,employment,2026-02-01,60.7
+Quebec,employment,2026-03-01,60.9
+Quebec,employment,2026-04-01,60.4
+Quebec,employment,2026-05-01,60.6
+Quebec,employment,2026-06-01,60.8
+Quebec,employment,2026-07-01,60.8
+Quebec,employment,2026-08-01,60.6
+Quebec,employment,2026-09-01,59.9
+Quebec,employment,2026-10-01,60.0
+Quebec,employment,2026-11-01,60.2
+Ontario,unemployment,2016-12-01,6.5
+Ontario,unemployment,2017-01-01,6.6
+Ontario,unemployment,2017-02-01,6.3
+Ontario,unemployment,2017-03-01,6.3
+Ontario,unemployment,2017-04-01,6.0
+Ontario,unemployment,2017-05-01,6.4
+Ontario,unemployment,2017-06-01,6.2
+Ontario,unemployment,2017-07-01,6.0
+Ontario,unemployment,2017-08-01,5.5
+Ontario,unemployment,2017-09-01,5.8
+Ontario,unemployment,2017-10-01,5.8
+Ontario,unemployment,2017-11-01,5.9
+Ontario,unemployment,2017-12-01,5.9
+Ontario,unemployment,2018-01-01,5.7
+Ontario,unemployment,2018-02-01,5.6
+Ontario,unemployment,2018-03-01,5.6
+Ontario,unemployment,2018-04-01,5.3
+Ontario,unemployment,2018-05-01,5.8
+Ontario,unemployment,2018-06-01,5.9
+Ontario,unemployment,2018-07-01,5.5
+Ontario,unemployment,2018-08-01,5.8
+Ontario,unemployment,2018-09-01,5.7
+Ontario,unemployment,2018-10-01,5.5
+Ontario,unemployment,2018-11-01,5.7
+Ontario,unemployment,2018-12-01,5.5
+Ontario,unemployment,2019-01-01,5.6
+Ontario,unemployment,2019-02-01,5.6
+Ontario,unemployment,2019-03-01,5.9
+Ontario,unemployment,2019-04-01,5.9
+Ontario,unemployment,2019-05-01,5.2
+Ontario,unemployment,2019-06-01,5.3
+Ontario,unemployment,2019-07-01,5.7
+Ontario,unemployment,2019-08-01,5.6
+Ontario,unemployment,2019-09-01,5.5
+Ontario,unemployment,2019-10-01,5.5
+Ontario,unemployment,2019-11-01,5.5
+Ontario,unemployment,2019-12-01,5.2
+Ontario,unemployment,2020-01-01,5.2
+Ontario,unemployment,2020-02-01,5.6
+Ontario,unemployment,2020-03-01,8.5
+Ontario,unemployment,2020-04-01,12.1
+Ontario,unemployment,2020-05-01,14.2
+Ontario,unemployment,2020-06-01,12.6
+Ontario,unemployment,2020-07-01,11.4
+Ontario,unemployment,2020-08-01,10.4
+Ontario,unemployment,2020-09-01,9.6
+Ontario,unemployment,2020-10-01,9.4
+Ontario,unemployment,2020-11-01,9.0
+Ontario,unemployment,2020-12-01,9.9
+Ontario,unemployment,2021-01-01,10.2
+Ontario,unemployment,2021-02-01,9.5
+Ontario,unemployment,2021-03-01,7.8
+Ontario,unemployment,2021-04-01,9.4
+Ontario,unemployment,2021-05-01,9.4
+Ontario,unemployment,2021-06-01,8.8
+Ontario,unemployment,2021-07-01,7.9
+Ontario,unemployment,2021-08-01,7.7
+Ontario,unemployment,2021-09-01,7.4
+Ontario,unemployment,2021-10-01,6.7
+Ontario,unemployment,2021-11-01,6.5
+Ontario,unemployment,2021-12-01,6.3
+Ontario,unemployment,2022-01-01,7.4
+Ontario,unemployment,2022-02-01,5.7
+Ontario,unemployment,2022-03-01,5.4
+Ontario,unemployment,2022-04-01,5.6
+Ontario,unemployment,2022-05-01,5.4
+Ontario,unemployment,2022-06-01,5.1
+Ontario,unemployment,2022-07-01,5.1
+Ontario,unemployment,2022-08-01,5.4
+Ontario,unemployment,2022-09-01,5.5
+Ontario,unemployment,2022-10-01,5.5
+Ontario,unemployment,2022-11-01,5.6
+Ontario,unemployment,2022-12-01,5.3
+Ontario,unemployment,2023-01-01,5.3
+Ontario,unemployment,2023-02-01,5.2
+Ontario,unemployment,2023-03-01,5.3
+Ontario,unemployment,2023-04-01,5.0
+Ontario,unemployment,2023-05-01,5.5
+Ontario,unemployment,2023-06-01,5.6
+Ontario,unemployment,2023-07-01,5.6
+Ontario,unemployment,2023-08-01,5.8
+Ontario,unemployment,2023-09-01,5.8
+Ontario,unemployment,2023-10-01,6.2
+Ontario,unemployment,2023-11-01,6.1
+Ontario,unemployment,2023-12-01,6.2
+Ontario,unemployment,2024-01-01,6.1
+Ontario,unemployment,2024-02-01,6.6
+Ontario,unemployment,2024-03-01,6.8
+Ontario,unemployment,2024-04-01,6.8
+Ontario,unemployment,2024-05-01,6.7
+Ontario,unemployment,2024-06-01,7.0
+Ontario,unemployment,2024-07-01,6.8
+Ontario,unemployment,2024-08-01,7.2
+Ontario,unemployment,2024-09-01,7.0
+Ontario,unemployment,2024-10-01,7.1
+Ontario,unemployment,2024-11-01,7.8
+Ontario,unemployment,2024-12-01,7.5
+Ontario,unemployment,2025-01-01,7.6
+Ontario,unemployment,2025-02-01,7.4
+Ontario,unemployment,2025-03-01,7.5
+Ontario,unemployment,2025-04-01,7.8
+Ontario,unemployment,2025-05-01,7.9
+Ontario,unemployment,2025-06-01,7.8
+Ontario,unemployment,2025-07-01,7.8
+Ontario,unemployment,2025-08-01,7.7
+Ontario,unemployment,2025-09-01,7.9
+Ontario,unemployment,2025-10-01,7.6
+Ontario,unemployment,2025-11-01,7.4
+Ontario,unemployment,2025-12-01,7.9
+Ontario,unemployment,2026-01-01,7.3
+Ontario,unemployment,2026-02-01,7.6
+Ontario,unemployment,2026-03-01,7.6
+Ontario,unemployment,2026-04-01,7.5
+Ontario,unemployment,2026-05-01,7.0
+Ontario,unemployment,2026-06-01,7.0
+Ontario,unemployment,2026-07-01,6.8
+Ontario,unemployment,2026-08-01,6.9
+Ontario,unemployment,2026-09-01,7.0
+Ontario,unemployment,2026-10-01,7.3
+Ontario,unemployment,2026-11-01,7.2
+Ontario,participation,2016-12-01,64.9
+Ontario,participation,2017-01-01,65.3
+Ontario,participation,2017-02-01,65.2
+Ontario,participation,2017-03-01,65.1
+Ontario,participation,2017-04-01,64.9
+Ontario,participation,2017-05-01,65.3
+Ontario,participation,2017-06-01,65.2
+Ontario,participation,2017-07-01,65.4
+Ontario,participation,2017-08-01,64.9
+Ontario,participation,2017-09-01,65.3
+Ontario,participation,2017-10-01,65.3
+Ontario,participation,2017-11-01,65.5
+Ontario,participation,2017-12-01,65.4
+Ontario,participation,2018-01-01,64.9
+Ontario,participation,2018-02-01,64.7
+Ontario,participation,2018-03-01,64.9
+Ontario,participation,2018-04-01,64.6
+Ontario,participation,2018-05-01,64.8
+Ontario,participation,2018-06-01,65.1
+Ontario,participation,2018-07-01,65.3
+Ontario,participation,2018-08-01,64.6
+Ontario,participation,2018-09-01,65.0
+Ontario,participation,2018-10-01,64.9
+Ontario,participation,2018-11-01,64.9
+Ontario,participation,2018-12-01,64.9
+Ontario,participation,2019-01-01,65.0
+Ontario,participation,2019-02-01,65.2
+Ontario,participation,2019-03-01,65.2
+Ontario,participation,2019-04-01,65.5
+Ontario,participation,2019-05-01,65.1
+Ontario,participation,2019-06-01,65.1
+Ontario,participation,2019-07-01,65.1
+Ontario,participation,2019-08-01,65.4
+Ontario,participation,2019-09-01,65.2
+Ontario,participation,2019-10-01,65.0
+Ontario,participation,2019-11-01,65.2
+Ontario,participation,2019-12-01,65.2
+Ontario,participation,2020-01-01,65.2
+Ontario,participation,2020-02-01,65.2
+Ontario,participation,2020-03-01,63.0
+Ontario,participation,2020-04-01,59.1
+Ontario,participation,2020-05-01,60.4
+Ontario,participation,2020-06-01,63.1
+Ontario,participation,2020-07-01,63.7
+Ontario,participation,2020-08-01,64.1
+Ontario,participation,2020-09-01,65.1
+Ontario,participation,2020-10-01,65.3
+Ontario,participation,2020-11-01,65.2
+Ontario,participation,2020-12-01,65.7
+Ontario,participation,2021-01-01,64.3
+Ontario,participation,2021-02-01,64.8
+Ontario,participation,2021-03-01,64.9
+Ontario,participation,2021-04-01,64.7
+Ontario,participation,2021-05-01,64.5
+Ontario,participation,2021-06-01,65.1
+Ontario,participation,2021-07-01,65.3
+Ontario,participation,2021-08-01,65.3
+Ontario,participation,2021-09-01,65.9
+Ontario,participation,2021-10-01,65.7
+Ontario,participation,2021-11-01,65.9
+Ontario,participation,2021-12-01,66.2
+Ontario,participation,2022-01-01,65.4
+Ontario,participation,2022-02-01,65.7
+Ontario,participation,2022-03-01,65.6
+Ontario,participation,2022-04-01,65.9
+Ontario,participation,2022-05-01,65.7
+Ontario,participation,2022-06-01,65.3
+Ontario,participation,2022-07-01,65.3
+Ontario,participation,2022-08-01,65.2
+Ontario,participation,2022-09-01,65.0
+Ontario,participation,2022-10-01,65.3
+Ontario,participation,2022-11-01,65.4
+Ontario,participation,2022-12-01,65.4
+Ontario,participation,2023-01-01,65.6
+Ontario,participation,2023-02-01,65.6
+Ontario,participation,2023-03-01,65.7
+Ontario,participation,2023-04-01,65.6
+Ontario,participation,2023-05-01,65.7
+Ontario,participation,2023-06-01,66.0
+Ontario,participation,2023-07-01,65.8
+Ontario,participation,2023-08-01,65.8
+Ontario,participation,2023-09-01,65.8
+Ontario,participation,2023-10-01,65.7
+Ontario,participation,2023-11-01,65.5
+Ontario,participation,2023-12-01,65.2
+Ontario,participation,2024-01-01,65.0
+Ontario,participation,2024-02-01,65.2
+Ontario,participation,2024-03-01,65.4
+Ontario,participation,2024-04-01,65.3
+Ontario,participation,2024-05-01,65.4
+Ontario,participation,2024-06-01,65.4
+Ontario,participation,2024-07-01,65.2
+Ontario,participation,2024-08-01,65.3
+Ontario,participation,2024-09-01,65.2
+Ontario,participation,2024-10-01,64.9
+Ontario,participation,2024-11-01,65.3
+Ontario,participation,2024-12-01,65.2
+Ontario,participation,2025-01-01,65.4
+Ontario,participation,2025-02-01,65.2
+Ontario,participation,2025-03-01,65.1
+Ontario,participation,2025-04-01,64.9
+Ontario,participation,2025-05-01,65.0
+Ontario,participation,2025-06-01,64.9
+Ontario,participation,2025-07-01,65.0
+Ontario,participation,2025-08-01,64.7
+Ontario,participation,2025-09-01,64.8
+Ontario,participation,2025-10-01,65.0
+Ontario,participation,2025-11-01,64.8
+Ontario,participation,2025-12-01,65.4
+Ontario,participation,2026-01-01,64.4
+Ontario,participation,2026-02-01,64.6
+Ontario,participation,2026-03-01,64.6
+Ontario,participation,2026-04-01,64.8
+Ontario,participation,2026-05-01,64.7
+Ontario,participation,2026-06-01,64.6
+Ontario,participation,2026-07-01,64.8
+Ontario,participation,2026-08-01,64.7
+Ontario,participation,2026-09-01,64.6
+Ontario,participation,2026-10-01,64.6
+Ontario,participation,2026-11-01,64.4
+Ontario,employment,2016-12-01,60.7
+Ontario,employment,2017-01-01,61.0
+Ontario,employment,2017-02-01,61.0
+Ontario,employment,2017-03-01,61.0
+Ontario,employment,2017-04-01,61.0
+Ontario,employment,2017-05-01,61.1
+Ontario,employment,2017-06-01,61.1
+Ontario,employment,2017-07-01,61.4
+Ontario,employment,2017-08-01,61.3
+Ontario,employment,2017-09-01,61.5
+Ontario,employment,2017-10-01,61.5
+Ontario,employment,2017-11-01,61.7
+Ontario,employment,2017-12-01,61.6
+Ontario,employment,2018-01-01,61.2
+Ontario,employment,2018-02-01,61.1
+Ontario,employment,2018-03-01,61.3
+Ontario,employment,2018-04-01,61.2
+Ontario,employment,2018-05-01,61.0
+Ontario,employment,2018-06-01,61.2
+Ontario,employment,2018-07-01,61.7
+Ontario,employment,2018-08-01,60.9
+Ontario,employment,2018-09-01,61.4
+Ontario,employment,2018-10-01,61.3
+Ontario,employment,2018-11-01,61.2
+Ontario,employment,2018-12-01,61.3
+Ontario,employment,2019-01-01,61.3
+Ontario,employment,2019-02-01,61.6
+Ontario,employment,2019-03-01,61.4
+Ontario,employment,2019-04-01,61.6
+Ontario,employment,2019-05-01,61.7
+Ontario,employment,2019-06-01,61.6
+Ontario,employment,2019-07-01,61.4
+Ontario,employment,2019-08-01,61.7
+Ontario,employment,2019-09-01,61.7
+Ontario,employment,2019-10-01,61.5
+Ontario,employment,2019-11-01,61.6
+Ontario,employment,2019-12-01,61.8
+Ontario,employment,2020-01-01,61.8
+Ontario,employment,2020-02-01,61.6
+Ontario,employment,2020-03-01,57.7
+Ontario,employment,2020-04-01,51.9
+Ontario,employment,2020-05-01,51.8
+Ontario,employment,2020-06-01,55.1
+Ontario,employment,2020-07-01,56.4
+Ontario,employment,2020-08-01,57.4
+Ontario,employment,2020-09-01,58.9
+Ontario,employment,2020-10-01,59.2
+Ontario,employment,2020-11-01,59.4
+Ontario,employment,2020-12-01,59.2
+Ontario,employment,2021-01-01,57.8
+Ontario,employment,2021-02-01,58.7
+Ontario,employment,2021-03-01,59.8
+Ontario,employment,2021-04-01,58.7
+Ontario,employment,2021-05-01,58.4
+Ontario,employment,2021-06-01,59.4
+Ontario,employment,2021-07-01,60.1
+Ontario,employment,2021-08-01,60.3
+Ontario,employment,2021-09-01,61.0
+Ontario,employment,2021-10-01,61.2
+Ontario,employment,2021-11-01,61.7
+Ontario,employment,2021-12-01,62.0
+Ontario,employment,2022-01-01,60.6
+Ontario,employment,2022-02-01,62.0
+Ontario,employment,2022-03-01,62.0
+Ontario,employment,2022-04-01,62.2
+Ontario,employment,2022-05-01,62.2
+Ontario,employment,2022-06-01,61.9
+Ontario,employment,2022-07-01,62.0
+Ontario,employment,2022-08-01,61.7
+Ontario,employment,2022-09-01,61.4
+Ontario,employment,2022-10-01,61.7
+Ontario,employment,2022-11-01,61.7
+Ontario,employment,2022-12-01,62.0
+Ontario,employment,2023-01-01,62.1
+Ontario,employment,2023-02-01,62.2
+Ontario,employment,2023-03-01,62.3
+Ontario,employment,2023-04-01,62.3
+Ontario,employment,2023-05-01,62.1
+Ontario,employment,2023-06-01,62.3
+Ontario,employment,2023-07-01,62.1
+Ontario,employment,2023-08-01,62.0
+Ontario,employment,2023-09-01,62.0
+Ontario,employment,2023-10-01,61.7
+Ontario,employment,2023-11-01,61.6
+Ontario,employment,2023-12-01,61.2
+Ontario,employment,2024-01-01,61.0
+Ontario,employment,2024-02-01,60.9
+Ontario,employment,2024-03-01,61.0
+Ontario,employment,2024-04-01,60.9
+Ontario,employment,2024-05-01,61.0
+Ontario,employment,2024-06-01,60.8
+Ontario,employment,2024-07-01,60.8
+Ontario,employment,2024-08-01,60.6
+Ontario,employment,2024-09-01,60.6
+Ontario,employment,2024-10-01,60.3
+Ontario,employment,2024-11-01,60.2
+Ontario,employment,2024-12-01,60.3
+Ontario,employment,2025-01-01,60.4
+Ontario,employment,2025-02-01,60.4
+Ontario,employment,2025-03-01,60.2
+Ontario,employment,2025-04-01,59.9
+Ontario,employment,2025-05-01,59.9
+Ontario,employment,2025-06-01,59.9
+Ontario,employment,2025-07-01,59.9
+Ontario,employment,2025-08-01,59.7
+Ontario,employment,2025-09-01,59.7
+Ontario,employment,2025-10-01,60.1
+Ontario,employment,2025-11-01,60.1
+Ontario,employment,2025-12-01,60.2
+Ontario,employment,2026-01-01,59.7
+Ontario,employment,2026-02-01,59.7
+Ontario,employment,2026-03-01,59.6
+Ontario,employment,2026-04-01,59.9
+Ontario,employment,2026-05-01,60.2
+Ontario,employment,2026-06-01,60.1
+Ontario,employment,2026-07-01,60.4
+Ontario,employment,2026-08-01,60.2
+Ontario,employment,2026-09-01,60.1
+Ontario,employment,2026-10-01,59.9
+Ontario,employment,2026-11-01,59.8
+Alberta,unemployment,2016-12-01,8.6
+Alberta,unemployment,2017-01-01,8.6
+Alberta,unemployment,2017-02-01,8.1
+Alberta,unemployment,2017-03-01,8.6
+Alberta,unemployment,2017-04-01,8.2
+Alberta,unemployment,2017-05-01,8.4
+Alberta,unemployment,2017-06-01,7.8
+Alberta,unemployment,2017-07-01,8.0
+Alberta,unemployment,2017-08-01,8.4
+Alberta,unemployment,2017-09-01,7.5
+Alberta,unemployment,2017-10-01,7.7
+Alberta,unemployment,2017-11-01,7.4
+Alberta,unemployment,2017-12-01,7.2
+Alberta,unemployment,2018-01-01,6.7
+Alberta,unemployment,2018-02-01,6.5
+Alberta,unemployment,2018-03-01,6.2
+Alberta,unemployment,2018-04-01,6.8
+Alberta,unemployment,2018-05-01,6.2
+Alberta,unemployment,2018-06-01,6.6
+Alberta,unemployment,2018-07-01,6.9
+Alberta,unemployment,2018-08-01,6.7
+Alberta,unemployment,2018-09-01,6.9
+Alberta,unemployment,2018-10-01,6.8
+Alberta,unemployment,2018-11-01,6.3
+Alberta,unemployment,2018-12-01,6.4
+Alberta,unemployment,2019-01-01,6.6
+Alberta,unemployment,2019-02-01,7.3
+Alberta,unemployment,2019-03-01,6.9
+Alberta,unemployment,2019-04-01,6.5
+Alberta,unemployment,2019-05-01,6.7
+Alberta,unemployment,2019-06-01,6.7
+Alberta,unemployment,2019-07-01,7.1
+Alberta,unemployment,2019-08-01,7.6
+Alberta,unemployment,2019-09-01,6.6
+Alberta,unemployment,2019-10-01,6.7
+Alberta,unemployment,2019-11-01,7.2
+Alberta,unemployment,2019-12-01,7.0
+Alberta,unemployment,2020-01-01,7.3
+Alberta,unemployment,2020-02-01,7.4
+Alberta,unemployment,2020-03-01,8.8
+Alberta,unemployment,2020-04-01,13.1
+Alberta,unemployment,2020-05-01,15.4
+Alberta,unemployment,2020-06-01,15.3
+Alberta,unemployment,2020-07-01,12.9
+Alberta,unemployment,2020-08-01,12.5
+Alberta,unemployment,2020-09-01,12.0
+Alberta,unemployment,2020-10-01,11.6
+Alberta,unemployment,2020-11-01,11.1
+Alberta,unemployment,2020-12-01,10.7
+Alberta,unemployment,2021-01-01,10.3
+Alberta,unemployment,2021-02-01,9.9
+Alberta,unemployment,2021-03-01,9.2
+Alberta,unemployment,2021-04-01,8.8
+Alberta,unemployment,2021-05-01,8.5
+Alberta,unemployment,2021-06-01,8.8
+Alberta,unemployment,2021-07-01,8.4
+Alberta,unemployment,2021-08-01,8.0
+Alberta,unemployment,2021-09-01,7.8
+Alberta,unemployment,2021-10-01,7.8
+Alberta,unemployment,2021-11-01,7.4
+Alberta,unemployment,2021-12-01,6.9
+Alberta,unemployment,2022-01-01,6.9
+Alberta,unemployment,2022-02-01,6.6
+Alberta,unemployment,2022-03-01,6.3
+Alberta,unemployment,2022-04-01,6.1
+Alberta,unemployment,2022-05-01,5.9
+Alberta,unemployment,2022-06-01,5.2
+Alberta,unemployment,2022-07-01,4.9
+Alberta,unemployment,2022-08-01,5.6
+Alberta,unemployment,2022-09-01,5.4
+Alberta,unemployment,2022-10-01,5.5
+Alberta,unemployment,2022-11-01,5.7
+Alberta,unemployment,2022-12-01,5.7
+Alberta,unemployment,2023-01-01,6.1
+Alberta,unemployment,2023-02-01,6.1
+Alberta,unemployment,2023-03-01,5.9
+Alberta,unemployment,2023-04-01,5.9
+Alberta,unemployment,2023-05-01,5.7
+Alberta,unemployment,2023-06-01,5.9
+Alberta,unemployment,2023-07-01,5.9
+Alberta,unemployment,2023-08-01,5.5
+Alberta,unemployment,2023-09-01,5.3
+Alberta,unemployment,2023-10-01,5.8
+Alberta,unemployment,2023-11-01,6.0
+Alberta,unemployment,2023-12-01,6.5
+Alberta,unemployment,2024-01-01,6.4
+Alberta,unemployment,2024-02-01,6.3
+Alberta,unemployment,2024-03-01,6.5
+Alberta,unemployment,2024-04-01,7.4
+Alberta,unemployment,2024-05-01,7.2
+Alberta,unemployment,2024-06-01,7.2
+Alberta,unemployment,2024-07-01,7.1
+Alberta,unemployment,2024-08-01,7.3
+Alberta,unemployment,2024-09-01,7.4
+Alberta,unemployment,2024-10-01,7.4
+Alberta,unemployment,2024-11-01,7.6
+Alberta,unemployment,2024-12-01,6.8
+Alberta,unemployment,2025-01-01,6.8
+Alberta,unemployment,2025-02-01,6.8
+Alberta,unemployment,2025-03-01,7.2
+Alberta,unemployment,2025-04-01,7.2
+Alberta,unemployment,2025-05-01,7.4
+Alberta,unemployment,2025-06-01,6.8
+Alberta,unemployment,2025-07-01,7.9
+Alberta,unemployment,2025-08-01,8.2
+Alberta,unemployment,2025-09-01,7.7
+Alberta,unemployment,2025-10-01,7.6
+Alberta,unemployment,2025-11-01,6.5
+Alberta,unemployment,2025-12-01,6.7
+Alberta,unemployment,2026-01-01,6.4
+Alberta,unemployment,2026-02-01,6.3
+Alberta,unemployment,2026-03-01,6.5
+Alberta,unemployment,2026-04-01,7.0
+Alberta,unemployment,2026-05-01,6.6
+Alberta,unemployment,2026-06-01,7.0
+Alberta,unemployment,2026-07-01,7.0
+Alberta,unemployment,2026-08-01,6.8
+Alberta,unemployment,2026-09-01,6.4
+Alberta,unemployment,2026-10-01,7.3
+Alberta,unemployment,2026-11-01,6.9
+Alberta,participation,2016-12-01,72.3
+Alberta,participation,2017-01-01,72.4
+Alberta,participation,2017-02-01,72.4
+Alberta,participation,2017-03-01,72.7
+Alberta,participation,2017-04-01,72.3
+Alberta,participation,2017-05-01,72.3
+Alberta,participation,2017-06-01,71.9
+Alberta,participation,2017-07-01,71.7
+Alberta,participation,2017-08-01,71.9
+Alberta,participation,2017-09-01,71.5
+Alberta,participation,2017-10-01,71.6
+Alberta,participation,2017-11-01,71.8
+Alberta,participation,2017-12-01,72.5
+Alberta,participation,2018-01-01,72.1
+Alberta,participation,2018-02-01,71.8
+Alberta,participation,2018-03-01,71.7
+Alberta,participation,2018-04-01,71.5
+Alberta,participation,2018-05-01,71.5
+Alberta,participation,2018-06-01,71.7
+Alberta,participation,2018-07-01,72.0
+Alberta,participation,2018-08-01,72.2
+Alberta,participation,2018-09-01,72.3
+Alberta,participation,2018-10-01,72.2
+Alberta,participation,2018-11-01,72.3
+Alberta,participation,2018-12-01,71.7
+Alberta,participation,2019-01-01,71.7
+Alberta,participation,2019-02-01,72.0
+Alberta,participation,2019-03-01,71.4
+Alberta,participation,2019-04-01,72.0
+Alberta,participation,2019-05-01,71.9
+Alberta,participation,2019-06-01,71.9
+Alberta,participation,2019-07-01,72.2
+Alberta,participation,2019-08-01,71.9
+Alberta,participation,2019-09-01,71.4
+Alberta,participation,2019-10-01,71.4
+Alberta,participation,2019-11-01,71.5
+Alberta,participation,2019-12-01,71.4
+Alberta,participation,2020-01-01,70.9
+Alberta,participation,2020-02-01,71.1
+Alberta,participation,2020-03-01,68.1
+Alberta,participation,2020-04-01,63.9
+Alberta,participation,2020-05-01,66.1
+Alberta,participation,2020-06-01,69.4
+Alberta,participation,2020-07-01,69.4
+Alberta,participation,2020-08-01,69.3
+Alberta,participation,2020-09-01,70.2
+Alberta,participation,2020-10-01,70.3
+Alberta,participation,2020-11-01,69.9
+Alberta,participation,2020-12-01,69.3
+Alberta,participation,2021-01-01,69.4
+Alberta,participation,2021-02-01,69.7
+Alberta,participation,2021-03-01,70.2
+Alberta,participation,2021-04-01,69.3
+Alberta,participation,2021-05-01,68.9
+Alberta,participation,2021-06-01,69.5
+Alberta,participation,2021-07-01,69.2
+Alberta,participation,2021-08-01,69.5
+Alberta,participation,2021-09-01,70.4
+Alberta,participation,2021-10-01,69.7
+Alberta,participation,2021-11-01,69.7
+Alberta,participation,2021-12-01,70.0
+Alberta,participation,2022-01-01,69.7
+Alberta,participation,2022-02-01,70.1
+Alberta,participation,2022-03-01,69.7
+Alberta,participation,2022-04-01,69.8
+Alberta,participation,2022-05-01,70.0
+Alberta,participation,2022-06-01,69.7
+Alberta,participation,2022-07-01,69.2
+Alberta,participation,2022-08-01,69.5
+Alberta,participation,2022-09-01,69.4
+Alberta,participation,2022-10-01,69.3
+Alberta,participation,2022-11-01,69.5
+Alberta,participation,2022-12-01,69.6
+Alberta,participation,2023-01-01,70.1
+Alberta,participation,2023-02-01,69.8
+Alberta,participation,2023-03-01,69.9
+Alberta,participation,2023-04-01,69.7
+Alberta,participation,2023-05-01,69.6
+Alberta,participation,2023-06-01,69.5
+Alberta,participation,2023-07-01,69.8
+Alberta,participation,2023-08-01,69.4
+Alberta,participation,2023-09-01,68.7
+Alberta,participation,2023-10-01,69.4
+Alberta,participation,2023-11-01,69.4
+Alberta,participation,2023-12-01,69.6
+Alberta,participation,2024-01-01,69.4
+Alberta,participation,2024-02-01,69.6
+Alberta,participation,2024-03-01,69.5
+Alberta,participation,2024-04-01,70.0
+Alberta,participation,2024-05-01,69.3
+Alberta,participation,2024-06-01,69.3
+Alberta,participation,2024-07-01,69.0
+Alberta,participation,2024-08-01,69.1
+Alberta,participation,2024-09-01,68.7
+Alberta,participation,2024-10-01,68.6
+Alberta,participation,2024-11-01,69.0
+Alberta,participation,2024-12-01,69.1
+Alberta,participation,2025-01-01,68.7
+Alberta,participation,2025-02-01,68.6
+Alberta,participation,2025-03-01,68.4
+Alberta,participation,2025-04-01,68.6
+Alberta,participation,2025-05-01,68.6
+Alberta,participation,2025-06-01,68.8
+Alberta,participation,2025-07-01,69.0
+Alberta,participation,2025-08-01,68.8
+Alberta,participation,2025-09-01,69.3
+Alberta,participation,2025-10-01,69.4
+Alberta,participation,2025-11-01,69.2
+Alberta,participation,2025-12-01,68.8
+Alberta,participation,2026-01-01,69.0
+Alberta,participation,2026-02-01,68.7
+Alberta,participation,2026-03-01,68.9
+Alberta,participation,2026-04-01,69.2
+Alberta,participation,2026-05-01,69.1
+Alberta,participation,2026-06-01,69.5
+Alberta,participation,2026-07-01,69.2
+Alberta,participation,2026-08-01,68.7
+Alberta,participation,2026-09-01,68.9
+Alberta,participation,2026-10-01,68.8
+Alberta,participation,2026-11-01,68.5
+Alberta,employment,2016-12-01,66.1
+Alberta,employment,2017-01-01,66.2
+Alberta,employment,2017-02-01,66.5
+Alberta,employment,2017-03-01,66.5
+Alberta,employment,2017-04-01,66.4
+Alberta,employment,2017-05-01,66.2
+Alberta,employment,2017-06-01,66.3
+Alberta,employment,2017-07-01,65.9
+Alberta,employment,2017-08-01,65.9
+Alberta,employment,2017-09-01,66.2
+Alberta,employment,2017-10-01,66.2
+Alberta,employment,2017-11-01,66.5
+Alberta,employment,2017-12-01,67.3
+Alberta,employment,2018-01-01,67.3
+Alberta,employment,2018-02-01,67.2
+Alberta,employment,2018-03-01,67.3
+Alberta,employment,2018-04-01,66.7
+Alberta,employment,2018-05-01,67.0
+Alberta,employment,2018-06-01,66.9
+Alberta,employment,2018-07-01,67.0
+Alberta,employment,2018-08-01,67.3
+Alberta,employment,2018-09-01,67.3
+Alberta,employment,2018-10-01,67.2
+Alberta,employment,2018-11-01,67.8
+Alberta,employment,2018-12-01,67.1
+Alberta,employment,2019-01-01,66.9
+Alberta,employment,2019-02-01,66.8
+Alberta,employment,2019-03-01,66.5
+Alberta,employment,2019-04-01,67.3
+Alberta,employment,2019-05-01,67.0
+Alberta,employment,2019-06-01,67.1
+Alberta,employment,2019-07-01,67.0
+Alberta,employment,2019-08-01,66.5
+Alberta,employment,2019-09-01,66.7
+Alberta,employment,2019-10-01,66.7
+Alberta,employment,2019-11-01,66.4
+Alberta,employment,2019-12-01,66.4
+Alberta,employment,2020-01-01,65.7
+Alberta,employment,2020-02-01,65.8
+Alberta,employment,2020-03-01,62.1
+Alberta,employment,2020-04-01,55.5
+Alberta,employment,2020-05-01,55.9
+Alberta,employment,2020-06-01,58.8
+Alberta,employment,2020-07-01,60.5
+Alberta,employment,2020-08-01,60.7
+Alberta,employment,2020-09-01,61.8
+Alberta,employment,2020-10-01,62.2
+Alberta,employment,2020-11-01,62.1
+Alberta,employment,2020-12-01,61.8
+Alberta,employment,2021-01-01,62.2
+Alberta,employment,2021-02-01,62.7
+Alberta,employment,2021-03-01,63.7
+Alberta,employment,2021-04-01,63.2
+Alberta,employment,2021-05-01,63.0
+Alberta,employment,2021-06-01,63.3
+Alberta,employment,2021-07-01,63.4
+Alberta,employment,2021-08-01,63.9
+Alberta,employment,2021-09-01,64.9
+Alberta,employment,2021-10-01,64.3
+Alberta,employment,2021-11-01,64.6
+Alberta,employment,2021-12-01,65.2
+Alberta,employment,2022-01-01,65.0
+Alberta,employment,2022-02-01,65.5
+Alberta,employment,2022-03-01,65.3
+Alberta,employment,2022-04-01,65.6
+Alberta,employment,2022-05-01,65.9
+Alberta,employment,2022-06-01,66.1
+Alberta,employment,2022-07-01,65.8
+Alberta,employment,2022-08-01,65.6
+Alberta,employment,2022-09-01,65.7
+Alberta,employment,2022-10-01,65.5
+Alberta,employment,2022-11-01,65.5
+Alberta,employment,2022-12-01,65.7
+Alberta,employment,2023-01-01,65.8
+Alberta,employment,2023-02-01,65.6
+Alberta,employment,2023-03-01,65.8
+Alberta,employment,2023-04-01,65.6
+Alberta,employment,2023-05-01,65.6
+Alberta,employment,2023-06-01,65.4
+Alberta,employment,2023-07-01,65.6
+Alberta,employment,2023-08-01,65.6
+Alberta,employment,2023-09-01,65.1
+Alberta,employment,2023-10-01,65.4
+Alberta,employment,2023-11-01,65.3
+Alberta,employment,2023-12-01,65.1
+Alberta,employment,2024-01-01,65.0
+Alberta,employment,2024-02-01,65.2
+Alberta,employment,2024-03-01,65.0
+Alberta,employment,2024-04-01,64.9
+Alberta,employment,2024-05-01,64.3
+Alberta,employment,2024-06-01,64.3
+Alberta,employment,2024-07-01,64.1
+Alberta,employment,2024-08-01,64.0
+Alberta,employment,2024-09-01,63.6
+Alberta,employment,2024-10-01,63.5
+Alberta,employment,2024-11-01,63.8
+Alberta,employment,2024-12-01,64.4
+Alberta,employment,2025-01-01,64.1
+Alberta,employment,2025-02-01,63.9
+Alberta,employment,2025-03-01,63.5
+Alberta,employment,2025-04-01,63.7
+Alberta,employment,2025-05-01,63.5
+Alberta,employment,2025-06-01,64.1
+Alberta,employment,2025-07-01,63.5
+Alberta,employment,2025-08-01,63.2
+Alberta,employment,2025-09-01,64.0
+Alberta,employment,2025-10-01,64.1
+Alberta,employment,2025-11-01,64.7
+Alberta,employment,2025-12-01,64.2
+Alberta,employment,2026-01-01,64.5
+Alberta,employment,2026-02-01,64.4
+Alberta,employment,2026-03-01,64.4
+Alberta,employment,2026-04-01,64.4
+Alberta,employment,2026-05-01,64.6
+Alberta,employment,2026-06-01,64.6
+Alberta,employment,2026-07-01,64.3
+Alberta,employment,2026-08-01,64.0
+Alberta,employment,2026-09-01,64.5
+Alberta,employment,2026-10-01,63.8
+Alberta,employment,2026-11-01,63.8
+British Columbia,unemployment,2016-12-01,6.2
+British Columbia,unemployment,2017-01-01,5.6
+British Columbia,unemployment,2017-02-01,5.4
+British Columbia,unemployment,2017-03-01,5.6
+British Columbia,unemployment,2017-04-01,5.4
+British Columbia,unemployment,2017-05-01,5.4
+British Columbia,unemployment,2017-06-01,5.2
+British Columbia,unemployment,2017-07-01,5.0
+British Columbia,unemployment,2017-08-01,5.2
+British Columbia,unemployment,2017-09-01,5.3
+British Columbia,unemployment,2017-10-01,5.5
+British Columbia,unemployment,2017-11-01,5.1
+British Columbia,unemployment,2017-12-01,4.9
+British Columbia,unemployment,2018-01-01,4.9
+British Columbia,unemployment,2018-02-01,5.0
+British Columbia,unemployment,2018-03-01,4.9
+British Columbia,unemployment,2018-04-01,5.0
+British Columbia,unemployment,2018-05-01,4.8
+British Columbia,unemployment,2018-06-01,4.9
+British Columbia,unemployment,2018-07-01,4.6
+British Columbia,unemployment,2018-08-01,4.7
+British Columbia,unemployment,2018-09-01,4.1
+British Columbia,unemployment,2018-10-01,4.2
+British Columbia,unemployment,2018-11-01,4.7
+British Columbia,unemployment,2018-12-01,4.5
+British Columbia,unemployment,2019-01-01,4.7
+British Columbia,unemployment,2019-02-01,4.6
+British Columbia,unemployment,2019-03-01,4.8
+British Columbia,unemployment,2019-04-01,4.7
+British Columbia,unemployment,2019-05-01,4.6
+British Columbia,unemployment,2019-06-01,4.8
+British Columbia,unemployment,2019-07-01,4.7
+British Columbia,unemployment,2019-08-01,5.0
+British Columbia,unemployment,2019-09-01,5.0
+British Columbia,unemployment,2019-10-01,4.9
+British Columbia,unemployment,2019-11-01,5.2
+British Columbia,unemployment,2019-12-01,4.9
+British Columbia,unemployment,2020-01-01,4.7
+British Columbia,unemployment,2020-02-01,5.4
+British Columbia,unemployment,2020-03-01,7.9
+British Columbia,unemployment,2020-04-01,11.9
+British Columbia,unemployment,2020-05-01,14.0
+British Columbia,unemployment,2020-06-01,12.8
+British Columbia,unemployment,2020-07-01,10.8
+British Columbia,unemployment,2020-08-01,10.5
+British Columbia,unemployment,2020-09-01,8.7
+British Columbia,unemployment,2020-10-01,8.2
+British Columbia,unemployment,2020-11-01,7.8
+British Columbia,unemployment,2020-12-01,7.6
+British Columbia,unemployment,2021-01-01,7.6
+British Columbia,unemployment,2021-02-01,7.3
+British Columbia,unemployment,2021-03-01,7.2
+British Columbia,unemployment,2021-04-01,7.0
+British Columbia,unemployment,2021-05-01,7.1
+British Columbia,unemployment,2021-06-01,6.6
+British Columbia,unemployment,2021-07-01,6.4
+British Columbia,unemployment,2021-08-01,6.5
+British Columbia,unemployment,2021-09-01,6.2
+British Columbia,unemployment,2021-10-01,5.6
+British Columbia,unemployment,2021-11-01,5.5
+British Columbia,unemployment,2021-12-01,5.3
+British Columbia,unemployment,2022-01-01,5.1
+British Columbia,unemployment,2022-02-01,4.8
+British Columbia,unemployment,2022-03-01,5.1
+British Columbia,unemployment,2022-04-01,4.9
+British Columbia,unemployment,2022-05-01,4.5
+British Columbia,unemployment,2022-06-01,4.6
+British Columbia,unemployment,2022-07-01,4.6
+British Columbia,unemployment,2022-08-01,4.6
+British Columbia,unemployment,2022-09-01,4.4
+British Columbia,unemployment,2022-10-01,4.6
+British Columbia,unemployment,2022-11-01,4.4
+British Columbia,unemployment,2022-12-01,4.2
+British Columbia,unemployment,2023-01-01,4.5
+British Columbia,unemployment,2023-02-01,5.3
+British Columbia,unemployment,2023-03-01,4.6
+British Columbia,unemployment,2023-04-01,5.1
+British Columbia,unemployment,2023-05-01,5.0
+British Columbia,unemployment,2023-06-01,5.5
+British Columbia,unemployment,2023-07-01,5.5
+British Columbia,unemployment,2023-08-01,5.2
+British Columbia,unemployment,2023-09-01,5.4
+British Columbia,unemployment,2023-10-01,5.3
+British Columbia,unemployment,2023-11-01,5.4
+British Columbia,unemployment,2023-12-01,5.6
+British Columbia,unemployment,2024-01-01,5.3
+British Columbia,unemployment,2024-02-01,5.2
+British Columbia,unemployment,2024-03-01,5.6
+British Columbia,unemployment,2024-04-01,5.1
+British Columbia,unemployment,2024-05-01,5.5
+British Columbia,unemployment,2024-06-01,5.4
+British Columbia,unemployment,2024-07-01,5.7
+British Columbia,unemployment,2024-08-01,5.7
+British Columbia,unemployment,2024-09-01,5.9
+British Columbia,unemployment,2024-10-01,5.7
+British Columbia,unemployment,2024-11-01,5.9
+British Columbia,unemployment,2024-12-01,6.0
+British Columbia,unemployment,2025-01-01,6.0
+British Columbia,unemployment,2025-02-01,6.0
+British Columbia,unemployment,2025-03-01,6.1
+British Columbia,unemployment,2025-04-01,6.2
+British Columbia,unemployment,2025-05-01,6.5
+British Columbia,unemployment,2025-06-01,5.7
+British Columbia,unemployment,2025-07-01,6.0
+British Columbia,unemployment,2025-08-01,6.3
+British Columbia,unemployment,2025-09-01,6.4
+British Columbia,unemployment,2025-10-01,6.6
+British Columbia,unemployment,2025-11-01,6.4
+British Columbia,unemployment,2025-12-01,6.3
+British Columbia,unemployment,2026-01-01,6.1
+British Columbia,unemployment,2026-02-01,6.1
+British Columbia,unemployment,2026-03-01,6.7
+British Columbia,unemployment,2026-04-01,6.8
+British Columbia,unemployment,2026-05-01,6.8
+British Columbia,unemployment,2026-06-01,6.5
+British Columbia,unemployment,2026-07-01,6.2
+British Columbia,unemployment,2026-08-01,6.5
+British Columbia,unemployment,2026-09-01,6.4
+British Columbia,unemployment,2026-10-01,6.3
+British Columbia,unemployment,2026-11-01,5.9
+British Columbia,participation,2016-12-01,65.6
+British Columbia,participation,2017-01-01,65.7
+British Columbia,participation,2017-02-01,65.7
+British Columbia,participation,2017-03-01,66.1
+British Columbia,participation,2017-04-01,66.2
+British Columbia,participation,2017-05-01,66.5
+British Columbia,participation,2017-06-01,66.6
+British Columbia,participation,2017-07-01,66.2
+British Columbia,participation,2017-08-01,66.5
+British Columbia,participation,2017-09-01,65.8
+British Columbia,participation,2017-10-01,65.7
+British Columbia,participation,2017-11-01,66.1
+British Columbia,participation,2017-12-01,66.1
+British Columbia,participation,2018-01-01,65.8
+British Columbia,participation,2018-02-01,65.8
+British Columbia,participation,2018-03-01,65.5
+British Columbia,participation,2018-04-01,65.7
+British Columbia,participation,2018-05-01,65.0
+British Columbia,participation,2018-06-01,65.3
+British Columbia,participation,2018-07-01,65.5
+British Columbia,participation,2018-08-01,65.9
+British Columbia,participation,2018-09-01,65.9
+British Columbia,participation,2018-10-01,65.7
+British Columbia,participation,2018-11-01,66.2
+British Columbia,participation,2018-12-01,66.3
+British Columbia,participation,2019-01-01,66.7
+British Columbia,participation,2019-02-01,66.7
+British Columbia,participation,2019-03-01,66.7
+British Columbia,participation,2019-04-01,66.7
+British Columbia,participation,2019-05-01,66.9
+British Columbia,participation,2019-06-01,66.9
+British Columbia,participation,2019-07-01,66.5
+British Columbia,participation,2019-08-01,66.5
+British Columbia,participation,2019-09-01,66.0
+British Columbia,participation,2019-10-01,66.3
+British Columbia,participation,2019-11-01,66.1
+British Columbia,participation,2019-12-01,65.9
+British Columbia,participation,2020-01-01,65.7
+British Columbia,participation,2020-02-01,66.0
+British Columbia,participation,2020-03-01,63.2
+British Columbia,participation,2020-04-01,59.3
+British Columbia,participation,2020-05-01,62.1
+British Columbia,participation,2020-06-01,64.5
+British Columbia,participation,2020-07-01,64.9
+British Columbia,participation,2020-08-01,65.1
+British Columbia,participation,2020-09-01,65.5
+British Columbia,participation,2020-10-01,65.9
+British Columbia,participation,2020-11-01,66.0
+British Columbia,participation,2020-12-01,65.9
+British Columbia,participation,2021-01-01,66.2
+British Columbia,participation,2021-02-01,66.2
+British Columbia,participation,2021-03-01,66.6
+British Columbia,participation,2021-04-01,65.6
+British Columbia,participation,2021-05-01,65.7
+British Columbia,participation,2021-06-01,66.1
+British Columbia,participation,2021-07-01,66.1
+British Columbia,participation,2021-08-01,66.1
+British Columbia,participation,2021-09-01,66.0
+British Columbia,participation,2021-10-01,65.4
+British Columbia,participation,2021-11-01,65.7
+British Columbia,participation,2021-12-01,65.2
+British Columbia,participation,2022-01-01,65.3
+British Columbia,participation,2022-02-01,65.5
+British Columbia,participation,2022-03-01,65.6
+British Columbia,participation,2022-04-01,65.6
+British Columbia,participation,2022-05-01,65.5
+British Columbia,participation,2022-06-01,65.4
+British Columbia,participation,2022-07-01,65.6
+British Columbia,participation,2022-08-01,65.5
+British Columbia,participation,2022-09-01,65.7
+British Columbia,participation,2022-10-01,65.7
+British Columbia,participation,2022-11-01,65.4
+British Columbia,participation,2022-12-01,65.4
+British Columbia,participation,2023-01-01,65.6
+British Columbia,participation,2023-02-01,66.1
+British Columbia,participation,2023-03-01,65.4
+British Columbia,participation,2023-04-01,65.5
+British Columbia,participation,2023-05-01,65.6
+British Columbia,participation,2023-06-01,65.7
+British Columbia,participation,2023-07-01,65.5
+British Columbia,participation,2023-08-01,65.6
+British Columbia,participation,2023-09-01,66.0
+British Columbia,participation,2023-10-01,65.9
+British Columbia,participation,2023-11-01,66.0
+British Columbia,participation,2023-12-01,66.3
+British Columbia,participation,2024-01-01,65.9
+British Columbia,participation,2024-02-01,65.7
+British Columbia,participation,2024-03-01,65.9
+British Columbia,participation,2024-04-01,65.7
+British Columbia,participation,2024-05-01,65.6
+British Columbia,participation,2024-06-01,65.2
+British Columbia,participation,2024-07-01,65.2
+British Columbia,participation,2024-08-01,65.0
+British Columbia,participation,2024-09-01,64.6
+British Columbia,participation,2024-10-01,64.6
+British Columbia,participation,2024-11-01,64.7
+British Columbia,participation,2024-12-01,64.8
+British Columbia,participation,2025-01-01,65.2
+British Columbia,participation,2025-02-01,65.0
+British Columbia,participation,2025-03-01,65.0
+British Columbia,participation,2025-04-01,65.1
+British Columbia,participation,2025-05-01,65.5
+British Columbia,participation,2025-06-01,64.9
+British Columbia,participation,2025-07-01,64.8
+British Columbia,participation,2025-08-01,64.7
+British Columbia,participation,2025-09-01,64.9
+British Columbia,participation,2025-10-01,65.0
+British Columbia,participation,2025-11-01,65.0
+British Columbia,participation,2025-12-01,64.9
+British Columbia,participation,2026-01-01,64.8
+British Columbia,participation,2026-02-01,64.4
+British Columbia,participation,2026-03-01,64.4
+British Columbia,participation,2026-04-01,64.4
+British Columbia,participation,2026-05-01,64.9
+British Columbia,participation,2026-06-01,64.9
+British Columbia,participation,2026-07-01,65.1
+British Columbia,participation,2026-08-01,65.1
+British Columbia,participation,2026-09-01,64.6
+British Columbia,participation,2026-10-01,64.7
+British Columbia,participation,2026-11-01,64.7
+British Columbia,employment,2016-12-01,61.5
+British Columbia,employment,2017-01-01,62.0
+British Columbia,employment,2017-02-01,62.2
+British Columbia,employment,2017-03-01,62.4
+British Columbia,employment,2017-04-01,62.6
+British Columbia,employment,2017-05-01,62.9
+British Columbia,employment,2017-06-01,63.2
+British Columbia,employment,2017-07-01,62.9
+British Columbia,employment,2017-08-01,63.0
+British Columbia,employment,2017-09-01,62.3
+British Columbia,employment,2017-10-01,62.1
+British Columbia,employment,2017-11-01,62.7
+British Columbia,employment,2017-12-01,62.9
+British Columbia,employment,2018-01-01,62.5
+British Columbia,employment,2018-02-01,62.5
+British Columbia,employment,2018-03-01,62.3
+British Columbia,employment,2018-04-01,62.4
+British Columbia,employment,2018-05-01,61.9
+British Columbia,employment,2018-06-01,62.1
+British Columbia,employment,2018-07-01,62.5
+British Columbia,employment,2018-08-01,62.8
+British Columbia,employment,2018-09-01,63.2
+British Columbia,employment,2018-10-01,62.9
+British Columbia,employment,2018-11-01,63.1
+British Columbia,employment,2018-12-01,63.3
+British Columbia,employment,2019-01-01,63.5
+British Columbia,employment,2019-02-01,63.7
+British Columbia,employment,2019-03-01,63.5
+British Columbia,employment,2019-04-01,63.5
+British Columbia,employment,2019-05-01,63.9
+British Columbia,employment,2019-06-01,63.7
+British Columbia,employment,2019-07-01,63.3
+British Columbia,employment,2019-08-01,63.2
+British Columbia,employment,2019-09-01,62.7
+British Columbia,employment,2019-10-01,63.1
+British Columbia,employment,2019-11-01,62.6
+British Columbia,employment,2019-12-01,62.7
+British Columbia,employment,2020-01-01,62.6
+British Columbia,employment,2020-02-01,62.4
+British Columbia,employment,2020-03-01,58.2
+British Columbia,employment,2020-04-01,52.2
+British Columbia,employment,2020-05-01,53.4
+British Columbia,employment,2020-06-01,56.3
+British Columbia,employment,2020-07-01,57.9
+British Columbia,employment,2020-08-01,58.2
+British Columbia,employment,2020-09-01,59.8
+British Columbia,employment,2020-10-01,60.5
+British Columbia,employment,2020-11-01,60.9
+British Columbia,employment,2020-12-01,60.8
+British Columbia,employment,2021-01-01,61.1
+British Columbia,employment,2021-02-01,61.4
+British Columbia,employment,2021-03-01,61.8
+British Columbia,employment,2021-04-01,60.9
+British Columbia,employment,2021-05-01,61.0
+British Columbia,employment,2021-06-01,61.7
+British Columbia,employment,2021-07-01,61.9
+British Columbia,employment,2021-08-01,61.8
+British Columbia,employment,2021-09-01,61.9
+British Columbia,employment,2021-10-01,61.7
+British Columbia,employment,2021-11-01,62.1
+British Columbia,employment,2021-12-01,61.8
+British Columbia,employment,2022-01-01,61.9
+British Columbia,employment,2022-02-01,62.4
+British Columbia,employment,2022-03-01,62.2
+British Columbia,employment,2022-04-01,62.4
+British Columbia,employment,2022-05-01,62.5
+British Columbia,employment,2022-06-01,62.4
+British Columbia,employment,2022-07-01,62.6
+British Columbia,employment,2022-08-01,62.4
+British Columbia,employment,2022-09-01,62.8
+British Columbia,employment,2022-10-01,62.6
+British Columbia,employment,2022-11-01,62.6
+British Columbia,employment,2022-12-01,62.7
+British Columbia,employment,2023-01-01,62.6
+British Columbia,employment,2023-02-01,62.6
+British Columbia,employment,2023-03-01,62.4
+British Columbia,employment,2023-04-01,62.2
+British Columbia,employment,2023-05-01,62.3
+British Columbia,employment,2023-06-01,62.1
+British Columbia,employment,2023-07-01,61.9
+British Columbia,employment,2023-08-01,62.2
+British Columbia,employment,2023-09-01,62.5
+British Columbia,employment,2023-10-01,62.4
+British Columbia,employment,2023-11-01,62.4
+British Columbia,employment,2023-12-01,62.6
+British Columbia,employment,2024-01-01,62.4
+British Columbia,employment,2024-02-01,62.3
+British Columbia,employment,2024-03-01,62.3
+British Columbia,employment,2024-04-01,62.3
+British Columbia,employment,2024-05-01,62.0
+British Columbia,employment,2024-06-01,61.7
+British Columbia,employment,2024-07-01,61.5
+British Columbia,employment,2024-08-01,61.3
+British Columbia,employment,2024-09-01,60.8
+British Columbia,employment,2024-10-01,60.9
+British Columbia,employment,2024-11-01,60.9
+British Columbia,employment,2024-12-01,61.0
+British Columbia,employment,2025-01-01,61.3
+British Columbia,employment,2025-02-01,61.1
+British Columbia,employment,2025-03-01,61.1
+British Columbia,employment,2025-04-01,61.1
+British Columbia,employment,2025-05-01,61.2
+British Columbia,employment,2025-06-01,61.2
+British Columbia,employment,2025-07-01,61.0
+British Columbia,employment,2025-08-01,60.6
+British Columbia,employment,2025-09-01,60.7
+British Columbia,employment,2025-10-01,60.6
+British Columbia,employment,2025-11-01,60.8
+British Columbia,employment,2025-12-01,60.7
+British Columbia,employment,2026-01-01,60.9
+British Columbia,employment,2026-02-01,60.5
+British Columbia,employment,2026-03-01,60.1
+British Columbia,employment,2026-04-01,60.0
+British Columbia,employment,2026-05-01,60.5
+British Columbia,employment,2026-06-01,60.7
+British Columbia,employment,2026-07-01,61.1
+British Columbia,employment,2026-08-01,60.9
+British Columbia,employment,2026-09-01,60.5
+British Columbia,employment,2026-10-01,60.7
+British Columbia,employment,2026-11-01,60.9

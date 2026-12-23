@@ -7,6 +7,8 @@ pub enum VceMode {
     Ols,
     Oim,
     Robust,
+    Hc2,
+    Hc3,
     Cluster(String),
 }
 
@@ -408,6 +410,14 @@ impl FittedRegression {
                 map.insert("vce".to_string(), Cell::String("robust".to_string()));
                 map.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
             }
+            VceMode::Hc2 => {
+                map.insert("vce".to_string(), Cell::String("hc2".to_string()));
+                map.insert("vcetype".to_string(), Cell::String("Robust HC2".to_string()));
+            }
+            VceMode::Hc3 => {
+                map.insert("vce".to_string(), Cell::String("hc3".to_string()));
+                map.insert("vcetype".to_string(), Cell::String("Robust HC3".to_string()));
+            }
             VceMode::Cluster(cvar) => {
                 map.insert("vce".to_string(), Cell::String("cluster".to_string()));
                 map.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
@@ -644,6 +654,37 @@ pub fn fit_ols(
             }
             let bread = compute_xtx_inv(&r_mat, p);
             let vcov = sandwich_matrix(&bread, &meat, scale);
+            let ses = diag_sqrt(&vcov);
+            (vcov, ses, None)
+        }
+        VceMode::Hc2 | VceMode::Hc3 => {
+            let is_hc3 = matches!(effective_vce, VceMode::Hc3);
+            let bread = compute_xtx_inv(&r_mat, p);
+            let mut meat = vec![vec![0.0; p]; p];
+            for i in 0..n_rows {
+                let mut h_i = 0.0;
+                for j in 0..p {
+                    let mut bj = 0.0;
+                    for k in 0..p {
+                        bj += bread[j][k] * a[i][k];
+                    }
+                    h_i += a[i][j] * bj;
+                }
+                h_i *= norm_w[i];
+                let denom = (1.0 - h_i).max(1e-12);
+                let we = norm_w[i] * resids[i];
+                let factor = if is_hc3 {
+                    (we * we) / (denom * denom)
+                } else {
+                    (we * we) / denom
+                };
+                for j in 0..p {
+                    for k in 0..p {
+                        meat[j][k] += factor * a[i][j] * a[i][k];
+                    }
+                }
+            }
+            let vcov = sandwich_matrix(&bread, &meat, 1.0);
             let ses = diag_sqrt(&vcov);
             (vcov, ses, None)
         }
@@ -961,7 +1002,7 @@ pub fn fit_xtreg_re(
             let xtx_inv = compute_xtx_inv(&r_mat, p);
             (scale_matrix(&xtx_inv, s2_gls), None)
         }
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let scale = (n as f64) / (n.saturating_sub(rank).max(1) as f64);
             let mut meat = vec![vec![0.0; p]; p];
             for i in 0..n {
@@ -1493,7 +1534,7 @@ pub fn fit_melogit(
         .map_err(|_| "melogit: singular Hessian at optimum".to_string())?;
     let (_, _, group_scores) = eval_ll_grad(&theta);
     let vcov_full = match &vce {
-        VceMode::Robust | VceMode::Cluster(_) => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 | VceMode::Cluster(_) => {
             let mut meat = vec![vec![0.0; n_par]; n_par];
             for sc in &group_scores {
                 for i in 0..n_par {
@@ -2419,7 +2460,7 @@ fn fit_areg_inner(
             let xtx_inv = compute_xtx_inv(&r_mat, k);
             (scale_matrix(&xtx_inv, rmse * rmse), None)
         }
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let scale = (n as f64) / (df_r_ols as f64);
             let mut meat = vec![vec![0.0; k]; k];
             for i in 0..n {
@@ -2850,7 +2891,7 @@ pub fn fit_binary_mle(
 
     let (vcov, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread, None),
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let scale = (n as f64) / ((n - 1) as f64);
             let mut meat = vec![vec![0.0; p]; p];
             for i in 0..n {
@@ -3993,7 +4034,7 @@ pub fn fit_ivregress_2sls(
             let s2 = rmse * rmse;
             (scale_matrix(&bread, s2), None, if small { df_r_ols } else { 0 })
         }
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let scale = if small && df_r_ols > 0 {
                 (n as f64) / (df_r_ols as f64)
             } else {
@@ -4783,7 +4824,7 @@ pub fn fit_poisson_mle(
 
     let (vcov, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread, None),
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let scale = (n as f64) / ((n - 1) as f64);
             let mut meat = vec![vec![0.0; p]; p];
             for i in 0..n {
@@ -5225,7 +5266,7 @@ pub fn fit_ologit_mle(
 
     let (vcov_sub, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread_sub, None),
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let scale = (n as f64) / ((n - 1) as f64);
             let mut meat = vec![vec![0.0; d_act]; d_act];
             for s in &obs_scores {
@@ -5694,7 +5735,7 @@ pub fn fit_mlogit_mle(
 
     let (vcov_sub, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread_sub, None),
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let scale = (n as f64) / ((n - 1) as f64);
             let mut meat = vec![vec![0.0; d_act]; d_act];
             for s in &obs_scores {
@@ -6202,7 +6243,7 @@ pub fn fit_nbreg_mle(
 
     let (vcov_sub, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread_sub, None),
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let scale = (n as f64) / ((n - 1) as f64);
             let mut meat = vec![vec![0.0; d_act]; d_act];
             for s in &obs_scores {
@@ -6552,7 +6593,7 @@ pub fn fit_tobit_mle(
 
     let (vcov_sub, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread_sub, None),
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let scale = (n as f64) / ((n - 1) as f64);
             let mut meat = vec![vec![0.0; d_act]; d_act];
             for s in &obs_scores {
@@ -7038,7 +7079,7 @@ pub fn fit_heckman(
 
     let (vcov, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread, None),
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let scale = (n as f64) / ((n - 1) as f64);
             let mut meat = vec![vec![0.0; d_mle]; d_mle];
             for s in &obs_scores {
@@ -7412,7 +7453,7 @@ pub fn fit_stcox(
 
     let (vcov, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread, None),
-        VceMode::Robust | VceMode::Cluster(_) => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 | VceMode::Cluster(_) => {
             let ex: Vec<f64> = (0..n)
                 .map(|i| {
                     x[i].iter()
@@ -8132,7 +8173,7 @@ pub fn fit_oprobit_mle(
 
     let (vcov_sub, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread_sub, None),
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let scale = (n as f64) / ((n - 1) as f64);
             let mut meat = vec![vec![0.0; d_act]; d_act];
             for s in &obs_scores {
@@ -8361,7 +8402,7 @@ pub fn fit_glm_gamma_log(
             }
             (v, None)
         }
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let scale = (n as f64) / ((n - 1) as f64);
             let mut meat = vec![vec![0.0; p]; p];
             for i in 0..n {
@@ -8776,7 +8817,7 @@ pub fn fit_clogit(
 
     let (vcov_act, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread.clone(), None),
-        VceMode::Robust | VceMode::Cluster(_) => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 | VceMode::Cluster(_) => {
             let mut cscores: HashMap<String, Vec<f64>> = HashMap::new();
             for (gi, g) in kept_groups.iter().enumerate() {
                 let sc = cscores
@@ -9297,7 +9338,7 @@ pub fn fit_xtpoisson_fe(
     };
     let vcov_act = match &vce {
         VceMode::Ols | VceMode::Oim => bread.clone(),
-        VceMode::Robust | VceMode::Cluster(_) => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 | VceMode::Cluster(_) => {
             let m = kept_groups.len();
             let mut meat = vec![vec![0.0; p]; p];
             for sc in &group_scores {
@@ -9954,7 +9995,7 @@ pub fn fit_prais(
     let dw = dw_stat(&e_tr);
 
     let vcov = match vce {
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let mut meat = vec![vec![0.0; k]; k];
             for i in 0..n_eff {
                 let ei2 = e_tr[i] * e_tr[i];
@@ -10635,7 +10676,7 @@ pub fn fit_zip_mle(
         .map_err(|_| "zip: singular information matrix".to_string())?;
     let (vcov, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread, None),
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let mut meat = vec![vec![0.0; k_total]; k_total];
             for sc in &obs_scores {
                 for a in 0..k_total {
@@ -11012,7 +11053,7 @@ pub fn fit_truncreg_mle(
         .map_err(|_| "truncreg: singular information matrix".to_string())?;
     let (vcov, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread, None),
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let mut meat = vec![vec![0.0; k_total]; k_total];
             for sc in &obs_scores {
                 for a in 0..k_total {
@@ -11441,7 +11482,7 @@ pub fn fit_zinb_mle(
         .map_err(|_| "zinb: singular information matrix".to_string())?;
     let (vcov, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread, None),
-        VceMode::Robust => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
             let mut meat = vec![vec![0.0; k_total]; k_total];
             for sc in &obs_scores {
                 for a in 0..k_total {
@@ -12651,7 +12692,7 @@ pub fn fit_mepoisson(
         .map_err(|_| "mepoisson: singular Hessian at optimum".to_string())?;
     let (_, _, group_scores) = eval_ll_grad(&theta);
     let vcov_full = match &vce {
-        VceMode::Robust | VceMode::Cluster(_) => {
+        VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 | VceMode::Cluster(_) => {
             let mut meat = vec![vec![0.0; n_par]; n_par];
             for sc in &group_scores {
                 for i in 0..n_par {

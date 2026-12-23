@@ -1667,8 +1667,9 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "display" | "di" => {
+                let rendered = self.format_display(rest)?;
                 if !quiet {
-                    println!("{}", render_smcl(&self.format_display(rest)));
+                    println!("{}", render_smcl(&rendered));
                 }
                 Ok(Flow::Normal)
             }
@@ -1973,7 +1974,7 @@ impl Interpreter {
         let trimmed = expr.trim();
         let (func, rest) = split_word(trimmed);
         match func.to_ascii_lowercase().as_str() {
-            "di" | "dis" | "disp" | "display" => Ok(self.format_display(rest.trim())),
+            "di" | "dis" | "disp" | "display" => self.format_display(rest.trim()),
             "env" => {
                 let var_name = strip_quotes(rest.trim());
                 Ok(std::env::var(var_name).unwrap_or_default())
@@ -3949,21 +3950,25 @@ impl Interpreter {
         Ok(requested)
     }
 
-    fn format_display(&self, rest: &str) -> String {
+    fn format_display(&self, rest: &str) -> Result<String, String> {
         let trimmed = rest.trim();
         if trimmed.is_empty() {
-            return String::new();
+            return Ok(String::new());
         }
         let env = self.scalar_env();
         // Handle leading Stata numeric/string format directive: e.g. `%9.3f 2.0` or `%9.0g 1.234`
         let (first_tok, after_fmt) = split_word(trimmed);
         if first_tok.starts_with('%') && !after_fmt.trim().is_empty() {
-            if let Ok(cell) = evaluate(after_fmt.trim(), &env) {
-                return format_cell_with_stata_fmt(&cell, first_tok);
+            match evaluate(after_fmt.trim(), &env) {
+                Ok(cell) => return Ok(format_cell_with_stata_fmt(&cell, first_tok)),
+                Err(msg) if msg.contains("is not supported") => return Err(msg),
+                Err(_) => {}
             }
         }
-        if let Ok(cell) = evaluate(trimmed, &env) {
-            return format_cell_for_display(&cell);
+        match evaluate(trimmed, &env) {
+            Ok(cell) => return Ok(format_cell_for_display(&cell)),
+            Err(msg) if msg.contains("is not supported") => return Err(msg),
+            Err(_) => {}
         }
 
         // Handle mixed string literals and expressions such as `display "result=" %9.3f 3 * 4`.
@@ -3983,22 +3988,37 @@ impl Interpreter {
         let mut output = String::new();
         let mut expr_buf = String::new();
         let mut in_string = false;
+        let mut paren_depth: usize = 0;
         let mut matched_any = false;
         for ch in trimmed.chars() {
-            if ch == '"' {
-                if in_string {
+            if in_string {
+                if ch == '"' {
                     in_string = false;
                 } else {
-                    if let Some(formatted) = eval_seg(&expr_buf) {
-                        output.push_str(&formatted);
-                    }
-                    expr_buf.clear();
-                    in_string = true;
-                    matched_any = true;
+                    output.push(ch);
                 }
-            } else if in_string {
-                output.push(ch);
+                continue;
+            }
+            if paren_depth > 0 {
+                expr_buf.push(ch);
+                if ch == '(' {
+                    paren_depth += 1;
+                } else if ch == ')' {
+                    paren_depth -= 1;
+                }
+                continue;
+            }
+            if ch == '"' {
+                if let Some(formatted) = eval_seg(&expr_buf) {
+                    output.push_str(&formatted);
+                }
+                expr_buf.clear();
+                in_string = true;
+                matched_any = true;
             } else {
+                if ch == '(' {
+                    paren_depth += 1;
+                }
                 expr_buf.push(ch);
             }
         }
@@ -4007,9 +4027,9 @@ impl Interpreter {
             matched_any = true;
         }
         if matched_any {
-            output
+            Ok(output)
         } else {
-            display_text(rest)
+            Ok(display_text(rest))
         }
     }
 
@@ -6955,6 +6975,8 @@ impl Interpreter {
                 match vtype.to_ascii_lowercase().as_str() {
                     "ols" => vce = VceMode::Ols,
                     "robust" | "r" | "hc1" => vce = VceMode::Robust,
+                    "hc2" => vce = VceMode::Hc2,
+                    "hc3" => vce = VceMode::Hc3,
                     "bootstrap" | "boot" | "bs" => {
                         boot_vce_opts = Some(vrest_clean.to_string());
                     }
@@ -7080,6 +7102,8 @@ impl Interpreter {
                 match vtype.to_ascii_lowercase().as_str() {
                     "ols" => vce = VceMode::Ols,
                     "robust" | "r" | "hc1" => vce = VceMode::Robust,
+                    "hc2" => vce = VceMode::Hc2,
+                    "hc3" => vce = VceMode::Hc3,
                     "cluster" | "cl" => {
                         let cvar = vrest.trim();
                         if cvar.is_empty() {
@@ -20901,6 +20925,9 @@ impl Interpreter {
 
     fn exec_export(&self, rest: &str, quiet: bool) -> Result<(), String> {
         let (subcmd, after_sub) = split_word(rest.trim());
+        if subcmd.eq_ignore_ascii_case("excel") {
+            return self.exec_export_excel(after_sub.trim(), quiet);
+        }
         if !subcmd.eq_ignore_ascii_case("delimited") {
             return Err(format!("export {subcmd} is not implemented"));
         }
@@ -22030,11 +22057,172 @@ impl Interpreter {
         }
         let content = lines.join("\n") + "\n";
         if let Some(path) = export_path {
-            fs::write(&path, &content)
-                .map_err(|err| format!("{}: {err}", path.display()))?;
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if ext == "xlsx" {
+                let mut wb = rust_xlsxwriter::Workbook::new();
+                let ws = wb.add_worksheet();
+                ws.write_string(0, 0, "Variable").map_err(|e| e.to_string())?;
+                ws.write_string(0, 1, "N").map_err(|e| e.to_string())?;
+                ws.write_string(0, 2, "Mean").map_err(|e| e.to_string())?;
+                ws.write_string(0, 3, "SD").map_err(|e| e.to_string())?;
+                let cols_re = expand_varlist_columns(dataset, varlist_str.trim())?;
+                for (r_idx, col) in cols_re.iter().enumerate() {
+                    let row_num = (r_idx + 1) as u32;
+                    let mut nums = Vec::new();
+                    for (r, &sel) in mask.iter().enumerate() {
+                        if sel {
+                            if let Some(v) = dataset.rows[r][*col].as_number() {
+                                nums.push(v);
+                            }
+                        }
+                    }
+                    let n = nums.len();
+                    ws.write_string(row_num, 0, &dataset.variables[*col].name)
+                        .map_err(|e| e.to_string())?;
+                    ws.write_number(row_num, 1, n as f64)
+                        .map_err(|e| e.to_string())?;
+                    if n > 0 {
+                        let mean = nums.iter().sum::<f64>() / n as f64;
+                        ws.write_number(row_num, 2, mean).map_err(|e| e.to_string())?;
+                        if n > 1 {
+                            let sd = (nums.iter().map(|x| (x - mean).powi(2)).sum::<f64>()
+                                / (n - 1) as f64)
+                                .sqrt();
+                            ws.write_number(row_num, 3, sd).map_err(|e| e.to_string())?;
+                        }
+                    }
+                }
+                wb.save(&path)
+                    .map_err(|err| format!("{}: {err}", path.display()))?;
+            } else if matches!(ext.as_str(), "docx" | "pdf" | "xls") {
+                return Err(format!(
+                    "dtable export format '.{ext}' is not supported (supported: .xlsx, .txt, .md, .tex, .csv, .html)"
+                ));
+            } else {
+                fs::write(&path, &content)
+                    .map_err(|err| format!("{}: {err}", path.display()))?;
+            }
         }
         if !quiet {
             print!("{content}");
+        }
+        Ok(())
+    }
+
+    fn exec_export_excel(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut replace = false;
+        let mut firstrow_vars = false;
+        let mut firstrow_labels = false;
+        let mut sheet_name: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "replace" {
+                replace = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["firstrow", "first"]) {
+                let ilow = inner.trim().to_ascii_lowercase();
+                if ilow.starts_with("varl") {
+                    firstrow_labels = true;
+                } else {
+                    firstrow_vars = true;
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["sheet"]) {
+                let (sname, _) = split_comma(&inner);
+                sheet_name = Some(strip_quotes(sname.trim()).to_string());
+            }
+        }
+        let (before_using, after_using) = main
+            .split_once(" using ")
+            .or_else(|| main.strip_prefix("using ").map(|r| ("", r)))
+            .unwrap_or(("", main.trim()));
+        let after_trim = after_using.trim();
+        let (raw_fname, trailing_qual) = if let Some(rest_q) = after_trim.strip_prefix('"') {
+            if let Some(end_q) = rest_q.find('"') {
+                (&rest_q[..end_q], rest_q[end_q + 1..].trim())
+            } else {
+                (strip_quotes(after_trim), "")
+            }
+        } else {
+            let (f, r) = split_word(after_trim);
+            (f, r.trim())
+        };
+        let combined_main = if trailing_qual.is_empty() {
+            before_using.trim().to_string()
+        } else {
+            format!("{} {}", before_using.trim(), trailing_qual)
+        };
+        let (varlist_str, qualifiers) = split_qualifiers(&combined_main)?;
+        let mut path = self.resolve_path(raw_fname)?;
+        if path.extension().is_none() {
+            path.set_extension("xlsx");
+        }
+        if path.exists() && !replace {
+            return Err(format!(
+                "file {} already exists; specify replace",
+                path.display()
+            ));
+        }
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let cols = if varlist_str.trim().is_empty() {
+            (0..ds.variables.len()).collect::<Vec<_>>()
+        } else {
+            expand_varlist_columns(ds, &varlist_str)?
+        };
+        let mask = self.selected_mask(ds, &qualifiers)?;
+
+        let mut wb = rust_xlsxwriter::Workbook::new();
+        let ws = wb.add_worksheet();
+        if let Some(ref sname) = sheet_name {
+            let _ = ws.set_name(sname);
+        }
+        let mut row_out: u32 = 0;
+        if firstrow_vars || firstrow_labels {
+            for (c_out, &c) in cols.iter().enumerate() {
+                let hdr = if firstrow_labels && !ds.variables[c].label.is_empty() {
+                    ds.variables[c].label.as_str()
+                } else {
+                    ds.variables[c].name.as_str()
+                };
+                ws.write_string(row_out, c_out as u16, hdr)
+                    .map_err(|e| e.to_string())?;
+            }
+            row_out += 1;
+        }
+        for (r, &sel) in mask.iter().enumerate() {
+            if !sel {
+                continue;
+            }
+            for (c_out, &c) in cols.iter().enumerate() {
+                match &ds.rows[r][c] {
+                    Cell::Number(v) if v.is_finite() => {
+                        ws.write_number(row_out, c_out as u16, *v)
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Cell::String(s) => {
+                        ws.write_string(row_out, c_out as u16, s)
+                            .map_err(|e| e.to_string())?;
+                    }
+                    _ => {}
+                }
+            }
+            row_out += 1;
+        }
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = fs::create_dir_all(parent);
+            }
+        }
+        wb.save(&path)
+            .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        if !quiet {
+            println!("file {} saved", path.display());
         }
         Ok(())
     }
@@ -22043,35 +22231,192 @@ impl Interpreter {
         let (_main, options) = split_comma(rest);
         let mut est_names: Vec<String> = Vec::new();
         let mut export_path: Option<PathBuf> = None;
+        let mut export_replace = false;
+        let mut mstats: Vec<String> = Vec::new();
+        let mut showstars = false;
+        let mut showstarsnote = false;
+        let mut title: Option<String> = None;
         for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["estimates", "estimate"]) {
+            let low = opt.to_ascii_lowercase();
+            if low == "showstars" {
+                showstars = true;
+            } else if low == "showstarsnote" {
+                showstarsnote = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["estimates", "estimate"]) {
                 est_names = split_names(&inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["mstat"]) {
+                mstats.push(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["title"]) {
+                title = Some(strip_quotes(inner.trim()).to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["export"]) {
-                let (raw_file, _) = split_comma(&inner);
+                let (raw_file, eopts) = split_comma(&inner);
+                export_replace = eopts.to_ascii_lowercase().contains("replace");
                 let cleaned = strip_quotes(raw_file.trim());
                 if !cleaned.is_empty() {
                     export_path = Some(self.resolve_path(cleaned)?);
                 }
             }
         }
-        let mut lines = Vec::new();
+        let mut regs = Vec::with_capacity(est_names.len());
         for name in &est_names {
             let reg = self
                 .stored_estimates
                 .get(name)
                 .ok_or_else(|| format!("etable: stored estimation '{name}' not found"))?;
+            regs.push((name.as_str(), reg));
+        }
+
+        // Collect union of parameter names across all models (keeping _cons last)
+        let mut all_params: Vec<String> = Vec::new();
+        let mut has_cons = false;
+        for &(_, reg) in &regs {
+            for pname in reg.param_names() {
+                if pname == "_cons" {
+                    has_cons = true;
+                } else if !all_params.contains(&pname) {
+                    all_params.push(pname);
+                }
+            }
+        }
+        if has_cons {
+            all_params.push("_cons".to_string());
+        }
+
+        let fmt_coef = |reg: &crate::regression::FittedRegression, idx: usize| -> String {
+            let b = reg.coefs[idx];
+            let se = reg.ses[idx];
+            let stars = if showstars && se > 0.0 && se.is_finite() {
+                let t = (b / se).abs();
+                let p = if reg.df_r > 0 {
+                    crate::regression::t_two_sided_p(t, reg.df_r as f64)
+                } else {
+                    2.0 * (1.0 - crate::regression::normal_cdf(t))
+                };
+                if p < 0.01 {
+                    "***"
+                } else if p < 0.05 {
+                    "**"
+                } else if p < 0.10 {
+                    "*"
+                } else {
+                    ""
+                }
+            } else {
+                ""
+            };
+            format!("{b:.4}{stars}")
+        };
+
+        let mut lines = Vec::new();
+        if let Some(ref t) = title {
+            lines.push(t.clone());
+        }
+        for &(name, reg) in &regs {
             lines.push(format!("=== {name} (N = {}) ===", reg.n_obs));
             for (idx, pname) in reg.param_names().iter().enumerate() {
                 lines.push(format!(
-                    "  {pname:<16} {:>10.4} ({:.4})",
-                    reg.coefs[idx], reg.ses[idx]
+                    "  {pname:<16} {:>10} ({:.4})",
+                    fmt_coef(reg, idx),
+                    reg.ses[idx]
                 ));
             }
         }
         let content = lines.join("\n") + "\n";
+
         if let Some(path) = export_path {
-            fs::write(&path, &content)
-                .map_err(|err| format!("{}: {err}", path.display()))?;
+            if path.exists() && !export_replace {
+                return Err(format!(
+                    "file {} already exists; specify replace",
+                    path.display()
+                ));
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if ext == "xlsx" {
+                let mut wb = rust_xlsxwriter::Workbook::new();
+                let ws = wb.add_worksheet();
+                let mut row_out: u32 = 0;
+                if let Some(ref t) = title {
+                    ws.write_string(row_out, 0, t).map_err(|e| e.to_string())?;
+                    row_out += 1;
+                }
+                for (c_idx, &(name, reg)) in regs.iter().enumerate() {
+                    let hdr = format!("{name} ({})", reg.depvar_name);
+                    ws.write_string(row_out, (c_idx + 1) as u16, &hdr)
+                        .map_err(|e| e.to_string())?;
+                }
+                row_out += 1;
+                for pname in &all_params {
+                    ws.write_string(row_out, 0, pname)
+                        .map_err(|e| e.to_string())?;
+                    for (c_idx, &(_, reg)) in regs.iter().enumerate() {
+                        let pnames = reg.param_names();
+                        if let Some(idx) = pnames.iter().position(|p| p == pname) {
+                            ws.write_string(row_out, (c_idx + 1) as u16, fmt_coef(reg, idx))
+                                .map_err(|e| e.to_string())?;
+                            ws.write_string(
+                                row_out + 1,
+                                (c_idx + 1) as u16,
+                                format!("({:.4})", reg.ses[idx]),
+                            )
+                            .map_err(|e| e.to_string())?;
+                        }
+                    }
+                    row_out += 2;
+                }
+                let eff_mstats: Vec<&str> = if mstats.is_empty() {
+                    vec!["N"]
+                } else {
+                    mstats.iter().map(String::as_str).collect()
+                };
+                for ms in eff_mstats {
+                    let label = match ms {
+                        "N" => "Number of observations",
+                        "r2" => "R-squared",
+                        "r2_a" => "Adjusted R-squared",
+                        other => other,
+                    };
+                    ws.write_string(row_out, 0, label)
+                        .map_err(|e| e.to_string())?;
+                    for (c_idx, &(_, reg)) in regs.iter().enumerate() {
+                        let val_opt = match ms {
+                            "N" => Some(reg.n_obs as f64),
+                            "r2" => Some(reg.r2),
+                            "r2_a" => Some(reg.r2_a),
+                            "rmse" => Some(reg.rmse),
+                            "F" => reg.f_stat,
+                            "ll" => reg.ll,
+                            _ => None,
+                        };
+                        if let Some(v) = val_opt {
+                            ws.write_number(row_out, (c_idx + 1) as u16, v)
+                                .map_err(|e| e.to_string())?;
+                        }
+                    }
+                    row_out += 1;
+                }
+                if showstarsnote {
+                    ws.write_string(row_out, 0, "*** p<.01, ** p<.05, * p<.1")
+                        .map_err(|e| e.to_string())?;
+                }
+                if let Some(parent) = path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                }
+                wb.save(&path)
+                    .map_err(|err| format!("{}: {err}", path.display()))?;
+            } else if matches!(ext.as_str(), "docx" | "pdf" | "xls") {
+                return Err(format!(
+                    "etable export format '.{ext}' is not supported (supported: .xlsx, .txt, .md, .tex, .csv, .html)"
+                ));
+            } else {
+                fs::write(&path, &content)
+                    .map_err(|err| format!("{}: {err}", path.display()))?;
+            }
         }
         if !quiet {
             print!("{content}");
