@@ -836,6 +836,10 @@ impl Interpreter {
                 self.exec_merge(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "joinby" => {
+                self.exec_joinby(rest)?;
+                Ok(Flow::Normal)
+            }
             "correlate" | "cor" | "corr" | "corre" | "correl" | "correla" | "correlat" => {
                 self.exec_correlate(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -893,9 +897,14 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "_ms_omit_info" => {
+                let k_omit = self
+                    .last_regression
+                    .as_ref()
+                    .map(|reg| reg.coefs.len().saturating_sub(reg.rank))
+                    .unwrap_or(0);
                 self.r_results.clear();
                 self.r_results
-                    .insert("k_omit".to_string(), Cell::Number(0.0));
+                    .insert("k_omit".to_string(), Cell::Number(k_omit as f64));
                 Ok(Flow::Normal)
             }
             "logit" => {
@@ -5606,6 +5615,244 @@ impl Interpreter {
             }
             println!("    -----------------------------------------");
         }
+        Ok(())
+    }
+
+    fn exec_joinby(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (keys_str, using_file_raw) = split_using_clause(main.trim())?;
+        let raw_path = strip_quotes(using_file_raw.trim());
+        if raw_path.is_empty() {
+            return Err("joinby requires a filename after 'using'".to_string());
+        }
+
+        let mut unmatched = "none".to_string();
+        let mut merge_var_name: Option<String> = None;
+        let mut update = false;
+        let mut replace_opt = false;
+        let mut nolabel = false;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["unmatched", "unm", "un"]) {
+                let u = inner.trim().to_ascii_lowercase();
+                if !matches!(u.as_str(), "none" | "both" | "master" | "using") {
+                    return Err(format!("joinby invalid unmatched() option: {inner}"));
+                }
+                unmatched = u;
+            } else if let Some(inner) = parse_paren_option(&opt, &["_merge"]) {
+                merge_var_name = Some(inner.trim().to_string());
+            } else if opt.eq_ignore_ascii_case("update") {
+                update = true;
+            } else if opt.eq_ignore_ascii_case("replace") {
+                replace_opt = true;
+            } else if opt.eq_ignore_ascii_case("nolabel") {
+                nolabel = true;
+            } else if opt.eq_ignore_ascii_case("nonotes") {
+                // accepted compatibility option
+            } else {
+                return Err(format!("joinby option is not implemented: {opt}"));
+            }
+        }
+        if replace_opt && !update {
+            return Err("joinby option replace requires update".to_string());
+        }
+        if unmatched != "none" && merge_var_name.is_none() {
+            merge_var_name = Some("_merge".to_string());
+        }
+
+        let mut using_path = self.resolve_path(raw_path)?;
+        if using_path.extension().is_none() {
+            using_path.set_extension("dta");
+        }
+        let using_ds = Dataset::from_dta(&using_path)?;
+
+        let master = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+
+        // Key variables: explicit varlist, or all common variables if omitted.
+        let key_names: Vec<String> = if keys_str.trim().is_empty() {
+            master
+                .variables
+                .iter()
+                .filter(|v| using_ds.variable_index(&v.name).is_some())
+                .map(|v| v.name.clone())
+                .collect()
+        } else {
+            let cols = expand_varlist_columns(master, &keys_str)?;
+            cols.into_iter()
+                .map(|c| master.variables[c].name.clone())
+                .collect()
+        };
+        if key_names.is_empty() {
+            return Err("joinby: no common variables found".to_string());
+        }
+
+        if let Some(ref mname) = merge_var_name {
+            if master.variable_index(mname).is_some() || using_ds.variable_index(mname).is_some() {
+                return Err(format!("variable '{mname}' already defined"));
+            }
+        }
+
+        let mut master_key_cols = Vec::with_capacity(key_names.len());
+        let mut using_key_cols = Vec::with_capacity(key_names.len());
+        for k in &key_names {
+            master_key_cols.push(master.column_index(k)?);
+            using_key_cols.push(using_ds.column_index(k)?);
+        }
+
+        let mut using_index: HashMap<Vec<KeyVal>, Vec<usize>> = HashMap::new();
+        for (row_idx, row) in using_ds.rows.iter().enumerate() {
+            let key: Vec<KeyVal> = using_key_cols
+                .iter()
+                .map(|&c| KeyVal::from_cell(&row[c]))
+                .collect();
+            using_index.entry(key).or_default().push(row_idx);
+        }
+
+        let mut new_variables = master.variables.clone();
+        let mut using_only_cols: Vec<usize> = Vec::new();
+        let mut overlap_cols: Vec<(usize, usize)> = Vec::new();
+        for (uidx, uvar) in using_ds.variables.iter().enumerate() {
+            if using_key_cols.contains(&uidx) {
+                continue;
+            }
+            if let Some(mcol) = master.variable_index(&uvar.name) {
+                overlap_cols.push((mcol, uidx));
+            } else {
+                using_only_cols.push(uidx);
+                new_variables.push(uvar.clone());
+            }
+        }
+        let has_merge_col = merge_var_name.is_some();
+        if let Some(ref mname) = merge_var_name {
+            new_variables.push(VariableMeta {
+                name: mname.clone(),
+                storage_type: VariableType::Byte,
+                format: default_format(VariableType::Byte).to_string(),
+                label: "Matching result from joinby".to_string(),
+                value_label: "_merge".to_string(),
+            });
+        }
+
+        let keep_master_unmatched = matches!(unmatched.as_str(), "both" | "master");
+        let keep_using_unmatched = matches!(unmatched.as_str(), "both" | "using");
+        let mut using_matched = vec![false; using_ds.row_count()];
+        let mut new_rows: Vec<Vec<Cell>> = Vec::new();
+
+        for mrow in &master.rows {
+            let key: Vec<KeyVal> = master_key_cols
+                .iter()
+                .map(|&c| KeyVal::from_cell(&mrow[c]))
+                .collect();
+            if let Some(uro_indices) = using_index.get(&key) {
+                for &uidx in uro_indices {
+                    using_matched[uidx] = true;
+                    let mut out_row = mrow.clone();
+                    let mut code: u8 = 3;
+                    if update {
+                        let mut had_update = false;
+                        let mut had_conflict = false;
+                        for &(mcol, ucol) in &overlap_cols {
+                            let mval = &out_row[mcol];
+                            let uval = &using_ds.rows[uidx][ucol];
+                            if uval.is_missing() {
+                                continue;
+                            }
+                            if mval.is_missing() {
+                                out_row[mcol] = uval.clone();
+                                had_update = true;
+                            } else if compare_cells(mval, uval) != std::cmp::Ordering::Equal {
+                                had_conflict = true;
+                                if replace_opt {
+                                    out_row[mcol] = uval.clone();
+                                }
+                            }
+                        }
+                        if had_conflict {
+                            code = 5;
+                        } else if had_update {
+                            code = 4;
+                        }
+                    }
+                    for &ucol in &using_only_cols {
+                        out_row.push(using_ds.rows[uidx][ucol].clone());
+                    }
+                    if has_merge_col {
+                        out_row.push(Cell::Number(code as f64));
+                    }
+                    new_rows.push(out_row);
+                }
+            } else if keep_master_unmatched {
+                let mut out_row = mrow.clone();
+                for &ucol in &using_only_cols {
+                    out_row.push(default_missing_cell(using_ds.variables[ucol].storage_type));
+                }
+                if has_merge_col {
+                    out_row.push(Cell::Number(1.0));
+                }
+                new_rows.push(out_row);
+            }
+        }
+
+        if keep_using_unmatched {
+            for (uidx, matched) in using_matched.iter().enumerate() {
+                if *matched {
+                    continue;
+                }
+                let mut out_row: Vec<Cell> = master
+                    .variables
+                    .iter()
+                    .map(|v| default_missing_cell(v.storage_type))
+                    .collect();
+                for (&mcol, &ucol) in master_key_cols.iter().zip(&using_key_cols) {
+                    out_row[mcol] = using_ds.rows[uidx][ucol].clone();
+                }
+                for &(mcol, ucol) in &overlap_cols {
+                    out_row[mcol] = using_ds.rows[uidx][ucol].clone();
+                }
+                for &ucol in &using_only_cols {
+                    out_row.push(using_ds.rows[uidx][ucol].clone());
+                }
+                if has_merge_col {
+                    out_row.push(Cell::Number(2.0));
+                }
+                new_rows.push(out_row);
+            }
+        }
+
+        let mut joined = Dataset {
+            release: master.release,
+            byte_order: master.byte_order,
+            dataset_label: master.dataset_label.clone(),
+            timestamp: master.timestamp,
+            variables: new_variables,
+            rows: new_rows,
+            value_labels: master.value_labels.clone(),
+            characteristics: master.characteristics.clone(),
+            sort_order: Vec::new(),
+        };
+        if !nolabel {
+            for set in using_ds.value_labels {
+                if !joined.value_labels.iter().any(|s| s.name() == set.name()) {
+                    joined.value_labels.push(set);
+                }
+            }
+        }
+        if has_merge_col {
+            joined.define_value_label(
+                "_merge",
+                &[
+                    (1, "Master only (1)".to_string()),
+                    (2, "Using only (2)".to_string()),
+                    (3, "Matched (3)".to_string()),
+                    (4, "Matched (update) (4)".to_string()),
+                    (5, "Matched (conflict) (5)".to_string()),
+                ],
+                false,
+            );
+        }
+        self.dataset = Some(joined);
         Ok(())
     }
 
@@ -12632,6 +12879,7 @@ fn is_builtin_command(cmd: &str) -> bool {
             | "local"
             | "log"
             | "logit"
+            | "joinby"
             | "macro"
             | "margins"
             | "mark"

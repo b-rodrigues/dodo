@@ -1781,77 +1781,93 @@ fn format_interaction_name(parts: &[(&str, &DesignTerm)]) -> String {
     factors.join("#")
 }
 
-/// Householder QR least-squares solver for `min ||A b - y||_2`.
-fn solve_ols_qr(mut a: Vec<Vec<f64>>, mut y: Vec<f64>) -> (Vec<f64>, Vec<Vec<f64>>, usize) {
+/// Householder QR least-squares solver for `min ||A b - y||_2` with
+/// left-to-right rank tracking so linearly dependent columns are omitted
+/// cleanly without corrupting subsequent columns.
+fn solve_ols_qr(a: Vec<Vec<f64>>, mut y: Vec<f64>) -> (Vec<f64>, Vec<Vec<f64>>, usize) {
     let n = a.len();
     let p = a[0].len();
 
-    for k in 0..p.min(n) {
-        let mut norm_sq = 0.0;
-        for row in a.iter().take(n).skip(k) {
-            norm_sq += row[k] * row[k];
+    // Pack into contiguous column-major storage for cache-friendly Householder updates.
+    let mut cols = vec![0.0; p * n];
+    let mut col_norms = vec![0.0; p];
+    for (i, row) in a.iter().enumerate() {
+        for (j, &val) in row.iter().enumerate() {
+            cols[j * n + i] = val;
+            col_norms[j] += val * val;
         }
+    }
+    for norm in &mut col_norms {
+        *norm = norm.sqrt();
+    }
+
+    let mut kept_cols: Vec<usize> = Vec::with_capacity(p);
+    let mut rank_row = 0usize;
+
+    for (col, &col_norm) in col_norms.iter().enumerate() {
+        if rank_row >= n {
+            break;
+        }
+        let col_start = col * n;
+        let col_slice = &cols[col_start + rank_row..col_start + n];
+        let norm_sq: f64 = col_slice.iter().map(|&x| x * x).sum();
         let norm = norm_sq.sqrt();
-        if norm < 1e-14 {
+        let tol = (1e-10 * col_norm).max(1e-14);
+        if col_norm == 0.0 || norm <= tol {
             continue;
         }
-        let sign = if a[k][k] >= 0.0 { 1.0 } else { -1.0 };
-        let u0 = a[k][k] + sign * norm;
-        let mut v = vec![0.0; n - k];
+
+        kept_cols.push(col);
+        let head = cols[col_start + rank_row];
+        let sign = if head >= 0.0 { 1.0 } else { -1.0 };
+        let u0 = head + sign * norm;
+        let mut v = col_slice.to_vec();
         v[0] = u0;
-        for i in 1..(n - k) {
-            v[i] = a[k + i][k];
-        }
-        let v_norm_sq: f64 = v.iter().map(|x| x * x).sum();
+        let v_norm_sq: f64 = v.iter().map(|&x| x * x).sum();
         if v_norm_sq < 1e-30 {
+            rank_row += 1;
             continue;
         }
         let beta = 2.0 / v_norm_sq;
 
-        #[allow(clippy::needless_range_loop)]
-        for j in k..p {
-            let mut dot = 0.0;
-            for i in 0..(n - k) {
-                dot += v[i] * a[k + i][j];
-            }
+        for j in col..p {
+            let j_slice = &mut cols[j * n + rank_row..(j + 1) * n];
+            let dot: f64 = v.iter().zip(j_slice.iter()).map(|(&vi, &ai)| vi * ai).sum();
             let scale = beta * dot;
-            for i in 0..(n - k) {
-                a[k + i][j] -= scale * v[i];
+            if scale != 0.0 {
+                for (ai, &vi) in j_slice.iter_mut().zip(v.iter()) {
+                    *ai -= scale * vi;
+                }
             }
         }
 
-        let mut dot_y = 0.0;
-        for i in 0..(n - k) {
-            dot_y += v[i] * y[k + i];
-        }
+        let y_slice = &mut y[rank_row..n];
+        let dot_y: f64 = v.iter().zip(y_slice.iter()).map(|(&vi, &yi)| vi * yi).sum();
         let scale_y = beta * dot_y;
-        for i in 0..(n - k) {
-            y[k + i] -= scale_y * v[i];
+        if scale_y != 0.0 {
+            for (yi, &vi) in y_slice.iter_mut().zip(v.iter()) {
+                *yi -= scale_y * vi;
+            }
         }
+        rank_row += 1;
     }
 
+    let rank = kept_cols.len();
     let mut r_mat = vec![vec![0.0; p]; p];
-    let mut rank = 0usize;
-    for i in 0..p {
-        for j in i..p {
-            r_mat[i][j] = a[i][j];
-        }
-        if r_mat[i][i].abs() > 1e-10 {
-            rank += 1;
+    for (ri, &ci) in kept_cols.iter().enumerate() {
+        for &cj in &kept_cols[ri..] {
+            r_mat[ci][cj] = cols[cj * n + ri];
         }
     }
 
     let mut coefs = vec![0.0; p];
-    for i in (0..p).rev() {
-        if r_mat[i][i].abs() <= 1e-10 {
-            coefs[i] = 0.0;
-            continue;
+    for ri in (0..rank).rev() {
+        let ci = kept_cols[ri];
+        let mut sum = y[ri];
+        for &cj in &kept_cols[(ri + 1)..] {
+            sum -= r_mat[ci][cj] * coefs[cj];
         }
-        let mut sum = y[i];
-        for j in (i + 1)..p {
-            sum -= r_mat[i][j] * coefs[j];
-        }
-        coefs[i] = sum / r_mat[i][i];
+        coefs[ci] = sum / r_mat[ci][ci];
     }
 
     (coefs, r_mat, rank)
@@ -1861,8 +1877,11 @@ fn compute_xtx_inv(r_mat: &[Vec<f64>], p: usize) -> Vec<Vec<f64>> {
     let mut r_inv = vec![vec![0.0; p]; p];
     #[allow(clippy::needless_range_loop)]
     for col in 0..p {
+        if r_mat[col][col] == 0.0 {
+            continue;
+        }
         for i in (0..=col).rev() {
-            if r_mat[i][i].abs() <= 1e-10 {
+            if r_mat[i][i] == 0.0 {
                 continue;
             }
             let mut sum = if i == col { 1.0 } else { 0.0 };
@@ -2245,26 +2264,32 @@ pub fn fit_rreg(
 
     let mut weights: Vec<f64> = active.iter().map(|&a| if a { 1.0 } else { 0.0 }).collect();
     let mad_scale = |r: &[f64], act: &[bool]| -> f64 {
-        let mut abs_r: Vec<f64> = r
+        let mut active_r: Vec<f64> = r
             .iter()
             .zip(act)
-            .filter_map(|(&e, &a)| if a { Some(e.abs()) } else { None })
+            .filter_map(|(&e, &a)| if a { Some(e) } else { None })
             .collect();
-        abs_r.sort_by(|a, b| a.total_cmp(b));
-        if abs_r.is_empty() {
+        if active_r.is_empty() {
             return 1.0;
         }
-        let m = abs_r.len() / 2;
-        let med = if abs_r.len().is_multiple_of(2) {
-            0.5 * (abs_r[m - 1] + abs_r[m])
+        active_r.sort_by(|a, b| a.total_cmp(b));
+        let m = active_r.len() / 2;
+        let med_r = if active_r.len().is_multiple_of(2) {
+            0.5 * (active_r[m - 1] + active_r[m])
         } else {
-            abs_r[m]
+            active_r[m]
         };
-        (med / 0.6745).max(1e-12)
+        let mut abs_dev: Vec<f64> = active_r.iter().map(|&e| (e - med_r).abs()).collect();
+        abs_dev.sort_by(|a, b| a.total_cmp(b));
+        let med_dev = if abs_dev.len().is_multiple_of(2) {
+            0.5 * (abs_dev[m - 1] + abs_dev[m])
+        } else {
+            abs_dev[m]
+        };
+        (med_dev / 0.6745).max(1e-12)
     };
 
     // Phase 1: Huber IRLS (c = 1.345), Phase 2: Tukey biweight IRLS (c = 4.685).
-    let mut r_mat = r_init;
     let mut rank = p;
     for phase in 0..2 {
         for _ in 0..max_iter {
@@ -2296,9 +2321,8 @@ pub fn fit_rreg(
                     x_w[i][j] = x[i][j] * sw;
                 }
             }
-            let (next_coefs, next_r, next_rank) = solve_ols_qr(x_w, y_w);
+            let (next_coefs, _, next_rank) = solve_ols_qr(x_w, y_w);
             coefs = next_coefs;
-            r_mat = next_r;
             rank = next_rank;
             for i in 0..n {
                 resids[i] = y[i] - (0..p).map(|j| x[i][j] * coefs[j]).sum::<f64>();
@@ -2313,32 +2337,52 @@ pub fn fit_rreg(
     let df_r = n_active.saturating_sub(rank);
     let df_m = rank.saturating_sub(1);
     let s_final = mad_scale(&resids, &active);
-    let mut sum_psi2 = 0.0;
     let mut sum_psip = 0.0;
+    let mut psi_vals = vec![0.0; n];
     for i in 0..n {
         if !active[i] {
             continue;
         }
         let u = resids[i] / (4.685 * s_final);
         if u.abs() < 1.0 {
-            let psi = resids[i] * (1.0 - u * u).powi(2);
-            let psip = (1.0 - u * u) * (1.0 - 5.0 * u * u);
-            sum_psi2 += psi * psi;
-            sum_psip += psip;
+            let one_minus_u2 = 1.0 - u * u;
+            psi_vals[i] = resids[i] * one_minus_u2 * one_minus_u2;
+            sum_psip += one_minus_u2 * (1.0 - 5.0 * u * u);
         }
     }
-    let m_psip = (sum_psip / (n_active as f64)).max(1e-6);
-    let var_factor = ((n_active as f64) / (df_r.max(1) as f64))
-        * (sum_psi2 / ((n_active as f64) * m_psip * m_psip));
-    let xtx_inv_final = compute_xtx_inv(&r_mat, p);
-    let vcov = scale_matrix(&xtx_inv_final, var_factor);
+    // Street, Carroll, and Ruppert (1988) pseudovalues approach (Stata [R] rreg):
+    // Regress pseudovalues y* = X*b + (K / a) * psi(e) on unweighted active X.
+    let a_bar = (sum_psip / (n_active as f64)).max(1e-6);
+    let k_corr = 1.0 + ((rank as f64) / (n_active as f64)) * (1.0 - a_bar) / a_bar;
+    let scale_psi = k_corr / a_bar;
+    let mut x_act = Vec::with_capacity(n_active);
+    let mut y_pseudo = Vec::with_capacity(n_active);
+    for i in 0..n {
+        if !active[i] {
+            continue;
+        }
+        let y_hat = y[i] - resids[i];
+        x_act.push(x[i].clone());
+        y_pseudo.push(y_hat + scale_psi * psi_vals[i]);
+    }
+    let (b_pseudo, r_unweighted, _) = solve_ols_qr(x_act.clone(), y_pseudo.clone());
+    let rss_pseudo: f64 = (0..n_active)
+        .map(|i| {
+            let pred: f64 = (0..p).map(|j| x_act[i][j] * b_pseudo[j]).sum();
+            let diff = y_pseudo[i] - pred;
+            diff * diff
+        })
+        .sum();
+    let s2_pseudo = rss_pseudo / (df_r.max(1) as f64);
+    let xtx_inv_final = compute_xtx_inv(&r_unweighted, p);
+    let vcov = scale_matrix(&xtx_inv_final, s2_pseudo);
     let ses = diag_sqrt(&vcov);
     let rss = resids
         .iter()
         .zip(&weights)
         .map(|(&e, &w)| w * e * e)
         .sum::<f64>();
-    let rmse = var_factor.max(0.0).sqrt();
+    let rmse = s2_pseudo.max(0.0).sqrt();
 
     let mut genwt_cells = vec![Cell::Missing; dataset.row_count()];
     for (i, &row_idx) in est_rows.iter().enumerate() {
@@ -2397,6 +2441,43 @@ mod tests {
         assert_eq!(rank, 2);
         assert!((coefs[0] - 3.0).abs() < 1e-12);
         assert!((coefs[1] - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn qr_omits_interleaved_collinear_columns_cleanly() {
+        // Column 2 = col 0 + col 1 (collinear), followed by independent col 3 and constant col 4.
+        // True model: y = 2*x1 - 1.5*x2 + 0*collinear + 4*x3 + 5
+        let rows = [
+            (1.0, 2.0, 0.5),
+            (2.0, 1.0, 1.5),
+            (3.0, 4.0, -1.0),
+            (4.0, 2.0, 2.0),
+            (5.0, 5.0, 0.0),
+            (6.0, 1.0, -2.0),
+        ];
+        let a: Vec<Vec<f64>> = rows
+            .iter()
+            .map(|&(x1, x2, x3)| vec![x1, x2, x1 + x2, x3, 1.0])
+            .collect();
+        let y: Vec<f64> = rows
+            .iter()
+            .map(|&(x1, x2, x3)| 2.0 * x1 - 1.5 * x2 + 4.0 * x3 + 5.0)
+            .collect();
+        let (coefs, r_mat, rank) = solve_ols_qr(a, y);
+        assert_eq!(rank, 4);
+        assert!((coefs[0] - 2.0).abs() < 1e-11);
+        assert!((coefs[1] - (-1.5)).abs() < 1e-11);
+        assert_eq!(coefs[2], 0.0);
+        assert!((coefs[3] - 4.0).abs() < 1e-11);
+        assert!((coefs[4] - 5.0).abs() < 1e-11);
+
+        let xtx_inv = compute_xtx_inv(&r_mat, 5);
+        for (i, row) in xtx_inv.iter().enumerate() {
+            assert_eq!(xtx_inv[2][i], 0.0);
+            assert_eq!(row[2], 0.0);
+        }
+        assert!(xtx_inv[3][3] > 0.0);
+        assert!(xtx_inv[4][4] > 0.0);
     }
 
     #[test]

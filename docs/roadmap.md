@@ -103,15 +103,21 @@ after the correctness, safety, and initial language/command passes.
   `set type double|float`, `ib#.var` base-level factor syntax, wildcard RHS
   expansion, multi-argument `missing()`, `normal()`, `ttail()`, `reldif()`,
   `colsof(e(b))`, `` `c()/e()/r()/s()' `` macro expansion, and clustered
-  `e(df_r) = G - 1`. Verified `eu-regional-ageing-productivity-stata`
-  (`00_setup_import`, `build_fe_samples`, `01_baseline_models`,
-  `04_endogeneity_test`, `05_first_stage_iv`, `06_fe_2sls`) against real
-  Stata 19 ground truth (`data_audit.csv` and `stata_results.csv`, 82 passing
-  assertions), `bertrand-mullainathan-replication` (4/4 scripts),
+  `e(df_r) = G - 1`. Verified the full `eu-regional-ageing-productivity-stata`
+  `master.do` pipeline (`00_setup_import` through `07_compare_matlab_stata`,
+  all 30 models, 102,572 sample keys, `assert unresolved == 0`) against all 7
+  real Stata 19 ground-truth CSVs (`data_audit.csv`, `iv_year_coverage_emp.csv`,
+  `iv_year_coverage_lf.csv`, `sample_comparison.csv`, `comparison_summary.csv`,
+  `stata_results.csv`, `stata_matlab_comparison.csv`),
+  `bertrand-mullainathan-replication` (4/4 scripts + 44 assertions against real
+  Stata `capstone.log`),
   `intro-to-stata` (15/15 scripts, including `module_D_export_results.do`
   executed with the real unmodified SSC `estout` `.ado` package),
   `intro-stata-econ`, `ipa-stata-trainings`, `modi-promises-replication`, and
   `beio-tmle`.
+- Implemented `[D] joinby` and fixed left-to-right rank-tracking Householder QR
+  in `solve_ols_qr` (omitting interleaved collinear columns without corrupting
+  subsequent regressors, with column-major layout).
 - Implemented project scaffolding (`dodo init --project`), `dodo-config.toml`,
   declarative community package management (`dodo pkg list`, `dodo pkg sync`
   for SSC/GitHub/local `.ado` packages loaded as-is into `.dodo/packages/`),

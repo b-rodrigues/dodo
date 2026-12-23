@@ -19,6 +19,7 @@ clean-room specifications, see `docs/specs/`.
 | `preserve` / `restore` | `preserve`, `restore` | Stack-based snapshot/restore of active dataset | — |
 | `append` | `append using file [...]` | `generate(newvar)`, `keep(varlist)`, `nolabel`, `nonotes`, `force`; aligns disjoint columns and widens types | [append.md](specs/append.md) |
 | `merge` | `merge {1:1 \| m:1 \| 1:m} keys using file` | `generate(newvar)`, `nogenerate`, `noreport`, `nolabel`, `nonotes`, `sorted`, `keepusing(varlist)`, `update`, `replace`, `assert(results)`, `keep(results)`; `_merge` (`1`–`5`) with value labels; enforces key uniqueness | [merge.md](specs/merge.md) |
+| `joinby` | `joinby [varlist] using file` | Pairwise Cartesian join within matching key groups; `unmatched(none\|both\|master\|using)`, `_merge(varname)`, `update`, `replace`, `nolabel`, `nonotes` | — |
 | `erase` | `rm` | Deletes a single file relative to working directory | — |
 | `mkdir` | `mkdir dirname` | Creates a directory relative to working directory | — |
 | `cd` | `cd path` | Changes working directory (bypassed when `--ignore-cd` is passed) | — |
