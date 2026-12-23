@@ -1274,4 +1274,36 @@ mod tests {
         assert_eq!(evaluate("r(undefined_scalar)", &env).unwrap(), Cell::Missing);
         assert_eq!(evaluate("missing(r(undefined_scalar))", &env).unwrap(), Cell::Number(1.0));
     }
+
+    #[test]
+    fn u12_extended_missing_ordering_and_functions() {
+        // [U] 12.2.1: all finite numbers < . < .a < .b < ... < .z
+        assert_eq!(eval_num("1e100 < ."), 1.0);
+        assert_eq!(eval_num(". < .a"), 1.0);
+        assert_eq!(eval_num(".a < .b"), 1.0);
+        assert_eq!(eval_num(".b < .z"), 1.0);
+        assert_eq!(eval_num(".a == .a"), 1.0);
+        assert_eq!(eval_num(".a != ."), 1.0);
+        assert_eq!(eval_num(".a != .b"), 1.0);
+        assert_eq!(eval_num("missing(.a)"), 1.0);
+        assert_eq!(eval_num("missing(.z)"), 1.0);
+
+        // Truthiness and arithmetic with extended missing values
+        assert_eq!(eval_num("5 & .a"), 1.0);
+        assert_eq!(eval_num("!.b"), 0.0);
+        assert_eq!(eval("1 + .a").unwrap(), Cell::Missing);
+        assert_eq!(eval("-.z").unwrap(), Cell::Missing);
+
+        // min()/max() ignore missing and extended missing values
+        assert_eq!(eval_num("min(.a, 4, .z, 2)"), 2.0);
+        assert_eq!(eval_num("max(.a, 4, .z, 2)"), 4.0);
+        assert_eq!(eval("min(., .a, .z)").unwrap(), Cell::Missing);
+
+        // inlist() and inrange() with missing values
+        assert_eq!(eval_num("inlist(.a, ., .a, .b)"), 1.0);
+        assert_eq!(eval_num("inlist(.a, ., .b)"), 0.0);
+        assert_eq!(eval_num("inrange(.a, 1, 10)"), 0.0);
+        assert_eq!(eval_num("inrange(5, ., 10)"), 1.0);
+        assert_eq!(eval_num("inrange(5, 1, .)"), 1.0);
+    }
 }
