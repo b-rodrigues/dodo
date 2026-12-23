@@ -229,10 +229,12 @@ Stata 19 workflows end-to-end. The repository currently provides:
 
 - **Real Stata 19 CSVs:** Full `eu-regional-ageing-productivity-stata` pipeline
   (`00`–`07`, 30 models, 102,572 sample keys) verified against all 7 real Stata 19 CSVs.
-- **Real Stata logs & tables:** Verified against `bertrand-mullainathan-replication`
+- **Real Stata logs & tables:** Verified digit-for-digit against `bertrand-mullainathan-replication`
   (`capstone.log`), `stataguide-accounting` printed Stata tables (DiD, 50-var collinear
   `logit`, and unmodified Ch5 bootstrap scripts), `mi-making-up` real Stata `estimates.dta`,
-  and UCLA OARC's published `poisson`, `ologit`, and `mlogit` Stata output tables.
+  UCLA OARC's published `poisson`, `ologit`, `mlogit`, `nbreg`, and `tobit` Stata output
+  tables, and official Stata 19 manual tables (`heckman` on `womenwk.dta`, `stcox` on
+  `drugtr.dta`, and `mixed` on `pig.dta`).
 
 See [docs/implemented.md](docs/implemented.md) for the full command inventory and
 [docs/roadmap.md](docs/roadmap.md) for remaining work.

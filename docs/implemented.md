@@ -11,10 +11,12 @@ clean-room specifications, see `docs/specs/`.
 
 | Command | Aliases / forms | Supported options & notes | Spec |
 | --- | --- | --- | --- |
-| `use` | `use filename [, clear]` | Auto-appends `.dta`; guards against overwriting data in memory without `, clear` | — |
+| `use` | `use filename [if] [in] [, clear]` | Auto-appends `.dta`; supports `if`/`in` filtering on load; guards against overwriting data in memory without `, clear` | — |
+| `sysuse` | `sysuse filename [, clear]` | Loads bundled/local Stata example `.dta` datasets | — |
 | `save` | `save filename [, replace]` | Auto-appends `.dta`; durable atomic temp-file + `sync_all()` + rename; preserves DTA metadata and extended missings (`.a`–`.z`) | — |
-| `import delimited` | `import delimited [using] file [, clear delimiters() varnames()]` | RFC-4180 CSV/TSV reader with numeric/string type inference | [delimited-io.md](specs/delimited-io.md) |
-| `export delimited` | `export delimited [varlist] using file [if] [in] [, replace delimiter() novarnames]` | RFC-4180 CSV/TSV writer | [delimited-io.md](specs/delimited-io.md) |
+| `import delimited` | `import delimited [using] file [, clear delimiters() varnames() stringcols() numericcols()]` | RFC-4180 CSV/TSV reader with numeric/string type inference | [delimited-io.md](specs/delimited-io.md) |
+| `export delimited` | `export delimited [varlist] [using] file [if] [in] [, replace delimiter() novarnames]` | RFC-4180 CSV/TSV writer | [delimited-io.md](specs/delimited-io.md) |
+| `import excel` | `import excel [using] file [, sheet() cellrange() firstrow clear]` | Excel (`.xlsx`/`.xls`/`.ods`) workbook reader via `calamine` | — |
 | `clear` | `clear`, `clear all` | Clears active dataset in memory | — |
 | `preserve` / `restore` | `preserve`, `restore` | Stack-based snapshot/restore of active dataset | — |
 | `append` | `append using file [...]` | `generate(newvar)`, `keep(varlist)`, `nolabel`, `nonotes`, `force`; aligns disjoint columns and widens types | [append.md](specs/append.md) |
@@ -22,7 +24,7 @@ clean-room specifications, see `docs/specs/`.
 | `joinby` | `joinby [varlist] using file` | Pairwise Cartesian join within matching key groups; `unmatched(none\|both\|master\|using)`, `_merge(varname)`, `update`, `replace`, `nolabel`, `nonotes` | — |
 | `erase` | `rm` | Deletes a single file relative to working directory | — |
 | `mkdir` | `mkdir dirname` | Creates a directory relative to working directory | — |
-| `cd` | `cd path` | Changes working directory (bypassed when `--ignore-cd` is passed) | — |
+| `cd` / `pwd` | `cd path`, `pwd` | Changes or prints working directory (`cd` bypassed when `--ignore-cd` is passed) | — |
 | `confirm` | `confirm [new] file`, `confirm [numeric\|string] variable` | Validates files and variables; sets `_rc` under `capture` | — |
 
 ## 2. Data transformation and metadata
@@ -70,7 +72,7 @@ clean-room specifications, see `docs/specs/`.
 | `summarize` | `sum` | `[varlist] [if] [in] [, detail meanonly]`, `by`/`bysort`; stores `r(N)`, `r(sum_w)`, `r(mean)`, `r(Var)`, `r(sd)`, `r(min)`, `r(max)`, `r(sum)` plus `detail` percentiles `r(p1)`..`r(p99)`, `r(skewness)`, `r(kurtosis)` | [summarize.md](specs/summarize.md) |
 | `tabulate` | `tab` | One-way & two-way `[if] [in] [, missing nolabel summarize(var) chi2 row col cell]`, `by`/`bysort`; stores `r(N)`, `r(r)`, `r(c)`, `r(chi2)` | [tabulate.md](specs/tabulate.md) |
 | `correlate` / `pwcorr` | `cor`, `corr`, `pwcorr` | Listwise (`correlate`) and pairwise (`pwcorr`) Pearson correlations `[if] [in]`; stores `r(N)`, `r(rho)` | [correlate.md](specs/correlate.md) |
-| `regress` | `reg`, `regr`, `regre`, `regres` | OLS via Householder QR; weights (`[aw=]`, `[fw=]`, `[pw=]`, `[iw=]`), factor/interaction terms (`i.var`, `c.a#c.b`, `c.a#i.b`, `c.a##i.b`), `if`/`in`, `noconstant`, `vce(robust)`/`robust` (HC1), `vce(cluster var)`/`cluster(var)` (CR1); stores `e(N)`, `e(N_clust)`, `e(mss)`, `e(df_m)`, `e(rss)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(F)`, `e(rmse)`, `e(rank)`, `e(vce)`, `e(vcetype)`, `e(clustvar)`, `e(cmd)`, `e(depvar)`, `e(model)`, `e(sample)` | [regress.md](specs/regress.md) |
+| `regress` | `reg`, `regr`, `regre`, `regres` | OLS via rank-tracking Householder QR; weights (`[aw=]`, `[fw=]`, `[pw=]`, `[iw=]`), factor/interaction terms (`i.var`, `ib#.var`, `c.a#c.b`, `c.a#i.b`, `c.a##i.b`), `if`/`in`, `noconstant`, `vce(robust)`/`robust` (HC1), `vce(cluster var1 [var2 ...])` (CR1 & Stata 18–19 multiway CGM), `vce(bootstrap, ...)`; stores `e(N)`, `e(N_clust)`, `e(mss)`, `e(df_m)`, `e(rss)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(F)`, `e(rmse)`, `e(rank)`, `e(vce)`, `e(vcetype)`, `e(clustvar)`, `e(cmd)`, `e(depvar)`, `e(model)`, `e(sample)`, and `r(table)` | [regress.md](specs/regress.md) |
 | `areg` | `areg depvar indepvars [if] [in], absorb(var)` | Absorbed fixed-effects linear regression via within-group demeaning; `vce(ols\|robust\|cluster var)`; stores `e(N)`, `e(df_a)`, `e(df_m)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(rmse)`, `e(rss)`, `e(mss)`, `e(F)`, `e(absvar)`, `e(sample)` | [areg.md](specs/areg.md) |
 | `xtreg` | `xtreg depvar indepvars [if] [in], fe \| re [vce(...)]` | Panel fixed-effects (`fe`) and random-effects (`re`) regression after `xtset` | — |
 | `ivregress` | `ivregress 2sls depvar exog (endog = instr) [if] [in] [, vce(...) small]` | Two-stage least squares IV regression with large-sample and `, small` CR1/HC1 inference | [ivregress.md](specs/ivregress.md) |
@@ -85,7 +87,7 @@ clean-room specifications, see `docs/specs/`.
 | `heckman` | `heckman depvar [indepvars] [if] [in], select([depvar_s =] varlist_s) [twostep noconstant vce(...)]` | Heckman sample-selection model: full MLE (`/athrho`, `/lnsigma`, `e(rho)`, `e(sigma)`, `e(lambda)`) and Heckman (1979) two-step with exact two-step VCE | — |
 | `stset` / `stcox` | `stset timevar, failure(failvar)`, `stcox indepvars [if] [in] [, breslow efron nohr vce(...)]` | Survival setup (`_st`, `_d`, `_t`, `_t0`) and Cox proportional hazards partial-likelihood MLE (Breslow & Efron ties, Lin–Wei robust/cluster VCE) | — |
 | `mixed` / `xtmixed` | `mixed depvar [indepvars] [if] [in] \|\| groupvar: [re_vars] [, reml mle noconstant]` | Linear mixed-effects ML and REML regression via Woodbury profiled likelihood | — |
-| `predict` | `predict [type] newvar [if] [in] [, pr xb residuals]` | Postestimation after `regress`/`areg`/`logit`/`probit`: predicted probabilities (`pr`, default for `logit`/`probit`), linear predictor (`xb`, default for `regress`/`areg`), and `residuals`; honors `if e(sample)` | [regress.md](specs/regress.md) |
+| `predict` | `predict [type] newvar [if] [in] [, pr n ir xb residuals outcome(#)]` | Postestimation after `regress`/`areg`/`logit`/`probit`/`poisson`/`nbreg`/`ologit`/`mlogit`/`tobit`/`heckman`/`stcox`/`mixed`: predicted probabilities/counts/outcomes (`pr`, `n`, `outcome(#)`), linear predictor (`xb`), and `residuals`; honors `if e(sample)` | [regress.md](specs/regress.md) |
 | `lincom` | `lincom exp [, level(#) or eform]` | Linear combinations of active estimation coefficients using full VCE; stores `r(estimate)`, `r(se)`, `r(t)`/`r(z)`, `r(df)`, `r(p)`, `r(lb)`, `r(ub)`, `r(level)` | [test-lincom.md](specs/test-lincom.md) |
 | `test` | `test varlist`, `test exp = exp`, `test (...) (...)` | Single and joint Wald F (`regress`/`areg`) and chi2 (`logit`/`probit`) tests; stores `r(F)`/`r(chi2)`, `r(df)`, `r(df_r)`, `r(p)` | [test-lincom.md](specs/test-lincom.md) |
 | `ttest` | `ttest var == #`, `ttest var, by(grp) [unequal\|welch]` | One-sample and two-sample equal/Welch t-tests; stores `r(N_1)`, `r(N_2)`, `r(mu_1)`, `r(mu_2)`, `r(sd_1)`, `r(sd_2)`, `r(se)`, `r(t)`, `r(df_t)` | [ttest-tabstat-rng.md](specs/ttest-tabstat-rng.md) |
@@ -124,19 +126,19 @@ clean-room specifications, see `docs/specs/`.
 | `exit` | `exit [code]` — exits current script with status code | — |
 | `log` | `log using file [, replace append text smcl name()]`, `log close [name \| _all]` | — |
 | `version` | `version`, `version #`, `version #: command`; `--stata-version` CLI flag (default `19`) | [version.md](specs/version.md) |
-| Prefixes | `capture` (sets `_rc`), `quietly`/`qui`, `noisily`/`noi`, `by`, `bysort`/`bys` (supports `generate`, `replace`, `egen`, `summarize`, `tabulate`, `count`, `list`, `correlate`, `pwcorr`, `regress`, `tabstat`, `ttest`, `drop`, `keep`, `assert`) | — |
+| Prefixes | `capture` (sets `_rc`), `quietly`/`qui`, `noisily`/`noi`, `by`, `bysort`/`bys` (supports `generate`, `replace`, `egen`, `ipolate`, `summarize`, `tabulate`, `count`, `list`, `correlate`, `pwcorr`, `regress`, `tabstat`, `ttest`, `drop`, `keep`, `assert`) | — |
 | Comments, continuations & delimiters | `*`, `//`, `/* ... */` (multi-line), `///` line continuations, compound double quotes `` `"..."' ``, `#delimit ;` / `#delimit cr` | — |
 | `matrix` / `mat_capp` | `matrix [define] A = expr` (`J()`, `I()`, `nullmat()`, `diag()`, `vecdiag()`, `syminv()`, transpose `'`, slicing `M[r,c]`, `,` hcat, `\` vcat, arithmetic), `M[r,c] = val`, `rownames`/`colnames`/`roweq`/`coleq`, `rename`, `drop`, `list`, `dir`, `mat_capp`, plus `rowsof()`, `colsof()`, `el()`, `rownumb()`, `colnumb()`, `diag0cnt()`, `matmissing()` | — |
 | `file` | `file open\|read\|write\|seek\|close` (text/binary file I/O with `r(eof)` and `r(loc)`) | — |
 | `tokenize` / `gettoken` / `macro` / `c_local` / `numlist` | `tokenize`, `gettoken` (`parse`/`bind`/`qed`/`match`/`quotes`), `macro shift\|drop`, `c_local`, `numlist`, `_on_colon_parse`, `_parse comma`, `_return hold\|restore`, `_getfilename`, `error`, `: list` / `: word` / `: subinstr` / `: length` / `: piece` / `: di` / `: rownames` / `: roweq` / `: colnames` / `: coleq` | — |
 | `which` | `which cmd` — resolves built-in commands, in-memory programs, and `.ado` files on `adopath` | — |
-| CLI safety, config & packages | `dodo init --project`, `dodo-config.toml` (`[project]`, `[runtime]`, `[packages]` + `adopath` / `[[packages.community]]`), `dodo pkg list`, `dodo pkg sync` (SSC, GitHub, local `.ado` packages loaded as-is), `--config`, `--stata-version 19`, `--ignore-cd`, `--allow-gui-noop`, `--sandbox`, `--max-obs`, `--max-loop-iters` | [project-config.md](specs/project-config.md) |
+| CLI, REPL, safety & packages | `dodo run`, `dodo repl`, `dodo init --project`, `dodo-config.toml` (`[project]`, `[runtime]`, `[packages]` + `adopath` / `[[packages.community]]`), `dodo pkg list`, `dodo pkg sync` (SSC, GitHub, local `.ado` packages loaded as-is), `--config`, `--stata-version 19`, `--ignore-cd`, `--allow-gui-noop`, `--sandbox`, `--max-obs`, `--max-loop-iters`, `--timeout-secs` | [project-config.md](specs/project-config.md) |
 
 ## 5. Expressions, operators, and functions
 
 - **Operators (`[U] 13.2.5` precedence):** `!`/`~`, `^`, unary `-`/`+`, `/` and `*` (including string duplication `"a" * 3`), `-` and `+` (including string concatenation), relational (`!=`/`~=`, `>`, `<`, `<=`, `>=`, `==` with Stata missing ordering `finite < . < .a < ... < .z`), `&`, `|` (missing values are truthy per `[U] 13.2.4`).
-- **System variables & accessors:** `_n`, `_N`, `_rc`, `_b[term]`, `_se[term]`, variable subscripts `var[expr]`, `c(username)`, `c(pwd)`, `c(stata_version)`, `c(version)`, `c(os)`, `r(name)`, `e(name)`, `e(sample)`, `s(name)`.
-- **Functions:** `cond()`, `missing()`, `inlist()`, `inrange()`, `ln()`/`log()`, `log10()`, `exp()`, `sqrt()`, `abs()`, `floor()`, `ceil()`, `round()`, `int()`, `mod()`, `sign()`, `min()`, `max()` (missing-ignoring per Stata), `runiform()`, `rnormal()`, `strlen()`, `strlower()`, `strupper()`, `strtrim()`, `strltrim()`, `strrtrim()`, `stritrim()`, `substr()`, `strpos()`, `subinstr()`, `real()`, `string()`.
+- **System variables & accessors:** `_n`, `_N`, `_rc`, `_b[term]` (including `eq:var` and `/aux`), `_se[term]`, variable subscripts `var[expr]`, `c(username)`, `c(pwd)`, `c(stata_version)`, `c(version)`, `c(os)`, `r(name)`, `r(mat)[r,c]`, `e(name)`, `e(mat)[r,c]`, `e(sample)`, `s(name)`.
+- **Functions:** `cond()`, `missing()`, `inlist()`, `inrange()`, `reldif()`, `ln()`/`log()`, `log10()`, `exp()`, `sqrt()`, `abs()`, `floor()`, `ceil()`, `round()`, `int()`, `mod()`, `sign()`, `min()`, `max()` (missing-ignoring per Stata), `normal()`, `invnormal()`, `ttail()`, `invt()`, `invttail()`, `runiform()`, `rnormal()`, `rbinomial()`, `strlen()`, `strlower()`, `strupper()`, `strtrim()`, `strltrim()`, `strrtrim()`, `stritrim()`, `substr()`, `strpos()`, `subinstr()`, `real()`, `string()`.
 
 ## 6. Currently accepted as no-op stubs
 
