@@ -1179,7 +1179,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             });
             Ok(Cell::Number(if any_missing { 1.0 } else { 0.0 }))
         }
-        "normal" | "norm" => match numeric_arg(&values, 0)? {
+        "normal" | "norm" | "normprob" => match numeric_arg(&values, 0)? {
             None => Ok(Cell::Missing),
             Some(z) => Ok(Cell::Number(crate::regression::normal_cdf(z))),
         },
@@ -1187,6 +1187,10 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             Some(p) if p > 0.0 && p < 1.0 => {
                 Ok(Cell::Number(crate::regression::normal_inv_cdf(p)))
             }
+            _ => Ok(Cell::Missing),
+        },
+        "tprob" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+            (Some(df), Some(t)) if df > 0.0 => Ok(Cell::Number(crate::regression::t_two_sided_p(t.abs(), df))),
             _ => Ok(Cell::Missing),
         },
         "ttail" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {

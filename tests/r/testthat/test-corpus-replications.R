@@ -91,9 +91,10 @@ test_that("corpus: reif-my-project reproduces processed/auto.dta and my_regressi
   on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
   file.copy(proj, workdir, recursive = TRUE)
 
-  # Remove pre-existing processed/auto.dta so Dodo must generate it from scratch
+  # Remove pre-existing processed/auto.dta and my_regressions.dta so Dodo generates both from scratch
   unlink(file.path(workdir, "analysis", "processed", "auto.dta"))
   unlink(file.path(workdir, "analysis", "processed", "intermediate", "auto_uncleaned.dta"))
+  unlink(file.path(workdir, "analysis", "results", "intermediate", "my_regressions.dta"))
 
   s <- file.path(workdir, "run_reif.do")
   writeLines(c(
@@ -101,6 +102,7 @@ test_that("corpus: reif-my-project reproduces processed/auto.dta and my_regressi
     'global DisableR "1"',
     'do "analysis/scripts/1_process_raw_data.do"',
     'do "analysis/scripts/2_clean_data.do"',
+    'do "analysis/scripts/3_regressions.do"',
     'use "analysis/processed/auto.dta", clear',
     'reg price mpg if foreign=="Domestic", robust',
     'display "C1_N=" e(N) " C1_R2=" %10.6f e(r2) " C1_MPG=" %10.4f _b[mpg] " C1_SE=" %10.4f _se[mpg]',
@@ -122,6 +124,15 @@ test_that("corpus: reif-my-project reproduces processed/auto.dta and my_regressi
   expect_equal(as.numeric(out_auto$rep78), as.numeric(gt_auto$rep78))
   expect_equal(as.numeric(out_auto$imp_rep78), as.numeric(gt_auto$imp_rep78))
   expect_equal(as.numeric(out_auto$price), as.numeric(gt_auto$price))
+
+  # Verify generated my_regressions.dta (from unmodified regsave.ado!) against ground truth
+  gt_reg <- haven::read_dta(file.path(proj, "results", "intermediate", "my_regressions.dta"))
+  out_reg <- haven::read_dta(file.path(workdir, "analysis", "results", "intermediate", "my_regressions.dta"))
+  expect_equal(nrow(out_reg), nrow(gt_reg))
+  expect_equal(sort(out_reg$var), sort(gt_reg$var))
+  expect_equal(sort(as.numeric(out_reg$coef)), sort(as.numeric(gt_reg$coef)), tolerance = 1e-4)
+  expect_equal(sort(as.numeric(out_reg$stderr)), sort(as.numeric(gt_reg$stderr)), tolerance = 1e-4)
+  expect_equal(sort(as.numeric(out_reg$pval)), sort(as.numeric(gt_reg$pval)), tolerance = 1e-4)
 
   # Provenance: author_published — analysis/results/tables/my_regressions.tex
   expect_equal(get_tagged_num(res$output, "C1_N"), 52)

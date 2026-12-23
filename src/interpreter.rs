@@ -343,9 +343,14 @@ impl Interpreter {
                     else_body,
                 } => {
                     let expanded_cond = self.expand_macros(condition);
-                    let env = self.scalar_env();
-                    let value = evaluate(&expanded_cond, &env)
-                        .map_err(|err| format!("{err} (in if `{condition}`)"))?;
+                    let value = if let Some(ds) = self.dataset.as_ref().filter(|d| d.row_count() > 0) {
+                        let env = self.row_env(ds, 0);
+                        evaluate(&expanded_cond, &env)
+                    } else {
+                        let env = self.scalar_env();
+                        evaluate(&expanded_cond, &env)
+                    }
+                    .map_err(|err| format!("{err} (in if `{condition}`)"))?;
                     let body = if value.truthy() { then_body } else { else_body };
                     let flow = self.exec_block(body)?;
                     if !matches!(flow, Flow::Normal) {
@@ -1133,6 +1138,14 @@ impl Interpreter {
             }
             "svy" | "svy:" => {
                 self.exec_svy(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "svmat" => {
+                self.exec_svmat(rest)?;
+                Ok(Flow::Normal)
+            }
+            "unab" => {
+                self.exec_unab(rest)?;
                 Ok(Flow::Normal)
             }
             "xtlogit" => {
@@ -3404,8 +3417,11 @@ impl Interpreter {
 
         // Parse main spec tokens: varlist / [varlist] / varname / [varname] / namelist / [namelist] / name / [name] / anything / [anything] / [if] / [in]
         let mut allow_if = false;
+        let mut if_no_keyword = false;
         let mut allow_in = false;
+        let mut in_no_keyword = false;
         let mut allow_using = false;
+        let mut using_no_keyword = false;
         let mut require_using = false;
         let mut main_kind: Option<(&str, bool, bool)> = None; // (kind, optional, default_none)
         for tok in split_syntax_tokens(spec_main) {
@@ -3418,10 +3434,13 @@ impl Interpreter {
             let lower = inner.to_ascii_lowercase();
             if lower == "if" || lower == "if/" {
                 allow_if = true;
+                if_no_keyword = lower == "if/";
             } else if lower == "in" || lower == "in/" {
                 allow_in = true;
+                in_no_keyword = lower == "in/";
             } else if lower == "using" || lower == "using/" {
                 allow_using = true;
+                using_no_keyword = lower == "using/";
                 require_using = !opt;
             } else if lower.starts_with("varlist") {
                 let default_none = lower.contains("default=none");
@@ -3449,7 +3468,9 @@ impl Interpreter {
             let uval = using_clause
                 .map(|u| {
                     let unq = strip_quotes(u);
-                    if unq.contains(char::is_whitespace) {
+                    if using_no_keyword {
+                        unq.to_string()
+                    } else if unq.contains(char::is_whitespace) {
                         format!("using \"{unq}\"")
                     } else {
                         format!("using {unq}")
@@ -3473,14 +3494,14 @@ impl Interpreter {
         if allow_if {
             let if_val = qualifiers
                 .condition
-                .map(|c| format!("if {c}"))
+                .map(|c| if if_no_keyword { c } else { format!("if {c}") })
                 .unwrap_or_default();
             self.locals.insert("if".to_string(), if_val);
         }
         if allow_in {
             let in_val = qualifiers
                 .in_range
-                .map(|r| format!("in {r}"))
+                .map(|r| if in_no_keyword { r } else { format!("in {r}") })
                 .unwrap_or_default();
             self.locals.insert("in".to_string(), in_val);
         }
@@ -3913,7 +3934,7 @@ impl Interpreter {
 
     fn exec_generate(&mut self, rest: &str) -> Result<(), String> {
         let (type_name, name, expression, qualifiers) = parse_assignment(rest)?;
-        let storage_type = match type_name.as_deref() {
+        let mut storage_type = match type_name.as_deref() {
             None => self.default_type,
             Some(t) => storage_type_from_name(Some(t))?,
         };
@@ -3925,15 +3946,29 @@ impl Interpreter {
         let row_count = dataset.row_count();
         let mut values = Vec::with_capacity(row_count);
 
-        for (row, 
-            &assign) in mask.iter().enumerate()
-        {
+        for (row, &assign) in mask.iter().enumerate() {
             if assign {
                 let env = self.row_env(dataset, row);
                 values.push(evaluate(&expression, &env)?);
             } else {
                 values.push(Cell::Missing);
             }
+        }
+        if type_name.is_none() && values.iter().any(|c| matches!(c, Cell::String(_))) {
+            let max_len = values
+                .iter()
+                .filter_map(|c| match c {
+                    Cell::String(s) => Some(s.len()),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(1)
+                .max(1);
+            storage_type = if max_len <= 2045 {
+                VariableType::FixedString(max_len as u16)
+            } else {
+                VariableType::LongString
+            };
         }
 
         self.dataset
@@ -3975,7 +4010,18 @@ impl Interpreter {
                 (col, storage_type, target_row, val)
             };
             let dataset = self.dataset.as_mut().unwrap();
-            dataset.rows[target_row][col] = crate::dataset::coerce_cell(val, storage_type);
+            let mut eff_type = storage_type;
+            if let (VariableType::FixedString(w), Cell::String(s)) = (eff_type, &val) {
+                if s.len() > usize::from(w) {
+                    eff_type = if s.len() <= 2045 {
+                        VariableType::FixedString(s.len() as u16)
+                    } else {
+                        VariableType::LongString
+                    };
+                    dataset.variables[col].storage_type = eff_type;
+                }
+            }
+            dataset.rows[target_row][col] = crate::dataset::coerce_cell(val, eff_type);
             return Ok(());
         }
 
@@ -3985,7 +4031,7 @@ impl Interpreter {
             .ok_or_else(|| "no data in memory".to_string())?;
         let res = (|| -> Result<(), String> {
             let column = dataset.column_index(&variable)?;
-            let storage_type = dataset.variables[column].storage_type;
+            let mut storage_type = dataset.variables[column].storage_type;
             let mask = self.selected_mask(&dataset, &qualifiers)?;
             // Stata evaluates `replace` sequentially observation-by-observation
             // so recursive lag/carry-forward expressions like `replace x = x[_n-1] if year > 1`
@@ -3994,6 +4040,16 @@ impl Interpreter {
                 if should_replace {
                     let env = self.row_env(&dataset, row);
                     let value = evaluate(&expression, &env)?;
+                    if let (VariableType::FixedString(w), Cell::String(s)) = (storage_type, &value) {
+                        if s.len() > usize::from(w) {
+                            storage_type = if s.len() <= 2045 {
+                                VariableType::FixedString(s.len() as u16)
+                            } else {
+                                VariableType::LongString
+                            };
+                            dataset.variables[column].storage_type = storage_type;
+                        }
+                    }
                     dataset.rows[row][column] =
                         crate::dataset::coerce_cell(value, storage_type);
                 }
@@ -16926,6 +16982,100 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_svmat(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let tokens = split_names(main.trim());
+        if tokens.is_empty() {
+            return Err("svmat requires a matrix name".to_string());
+        }
+        let (storage_type, mat_name) = if is_type_name(&tokens[0]) && tokens.len() >= 2 {
+            (storage_type_from_name(Some(&tokens[0]))?, tokens[1].as_str())
+        } else {
+            (self.default_type, tokens[0].as_str())
+        };
+        let mut names_opt: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["names", "name", "n"]) {
+                names_opt = Some(inner.trim().to_string());
+            } else {
+                return Err(format!("svmat option is not implemented: {opt}"));
+            }
+        }
+        let mat = self
+            .matrices
+            .get(mat_name)
+            .cloned()
+            .ok_or_else(|| format!("matrix {mat_name} not found"))?;
+        let ds = self.dataset.get_or_insert_with(|| Dataset {
+            release: Release::V118,
+            byte_order: ByteOrder::LittleEndian,
+            dataset_label: String::new(),
+            timestamp: None,
+            variables: Vec::new(),
+            rows: Vec::new(),
+            value_labels: Vec::new(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+        });
+        let width = ds.variables.len();
+        while ds.rows.len() < mat.rows {
+            ds.rows.push(vec![Cell::Missing; width]);
+        }
+        let n_rows = ds.rows.len();
+        for c in 0..mat.cols {
+            let var_name = match names_opt.as_deref() {
+                Some("col") => mat
+                    .col_names
+                    .get(c)
+                    .cloned()
+                    .unwrap_or_else(|| format!("{mat_name}{}", c + 1)),
+                Some("eqcol") => {
+                    let eq = mat.col_eqs.get(c).map(String::as_str).unwrap_or("");
+                    let cn = mat.col_names.get(c).map(String::as_str).unwrap_or("");
+                    if !eq.is_empty() && eq != "_" {
+                        format!("{eq}{cn}")
+                    } else {
+                        cn.to_string()
+                    }
+                }
+                Some("matcol") => {
+                    let cn = mat.col_names.get(c).map(String::as_str).unwrap_or("");
+                    format!("{mat_name}{cn}")
+                }
+                Some(stub) => format!("{stub}{}", c + 1),
+                None => format!("{mat_name}{}", c + 1),
+            };
+            let mut vals = vec![Cell::Missing; n_rows];
+            for (r, cell) in vals.iter_mut().enumerate().take(mat.rows) {
+                let v = mat.data[r * mat.cols + c];
+                if !v.is_nan() {
+                    *cell = Cell::Number(v);
+                }
+            }
+            ds.add_variable(var_name, storage_type, vals)?;
+        }
+        Ok(())
+    }
+
+    fn exec_unab(&mut self, rest: &str) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let (lmac, varlist) = main
+            .split_once(':')
+            .ok_or_else(|| "unab requires syntax: unab lmacname : varlist".to_string())?;
+        let lmac = lmac.trim();
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let cols = expand_varlist_columns(ds, varlist.trim())?;
+        let names: Vec<String> = cols
+            .into_iter()
+            .map(|c| ds.variables[c].name.clone())
+            .collect();
+        self.locals.insert(lmac.to_string(), names.join(" "));
+        Ok(())
+    }
+
     fn exec_svy(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let design = self
             .svy_design
@@ -24547,6 +24697,8 @@ fn is_builtin_command(cmd: &str) -> bool {
             | "svyset"
             | "svy"
             | "svy:"
+            | "svmat"
+            | "unab"
             | "xtset"
     )
 }
