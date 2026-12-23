@@ -162,7 +162,7 @@ clean-room specifications, see `docs/specs/`.
 
 - **Operators (`[U] 13.2.5` precedence):** `!`/`~`, `^`, unary `-`/`+`, `/` and `*` (including string duplication `"a" * 3`), `-` and `+` (including string concatenation), relational (`!=`/`~=`, `>`, `<`, `<=`, `>=`, `==` with Stata missing ordering `finite < . < .a < ... < .z`), `&`, `|` (missing values are truthy per `[U] 13.2.4`).
 - **System variables & accessors:** `_n`, `_N`, `_rc`, `_b[term]` (including `eq:var` and `/aux`), `_se[term]`, variable subscripts `var[expr]`, `c(username)`, `c(pwd)`, `c(stata_version)`, `c(version)`, `c(os)`, `r(name)`, `r(mat)[r,c]`, `e(name)`, `e(mat)[r,c]`, `e(sample)`, `s(name)`.
-- **Functions:** `cond()`, `missing()`, `inlist()`, `inrange()`, `reldif()`, `sum()` (running sum in `generate`), `ln()`/`log()`, `log10()`, `exp()`, `sqrt()`, `abs()`, `floor()`, `ceil()`, `round()`, `int()`, `mod()`, `sign()`, `min()`, `max()` (missing-ignoring per Stata), `normal()`, `invnormal()`, `normprob()`, `ttail()`, `tprob()`, `invt()`, `invttail()`, `runiform()`, `rnormal()`, `rbinomial()`, `strlen()`, `strlower()`, `strupper()`, `strtrim()`, `strltrim()`, `strrtrim()`, `stritrim()`, `substr()`, `strpos()`, `subinstr()`, `regexm()`/`regexs()`/`regexr()`/`ustrregex*()`, `real()`, `string(x [, fmt])`, date/time functions `td()`/`tm()`/`tq()`/`mdy()`/`ym()`/`yq()`/`year()`/`month()`/`day()`/`quarter()`/`dow()`/`tin()`/`twithin()`.
+- **Functions:** `cond()`, `missing()`, `inlist()`, `inrange()`, `reldif()`, `sum()` (running sum in `generate`), `ln()`/`log()`, `log10()`, `exp()`, `sqrt()`, `abs()`, `floor()`, `ceil()`, `round()`, `int()`, `mod()`, `sign()`, `float()`, `min()`, `max()` (missing-ignoring per Stata), `normal()`, `invnormal()`, `normprob()`, `ttail()`, `tprob()`, `invt()`, `invttail()`, `chi2tail()`, `runiform()`, `rnormal()`, `rbinomial()`, `strlen()`, `ustrlen()`, `strlower()`, `strupper()`, `proper()`, `strtrim()`, `strltrim()`, `strrtrim()`, `stritrim()`, `substr()`, `strpos()`, `subinstr()`, `word()`, `wordcount()`, `regexm()`/`regexs()`/`regexr()`/`ustrregex*()`, `real()`, `string(x [, fmt])`, date/time functions `td()`/`tm()`/`tq()`/`mdy()`/`ym()`/`yq()`/`date()`/`mofd()`/`dofm()`/`qofd()`/`dofq()`/`yofd()`/`year()`/`month()`/`day()`/`quarter()`/`dow()`/`tin()`/`twithin()`.
 
 ## 6. Currently accepted as no-op stubs
 
@@ -192,6 +192,13 @@ can execute past them; full implementations are tracked in
   `fweight` (one-way, two-way with `chi2`, and `summarize()`, rejecting non-integer/negative weights
   with rc 401/402 and other weight types with rc 101); `contract, nomiss` drops missing key rows;
   unique case-insensitive variable abbreviations and wildcards resolve across varlists.
+- **Option parsing, diagnostics, and table exports:** `src/interpreter/options.rs` provides a
+  shared `ParsedOptions` / `VcePolicy` parser rejecting unconsumed options with rc 198 (used by
+  23 estimation commands in `src/interpreter/estimation.rs` and `estat hettest`). `estat hettest`
+  supports `rhs`, `iid` (Koenker $N \cdot R^2$), `normal`, and optional explicit varlists (rejecting
+  unknown/conflicting options with rc 198). `etable, showstars` uses Stata's two-level default
+  (`** p<.01, * p<.05`), emitting `showstarsnote` on stdout as well as `.txt`, `.xlsx`, and
+  `.docx` exports (pure-Rust `zip` deflate, no `zstd-sys` dependency).
 - **Random numbers:** the default generator is Stata's 64-bit Mersenne Twister (`src/rng.rs`).
   `runiform()` after `set seed #` reproduces Stata bit for bit; the values printed in the
   Stata 19 `[R] set seed` entry (seed 123456789 and seed 472195) are unit-tested. Functions

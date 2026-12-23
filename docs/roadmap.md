@@ -185,12 +185,60 @@ after the correctness, safety, and initial language/command passes.
   `dodo --help <cmd>` / `dodo help <cmd> [--open]`, `dodo repl`, and 8 unmodified
   SSC community packages (`estout`, `winsor2`, `distinct`, `simsum`, `regsave`,
   `regsave_tbl`, `texsave`, `appendfile`).
-- Expanded corpus to **25 open-licensed Stata projects** (499 `.do` files,
-  62 `.dta` datasets) verified across **60 R/`testthat` oracle suites** + **48 Rust tests**.
+- Expanded corpus to **26 open-licensed Stata projects** (501 `.do` files,
+  64 `.dta` datasets) verified across **62 R/`testthat` oracle suites** + **89 Rust tests**
+  (81 `dodo`, 7 `stata-corpus`, 1 `corpus_manifest`).
+- Fixed GitHub Issues **#2, #3, #4, #6, and #7** (verified against Stata 18 MP outputs):
+  `vce(hc2)`/`vce(hc3)` on `regress`/`areg`, `date()`/`mofd()`/`dofm()`/`qofd()`/`dofq()`/`yofd()`
+  with paren-aware `display`, `.xlsx` (`rust_xlsxwriter`) and OpenXML `.docx` export
+  (pure-Rust `zip` with `default-features = false, features = ["deflate"]`, removing the
+  `zstd-sys`/`libzstd` C dependency so `nix build` passes cleanly), `estat hettest`
+  with `rhs`, `iid` (Koenker $N \cdot R^2$), `normal`, and optional explicit varlists,
+  and `etable, showstars` using Stata's two-level default (`** p<.01, * p<.05`) with
+  `showstarsnote` emitted on stdout and `.txt`/`.xlsx`/`.docx` exports; imported
+  `worldbank-lfs-dsanchezp18` (MIT) into the corpus.
+- Completed external code-review fixes (batches 1–4): fixed non-ASCII byte-slicing
+  panics (plus a `unicode_input_never_panics` fuzz test), added typed Stata return
+  codes (`src/errors.rs`), implemented Stata 14+'s 64-bit Mersenne Twister RNG
+  (`src/rng.rs`, matching `[R] set seed` bit for bit for `runiform()`), extended the
+  shared `format_coef_table` (`t`/`z`, `P>|t|`/`P>|z|`, CIs, `level(#)`, `set level`,
+  and eform skipping ancillary `/` parameters) across 24 estimators, added robust/cluster
+  `regress` headers, added `fweight`/`iweight`/`aweight`/`pweight` on `summarize`,
+  `fweight`/`iweight`/`pweight` on `logit`, and `fweight` on `tabulate` (one-way,
+  two-way with `chi2`, and `summarize()`), enabled unique case-insensitive variable
+  abbreviations and wildcards, implemented `contract, nomiss`, rejected malformed
+  `display` expressions with rc 198, rejected unimplemented result-changing options
+  loudly (`_pctile, altdef`, `estat bgodfrey`/`durbinalt`, `var`/`xtivreg, small`,
+  `ranksum`/`ksmirnov, exact`), fixed `date()`/`normal()`/`ustrlen()`/`%fc`, and added
+  `float()`, `word()`, `wordcount()`, `proper()`, and `chi2tail()`.
+- Completed structural refactor (PR #5): split `src/interpreter.rs` into command-family
+  submodules under `src/interpreter/` (15 files including `options.rs`) and
+  `src/regression.rs` into submodules under `src/regression/` (10 files); introduced
+  shared `ParsedOptions` / `VcePolicy` (`src/interpreter/options.rs`) rejecting
+  unconsumed options with rc 198, migrated 23 estimation commands plus `estat hettest`
+  onto it, rejected conflicting `xtreg, fe re`, and fixed `prais` silently falling
+  through to OLS on `cluster()`.
 
-## Remaining fixes
+## What comes next (remaining fixes)
 
-### 1. Correctness and data model
+### 1. Immediate next steps
+
+- **Cut a new release tag:** `v0.1.999` still points at `8487629` and predates
+  OpenXML `.docx` export, the pure-Rust `zip` fix, all review fixes, the module
+  split + `ParsedOptions`, and Issues #6/#7.
+- **Finish migrating onto `ParsedOptions`:** move the remaining command modules
+  (`summary.rs`, `data.rs`, `postest.rs`, `survival_ts.rs`, `io.rs`, `mi.rs`,
+  `survey_causal.rs`, `resampling.rs`, `programming.rs`) onto `ParsedOptions` and
+  audit the remaining `// accepted` option arms so no result-changing option is
+  silently ignored.
+- **High-impact Stata parity polish:** support `etable, stars(...)` custom cutoffs,
+  `estat hettest, fstat|mtest`, `tabulate` value-label display / `nolabel` parity,
+  and audit `dtable`/`etable` stdout formatting against Stata 18/19.
+- **CI hygiene:** add `cargo fmt --check` to [ci.yml](../.github/workflows/ci.yml)
+  (`cargo test`, `clippy -D warnings`, `Rscript tests/r/testthat.R`, and `nix build`
+  are already running).
+
+### 2. Correctness and data model
 
 - **Full columnar migration:** migrate interpreter hot loops directly onto
   `ColumnData` (building on the typed columnar representation now in
@@ -198,7 +246,7 @@ after the correctness, safety, and initial language/command passes.
 - **Storage coercion edge cases:** verify rounding, overflow-to-missing, string
   truncation, and type-specific `compress` behavior against Stata.
 
-### 2. Language and command gaps
+### 3. Language and command gaps
 
 - **Additional estimation & postestimation:** `xtreg, be`, `xtivreg, re`,
   `xtabond`/`xtdpdsys` (Arellano–Bond dynamic panels), `arima`, `arch`, `gmm`,
@@ -209,12 +257,12 @@ after the correctness, safety, and initial language/command passes.
 - **Control-flow completeness:** support remaining `exit` variants and
   advanced `#delimit` / program control-flow edge cases.
 
-### 3. Safety and deployment
+### 4. Safety and deployment
 
 - **Wall-clock execution timeout:** `--timeout-secs` implemented; remaining work
   is fine-grained mid-command cancellation for very large matrix operations.
 
-### 4. Verification, specs, and corpus
+### 5. Verification, specs, and corpus
 
 - **Per-command clean-room specs:** write concise specs under
   `docs/specs/<command>.md` using
@@ -224,11 +272,10 @@ after the correctness, safety, and initial language/command passes.
   `expected.dta`, `expected-results.json`) for representative scripts and
   command-level cases, verified independently with the R + `haven` + `testthat`
   harness (`Rscript tests/r/testthat.R`).
-- **Low-level Rust unit tests:** continue expanding Rust unit tests for language
-  rules (precedence, associativity, missing-value algebra, tokenizer edge cases)
-  grounded in Stata User's Guide Chapters 11–13 and 18.
+- **Low-level Rust unit tests & fuzzing:** continue expanding Rust unit tests for
+  language rules (precedence, associativity, missing-value algebra, tokenizer edge
+  cases) grounded in Stata User's Guide Chapters 11–13 and 18, and broaden Unicode
+  fuzzing across the remaining command modules.
 - **Corpus coverage:** measure and expand the number of executable corpus
   scripts that run to completion; many are markup templates, so track plain
   scripts separately.
-- **CI coverage:** add packaging (`nix build`), the R/`testthat` oracle suite,
-  and optionally a formatting check to the existing test/Clippy workflow.
