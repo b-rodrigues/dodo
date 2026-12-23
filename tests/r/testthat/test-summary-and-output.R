@@ -107,3 +107,20 @@ test_that("display / di respects quietly and noisily prefixes", {
 
   expect_identical(res$lines, c("visible_1", "visible_2"))
 })
+
+
+test_that("summarize respects if qualifier after in-range replace (rolled in from critical_bugs.rs)", {
+  root <- repo_root()
+  data_path <- file.path(root, "corpus", "projects", "intro-to-stata", "files", "classroom", "wage_survey.dta")
+  skip_if_not(file.exists(data_path), "wage_survey.dta not present")
+
+  res <- run_do_string(c(
+    sprintf('use "%s", clear', data_path),
+    'gen z = 0',
+    'replace z = 1 in 1/3',
+    'summarize hwage if z == 1',
+    'assert r(N) == 3'
+  ), quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+  expect_match(res$output, "hwage \\|\\s+3")
+})

@@ -53,7 +53,9 @@ clean-room specifications, see `docs/specs/`.
 | `isid` | `isid varlist [, sort missok]` | Verifies unique non-missing ID keys (optionally sorting) | [utility-commands.md](specs/utility-commands.md) |
 | `mvencode` / `mvdecode` | `mvencode varlist, mv(...) [override]`, `mvdecode varlist, mv(...)` | Converts between `.`/`.a`–`.z` missing values and numeric sentinel codes | [utility-commands.md](specs/utility-commands.md) |
 | `label` | `label variable`, `label define`, `label values`, `label drop`, `label data` | Round-trips variable labels and value label sets through `.dta` | — |
-| `set` | `set obs #`, `set seed #`, `set more off\|on` | Expands observations, seeds PRNG, rejects unsupported settings | — |
+| `set` | `set obs #`, `set seed #`, `set type float\|double`, `set more off\|on`, `set mem` | Expands observations, seeds PRNG, sets default numeric type, rejects unsupported settings | — |
+| `contract` | `contract varlist [if] [in] [, freq(name)]` | Collapses dataset to unique combinations and frequency count `_freq` | — |
+| `misstable` | `misstable summarize [varlist] [if] [in]` | Summarizes missing-value counts per variable | — |
 
 ## 3. Summary, statistics, and estimation
 
@@ -68,6 +70,10 @@ clean-room specifications, see `docs/specs/`.
 | `correlate` / `pwcorr` | `cor`, `corr`, `pwcorr` | Listwise (`correlate`) and pairwise (`pwcorr`) Pearson correlations `[if] [in]`; stores `r(N)`, `r(rho)` | [correlate.md](specs/correlate.md) |
 | `regress` | `reg`, `regr`, `regre`, `regres` | OLS via Householder QR; weights (`[aw=]`, `[fw=]`, `[pw=]`, `[iw=]`), factor/interaction terms (`i.var`, `c.a#c.b`, `c.a#i.b`, `c.a##i.b`), `if`/`in`, `noconstant`, `vce(robust)`/`robust` (HC1), `vce(cluster var)`/`cluster(var)` (CR1); stores `e(N)`, `e(N_clust)`, `e(mss)`, `e(df_m)`, `e(rss)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(F)`, `e(rmse)`, `e(rank)`, `e(vce)`, `e(vcetype)`, `e(clustvar)`, `e(cmd)`, `e(depvar)`, `e(model)`, `e(sample)` | [regress.md](specs/regress.md) |
 | `areg` | `areg depvar indepvars [if] [in], absorb(var)` | Absorbed fixed-effects linear regression via within-group demeaning; `vce(ols\|robust\|cluster var)`; stores `e(N)`, `e(df_a)`, `e(df_m)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(rmse)`, `e(rss)`, `e(mss)`, `e(F)`, `e(absvar)`, `e(sample)` | [areg.md](specs/areg.md) |
+| `xtreg` | `xtreg depvar indepvars [if] [in], fe \| re [vce(...)]` | Panel fixed-effects (`fe`) and random-effects (`re`) regression after `xtset` | — |
+| `ivregress` | `ivregress 2sls depvar exog (endog = instr) [if] [in] [, vce(...) small]` | Two-stage least squares IV regression with large-sample and `, small` CR1/HC1 inference | [ivregress.md](specs/ivregress.md) |
+| `rreg` | `rreg depvar indepvars [if] [in] [, tolerance(#) iterate(#) genwt(var)]` | Robust regression (Cook's D screening + Huber & Tukey biweight IRLS) | — |
+| `estat hettest` / `hausman` | `estat hettest`, `hausman m1 m2` | Breusch-Pagan/Cook-Weisberg heteroskedasticity test and Hausman specification test | — |
 | `logit` / `probit` | `logit depvar [indepvars]`, `probit depvar [indepvars]` | Binary MLE via Newton-Raphson/IRLS with `noconstant`, `vce(oim\|robust\|cluster var)`; stores `e(N)`, `e(ll)`, `e(ll_0)`, `e(chi2)`, `e(r2_p)`, `e(df_m)`, `e(converged)`, `e(cmd)`, `e(sample)` | [logit-probit.md](specs/logit-probit.md) |
 | `predict` | `predict [type] newvar [if] [in] [, pr xb residuals]` | Postestimation after `regress`/`areg`/`logit`/`probit`: predicted probabilities (`pr`, default for `logit`/`probit`), linear predictor (`xb`, default for `regress`/`areg`), and `residuals`; honors `if e(sample)` | [regress.md](specs/regress.md) |
 | `lincom` | `lincom exp [, level(#) or eform]` | Linear combinations of active estimation coefficients using full VCE; stores `r(estimate)`, `r(se)`, `r(t)`/`r(z)`, `r(df)`, `r(p)`, `r(lb)`, `r(ub)`, `r(level)` | [test-lincom.md](specs/test-lincom.md) |
@@ -84,6 +90,7 @@ clean-room specifications, see `docs/specs/`.
 | Construct / Command | Forms & notes | Spec |
 | --- | --- | --- |
 | `local` / `global` | `local name value`, `local name = exp`, `local name : label lbl #`, `local name : word count ...`; nested local expansion (`` `a`i'' ``), inline expressions (`` `=exp' ``), `$name`, `${name}` | [programming-primitives.md](specs/programming-primitives.md) |
+| `postfile` / `post` / `postclose` | `postfile handle varlist using file [, replace]`, `post handle (exp) ...`, `postclose handle` | Accumulates scalar results into a `.dta` dataset | [postfile.md](specs/postfile.md) |
 | `scalar` | `scalar [define] name = exp`, `scalar drop { _all \| names }`, `scalar list\|dir` | [programming-primitives.md](specs/programming-primitives.md) |
 | `tempfile` / `tempvar` / `tempname` | Allocates unique temporary file paths (auto-cleaned on exit), variable names, and scalar/matrix names | [programming-primitives.md](specs/programming-primitives.md) |
 | `if` / `else if` / `else` | Block conditionals (`{ ... }`) and single-line `if cond cmd` / `else cmd` | — |

@@ -244,6 +244,35 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             continue;
         }
 
+        if ch == '`' && chars.get(index + 1) == Some(&'"') {
+            index += 2;
+            let mut value = String::new();
+            let mut depth = 1usize;
+            while index < chars.len() {
+                if chars[index] == '`' && chars.get(index + 1) == Some(&'"') {
+                    depth += 1;
+                    value.push('`');
+                    value.push('"');
+                    index += 2;
+                    continue;
+                }
+                if chars[index] == '"' && chars.get(index + 1) == Some(&'\'') {
+                    depth -= 1;
+                    index += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                    value.push('"');
+                    value.push('\'');
+                    continue;
+                }
+                value.push(chars[index]);
+                index += 1;
+            }
+            tokens.push(Token::String(value));
+            continue;
+        }
+
         if ch == '"' {
             index += 1;
             let mut value = String::new();
@@ -872,6 +901,17 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         };
     }
 
+    if lower == "colsof" {
+        if args.len() != 1 {
+            return Err("colsof() expects 1 argument".to_string());
+        }
+        if matches!(&args[0], Expr::StoredResult { class: 'e', name } if name == "b") {
+            let k = env.b_coefs.map_or(0, HashMap::len);
+            return Ok(Cell::Number(k as f64));
+        }
+        return Err("colsof() is currently supported for e(b)".to_string());
+    }
+
     let values: Vec<Cell> = args
         .iter()
         .map(|arg| eval_expr(arg, env))
@@ -879,11 +919,32 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
 
     match lower.as_str() {
         "missing" => {
-            if values.len() != 1 {
-                return Err("missing() expects 1 argument".to_string());
+            if values.is_empty() {
+                return Err("missing() expects at least 1 argument".to_string());
             }
-            Ok(Cell::Number(if values[0].is_missing() { 1.0 } else { 0.0 }))
+            let any_missing = values.iter().any(|v| match v {
+                Cell::Missing | Cell::ExtendedMissing(_) => true,
+                Cell::String(s) => s.is_empty(),
+                Cell::Number(_) => false,
+            });
+            Ok(Cell::Number(if any_missing { 1.0 } else { 0.0 }))
         }
+        "normal" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(z) => Ok(Cell::Number(crate::regression::normal_cdf(z))),
+        },
+        "ttail" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+            (Some(df), Some(t)) if df > 0.0 => {
+                let p_two = crate::regression::t_two_sided_p(t.abs(), df);
+                let upper = if t >= 0.0 { 0.5 * p_two } else { 1.0 - 0.5 * p_two };
+                Ok(Cell::Number(upper))
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "reldif" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+            (Some(x), Some(y)) => Ok(Cell::Number((x - y).abs() / (y.abs() + 1.0))),
+            _ => Ok(Cell::Missing),
+        },
         "ln" | "log" => match numeric_arg(&values, 0)? {
             None => Ok(Cell::Missing),
             Some(value) if value <= 0.0 => Ok(Cell::Missing),

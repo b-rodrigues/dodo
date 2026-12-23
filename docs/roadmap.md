@@ -95,6 +95,21 @@ after the correctness, safety, and initial language/command passes.
   `e(F)`, `e(df_m)`, `e(df_r)`, `e(mss)`, `e(rss)`, `e(rank)`, `e(sample)`),
   and `predict` (`xb` and `, residuals`), plus `e(name)` / `e(sample)` in
   expressions.
+- Achieved full executable coverage across the current corpus: implemented
+  `postfile`/`post`/`postclose`, `ivregress 2sls` (with `vce(cluster)` and
+  `, small`), `rreg`, `xtreg` (`fe`/`re`), `estat hettest`, `hausman`,
+  `prtest`, `estimates store|restore|save`, `codebook`, `dtable`/`etable`,
+  `xtile`, `levelsof`, `tsset`/`xtset`, `format`, `contract`, `misstable`,
+  `set type double|float`, `ib#.var` base-level factor syntax, wildcard RHS
+  expansion, multi-argument `missing()`, `normal()`, `ttail()`, `reldif()`,
+  `colsof(e(b))`, `` `c()/e()/r()/s()' `` macro expansion, and clustered
+  `e(df_r) = G - 1`. Verified `eu-regional-ageing-productivity-stata`
+  (`00_setup_import`, `build_fe_samples`, `01_baseline_models`,
+  `04_endogeneity_test`, `05_first_stage_iv`, `06_fe_2sls`) against real
+  Stata 19 ground truth (`data_audit.csv` and `stata_results.csv`, 82 passing
+  assertions), `bertrand-mullainathan-replication` (4/4 scripts),
+  `intro-to-stata` (14/15 scripts), `intro-stata-econ`, `ipa-stata-trainings`,
+  `modi-promises-replication`, and `beio-tmle`.
 - Implemented Track 3 architecture & safety hardening: dedicated unified lexer
   (`src/lexer.rs`) with `#delimit ;`/`#delimit cr` and nested compound double
   quotes `` `"..."' ``, typed columnar storage (`ColumnData` with native

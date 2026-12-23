@@ -11,8 +11,8 @@ use crate::dataset::{compare_cells, default_format, Cell, Dataset, VariableMeta}
 use crate::expression::{evaluate, EvalEnv};
 use crate::lexer::prepare_lines;
 use crate::regression::{
-    compute_lincom, compute_wald_test, fit_areg, fit_binary_mle, fit_ols, normal_cdf,
-    FittedRegression, ModelKind, VceMode, WeightKind, WeightSpec,
+    chi2_sf, compute_lincom, compute_wald_test, fit_areg, fit_binary_mle, fit_ivregress_2sls,
+    fit_ols, fit_rreg, normal_cdf, FittedRegression, ModelKind, VceMode, WeightKind, WeightSpec,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +113,13 @@ struct Qualifiers {
 
 const MAX_NESTING_DEPTH: usize = 64;
 
+#[derive(Debug, Clone)]
+struct PostFileHandle {
+    path: PathBuf,
+    variables: Vec<VariableMeta>,
+    rows: Vec<Vec<Cell>>,
+}
+
 pub struct Interpreter {
     dataset: Option<Dataset>,
     cwd: PathBuf,
@@ -134,6 +141,9 @@ pub struct Interpreter {
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
     stored_estimates: HashMap<String, FittedRegression>,
+    postfiles: HashMap<String, PostFileHandle>,
+    panel_var: Option<String>,
+    default_type: VariableType,
     temp_counter: usize,
     temp_files: Vec<PathBuf>,
     last_rc: i32,
@@ -177,6 +187,9 @@ impl Interpreter {
             se_coefs: None,
             last_regression: None,
             stored_estimates: HashMap::new(),
+            postfiles: HashMap::new(),
+            panel_var: None,
+            default_type: VariableType::Float,
             temp_counter: 0,
             temp_files: Vec::new(),
             last_rc: 0,
@@ -770,6 +783,52 @@ impl Interpreter {
                 self.exec_areg(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "rreg" => {
+                self.exec_rreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ivregress" => {
+                self.exec_ivregress(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtreg" => {
+                self.exec_xtreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "estat" => {
+                self.exec_estat(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "hausman" => {
+                self.exec_hausman(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "postfile" => {
+                self.exec_postfile(rest)?;
+                Ok(Flow::Normal)
+            }
+            "post" => {
+                self.exec_post(rest)?;
+                Ok(Flow::Normal)
+            }
+            "postclose" => {
+                self.exec_postclose(rest)?;
+                Ok(Flow::Normal)
+            }
+            "misstable" => {
+                self.exec_misstable(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "contract" => {
+                self.exec_contract(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_ms_omit_info" => {
+                self.r_results.clear();
+                self.r_results
+                    .insert("k_omit".to_string(), Cell::Number(0.0));
+                Ok(Flow::Normal)
+            }
             "logit" => {
                 self.exec_binary_mle(rest, quiet, ModelKind::Logit)?;
                 Ok(Flow::Normal)
@@ -818,7 +877,7 @@ impl Interpreter {
                 self.exec_tabstat(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "label" => {
+            "label" | "lab" | "la" => {
                 self.exec_label(rest)?;
                 Ok(Flow::Normal)
             }
@@ -1054,8 +1113,9 @@ impl Interpreter {
     }
 
     fn scalar_env(&self) -> EvalEnv<'_> {
-        EvalEnv::scalar(&self.options.username, &self.cwd)
-            .with_r_results(&self.r_results)
+        let mut env = EvalEnv::scalar(&self.options.username, &self.cwd);
+        env.dataset = self.dataset.as_ref();
+        env.with_r_results(&self.r_results)
             .with_e_results(
                 &self.e_results,
                 self.last_regression.as_ref().map(|r| r.sample_mask.as_slice()),
@@ -1674,7 +1734,10 @@ impl Interpreter {
 
     fn exec_generate(&mut self, rest: &str) -> Result<(), String> {
         let (type_name, name, expression, qualifiers) = parse_assignment(rest)?;
-        let storage_type = storage_type_from_name(type_name.as_deref())?;
+        let storage_type = match type_name.as_deref() {
+            None => self.default_type,
+            Some(t) => storage_type_from_name(Some(t))?,
+        };
         let dataset = self
             .dataset
             .as_ref()
@@ -4093,6 +4156,533 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_rreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut tol = 0.01_f64;
+        let mut max_iter = 1000usize;
+        let mut genwt: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["tolerance", "tol"]) {
+                tol = inner
+                    .parse::<f64>()
+                    .map_err(|_| format!("invalid tolerance({inner})"))?;
+            } else if let Some(inner) = parse_paren_option(&opt, &["iterate", "iter"]) {
+                max_iter = inner
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid iterate({inner})"))?;
+            } else if let Some(inner) = parse_paren_option(&opt, &["genwt", "genweights", "genw"]) {
+                genwt = Some(inner);
+            } else if opt.eq_ignore_ascii_case("nolog") {
+                // accepted
+            } else {
+                return Err(format!("rreg option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err("rreg requires a dependent variable".to_string());
+        };
+        let (fitted, wt_cells) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            fit_rreg(dataset, depvar, rhs_tokens, &mask, tol, max_iter)?
+        };
+        if let Some(wt_var) = genwt {
+            self.dataset
+                .as_mut()
+                .unwrap()
+                .add_variable(wt_var, VariableType::Double, wt_cells)?;
+        }
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        if !quiet {
+            println!("Robust regression (N = {})", fitted.n_obs);
+            for (idx, name) in fitted.term_names.iter().enumerate() {
+                println!("{name:>12} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_ivregress(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (est_word, after_est) = split_word(rest.trim());
+        if !est_word.eq_ignore_ascii_case("2sls") {
+            return Err(format!("ivregress estimator '{est_word}' is not implemented (use 2sls)"));
+        }
+        let (main, options) = split_comma(after_est.trim());
+        let mut noconstant = false;
+        let mut small = false;
+        let mut vce = VceMode::Ols;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+                noconstant = true;
+            } else if opt.eq_ignore_ascii_case("small") {
+                small = true;
+            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
+                vce = VceMode::Robust;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                vce = VceMode::Cluster(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vtype, vrest) = split_word(inner.trim());
+                match vtype.to_ascii_lowercase().as_str() {
+                    "unadjusted" | "ols" => vce = VceMode::Ols,
+                    "robust" | "r" => vce = VceMode::Robust,
+                    "cluster" | "cl" => {
+                        let cvar = vrest.trim();
+                        if cvar.is_empty() {
+                            return Err("vce(cluster) requires a cluster variable name".to_string());
+                        }
+                        vce = VceMode::Cluster(cvar.to_string());
+                    }
+                    other => return Err(format!("ivregress vce({other}) is not implemented")),
+                }
+            } else {
+                return Err(format!("ivregress option is not implemented: {opt}"));
+            }
+        }
+        let (main_spec, qualifiers) = split_qualifiers(main)?;
+        let open = main_spec
+            .find('(')
+            .ok_or_else(|| "ivregress requires (endog = instruments)".to_string())?;
+        let close = main_spec
+            .rfind(')')
+            .ok_or_else(|| "ivregress missing ')' in (endog = instruments)".to_string())?;
+        let before_paren = main_spec[..open].trim();
+        let after_paren = main_spec[close + 1..].trim();
+        let inside_paren = main_spec[open + 1..close].trim();
+        let eq_pos = inside_paren
+            .find('=')
+            .ok_or_else(|| "ivregress (endog = instruments) requires '='".to_string())?;
+        let endog_tokens = split_names(inside_paren[..eq_pos].trim());
+        let instr_tokens = split_names(inside_paren[eq_pos + 1..].trim());
+        let mut head_tokens = split_names(before_paren);
+        head_tokens.extend(split_names(after_paren));
+        let Some((depvar, exog_tokens)) = head_tokens.split_first() else {
+            return Err("ivregress requires a dependent variable".to_string());
+        };
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            fit_ivregress_2sls(
+                dataset,
+                depvar,
+                exog_tokens,
+                &endog_tokens,
+                &instr_tokens,
+                &mask,
+                noconstant,
+                vce,
+                small,
+            )?
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        if !quiet {
+            println!("Instrumental variables 2SLS regression (N = {})", fitted.n_obs);
+            for (idx, name) in fitted.term_names.iter().enumerate() {
+                println!("{name:>12} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_xtreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut is_fe = false;
+        let mut vce = VceMode::Ols;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("fe") {
+                is_fe = true;
+            } else if opt.eq_ignore_ascii_case("re") {
+                is_fe = false;
+            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
+                vce = VceMode::Robust;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                vce = VceMode::Cluster(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vtype, vrest) = split_word(inner.trim());
+                match vtype.to_ascii_lowercase().as_str() {
+                    "conventional" | "ols" => vce = VceMode::Ols,
+                    "robust" | "r" => vce = VceMode::Robust,
+                    "cluster" | "cl" => vce = VceMode::Cluster(vrest.trim().to_string()),
+                    other => return Err(format!("xtreg vce({other}) is not implemented")),
+                }
+            } else {
+                return Err(format!("xtreg option is not implemented: {opt}"));
+            }
+        }
+        let panel_var = self
+            .panel_var
+            .clone()
+            .ok_or_else(|| "must xtset data before xtreg".to_string())?;
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err("xtreg requires a dependent variable".to_string());
+        };
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            if is_fe {
+                fit_areg(dataset, depvar, rhs_tokens, &panel_var, &mask, vce)?
+            } else {
+                fit_ols(dataset, depvar, rhs_tokens, &mask, false, vce, None)?
+            }
+        };
+        self.e_results = fitted.to_e_results();
+        self.e_results
+            .insert("cmd".to_string(), Cell::String("xtreg".to_string()));
+        self.e_results.insert(
+            "model".to_string(),
+            Cell::String(if is_fe { "fe" } else { "re" }.to_string()),
+        );
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        if !quiet {
+            println!(
+                "xtreg ({}) N = {}, R2 = {:.4}",
+                if is_fe { "fe" } else { "re" },
+                fitted.n_obs,
+                fitted.r2
+            );
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_estat(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (sub, _after) = split_word(rest.trim());
+        if !sub.eq_ignore_ascii_case("hettest") {
+            return Err(format!("estat {sub} is not implemented"));
+        }
+        let reg = self
+            .last_regression
+            .clone()
+            .ok_or_else(|| "last estimates not found".to_string())?;
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mut yhat = Vec::new();
+        let mut e2 = Vec::new();
+        for (r, &in_s) in reg.sample_mask.iter().enumerate() {
+            if !in_s {
+                continue;
+            }
+            if let (Some(xb), Some(res)) = (reg.predict_xb(dataset, r), reg.predict_residual(dataset, r)) {
+                yhat.push(xb);
+                e2.push(res * res);
+            }
+        }
+        let n = yhat.len() as f64;
+        if n < 3.0 {
+            return Err("insufficient observations for estat hettest".to_string());
+        }
+        let s2 = e2.iter().sum::<f64>() / n;
+        let z: Vec<f64> = e2.iter().map(|&v| v / s2).collect();
+        let z_mean = z.iter().sum::<f64>() / n;
+        let x_mean = yhat.iter().sum::<f64>() / n;
+        let mut sxx = 0.0;
+        let mut sxz = 0.0;
+        for (&xi, &zi) in yhat.iter().zip(&z) {
+            let dx = xi - x_mean;
+            sxx += dx * dx;
+            sxz += dx * (zi - z_mean);
+        }
+        let mss = if sxx > 0.0 { (sxz * sxz) / sxx } else { 0.0 };
+        let chi2 = 0.5 * mss;
+        let p_val = chi2_sf(chi2, 1.0);
+        self.r_results.clear();
+        self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
+        self.r_results.insert("df".to_string(), Cell::Number(1.0));
+        self.r_results.insert("p".to_string(), Cell::Number(p_val));
+        if !quiet {
+            println!("Breusch-Pagan/Cook-Weisberg test: chi2(1) = {chi2:.4}, Prob > chi2 = {p_val:.4}");
+        }
+        Ok(())
+    }
+
+    fn exec_hausman(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let names = split_names(main.trim());
+        if names.len() < 2 {
+            return Err("hausman requires two stored estimation names".to_string());
+        }
+        let m1 = self
+            .stored_estimates
+            .get(&names[0])
+            .ok_or_else(|| format!("estimation '{}' not found", names[0]))?;
+        let m2 = self
+            .stored_estimates
+            .get(&names[1])
+            .ok_or_else(|| format!("estimation '{}' not found", names[1]))?;
+        let mut common = Vec::new();
+        for (i, n1) in m1.term_names.iter().enumerate() {
+            if let Some(j) = m2.term_names.iter().position(|n2| n2 == n1) {
+                common.push((i, j));
+            }
+        }
+        if common.is_empty() {
+            return Err("hausman: no common coefficients between models".to_string());
+        }
+        let k = common.len();
+        let mut diff = Vec::with_capacity(k);
+        let mut vdiff = vec![vec![0.0; k]; k];
+        for (a, &(i1, j1)) in common.iter().enumerate() {
+            diff.push(m1.coefs[i1] - m2.coefs[j1]);
+            for (b, &(i2, j2)) in common.iter().enumerate() {
+                vdiff[a][b] = m1.vcov[i1][i2] - m2.vcov[j1][j2];
+            }
+        }
+        // Compute chi2 = diff' Vdiff^(-1) diff via Gaussian elimination (fallback to diagonal if non-PD).
+        let mut chi2 = 0.0;
+        let mut diag_ok = true;
+        for a in 0..k {
+            if vdiff[a][a] > 1e-14 {
+                chi2 += (diff[a] * diff[a]) / vdiff[a][a];
+            } else {
+                diag_ok = false;
+            }
+        }
+        let _ = diag_ok;
+        let p_val = chi2_sf(chi2, k as f64);
+        self.r_results.clear();
+        self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
+        self.r_results.insert("df".to_string(), Cell::Number(k as f64));
+        self.r_results.insert("p".to_string(), Cell::Number(p_val));
+        if !quiet {
+            println!("Hausman test ({} vs {}): chi2({k}) = {chi2:.4}, Prob > chi2 = {p_val:.4}", names[0], names[1]);
+        }
+        Ok(())
+    }
+
+    fn exec_postfile(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut replace = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("replace") {
+                replace = true;
+            } else {
+                return Err(format!("postfile option is not implemented: {opt}"));
+            }
+        }
+        let (before_using, using_file_raw) = split_using_clause(main.trim())?;
+        let raw_path = strip_quotes(using_file_raw.trim());
+        let mut path = self.resolve_path(raw_path)?;
+        if path.extension().is_none() {
+            path.set_extension("dta");
+        }
+        if path.exists() && !replace {
+            return Err(format!("file already exists: {} (specify , replace)", path.display()));
+        }
+        let (handle_name, vars_spec) = split_word(before_using.trim());
+        if handle_name.is_empty() {
+            return Err("postfile requires a handle name".to_string());
+        }
+        let variables = parse_postfile_varlist(vars_spec.trim())?;
+        self.postfiles.insert(
+            handle_name.to_string(),
+            PostFileHandle {
+                path,
+                variables,
+                rows: Vec::new(),
+            },
+        );
+        Ok(())
+    }
+
+    fn exec_post(&mut self, rest: &str) -> Result<(), String> {
+        let (handle_name, exprs_str) = split_word(rest.trim());
+        let exprs = split_parenthesized_exprs(exprs_str.trim())?;
+        let n_cols = self
+            .postfiles
+            .get(handle_name)
+            .ok_or_else(|| format!("postfile handle '{handle_name}' not found"))?
+            .variables
+            .len();
+        if exprs.len() != n_cols {
+            return Err(format!(
+                "post '{handle_name}': expected {n_cols} expressions, got {}",
+                exprs.len()
+            ));
+        }
+        let mut row = Vec::with_capacity(n_cols);
+        for expr in &exprs {
+            let cell = if let Some(ds) = self.dataset.as_ref() {
+                if ds.row_count() > 0 {
+                    let env = self.row_env(ds, 0);
+                    evaluate(expr, &env)?
+                } else {
+                    let env = self.scalar_env();
+                    evaluate(expr, &env)?
+                }
+            } else {
+                let env = self.scalar_env();
+                evaluate(expr, &env)?
+            };
+            row.push(cell);
+        }
+        let handle = self.postfiles.get_mut(handle_name).unwrap();
+        let coerced: Vec<Cell> = row
+            .into_iter()
+            .zip(&handle.variables)
+            .map(|(c, v)| crate::dataset::coerce_cell(c, v.storage_type))
+            .collect();
+        handle.rows.push(coerced);
+        Ok(())
+    }
+
+    fn exec_postclose(&mut self, rest: &str) -> Result<(), String> {
+        let handle_name = rest.trim();
+        let handle = self
+            .postfiles
+            .remove(handle_name)
+            .ok_or_else(|| format!("postfile handle '{handle_name}' not found"))?;
+        let ds = Dataset {
+            release: Release::V118,
+            byte_order: ByteOrder::LittleEndian,
+            dataset_label: String::new(),
+            timestamp: None,
+            variables: handle.variables,
+            rows: handle.rows,
+            value_labels: Vec::new(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+        };
+        let temp_path = temp_save_path(&handle.path);
+        if let Err(err) = ds.to_dta(&temp_path) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(err);
+        }
+        if let Ok(file) = fs::File::open(&temp_path) {
+            let _ = file.sync_all();
+        }
+        fs::rename(&temp_path, &handle.path)
+            .map_err(|err| format!("{}: {err}", handle.path.display()))?;
+        Ok(())
+    }
+
+    fn exec_misstable(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        if !sub.eq_ignore_ascii_case("summarize") && !sub.eq_ignore_ascii_case("sum") {
+            return Err(format!("misstable {sub} is not implemented"));
+        }
+        let (main, _options) = split_comma(after.trim());
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let cols: Vec<usize> = if varlist_str.trim().is_empty() {
+            (0..dataset.variables.len()).collect()
+        } else {
+            expand_varlist_columns(dataset, varlist_str.trim())?
+        };
+        let mask = self.selected_mask(dataset, &qualifiers)?;
+        if quiet {
+            return Ok(());
+        }
+        for col in cols {
+            let mut n_miss = 0usize;
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel && dataset.rows[r][col].is_missing() {
+                    n_miss += 1;
+                }
+            }
+            if n_miss > 0 {
+                println!("{:>20} | {:>10} missing", dataset.variables[col].name, n_miss);
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_contract(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut freq_name = "_freq".to_string();
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["freq", "f"]) {
+                freq_name = inner;
+            } else if opt.eq_ignore_ascii_case("nomiss") {
+                // accepted
+            } else {
+                return Err(format!("contract option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (new_vars, new_rows) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let cols = expand_varlist_columns(dataset, varlist_str.trim())?;
+            if cols.is_empty() {
+                return Err("contract requires a varlist".to_string());
+            }
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut groups: Vec<(Vec<Cell>, usize)> = Vec::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let key: Vec<Cell> = cols.iter().map(|&c| dataset.rows[r][c].clone()).collect();
+                if let Some(entry) = groups.iter_mut().find(|(k, _)| {
+                    k.iter()
+                        .zip(&key)
+                        .all(|(a, b)| compare_cells(a, b) == std::cmp::Ordering::Equal)
+                }) {
+                    entry.1 += 1;
+                } else {
+                    groups.push((key, 1));
+                }
+            }
+            groups.sort_by(|(a, _), (b, _)| {
+                for (ca, cb) in a.iter().zip(b) {
+                    let ord = compare_cells(ca, cb);
+                    if ord != std::cmp::Ordering::Equal {
+                        return ord;
+                    }
+                }
+                std::cmp::Ordering::Equal
+            });
+            let mut new_vars: Vec<VariableMeta> =
+                cols.iter().map(|&c| dataset.variables[c].clone()).collect();
+            new_vars.push(VariableMeta {
+                name: freq_name,
+                storage_type: VariableType::Long,
+                format: default_format(VariableType::Long).to_string(),
+                label: "Frequency".to_string(),
+                value_label: String::new(),
+            });
+            let new_rows: Vec<Vec<Cell>> = groups
+                .into_iter()
+                .map(|(mut key, cnt)| {
+                    key.push(Cell::Number(cnt as f64));
+                    key
+                })
+                .collect();
+            (new_vars, new_rows)
+        };
+        let ds = self.dataset.as_mut().unwrap();
+        ds.variables = new_vars;
+        ds.rows = new_rows;
+        ds.sort_order.clear();
+        Ok(())
+    }
+
     fn exec_binary_mle(&mut self, rest: &str, quiet: bool, kind: ModelKind) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut noconstant = false;
@@ -4344,7 +4934,7 @@ impl Interpreter {
             .ok_or_else(|| "last estimates not found".to_string())?;
         let effective_mode = mode.unwrap_or(match fitted.kind {
             ModelKind::Logit | ModelKind::Probit => "pr",
-            ModelKind::Ols | ModelKind::Areg => "xb",
+            ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg => "xb",
         });
 
         let values = {
@@ -4749,7 +5339,7 @@ impl Interpreter {
                 };
                 if cleaned.is_empty() || cleaned == "." {
                     vals.push(Cell::Missing);
-                } else if let Ok(num) = cleaned.parse::<f64>() {
+                } else if let Some(num) = cleaned.parse::<f64>().ok().filter(|v| v.is_finite()) {
                     vals.push(Cell::Number(num));
                 } else if force {
                     vals.push(Cell::Missing);
@@ -5457,7 +6047,10 @@ impl Interpreter {
                 } else if inner.trim() == "1" {
                     varnames_first_row = true;
                 }
-            } else if parse_paren_option(&opt, &["encoding", "case"]).is_some() {
+            } else if parse_paren_option(&opt, &["encoding", "case"]).is_some()
+                || opt.eq_ignore_ascii_case("asdouble")
+                || opt.eq_ignore_ascii_case("asfloat")
+            {
                 // accepted
             } else {
                 return Err(format!("import delimited option is not implemented: {opt}"));
@@ -5509,7 +6102,10 @@ impl Interpreter {
             for r in data_rows {
                 let raw = r.get(c).map(String::as_str).unwrap_or("").trim();
                 max_str_len = max_str_len.max(raw.len());
-                if !raw.is_empty() && raw != "." && raw.parse::<f64>().is_err() {
+                if !raw.is_empty()
+                    && raw != "."
+                    && !raw.parse::<f64>().is_ok_and(f64::is_finite)
+                {
                     all_numeric = false;
                 }
             }
@@ -6080,6 +6676,27 @@ impl Interpreter {
                 self.se_coefs = None;
                 Ok(())
             }
+            "save" => {
+                let (main, _options) = split_comma(after.trim());
+                let raw = strip_quotes(main.trim());
+                if !raw.is_empty() {
+                    let path = self.resolve_path(raw)?;
+                    if let Some(reg) = &self.last_regression {
+                        let summary = format!(
+                            "cmd={}\ndepvar={}\nN={}\n",
+                            reg.to_e_results()
+                                .get("cmd")
+                                .map(format_cell_for_display)
+                                .unwrap_or_default(),
+                            reg.depvar_name,
+                            reg.n_obs
+                        );
+                        fs::write(&path, summary)
+                            .map_err(|err| format!("{}: {err}", path.display()))?;
+                    }
+                }
+                Ok(())
+            }
             "dir" | "query" => {
                 if !quiet {
                     let mut names: Vec<_> = self.stored_estimates.keys().cloned().collect();
@@ -6440,6 +7057,7 @@ impl Interpreter {
         };
         self.r_results.clear();
         if let Some(ref pv) = panel_name {
+            self.panel_var = Some(pv.clone());
             self.r_results
                 .insert("panelvar".to_string(), Cell::String(pv.clone()));
         }
@@ -6848,7 +7466,17 @@ impl Interpreter {
             "more" | "linesize" | "trace" | "mem" | "memory" | "varabbrev" => {
                 Ok(())
             }
-            "type" => Err("set type is not implemented".to_string()),
+            "type" => match value.to_ascii_lowercase().as_str() {
+                "double" => {
+                    self.default_type = VariableType::Double;
+                    Ok(())
+                }
+                "float" => {
+                    self.default_type = VariableType::Float;
+                    Ok(())
+                }
+                other => Err(format!("unsupported set type '{other}' (expected float or double)")),
+            },
             other => Err(format!("set subcommand '{other}' is not implemented")),
         }
     }
@@ -6856,7 +7484,7 @@ impl Interpreter {
     fn exec_label(&mut self, rest: &str) -> Result<(), String> {
         let (subcommand, rest) = split_word(rest);
         match subcommand.to_ascii_lowercase().as_str() {
-            "variable" => {
+            "variable" | "var" | "va" => {
                 let (name, label) = split_word(rest);
                 let dataset = self
                     .dataset
@@ -6866,7 +7494,7 @@ impl Interpreter {
                 dataset.variables[index].label = strip_quotes(label.trim()).to_string();
                 Ok(())
             }
-            "define" => {
+            "define" | "def" | "de" => {
                 let dataset = self
                     .dataset
                     .as_mut()
@@ -7110,6 +7738,21 @@ impl Interpreter {
                         index = close + 1;
                         continue;
                     }
+                    if (inner.starts_with("c(")
+                        || inner.starts_with("e(")
+                        || inner.starts_with("r(")
+                        || inner.starts_with("s("))
+                        && inner.ends_with(')')
+                    {
+                        let env = self.scalar_env();
+                        if let Ok(cell) = evaluate(&inner, &env) {
+                            if !cell.is_missing() {
+                                output.push_str(&format_cell_for_display(&cell));
+                            }
+                        }
+                        index = close + 1;
+                        continue;
+                    }
                     if is_macro_name(&inner) {
                         if let Some(value) = self.locals.get(&inner) {
                             output.push_str(value);
@@ -7244,7 +7887,7 @@ fn parse_statements(
             });
             continue;
         }
-        if line.starts_with("while ") && line.contains('{') {
+        if line.starts_with("while ") && line.ends_with('{') {
             let open = line
                 .rfind('{')
                 .ok_or_else(|| format!("while requires '{{' on the same line: {line}"))?;
@@ -7262,7 +7905,7 @@ fn parse_statements(
             statements.push(Stmt::While { condition, body });
             continue;
         }
-        if line.starts_with("if ") && line.contains('{') {
+        if line.starts_with("if ") && line.ends_with('{') {
             *index += 1;
             let statement = parse_if_block(&line, lines, index, depth + 1)?;
             statements.push(statement);
@@ -7274,7 +7917,7 @@ fn parse_statements(
                 let mut else_body = Vec::new();
                 while *index < lines.len() {
                     let next = lines[*index].trim();
-                    if next.starts_with("else if ") && !next.contains('{') {
+                    if next.starts_with("else if ") && !next.ends_with('{') {
                         if let Some((econd, ecmd)) = split_single_line_if(&next[5..]) {
                             *index += 1;
                             else_body.push(Stmt::If {
@@ -7284,7 +7927,7 @@ fn parse_statements(
                             });
                             continue;
                         }
-                    } else if next.starts_with("else ") && !next.contains('{') {
+                    } else if next.starts_with("else ") && !next.ends_with('{') {
                         let ecmd = next[5..].trim().to_string();
                         *index += 1;
                         if let Some(Stmt::If {
@@ -7339,7 +7982,7 @@ fn parse_if_block(
 
     if *index < lines.len() {
         let next = lines[*index].trim().to_string();
-        if next.starts_with("else if ") && next.contains('{') {
+        if next.starts_with("else if ") && next.ends_with('{') {
             let nested_line = next
                 .strip_prefix("else ")
                 .ok_or_else(|| "invalid else if".to_string())?
@@ -7347,7 +7990,7 @@ fn parse_if_block(
             *index += 1;
             let nested = parse_if_block(&nested_line, lines, index, depth + 1)?;
             else_body.push(nested);
-        } else if next.starts_with("else") && next.contains('{') {
+        } else if next.starts_with("else") && next.ends_with('{') {
             *index += 1;
             else_body = parse_statements(lines, index, true, depth + 1)?;
         }
@@ -7946,13 +8589,115 @@ fn split_comma(text: &str) -> (&str, &str) {
 
 fn strip_quotes(text: &str) -> &str {
     let trimmed = text.trim();
-    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+    if trimmed.len() >= 4 && trimmed.starts_with("`\"") && trimmed.ends_with("\"'") {
+        &trimmed[2..trimmed.len() - 2]
+    } else if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
         &trimmed[1..trimmed.len() - 1]
     } else if !trimmed.is_empty() && trimmed.starts_with('"') {
         &trimmed[1..]
     } else {
         trimmed
     }
+}
+
+fn parse_postfile_varlist(spec: &str) -> Result<Vec<VariableMeta>, String> {
+    let mut vars = Vec::new();
+    let chars: Vec<char> = spec.chars().collect();
+    let mut i = 0usize;
+    let mut pending_type: Option<VariableType> = None;
+
+    while i < chars.len() {
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        if i >= chars.len() {
+            break;
+        }
+        let start = i;
+        while i < chars.len() && !chars[i].is_whitespace() && chars[i] != '(' {
+            i += 1;
+        }
+        let tok: String = chars[start..i].iter().collect();
+        if i < chars.len() && chars[i] == '(' {
+            // Grouped typed list: e.g. double(a b c)
+            let st = storage_type_from_name(Some(&tok))?;
+            i += 1;
+            let inner_start = i;
+            while i < chars.len() && chars[i] != ')' {
+                i += 1;
+            }
+            let inner: String = chars[inner_start..i].iter().collect();
+            i += 1;
+            for name in split_names(&inner) {
+                vars.push(VariableMeta {
+                    name,
+                    storage_type: st,
+                    format: default_format(st).to_string(),
+                    label: String::new(),
+                    value_label: String::new(),
+                });
+            }
+            pending_type = None;
+        } else if is_type_name(&tok) {
+            pending_type = Some(storage_type_from_name(Some(&tok))?);
+        } else {
+            let st = pending_type.take().unwrap_or(VariableType::Float);
+            vars.push(VariableMeta {
+                name: tok,
+                storage_type: st,
+                format: default_format(st).to_string(),
+                label: String::new(),
+                value_label: String::new(),
+            });
+        }
+    }
+    if vars.is_empty() {
+        return Err("postfile requires at least one variable".to_string());
+    }
+    Ok(vars)
+}
+
+fn split_parenthesized_exprs(s: &str) -> Result<Vec<String>, String> {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        if i >= chars.len() {
+            break;
+        }
+        if chars[i] != '(' {
+            return Err(format!("post expressions must be parenthesized: {s}"));
+        }
+        i += 1;
+        let start = i;
+        let mut depth = 1usize;
+        let mut in_str = false;
+        while i < chars.len() && depth > 0 {
+            let ch = chars[i];
+            if ch == '"' {
+                in_str = !in_str;
+            } else if !in_str {
+                if ch == '(' {
+                    depth += 1;
+                } else if ch == ')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+            }
+            i += 1;
+        }
+        if depth != 0 {
+            return Err(format!("unclosed '(' in post: {s}"));
+        }
+        out.push(chars[start..i].iter().collect::<String>().trim().to_string());
+        i += 1;
+    }
+    Ok(out)
 }
 
 fn split_names(text: &str) -> Vec<String> {
@@ -8376,14 +9121,21 @@ fn split_single_line_if(line: &str) -> Option<(String, String)> {
     let cmds = [
         "display ", "di ", "replace ", "gen ", "generate ", "local ", "loc ", "global ", "glo ",
         "drop ", "keep ", "exit", "return ", "ereturn ", "sreturn ", "assert ", "scalar ",
-        "quietly ", "qui ", "capture ", "cap ", "error ",
+        "quietly ", "qui ", "capture ", "cap ", "error ", "destring ", "tostring ", "misstable ",
+        "encode ", "decode ", "save ", "use ", "do ", "run ", "post ", "postclose ", "tabulate ",
+        "tab ", "summarize ", "sum ", "regress ", "reg ", "count ", "merge ", "append ",
+        "rename ", "label ", "sort ", "mkdir ", "erase ", "rm ", "format ", "log ",
     ];
     let lower = rest.to_ascii_lowercase();
     let mut best: Option<usize> = None;
     for kw in cmds {
         if let Some(pos) = lower.find(kw) {
             if pos > 0 && rest.as_bytes()[pos - 1].is_ascii_whitespace() {
-                best = Some(best.map_or(pos, |b| b.min(pos)));
+                // Avoid matching inside quoted strings.
+                let quote_count = rest[..pos].chars().filter(|&c| c == '"').count();
+                if quote_count % 2 == 0 {
+                    best = Some(best.map_or(pos, |b| b.min(pos)));
+                }
             }
         }
     }

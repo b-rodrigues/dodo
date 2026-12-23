@@ -169,3 +169,40 @@ test_that("beio-tmle nhefs.dta descriptive and regression workflow runs end-to-e
   res <- run_dodo(s, workdir = workdir)
   expect_identical(res$status, 0L, info = res$output)
 })
+
+test_that("xtreg (fe/re), estat hettest, hausman, and ipa Stata 102 lab/negative-in work", {
+  set.seed(7)
+  n <- 60
+  id <- rep(1:10, each = 6)
+  t <- rep(1:6, times = 10)
+  x1 <- rnorm(n)
+  x2 <- rnorm(n)
+  u <- rep(rnorm(10, sd = 2), each = 6)
+  y <- 1 + 2 * x1 - 1.5 * x2 + u + rnorm(n, sd = 0.5)
+  df <- data.frame(id = id, t = t, y = y, x1 = x1, x2 = x2)
+
+  res <- run_do_string(c(
+    'use "input.dta", clear',
+    'regress y x1 x2',
+    'estat hettest',
+    'assert r(df) == 1',
+    'assert r(chi2) >= 0',
+    'assert r(p) >= 0 & r(p) <= 1',
+    'xtset id t',
+    'xtreg y x1 x2, fe',
+    'estimates store fe_m',
+    'xtreg y x1 x2, re',
+    'estimates store re_m',
+    'hausman fe_m re_m',
+    'assert r(df) == 2',
+    'assert r(chi2) >= 0',
+    'lab var y "Outcome Y"',
+    'keep in -10/-1',
+    'assert _N == 10',
+    'save "out.dta", replace'
+  ), input_df = df)
+  expect_identical(res$status, 0L, info = res$output)
+  out <- haven::read_dta(file.path(res$workdir, "out.dta"))
+  expect_identical(nrow(out), 10L)
+  expect_identical(attr(out$y, "label", exact = TRUE), "Outcome Y")
+})

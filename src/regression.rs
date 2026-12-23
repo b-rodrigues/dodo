@@ -16,6 +16,8 @@ pub enum ModelKind {
     Areg,
     Logit,
     Probit,
+    IvRegress,
+    Rreg,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,7 +120,7 @@ impl FittedRegression {
         match self.kind {
             ModelKind::Logit => Some(logistic(eta)),
             ModelKind::Probit => Some(normal_cdf(eta)),
-            ModelKind::Ols | ModelKind::Areg => Some(eta),
+            ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg => Some(eta),
         }
     }
 
@@ -136,8 +138,10 @@ impl FittedRegression {
         map.insert("depvar".to_string(), Cell::String(self.depvar_name.clone()));
 
         match self.kind {
-            ModelKind::Ols | ModelKind::Areg => {
-                map.insert("df_r".to_string(), Cell::Number(self.df_r as f64));
+            ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg => {
+                if self.df_r > 0 {
+                    map.insert("df_r".to_string(), Cell::Number(self.df_r as f64));
+                }
                 map.insert("mss".to_string(), Cell::Number(self.mss));
                 map.insert("rss".to_string(), Cell::Number(self.rss));
                 map.insert("r2".to_string(), Cell::Number(self.r2));
@@ -146,17 +150,27 @@ impl FittedRegression {
                 if let Some(f) = self.f_stat {
                     map.insert("F".to_string(), Cell::Number(f));
                 }
-                if self.kind == ModelKind::Areg {
-                    map.insert("cmd".to_string(), Cell::String("areg".to_string()));
-                    if let Some(df_a) = self.df_a {
-                        map.insert("df_a".to_string(), Cell::Number(df_a as f64));
+                match self.kind {
+                    ModelKind::Areg => {
+                        map.insert("cmd".to_string(), Cell::String("areg".to_string()));
+                        if let Some(df_a) = self.df_a {
+                            map.insert("df_a".to_string(), Cell::Number(df_a as f64));
+                        }
+                        if let Some(ref absvar) = self.absvar {
+                            map.insert("absvar".to_string(), Cell::String(absvar.clone()));
+                        }
                     }
-                    if let Some(ref absvar) = self.absvar {
-                        map.insert("absvar".to_string(), Cell::String(absvar.clone()));
+                    ModelKind::IvRegress => {
+                        map.insert("cmd".to_string(), Cell::String("ivregress".to_string()));
+                        map.insert("estimator".to_string(), Cell::String("2sls".to_string()));
                     }
-                } else {
-                    map.insert("cmd".to_string(), Cell::String("regress".to_string()));
-                    map.insert("model".to_string(), Cell::String("ols".to_string()));
+                    ModelKind::Rreg => {
+                        map.insert("cmd".to_string(), Cell::String("rreg".to_string()));
+                    }
+                    _ => {
+                        map.insert("cmd".to_string(), Cell::String("regress".to_string()));
+                        map.insert("model".to_string(), Cell::String("ols".to_string()));
+                    }
                 }
             }
             ModelKind::Logit | ModelKind::Probit => {
@@ -466,6 +480,11 @@ pub fn fit_ols(
         }
     };
 
+    let reported_df_r = match n_clust {
+        Some(g) if g >= 2 => g - 1,
+        _ => df_r,
+    };
+
     Ok(FittedRegression {
         kind: ModelKind::Ols,
         depvar_col,
@@ -479,7 +498,7 @@ pub fn fit_ols(
         sample_mask,
         n_obs: eff_n,
         df_m,
-        df_r,
+        df_r: reported_df_r,
         df_a: None,
         absvar: None,
         mss,
@@ -1091,7 +1110,9 @@ pub fn compute_lincom(
     let stat = if se > 0.0 { est / se } else { f64::NAN };
     let alpha = 1.0 - level / 100.0;
     let (is_t, df, p_value, crit) = match reg.kind {
-        ModelKind::Ols | ModelKind::Areg if reg.df_r > 0 => {
+        ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg
+            if reg.df_r > 0 =>
+        {
             let pval = t_two_sided_p(stat.abs(), reg.df_r as f64);
             let c = t_inv_two_sided(alpha, reg.df_r as f64);
             (true, Some(reg.df_r), pval, c)
@@ -1140,7 +1161,9 @@ pub fn compute_wald_test(
     }
     let w = wald_stat(&reg.coefs, &reg.vcov, r_mat, q_vec)?;
     match reg.kind {
-        ModelKind::Ols | ModelKind::Areg if reg.df_r > 0 => {
+        ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg
+            if reg.df_r > 0 =>
+        {
             let f_val = w / (m as f64);
             let p_val = f_sf(f_val, m as f64, reg.df_r as f64);
             Ok(WaldTestResult {
@@ -1582,14 +1605,32 @@ pub fn chi2_sf(x: f64, df: f64) -> f64 {
     }
 }
 
+fn expand_wildcard_tokens(dataset: &Dataset, tokens: &[String]) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for tok in tokens {
+        if tok.contains('*') && !tok.contains('#') && !tok.contains('.') {
+            let prefix = tok.trim_end_matches('*');
+            for v in &dataset.variables {
+                if v.name.starts_with(prefix) {
+                    out.push(v.name.clone());
+                }
+            }
+        } else {
+            out.push(tok.clone());
+        }
+    }
+    Ok(out)
+}
+
 fn collect_referenced_columns(
     dataset: &Dataset,
     rhs_tokens: &[String],
 ) -> Result<Vec<usize>, String> {
+    let expanded = expand_wildcard_tokens(dataset, rhs_tokens)?;
     let mut cols = Vec::new();
-    for token in rhs_tokens {
+    for token in &expanded {
         for part in token.split('#').filter(|s| !s.is_empty()) {
-            let var_name = strip_factor_prefix(part).1;
+            let var_name = strip_factor_prefix(part).2;
             let idx = dataset.column_index(var_name)?;
             if !cols.contains(&idx) {
                 cols.push(idx);
@@ -1599,13 +1640,24 @@ fn collect_referenced_columns(
     Ok(cols)
 }
 
-fn strip_factor_prefix(part: &str) -> (bool, &str) {
+fn strip_factor_prefix(part: &str) -> (bool, Option<f64>, &str) {
     if let Some(rest) = part.strip_prefix("i.").or_else(|| part.strip_prefix("I.")) {
-        (true, rest)
+        (true, None, rest)
     } else if let Some(rest) = part.strip_prefix("c.").or_else(|| part.strip_prefix("C.")) {
-        (false, rest)
+        (false, None, rest)
+    } else if let Some(rest) = part
+        .strip_prefix("ib")
+        .or_else(|| part.strip_prefix("IB"))
+        .or_else(|| part.strip_prefix("iB"))
+        .or_else(|| part.strip_prefix("Ib"))
+    {
+        if let Some(dot) = rest.find('.') {
+            let base = rest[..dot].parse::<f64>().ok();
+            return (true, base, &rest[dot + 1..]);
+        }
+        (false, None, part)
     } else {
-        (false, part)
+        (false, None, part)
     }
 }
 
@@ -1614,7 +1666,7 @@ fn expand_single_factor(
     part: &str,
     est_rows: &[usize],
 ) -> Result<Vec<(String, DesignTerm)>, String> {
-    let (is_factor, var_name) = strip_factor_prefix(part);
+    let (is_factor, base_opt, var_name) = strip_factor_prefix(part);
     let col = dataset.column_index(var_name)?;
     let canon = dataset.variables[col].name.clone();
     if !is_factor {
@@ -1631,8 +1683,12 @@ fn expand_single_factor(
         }
     }
     levels.sort_by(|a, b| a.total_cmp(b));
+    let omit_level = base_opt.or_else(|| levels.first().copied());
     let mut out = Vec::new();
-    for level in levels.into_iter().skip(1) {
+    for level in levels {
+        if omit_level.is_some_and(|b| (level - b).abs() == 0.0) {
+            continue;
+        }
         let label = if level.fract() == 0.0 {
             format!("{level:.0}.{canon}")
         } else {
@@ -1648,6 +1704,13 @@ fn expand_rhs_token(
     token: &str,
     est_rows: &[usize],
 ) -> Result<Vec<(String, DesignTerm)>, String> {
+    if token.contains('*') && !token.contains('#') && !token.contains('.') {
+        let mut out = Vec::new();
+        for name in expand_wildcard_tokens(dataset, &[token.to_string()])? {
+            out.extend(expand_single_factor(dataset, &name, est_rows)?);
+        }
+        return Ok(out);
+    }
     if token.contains("##") {
         let parts: Vec<&str> = token.split("##").collect();
         if parts.len() != 2 {
@@ -1799,6 +1862,500 @@ fn compute_xtx_inv(r_mat: &[Vec<f64>], p: usize) -> Vec<Vec<f64>> {
         }
     }
     xtx_inv
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn fit_ivregress_2sls(
+    dataset: &Dataset,
+    depvar: &str,
+    exog_tokens: &[String],
+    endog_tokens: &[String],
+    instr_tokens: &[String],
+    mask: &[bool],
+    noconstant: bool,
+    vce: VceMode,
+    small: bool,
+) -> Result<FittedRegression, String> {
+    let depvar_col = dataset.column_index(depvar)?;
+    let depvar_name = dataset.variables[depvar_col].name.clone();
+    let cluster_col = match &vce {
+        VceMode::Cluster(cvar) => Some(dataset.column_index(cvar)?),
+        _ => None,
+    };
+
+    let mut all_ref_tokens = Vec::new();
+    all_ref_tokens.extend_from_slice(exog_tokens);
+    all_ref_tokens.extend_from_slice(endog_tokens);
+    all_ref_tokens.extend_from_slice(instr_tokens);
+    let referenced_cols = collect_referenced_columns(dataset, &all_ref_tokens)?;
+
+    let mut est_rows = Vec::new();
+    let mut sample_mask = vec![false; dataset.row_count()];
+    for (row_idx, row) in dataset.rows.iter().enumerate() {
+        if !mask[row_idx] {
+            continue;
+        }
+        if row[depvar_col].as_number().is_none() {
+            continue;
+        }
+        if let Some(ccol) = cluster_col {
+            if row[ccol].is_missing() {
+                continue;
+            }
+        }
+        if referenced_cols
+            .iter()
+            .any(|&col| row[col].as_number().is_none())
+        {
+            continue;
+        }
+        est_rows.push(row_idx);
+        sample_mask[row_idx] = true;
+    }
+
+    let n = est_rows.len();
+    if n == 0 {
+        return Err("no observations".to_string());
+    }
+
+    // Expand endog, exog, and excluded instruments.
+    let mut endog_names = Vec::new();
+    let mut endog_terms = Vec::new();
+    for tok in endog_tokens {
+        for (name, term) in expand_rhs_token(dataset, tok, &est_rows)? {
+            if !endog_names.contains(&name) {
+                endog_names.push(name);
+                endog_terms.push(term);
+            }
+        }
+    }
+    let mut exog_names = Vec::new();
+    let mut exog_terms = Vec::new();
+    for tok in exog_tokens {
+        for (name, term) in expand_rhs_token(dataset, tok, &est_rows)? {
+            if !exog_names.contains(&name) && !endog_names.contains(&name) {
+                exog_names.push(name);
+                exog_terms.push(term);
+            }
+        }
+    }
+    let mut instr_names = Vec::new();
+    let mut instr_terms = Vec::new();
+    for tok in instr_tokens {
+        for (name, term) in expand_rhs_token(dataset, tok, &est_rows)? {
+            if !instr_names.contains(&name) && !exog_names.contains(&name) {
+                instr_names.push(name);
+                instr_terms.push(term);
+            }
+        }
+    }
+
+    let k_endog = endog_terms.len();
+    let k_exog = exog_terms.len();
+    let k_instr = instr_terms.len();
+    if k_endog == 0 || k_instr < k_endog {
+        return Err("ivregress 2sls: equation not identified (need at least as many instruments as endogenous variables)".to_string());
+    }
+
+    let mut term_names = Vec::with_capacity(k_endog + k_exog);
+    let mut terms = Vec::with_capacity(k_endog + k_exog);
+    term_names.extend(endog_names);
+    term_names.extend(exog_names);
+    terms.extend(endog_terms.clone());
+    terms.extend(exog_terms.clone());
+
+    let p = terms.len() + if noconstant { 0 } else { 1 };
+    let pz = k_exog + k_instr + if noconstant { 0 } else { 1 };
+    if n < p.max(pz) {
+        return Err(format!("insufficient observations ({n}) for 2SLS"));
+    }
+
+    // Build instrument matrix Z = [exog, instr, 1], original X = [endog, exog, 1], and y.
+    let mut z_mat = vec![vec![0.0_f64; pz]; n];
+    let mut x_orig = vec![vec![0.0_f64; p]; n];
+    let mut y = vec![0.0_f64; n];
+    for (i, &row_idx) in est_rows.iter().enumerate() {
+        let row = &dataset.rows[row_idx];
+        y[i] = row[depvar_col].as_number().unwrap();
+        for j in 0..k_endog {
+            x_orig[i][j] = endog_terms[j].eval(row).unwrap();
+        }
+        for j in 0..k_exog {
+            let v = exog_terms[j].eval(row).unwrap();
+            x_orig[i][k_endog + j] = v;
+            z_mat[i][j] = v;
+        }
+        for j in 0..k_instr {
+            z_mat[i][k_exog + j] = instr_terms[j].eval(row).unwrap();
+        }
+        if !noconstant {
+            x_orig[i][p - 1] = 1.0;
+            z_mat[i][pz - 1] = 1.0;
+        }
+    }
+
+    // Stage 1: project each endogenous column onto Z.
+    let mut x_hat = x_orig.clone();
+    for j in 0..k_endog {
+        let endog_col: Vec<f64> = (0..n).map(|i| x_orig[i][j]).collect();
+        let (gamma, _, _) = solve_ols_qr(z_mat.clone(), endog_col);
+        for i in 0..n {
+            let mut pred = 0.0;
+            for l in 0..pz {
+                pred += z_mat[i][l] * gamma[l];
+            }
+            x_hat[i][j] = pred;
+        }
+    }
+
+    // Stage 2: OLS of y on X_hat.
+    let (coefs, r_mat, rank) = solve_ols_qr(x_hat.clone(), y.clone());
+
+    // Residuals using ORIGINAL X (not X_hat)!
+    let y_mean = y.iter().sum::<f64>() / (n as f64);
+    let mut rss = 0.0;
+    let mut tss = 0.0;
+    let mut resids = Vec::with_capacity(n);
+    for i in 0..n {
+        let mut xb = 0.0;
+        for j in 0..p {
+            xb += x_orig[i][j] * coefs[j];
+        }
+        let e = y[i] - xb;
+        resids.push(e);
+        rss += e * e;
+        if noconstant {
+            tss += y[i] * y[i];
+        } else {
+            let dy = y[i] - y_mean;
+            tss += dy * dy;
+        }
+    }
+    let mss = (tss - rss).max(0.0);
+    let df_m = if noconstant { rank } else { rank.saturating_sub(1) };
+    let df_r_ols = n.saturating_sub(rank);
+    let r2 = if tss > 0.0 { 1.0 - rss / tss } else { 0.0 };
+    let rmse = if small && df_r_ols > 0 {
+        (rss / (df_r_ols as f64)).sqrt()
+    } else {
+        (rss / (n as f64)).sqrt()
+    };
+    let r2_a = if df_r_ols > 0 {
+        1.0 - (1.0 - r2) * ((n - 1) as f64) / (df_r_ols as f64)
+    } else {
+        f64::NAN
+    };
+
+    let bread = compute_xtx_inv(&r_mat, p);
+    let (vcov, n_clust, reported_df_r) = match &vce {
+        VceMode::Ols | VceMode::Oim => {
+            let s2 = rmse * rmse;
+            (scale_matrix(&bread, s2), None, if small { df_r_ols } else { 0 })
+        }
+        VceMode::Robust => {
+            let scale = if small && df_r_ols > 0 {
+                (n as f64) / (df_r_ols as f64)
+            } else {
+                1.0
+            };
+            let mut meat = vec![vec![0.0; p]; p];
+            for i in 0..n {
+                let e2 = resids[i] * resids[i];
+                for j in 0..p {
+                    for k in 0..p {
+                        meat[j][k] += e2 * x_hat[i][j] * x_hat[i][k];
+                    }
+                }
+            }
+            (
+                sandwich_matrix(&bread, &meat, scale),
+                None,
+                if small { df_r_ols } else { 0 },
+            )
+        }
+        VceMode::Cluster(_) => {
+            let ccol = cluster_col.unwrap();
+            let mut cluster_scores: HashMap<String, Vec<f64>> = HashMap::new();
+            for (i, &row_idx) in est_rows.iter().enumerate() {
+                let ckey = cell_key_string(&dataset.rows[row_idx][ccol]);
+                let score = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; p]);
+                for j in 0..p {
+                    score[j] += resids[i] * x_hat[i][j];
+                }
+            }
+            let g = cluster_scores.len();
+            if g < 2 {
+                return Err("vce(cluster) requires at least 2 clusters".to_string());
+            }
+            let mut meat = vec![vec![0.0; p]; p];
+            for u in cluster_scores.values() {
+                for j in 0..p {
+                    for k in 0..p {
+                        meat[j][k] += u[j] * u[k];
+                    }
+                }
+            }
+            let (scale, df_r_out) = if small && df_r_ols > 0 {
+                (
+                    ((g as f64) / ((g - 1) as f64)) * (((n - 1) as f64) / (df_r_ols as f64)),
+                    g - 1,
+                )
+            } else {
+                (1.0, 0)
+            };
+            (sandwich_matrix(&bread, &meat, scale), Some(g), df_r_out)
+        }
+    };
+    let ses = diag_sqrt(&vcov);
+
+    Ok(FittedRegression {
+        kind: ModelKind::IvRegress,
+        depvar_col,
+        depvar_name,
+        term_names,
+        terms,
+        coefs,
+        ses,
+        vcov,
+        noconstant,
+        sample_mask,
+        n_obs: n,
+        df_m,
+        df_r: reported_df_r,
+        df_a: None,
+        absvar: None,
+        mss,
+        rss,
+        r2,
+        r2_a,
+        rmse,
+        f_stat: None,
+        ll: None,
+        ll_0: None,
+        chi2: None,
+        r2_p: None,
+        rank,
+        vce,
+        n_clust,
+    })
+}
+
+pub fn fit_rreg(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    mask: &[bool],
+    tol: f64,
+    max_iter: usize,
+) -> Result<(FittedRegression, Vec<Cell>), String> {
+    let depvar_col = dataset.column_index(depvar)?;
+    let depvar_name = dataset.variables[depvar_col].name.clone();
+    let referenced_cols = collect_referenced_columns(dataset, rhs_tokens)?;
+
+    let mut est_rows = Vec::new();
+    let mut sample_mask = vec![false; dataset.row_count()];
+    for (row_idx, row) in dataset.rows.iter().enumerate() {
+        if !mask[row_idx] || row[depvar_col].as_number().is_none() {
+            continue;
+        }
+        if referenced_cols
+            .iter()
+            .any(|&col| row[col].as_number().is_none())
+        {
+            continue;
+        }
+        est_rows.push(row_idx);
+        sample_mask[row_idx] = true;
+    }
+    let n = est_rows.len();
+    if n == 0 {
+        return Err("no observations".to_string());
+    }
+
+    let mut terms = Vec::new();
+    let mut term_names = Vec::new();
+    for tok in rhs_tokens {
+        for (name, term) in expand_rhs_token(dataset, tok, &est_rows)? {
+            if !term_names.contains(&name) {
+                term_names.push(name);
+                terms.push(term);
+            }
+        }
+    }
+    let p = terms.len() + 1;
+    if n <= p {
+        return Err(format!("insufficient observations ({n}) for rreg"));
+    }
+
+    let mut x = vec![vec![0.0; p]; n];
+    let mut y = vec![0.0; n];
+    for (i, &row_idx) in est_rows.iter().enumerate() {
+        let row = &dataset.rows[row_idx];
+        y[i] = row[depvar_col].as_number().unwrap();
+        for (j, term) in terms.iter().enumerate() {
+            x[i][j] = term.eval(row).unwrap();
+        }
+        x[i][p - 1] = 1.0;
+    }
+
+    // Initial OLS and Cook's D screening (> 1 dropped).
+    let (mut coefs, r_init, _) = solve_ols_qr(x.clone(), y.clone());
+    let xtx_inv = compute_xtx_inv(&r_init, p);
+    let mut resids: Vec<f64> = (0..n)
+        .map(|i| y[i] - (0..p).map(|j| x[i][j] * coefs[j]).sum::<f64>())
+        .collect();
+    let s2_init = resids.iter().map(|e| e * e).sum::<f64>() / ((n - p) as f64);
+    let mut active = vec![true; n];
+    for i in 0..n {
+        let mut hii = 0.0;
+        for j in 0..p {
+            for k in 0..p {
+                hii += x[i][j] * xtx_inv[j][k] * x[i][k];
+            }
+        }
+        let denom = (1.0 - hii).max(1e-12);
+        let cook_d = (resids[i] * resids[i] / ((p as f64) * s2_init.max(1e-30))) * (hii / (denom * denom));
+        if cook_d > 1.0 {
+            active[i] = false;
+            sample_mask[est_rows[i]] = false;
+        }
+    }
+
+    let mut weights: Vec<f64> = active.iter().map(|&a| if a { 1.0 } else { 0.0 }).collect();
+    let mad_scale = |r: &[f64], act: &[bool]| -> f64 {
+        let mut abs_r: Vec<f64> = r
+            .iter()
+            .zip(act)
+            .filter_map(|(&e, &a)| if a { Some(e.abs()) } else { None })
+            .collect();
+        abs_r.sort_by(|a, b| a.total_cmp(b));
+        if abs_r.is_empty() {
+            return 1.0;
+        }
+        let m = abs_r.len() / 2;
+        let med = if abs_r.len().is_multiple_of(2) {
+            0.5 * (abs_r[m - 1] + abs_r[m])
+        } else {
+            abs_r[m]
+        };
+        (med / 0.6745).max(1e-12)
+    };
+
+    // Phase 1: Huber IRLS (c = 1.345), Phase 2: Tukey biweight IRLS (c = 4.685).
+    let mut r_mat = r_init;
+    let mut rank = p;
+    for phase in 0..2 {
+        for _ in 0..max_iter {
+            let s = mad_scale(&resids, &active);
+            let mut max_w_diff = 0.0_f64;
+            for i in 0..n {
+                if !active[i] {
+                    weights[i] = 0.0;
+                    continue;
+                }
+                let u = resids[i].abs() / s;
+                let new_w = if phase == 0 {
+                    if u <= 1.345 { 1.0 } else { 1.345 / u }
+                } else if u < 4.685 {
+                    let t = u / 4.685;
+                    (1.0 - t * t).powi(2)
+                } else {
+                    0.0
+                };
+                max_w_diff = max_w_diff.max((new_w - weights[i]).abs());
+                weights[i] = new_w;
+            }
+            let mut x_w = vec![vec![0.0; p]; n];
+            let mut y_w = vec![0.0; n];
+            for i in 0..n {
+                let sw = weights[i].sqrt();
+                y_w[i] = y[i] * sw;
+                for j in 0..p {
+                    x_w[i][j] = x[i][j] * sw;
+                }
+            }
+            let (next_coefs, next_r, next_rank) = solve_ols_qr(x_w, y_w);
+            coefs = next_coefs;
+            r_mat = next_r;
+            rank = next_rank;
+            for i in 0..n {
+                resids[i] = y[i] - (0..p).map(|j| x[i][j] * coefs[j]).sum::<f64>();
+            }
+            if max_w_diff < tol {
+                break;
+            }
+        }
+    }
+
+    let n_active = active.iter().filter(|&&a| a).count();
+    let df_r = n_active.saturating_sub(rank);
+    let df_m = rank.saturating_sub(1);
+    let s_final = mad_scale(&resids, &active);
+    let mut sum_psi2 = 0.0;
+    let mut sum_psip = 0.0;
+    for i in 0..n {
+        if !active[i] {
+            continue;
+        }
+        let u = resids[i] / (4.685 * s_final);
+        if u.abs() < 1.0 {
+            let psi = resids[i] * (1.0 - u * u).powi(2);
+            let psip = (1.0 - u * u) * (1.0 - 5.0 * u * u);
+            sum_psi2 += psi * psi;
+            sum_psip += psip;
+        }
+    }
+    let m_psip = (sum_psip / (n_active as f64)).max(1e-6);
+    let var_factor = ((n_active as f64) / (df_r.max(1) as f64))
+        * (sum_psi2 / ((n_active as f64) * m_psip * m_psip));
+    let xtx_inv_final = compute_xtx_inv(&r_mat, p);
+    let vcov = scale_matrix(&xtx_inv_final, var_factor);
+    let ses = diag_sqrt(&vcov);
+    let rss = resids
+        .iter()
+        .zip(&weights)
+        .map(|(&e, &w)| w * e * e)
+        .sum::<f64>();
+    let rmse = var_factor.max(0.0).sqrt();
+
+    let mut genwt_cells = vec![Cell::Missing; dataset.row_count()];
+    for (i, &row_idx) in est_rows.iter().enumerate() {
+        if active[i] {
+            genwt_cells[row_idx] = Cell::Number(weights[i]);
+        }
+    }
+
+    let fitted = FittedRegression {
+        kind: ModelKind::Rreg,
+        depvar_col,
+        depvar_name,
+        term_names,
+        terms,
+        coefs,
+        ses,
+        vcov,
+        noconstant: false,
+        sample_mask,
+        n_obs: n_active,
+        df_m,
+        df_r,
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss,
+        r2: 0.0,
+        r2_a: 0.0,
+        rmse,
+        f_stat: None,
+        ll: None,
+        ll_0: None,
+        chi2: None,
+        r2_p: None,
+        rank,
+        vce: VceMode::Ols,
+        n_clust: None,
+    };
+    Ok((fitted, genwt_cells))
 }
 
 #[cfg(test)]
