@@ -50,7 +50,10 @@ impl Cell {
 
     pub fn truthy(&self) -> bool {
         match self {
-            Cell::Missing | Cell::ExtendedMissing(_) => false,
+            // In Stata ([U] 13.2.4), any nonzero value — including missing (.)
+            // and extended missing values (.a..z) — is interpreted as true;
+            // only 0 (or empty string) is false.
+            Cell::Missing | Cell::ExtendedMissing(_) => true,
             Cell::Number(value) => *value != 0.0 && !value.is_nan(),
             Cell::String(value) => !value.is_empty(),
         }

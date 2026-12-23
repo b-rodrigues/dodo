@@ -31,7 +31,10 @@ verified Stata outputs.
 The first phase of work is therefore corpus acquisition: discovering and
 collecting real Stata projects, analyzing their scripts and dependencies, and
 recording oracle outputs with clear provenance. See [docs/plan.md](docs/plan.md)
-for the full roadmap.
+for the full roadmap, [docs/stata-references.md](docs/stata-references.md) for
+the Stata language and command reference basis, and
+[docs/command-spec-template.md](docs/command-spec-template.md) for the
+per-command specification format.
 
 ## Status
 
@@ -90,6 +93,7 @@ Build, test, and run:
 ```sh
 cargo build --workspace
 cargo test --workspace
+Rscript tests/r/testthat.R
 cargo run -p dodo -- --help
 cargo run -p dodo -- run path/to/script.do --workdir path/to/project --ignore-cd --quiet
 cargo run -p stata-corpus -- --help
@@ -111,6 +115,7 @@ nix build .#stata-corpus
 .
 ├── Cargo.toml
 ├── Cargo.lock
+├── AGENTS.md
 ├── flake.nix
 ├── flake.lock
 ├── LICENSE
@@ -122,16 +127,25 @@ nix build .#stata-corpus
 │           ├── files/
 │           └── manifest.toml
 ├── docs/
+│   ├── command-spec-template.md
 │   ├── corpus-seed-inspection.md
 │   ├── plan.md
-│   └── roadmap.md
+│   ├── roadmap.md
+│   └── stata-references.md
+├── scripts/
+│   └── fetch-stata-manual.sh
 ├── src/
 │   ├── dataset.rs
 │   ├── expression.rs
 │   ├── interpreter.rs
 │   └── main.rs
 ├── tests/
-│   └── critical_bugs.rs
+│   ├── critical_bugs.rs
+│   └── r/
+│       ├── testthat.R
+│       └── testthat/
+│           ├── helper-dodo.R
+│           └── test-*.R
 ├── vendor/
 │   └── dta/
 └── stata-corpus/

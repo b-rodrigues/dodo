@@ -434,6 +434,42 @@ nondeterministic content. The comparison system should distinguish exact
 comparisons of meaningful command output from incidental environmental
 differences.
 
+#### Command-level oracle test cases
+
+Alongside project-level corpus oracles, maintain focused command-level oracle
+tests (paired with per-command specifications written from
+[command-spec-template.md](command-spec-template.md) and
+[stata-references.md](stata-references.md)):
+
+```text
+tests/
+  summarize/
+    basic/
+      input.do
+      input.dta
+      expected.log
+      expected.dta
+      expected-results.json
+    missing-values/
+      input.do
+      input.dta
+      expected.log
+      expected.dta
+      expected-results.json
+  regress/
+    basic/
+      input.do
+      input.dta
+      expected.log
+      expected-results.json
+```
+
+`expected-results.json` captures returned results (`r()`, `e()`, `s()`), scalar
+values, macros, and error codes that are not always visible in the printed log.
+Every reference run should also record the Stata version, operating system,
+execution settings, and random seed so genuine Dodo incompatibilities can be
+distinguished from environment differences.
+
 ### 5.4 Dataset comparison must go beyond file hashes
 
 Create a dedicated comparison utility for `.dta` files. It should compare:

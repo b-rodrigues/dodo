@@ -1,16 +1,20 @@
 # Dodo roadmap: remaining fixes
 
-This document tracks the review findings and follow-up work that remain after
-the correctness, safety, and initial language/command fixes.
+This document tracks the review findings, reference-manual gaps
+([stata-references.md](stata-references.md)), and follow-up work that remain
+after the correctness, safety, and initial language/command passes.
 
-## Completed in this pass
+## Completed so far
 
 - Atomic `save`: writes to a temporary file in the destination directory and
   renames on success, so failed saves cannot destroy an existing `.dta` file.
 - `sort`, `gsort`, `order`, and `compress` are implemented instead of no-ops.
 - `in` row ranges are parsed and applied rather than silently discarded.
 - `summarize ... if` and other qualifiers are honored; unknown variables error.
-- Unary minus precedence matches Stata (`-2^2 == -4`).
+- Expression semantics aligned with Stata User's Guide Chapter 13 (`[U] 13`):
+  unary minus precedence (`-2^2 == -4`), missing-value truthiness (`5 & . == 1`,
+  `!. == 0`), string duplication (`"this" * 3`), and Rust-level unit tests in
+  `src/expression.rs`.
 - Float storage coercion is applied on assignment so `gen x = 0.1` behaves like
   Stata's float storage and stays consistent across save/reload.
 - Extended missings (`.a`–`.z`) are loaded and saved without collapsing to `.`.
@@ -33,6 +37,11 @@ the correctness, safety, and initial language/command fixes.
   manifest hash/size test was added.
 - CI runs workspace tests and Clippy in the Nix dev shell.
 - Clippy warnings and unused `Dataset`/`Cell` methods were cleaned up.
+- Added reference basis ([stata-references.md](stata-references.md)),
+  clean-room command spec template ([command-spec-template.md](command-spec-template.md)),
+  on-demand local manual fetch/convert script (`scripts/fetch-stata-manual.sh`),
+  and R + `haven` (ReadStat) + `testthat` oracle test scaffolding under
+  [tests/r/](../tests/r/testthat.R).
 
 ## Remaining fixes
 
@@ -56,15 +65,21 @@ the correctness, safety, and initial language/command fixes.
 
 ### 2. Language and command gaps
 
+- **Stored/returned results (`r()`, `e()`, `s()`):** populate `r()` from
+  `summarize` (`r(N)`, `r(mean)`, `r(sd)`, `r(Var)`, `r(min)`, `r(max)`,
+  `r(sum)`), `count` (`r(N)`), and `tabulate` (`r(N)`, `r(r)`), and support
+  reading `r(...)`/`e(...)`/`s(...)` in expressions and `display`.
 - **`program define` / `program drop`:** support user-defined programs,
   arguments, `syntax`, return values, and `capture program drop`.
 - **Extended macro/expression features:** support local expression macros such
-  as `` `=_N' ``, `r()`/`e()` results, `tempvar`, `tempfile`, and `scalar`.
+  as `` `=_N' ``, nested local expansion (`` ``name'' ``), `while` loops,
+  `tempvar`, `tempfile`, and `scalar`.
 - **Data manipulation commands:** add `merge`, `append`, `reshape`, `duplicates`,
   `destring`, `tostring`, `collapse`, and related common workflow commands.
 - **Output/statistics commands:** implement common reporting and estimation
-  commands (`describe`, `list`, `regress`, etc.) or explicitly reject their
-  unsupported options; currently several output-only commands remain no-ops.
+  commands (`describe`, `list`, `regress`, `log`, `notes`, etc.) or explicitly
+  reject their unsupported options; currently several output-only commands
+  remain no-ops.
 - **Control-flow completeness:** support `return`, `exit` variants, and any
   remaining loop/program control-flow semantics.
 
@@ -78,16 +93,21 @@ the correctness, safety, and initial language/command fixes.
 - **Save durability:** consider syncing the temporary file before rename for
   crash-consistency guarantees beyond atomic replacement.
 
-### 4. Verification and corpus
+### 4. Verification, specs, and corpus
 
-- **Stata oracle outputs:** record real Stata outputs for representative
-  scripts and compare Dodo results against them; the current end-to-end test
-  still validates behavior against Rust-written expectations.
+- **Per-command clean-room specs:** write concise specs under
+  `docs/specs/<command>.md` using
+  [command-spec-template.md](command-spec-template.md) before implementing new
+  commands or major options.
+- **Stata oracle outputs:** record real Stata outputs (`expected.log`,
+  `expected.dta`, `expected-results.json`) for representative scripts and
+  command-level cases, verified independently with the R + `haven` + `testthat`
+  harness (`Rscript tests/r/testthat.R`).
+- **Low-level Rust unit tests:** continue expanding Rust unit tests for language
+  rules (precedence, associativity, missing-value algebra, tokenizer edge cases)
+  grounded in Stata User's Guide Chapters 11–13 and 18.
 - **Corpus coverage:** measure and expand the number of executable corpus
   scripts that run to completion; many are markup templates, so track plain
   scripts separately.
-- **CI coverage:** add packaging (`nix build`) verification and optionally a
-  formatting check to the existing test/Clippy workflow.
-- **Commit recovered corpus files:** the 306 previously ignored corpus files are
-  staged locally but still need to be committed.
-
+- **CI coverage:** add packaging (`nix build`), the R/`testthat` oracle suite,
+  and optionally a formatting check to the existing test/Clippy workflow.

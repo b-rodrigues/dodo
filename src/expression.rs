@@ -342,7 +342,7 @@ impl Parser {
             Token::Minus => ("-", 4),
             Token::Star => ("*", 5),
             Token::Slash => ("/", 5),
-            Token::Caret => ("^", 6),
+            Token::Caret => ("^", 7),
             _ => return None,
         };
         Some((op.to_string(), precedence))
@@ -404,6 +404,8 @@ impl Parser {
             }
             Token::Minus => Ok(Expr::Unary {
                 op: "-".to_string(),
+                // [U] 13.2.5: ^ has higher precedence than unary negation, so
+                // -2^2 evaluates as -(2^2) = -4.
                 expr: Box::new(self.parse_expr(6)?),
             }),
             Token::Plus => Ok(Expr::Unary {
@@ -412,7 +414,8 @@ impl Parser {
             }),
             Token::Bang => Ok(Expr::Unary {
                 op: "!".to_string(),
-                expr: Box::new(self.parse_expr(7)?),
+                // [U] 13.2.5: ! (and ~) has highest precedence (above ^).
+                expr: Box::new(self.parse_expr(8)?),
             }),
             Token::LParen => {
                 let expr = self.parse_expr(0)?;
@@ -559,6 +562,26 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
 }
 
 fn eval_arithmetic(op: &str, left: Cell, right: Cell) -> Result<Cell, String> {
+    if op == "*" {
+        // [U] 13.2.2: string * n (or n * string) duplicates the string n times.
+        match (&left, &right) {
+            (Cell::String(text), Cell::Number(n)) | (Cell::Number(n), Cell::String(text)) => {
+                let count = n.trunc();
+                if count <= 0.0 {
+                    return Ok(Cell::String(String::new()));
+                }
+                return Ok(Cell::String(text.repeat(count as usize)));
+            }
+            (Cell::String(_), Cell::Missing | Cell::ExtendedMissing(_))
+            | (Cell::Missing | Cell::ExtendedMissing(_), Cell::String(_)) => {
+                return Ok(Cell::String(String::new()));
+            }
+            (Cell::String(_), Cell::String(_)) => {
+                return Err("type mismatch: cannot multiply two strings".to_string());
+            }
+            _ => {}
+        }
+    }
     if left.is_missing() || right.is_missing() {
         return Ok(Cell::Missing);
     }
@@ -712,5 +735,146 @@ fn numeric_arg(values: &[Cell], index: usize) -> Result<Option<f64>, String> {
         Cell::Number(value) => Ok(Some(*value)),
         Cell::Missing | Cell::ExtendedMissing(_) => Ok(None),
         Cell::String(_) => Err("expected numeric argument".to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn eval(expr: &str) -> Result<Cell, String> {
+        let env = EvalEnv::scalar("tester", Path::new("."));
+        evaluate(expr, &env)
+    }
+
+    fn eval_num(expr: &str) -> f64 {
+        match eval(expr).unwrap_or_else(|e| panic!("expected number for `{expr}`, got err: {e}")) {
+            Cell::Number(v) => v,
+            other => panic!("expected number for `{expr}`, got {other:?}"),
+        }
+    }
+
+    fn eval_str(expr: &str) -> String {
+        match eval(expr).unwrap_or_else(|e| panic!("expected string for `{expr}`, got err: {e}")) {
+            Cell::String(v) => v,
+            other => panic!("expected string for `{expr}`, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn u13_basic_arithmetic_and_literals() {
+        assert_eq!(eval_num("2 + 3"), 5.0);
+        assert_eq!(eval_num("10 - 3 - 2"), 5.0);
+        assert_eq!(eval_num("2 * 3"), 6.0);
+        assert_eq!(eval_num("20 / 4 / 2"), 2.5);
+        assert_eq!(eval_num("2 ^ 3"), 8.0);
+        assert_eq!(eval_num(".5 + .25"), 0.75);
+        assert_eq!(eval_num("1e3 + 2.5e2"), 1250.0);
+        assert_eq!(eval_num("+5"), 5.0);
+        assert_eq!(eval_num("-5"), -5.0);
+    }
+
+    #[test]
+    fn u13_operator_precedence() {
+        // [U] 13.2.5: ! (or ~), ^, - (negation), /, *, -, +, relational, &, |
+        assert_eq!(eval_num("-2^2"), -4.0);
+        assert_eq!(eval_num("(-2)^2"), 4.0);
+        assert_eq!(eval_num("2^-2"), 0.25);
+        assert_eq!(eval_num("-2^3"), -8.0);
+        assert_eq!(eval_num("!0^2"), 1.0);
+        assert_eq!(eval_num("!1^2"), 0.0);
+
+        // [U] 13.1 Example 1: multiplication/division before addition/subtraction
+        assert_eq!(eval_num("2 + 6 / 3"), 4.0);
+        assert_eq!(eval_num("(2 + 6) / 3"), 8.0 / 3.0);
+        assert_eq!(eval_num("2 + 3 * 4"), 14.0);
+        assert_eq!(eval_num("(2 + 3) * 4"), 20.0);
+
+        // [U] 13.2.3 Technical note: relational after arithmetic
+        assert_eq!(eval_num("(2 == 2) + 1"), 2.0);
+        assert_eq!(eval_num("(3 > 2) + 1"), 2.0);
+        assert_eq!(eval_num("3 > 2 + 1"), 0.0);
+
+        // [U] 13.2.4 Example 7 & Technical note: & before |, both after relational
+        assert_eq!(eval_num("1 | 0 & 0"), 1.0);
+        assert_eq!(eval_num("(1 | 0) & 0"), 0.0);
+        assert_eq!(eval_num("3 > 2 & 5 > 4"), 1.0);
+    }
+
+    #[test]
+    fn u13_missing_values_and_impossible_arithmetic() {
+        // [U] 13.2.1: arithmetic with missing or division by zero yields missing
+        assert_eq!(eval("1 + .").unwrap(), Cell::Missing);
+        assert_eq!(eval("1 - .").unwrap(), Cell::Missing);
+        assert_eq!(eval("0 * .").unwrap(), Cell::Missing);
+        assert_eq!(eval(". / 2").unwrap(), Cell::Missing);
+        assert_eq!(eval("2 ^ .").unwrap(), Cell::Missing);
+        assert_eq!(eval("-.").unwrap(), Cell::Missing);
+        assert_eq!(eval("1 / 0").unwrap(), Cell::Missing);
+        assert_eq!(eval("0 / 0").unwrap(), Cell::Missing);
+        assert_eq!(eval("ln(0)").unwrap(), Cell::Missing);
+        assert_eq!(eval("ln(-1)").unwrap(), Cell::Missing);
+        assert_eq!(eval("sqrt(-4)").unwrap(), Cell::Missing);
+    }
+
+    #[test]
+    fn u13_string_operators() {
+        // [U] 13.2.2 Examples 3 & 4
+        assert_eq!(eval_str(r#""this" + "that""#), "thisthat");
+        assert_eq!(eval_str(r#""this" * 3"#), "thisthisthis");
+        assert_eq!(eval_str(r#"3 * "this""#), "thisthisthis");
+        assert_eq!(eval_str(r#""this" * 0"#), "");
+        assert!(eval(r#"2 + "this""#).is_err());
+        assert!(eval(r#"2 + "3""#).is_err());
+        assert!(eval(r#""this" * "that""#).is_err());
+    }
+
+    #[test]
+    fn u13_relational_and_logical_operators() {
+        // [U] 13.2.3 numeric, string, and missing comparisons
+        assert_eq!(eval_num("3 > 2"), 1.0);
+        assert_eq!(eval_num("2 > 3"), 0.0);
+        assert_eq!(eval_num("2 == 2"), 1.0);
+        assert_eq!(eval_num("2 != 3"), 1.0);
+        assert_eq!(eval_num("2 ~= 3"), 1.0);
+        assert_eq!(eval_num("2 <= 2"), 1.0);
+        assert_eq!(eval_num("2 >= 2"), 1.0);
+        assert_eq!(eval_num(r#""zebra" > "cat""#), 1.0);
+        assert_eq!(eval_num(r#""cat" > "Zebra""#), 1.0);
+        assert_eq!(eval_num(". > 1000000"), 1.0);
+        assert_eq!(eval_num(". >= ."), 1.0);
+        assert_eq!(eval_num(". == ."), 1.0);
+        assert_eq!(eval_num(". < 0"), 0.0);
+
+        // [U] 13.2.4 logical operators treat nonzero and missing as true, 0 as false
+        assert_eq!(eval_num("5 & ."), 1.0);
+        assert_eq!(eval_num("0 & ."), 0.0);
+        assert_eq!(eval_num("0 | ."), 1.0);
+        assert_eq!(eval_num("!."), 0.0);
+        assert_eq!(eval_num("!0"), 1.0);
+        assert_eq!(eval_num("!5"), 0.0);
+        assert_eq!(eval_num("~0"), 1.0);
+        assert_eq!(eval_num("~5"), 0.0);
+    }
+
+    #[test]
+    fn u13_math_and_utility_functions() {
+        assert_eq!(eval_num("abs(-4.5)"), 4.5);
+        assert_eq!(eval_num("floor(-2.7)"), -3.0);
+        assert_eq!(eval_num("ceil(-2.7)"), -2.0);
+        assert_eq!(eval_num("int(-2.7)"), -2.0);
+        assert_eq!(eval_num("round(2.6)"), 3.0);
+        assert_eq!(eval_num("round(2.6, 0.5)"), 2.5);
+        assert_eq!(eval_num("sqrt(9)"), 3.0);
+        assert!((eval_num("ln(exp(2))") - 2.0).abs() < 1e-12);
+        assert_eq!(eval_num("min(3, -1, 5)"), -1.0);
+        assert_eq!(eval_num("max(3, -1, 5)"), 5.0);
+        assert_eq!(eval_num("missing(.)"), 1.0);
+        assert_eq!(eval_num("missing(0)"), 0.0);
+        assert_eq!(eval_num("cond(1, 10, 20)"), 10.0);
+        assert_eq!(eval_num("cond(0, 10, 20)"), 20.0);
+        // Missing is truthy in Stata, so cond(., 10, 20) selects the true branch
+        assert_eq!(eval_num("cond(., 10, 20)"), 10.0);
     }
 }
