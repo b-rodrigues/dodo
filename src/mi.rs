@@ -35,26 +35,16 @@ impl MiState {
 
 /// Deterministic PRNG helpers sharing Dodo's `set seed` state.
 pub struct MiRng<'a> {
-    state: &'a RefCell<u64>,
+    state: &'a RefCell<crate::rng::Mt64>,
 }
 
 impl<'a> MiRng<'a> {
-    pub fn new(state: &'a RefCell<u64>) -> Self {
+    pub fn new(state: &'a RefCell<crate::rng::Mt64>) -> Self {
         Self { state }
     }
 
     pub fn next_u64(&self) -> u64 {
-        let mut s = self.state.borrow_mut();
-        if *s == 0 {
-            *s = 123456789;
-        }
-        // xorshift64*
-        let mut x = *s;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        *s = x;
-        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        self.state.borrow_mut().next_u64()
     }
 
     pub fn uniform(&self) -> f64 {

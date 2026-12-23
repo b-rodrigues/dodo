@@ -172,3 +172,20 @@ can execute past them; full implementations are tracked in
 
 - `notes` / `note` / `notes:` / `note:`
 - Interactive GUI & non-SVG graph commands (`browse`, `edit`, `kdensity`, `help`, `avplots`, `rvfplot`, `marginsplot`, `graph export *.pdf|*.png`) when `--allow-gui-noop` is passed (otherwise rejected with a clear error)
+
+## 7. Return codes, confidence levels, and random numbers
+
+- **Return codes (`_rc`):** errors carry a typed Stata return code (`src/errors.rs`), so
+  `capture foobar` sets `_rc = 199`, `capture assert ...` sets `9`, `capture error N` sets `N`,
+  a missing variable sets `111`, a missing file `601`; untagged errors are classified like
+  Stata (falling back to `198`).
+- **Confidence level:** `level(#)` (validated to 10–99.99, rc 198 otherwise) and `set level #`
+  are honoured by the shared coefficient table of `regress`, `logit`, `probit` and `poisson`.
+  Result-changing options that are not implemented (`_pctile, altdef`, `estat bgodfrey, small|nomiss0`,
+  `estat durbinalt, small|robust`, `var, small`, `xtivreg, small`, `ranksum, exact`) now fail
+  loudly instead of being silently ignored.
+- **Random numbers:** the default generator is Stata's 64-bit Mersenne Twister (`src/rng.rs`).
+  `runiform()` after `set seed #` reproduces Stata bit for bit; the values printed in the
+  Stata 19 `[R] set seed` entry (seed 123456789 and seed 472195) are unit-tested. Functions
+  built on top of it (`rnormal()`, `rbinomial()`, bootstrap resampling, `mi impute` draws) use
+  Dodo's own transforms of that stream, so they are reproducible but do **not** match Stata's values.

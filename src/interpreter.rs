@@ -10,6 +10,7 @@ use dta::stata::dta::release::Release;
 use dta::stata::dta::variable_type::VariableType;
 
 use crate::dataset::{compare_cells, default_format, Cell, Dataset, VariableMeta};
+use crate::errors::{error_to_rc, rc_err};
 use crate::expression::{evaluate, EvalEnv};
 use crate::lexer::prepare_lines;
 use crate::mata::{exec_mata_lines, MataContext, MataVal};
@@ -183,7 +184,7 @@ pub struct Interpreter {
     program_raw_args: Option<String>,
     open_logs: HashMap<String, PathBuf>,
     open_files: HashMap<String, fs::File>,
-    rng_state: RefCell<u64>,
+    rng_state: RefCell<crate::rng::Mt64>,
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
@@ -199,6 +200,9 @@ pub struct Interpreter {
     temp_counter: usize,
     temp_files: Vec<PathBuf>,
     last_rc: i32,
+    /// Confidence level (percent) in effect for the current command: `level(#)` option or `set level`
+    level: f64,
+    default_level: f64,
     active_version: f64,
     caller_version: f64,
     caller_locals_stack: Vec<HashMap<String, String>>,
@@ -251,7 +255,7 @@ impl Interpreter {
             program_raw_args: None,
             open_logs: HashMap::new(),
             open_files: HashMap::new(),
-            rng_state: RefCell::new(123456789),
+            rng_state: RefCell::new(crate::rng::Mt64::default()),
             b_coefs: None,
             se_coefs: None,
             last_regression: None,
@@ -267,6 +271,8 @@ impl Interpreter {
             temp_counter: 0,
             temp_files: Vec::new(),
             last_rc: 0,
+            level: 95.0,
+            default_level: 95.0,
             active_version,
             caller_version: active_version,
             caller_locals_stack: Vec::new(),
@@ -453,7 +459,7 @@ impl Interpreter {
                             Ok(Flow::Exit(code)) => *code,
                             Err(msg) => {
                                 if *quiet == Some(false) {
-                                    eprintln!("{msg}");
+                                    eprintln!("{}", crate::errors::strip_rc(msg));
                                 }
                                 error_to_rc(msg)
                             }
@@ -603,6 +609,31 @@ impl Interpreter {
     }
 
     fn exec_command(&mut self, line: &str, quiet: bool) -> Result<Flow, String> {
+        // `level(#)` is applied centrally only for the estimation commands whose output tables
+        // honour it; every other command (and any user program or ado-file, whose `syntax`
+        // may even declare a `level()` option) keeps full ownership of its own option.
+        let first = line
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .find(|w| !w.is_empty())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let level = if matches!(
+            first.as_str(),
+            "regress" | "reg" | "regr" | "regre" | "regres" | "logit" | "probit" | "poisson"
+        ) && !self.programs.contains_key(&first)
+        {
+            parse_level_option(line)?
+        } else {
+            None
+        };
+        let saved = self.level;
+        self.level = level.unwrap_or(self.default_level);
+        let result = self.exec_command_inner(line, quiet);
+        self.level = saved;
+        result
+    }
+
+    fn exec_command_inner(&mut self, line: &str, quiet: bool) -> Result<Flow, String> {
         let line = line.trim();
         if line.is_empty() {
             return Ok(Flow::Normal);
@@ -1504,7 +1535,7 @@ impl Interpreter {
                 if code == 0 {
                     Ok(Flow::Normal)
                 } else {
-                    Err(format!("error {code}"))
+                    Err(rc_err(code, format!("error {code}")))
                 }
             }
             "which" => {
@@ -1877,7 +1908,7 @@ impl Interpreter {
                     })?;
                     self.call_user_program(&prog, eff_rest, quiet)
                 } else {
-                    Err(format!("command '{command}' is not implemented"))
+                    Err(rc_err(199, format!("command '{command}' is not implemented")))
                 }
             }
         }
@@ -4882,7 +4913,7 @@ impl Interpreter {
             }
         }
         if let Some(s) = seed_val {
-            *self.rng_state.borrow_mut() = s;
+            self.rng_state.borrow_mut().reseed(s);
         }
         if clear {
             self.dataset = None;
@@ -6968,6 +6999,8 @@ impl Interpreter {
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
                 noconstant = true;
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // level(#) is validated and applied centrally in exec_command (self.level)
             } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
                 vce = VceMode::Robust;
             } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
@@ -7097,6 +7130,7 @@ impl Interpreter {
                 &fitted.depvar_name,
                 if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
                 None,
+                self.level,
             );
         }
         self.last_regression = Some(fitted);
@@ -7807,7 +7841,7 @@ impl Interpreter {
             return Err("mi impute requires add(#) with # >= 1".to_string());
         }
         if let Some(s) = seed_opt {
-            *self.rng_state.borrow_mut() = s;
+            self.rng_state.borrow_mut().reseed(s);
         }
 
         // Base m=0 dataset
@@ -8978,8 +9012,6 @@ impl Interpreter {
                         .parse::<usize>()
                         .map_err(|_| format!("invalid nquantiles({inner})"))?,
                 );
-            } else if opt.eq_ignore_ascii_case("altdef") {
-                // accepted
             } else {
                 return Err(format!("_pctile option is not implemented: {opt}"));
             }
@@ -9740,8 +9772,6 @@ impl Interpreter {
                     .parse::<usize>()
                     .map_err(|_| format!("invalid lags({inner})"))?
                     .max(1);
-            } else if opt.eq_ignore_ascii_case("nomiss0") || opt.eq_ignore_ascii_case("small") {
-                // accepted
             } else {
                 return Err(format!("estat bgodfrey option is not implemented: {opt}"));
             }
@@ -11669,7 +11699,7 @@ impl Interpreter {
             }
         }
         if let Some(s) = seed_opt {
-            *self.rng_state.borrow_mut() = if s == 0 { 1 } else { s };
+            self.rng_state.borrow_mut().reseed(s);
         }
         let orig_ds = self
             .dataset
@@ -11737,19 +11767,8 @@ impl Interpreter {
             None
         };
 
-        let draw_idx = |rng: &RefCell<u64>, upper: usize| -> usize {
-            let u = {
-                let mut st = rng.borrow_mut();
-                let mut x = *st;
-                if x == 0 {
-                    x = 0x9e37_79b9_7f4a_7c15;
-                }
-                x ^= x << 13;
-                x ^= x >> 7;
-                x ^= x << 17;
-                *st = x;
-                (x >> 11) as f64 / ((1u64 << 53) as f64)
-            };
+        let draw_idx = |rng: &RefCell<crate::rng::Mt64>, upper: usize| -> usize {
+            let u = (rng.borrow_mut().next_u64() >> 11) as f64 / ((1u64 << 53) as f64);
             ((u * (upper as f64)).floor() as usize).min(upper - 1)
         };
 
@@ -11936,7 +11955,7 @@ impl Interpreter {
             }
         }
         if let Some(s) = seed_opt {
-            *self.rng_state.borrow_mut() = if s == 0 { 1 } else { s };
+            self.rng_state.borrow_mut().reseed(s);
         }
         let exp_specs = parse_exp_list(exp_str.trim())?;
         if exp_specs.is_empty() {
@@ -12023,19 +12042,8 @@ impl Interpreter {
         if n_orig == 0 {
             return Err("no observations".to_string());
         }
-        let draw_idx = |rng: &RefCell<u64>, upper: usize| -> usize {
-            let u = {
-                let mut st = rng.borrow_mut();
-                let mut x = *st;
-                if x == 0 {
-                    x = 0x9e37_79b9_7f4a_7c15;
-                }
-                x ^= x << 13;
-                x ^= x >> 7;
-                x ^= x << 17;
-                *st = x;
-                (x >> 11) as f64 / ((1u64 << 53) as f64)
-            };
+        let draw_idx = |rng: &RefCell<crate::rng::Mt64>, upper: usize| -> usize {
+            let u = (rng.borrow_mut().next_u64() >> 11) as f64 / ((1u64 << 53) as f64);
             ((u * (upper as f64)).floor() as usize).min(upper - 1)
         };
         let mut new_rows = Vec::with_capacity(n_orig);
@@ -12305,6 +12313,8 @@ impl Interpreter {
                 noconstant = true;
             } else if opt.eq_ignore_ascii_case("or") {
                 or_display = true;
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // level(#) is validated and applied centrally in exec_command (self.level)
             } else if opt.eq_ignore_ascii_case("nolog") {
                 // accepted display option (no iteration log is printed)
             } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
@@ -12359,6 +12369,7 @@ impl Interpreter {
                 &fitted.depvar_name,
                 None,
                 if or_display && kind == ModelKind::Logit { Some("Odds ratio") } else { None },
+                self.level,
             );
         }
         self.last_regression = Some(fitted);
@@ -12377,6 +12388,8 @@ impl Interpreter {
                 noconstant = true;
             } else if opt.eq_ignore_ascii_case("irr") {
                 irr = true;
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // level(#) is validated and applied centrally in exec_command (self.level)
             } else if opt.eq_ignore_ascii_case("nolog") || opt.eq_ignore_ascii_case("coef") {
                 // accepted display options
             } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
@@ -12468,6 +12481,7 @@ impl Interpreter {
                 &fitted.depvar_name,
                 None,
                 if irr { Some("IRR") } else { None },
+                self.level,
             );
         }
         self.last_regression = Some(fitted);
@@ -13844,7 +13858,7 @@ impl Interpreter {
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["by"]) {
                 by_var = Some(inner.trim().to_string());
-            } else if opt.eq_ignore_ascii_case("porder") || opt.eq_ignore_ascii_case("exact") {
+            } else if opt.eq_ignore_ascii_case("porder") {
                 // accepted
             } else {
                 return Err(format!("ranksum option is not implemented: {opt}"));
@@ -16213,8 +16227,6 @@ impl Interpreter {
                     .max(1);
             } else if opt.eq_ignore_ascii_case("nomiss0") {
                 nomiss0 = true;
-            } else if opt.eq_ignore_ascii_case("small") || opt.eq_ignore_ascii_case("robust") {
-                // accepted
             } else {
                 return Err(format!("estat durbinalt option is not implemented: {opt}"));
             }
@@ -17398,7 +17410,7 @@ impl Interpreter {
                 lutstats = true;
             } else if low == "dfk" {
                 dfk = true;
-            } else if low == "small" || low == "nolog" || low == "noisure" {
+            } else if low == "nolog" || low == "noisure" {
                 // accepted
             } else {
                 return Err(format!("var option is not implemented: {opt}"));
@@ -17796,7 +17808,7 @@ impl Interpreter {
             let low = opt.to_ascii_lowercase();
             if low == "fe" {
                 is_fe = true;
-            } else if low == "small" || low == "first" || low == "regress" {
+            } else if low == "first" || low == "regress" {
                 // accepted
             } else {
                 return Err(format!("xtivreg option is not implemented: {opt} (supported: fe)"));
@@ -23192,8 +23204,9 @@ impl Interpreter {
                 }
             }
             if failures > 0 {
-                return Err(format!(
-                    "assertion is false; {failures} of {checked} observations failed"
+                return Err(rc_err(
+                    9,
+                    format!("assertion is false; {failures} of {checked} observations failed"),
                 ));
             }
             Ok(())
@@ -23202,7 +23215,7 @@ impl Interpreter {
             if evaluate(condition, &env)?.truthy() {
                 Ok(())
             } else {
-                Err("assertion is false".to_string())
+                Err(rc_err(9, "assertion is false"))
             }
         }
     }
@@ -23217,7 +23230,18 @@ impl Interpreter {
                 let seed: u64 = value
                     .parse::<u64>()
                     .map_err(|_| format!("invalid set seed value '{value}'"))?;
-                *self.rng_state.borrow_mut() = seed;
+                self.rng_state.borrow_mut().reseed(seed);
+                Ok(())
+            }
+            "level" => {
+                let lvl: f64 = value
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("set level requires a number, got '{value}'")))?;
+                if !(10.0..=99.99).contains(&lvl) {
+                    return Err(crate::errors::rc_err(198, "level() must be between 10 and 99.99"));
+                }
+                self.default_level = lvl;
                 Ok(())
             }
             "obs" => {
@@ -24118,7 +24142,40 @@ fn condition_from_if_line(line: &str) -> Result<String, String> {
     Ok(condition.to_string())
 }
 
-/// Stata-style coefficient table with z/t statistics, p-values and 95% CIs.
+/// Extract `level(#)` from a command line's options (text after the first top-level
+/// comma). Returns an error (rc 198) for values outside Stata's 10-99.99 range.
+fn parse_level_option(line: &str) -> Result<Option<f64>, String> {
+    let Some((_, opts)) = line.split_once(',') else {
+        return Ok(None);
+    };
+    let lower = opts.to_ascii_lowercase();
+    let Some(pos) = lower.find("level(") else {
+        return Ok(None);
+    };
+    // must be a whole word: preceded by start or non-identifier character
+    if pos > 0 {
+        let prev = lower.as_bytes()[pos - 1];
+        if prev.is_ascii_alphanumeric() || prev == b'_' {
+            return Ok(None);
+        }
+    }
+    let after = &opts[pos + "level(".len()..];
+    let Some(end) = after.find(')') else {
+        return Ok(None);
+    };
+    match after[..end].trim().parse::<f64>() {
+        Ok(v) if (10.0..=99.99).contains(&v) => Ok(Some(v)),
+        _ => Err(crate::errors::rc_err(
+            198,
+            format!(
+                "level() must be between 10 and 99.99 (got level({}))",
+                after[..end].trim()
+            ),
+        )),
+    }
+}
+
+/// Stata-style coefficient table with z/t statistics, p-values and CIs at `level`%.
 /// `t_df = Some(df)` uses the t distribution; `None` uses the normal (z).
 /// `eform = Some(label)` exponentiates coefficients/SEs/CIs (odds ratio, IRR, ...).
 fn print_coef_table(
@@ -24126,8 +24183,9 @@ fn print_coef_table(
     depvar: &str,
     t_df: Option<f64>,
     eform: Option<&str>,
+    level: f64,
 ) {
-    for line in format_coef_table(fitted, depvar, t_df, eform) {
+    for line in format_coef_table(fitted, depvar, t_df, eform, level) {
         println!("{line}");
     }
 }
@@ -24139,6 +24197,7 @@ fn format_coef_table(
     depvar: &str,
     t_df: Option<f64>,
     eform: Option<&str>,
+    level: f64,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     let mut names: Vec<String> = fitted.term_names.clone();
@@ -24148,14 +24207,20 @@ fn format_coef_table(
     let n = names.len().min(fitted.coefs.len()).min(fitted.ses.len());
     let stat = if t_df.is_some() { "t" } else { "z" };
     let first = eform.unwrap_or("Coefficient");
+    let level_txt = if (level - level.round()).abs() < 1e-9 {
+        format!("{}", level.round() as i64)
+    } else {
+        format!("{level}")
+    };
     lines.push(format!(
-        "{depvar:>12} | {first:>11} {:>10} {stat:>7} {:>8}    [95% conf. interval]",
+        "{depvar:>12} | {first:>11} {:>10} {stat:>7} {:>8}    [{level_txt}% conf. interval]",
         "Std. err.",
         format!("P>|{stat}|")
     ));
+    let alpha = 1.0 - level / 100.0;
     let crit = match t_df {
-        Some(df) => crate::regression::t_inv_two_sided(0.05, df),
-        None => crate::regression::normal_inv_cdf(0.975),
+        Some(df) => crate::regression::t_inv_two_sided(alpha, df),
+        None => crate::regression::normal_inv_cdf(1.0 - alpha / 2.0),
     };
     for (i, name) in names.iter().enumerate().take(n) {
         let b = fitted.coefs[i];
@@ -26429,19 +26494,6 @@ fn storage_type_label(t: VariableType) -> String {
     }
 }
 
-fn error_to_rc(msg: &str) -> i32 {
-    let lower = msg.to_ascii_lowercase();
-    if lower.contains("file not found") || lower.contains("directory not found") {
-        601
-    } else if lower.contains("variable") && lower.contains("not found") {
-        111
-    } else if lower.contains("already exists") {
-        602
-    } else {
-        1
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum KeyVal {
     Missing,
@@ -28032,7 +28084,7 @@ global ok yes
     fn review_coef_table_prints_cons_z_p_and_ci() {
         let interp = fit_small_logit();
         let fitted = interp.last_regression.as_ref().unwrap();
-        let lines = format_coef_table(fitted, "y", None, None);
+        let lines = format_coef_table(fitted, "y", None, None, 95.0);
         assert_eq!(lines.len(), 3, "header + x + _cons: {lines:?}");
         assert!(lines[0].contains("Coefficient") && lines[0].contains("P>|z|"));
         assert!(lines[0].contains("[95% conf. interval]"));
@@ -28057,7 +28109,7 @@ global ok yes
         let interp = fit_small_logit();
         let fitted = interp.last_regression.as_ref().unwrap();
         let (b, se) = (fitted.coefs[0], fitted.ses[0]);
-        let lines = format_coef_table(fitted, "y", None, Some("Odds ratio"));
+        let lines = format_coef_table(fitted, "y", None, Some("Odds ratio"), 95.0);
         assert!(lines[0].contains("Odds ratio"));
         let or = first_number(&lines[1], 0);
         assert!((or - b.exp()).abs() < 1e-5, "odds ratio {or} vs exp(b) {}", b.exp());
@@ -28067,7 +28119,7 @@ global ok yes
         assert!((first_number(&lines[1], 4) - (b - 1.959964 * se).exp()).abs() < 1e-3);
         assert!((first_number(&lines[1], 5) - (b + 1.959964 * se).exp()).abs() < 1e-2);
         // The real regression must differ from the raw coefficient table
-        let raw = format_coef_table(fitted, "y", None, None);
+        let raw = format_coef_table(fitted, "y", None, None, 95.0);
         assert_ne!(raw[1], lines[1]);
     }
 
@@ -28078,7 +28130,7 @@ global ok yes
             .exec_snippet("clear\ninput y x\n1 1\n3 2\n2 3\n5 4\n4 5\n8 6\nend\nregress y x, vce(hc3)")
             .unwrap();
         let fitted = interp.last_regression.as_ref().unwrap();
-        let lines = format_coef_table(fitted, "y", Some(fitted.df_r as f64), None);
+        let lines = format_coef_table(fitted, "y", Some(fitted.df_r as f64), None, 95.0);
         assert!(lines[0].contains("P>|t|"));
         let t = fitted.coefs[0] / fitted.ses[0];
         let p = crate::regression::t_two_sided_p(t.abs(), 4.0);
@@ -28234,6 +28286,163 @@ global ok yes
             .unwrap();
         assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 3);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn rc_after(interp: &mut Interpreter, cmd: &str) -> i32 {
+        interp.exec_snippet(&format!("capture {cmd}")).unwrap();
+        interp.last_rc
+    }
+
+    #[test]
+    fn review_capture_sets_stata_return_codes() {
+        let mut interp = fuzz_interpreter();
+        interp.exec_snippet("clear\nset obs 3\ngen x = _n").unwrap();
+        assert_eq!(rc_after(&mut interp, "summarize x"), 0);
+        // unrecognized command -> 199 (was 1)
+        assert_eq!(rc_after(&mut interp, "foobar"), 199);
+        // failed assert -> 9 (was 1)
+        assert_eq!(rc_after(&mut interp, "assert x > 100"), 9);
+        assert_eq!(rc_after(&mut interp, "assert 1 == 2"), 9);
+        assert_eq!(rc_after(&mut interp, "assert x > 0"), 0);
+        // `error N` -> N (was 1)
+        assert_eq!(rc_after(&mut interp, "error 198"), 198);
+        assert_eq!(rc_after(&mut interp, "error 601"), 601);
+        assert_eq!(rc_after(&mut interp, "error 0"), 0);
+        // missing variable -> 111
+        assert_eq!(rc_after(&mut interp, "summarize nosuchvar"), 111);
+        assert_eq!(rc_after(&mut interp, "regress x nosuchvar"), 111);
+        // missing file -> 601
+        assert_eq!(rc_after(&mut interp, "use \"/definitely/not/here.dta\", clear"), 601);
+        // `_rc` is readable from the script and branches correctly
+        interp
+            .exec_snippet("capture foobar\nlocal r = _rc\nassert `r' == 199")
+            .unwrap();
+        interp
+            .exec_snippet("capture assert x > 100\nassert _rc == 9")
+            .unwrap();
+    }
+
+    #[test]
+    fn review_error_codes_are_hidden_from_user_visible_messages() {
+        let mut interp = fuzz_interpreter();
+        let err = interp.exec_snippet("foobar").unwrap_err();
+        assert_eq!(crate::errors::error_to_rc(&err), 199);
+        let shown = crate::errors::strip_rc(&err);
+        assert!(shown.contains("command 'foobar' is not implemented"), "{shown}");
+        assert!(!shown.contains('\u{1}'), "control character leaked into message");
+        // a message tagged inside a program call still carries its code to capture
+        interp
+            .exec_snippet("program define bad\nassert 1 == 2\nend\ncapture bad\nassert _rc == 9")
+            .unwrap();
+    }
+
+    #[test]
+    fn review_level_option_is_parsed_validated_and_scoped() {
+        assert_eq!(parse_level_option("logit y x").unwrap(), None);
+        assert_eq!(parse_level_option("logit y x, or").unwrap(), None);
+        assert_eq!(parse_level_option("logit y x, level(90)").unwrap(), Some(90.0));
+        assert_eq!(parse_level_option("regress y x, vce(robust) LEVEL( 99 )").unwrap(), Some(99.0));
+        assert_eq!(parse_level_option("poisson y x, level(97.5) irr").unwrap(), Some(97.5));
+        // not a whole word, or outside Stata's allowed range
+        assert_eq!(parse_level_option("regress y x, sublevel(90)").unwrap(), None);
+        for bad in ["level(5)", "level(100)", "level(abc)", "level(-1)"] {
+            let err = parse_level_option(&format!("logit y x, {bad}")).unwrap_err();
+            assert_eq!(crate::errors::error_to_rc(&err), 198, "{bad}");
+        }
+        // the level applies to one command only and does not leak into the next
+        let mut interp = fuzz_interpreter();
+        interp
+            .exec_snippet("clear\ninput y x\n0 1\n0 2\n1 3\n0 4\n1 5\n1 6\n0 2\n1 4\n1 7\n0 3\nend")
+            .unwrap();
+        interp.exec_snippet("logit y x, level(90)").unwrap();
+        assert_eq!(interp.level, 95.0);
+        interp.exec_snippet("set level 80").unwrap();
+        assert_eq!(interp.default_level, 80.0);
+        assert!(interp.exec_snippet("set level 5").is_err());
+        assert!(interp.exec_snippet("logit y x, level(150)").is_err());
+    }
+
+    #[test]
+    fn review_coef_table_confidence_interval_honours_level() {
+        let interp = fit_small_logit();
+        let fitted = interp.last_regression.as_ref().unwrap();
+        let (b, se) = (fitted.coefs[0], fitted.ses[0]);
+        let l95 = format_coef_table(fitted, "y", None, None, 95.0);
+        let l90 = format_coef_table(fitted, "y", None, None, 90.0);
+        let l99 = format_coef_table(fitted, "y", None, None, 99.0);
+        assert!(l95[0].contains("[95% conf. interval]"));
+        assert!(l90[0].contains("[90% conf. interval]"));
+        assert!(l99[0].contains("[99% conf. interval]"));
+        let half = |l: &Vec<String>| first_number(&l[1], 5) - first_number(&l[1], 4);
+        assert!((half(&l90) / 2.0 - 1.644854 * se).abs() < 1e-4);
+        assert!((half(&l95) / 2.0 - 1.959964 * se).abs() < 1e-4);
+        assert!((half(&l99) / 2.0 - 2.575829 * se).abs() < 1e-4);
+        assert!(half(&l90) < half(&l95) && half(&l95) < half(&l99));
+        // the point estimate does not depend on the level
+        assert!((first_number(&l90[1], 0) - b).abs() < 1e-5);
+        // t-based tables also honour the level (df = 4: t_{0.95,4} = 2.131847)
+        let t90 = format_coef_table(fitted, "y", Some(4.0), None, 90.0);
+        assert!((half(&t90) / 2.0 - 2.131847 * se).abs() < 1e-3);
+    }
+
+    #[test]
+    fn review_result_changing_options_are_rejected_not_silently_ignored() {
+        let mut interp = fuzz_interpreter();
+        interp
+            .exec_snippet("clear\nset obs 30\ngen t = _n\ngen y = mod(_n * 7, 11) + 0.1 * _n\ngen x = mod(_n * 3, 5)\ntsset t\nregress y x")
+            .unwrap();
+        for (cmd, needle) in [
+            ("_pctile y, percentiles(50) altdef", "altdef"),
+            ("estat bgodfrey, lags(1) small", "small"),
+            ("estat bgodfrey, lags(1) nomiss0", "nomiss0"),
+            ("estat durbinalt, small", "small"),
+            ("estat durbinalt, robust", "robust"),
+            ("var y x, lags(1) small", "small"),
+        ] {
+            let err = interp
+                .exec_snippet(cmd)
+                .expect_err(&format!("`{cmd}` must fail loudly, not ignore the option"));
+            assert!(
+                crate::errors::strip_rc(&err).contains(needle),
+                "`{cmd}` error should name the option: {err}"
+            );
+        }
+        // display-only options remain accepted
+        assert!(interp.exec_snippet("estat bgodfrey, lags(1)").is_ok());
+        assert!(interp.exec_snippet("var y x, lags(1) nolog").is_ok());
+    }
+
+    #[test]
+    fn review_runiform_reproduces_stata_mt64_stream() {
+        // Values printed in the Stata 19 [R] set seed manual entry (default RNG: mt64)
+        let draws = |setup: &str| -> Vec<f64> {
+            let mut interp = fuzz_interpreter();
+            interp
+                .exec_snippet(&format!("clear\n{setup}\nset obs 2\ngen double u = runiform()"))
+                .unwrap();
+            let ds = interp.dataset.as_ref().unwrap();
+            let col = ds.column_index("u").unwrap();
+            ds.rows.iter().map(|r| r[col].as_number().unwrap()).collect()
+        };
+        // at launch (c(seed) = 123456789)
+        let d = draws("");
+        assert!((d[0] - 0.348871704556195).abs() < 1e-15, "{d:?}");
+        assert!((d[1] - 0.266885709753138).abs() < 1e-15, "{d:?}");
+        // set seed 472195
+        let d = draws("set seed 472195");
+        assert!((d[0] - 0.713028143573182).abs() < 1e-15, "{d:?}");
+        assert!((d[1] - 0.920524469911484).abs() < 1e-15, "{d:?}");
+        // same seed twice -> identical, different seed -> different
+        assert_eq!(draws("set seed 5"), draws("set seed 5"));
+        assert_ne!(draws("set seed 5"), draws("set seed 6"));
+        // runiform(a, b) is a + (b - a) * runiform()
+        let mut interp = fuzz_interpreter();
+        interp
+            .exec_snippet("clear\nset seed 472195\nset obs 1\ngen double v = runiform(10, 20)")
+            .unwrap();
+        let ds = interp.dataset.as_ref().unwrap();
+        let v = ds.rows[0][ds.column_index("v").unwrap()].as_number().unwrap();
+        assert!((v - (10.0 + 10.0 * 0.713028143573182)).abs() < 1e-12);
     }
 
     fn fuzz_interpreter() -> Interpreter {

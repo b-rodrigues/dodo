@@ -1,5 +1,6 @@
 mod config;
 mod dataset;
+mod errors;
 mod expression;
 mod graphics;
 mod help;
@@ -10,6 +11,7 @@ mod matrix;
 mod mi;
 mod pkg;
 mod regression;
+mod rng;
 
 use std::env;
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -320,7 +322,7 @@ fn main() -> Result<(), String> {
                 timeout_secs: eff_timeout_secs,
                 adopath,
             });
-            interpreter.run_file(&script_path)?;
+            interpreter.run_file(&script_path).map_err(|e| crate::errors::strip_rc(&e))?;
         }
         Commands::Repl {
             workdir,
@@ -422,7 +424,7 @@ fn main() -> Result<(), String> {
                 let Some(line) = line_opt else {
                     if !buffer.trim().is_empty() {
                         if let Err(err) = interp.exec_snippet(&buffer) {
-                            eprintln!("Error: {err}");
+                            eprintln!("Error: {}", crate::errors::strip_rc(&err));
                         }
                     }
                     break;
@@ -459,7 +461,7 @@ fn main() -> Result<(), String> {
                     match interp.exec_snippet(&buffer) {
                         Ok(true) => break,
                         Ok(false) => {}
-                        Err(err) => eprintln!("Error: {err}"),
+                        Err(err) => eprintln!("Error: {}", crate::errors::strip_rc(&err)),
                     }
                     buffer.clear();
                 }

@@ -28,7 +28,7 @@ pub struct EvalEnv<'a> {
     pub scalars: Option<&'a HashMap<String, Cell>>,
     pub b_coefs: Option<&'a HashMap<String, f64>>,
     pub se_coefs: Option<&'a HashMap<String, f64>>,
-    pub rng_state: Option<&'a RefCell<u64>>,
+    pub rng_state: Option<&'a RefCell<crate::rng::Mt64>>,
     pub last_rc: i32,
     pub stata_version: f64,
     pub active_version: f64,
@@ -175,7 +175,7 @@ impl<'a> EvalEnv<'a> {
         self
     }
 
-    pub fn with_rng(mut self, rng_state: &'a RefCell<u64>) -> Self {
+    pub fn with_rng(mut self, rng_state: &'a RefCell<crate::rng::Mt64>) -> Self {
         self.rng_state = Some(rng_state);
         self
     }
@@ -1839,19 +1839,14 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
     }
 }
 
-fn next_uniform(rng_state: Option<&RefCell<u64>>) -> f64 {
-    let bits = if let Some(cell) = rng_state {
-        let mut s = cell.borrow_mut();
-        *s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = *s;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    } else {
-        0x5555_5555_5555_5555
+fn next_uniform(rng_state: Option<&RefCell<crate::rng::Mt64>>) -> f64 {
+    // Stata `runiform()` on the default mt64 generator: top 53 bits of each 64-bit
+    // draw scaled to [0, 1) (reproduces the values printed in [R] set seed).
+    let bits = match rng_state {
+        Some(cell) => cell.borrow_mut().next_u64(),
+        None => 0x8000_0000_0000_0000,
     };
-    // Map to open interval (0, 1) using top 53 bits.
-    ((bits >> 11) as f64 + 0.5) / ((1u64 << 53) as f64)
+    (bits >> 11) as f64 / ((1u64 << 53) as f64)
 }
 
 fn string_arg(values: &[Cell], index: usize) -> Result<&str, String> {

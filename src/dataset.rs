@@ -268,7 +268,7 @@ impl Dataset {
 
     pub fn column_index(&self, name: &str) -> Result<usize, String> {
         self.variable_index(name)
-            .ok_or_else(|| format!("variable '{name}' not found"))
+            .ok_or_else(|| crate::errors::rc_err(111, format!("variable '{name}' not found")))
     }
 
     pub fn row_count(&self) -> usize {
@@ -313,7 +313,7 @@ impl Dataset {
         let mut names: Vec<String> = self.variables.iter().map(|variable| variable.name.clone()).collect();
         for (old_name, new_name) in pairs {
             let index = self.variable_index(old_name).ok_or_else(|| {
-                format!("variable '{old_name}' not found")
+                crate::errors::rc_err(111, format!("variable '{old_name}' not found"))
             })?;
             names[index] = new_name.clone();
         }
