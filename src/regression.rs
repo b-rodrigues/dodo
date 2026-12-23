@@ -3082,6 +3082,21 @@ fn expand_single_factor(
     part: &str,
     est_rows: &[usize],
 ) -> Result<Vec<(String, DesignTerm)>, String> {
+    // Support explicit single-level factor syntax: `2.race`, `0.foreign`, `1.urban`
+    if let Some((lvl_str, var_str)) = part.split_once('.') {
+        if !lvl_str.is_empty() && !var_str.is_empty() && !var_str.contains('.') {
+            if let Ok(level) = lvl_str.parse::<f64>() {
+                let col = dataset.column_index(var_str)?;
+                let canon = dataset.variables[col].name.clone();
+                let label = if level.fract() == 0.0 {
+                    format!("{level:.0}.{canon}")
+                } else {
+                    format!("{level}.{canon}")
+                };
+                return Ok(vec![(label, DesignTerm::Indicator { col, level })]);
+            }
+        }
+    }
     let (is_factor, base_opt, var_name) = strip_factor_prefix(part);
     let col = dataset.column_index(var_name)?;
     let canon = dataset.variables[col].name.clone();
@@ -3295,6 +3310,20 @@ pub fn solve_ols_qr(a: Vec<Vec<f64>>, mut y: Vec<f64>) -> (Vec<f64>, Vec<Vec<f64
     }
 
     (coefs, r_mat, rank)
+}
+
+pub fn compute_xtx_inv_pub(r_mat: &[Vec<f64>], p: usize) -> Vec<Vec<f64>> {
+    compute_xtx_inv(r_mat, p)
+}
+
+pub fn t_inv_cdf(p: f64, df: f64) -> f64 {
+    if (p - 0.5).abs() < 1e-15 {
+        0.0
+    } else if p > 0.5 {
+        t_inv_two_sided(2.0 * (1.0 - p), df)
+    } else {
+        -t_inv_two_sided(2.0 * p, df)
+    }
 }
 
 fn compute_xtx_inv(r_mat: &[Vec<f64>], p: usize) -> Vec<Vec<f64>> {

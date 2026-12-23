@@ -264,13 +264,63 @@ enum Expr {
 }
 
 pub fn evaluate(text: &str, env: &EvalEnv<'_>) -> Result<Cell, String> {
-    let tokens = tokenize(text)?;
+    let normalized = quote_stata_date_pseudofns(text);
+    let tokens = tokenize(&normalized)?;
     let mut parser = Parser { tokens, pos: 0 };
     let expr = parser.parse_expr(0).map_err(|e| format!("{e}: {text}"))?;
     if parser.pos != parser.tokens.len() {
         return Err(format!("unexpected token in expression: {text}"));
     }
     eval_expr(&expr, env)
+}
+
+/// Convert unquoted Stata date pseudofunctions `td(1jan1960)`, `tm(1960m1)`, `tq(1978q4)`
+/// into quoted string calls so the expression tokenizer parses them cleanly.
+fn quote_stata_date_pseudofns(text: &str) -> String {
+    if !text.contains("td(") && !text.contains("tm(") && !text.contains("tq(") {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut in_str = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '"' {
+            in_str = !in_str;
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if !in_str
+            && ch == 't'
+            && i + 2 < chars.len()
+            && matches!(chars[i + 1], 'd' | 'm' | 'q')
+            && chars[i + 2] == '('
+            && (i == 0 || (!chars[i - 1].is_ascii_alphanumeric() && chars[i - 1] != '_'))
+        {
+            if let Some(rel_close) = chars[i + 3..].iter().position(|&c| c == ')') {
+                let inner: String = chars[i + 3..i + 3 + rel_close].iter().collect();
+                let trimmed = inner.trim();
+                out.push('t');
+                out.push(chars[i + 1]);
+                out.push('(');
+                if trimmed.starts_with('"') && trimmed.ends_with('"') {
+                    out.push_str(trimmed);
+                } else {
+                    out.push('"');
+                    out.push_str(trimmed);
+                    out.push('"');
+                }
+                out.push(')');
+                i += 3 + rel_close + 1;
+                continue;
+            }
+        }
+        out.push(ch);
+        i += 1;
+    }
+    out
 }
 
 fn tokenize(text: &str) -> Result<Vec<Token>, String> {
@@ -1339,6 +1389,78 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             };
             Ok(Cell::Number(if ge_a && le_b { 1.0 } else { 0.0 }))
         }
+        "mdy" => match (
+            numeric_arg(&values, 0)?,
+            numeric_arg(&values, 1)?,
+            numeric_arg(&values, 2)?,
+        ) {
+            (Some(m), Some(d), Some(y)) => {
+                Ok(stata_mdy(m as i32, d as i32, y as i32).map(Cell::Number).unwrap_or(Cell::Missing))
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "ym" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+            (Some(y), Some(m)) if (1.0..=12.0).contains(&m) => {
+                Ok(Cell::Number((((y as i64) - 1960) * 12 + ((m as i64) - 1)) as f64))
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "yq" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+            (Some(y), Some(q)) if (1.0..=4.0).contains(&q) => {
+                Ok(Cell::Number((((y as i64) - 1960) * 4 + ((q as i64) - 1)) as f64))
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "year" => match numeric_arg(&values, 0)? {
+            Some(d) => Ok(Cell::Number(stata_days_to_ymd(d.floor() as i64).0 as f64)),
+            None => Ok(Cell::Missing),
+        },
+        "month" => match numeric_arg(&values, 0)? {
+            Some(d) => Ok(Cell::Number(stata_days_to_ymd(d.floor() as i64).1 as f64)),
+            None => Ok(Cell::Missing),
+        },
+        "day" => match numeric_arg(&values, 0)? {
+            Some(d) => Ok(Cell::Number(stata_days_to_ymd(d.floor() as i64).2 as f64)),
+            None => Ok(Cell::Missing),
+        },
+        "quarter" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let m = stata_days_to_ymd(d.floor() as i64).1;
+                Ok(Cell::Number((((m - 1) / 3) + 1) as f64))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "dow" => match numeric_arg(&values, 0)? {
+            // 01jan1960 was a Friday (dow = 5; 0 = Sunday .. 6 = Saturday)
+            Some(d) => Ok(Cell::Number((d.floor() as i64 + 5).rem_euclid(7) as f64)),
+            None => Ok(Cell::Missing),
+        },
+        "tq" => {
+            let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
+            if let Some((ys, qs)) = s.split_once('q') {
+                if let (Ok(y), Ok(q)) = (ys.parse::<i64>(), qs.parse::<i64>()) {
+                    if (1..=4).contains(&q) {
+                        return Ok(Cell::Number(((y - 1960) * 4 + (q - 1)) as f64));
+                    }
+                }
+            }
+            Ok(Cell::Missing)
+        }
+        "tm" => {
+            let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
+            if let Some((ys, ms)) = s.split_once('m') {
+                if let (Ok(y), Ok(m)) = (ys.parse::<i64>(), ms.parse::<i64>()) {
+                    if (1..=12).contains(&m) {
+                        return Ok(Cell::Number(((y - 1960) * 12 + (m - 1)) as f64));
+                    }
+                }
+            }
+            Ok(Cell::Missing)
+        }
+        "td" => {
+            let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
+            Ok(parse_stata_td(&s).map(Cell::Number).unwrap_or(Cell::Missing))
+        }
         "tin" | "twithin" => {
             if values.len() != 2 {
                 return Err(format!("{name}() requires 2 arguments"));
@@ -1578,6 +1700,53 @@ fn string_arg(values: &[Cell], index: usize) -> Result<&str, String> {
         Cell::String(s) => Ok(s.as_str()),
         _ => Err("expected string argument".to_string()),
     }
+}
+
+fn stata_mdy(m: i32, d: i32, y: i32) -> Option<f64> {
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Howard Hinnant's civil-from-days algorithm shifted to Stata epoch 1960-01-01 (day 0)
+    let y_adj = y - i32::from(m <= 2);
+    let era = y_adj.div_euclid(400);
+    let yoe = (y_adj - era * 400) as u32;
+    let m_u = m as u32;
+    let d_u = d as u32;
+    let doy = (153 * (if m_u > 2 { m_u - 3 } else { m_u + 9 }) + 2) / 5 + d_u - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days_since_0000 = (era as i64) * 146_097 + (doe as i64);
+    // 1960-01-01 is day 715_815 in Hinnant's March-0000 epoch
+    Some((days_since_0000 - 715_815) as f64)
+}
+
+fn stata_days_to_ymd(stata_day: i64) -> (i32, i32, i32) {
+    let z = stata_day + 715_815;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y_final = y + i64::from(m <= 2);
+    (y_final as i32, m as i32, d as i32)
+}
+
+fn parse_stata_td(s: &str) -> Option<f64> {
+    let months = [
+        ("jan", 1), ("feb", 2), ("mar", 3), ("apr", 4),
+        ("may", 5), ("jun", 6), ("jul", 7), ("aug", 8),
+        ("sep", 9), ("oct", 10), ("nov", 11), ("dec", 12),
+    ];
+    for (mstr, mnum) in months {
+        if let Some(pos) = s.find(mstr) {
+            let d: i32 = s[..pos].trim().parse().ok()?;
+            let y: i32 = s[pos + 3..].trim().parse().ok()?;
+            return stata_mdy(mnum, d, y);
+        }
+    }
+    None
 }
 
 fn numeric_arg(values: &[Cell], index: usize) -> Result<Option<f64>, String> {

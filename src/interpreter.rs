@@ -1128,6 +1128,18 @@ impl Interpreter {
                 self.exec_varsoc(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "dfuller" => {
+                self.exec_dfuller(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pperron" => {
+                self.exec_pperron(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "var" => {
+                self.exec_var(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "melogit" => {
                 self.exec_melogit(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -16849,6 +16861,491 @@ impl Interpreter {
         Ok(())
     }
 
+    #[allow(clippy::needless_range_loop)]
+    fn exec_dfuller(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (var_part, qualifiers) = split_qualifiers(main)?;
+        let varname = split_names(&var_part)
+            .into_iter()
+            .next()
+            .ok_or_else(|| "dfuller requires a variable name".to_string())?;
+        let mut lags: usize = 0;
+        let mut trend = false;
+        let mut drift = false;
+        let mut noconstant = false;
+        let mut show_reg = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if let Some(inner) = parse_paren_option(&opt, &["lags", "lag"]) {
+                lags = inner
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid lags({inner})"))?;
+            } else if low == "trend" {
+                trend = true;
+            } else if low == "drift" {
+                drift = true;
+            } else if low == "noconstant" || low == "nocons" {
+                noconstant = true;
+            } else if low == "regress" || low == "reg" {
+                show_reg = true;
+            } else {
+                return Err(format!("dfuller option is not implemented: {opt}"));
+            }
+        }
+        let series: Vec<(f64, Option<f64>, bool)> = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let col = ds.column_index(&varname)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let tcol = self.time_var.as_ref().and_then(|tv| ds.variable_index(tv));
+            let mut rows: Vec<(f64, Option<f64>, bool)> = (0..ds.row_count())
+                .map(|r| {
+                    let tv = tcol.and_then(|c| ds.rows[r][c].as_number()).unwrap_or(r as f64);
+                    (tv, ds.rows[r][col].as_number(), mask[r])
+                })
+                .collect();
+            rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+            rows
+        };
+
+        let mut x_mat: Vec<Vec<f64>> = Vec::new();
+        let mut y_vec: Vec<f64> = Vec::new();
+        for t in (lags + 1)..series.len() {
+            if !series[t].2 {
+                continue;
+            }
+            let (Some(yt), Some(yt1)) = (series[t].1, series[t - 1].1) else {
+                continue;
+            };
+            let mut row = vec![yt1];
+            let mut ok = true;
+            for l in 1..=lags {
+                match (series[t - l].1, series[t - l - 1].1) {
+                    (Some(a), Some(b)) => row.push(a - b),
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            if trend {
+                row.push((t + 1) as f64);
+            }
+            if !noconstant {
+                row.push(1.0);
+            }
+            x_mat.push(row);
+            y_vec.push(yt - yt1);
+        }
+        let n = y_vec.len();
+        let p = x_mat.first().map(|r| r.len()).unwrap_or(0);
+        if n <= p {
+            return Err("insufficient observations for dfuller".to_string());
+        }
+        let (beta, r_mat, rank) = crate::regression::solve_ols_qr(x_mat.clone(), y_vec.clone());
+        let mut rss = 0.0;
+        for i in 0..n {
+            let yhat: f64 = (0..p).map(|j| x_mat[i][j] * beta[j]).sum();
+            rss += (y_vec[i] - yhat).powi(2);
+        }
+        let s2 = rss / ((n - rank) as f64);
+        let xtx_inv = crate::regression::compute_xtx_inv_pub(&r_mat, p);
+        let se_beta0 = (s2 * xtx_inv[0][0]).max(0.0).sqrt();
+        let zt = beta[0] / se_beta0;
+
+        // MacKinnon (1994) finite-sample critical values (1%, 5%, 10%)
+        let t_f = n as f64;
+        let (cv1, cv5, cv10) = if noconstant {
+            (
+                -2.5658 - 1.960 / t_f - 10.04 / (t_f * t_f),
+                -1.9393 - 0.398 / t_f,
+                -1.6156 - 0.181 / t_f,
+            )
+        } else if trend {
+            (
+                -3.9638 - 8.353 / t_f - 47.44 / (t_f * t_f),
+                -3.4126 - 4.039 / t_f - 17.83 / (t_f * t_f),
+                -3.1279 - 2.418 / t_f - 7.58 / (t_f * t_f),
+            )
+        } else if drift {
+            let df = (n - rank) as f64;
+            (
+                -crate::regression::t_inv_cdf(0.99, df),
+                -crate::regression::t_inv_cdf(0.95, df),
+                -crate::regression::t_inv_cdf(0.90, df),
+            )
+        } else {
+            (
+                -3.4336 - 5.999 / t_f - 29.25 / (t_f * t_f),
+                -2.8621 - 2.738 / t_f - 8.36 / (t_f * t_f),
+                -2.5671 - 1.438 / t_f - 4.48 / (t_f * t_f),
+            )
+        };
+        if !quiet {
+            println!("Augmented Dickey-Fuller test for unit root");
+            println!("  Variable: {varname}    Number of obs = {n}    Number of lags = {lags}");
+            println!("  Z(t) = {zt:.3}   (1%: {cv1:.3}, 5%: {cv5:.3}, 10%: {cv10:.3})");
+            if show_reg {
+                println!("  L1.{varname}: coef = {:.7}, SE = {:.7}, t = {:.2}", beta[0], se_beta0, zt);
+            }
+        }
+        let mut r_map = HashMap::new();
+        r_map.insert("N".to_string(), Cell::Number(n as f64));
+        r_map.insert("lags".to_string(), Cell::Number(lags as f64));
+        r_map.insert("Zt".to_string(), Cell::Number(zt));
+        r_map.insert("cv1".to_string(), Cell::Number(cv1));
+        r_map.insert("cv5".to_string(), Cell::Number(cv5));
+        r_map.insert("cv10".to_string(), Cell::Number(cv10));
+        self.r_results = r_map;
+        Ok(())
+    }
+
+    #[allow(clippy::needless_range_loop)]
+    fn exec_pperron(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (var_part, qualifiers) = split_qualifiers(main)?;
+        let varname = split_names(&var_part)
+            .into_iter()
+            .next()
+            .ok_or_else(|| "pperron requires a variable name".to_string())?;
+        let mut lags_opt: Option<usize> = None;
+        let mut trend = false;
+        let mut noconstant = false;
+        let mut show_reg = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if let Some(inner) = parse_paren_option(&opt, &["lags", "lag"]) {
+                lags_opt = Some(
+                    inner
+                        .trim()
+                        .parse::<usize>()
+                        .map_err(|_| format!("invalid lags({inner})"))?,
+                );
+            } else if low == "trend" {
+                trend = true;
+            } else if low == "noconstant" || low == "nocons" {
+                noconstant = true;
+            } else if low == "regress" || low == "reg" {
+                show_reg = true;
+            } else {
+                return Err(format!("pperron option is not implemented: {opt}"));
+            }
+        }
+        let series: Vec<(f64, Option<f64>, bool)> = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let col = ds.column_index(&varname)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let tcol = self.time_var.as_ref().and_then(|tv| ds.variable_index(tv));
+            let mut rows: Vec<(f64, Option<f64>, bool)> = (0..ds.row_count())
+                .map(|r| {
+                    let tv = tcol.and_then(|c| ds.rows[r][c].as_number()).unwrap_or(r as f64);
+                    (tv, ds.rows[r][col].as_number(), mask[r])
+                })
+                .collect();
+            rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+            rows
+        };
+
+        // Fit y_t = alpha + rho * y_{t-1} + delta * (t - T/2) + u_t
+        let mut x_mat: Vec<Vec<f64>> = Vec::new();
+        let mut y_vec: Vec<f64> = Vec::new();
+        let mut t_idx = 0usize;
+        for t in 1..series.len() {
+            if !series[t].2 {
+                continue;
+            }
+            let (Some(yt), Some(yt1)) = (series[t].1, series[t - 1].1) else {
+                continue;
+            };
+            t_idx += 1;
+            let mut row = vec![yt1];
+            if trend {
+                row.push(t_idx as f64);
+            }
+            if !noconstant {
+                row.push(1.0);
+            }
+            x_mat.push(row);
+            y_vec.push(yt);
+        }
+        let n = y_vec.len();
+        let p = x_mat.first().map(|r| r.len()).unwrap_or(0);
+        if n <= p {
+            return Err("insufficient observations for pperron".to_string());
+        }
+        let n_f = n as f64;
+        // Default Newey-West lags: floor(4 * (T/100)^(2/9))
+        let q = lags_opt.unwrap_or_else(|| (4.0 * (n_f / 100.0).powf(2.0 / 9.0)).floor() as usize);
+        let (beta, r_mat, rank) = crate::regression::solve_ols_qr(x_mat.clone(), y_vec.clone());
+        let mut u = vec![0.0; n];
+        let mut rss = 0.0;
+        for i in 0..n {
+            let yhat: f64 = (0..p).map(|j| x_mat[i][j] * beta[j]).sum();
+            u[i] = y_vec[i] - yhat;
+            rss += u[i] * u[i];
+        }
+        let s2 = rss / ((n - rank) as f64);
+        let gamma0 = rss / n_f;
+        let mut lambda2 = gamma0;
+        for j in 1..=q.min(n - 1) {
+            let mut gj = 0.0;
+            for t in j..n {
+                gj += u[t] * u[t - j];
+            }
+            gj /= n_f;
+            let wj = 1.0 - (j as f64) / ((q + 1) as f64);
+            lambda2 += 2.0 * wj * gj;
+        }
+        let xtx_inv = crate::regression::compute_xtx_inv_pub(&r_mat, p);
+        let se_rho = (s2 * xtx_inv[0][0]).max(0.0).sqrt();
+        let rho_hat = beta[0];
+        let t_ols = (rho_hat - 1.0) / se_rho;
+
+        // Exact Phillips-Perron (1988) / Hamilton (1994 ch. 17) Z(rho) and Z(t)
+        let z_rho = n_f * (rho_hat - 1.0) - 0.5 * (n_f * n_f * se_rho * se_rho / s2) * (lambda2 - gamma0);
+        let z_t = (gamma0 / lambda2).sqrt() * t_ols
+            - (0.5 * (lambda2 - gamma0) / lambda2.sqrt()) * (n_f * se_rho / s2.sqrt());
+
+        if !quiet {
+            println!("Phillips-Perron test for unit root     Number of obs = {n}   Newey-West lags = {q}");
+            println!("  Z(rho) = {z_rho:.3},  Z(t) = {z_t:.3}");
+            if show_reg {
+                println!("  L1.{varname}: coef = {:.7}, SE = {:.7}", rho_hat, se_rho);
+            }
+        }
+        let mut r_map = HashMap::new();
+        r_map.insert("N".to_string(), Cell::Number(n_f));
+        r_map.insert("lags".to_string(), Cell::Number(q as f64));
+        r_map.insert("Zrho".to_string(), Cell::Number(z_rho));
+        r_map.insert("Zt".to_string(), Cell::Number(z_t));
+        self.r_results = r_map;
+        Ok(())
+    }
+
+    #[allow(clippy::needless_range_loop)]
+    fn exec_var(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (var_part, qualifiers) = split_qualifiers(main)?;
+        let mut lags: Vec<usize> = vec![1, 2];
+        let mut noconstant = false;
+        let mut lutstats = false;
+        let mut dfk = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if let Some(inner) = parse_paren_option(&opt, &["lags", "lag"]) {
+                let parsed: Vec<usize> = parse_numlist(&inner)?
+                    .into_iter()
+                    .filter_map(|s| s.parse::<usize>().ok())
+                    .filter(|&k| k >= 1)
+                    .collect();
+                if !parsed.is_empty() {
+                    lags = parsed;
+                }
+            } else if low == "noconstant" || low == "nocons" {
+                noconstant = true;
+            } else if low == "lutstats" || low == "lut" {
+                lutstats = true;
+            } else if low == "dfk" {
+                dfk = true;
+            } else if low == "small" || low == "nolog" || low == "noisure" {
+                // accepted
+            } else {
+                return Err(format!("var option is not implemented: {opt}"));
+            }
+        }
+        let maxlag = *lags.iter().max().unwrap_or(&2);
+        let (var_names, rows_all, sel_mask) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let cols = expand_varlist_columns(ds, &var_part)?;
+            if cols.is_empty() {
+                return Err("var requires at least one dependent variable".to_string());
+            }
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let tcol = self.time_var.as_ref().and_then(|tv| ds.variable_index(tv));
+            let mut order: Vec<(f64, usize)> = (0..ds.row_count())
+                .map(|r| {
+                    let tv = tcol.and_then(|c| ds.rows[r][c].as_number()).unwrap_or(r as f64);
+                    (tv, r)
+                })
+                .collect();
+            order.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut rows_all: Vec<Option<Vec<f64>>> = Vec::with_capacity(order.len());
+            let mut sel_mask: Vec<bool> = Vec::with_capacity(order.len());
+            for (_, r) in order {
+                sel_mask.push(mask[r]);
+                let mut vals = Vec::with_capacity(cols.len());
+                let mut ok = true;
+                for &c in &cols {
+                    if let Some(v) = ds.rows[r][c].as_number() {
+                        vals.push(v);
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                rows_all.push(if ok { Some(vals) } else { None });
+            }
+            let names: Vec<String> = cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
+            (names, rows_all, sel_mask)
+        };
+
+        let k_vars = var_names.len();
+        let mut sample_t: Vec<usize> = Vec::new();
+        for t in maxlag..rows_all.len() {
+            if !sel_mask[t] || rows_all[t].is_none() {
+                continue;
+            }
+            if lags.iter().all(|&l| rows_all[t - l].is_some()) {
+                sample_t.push(t);
+            }
+        }
+        let n_obs = sample_t.len();
+        let p_cols = k_vars * lags.len() + usize::from(!noconstant);
+        if n_obs <= p_cols {
+            return Err("insufficient observations for var".to_string());
+        }
+
+        // Build regressor names and design matrix (Stata order: for each var, L1..Lp, then _cons)
+        let mut reg_names: Vec<String> = Vec::with_capacity(p_cols);
+        for vn in &var_names {
+            for &l in &lags {
+                reg_names.push(format!("L{l}.{vn}"));
+            }
+        }
+        if !noconstant {
+            reg_names.push("_cons".to_string());
+        }
+        let mut x_mat: Vec<Vec<f64>> = Vec::with_capacity(n_obs);
+        for &t in &sample_t {
+            let mut row = Vec::with_capacity(p_cols);
+            for v_idx in 0..k_vars {
+                for &l in &lags {
+                    row.push(rows_all[t - l].as_ref().unwrap()[v_idx]);
+                }
+            }
+            if !noconstant {
+                row.push(1.0);
+            }
+            x_mat.push(row);
+        }
+
+        let mut betas: Vec<Vec<f64>> = Vec::with_capacity(k_vars);
+        let mut resids = vec![vec![0.0; k_vars]; n_obs];
+        let mut r_mat_shared: Vec<Vec<f64>> = Vec::new();
+        let mut eq_r2 = vec![0.0; k_vars];
+        for eq in 0..k_vars {
+            let y_vec: Vec<f64> = sample_t
+                .iter()
+                .map(|&t| rows_all[t].as_ref().unwrap()[eq])
+                .collect();
+            let (beta, r_mat, _) = crate::regression::solve_ols_qr(x_mat.clone(), y_vec.clone());
+            if eq == 0 {
+                r_mat_shared = r_mat;
+            }
+            let ybar: f64 = y_vec.iter().sum::<f64>() / (n_obs as f64);
+            let mut rss = 0.0;
+            let mut tss = 0.0;
+            for i in 0..n_obs {
+                let yhat: f64 = (0..p_cols).map(|j| x_mat[i][j] * beta[j]).sum();
+                let e = y_vec[i] - yhat;
+                resids[i][eq] = e;
+                rss += e * e;
+                tss += (y_vec[i] - ybar).powi(2);
+            }
+            eq_r2[eq] = if tss > 0.0 { 1.0 - rss / tss } else { 0.0 };
+            betas.push(beta);
+        }
+        let t_f = n_obs as f64;
+        let k_f = k_vars as f64;
+        let denom_s = if dfk { (n_obs - p_cols) as f64 } else { t_f };
+        let mut sigma_ml = vec![vec![0.0; k_vars]; k_vars];
+        for row in &resids {
+            for a in 0..k_vars {
+                for b in 0..k_vars {
+                    sigma_ml[a][b] += row[a] * row[b];
+                }
+            }
+        }
+        for row in &mut sigma_ml {
+            for v in row.iter_mut() {
+                *v /= t_f;
+            }
+        }
+        let (evals, _) = crate::regression::jacobi_eigen_symmetric(&sigma_ml);
+        let det_sig: f64 = evals.iter().copied().map(|v| v.max(1e-300)).product();
+        let ln_det = det_sig.ln();
+        let ll = -0.5 * t_f * (k_f * (2.0 * std::f64::consts::PI).ln() + ln_det + k_f);
+        let fpe = det_sig * ((t_f + (p_cols as f64)) / (t_f - (p_cols as f64))).powf(k_f);
+        let n_params = (k_vars * p_cols) as f64;
+        let (aic, hqic, sbic) = if lutstats {
+            let k2p = (k_vars * k_vars * lags.len()) as f64;
+            (
+                ln_det + 2.0 * k2p / t_f,
+                ln_det + 2.0 * t_f.ln().ln() * k2p / t_f,
+                ln_det + t_f.ln() * k2p / t_f,
+            )
+        } else {
+            (
+                -2.0 * ll / t_f + 2.0 * n_params / t_f,
+                -2.0 * ll / t_f + 2.0 * t_f.ln().ln() * n_params / t_f,
+                -2.0 * ll / t_f + t_f.ln() * n_params / t_f,
+            )
+        };
+
+        let xtx_inv = crate::regression::compute_xtx_inv_pub(&r_mat_shared, p_cols);
+        let mut bmap = HashMap::new();
+        let mut semap = HashMap::new();
+        for eq in 0..k_vars {
+            let s_ii = sigma_ml[eq][eq] * t_f / denom_s;
+            for j in 0..p_cols {
+                let key = format!("{}:{}", var_names[eq], reg_names[j]);
+                let se = (s_ii * xtx_inv[j][j]).max(0.0).sqrt();
+                bmap.insert(key.clone(), betas[eq][j]);
+                semap.insert(key, se);
+            }
+        }
+        if !quiet {
+            println!("Vector autoregression    Number of obs = {n_obs}   LL = {ll:.3}   AIC = {aic:.5}");
+            for eq in 0..k_vars {
+                let rmse = (sigma_ml[eq][eq] * t_f / ((n_obs - p_cols) as f64)).sqrt();
+                println!("  Equation {:14}  Parms = {p_cols}  RMSE = {rmse:.6}  R-sq = {:.4}", var_names[eq], eq_r2[eq]);
+            }
+        }
+        let mut e_map = HashMap::new();
+        e_map.insert("cmd".to_string(), Cell::String("var".to_string()));
+        e_map.insert("N".to_string(), Cell::Number(t_f));
+        e_map.insert("ll".to_string(), Cell::Number(ll));
+        e_map.insert("fpe".to_string(), Cell::Number(fpe));
+        e_map.insert("aic".to_string(), Cell::Number(aic));
+        e_map.insert("hqic".to_string(), Cell::Number(hqic));
+        e_map.insert("sbic".to_string(), Cell::Number(sbic));
+        for eq in 0..k_vars {
+            e_map.insert(format!("r2_{}", eq + 1), Cell::Number(eq_r2[eq]));
+        }
+        self.e_results = e_map;
+        let mut sig_flat = Vec::with_capacity(k_vars * k_vars);
+        for row in &sigma_ml {
+            sig_flat.extend_from_slice(row);
+        }
+        self.e_matrices
+            .insert("Sigma".to_string(), StataMatrix::new(k_vars, k_vars, sig_flat));
+        self.b_coefs = Some(bmap);
+        self.se_coefs = Some(semap);
+        Ok(())
+    }
+
     fn exec_estat_icc(&mut self, quiet: bool) -> Result<(), String> {
         let Some(Cell::Number(var_u)) = self.e_results.get("var_u").cloned() else {
             return Err("estat icc requires a preceding melogit or mixed model".to_string());
@@ -24693,6 +25190,9 @@ fn is_builtin_command(cmd: &str) -> bool {
             | "factor"
             | "alpha"
             | "varsoc"
+            | "dfuller"
+            | "pperron"
+            | "var"
             | "melogit"
             | "svyset"
             | "svy"
