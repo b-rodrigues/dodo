@@ -44,7 +44,7 @@ Common CLI flags:
 | `--ignore-cd` | Skip machine-specific `cd` commands in scripts |
 | `--username NAME` | Value returned by `c(username)` (default: `dodo`) |
 | `--quiet` | Suppress command output |
-| `--allow-gui-noop` | Treat GUI/plotting commands (`browse`, `histogram`, `twoway`, `graph`) as non-fatal no-ops |
+| `--allow-gui-noop` | Treat unsupported GUI/plotting commands (`browse`, `edit`, `graph export *.pdf`) as non-fatal no-ops (SVG plotting via `histogram`, `scatter`, `line`, `tsline`, `twoway`, and `graph export *.svg` works natively without this flag) |
 | `--sandbox` | Restrict all file/directory access strictly to `--workdir` |
 | `--max-obs N` | Maximum number of observations allowed (default: `10000000`) |
 | `--max-loop-iters N` | Maximum iterations for a `while` loop (default: `1000000`) |
@@ -181,6 +181,35 @@ dodo> exit
 Flags supported by `dodo repl`: `--workdir DIR`, `--stata-version 19`,
 `--allow-gui-noop`, and `--sandbox`.
 
+### 5. Command help & Stata 19 manual lookup (`dodo --help <cmd>` / `dodo help <cmd>`)
+
+Look up Dodo's supported syntax and the official Stata 19 manual web page for any
+command directly from the CLI or inside `dodo repl`:
+
+```sh
+dodo --help xtreg
+dodo help teffects
+dodo help svy --open        # opens the official Stata 19 manual page in your browser
+```
+
+For commands not in the built-in summary catalog, Dodo still provides the
+official Stata web help link (`https://www.stata.com/help.cgi?<topic>`).
+
+### 6. Headless SVG plotting
+
+Dodo includes a zero-dependency pure-Rust SVG renderer for `histogram`,
+`scatter`, `line`, `tsline`, and multi-layer `twoway (scatter|line|connected|bar)`
+plots, exporting directly via `graph export file.svg, replace` or
+`saving(file.svg, replace)`—no display server or `--allow-gui-noop` required:
+
+```stata
+histogram price, bin(10) frequency title("Price Distribution")
+graph export "price_hist.svg", replace
+
+twoway (scatter mpg weight) (line yhat weight), title("MPG vs Weight")
+graph export "mpg_weight.svg", replace
+```
+
 ## Corpus-first approach
 
 A central part of the project is building a large, diverse corpus of real-world
@@ -206,41 +235,61 @@ Stata 19 workflows end-to-end. The repository currently provides:
 
 - A Nix flake with a Rust development shell, R/`haven`/`mice`/`testthat` oracle
   harness, and package builds for `dodo` and `stata-corpus`.
-- A `dodo` CLI (`dodo run`, `dodo repl`, `dodo init --project`, `dodo pkg list`,
-  `dodo pkg sync`) targeting **Stata 19** (`--stata-version 19`), with
-  `dodo-config.toml` project configuration and unmodified community `.ado`
-  package support (e.g., SSC `estout` and `winsor2`).
-- A committed corpus of **14 open-licensed Stata projects** (**438 `.do` files**
-  and **47 `.dta` datasets**) with manifests, DTA metadata, and provenance-tracked
-  oracle tests across **43 R/`testthat` suites** + **47 Rust unit/manifest tests**.
+- A `dodo` CLI (`dodo run`, `dodo repl`, `dodo help <cmd>` / `dodo --help <cmd>`,
+  `dodo init --project`, `dodo pkg list`, `dodo pkg sync`) targeting **Stata 19**
+  (`--stata-version 19`), with `dodo-config.toml` project configuration and
+  **8 unmodified SSC community `.ado` packages** verified end-to-end (`estout`,
+  `winsor2`, `distinct`, `simsum`, `regsave`, `regsave_tbl`, `texsave`, and
+  `appendfile`).
+- A committed corpus of **25 open-licensed Stata projects** (**499 `.do` files**
+  and **62 `.dta` datasets**) with manifests, DTA metadata, and provenance-tracked
+  oracle tests across **60 R/`testthat` suites** + **48 Rust unit/manifest tests**.
 
 ### Highlights of currently supported Stata features
 
 - **Data I/O & manipulation:** `use` (with `if`/`in`), `save` (atomic + `sync_all`),
-  `input ... end`, `sysuse`, `import delimited` / `export delimited`,
-  `import excel` (`.xlsx`/`.xls`/`.ods`), `append`, `merge` (`1:1`, `m:1`, `1:m`,
-  full options), `joinby`, `collapse`, `contract`, `reshape` (`wide`/`long`),
-  `fillin`, `tsfill`, `ipolate` (with `epolate` & `by`), time-series operators
-  (`L.`, `L#.`, `F.`, `D.`, `S.`),
-  `generate`/`replace` (sequential lag/carry-forward & subscript assignment),
-  `egen`, `destring`/`tostring`, `encode`/`decode`, `recode`, `mvencode`/`mvdecode`,
-  `misstable`, `duplicates`, `sort`/`gsort`/`order`/`compress`, `expand`, `recast`,
+  `input ... end`, `sysuse`, `import delimited` / `export delimited`, `insheet` /
+  `outsheet`, `import excel` (`.xlsx`/`.xls`/`.ods`), `filefilter`, `append`,
+  `merge` (`1:1`, `m:1`, `1:m`, legacy `merge` with `uniqusing`/`uniqmaster`, full
+  options), `joinby`, `collapse`, `contract`, `reshape` (`wide`/`long`), `fillin`,
+  `tsfill`, `ipolate` (with `epolate` & `by`), time-series operators
+  (`L.`, `L#.`, `L(a/b).`, `F.`, `D.`, `S.`), Stata date/time functions
+  (`td()`, `tm()`, `tq()`, `mdy()`, `ym()`, `yq()`, `year()`, `month()`, `day()`,
+  `quarter()`, `dow()`, `tin()`, `twithin()`), `generate`/`replace` (sequential
+  lag/carry-forward, running `sum()`, row-wise `regexm()`/`regexs()`, auto string
+  inference & widening, subscript assignment), `egen`, `destring`/`tostring`
+  (with `format()`), `encode`/`decode`, `recode`, `mvencode`/`mvdecode`,
+  `misstable`, `duplicates`, `sort` (including `stable`)/`gsort`/`order`
+  (`before()`/`after()`)/`move`/`compress`, `expand`, `recast`, `describe using`,
   `preserve`/`restore`, `[D] frames` (`frame create|change|post|copy|drop|dir|reset`,
   `cwf`, `pwf`, `frame <name>: <cmd>`), `postfile`/`post`/`postclose`, value labels,
   and native extended missings (`.a`–`.z`).
-- **Estimation, inference & resampling:** `regress` (Householder QR with rank-tracking
-  collinearity omission, factor/interaction terms `i.`/`c.`/`#`/`##`/`ib#.`, weights,
-  OLS/HC1/CR1/Stata 18–19 multiway `vce(cluster)`/`vce(bootstrap)`), `areg`,
-  `xtreg` (`fe`/`re`), `ivregress 2sls`, `rreg`, `qreg`, `logit`, `probit`,
-  `poisson` (`exposure()`/`offset()`/`irr`), `nbreg`, `tobit`, `heckman` (MLE &
-  two-step), `ologit`, `oprobit`, `mlogit` (`baseoutcome()`/`rrr`), `glm`,
-  `stset`/`stcox` (Breslow & Efron ties), `mixed`/`xtmixed` (ML & REML),
-  `margins` (`dydx` & predictive margins with delta-method SEs), `predict`,
-  `lincom`, `test`, `nlcom`, `testnl`, `estat hettest`, `hausman`, `estimates`,
-  `bootstrap`, `bsample`, `simulate`, `statsby`, `rolling`, `clogit`, `cloglog`, `xtlogit`, `xtpoisson`, `newey`, `prais`, `sureg`, `mvreg`, `zip`, `zinb`, `truncreg`, `sts test`, `estat` (`hettest`/`vif`/`dwatson`/`bgodfrey`), `loneway`, `oneway`, `power twomeans`
-  (unclustered & clustered), `ttest`, `prtest`, `sdtest`, `robvar`, `sktest`, `swilk`, `sfrancia`, `ksmirnov`, `ranksum`, `signrank`, `kwallis`,
-  `correlate`/`pwcorr`, `spearman`, `ktau`, `summarize` (with `detail`), `_pctile`, `tabulate`,
-  and `tabstat`.
+- **Estimation, causal, survey, panel & time series:** `regress` (Householder QR
+  with rank-tracking collinearity omission, factor/interaction terms
+  `i.`/`#.`/`c.`/`#`/`##`/`ib#.`, weights, OLS/HC1/CR1/Stata 18–19 multiway
+  `vce(cluster)`/`vce(bootstrap)`), `areg`, `xtreg` (`fe` & Swamy–Arora GLS `re`),
+  `xtivreg ..., fe`, `xtlogit`, `xtpoisson`, `ivregress 2sls`, `rreg`, `qreg`,
+  `logit`/`logistic`, `probit`, `poisson` (`exposure()`/`offset()`/`irr`), `nbreg`,
+  `zip`, `zinb`, `tobit`, `truncreg`, `heckman` (MLE & two-step), `ologit`,
+  `oprobit`, `mlogit` (`baseoutcome()`/`rrr`), `clogit`, `cloglog`, `glm`,
+  `sureg`, `mvreg`, `newey`, `prais`, `dfuller`, `pperron`, `varsoc`, `var`,
+  `stset`/`stcox` (Breslow & Efron ties), `sts test`, `mixed`/`xtmixed` (ML &
+  REML), `melogit` (15-pt Gauss–Hermite quadrature), `mepoisson` (adaptive
+  Gauss–Hermite `mvaghermite`), `svyset` & `svy [, subpop(...)]:` (`regress`,
+  `logit`, `logistic`, `probit`, `poisson`, `mean`, `total`, `proportion`),
+  `teffects` (`ra`, `ipw`, `aipw` with exact stacked GMM VCE), `didregress` /
+  `xtdidregress`, `factor ..., pcf` + `predict`, `alpha`, `margins` (`dydx` &
+  predictive margins with delta-method SEs), `predict`, `lincom`, `test`, `nlcom`,
+  `testnl`, `hausman`, `estimates`, `bootstrap`, `bsample`, `simulate`, `statsby`,
+  `rolling`, `estat` (`hettest`/`vif`/`dwatson`/`bgodfrey`/`durbina`/`gof`/`icc`),
+  `loneway`, `oneway`, `power twomeans` (unclustered & clustered), `ttest`,
+  `prtest`, `sdtest`, `robvar`, `sktest`, `swilk`, `sfrancia`, `ksmirnov`,
+  `ranksum`, `signrank`, `kwallis`, `correlate`/`pwcorr`, `spearman`, `ktau`,
+  `summarize` (with `detail`), `_pctile`, `tabulate` (with `generate()`), and
+  `tabstat`.
+- **Headless SVG Graphics:** `histogram`, `scatter`, `line`, `tsline`,
+  `twoway (scatter|line|connected|bar)`, `saving(*.svg)`, and
+  `graph export *.svg, replace`.
 - **Multiple Imputation (`[MI]`):** `mi set` (`wide`/`mlong`/`flong`), `mi register`,
   `mi query`, `mi describe`, `mi unset`, `mi passive`, `mi impute` (`regress`, `pmm`,
   `logit`, `poisson`, `ologit`, `mlogit`, `mvn` MCMC data augmentation, `monotone`,
@@ -267,7 +316,13 @@ Stata 19 workflows end-to-end. The repository currently provides:
   `prais` on `idle.dta`, `sureg` on `auto.dta`, `sts test` on `stan3.dta`,
   `estat dwatson`/`bgodfrey` on `qsales.dta`, `spearman`/`sdtest`/`sktest`/`swilk`/`sfrancia` on `auto.dta`,
   `zip`/`zinb` on `fish.dta`, `truncreg` on `laborsub.dta`, `ksmirnov` on `ksxmpl.dta`,
-  `cloglog`/`mvreg` on `auto.dta`, and `robvar` on `stay.dta`).
+  `cloglog`/`mvreg` on `auto.dta`, `robvar` on `stay.dta`, `xtreg, re` & `xtivreg, fe`
+  on `nlswork.dta`, `varsoc`/`var` on `lutkepohl2.dta`, `dfuller`/`pperron` on `air2.dta`,
+  `melogit` on `bangladesh.dta`, `mepoisson` on `epilepsy.dta`, `svy` & `svy, subpop()`
+  on `nhanes2f.dta`/`nhanes2d.dta`, `teffects ra`/`ipw`/`aipw` on `cattaneo2.dta`,
+  `didregress` on `hospdd.dta`, and 11 additional real-world replication projects
+  including unmodified `regsave`/`regsave_tbl`/`texsave`/`appendfile` LaTeX table
+  generation in `reif-my-project`).
 
 See [docs/implemented.md](docs/implemented.md) for the full command inventory and
 [docs/roadmap.md](docs/roadmap.md) for remaining work.
@@ -333,9 +388,14 @@ nix build .#stata-corpus
 │   ├── config.rs
 │   ├── dataset.rs
 │   ├── expression.rs
+│   ├── graphics.rs
+│   ├── help.rs
 │   ├── interpreter.rs
 │   ├── lexer.rs
 │   ├── main.rs
+│   ├── mata.rs
+│   ├── matrix.rs
+│   ├── mi.rs
 │   ├── pkg.rs
 │   └── regression.rs
 ├── tests/

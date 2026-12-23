@@ -2,6 +2,7 @@ mod config;
 mod dataset;
 mod expression;
 mod graphics;
+mod help;
 mod interpreter;
 mod lexer;
 mod mata;
@@ -26,6 +27,7 @@ use crate::pkg::{list_packages, sync_packages};
 #[command(
     name = "dodo",
     version,
+    disable_help_subcommand = true,
     about = "A Stata-compatible runtime written in Rust"
 )]
 struct Cli {
@@ -107,6 +109,14 @@ enum Commands {
         #[command(subcommand)]
         action: PkgCommands,
     },
+    /// Show Dodo syntax and official Stata 19 manual URL for a command (also: `dodo --help <cmd>`)
+    Help {
+        /// Stata command or topic name (e.g. xtreg, regress, teffects, svy)
+        topic: Option<String>,
+        /// Open the official Stata manual page in the default web browser
+        #[arg(long)]
+        open: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -142,9 +152,39 @@ fn reset_sigpipe() {
 fn main() -> Result<(), String> {
     #[cfg(unix)]
     reset_sigpipe();
+
+    // Support `dodo --help <command> [--open]` and `dodo -h <command> [--open]`
+    let raw_args: Vec<String> = env::args().collect();
+    if raw_args.len() >= 3
+        && (raw_args[1] == "--help" || raw_args[1] == "-h")
+        && !raw_args[2].starts_with('-')
+    {
+        let topic = &raw_args[2];
+        let open_flag = raw_args.iter().skip(3).any(|a| a == "--open");
+        println!("{}", crate::help::format_help(topic));
+        if open_flag {
+            let url = crate::help::manual_url_for(topic);
+            crate::help::open_in_browser(&url)?;
+        }
+        return Ok(());
+    }
+
     let cli = Cli::parse();
 
     match cli.command {
+        Commands::Help { topic, open } => {
+            if let Some(topic) = topic {
+                println!("{}", crate::help::format_help(&topic));
+                if open {
+                    let url = crate::help::manual_url_for(&topic);
+                    crate::help::open_in_browser(&url)?;
+                }
+            } else {
+                use clap::CommandFactory;
+                let _ = Cli::command().print_help();
+                println!();
+            }
+        }
         Commands::Init {
             project: _,
             path,

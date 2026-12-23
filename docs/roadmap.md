@@ -171,6 +171,23 @@ after the correctness, safety, and initial language/command passes.
   value labels, `generate()`, `nogenerate`, `noreport`, key uniqueness checks),
   plus command-with-attached-comma parsing (e.g., `list, clean`).
 
+- Implemented `[R] nbreg` (NB2 MLE), `[R] tobit`, `[R] heckman` (MLE & two-step),
+  `[ST] stset`/`stcox` (Breslow & Efron ties), `[ST] sts test`,
+  `[ME] mixed`/`xtmixed` (ML & REML), `[ME] melogit` (15-pt GH quadrature),
+  `[ME] mepoisson` (adaptive GH `mvaghermite`), `[XT] xtreg` (Swamy–Arora GLS `re`),
+  `[XT] xtivreg ..., fe`, `[XT] xtlogit`, `[XT] xtpoisson`,
+  `[SVY] svyset` & `svy [, subpop(...)]:` (`regress`/`logit`/`logistic`/`probit`/`poisson`/`mean`/`total`/`proportion`),
+  `[CAUSAL] teffects` (`ra`/`ipw`/`aipw` with exact stacked GMM VCE),
+  `[CAUSAL] didregress`/`xtdidregress`, `[TS] dfuller`/`pperron`/`varsoc`/`var`/`newey`/`prais`,
+  `[MV] factor ..., pcf`/`alpha`, `mi impute ologit|mlogit|mvn` with `by()`,
+  `mi xeq`, `mi describe`, `[D] ipolate`, `_pctile`, `outsheet`, `filefilter`,
+  `regexm()`/`regexs()`/`regexr()`, headless SVG plotting (`src/graphics.rs`),
+  `dodo --help <cmd>` / `dodo help <cmd> [--open]`, `dodo repl`, and 8 unmodified
+  SSC community packages (`estout`, `winsor2`, `distinct`, `simsum`, `regsave`,
+  `regsave_tbl`, `texsave`, `appendfile`).
+- Expanded corpus to **25 open-licensed Stata projects** (499 `.do` files,
+  62 `.dta` datasets) verified across **60 R/`testthat` oracle suites** + **48 Rust tests**.
+
 ## Remaining fixes
 
 ### 1. Correctness and data model
@@ -183,14 +200,12 @@ after the correctness, safety, and initial language/command passes.
 
 ### 2. Language and command gaps
 
-- Implemented `[R] nbreg` (NB2 MLE), `[R] tobit`, `[R] heckman` (MLE & two-step),
-  `[ST] stset`/`stcox` (Breslow & Efron ties), `[ME] mixed`/`xtmixed` (ML & REML),
-  `mi impute ologit|mlogit|mvn` with `by()`, `mi xeq`, `mi describe`, `[D] ipolate`,
-  `_pctile` (unlocking unmodified SSC `winsor2.ado`), `bsample`, `r(table)`,
-  `--timeout-secs`, and `dodo repl`.
-- Verified digit-for-digit against real Stata 19 manual tables (`womenwk.dta`,
-  `drugtr.dta`, `pig.dta`) and UCLA OARC published Stata tables (`poisson_sim.dta`,
-  `ologit.dta`, `mlogit.dta`, `nb_data.dta`, `tobit.dta`).
+- **Additional estimation & postestimation:** `xtreg, be`, `xtivreg, re`,
+  `xtabond`/`xtdpdsys` (Arellano–Bond dynamic panels), `arima`, `arch`, `gmm`,
+  `sem`/`gsem`, and `svy` BRR/jackknife replication variance.
+- **Additional SVG plot types & PDF/PNG export:** `kdensity`, `lfit`/`qfit`,
+  `rarea`/`rcap`, `graph bar`/`graph box`, `marginsplot`, and optional PDF/PNG
+  rasterization.
 - **Control-flow completeness:** support remaining `exit` variants and
   advanced `#delimit` / program control-flow edge cases.
 

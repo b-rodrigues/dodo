@@ -1783,7 +1783,18 @@ impl Interpreter {
                 self.exec_graph(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "browse" | "br" | "edit" | "ed" | "kdensity" | "help"
+            "help" => {
+                let topic = rest.trim();
+                if !quiet {
+                    if topic.is_empty() {
+                        println!("Usage: help <command>   (e.g. help xtreg, help teffects, help svy)");
+                    } else {
+                        println!("{}", crate::help::format_help(topic));
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+            "browse" | "br" | "edit" | "ed" | "kdensity"
             | "avplots" | "rvfplot" | "marginsplot" => {
                 if self.options.allow_gui_noop {
                     if !quiet {

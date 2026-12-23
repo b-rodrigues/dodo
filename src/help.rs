@@ -1,0 +1,582 @@
+use std::process::Command;
+
+pub struct HelpEntry {
+    pub name: &'static str,
+    pub aliases: &'static [&'static str],
+    pub section: &'static str,
+    pub summary: &'static str,
+    pub syntax: &'static str,
+    pub manual_slug: &'static str,
+}
+
+const HELP_ENTRIES: &[HelpEntry] = &[
+    // --- Panel & Multilevel ---
+    HelpEntry {
+        name: "xtreg",
+        aliases: &[],
+        section: "[XT] xtreg",
+        summary: "Fixed-effects (within) and Swamy-Arora GLS random-effects linear panel regression",
+        syntax: "xtreg depvar [indepvars] [if] [in], fe|re [vce(robust|cluster clustvar)]",
+        manual_slug: "xtxtreg",
+    },
+    HelpEntry {
+        name: "xtivreg",
+        aliases: &[],
+        section: "[XT] xtivreg",
+        summary: "Fixed-effects (within) 2SLS instrumental-variables panel regression",
+        syntax: "xtivreg depvar [exog] (endog = instruments) [if] [in], fe",
+        manual_slug: "xtxtivreg",
+    },
+    HelpEntry {
+        name: "xtlogit",
+        aliases: &[],
+        section: "[XT] xtlogit",
+        summary: "Fixed-effects (conditional) and random-effects panel logistic regression",
+        syntax: "xtlogit depvar [indepvars] [if] [in], fe|re [or]",
+        manual_slug: "xtxtlogit",
+    },
+    HelpEntry {
+        name: "xtpoisson",
+        aliases: &[],
+        section: "[XT] xtpoisson",
+        summary: "Fixed-effects and random-effects panel Poisson regression",
+        syntax: "xtpoisson depvar [indepvars] [if] [in], fe|re [exposure(var) offset(var) irr]",
+        manual_slug: "xtxtpoisson",
+    },
+    HelpEntry {
+        name: "xtset",
+        aliases: &["tsset"],
+        section: "[XT] xtset / [TS] tsset",
+        summary: "Declare panel and/or time-series structure for L./F./D./S. operators and xt*/ts* commands",
+        syntax: "xtset panelvar [timevar]  |  tsset timevar",
+        manual_slug: "xtxtset",
+    },
+    HelpEntry {
+        name: "mixed",
+        aliases: &["xtmixed"],
+        section: "[ME] mixed",
+        summary: "Multilevel mixed-effects linear regression (ML and REML)",
+        syntax: "mixed depvar [indepvars] || groupvar: [re_vars] [, reml mle]",
+        manual_slug: "memixed",
+    },
+    HelpEntry {
+        name: "melogit",
+        aliases: &[],
+        section: "[ME] melogit",
+        summary: "Multilevel mixed-effects logistic regression (15-point Gauss-Hermite quadrature)",
+        syntax: "melogit depvar [indepvars] || groupvar: [, or vce(oim|robust|cluster var)]",
+        manual_slug: "memelogit",
+    },
+    HelpEntry {
+        name: "mepoisson",
+        aliases: &[],
+        section: "[ME] mepoisson",
+        summary: "Multilevel mixed-effects Poisson regression (adaptive Gauss-Hermite quadrature)",
+        syntax: "mepoisson depvar [indepvars] || groupvar: [, irr exposure(var) offset(var) vce(...)]",
+        manual_slug: "memepoisson",
+    },
+    // --- Causal & Survey ---
+    HelpEntry {
+        name: "teffects",
+        aliases: &["teffects ra", "teffects ipw", "teffects aipw"],
+        section: "[CAUSAL] teffects",
+        summary: "Treatment-effects estimation (RA, IPW, doubly-robust AIPW) with stacked GMM robust VCE",
+        syntax: "teffects (ra|ipw|aipw) (ovar [omvars] [, linear|logit|probit|poisson]) (tvar [tmvars] [, logit|probit]) [, ate atet pomeans]",
+        manual_slug: "causalteffects",
+    },
+    HelpEntry {
+        name: "didregress",
+        aliases: &["xtdidregress"],
+        section: "[CAUSAL] didregress",
+        summary: "Two-way fixed-effects difference-in-differences estimation with group-clustered SEs",
+        syntax: "didregress (ovar [covars]) (tvar), group(groupvar) time(timevar)",
+        manual_slug: "causaldidregress",
+    },
+    HelpEntry {
+        name: "svyset",
+        aliases: &[],
+        section: "[SVY] svyset",
+        summary: "Declare survey design (PSU, strata, sampling weights) for svy: estimation",
+        syntax: "svyset [psu] [pweight=pwvar] [, strata(stratvar)]",
+        manual_slug: "svysvyset",
+    },
+    HelpEntry {
+        name: "svy",
+        aliases: &["svy:"],
+        section: "[SVY] svy",
+        summary: "Survey estimation prefix with Taylor-linearized stratified PSU variance and subpop()",
+        syntax: "svy [, subpop(var [if exp])]: regress|logit|logistic|probit|poisson|mean|total|proportion ...",
+        manual_slug: "svysvy",
+    },
+    // --- Core Estimation ---
+    HelpEntry {
+        name: "regress",
+        aliases: &["reg", "regr", "regre", "regres"],
+        section: "[R] regress",
+        summary: "Ordinary and weighted least-squares linear regression (Householder QR, factor/interaction terms)",
+        syntax: "regress depvar [indepvars] [if] [in] [weight] [, noconstant vce(ols|robust|cluster varlist|bootstrap)]",
+        manual_slug: "rregress",
+    },
+    HelpEntry {
+        name: "areg",
+        aliases: &[],
+        section: "[R] areg",
+        summary: "Linear regression with a large dummy-variable set absorbed",
+        syntax: "areg depvar [indepvars] [if] [in] [weight], absorb(varname) [vce(ols|robust|cluster var)]",
+        manual_slug: "rareg",
+    },
+    HelpEntry {
+        name: "ivregress",
+        aliases: &[],
+        section: "[R] ivregress",
+        summary: "Single-equation instrumental-variables (2SLS) regression",
+        syntax: "ivregress 2sls depvar [exog] (endog = instruments) [if] [in] [, small vce(unadjusted|robust|cluster var)]",
+        manual_slug: "rivregress",
+    },
+    HelpEntry {
+        name: "logit",
+        aliases: &["logistic"],
+        section: "[R] logit / [R] logistic",
+        summary: "Binary logistic regression (MLE, OIM/robust/cluster VCE, odds ratios)",
+        syntax: "logit depvar [indepvars] [if] [in] [, or noconstant vce(oim|robust|cluster var)]",
+        manual_slug: "rlogit",
+    },
+    HelpEntry {
+        name: "probit",
+        aliases: &[],
+        section: "[R] probit",
+        summary: "Binary probit regression (MLE, OIM/robust/cluster VCE)",
+        syntax: "probit depvar [indepvars] [if] [in] [, noconstant vce(oim|robust|cluster var)]",
+        manual_slug: "rprobit",
+    },
+    HelpEntry {
+        name: "poisson",
+        aliases: &["pois"],
+        section: "[R] poisson",
+        summary: "Poisson count regression (MLE, exposure/offset, IRR, robust/cluster VCE)",
+        syntax: "poisson depvar [indepvars] [if] [in] [, exposure(var) offset(var) irr vce(...)]",
+        manual_slug: "rpoisson",
+    },
+    HelpEntry {
+        name: "nbreg",
+        aliases: &[],
+        section: "[R] nbreg",
+        summary: "Negative binomial (NB2) count regression",
+        syntax: "nbreg depvar [indepvars] [if] [in] [, exposure(var) offset(var) irr vce(...)]",
+        manual_slug: "rnbreg",
+    },
+    HelpEntry {
+        name: "zip",
+        aliases: &[],
+        section: "[R] zip",
+        summary: "Zero-inflated Poisson regression",
+        syntax: "zip depvar [indepvars] [if] [in], inflate(varlist) [vce(...)]",
+        manual_slug: "rzip",
+    },
+    HelpEntry {
+        name: "zinb",
+        aliases: &[],
+        section: "[R] zinb",
+        summary: "Zero-inflated negative binomial regression",
+        syntax: "zinb depvar [indepvars] [if] [in], inflate(varlist) [vce(...)]",
+        manual_slug: "rzinb",
+    },
+    HelpEntry {
+        name: "ologit",
+        aliases: &["oprobit"],
+        section: "[R] ologit / [R] oprobit",
+        summary: "Ordered logistic and ordered probit regression",
+        syntax: "ologit|oprobit depvar [indepvars] [if] [in] [, vce(...)]",
+        manual_slug: "rologit",
+    },
+    HelpEntry {
+        name: "mlogit",
+        aliases: &[],
+        section: "[R] mlogit",
+        summary: "Multinomial (polytomous) logistic regression",
+        syntax: "mlogit depvar [indepvars] [if] [in] [, baseoutcome(#) rrr vce(...)]",
+        manual_slug: "rmlogit",
+    },
+    HelpEntry {
+        name: "clogit",
+        aliases: &[],
+        section: "[R] clogit",
+        summary: "Conditional (fixed-effects) logistic regression",
+        syntax: "clogit depvar [indepvars] [if] [in], group(varname) [or vce(...)]",
+        manual_slug: "rclogit",
+    },
+    HelpEntry {
+        name: "cloglog",
+        aliases: &[],
+        section: "[R] cloglog",
+        summary: "Complementary log-log binary regression",
+        syntax: "cloglog depvar [indepvars] [if] [in] [, eform vce(...)]",
+        manual_slug: "rcloglog",
+    },
+    HelpEntry {
+        name: "tobit",
+        aliases: &[],
+        section: "[R] tobit",
+        summary: "Censored linear regression (Tobit MLE)",
+        syntax: "tobit depvar [indepvars] [if] [in], ll[(#)] ul[(#)] [vce(...)]",
+        manual_slug: "rtobit",
+    },
+    HelpEntry {
+        name: "truncreg",
+        aliases: &[],
+        section: "[R] truncreg",
+        summary: "Truncated linear regression (MLE)",
+        syntax: "truncreg depvar [indepvars] [if] [in] [, ll(#) ul(#) vce(...)]",
+        manual_slug: "rtruncreg",
+    },
+    HelpEntry {
+        name: "heckman",
+        aliases: &[],
+        section: "[R] heckman",
+        summary: "Heckman sample-selection model (full MLE and two-step)",
+        syntax: "heckman depvar [indepvars], select([depvar_s =] varlist_s) [twostep vce(...)]",
+        manual_slug: "rheckman",
+    },
+    HelpEntry {
+        name: "glm",
+        aliases: &[],
+        section: "[R] glm",
+        summary: "Generalized linear models (Gaussian, binomial, Poisson, gamma; canonical & custom links)",
+        syntax: "glm depvar [indepvars] [if] [in] [, family(name) link(name) vce(...)]",
+        manual_slug: "rglm",
+    },
+    HelpEntry {
+        name: "qreg",
+        aliases: &["rreg"],
+        section: "[R] qreg / [R] rreg",
+        summary: "Quantile regression (IRLS) and robust regression (Huber/biweight)",
+        syntax: "qreg depvar [indepvars] [if] [in] [, quantile(#)]  |  rreg depvar [indepvars]",
+        manual_slug: "rqreg",
+    },
+    HelpEntry {
+        name: "sureg",
+        aliases: &["mvreg"],
+        section: "[R] sureg / [MV] mvreg",
+        summary: "Seemingly unrelated regression (FGLS) and multivariate linear regression",
+        syntax: "sureg (y1 x1) (y2 x2) [, isure]  |  mvreg y1 y2 = x1 x2",
+        manual_slug: "rsureg",
+    },
+    // --- Time Series ---
+    HelpEntry {
+        name: "dfuller",
+        aliases: &[],
+        section: "[TS] dfuller",
+        summary: "Augmented Dickey-Fuller unit-root test with MacKinnon approximate p-values",
+        syntax: "dfuller varname [if] [in] [, lags(#) trend noconstant drift]",
+        manual_slug: "tsdfuller",
+    },
+    HelpEntry {
+        name: "pperron",
+        aliases: &[],
+        section: "[TS] pperron",
+        summary: "Phillips-Perron unit-root test (Newey-West long-run variance, Z(rho), Z(t))",
+        syntax: "pperron varname [if] [in] [, lags(#) trend noconstant]",
+        manual_slug: "tspperron",
+    },
+    HelpEntry {
+        name: "varsoc",
+        aliases: &[],
+        section: "[TS] varsoc",
+        summary: "Lag-order selection statistics for vector autoregressions (LL, LR, FPE, AIC, HQIC, SBIC)",
+        syntax: "varsoc varlist [if] [in] [, maxlag(#) lutstats]",
+        manual_slug: "tsvarsoc",
+    },
+    HelpEntry {
+        name: "var",
+        aliases: &[],
+        section: "[TS] var",
+        summary: "Vector autoregressive (VAR) model estimation",
+        syntax: "var depvarlist [if] [in] [, lags(numlist)]",
+        manual_slug: "tsvar",
+    },
+    HelpEntry {
+        name: "newey",
+        aliases: &["prais"],
+        section: "[TS] newey / [TS] prais",
+        summary: "Newey-West HAC standard errors and Prais-Winsten / Cochrane-Orcutt AR(1) regression",
+        syntax: "newey depvar [indepvars], lag(#)  |  prais depvar [indepvars] [, corc]",
+        manual_slug: "tsnewey",
+    },
+    // --- Survival, Multivariate & Multiple Imputation ---
+    HelpEntry {
+        name: "stcox",
+        aliases: &["stset", "sts"],
+        section: "[ST] stcox / [ST] stset / [ST] sts test",
+        summary: "Survival setup, Cox proportional hazards (Breslow/Efron), and log-rank/Wilcoxon/Tarone-Ware tests",
+        syntax: "stset timevar, failure(failvar)  |  stcox indepvars [, breslow efron nohr]  |  sts test var",
+        manual_slug: "ststcox",
+    },
+    HelpEntry {
+        name: "factor",
+        aliases: &["alpha"],
+        section: "[MV] factor / [MV] alpha",
+        summary: "Principal-component factor analysis (with predict scores) and Cronbach's alpha reliability",
+        syntax: "factor varlist [, pcf factors(#) mineigen(#)]  |  alpha varlist [, std item gen(var)]",
+        manual_slug: "mvfactor",
+    },
+    HelpEntry {
+        name: "mi",
+        aliases: &["mi set", "mi impute", "mi estimate"],
+        section: "[MI] mi",
+        summary: "Multiple imputation (wide/mlong/flong, regress/pmm/logit/poisson/ologit/mlogit/mvn/monotone/chained, Rubin's Rules)",
+        syntax: "mi set|register|impute|estimate|passive|convert|extract|test|xeq|describe|query ...",
+        manual_slug: "mimi",
+    },
+    // --- Postestimation & Resampling ---
+    HelpEntry {
+        name: "margins",
+        aliases: &[],
+        section: "[R] margins",
+        summary: "Average & at-means marginal effects (dydx) and predictive margins with delta-method SEs",
+        syntax: "margins [marginlist] [, dydx(varlist) at(...) atmeans]",
+        manual_slug: "rmargins",
+    },
+    HelpEntry {
+        name: "predict",
+        aliases: &[],
+        section: "[R] predict",
+        summary: "Postestimation predictions (xb, pr/p/n/ir, residuals, outcome(#), factor scores)",
+        syntax: "predict [type] newvar [if] [in] [, xb pr residuals outcome(#)]",
+        manual_slug: "rpredict",
+    },
+    HelpEntry {
+        name: "test",
+        aliases: &["lincom", "nlcom", "testnl", "hausman"],
+        section: "[R] test / [R] lincom / [R] nlcom",
+        summary: "Linear/nonlinear Wald hypothesis tests, linear/delta-method combinations, and Hausman test",
+        syntax: "test exp = exp  |  lincom exp  |  nlcom (name: exp)  |  testnl exp1 = exp2",
+        manual_slug: "rtest",
+    },
+    HelpEntry {
+        name: "estat",
+        aliases: &[],
+        section: "[R] estat",
+        summary: "Postestimation diagnostics (hettest, vif, dwatson, bgodfrey, durbina, gof, icc)",
+        syntax: "estat hettest|vif|dwatson|bgodfrey|durbina|gof|icc",
+        manual_slug: "restat",
+    },
+    HelpEntry {
+        name: "bootstrap",
+        aliases: &["simulate", "statsby", "rolling", "bsample"],
+        section: "[R] bootstrap / [R] simulate",
+        summary: "Nonparametric/clustered/stratified bootstrap, Monte Carlo simulation, statsby, and rolling estimation",
+        syntax: "bootstrap [exp_list], reps(#) [cluster(var) strata(var) seed(#)]: command",
+        manual_slug: "rbootstrap",
+    },
+    // --- Summary, Tests & Graphics ---
+    HelpEntry {
+        name: "summarize",
+        aliases: &["su", "sum", "summ"],
+        section: "[R] summarize",
+        summary: "Summary statistics (mean, SD, min, max, percentiles/skewness/kurtosis with detail)",
+        syntax: "summarize [varlist] [if] [in] [weight] [, detail meanonly]",
+        manual_slug: "rsummarize",
+    },
+    HelpEntry {
+        name: "tabulate",
+        aliases: &["ta", "tab"],
+        section: "[R] tabulate",
+        summary: "One-way and two-way frequency tables, Pearson chi2, generate() indicators, summarize()",
+        syntax: "tabulate var1 [var2] [if] [in] [, missing chi2 generate(stub) summarize(var)]",
+        manual_slug: "rtabulateoneway",
+    },
+    HelpEntry {
+        name: "ttest",
+        aliases: &["prtest", "ranksum", "signrank", "kwallis", "oneway", "sdtest", "robvar", "sktest", "swilk", "sfrancia", "ksmirnov"],
+        section: "[R] ttest",
+        summary: "Parametric and nonparametric hypothesis tests (t-test, proportion, Wilcoxon, Kruskal-Wallis, normality, variance)",
+        syntax: "ttest var == #  |  ttest var, by(groupvar) [unequal welch]",
+        manual_slug: "rttest",
+    },
+    HelpEntry {
+        name: "histogram",
+        aliases: &["hist"],
+        section: "[R] histogram",
+        summary: "Headless SVG histogram renderer (export via `graph export file.svg, replace` or `saving(file.svg, replace)`)",
+        syntax: "histogram varname [if] [in] [, bin(#) frequency density percent fraction title(...) saving(file.svg, replace)]",
+        manual_slug: "rhistogram",
+    },
+    HelpEntry {
+        name: "twoway",
+        aliases: &["tw", "scatter", "sc", "line", "tsline", "graph", "gr"],
+        section: "[G-2] graph twoway",
+        summary: "Headless SVG scatter, line, connected, bar, and time-series plots with `graph export file.svg, replace`",
+        syntax: "twoway (scatter y x) (line y2 x), title(...)  |  graph export file.svg, replace",
+        manual_slug: "g-2graphtwoway",
+    },
+    // --- Data Management ---
+    HelpEntry {
+        name: "generate",
+        aliases: &["g", "ge", "gen", "replace"],
+        section: "[D] generate",
+        summary: "Create or modify variables (supports by/bysort, auto string inference/widening, running sum(), row-wise regexm/regexs)",
+        syntax: "generate [type] newvar = exp [if] [in]  |  replace oldvar = exp [if] [in]",
+        manual_slug: "dgenerate",
+    },
+    HelpEntry {
+        name: "egen",
+        aliases: &[],
+        section: "[D] egen",
+        summary: "Extensions to generate (mean, total, sum, sd, min, max, median, pctile, count, group, tag, rank, rowtotal, rowmean, ...)",
+        syntax: "[by varlist:] egen [type] newvar = fcn(arguments) [if] [in] [, options]",
+        manual_slug: "degen",
+    },
+    HelpEntry {
+        name: "merge",
+        aliases: &["append", "joinby"],
+        section: "[D] merge",
+        summary: "Merge datasets (1:1, m:1, 1:m, legacy merge with uniqusing/uniqmaster, keep/assert/update/replace)",
+        syntax: "merge 1:1|m:1|1:m varlist using filename [, keep(...) assert(...) nogenerate]",
+        manual_slug: "dmerge",
+    },
+    HelpEntry {
+        name: "collapse",
+        aliases: &["contract"],
+        section: "[D] collapse",
+        summary: "Make dataset of summary statistics (mean, sd, sum, count, median, min, max, first, last, by())",
+        syntax: "collapse (stat) target=var ... [if] [in] [weight] [, by(varlist) fast]",
+        manual_slug: "dcollapse",
+    },
+    HelpEntry {
+        name: "reshape",
+        aliases: &[],
+        section: "[D] reshape",
+        summary: "Convert data between wide and long panel layouts (numeric and string j())",
+        syntax: "reshape wide|long stubnames, i(varlist) j(varname) [string]",
+        manual_slug: "dreshape",
+    },
+    HelpEntry {
+        name: "import",
+        aliases: &["export", "insheet", "outsheet"],
+        section: "[D] import",
+        summary: "Import/export delimited CSV/TSV and Excel (.xlsx/.xls/.ods) files",
+        syntax: "import delimited|excel filename [, clear]  |  export delimited / outsheet using filename [, replace]",
+        manual_slug: "dimport",
+    },
+    HelpEntry {
+        name: "frame",
+        aliases: &["frames", "cwf", "pwf"],
+        section: "[D] frames",
+        summary: "Manage multiple datasets simultaneously in memory",
+        syntax: "frame create|change|post|copy|drop|dir|reset ...  |  frame name: command",
+        manual_slug: "dframes",
+    },
+    // --- Programming, Matrix & Mata ---
+    HelpEntry {
+        name: "program",
+        aliases: &["syntax", "return", "ereturn", "sreturn"],
+        section: "[P] program / [P] syntax",
+        summary: "Define ado/do programs with Stata syntax parsing, r()/e()/s() stored results, and unmodified SSC package execution",
+        syntax: "program define name [, rclass eclass sclass] ... end",
+        manual_slug: "pprogram",
+    },
+    HelpEntry {
+        name: "matrix",
+        aliases: &["mat", "svmat"],
+        section: "[P] matrix",
+        summary: "Matrix algebra (J, I, diag, syminv, transpose, slicing, hcat/vcat, svmat, rownames/colnames)",
+        syntax: "matrix [define] A = mat_exp  |  svmat A [, names(col)]",
+        manual_slug: "pmatrix",
+    },
+    HelpEntry {
+        name: "mata",
+        aliases: &["mata:"],
+        section: "[M-0] Mata",
+        summary: "Embedded Mata matrix programming engine (st_data, st_matrix, cross, invsym, luinv, elementwise ops)",
+        syntax: "mata: expr  |  mata ... end",
+        manual_slug: "m-0intro",
+    },
+    HelpEntry {
+        name: "filefilter",
+        aliases: &["file"],
+        section: "[D] filefilter / [P] file",
+        summary: "Stream/pattern file filtering and text/binary file I/O",
+        syntax: "filefilter oldfile newfile, from(pat) to(rep) [replace]  |  file open|read|write|close ...",
+        manual_slug: "dfilefilter",
+    },
+];
+
+pub fn lookup(topic: &str) -> Option<&'static HelpEntry> {
+    let key = topic.trim().trim_end_matches(':').to_ascii_lowercase();
+    if key.is_empty() {
+        return None;
+    }
+    HELP_ENTRIES
+        .iter()
+        .find(|entry| entry.name == key || entry.aliases.contains(&key.as_str()))
+}
+
+pub fn manual_url_for(topic: &str) -> String {
+    if let Some(entry) = lookup(topic) {
+        format!("https://www.stata.com/manuals/{}.pdf", entry.manual_slug)
+    } else {
+        format!("https://www.stata.com/help.cgi?{}", topic.trim())
+    }
+}
+
+pub fn format_help(topic: &str) -> String {
+    let clean = topic.trim();
+    let help_cgi = format!("https://www.stata.com/help.cgi?{clean}");
+    if let Some(entry) = lookup(clean) {
+        let manual_pdf = format!("https://www.stata.com/manuals/{}.pdf", entry.manual_slug);
+        format!(
+            "{}  ({})\n  {}\n\n  Syntax in Dodo:\n    {}\n\n  Stata 19 manual (PDF): {manual_pdf}\n  Stata web help:        {help_cgi}\n  Tip: pass `--open` to open the manual page in your browser.",
+            entry.name, entry.section, entry.summary, entry.syntax
+        )
+    } else {
+        format!(
+            "No built-in Dodo help entry for '{clean}'.\n\n  Stata web help: {help_cgi}\n  Full command list: docs/implemented.md\n  Tip: pass `--open` to open the Stata web help page in your browser."
+        )
+    }
+}
+
+pub fn open_in_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("open");
+        c.arg(url);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = Command::new("cmd");
+        c.args(["/C", "start", "", url]);
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let mut c = Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|err| format!("could not launch browser for {url}: {err}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_known_commands_and_aliases() {
+        assert_eq!(lookup("xtreg").unwrap().manual_slug, "xtxtreg");
+        assert_eq!(lookup("reg").unwrap().name, "regress");
+        assert_eq!(lookup("teffects").unwrap().manual_slug, "causalteffects");
+        assert_eq!(lookup("svy:").unwrap().manual_slug, "svysvy");
+        assert_eq!(
+            manual_url_for("xtreg"),
+            "https://www.stata.com/manuals/xtxtreg.pdf"
+        );
+        assert_eq!(
+            manual_url_for("someunknowncmd"),
+            "https://www.stata.com/help.cgi?someunknowncmd"
+        );
+    }
+}
