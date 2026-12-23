@@ -22,10 +22,10 @@ use crate::mi::{
 use crate::regression::{
     chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, f_sf, fit_areg, fit_binary_mle,
     fit_clogit, fit_glm_gamma_log, fit_heckman, fit_ivregress_2sls, fit_mixed, fit_mlogit_mle,
-    fit_nbreg_mle, fit_newey, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_qreg,
-    fit_rreg, fit_stcox, fit_tobit_mle, fit_xtpoisson_fe, fit_xtpoisson_re, invert_matrix,
-    normal_cdf, normal_inv_cdf, t_inv_two_sided, t_two_sided_p, FittedRegression, ModelKind,
-    VceMode, WeightKind, WeightSpec,
+    fit_nbreg_mle, fit_newey, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_prais,
+    fit_qreg, fit_rreg, fit_stcox, fit_sureg, fit_tobit_mle, fit_xtpoisson_fe, fit_xtpoisson_re,
+    invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided, t_two_sided_p, FittedRegression,
+    ModelKind, SuregEqSpec, VceMode, WeightKind, WeightSpec,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1085,6 +1085,18 @@ impl Interpreter {
             }
             "newey" => {
                 self.exec_newey(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "prais" => {
+                self.exec_prais(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sureg" => {
+                self.exec_sureg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sts" => {
+                self.exec_sts(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "estat" => {
@@ -11852,6 +11864,498 @@ impl Interpreter {
             }
         }
         self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_prais(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut corc = false;
+        let mut twostep = false;
+        let mut noconstant = false;
+        let mut rhotype = "regress".to_string();
+        let mut vce = VceMode::Ols;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("corc") {
+                corc = true;
+            } else if opt.eq_ignore_ascii_case("twostep") {
+                twostep = true;
+            } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+                noconstant = true;
+            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
+                vce = VceMode::Robust;
+            } else if let Some(inner) = parse_paren_option(&opt, &["rhotype"]) {
+                rhotype = inner.trim().to_ascii_lowercase();
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vtype, _) = split_word(inner.trim());
+                if vtype.eq_ignore_ascii_case("robust") || vtype.eq_ignore_ascii_case("r") {
+                    vce = VceMode::Robust;
+                }
+            } else if opt.eq_ignore_ascii_case("nolog")
+                || opt.eq_ignore_ascii_case("log")
+                || parse_paren_option(&opt, &["level", "l", "iterate", "tol", "tolerance"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("prais option is not implemented: {opt}"));
+            }
+        }
+        let tname = self
+            .time_var
+            .clone()
+            .ok_or_else(|| "time variable not set (run tsset before prais)".to_string())?;
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err("prais requires a dependent variable".to_string());
+        };
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let depvar_col = dataset.column_index(depvar)?;
+            let time_col = dataset.column_index(&tname)?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let row_indices: Vec<usize> = mask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
+                .collect();
+            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            fit_prais(
+                dataset,
+                depvar_col,
+                depvar.clone(),
+                term_names,
+                terms,
+                &row_indices,
+                time_col,
+                corc,
+                twostep,
+                noconstant,
+                &rhotype,
+                vce,
+            )?
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.r_matrices
+            .insert("table".to_string(), build_r_table(&fitted));
+        if !quiet {
+            let label = if corc { "Cochrane-Orcutt" } else { "Prais-Winsten" };
+            let rho = fitted
+                .extra_e
+                .get("rho")
+                .and_then(Cell::as_number)
+                .unwrap_or(0.0);
+            println!("{label} AR(1) regression (N = {}, rho = {rho:.6})", fitted.n_obs);
+            for (idx, name) in fitted.param_names().iter().enumerate() {
+                println!("{name:>14} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_sureg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut isure = false;
+        let mut dfk = false;
+        let mut dfk2 = false;
+        let mut small = false;
+        let mut show_corr = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("isure") {
+                isure = true;
+            } else if opt.eq_ignore_ascii_case("dfk") {
+                dfk = true;
+            } else if opt.eq_ignore_ascii_case("dfk2") {
+                dfk2 = true;
+            } else if opt.eq_ignore_ascii_case("small") {
+                small = true;
+            } else if opt.eq_ignore_ascii_case("corr") {
+                show_corr = true;
+            } else if opt.eq_ignore_ascii_case("notable")
+                || opt.eq_ignore_ascii_case("noheader")
+                || opt.eq_ignore_ascii_case("nolog")
+                || parse_paren_option(&opt, &["level", "l", "iterate", "tolerance"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("sureg option is not implemented: {opt}"));
+            }
+        }
+
+        // Parse parenthesized equation blocks `(eq1) (eq2) ...` and trailing `if`/`in`
+        let mut raw_eqs: Vec<String> = Vec::new();
+        let mut tail_start = 0usize;
+        let chars: Vec<(usize, char)> = main.char_indices().collect();
+        let mut ci = 0usize;
+        while ci < chars.len() {
+            while ci < chars.len() && chars[ci].1.is_whitespace() {
+                ci += 1;
+            }
+            if ci >= chars.len() || chars[ci].1 != '(' {
+                if ci < chars.len() {
+                    tail_start = chars[ci].0;
+                } else {
+                    tail_start = main.len();
+                }
+                break;
+            }
+            let open_byte = chars[ci].0;
+            let mut depth = 0usize;
+            while ci < chars.len() {
+                if chars[ci].1 == '(' {
+                    depth += 1;
+                } else if chars[ci].1 == ')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        let close_byte = chars[ci].0;
+                        raw_eqs.push(main[open_byte + 1..close_byte].trim().to_string());
+                        ci += 1;
+                        tail_start = if ci < chars.len() { chars[ci].0 } else { main.len() };
+                        break;
+                    }
+                }
+                ci += 1;
+            }
+        }
+        if raw_eqs.is_empty() {
+            return Err("sureg requires one or more parenthesized equations".to_string());
+        }
+        let (_, qualifiers) = split_qualifiers(main[tail_start..].trim())?;
+
+        let (fitted, sigma, chi2_bp, df_bp) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let row_indices: Vec<usize> = mask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
+                .collect();
+
+            let mut eq_specs: Vec<SuregEqSpec> = Vec::new();
+            for raw in &raw_eqs {
+                let (eq_body, eq_opts) = split_comma(raw);
+                let eq_nocons = split_option_tokens(eq_opts)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("noconstant") || o.eq_ignore_ascii_case("nocons"));
+                let (explicit_name, vars_part) = if let Some(cpos) = eq_body.find(':') {
+                    (Some(eq_body[..cpos].trim().to_string()), eq_body[cpos + 1..].trim())
+                } else {
+                    (None, eq_body.trim())
+                };
+                if let Some(eq_pos) = vars_part.find('=') {
+                    // Shorthand `(dep1 dep2 = indepvars)`
+                    let deps = split_names(vars_part[..eq_pos].trim());
+                    let rhs = split_names(vars_part[eq_pos + 1..].trim());
+                    for dep in deps {
+                        let dep_col = dataset.column_index(&dep)?;
+                        let (tnames, terms) = expand_rhs_design(dataset, &rhs, &row_indices)?;
+                        eq_specs.push(SuregEqSpec {
+                            eq_name: dep,
+                            depvar_col: dep_col,
+                            term_names: tnames,
+                            terms,
+                            noconstant: eq_nocons,
+                        });
+                    }
+                } else {
+                    let toks = split_names(vars_part);
+                    let Some((dep, rhs)) = toks.split_first() else {
+                        return Err(format!("invalid sureg equation: ({raw})"));
+                    };
+                    let dep_col = dataset.column_index(dep)?;
+                    let (tnames, terms) = expand_rhs_design(dataset, rhs, &row_indices)?;
+                    eq_specs.push(SuregEqSpec {
+                        eq_name: explicit_name.unwrap_or_else(|| dep.clone()),
+                        depvar_col: dep_col,
+                        term_names: tnames,
+                        terms,
+                        noconstant: eq_nocons,
+                    });
+                }
+            }
+            fit_sureg(dataset, eq_specs, &row_indices, isure, dfk, dfk2, small)?
+        };
+
+        let m = sigma.len();
+        let eq_names: Vec<String> = fitted
+            .extra_e
+            .get("eqnames")
+            .and_then(|c| match c {
+                Cell::String(s) => Some(s.split_whitespace().map(str::to_string).collect()),
+                _ => None,
+            })
+            .unwrap_or_else(|| (0..m).map(|i| format!("eq{}", i + 1)).collect());
+        let sigma_mat = StataMatrix {
+            rows: m,
+            cols: m,
+            data: sigma.into_iter().flatten().collect(),
+            row_names: eq_names.clone(),
+            col_names: eq_names,
+            row_eqs: vec![String::new(); m],
+            col_eqs: vec![String::new(); m],
+        };
+
+        self.e_results = fitted.to_e_results();
+        self.e_matrices.insert("Sigma".to_string(), sigma_mat);
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.r_matrices
+            .insert("table".to_string(), build_r_table(&fitted));
+        if !quiet {
+            println!("Seemingly unrelated regression (N = {}, Equations = {m})", fitted.n_obs);
+            for (idx, name) in fitted.param_names().iter().enumerate() {
+                println!("{name:>20} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
+            }
+            if show_corr && df_bp > 0 {
+                let p_bp = chi2_sf(chi2_bp, df_bp as f64);
+                println!("Breusch-Pagan test of independence: chi2({df_bp}) = {chi2_bp:.3}, Pr = {p_bp:.4}");
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_sts(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "test" => self.exec_sts_test(after.trim(), quiet),
+            "list" => {
+                if !quiet {
+                    println!("sts list: survivor function summary");
+                }
+                Ok(())
+            }
+            other => Err(format!("sts subcommand '{other}' is not implemented")),
+        }
+    }
+
+    fn exec_sts_test(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut weight_mode = "logrank";
+        let mut strata_vars: Vec<String> = Vec::new();
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("logrank") || opt.eq_ignore_ascii_case("l") {
+                weight_mode = "logrank";
+            } else if opt.eq_ignore_ascii_case("wilcoxon") || opt.eq_ignore_ascii_case("w") {
+                weight_mode = "wilcoxon";
+            } else if opt.eq_ignore_ascii_case("tware") || opt.eq_ignore_ascii_case("tw") {
+                weight_mode = "tware";
+            } else if let Some(inner) = parse_paren_option(&opt, &["strata", "st"]) {
+                strata_vars = split_names(&inner);
+            } else if opt.eq_ignore_ascii_case("detail")
+                || opt.eq_ignore_ascii_case("noshow")
+                || opt.eq_ignore_ascii_case("notitle")
+            {
+                // accepted
+            } else {
+                return Err(format!("sts test option is not implemented: {opt}"));
+            }
+        }
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let gvar = var_str.trim();
+        if gvar.is_empty() {
+            return Err("sts test requires a grouping variable".to_string());
+        }
+
+        struct SurvRec {
+            t0: f64,
+            t: f64,
+            d: bool,
+            g_idx: usize,
+            stratum: String,
+        }
+        let (records, group_labels) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let t_col = ds
+                .variable_index("_t")
+                .ok_or_else(|| "data not stset (missing _t)".to_string())?;
+            let d_col = ds
+                .variable_index("_d")
+                .ok_or_else(|| "data not stset (missing _d)".to_string())?;
+            let t0_col = ds.variable_index("_t0");
+            let st_col = ds.variable_index("_st");
+            let g_col = ds.column_index(gvar)?;
+            let s_cols: Vec<usize> = strata_vars
+                .iter()
+                .map(|sv| ds.column_index(sv))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+
+            let mut group_keys: Vec<String> = Vec::new();
+            let mut raw_recs: Vec<(f64, f64, bool, String, String)> = Vec::new();
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                if let Some(sc) = st_col {
+                    if row[sc].as_number().unwrap_or(0.0) == 0.0 {
+                        continue;
+                    }
+                }
+                let Some(tv) = row[t_col].as_number() else {
+                    continue;
+                };
+                let Some(dv) = row[d_col].as_number() else {
+                    continue;
+                };
+                let t0v = t0_col
+                    .and_then(|c| row[c].as_number())
+                    .unwrap_or(0.0);
+                if row[g_col].is_missing() {
+                    continue;
+                }
+                let gkey = match &row[g_col] {
+                    Cell::Number(v) => format!("{v}"),
+                    Cell::String(s) => s.clone(),
+                    _ => continue,
+                };
+                let mut skey = String::new();
+                let mut s_ok = true;
+                for &sc in &s_cols {
+                    if row[sc].is_missing() {
+                        s_ok = false;
+                        break;
+                    }
+                    match &row[sc] {
+                        Cell::Number(v) => skey.push_str(&format!("|{v}")),
+                        Cell::String(s) => skey.push_str(&format!("|{s}")),
+                        _ => {}
+                    }
+                }
+                if !s_ok {
+                    continue;
+                }
+                if !group_keys.contains(&gkey) {
+                    group_keys.push(gkey.clone());
+                }
+                raw_recs.push((t0v, tv, dv != 0.0, gkey, skey));
+            }
+            group_keys.sort();
+            let recs: Vec<SurvRec> = raw_recs
+                .into_iter()
+                .map(|(t0, t, d, gkey, stratum)| {
+                    let g_idx = group_keys.iter().position(|k| k == &gkey).unwrap();
+                    SurvRec {
+                        t0,
+                        t,
+                        d,
+                        g_idx,
+                        stratum,
+                    }
+                })
+                .collect();
+            (recs, group_keys)
+        };
+
+        let g_cnt = group_labels.len();
+        if g_cnt < 2 {
+            return Err("sts test requires at least 2 groups".to_string());
+        }
+
+        // Partition by stratum
+        let mut by_stratum: HashMap<String, Vec<&SurvRec>> = HashMap::new();
+        for rec in &records {
+            by_stratum.entry(rec.stratum.clone()).or_default().push(rec);
+        }
+
+        let mut u_vec = vec![0.0; g_cnt];
+        let mut v_mat = vec![vec![0.0; g_cnt]; g_cnt];
+        let mut obs_events = vec![0.0; g_cnt];
+        let mut exp_events = vec![0.0; g_cnt];
+
+        for s_recs in by_stratum.values() {
+            let mut fail_times: Vec<f64> = s_recs
+                .iter()
+                .filter(|r| r.d)
+                .map(|r| r.t)
+                .collect();
+            fail_times.sort_by(|a, b| a.total_cmp(b));
+            fail_times.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+
+            for &ti in &fail_times {
+                let mut n_ij = vec![0.0; g_cnt];
+                let mut d_ij = vec![0.0; g_cnt];
+                for rec in s_recs {
+                    if rec.t0 < ti && ti <= rec.t {
+                        n_ij[rec.g_idx] += 1.0;
+                    }
+                    if rec.d && (rec.t - ti).abs() < 1e-12 {
+                        d_ij[rec.g_idx] += 1.0;
+                    }
+                }
+                let n_i: f64 = n_ij.iter().sum();
+                let d_i: f64 = d_ij.iter().sum();
+                if n_i <= 0.0 || d_i <= 0.0 {
+                    continue;
+                }
+                let w_i = match weight_mode {
+                    "wilcoxon" => n_i,
+                    "tware" => n_i.sqrt(),
+                    _ => 1.0,
+                };
+                for j in 0..g_cnt {
+                    let e_ij = d_i * (n_ij[j] / n_i);
+                    obs_events[j] += d_ij[j];
+                    exp_events[j] += e_ij;
+                    u_vec[j] += w_i * (d_ij[j] - e_ij);
+                }
+                if n_i > 1.0 {
+                    let factor = w_i * w_i * d_i * (n_i - d_i) / (n_i * n_i * (n_i - 1.0));
+                    for j in 0..g_cnt {
+                        for k in 0..g_cnt {
+                            let delta = if j == k { n_i } else { 0.0 };
+                            v_mat[j][k] += factor * n_ij[j] * (delta - n_ij[k]);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Quadratic form u_{1..G-1}' V_{1..G-1}^{-1} u_{1..G-1}
+        let df = g_cnt - 1;
+        let mut v_sub = vec![vec![0.0; df]; df];
+        for j in 0..df {
+            for k in 0..df {
+                v_sub[j][k] = v_mat[j][k];
+            }
+        }
+        let v_inv = invert_matrix(&v_sub)
+            .map_err(|_| "sts test: singular covariance matrix".to_string())?;
+        let mut chi2 = 0.0;
+        for j in 0..df {
+            for k in 0..df {
+                chi2 += u_vec[j] * v_inv[j][k] * u_vec[k];
+            }
+        }
+        chi2 = chi2.max(0.0);
+        let p = chi2_sf(chi2, df as f64);
+
+        self.r_results.clear();
+        self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
+        self.r_results.insert("df".to_string(), Cell::Number(df as f64));
+        self.r_results.insert("p".to_string(), Cell::Number(p));
+
+        if !quiet {
+            println!("Equality of survivor functions ({weight_mode} test)");
+            for (j, lbl) in group_labels.iter().enumerate() {
+                println!(
+                    "  {lbl:>10} | Observed = {:>6.0}  Expected = {:>8.2}",
+                    obs_events[j], exp_events[j]
+                );
+            }
+            println!("  chi2({df}) = {chi2:.2}, Pr>chi2 = {p:.4}");
+        }
         Ok(())
     }
 

@@ -8146,6 +8146,580 @@ pub fn fit_xtpoisson_re(
     })
 }
 
+/// Prais–Winsten and Cochrane–Orcutt AR(1) GLS regression (`[TS] prais`).
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+pub fn fit_prais(
+    dataset: &Dataset,
+    depvar_col: usize,
+    depvar_name: String,
+    term_names: Vec<String>,
+    terms: Vec<DesignTerm>,
+    row_indices: &[usize],
+    time_col: usize,
+    corc: bool,
+    twostep: bool,
+    noconstant: bool,
+    rhotype: &str,
+    vce: VceMode,
+) -> Result<FittedRegression, String> {
+    let p_x = terms.len();
+    let k = if noconstant { p_x } else { p_x + 1 };
+
+    let mut obs: Vec<(i64, usize, f64, Vec<f64>)> = Vec::new();
+    for &row_idx in row_indices {
+        let cells = &dataset.rows[row_idx];
+        let Some(yv) = cells.get(depvar_col).and_then(Cell::as_number) else {
+            continue;
+        };
+        let Some(tv) = cells.get(time_col).and_then(Cell::as_number) else {
+            continue;
+        };
+        let mut xrow = Vec::with_capacity(k);
+        let mut ok = true;
+        for term in &terms {
+            if let Some(xv) = term.eval(cells) {
+                xrow.push(xv);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        if !noconstant {
+            xrow.push(1.0);
+        }
+        obs.push((tv.round() as i64, row_idx, yv, xrow));
+    }
+    obs.sort_by_key(|o| o.0);
+    let n_orig = obs.len();
+    if n_orig <= k + 1 {
+        return Err("prais: insufficient observations".to_string());
+    }
+
+    let solve_normal = |xmat: &[Vec<f64>], yvec: &[f64]| -> Result<(Vec<f64>, Vec<Vec<f64>>), String> {
+        let m = xmat.len();
+        let mut xtx = vec![vec![0.0; k]; k];
+        let mut xty = vec![0.0; k];
+        for i in 0..m {
+            let yi = yvec[i];
+            for a in 0..k {
+                let xa = xmat[i][a];
+                xty[a] += xa * yi;
+                for b in a..k {
+                    xtx[a][b] += xa * xmat[i][b];
+                }
+            }
+        }
+        for a in 0..k {
+            for b in 0..a {
+                xtx[a][b] = xtx[b][a];
+            }
+        }
+        let inv = invert_matrix(&xtx).map_err(|_| "prais: singular X'X matrix".to_string())?;
+        let mut beta = vec![0.0; k];
+        for a in 0..k {
+            for b in 0..k {
+                beta[a] += inv[a][b] * xty[b];
+            }
+        }
+        Ok((beta, inv))
+    };
+
+    let y_orig: Vec<f64> = obs.iter().map(|o| o.2).collect();
+    let x_orig: Vec<Vec<f64>> = obs.iter().map(|o| o.3.clone()).collect();
+
+    let dw_stat = |res: &[f64]| -> f64 {
+        let num: f64 = res.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum();
+        let den: f64 = res.iter().map(|r| r * r).sum();
+        if den > 0.0 {
+            num / den
+        } else {
+            0.0
+        }
+    };
+
+    // Iteration 0: OLS on untransformed data
+    let (mut beta, _) = solve_normal(&x_orig, &y_orig)?;
+    let mut u: Vec<f64> = (0..n_orig)
+        .map(|i| {
+            let yhat: f64 = x_orig[i].iter().zip(&beta).map(|(x, b)| x * b).sum();
+            y_orig[i] - yhat
+        })
+        .collect();
+    let dw_0 = dw_stat(&u);
+
+    let est_rho = |res: &[f64]| -> f64 {
+        let m = res.len();
+        match rhotype {
+            "freg" => {
+                let num: f64 = (1..m).map(|t| res[t] * res[t - 1]).sum();
+                let den: f64 = (1..m).map(|t| res[t] * res[t]).sum();
+                if den > 0.0 { num / den } else { 0.0 }
+            }
+            "tscorr" => {
+                let num: f64 = (1..m).map(|t| res[t] * res[t - 1]).sum();
+                let den: f64 = res.iter().map(|r| r * r).sum();
+                if den > 0.0 { num / den } else { 0.0 }
+            }
+            "dw" => 1.0 - 0.5 * dw_stat(res),
+            _ => {
+                // default "regress": u_t = rho * u_{t-1} + e_t
+                let num: f64 = (1..m).map(|t| res[t] * res[t - 1]).sum();
+                let den: f64 = (0..(m - 1)).map(|t| res[t] * res[t]).sum();
+                if den > 0.0 { num / den } else { 0.0 }
+            }
+        }
+    };
+
+    let mut rho = 0.0;
+    let max_iter = if twostep { 1 } else { 100 };
+    let mut x_tr: Vec<Vec<f64>> = Vec::new();
+    let mut y_tr: Vec<f64> = Vec::new();
+    let mut xtx_inv = vec![vec![0.0; k]; k];
+
+    for _ in 0..max_iter {
+        let new_rho = est_rho(&u).clamp(-0.999999, 0.999999);
+        let diff = (new_rho - rho).abs();
+        rho = new_rho;
+
+        x_tr.clear();
+        y_tr.clear();
+        if !corc {
+            let s = (1.0 - rho * rho).max(0.0).sqrt();
+            y_tr.push(s * y_orig[0]);
+            x_tr.push(x_orig[0].iter().map(|&v| s * v).collect());
+        }
+        for t in 1..n_orig {
+            y_tr.push(y_orig[t] - rho * y_orig[t - 1]);
+            x_tr.push(
+                (0..k)
+                    .map(|j| x_orig[t][j] - rho * x_orig[t - 1][j])
+                    .collect(),
+            );
+        }
+
+        let (new_beta, inv) = solve_normal(&x_tr, &y_tr)?;
+        beta = new_beta;
+        xtx_inv = inv;
+
+        // Recompute untransformed residuals u_t = y_t - X_t beta
+        for i in 0..n_orig {
+            let yhat: f64 = x_orig[i].iter().zip(&beta).map(|(x, b)| x * b).sum();
+            u[i] = y_orig[i] - yhat;
+        }
+        if diff < 1e-8 {
+            break;
+        }
+    }
+
+    let n_eff = y_tr.len();
+    let df_m = if noconstant { k } else { k.saturating_sub(1) };
+    let df_r = n_eff.saturating_sub(k);
+    let e_tr: Vec<f64> = (0..n_eff)
+        .map(|i| {
+            let yhat: f64 = x_tr[i].iter().zip(&beta).map(|(x, b)| x * b).sum();
+            y_tr[i] - yhat
+        })
+        .collect();
+    let rss: f64 = e_tr.iter().map(|r| r * r).sum();
+    let y_mean = y_tr.iter().sum::<f64>() / (n_eff as f64);
+    let tss: f64 = if noconstant {
+        y_tr.iter().map(|&y| y * y).sum()
+    } else {
+        y_tr.iter().map(|&y| (y - y_mean).powi(2)).sum()
+    };
+    let mss = (tss - rss).max(0.0);
+    let r2 = if tss > 0.0 { mss / tss } else { 0.0 };
+    let r2_a = if df_r > 0 && n_eff > 1 {
+        1.0 - (1.0 - r2) * ((n_eff - 1) as f64) / (df_r as f64)
+    } else {
+        r2
+    };
+    let s2 = if df_r > 0 { rss / (df_r as f64) } else { 0.0 };
+    let rmse = s2.sqrt();
+    let dw = dw_stat(&e_tr);
+
+    let vcov = match vce {
+        VceMode::Robust => {
+            let mut meat = vec![vec![0.0; k]; k];
+            for i in 0..n_eff {
+                let ei2 = e_tr[i] * e_tr[i];
+                for a in 0..k {
+                    for b in 0..k {
+                        meat[a][b] += ei2 * x_tr[i][a] * x_tr[i][b];
+                    }
+                }
+            }
+            let scale = (n_eff as f64) / (df_r.max(1) as f64);
+            sandwich_matrix(&xtx_inv, &meat, scale)
+        }
+        _ => xtx_inv
+            .iter()
+            .map(|row| row.iter().map(|&v| v * s2).collect())
+            .collect(),
+    };
+    let ses = diag_sqrt(&vcov);
+    let f_stat = if df_m > 0 && df_r > 0 && s2 > 0.0 {
+        Some((mss / (df_m as f64)) / s2)
+    } else {
+        None
+    };
+
+    let mut sample_mask = vec![false; dataset.rows.len()];
+    let start_i = if corc { 1 } else { 0 };
+    for o in obs.iter().skip(start_i) {
+        sample_mask[o.1] = true;
+    }
+
+    let mut extra_e = HashMap::new();
+    extra_e.insert("cmd".to_string(), Cell::String("prais".to_string()));
+    extra_e.insert("rho".to_string(), Cell::Number(rho));
+    extra_e.insert("dw_0".to_string(), Cell::Number(dw_0));
+    extra_e.insert("dw".to_string(), Cell::Number(dw));
+
+    Ok(FittedRegression {
+        kind: ModelKind::Ols,
+        depvar_col,
+        depvar_name,
+        term_names,
+        terms,
+        coefs: beta,
+        ses,
+        vcov,
+        noconstant,
+        sample_mask,
+        n_obs: n_eff,
+        df_m,
+        df_r,
+        df_a: None,
+        absvar: None,
+        mss,
+        rss,
+        r2,
+        r2_a,
+        rmse,
+        f_stat,
+        ll: None,
+        ll_0: None,
+        chi2: None,
+        r2_p: None,
+        rank: k,
+        vce,
+        n_clust: None,
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
+        extra_e,
+    })
+}
+
+/// Equation specification for `[R] sureg`.
+pub struct SuregEqSpec {
+    pub eq_name: String,
+    pub depvar_col: usize,
+    pub term_names: Vec<String>,
+    pub terms: Vec<DesignTerm>,
+    pub noconstant: bool,
+}
+
+/// Zellner's Seemingly Unrelated Regressions (`[R] sureg`, FGLS & iterated `isure`).
+pub type SuregResult = (FittedRegression, Vec<Vec<f64>>, f64, usize);
+
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+pub fn fit_sureg(
+    dataset: &Dataset,
+    equations: Vec<SuregEqSpec>,
+    row_indices: &[usize],
+    isure: bool,
+    dfk: bool,
+    dfk2: bool,
+    small: bool,
+) -> Result<SuregResult, String> {
+    let m = equations.len();
+    if m == 0 {
+        return Err("sureg requires at least one equation".to_string());
+    }
+
+    // Build common nonmissing estimation sample across all equations
+    let mut est_rows: Vec<usize> = Vec::new();
+    let mut y_eqs: Vec<Vec<f64>> = vec![Vec::new(); m];
+    let mut x_eqs: Vec<Vec<Vec<f64>>> = vec![Vec::new(); m];
+
+    for &row_idx in row_indices {
+        let cells = &dataset.rows[row_idx];
+        let mut row_ys = Vec::with_capacity(m);
+        let mut row_xs = Vec::with_capacity(m);
+        let mut ok = true;
+        for eq in &equations {
+            let Some(yv) = cells.get(eq.depvar_col).and_then(Cell::as_number) else {
+                ok = false;
+                break;
+            };
+            let mut xrow = Vec::with_capacity(eq.terms.len() + usize::from(!eq.noconstant));
+            for term in &eq.terms {
+                if let Some(xv) = term.eval(cells) {
+                    xrow.push(xv);
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                break;
+            }
+            if !eq.noconstant {
+                xrow.push(1.0);
+            }
+            row_ys.push(yv);
+            row_xs.push(xrow);
+        }
+        if ok {
+            est_rows.push(row_idx);
+            for eq_i in 0..m {
+                y_eqs[eq_i].push(row_ys[eq_i]);
+                x_eqs[eq_i].push(row_xs[eq_i].clone());
+            }
+        }
+    }
+
+    let n = est_rows.len();
+    let k_eq: Vec<usize> = equations
+        .iter()
+        .map(|eq| eq.terms.len() + usize::from(!eq.noconstant))
+        .collect();
+    let k_total: usize = k_eq.iter().sum();
+    if n <= k_eq.iter().copied().max().unwrap_or(0) {
+        return Err("sureg: insufficient observations".to_string());
+    }
+
+    let mut eq_offsets: Vec<usize> = Vec::with_capacity(m);
+    let mut off = 0usize;
+    for &ki in &k_eq {
+        eq_offsets.push(off);
+        off += ki;
+    }
+
+    // Step 1: OLS each equation separately to get initial residuals
+    let mut resids: Vec<Vec<f64>> = vec![vec![0.0; n]; m];
+    let mut beta_all = vec![0.0; k_total];
+    for eq_i in 0..m {
+        let ki = k_eq[eq_i];
+        let mut xtx = vec![vec![0.0; ki]; ki];
+        let mut xty = vec![0.0; ki];
+        for r in 0..n {
+            let yr = y_eqs[eq_i][r];
+            for a in 0..ki {
+                let xa = x_eqs[eq_i][r][a];
+                xty[a] += xa * yr;
+                for b in a..ki {
+                    xtx[a][b] += xa * x_eqs[eq_i][r][b];
+                }
+            }
+        }
+        for a in 0..ki {
+            for b in 0..a {
+                xtx[a][b] = xtx[b][a];
+            }
+        }
+        let inv = invert_matrix(&xtx).map_err(|_| format!("sureg: singular X'X in equation {}", equations[eq_i].eq_name))?;
+        let mut b_i = vec![0.0; ki];
+        for a in 0..ki {
+            for b in 0..ki {
+                b_i[a] += inv[a][b] * xty[b];
+            }
+            beta_all[eq_offsets[eq_i] + a] = b_i[a];
+        }
+        for r in 0..n {
+            let yhat: f64 = x_eqs[eq_i][r].iter().zip(&b_i).map(|(x, b)| x * b).sum();
+            resids[eq_i][r] = y_eqs[eq_i][r] - yhat;
+        }
+    }
+
+    // Precompute cross-equation X_i' X_j and X_i' y_j
+    let mut xtx_blocks: Vec<Vec<Vec<Vec<f64>>>> = vec![vec![Vec::new(); m]; m];
+    let mut xty_blocks: Vec<Vec<Vec<f64>>> = vec![vec![Vec::new(); m]; m];
+    for i in 0..m {
+        for j in 0..m {
+            let ki = k_eq[i];
+            let kj = k_eq[j];
+            let mut blk = vec![vec![0.0; kj]; ki];
+            let mut rhs = vec![0.0; ki];
+            for r in 0..n {
+                let yj = y_eqs[j][r];
+                for a in 0..ki {
+                    let xa = x_eqs[i][r][a];
+                    rhs[a] += xa * yj;
+                    for b in 0..kj {
+                        blk[a][b] += xa * x_eqs[j][r][b];
+                    }
+                }
+            }
+            xtx_blocks[i][j] = blk;
+            xty_blocks[i][j] = rhs;
+        }
+    }
+
+    let mean_df: f64 = k_eq.iter().map(|&ki| (n - ki) as f64).sum::<f64>() / (m as f64);
+    let max_iter = if isure { 200 } else { 1 };
+    let mut sigma = vec![vec![0.0; m]; m];
+    let mut vcov = vec![vec![0.0; k_total]; k_total];
+
+    for _ in 0..max_iter {
+        for i in 0..m {
+            for j in i..m {
+                let dot: f64 = (0..n).map(|r| resids[i][r] * resids[j][r]).sum();
+                let div = if dfk {
+                    (((n - k_eq[i]) as f64) * ((n - k_eq[j]) as f64)).sqrt()
+                } else if dfk2 {
+                    mean_df
+                } else {
+                    n as f64
+                };
+                sigma[i][j] = dot / div;
+                sigma[j][i] = sigma[i][j];
+            }
+        }
+        let sigma_inv = invert_matrix(&sigma)
+            .map_err(|_| "sureg: residual covariance matrix Sigma is singular".to_string())?;
+
+        // Assemble full normal equations A * beta = rhs
+        let mut a_mat = vec![vec![0.0; k_total]; k_total];
+        let mut rhs_vec = vec![0.0; k_total];
+        for i in 0..m {
+            let oi = eq_offsets[i];
+            let ki = k_eq[i];
+            for j in 0..m {
+                let oj = eq_offsets[j];
+                let kj = k_eq[j];
+                let sij = sigma_inv[i][j];
+                for a in 0..ki {
+                    rhs_vec[oi + a] += sij * xty_blocks[i][j][a];
+                    for b in 0..kj {
+                        a_mat[oi + a][oj + b] = sij * xtx_blocks[i][j][a][b];
+                    }
+                }
+            }
+        }
+        let a_inv = invert_matrix(&a_mat)
+            .map_err(|_| "sureg: normal equations matrix is singular".to_string())?;
+        let mut new_beta = vec![0.0; k_total];
+        for a in 0..k_total {
+            for b in 0..k_total {
+                new_beta[a] += a_inv[a][b] * rhs_vec[b];
+            }
+        }
+        let max_diff = beta_all
+            .iter()
+            .zip(&new_beta)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f64, f64::max);
+        beta_all = new_beta;
+        vcov = a_inv;
+
+        // Update residuals
+        for i in 0..m {
+            let oi = eq_offsets[i];
+            let ki = k_eq[i];
+            for r in 0..n {
+                let mut yhat = 0.0;
+                for a in 0..ki {
+                    yhat += x_eqs[i][r][a] * beta_all[oi + a];
+                }
+                resids[i][r] = y_eqs[i][r] - yhat;
+            }
+        }
+        if max_diff < 1e-8 {
+            break;
+        }
+    }
+
+    // Breusch-Pagan test of independence uses the Sigma used in the GLS step
+    // (first-stage OLS residuals for 1-step sure; converged Sigma for isure).
+    let mut chi2_bp = 0.0;
+    for i in 1..m {
+        for j in 0..i {
+            if sigma[i][i] > 0.0 && sigma[j][j] > 0.0 {
+                let r_ij = sigma[i][j] / (sigma[i][i] * sigma[j][j]).sqrt();
+                chi2_bp += (n as f64) * r_ij * r_ij;
+            }
+        }
+    }
+    let final_sigma = sigma;
+    let df_bp = m * (m.saturating_sub(1)) / 2;
+
+    let mut full_names = Vec::with_capacity(k_total);
+    let mut eq_names = Vec::with_capacity(m);
+    for eq in &equations {
+        eq_names.push(eq.eq_name.clone());
+        for tname in &eq.term_names {
+            full_names.push(format!("{}:{tname}", eq.eq_name));
+        }
+        if !eq.noconstant {
+            full_names.push(format!("{}:_cons", eq.eq_name));
+        }
+    }
+    let ses = diag_sqrt(&vcov);
+    let mut sample_mask = vec![false; dataset.rows.len()];
+    for &r in &est_rows {
+        sample_mask[r] = true;
+    }
+
+    let mut extra_e = HashMap::new();
+    extra_e.insert("cmd".to_string(), Cell::String("sureg".to_string()));
+    extra_e.insert(
+        "method".to_string(),
+        Cell::String(if isure { "isure" } else { "sure" }.to_string()),
+    );
+    extra_e.insert("eqnames".to_string(), Cell::String(eq_names.join(" ")));
+    extra_e.insert("k_eq".to_string(), Cell::Number(m as f64));
+    extra_e.insert("chi2_bp".to_string(), Cell::Number(chi2_bp));
+    extra_e.insert("df_bp".to_string(), Cell::Number(df_bp as f64));
+    if small {
+        extra_e.insert("small".to_string(), Cell::String("small".to_string()));
+    }
+
+    let fitted = FittedRegression {
+        kind: ModelKind::Mlogit, // uses full_names as-is (eq:var format)
+        depvar_col: equations[0].depvar_col,
+        depvar_name: eq_names.join(" "),
+        term_names: full_names,
+        terms: Vec::new(),
+        coefs: beta_all,
+        ses,
+        vcov,
+        noconstant: true,
+        sample_mask,
+        n_obs: n,
+        df_m: k_total.saturating_sub(m),
+        df_r: if small { n.saturating_sub(k_eq[0]) } else { 0 },
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: 0.0,
+        r2: 0.0,
+        r2_a: 0.0,
+        rmse: 0.0,
+        f_stat: None,
+        ll: None,
+        ll_0: None,
+        chi2: None,
+        r2_p: None,
+        rank: k_total,
+        vce: VceMode::Oim,
+        n_clust: None,
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
+        extra_e,
+    };
+
+    Ok((fitted, final_sigma, chi2_bp, df_bp))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

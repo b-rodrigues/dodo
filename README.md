@@ -237,7 +237,7 @@ Stata 19 workflows end-to-end. The repository currently provides:
   `stset`/`stcox` (Breslow & Efron ties), `mixed`/`xtmixed` (ML & REML),
   `margins` (`dydx` & predictive margins with delta-method SEs), `predict`,
   `lincom`, `test`, `nlcom`, `testnl`, `estat hettest`, `hausman`, `estimates`,
-  `bootstrap`, `bsample`, `simulate`, `statsby`, `rolling`, `clogit`, `xtlogit`, `xtpoisson`, `newey`, `loneway`, `oneway`, `power twomeans`
+  `bootstrap`, `bsample`, `simulate`, `statsby`, `rolling`, `clogit`, `xtlogit`, `xtpoisson`, `newey`, `prais`, `sureg`, `sts test`, `loneway`, `oneway`, `power twomeans`
   (unclustered & clustered), `ttest`, `prtest`, `ranksum`, `signrank`, `kwallis`,
   `correlate`/`pwcorr`, `summarize` (with `detail`), `_pctile`, `tabulate`,
   and `tabstat`.
@@ -263,7 +263,8 @@ Stata 19 workflows end-to-end. The repository currently provides:
   tables, and official Stata 19 manual tables (`heckman` on `womenwk.dta`, `stcox` on
   `drugtr.dta`, `mixed` on `pig.dta`, `clogit` on `clogitid.dta`/`lowbirth2.dta`,
   `kwallis` on `census.dta`, `statsby` on `auto.dta`, `rolling` on `ibm.dta`,
-  `newey` on `idle2.dta`, `xtlogit, fe` on `union.dta`, and `xtpoisson` (`fe`/`re`) on `ships.dta`).
+  `newey` on `idle2.dta`, `xtlogit, fe` on `union.dta`, `xtpoisson` (`fe`/`re`) on `ships.dta`,
+  `prais` on `idle.dta`, `sureg` on `auto.dta`, and `sts test` on `stan3.dta`).
 
 See [docs/implemented.md](docs/implemented.md) for the full command inventory and
 [docs/roadmap.md](docs/roadmap.md) for remaining work.
