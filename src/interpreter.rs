@@ -635,6 +635,22 @@ impl Interpreter {
                 self.exec_export(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "clonevar" => {
+                self.exec_clonevar(rest)?;
+                Ok(Flow::Normal)
+            }
+            "isid" => {
+                self.exec_isid(rest)?;
+                Ok(Flow::Normal)
+            }
+            "mvencode" => {
+                self.exec_mvencode(rest)?;
+                Ok(Flow::Normal)
+            }
+            "mvdecode" => {
+                self.exec_mvdecode(rest)?;
+                Ok(Flow::Normal)
+            }
             "confirm" => {
                 self.exec_confirm(rest)?;
                 Ok(Flow::Normal)
@@ -4348,6 +4364,228 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_clonevar(&mut self, rest: &str) -> Result<(), String> {
+        let (main, qualifiers) = split_qualifiers(rest.trim())?;
+        let eq = main
+            .find('=')
+            .ok_or_else(|| "clonevar requires 'newvar = varname'".to_string())?;
+        let newvar = main[..eq].trim().to_string();
+        let src_name = main[eq + 1..].trim();
+        if newvar.is_empty() || src_name.is_empty() {
+            return Err("clonevar requires 'newvar = varname'".to_string());
+        }
+        let (meta, values) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            if dataset.variable_index(&newvar).is_some() {
+                return Err(format!("variable '{newvar}' already defined"));
+            }
+            let src_col = dataset.column_index(src_name)?;
+            let mut meta = dataset.variables[src_col].clone();
+            meta.name = newvar.clone();
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut vals = Vec::with_capacity(dataset.row_count());
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel {
+                    vals.push(dataset.rows[r][src_col].clone());
+                } else {
+                    vals.push(default_missing_cell(meta.storage_type));
+                }
+            }
+            (meta, vals)
+        };
+        let dataset = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        dataset.variables.push(meta);
+        for (row, val) in dataset.rows.iter_mut().zip(values) {
+            row.push(val);
+        }
+        Ok(())
+    }
+
+    fn exec_isid(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut do_sort = false;
+        let mut missok = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("sort") {
+                do_sort = true;
+            } else if opt.eq_ignore_ascii_case("missok") {
+                missok = true;
+            } else {
+                return Err(format!("isid option is not implemented: {opt}"));
+            }
+        }
+        let names = split_names(main.trim());
+        if names.is_empty() {
+            return Err("isid requires at least one variable name".to_string());
+        }
+        let dataset = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mut cols = Vec::with_capacity(names.len());
+        for name in &names {
+            cols.push(dataset.column_index(name)?);
+        }
+        let mut seen: std::collections::HashSet<Vec<KeyVal>> = std::collections::HashSet::new();
+        for row in &dataset.rows {
+            if !missok && cols.iter().any(|&c| row[c].is_missing()) {
+                return Err(format!(
+                    "variable(s) {} should never be missing",
+                    names.join(" ")
+                ));
+            }
+            let key: Vec<KeyVal> = cols.iter().map(|&c| KeyVal::from_cell(&row[c])).collect();
+            if !seen.insert(key) {
+                return Err(format!(
+                    "variable(s) {} do not uniquely identify the observations",
+                    names.join(" ")
+                ));
+            }
+        }
+        if do_sort {
+            let keys: Vec<(usize, bool)> = cols.into_iter().map(|c| (c, true)).collect();
+            dataset.sort_rows(&keys);
+        }
+        Ok(())
+    }
+
+    fn exec_mvdecode(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut mv_spec: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["mv"]) {
+                mv_spec = Some(inner);
+            } else {
+                return Err(format!("mvdecode option is not implemented: {opt}"));
+            }
+        }
+        let mv_str = mv_spec.ok_or_else(|| "mvdecode requires mv(...)".to_string())?;
+        let rules = parse_mvdecode_rules(&mv_str)?;
+
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&varlist_str);
+        if names.is_empty() {
+            return Err("mvdecode requires a varlist".to_string());
+        }
+        let (cols, mask) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mut cols = Vec::with_capacity(names.len());
+            for name in &names {
+                cols.push(dataset.column_index(name)?);
+            }
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            (cols, mask)
+        };
+
+        let dataset = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        for (r, &sel) in mask.iter().enumerate() {
+            if !sel {
+                continue;
+            }
+            for &col in &cols {
+                if let Some(num) = dataset.rows[r][col].as_number() {
+                    for (code, target_mv) in &rules {
+                        if (num - *code).abs() == 0.0 {
+                            dataset.rows[r][col] = target_mv.clone();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_mvencode(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut mv_spec: Option<String> = None;
+        let mut override_existing = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("override") {
+                override_existing = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["mv"]) {
+                mv_spec = Some(inner);
+            } else {
+                return Err(format!("mvencode option is not implemented: {opt}"));
+            }
+        }
+        let mv_str = mv_spec.ok_or_else(|| "mvencode requires mv(...)".to_string())?;
+        let rules = parse_mvencode_rules(&mv_str)?;
+
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&varlist_str);
+        if names.is_empty() {
+            return Err("mvencode requires a varlist".to_string());
+        }
+        let (cols, mask) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mut cols = Vec::with_capacity(names.len());
+            for name in &names {
+                cols.push(dataset.column_index(name)?);
+            }
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            (cols, mask)
+        };
+
+        let dataset = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        if !override_existing {
+            for &col in &cols {
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    if let Some(num) = dataset.rows[r][col].as_number() {
+                        if rules.iter().any(|(_, target)| (num - *target).abs() == 0.0) {
+                            return Err(format!(
+                                "{}: already contains target value {num} (specify , override)",
+                                dataset.variables[col].name
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        for (r, &sel) in mask.iter().enumerate() {
+            if !sel {
+                continue;
+            }
+            for &col in &cols {
+                if !dataset.rows[r][col].is_missing() {
+                    continue;
+                }
+                for (matcher, target) in &rules {
+                    let matches = match matcher {
+                        None => true,
+                        Some(m_cell) => &dataset.rows[r][col] == m_cell,
+                    };
+                    if matches {
+                        dataset.rows[r][col] = Cell::Number(*target);
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn exec_rename(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let trimmed = main.trim();
@@ -4415,13 +4653,24 @@ impl Interpreter {
     }
 
     fn exec_assert(&mut self, rest: &str) -> Result<(), String> {
-        let condition = rest.trim();
+        let trimmed = rest.trim();
+        if trimmed.is_empty() {
+            return Err("assert requires an expression".to_string());
+        }
+        let (condition, qualifiers) = split_qualifiers(trimmed)?;
+        let condition = condition.trim();
         if condition.is_empty() {
             return Err("assert requires an expression".to_string());
         }
         if let Some(dataset) = self.dataset.as_ref() {
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut checked = 0usize;
             let mut failures = 0usize;
-            for row in 0..dataset.row_count() {
+            for (row, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                checked += 1;
                 let env = self.row_env(dataset, row);
                 if !evaluate(condition, &env)?.truthy() {
                     failures += 1;
@@ -4429,8 +4678,7 @@ impl Interpreter {
             }
             if failures > 0 {
                 return Err(format!(
-                    "assertion is false; {failures} of {} observations failed",
-                    dataset.row_count()
+                    "assertion is false; {failures} of {checked} observations failed"
                 ));
             }
             Ok(())
@@ -5969,6 +6217,74 @@ fn parse_program_define_header(line: &str) -> Result<(String, bool), String> {
         .iter()
         .any(|opt| opt.eq_ignore_ascii_case("rclass"));
     Ok((name.to_string(), rclass))
+}
+
+fn parse_missing_literal(tok: &str) -> Result<Cell, String> {
+    let t = tok.trim();
+    if t == "." {
+        return Ok(Cell::Missing);
+    }
+    if t.len() == 2 && t.starts_with('.') {
+        let ch = t.as_bytes()[1];
+        if ch.is_ascii_lowercase() {
+            let offset = ch - b'a' + 1;
+            let mv = dta::stata::missing_value::MissingValue::try_from(0x65u8 + offset)
+                .map_err(|_| format!("invalid missing literal '{t}'"))?;
+            return Ok(Cell::from_missing_value(mv));
+        }
+    }
+    Err(format!("invalid missing value literal '{t}'"))
+}
+
+fn parse_mvdecode_rules(spec: &str) -> Result<Vec<(f64, Cell)>, String> {
+    let mut rules = Vec::new();
+    for part in spec.split('\\') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let (lhs, target_mv) = if let Some(eq) = part.find('=') {
+            (part[..eq].trim(), parse_missing_literal(part[eq + 1..].trim())?)
+        } else {
+            (part, Cell::Missing)
+        };
+        for tok in lhs.split_whitespace() {
+            let val = tok
+                .parse::<f64>()
+                .map_err(|_| format!("invalid mvdecode value '{tok}'"))?;
+            rules.push((val, target_mv.clone()));
+        }
+    }
+    Ok(rules)
+}
+
+fn parse_mvencode_rules(spec: &str) -> Result<Vec<(Option<Cell>, f64)>, String> {
+    let mut rules = Vec::new();
+    for part in spec.split('\\') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if let Some(eq) = part.find('=') {
+            let lhs = part[..eq].trim();
+            let rhs = part[eq + 1..].trim();
+            let target = rhs
+                .parse::<f64>()
+                .map_err(|_| format!("invalid mvencode target '{rhs}'"))?;
+            let matcher = if lhs.eq_ignore_ascii_case("else") {
+                None
+            } else {
+                Some(parse_missing_literal(lhs)?)
+            };
+            rules.push((matcher, target));
+        } else {
+            let target = part
+                .parse::<f64>()
+                .map_err(|_| format!("invalid mvencode target '{part}'"))?;
+            rules.push((None, target));
+        }
+    }
+    Ok(rules)
 }
 
 fn stata_percentile(sorted: &[f64], p: f64) -> f64 {

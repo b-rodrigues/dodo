@@ -99,8 +99,8 @@ test_that("built-in math and utility functions evaluate accurately", {
   expected$f_int <- c(4, -2, 0, NA_real_)
   expected$f_round1 <- c(4, -3, 0, NA_real_)
   expected$f_round2 <- c(9, 1.5, 2, 5)
-  expected$f_min <- c(4, -2.7, 0, NA_real_)
-  expected$f_max <- c(9, 1.5, 2, NA_real_)
+  expected$f_min <- c(4, -2.7, 0, 5)
+  expected$f_max <- c(9, 1.5, 2, 5)
   expected$f_cond <- c(40, -1, -1, -1)
 
   expect_dta_matches_df(

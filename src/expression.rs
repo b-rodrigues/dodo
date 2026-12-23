@@ -884,10 +884,12 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             Some(value) => Ok(Cell::Number(value.trunc())),
         },
         "min" | "max" => {
+            // In Stata ([FN] Mathematical functions), min() and max() ignore
+            // missing arguments and return missing only if ALL arguments are missing.
             let mut result: Option<f64> = None;
             for index in 0..values.len() {
                 let Some(value) = numeric_arg(&values, index)? else {
-                    return Ok(Cell::Missing);
+                    continue;
                 };
                 result = Some(match result {
                     None => value,
@@ -897,7 +899,154 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             Ok(result.map(Cell::Number).unwrap_or(Cell::Missing))
         }
+        "log10" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(v) if v <= 0.0 => Ok(Cell::Missing),
+            Some(v) => Ok(Cell::Number(v.log10())),
+        },
+        "mod" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+            (Some(x), Some(y)) if y != 0.0 => Ok(Cell::Number(x - y * (x / y).floor())),
+            _ => Ok(Cell::Missing),
+        },
+        "sign" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(v) if v > 0.0 => Ok(Cell::Number(1.0)),
+            Some(v) if v < 0.0 => Ok(Cell::Number(-1.0)),
+            Some(_) => Ok(Cell::Number(0.0)),
+        },
+        "inlist" => {
+            if values.len() < 2 {
+                return Err("inlist() requires at least 2 arguments".to_string());
+            }
+            let target = &values[0];
+            let matched = values[1..]
+                .iter()
+                .any(|cand| compare_cells(target, cand) == Ordering::Equal);
+            Ok(Cell::Number(if matched { 1.0 } else { 0.0 }))
+        }
+        "inrange" => {
+            if values.len() != 3 {
+                return Err("inrange() requires 3 arguments".to_string());
+            }
+            let z = &values[0];
+            let a = &values[1];
+            let b = &values[2];
+            if z.is_missing() {
+                return Ok(Cell::Number(0.0));
+            }
+            let ge_a = if a.is_missing() {
+                true
+            } else {
+                compare_cells(z, a) != Ordering::Less
+            };
+            let le_b = if b.is_missing() {
+                true
+            } else {
+                compare_cells(z, b) != Ordering::Greater
+            };
+            Ok(Cell::Number(if ge_a && le_b { 1.0 } else { 0.0 }))
+        }
+        "strlen" | "length" => {
+            let s = string_arg(&values, 0)?;
+            Ok(Cell::Number(s.len() as f64))
+        }
+        "strlower" | "lower" => Ok(Cell::String(string_arg(&values, 0)?.to_lowercase())),
+        "strupper" | "upper" => Ok(Cell::String(string_arg(&values, 0)?.to_uppercase())),
+        "strtrim" | "trim" => Ok(Cell::String(string_arg(&values, 0)?.trim().to_string())),
+        "strltrim" | "ltrim" => Ok(Cell::String(string_arg(&values, 0)?.trim_start().to_string())),
+        "strrtrim" | "rtrim" => Ok(Cell::String(string_arg(&values, 0)?.trim_end().to_string())),
+        "stritrim" | "itrim" => {
+            let s = string_arg(&values, 0)?;
+            let collapsed = s.split_whitespace().collect::<Vec<_>>().join(" ");
+            Ok(Cell::String(collapsed))
+        }
+        "substr" => {
+            let s = string_arg(&values, 0)?;
+            let chars: Vec<char> = s.chars().collect();
+            let len = chars.len() as i64;
+            let Some(n1_f) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::String(String::new()));
+            };
+            let n1 = n1_f.trunc() as i64;
+            let start = if n1 > 0 {
+                (n1 - 1).clamp(0, len) as usize
+            } else if n1 < 0 {
+                (len + n1).clamp(0, len) as usize
+            } else {
+                0
+            };
+            let count = if values.len() > 2 {
+                match numeric_arg(&values, 2)? {
+                    Some(n2_f) => (n2_f.trunc().max(0.0)) as usize,
+                    None => chars.len().saturating_sub(start),
+                }
+            } else {
+                chars.len().saturating_sub(start)
+            };
+            let end = (start + count).min(chars.len());
+            Ok(Cell::String(chars[start..end].iter().collect()))
+        }
+        "strpos" | "index" => {
+            let haystack = string_arg(&values, 0)?;
+            let needle = string_arg(&values, 1)?;
+            let pos = if needle.is_empty() {
+                0
+            } else {
+                haystack
+                    .find(needle)
+                    .map(|byte_idx| haystack[..byte_idx].chars().count() + 1)
+                    .unwrap_or(0)
+            };
+            Ok(Cell::Number(pos as f64))
+        }
+        "subinstr" => {
+            if values.len() < 4 {
+                return Err("subinstr() requires 4 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let from = string_arg(&values, 1)?;
+            let to = string_arg(&values, 2)?;
+            let result = match numeric_arg(&values, 3)? {
+                None => s.replace(from, to),
+                Some(n) => {
+                    let count = n.trunc().max(0.0) as usize;
+                    s.replacen(from, to, count)
+                }
+            };
+            Ok(Cell::String(result))
+        }
+        "real" => {
+            let s = string_arg(&values, 0)?.trim();
+            if s.is_empty() || s == "." {
+                Ok(Cell::Missing)
+            } else {
+                Ok(s.parse::<f64>().map(Cell::Number).unwrap_or(Cell::Missing))
+            }
+        }
+        "string" => match values.first() {
+            None => Err("string() requires at least 1 argument".to_string()),
+            Some(Cell::Missing) => Ok(Cell::String(".".to_string())),
+            Some(Cell::ExtendedMissing(m)) => Ok(Cell::String(m.to_string())),
+            Some(Cell::Number(n)) => {
+                if n.fract() == 0.0 {
+                    Ok(Cell::String(format!("{n:.0}")))
+                } else {
+                    Ok(Cell::String(format!("{n}")))
+                }
+            }
+            Some(Cell::String(s)) => Ok(Cell::String(s.clone())),
+        },
         _ => Err(format!("function '{name}()' is not supported")),
+    }
+}
+
+fn string_arg(values: &[Cell], index: usize) -> Result<&str, String> {
+    let Some(value) = values.get(index) else {
+        return Err(format!("missing argument {}", index + 1));
+    };
+    match value {
+        Cell::String(s) => Ok(s.as_str()),
+        _ => Err("expected string argument".to_string()),
     }
 }
 

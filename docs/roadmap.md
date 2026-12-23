@@ -53,6 +53,11 @@ after the correctness, safety, and initial language/command passes.
   rejecting undocumented versions), numeric `c(stata_version)` / `c(version)`,
   and `[P] version` (`version`, `version #`, `version #: command`; see
   [specs/version.md](specs/version.md)).
+- Implemented core string & utility functions (`substr`, `strlen`, `strlower`,
+  `strupper`, `strtrim`/`strltrim`/`strrtrim`/`stritrim`, `strpos`, `subinstr`,
+  `string`, `real`, `inlist`, `inrange`, `log10`, `mod`, `sign`, plus Stata
+  missing-ignoring `min()`/`max()`), `clonevar`, `isid`, `mvencode`, `mvdecode`,
+  and `assert ... if/in`.
 - Implemented `pwcorr` (pairwise deletion, `r(N)`, `r(rho)`), two-way
   `tabulate var1 var2` (`r(N)`, `r(r)`, `r(c)`, exact Pearson `r(chi2)`), and
   real `log using` / `log close` file management; unlocked `00_smoke_test.do`

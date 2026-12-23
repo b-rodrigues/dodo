@@ -42,6 +42,9 @@ clean-room specifications, see `docs/specs/`.
 | `tostring` | `tostring varlist, {generate() \| replace}` | Formats numeric variables to `str#` (`.` -> `"."`) | [data-conversions.md](specs/data-conversions.md) |
 | `encode` / `decode` | `encode var, gen(newvar) [label()]`, `decode var, gen(newvar)` | Alphabetical `1..K` encoding with value labels and inverse string decoding | [data-conversions.md](specs/data-conversions.md) |
 | `recode` | `recode varlist (rule) ... [if] [in] [, generate()]` | Ordered `(lhs = rhs)` rules (`val`, `a/b`, `min/b`, `a/max`, `missing`, `nonmissing`, `else`) | [data-conversions.md](specs/data-conversions.md) |
+| `clonevar` | `clonevar newvar = varname [if] [in]` | Clones values, storage type, format, variable label, and value label name | [utility-commands.md](specs/utility-commands.md) |
+| `isid` | `isid varlist [, sort missok]` | Verifies unique non-missing ID keys (optionally sorting) | [utility-commands.md](specs/utility-commands.md) |
+| `mvencode` / `mvdecode` | `mvencode varlist, mv(...) [override]`, `mvdecode varlist, mv(...)` | Converts between `.`/`.a`–`.z` missing values and numeric sentinel codes | [utility-commands.md](specs/utility-commands.md) |
 | `label` | `label variable`, `label define`, `label values`, `label drop`, `label data` | Round-trips variable labels and value label sets through `.dta` | — |
 | `set` | `set obs #`, `set more off\|on` | Expands observations (fills with missing); rejects unsupported settings | — |
 
@@ -85,7 +88,7 @@ clean-room specifications, see `docs/specs/`.
 
 - **Operators (`[U] 13.2.5` precedence):** `!`/`~`, `^`, unary `-`/`+`, `/` and `*` (including string duplication `"a" * 3`), `-` and `+` (including string concatenation), relational (`!=`/`~=`, `>`, `<`, `<=`, `>=`, `==` with Stata missing ordering `finite < . < .a < ... < .z`), `&`, `|` (missing values are truthy per `[U] 13.2.4`).
 - **System variables & accessors:** `_n`, `_N`, `_rc`, `_b[term]`, `_se[term]`, variable subscripts `var[expr]`, `c(username)`, `c(pwd)`, `c(stata_version)`, `c(version)`, `c(os)`, `r(name)`, `e(name)`, `e(sample)`.
-- **Functions:** `cond()`, `missing()`, `ln()`/`log()`, `exp()`, `sqrt()`, `abs()`, `floor()`, `ceil()`, `round()`, `int()`, `min()`, `max()`.
+- **Functions:** `cond()`, `missing()`, `inlist()`, `inrange()`, `ln()`/`log()`, `log10()`, `exp()`, `sqrt()`, `abs()`, `floor()`, `ceil()`, `round()`, `int()`, `mod()`, `sign()`, `min()`, `max()` (missing-ignoring per Stata), `strlen()`, `strlower()`, `strupper()`, `strtrim()`, `strltrim()`, `strrtrim()`, `stritrim()`, `substr()`, `strpos()`, `subinstr()`, `real()`, `string()`.
 
 ## 6. Currently accepted as no-op stubs
 
