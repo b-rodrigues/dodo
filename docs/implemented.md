@@ -12,7 +12,7 @@ clean-room specifications, see `docs/specs/`.
 | Command | Aliases / forms | Supported options & notes | Spec |
 | --- | --- | --- | --- |
 | `use` | `use filename [, clear]` | Auto-appends `.dta`; guards against overwriting data in memory without `, clear` | — |
-| `save` | `save filename [, replace]` | Auto-appends `.dta`; atomic temp-file + rename; preserves DTA metadata and extended missings (`.a`–`.z`) | — |
+| `save` | `save filename [, replace]` | Auto-appends `.dta`; durable atomic temp-file + `sync_all()` + rename; preserves DTA metadata and extended missings (`.a`–`.z`) | — |
 | `import delimited` | `import delimited [using] file [, clear delimiters() varnames()]` | RFC-4180 CSV/TSV reader with numeric/string type inference | [delimited-io.md](specs/delimited-io.md) |
 | `export delimited` | `export delimited [varlist] using file [if] [in] [, replace delimiter() novarnames]` | RFC-4180 CSV/TSV writer | [delimited-io.md](specs/delimited-io.md) |
 | `clear` | `clear`, `clear all` | Clears active dataset in memory | — |
@@ -91,7 +91,8 @@ clean-room specifications, see `docs/specs/`.
 | `log` | `log using file [, replace append text smcl name()]`, `log close [name \| _all]` | — |
 | `version` | `version`, `version #`, `version #: command`; `--stata-version` CLI flag (default `19`) | [version.md](specs/version.md) |
 | Prefixes | `capture` (sets `_rc`), `quietly`/`qui`, `noisily`/`noi`, `by`, `bysort`/`bys` (supports `generate`, `replace`, `egen`, `summarize`, `tabulate`, `count`, `list`, `correlate`, `pwcorr`, `regress`, `tabstat`, `ttest`, `drop`, `keep`, `assert`) | — |
-| Comments & continuations | `*`, `//`, `/* ... */` (multi-line), `///` line continuations | — |
+| Comments, continuations & delimiters | `*`, `//`, `/* ... */` (multi-line), `///` line continuations, compound double quotes `` `"..."' ``, `#delimit ;` / `#delimit cr` | — |
+| CLI safety & runtime flags | `--stata-version 19`, `--ignore-cd`, `--allow-gui-noop`, `--sandbox`, `--max-obs`, `--max-loop-iters` | — |
 
 ## 5. Expressions, operators, and functions
 

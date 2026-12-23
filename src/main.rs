@@ -1,6 +1,7 @@
 mod dataset;
 mod expression;
 mod interpreter;
+mod lexer;
 mod regression;
 
 use std::env;
@@ -45,6 +46,15 @@ enum Commands {
         /// Treat GUI/plotting commands (browse, histogram, twoway, graph) as non-fatal no-ops
         #[arg(long)]
         allow_gui_noop: bool,
+        /// Restrict all file/directory access strictly to --workdir
+        #[arg(long)]
+        sandbox: bool,
+        /// Maximum number of observations allowed (default: 10000000)
+        #[arg(long, default_value_t = 10_000_000)]
+        max_obs: usize,
+        /// Maximum iterations for a while loop (default: 1000000)
+        #[arg(long, default_value_t = 1_000_000)]
+        max_loop_iters: usize,
     },
 }
 
@@ -60,6 +70,9 @@ fn main() -> Result<(), String> {
             quiet,
             stata_version,
             allow_gui_noop,
+            sandbox,
+            max_obs,
+            max_loop_iters,
         } => {
             let stata_version = StataVersion::parse(&stata_version)?;
             let invocation_dir =
@@ -85,6 +98,9 @@ fn main() -> Result<(), String> {
                 quiet,
                 stata_version,
                 allow_gui_noop,
+                sandbox,
+                max_obs,
+                max_loop_iters,
             });
             interpreter.run_file(&script_path)?;
         }

@@ -736,3 +736,163 @@ fn cell_to_value(cell: &Cell, storage_type: VariableType) -> Result<Value<'stati
         VariableType::LongString => Err("writing strL variables is not supported yet".to_string()),
     }
 }
+
+/// Typed columnar representation of a Stata variable with native extended-missing tags.
+#[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)]
+pub enum ColumnData {
+    Numeric {
+        values: Vec<f64>,
+        missing: Vec<Option<MissingValue>>,
+    },
+    Str(Vec<String>),
+}
+
+#[allow(dead_code)]
+impl ColumnData {
+    pub fn len(&self) -> usize {
+        match self {
+            ColumnData::Numeric { values, .. } => values.len(),
+            ColumnData::Str(items) => items.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn get_cell(&self, row: usize) -> Cell {
+        match self {
+            ColumnData::Numeric { values, missing } => match missing[row] {
+                None => Cell::Number(values[row]),
+                Some(MissingValue::System) => Cell::Missing,
+                Some(ext) => Cell::ExtendedMissing(ext),
+            },
+            ColumnData::Str(items) => Cell::String(items[row].clone()),
+        }
+    }
+}
+
+#[allow(dead_code)]
+impl Dataset {
+    /// Extract a single column in typed columnar layout (preserving `.` and `.a`..`.z`).
+    pub fn column_data(&self, col: usize) -> ColumnData {
+        let n = self.rows.len();
+        let is_str = matches!(
+            self.variables[col].storage_type,
+            VariableType::FixedString(_) | VariableType::LongString
+        );
+        if is_str {
+            let mut items = Vec::with_capacity(n);
+            for row in &self.rows {
+                match &row[col] {
+                    Cell::String(s) => items.push(s.clone()),
+                    Cell::Number(v) => items.push(format!("{v}")),
+                    Cell::Missing | Cell::ExtendedMissing(_) => items.push(String::new()),
+                }
+            }
+            ColumnData::Str(items)
+        } else {
+            let mut values = Vec::with_capacity(n);
+            let mut missing = Vec::with_capacity(n);
+            for row in &self.rows {
+                match &row[col] {
+                    Cell::Number(v) => {
+                        values.push(*v);
+                        missing.push(None);
+                    }
+                    Cell::Missing => {
+                        values.push(0.0);
+                        missing.push(Some(MissingValue::System));
+                    }
+                    Cell::ExtendedMissing(ext) => {
+                        values.push(0.0);
+                        missing.push(Some(*ext));
+                    }
+                    Cell::String(_) => {
+                        values.push(0.0);
+                        missing.push(Some(MissingValue::System));
+                    }
+                }
+            }
+            ColumnData::Numeric { values, missing }
+        }
+    }
+
+    /// Convert all columns into typed columnar vectors.
+    pub fn to_columns(&self) -> Vec<ColumnData> {
+        (0..self.variables.len())
+            .map(|c| self.column_data(c))
+            .collect()
+    }
+
+    /// Reconstruct row storage from typed columns.
+    pub fn apply_columns(&mut self, columns: &[ColumnData]) -> Result<(), String> {
+        if columns.len() != self.variables.len() {
+            return Err("column count mismatch".to_string());
+        }
+        let n = columns.first().map_or(0, ColumnData::len);
+        let mut rows = Vec::with_capacity(n);
+        for r in 0..n {
+            let mut row = Vec::with_capacity(columns.len());
+            for col in columns {
+                row.push(col.get_cell(r));
+            }
+            rows.push(row);
+        }
+        self.rows = rows;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columnar_round_trip_preserves_numbers_strings_and_extended_missings() {
+        let mut ds = Dataset {
+            release: Release::V118,
+            byte_order: ByteOrder::LittleEndian,
+            dataset_label: String::new(),
+            timestamp: None,
+            variables: vec![
+                VariableMeta {
+                    name: "x".to_string(),
+                    storage_type: VariableType::Double,
+                    format: "%10.0g".to_string(),
+                    label: String::new(),
+                    value_label: String::new(),
+                },
+                VariableMeta {
+                    name: "s".to_string(),
+                    storage_type: VariableType::FixedString(8),
+                    format: "%8s".to_string(),
+                    label: String::new(),
+                    value_label: String::new(),
+                },
+            ],
+            rows: vec![
+                vec![Cell::Number(42.5), Cell::String("alpha".to_string())],
+                vec![Cell::Missing, Cell::String(String::new())],
+                vec![
+                    Cell::ExtendedMissing(MissingValue::A),
+                    Cell::String("beta".to_string()),
+                ],
+                vec![
+                    Cell::ExtendedMissing(MissingValue::Z),
+                    Cell::String("gamma".to_string()),
+                ],
+            ],
+            value_labels: Vec::new(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+        };
+        let orig_rows = ds.rows.clone();
+        let cols = ds.to_columns();
+        assert_eq!(cols.len(), 2);
+        ds.rows.clear();
+        ds.apply_columns(&cols).unwrap();
+        assert_eq!(ds.rows, orig_rows);
+    }
+}

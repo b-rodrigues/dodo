@@ -9,6 +9,7 @@ use dta::stata::dta::variable_type::VariableType;
 
 use crate::dataset::{compare_cells, default_format, Cell, Dataset, VariableMeta};
 use crate::expression::{evaluate, EvalEnv};
+use crate::lexer::prepare_lines;
 use crate::regression::{
     compute_lincom, compute_wald_test, fit_areg, fit_binary_mle, fit_ols, FittedRegression,
     ModelKind, VceMode, WeightKind, WeightSpec,
@@ -46,6 +47,9 @@ pub struct RunOptions {
     pub quiet: bool,
     pub stata_version: StataVersion,
     pub allow_gui_noop: bool,
+    pub sandbox: bool,
+    pub max_obs: usize,
+    pub max_loop_iters: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -249,7 +253,7 @@ impl Interpreter {
                     }
                 }
                 Stmt::While { condition, body } => {
-                    const MAX_WHILE_ITERS: usize = 1_000_000;
+                    let max_iters = self.options.max_loop_iters;
                     let mut iters = 0usize;
                     loop {
                         let expanded = self.expand_macros(condition);
@@ -258,8 +262,8 @@ impl Interpreter {
                             break;
                         }
                         iters += 1;
-                        if iters > MAX_WHILE_ITERS {
-                            return Err(format!("while loop iteration limit ({MAX_WHILE_ITERS}) exceeded"));
+                        if iters > max_iters {
+                            return Err(format!("while loop iteration limit ({max_iters}) exceeded"));
                         }
                         let flow = self.exec_block(body)?;
                         match flow {
@@ -513,7 +517,7 @@ impl Interpreter {
                     return Ok(Flow::Normal);
                 }
                 let raw = strip_quotes(rest.trim());
-                let target = self.resolve_path(raw);
+                let target = self.resolve_path(raw)?;
                 if target.is_dir() {
                     self.cwd = target;
                     Ok(Flow::Normal)
@@ -538,7 +542,7 @@ impl Interpreter {
                 if self.dataset.is_some() && !clear {
                     return Err("data already in memory; specify , clear".to_string());
                 }
-                let mut path = self.resolve_path(raw_path);
+                let mut path = self.resolve_path(raw_path)?;
                 if path.extension().is_none() {
                     path.set_extension("dta");
                 }
@@ -563,7 +567,7 @@ impl Interpreter {
                         return Err(format!("save option is not implemented: {option}"));
                     }
                 }
-                let mut path = self.resolve_path(raw_path);
+                let mut path = self.resolve_path(raw_path)?;
                 if path.extension().is_none() {
                     path.set_extension("dta");
                 }
@@ -583,6 +587,9 @@ impl Interpreter {
                 if let Err(error) = dataset.to_dta(&temp_path) {
                     let _ = fs::remove_file(&temp_path);
                     return Err(error);
+                }
+                if let Ok(file) = fs::File::open(&temp_path) {
+                    let _ = file.sync_all();
                 }
                 if let Err(error) = fs::rename(&temp_path, &path) {
                     let _ = fs::remove_file(&temp_path);
@@ -698,7 +705,7 @@ impl Interpreter {
                 if raw.is_empty() {
                     return Err("mkdir requires a directory name".to_string());
                 }
-                let path = self.resolve_path(raw);
+                let path = self.resolve_path(raw)?;
                 fs::create_dir(&path)
                     .map_err(|err| format!("could not create directory {}: {err}", path.display()))?;
                 Ok(Flow::Normal)
@@ -708,7 +715,7 @@ impl Interpreter {
                 if raw.is_empty() {
                     return Err("erase requires a filename".to_string());
                 }
-                let path = self.resolve_path(raw);
+                let path = self.resolve_path(raw)?;
                 fs::remove_file(&path).map_err(|err| format!("file not found: {}: {err}", path.display()))?;
                 Ok(Flow::Normal)
             }
@@ -808,9 +815,17 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "tempfile" => {
+                let base_tmp = if self.options.sandbox {
+                    let dir = self.options.workdir.join(".dodo-tmp");
+                    fs::create_dir_all(&dir)
+                        .map_err(|err| format!("could not create sandbox temp dir: {err}"))?;
+                    dir
+                } else {
+                    std::env::temp_dir()
+                };
                 for name in split_names(rest) {
                     self.temp_counter += 1;
-                    let path = std::env::temp_dir().join(format!(
+                    let path = base_tmp.join(format!(
                         "dodo-tmp-{}-{}.dta",
                         std::process::id(),
                         self.temp_counter
@@ -922,7 +937,7 @@ impl Interpreter {
                 if raw.is_empty() {
                     return Err(format!("{command} requires a filename"));
                 }
-                let path = self.resolve_path(raw);
+                let path = self.resolve_path(raw)?;
                 if command == "run" {
                     if self.depth >= MAX_NESTING_DEPTH {
                         return Err(format!(
@@ -937,6 +952,9 @@ impl Interpreter {
                         quiet,
                         stata_version: self.options.stata_version,
                         allow_gui_noop: self.options.allow_gui_noop,
+                        sandbox: self.options.sandbox,
+                        max_obs: self.options.max_obs,
+                        max_loop_iters: self.options.max_loop_iters,
                     });
                     child.depth = self.depth + 1;
                     child.dataset = self.dataset.take();
@@ -2320,6 +2338,12 @@ impl Interpreter {
             (extra_rows, orig_count)
         };
         let created = extra_rows.len();
+        if orig_count + created > self.options.max_obs {
+            return Err(format!(
+                "expand would exceed observation limit ({})",
+                self.options.max_obs
+            ));
+        }
         let dataset = self.dataset.as_mut().unwrap();
         if created > 0 {
             dataset.rows.extend(extra_rows);
@@ -3053,7 +3077,7 @@ impl Interpreter {
                 if self.open_logs.contains_key(&log_name) {
                     return Err(format!("log '{log_name}' already open"));
                 }
-                let path = self.resolve_path(raw);
+                let path = self.resolve_path(raw)?;
                 if path.exists() && !replace && !append {
                     return Err(format!("file already exists: {}", path.display()));
                 }
@@ -3093,7 +3117,7 @@ impl Interpreter {
                 if raw.is_empty() {
                     return Err("confirm file requires a filename".to_string());
                 }
-                let path = self.resolve_path(raw);
+                let path = self.resolve_path(raw)?;
                 if path.is_file() {
                     Ok(())
                 } else {
@@ -3104,7 +3128,7 @@ impl Interpreter {
                 let (second, after_second) = split_word(after_first);
                 if second.eq_ignore_ascii_case("file") {
                     let raw = strip_quotes(after_second.trim());
-                    let path = self.resolve_path(raw);
+                    let path = self.resolve_path(raw)?;
                     if path.exists() {
                         Err(format!("file already exists: {}", path.display()))
                     } else {
@@ -3193,16 +3217,14 @@ impl Interpreter {
             }
         }
 
-        let using_paths: Vec<PathBuf> = file_tokens
-            .iter()
-            .map(|raw| {
-                let mut p = self.resolve_path(raw);
-                if p.extension().is_none() {
-                    p.set_extension("dta");
-                }
-                p
-            })
-            .collect();
+        let mut using_paths: Vec<PathBuf> = Vec::with_capacity(file_tokens.len());
+        for raw in &file_tokens {
+            let mut p = self.resolve_path(raw)?;
+            if p.extension().is_none() {
+                p.set_extension("dta");
+            }
+            using_paths.push(p);
+        }
 
         let master = self
             .dataset
@@ -3482,7 +3504,7 @@ impl Interpreter {
             return Err("merge option replace requires update".to_string());
         }
 
-        let mut using_path = self.resolve_path(raw_path);
+        let mut using_path = self.resolve_path(raw_path)?;
         if using_path.extension().is_none() {
             using_path.set_extension("dta");
         }
@@ -5409,7 +5431,7 @@ impl Interpreter {
         if raw_file.is_empty() {
             return Err("import delimited requires a filename".to_string());
         }
-        let path = self.resolve_path(raw_file);
+        let path = self.resolve_path(raw_file)?;
         let content = fs::read_to_string(&path)
             .map_err(|err| format!("file not found: {}: {err}", path.display()))?;
         let sep = delim.unwrap_or_else(|| {
@@ -5545,7 +5567,7 @@ impl Interpreter {
         if raw_file.is_empty() {
             return Err("export delimited requires a filename after 'using'".to_string());
         }
-        let path = self.resolve_path(raw_file);
+        let path = self.resolve_path(raw_file)?;
         if path.exists() && !replace {
             return Err(format!("file already exists: {} (specify , replace)", path.display()));
         }
@@ -6169,6 +6191,12 @@ impl Interpreter {
                 let target: usize = value
                     .parse()
                     .map_err(|_| format!("set obs requires a non-negative integer, got '{value}'"))?;
+                if target > self.options.max_obs {
+                    return Err(format!(
+                        "set obs {target} exceeds observation limit ({})",
+                        self.options.max_obs
+                    ));
+                }
                 let dataset = self.dataset.get_or_insert_with(|| Dataset {
                     release: Release::V118,
                     byte_order: ByteOrder::LittleEndian,
@@ -6364,13 +6392,30 @@ impl Interpreter {
         dataset.reorder_variables(&order)
     }
 
-    fn resolve_path(&self, raw: &str) -> PathBuf {
+    fn resolve_path(&self, raw: &str) -> Result<PathBuf, String> {
         let path = Path::new(raw);
-        if path.is_absolute() {
+        let candidate = if path.is_absolute() {
             path.to_path_buf()
         } else {
             self.cwd.join(path)
+        };
+        if !self.options.sandbox {
+            return Ok(candidate);
         }
+        let root = self
+            .options
+            .workdir
+            .canonicalize()
+            .unwrap_or_else(|_| self.options.workdir.clone());
+        let normalized = normalize_and_canonicalize(&candidate)?;
+        if !normalized.starts_with(&root) {
+            return Err(format!(
+                "sandbox violation: path '{}' escapes workdir '{}'",
+                raw,
+                root.display()
+            ));
+        }
+        Ok(normalized)
     }
 
     fn expand_macros(&self, text: &str) -> String {
@@ -6457,106 +6502,44 @@ impl Interpreter {
         }
         output
     }
-}fn prepare_lines(text: &str) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    let mut in_block_comment = false;
-    let mut star_comment_continuation = false;
-
-    for raw_line in text.lines() {
-        let (cleaned, continuation) = clean_physical_line(raw_line, &mut in_block_comment);
-        if star_comment_continuation {
-            star_comment_continuation = continuation;
-            current.clear();
-            continue;
-        }
-        if current.trim().is_empty() && cleaned.trim_start().starts_with('*') {
-            current.clear();
-            star_comment_continuation = continuation;
-            continue;
-        }
-
-        let trimmed = cleaned.trim_end();
-        current.push_str(trimmed);
-        if continuation {
-            current.push(' ');
-            continue;
-        }
-        let line = current.trim().to_string();
-        if !line.is_empty() {
-            lines.push(line);
-        }
-        current.clear();
-    }
-
-    if !star_comment_continuation {
-        let line = current.trim().to_string();
-        if !line.is_empty() {
-            lines.push(line);
-        }
-    }
-    lines
 }
 
-fn clean_physical_line(line: &str, in_block_comment: &mut bool) -> (String, bool) {
-    let chars: Vec<char> = line.chars().collect();
-    let mut output = String::with_capacity(line.len());
-    let mut in_string = false;
-    let mut index = 0usize;
-    while index < chars.len() {
-        let ch = chars[index];
-        if *in_block_comment {
-            if ch == '*' && chars.get(index + 1) == Some(&'/') {
-                *in_block_comment = false;
-                index += 2;
-            } else {
-                index += 1;
+fn normalize_and_canonicalize(path: &Path) -> Result<PathBuf, String> {
+    use std::path::Component;
+    let mut lex = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                lex.pop();
             }
-            continue;
+            other => lex.push(other.as_os_str()),
         }
-        if in_string {
-            output.push(ch);
-            if ch == '"' {
-                if chars.get(index + 1) == Some(&'"') {
-                    output.push('"');
-                    index += 2;
-                    continue;
-                }
-                in_string = false;
-            }
-            index += 1;
-            continue;
-        }
-        if ch == '"' {
-            in_string = true;
-            output.push(ch);
-            index += 1;
-            continue;
-        }
-        if ch == '/' && chars.get(index + 1) == Some(&'*') {
-            *in_block_comment = true;
-            index += 2;
-            continue;
-        }
-        if ch == '/' && chars.get(index + 1) == Some(&'/') {
-            let triple = chars.get(index + 2) == Some(&'/')
-                && chars[index + 3..].iter().all(|c| c.is_whitespace());
-            if triple {
-                return (output.trim_end().to_string(), true);
-            }
-            let previous_is_colon = index > 0 && chars[index - 1] == ':';
-            if previous_is_colon {
-                output.push('/');
-                output.push('/');
-                index += 2;
-                continue;
-            }
-            break;
-        }
-        output.push(ch);
-        index += 1;
     }
-    (output.trim_end().to_string(), false)
+    // Canonicalize the deepest existing ancestor to defeat symlink escapes.
+    let mut existing = lex.as_path();
+    let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            break;
+        };
+        tail.push(name);
+        let Some(parent) = existing.parent() else {
+            break;
+        };
+        existing = parent;
+    }
+    let mut resolved = if existing.exists() {
+        existing
+            .canonicalize()
+            .map_err(|err| format!("{}: {err}", existing.display()))?
+    } else {
+        lex.clone()
+    };
+    for part in tail.into_iter().rev() {
+        resolved.push(part);
+    }
+    Ok(resolved)
 }
 
 fn parse_statements(
@@ -8906,6 +8889,9 @@ global ok yes
             quiet: true,
             stata_version: StataVersion::V19,
             allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 10_000_000,
+            max_loop_iters: 1_000_000,
         });
         let error = interpreter
             .run_file(&target.join("rec.do"))
@@ -8946,6 +8932,9 @@ global ok yes
             quiet: true,
             stata_version: StataVersion::V19,
             allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 10_000_000,
+            max_loop_iters: 1_000_000,
         });
         interpreter
             .run_file(&target.join("code/02_cleaning_missings.do"))
@@ -8990,6 +8979,9 @@ global ok yes
             quiet: true,
             stata_version: StataVersion::V19,
             allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 10_000_000,
+            max_loop_iters: 1_000_000,
         });
         interpreter.dataset = Some(dataset);
         interpreter

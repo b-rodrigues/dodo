@@ -1,0 +1,319 @@
+//! Unified Stata source lexer and logical statement splitter.
+//!
+//! Handles:
+//! - `*` full-line comments (including `* comment ///` continuations)
+//! - `//` end-of-line comments (preserving `http://` / `https://` and strings)
+//! - `/* ... */` multi-line block comments (preserving strings)
+//! - `///` line continuations
+//! - Double-quoted strings `"..."` and nested compound double quotes `` `"..."' ``
+//! - `#delimit ;` and `#delimit cr` statement delimiters
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Delimiter {
+    Cr,
+    Semicolon,
+}
+
+/// Preprocess Stata do-file source into logical statements (comments stripped,
+/// continuations joined, `#delimit ;` / `#delimit cr` honored).
+pub fn prepare_lines(text: &str) -> Vec<String> {
+    let mut statements = Vec::new();
+    let mut current = String::new();
+    let mut in_block_comment = false;
+    let mut star_comment_continuation = false;
+    let mut delimiter = Delimiter::Cr;
+
+    for raw_line in text.lines() {
+        let raw_line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        let trimmed_raw = raw_line.trim();
+
+        // Check for #delimit directive when not inside a block comment.
+        if !in_block_comment && !star_comment_continuation {
+            if let Some(new_delim) = parse_delimit_directive(trimmed_raw) {
+                let pending = current.trim().to_string();
+                if !pending.is_empty() {
+                    statements.push(pending);
+                }
+                current.clear();
+                delimiter = new_delim;
+                continue;
+            }
+        }
+
+        let (cleaned, continuation) = clean_physical_line(raw_line, &mut in_block_comment);
+        if star_comment_continuation {
+            star_comment_continuation = continuation;
+            current.clear();
+            continue;
+        }
+        if current.trim().is_empty() && cleaned.trim_start().starts_with('*') {
+            current.clear();
+            star_comment_continuation = continuation;
+            continue;
+        }
+
+        let trimmed = cleaned.trim_end();
+        match delimiter {
+            Delimiter::Cr => {
+                if current.is_empty() {
+                    current.push_str(trimmed);
+                } else {
+                    current.push_str(trimmed.trim_start());
+                }
+                if continuation {
+                    if !current.ends_with(' ') {
+                        current.push(' ');
+                    }
+                    continue;
+                }
+                let line = current.trim().to_string();
+                if !line.is_empty() {
+                    statements.push(line);
+                }
+                current.clear();
+            }
+            Delimiter::Semicolon => {
+                let piece = trimmed.trim_start();
+                if !piece.is_empty() {
+                    if !current.is_empty() && !current.ends_with(' ') {
+                        current.push(' ');
+                    }
+                    current.push_str(piece);
+                }
+                // Split completed semicolon-terminated statements outside quotes.
+                let (completed, remainder) = split_semicolon_statements(&current);
+                for stmt in completed {
+                    let s = stmt.trim().to_string();
+                    if !s.is_empty() {
+                        statements.push(s);
+                    }
+                }
+                current = remainder;
+            }
+        }
+    }
+
+    if !star_comment_continuation {
+        let line = current.trim().to_string();
+        if !line.is_empty() {
+            statements.push(line);
+        }
+    }
+    statements
+}
+
+fn parse_delimit_directive(trimmed: &str) -> Option<Delimiter> {
+    let rest = trimmed
+        .strip_prefix("#delimit")
+        .or_else(|| trimmed.strip_prefix("#d"))
+        .or_else(|| trimmed.strip_prefix("#DELIMIT"))?;
+    // Ensure "#d" is followed by whitespace or nothing (not "#define").
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let arg = rest.split_whitespace().next()?;
+    if arg == ";" {
+        Some(Delimiter::Semicolon)
+    } else if arg.eq_ignore_ascii_case("cr") {
+        Some(Delimiter::Cr)
+    } else {
+        None
+    }
+}
+
+fn clean_physical_line(line: &str, in_block_comment: &mut bool) -> (String, bool) {
+    let chars: Vec<char> = line.chars().collect();
+    let mut output = String::with_capacity(line.len());
+    let mut in_string = false;
+    let mut compound_depth = 0usize;
+    let mut index = 0usize;
+
+    while index < chars.len() {
+        let ch = chars[index];
+        if *in_block_comment {
+            if ch == '*' && chars.get(index + 1) == Some(&'/') {
+                *in_block_comment = false;
+                index += 2;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if compound_depth > 0 {
+            if ch == '`' && chars.get(index + 1) == Some(&'"') {
+                compound_depth += 1;
+                output.push('`');
+                output.push('"');
+                index += 2;
+                continue;
+            }
+            if ch == '"' && chars.get(index + 1) == Some(&'\'') {
+                compound_depth -= 1;
+                output.push('"');
+                output.push('\'');
+                index += 2;
+                continue;
+            }
+            output.push(ch);
+            index += 1;
+            continue;
+        }
+        if in_string {
+            output.push(ch);
+            if ch == '"' {
+                if chars.get(index + 1) == Some(&'"') {
+                    output.push('"');
+                    index += 2;
+                    continue;
+                }
+                in_string = false;
+            }
+            index += 1;
+            continue;
+        }
+        if ch == '`' && chars.get(index + 1) == Some(&'"') {
+            compound_depth = 1;
+            output.push('`');
+            output.push('"');
+            index += 2;
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            output.push(ch);
+            index += 1;
+            continue;
+        }
+        if ch == '/' && chars.get(index + 1) == Some(&'*') {
+            *in_block_comment = true;
+            index += 2;
+            continue;
+        }
+        if ch == '/' && chars.get(index + 1) == Some(&'/') {
+            let triple = chars.get(index + 2) == Some(&'/')
+                && chars[index + 3..].iter().all(|c| c.is_whitespace());
+            if triple {
+                return (output.trim_end().to_string(), true);
+            }
+            // Also handle `/// comment text` continuation (Stata treats any `///` as line continuation).
+            if chars.get(index + 2) == Some(&'/')
+                && (index == 0 || chars[index - 1].is_whitespace())
+            {
+                return (output.trim_end().to_string(), true);
+            }
+            let previous_is_colon = index > 0 && chars[index - 1] == ':';
+            if previous_is_colon {
+                output.push('/');
+                output.push('/');
+                index += 2;
+                continue;
+            }
+            break;
+        }
+        output.push(ch);
+        index += 1;
+    }
+
+    (output, false)
+}
+
+fn split_semicolon_statements(buffer: &str) -> (Vec<String>, String) {
+    let chars: Vec<char> = buffer.chars().collect();
+    let mut completed = Vec::new();
+    let mut current = String::new();
+    let mut in_string = false;
+    let mut compound_depth = 0usize;
+    let mut i = 0usize;
+
+    while i < chars.len() {
+        let ch = chars[i];
+        if compound_depth > 0 {
+            if ch == '`' && chars.get(i + 1) == Some(&'"') {
+                compound_depth += 1;
+                current.push('`');
+                current.push('"');
+                i += 2;
+                continue;
+            }
+            if ch == '"' && chars.get(i + 1) == Some(&'\'') {
+                compound_depth -= 1;
+                current.push('"');
+                current.push('\'');
+                i += 2;
+                continue;
+            }
+            current.push(ch);
+            i += 1;
+            continue;
+        }
+        if in_string {
+            current.push(ch);
+            if ch == '"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '`' && chars.get(i + 1) == Some(&'"') {
+            compound_depth = 1;
+            current.push('`');
+            current.push('"');
+            i += 2;
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            current.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch == ';' {
+            completed.push(std::mem::take(&mut current));
+            i += 1;
+            continue;
+        }
+        current.push(ch);
+        i += 1;
+    }
+    (completed, current)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handles_delimit_semicolon_and_cr() {
+        let src = r#"
+#delimit ;
+gen x =
+    1 + 2;
+gen y = "a;b;c";
+#delimit cr
+gen z = 3
+"#;
+        let lines = prepare_lines(src);
+        assert_eq!(lines, vec!["gen x = 1 + 2", "gen y = \"a;b;c\"", "gen z = 3"]);
+    }
+
+    #[test]
+    fn preserves_compound_double_quotes_with_comments_and_semicolons() {
+        let src = r#"
+#delimit ;
+local msg `"say "hello; // not comment /* nope */""';
+#delimit cr
+"#;
+        let lines = prepare_lines(src);
+        assert_eq!(
+            lines,
+            vec![r#"local msg `"say "hello; // not comment /* nope */""'"#]
+        );
+    }
+
+    #[test]
+    fn handles_triple_slash_continuation_with_trailing_comment() {
+        let src = "gen x = 1 /// add one\n  + 2\n";
+        let lines = prepare_lines(src);
+        assert_eq!(lines, vec!["gen x = 1 + 2"]);
+    }
+}

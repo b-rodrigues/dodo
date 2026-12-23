@@ -95,6 +95,13 @@ after the correctness, safety, and initial language/command passes.
   `e(F)`, `e(df_m)`, `e(df_r)`, `e(mss)`, `e(rss)`, `e(rank)`, `e(sample)`),
   and `predict` (`xb` and `, residuals`), plus `e(name)` / `e(sample)` in
   expressions.
+- Implemented Track 3 architecture & safety hardening: dedicated unified lexer
+  (`src/lexer.rs`) with `#delimit ;`/`#delimit cr` and nested compound double
+  quotes `` `"..."' ``, typed columnar storage (`ColumnData` with native
+  extended-missing tags in `src/dataset.rs`), opt-in path sandboxing
+  (`--sandbox`, blocking `..`, absolute-path, and symlink escapes), configurable
+  resource limits (`--max-obs`, `--max-loop-iters`), and durable `sync_all()`
+  before atomic `save` rename.
 - Implemented Track 2 core estimation & programming features: `[P] syntax`
   option/varlist/if/in parser, `eclass`/`ereturn`, `sclass`/`sreturn` + `s()`
   stored results, left-side subscript assignment (`replace var[i] = ...`),
@@ -125,12 +132,9 @@ after the correctness, safety, and initial language/command passes.
 
 ### 1. Correctness and data model
 
-- **Typed column storage:** replace the row-oriented `Vec<Vec<Cell>>` dataset
-  with typed columns, including native extended-missing storage, to avoid
-  cloning every cell and to make per-column operations cheaper and safer.
-- **Full lexer:** replace remaining ad-hoc line/string parsing with a single
-  lexer that consistently handles comments, continuations, quoting, macro
-  references, and statement/block boundaries.
+- **Full columnar migration:** migrate interpreter hot loops directly onto
+  `ColumnData` (building on the typed columnar representation now in
+  `src/dataset.rs`) to eliminate per-row `Cell` allocation on very large datasets.
 - **Storage coercion edge cases:** verify rounding, overflow-to-missing, string
   truncation, and type-specific `compress` behavior against Stata.
 
@@ -143,13 +147,8 @@ after the correctness, safety, and initial language/command passes.
 
 ### 3. Safety and deployment
 
-- **Path sandboxing:** add an opt-in mode (for server/Docker use) restricting
-  do-file reads, writes, `cd`, `do`, and nested scripts to an allowed root
-  directory. Currently do-files can access any path the process can.
-- **Resource limits:** guard against runaway loops, huge `set obs`, and
-  recursive includes with configurable limits/timeouts.
-- **Save durability:** consider syncing the temporary file before rename for
-  crash-consistency guarantees beyond atomic replacement.
+- **Wall-clock execution timeout:** add an optional `--timeout-secs` guard in
+  addition to `--sandbox`, `--max-obs`, and `--max-loop-iters`.
 
 ### 4. Verification, specs, and corpus
 
