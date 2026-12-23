@@ -237,8 +237,8 @@ Stata 19 workflows end-to-end. The repository currently provides:
   `stset`/`stcox` (Breslow & Efron ties), `mixed`/`xtmixed` (ML & REML),
   `margins` (`dydx` & predictive margins with delta-method SEs), `predict`,
   `lincom`, `test`, `nlcom`, `testnl`, `estat hettest`, `hausman`, `estimates`,
-  `bootstrap`, `bsample`, `simulate`, `statsby`, `rolling`, `clogit`, `xtlogit`, `xtpoisson`, `newey`, `prais`, `sureg`, `zip`, `zinb`, `truncreg`, `sts test`, `estat` (`hettest`/`vif`/`dwatson`/`bgodfrey`), `loneway`, `oneway`, `power twomeans`
-  (unclustered & clustered), `ttest`, `prtest`, `sdtest`, `sktest`, `swilk`, `sfrancia`, `ksmirnov`, `ranksum`, `signrank`, `kwallis`,
+  `bootstrap`, `bsample`, `simulate`, `statsby`, `rolling`, `clogit`, `cloglog`, `xtlogit`, `xtpoisson`, `newey`, `prais`, `sureg`, `mvreg`, `zip`, `zinb`, `truncreg`, `sts test`, `estat` (`hettest`/`vif`/`dwatson`/`bgodfrey`), `loneway`, `oneway`, `power twomeans`
+  (unclustered & clustered), `ttest`, `prtest`, `sdtest`, `robvar`, `sktest`, `swilk`, `sfrancia`, `ksmirnov`, `ranksum`, `signrank`, `kwallis`,
   `correlate`/`pwcorr`, `spearman`, `ktau`, `summarize` (with `detail`), `_pctile`, `tabulate`,
   and `tabstat`.
 - **Multiple Imputation (`[MI]`):** `mi set` (`wide`/`mlong`/`flong`), `mi register`,
@@ -266,7 +266,8 @@ Stata 19 workflows end-to-end. The repository currently provides:
   `newey` on `idle2.dta`, `xtlogit, fe` on `union.dta`, `xtpoisson` (`fe`/`re`) on `ships.dta`,
   `prais` on `idle.dta`, `sureg` on `auto.dta`, `sts test` on `stan3.dta`,
   `estat dwatson`/`bgodfrey` on `qsales.dta`, `spearman`/`sdtest`/`sktest`/`swilk`/`sfrancia` on `auto.dta`,
-  `zip`/`zinb` on `fish.dta`, `truncreg` on `laborsub.dta`, and `ksmirnov` on `ksxmpl.dta`).
+  `zip`/`zinb` on `fish.dta`, `truncreg` on `laborsub.dta`, `ksmirnov` on `ksxmpl.dta`,
+  `cloglog`/`mvreg` on `auto.dta`, and `robvar` on `stay.dta`).
 
 See [docs/implemented.md](docs/implemented.md) for the full command inventory and
 [docs/roadmap.md](docs/roadmap.md) for remaining work.

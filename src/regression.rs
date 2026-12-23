@@ -16,6 +16,7 @@ pub enum ModelKind {
     Areg,
     Logit,
     Probit,
+    Cloglog,
     Poisson,
     Nbreg,
     Tobit,
@@ -181,6 +182,7 @@ impl FittedRegression {
         match self.kind {
             ModelKind::Logit | ModelKind::Clogit => Some(logistic(eta)),
             ModelKind::Probit => Some(normal_cdf(eta)),
+            ModelKind::Cloglog => Some(1.0 - (-eta.clamp(-30.0, 10.0).exp()).exp()),
             ModelKind::Poisson | ModelKind::Nbreg | ModelKind::Stcox => Some(eta.exp()),
             ModelKind::Ologit => {
                 let p_x = self.terms.len();
@@ -324,6 +326,7 @@ impl FittedRegression {
             }
             ModelKind::Logit
             | ModelKind::Probit
+            | ModelKind::Cloglog
             | ModelKind::Poisson
             | ModelKind::Nbreg
             | ModelKind::Tobit
@@ -337,6 +340,7 @@ impl FittedRegression {
                 let cmd = match self.kind {
                     ModelKind::Logit => "logit",
                     ModelKind::Probit => "probit",
+                    ModelKind::Cloglog => "cloglog",
                     ModelKind::Poisson => "poisson",
                     ModelKind::Nbreg => "nbreg",
                     ModelKind::Tobit => "tobit",
@@ -1133,6 +1137,7 @@ pub fn fit_binary_mle(
             beta_sub[cons_pos] = match kind {
                 ModelKind::Logit => (p_bar / (1.0 - p_bar)).ln(),
                 ModelKind::Probit => normal_inv_cdf(p_bar),
+                ModelKind::Cloglog => (-(1.0 - p_bar).ln()).ln(),
                 _ => 0.0,
             };
         }
@@ -1148,6 +1153,7 @@ pub fn fit_binary_mle(
             let pr = match kind {
                 ModelKind::Logit => logistic(eta),
                 ModelKind::Probit => normal_cdf(eta),
+                ModelKind::Cloglog => 1.0 - (-eta.clamp(-30.0, 10.0).exp()).exp(),
                 _ => 0.5,
             }
             .clamp(1e-15, 1.0 - 1e-15);
@@ -1179,6 +1185,18 @@ pub fn fit_binary_mle(
                     let phi = normal_pdf(eta);
                     let denom = (pr * (1.0 - pr)).max(1e-15);
                     ((y[i] - pr) * phi / denom, (phi * phi) / denom)
+                }
+                ModelKind::Cloglog => {
+                    let e = eta.clamp(-30.0, 10.0).exp();
+                    let om = (-e).exp();
+                    let pr = (1.0 - om).clamp(1e-15, 1.0 - 1e-15);
+                    if y[i] > 0.5 {
+                        let s = e * om / pr;
+                        let w = (e * om * (e - pr) / (pr * pr)).max(1e-12);
+                        (s, w)
+                    } else {
+                        (-e, e.max(1e-12))
+                    }
                 }
                 _ => (0.0, 1.0),
             };
@@ -1244,6 +1262,18 @@ pub fn fit_binary_mle(
                 let phi = normal_pdf(eta);
                 let denom = (pr * (1.0 - pr)).max(1e-15);
                 ((y[i] - pr) * phi / denom, (phi * phi) / denom)
+            }
+            ModelKind::Cloglog => {
+                let e = eta.clamp(-30.0, 10.0).exp();
+                let om = (-e).exp();
+                let pr = (1.0 - om).clamp(1e-15, 1.0 - 1e-15);
+                if y[i] > 0.5 {
+                    let s = e * om / pr;
+                    let w = (e * om * (e - pr) / (pr * pr)).max(1e-12);
+                    (s, w)
+                } else {
+                    (-e, e.max(1e-12))
+                }
             }
             _ => (0.0, 1.0),
         };

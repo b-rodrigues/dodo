@@ -1095,6 +1095,10 @@ impl Interpreter {
                 self.exec_sureg(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "mvreg" => {
+                self.exec_mvreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "sts" => {
                 self.exec_sts(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -1144,6 +1148,10 @@ impl Interpreter {
             }
             "probit" => {
                 self.exec_binary_mle(rest, quiet, ModelKind::Probit)?;
+                Ok(Flow::Normal)
+            }
+            "cloglog" => {
+                self.exec_binary_mle(rest, quiet, ModelKind::Cloglog)?;
                 Ok(Flow::Normal)
             }
             "poisson" | "pois" => {
@@ -1240,6 +1248,10 @@ impl Interpreter {
             }
             "sdtest" => {
                 self.exec_sdtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "robvar" => {
+                self.exec_robvar(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "sktest" => {
@@ -10564,6 +10576,204 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_mvreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (spec_str, qualifiers) = split_qualifiers(main)?;
+        let Some(eq_pos) = find_top_level_char(&spec_str, '=') else {
+            return Err("mvreg requires 'depvars = indepvars'".to_string());
+        };
+        let deps = spec_str[..eq_pos].trim();
+        let rhs = spec_str[eq_pos + 1..].trim();
+        let mut noconstant = false;
+        let mut corr = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+                noconstant = true;
+            } else if opt.eq_ignore_ascii_case("corr") {
+                corr = true;
+            } else if opt.eq_ignore_ascii_case("notable")
+                || opt.eq_ignore_ascii_case("noheader")
+                || parse_paren_option(&opt, &["level", "l"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("mvreg option is not implemented: {opt}"));
+            }
+        }
+        let eq_part = if noconstant {
+            format!("({deps} = {rhs}, noconstant)")
+        } else {
+            format!("({deps} = {rhs})")
+        };
+        let mut qual_str = String::new();
+        if let Some(ref cond) = qualifiers.condition {
+            qual_str.push_str(&format!(" if {cond}"));
+        }
+        if let Some(ref in_r) = qualifiers.in_range {
+            qual_str.push_str(&format!(" in {in_r}"));
+        }
+        let corr_opt = if corr { " corr" } else { "" };
+        let sureg_cmd = format!("{eq_part}{qual_str}, small dfk{corr_opt}");
+        self.exec_sureg(&sureg_cmd, quiet)?;
+        self.e_results
+            .insert("cmd".to_string(), Cell::String("mvreg".to_string()));
+        if let Some(ref mut reg) = self.last_regression {
+            reg.extra_e
+                .insert("cmd".to_string(), Cell::String("mvreg".to_string()));
+        }
+        Ok(())
+    }
+
+    fn exec_robvar(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut by_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_var = Some(inner.trim().to_string());
+            } else {
+                return Err(format!("robvar option is not implemented: {opt}"));
+            }
+        }
+        let gvar = by_var.ok_or_else(|| "robvar requires by(groupvar)".to_string())?;
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let vname = var_str.trim();
+
+        let groups: Vec<Vec<f64>> = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let vc = ds.column_index(vname)?;
+            let gc = ds.column_index(&gvar)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut gmap: HashMap<String, Vec<f64>> = HashMap::new();
+            let mut gkeys: Vec<String> = Vec::new();
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                if let Some(xv) = row[vc].as_number() {
+                    if !row[gc].is_missing() {
+                        let k = match &row[gc] {
+                            Cell::Number(v) => format!("{v:020.6}"),
+                            Cell::String(s) => s.clone(),
+                            _ => continue,
+                        };
+                        if !gmap.contains_key(&k) {
+                            gkeys.push(k.clone());
+                        }
+                        gmap.entry(k).or_default().push(xv);
+                    }
+                }
+            }
+            gkeys.sort();
+            gkeys
+                .into_iter()
+                .filter_map(|k| gmap.remove(&k))
+                .filter(|g| !g.is_empty())
+                .collect()
+        };
+
+        let k = groups.len();
+        let n: usize = groups.iter().map(Vec::len).sum();
+        if k < 2 || n <= k {
+            return Err("robvar requires at least 2 groups and N > k observations".to_string());
+        }
+
+        let anova_f = |z_groups: &[Vec<f64>]| -> f64 {
+            let mut all_sum = 0.0;
+            let mut all_n = 0usize;
+            for g in z_groups {
+                all_sum += g.iter().sum::<f64>();
+                all_n += g.len();
+            }
+            let grand_mean = all_sum / (all_n as f64);
+            let mut ss_between = 0.0;
+            let mut ss_within = 0.0;
+            for g in z_groups {
+                let gm = g.iter().sum::<f64>() / (g.len() as f64);
+                ss_between += (g.len() as f64) * (gm - grand_mean).powi(2);
+                ss_within += g.iter().map(|&z| (z - gm).powi(2)).sum::<f64>();
+            }
+            let df1 = (z_groups.len() - 1) as f64;
+            let df2 = (all_n - z_groups.len()) as f64;
+            if ss_within > 0.0 {
+                (ss_between / df1) / (ss_within / df2)
+            } else {
+                0.0
+            }
+        };
+
+        let mut z0_groups: Vec<Vec<f64>> = Vec::with_capacity(k);
+        let mut z50_groups: Vec<Vec<f64>> = Vec::with_capacity(k);
+        let mut z10_groups: Vec<Vec<f64>> = Vec::with_capacity(k);
+
+        for g in &groups {
+            let mut sorted = g.clone();
+            sorted.sort_by(|a, b| a.total_cmp(b));
+            let gn = sorted.len();
+            let mean = sorted.iter().sum::<f64>() / (gn as f64);
+            let median = if gn % 2 == 1 {
+                sorted[gn / 2]
+            } else {
+                0.5 * (sorted[gn / 2 - 1] + sorted[gn / 2])
+            };
+            let stata_pctile = |s: &[f64], p: f64| -> f64 {
+                let n_f = s.len() as f64;
+                let h = p * n_f;
+                let k = h.floor() as usize;
+                if (h - (k as f64)).abs() < 1e-12 && k >= 1 && k < s.len() {
+                    0.5 * (s[k - 1] + s[k])
+                } else {
+                    s[k.min(s.len() - 1)]
+                }
+            };
+            let q10 = stata_pctile(&sorted, 0.10);
+            let q90 = stata_pctile(&sorted, 0.90);
+            let kept: Vec<f64> = sorted
+                .iter()
+                .copied()
+                .filter(|&v| v >= q10 && v <= q90)
+                .collect();
+            let mean10 = if kept.is_empty() {
+                mean
+            } else {
+                kept.iter().sum::<f64>() / (kept.len() as f64)
+            };
+
+            z0_groups.push(g.iter().map(|&x| (x - mean).abs()).collect());
+            z50_groups.push(g.iter().map(|&x| (x - median).abs()).collect());
+            z10_groups.push(g.iter().map(|&x| (x - mean10).abs()).collect());
+        }
+
+        let df1 = (k - 1) as f64;
+        let df2 = (n - k) as f64;
+        let w0 = anova_f(&z0_groups);
+        let p_w0 = f_sf(w0, df1, df2);
+        let w50 = anova_f(&z50_groups);
+        let p_w50 = f_sf(w50, df1, df2);
+        let w10 = anova_f(&z10_groups);
+        let p_w10 = f_sf(w10, df1, df2);
+
+        self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(n as f64));
+        self.r_results.insert("df_1".to_string(), Cell::Number(df1));
+        self.r_results.insert("df_2".to_string(), Cell::Number(df2));
+        self.r_results.insert("w0".to_string(), Cell::Number(w0));
+        self.r_results.insert("p_w0".to_string(), Cell::Number(p_w0));
+        self.r_results.insert("w50".to_string(), Cell::Number(w50));
+        self.r_results.insert("p_w50".to_string(), Cell::Number(p_w50));
+        self.r_results.insert("w10".to_string(), Cell::Number(w10));
+        self.r_results.insert("p_w10".to_string(), Cell::Number(p_w10));
+
+        if !quiet {
+            println!("W0  = {w0:.8}   df({df1:.0}, {df2:.0})   Pr > F = {p_w0:.8}");
+            println!("W50 = {w50:.8}   df({df1:.0}, {df2:.0})   Pr > F = {p_w50:.8}");
+            println!("W10 = {w10:.8}   df({df1:.0}, {df2:.0})   Pr > F = {p_w10:.8}");
+        }
+        Ok(())
+    }
+
     fn exec_hausman(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, _options) = split_comma(rest);
         let names = split_names(main.trim());
@@ -15431,6 +15641,7 @@ impl Interpreter {
         let effective_mode = mode.unwrap_or(match fitted.kind {
             ModelKind::Logit
             | ModelKind::Probit
+            | ModelKind::Cloglog
             | ModelKind::Poisson
             | ModelKind::Nbreg
             | ModelKind::Stcox
