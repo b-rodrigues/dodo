@@ -97,6 +97,10 @@ enum Stmt {
         quiet: Option<bool>,
         body: Vec<Stmt>,
     },
+    Input {
+        header: String,
+        data_lines: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -168,6 +172,7 @@ pub struct Interpreter {
     held_estimates: HashMap<String, Option<FittedRegression>>,
     postfiles: HashMap<String, PostFileHandle>,
     panel_var: Option<String>,
+    time_var: Option<String>,
     default_type: VariableType,
     temp_counter: usize,
     temp_files: Vec<PathBuf>,
@@ -231,6 +236,7 @@ impl Interpreter {
             held_estimates: HashMap::new(),
             postfiles: HashMap::new(),
             panel_var: None,
+            time_var: None,
             default_type: VariableType::Float,
             temp_counter: 0,
             temp_files: Vec::new(),
@@ -391,6 +397,9 @@ impl Interpreter {
                             body: body.clone(),
                         },
                     );
+                }
+                Stmt::Input { header, data_lines } => {
+                    self.exec_input(header, data_lines)?;
                 }
                 Stmt::PrefixBlock {
                     capture,
@@ -986,6 +995,14 @@ impl Interpreter {
                 self.exec_pctile(rest)?;
                 Ok(Flow::Normal)
             }
+            "fillin" => {
+                self.exec_fillin(rest)?;
+                Ok(Flow::Normal)
+            }
+            "tsfill" => {
+                self.exec_tsfill(rest)?;
+                Ok(Flow::Normal)
+            }
             "ivregress" => {
                 self.exec_ivregress(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -1559,6 +1576,8 @@ impl Interpreter {
         env.r_matrices = Some(&self.r_matrices);
         env.e_matrices = Some(&self.e_matrices);
         env.last_regression = self.last_regression.as_ref();
+        env.panel_var = self.panel_var.as_deref();
+        env.time_var = self.time_var.as_deref();
         env
     }
 
@@ -3569,6 +3588,8 @@ impl Interpreter {
         env.r_matrices = Some(&self.r_matrices);
         env.e_matrices = Some(&self.e_matrices);
         env.last_regression = self.last_regression.as_ref();
+        env.panel_var = self.panel_var.as_deref();
+        env.time_var = self.time_var.as_deref();
         env
     }
 
@@ -6300,10 +6321,14 @@ impl Interpreter {
         }
         let (main_no_weight, weight_clause) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_weight)?;
-        let tokens = split_names(&varlist_str);
-        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+        let raw_tokens = split_names(&varlist_str);
+        let Some((raw_depvar, raw_rhs_tokens)) = raw_tokens.split_first() else {
             return Err("regress requires a dependent variable".to_string());
         };
+        let (eff_depvar, eff_rhs_tokens, ts_temp_map) =
+            self.materialize_ts_tokens(raw_depvar, raw_rhs_tokens)?;
+        let depvar = eff_depvar.as_str();
+        let rhs_tokens = eff_rhs_tokens.as_slice();
 
         let fitted = {
             let dataset = self
@@ -6318,8 +6343,24 @@ impl Interpreter {
                 }),
                 None => None,
             };
-            fit_ols(dataset, depvar, rhs_tokens, &mask, noconstant, vce, weight)?
+            fit_ols(dataset, depvar, rhs_tokens, &mask, noconstant, vce, weight)
         };
+        if let Some(ds) = self.dataset.as_mut() {
+            for (tmp_name, _) in &ts_temp_map {
+                let _ = ds.drop_variable(tmp_name);
+            }
+        }
+        let mut fitted = fitted?;
+        for (tmp_name, orig_name) in &ts_temp_map {
+            if fitted.depvar_name == *tmp_name {
+                fitted.depvar_name = orig_name.clone();
+            }
+            for t in &mut fitted.term_names {
+                if t == tmp_name {
+                    *t = orig_name.clone();
+                }
+            }
+        }
 
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
@@ -8177,6 +8218,296 @@ impl Interpreter {
             };
             self.r_results.insert(format!("r{}", idx + 1), v);
         }
+        Ok(())
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn materialize_ts_tokens(
+        &mut self,
+        depvar: &str,
+        rhs_tokens: &[String],
+    ) -> Result<(String, Vec<String>, Vec<(String, String)>), String> {
+        let mut temp_map: Vec<(String, String)> = Vec::new();
+        let panel_var = self.panel_var.clone();
+        let time_var = self.time_var.clone();
+
+        let mut maybe_mat = |tok: &str| -> Result<String, String> {
+            if let Some((op, order, base_var)) = crate::dataset::parse_ts_op(tok) {
+                let tmp_name = format!("__ts_tmp_{}", temp_map.len());
+                let vals = {
+                    let ds = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| "no data in memory".to_string())?;
+                    let vcol = ds.column_index(base_var)?;
+                    let n = ds.row_count();
+                    let mut v = Vec::with_capacity(n);
+                    for r in 0..n {
+                        v.push(crate::dataset::eval_ts_op(
+                            ds,
+                            r,
+                            panel_var.as_deref(),
+                            time_var.as_deref(),
+                            vcol,
+                            op,
+                            order,
+                        )?);
+                    }
+                    v
+                };
+                self.dataset
+                    .as_mut()
+                    .unwrap()
+                    .add_variable(tmp_name.clone(), VariableType::Double, vals)?;
+                temp_map.push((tmp_name.clone(), tok.to_string()));
+                Ok(tmp_name)
+            } else {
+                Ok(tok.to_string())
+            }
+        };
+
+        let eff_dep = maybe_mat(depvar)?;
+        let mut eff_rhs = Vec::with_capacity(rhs_tokens.len());
+        for t in rhs_tokens {
+            eff_rhs.push(maybe_mat(t)?);
+        }
+        Ok((eff_dep, eff_rhs, temp_map))
+    }
+
+    fn exec_input(&mut self, header: &str, data_lines: &[String]) -> Result<(), String> {
+        let (vars_spec, _) = split_comma(header);
+        let vars = parse_postfile_varlist(vars_spec.trim())?;
+        if vars.is_empty() {
+            return Err("input requires at least one variable name".to_string());
+        }
+        let n_cols = vars.len();
+        let mut rows: Vec<Vec<Cell>> = Vec::with_capacity(data_lines.len());
+        for line in data_lines {
+            let mut toks: Vec<String> = Vec::new();
+            let chars: Vec<char> = line.chars().collect();
+            let mut i = 0usize;
+            while i < chars.len() {
+                while i < chars.len() && chars[i].is_whitespace() {
+                    i += 1;
+                }
+                if i >= chars.len() {
+                    break;
+                }
+                if chars[i] == '"' {
+                    i += 1;
+                    let start = i;
+                    while i < chars.len() && chars[i] != '"' {
+                        i += 1;
+                    }
+                    toks.push(chars[start..i].iter().collect());
+                    if i < chars.len() {
+                        i += 1;
+                    }
+                } else {
+                    let start = i;
+                    while i < chars.len() && !chars[i].is_whitespace() {
+                        i += 1;
+                    }
+                    toks.push(chars[start..i].iter().collect());
+                }
+            }
+            if toks.is_empty() {
+                continue;
+            }
+            let mut row = Vec::with_capacity(n_cols);
+            for (c, vmeta) in vars.iter().enumerate() {
+                let raw = toks.get(c).map(String::as_str).unwrap_or(".");
+                let cell = match vmeta.storage_type {
+                    VariableType::FixedString(_) | VariableType::LongString => {
+                        Cell::String(if raw == "." { String::new() } else { raw.to_string() })
+                    }
+                    _ => {
+                        let env = self.scalar_env();
+                        evaluate(raw, &env).unwrap_or(Cell::Missing)
+                    }
+                };
+                row.push(crate::dataset::coerce_cell(cell, vmeta.storage_type));
+            }
+            rows.push(row);
+        }
+        self.dataset = Some(Dataset {
+            release: Release::V118,
+            byte_order: ByteOrder::LittleEndian,
+            dataset_label: String::new(),
+            timestamp: None,
+            variables: vars,
+            rows,
+            value_labels: Vec::new(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+        });
+        Ok(())
+    }
+
+    fn exec_fillin(&mut self, rest: &str) -> Result<(), String> {
+        let var_names = split_names(rest.trim());
+        if var_names.len() < 2 {
+            return Err("fillin requires at least 2 variables".to_string());
+        }
+        let ds = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let key_cols: Vec<usize> = var_names
+            .iter()
+            .map(|v| ds.column_index(v))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        // Collect distinct sorted values for each key variable
+        let mut distinct: Vec<Vec<Cell>> = Vec::with_capacity(key_cols.len());
+        for &col in &key_cols {
+            let mut vals: Vec<Cell> = ds.rows.iter().map(|r| r[col].clone()).collect();
+            vals.sort_by(compare_cells);
+            vals.dedup_by(|a, b| compare_cells(a, b) == std::cmp::Ordering::Equal);
+            distinct.push(vals);
+        }
+
+        // Index existing key combinations
+        let mut existing: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for row in &ds.rows {
+            let key = key_cols
+                .iter()
+                .map(|&c| format!("{:?}", row[c]))
+                .collect::<Vec<_>>()
+                .join("\x1f");
+            existing.insert(key);
+        }
+
+        let n_orig = ds.row_count();
+        let n_vars = ds.variables.len();
+        let mut fillin_flags = vec![Cell::Number(0.0); n_orig];
+
+        // Recursive Cartesian product over distinct key values
+        let mut combo: Vec<Cell> = Vec::with_capacity(key_cols.len());
+        fn gen_combos(
+            depth: usize,
+            distinct: &[Vec<Cell>],
+            combo: &mut Vec<Cell>,
+            out: &mut Vec<Vec<Cell>>,
+        ) {
+            if depth == distinct.len() {
+                out.push(combo.clone());
+                return;
+            }
+            for val in &distinct[depth] {
+                combo.push(val.clone());
+                gen_combos(depth + 1, distinct, combo, out);
+                combo.pop();
+            }
+        }
+        let mut all_combos = Vec::new();
+        gen_combos(0, &distinct, &mut combo, &mut all_combos);
+
+        for c in all_combos {
+            let key = c
+                .iter()
+                .map(|cell| format!("{cell:?}"))
+                .collect::<Vec<_>>()
+                .join("\x1f");
+            if !existing.contains(&key) {
+                let mut new_row = vec![Cell::Missing; n_vars];
+                for (i, &col) in key_cols.iter().enumerate() {
+                    new_row[col] = c[i].clone();
+                }
+                ds.rows.push(new_row);
+                fillin_flags.push(Cell::Number(1.0));
+            }
+        }
+        let _ = ds.drop_variable("_fillin");
+        ds.add_variable("_fillin".to_string(), VariableType::Byte, fillin_flags)?;
+        let sort_keys: Vec<(usize, bool)> = key_cols.iter().map(|&c| (c, true)).collect();
+        ds.sort_rows(&sort_keys);
+        Ok(())
+    }
+
+    fn exec_tsfill(&mut self, rest: &str) -> Result<(), String> {
+        let (_, options) = split_comma(rest);
+        let full = split_option_tokens(options)
+            .iter()
+            .any(|o| o.eq_ignore_ascii_case("full"));
+        let tname = self
+            .time_var
+            .clone()
+            .ok_or_else(|| "time variable not set (run tsset or xtset)".to_string())?;
+        let pname = self.panel_var.clone();
+
+        let ds = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let t_col = ds.column_index(&tname)?;
+        let p_col = match &pname {
+            Some(pv) => Some(ds.column_index(pv)?),
+            None => None,
+        };
+        let n_vars = ds.variables.len();
+
+        let global_min = ds
+            .rows
+            .iter()
+            .filter_map(|r| r[t_col].as_number())
+            .reduce(f64::min)
+            .ok_or_else(|| "tsfill: no non-missing time values".to_string())?;
+        let global_max = ds
+            .rows
+            .iter()
+            .filter_map(|r| r[t_col].as_number())
+            .reduce(f64::max)
+            .unwrap();
+
+        let mut panel_times: HashMap<String, (Option<Cell>, Vec<i64>)> = HashMap::new();
+        for row in &ds.rows {
+            let Some(tv) = row[t_col].as_number() else {
+                continue;
+            };
+            let pcell = p_col.map(|c| row[c].clone());
+            let pkey = pcell
+                .as_ref()
+                .map(|c| format!("{c:?}"))
+                .unwrap_or_default();
+            panel_times
+                .entry(pkey)
+                .or_insert_with(|| (pcell, Vec::new()))
+                .1
+                .push(tv.round() as i64);
+        }
+
+        let g_lo = global_min.round() as i64;
+        let g_hi = global_max.round() as i64;
+        for (pcell, times) in panel_times.values() {
+            let lo = if full {
+                g_lo
+            } else {
+                *times.iter().min().unwrap_or(&g_lo)
+            };
+            let hi = if full {
+                g_hi
+            } else {
+                *times.iter().max().unwrap_or(&g_hi)
+            };
+            let set: std::collections::HashSet<i64> = times.iter().copied().collect();
+            for t in lo..=hi {
+                if !set.contains(&t) {
+                    let mut new_row = vec![Cell::Missing; n_vars];
+                    if let (Some(pc), Some(pv)) = (p_col, pcell) {
+                        new_row[pc] = pv.clone();
+                    }
+                    new_row[t_col] = Cell::Number(t as f64);
+                    ds.rows.push(new_row);
+                }
+            }
+        }
+        let mut sort_keys = Vec::new();
+        if let Some(pc) = p_col {
+            sort_keys.push((pc, true));
+        }
+        sort_keys.push((t_col, true));
+        ds.sort_rows(&sort_keys);
         Ok(())
     }
 
@@ -13615,8 +13946,9 @@ impl Interpreter {
             )
         };
         self.r_results.clear();
+        self.panel_var = panel_name.clone();
+        self.time_var = Some(time_name.clone());
         if let Some(ref pv) = panel_name {
-            self.panel_var = Some(pv.clone());
             self.r_results
                 .insert("panelvar".to_string(), Cell::String(pv.clone()));
         }
@@ -14571,6 +14903,24 @@ fn parse_statements(
                     break;
                 }
             }
+            continue;
+        }
+        let lower_line = line.to_ascii_lowercase();
+        if lower_line == "input" || lower_line.starts_with("input ") {
+            let header = line[5..].trim().to_string();
+            *index += 1;
+            let mut data_lines = Vec::new();
+            while *index < lines.len() {
+                let current = lines[*index].trim();
+                *index += 1;
+                if current.eq_ignore_ascii_case("end") {
+                    break;
+                }
+                if !current.is_empty() {
+                    data_lines.push(current.to_string());
+                }
+            }
+            statements.push(Stmt::Input { header, data_lines });
             continue;
         }
         if is_program_define_line(&line) {

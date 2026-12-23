@@ -9,10 +9,12 @@ mod pkg;
 mod regression;
 
 use std::env;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
+use rustyline::error::ReadlineError;
+use rustyline::DefaultEditor;
 
 use crate::config::{scaffold_project, DodoConfig};
 use crate::interpreter::{Interpreter, RunOptions, StataVersion};
@@ -314,31 +316,62 @@ fn main() -> Result<(), String> {
                 env!("CARGO_PKG_VERSION"),
                 sv.as_f64()
             );
+            let is_tty = io::stdin().is_terminal();
+            let hist_path = env::var_os("HOME").map(|h| PathBuf::from(h).join(".dodo_history"));
+            let mut rl_opt = if is_tty {
+                let mut ed = DefaultEditor::new().ok();
+                if let (Some(ref mut e), Some(ref hp)) = (&mut ed, &hist_path) {
+                    let _ = e.load_history(hp);
+                }
+                ed
+            } else {
+                None
+            };
             let stdin = io::stdin();
             let mut stdout = io::stdout();
             let mut buffer = String::new();
             let mut brace_depth: usize = 0;
             let mut in_program = false;
+            let mut in_input = false;
             loop {
-                if buffer.is_empty() {
-                    print!("dodo> ");
+                let prompt = if buffer.is_empty() { "dodo> " } else { "....> " };
+                let line_opt: Option<String> = if let Some(ref mut rl) = rl_opt {
+                    match rl.readline(prompt) {
+                        Ok(l) => {
+                            if !l.trim().is_empty() {
+                                let _ = rl.add_history_entry(l.as_str());
+                            }
+                            Some(format!("{l}\n"))
+                        }
+                        Err(ReadlineError::Interrupted) => {
+                            buffer.clear();
+                            brace_depth = 0;
+                            in_program = false;
+                            in_input = false;
+                            println!("^C");
+                            continue;
+                        }
+                        Err(ReadlineError::Eof) => None,
+                        Err(err) => return Err(format!("readline error: {err}")),
+                    }
                 } else {
-                    print!("....> ");
-                }
-                let _ = stdout.flush();
-                let mut line = String::new();
-                let bytes = stdin
-                    .lock()
-                    .read_line(&mut line)
-                    .map_err(|e| format!("stdin error: {e}"))?;
-                if bytes == 0 {
+                    print!("{prompt}");
+                    let _ = stdout.flush();
+                    let mut line = String::new();
+                    let bytes = stdin
+                        .lock()
+                        .read_line(&mut line)
+                        .map_err(|e| format!("stdin error: {e}"))?;
+                    if bytes == 0 { None } else { Some(line) }
+                };
+                let Some(line) = line_opt else {
                     if !buffer.trim().is_empty() {
                         if let Err(err) = interp.exec_snippet(&buffer) {
                             eprintln!("Error: {err}");
                         }
                     }
                     break;
-                }
+                };
                 let trimmed = line.trim();
                 if buffer.is_empty()
                     && (trimmed.eq_ignore_ascii_case("quit") || trimmed.eq_ignore_ascii_case("exit"))
@@ -351,18 +384,23 @@ fn main() -> Result<(), String> {
                 let lower = trimmed.to_ascii_lowercase();
                 if lower.starts_with("program define ") || lower.starts_with("prog def ") {
                     in_program = true;
-                } else if in_program && lower == "end" {
+                } else if lower.starts_with("input ") || lower == "input" {
+                    in_input = true;
+                } else if (in_program || in_input) && lower == "end" {
                     in_program = false;
+                    in_input = false;
                 }
-                for ch in trimmed.chars() {
-                    if ch == '{' {
-                        brace_depth += 1;
-                    } else if ch == '}' {
-                        brace_depth = brace_depth.saturating_sub(1);
+                if !in_input {
+                    for ch in trimmed.chars() {
+                        if ch == '{' {
+                            brace_depth += 1;
+                        } else if ch == '}' {
+                            brace_depth = brace_depth.saturating_sub(1);
+                        }
                     }
                 }
                 buffer.push_str(&line);
-                if brace_depth == 0 && !in_program {
+                if brace_depth == 0 && !in_program && !in_input {
                     match interp.exec_snippet(&buffer) {
                         Ok(true) => break,
                         Ok(false) => {}
@@ -370,6 +408,9 @@ fn main() -> Result<(), String> {
                     }
                     buffer.clear();
                 }
+            }
+            if let (Some(ref mut rl), Some(ref hp)) = (&mut rl_opt, &hist_path) {
+                let _ = rl.save_history(hp);
             }
         }
         Commands::Pkg { action } => {

@@ -845,6 +845,133 @@ impl Dataset {
     }
 }
 
+/// Parse a Stata time-series operator token like `L.x`, `L2.x`, `F.x`, `D.x`, `D2.x`, `S4.x`.
+/// Returns `Some((op_upper, order, var_name))` if valid.
+pub fn parse_ts_op(token: &str) -> Option<(char, usize, &str)> {
+    let (prefix, var) = token.split_once('.')?;
+    if prefix.is_empty() || var.is_empty() {
+        return None;
+    }
+    let mut chars = prefix.chars();
+    let op = chars.next()?.to_ascii_uppercase();
+    if !matches!(op, 'L' | 'F' | 'D' | 'S') {
+        return None;
+    }
+    let rest: String = chars.collect();
+    let order = if rest.is_empty() {
+        1
+    } else if rest.chars().all(|c| c.is_ascii_digit()) {
+        rest.parse::<usize>().ok()?
+    } else {
+        return None;
+    };
+    Some((op, order, var))
+}
+
+/// Evaluate a Stata time-series operator (`L`, `F`, `D`, `S`) at `row` using the
+/// active `tsset`/`xtset` `panel_var` and `time_var`.
+pub fn eval_ts_op(
+    dataset: &Dataset,
+    row: usize,
+    panel_var: Option<&str>,
+    time_var: Option<&str>,
+    var_col: usize,
+    op: char,
+    order: usize,
+) -> Result<Cell, String> {
+    let tname = time_var.ok_or_else(|| "time variable not set (run tsset or xtset)".to_string())?;
+    let t_col = dataset.column_index(tname)?;
+    let p_col = match panel_var {
+        Some(pv) => Some(dataset.column_index(pv)?),
+        None => None,
+    };
+    let Some(t_cur) = dataset.rows[row][t_col].as_number() else {
+        return Ok(Cell::Missing);
+    };
+    let lookup_delta = |delta: f64| -> Option<f64> {
+        let target_t = t_cur + delta;
+        if delta == 0.0 {
+            return dataset.rows[row][var_col].as_number();
+        }
+        let n = dataset.rows.len();
+        let p_cur = p_col.map(|c| &dataset.rows[row][c]);
+        if delta < 0.0 {
+            let mut r = row;
+            while r > 0 {
+                r -= 1;
+                if let Some(pc) = p_col {
+                    if compare_cells(&dataset.rows[r][pc], p_cur.unwrap()) != std::cmp::Ordering::Equal {
+                        break;
+                    }
+                }
+                if let Some(tr) = dataset.rows[r][t_col].as_number() {
+                    if (tr - target_t).abs() < 1e-9 {
+                        return dataset.rows[r][var_col].as_number();
+                    }
+                    if tr < target_t - 1e-9 {
+                        break;
+                    }
+                }
+            }
+        } else {
+            let mut r = row + 1;
+            while r < n {
+                if let Some(pc) = p_col {
+                    if compare_cells(&dataset.rows[r][pc], p_cur.unwrap()) != std::cmp::Ordering::Equal {
+                        break;
+                    }
+                }
+                if let Some(tr) = dataset.rows[r][t_col].as_number() {
+                    if (tr - target_t).abs() < 1e-9 {
+                        return dataset.rows[r][var_col].as_number();
+                    }
+                    if tr > target_t + 1e-9 {
+                        break;
+                    }
+                }
+                r += 1;
+            }
+        }
+        None
+    };
+
+    match op {
+        'L' => Ok(lookup_delta(-(order as f64))
+            .map(Cell::Number)
+            .unwrap_or(Cell::Missing)),
+        'F' => Ok(lookup_delta(order as f64)
+            .map(Cell::Number)
+            .unwrap_or(Cell::Missing)),
+        'S' => {
+            if order == 0 {
+                return Ok(dataset.rows[row][var_col].clone());
+            }
+            match (lookup_delta(0.0), lookup_delta(-(order as f64))) {
+                (Some(cur), Some(prev)) => Ok(Cell::Number(cur - prev)),
+                _ => Ok(Cell::Missing),
+            }
+        }
+        'D' => {
+            if order == 0 {
+                return Ok(dataset.rows[row][var_col].clone());
+            }
+            // k-th difference: sum_{j=0..=k} (-1)^j * C(k, j) * x_{t - j}
+            let mut acc = 0.0;
+            let mut binom = 1.0_f64;
+            for j in 0..=order {
+                let Some(val) = lookup_delta(-(j as f64)) else {
+                    return Ok(Cell::Missing);
+                };
+                let sign = if j % 2 == 0 { 1.0 } else { -1.0 };
+                acc += sign * binom * val;
+                binom = binom * ((order - j) as f64) / ((j + 1) as f64);
+            }
+            Ok(Cell::Number(acc))
+        }
+        _ => Ok(Cell::Missing),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

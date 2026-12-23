@@ -33,6 +33,8 @@ pub struct EvalEnv<'a> {
     pub r_matrices: Option<&'a HashMap<String, StataMatrix>>,
     pub e_matrices: Option<&'a HashMap<String, StataMatrix>>,
     pub last_regression: Option<&'a FittedRegression>,
+    pub panel_var: Option<&'a str>,
+    pub time_var: Option<&'a str>,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -61,6 +63,8 @@ impl<'a> EvalEnv<'a> {
             r_matrices: None,
             e_matrices: None,
             last_regression: None,
+            panel_var: None,
+            time_var: None,
         }
     }
 
@@ -89,6 +93,8 @@ impl<'a> EvalEnv<'a> {
             r_matrices: None,
             e_matrices: None,
             last_regression: None,
+            panel_var: None,
+            time_var: None,
         }
     }
 
@@ -125,6 +131,8 @@ impl<'a> EvalEnv<'a> {
             r_matrices: None,
             e_matrices: None,
             last_regression: None,
+            panel_var: None,
+            time_var: None,
         }
     }
 
@@ -217,6 +225,11 @@ enum Expr {
     MissingValue(MissingValue),
     String(String),
     Variable(String),
+    TimeSeriesOp {
+        op: char,
+        order: usize,
+        var: String,
+    },
     Subscript {
         name: String,
         index: Box<Expr>,
@@ -317,6 +330,7 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
         }
 
         if ch == '.'
+            && !matches!(tokens.last(), Some(Token::Ident(_)))
             && index + 1 < chars.len()
             && chars[index + 1].is_ascii_lowercase()
             && !chars
@@ -656,6 +670,31 @@ impl Parser {
                         return Err(format!("expected ')' after {name}(...)"));
                     }
                     Ok(Expr::Call { name, args })
+                } else if matches!(self.peek(), Some(Token::Dot)) {
+                    let mut chars = name.chars();
+                    let first_ch = chars.next().map(|c| c.to_ascii_uppercase());
+                    let rest_digits: String = chars.collect();
+                    let is_ts = matches!(first_ch, Some('L' | 'F' | 'D' | 'S'))
+                        && (rest_digits.is_empty()
+                            || rest_digits.chars().all(|c| c.is_ascii_digit()));
+                    if is_ts {
+                        self.next(); // consume '.'
+                        let Some(Token::Ident(var)) = self.next() else {
+                            return Err(format!("expected variable name after '{name}.'"));
+                        };
+                        let order = if rest_digits.is_empty() {
+                            1
+                        } else {
+                            rest_digits.parse::<usize>().unwrap_or(1)
+                        };
+                        Ok(Expr::TimeSeriesOp {
+                            op: first_ch.unwrap(),
+                            order,
+                            var,
+                        })
+                    } else {
+                        Ok(Expr::Variable(name))
+                    }
                 } else {
                     Ok(Expr::Variable(name))
                 }
@@ -690,6 +729,16 @@ impl Parser {
 fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
     match expr {
         Expr::Number(value) => Ok(Cell::Number(*value)),
+        Expr::TimeSeriesOp { op, order, var } => {
+            let dataset = env
+                .dataset
+                .ok_or_else(|| "time-series operator requires a dataset in memory".to_string())?;
+            let row = env
+                .row
+                .ok_or_else(|| "time-series operator requires a row context".to_string())?;
+            let col = dataset.column_index(var)?;
+            crate::dataset::eval_ts_op(dataset, row, env.panel_var, env.time_var, col, *op, *order)
+        }
         Expr::Missing => Ok(Cell::Missing),
         Expr::MissingValue(value) => Ok(Cell::from_missing_value(*value)),
         Expr::String(value) => Ok(Cell::String(value.clone())),

@@ -36,7 +36,9 @@ clean-room specifications, see `docs/specs/`.
 | `egen` | `egen [type] var = fn(...) [if] [in] [, options]` | Functions: `mean`, `median`, `sd`, `min`, `max`, `sum`/`total` (`, missing`), `count`, `pc` (`, prop`), `rank` (`, field\|track\|unique`), `rowmiss`, `rownonmiss` (`, strok`), `rowmean`, `rowmin`, `rowmax`, `rowtotal` (`, missing`), `tag` (`, missing`), `group` (`, missing`); supports `by`/`bysort`, `, by(varlist)`, and `if`/`in` | [egen.md](specs/egen.md) |
 | `xtile` | `xtile newvar = exp [if] [in] [, nquantiles(#)]` | Quantile binning (`nq(#)`, default 2) using Stata percentile cutpoints | [xtile-levelsof.md](specs/xtile-levelsof.md) |
 | `format` | `format varlist %fmt`, `format %fmt varlist` | Sets variable display format | [xtile-levelsof.md](specs/xtile-levelsof.md) |
-| `tsset` / `xtset` | `tsset [panel] time`, `xtset panel [time]` | Sorts panel/time series and stores `r(panelvar)`, `r(timevar)`, `r(tmin)`, `r(tmax)` | [xtile-levelsof.md](specs/xtile-levelsof.md) |
+| `tsset` / `xtset` | `tsset [panel] time`, `xtset panel [time]` | Sorts panel/time series, enables time-series operators (`L.`, `L#.`, `F.`, `D.`, `S.`) in expressions and `regress`, and stores `r(panelvar)`, `r(timevar)`, `r(tmin)`, `r(tmax)` | [xtile-levelsof.md](specs/xtile-levelsof.md) |
+| `fillin` / `tsfill` | `fillin varlist`, `tsfill [, full]` | Completes Cartesian panel grids (creating `_fillin`) and fills time-series gaps per panel or across the full time span | — |
+| `input` | `input [type] varlist ... end` | Inline data entry (supports numeric, fixed-string, quoted values, and `.`/`.a`–`.z` missings in `.do` scripts and `dodo repl`) | — |
 | `levelsof` | `levelsof var [if] [in] [, local() missing separate() clean]` | Collects sorted distinct values; stores `r(levels)`, `r(r)`, `r(N)` | [xtile-levelsof.md](specs/xtile-levelsof.md) |
 | `expand` | `expand [=]exp [if] [in] [, generate(newvar)]` | Appends duplicate copies to end of dataset; `n < 1` or missing treated as `1` | [expand.md](specs/expand.md) |
 | `drawnorm` | `drawnorm varlist [, means() sds() n(#) clear double seed(#)]` | Generates normal random variables using active RNG stream | — |
