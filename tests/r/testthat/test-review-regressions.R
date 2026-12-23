@@ -188,3 +188,90 @@ test_that("malformed display arguments are errors with rc 198", {
   res <- run_snippet(c("capture display (((", "display \"RC=\" _rc"))
   expect_true(grepl("RC=198", paste(res$output, collapse = "\n"), fixed = TRUE))
 })
+
+test_that("tabulate [fweight] matches replicated R table, chi2 and group means; rejects non-fweight", {
+  res <- run_snippet(c(
+    "clear",
+    "input g h x w",
+    "1 0 10 2", "1 1 20 3", "2 0 30 1", "2 1 40 4", "3 0 50 0",
+    "end",
+    "tabulate g [fweight=w]",
+    "display \"ONE_N=\" r(N) \" ONE_R=\" r(r)",
+    "tabulate g h [fw=w], chi2",
+    "display \"TWO_N=\" r(N) \" TWO_CHI2=\" %12.8f r(chi2)",
+    "tabulate g [fw=w], summarize(x)",
+    "capture tabulate g [aweight=w]",
+    "display \"AW_RC=\" _rc",
+    "capture tabulate g [pweight=w]",
+    "display \"PW_RC=\" _rc"
+  ))
+  expect_equal(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  out <- paste(res$output, collapse = "\n")
+  num <- function(key) as.numeric(sub(paste0(".*", key, "=\\s*([-0-9.]+).*"), "\\1", regmatches(out, regexpr(paste0(key, "=\\s*[-0-9.]+"), out))))
+
+  g_rep <- rep(c(1, 1, 2, 2, 3), c(2, 3, 1, 4, 0))
+  h_rep <- rep(c(0, 1, 0, 1, 0), c(2, 3, 1, 4, 0))
+  x_rep <- rep(c(10, 20, 30, 40, 50), c(2, 3, 1, 4, 0))
+  chi <- suppressWarnings(chisq.test(table(g_rep, h_rep), correct = FALSE))
+
+  expect_equal(num("ONE_N"), length(g_rep))
+  expect_equal(num("ONE_R"), 2)
+  expect_equal(num("TWO_N"), length(g_rep))
+  expect_equal(num("TWO_CHI2"), unname(chi$statistic), tolerance = 1e-6)
+  expect_true(grepl("AW_RC=101", out, fixed = TRUE))
+  expect_true(grepl("PW_RC=101", out, fixed = TRUE))
+
+  lines <- split_lines(res)
+  g1_sum <- grep("^\\s*1 [|]\\s+[0-9]+\\.[0-9]+\\s+[0-9]+\\.[0-9]+\\s+5\\s*$", lines, value = TRUE)
+  expect_equal(length(g1_sum), 1L)
+  vals <- as.numeric(strsplit(trimws(sub("^[^|]*[|]", "", g1_sum)), "\\s+")[[1]])
+  expect_equal(vals[1], mean(x_rep[g_rep == 1]), tolerance = 1e-4)
+  expect_equal(vals[2], sd(x_rep[g_rep == 1]), tolerance = 1e-4)
+})
+
+test_that("xtreg, areg and ologit print full coefficient tables with p-values and CIs", {
+  res <- run_snippet(c(
+    "clear",
+    "input id t y x o",
+    "1 1 2.1 1 0", "1 2 4.3 2 1", "1 3 5.8 3 2",
+    "2 1 3.0 1 0", "2 2 5.2 2 1", "2 3 7.1 3 2",
+    "3 1 1.5 1 0", "3 2 3.1 2 1", "3 3 4.9 3 1",
+    "4 1 4.2 1 0", "4 2 6.0 2 2", "4 3 8.3 3 2",
+    "end",
+    "xtset id t",
+    "xtreg y x, fe level(90)",
+    "xtreg y x, re",
+    "areg y x, absorb(id)",
+    "ologit o x, or"
+  ))
+  expect_equal(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  lines <- split_lines(res)
+  out <- paste(lines, collapse = "\n")
+  expect_equal(length(grep("^\\s*x [|]", lines)), 4L)
+  expect_true(grepl("P>|t|", out, fixed = TRUE))
+  expect_true(grepl("P>|z|", out, fixed = TRUE))
+  expect_true(grepl("[90% conf. interval]", out, fixed = TRUE))
+  expect_true(grepl("[95% conf. interval]", out, fixed = TRUE))
+  expect_true(grepl("Odds ratio", out, fixed = TRUE))
+})
+
+test_that("contract, nomiss drops missing groups and ksmirnov, exact fails with rc 198", {
+  res <- run_snippet(c(
+    "clear",
+    "input g x",
+    "1 10", "1 20", "2 30", ". 40",
+    "end",
+    "contract g, nomiss",
+    "display \"ROWS=\" _N",
+    "clear",
+    "input g x",
+    "0 1", "0 2", "1 3", "1 4",
+    "end",
+    "capture ksmirnov x, by(g) exact",
+    "display \"KS_RC=\" _rc"
+  ))
+  expect_equal(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  out <- paste(res$output, collapse = "\n")
+  expect_true(grepl("ROWS=2", out, fixed = TRUE))
+  expect_true(grepl("KS_RC=198", out, fixed = TRUE))
+})

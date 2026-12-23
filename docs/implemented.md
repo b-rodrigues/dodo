@@ -179,11 +179,19 @@ can execute past them; full implementations are tracked in
   `capture foobar` sets `_rc = 199`, `capture assert ...` sets `9`, `capture error N` sets `N`,
   a missing variable sets `111`, a missing file `601`; untagged errors are classified like
   Stata (falling back to `198`).
-- **Confidence level:** `level(#)` (validated to 10–99.99, rc 198 otherwise) and `set level #`
-  are honoured by the shared coefficient table of `regress`, `logit`, `probit` and `poisson`.
-  Result-changing options that are not implemented (`_pctile, altdef`, `estat bgodfrey, small|nomiss0`,
-  `estat durbinalt, small|robust`, `var, small`, `xtivreg, small`, `ranksum, exact`) now fail
-  loudly instead of being silently ignored.
+- **Confidence level & coefficient tables:** `level(#)` (validated to 10–99.99, rc 198 otherwise)
+  and `set level #` are honoured by the shared coefficient table (`t`/`z`, `P>|t|`/`P>|z|`, CIs,
+  and eform skipping ancillary `/` parameters) across `regress`, `logit`, `probit`, `poisson`,
+  `xtreg`, `areg`, `qreg`, `rreg`, `ivregress`, `newey`, `ologit`, `oprobit`, `mlogit`, `nbreg`,
+  `tobit`, `stcox`, `xtlogit`, `xtpoisson`, `truncreg`, `clogit`, `zip`, `zinb`, `glm`, and
+  `heckman`. Result-changing options that are not implemented (`_pctile, altdef`,
+  `estat bgodfrey, small|nomiss0`, `estat durbinalt, small|robust`, `var, small`, `xtivreg, small`,
+  `ranksum, exact`, `ksmirnov, exact`) now fail loudly instead of being silently ignored.
+- **Weights, abbreviations, and `contract`:** `summarize` supports `fweight`/`iweight`/`aweight`/`pweight`
+  (and `detail` with `fweight`); `logit` supports `fweight`/`iweight`/`pweight`; `tabulate` supports
+  `fweight` (one-way, two-way with `chi2`, and `summarize()`, rejecting non-integer/negative weights
+  with rc 401/402 and other weight types with rc 101); `contract, nomiss` drops missing key rows;
+  unique case-insensitive variable abbreviations and wildcards resolve across varlists.
 - **Random numbers:** the default generator is Stata's 64-bit Mersenne Twister (`src/rng.rs`).
   `runiform()` after `set seed #` reproduces Stata bit for bit; the values printed in the
   Stata 19 `[R] set seed` entry (seed 123456789 and seed 472195) are unit-tested. Functions

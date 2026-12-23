@@ -619,7 +619,34 @@ impl Interpreter {
             .to_ascii_lowercase();
         let level = if matches!(
             first.as_str(),
-            "regress" | "reg" | "regr" | "regre" | "regres" | "logit" | "probit" | "poisson"
+            "regress"
+                | "reg"
+                | "regr"
+                | "regre"
+                | "regres"
+                | "logit"
+                | "probit"
+                | "poisson"
+                | "xtreg"
+                | "areg"
+                | "qreg"
+                | "rreg"
+                | "ivregress"
+                | "newey"
+                | "ologit"
+                | "oprobit"
+                | "mlogit"
+                | "nbreg"
+                | "tobit"
+                | "stcox"
+                | "xtlogit"
+                | "xtpoisson"
+                | "truncreg"
+                | "clogit"
+                | "zip"
+                | "zinb"
+                | "glm"
+                | "heckman"
         ) && !self.programs.contains_key(&first)
         {
             parse_level_option(line)?
@@ -5385,13 +5412,21 @@ impl Interpreter {
     }
     fn exec_tabulate(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        if split_weight_clause(main)?.1.is_some() {
-            return Err(crate::errors::rc_err(
-                198,
-                "tabulate with frequency/analytic weights is not implemented",
-            ));
-        }
-        let (main, qualifiers) = split_qualifiers(main)?;
+        let (main, weight_opt) = split_weight_clause(main)?;
+        let fweight_var = match weight_opt {
+            None => None,
+            Some((WeightKind::FWeight, wvar)) => Some(wvar),
+            Some((WeightKind::AWeight, _)) => {
+                return Err(crate::errors::rc_err(101, "aweights not allowed"));
+            }
+            Some((WeightKind::PWeight, _)) => {
+                return Err(crate::errors::rc_err(101, "pweights not allowed"));
+            }
+            Some((WeightKind::IWeight, _)) => {
+                return Err(crate::errors::rc_err(101, "iweights not allowed"));
+            }
+        };
+        let (main, qualifiers) = split_qualifiers(&main)?;
         let names = split_names(&main);
         let Some(name) = names.first() else {
             return Err("tabulate requires a variable name".to_string());
@@ -5457,12 +5492,13 @@ impl Interpreter {
                 &names[0],
                 &names[1],
                 &qualifiers,
+                fweight_var.as_deref(),
                 include_missing,
                 compute_chi2,
                 quiet,
             );
         }
-        let (index, summarize_index, mask, partitions, key_columns) = {
+        let (index, summarize_index, weight_index, mask, partitions, key_columns) = {
             let dataset = self
                 .dataset
                 .as_ref()
@@ -5470,6 +5506,10 @@ impl Interpreter {
             let index = dataset.column_index(name)?;
             let summarize_index = match &summarize_var {
                 Some(var_name) => Some(dataset.column_index(var_name)?),
+                None => None,
+            };
+            let weight_index = match &fweight_var {
+                Some(wvar) => Some(dataset.column_index(wvar)?),
                 None => None,
             };
             let mask = self.selected_mask(dataset, &qualifiers)?;
@@ -5482,7 +5522,7 @@ impl Interpreter {
                 .as_ref()
                 .map(|grouping| grouping.key_columns.clone())
                 .unwrap_or_default();
-            (index, summarize_index, mask, partitions, key_columns)
+            (index, summarize_index, weight_index, mask, partitions, key_columns)
         };
 
         let mut last_r: Option<HashMap<String, Cell>> = None;
@@ -5494,8 +5534,10 @@ impl Interpreter {
         if let Some(sum_col) = summarize_index {
             let sum_name = &dataset.variables[sum_col].name;
             for rows_in_group in &partitions {
-                let mut grouped: HashMap<String, Vec<f64>> = HashMap::new();
+                let mut grouped: HashMap<String, (Vec<f64>, Vec<f64>)> = HashMap::new();
                 let mut all_values: Vec<f64> = Vec::new();
+                let mut all_weights: Vec<f64> = Vec::new();
+                let mut total_w = 0usize;
                 for &row_index in rows_in_group {
                     if !mask[row_index] {
                         continue;
@@ -5507,18 +5549,29 @@ impl Interpreter {
                     let Cell::Number(val) = dataset.rows[row_index][sum_col] else {
                         continue;
                     };
+                    let w = match weight_index {
+                        Some(wcol) => fweight_for_row(dataset, wcol, row_index)?,
+                        None => 1,
+                    };
+                    if w == 0 {
+                        continue;
+                    }
                     let key = match cat_cell {
                         Cell::Missing => ".".to_string(),
                         Cell::ExtendedMissing(value) => value.to_string(),
                         Cell::Number(value) => format_stata_number(*value),
                         Cell::String(value) => value.clone(),
                     };
-                    grouped.entry(key).or_default().push(val);
+                    let entry = grouped.entry(key).or_default();
+                    entry.0.push(val);
+                    entry.1.push(w as f64);
                     all_values.push(val);
+                    all_weights.push(w as f64);
+                    total_w += w;
                 }
 
                 let mut r_map = HashMap::new();
-                r_map.insert("N".to_string(), Cell::Number(all_values.len() as f64));
+                r_map.insert("N".to_string(), Cell::Number(total_w as f64));
                 r_map.insert("r".to_string(), Cell::Number(grouped.len() as f64));
                 last_r = Some(r_map);
 
@@ -5528,11 +5581,13 @@ impl Interpreter {
                     println!("{:>12} |        Mean    Std. dev.       Freq.", name);
                     let mut entries: Vec<_> = grouped.into_iter().collect();
                     entries.sort_by(|left, right| left.0.cmp(&right.0));
-                    for (key, vals) in entries {
-                        print_tab_summary_row(&key, &vals);
+                    for (key, (vals, ws)) in entries {
+                        let w_opt = weight_index.map(|_| ws.as_slice());
+                        print_tab_summary_row(&key, &vals, w_opt);
                     }
                     if !all_values.is_empty() {
-                        print_tab_summary_row("Total", &all_values);
+                        let w_opt = weight_index.map(|_| all_weights.as_slice());
+                        print_tab_summary_row("Total", &all_values, w_opt);
                     }
                 }
             }
@@ -5548,14 +5603,21 @@ impl Interpreter {
                     if !include_missing && cell.is_missing() {
                         continue;
                     }
+                    let w = match weight_index {
+                        Some(wcol) => fweight_for_row(dataset, wcol, row_index)?,
+                        None => 1,
+                    };
+                    if w == 0 {
+                        continue;
+                    }
                     let key = match cell {
                         Cell::Missing => ".".to_string(),
                         Cell::ExtendedMissing(value) => value.to_string(),
                         Cell::Number(value) => format_stata_number(*value),
                         Cell::String(value) => value.clone(),
                     };
-                    *counts.entry(key).or_insert(0) += 1;
-                    total_obs += 1;
+                    *counts.entry(key).or_insert(0) += w;
+                    total_obs += w;
                 }
 
                 let mut r_map = HashMap::new();
@@ -5634,11 +5696,13 @@ impl Interpreter {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn exec_tabulate_twoway(
         &mut self,
         row_var: &str,
         col_var: &str,
         qualifiers: &Qualifiers,
+        fweight_var: Option<&str>,
         include_missing: bool,
         compute_chi2: bool,
         quiet: bool,
@@ -5650,6 +5714,10 @@ impl Interpreter {
                 .ok_or_else(|| "no data in memory".to_string())?;
             let r_col = dataset.column_index(row_var)?;
             let c_col = dataset.column_index(col_var)?;
+            let w_col = match fweight_var {
+                Some(wvar) => Some(dataset.column_index(wvar)?),
+                None => None,
+            };
             let mask = self.selected_mask(dataset, qualifiers)?;
 
             let mut row_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -5666,12 +5734,19 @@ impl Interpreter {
                 if !include_missing && (rc.is_missing() || cc.is_missing()) {
                     continue;
                 }
+                let w = match w_col {
+                    Some(wc) => fweight_for_row(dataset, wc, r)?,
+                    None => 1,
+                };
+                if w == 0 {
+                    continue;
+                }
                 let rk = format_cell_for_display(rc);
                 let ck = format_cell_for_display(cc);
                 row_set.insert(rk.clone());
                 col_set.insert(ck.clone());
-                *counts.entry((rk, ck)).or_insert(0) += 1;
-                total += 1;
+                *counts.entry((rk, ck)).or_insert(0) += w;
+                total += w;
             }
             let rkeys: Vec<String> = row_set.into_iter().collect();
             let ckeys: Vec<String> = col_set.into_iter().collect();
@@ -7200,6 +7275,8 @@ impl Interpreter {
                     }
                     other => return Err(format!("areg vce({other}) is not implemented")),
                 }
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // level(#) is validated and applied centrally in exec_command (self.level)
             } else {
                 return Err(format!("areg option is not implemented: {opt}"));
             }
@@ -7227,9 +7304,13 @@ impl Interpreter {
                 "Linear regression, absorbing indicators (N = {}, R2 = {:.4}, absorb = {})",
                 fitted.n_obs, fitted.r2, absvar
             );
-            for (idx, name) in fitted.term_names.iter().enumerate() {
-                println!("{name:>12} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
+                None,
+                self.level,
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -7277,14 +7358,13 @@ impl Interpreter {
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
             println!("Median/Quantile regression (q = {quantile:.2})   Number of obs = {}", fitted.n_obs);
-            for (name, (&b, &se)) in fitted
-                .param_names()
-                .iter()
-                .zip(fitted.coefs.iter().zip(fitted.ses.iter()))
-            {
-                let t = if se > 0.0 { b / se } else { 0.0 };
-                println!("{name:>14} | {b:>11.6} {se:>10.6} {t:>7.2}");
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
+                None,
+                self.level,
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -9416,6 +9496,8 @@ impl Interpreter {
                 genwt = Some(inner);
             } else if opt.eq_ignore_ascii_case("nolog") {
                 // accepted
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // level(#) is validated and applied centrally in exec_command (self.level)
             } else {
                 return Err(format!("rreg option is not implemented: {opt}"));
             }
@@ -9445,9 +9527,13 @@ impl Interpreter {
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
             println!("Robust regression (N = {})", fitted.n_obs);
-            for (idx, name) in fitted.term_names.iter().enumerate() {
-                println!("{name:>12} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
+                None,
+                self.level,
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -9485,6 +9571,8 @@ impl Interpreter {
                     }
                     other => return Err(format!("ivregress vce({other}) is not implemented")),
                 }
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // level(#) is validated and applied centrally in exec_command (self.level)
             } else {
                 return Err(format!("ivregress option is not implemented: {opt}"));
             }
@@ -9533,9 +9621,13 @@ impl Interpreter {
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
             println!("Instrumental variables 2SLS regression (N = {})", fitted.n_obs);
-            for (idx, name) in fitted.term_names.iter().enumerate() {
-                println!("{name:>12} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
+                None,
+                self.level,
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -9552,6 +9644,8 @@ impl Interpreter {
                 is_fe = false;
             } else if opt.eq_ignore_ascii_case("theta") || opt.eq_ignore_ascii_case("sa") {
                 // accepted xtreg, re options
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // level(#) is validated and applied centrally in exec_command (self.level)
             } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
                 vce = VceMode::Robust;
             } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
@@ -9604,6 +9698,13 @@ impl Interpreter {
                 if is_fe { "fe" } else { "re" },
                 fitted.n_obs,
                 fitted.r2
+            );
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                if is_fe && fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
+                None,
+                self.level,
             );
         }
         self.last_regression = Some(fitted);
@@ -10491,16 +10592,13 @@ impl Interpreter {
                 fitted.n_obs,
                 fitted.ll.unwrap_or(0.0)
             );
-            for (idx, name) in fitted.param_names().iter().enumerate() {
-                let is_infl = name.starts_with("inflate:");
-                let (c, s) = if show_irr && !is_infl {
-                    let irr = fitted.coefs[idx].exp();
-                    (irr, irr * fitted.ses[idx])
-                } else {
-                    (fitted.coefs[idx], fitted.ses[idx])
-                };
-                println!("{name:>20} | {:>11.6} {:>10.6}", c, s);
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                None,
+                if show_irr { Some("IRR") } else { None },
+                self.level,
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -10585,9 +10683,7 @@ impl Interpreter {
                 fitted.n_obs,
                 fitted.ll.unwrap_or(0.0)
             );
-            for (idx, name) in fitted.param_names().iter().enumerate() {
-                println!("{name:>14} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
-            }
+            print_coef_table(&fitted, &fitted.depvar_name, None, None, self.level);
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -10837,16 +10933,13 @@ impl Interpreter {
                 fitted.n_obs,
                 fitted.ll.unwrap_or(0.0)
             );
-            for (idx, name) in fitted.param_names().iter().enumerate() {
-                let is_other = name.starts_with("inflate:") || name.starts_with('/');
-                let (c, s) = if show_irr && !is_other {
-                    let irr = fitted.coefs[idx].exp();
-                    (irr, irr * fitted.ses[idx])
-                } else {
-                    (fitted.coefs[idx], fitted.ses[idx])
-                };
-                println!("{name:>20} | {:>11.6} {:>10.6}", c, s);
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                None,
+                if show_irr { Some("IRR") } else { None },
+                self.level,
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -10859,7 +10952,10 @@ impl Interpreter {
             if let Some(inner) = parse_paren_option(&opt, &["by"]) {
                 by_var = Some(inner.trim().to_string());
             } else if opt.eq_ignore_ascii_case("exact") {
-                // accepted
+                return Err(crate::errors::rc_err(
+                    198,
+                    "ksmirnov option is not implemented: exact",
+                ));
             } else {
                 return Err(format!("ksmirnov option is not implemented: {opt}"));
             }
@@ -12269,11 +12365,12 @@ impl Interpreter {
     fn exec_contract(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut freq_name = "_freq".to_string();
+        let mut nomiss = false;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["freq", "f"]) {
                 freq_name = inner;
             } else if opt.eq_ignore_ascii_case("nomiss") {
-                // accepted
+                nomiss = true;
             } else {
                 return Err(format!("contract option is not implemented: {opt}"));
             }
@@ -12295,6 +12392,9 @@ impl Interpreter {
                     continue;
                 }
                 let key: Vec<Cell> = cols.iter().map(|&c| dataset.rows[r][c].clone()).collect();
+                if nomiss && key.iter().any(Cell::is_missing) {
+                    continue;
+                }
                 if let Some(entry) = groups.iter_mut().find(|(k, _)| {
                     k.iter()
                         .zip(&key)
@@ -12565,6 +12665,8 @@ impl Interpreter {
                     }
                     other => return Err(format!("vce({other}) is not implemented")),
                 }
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // level(#) is validated and applied centrally in exec_command (self.level)
             } else {
                 return Err(format!("ologit option is not implemented: {opt}"));
             }
@@ -12623,15 +12725,13 @@ impl Interpreter {
                 fitted.ll.unwrap_or(0.0),
                 fitted.r2_p.unwrap_or(0.0)
             );
-            for (idx, name) in fitted.param_names().iter().enumerate() {
-                let (c, s) = if or_mode && !name.starts_with("/cut") {
-                    let e = fitted.coefs[idx].exp();
-                    (e, e * fitted.ses[idx])
-                } else {
-                    (fitted.coefs[idx], fitted.ses[idx])
-                };
-                println!("{name:>14} | {:>11.6} {:>10.6}", c, s);
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                None,
+                if or_mode { Some("Odds ratio") } else { None },
+                self.level,
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -12677,6 +12777,8 @@ impl Interpreter {
                     }
                     other => return Err(format!("vce({other}) is not implemented")),
                 }
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // level(#) is validated and applied centrally in exec_command (self.level)
             } else {
                 return Err(format!("mlogit option is not implemented: {opt}"));
             }
@@ -12733,15 +12835,13 @@ impl Interpreter {
                 fitted.ll.unwrap_or(0.0),
                 fitted.r2_p.unwrap_or(0.0)
             );
-            for (idx, name) in fitted.param_names().iter().enumerate() {
-                let (c, s) = if rrr && !name.ends_with(":_cons") {
-                    let e = fitted.coefs[idx].exp();
-                    (e, e * fitted.ses[idx])
-                } else {
-                    (fitted.coefs[idx], fitted.ses[idx])
-                };
-                println!("{name:>16} | {:>11.6} {:>10.6}", c, s);
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                None,
+                if rrr { Some("RRR") } else { None },
+                self.level,
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -12785,6 +12885,8 @@ impl Interpreter {
                     }
                     other => return Err(format!("vce({other}) is not implemented")),
                 }
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // level(#) is validated and applied centrally in exec_command (self.level)
             } else {
                 return Err(format!("nbreg option is not implemented: {opt}"));
             }
@@ -12845,15 +12947,13 @@ impl Interpreter {
                 fitted.ll.unwrap_or(0.0),
                 fitted.r2_p.unwrap_or(0.0)
             );
-            for (idx, name) in fitted.param_names().iter().enumerate() {
-                let (c, s) = if irr && name != "/lnalpha" {
-                    let e = fitted.coefs[idx].exp();
-                    (e, e * fitted.ses[idx])
-                } else {
-                    (fitted.coefs[idx], fitted.ses[idx])
-                };
-                println!("{name:>14} | {:>11.6} {:>10.6}", c, s);
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                None,
+                if irr { Some("IRR") } else { None },
+                self.level,
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -12916,6 +13016,8 @@ impl Interpreter {
                     }
                     other => return Err(format!("vce({other}) is not implemented")),
                 }
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // level(#) is validated and applied centrally in exec_command (self.level)
             } else {
                 return Err(format!("tobit option is not implemented: {opt}"));
             }
@@ -12988,9 +13090,7 @@ impl Interpreter {
                 fitted.ll.unwrap_or(0.0),
                 fitted.r2_p.unwrap_or(0.0)
             );
-            for (idx, name) in fitted.param_names().iter().enumerate() {
-                println!("{name:>14} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
-            }
+            print_coef_table(&fitted, &fitted.depvar_name, None, None, self.level);
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -13033,6 +13133,8 @@ impl Interpreter {
                     }
                     other => return Err(format!("vce({other}) is not implemented")),
                 }
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // level(#) is validated and applied centrally in exec_command (self.level)
             } else {
                 return Err(format!("heckman option is not implemented: {opt}"));
             }
@@ -13100,9 +13202,7 @@ impl Interpreter {
                     .unwrap_or(0.0) as usize,
                 fitted.ll.unwrap_or(f64::NAN)
             );
-            for (idx, name) in fitted.param_names().iter().enumerate() {
-                println!("{name:>16} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
-            }
+            print_coef_table(&fitted, &fitted.depvar_name, None, None, self.level);
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -13274,6 +13374,8 @@ impl Interpreter {
                     }
                     other => return Err(format!("vce({other}) is not implemented")),
                 }
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // level(#) is validated and applied centrally in exec_command (self.level)
             } else {
                 return Err(format!("stcox option is not implemented: {opt}"));
             }
@@ -13331,15 +13433,13 @@ impl Interpreter {
                     .unwrap_or(0.0) as usize,
                 fitted.ll.unwrap_or(0.0)
             );
-            for (idx, name) in fitted.param_names().iter().enumerate() {
-                let (c, s) = if !nohr {
-                    let hr = fitted.coefs[idx].exp();
-                    (hr, hr * fitted.ses[idx])
-                } else {
-                    (fitted.coefs[idx], fitted.ses[idx])
-                };
-                println!("{name:>14} | {:>11.6} {:>10.6}", c, s);
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                None,
+                if !nohr { Some("Haz. ratio") } else { None },
+                self.level,
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -13472,6 +13572,8 @@ impl Interpreter {
                     }
                     other => return Err(format!("vce({other}) is not implemented")),
                 }
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // level(#) is validated and applied centrally in exec_command (self.level)
             } else {
                 return Err(format!("oprobit option is not implemented: {opt}"));
             }
@@ -13530,9 +13632,7 @@ impl Interpreter {
                 fitted.ll.unwrap_or(0.0),
                 fitted.r2_p.unwrap_or(0.0)
             );
-            for (idx, name) in fitted.param_names().iter().enumerate() {
-                println!("{name:>14} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
-            }
+            print_coef_table(&fitted, &fitted.depvar_name, None, None, self.level);
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -13578,6 +13678,8 @@ impl Interpreter {
                     }
                     other => return Err(format!("glm vce({other}) is not implemented")),
                 }
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // level(#) is validated and applied centrally in exec_command (self.level)
             } else {
                 return Err(format!("glm option is not implemented: {opt}"));
             }
@@ -13660,15 +13762,13 @@ impl Interpreter {
                 self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
                 if !quiet {
                     println!("Generalized linear model (family=gamma, link=log, N = {})", fitted.n_obs);
-                    for (idx, name) in fitted.param_names().iter().enumerate() {
-                        let (c, s) = if eform {
-                            let e = fitted.coefs[idx].exp();
-                            (e, e * fitted.ses[idx])
-                        } else {
-                            (fitted.coefs[idx], fitted.ses[idx])
-                        };
-                        println!("{name:>14} | {:>11.6} {:>10.6}", c, s);
-                    }
+                    print_coef_table(
+                        &fitted,
+                        &fitted.depvar_name,
+                        None,
+                        if eform { Some("exp(b)") } else { None },
+                        self.level,
+                    );
                 }
                 self.last_regression = Some(fitted);
                 Ok(())
@@ -14076,9 +14176,13 @@ impl Interpreter {
                 "Regression with Newey-West standard errors (N = {}, Maximum lag = {lag})",
                 fitted.n_obs
             );
-            for (idx, name) in fitted.param_names().iter().enumerate() {
-                println!("{name:>14} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
+                None,
+                self.level,
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -14188,15 +14292,13 @@ impl Interpreter {
                 fitted.n_obs,
                 fitted.ll.unwrap_or(0.0)
             );
-            for (idx, name) in fitted.param_names().iter().enumerate() {
-                let (c, s) = if show_or {
-                    let orv = fitted.coefs[idx].exp();
-                    (orv, orv * fitted.ses[idx])
-                } else {
-                    (fitted.coefs[idx], fitted.ses[idx])
-                };
-                println!("{name:>14} | {:>11.6} {:>10.6}", c, s);
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                None,
+                if show_or { Some("Odds ratio") } else { None },
+                self.level,
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -14315,16 +14417,13 @@ impl Interpreter {
                 fitted.n_obs,
                 fitted.ll.unwrap_or(0.0)
             );
-            for (idx, name) in fitted.param_names().iter().enumerate() {
-                let is_aux = name.starts_with('/');
-                let (c, s) = if show_irr && !is_aux {
-                    let irr = fitted.coefs[idx].exp();
-                    (irr, irr * fitted.ses[idx])
-                } else {
-                    (fitted.coefs[idx], fitted.ses[idx])
-                };
-                println!("{name:>14} | {:>11.6} {:>10.6}", c, s);
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                None,
+                if show_irr { Some("IRR") } else { None },
+                self.level,
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -14948,15 +15047,13 @@ impl Interpreter {
                 fitted.n_obs,
                 fitted.ll.unwrap_or(0.0)
             );
-            for (idx, name) in fitted.param_names().iter().enumerate() {
-                let (c, s) = if show_or {
-                    let orv = fitted.coefs[idx].exp();
-                    (orv, orv * fitted.ses[idx])
-                } else {
-                    (fitted.coefs[idx], fitted.ses[idx])
-                };
-                println!("{name:>14} | {:>11.6} {:>10.6}", c, s);
-            }
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                None,
+                if show_or { Some("Odds ratio") } else { None },
+                self.level,
+            );
         }
         self.last_regression = Some(fitted);
         Ok(())
@@ -24247,10 +24344,7 @@ fn format_coef_table(
     level: f64,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    let mut names: Vec<String> = fitted.term_names.clone();
-    if !fitted.noconstant && fitted.coefs.len() > names.len() {
-        names.push("_cons".to_string());
-    }
+    let names = fitted.param_names();
     let n = names.len().min(fitted.coefs.len()).min(fitted.ses.len());
     let stat = if t_df.is_some() { "t" } else { "z" };
     let first = eform.unwrap_or("Coefficient");
@@ -24282,7 +24376,11 @@ fn format_coef_table(
             f64::NAN
         };
         let (lo, hi) = (b - crit * se, b + crit * se);
-        let (c, e, l, h) = if eform.is_some() {
+        let apply_eform = eform.is_some()
+            && !name.starts_with('/')
+            && !name.starts_with("inflate:")
+            && !name.ends_with(":_cons");
+        let (c, e, l, h) = if apply_eform {
             let eb = b.exp();
             (eb, eb * se, lo.exp(), hi.exp())
         } else {
@@ -27043,15 +27141,37 @@ fn parse_tab_summarize_option(option: &str) -> Option<String> {
     }
 }
 
-fn print_tab_summary_row(label: &str, vals: &[f64]) {
-    let count = vals.len();
-    let mean = vals.iter().sum::<f64>() / count as f64;
-    if count > 1 {
-        let variance = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / ((count - 1) as f64);
-        let sd = variance.sqrt();
-        println!("{label:>12} | {mean:>11.4} {sd:>11.4} {count:>10}");
+fn fweight_for_row(dataset: &Dataset, wcol: usize, row_idx: usize) -> Result<usize, String> {
+    match &dataset.rows[row_idx][wcol] {
+        Cell::Missing | Cell::ExtendedMissing(_) => Ok(0),
+        Cell::Number(v) => {
+            if !v.is_finite() || (*v - v.round()).abs() > 1e-9 {
+                Err(crate::errors::rc_err(
+                    401,
+                    "may not use noninteger frequency weights",
+                ))
+            } else if *v < 0.0 {
+                Err(crate::errors::rc_err(402, "negative weights encountered"))
+            } else {
+                Ok(v.round() as usize)
+            }
+        }
+        Cell::String(_) => Err(crate::errors::rc_err(109, "type mismatch")),
+    }
+}
+
+fn print_tab_summary_row(label: &str, vals: &[f64], weights: Option<&[f64]>) {
+    let kind = weights.map(|_| WeightKind::FWeight);
+    let stats = summary_stats(vals, weights, kind);
+    let count = stats.n.round() as usize;
+    if let Some(var) = stats.var.filter(|v| v.is_finite() && *v >= 0.0) {
+        let sd = var.sqrt();
+        println!(
+            "{label:>12} | {:>11.4} {sd:>11.4} {count:>10}",
+            stats.mean
+        );
     } else {
-        println!("{label:>12} | {mean:>11.4}           . {count:>10}");
+        println!("{label:>12} | {:>11.4}           . {count:>10}", stats.mean);
     }
 }
 
@@ -28726,6 +28846,103 @@ global ok yes
         // aweights are not allowed for logit (rc 101)
         let err = weighted.exec_snippet("logit y x [aweight=wt]").unwrap_err();
         assert_eq!(crate::errors::error_to_rc(&err), 101);
+    }
+
+    #[test]
+    fn review_tabulate_fweight_and_rejects_other_weights() {
+        let mut interp = fuzz_interpreter();
+        interp
+            .exec_snippet(
+                "clear\ninput g h x w\n1 0 10 2\n1 1 20 3\n2 0 30 1\n2 1 40 4\n3 0 50 0\nend",
+            )
+            .unwrap();
+        interp.exec_snippet("tabulate g [fweight=w]").unwrap();
+        assert_eq!(interp.r_results.get("N").and_then(Cell::as_number), Some(10.0));
+        // category g=3 has weight 0 and is excluded
+        assert_eq!(interp.r_results.get("r").and_then(Cell::as_number), Some(2.0));
+
+        interp.exec_snippet("tabulate g h [fw=w], chi2").unwrap();
+        assert_eq!(interp.r_results.get("N").and_then(Cell::as_number), Some(10.0));
+        let chi2_w = interp.r_results.get("chi2").and_then(Cell::as_number).unwrap();
+        // Compare against expanded (replicated) dataset
+        let mut rep = fuzz_interpreter();
+        rep.exec_snippet("clear\ninput g h\n1 0\n1 0\n1 1\n1 1\n1 1\n2 0\n2 1\n2 1\n2 1\n2 1\nend")
+            .unwrap();
+        rep.exec_snippet("tabulate g h, chi2").unwrap();
+        let chi2_rep = rep.r_results.get("chi2").and_then(Cell::as_number).unwrap();
+        assert!((chi2_w - chi2_rep).abs() < 1e-10, "chi2 {chi2_w} vs {chi2_rep}");
+
+        interp.exec_snippet("tabulate g [fweight=w], summarize(x)").unwrap();
+        assert_eq!(interp.r_results.get("N").and_then(Cell::as_number), Some(10.0));
+
+        for (bad, expected_rc) in [
+            ("tabulate g [aweight=w]", 101),
+            ("tabulate g [pweight=w]", 101),
+            ("tabulate g [iweight=w]", 101),
+        ] {
+            let err = interp.exec_snippet(bad).unwrap_err();
+            assert_eq!(crate::errors::error_to_rc(&err), expected_rc, "{bad}: {err}");
+        }
+        interp.exec_snippet("replace w = 1.5 in 1").unwrap();
+        let err = interp.exec_snippet("tabulate g [fweight=w]").unwrap_err();
+        assert_eq!(crate::errors::error_to_rc(&err), 401);
+        interp.exec_snippet("replace w = -1 in 1").unwrap();
+        let err = interp.exec_snippet("tabulate g [fweight=w]").unwrap_err();
+        assert_eq!(crate::errors::error_to_rc(&err), 402);
+    }
+
+    #[test]
+    fn review_contract_nomiss_and_ksmirnov_exact() {
+        let mut interp = fuzz_interpreter();
+        interp
+            .exec_snippet("clear\ninput g x\n1 10\n1 20\n2 30\n. 40\nend\ncontract g")
+            .unwrap();
+        assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 3);
+
+        interp
+            .exec_snippet("clear\ninput g x\n1 10\n1 20\n2 30\n. 40\nend\ncontract g, nomiss")
+            .unwrap();
+        assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 2);
+
+        interp
+            .exec_snippet("clear\ninput g x\n0 1\n0 2\n1 3\n1 4\nend")
+            .unwrap();
+        let err = interp.exec_snippet("ksmirnov x, by(g) exact").unwrap_err();
+        assert_eq!(crate::errors::error_to_rc(&err), 198);
+    }
+
+    #[test]
+    fn review_format_coef_table_skips_eform_on_aux_params_and_level_works_on_xtreg_ologit() {
+        let mut interp = fuzz_interpreter();
+        interp
+            .exec_snippet(
+                "clear\ninput id t y x\n1 1 0 1\n1 2 1 2\n1 3 0 3\n2 1 0 2\n2 2 2 4\n2 3 1 1\n3 1 1 3\n3 2 2 5\n3 3 1 2\n4 1 0 1\n4 2 2 3\n4 3 2 4\nend",
+            )
+            .unwrap();
+        interp.exec_snippet("ologit y x, or level(90)").unwrap();
+        assert_eq!(interp.level, 95.0);
+        let fitted = interp.last_regression.as_ref().unwrap();
+        let lines = format_coef_table(fitted, "y", None, Some("Odds ratio"), 90.0);
+        assert!(lines[0].contains("Odds ratio"));
+        assert!(lines[0].contains("[90% conf. interval]"));
+        let cut_idx = fitted.param_names().iter().position(|n| n.starts_with("/cut")).unwrap();
+        let cut_raw = fitted.coefs[cut_idx];
+        let cut_line = lines.iter().find(|l| l.contains("/cut")).unwrap();
+        let printed: f64 = cut_line.split('|').nth(1).unwrap().split_whitespace().next().unwrap().parse().unwrap();
+        assert!((printed - cut_raw).abs() < 1e-5, "cutpoint was exponentiated: {printed} vs {cut_raw}");
+
+        interp.exec_snippet("xtset id t\nxtreg y x, fe level(90)").unwrap();
+        assert_eq!(interp.level, 95.0);
+        let fe_fit = interp.last_regression.as_ref().unwrap();
+        let fe_lines = format_coef_table(
+            fe_fit,
+            &fe_fit.depvar_name,
+            if fe_fit.df_r > 0 { Some(fe_fit.df_r as f64) } else { None },
+            None,
+            90.0,
+        );
+        assert!(fe_lines[0].contains("P>|t|"));
+        assert!(fe_lines.iter().any(|l| l.trim_start().starts_with("x |")));
     }
 
     #[test]
