@@ -19,7 +19,7 @@ enum Delimiter {
 pub fn prepare_lines(text: &str) -> Vec<String> {
     let mut statements = Vec::new();
     let mut current = String::new();
-    let mut in_block_comment = false;
+    let mut block_comment_depth = 0usize;
     let mut star_comment_continuation = false;
     let mut delimiter = Delimiter::Cr;
 
@@ -28,7 +28,7 @@ pub fn prepare_lines(text: &str) -> Vec<String> {
         let trimmed_raw = raw_line.trim();
 
         // Check for #delimit directive when not inside a block comment.
-        if !in_block_comment && !star_comment_continuation {
+        if block_comment_depth == 0 && !star_comment_continuation {
             if let Some(new_delim) = parse_delimit_directive(trimmed_raw) {
                 let pending = current.trim().to_string();
                 if !pending.is_empty() {
@@ -40,7 +40,7 @@ pub fn prepare_lines(text: &str) -> Vec<String> {
             }
         }
 
-        let (cleaned, continuation) = clean_physical_line(raw_line, &mut in_block_comment);
+        let (cleaned, continuation) = clean_physical_line(raw_line, &mut block_comment_depth);
         if star_comment_continuation {
             star_comment_continuation = continuation;
             current.clear();
@@ -121,7 +121,7 @@ fn parse_delimit_directive(trimmed: &str) -> Option<Delimiter> {
     }
 }
 
-fn clean_physical_line(line: &str, in_block_comment: &mut bool) -> (String, bool) {
+fn clean_physical_line(line: &str, block_comment_depth: &mut usize) -> (String, bool) {
     let chars: Vec<char> = line.chars().collect();
     let mut output = String::with_capacity(line.len());
     let mut in_string = false;
@@ -130,9 +130,12 @@ fn clean_physical_line(line: &str, in_block_comment: &mut bool) -> (String, bool
 
     while index < chars.len() {
         let ch = chars[index];
-        if *in_block_comment {
-            if ch == '*' && chars.get(index + 1) == Some(&'/') {
-                *in_block_comment = false;
+        if *block_comment_depth > 0 {
+            if ch == '/' && chars.get(index + 1) == Some(&'*') {
+                *block_comment_depth += 1;
+                index += 2;
+            } else if ch == '*' && chars.get(index + 1) == Some(&'/') {
+                *block_comment_depth -= 1;
                 index += 2;
             } else {
                 index += 1;
@@ -185,7 +188,7 @@ fn clean_physical_line(line: &str, in_block_comment: &mut bool) -> (String, bool
             continue;
         }
         if ch == '/' && chars.get(index + 1) == Some(&'*') {
-            *in_block_comment = true;
+            *block_comment_depth += 1;
             index += 2;
             continue;
         }

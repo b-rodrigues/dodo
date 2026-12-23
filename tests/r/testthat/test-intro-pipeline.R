@@ -255,3 +255,37 @@ test_that("intro-to-stata simulate_data.do and exercises/solutions/solutions.do 
   res_sol <- run_dodo(sol_do, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
   expect_identical(res_sol$status, 0L, info = res_sol$output)
 })
+
+test_that("intro-to-stata 99_instructor_check.do, make_classroom_data.do, and session.do run end-to-end", {
+  root <- repo_root()
+  project_dir <- file.path(root, "corpus", "projects", "intro-to-stata", "files")
+  raw_dta <- file.path(project_dir, "data", "simulated", "wage_survey_raw.dta")
+  check_do <- file.path(project_dir, "code", "99_instructor_check.do")
+  make_cls_do <- file.path(project_dir, "classroom", "make_classroom_data.do")
+  session_do <- file.path(project_dir, "classroom", "session.do")
+
+  skip_if_not(file.exists(check_do), "99_instructor_check.do not present")
+  skip_if_not(file.exists(raw_dta), "wage_survey_raw.dta not present")
+
+  workdir <- tempfile("dodo-intro-cls-")
+  dir.create(file.path(workdir, "data", "simulated"), recursive = TRUE)
+  dir.create(file.path(workdir, "classroom"), recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+  file.copy(raw_dta, file.path(workdir, "data", "simulated", "wage_survey_raw.dta"))
+
+  res_chk <- run_dodo(check_do, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
+  expect_identical(res_chk$status, 0L, info = res_chk$output)
+
+  res_mk <- run_dodo(make_cls_do, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
+  expect_identical(res_mk$status, 0L, info = res_mk$output)
+  expect_true(file.exists(file.path(workdir, "classroom", "wage_survey.dta")))
+
+  res_sess <- run_dodo(
+    session_do,
+    workdir = file.path(workdir, "classroom"),
+    ignore_cd = TRUE,
+    username = "adefebriady",
+    extra_args = c("--allow-gui-noop")
+  )
+  expect_identical(res_sess$status, 0L, info = res_sess$output)
+})

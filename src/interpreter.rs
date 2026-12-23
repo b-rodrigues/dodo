@@ -11,8 +11,8 @@ use crate::dataset::{compare_cells, default_format, Cell, Dataset, VariableMeta}
 use crate::expression::{evaluate, EvalEnv};
 use crate::lexer::prepare_lines;
 use crate::regression::{
-    compute_lincom, compute_wald_test, fit_areg, fit_binary_mle, fit_ols, FittedRegression,
-    ModelKind, VceMode, WeightKind, WeightSpec,
+    compute_lincom, compute_wald_test, fit_areg, fit_binary_mle, fit_ols, normal_cdf,
+    FittedRegression, ModelKind, VceMode, WeightKind, WeightSpec,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +133,7 @@ pub struct Interpreter {
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
+    stored_estimates: HashMap<String, FittedRegression>,
     temp_counter: usize,
     temp_files: Vec<PathBuf>,
     last_rc: i32,
@@ -175,6 +176,7 @@ impl Interpreter {
             b_coefs: None,
             se_coefs: None,
             last_regression: None,
+            stored_estimates: HashMap::new(),
             temp_counter: 0,
             temp_files: Vec::new(),
             last_rc: 0,
@@ -305,17 +307,17 @@ impl Interpreter {
         let rest = header
             .strip_prefix("forvalues ")
             .or_else(|| header.strip_prefix("forval "))
+            .or_else(|| header.strip_prefix("forv "))
             .ok_or_else(|| format!("invalid forvalues: {header}"))?
             .trim();
-        let (variable, after_variable) = split_word(rest);
+        let eq_pos = rest
+            .find('=')
+            .ok_or_else(|| format!("forvalues requires '=': {header}"))?;
+        let variable = rest[..eq_pos].trim();
         if variable.is_empty() {
             return Err("forvalues requires a loop variable".to_string());
         }
-        let range = after_variable
-            .trim_start()
-            .strip_prefix('=')
-            .ok_or_else(|| format!("forvalues requires '=': {header}"))?
-            .trim();
+        let range = rest[eq_pos + 1..].trim();
         let items = parse_numlist(range)?;
         Ok((variable.to_string(), items))
     }
@@ -771,6 +773,26 @@ impl Interpreter {
                 self.exec_ttest(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "prtest" => {
+                self.exec_prtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "estimates" | "est" | "esti" => {
+                self.exec_estimates(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "codebook" => {
+                self.exec_codebook(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dtable" => {
+                self.exec_dtable(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "etable" => {
+                self.exec_etable(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "tabstat" => {
                 self.exec_tabstat(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -920,7 +942,8 @@ impl Interpreter {
             }
             "notes" | "note" | "notes:" | "note:" => Ok(Flow::Normal),
             "browse" | "br" | "edit" | "ed" | "histogram" | "hist" | "twoway" | "tw"
-            | "graph" | "gr" | "scatter" | "sc" | "kdensity" | "line" => {
+            | "graph" | "gr" | "scatter" | "sc" | "kdensity" | "line" | "help" | "avplots"
+            | "rvfplot" | "marginsplot" => {
                 if self.options.allow_gui_noop {
                     if !quiet {
                         println!("[dodo] skipping GUI/graph command: {command}");
@@ -5861,6 +5884,343 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_prtest(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut by_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_var = Some(inner);
+            } else if parse_paren_option(&opt, &["level", "l", "lev"]).is_some() {
+                // accepted
+            } else {
+                return Err(format!("prtest option is not implemented: {opt}"));
+            }
+        }
+        let (spec, qualifiers) = split_qualifiers(main)?;
+        let spec = spec.trim();
+
+        let (r_map, summary_line) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut r_map = HashMap::new();
+
+            if let Some(gvar) = by_var {
+                let col = dataset.column_index(spec)?;
+                let gcol = dataset.column_index(&gvar)?;
+                let mut groups: std::collections::BTreeMap<String, (f64, Vec<f64>)> =
+                    std::collections::BTreeMap::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    let Some(val) = dataset.rows[r][col].as_number() else {
+                        continue;
+                    };
+                    let Some(gval) = dataset.rows[r][gcol].as_number() else {
+                        continue;
+                    };
+                    let key = format!("{gval:020.6}");
+                    let entry = groups.entry(key).or_insert_with(|| (gval, Vec::new()));
+                    entry.1.push(if val != 0.0 { 1.0 } else { 0.0 });
+                }
+                if groups.len() != 2 {
+                    return Err(format!(
+                        "prtest by({gvar}): expected exactly 2 groups, found {}",
+                        groups.len()
+                    ));
+                }
+                let mut iter = groups.into_values();
+                let (_, g1) = iter.next().unwrap();
+                let (_, g2) = iter.next().unwrap();
+                let n1 = g1.len() as f64;
+                let n2 = g2.len() as f64;
+                let p1 = g1.iter().sum::<f64>() / n1;
+                let p2 = g2.iter().sum::<f64>() / n2;
+                let p_pool = (g1.iter().sum::<f64>() + g2.iter().sum::<f64>()) / (n1 + n2);
+                let se0 = (p_pool * (1.0 - p_pool) * (1.0 / n1 + 1.0 / n2)).sqrt();
+                let z = if se0 > 0.0 { (p1 - p2) / se0 } else { 0.0 };
+                let p_l = normal_cdf(z);
+                let p_u = 1.0 - p_l;
+                let p_two = (2.0 * (1.0 - normal_cdf(z.abs()))).clamp(0.0, 1.0);
+
+                r_map.insert("N_1".to_string(), Cell::Number(n1));
+                r_map.insert("N_2".to_string(), Cell::Number(n2));
+                r_map.insert("P_1".to_string(), Cell::Number(p1));
+                r_map.insert("P_2".to_string(), Cell::Number(p2));
+                r_map.insert("z".to_string(), Cell::Number(z));
+                r_map.insert("p".to_string(), Cell::Number(p_two));
+                r_map.insert("p_l".to_string(), Cell::Number(p_l));
+                r_map.insert("p_u".to_string(), Cell::Number(p_u));
+                (
+                    r_map,
+                    format!(
+                        "Two-sample test of proportions ({spec} by {gvar}): P1={p1:.4} (N={n1:.0}), P2={p2:.4} (N={n2:.0}), z={z:.4}, p={p_two:.4}"
+                    ),
+                )
+            } else if let Some(eq_pos) = spec.find("==") {
+                let var = spec[..eq_pos].trim();
+                let p0_str = spec[eq_pos + 2..].trim();
+                let p0: f64 = p0_str
+                    .parse()
+                    .map_err(|_| format!("invalid hypothesized proportion '{p0_str}'"))?;
+                let col = dataset.column_index(var)?;
+                let mut vals = Vec::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    if let Some(v) = dataset.rows[r][col].as_number() {
+                        vals.push(if v != 0.0 { 1.0 } else { 0.0 });
+                    }
+                }
+                let n = vals.len() as f64;
+                if n == 0.0 {
+                    return Err("no observations".to_string());
+                }
+                let p = vals.iter().sum::<f64>() / n;
+                let se0 = (p0 * (1.0 - p0) / n).sqrt();
+                let z = if se0 > 0.0 { (p - p0) / se0 } else { 0.0 };
+                let p_l = normal_cdf(z);
+                let p_u = 1.0 - p_l;
+                let p_two = (2.0 * (1.0 - normal_cdf(z.abs()))).clamp(0.0, 1.0);
+
+                r_map.insert("N".to_string(), Cell::Number(n));
+                r_map.insert("P".to_string(), Cell::Number(p));
+                r_map.insert("z".to_string(), Cell::Number(z));
+                r_map.insert("p".to_string(), Cell::Number(p_two));
+                r_map.insert("p_l".to_string(), Cell::Number(p_l));
+                r_map.insert("p_u".to_string(), Cell::Number(p_u));
+                (
+                    r_map,
+                    format!(
+                        "One-sample test of proportion ({var} == {p0}): P={p:.4} (N={n:.0}), z={z:.4}, p={p_two:.4}"
+                    ),
+                )
+            } else {
+                return Err("prtest requires either 'var == #' or ', by(groupvar)'".to_string());
+            }
+        };
+
+        self.r_results = r_map;
+        if !quiet {
+            println!("{summary_line}");
+        }
+        Ok(())
+    }
+
+    fn exec_estimates(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "store" | "sto" => {
+                let name = after.trim();
+                if name.is_empty() {
+                    return Err("estimates store requires a name".to_string());
+                }
+                let reg = self
+                    .last_regression
+                    .clone()
+                    .ok_or_else(|| "last estimates not found".to_string())?;
+                self.stored_estimates.insert(name.to_string(), reg);
+                Ok(())
+            }
+            "restore" | "res" => {
+                let name = after.trim();
+                let reg = self
+                    .stored_estimates
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("estimation result '{name}' not found"))?;
+                self.e_results = reg.to_e_results();
+                self.b_coefs = Some(reg.coef_map());
+                self.se_coefs = Some(reg.se_map());
+                self.last_regression = Some(reg);
+                Ok(())
+            }
+            "drop" => {
+                let target = after.trim();
+                if target == "_all" {
+                    self.stored_estimates.clear();
+                } else {
+                    for name in split_names(target) {
+                        self.stored_estimates.remove(&name);
+                    }
+                }
+                Ok(())
+            }
+            "clear" => {
+                self.stored_estimates.clear();
+                self.last_regression = None;
+                self.e_results.clear();
+                self.b_coefs = None;
+                self.se_coefs = None;
+                Ok(())
+            }
+            "dir" | "query" => {
+                if !quiet {
+                    let mut names: Vec<_> = self.stored_estimates.keys().cloned().collect();
+                    names.sort();
+                    println!("Stored estimates: {}", names.join(" "));
+                }
+                Ok(())
+            }
+            other => Err(format!("estimates subcommand '{other}' is not implemented")),
+        }
+    }
+
+    fn exec_codebook(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let cols: Vec<usize> = if varlist_str.trim().is_empty() {
+            (0..dataset.variables.len()).collect()
+        } else {
+            expand_varlist_columns(dataset, varlist_str.trim())?
+        };
+        let mask = self.selected_mask(dataset, &qualifiers)?;
+        if quiet {
+            return Ok(());
+        }
+        let n_sel = mask.iter().filter(|&&b| b).count();
+        for col in cols {
+            let meta = &dataset.variables[col];
+            let mut missing = 0usize;
+            let mut unique: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut nums: Vec<f64> = Vec::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                match &dataset.rows[r][col] {
+                    Cell::Missing | Cell::ExtendedMissing(_) => missing += 1,
+                    Cell::Number(v) => {
+                        nums.push(*v);
+                        unique.insert(format!("{v}"));
+                    }
+                    Cell::String(s) => {
+                        if s.is_empty() {
+                            missing += 1;
+                        } else {
+                            unique.insert(s.clone());
+                        }
+                    }
+                }
+            }
+            println!("-------------------------------------------------------------------------------");
+            println!("{}  ({:?})  {}", meta.name, meta.storage_type, meta.label);
+            println!("  unique values: {}   missing: {}/{}", unique.len(), missing, n_sel);
+            if !nums.is_empty() {
+                let min = nums.iter().copied().fold(f64::INFINITY, f64::min);
+                let max = nums.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let mean = nums.iter().sum::<f64>() / nums.len() as f64;
+                println!("  range: [{min}, {max}]   mean: {mean:.4}");
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_dtable(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let cols = expand_varlist_columns(dataset, varlist_str.trim())?;
+        let mask = self.selected_mask(dataset, &qualifiers)?;
+        let mut export_path: Option<PathBuf> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["export"]) {
+                let (raw_file, _) = split_comma(&inner);
+                let cleaned = strip_quotes(raw_file.trim());
+                if !cleaned.is_empty() {
+                    export_path = Some(self.resolve_path(cleaned)?);
+                }
+            }
+        }
+        let mut lines = Vec::new();
+        lines.push(format!("{:<20} {:>10} {:>12} {:>12}", "Variable", "N", "Mean", "SD"));
+        for col in cols {
+            let mut nums = Vec::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel {
+                    if let Some(v) = dataset.rows[r][col].as_number() {
+                        nums.push(v);
+                    }
+                }
+            }
+            let n = nums.len();
+            let mean = if n > 0 {
+                nums.iter().sum::<f64>() / n as f64
+            } else {
+                f64::NAN
+            };
+            let sd = if n > 1 {
+                (nums.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1) as f64).sqrt()
+            } else {
+                f64::NAN
+            };
+            lines.push(format!(
+                "{:<20} {:>10} {:>12.4} {:>12.4}",
+                dataset.variables[col].name, n, mean, sd
+            ));
+        }
+        let content = lines.join("\n") + "\n";
+        if let Some(path) = export_path {
+            fs::write(&path, &content)
+                .map_err(|err| format!("{}: {err}", path.display()))?;
+        }
+        if !quiet {
+            print!("{content}");
+        }
+        Ok(())
+    }
+
+    fn exec_etable(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (_main, options) = split_comma(rest);
+        let mut est_names: Vec<String> = Vec::new();
+        let mut export_path: Option<PathBuf> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["estimates", "estimate"]) {
+                est_names = split_names(&inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["export"]) {
+                let (raw_file, _) = split_comma(&inner);
+                let cleaned = strip_quotes(raw_file.trim());
+                if !cleaned.is_empty() {
+                    export_path = Some(self.resolve_path(cleaned)?);
+                }
+            }
+        }
+        let mut lines = Vec::new();
+        for name in &est_names {
+            let reg = self
+                .stored_estimates
+                .get(name)
+                .ok_or_else(|| format!("etable: stored estimation '{name}' not found"))?;
+            lines.push(format!("=== {name} (N = {}) ===", reg.n_obs));
+            for (idx, pname) in reg.param_names().iter().enumerate() {
+                lines.push(format!(
+                    "  {pname:<16} {:>10.4} ({:.4})",
+                    reg.coefs[idx], reg.ses[idx]
+                ));
+            }
+        }
+        let content = lines.join("\n") + "\n";
+        if let Some(path) = export_path {
+            fs::write(&path, &content)
+                .map_err(|err| format!("{}: {err}", path.display()))?;
+        }
+        if !quiet {
+            print!("{content}");
+        }
+        Ok(())
+    }
+
     fn exec_tabstat(&self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut stats: Vec<String> = vec!["mean".to_string()];
@@ -7321,27 +7681,39 @@ fn parse_assignment(
     } else {
         (None, trimmed)
     };
-    let (name, after_name) = split_word(after_type);
-    let name = name.trim();
+    let eq_pos = after_type
+        .find('=')
+        .ok_or_else(|| format!("generate '{}' requires '='", after_type.trim()))?;
+    let name = after_type[..eq_pos].trim();
     if name.is_empty() {
         return Err("generate requires a variable name".to_string());
     }
-    let after_name = after_name.trim_start();
-    let after_eq = after_name
-        .strip_prefix('=')
-        .ok_or_else(|| format!("generate '{name}' requires '='"))?
-        .trim();
+    let after_eq = after_type[eq_pos + 1..].trim();
     let (expression, qualifiers) = split_qualifiers(after_eq)?;
     Ok((type_name, name.to_string(), expression, qualifiers))
 }
 
 fn parse_replace(rest: &str) -> Result<(String, String, Qualifiers), String> {
-    let (name, after_name) = split_word(rest.trim());
-    let after_name = after_name.trim_start();
-    let after_eq = after_name
-        .strip_prefix('=')
-        .ok_or_else(|| format!("replace '{name}' requires '='"))?
-        .trim();
+    let trimmed = rest.trim();
+    let mut bracket_depth = 0usize;
+    let mut eq_pos = None;
+    for (idx, ch) in trimmed.char_indices() {
+        match ch {
+            '[' => bracket_depth += 1,
+            ']' => bracket_depth = bracket_depth.saturating_sub(1),
+            '=' if bracket_depth == 0 => {
+                eq_pos = Some(idx);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let eq_pos = eq_pos.ok_or_else(|| format!("replace '{trimmed}' requires '='"))?;
+    let name = trimmed[..eq_pos].trim();
+    if name.is_empty() {
+        return Err("replace requires a variable name".to_string());
+    }
+    let after_eq = trimmed[eq_pos + 1..].trim();
     let (expression, qualifiers) = split_qualifiers(after_eq)?;
     Ok((name.to_string(), expression, qualifiers))
 }

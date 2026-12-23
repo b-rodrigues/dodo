@@ -69,6 +69,10 @@ clean-room specifications, see `docs/specs/`.
 | `lincom` | `lincom exp [, level(#) or eform]` | Linear combinations of active estimation coefficients using full VCE; stores `r(estimate)`, `r(se)`, `r(t)`/`r(z)`, `r(df)`, `r(p)`, `r(lb)`, `r(ub)`, `r(level)` | [test-lincom.md](specs/test-lincom.md) |
 | `test` | `test varlist`, `test exp = exp`, `test (...) (...)` | Single and joint Wald F (`regress`/`areg`) and chi2 (`logit`/`probit`) tests; stores `r(F)`/`r(chi2)`, `r(df)`, `r(df_r)`, `r(p)` | [test-lincom.md](specs/test-lincom.md) |
 | `ttest` | `ttest var == #`, `ttest var, by(grp) [unequal\|welch]` | One-sample and two-sample equal/Welch t-tests; stores `r(N_1)`, `r(N_2)`, `r(mu_1)`, `r(mu_2)`, `r(sd_1)`, `r(sd_2)`, `r(se)`, `r(t)`, `r(df_t)` | [ttest-tabstat-rng.md](specs/ttest-tabstat-rng.md) |
+| `prtest` | `prtest var == #`, `prtest var, by(grp)` | One-sample and two-sample proportion z-tests; stores `r(N)`, `r(P)`, `r(N_1)`, `r(N_2)`, `r(P_1)`, `r(P_2)`, `r(z)`, `r(p)`, `r(p_l)`, `r(p_u)` | [prtest.md](specs/prtest.md) |
+| `estimates` | `estimates store\|restore\|drop\|clear\|dir` | Saves and restores named estimation snapshots (`e()`, `_b[]`, `_se[]`, VCE) | [estimates-codebook.md](specs/estimates-codebook.md) |
+| `codebook` | `codebook [varlist] [if] [in]` | Prints storage type, unique/missing counts, range, and mean | [estimates-codebook.md](specs/estimates-codebook.md) |
+| `dtable` / `etable` | `dtable varlist [, export()]`, `etable [, estimates() export()]` | Renders descriptive balance tables and multi-model estimation tables with optional file export | [estimates-codebook.md](specs/estimates-codebook.md) |
 | `tabstat` | `tabstat varlist [if] [in] [, statistics() by()]` | Summary statistics table (`n`/`count`, `mean`, `sd`, `variance`, `min`, `max`, `sum`, `median`/`p50`, `p10`/`p25`/`p75`/`p90`) | [ttest-tabstat-rng.md](specs/ttest-tabstat-rng.md) |
 
 ## 4. Programming, control flow, and output

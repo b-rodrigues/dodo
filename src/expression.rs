@@ -164,6 +164,7 @@ enum Token {
     String(String),
     Ident(String),
     Dot,
+    Hash,
     ExtendedMissing(MissingValue),
     LParen,
     RParen,
@@ -258,7 +259,13 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             continue;
         }
 
-        if ch == '.' && index + 1 < chars.len() && chars[index + 1].is_ascii_lowercase() {
+        if ch == '.'
+            && index + 1 < chars.len()
+            && chars[index + 1].is_ascii_lowercase()
+            && !chars
+                .get(index + 2)
+                .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_')
+        {
             let offset = chars[index + 1] as u8 - b'a' + 1;
             let value = MissingValue::try_from(0x65u8 + offset)
                 .map_err(|_| "invalid missing value".to_string())?;
@@ -274,7 +281,12 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                 let current = chars[index];
                 if current.is_ascii_digit() {
                     index += 1;
-                } else if current == '.' && !seen_dot {
+                } else if current == '.'
+                    && !seen_dot
+                    && !chars
+                        .get(index + 1)
+                        .is_some_and(|c| c.is_ascii_alphabetic() || *c == '_')
+                {
                     seen_dot = true;
                     index += 1;
                 } else if (current == 'e' || current == 'E') && index + 1 < chars.len() {
@@ -389,6 +401,10 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                 tokens.push(Token::Dot);
                 index += 1;
             }
+            ('#', _) => {
+                tokens.push(Token::Hash);
+                index += 1;
+            }
             _ => return Err(format!("unexpected character '{ch}' in expression")),
         }
     }
@@ -474,6 +490,7 @@ impl Parser {
                                 Token::RBracket => break,
                                 Token::Ident(s) => term_parts.push_str(&s),
                                 Token::Dot => term_parts.push('.'),
+                                Token::Hash => term_parts.push('#'),
                                 Token::Number(n) => {
                                     if n.fract() == 0.0 {
                                         term_parts.push_str(&format!("{n:.0}"));
@@ -620,10 +637,14 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
         },
         Expr::EstCoef { is_se, term } => {
             let map = if *is_se { env.se_coefs } else { env.b_coefs };
+            let canon_target = canonicalize_est_term(term);
             let val = map.and_then(|m| {
                 m.get(term).copied().or_else(|| {
                     m.iter()
-                        .find(|(k, _)| k.eq_ignore_ascii_case(term))
+                        .find(|(k, _)| {
+                            k.eq_ignore_ascii_case(term)
+                                || canonicalize_est_term(k) == canon_target
+                        })
                         .map(|(_, v)| *v)
                 })
             });
@@ -1133,6 +1154,23 @@ fn numeric_arg(values: &[Cell], index: usize) -> Result<Option<f64>, String> {
         Cell::Missing | Cell::ExtendedMissing(_) => Ok(None),
         Cell::String(_) => Err("expected numeric argument".to_string()),
     }
+}
+
+fn canonicalize_est_term(term: &str) -> Vec<String> {
+    let mut parts: Vec<String> = term
+        .split('#')
+        .filter(|s| !s.is_empty())
+        .map(|part| {
+            let trimmed = part.trim();
+            let stripped = trimmed
+                .strip_prefix("c.")
+                .or_else(|| trimmed.strip_prefix("C."))
+                .unwrap_or(trimmed);
+            stripped.to_ascii_lowercase()
+        })
+        .collect();
+    parts.sort();
+    parts
 }
 
 #[cfg(test)]
