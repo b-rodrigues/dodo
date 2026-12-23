@@ -180,3 +180,177 @@ test_that("mi impute pmm (donor validity), logit (binary 0/1), chained (FCS), an
   b_z <- as.numeric(sub("CHAINED_B_Z=\\s*", "", m, perl = TRUE))
   expect_true(b_z > 1.5 && b_z < 2.5, info = paste("b_z =", b_z))
 })
+
+test_that("MI statistical validation: MAR bias correction, 95% CI coverage, Stata estimates.dta distribution, and R mice equivalence", {
+  get_val <- function(out, key) {
+    m <- regmatches(out, regexpr(paste0(key, "=\\s*[-0-9.eE+]+"), out, perl = TRUE))
+    as.numeric(sub(paste0(key, "=\\s*"), "", m, perl = TRUE))
+  }
+
+  # 1. MAR bias correction: missingness in y depends on observed auxiliary z (correlated with x & y).
+  # Complete-case regress y x is biased; mi impute regress y x z recovers true marginal slope 2 + 1.5*0.8 = 3.2.
+  set.seed(2026)
+  n <- 1000
+  x <- rnorm(n)
+  z <- 0.8 * x + rnorm(n, sd = 0.6)
+  y_full <- 1.0 + 2.0 * x + 1.5 * z + rnorm(n, sd = 1.0)
+  p_miss <- 1 / (1 + exp(-(1.8 * z - 0.3)))
+  y_obs <- ifelse(runif(n) < p_miss, NA_real_, y_full)
+
+  tmp1 <- tempfile("dodo-mi-mar-")
+  dir.create(tmp1, recursive = TRUE)
+  on.exit(unlink(tmp1, recursive = TRUE), add = TRUE)
+  haven::write_dta(data.frame(x = x, z = z, y = y_obs), file.path(tmp1, "mar.dta"))
+
+  s1 <- file.path(tmp1, "mar.do")
+  writeLines(c(
+    'use "mar.dta", clear',
+    'regress y x',
+    'display "CC_B=" %18.6f _b[x]',
+    'set seed 4242',
+    'mi set wide',
+    'mi register imputed y',
+    'mi impute regress y x z, add(40)',
+    'mi estimate, post: regress y x',
+    'display "MI_B=" %18.6f _b[x]',
+    'display "MI_SE=" %18.6f _se[x]',
+    'display "MI_FMI=" %18.6f e(fmi_mi)[1,1]'
+  ), s1)
+  r1 <- run_dodo(s1, workdir = tmp1, quiet = FALSE)
+  expect_identical(r1$status, 0L, info = r1$output)
+
+  cc_b <- get_val(r1$output, "CC_B")
+  mi_b <- get_val(r1$output, "MI_B")
+  mi_fmi <- get_val(r1$output, "MI_FMI")
+  true_marginal_b <- 3.2
+  # MI dramatically reduces MAR bias relative to complete-case OLS
+  expect_true(abs(mi_b - true_marginal_b) < 0.15, info = paste("mi_b =", mi_b, "cc_b =", cc_b))
+  expect_true(abs(mi_b - true_marginal_b) < abs(cc_b - true_marginal_b), info = paste("mi_b =", mi_b, "cc_b =", cc_b))
+  expect_true(mi_fmi > 0.15 && mi_fmi < 0.85, info = paste("mi_fmi =", mi_fmi))
+
+  # 2. Monte Carlo 95% CI coverage & variance calibration across 35 independent MAR replications
+  tmp2 <- tempfile("dodo-mi-cov-")
+  dir.create(tmp2, recursive = TRUE)
+  on.exit(unlink(tmp2, recursive = TRUE), add = TRUE)
+  s2 <- file.path(tmp2, "cov.do")
+  writeLines(c(
+    'tempname h',
+    'postfile `h\' est se df using "mc_res.dta", replace',
+    'set seed 31415',
+    'forvalues rep = 1/35 {',
+    '    clear',
+    '    quietly set obs 250',
+    '    quietly gen x = rnormal()',
+    '    quietly gen z = 0.7 * x + 0.7 * rnormal()',
+    '    quietly gen y = 1 + 2.0 * x + 1.0 * z + rnormal()',
+    '    quietly replace y = . if runiform() < 1 / (1 + exp(-(1.2 * z - 0.5)))',
+    '    quietly mi set wide',
+    '    quietly mi register imputed y',
+    '    quietly mi impute regress y x z, add(10)',
+    '    quietly mi estimate, post: regress y x z',
+    '    post `h\' (_b[x]) (_se[x]) (e(df_mi)[1,1])',
+    '}',
+    'postclose `h\''
+  ), s2)
+  r2 <- run_dodo(s2, workdir = tmp2, quiet = TRUE)
+  expect_identical(r2$status, 0L, info = r2$output)
+
+  mc <- haven::read_dta(file.path(tmp2, "mc_res.dta"))
+  expect_identical(nrow(mc), 35L)
+  t_crit <- qt(0.975, df = mc$df)
+  covered <- (mc$est - t_crit * mc$se <= 2.0) & (2.0 <= mc$est + t_crit * mc$se)
+  cov_rate <- mean(covered)
+  mean_est <- mean(mc$est)
+  mean_se <- mean(mc$se)
+  emp_sd <- sd(mc$est)
+  expect_true(abs(mean_est - 2.0) < 0.08, info = paste("mean_est =", mean_est))
+  expect_true(cov_rate >= 0.80 && cov_rate <= 1.00, info = paste("cov_rate =", cov_rate))
+  expect_true(mean_se / emp_sd > 0.70 && mean_se / emp_sd < 1.35, info = paste("mean_se =", mean_se, "emp_sd =", emp_sd))
+
+  # 3. Cross-check against Tim Morris's real Stata estimates.dta (mi-making-up, 800 Stata reps)
+  root <- repo_root()
+  sim_dta <- file.path(root, "corpus", "projects", "mi-making-up", "files", "Stata", "sim_data.dta")
+  est_dta <- file.path(root, "corpus", "projects", "mi-making-up", "files", "Stata", "estimates.dta")
+  if (file.exists(sim_dta) && file.exists(est_dta)) {
+    tmp3 <- tempfile("dodo-mi-stata-")
+    dir.create(tmp3, recursive = TRUE)
+    on.exit(unlink(tmp3, recursive = TRUE), add = TRUE)
+    file.copy(sim_dta, file.path(tmp3, "sim_data.dta"))
+
+    s3 <- file.path(tmp3, "morris_15.do")
+    writeLines(c(
+      'tempname h',
+      'postfile `h\' rep est se rvi fmi using "dodo_est.dta", replace',
+      'set seed 2025',
+      'forvalues i = 1/15 {',
+      '    use "sim_data.dta", clear',
+      '    keep if rep_id == `i\'',
+      '    expand 2, gen(miss)',
+      '    replace y = . if miss',
+      '    replace x = . if miss',
+      '    sort rep_id miss id',
+      '    mi set wide',
+      '    mi register imputed y x',
+      '    mi impute monotone (regress) y x = i.z, add(20)',
+      '    mi estimate, post vartable: regress y x',
+      '    post `h\' (`i\') (_b[x]) (_se[x]) (e(rvi_mi)[1,1]) (e(fmi_mi)[1,1])',
+      '}',
+      'postclose `h\''
+    ), s3)
+    r3 <- run_dodo(s3, workdir = tmp3, quiet = TRUE)
+    expect_identical(r3$status, 0L, info = r3$output)
+
+    dodo_e <- haven::read_dta(file.path(tmp3, "dodo_est.dta"))
+    stata_e <- haven::read_dta(est_dta)
+    stata_x <- stata_e[stata_e$target == "x" & stata_e$nimps == 100, ]
+    expect_equal(mean(dodo_e$est), mean(stata_x$est), tolerance = 0.05)
+    expect_equal(mean(dodo_e$se), mean(stata_x$se), tolerance = 0.015)
+    expect_equal(mean(dodo_e$fmi), mean(stata_x$fmi), tolerance = 0.12)
+  }
+
+  # 4. Large-M (M = 50) equivalence cross-check against R's mice::mice() + mice::pool()
+  if (requireNamespace("mice", quietly = TRUE)) {
+    set.seed(999)
+    n4 <- 400
+    z4 <- rnorm(n4)
+    x4 <- 0.5 + 0.8 * z4 + rnorm(n4, sd = 0.8)
+    y4 <- 1.0 + 1.5 * x4 - 0.7 * z4 + rnorm(n4, sd = 1.0)
+    x4_m <- ifelse(runif(n4) < 1 / (1 + exp(-(0.8 * z4 - 1.2))), NA_real_, x4)
+    y4_m <- ifelse(runif(n4) < 1 / (1 + exp(-(0.8 * z4 - 1.0))), NA_real_, y4)
+    df4 <- data.frame(z = z4, x = x4_m, y = y4_m)
+
+    # R mice (method = "norm" = Bayesian linear regression FCS, matching Stata chained regress)
+    imp_r <- mice::mice(df4, m = 50, maxit = 10, method = "norm", seed = 999, printFlag = FALSE)
+    pool_r <- summary(mice::pool(with(imp_r, lm(y ~ x + z))))
+    r_est_x <- pool_r$estimate[pool_r$term == "x"]
+    r_se_x <- pool_r$std.error[pool_r$term == "x"]
+    r_est_z <- pool_r$estimate[pool_r$term == "z"]
+    r_se_z <- pool_r$std.error[pool_r$term == "z"]
+
+    tmp4 <- tempfile("dodo-mi-mice-")
+    dir.create(tmp4, recursive = TRUE)
+    on.exit(unlink(tmp4, recursive = TRUE), add = TRUE)
+    haven::write_dta(df4, file.path(tmp4, "df4.dta"))
+
+    s4 <- file.path(tmp4, "dodo_mice.do")
+    writeLines(c(
+      'use "df4.dta", clear',
+      'set seed 999',
+      'mi set wide',
+      'mi register imputed x y',
+      'mi impute chained (regress) x (regress) y = z, add(50) burnin(10)',
+      'mi estimate, post: regress y x z',
+      'display "D_EST_X=" %18.6f _b[x]',
+      'display "D_SE_X=" %18.6f _se[x]',
+      'display "D_EST_Z=" %18.6f _b[z]',
+      'display "D_SE_Z=" %18.6f _se[z]'
+    ), s4)
+    r4 <- run_dodo(s4, workdir = tmp4, quiet = FALSE)
+    expect_identical(r4$status, 0L, info = r4$output)
+
+    expect_equal(get_val(r4$output, "D_EST_X"), r_est_x, tolerance = 0.08)
+    expect_equal(get_val(r4$output, "D_SE_X"), r_se_x, tolerance = 0.03)
+    expect_equal(get_val(r4$output, "D_EST_Z"), r_est_z, tolerance = 0.08)
+    expect_equal(get_val(r4$output, "D_SE_Z"), r_se_z, tolerance = 0.03)
+  }
+})

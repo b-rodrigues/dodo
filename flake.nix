@@ -38,6 +38,7 @@
           packages = with pkgs.rPackages; [
             haven
             jsonlite
+            mice
             testthat
           ];
         };
