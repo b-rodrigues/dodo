@@ -22,6 +22,7 @@ pub enum ModelKind {
     Heckman,
     Stcox,
     Mixed,
+    Clogit,
     Ologit,
     Oprobit,
     Mlogit,
@@ -120,6 +121,7 @@ impl FittedRegression {
                 | ModelKind::Heckman
                 | ModelKind::Stcox
                 | ModelKind::Mixed
+                | ModelKind::Clogit
         ) {
             return self.term_names.clone();
         }
@@ -148,6 +150,7 @@ impl FittedRegression {
                     | ModelKind::Heckman
                     | ModelKind::Stcox
                     | ModelKind::Mixed
+                    | ModelKind::Clogit
             )
         {
             pred += *self.coefs.last().unwrap_or(&0.0);
@@ -176,7 +179,7 @@ impl FittedRegression {
     pub fn predict_pr(&self, dataset: &Dataset, row: usize) -> Option<f64> {
         let eta = self.predict_xb(dataset, row)?;
         match self.kind {
-            ModelKind::Logit => Some(logistic(eta)),
+            ModelKind::Logit | ModelKind::Clogit => Some(logistic(eta)),
             ModelKind::Probit => Some(normal_cdf(eta)),
             ModelKind::Poisson | ModelKind::Nbreg | ModelKind::Stcox => Some(eta.exp()),
             ModelKind::Ologit => {
@@ -327,6 +330,7 @@ impl FittedRegression {
             | ModelKind::Heckman
             | ModelKind::Stcox
             | ModelKind::Mixed
+            | ModelKind::Clogit
             | ModelKind::Ologit
             | ModelKind::Oprobit
             | ModelKind::Mlogit => {
@@ -339,6 +343,7 @@ impl FittedRegression {
                     ModelKind::Heckman => "heckman",
                     ModelKind::Stcox => "stcox",
                     ModelKind::Mixed => "mixed",
+                    ModelKind::Clogit => "clogit",
                     ModelKind::Ologit => "ologit",
                     ModelKind::Oprobit => "oprobit",
                     ModelKind::Mlogit => "mlogit",
@@ -6816,6 +6821,451 @@ pub fn fit_glm_gamma_log(
         vce,
         n_clust,
         offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
+        extra_e,
+    })
+}
+
+/// Conditional (fixed-effects) logistic regression (`[R] clogit`) using the exact
+/// Krailo–Pike / Gail recursive denominator algorithm and analytical 1st/2nd derivatives.
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+pub fn fit_clogit(
+    dataset: &Dataset,
+    depvar_col: usize,
+    depvar_name: String,
+    group_col: usize,
+    group_name: String,
+    term_names: Vec<String>,
+    terms: Vec<DesignTerm>,
+    row_indices: &[usize],
+    offset_col: Option<usize>,
+    weight: Option<(WeightKind, usize)>,
+    vce: VceMode,
+) -> Result<FittedRegression, String> {
+    let p_full = terms.len();
+    let cluster_col = match &vce {
+        VceMode::Cluster(cvar) => Some(dataset.column_index(cvar)?),
+        _ => None,
+    };
+
+    struct GroupObs {
+        row_idx: usize,
+        y: bool,
+        x: Vec<f64>,
+        offset: f64,
+        weight: f64,
+        cluster_key: String,
+    }
+    let mut group_order: Vec<String> = Vec::new();
+    let mut groups_map: HashMap<String, Vec<GroupObs>> = HashMap::new();
+
+    for &row_idx in row_indices {
+        let cells = &dataset.rows[row_idx];
+        let Some(yv) = cells.get(depvar_col).and_then(Cell::as_number) else {
+            continue;
+        };
+        let gcell = match cells.get(group_col) {
+            Some(c) if !c.is_missing() => c,
+            _ => continue,
+        };
+        let offset = if let Some(oc) = offset_col {
+            match cells.get(oc).and_then(Cell::as_number) {
+                Some(v) => v,
+                None => continue,
+            }
+        } else {
+            0.0
+        };
+        let w = if let Some((wkind, wc)) = weight {
+            match cells.get(wc).and_then(Cell::as_number) {
+                Some(v) if v > 0.0 => {
+                    if wkind == WeightKind::FWeight && (v - v.round()).abs() > 1e-9 {
+                        return Err("frequency weights must be integers".to_string());
+                    }
+                    v
+                }
+                _ => continue,
+            }
+        } else {
+            1.0
+        };
+        let cluster_key = if let Some(cc) = cluster_col {
+            match cells.get(cc) {
+                Some(c) if !c.is_missing() => cell_key_string(c),
+                _ => continue,
+            }
+        } else {
+            cell_key_string(gcell)
+        };
+        let mut xrow = Vec::with_capacity(p_full);
+        let mut ok = true;
+        for term in &terms {
+            if let Some(xv) = term.eval(cells) {
+                xrow.push(xv);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let gkey = cell_key_string(gcell);
+        if !groups_map.contains_key(&gkey) {
+            group_order.push(gkey.clone());
+        }
+        groups_map.entry(gkey).or_default().push(GroupObs {
+            row_idx,
+            y: yv != 0.0,
+            x: xrow,
+            offset,
+            weight: w,
+            cluster_key,
+        });
+    }
+
+    struct KeptGroup {
+        obs: Vec<GroupObs>,
+        k1: usize,
+        weight: f64,
+        cluster_key: String,
+    }
+    let mut kept_groups: Vec<KeptGroup> = Vec::new();
+    let mut n_drop: usize = 0;
+    let mut n_group_drop: usize = 0;
+    let mut has_multiple_pos = false;
+    let mut sample_mask = vec![false; dataset.rows.len()];
+    let mut n_obs_eff: f64 = 0.0;
+    let is_fweight = matches!(weight, Some((WeightKind::FWeight, _)));
+
+    for gkey in &group_order {
+        let obs = groups_map.remove(gkey).unwrap_or_default();
+        if obs.is_empty() {
+            continue;
+        }
+        let w0 = obs[0].weight;
+        if weight.is_some() && obs.iter().any(|o| (o.weight - w0).abs() > 1e-9) {
+            return Err("weights must be constant within group()".to_string());
+        }
+        let k1 = obs.iter().filter(|o| o.y).count();
+        if k1 == 0 || k1 == obs.len() {
+            n_group_drop += 1;
+            n_drop += obs.len();
+            continue;
+        }
+        if k1 > 1 {
+            has_multiple_pos = true;
+        }
+        for o in &obs {
+            sample_mask[o.row_idx] = true;
+        }
+        n_obs_eff += if is_fweight {
+            (obs.len() as f64) * w0
+        } else {
+            obs.len() as f64
+        };
+        let ckey = obs[0].cluster_key.clone();
+        kept_groups.push(KeptGroup {
+            obs,
+            k1,
+            weight: w0,
+            cluster_key: ckey,
+        });
+    }
+
+    if kept_groups.is_empty() {
+        return Err(
+            "no observations (all groups have all positive or all negative outcomes)".to_string(),
+        );
+    }
+
+    let mut active_cols: Vec<usize> = Vec::new();
+    for j in 0..p_full {
+        let mut varies = false;
+        for g in &kept_groups {
+            let x0 = g.obs[0].x[j];
+            if g.obs.iter().any(|o| (o.x[j] - x0).abs() > 1e-12) {
+                varies = true;
+                break;
+            }
+        }
+        if varies {
+            active_cols.push(j);
+        }
+    }
+    let p = active_cols.len();
+
+    type ClogitEval = (f64, Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>);
+    let eval_clogit = |beta: &[f64]| -> ClogitEval {
+        let mut total_ll = 0.0;
+        let mut total_grad = vec![0.0; p];
+        let mut total_info = vec![vec![0.0; p]; p];
+        let mut group_scores = Vec::with_capacity(kept_groups.len());
+
+        for g in &kept_groups {
+            let t_len = g.obs.len();
+            let k1 = g.k1;
+            let k2 = t_len - k1;
+            let flip = k1 > k2;
+            let k = if flip { k2 } else { k1 };
+            let sign = if flip { -1.0 } else { 1.0 };
+
+            let mut etas = Vec::with_capacity(t_len);
+            let mut ys = Vec::with_capacity(t_len);
+            let mut xs = Vec::with_capacity(t_len);
+            for o in &g.obs {
+                let mut eta = o.offset;
+                let mut x_act = Vec::with_capacity(p);
+                for (a, &col) in active_cols.iter().enumerate() {
+                    let xv = o.x[col];
+                    eta += xv * beta[a];
+                    x_act.push(sign * xv);
+                }
+                etas.push(sign * eta);
+                ys.push(if flip { !o.y } else { o.y });
+                xs.push(x_act);
+            }
+            let eta_mean = etas.iter().sum::<f64>() / (t_len as f64);
+            let mut num_eta = 0.0;
+            let mut sum_x_y = vec![0.0; p];
+            for t in 0..t_len {
+                etas[t] -= eta_mean;
+                if ys[t] {
+                    num_eta += etas[t];
+                    for a in 0..p {
+                        sum_x_y[a] += xs[t][a];
+                    }
+                }
+            }
+
+            let mut f = vec![0.0; k + 1];
+            let mut df = vec![vec![0.0; p]; k + 1];
+            let mut d2f = vec![vec![vec![0.0; p]; p]; k + 1];
+            f[0] = 1.0;
+            let mut log_scale = 0.0;
+
+            for t in 0..t_len {
+                let e = etas[t].exp();
+                let xt = &xs[t];
+                let s_max = (t + 1).min(k);
+                for s in (1..=s_max).rev() {
+                    let f_prev = f[s - 1];
+                    f[s] += e * f_prev;
+                    for a in 0..p {
+                        let g_prev_a = df[s - 1][a];
+                        let xa = xt[a];
+                        df[s][a] += e * (g_prev_a + f_prev * xa);
+                        for b in a..p {
+                            let xb = xt[b];
+                            let val = e
+                                * (d2f[s - 1][a][b]
+                                    + g_prev_a * xb
+                                    + df[s - 1][b] * xa
+                                    + f_prev * xa * xb);
+                            d2f[s][a][b] += val;
+                            if b != a {
+                                d2f[s][b][a] = d2f[s][a][b];
+                            }
+                        }
+                    }
+                }
+                let max_f = f.iter().copied().fold(0.0_f64, f64::max);
+                if max_f > 1e100 {
+                    let inv = 1.0 / max_f;
+                    log_scale += max_f.ln();
+                    for s in 0..=k {
+                        f[s] *= inv;
+                        for a in 0..p {
+                            df[s][a] *= inv;
+                            for b in 0..p {
+                                d2f[s][a][b] *= inv;
+                            }
+                        }
+                    }
+                }
+            }
+
+            let fk = f[k];
+            let ll_i = num_eta - (log_scale + fk.ln());
+            total_ll += g.weight * ll_i;
+
+            let mut mu = vec![0.0; p];
+            let mut sc = vec![0.0; p];
+            for a in 0..p {
+                mu[a] = df[k][a] / fk;
+                sc[a] = sum_x_y[a] - mu[a];
+                total_grad[a] += g.weight * sc[a];
+            }
+            for a in 0..p {
+                for b in a..p {
+                    let info_ab = d2f[k][a][b] / fk - mu[a] * mu[b];
+                    total_info[a][b] += g.weight * info_ab;
+                    if b != a {
+                        total_info[b][a] = total_info[a][b];
+                    }
+                }
+            }
+            group_scores.push(sc);
+        }
+
+        (total_ll, total_grad, total_info, group_scores)
+    };
+
+    let mut beta_act = vec![0.0; p];
+    let (ll_0, _, _, _) = eval_clogit(&beta_act);
+
+    if p > 0 {
+        for _ in 0..100 {
+            let (cur_ll, grad, info, _) = eval_clogit(&beta_act);
+            let grad_norm = grad.iter().map(|g| g.abs()).fold(0.0_f64, f64::max);
+            if grad_norm < 1e-10 {
+                break;
+            }
+            let Ok(inv_info) = invert_matrix(&info) else {
+                break;
+            };
+            let mut step = vec![0.0; p];
+            for a in 0..p {
+                for b in 0..p {
+                    step[a] += inv_info[a][b] * grad[b];
+                }
+            }
+            let max_step = step.iter().map(|s| s.abs()).fold(0.0_f64, f64::max);
+            if max_step < 1e-11 {
+                break;
+            }
+            let mut alpha = 1.0;
+            let mut accepted = false;
+            for _ in 0..30 {
+                let cand: Vec<f64> = (0..p).map(|a| beta_act[a] + alpha * step[a]).collect();
+                let (cand_ll, _, _, _) = eval_clogit(&cand);
+                if cand_ll.is_finite() && cand_ll >= cur_ll - 1e-12 {
+                    beta_act = cand;
+                    accepted = true;
+                    break;
+                }
+                alpha *= 0.5;
+            }
+            if !accepted {
+                break;
+            }
+        }
+    }
+
+    let (ll, _, final_info, group_scores) = eval_clogit(&beta_act);
+    let bread = if p > 0 {
+        invert_matrix(&final_info)
+            .map_err(|_| "clogit information matrix is singular".to_string())?
+    } else {
+        Vec::new()
+    };
+
+    let (vcov_act, n_clust) = match &vce {
+        VceMode::Ols | VceMode::Oim => (bread.clone(), None),
+        VceMode::Robust | VceMode::Cluster(_) => {
+            let mut cscores: HashMap<String, Vec<f64>> = HashMap::new();
+            for (gi, g) in kept_groups.iter().enumerate() {
+                let sc = cscores
+                    .entry(g.cluster_key.clone())
+                    .or_insert_with(|| vec![0.0; p]);
+                for a in 0..p {
+                    sc[a] += g.weight * group_scores[gi][a];
+                }
+            }
+            let m = cscores.len();
+            let mut meat = vec![vec![0.0; p]; p];
+            for u in cscores.values() {
+                for a in 0..p {
+                    for b in 0..p {
+                        meat[a][b] += u[a] * u[b];
+                    }
+                }
+            }
+            let scale = (m as f64) / ((m.saturating_sub(1).max(1)) as f64);
+            let nc = if matches!(vce, VceMode::Cluster(_)) {
+                Some(m)
+            } else {
+                None
+            };
+            (sandwich_matrix(&bread, &meat, scale), nc)
+        }
+    };
+
+    let mut coefs = vec![0.0; p_full];
+    let mut vcov = vec![vec![0.0; p_full]; p_full];
+    for (a, &ca) in active_cols.iter().enumerate() {
+        coefs[ca] = beta_act[a];
+        for (b, &cb) in active_cols.iter().enumerate() {
+            vcov[ca][cb] = vcov_act[a][b];
+        }
+    }
+    let ses = diag_sqrt(&vcov);
+
+    let (chi2, chi2type) = if p == 0 {
+        (0.0, "LR")
+    } else if matches!(vce, VceMode::Ols | VceMode::Oim) {
+        ((2.0 * (ll - ll_0)).max(0.0), "LR")
+    } else {
+        let w = if let Ok(vinv) = invert_matrix(&vcov_act) {
+            let mut q = 0.0;
+            for a in 0..p {
+                for b in 0..p {
+                    q += beta_act[a] * vinv[a][b] * beta_act[b];
+                }
+            }
+            q.max(0.0)
+        } else {
+            0.0
+        };
+        (w, "Wald")
+    };
+    let r2_p = if ll_0.abs() > 1e-15 {
+        Some(1.0 - ll / ll_0)
+    } else {
+        None
+    };
+
+    let mut extra_e = HashMap::new();
+    extra_e.insert("group".to_string(), Cell::String(group_name));
+    extra_e.insert("N_drop".to_string(), Cell::Number(n_drop as f64));
+    extra_e.insert("N_group_drop".to_string(), Cell::Number(n_group_drop as f64));
+    extra_e.insert("chi2type".to_string(), Cell::String(chi2type.to_string()));
+    if has_multiple_pos {
+        extra_e.insert("multiple".to_string(), Cell::String("multiple".to_string()));
+    }
+
+    Ok(FittedRegression {
+        kind: ModelKind::Clogit,
+        depvar_col,
+        depvar_name,
+        term_names,
+        terms,
+        coefs,
+        ses,
+        vcov,
+        noconstant: true,
+        sample_mask,
+        n_obs: n_obs_eff.round() as usize,
+        df_m: p,
+        df_r: 0,
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: 0.0,
+        r2: 0.0,
+        r2_a: 0.0,
+        rmse: 0.0,
+        f_stat: None,
+        ll: Some(ll),
+        ll_0: Some(ll_0),
+        chi2: Some(chi2),
+        r2_p,
+        rank: p,
+        vce,
+        n_clust,
+        offset_col,
         offset_is_log: false,
         categories: Vec::new(),
         base_outcome: None,

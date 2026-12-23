@@ -21,10 +21,10 @@ use crate::mi::{
 };
 use crate::regression::{
     chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, f_sf, fit_areg, fit_binary_mle,
-    fit_glm_gamma_log, fit_heckman, fit_ivregress_2sls, fit_mixed, fit_mlogit_mle, fit_nbreg_mle,
-    fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_qreg, fit_rreg, fit_stcox,
-    fit_tobit_mle, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided, t_two_sided_p,
-    FittedRegression, ModelKind, VceMode, WeightKind, WeightSpec,
+    fit_clogit, fit_glm_gamma_log, fit_heckman, fit_ivregress_2sls, fit_mixed, fit_mlogit_mle,
+    fit_nbreg_mle, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_qreg, fit_rreg,
+    fit_stcox, fit_tobit_mle, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
+    t_two_sided_p, FittedRegression, ModelKind, VceMode, WeightKind, WeightSpec,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -990,6 +990,22 @@ impl Interpreter {
                 self.exec_simulate(&format!(": {rest}"), quiet)?;
                 Ok(Flow::Normal)
             }
+            "statsby" => {
+                self.exec_statsby(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "statsby:" => {
+                self.exec_statsby(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rolling" => {
+                self.exec_rolling(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rolling:" => {
+                self.exec_rolling(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
             "bsample" => {
                 self.exec_bsample(rest)?;
                 Ok(Flow::Normal)
@@ -1083,6 +1099,10 @@ impl Interpreter {
                 self.exec_mlogit(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "clogit" => {
+                self.exec_clogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "nbreg" => {
                 self.exec_nbreg(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -1133,6 +1153,10 @@ impl Interpreter {
             }
             "oneway" => {
                 self.exec_oneway(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "kwallis" => {
+                self.exec_kwallis(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "lincom" => {
@@ -11402,6 +11426,876 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_clogit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut group_var: Option<String> = None;
+        let mut offset_var: Option<String> = None;
+        let mut vce = VceMode::Oim;
+        let mut show_or = false;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["group", "gr", "strata"]) {
+                group_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["offset"]) {
+                offset_var = Some(inner.trim().to_string());
+            } else if opt.eq_ignore_ascii_case("or") {
+                show_or = true;
+            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
+                vce = VceMode::Robust;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                vce = VceMode::Cluster(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vtype, vrest) = split_word(inner.trim());
+                match vtype.to_ascii_lowercase().as_str() {
+                    "oim" => vce = VceMode::Oim,
+                    "robust" | "r" => vce = VceMode::Robust,
+                    "cluster" | "cl" => {
+                        let cvar = vrest.trim();
+                        if cvar.is_empty() {
+                            return Err("vce(cluster) requires a cluster variable name".to_string());
+                        }
+                        vce = VceMode::Cluster(cvar.to_string());
+                    }
+                    other => return Err(format!("vce({other}) is not implemented")),
+                }
+            } else if opt.eq_ignore_ascii_case("nolog")
+                || opt.eq_ignore_ascii_case("nonest")
+                || opt.eq_ignore_ascii_case("collinear")
+                || parse_paren_option(&opt, &["level", "l"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("clogit option is not implemented: {opt}"));
+            }
+        }
+
+        // Replay existing clogit estimates if no varlist given (e.g., `clogit, or`)
+        if main.trim().is_empty() {
+            if let Some(ref fitted) = self.last_regression {
+                if fitted.kind == ModelKind::Clogit {
+                    self.r_matrices
+                        .insert("table".to_string(), build_r_table(fitted));
+                    if !quiet {
+                        println!(
+                            "Conditional (fixed-effects) logistic regression (N = {}, Log likelihood = {:.6})",
+                            fitted.n_obs,
+                            fitted.ll.unwrap_or(0.0)
+                        );
+                        for (idx, name) in fitted.param_names().iter().enumerate() {
+                            let (c, s) = if show_or {
+                                let orv = fitted.coefs[idx].exp();
+                                (orv, orv * fitted.ses[idx])
+                            } else {
+                                (fitted.coefs[idx], fitted.ses[idx])
+                            };
+                            println!("{name:>14} | {:>11.6} {:>10.6}", c, s);
+                        }
+                    }
+                    return Ok(());
+                }
+            }
+            return Err("last estimates not found".to_string());
+        }
+
+        let gvar = group_var.ok_or_else(|| "clogit requires group(varname)".to_string())?;
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        if tokens.is_empty() {
+            return Err("clogit requires a dependent variable".to_string());
+        }
+        let depvar_name = tokens[0].clone();
+        let rhs_tokens = &tokens[1..];
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let depvar_col = dataset.column_index(&depvar_name)?;
+            let group_col = dataset.column_index(&gvar)?;
+            let offset_col = match offset_var {
+                Some(ref ov) => Some(dataset.column_index(ov)?),
+                None => None,
+            };
+            let weight = match weight_raw {
+                Some((kind, ref wvar)) => Some((kind, dataset.column_index(wvar)?)),
+                None => None,
+            };
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let row_indices: Vec<usize> = mask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
+                .collect();
+            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            fit_clogit(
+                dataset,
+                depvar_col,
+                depvar_name,
+                group_col,
+                gvar,
+                term_names,
+                terms,
+                &row_indices,
+                offset_col,
+                weight,
+                vce,
+            )?
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.r_matrices
+            .insert("table".to_string(), build_r_table(&fitted));
+        if !quiet {
+            println!(
+                "Conditional (fixed-effects) logistic regression (N = {}, Log likelihood = {:.6})",
+                fitted.n_obs,
+                fitted.ll.unwrap_or(0.0)
+            );
+            for (idx, name) in fitted.param_names().iter().enumerate() {
+                let (c, s) = if show_or {
+                    let orv = fitted.coefs[idx].exp();
+                    (orv, orv * fitted.ses[idx])
+                } else {
+                    (fitted.coefs[idx], fitted.ses[idx])
+                };
+                println!("{name:>14} | {:>11.6} {:>10.6}", c, s);
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_kwallis(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut by_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_var = Some(inner.trim().to_string());
+            } else {
+                return Err(format!("kwallis option is not implemented: {opt}"));
+            }
+        }
+        let gvar = by_var.ok_or_else(|| "kwallis requires by(groupvar)".to_string())?;
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let vname = var_str.trim();
+        let obs_pairs: Vec<(f64, String)> = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let vcol = ds.column_index(vname)?;
+            let gcol = ds.column_index(&gvar)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut pairs = Vec::new();
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                if let Some(xv) = row[vcol].as_number() {
+                    if !row[gcol].is_missing() {
+                        let gkey = match &row[gcol] {
+                            Cell::Number(v) => format!("N:{v:.12}"),
+                            Cell::String(s) => format!("S:{s}"),
+                            _ => continue,
+                        };
+                        pairs.push((xv, gkey));
+                    }
+                }
+            }
+            pairs
+        };
+        let n = obs_pairs.len();
+        if n < 2 {
+            return Err("kwallis requires at least 2 observations".to_string());
+        }
+        let mut sorted = obs_pairs;
+        sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        // Assign average midranks 1..=N
+        let mut ranks = vec![0.0; n];
+        let mut i = 0usize;
+        while i < n {
+            let mut j = i + 1;
+            while j < n && (sorted[j].0 - sorted[i].0).abs() == 0.0 {
+                j += 1;
+            }
+            let avg_rank = 0.5 * ((i + 1) as f64 + (j as f64));
+            for rank in ranks.iter_mut().take(j).skip(i) {
+                *rank = avg_rank;
+            }
+            i = j;
+        }
+
+        let mut group_stats: HashMap<String, (usize, f64)> = HashMap::new();
+        for ((_, gkey), &rk) in sorted.iter().zip(&ranks) {
+            let entry = group_stats.entry(gkey.clone()).or_insert((0, 0.0));
+            entry.0 += 1;
+            entry.1 += rk;
+        }
+        let m = group_stats.len();
+        if m < 2 {
+            return Err("kwallis requires at least 2 groups".to_string());
+        }
+        let nf = n as f64;
+        let sum_rj2_nj: f64 = group_stats
+            .values()
+            .map(|&(nj, rj)| (rj * rj) / (nj as f64))
+            .sum();
+        let chi2 = (12.0 / (nf * (nf + 1.0))) * sum_rj2_nj - 3.0 * (nf + 1.0);
+        let c_term = nf * (nf + 1.0) * (nf + 1.0) / 4.0;
+        let sum_r2: f64 = ranks.iter().map(|&r| r * r).sum();
+        let s2 = (sum_r2 - c_term) / (nf - 1.0);
+        let chi2_adj = if s2 > 0.0 {
+            (sum_rj2_nj - c_term) / s2
+        } else {
+            chi2
+        };
+        let df = (m - 1) as f64;
+        let p = chi2_sf(chi2.max(0.0), df);
+        let p_adj = chi2_sf(chi2_adj.max(0.0), df);
+
+        self.r_results.clear();
+        self.r_results.insert("df".to_string(), Cell::Number(df));
+        self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
+        self.r_results
+            .insert("chi2_adj".to_string(), Cell::Number(chi2_adj));
+        self.r_results.insert("p".to_string(), Cell::Number(p));
+        self.r_results
+            .insert("p_adj".to_string(), Cell::Number(p_adj));
+
+        if !quiet {
+            println!("Kruskal-Wallis equality-of-populations rank test");
+            println!("  chi2({}) = {:.3}, Prob = {:.4}", m - 1, chi2, p);
+            println!(
+                "  chi2({}) with ties = {:.3}, Prob = {:.4}",
+                m - 1,
+                chi2_adj,
+                p_adj
+            );
+        }
+        Ok(())
+    }
+
+    fn collect_prefix_specs(&self, exp_str: &str) -> Result<Vec<(String, String)>, String> {
+        let trimmed = exp_str.trim();
+        let mut specs: Vec<(String, String)> = Vec::new();
+        if trimmed.is_empty() {
+            if let Some(ref reg) = self.last_regression {
+                for name in reg.param_names() {
+                    let vname = sanitize_stat_varname("_b", &name);
+                    specs.push((vname, format!("_b[{name}]")));
+                }
+            } else if !self.r_results.is_empty() {
+                let mut keys: Vec<String> = self
+                    .r_results
+                    .iter()
+                    .filter(|(_, v)| v.as_number().is_some())
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                keys.sort();
+                for k in keys {
+                    specs.push((k.clone(), format!("r({k})")));
+                }
+            }
+            return Ok(specs);
+        }
+
+        // Tokenize top-level items: `_b`, `_se`, `name=expr`, `(expr)`
+        let mut tokens: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        let mut depth = 0usize;
+        let mut in_quotes = false;
+        for ch in trimmed.chars() {
+            match ch {
+                '"' => {
+                    in_quotes = !in_quotes;
+                    cur.push(ch);
+                }
+                '(' | '[' if !in_quotes => {
+                    depth += 1;
+                    cur.push(ch);
+                }
+                ')' | ']' if !in_quotes => {
+                    depth = depth.saturating_sub(1);
+                    cur.push(ch);
+                }
+                c if c.is_whitespace() && depth == 0 && !in_quotes => {
+                    if !cur.trim().is_empty() {
+                        tokens.push(cur.trim().to_string());
+                        cur.clear();
+                    }
+                }
+                _ => cur.push(ch),
+            }
+        }
+        if !cur.trim().is_empty() {
+            tokens.push(cur.trim().to_string());
+        }
+
+        // Merge `name = expr` if spaces appeared around `=`
+        let mut merged: Vec<String> = Vec::new();
+        let mut idx = 0usize;
+        while idx < tokens.len() {
+            if idx + 2 < tokens.len() && tokens[idx + 1] == "=" {
+                merged.push(format!("{}={}", tokens[idx], tokens[idx + 2]));
+                idx += 3;
+            } else if idx + 1 < tokens.len()
+                && (tokens[idx].ends_with('=') || tokens[idx + 1].starts_with('='))
+            {
+                merged.push(format!("{}{}", tokens[idx], tokens[idx + 1]));
+                idx += 2;
+            } else {
+                merged.push(tokens[idx].clone());
+                idx += 1;
+            }
+        }
+
+        let mut auto_idx = 0usize;
+        for tok in merged {
+            if tok == "_b" {
+                if let Some(ref reg) = self.last_regression {
+                    for name in reg.param_names() {
+                        let vname = sanitize_stat_varname("_b", &name);
+                        specs.push((vname, format!("_b[{name}]")));
+                    }
+                }
+            } else if tok == "_se" {
+                if let Some(ref reg) = self.last_regression {
+                    for name in reg.param_names() {
+                        let vname = sanitize_stat_varname("_se", &name);
+                        specs.push((vname, format!("_se[{name}]")));
+                    }
+                }
+            } else if let Some(eq_pos) = find_top_level_char(&tok, '=') {
+                let lhs = tok[..eq_pos].trim().to_string();
+                let rhs = tok[eq_pos + 1..].trim().to_string();
+                specs.push((lhs, rhs));
+            } else {
+                auto_idx += 1;
+                specs.push((format!("_stat_{auto_idx}"), tok));
+            }
+        }
+        Ok(specs)
+    }
+
+    fn exec_statsby(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let Some(colon_pos) = find_top_level_char(rest, ':') else {
+            return Err("statsby requires ': command'".to_string());
+        };
+        let prefix_part = rest[..colon_pos].trim();
+        let cmd = rest[colon_pos + 1..].trim();
+        if cmd.is_empty() {
+            return Err("statsby requires a command after ':'".to_string());
+        }
+        let (exp_str, options) = split_comma(prefix_part);
+        let mut by_vars: Vec<String> = Vec::new();
+        let mut include_missing = false;
+        let mut saving_path: Option<String> = None;
+        let mut saving_replace = false;
+        let mut include_total = false;
+        let mut noisily = false;
+
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                let (vars_part, by_opts) = split_comma(&inner);
+                by_vars = split_names(vars_part);
+                if by_opts.to_ascii_lowercase().contains("missing") {
+                    include_missing = true;
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["saving"]) {
+                let (p, sopts) = split_comma(&inner);
+                saving_path = Some(strip_quotes(p.trim()).to_string());
+                if sopts.to_ascii_lowercase().contains("replace") {
+                    saving_replace = true;
+                }
+            } else if opt.eq_ignore_ascii_case("total") {
+                include_total = true;
+            } else if opt.eq_ignore_ascii_case("noisily") {
+                noisily = true;
+            } else if opt.eq_ignore_ascii_case("clear")
+                || opt.eq_ignore_ascii_case("nodots")
+                || opt.eq_ignore_ascii_case("verbose")
+                || opt.eq_ignore_ascii_case("nolegend")
+                || opt.eq_ignore_ascii_case("forcedrop")
+                || opt.eq_ignore_ascii_case("force")
+                || parse_paren_option(&opt, &["dots", "basepop"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("statsby option is not implemented: {opt}"));
+            }
+        }
+
+        let orig_ds = self
+            .dataset
+            .clone()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let by_cols: Vec<usize> = by_vars
+            .iter()
+            .map(|v| orig_ds.column_index(v))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        // Group row indices by unique combinations of by_vars in sorted order
+        let mut row_order: Vec<usize> = (0..orig_ds.rows.len())
+            .filter(|&r| {
+                include_missing || by_cols.iter().all(|&c| !orig_ds.rows[r][c].is_missing())
+            })
+            .collect();
+        row_order.sort_by(|&a, &b| {
+            for &c in &by_cols {
+                let ord = compare_cells(&orig_ds.rows[a][c], &orig_ds.rows[b][c]);
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            a.cmp(&b)
+        });
+
+        let mut groups: Vec<(Vec<Cell>, Vec<usize>)> = Vec::new();
+        if by_cols.is_empty() {
+            groups.push((Vec::new(), row_order));
+        } else {
+            let mut idx = 0usize;
+            while idx < row_order.len() {
+                let first_r = row_order[idx];
+                let key: Vec<Cell> = by_cols.iter().map(|&c| orig_ds.rows[first_r][c].clone()).collect();
+                let mut g_rows = vec![first_r];
+                idx += 1;
+                while idx < row_order.len() {
+                    let r = row_order[idx];
+                    let same = by_cols.iter().enumerate().all(|(k, &c)| {
+                        compare_cells(&orig_ds.rows[r][c], &key[k]) == std::cmp::Ordering::Equal
+                    });
+                    if !same {
+                        break;
+                    }
+                    g_rows.push(r);
+                    idx += 1;
+                }
+                groups.push((key, g_rows));
+            }
+        }
+        if include_total && !by_cols.is_empty() {
+            let total_key: Vec<Cell> = by_cols
+                .iter()
+                .map(|&c| {
+                    if is_string_type(orig_ds.variables[c].storage_type) {
+                        Cell::String(String::new())
+                    } else {
+                        Cell::Missing
+                    }
+                })
+                .collect();
+            groups.push((total_key, (0..orig_ds.rows.len()).collect()));
+        }
+
+        // Run command once on full dataset (or first group) to discover _b/_se/r() schema
+        let mut specs: Option<Vec<(String, String)>> = None;
+        if self.exec_command(cmd, true).is_ok() {
+            let discovered = self.collect_prefix_specs(exp_str)?;
+            if !discovered.is_empty() {
+                specs = Some(discovered);
+            }
+        }
+
+        let mut out_rows: Vec<Vec<Cell>> = Vec::with_capacity(groups.len());
+        for (key_cells, g_rows) in &groups {
+            let mut sub_ds = orig_ds.clone();
+            sub_ds.rows = g_rows.iter().map(|&r| orig_ds.rows[r].clone()).collect();
+            self.dataset = Some(sub_ds);
+            let ok = self.exec_command(cmd, !noisily).is_ok();
+            if specs.is_none() && ok {
+                let discovered = self.collect_prefix_specs(exp_str)?;
+                if !discovered.is_empty() {
+                    specs = Some(discovered);
+                }
+            }
+            let mut out_row = key_cells.clone();
+            if let Some(ref sp) = specs {
+                if ok {
+                    let env = self.scalar_env();
+                    for (_, expr) in sp {
+                        out_row.push(evaluate(expr, &env).unwrap_or(Cell::Missing));
+                    }
+                } else {
+                    for _ in sp {
+                        out_row.push(Cell::Missing);
+                    }
+                }
+            }
+            out_rows.push(out_row);
+        }
+
+        let specs = specs.ok_or_else(|| "statsby could not determine statistics to collect".to_string())?;
+        // Pad any early rows created before specs were discovered
+        let target_cols = by_cols.len() + specs.len();
+        for row in &mut out_rows {
+            while row.len() < target_cols {
+                row.push(Cell::Missing);
+            }
+        }
+
+        let mut out_vars: Vec<VariableMeta> = by_cols
+            .iter()
+            .map(|&c| orig_ds.variables[c].clone())
+            .collect();
+        for (vname, _) in &specs {
+            out_vars.push(VariableMeta {
+                name: vname.clone(),
+                storage_type: VariableType::Double,
+                format: default_format(VariableType::Double).to_string(),
+                value_label: String::new(),
+                label: String::new(),
+            });
+        }
+
+        let result_ds = Dataset {
+            release: Release::V118,
+            byte_order: ByteOrder::LittleEndian,
+            dataset_label: format!("statsby: {cmd}"),
+            timestamp: None,
+            variables: out_vars,
+            rows: out_rows,
+            value_labels: orig_ds.value_labels.clone(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+        };
+
+        if let Some(ref spath) = saving_path {
+            let mut full_path = self.resolve_path(spath)?;
+            if full_path.extension().is_none() {
+                full_path.set_extension("dta");
+            }
+            if full_path.exists() && !saving_replace {
+                self.dataset = Some(orig_ds);
+                return Err(format!("file {} already exists", full_path.display()));
+            }
+            result_ds.to_dta(&full_path)?;
+            self.dataset = Some(orig_ds);
+        } else {
+            self.dataset = Some(result_ds);
+        }
+
+        if !quiet {
+            println!("statsby completed ({} groups)", groups.len());
+        }
+        Ok(())
+    }
+
+    fn exec_rolling(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let Some(colon_pos) = find_top_level_char(rest, ':') else {
+            return Err("rolling requires ': command'".to_string());
+        };
+        let prefix_part = rest[..colon_pos].trim();
+        let cmd = rest[colon_pos + 1..].trim();
+        if cmd.is_empty() {
+            return Err("rolling requires a command after ':'".to_string());
+        }
+        let (exp_and_qual, options) = split_comma(prefix_part);
+        let (exp_str, qualifiers) = split_qualifiers(exp_and_qual)?;
+
+        let mut window_opt: Option<i64> = None;
+        let mut recursive = false;
+        let mut rrecursive = false;
+        let mut stepsize: i64 = 1;
+        let mut start_opt: Option<i64> = None;
+        let mut end_opt: Option<i64> = None;
+        let mut keep_var: Option<(String, bool)> = None;
+        let mut saving_path: Option<String> = None;
+        let mut saving_replace = false;
+        let mut reject_expr: Option<String> = None;
+        let mut noisily = false;
+
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["window", "w"]) {
+                window_opt = Some(
+                    inner
+                        .trim()
+                        .parse::<i64>()
+                        .map_err(|_| format!("invalid window({inner})"))?,
+                );
+            } else if opt.eq_ignore_ascii_case("recursive") {
+                recursive = true;
+            } else if opt.eq_ignore_ascii_case("rrecursive") {
+                rrecursive = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["stepsize", "step"]) {
+                stepsize = inner
+                    .trim()
+                    .parse::<i64>()
+                    .map_err(|_| format!("invalid stepsize({inner})"))?
+                    .max(1);
+            } else if let Some(inner) = parse_paren_option(&opt, &["start"]) {
+                start_opt = Some(
+                    inner
+                        .trim()
+                        .parse::<i64>()
+                        .map_err(|_| format!("invalid start({inner})"))?,
+                );
+            } else if let Some(inner) = parse_paren_option(&opt, &["end"]) {
+                end_opt = Some(
+                    inner
+                        .trim()
+                        .parse::<i64>()
+                        .map_err(|_| format!("invalid end({inner})"))?,
+                );
+            } else if let Some(inner) = parse_paren_option(&opt, &["keep"]) {
+                let (kvar, kopts) = split_comma(&inner);
+                let use_start = kopts.to_ascii_lowercase().contains("start");
+                keep_var = Some((kvar.trim().to_string(), use_start));
+            } else if let Some(inner) = parse_paren_option(&opt, &["saving"]) {
+                let (p, sopts) = split_comma(&inner);
+                saving_path = Some(strip_quotes(p.trim()).to_string());
+                if sopts.to_ascii_lowercase().contains("replace") {
+                    saving_replace = true;
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["reject"]) {
+                reject_expr = Some(inner.trim().to_string());
+            } else if opt.eq_ignore_ascii_case("noisily") {
+                noisily = true;
+            } else if opt.eq_ignore_ascii_case("clear")
+                || opt.eq_ignore_ascii_case("nodots")
+                || opt.eq_ignore_ascii_case("trace")
+                || parse_paren_option(&opt, &["dots"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("rolling option is not implemented: {opt}"));
+            }
+        }
+
+        let window = window_opt.ok_or_else(|| "rolling requires window(#)".to_string())?;
+        if window < 1 {
+            return Err("rolling window(#) must be positive".to_string());
+        }
+        let tname = self
+            .time_var
+            .clone()
+            .ok_or_else(|| "time variable not set (run tsset before rolling)".to_string())?;
+        let pname = self.panel_var.clone();
+
+        let orig_ds = self
+            .dataset
+            .clone()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(&orig_ds, &qualifiers)?;
+        let tcol = orig_ds.column_index(&tname)?;
+        let pcol = match pname {
+            Some(ref pv) => Some(orig_ds.column_index(pv)?),
+            None => None,
+        };
+        let keep_col = match keep_var {
+            Some((ref kv, _)) => Some(orig_ds.column_index(kv)?),
+            None => None,
+        };
+
+        // Partition rows by panel (or single group if no panel_var)
+        type PanelSeries = (Option<Cell>, Vec<(i64, usize)>);
+        let mut panels: Vec<PanelSeries> = Vec::new();
+        if let Some(pc) = pcol {
+            let mut order: Vec<usize> = (0..orig_ds.rows.len()).filter(|&r| mask[r]).collect();
+            order.sort_by(|&a, &b| compare_cells(&orig_ds.rows[a][pc], &orig_ds.rows[b][pc]));
+            let mut idx = 0usize;
+            while idx < order.len() {
+                let first_r = order[idx];
+                let pcell = orig_ds.rows[first_r][pc].clone();
+                let mut rows_t = Vec::new();
+                while idx < order.len()
+                    && compare_cells(&orig_ds.rows[order[idx]][pc], &pcell)
+                        == std::cmp::Ordering::Equal
+                {
+                    let r = order[idx];
+                    if let Some(tv) = orig_ds.rows[r][tcol].as_number() {
+                        rows_t.push((tv.round() as i64, r));
+                    }
+                    idx += 1;
+                }
+                rows_t.sort_by_key(|&(t, _)| t);
+                if !rows_t.is_empty() {
+                    panels.push((Some(pcell), rows_t));
+                }
+            }
+        } else {
+            let mut rows_t: Vec<(i64, usize)> = (0..orig_ds.rows.len())
+                .filter(|&r| mask[r])
+                .filter_map(|r| {
+                    orig_ds.rows[r][tcol]
+                        .as_number()
+                        .map(|tv| (tv.round() as i64, r))
+                })
+                .collect();
+            rows_t.sort_by_key(|&(t, _)| t);
+            if !rows_t.is_empty() {
+                panels.push((None, rows_t));
+            }
+        }
+
+        // Discover schema on full dataset first
+        let mut specs: Option<Vec<(String, String)>> = None;
+        if self.exec_command(cmd, true).is_ok() {
+            let discovered = self.collect_prefix_specs(&exp_str)?;
+            if !discovered.is_empty() {
+                specs = Some(discovered);
+            }
+        }
+
+        let mut out_rows: Vec<Vec<Cell>> = Vec::new();
+        for (pcell_opt, rows_t) in &panels {
+            let t_min = start_opt.unwrap_or(rows_t[0].0);
+            let t_max = end_opt.unwrap_or(rows_t[rows_t.len() - 1].0);
+            let mut windows: Vec<(i64, i64)> = Vec::new();
+            if recursive {
+                let mut w_end = t_min + window - 1;
+                while w_end <= t_max {
+                    windows.push((t_min, w_end));
+                    w_end += stepsize;
+                }
+            } else if rrecursive {
+                let mut w_start = t_min;
+                while w_start + window - 1 <= t_max {
+                    windows.push((w_start, t_max));
+                    w_start += stepsize;
+                }
+            } else {
+                let mut w_start = t_min;
+                while w_start + window - 1 <= t_max {
+                    windows.push((w_start, w_start + window - 1));
+                    w_start += stepsize;
+                }
+            }
+
+            for (w_start, w_end) in windows {
+                let win_rows: Vec<usize> = rows_t
+                    .iter()
+                    .filter(|&&(t, _)| t >= w_start && t <= w_end)
+                    .map(|&(_, r)| r)
+                    .collect();
+                let mut sub_ds = orig_ds.clone();
+                sub_ds.rows = win_rows.iter().map(|&r| orig_ds.rows[r].clone()).collect();
+                self.dataset = Some(sub_ds);
+
+                let mut ok = !win_rows.is_empty() && self.exec_command(cmd, !noisily).is_ok();
+                if ok {
+                    if let Some(ref rej) = reject_expr {
+                        let env = self.scalar_env();
+                        if let Ok(Cell::Number(v)) = evaluate(rej, &env) {
+                            if v != 0.0 {
+                                ok = false;
+                            }
+                        }
+                    }
+                }
+                if specs.is_none() && ok {
+                    let discovered = self.collect_prefix_specs(&exp_str)?;
+                    if !discovered.is_empty() {
+                        specs = Some(discovered);
+                    }
+                }
+
+                let mut out_row: Vec<Cell> = Vec::new();
+                if let Some(ref pc) = pcell_opt {
+                    out_row.push(pc.clone());
+                }
+                out_row.push(Cell::Number(w_start as f64));
+                out_row.push(Cell::Number(w_end as f64));
+                if let Some(kc) = keep_col {
+                    let use_start = keep_var.as_ref().map(|&(_, s)| s).unwrap_or(false);
+                    let edge_t = if use_start { w_start } else { w_end };
+                    let kcell = rows_t
+                        .iter()
+                        .find(|&&(t, _)| t == edge_t)
+                        .map(|&(_, r)| orig_ds.rows[r][kc].clone())
+                        .unwrap_or(Cell::Missing);
+                    out_row.push(kcell);
+                }
+                if let Some(ref sp) = specs {
+                    if ok {
+                        let env = self.scalar_env();
+                        for (_, expr) in sp {
+                            out_row.push(evaluate(expr, &env).unwrap_or(Cell::Missing));
+                        }
+                    } else {
+                        for _ in sp {
+                            out_row.push(Cell::Missing);
+                        }
+                    }
+                }
+                out_rows.push(out_row);
+            }
+        }
+
+        let specs = specs.ok_or_else(|| "rolling could not determine statistics to collect".to_string())?;
+        let mut out_vars: Vec<VariableMeta> = Vec::new();
+        if let Some(pc) = pcol {
+            out_vars.push(orig_ds.variables[pc].clone());
+        }
+        out_vars.push(VariableMeta {
+            name: "start".to_string(),
+            storage_type: VariableType::Double,
+            format: orig_ds.variables[tcol].format.clone(),
+            value_label: String::new(),
+            label: "start of window".to_string(),
+        });
+        out_vars.push(VariableMeta {
+            name: "end".to_string(),
+            storage_type: VariableType::Double,
+            format: orig_ds.variables[tcol].format.clone(),
+            value_label: String::new(),
+            label: "end of window".to_string(),
+        });
+        if let Some(kc) = keep_col {
+            out_vars.push(orig_ds.variables[kc].clone());
+        }
+        for (vname, _) in &specs {
+            out_vars.push(VariableMeta {
+                name: vname.clone(),
+                storage_type: VariableType::Double,
+                format: default_format(VariableType::Double).to_string(),
+                value_label: String::new(),
+                label: String::new(),
+            });
+        }
+        let target_cols = out_vars.len();
+        for row in &mut out_rows {
+            while row.len() < target_cols {
+                row.push(Cell::Missing);
+            }
+        }
+
+        let n_wins = out_rows.len();
+        let result_ds = Dataset {
+            release: Release::V118,
+            byte_order: ByteOrder::LittleEndian,
+            dataset_label: format!("rolling: {cmd}"),
+            timestamp: None,
+            variables: out_vars,
+            rows: out_rows,
+            value_labels: orig_ds.value_labels.clone(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+        };
+
+        if let Some(ref spath) = saving_path {
+            let mut full_path = self.resolve_path(spath)?;
+            if full_path.extension().is_none() {
+                full_path.set_extension("dta");
+            }
+            if full_path.exists() && !saving_replace {
+                self.dataset = Some(orig_ds);
+                return Err(format!("file {} already exists", full_path.display()));
+            }
+            result_ds.to_dta(&full_path)?;
+            self.dataset = Some(orig_ds);
+        } else {
+            self.dataset = Some(result_ds);
+        }
+
+        if !quiet {
+            println!("Rolling replications ({n_wins}) completed");
+        }
+        Ok(())
+    }
+
     fn exec_signrank(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, _) = split_comma(rest);
         let (expr_part, qualifiers) = split_qualifiers(main)?;
@@ -11794,6 +12688,7 @@ impl Interpreter {
             | ModelKind::Poisson
             | ModelKind::Nbreg
             | ModelKind::Stcox
+            | ModelKind::Clogit
             | ModelKind::Ologit
             | ModelKind::Oprobit
             | ModelKind::Mlogit => "pr",
@@ -16708,6 +17603,21 @@ fn build_r_table(fitted: &FittedRegression) -> StataMatrix {
         col_names,
         col_eqs: vec![String::new(); k],
     }
+}
+
+fn sanitize_stat_varname(prefix: &str, param: &str) -> String {
+    let trimmed = param.trim_start_matches('_');
+    let clean: String = trimmed
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("{prefix}_{clean}")
 }
 
 fn parse_exp_list(spec: &str) -> Result<Vec<(String, String)>, String> {
