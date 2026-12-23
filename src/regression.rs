@@ -861,21 +861,59 @@ pub fn fit_binary_mle(
     let ll_0 = (n_pos as f64) * p_bar.ln() + ((n - n_pos) as f64) * (1.0 - p_bar).ln();
 
     // Newton-Raphson / Fisher scoring with step-halving.
-    let mut beta = vec![0.0_f64; p];
+    // Identify full-rank columns before Newton-Raphson (keeping _cons first so
+    // redundant dummies are omitted rather than the intercept, matching Stata).
+    let col_order: Vec<usize> = if !noconstant {
+        let mut ord = Vec::with_capacity(p);
+        ord.push(p - 1);
+        ord.extend(0..(p - 1));
+        ord
+    } else {
+        (0..p).collect()
+    };
+    let x_ordered: Vec<Vec<f64>> = x
+        .iter()
+        .map(|row| col_order.iter().map(|&c| row[c]).collect())
+        .collect();
+    let (_, r_coll, _) = solve_ols_qr(x_ordered, vec![0.0; n]);
+    let mut active_cols: Vec<usize> = col_order
+        .iter()
+        .enumerate()
+        .filter_map(|(pos, &orig_col)| {
+            if r_coll[pos][pos] != 0.0 {
+                Some(orig_col)
+            } else {
+                None
+            }
+        })
+        .collect();
+    active_cols.sort_unstable();
+    let k_act = active_cols.len();
+    if k_act == 0 {
+        return Err("all predictors are collinear".to_string());
+    }
+    let x_sub: Vec<Vec<f64>> = x
+        .iter()
+        .map(|row| active_cols.iter().map(|&c| row[c]).collect())
+        .collect();
+
+    let mut beta_sub = vec![0.0; k_act];
     if !noconstant {
-        beta[p - 1] = match kind {
-            ModelKind::Logit => (p_bar / (1.0 - p_bar)).ln(),
-            ModelKind::Probit => normal_inv_cdf(p_bar),
-            _ => 0.0,
-        };
+        if let Some(cons_pos) = active_cols.iter().position(|&c| c == p - 1) {
+            beta_sub[cons_pos] = match kind {
+                ModelKind::Logit => (p_bar / (1.0 - p_bar)).ln(),
+                ModelKind::Probit => normal_inv_cdf(p_bar),
+                _ => 0.0,
+            };
+        }
     }
 
     let eval_ll = |b: &[f64]| -> f64 {
         let mut ll = 0.0;
         for i in 0..n {
             let mut eta = 0.0;
-            for j in 0..p {
-                eta += x[i][j] * b[j];
+            for j in 0..k_act {
+                eta += x_sub[i][j] * b[j];
             }
             let pr = match kind {
                 ModelKind::Logit => logistic(eta),
@@ -888,18 +926,18 @@ pub fn fit_binary_mle(
         ll
     };
 
-    let mut current_ll = eval_ll(&beta);
+    let mut current_ll = eval_ll(&beta_sub);
     let mut converged = false;
-    let mut info = vec![vec![0.0; p]; p];
+    let mut info_sub = vec![vec![0.0; k_act]; k_act];
     let mut row_scores = vec![0.0; n];
 
     for _iter in 0..100 {
-        info = vec![vec![0.0; p]; p];
-        let mut grad = vec![0.0; p];
+        info_sub = vec![vec![0.0; k_act]; k_act];
+        let mut grad = vec![0.0; k_act];
         for i in 0..n {
             let mut eta = 0.0;
-            for j in 0..p {
-                eta += x[i][j] * beta[j];
+            for j in 0..k_act {
+                eta += x_sub[i][j] * beta_sub[j];
             }
             let (s_i, w_i) = match kind {
                 ModelKind::Logit => {
@@ -915,30 +953,30 @@ pub fn fit_binary_mle(
                 _ => (0.0, 1.0),
             };
             row_scores[i] = s_i;
-            for j in 0..p {
-                grad[j] += s_i * x[i][j];
-                let wx = w_i * x[i][j];
-                for k in j..p {
-                    info[j][k] += wx * x[i][k];
+            for j in 0..k_act {
+                grad[j] += s_i * x_sub[i][j];
+                let wx = w_i * x_sub[i][j];
+                for k in j..k_act {
+                    info_sub[j][k] += wx * x_sub[i][k];
                 }
             }
         }
         #[allow(clippy::needless_range_loop)]
-        for j in 0..p {
+        for j in 0..k_act {
             for k in 0..j {
-                info[j][k] = info[k][j];
+                info_sub[j][k] = info_sub[k][j];
             }
         }
 
-        let step = solve_linear_system(&info, &grad)?;
+        let step = solve_linear_system(&info_sub, &grad)?;
         let max_step = step.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
 
         let mut alpha = 1.0;
-        let mut next_beta = beta.clone();
+        let mut next_beta = beta_sub.clone();
         let mut next_ll = current_ll;
         for _ in 0..25 {
-            for j in 0..p {
-                next_beta[j] = beta[j] + alpha * step[j];
+            for j in 0..k_act {
+                next_beta[j] = beta_sub[j] + alpha * step[j];
             }
             next_ll = eval_ll(&next_beta);
             if next_ll >= current_ll - 1e-12 {
@@ -946,7 +984,7 @@ pub fn fit_binary_mle(
             }
             alpha *= 0.5;
         }
-        beta = next_beta;
+        beta_sub = next_beta;
         let ll_diff = (next_ll - current_ll).abs();
         current_ll = next_ll;
         if max_step < 1e-9 && ll_diff < 1e-10 {
@@ -960,11 +998,11 @@ pub fn fit_binary_mle(
     }
 
     // Recompute final Fisher information & observation scores at converged beta.
-    info = vec![vec![0.0; p]; p];
+    info_sub = vec![vec![0.0; k_act]; k_act];
     for i in 0..n {
         let mut eta = 0.0;
-        for j in 0..p {
-            eta += x[i][j] * beta[j];
+        for j in 0..k_act {
+            eta += x_sub[i][j] * beta_sub[j];
         }
         let (s_i, w_i) = match kind {
             ModelKind::Logit => {
@@ -980,14 +1018,22 @@ pub fn fit_binary_mle(
             _ => (0.0, 1.0),
         };
         row_scores[i] = s_i;
-        for j in 0..p {
-            let wx = w_i * x[i][j];
-            for k in 0..p {
-                info[j][k] += wx * x[i][k];
+        for j in 0..k_act {
+            let wx = w_i * x_sub[i][j];
+            for k in 0..k_act {
+                info_sub[j][k] += wx * x_sub[i][k];
             }
         }
     }
-    let bread = invert_matrix(&info)?;
+    let bread_sub = invert_matrix(&info_sub)?;
+    let mut beta = vec![0.0; p];
+    let mut bread = vec![vec![0.0; p]; p];
+    for (ai, &orig_i) in active_cols.iter().enumerate() {
+        beta[orig_i] = beta_sub[ai];
+        for (aj, &orig_j) in active_cols.iter().enumerate() {
+            bread[orig_i][orig_j] = bread_sub[ai][aj];
+        }
+    }
 
     let (vcov, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread, None),
@@ -1032,7 +1078,6 @@ pub fn fit_binary_mle(
     };
 
     let ses = diag_sqrt(&vcov);
-    let df_m = if noconstant { p } else { p.saturating_sub(1) };
     let chi2 = (2.0 * (current_ll - ll_0)).max(0.0);
     let r2_p = if ll_0.abs() > 0.0 {
         1.0 - current_ll / ll_0
@@ -1052,7 +1097,7 @@ pub fn fit_binary_mle(
         noconstant,
         sample_mask,
         n_obs: n,
-        df_m,
+        df_m: if noconstant { k_act } else { k_act.saturating_sub(1) },
         df_r: 0,
         df_a: None,
         absvar: None,
@@ -1066,7 +1111,7 @@ pub fn fit_binary_mle(
         ll_0: Some(ll_0),
         chi2: Some(chi2),
         r2_p: Some(r2_p),
-        rank: p,
+        rank: k_act,
         vce,
         n_clust,
     })

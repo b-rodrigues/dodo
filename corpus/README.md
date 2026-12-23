@@ -26,8 +26,9 @@ redistributing or adapting any project.
 | `stataguide-accounting` | MIT | 49 | 31 | 13 | 0 | 0 | https://github.com/dveenman/stataguide |
 | `jpal-sample-size-power` | MIT | 11 | 3 | 1 | 0 | 1 | https://github.com/J-PAL/Sample_Size_and_Power |
 | `johansson-2023-jhe` | MIT | 14 | 9 | 1 | 0 | 0 | https://github.com/JohannesSKunz/ReductionsInOut-of-PocketPrices |
+| `stata-course-5week` | MIT | 41 | 30 | 0 | 0 | 11 | https://github.com/pengrubin/stata-course |
 
-Totals: 12 projects, 788 files, 407 `.do` files, 43 `.dta` files, and 77
+Totals: 13 projects, 829 files, 437 `.do` files, 43 `.dta` files, and 77
 `.smcl` files.
 
 The IPA repository contains many generated pseudo-SMCL `.do` templates (257 of

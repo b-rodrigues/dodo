@@ -79,6 +79,103 @@ test_that("stataguide-accounting ch4_did matches author-published Stata tables i
   expect_equal(get_val(res$output, "INVT_500"), qt(0.025, df = 498), tolerance = 1e-4)
 })
 
+test_that("stataguide-accounting 50-variable collinear logit on lvdata.dta matches Veenman PDF (p. 104)", {
+  root <- repo_root()
+  lv_dta <- file.path(root, "corpus", "projects", "stataguide-accounting", "files", "Ch4 data", "lvdata.dta")
+  skip_if_not(file.exists(lv_dta), "lvdata.dta not present")
+
+  workdir <- tempfile("dodo-lvlogit-")
+  dir.create(workdir, recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+  file.copy(lv_dta, file.path(workdir, "lvdata.dta"))
+
+  s <- file.path(workdir, "lv_logit.do")
+  writeLines(c(
+    'use "lvdata.dta", clear',
+    'logit treatment timedum_* lnta btm lnage salesgr lnsdearn spdum rnd div cfo acc expsc inta depr ng_indus',
+    'display "LV_N=" %18.0f e(N)',
+    'display "LV_DFM=" %18.0f e(df_m)',
+    'display "LV_LL=" %18.6f e(ll)',
+    'display "LV_CHI2=" %18.6f e(chi2)',
+    'display "LV_R2P=" %18.6f e(r2_p)',
+    'display "LV_TD1=" %18.6f _b[timedum_1]',
+    'display "LV_TD36=" %18.6f _b[timedum_36]',
+    'display "LV_B_LNTA=" %18.6f _b[lnta]',
+    'display "LV_SE_LNTA=" %18.6f _se[lnta]',
+    'display "LV_B_CFO=" %18.6f _b[cfo]',
+    'display "LV_SE_CFO=" %18.6f _se[cfo]',
+    'display "LV_B_EXPSC=" %18.6f _b[expsc]',
+    'display "LV_SE_EXPSC=" %18.6f _se[expsc]',
+    'display "LV_B_NG=" %18.6f _b[ng_indus]',
+    'display "LV_SE_NG=" %18.6f _se[ng_indus]',
+    'display "LV_B_CONS=" %18.6f _b[_cons]',
+    'display "LV_SE_CONS=" %18.6f _se[_cons]'
+  ), s)
+  res <- run_dodo(s, workdir = workdir, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+
+  get_val <- function(out, key) {
+    m <- regmatches(out, regexpr(paste0(key, "=\\s*[-0-9.eE+]+"), out, perl = TRUE))
+    as.numeric(sub(paste0(key, "=\\s*"), "", m, perl = TRUE))
+  }
+
+  # Provenance: author_published — Stata Guide - David Veenman v5.0 (Sept 2023).pdf, p. 104
+  expect_equal(get_val(res$output, "LV_N"), 9259)
+  expect_equal(get_val(res$output, "LV_DFM"), 49)
+  expect_equal(get_val(res$output, "LV_LL"), -2734.4838, tolerance = 1e-3)
+  expect_equal(get_val(res$output, "LV_CHI2"), 3697.36, tolerance = 0.02)
+  expect_equal(get_val(res$output, "LV_R2P"), 0.4034, tolerance = 1e-4)
+  expect_equal(get_val(res$output, "LV_TD1"), 1.273881, tolerance = 1e-4)
+  expect_equal(get_val(res$output, "LV_TD36"), 0.0, tolerance = 1e-12)
+  expect_equal(get_val(res$output, "LV_B_LNTA"), 0.5459653, tolerance = 1e-4)
+  expect_equal(get_val(res$output, "LV_SE_LNTA"), 0.0291749, tolerance = 1e-4)
+  expect_equal(get_val(res$output, "LV_B_CFO"), 20.68008, tolerance = 1e-3)
+  expect_equal(get_val(res$output, "LV_SE_CFO"), 1.212625, tolerance = 1e-4)
+  expect_equal(get_val(res$output, "LV_B_EXPSC"), 80.25899, tolerance = 1e-3)
+  expect_equal(get_val(res$output, "LV_SE_EXPSC"), 6.616544, tolerance = 1e-4)
+  expect_equal(get_val(res$output, "LV_B_NG"), 7.235906, tolerance = 1e-4)
+  expect_equal(get_val(res$output, "LV_SE_NG"), 0.2597329, tolerance = 1e-4)
+  expect_equal(get_val(res$output, "LV_B_CONS"), -9.171973, tolerance = 1e-4)
+  expect_equal(get_val(res$output, "LV_SE_CONS"), 0.4257103, tolerance = 1e-4)
+})
+
+test_that("stata-course-5week CSV datasets (gapminder, tips) import and aggregate cleanly", {
+  root <- repo_root()
+  sc_data <- file.path(root, "corpus", "projects", "stata-course-5week", "files", "data")
+  gap_csv <- file.path(sc_data, "gapminder.csv")
+  tips_csv <- file.path(sc_data, "tips.csv")
+  skip_if_not(file.exists(gap_csv) && file.exists(tips_csv), "stata-course-5week data not present")
+
+  workdir <- tempfile("dodo-sc5w-")
+  dir.create(workdir, recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+  file.copy(gap_csv, file.path(workdir, "gapminder.csv"))
+  file.copy(tips_csv, file.path(workdir, "tips.csv"))
+
+  s <- file.path(workdir, "sc_check.do")
+  writeLines(c(
+    'import delimited "tips.csv", clear',
+    'gen tip_pct = 100 * tip / total_bill',
+    'summarize tip_pct, meanonly',
+    'display "TIPS_N=" %18.0f r(N)',
+    'display "TIPS_PCT=" %18.10f r(mean)',
+    'import delimited "gapminder.csv", clear',
+    'display "GAP_N=" %18.0f _N'
+  ), s)
+  res <- run_dodo(s, workdir = workdir, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+
+  get_val <- function(out, key) {
+    m <- regmatches(out, regexpr(paste0(key, "=\\s*[-0-9.eE+]+"), out, perl = TRUE))
+    as.numeric(sub(paste0(key, "=\\s*"), "", m, perl = TRUE))
+  }
+  tips_df <- read.csv(tips_csv)
+  gap_df <- read.csv(gap_csv)
+  expect_equal(get_val(res$output, "TIPS_N"), nrow(tips_df))
+  expect_equal(get_val(res$output, "TIPS_PCT"), mean(100 * tips_df$tip / tips_df$total_bill), tolerance = 1e-6)
+  expect_equal(get_val(res$output, "GAP_N"), nrow(gap_df))
+})
+
 test_that("jpal-sample-size-power drawnorm + invt + postfile simulation and baroda data match analytical/R oracles", {
   root <- repo_root()
   baroda_dta <- file.path(root, "corpus", "projects", "jpal-sample-size-power", "files", "baroda_0102_1obs.dta")

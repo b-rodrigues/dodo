@@ -1,0 +1,16 @@
+# OS
+.DS_Store
+Thumbs.db
+# 杂项 / misc
+.Rapp.history
+*.Rhistory
+# Stata 运行产物（跑课程时生成，不入库）/ Stata run artifacts (generated when running the course)
+*.log
+*.smcl
+*.png
+*.dta
+*.gph
+*.svg
+# 课程运行时 export delimited 导出的 CSV（仅 week 目录；data/ 课程数据不受影响）
+# CSVs exported when running the course (week folders only; data/ stays tracked)
+week*/*.csv

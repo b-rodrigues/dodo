@@ -1,0 +1,512 @@
+datasets = []
+
+[project]
+id = "stata-course-5week"
+source = "github"
+repository = "https://github.com/pengrubin/stata-course"
+commit = "7b5030a80aa8481d90f3b86e7af5c92a3eca2659"
+license = "MIT"
+
+[summary]
+file_count = 41
+total_bytes = 431300
+do_files = 30
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 30
+input_output_scripts = 11
+
+[[files]]
+path = ".gitignore"
+size = 413
+sha256 = "f9b7019a900accaa76c89e685acf4e2824ca1fa56883cd6e929973e11b11288f"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1061
+sha256 = "e8ece50455793524fc5c7f4831500e90b611793584c4faf4da9ee22c346ea607"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 7797
+sha256 = "179a8193560f95d542f535dc8d48ce9eda8dee1935aa3eeae63d64c7efda06e5"
+kind = "file"
+
+[[files]]
+path = "SETUP_GUIDE.md"
+size = 5146
+sha256 = "516975cf5a7ed41d5a3d169b53e95f4eaf3f471f366d6bb5794d19ff8cfe7ec7"
+kind = "file"
+
+[[files]]
+path = "SYLLABUS.md"
+size = 34832
+sha256 = "b6c39e46aeedea29ebc4df791b93aff36654d6f06971d4ee3a3945d4361ce0cb"
+kind = "file"
+
+[[files]]
+path = "data/ex1.csv"
+size = 58
+sha256 = "a0449c04a575b97dbc0bb33a660ec0a80ef7bedb2b8e506f295109587a15f36e"
+kind = "file"
+
+[[files]]
+path = "data/ex1.xlsx"
+size = 5529
+sha256 = "9fb7a72ebef3d635403595c1c99570a2b57ddd67c95d45c2d060e340ec3c31bc"
+kind = "file"
+
+[[files]]
+path = "data/ex2.csv"
+size = 42
+sha256 = "c4021b9fbda738d8466b9e2585628b8984344fb297780986c06610cde1d1cd2d"
+kind = "file"
+
+[[files]]
+path = "data/gapminder.csv"
+size = 74088
+sha256 = "abaa4bd353859461de0ad0f6c2c0204755113392ad9419d31783a5bd1ee118fe"
+kind = "file"
+
+[[files]]
+path = "data/macrodata.csv"
+size = 17388
+sha256 = "64af5c87da7fba1df855a2a1716969e12942b7328f54a1b9dc1b051d14f456f0"
+kind = "file"
+
+[[files]]
+path = "data/tips.csv"
+size = 6545
+sha256 = "b62fac9f0ff1be01efe6f546a7682cdc27eef5abb09c10b86b4f5ba158fe690e"
+kind = "file"
+
+[[files]]
+path = "week1/session1_answers.do"
+size = 2275
+sha256 = "5d0c06793f9994b44ca1ce526cc4b69182cca059aa51eee529ba6e7c618d4a39"
+kind = "script"
+
+[[files]]
+path = "week1/session1_homework.do"
+size = 2904
+sha256 = "eff75345b567a8b0af97085a0c5f96df32ebd5cb7ee7ef669ae916b5221bec2f"
+kind = "script"
+
+[[files]]
+path = "week1/session1_lecture.do"
+size = 13509
+sha256 = "3f83f747aa5204e17488c65182a19c5324bf96a32d7043442b62e2232bd72f5b"
+kind = "script"
+
+[[files]]
+path = "week1/session2_answers.do"
+size = 2519
+sha256 = "f8ca8819d8ee94c68344a61cd599a33ebe47795dbdb78695ca9139ae6500d1eb"
+kind = "script"
+
+[[files]]
+path = "week1/session2_homework.do"
+size = 2726
+sha256 = "e543648f0d2c0eea0cdb7256072fd161d72117864fb2354566deb27d36926595"
+kind = "script"
+
+[[files]]
+path = "week1/session2_lecture.do"
+size = 12959
+sha256 = "9c187ad3119782ccc7e43531a33a3049e72a1f9b22f96be3133c7214fd470d05"
+kind = "script"
+
+[[files]]
+path = "week2/session3_answers.do"
+size = 5068
+sha256 = "d3610bf02fb1f7761c5683406ae79505ac5a24a94f6e0303f19814bf7f80b83b"
+kind = "script"
+
+[[files]]
+path = "week2/session3_homework.do"
+size = 4969
+sha256 = "837168794c9bc90d544e98a71a92fbc2773664e24b9e8995402748d61d7a70b5"
+kind = "script"
+
+[[files]]
+path = "week2/session3_lecture.do"
+size = 15447
+sha256 = "9cccb81ff29e85d9178cd6ff1598db19cfe16543f172530ff7758ee74e35142c"
+kind = "script"
+
+[[files]]
+path = "week2/session4_answers.do"
+size = 4205
+sha256 = "5a6917a422eba8738956bfd3f0f62dda4cb2f70b62090a20c31ba51d1c834d94"
+kind = "script"
+
+[[files]]
+path = "week2/session4_homework.do"
+size = 4420
+sha256 = "c6ccfd93b4b43dbe57f235a7ec34b9ed438d577cc6bf69883dc005ce442e21da"
+kind = "script"
+
+[[files]]
+path = "week2/session4_lecture.do"
+size = 14392
+sha256 = "d8700127913ef11906b2de7ebc4a3e7aed291ed7a3f1f43100c14365d545094f"
+kind = "script"
+
+[[files]]
+path = "week3/session5_answers.do"
+size = 5142
+sha256 = "114bc6eee8761d269f01e07c143467ed96228f8ac282c22e3e99a5f69142c192"
+kind = "script"
+
+[[files]]
+path = "week3/session5_homework.do"
+size = 4711
+sha256 = "38576c3432466648bd79d727272c4d92b696d754fe3329c120ccc4a8a74bbd30"
+kind = "script"
+
+[[files]]
+path = "week3/session5_lecture.do"
+size = 14736
+sha256 = "453d0fefb15a8da3d49eb661a6dc03e45515115e54e7658dda4556379d10ba32"
+kind = "script"
+
+[[files]]
+path = "week3/session6_answers.do"
+size = 6308
+sha256 = "45eb95c04eb4ed81d126fdda6bbb0322a94af568ed7fd697b12094c9bb1d06ef"
+kind = "script"
+
+[[files]]
+path = "week3/session6_homework.do"
+size = 5150
+sha256 = "e56d89c99bedad3a53f72e550f92f65cded686f32fab5dd67a45303b9cf7e7eb"
+kind = "script"
+
+[[files]]
+path = "week3/session6_lecture.do"
+size = 20791
+sha256 = "fa8009cdc66f90bbab8fc9a569c3933409b194ff6fd939305c519b14c601fd03"
+kind = "script"
+
+[[files]]
+path = "week4/session7_answers.do"
+size = 7077
+sha256 = "9dda1d04855740ebf3b3c013d42f1ee0d5fde8cc690b4c07914b00595b983bc3"
+kind = "script"
+
+[[files]]
+path = "week4/session7_homework.do"
+size = 5981
+sha256 = "5f3a819371a2de2c56c9afee69bef8ab2e0003a95a73263811e355a84a8a8a49"
+kind = "script"
+
+[[files]]
+path = "week4/session7_lecture.do"
+size = 25465
+sha256 = "a31072a1133478d34e33aa66a5cbfd4233910c0df0b4649f07fb20d1caccbab2"
+kind = "script"
+
+[[files]]
+path = "week4/session8_answers.do"
+size = 10410
+sha256 = "32118d5dd423fe17eee15febdd5a0d727cc54a4d7e1fc529ac4a2d6c118531ec"
+kind = "script"
+
+[[files]]
+path = "week4/session8_homework.do"
+size = 7277
+sha256 = "51c5030ebe647dddd4bf7e12ab6f5b46ad29c7bfbdc70d7a8c813dd8659918be"
+kind = "script"
+
+[[files]]
+path = "week4/session8_lecture.do"
+size = 22726
+sha256 = "d0c48bf78e58d703641f39aff6babbec8c8676aad6b97c3ace47121bc46382b0"
+kind = "script"
+
+[[files]]
+path = "week5/session10_answers.do"
+size = 7487
+sha256 = "d6acc977f59c491f310c11db349624a02672041c324bdc20d676f05f721da270"
+kind = "script"
+
+[[files]]
+path = "week5/session10_homework.do"
+size = 5909
+sha256 = "80aea7c1b47c3f0b332294c0ee3dfd81f851f422b3d62c953ef0f2dc50aafbec"
+kind = "script"
+
+[[files]]
+path = "week5/session10_lecture.do"
+size = 16844
+sha256 = "97f53d25c00021229f11630ef025d268aff8f71ae211eb588b72bdc168313f4c"
+kind = "script"
+
+[[files]]
+path = "week5/session9_answers.do"
+size = 5354
+sha256 = "ba218225131ddacec7b7713409b030b7f8bf129ce06c830dce1b53ad3dd64d53"
+kind = "script"
+
+[[files]]
+path = "week5/session9_homework.do"
+size = 4478
+sha256 = "81a1a55902a3238ca23dfd9be6259f3348d81260b39dd42a91276add85d66501"
+kind = "script"
+
+[[files]]
+path = "week5/session9_lecture.do"
+size = 17162
+sha256 = "6d25a397598da4984a7d21aa050d9ae1c8fd6c0c12fb57fb4587bbf0f56fea44"
+kind = "script"
+
+[[scripts]]
+path = "week1/session1_answers.do"
+kind = "script"
+sha256 = "5d0c06793f9994b44ca1ce526cc4b69182cca059aa51eee529ba6e7c618d4a39"
+
+[[scripts]]
+path = "week1/session1_homework.do"
+kind = "script"
+sha256 = "eff75345b567a8b0af97085a0c5f96df32ebd5cb7ee7ef669ae916b5221bec2f"
+
+[[scripts]]
+path = "week1/session1_lecture.do"
+kind = "script"
+sha256 = "3f83f747aa5204e17488c65182a19c5324bf96a32d7043442b62e2232bd72f5b"
+
+[[scripts]]
+path = "week1/session2_answers.do"
+kind = "script"
+sha256 = "f8ca8819d8ee94c68344a61cd599a33ebe47795dbdb78695ca9139ae6500d1eb"
+
+[[scripts]]
+path = "week1/session2_homework.do"
+kind = "script"
+sha256 = "e543648f0d2c0eea0cdb7256072fd161d72117864fb2354566deb27d36926595"
+
+[[scripts]]
+path = "week1/session2_lecture.do"
+kind = "script"
+sha256 = "9c187ad3119782ccc7e43531a33a3049e72a1f9b22f96be3133c7214fd470d05"
+
+[[scripts]]
+path = "week2/session3_answers.do"
+kind = "script"
+sha256 = "d3610bf02fb1f7761c5683406ae79505ac5a24a94f6e0303f19814bf7f80b83b"
+
+[[scripts]]
+path = "week2/session3_homework.do"
+kind = "script"
+sha256 = "837168794c9bc90d544e98a71a92fbc2773664e24b9e8995402748d61d7a70b5"
+
+[[scripts]]
+path = "week2/session3_lecture.do"
+kind = "script"
+sha256 = "9cccb81ff29e85d9178cd6ff1598db19cfe16543f172530ff7758ee74e35142c"
+
+[[scripts]]
+path = "week2/session4_answers.do"
+kind = "script"
+sha256 = "5a6917a422eba8738956bfd3f0f62dda4cb2f70b62090a20c31ba51d1c834d94"
+inputs = [
+    "../data/macrodata.csv",
+    "session4_hw_macro.dta",
+]
+outputs = [
+    "session4_hw_macro.dta",
+    "session4_hw_high_unemp.csv",
+]
+
+[[scripts]]
+path = "week2/session4_homework.do"
+kind = "script"
+sha256 = "c6ccfd93b4b43dbe57f235a7ec34b9ed438d577cc6bf69883dc005ce442e21da"
+
+[[scripts]]
+path = "week2/session4_lecture.do"
+kind = "script"
+sha256 = "d8700127913ef11906b2de7ebc4a3e7aed291ed7a3f1f43100c14365d545094f"
+inputs = [
+    "../data/ex1.csv",
+    "../data/ex2.csv",
+    "../data/ex1.xlsx",
+    "../data/tips.csv",
+    "session4_tips.dta",
+]
+outputs = [
+    "session4_tips.dta",
+    "session4_tips_copy.csv",
+    "session4_dinner.csv",
+]
+
+[[scripts]]
+path = "week3/session5_answers.do"
+kind = "script"
+sha256 = "114bc6eee8761d269f01e07c143467ed96228f8ac282c22e3e99a5f69142c192"
+inputs = [
+    "../data/macrodata.csv",
+    "../data/tips.csv",
+]
+outputs = [
+    "session5_hw_hist_infl.png",
+    "session5_hw_scatter_phillips.png",
+    "session5_hw_line_realcons.png",
+    "session5_hw_bar_bill_day.png",
+]
+
+[[scripts]]
+path = "week3/session5_homework.do"
+kind = "script"
+sha256 = "38576c3432466648bd79d727272c4d92b696d754fe3329c120ccc4a8a74bbd30"
+
+[[scripts]]
+path = "week3/session5_lecture.do"
+kind = "script"
+sha256 = "453d0fefb15a8da3d49eb661a6dc03e45515115e54e7658dda4556379d10ba32"
+inputs = [
+    "../data/tips.csv",
+    "../data/macrodata.csv",
+]
+outputs = [
+    "session5_hist_totalbill.png",
+    "session5_scatter_tip_bill.png",
+    "session5_bar_tip_day.png",
+    "session5_line_realgdp.png",
+]
+
+[[scripts]]
+path = "week3/session6_answers.do"
+kind = "script"
+sha256 = "45eb95c04eb4ed81d126fdda6bbb0322a94af568ed7fd697b12094c9bb1d06ef"
+inputs = [
+    "../data/macrodata.csv",
+    "../data/tips.csv",
+]
+
+[[scripts]]
+path = "week3/session6_homework.do"
+kind = "script"
+sha256 = "e56d89c99bedad3a53f72e550f92f65cded686f32fab5dd67a45303b9cf7e7eb"
+
+[[scripts]]
+path = "week3/session6_lecture.do"
+kind = "script"
+sha256 = "fa8009cdc66f90bbab8fc9a569c3933409b194ff6fd939305c519b14c601fd03"
+inputs = ["../data/tips.csv"]
+
+[[scripts]]
+path = "week4/session7_answers.do"
+kind = "script"
+sha256 = "9dda1d04855740ebf3b3c013d42f1ee0d5fde8cc690b4c07914b00595b983bc3"
+inputs = ["../data/macrodata.csv"]
+outputs = ["session7_hw_phillips.png"]
+
+[[scripts]]
+path = "week4/session7_homework.do"
+kind = "script"
+sha256 = "5f3a819371a2de2c56c9afee69bef8ab2e0003a95a73263811e355a84a8a8a49"
+
+[[scripts]]
+path = "week4/session7_lecture.do"
+kind = "script"
+sha256 = "a31072a1133478d34e33aa66a5cbfd4233910c0df0b4649f07fb20d1caccbab2"
+inputs = [
+    "../data/tips.csv",
+    "../data/macrodata.csv",
+]
+outputs = [
+    "session7_tips_lfit.png",
+    "session7_consumption.png",
+    "session7_ex2.png",
+]
+
+[[scripts]]
+path = "week4/session8_answers.do"
+kind = "script"
+sha256 = "32118d5dd423fe17eee15febdd5a0d727cc54a4d7e1fc529ac4a2d6c118531ec"
+inputs = ["../data/tips.csv"]
+outputs = ["session8_hw_plot.png"]
+
+[[scripts]]
+path = "week4/session8_homework.do"
+kind = "script"
+sha256 = "51c5030ebe647dddd4bf7e12ab6f5b46ad29c7bfbdc70d7a8c813dd8659918be"
+
+[[scripts]]
+path = "week4/session8_lecture.do"
+kind = "script"
+sha256 = "d0c48bf78e58d703641f39aff6babbec8c8676aad6b97c3ace47121bc46382b0"
+inputs = [
+    "../data/tips.csv",
+    "../data/macrodata.csv",
+]
+
+[[scripts]]
+path = "week5/session10_answers.do"
+kind = "script"
+sha256 = "d6acc977f59c491f310c11db349624a02672041c324bdc20d676f05f721da270"
+inputs = ["../data/gapminder.csv"]
+outputs = [
+    "session10_answers.log",
+    "session10_answers_gap2007.dta",
+    "session10_ans_hist.png",
+    "session10_ans_scatter.png",
+    "session10_ans_fit.png",
+]
+
+[[scripts]]
+path = "week5/session10_homework.do"
+kind = "script"
+sha256 = "80aea7c1b47c3f0b332294c0ee3dfd81f851f422b3d62c953ef0f2dc50aafbec"
+outputs = ["session10_final_project.log"]
+
+[[scripts]]
+path = "week5/session10_lecture.do"
+kind = "script"
+sha256 = "97f53d25c00021229f11630ef025d268aff8f71ae211eb588b72bdc168313f4c"
+inputs = ["../data/gapminder.csv"]
+outputs = [
+    "session10_project.log",
+    "session10_fit_raw.png",
+    "session10_hist_raw.png",
+    "session10_hist_ln.png",
+    "session10_fit_ln.png",
+]
+
+[[scripts]]
+path = "week5/session9_answers.do"
+kind = "script"
+sha256 = "ba218225131ddacec7b7713409b030b7f8bf129ce06c830dce1b53ad3dd64d53"
+inputs = ["../data/gapminder.csv"]
+outputs = [
+    "session9_answers.log",
+    "session9_hw_hist.png",
+    "session9_hw_scatter.png",
+]
+
+[[scripts]]
+path = "week5/session9_homework.do"
+kind = "script"
+sha256 = "81a1a55902a3238ca23dfd9be6259f3348d81260b39dd42a91276add85d66501"
+outputs = ["session9_homework.log"]
+
+[[scripts]]
+path = "week5/session9_lecture.do"
+kind = "script"
+sha256 = "6d25a397598da4984a7d21aa050d9ae1c8fd6c0c12fb57fb4587bbf0f56fea44"
+inputs = [
+    "../data/gapminder.csv",
+    "session9_gap2007.dta",
+]
+outputs = [
+    "session9_project.log",
+    "session9_gap2007.dta",
+    "session9_hist_lifeexp.png",
+    "session9_hist_gdp.png",
+    "session9_bar_continent.png",
+    "session9_scatter_raw.png",
+]
