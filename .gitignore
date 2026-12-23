@@ -6,3 +6,6 @@
 /.t_julia_depot/
 /.t_r_profile/
 /.t_python_guard/
+
+# Local Stata reference manuals and converted text/markdown (copyrighted, never commit)
+/references/

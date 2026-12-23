@@ -70,6 +70,8 @@
             rust-analyzer
             pkg-config
             git
+            curl
+            poppler-utils
           ];
 
           shellHook = ''
@@ -79,6 +81,7 @@
             echo "  cargo test                   - Run workspace tests"
             echo "  cargo run -p dodo            - Run the dodo binary"
             echo "  cargo run -p stata-corpus -- --help - Run the corpus CLI"
+            echo "  ./scripts/fetch-stata-manual.sh <entry> - Fetch & convert a Stata manual PDF locally"
           '';
         };
       });
