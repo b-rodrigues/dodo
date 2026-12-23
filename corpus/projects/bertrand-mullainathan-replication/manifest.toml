@@ -1,0 +1,513 @@
+[project]
+id = "bertrand-mullainathan-replication"
+source = "github"
+repository = "https://github.com/hrmoriarty/bertrand-mullainathan-replication"
+commit = "db72a3c166a4f894db6baf803235a98b8aa4bee0"
+license = "MIT"
+
+[summary]
+file_count = 13
+total_bytes = 1276708
+do_files = 4
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 4
+input_output_scripts = 0
+
+[[files]]
+path = "LICENSE"
+size = 1071
+sha256 = "052512b6cd21e26dc41b1d1afd78c9c53c8e579e5562f6c5ac0c95e2e2260b1a"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 3013
+sha256 = "2eabb9a87c9c5ba982a43ca7b6077ba35a4147fac4b7ee2d600dcfe797aa75f1"
+kind = "file"
+
+[[files]]
+path = "data/raw/LICENSE.txt"
+size = 14974
+sha256 = "fdf0f2ea9b1938454aa46ef4e85870a99b3290caa59edb4b15731cf69c94fc95"
+kind = "file"
+
+[[files]]
+path = "data/raw/lakisha_aer.dta"
+size = 1086916
+sha256 = "07f953d289bcc101ed6229cd5748733c7a80a7ce07ef9b0e9544b751f561baea"
+kind = "dataset"
+
+[[files]]
+path = "do/00_master.do"
+size = 384
+sha256 = "a9dfca6fa3e0ac6b522348e135ed6796503070eda1569f03c0be49554fcba9bd"
+kind = "script"
+
+[[files]]
+path = "do/01_clean.do"
+size = 2492
+sha256 = "a52be7bc041350715f837e4b410c94c5b0bb79d79b1c7f9d24c53dbbe3318fcf"
+kind = "script"
+
+[[files]]
+path = "do/02_table1.do"
+size = 1706
+sha256 = "7eb0caaaa551e17b2b869b2c4c4fe9a983937a2b23d13e3d79b1a7000b860a12"
+kind = "script"
+
+[[files]]
+path = "do/03_table4.do"
+size = 949
+sha256 = "1671b7f5bbca72339fca4a430b182653502b4ce6f4565ede4a123fa3238bf30b"
+kind = "script"
+
+[[files]]
+path = "output/Table_1.docx"
+size = 8123
+sha256 = "a96bcd3247675c8ddf13d841085395a620197c7d86a6a720575e525055d1466b"
+kind = "file"
+
+[[files]]
+path = "output/Table_4.docx"
+size = 7461
+sha256 = "78efb7c6619c671b80c6100c3c62a9151f7f528382c3bad1aae747fd1b173470"
+kind = "file"
+
+[[files]]
+path = "output/Write Up.pdf"
+size = 103096
+sha256 = "68ac36be3c66aa2c69c7b75c3f53ccc446dff55c480c4585ad6750aec8948c6e"
+kind = "file"
+
+[[files]]
+path = "output/balance_table.docx"
+size = 8146
+sha256 = "1284141f22cb4f1ec8f59abaf278d8f1d8f5abc5a35f39ff3376127f7f3b2850"
+kind = "file"
+
+[[files]]
+path = "output/capstone.log"
+size = 38377
+sha256 = "faf1cb785a7e69d2b3009b0ae8ad6d8d28eb967208bb068c88727711bae94cf1"
+kind = "file"
+
+[[datasets]]
+path = "data/raw/lakisha_aer.dta"
+sha256 = "07f953d289bcc101ed6229cd5748733c7a80a7ce07ef9b0e9544b751f561baea"
+size = 1086916
+release = "113"
+observations = 4870
+
+[[datasets.variables]]
+name = "id"
+type = "str3"
+format = "%9s"
+label = "ID"
+
+[[datasets.variables]]
+name = "ad"
+type = "str4"
+format = "%9s"
+label = "Ad #"
+
+[[datasets.variables]]
+name = "education"
+type = "byte"
+format = "%8.0g"
+label = "0=not reported; 1=HSD; 2=HSG; 3=some col; 4=col +"
+
+[[datasets.variables]]
+name = "ofjobs"
+type = "byte"
+format = "%8.0g"
+label = "number of jobs listed on resume"
+
+[[datasets.variables]]
+name = "yearsexp"
+type = "byte"
+format = "%8.0g"
+label = "number of years of work experience on the resume"
+
+[[datasets.variables]]
+name = "honors"
+type = "byte"
+format = "%8.0g"
+label = "1=resume mentions some honors"
+
+[[datasets.variables]]
+name = "volunteer"
+type = "byte"
+format = "%8.0g"
+label = "1=resume mentions some volunteering experience"
+
+[[datasets.variables]]
+name = "military"
+type = "byte"
+format = "%8.0g"
+label = "1=applicant has some military experience"
+
+[[datasets.variables]]
+name = "empholes"
+type = "byte"
+format = "%8.0g"
+label = "1=resume has some employment holes"
+
+[[datasets.variables]]
+name = "occupspecific"
+type = "int"
+format = "%8.0g"
+label = "Occup. Specific"
+
+[[datasets.variables]]
+name = "occupbroad"
+type = "byte"
+format = "%8.0g"
+label = "Occup. Broad"
+
+[[datasets.variables]]
+name = "workinschool"
+type = "byte"
+format = "%8.0g"
+label = "1=resume mentions some work experience while at school"
+
+[[datasets.variables]]
+name = "email"
+type = "byte"
+format = "%8.0g"
+label = "1=email address on applicant's resume"
+
+[[datasets.variables]]
+name = "computerskills"
+type = "byte"
+format = "%8.0g"
+label = "1=resume mentions some computer skills"
+
+[[datasets.variables]]
+name = "specialskills"
+type = "byte"
+format = "%8.0g"
+label = "1=resume mentions some special skills"
+
+[[datasets.variables]]
+name = "firstname"
+type = "str8"
+format = "%9s"
+label = "applicant's first name"
+
+[[datasets.variables]]
+name = "sex"
+type = "str1"
+format = "%9s"
+
+[[datasets.variables]]
+name = "race"
+type = "str1"
+format = "%9s"
+
+[[datasets.variables]]
+name = "h"
+type = "float"
+format = "%9.0g"
+label = "1=high quality resume"
+
+[[datasets.variables]]
+name = "l"
+type = "float"
+format = "%9.0g"
+label = "1=low quality resume"
+
+[[datasets.variables]]
+name = "call"
+type = "float"
+format = "%9.0g"
+label = "1=applicant was called back"
+
+[[datasets.variables]]
+name = "city"
+type = "str1"
+format = "%9s"
+label = "c=chicago; b=boston"
+
+[[datasets.variables]]
+name = "kind"
+type = "str1"
+format = "%9s"
+
+[[datasets.variables]]
+name = "adid"
+type = "float"
+format = "%9.0g"
+label = "employment ad identifier"
+
+[[datasets.variables]]
+name = "fracblack"
+type = "float"
+format = "%9.0g"
+label = "frac blacks in applicant's zip"
+
+[[datasets.variables]]
+name = "fracwhite"
+type = "float"
+format = "%9.0g"
+label = "frac whites in applicant's zip"
+
+[[datasets.variables]]
+name = "lmedhhinc"
+type = "float"
+format = "%9.0g"
+label = "log median HH income in applicant's zip"
+
+[[datasets.variables]]
+name = "fracdropout"
+type = "float"
+format = "%9.0g"
+label = "frac HS dropouts in applicant's zip"
+
+[[datasets.variables]]
+name = "fraccolp"
+type = "float"
+format = "%9.0g"
+label = "frac college educ or more in applicant's zip"
+
+[[datasets.variables]]
+name = "linc"
+type = "float"
+format = "%9.0g"
+label = "log per capita income in applicant's zip"
+
+[[datasets.variables]]
+name = "col"
+type = "float"
+format = "%9.0g"
+label = "applicant has college degree or more"
+
+[[datasets.variables]]
+name = "expminreq"
+type = "str4"
+format = "%9s"
+label = "min experience required, if any"
+
+[[datasets.variables]]
+name = "schoolreq"
+type = "str6"
+format = "%9s"
+label = "specific education requirement, if any"
+
+[[datasets.variables]]
+name = "eoe"
+type = "float"
+format = "%8.0g"
+label = "1=ad mentions employer is EOE"
+
+[[datasets.variables]]
+name = "parent_sales"
+type = "float"
+format = "%9.0g"
+label = "sales of parent company"
+
+[[datasets.variables]]
+name = "parent_emp"
+type = "float"
+format = "%9.0g"
+label = "employment of parent company"
+
+[[datasets.variables]]
+name = "branch_sales"
+type = "float"
+format = "%9.0g"
+label = "sales of branch"
+
+[[datasets.variables]]
+name = "branch_emp"
+type = "float"
+format = "%9.0g"
+label = "emp of branch"
+
+[[datasets.variables]]
+name = "fed"
+type = "float"
+format = "%9.0g"
+label = "employer is federal contractor"
+
+[[datasets.variables]]
+name = "fracblack_empzip"
+type = "float"
+format = "%9.0g"
+label = "fraction blacks in employers's zipcode"
+
+[[datasets.variables]]
+name = "fracwhite_empzip"
+type = "float"
+format = "%9.0g"
+label = "fraction whites in employer's zipcode"
+
+[[datasets.variables]]
+name = "lmedhhinc_empzip"
+type = "float"
+format = "%9.0g"
+label = "log median HH income in employer's zipcode"
+
+[[datasets.variables]]
+name = "fracdropout_empzip"
+type = "float"
+format = "%9.0g"
+label = "fraction HS dropouts in employer's zipcode"
+
+[[datasets.variables]]
+name = "fraccolp_empzip"
+type = "float"
+format = "%9.0g"
+label = "fraction college or more in employer's  zipcode"
+
+[[datasets.variables]]
+name = "linc_empzip"
+type = "float"
+format = "%9.0g"
+label = "log per capita income in employer's zipcode"
+
+[[datasets.variables]]
+name = "manager"
+type = "float"
+format = "%9.0g"
+label = "manager wanted"
+
+[[datasets.variables]]
+name = "supervisor"
+type = "float"
+format = "%9.0g"
+label = "supervisor wanted"
+
+[[datasets.variables]]
+name = "secretary"
+type = "float"
+format = "%9.0g"
+label = "secretary wanted"
+
+[[datasets.variables]]
+name = "offsupport"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "salesrep"
+type = "float"
+format = "%9.0g"
+label = "sales representative wanted"
+
+[[datasets.variables]]
+name = "retailsales"
+type = "float"
+format = "%9.0g"
+label = "retail sales worker wanted"
+
+[[datasets.variables]]
+name = "req"
+type = "float"
+format = "%9.0g"
+label = "1=ad mentions any requirement for job"
+
+[[datasets.variables]]
+name = "expreq"
+type = "float"
+format = "%9.0g"
+label = "1=ad mentions some experience requirement"
+
+[[datasets.variables]]
+name = "comreq"
+type = "float"
+format = "%9.0g"
+label = "1=ad mentions some communication skills requirement"
+
+[[datasets.variables]]
+name = "educreq"
+type = "float"
+format = "%9.0g"
+label = "1=ad mentions some educational requirement"
+
+[[datasets.variables]]
+name = "compreq"
+type = "float"
+format = "%9.0g"
+label = "1=ad mentions some computer skill requirement"
+
+[[datasets.variables]]
+name = "orgreq"
+type = "float"
+format = "%9.0g"
+label = "1=ad mentions some organizational skills requirement"
+
+[[datasets.variables]]
+name = "manuf"
+type = "float"
+format = "%9.0g"
+label = "employer industry is manufacturing"
+
+[[datasets.variables]]
+name = "transcom"
+type = "float"
+format = "%9.0g"
+label = "employer industry is transport/communication"
+
+[[datasets.variables]]
+name = "bankreal"
+type = "float"
+format = "%9.0g"
+label = "employer industry is finance, insurance, real estate"
+
+[[datasets.variables]]
+name = "trade"
+type = "float"
+format = "%9.0g"
+label = "employer industry is wholesale or retail trade"
+
+[[datasets.variables]]
+name = "busservice"
+type = "float"
+format = "%9.0g"
+label = "employer industry is business and personal  services"
+
+[[datasets.variables]]
+name = "othservice"
+type = "float"
+format = "%9.0g"
+label = "employer industry is health, educ. and social  services"
+
+[[datasets.variables]]
+name = "missind"
+type = "float"
+format = "%9.0g"
+label = "employer industry is other/unknown"
+
+[[datasets.variables]]
+name = "ownership"
+type = "str10"
+format = "%10s"
+label = "ownership status of employer"
+
+[[scripts]]
+path = "do/00_master.do"
+kind = "script"
+sha256 = "a9dfca6fa3e0ac6b522348e135ed6796503070eda1569f03c0be49554fcba9bd"
+script_refs = [
+    "do/01_clean.do",
+    "do/02_table1.do",
+    "do/03_table4.do",
+]
+
+[[scripts]]
+path = "do/01_clean.do"
+kind = "script"
+sha256 = "a52be7bc041350715f837e4b410c94c5b0bb79d79b1c7f9d24c53dbbe3318fcf"
+inputs = ["data/raw/lakisha_aer.dta"]
+
+[[scripts]]
+path = "do/02_table1.do"
+kind = "script"
+sha256 = "7eb0caaaa551e17b2b869b2c4c4fe9a983937a2b23d13e3d79b1a7000b860a12"
+
+[[scripts]]
+path = "do/03_table4.do"
+kind = "script"
+sha256 = "1671b7f5bbca72339fca4a430b182653502b4ce6f4565ede4a123fa3238bf30b"

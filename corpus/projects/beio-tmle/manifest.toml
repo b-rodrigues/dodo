@@ -1,0 +1,165 @@
+[project]
+id = "beio-tmle"
+source = "github"
+repository = "https://github.com/migariane/BEIO-TMLE"
+commit = "d874108169827facc2f7d9abbca6bb4481f931c3"
+license = "MIT"
+
+[summary]
+file_count = 11
+total_bytes = 168878
+do_files = 1
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 51
+sha256 = "1aa5a5fac45518ff51ed47c8aa6546ad08e9a0d21005c5e3ca447758075892f6"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1087
+sha256 = "0c49a7b59447b63d6c1dbb94c57585027a2f41a20aea6e3d0ffcc7bd7cc7da07"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 5444
+sha256 = "773c1241927f4f48ca67d133fff264443d3c403b8add3f9db2638e2e04298708"
+kind = "file"
+
+[[files]]
+path = "eltmle_analysis.do"
+size = 6510
+sha256 = "b38216068af59a34c0b077b6a4ad545c676479a955444ce53c39126952f3f9dd"
+kind = "script"
+
+[[files]]
+path = "nhefs.dta"
+size = 121067
+sha256 = "60e95f6753fc251f7579b1ca7446339cb0edaaf960b7fc9fd0c8570ba60e16d6"
+kind = "dataset"
+
+[[files]]
+path = "simulation_binary_summary.csv"
+size = 1877
+sha256 = "34f89e6d5882916a4ae18f44571410ef6339f9a69fef7841e38935f7053516e7"
+kind = "file"
+
+[[files]]
+path = "simulation_double_robustness.pdf"
+size = 5411
+sha256 = "b18d296604ac32585f335b357aa8a2c2dfa9a755bd05fde57d512e36159aa3f1"
+kind = "file"
+
+[[files]]
+path = "simulation_summary.csv"
+size = 1341
+sha256 = "c24cd39766af02b489819b90753ee36ee404abc5eeb226e1c48b09414eb25059"
+kind = "file"
+
+[[files]]
+path = "tmle_analysis.R"
+size = 10514
+sha256 = "0852dd30bab9eb9cb7175cfb17e6a3c98e1a901b480804813393d86a658d5b81"
+kind = "file"
+
+[[files]]
+path = "tmle_simulation.R"
+size = 9075
+sha256 = "6f8af9c06d0f85905ed918ae4f743ff89677b0685c1c6c9bf6ea5c2b61b7e1df"
+kind = "file"
+
+[[files]]
+path = "tmle_simulation_binary.R"
+size = 6501
+sha256 = "4beeb40feff0149cbe0bca75ab57c5b45f8e733e9d7012ccdbdddf9345c0c717"
+kind = "file"
+
+[[datasets]]
+path = "nhefs.dta"
+sha256 = "60e95f6753fc251f7579b1ca7446339cb0edaaf960b7fc9fd0c8570ba60e16d6"
+size = 121067
+release = "118"
+observations = 1566
+
+[[datasets.variables]]
+name = "wt82_71"
+type = "double"
+format = "%10.0g"
+label = "WEIGHT CHANGE IN KILOGRAMS"
+
+[[datasets.variables]]
+name = "qsmk"
+type = "double"
+format = "%10.0g"
+label = "QUIT SMOKING BETWEEN 1ST QUESTIONNAIRE AND 1982, 1:YES, 0:NO"
+
+[[datasets.variables]]
+name = "sex"
+type = "long"
+format = "%12.0g"
+label = "0: MALE 1: FEMALE"
+value_label = "sex"
+
+[[datasets.variables]]
+name = "race"
+type = "long"
+format = "%12.0g"
+label = "0: WHITE 1: BLACK OR OTHER IN 1971"
+value_label = "race"
+
+[[datasets.variables]]
+name = "age"
+type = "double"
+format = "%10.0g"
+label = "AGE IN 1971"
+
+[[datasets.variables]]
+name = "school"
+type = "double"
+format = "%10.0g"
+label = "HIGHEST GRADE OF REGULAR SCHOOL EVER  IN 1971"
+
+[[datasets.variables]]
+name = "smokeintensity"
+type = "double"
+format = "%10.0g"
+label = "NUMBER OF CIGARETTES SMOKED PER DAY IN 1971"
+
+[[datasets.variables]]
+name = "smokeyrs"
+type = "double"
+format = "%10.0g"
+label = "YEARS OF SMOKING"
+
+[[datasets.variables]]
+name = "exercise"
+type = "long"
+format = "%12.0g"
+label = "IN RECREATION, HOW MUCH EXERCISE? IN 1971, 0:much exercise,1:moderate exercise,2:little or no exercise"
+value_label = "exercise"
+
+[[datasets.variables]]
+name = "active"
+type = "long"
+format = "%12.0g"
+label = "IN YOUR USUAL DAY, HOW ACTIVE ARE YOU? IN 1971, 0:very active, 1:moderately active, 2:inactive"
+value_label = "active"
+
+[[datasets.variables]]
+name = "wt71"
+type = "double"
+format = "%10.0g"
+label = "WEIGHT IN KILOGRAMS  IN 1971"
+
+[[scripts]]
+path = "eltmle_analysis.do"
+kind = "script"
+sha256 = "b38216068af59a34c0b077b6a4ad545c676479a955444ce53c39126952f3f9dd"
+inputs = ["nhefs.dta"]

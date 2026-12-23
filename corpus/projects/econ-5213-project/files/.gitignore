@@ -1,0 +1,36 @@
+# raw data is not tracked; data/README.md explains how to rebuild it
+data/*
+!data/README.md
+
+# latex build files
+report/*.aux
+report/*.log
+report/*.out
+report/*.synctex.gz
+report/*.spl
+report/*.bbl
+report/*.blg
+
+# stata, rstudio and system files
+*.smcl
+.Rproj.user/
+.Rhistory
+.RData
+*.Rproj
+.DS_Store
+Thumbs.db
+
+# the journal article is copyrighted and stays local; the report PDF is tracked
+*.pdf
+!report/ECON5213_Replication_Paper_Nowshed.pdf
+
+# copyrighted article PDFs stay local; only the list is tracked
+papers/*
+!papers/README.md
+
+# superseded output and empty helper folders
+**/_superseded/
+_mvtest/
+
+# learning scripts and checks, not part of the submission
+analysis/

@@ -36,7 +36,10 @@ Dodo is at an early stage. The repository currently provides:
 - A Nix flake with a Rust development shell and package builds for `dodo` and
   `stata-corpus`.
 - A minimal Rust binary scaffold for Dodo.
-- An initial `stata-corpus` CLI with a local project inventory command.
+- An initial `stata-corpus` CLI with inventory, corpus import, and `inspect-dta`
+  commands.
+- An initial committed corpus of 8 Stata projects, including 351 `.do` files
+  and 25 `.dta` datasets, with generated manifests and DTA metadata.
 - The initial project plan for building the Stata compatibility corpus and a
   report from inspecting the first seed repositories.
 
@@ -80,6 +83,12 @@ nix build .#stata-corpus
 ├── flake.lock
 ├── LICENSE
 ├── README.md
+├── corpus/
+│   ├── README.md
+│   └── projects/
+│       └── <project>/
+│           ├── files/
+│           └── manifest.toml
 ├── docs/
 │   ├── corpus-seed-inspection.md
 │   └── plan.md

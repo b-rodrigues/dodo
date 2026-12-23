@@ -1,0 +1,784 @@
+[project]
+id = "modi-promises-replication"
+source = "github"
+repository = "https://github.com/rgrier88/modi-promises-replication"
+commit = "04a2654d25585623a6c57aa9a71bf9cbc1dba32b"
+license = "MIT"
+
+[summary]
+file_count = 98
+total_bytes = 7199868
+do_files = 4
+dta_files = 2
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 4
+input_output_scripts = 0
+
+[[files]]
+path = "LICENSE"
+size = 1084
+sha256 = "a13b9eb268473ef741e54d83482acf537efd323630789675414ce1e07d73f58d"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 8562
+sha256 = "6c4009ecc4c689d5ae1dc8625cf93d2b5ff61ef692661fcbd6003a4374f82bda"
+kind = "file"
+
+[[files]]
+path = "code/fig5_income_leave_one_out.py"
+size = 2406
+sha256 = "ce151f6cf2331dea3127e3bb2469c858db591b4d903adbd3087cbed66ab77b75"
+kind = "file"
+
+[[files]]
+path = "code/fig_descriptive.py"
+size = 9850
+sha256 = "8dc4885e46f7fe2d13c89ff11fe0e91db4c1f2d6f9f373eb42393f9b30c05b6b"
+kind = "file"
+
+[[files]]
+path = "code/fig_governance.py"
+size = 2927
+sha256 = "352bbdf9511cb54c80d6f84846fd2a8912262c847fe0b96f7018d79bec41a1dd"
+kind = "file"
+
+[[files]]
+path = "code/fig_income.py"
+size = 2810
+sha256 = "9d60fa1ada0401a016f96a4312f95ddffdf0cb129c3ca9d26e1b07fdbf640f2c"
+kind = "file"
+
+[[files]]
+path = "code/figstyle.py"
+size = 2077
+sha256 = "15bb053dcf0c77c39ecccec28ecab3ff2e0c0a908b3511ef8d20b084571e76d7"
+kind = "file"
+
+[[files]]
+path = "code/fonts/EBGaramond-Italic.ttf"
+size = 754468
+sha256 = "bba2c4499c93c9612b90b9825d32b07da52fce2fe57562a1eb6b833553f93c4e"
+kind = "file"
+
+[[files]]
+path = "code/fonts/EBGaramond.ttf"
+size = 851176
+sha256 = "ef9512f92f6d579e5dc75af59a5a4b1b8b47d2eda89e00b954d44520e5369027"
+kind = "file"
+
+[[files]]
+path = "code/governance_ppsynth.do"
+size = 6846
+sha256 = "bd4ee7d5d4b2871e83d5e700f083d81d8c652a18527abeca2888406ce495907c"
+kind = "script"
+
+[[files]]
+path = "code/governance_synth_appendixB.do"
+size = 8183
+sha256 = "25ed7f0e8108b45b9772594f50cc8d0144e869d39a113cbb6102e92197b94036"
+kind = "script"
+
+[[files]]
+path = "code/income_loo_alllags.do"
+size = 7066
+sha256 = "491816cb6b7ef46df96677023b3dc3660a48eb4aef9c881a7ff6ae9fba1bda1a"
+kind = "script"
+
+[[files]]
+path = "code/income_results.do"
+size = 6841
+sha256 = "fb8a4444a03b72a80426aac13288e50f40a319de317476879c4d84af36c3755c"
+kind = "script"
+
+[[files]]
+path = "data/descriptive_figures_A11_A12.csv"
+size = 7925
+sha256 = "fb09ed602be3177c9e37b16a2a08f406cd9e49c4ba216f878c9ee2cf1cc4d472"
+kind = "file"
+
+[[files]]
+path = "data/governance_panel.csv"
+size = 79424
+sha256 = "23cd545fa30a3d7ae7b6ad632d5d5e44d0423a6c0032226d761d6dd9de9e23a3"
+kind = "file"
+
+[[files]]
+path = "data/governance_panel.dta"
+size = 98241
+sha256 = "5d75a2688e2083a7ef457ba276db0486a6a76c714ff77eb687b00dd38c2af3d7"
+kind = "dataset"
+
+[[files]]
+path = "data/income_panel.csv"
+size = 54718
+sha256 = "c764d40f76b12ced987275c4d6a1fe4b1a127434d2ad48e5823410383eeea539"
+kind = "file"
+
+[[files]]
+path = "data/income_panel.dta"
+size = 49037
+sha256 = "bbd592aeb4f86bca75a98ac3b38891f4ca28e7082c8640e4345225d6fc76dce8"
+kind = "dataset"
+
+[[files]]
+path = "docs/Governance_Tables.docx"
+size = 12980
+sha256 = "f83844cac89ab3ab6957f88013f7dc2293baa6334934c7b0631666614683d28d"
+kind = "file"
+
+[[files]]
+path = "docs/TableA1_Stata_version.docx"
+size = 10802
+sha256 = "ebfc0f26b0b168892d6fa144a1ffe5d5c1962abc89a219287bbc5adc1bc3ec8b"
+kind = "file"
+
+[[files]]
+path = "docs/Verification_list_Section4A_v2.docx"
+size = 15529
+sha256 = "5044c76d24203a827b825ec5bc191cf491d46b73e6ef4886bfc2110d023be450"
+kind = "file"
+
+[[files]]
+path = "output/figures/Figure1_governance_gaps.pdf"
+size = 26677
+sha256 = "b2d0b14d69b8648ce82127d662f74efbf9d7e579d31d0731def035e46277a1e8"
+kind = "file"
+
+[[files]]
+path = "output/figures/Figure1_governance_gaps.png"
+size = 359703
+sha256 = "b3e5d48253b245b103cb3704e10608c606e9004ea3ebf96dee6df9c31d8242fa"
+kind = "file"
+
+[[files]]
+path = "output/figures/Figure2A_income_india_synthetic.pdf"
+size = 11204
+sha256 = "c5e4a7d20393285ee97484fcb028f96a9ad4b1168e978b2b47140503ae22ed75"
+kind = "file"
+
+[[files]]
+path = "output/figures/Figure2A_income_india_synthetic.png"
+size = 126363
+sha256 = "b0e058f5ee9c5efd4c907c34f581f4af54f930bbede521e530455a0246d6f2bd"
+kind = "file"
+
+[[files]]
+path = "output/figures/Figure2B_income_effects_pvalues.pdf"
+size = 12976
+sha256 = "8d82248a05d86293ab2fd024a2294f0c137618a6a8c5c62a25162e150802317c"
+kind = "file"
+
+[[files]]
+path = "output/figures/Figure2B_income_effects_pvalues.png"
+size = 104063
+sha256 = "5afcf46bb97aa6b0eb56dc2600a9ffe4d88c30cc7bc3b3cb94065bae11189829"
+kind = "file"
+
+[[files]]
+path = "output/figures/Figure3A_income_intime_placebo_2004.pdf"
+size = 11629
+sha256 = "5cfcfffcce227952a13c830b50e0cb3a26daf127f78d8bc5e073e475ee4141ac"
+kind = "file"
+
+[[files]]
+path = "output/figures/Figure3A_income_intime_placebo_2004.png"
+size = 126001
+sha256 = "4df31e0565fefea1ca1a95d9894e74113ca59a9ca2c93d3c40c275b48886b078"
+kind = "file"
+
+[[files]]
+path = "output/figures/Figure3B_income_intime_placebo_2004_pvalues.pdf"
+size = 13346
+sha256 = "8e7a776ee5e491bcb4fa2f83c7a8538ebe4404d3bc26837cc26019a8576fc94a"
+kind = "file"
+
+[[files]]
+path = "output/figures/Figure3B_income_intime_placebo_2004_pvalues.png"
+size = 101186
+sha256 = "166a11ec2ab6c9ab76dc42743ec00ed803589913d8d45b7834aea3b57e549c20"
+kind = "file"
+
+[[files]]
+path = "output/figures/Figure4A_income_alllags.pdf"
+size = 11191
+sha256 = "62f7d03f3ad56a6d7be290bfd6a8495994a58b81567c5c0b1d8e5d35ccf26702"
+kind = "file"
+
+[[files]]
+path = "output/figures/Figure4A_income_alllags.png"
+size = 124883
+sha256 = "0e66085389a8b30630f8a84f8f0a8911eb976f443ed3142b70fd1a7478b2ef9e"
+kind = "file"
+
+[[files]]
+path = "output/figures/Figure4B_income_alllags_pvalues.pdf"
+size = 12934
+sha256 = "701796d985ac5a9562fe84348385bdaac9d2b293539bf437b97b1b0125ddb3d2"
+kind = "file"
+
+[[files]]
+path = "output/figures/Figure4B_income_alllags_pvalues.png"
+size = 103834
+sha256 = "63691f544f4d004f646ae7678555c45493a68262ecffb1e4ca3cfc05a6c60bc2"
+kind = "file"
+
+[[files]]
+path = "output/figures/Figure5_income_alllags_leave_one_out_levels.png"
+size = 212641
+sha256 = "a3d4de8a404fe59549b90475b314deb961734c2097ff848f3ae704df623476b0"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA10A_v2xeg_eqprotec_india_synthetic.pdf"
+size = 18234
+sha256 = "1e23db3d65ee849df4b2fc5252701b11851170dacf8e6bda5c8e2dc7c65b50d0"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA10A_v2xeg_eqprotec_india_synthetic.png"
+size = 108616
+sha256 = "98cf07659905cc5d027f3524d476e8cf7e6ffd239015fc19cfc22255b904cb27"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA10B_v2xeg_eqprotec_effects_pvalues.pdf"
+size = 20352
+sha256 = "3be63b15b0a4bfb93b54907310ce907b416f200264d1d5125b9e8ee72f7cdc87"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA10B_v2xeg_eqprotec_effects_pvalues.png"
+size = 90806
+sha256 = "9145a8f66940298bb0e946f1f9067e7b6cba24db86cea3763eeb0f2535d9a7c6"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA11A_bills_committees.pdf"
+size = 22311
+sha256 = "a4d97b3c01e91a1dfaada43464b73016a613e283839396437fe3d95d1858cd2a"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA11A_bills_committees.png"
+size = 141706
+sha256 = "f11592c31db7866f8fb20848a33957879efda63fb836b8799b679e11525d754c"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA11B_politicians_investigated.pdf"
+size = 24406
+sha256 = "e75747b31239ee80e58bc5a429ff2b0a43ae7abd0722f4aa56b32db642e1c6ef"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA11B_politicians_investigated.png"
+size = 214289
+sha256 = "b597a3dee329afd460b6992876524b6e42debac4d97bcbd139a3ca5be41159a2"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA12A_hate_crimes.pdf"
+size = 25714
+sha256 = "6ac5e3b1fb13e755687fbb76a5ec6b68915899480a9d691dc38d3f8814428d2d"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA12A_hate_crimes.png"
+size = 179579
+sha256 = "f4c575bfbc69a370a549254a361850a17c6134c02fd108693cfbdb1bdecad8b3"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA12B_fcra_registrations.pdf"
+size = 26628
+sha256 = "8b58aef1078c0d2d4a18678e7c1cfe1f41041dfd520d3dcc8eacdc4c93e802aa"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA12B_fcra_registrations.png"
+size = 246468
+sha256 = "d3ba14443251f906774c9b3d0b00deb60bbd72af7d401438bb32562bc085fafa"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA12C_online_blocking.pdf"
+size = 26813
+sha256 = "b8356d30ae0c7486ae6353ddb5ef12f72296df4eac49a7f59d00bcda74eeff02"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA12C_online_blocking.png"
+size = 250210
+sha256 = "3a082c08e21dfced3bf7332ad52821ae6945426991cab7460ae92592b88918c2"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA1A_v2x_polyarchy_india_synthetic.pdf"
+size = 16963
+sha256 = "6c0fc8c4f69e007f53a92b682400960faf75fe2cddf0c22c0a9989b9b287e335"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA1A_v2x_polyarchy_india_synthetic.png"
+size = 117173
+sha256 = "6ea31182e72e5654eeab5e17a9454a86fca79cda73ac3c4df620663bc77913b0"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA1B_v2x_polyarchy_effects_pvalues.pdf"
+size = 20340
+sha256 = "c0592d7424d06f61448b3956bdc109602c9233bfe59780798865a52b97ffae68"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA1B_v2x_polyarchy_effects_pvalues.png"
+size = 91213
+sha256 = "f9ea05e87080cd2ac41194f869b3eb2fda66f6ef08ec0b8c12d5229d9c566634"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA2A_v2x_libdem_india_synthetic.pdf"
+size = 17654
+sha256 = "cba6d6ae5718c3dacd9cfbca13e07b466a0d5f28c568dd18f7735d4b926d7911"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA2A_v2x_libdem_india_synthetic.png"
+size = 124146
+sha256 = "39f807e72994146d3be2c54946230036b9d1535bd0189fc399903781e0143157"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA2B_v2x_libdem_effects_pvalues.pdf"
+size = 20288
+sha256 = "d3b47fe21a9880b6deabc2d3e9a8ff36734dd6a07dcc070d95f2aeebc9b221c7"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA2B_v2x_libdem_effects_pvalues.png"
+size = 85357
+sha256 = "f82f7428e37e82415456321a1456f40c0ed0175aa4257b286d44f94be79775a8"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA3A_v2xlg_legcon_india_synthetic.pdf"
+size = 17897
+sha256 = "d148ac9383916d46de6a891357f15c8eb402780a474ff0178d91d9a9ded2f0dc"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA3A_v2xlg_legcon_india_synthetic.png"
+size = 121092
+sha256 = "b7baddc0620c64e515024bf3bb92bf6225fa7ffdec9393df8bf0181bc4e78aa7"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA3B_v2xlg_legcon_effects_pvalues.pdf"
+size = 20288
+sha256 = "98b33d6fa938a66b6fe804451650849ba883a73dea03205f52f517a4f502dee3"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA3B_v2xlg_legcon_effects_pvalues.png"
+size = 86350
+sha256 = "750266a67f05ea2633a25e1399ee3113dda54e9bbdac0f7d3de623882d740f1c"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA4A_v2x_jucon_india_synthetic.pdf"
+size = 16911
+sha256 = "eb5365ffea0755dbb7d2f34275f23b42b86e4cef00bd6b7fda8897647f2a318d"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA4A_v2x_jucon_india_synthetic.png"
+size = 127420
+sha256 = "1b408e86e85f3dc733da8629bfe3274e16c5c5145d103bb6f3a7bd36a8ee1b1b"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA4B_v2x_jucon_effects_pvalues.pdf"
+size = 20290
+sha256 = "bbf8920966494bd22e5e074576275a878d1b11ddcbaec67e2f109be0c005158a"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA4B_v2x_jucon_effects_pvalues.png"
+size = 84937
+sha256 = "cf7951e4509b85f047b9ef4610a95ef021d9a1e878df180e99920cfb3267baff"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA5A_v2x_corr_india_synthetic.pdf"
+size = 17892
+sha256 = "028aab8085bc9f43400ae1cceb6078014629045228202e6fc0eb5f4c19a5977c"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA5A_v2x_corr_india_synthetic.png"
+size = 117780
+sha256 = "39bb735c50cddd17c71528e5695494a0557b241d0bc2eed411e5434afcf2ac45"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA5B_v2x_corr_effects_pvalues.pdf"
+size = 20136
+sha256 = "6915a2a72ceb3b3d9166bfa637c03b5e4fcbba989111953fbf185115fcbdd122"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA5B_v2x_corr_effects_pvalues.png"
+size = 90877
+sha256 = "420ff271a2aa705b564b8d0a977ab07fcf74e380f697669b62c7fce56afe0466"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA6A_v2xcl_rol_india_synthetic.pdf"
+size = 20104
+sha256 = "1bfef46da3b85f64e32190866edaaa32b1d50eaf49e11979b292eb4b1d876a06"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA6A_v2xcl_rol_india_synthetic.png"
+size = 137054
+sha256 = "2ce5615afaf70201aa23776083c0f9c578df011e2b3353ced343d7f3aed72394"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA6B_v2xcl_rol_effects_pvalues.pdf"
+size = 20293
+sha256 = "5b654510d792a3d95befeebbe91caac459842891b6e631eb40e0b85dde0cd09d"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA6B_v2xcl_rol_effects_pvalues.png"
+size = 86529
+sha256 = "933077bae6fe8e7408869e68505b78428b9bbc7c66da2ed75dbca088b86e9f0a"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA7A_v2x_frassoc_thick_india_synthetic.pdf"
+size = 18128
+sha256 = "c8b62052e1f2d16280841ce3ea5e07d9d346838aec1de1b7891fdadd7e350bd3"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA7A_v2x_frassoc_thick_india_synthetic.png"
+size = 121015
+sha256 = "880bfdbec8f966aca9df46e72a11bfb34d1744b5f8cf86f407346e24cda18ed6"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA7B_v2x_frassoc_thick_effects_pvalues.pdf"
+size = 20274
+sha256 = "77ff3222fc33097d8caa4af5a46751b34e19a971c090d7f47f6451123d0db79c"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA7B_v2x_frassoc_thick_effects_pvalues.png"
+size = 87072
+sha256 = "727b6ea2f138a3d72da5b9075e90aeec6b833127cbcd70ea00278c766cb8ee6b"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA8A_v2x_freexp_altinf_india_synthetic.pdf"
+size = 18879
+sha256 = "93686494634dfbca3fa600539b5b6470698b732443ff337d842aab4c9443e82f"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA8A_v2x_freexp_altinf_india_synthetic.png"
+size = 104444
+sha256 = "ae3a5d2b90ba4bd1cd29cfc07e33e8a81c58ecacb11472d1ffbeed06c349a271"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA8B_v2x_freexp_altinf_effects_pvalues.pdf"
+size = 20346
+sha256 = "ef19451be01aaa37689d9d13ea7fcc7bb8aef0d547d90e55713cbf9901f26be4"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA8B_v2x_freexp_altinf_effects_pvalues.png"
+size = 92151
+sha256 = "0aa799ffe30e992af4bc3b281bbb8fc847f09d626d2cd3c9df429e46537496b8"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA9A_v2clrelig_india_synthetic.pdf"
+size = 18251
+sha256 = "72279d67d2286a00e17340944749ba8df9aa8c706e669687aaeb67ac4dd3f4ba"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA9A_v2clrelig_india_synthetic.png"
+size = 105587
+sha256 = "73921ce880b829fe1022ae17aa9d676e9135018a50da6ce4fb2acc5c41dcdd24"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA9B_v2clrelig_effects_pvalues.pdf"
+size = 20322
+sha256 = "28e591128546181f5515655e990c5eae79038a0d244ea458f5b12604fba89d8b"
+kind = "file"
+
+[[files]]
+path = "output/figures/FigureA9B_v2clrelig_effects_pvalues.png"
+size = 81710
+sha256 = "f123239c504df70c884237d0fd1ac05a65985ffd9da810425ef593345fccf97b"
+kind = "file"
+
+[[files]]
+path = "output/governance_ppsynth/donor_weights.csv"
+size = 2652
+sha256 = "7f2272ee1dea31c1f619af36f3b3cefd1ec7577d387b490e4e18cdd653e5ccd7"
+kind = "file"
+
+[[files]]
+path = "output/governance_ppsynth/governance_ppsynth.log"
+size = 10422
+sha256 = "15e8fe1eec0ed5965bd06c9a3607ae59088649c142f1e07eaf8d172804e3d729"
+kind = "file"
+
+[[files]]
+path = "output/governance_ppsynth/p_outcome.csv"
+size = 402
+sha256 = "65ca5adab82c29adf0b48e3a70439f2678def6aa7ca0d4ec5e86d56ec0d1273f"
+kind = "file"
+
+[[files]]
+path = "output/governance_ppsynth/paths_india_synthetic.csv"
+size = 17623
+sha256 = "5a479c904b3b08e0681b8958d94429b6f1a8ce8f8640a134aa1e6c40236ff7f6"
+kind = "file"
+
+[[files]]
+path = "output/governance_ppsynth/pp_pvals.csv"
+size = 1003
+sha256 = "7bf31db565a14d4c5d57980e9f6e52431d29483ce44d377fe0a10fc935521722"
+kind = "file"
+
+[[files]]
+path = "output/governance_ppsynth/python_crosscheck/gaps_india_minus_synthetic.csv"
+size = 8965
+sha256 = "6dcd8c036c7d14fe80a95c4a208f06c070d603e5996b50ad37036afef024e8d3"
+kind = "file"
+
+[[files]]
+path = "output/governance_ppsynth/python_crosscheck/placebo_post_pre_rmspe_ratios.csv"
+size = 1524
+sha256 = "fd2cd69991003310b0d9b096d79e827ecb152a9a2a5ecc50aa0d144d473c3c81"
+kind = "file"
+
+[[files]]
+path = "output/governance_synth/governance_results.log"
+size = 103111
+sha256 = "eee204a826f4c6be9e9a1699f95e2dd6f2e5c8fc3c38cb5182e7fae6c71129a8"
+kind = "file"
+
+[[files]]
+path = "output/income_loo_alllags/figure5_paths.csv"
+size = 5514
+sha256 = "c0575c06f5351207146e80c14010ca564ff6df25471fffa66a0b988f781c55af"
+kind = "file"
+
+[[files]]
+path = "output/income_loo_alllags/income_loo_alllags.log"
+size = 56035
+sha256 = "94745472364f2d1da4dc1ff05ff27ab80a10a9b74038349e9b8a73ea7de84dff"
+kind = "file"
+
+[[files]]
+path = "output/income_loo_alllags/weights_loo_all_models.csv"
+size = 436
+sha256 = "2fae6b14f2e04286b91b3a9ecaac9b41de437c6c9dafc352697b4e6644c08ffe"
+kind = "file"
+
+[[files]]
+path = "output/income_results/income_pol18.log"
+size = 37303
+sha256 = "9ae166e7a50046fcdc810b212f6058e96d063df8d662325b37c7e138a96e4048"
+kind = "file"
+
+[[datasets]]
+path = "data/governance_panel.dta"
+sha256 = "5d75a2688e2083a7ef457ba276db0486a6a76c714ff77eb687b00dd38c2af3d7"
+size = 98241
+release = "118"
+observations = 760
+dataset_label = "governance_panel: India + 18 donors, 1984-2023"
+
+[[datasets.variables]]
+name = "iso3code"
+type = "str3"
+format = "%3s"
+label = "3-letter ISO country code"
+
+[[datasets.variables]]
+name = "country_name"
+type = "str18"
+format = "%18s"
+label = "Country name"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+label = "Year"
+
+[[datasets.variables]]
+name = "v2x_polyarchy"
+type = "double"
+format = "%10.0g"
+label = "Electoral democracy index"
+
+[[datasets.variables]]
+name = "v2x_libdem"
+type = "double"
+format = "%10.0g"
+label = "Liberal democracy index"
+
+[[datasets.variables]]
+name = "v2x_corr"
+type = "double"
+format = "%10.0g"
+label = "Political corruption index"
+
+[[datasets.variables]]
+name = "v2xcl_rol"
+type = "double"
+format = "%10.0g"
+label = "Equality before the law and individual liberty index"
+
+[[datasets.variables]]
+name = "v2x_jucon"
+type = "double"
+format = "%10.0g"
+label = "Judicial constraints on the executive index"
+
+[[datasets.variables]]
+name = "v2xlg_legcon"
+type = "double"
+format = "%10.0g"
+label = "Legislative constraints on the executive index"
+
+[[datasets.variables]]
+name = "v2x_frassoc_thick"
+type = "double"
+format = "%10.0g"
+label = "Freedom of association (thick) index"
+
+[[datasets.variables]]
+name = "v2x_freexp_altinf"
+type = "double"
+format = "%10.0g"
+label = "Freedom of expression and alternative sources of information index"
+
+[[datasets.variables]]
+name = "v2clrelig"
+type = "double"
+format = "%10.0g"
+label = "Freedom of religion"
+
+[[datasets.variables]]
+name = "v2xeg_eqprotec"
+type = "double"
+format = "%10.0g"
+label = "Equal protection index"
+
+[[datasets.variables]]
+name = "gini"
+type = "float"
+format = "%9.0g"
+label = "Gini coefficient"
+
+[[datasets.variables]]
+name = "csh_g"
+type = "float"
+format = "%9.0g"
+label = "Share of government consumption at current PPPs"
+
+[[datasets.variables]]
+name = "hc"
+type = "float"
+format = "%9.0g"
+label = "Human capital index, see note hc"
+
+[[datasets]]
+path = "data/income_panel.dta"
+sha256 = "bbd592aeb4f86bca75a98ac3b38891f4ca28e7082c8640e4345225d6fc76dce8"
+size = 49037
+release = "118"
+observations = 760
+dataset_label = "income_panel: India + 18 donors, 1984-2023"
+
+[[datasets.variables]]
+name = "iso3code"
+type = "str3"
+format = "%3s"
+label = "3-letter ISO country code"
+
+[[datasets.variables]]
+name = "country_name"
+type = "str32"
+format = "%32s"
+label = "Country name"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+label = "Year"
+
+[[datasets.variables]]
+name = "rgdppc"
+type = "float"
+format = "%9.0g"
+label = "Real GDP per capita, PWT rgdpe/pop (2017 PPP USD)"
+
+[[datasets.variables]]
+name = "csh_i"
+type = "float"
+format = "%9.0g"
+label = "Share of gross capital formation at current PPPs"
+
+[[datasets.variables]]
+name = "csh_x"
+type = "float"
+format = "%9.0g"
+label = "Share of merchandise exports at current PPPs"
+
+[[datasets.variables]]
+name = "csh_g"
+type = "float"
+format = "%9.0g"
+label = "Share of government consumption at current PPPs"
+
+[[datasets.variables]]
+name = "hc"
+type = "float"
+format = "%9.0g"
+label = "Human capital index, see note hc"
+
+[[scripts]]
+path = "code/governance_ppsynth.do"
+kind = "script"
+sha256 = "bd4ee7d5d4b2871e83d5e700f083d81d8c652a18527abeca2888406ce495907c"
+
+[[scripts]]
+path = "code/governance_synth_appendixB.do"
+kind = "script"
+sha256 = "25ed7f0e8108b45b9772594f50cc8d0144e869d39a113cbb6102e92197b94036"
+
+[[scripts]]
+path = "code/income_loo_alllags.do"
+kind = "script"
+sha256 = "491816cb6b7ef46df96677023b3dc3660a48eb4aef9c881a7ff6ae9fba1bda1a"
+
+[[scripts]]
+path = "code/income_results.do"
+kind = "script"
+sha256 = "fb8a4444a03b72a80426aac13288e50f40a319de317476879c4d84af36c3755c"

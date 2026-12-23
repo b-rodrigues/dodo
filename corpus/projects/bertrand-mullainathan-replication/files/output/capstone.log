@@ -1,0 +1,743 @@
+-----------------------------------------------------------------------------------------------------
+      name:  <unnamed>
+       log:  C:/Users/hmoriart/Documents/stata_out/capstone.log
+  log type:  text
+ opened on:   1 Dec 2026, 19:54:56
+
+. do "do/01_clean.do"
+
+. use "data/raw/lakisha_aer.dta", clear
+
+. describe
+
+Contains data from data/raw/lakisha_aer.dta
+ Observations:         4,870                  
+    Variables:            65                  30 Dec 2003 12:24
+-----------------------------------------------------------------------------------------------------
+Variable      Storage   Display    Value
+    name         type    format    label      Variable label
+-----------------------------------------------------------------------------------------------------
+id              str3    %9s                   ID
+ad              str4    %9s                   Ad #
+education       byte    %8.0g                 0=not reported; 1=HSD; 2=HSG; 3=some col; 4=col +
+ofjobs          byte    %8.0g                 number of jobs listed on resume
+yearsexp        byte    %8.0g                 number of years of work experience on the resume
+honors          byte    %8.0g                 1=resume mentions some honors
+volunteer       byte    %8.0g                 1=resume mentions some volunteering experience
+military        byte    %8.0g                 1=applicant has some military experience
+empholes        byte    %8.0g                 1=resume has some employment holes
+occupspecific   int     %8.0g                 Occup. Specific
+occupbroad      byte    %8.0g                 Occup. Broad
+workinschool    byte    %8.0g                 1=resume mentions some work experience while at school
+email           byte    %8.0g                 1=email address on applicant's resume
+computerskills  byte    %8.0g                 1=resume mentions some computer skills
+specialskills   byte    %8.0g                 1=resume mentions some special skills
+firstname       str8    %9s                   applicant's first name
+sex             str1    %9s                   
+race            str1    %9s                   
+h               float   %9.0g                 1=high quality resume
+l               float   %9.0g                 1=low quality resume
+call            float   %9.0g                 1=applicant was called back
+city            str1    %9s                   c=chicago; b=boston
+kind            str1    %9s                   
+adid            float   %9.0g                 employment ad identifier
+fracblack       float   %9.0g                 frac blacks in applicant's zip
+fracwhite       float   %9.0g                 frac whites in applicant's zip
+lmedhhinc       float   %9.0g                 log median HH income in applicant's zip
+fracdropout     float   %9.0g                 frac HS dropouts in applicant's zip
+fraccolp        float   %9.0g                 frac college educ or more in applicant's zip
+linc            float   %9.0g                 log per capita income in applicant's zip
+col             float   %9.0g                 applicant has college degree or more
+expminreq       str4    %9s                   min experience required, if any
+schoolreq       str6    %9s                   specific education requirement, if any
+eoe             float   %8.0g                 1=ad mentions employer is EOE
+parent_sales    float   %9.0g                 sales of parent company
+parent_emp      float   %9.0g                 employment of parent company
+branch_sales    float   %9.0g                 sales of branch
+branch_emp      float   %9.0g                 emp of branch
+fed             float   %9.0g                 employer is federal contractor
+fracblack_emp~p float   %9.0g                 fraction blacks in employers's zipcode
+fracwhite_emp~p float   %9.0g                 fraction whites in employer's zipcode
+lmedhhinc_emp~p float   %9.0g                 log median HH income in employer's zipcode
+fracdropout_e~p float   %9.0g                 fraction HS dropouts in employer's zipcode
+fraccolp_empzip float   %9.0g                 fraction college or more in employer's zipcode
+linc_empzip     float   %9.0g                 log per capita income in employer's zipcode
+manager         float   %9.0g                 manager wanted
+supervisor      float   %9.0g                 supervisor wanted
+secretary       float   %9.0g                 secretary wanted
+offsupport      float   %9.0g                 
+salesrep        float   %9.0g                 sales representative wanted
+retailsales     float   %9.0g                 retail sales worker wanted
+req             float   %9.0g                 1=ad mentions any requirement for job
+expreq          float   %9.0g                 1=ad mentions some experience requirement
+comreq          float   %9.0g                 1=ad mentions some communication skills requirement
+educreq         float   %9.0g                 1=ad mentions some educational requirement
+compreq         float   %9.0g                 1=ad mentions some computer skill requirement
+orgreq          float   %9.0g                 1=ad mentions some organizational skills requirement
+manuf           float   %9.0g                 employer industry is manufacturing
+transcom        float   %9.0g                 employer industry is transport/communication
+bankreal        float   %9.0g                 employer industry is finance, insurance, real estate
+trade           float   %9.0g                 employer industry is wholesale or retail trade
+busservice      float   %9.0g                 employer industry is business and personal services
+othservice      float   %9.0g                 employer industry is health, educ. and social services
+missind         float   %9.0g                 employer industry is other/unknown
+ownership       str10   %10s                  ownership status of employer
+-----------------------------------------------------------------------------------------------------
+Sorted by: 
+
+. assert race=="w" | race=="b"
+
+. generate black=0 if race=="w"
+(2,435 missing values generated)
+
+. replace black=1 if race=="b"
+(2,435 real changes made)
+
+. tabulate black race
+
+           |         race
+     black |         b          w |     Total
+-----------+----------------------+----------
+         0 |         0      2,435 |     2,435 
+         1 |     2,435          0 |     2,435 
+-----------+----------------------+----------
+     Total |     2,435      2,435 |     4,870 
+
+. drop race
+
+. label variable black "African American name on resume"
+
+. label define race_lbl 0 "White" 1 "Black"
+
+. label values black race_lbl
+
+. assert sex=="f" | sex=="m"
+
+. generate female=0 if sex=="m"
+(3,746 missing values generated)
+
+. replace female=1 if sex=="f"
+(3,746 real changes made)
+
+. tabulate female sex
+
+           |          sex
+    female |         f          m |     Total
+-----------+----------------------+----------
+         0 |         0      1,124 |     1,124 
+         1 |     3,746          0 |     3,746 
+-----------+----------------------+----------
+     Total |     3,746      1,124 |     4,870 
+
+. drop sex
+
+. label variable female "Female name on resume"
+
+. label define sex_lbl 0 "Male" 1 "Female"
+
+. label values female sex_lbl
+
+. assert call==0 | call==1
+
+. label define call_lbl 0 "No callback" 1 "Callback"
+
+. label values call call_lbl
+
+. label variable call "Received a callback"
+
+. generate good_resume=1 if h==1
+(2,424 missing values generated)
+
+. replace good_resume=0 if l==1
+(2,424 real changes made)
+
+. tabulate good_resume h
+
+good_resum | 1=high quality resume
+         e |         0          1 |     Total
+-----------+----------------------+----------
+         0 |     2,424          0 |     2,424 
+         1 |         0      2,446 |     2,446 
+-----------+----------------------+----------
+     Total |     2,424      2,446 |     4,870 
+
+. tabulate good_resume l
+
+good_resum | 1=low quality resume
+         e |         0          1 |     Total
+-----------+----------------------+----------
+         0 |         0      2,424 |     2,424 
+         1 |     2,446          0 |     2,446 
+-----------+----------------------+----------
+     Total |     2,446      2,424 |     4,870 
+
+. drop h l
+
+. label variable good_resume "Applicant had a high quality resume"
+
+. label define resume_lbl 0 "Low quality" 1 "High quality"
+
+. label values good_resume resume_lbl
+
+. assert city=="c" | city=="b"
+
+. generate boston=0 if city=="c"
+(2,166 missing values generated)
+
+. replace boston=1 if city=="b"
+(2,166 real changes made)
+
+. tabulate boston city
+
+           |  c=chicago; b=boston
+    boston |         b          c |     Total
+-----------+----------------------+----------
+         0 |         0      2,704 |     2,704 
+         1 |     2,166          0 |     2,166 
+-----------+----------------------+----------
+     Total |     2,166      2,704 |     4,870 
+
+. drop city
+
+. label define city_lbl 0 "Chicago" 1 "Boston"
+
+. label values boston city_lbl
+
+. label variable boston "=1 if job opening was in Boston"
+
+. assert kind=="a" | kind=="s"
+
+. generate admin=0 if kind=="s"
+(2,792 missing values generated)
+
+. replace admin=1 if kind=="a"
+(2,792 real changes made)
+
+. tabulate admin kind
+
+           |         kind
+     admin |         a          s |     Total
+-----------+----------------------+----------
+         0 |         0      2,078 |     2,078 
+         1 |     2,792          0 |     2,792 
+-----------+----------------------+----------
+     Total |     2,792      2,078 |     4,870 
+
+. drop kind
+
+. label define job_lbl 0 "Sales" 1 "Administrative"
+
+. label values admin job_lbl
+
+. label variable admin "The applicant applied to an administrative job"
+
+. foreach v of varlist black female call good_resume boston admin {
+  2.         assert `v'==1 | `v'==0
+  3. }
+
+. assert _N==4870
+
+. label variable yearsexp "Years of experience"
+
+. label variable honors "Honors"
+
+. label variable volunteer "Volunteer experience"
+
+. label variable military "Military experience"
+
+. label variable empholes "Employment gaps"
+
+. label variable workinschool "Worked while in school"
+
+. label variable email "Email address"
+
+. label variable computerskills "Computer skills"
+
+. label variable specialskills "Special skills"
+
+. dtable yearsexp honors volunteer military empholes workinschool email computerskills specialskills,
+>  by(black, test nototals) note("Means with standard deviations in parentheses. All characteristics 
+> except years of experience are 0/1 indicators, so their means are shares") title("Appendix Table A1
+> : Resume characteristics by race of name") export("${out}/balance_table.docx", replace)
+note: using test regress across levels of black for yearsexp, honors, volunteer, military,
+      empholes, workinschool, email, computerskills, and specialskills.
+
+Appendix Table A1: Resume characteristics by race of name
+--------------------------------------------------------
+                        African American name on resume 
+                           White         Black      Test
+--------------------------------------------------------
+N                      2,435 (50.0%) 2,435 (50.0%)      
+Years of experience    7.856 (5.079) 7.830 (5.011) 0.854
+Honors                 0.054 (0.226) 0.051 (0.221) 0.654
+Volunteer experience   0.409 (0.492) 0.414 (0.493) 0.684
+Military experience    0.092 (0.290) 0.102 (0.303) 0.266
+Employment gaps        0.450 (0.498) 0.446 (0.497) 0.773
+Worked while in school 0.558 (0.497) 0.561 (0.496) 0.840
+Email address          0.479 (0.500) 0.480 (0.500) 0.954
+Computer skills        0.809 (0.393) 0.832 (0.374) 0.030
+Special skills         0.330 (0.470) 0.327 (0.469) 0.831
+--------------------------------------------------------
+Means with standard deviations in parentheses. All
+characteristics except years of experience are 0/1
+indicators, so their means are shares
+(collection DTable exported to file C:/Users/hmoriart/Documents/stata_out/balance_table.docx)
+
+. regress call black computerskills, vce(robust)
+
+Linear regression                               Number of obs     =      4,870
+                                                F(2, 4867)        =       9.73
+                                                Prob > F          =     0.0001
+                                                R-squared         =     0.0042
+                                                Root MSE          =     .27157
+
+--------------------------------------------------------------------------------
+               |               Robust
+          call | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+---------------+----------------------------------------------------------------
+         black |  -.0315767    .007776    -4.06   0.000    -.0468212   -.0163322
+computerskills |  -.0191503   .0108379    -1.77   0.077    -.0403974    .0020969
+         _cons |   .1119946   .0109854    10.19   0.000     .0904583    .1335309
+--------------------------------------------------------------------------------
+
+. save "${out}/capstone_cleaned", replace
+file C:/Users/hmoriart/Documents/stata_out/capstone_cleaned.dta saved
+
+. 
+end of do-file
+
+. do "do/02_table1.do"
+
+. use "${out}/capstone_cleaned", clear
+
+. *for each category we want the percent callback for white and african-american names, the ratio bet
+> ween them, and the percent difference (and the p-value that this difference is by chance i.e. that 
+> the null hypothesis that the callback rates are equal across racial classifications). The categorie
+> s are as follows: all applicants, boston, chicago, females, females in administrative jobs, females
+>  in sales jobs, and males.
+. local c1 "1"
+
+. local c2 "boston==0"
+
+. local c3 "boston==1"
+
+. local c4 "female==1"
+
+. local c5 "female==1 & admin==1"
+
+. local c6 "female==1 & admin==0"
+
+. local c7 "female==0"
+
+. local n1 "all"
+
+. local n2 "Chicago"
+
+. local n3 "Boston"
+
+. local n4 "Female"
+
+. local n5 "Female_admin"
+
+. local n6 "Female_sales"
+
+. local n7 "Male"
+
+. forvalues i = 1/7 {
+  2.         regress call black if `c`i'', vce(robust)
+  3.         display "`n`i''"  " White " %5.2f 100*_b[_cons] " Black " %5.2f 100*(_b[_cons] + _b[blac
+> k])
+  4.         estimates store `n`i''
+  5.         }
+
+Linear regression                               Number of obs     =      4,870
+                                                F(1, 4868)        =      16.93
+                                                Prob > F          =     0.0000
+                                                R-squared         =     0.0035
+                                                Root MSE          =     .27164
+
+------------------------------------------------------------------------------
+             |               Robust
+        call | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       black |  -.0320329    .007785    -4.11   0.000    -.0472949   -.0167708
+       _cons |   .0965092   .0059853    16.12   0.000     .0847753    .1082431
+------------------------------------------------------------------------------
+all White  9.65 Black  6.45
+
+Linear regression                               Number of obs     =      2,704
+                                                F(1, 2702)        =       7.65
+                                                Prob > F          =     0.0057
+                                                R-squared         =     0.0028
+                                                Root MSE          =     .25029
+
+------------------------------------------------------------------------------
+             |               Robust
+        call | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       black |  -.0266272   .0096266    -2.77   0.006    -.0455035   -.0077509
+       _cons |   .0806213    .007407    10.88   0.000     .0660973    .0951453
+------------------------------------------------------------------------------
+Chicago White  8.06 Black  5.40
+
+Linear regression                               Number of obs     =      2,166
+                                                F(1, 2164)        =       9.33
+                                                Prob > F          =     0.0023
+                                                R-squared         =     0.0043
+                                                Root MSE          =     .29539
+
+------------------------------------------------------------------------------
+             |               Robust
+        call | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       black |  -.0387812   .0126941    -3.06   0.002    -.0636751   -.0138872
+       _cons |   .1163435   .0097476    11.94   0.000     .0972278    .1354592
+------------------------------------------------------------------------------
+Boston White 11.63 Black  7.76
+
+Linear regression                               Number of obs     =      3,746
+                                                F(1, 3744)        =      13.19
+                                                Prob > F          =     0.0003
+                                                R-squared         =     0.0035
+                                                Root MSE          =      .2747
+
+------------------------------------------------------------------------------
+             |               Robust
+        call | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       black |  -.0326469   .0089878    -3.63   0.000    -.0502683   -.0150255
+       _cons |   .0989247   .0069246    14.29   0.000     .0853484     .112501
+------------------------------------------------------------------------------
+Female White  9.89 Black  6.63
+
+Linear regression                               Number of obs     =      2,717
+                                                F(1, 2715)        =      13.39
+                                                Prob > F          =     0.0003
+                                                R-squared         =     0.0049
+                                                Root MSE          =     .27833
+
+------------------------------------------------------------------------------
+             |               Robust
+        call | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       black |  -.0390762   .0106801    -3.66   0.000    -.0600183   -.0181342
+       _cons |   .1045655   .0083066    12.59   0.000     .0882777    .1208534
+------------------------------------------------------------------------------
+Female_admin White 10.46 Black  6.55
+
+Linear regression                               Number of obs     =      1,029
+                                                F(1, 1027)        =       0.86
+                                                Prob > F          =     0.3539
+                                                R-squared         =     0.0008
+                                                Root MSE          =     .26483
+
+------------------------------------------------------------------------------
+             |               Robust
+        call | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       black |  -.0153541   .0165536    -0.93   0.354    -.0478368    .0171285
+       _cons |   .0836653     .01237     6.76   0.000     .0593919    .1079387
+------------------------------------------------------------------------------
+Female_sales White  8.37 Black  6.83
+
+Linear regression                               Number of obs     =      1,124
+                                                F(1, 1122)        =       3.84
+                                                Prob > F          =     0.0504
+                                                R-squared         =     0.0034
+                                                Root MSE          =     .26131
+
+------------------------------------------------------------------------------
+             |               Robust
+        call | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       black |  -.0304079   .0155236    -1.96   0.050    -.0608665    .0000507
+       _cons |   .0886957   .0118669     7.47   0.000     .0654119    .1119794
+------------------------------------------------------------------------------
+Male White  8.87 Black  5.83
+
+. forvalues i = 1/7 {
+  2.         prtest call if `c`i'', by(black)
+  3.         display "`n`i'' " %6.4f r(p)
+  4. }
+
+Two-sample test of proportions                 White: Number of obs =     2435
+                                               Black: Number of obs =     2435
+------------------------------------------------------------------------------
+       Group |       Mean   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       White |   .0965092   .0059841                      .0847807    .1082378
+       Black |   .0644764   .0049771                      .0547214    .0742314
+-------------+----------------------------------------------------------------
+        diff |   .0320329   .0077834                      .0167777     .047288
+             |  under H0:   .0077969     4.11   0.000
+------------------------------------------------------------------------------
+        diff = prop(White) - prop(Black)                          z =   4.1084
+    H0: diff = 0
+
+    Ha: diff < 0                 Ha: diff != 0                 Ha: diff > 0
+ Pr(Z < z) = 1.0000         Pr(|Z| > |z|) = 0.0000          Pr(Z > z) = 0.0000
+all 0.0000
+
+Two-sample test of proportions                 White: Number of obs =     1352
+                                               Black: Number of obs =     1352
+------------------------------------------------------------------------------
+       Group |       Mean   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       White |   .0806213   .0074043                      .0661091    .0951335
+       Black |   .0539941   .0061466                      .0419471    .0660411
+-------------+----------------------------------------------------------------
+        diff |   .0266272   .0096231                      .0077663    .0454881
+             |  under H0:   .0096367     2.76   0.006
+------------------------------------------------------------------------------
+        diff = prop(White) - prop(Black)                          z =   2.7631
+    H0: diff = 0
+
+    Ha: diff < 0                 Ha: diff != 0                 Ha: diff > 0
+ Pr(Z < z) = 0.9971         Pr(|Z| > |z|) = 0.0057          Pr(Z > z) = 0.0029
+Chicago 0.0057
+
+Two-sample test of proportions                 White: Number of obs =     1083
+                                               Black: Number of obs =     1083
+------------------------------------------------------------------------------
+       Group |       Mean   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       White |   .1163435   .0097431                      .0972473    .1354397
+       Black |   .0775623   .0081279                      .0616319    .0934928
+-------------+----------------------------------------------------------------
+        diff |   .0387812   .0126883                      .0139126    .0636497
+             |  under H0:   .0127156     3.05   0.002
+------------------------------------------------------------------------------
+        diff = prop(White) - prop(Black)                          z =   3.0499
+    H0: diff = 0
+
+    Ha: diff < 0                 Ha: diff != 0                 Ha: diff > 0
+ Pr(Z < z) = 0.9989         Pr(|Z| > |z|) = 0.0023          Pr(Z > z) = 0.0011
+Boston 0.0023
+
+Two-sample test of proportions                 White: Number of obs =     1860
+                                               Black: Number of obs =     1886
+------------------------------------------------------------------------------
+       Group |       Mean   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       White |   .0989247   .0069227                      .0853565     .112493
+       Black |   .0662778   .0057283                      .0550507     .077505
+-------------+----------------------------------------------------------------
+        diff |   .0326469   .0089854                      .0150359    .0502579
+             |  under H0:     .00899     3.63   0.000
+------------------------------------------------------------------------------
+        diff = prop(White) - prop(Black)                          z =   3.6315
+    H0: diff = 0
+
+    Ha: diff < 0                 Ha: diff != 0                 Ha: diff > 0
+ Pr(Z < z) = 0.9999         Pr(|Z| > |z|) = 0.0003          Pr(Z > z) = 0.0001
+Female 0.0003
+
+Two-sample test of proportions                 White: Number of obs =     1358
+                                               Black: Number of obs =     1359
+------------------------------------------------------------------------------
+       Group |       Mean   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       White |   .1045655   .0083035                       .088291    .1208401
+       Black |   .0654893   .0067107                      .0523366    .0786421
+-------------+----------------------------------------------------------------
+        diff |   .0390762   .0106762                      .0181512    .0600012
+             |  under H0:   .0107017     3.65   0.000
+------------------------------------------------------------------------------
+        diff = prop(White) - prop(Black)                          z =   3.6514
+    H0: diff = 0
+
+    Ha: diff < 0                 Ha: diff != 0                 Ha: diff > 0
+ Pr(Z < z) = 0.9999         Pr(|Z| > |z|) = 0.0003          Pr(Z > z) = 0.0001
+Female_admin 0.0003
+
+Two-sample test of proportions                 White: Number of obs =      502
+                                               Black: Number of obs =      527
+------------------------------------------------------------------------------
+       Group |       Mean   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       White |   .0836653    .012358                      .0594441    .1078866
+       Black |   .0683112   .0109895                      .0467723    .0898501
+-------------+----------------------------------------------------------------
+        diff |   .0153541   .0165375                     -.0170587     .047767
+             |  under H0:   .0165072     0.93   0.352
+------------------------------------------------------------------------------
+        diff = prop(White) - prop(Black)                          z =   0.9301
+    H0: diff = 0
+
+    Ha: diff < 0                 Ha: diff != 0                 Ha: diff > 0
+ Pr(Z < z) = 0.8239         Pr(|Z| > |z|) = 0.3523          Pr(Z > z) = 0.1761
+Female_sales 0.3523
+
+Two-sample test of proportions                 White: Number of obs =      575
+                                               Black: Number of obs =      549
+------------------------------------------------------------------------------
+       Group |       Mean   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       White |   .0886957   .0118563                      .0654577    .1119336
+       Black |   .0582878   .0099991                      .0386899    .0778857
+-------------+----------------------------------------------------------------
+        diff |   .0304079   .0155098                      9.19e-06    .0608065
+             |  under H0:   .0156049     1.95   0.051
+------------------------------------------------------------------------------
+        diff = prop(White) - prop(Black)                          z =   1.9486
+    H0: diff = 0
+
+    Ha: diff < 0                 Ha: diff != 0                 Ha: diff > 0
+ Pr(Z < z) = 0.9743         Pr(|Z| > |z|) = 0.0513          Pr(Z > z) = 0.0257
+Male 0.0513
+
+. etable, estimate(all Chicago Boston Female Female_admin Female_sales Male) column(estimates) title(
+> "Table 1") cstat(_r_b, nformat(%6.4f)) cstat(_r_se, nformat(%6.4f)) cstat(_r_p, nformat(%6.4f) sfor
+> mat("[%s]"))  note("Coefficients are from a linear probability model of callback on African-America
+> n name indicator. Robust standard errors in parentheses, p-values in square brackets. The intercept
+>  is the white-name callback rate. The column headers are subsamples that the regression was run on.
+>  Female_admin means females applying to an administrative job and Female_sales means females applyi
+> ng to a sales job.") export("${out}/Table_1.docx", replace)
+
+Table 1
+------------------------------------------------------------------------------------------------------
+                                   all    Chicago  Boston   Female  Female_admin Female_sales   Male  
+------------------------------------------------------------------------------------------------------
+African American name on resume  -0.0320  -0.0266  -0.0388  -0.0326      -0.0391      -0.0154  -0.0304
+                                (0.0078) (0.0096) (0.0127) (0.0090)     (0.0107)     (0.0166) (0.0155)
+                                [0.0000] [0.0057] [0.0023] [0.0003]     [0.0003]     [0.3539] [0.0504]
+Intercept                         0.0965   0.0806   0.1163   0.0989       0.1046       0.0837   0.0887
+                                (0.0060) (0.0074) (0.0097) (0.0069)     (0.0083)     (0.0124) (0.0119)
+                                [0.0000] [0.0000] [0.0000] [0.0000]     [0.0000]     [0.0000] [0.0000]
+Number of observations              4870     2704     2166     3746         2717         1029     1124
+------------------------------------------------------------------------------------------------------
+Coefficients are from a linear probability model of callback on African-American name indicator.
+Robust standard errors in parentheses, p-values in square brackets. The intercept is the white-name
+callback rate. The column headers are subsamples that the regression was run on. Female_admin means
+females applying to an administrative job and Female_sales means females applying to a sales job.
+(collection ETable exported to file C:/Users/hmoriart/Documents/stata_out/Table_1.docx)
+
+. 
+. 
+end of do-file
+
+. do "do/03_table4.do"
+
+. use "${out}/capstone_cleaned", clear
+
+. local c1 "black==0"
+
+. local c2 "black==1"
+
+. local n1 "White_names"
+
+. local n2 "African_American_names"
+
+. forvalues i = 1/2 {
+  2.         regress call good_resume if `c`i'', vce(robust)
+  3.         display "`n`i''"  " Low " %5.2f 100*_b[_cons] " High " %5.2f 100*(_b[_cons] + _b[good_re
+> sume])
+  4.         estimates store `n`i''
+  5. }
+
+Linear regression                               Number of obs     =      2,435
+                                                F(1, 2433)        =       3.68
+                                                Prob > F          =     0.0551
+                                                R-squared         =     0.0015
+                                                Root MSE          =     .29519
+
+------------------------------------------------------------------------------
+             |               Robust
+        call | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+ good_resume |   .0229478   .0119584     1.92   0.055    -.0005019    .0463975
+       _cons |   .0849835   .0080133    10.61   0.000       .06927     .100697
+------------------------------------------------------------------------------
+White_names Low  8.50 High 10.79
+
+Linear regression                               Number of obs     =      2,435
+                                                F(1, 2433)        =       0.27
+                                                Prob > F          =     0.6038
+                                                R-squared         =     0.0001
+                                                Root MSE          =     .24569
+
+------------------------------------------------------------------------------
+             |               Robust
+        call | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+ good_resume |   .0051671   .0099562     0.52   0.604    -.0143565    .0246906
+       _cons |   .0618812   .0069237     8.94   0.000     .0483043    .0754581
+------------------------------------------------------------------------------
+African_American_names Low  6.19 High  6.70
+
+. forvalues i= 1/2 {
+  2.         prtest call if `c`i'', by(good_resume)
+  3.         display "`n`i'' " %6.4f r(p)
+  4. }
+
+Two-sample test of proportions           Low quality: Number of obs =     1212
+                                        High quality: Number of obs =     1223
+------------------------------------------------------------------------------
+       Group |       Mean   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+ Low quality |   .0849835     .00801                      .0692843    .1006827
+High quality |   .1079313   .0088728                       .090541    .1253216
+-------------+----------------------------------------------------------------
+        diff |  -.0229478   .0119535                     -.0463762    .0004806
+             |  under H0:   .0119683    -1.92   0.055
+------------------------------------------------------------------------------
+        diff = prop(Low quality) - prop(High quality)             z =  -1.9174
+    H0: diff = 0
+
+    Ha: diff < 0                 Ha: diff != 0                 Ha: diff > 0
+ Pr(Z < z) = 0.0276         Pr(|Z| > |z|) = 0.0552          Pr(Z > z) = 0.9724
+White_names 0.0552
+
+Two-sample test of proportions           Low quality: Number of obs =     1212
+                                        High quality: Number of obs =     1223
+------------------------------------------------------------------------------
+       Group |       Mean   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+ Low quality |   .0618812   .0069208                      .0483166    .0754457
+High quality |   .0670482   .0071517                      .0530311    .0810653
+-------------+----------------------------------------------------------------
+        diff |  -.0051671   .0099521                     -.0246728    .0143387
+             |  under H0:   .0099543    -0.52   0.604
+------------------------------------------------------------------------------
+        diff = prop(Low quality) - prop(High quality)             z =  -0.5191
+    H0: diff = 0
+
+    Ha: diff < 0                 Ha: diff != 0                 Ha: diff > 0
+ Pr(Z < z) = 0.3019         Pr(|Z| > |z|) = 0.6037          Pr(Z > z) = 0.6981
+African_American_names 0.6037
+
+. etable, estimate(White_names African_American_names) column(estimates) title("Table 4") cstat(_r_b,
+>  nformat(%6.4f)) cstat(_r_se, nformat(%6.4f)) cstat(_r_p, nformat(%6.4f) sformat("[%s]"))  note("Co
+> efficients are from a linear probability model of callback on resume quality. Robust standard error
+> s in parentheses, p-values in square brackets. The intercept is the low-quality resume callback rat
+> e. Each column represents a different subsample the regression was performed on.")  export("${out}/
+> Table_4.docx", replace) 
+
+Table 4
+----------------------------------------------------------------------
+                                    White_names African_American_names
+----------------------------------------------------------------------
+Applicant had a high quality resume      0.0229                 0.0052
+                                       (0.0120)               (0.0100)
+                                       [0.0551]               [0.6038]
+Intercept                                0.0850                 0.0619
+                                       (0.0080)               (0.0069)
+                                       [0.0000]               [0.0000]
+Number of observations                     2435                   2435
+----------------------------------------------------------------------
+Coefficients are from a linear probability model of callback on resume
+quality. Robust standard errors in parentheses, p-values in square
+brackets. The intercept is the low-quality resume callback rate. Each
+column represents a different subsample the regression was performed
+on.
+(collection ETable exported to file C:/Users/hmoriart/Documents/stata_out/Table_4.docx)
+
+. 
+end of do-file
+
+. log close
+      name:  <unnamed>
+       log:  C:/Users/hmoriart/Documents/stata_out/capstone.log
+  log type:  text
+ closed on:   1 Dec 2026, 19:54:57
+-----------------------------------------------------------------------------------------------------

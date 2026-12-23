@@ -1,0 +1,462 @@
+[project]
+id = "intro-to-stata"
+source = "github"
+repository = "https://github.com/febriady/intro-to-stata"
+commit = "9ce78c5192060e7817ad202ee78f0a93ffb27bbb"
+license = "MIT"
+
+[summary]
+file_count = 31
+total_bytes = 1654777
+do_files = 15
+dta_files = 2
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 15
+input_output_scripts = 3
+
+[[files]]
+path = ".gitignore"
+size = 1223
+sha256 = "cdca5fa305c427e3f5688df3bc0bcdb276e2efce040e0cf6d6394facf8cf6108"
+kind = "file"
+
+[[files]]
+path = "CITATION.cff"
+size = 1115
+sha256 = "b014f959ede836cb0927cb70aeda4d15bb585f9b219cf1e158ab331499b001c0"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1069
+sha256 = "4cd2ce0d2d7f20c9ab225452fac7cd484d6e21def5558e115f02f05f01823121"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 12468
+sha256 = "fcc8c246cbeff78335fa85062d854171557f5a2570c8355e86fdef04e31d5e55"
+kind = "file"
+
+[[files]]
+path = "classroom/exercise.html"
+size = 17197
+sha256 = "e25fcb310d59c3ba28e3895e10fe09f1690f4da2418b3186694ae169d2408106"
+kind = "file"
+
+[[files]]
+path = "classroom/img/stata_window.png"
+size = 196325
+sha256 = "4dd8f27dfa0e4ad65e880c37d2ff4a570ab271b2de9ae54280831019cda67cfa"
+kind = "file"
+
+[[files]]
+path = "classroom/intro_stata_basics.pdf"
+size = 394351
+sha256 = "69b64c33288152af5dd9630337a46bc90d54b242f4217e33038db556fa6e1e23"
+kind = "file"
+
+[[files]]
+path = "classroom/intro_stata_basics.tex"
+size = 27607
+sha256 = "3a2eebb13e59ba507965b6cd3476f95b1cb10a141a4a235b1b0389c057d1e461"
+kind = "file"
+
+[[files]]
+path = "classroom/intro_stata_basics_handout.pdf"
+size = 382210
+sha256 = "9755b1cc753f1edbdeeaf05c5ea46e7d5d54da4ce1b7e9047838048ad0c186c7"
+kind = "file"
+
+[[files]]
+path = "classroom/make_classroom_data.do"
+size = 10483
+sha256 = "72ceaa7737dcb36cc722502f49310e762f7b2b9bdfa09c97b8da15992ec5cf74"
+kind = "script"
+
+[[files]]
+path = "classroom/session.do"
+size = 5143
+sha256 = "0a151cd317f0fc17c64013be13c2bb707490e797ada3d4e457c0a5eebe0f1785"
+kind = "script"
+
+[[files]]
+path = "classroom/wage_survey.dta"
+size = 224735
+sha256 = "033e55c50dec00c188bd99a775dc3012bfa8991c6b12a2de00deaf383c80953a"
+kind = "dataset"
+
+[[files]]
+path = "code/00_smoke_test.do"
+size = 6579
+sha256 = "b73e741375963416c197cc22ca587fe11384202c7b550a528227248ec2267c1c"
+kind = "script"
+
+[[files]]
+path = "code/01_open_inspect.do"
+size = 6683
+sha256 = "6e56cf70e48e0a95f270af166ad8fe33ffc67e08b82ba0e00ad3397d793dba64"
+kind = "script"
+
+[[files]]
+path = "code/02_cleaning_missings.do"
+size = 6999
+sha256 = "535810d4840688c9cb2a77341442d3992749498411307d0af1fa807a62586c70"
+kind = "script"
+
+[[files]]
+path = "code/03_generate_variables.do"
+size = 5174
+sha256 = "d046002bdfd500a23157d3ca65cbbdbecc7a9b43c3e9b892317eb4adf44d80ff"
+kind = "script"
+
+[[files]]
+path = "code/04_mincer_regression.do"
+size = 9085
+sha256 = "920a1a4b84856939d5fb06344fe74a5c25daa86e066dbc8d01ed3183c3b947ca"
+kind = "script"
+
+[[files]]
+path = "code/99_instructor_check.do"
+size = 6263
+sha256 = "a18aaca3b2591777fea274cec804aaeaadc88d254a048293ed1d30b7ef5e2271"
+kind = "script"
+
+[[files]]
+path = "code/simulate_data.do"
+size = 9425
+sha256 = "dc5b63d84eb4a1671c0a6f2011d2cd0c999eaa8c74702dcbfb7d453057996183"
+kind = "script"
+
+[[files]]
+path = "data/simulated/wage_survey_raw.dta"
+size = 281363
+sha256 = "04ab1f51eacc4262b8d520b49250adc82afa43c02648bde9a353c1e0f7b9aac4"
+kind = "dataset"
+
+[[files]]
+path = "docs/esttab_recipe.html"
+size = 5734
+sha256 = "9c5afbd77ddcad309035613dac3c4bfddcd7936a44a547b3635417553f5eab34"
+kind = "file"
+
+[[files]]
+path = "docs/img/.gitkeep"
+size = 0
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+kind = "file"
+
+[[files]]
+path = "exercises/exercises.html"
+size = 4265
+sha256 = "bc7544fda5dd6810cb52aa1a84bb762cbccd498112d38e5389c76357ecb57a91"
+kind = "file"
+
+[[files]]
+path = "exercises/solutions/.gitkeep"
+size = 0
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+kind = "file"
+
+[[files]]
+path = "exercises/solutions/solutions.do"
+size = 6295
+sha256 = "98cfaf49e9dca63c106d72f1129f3378a134c42b2b0fc59daf645914f5e87450"
+kind = "script"
+
+[[files]]
+path = "extensions/.gitkeep"
+size = 0
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+kind = "file"
+
+[[files]]
+path = "extensions/module_A_loops_locals.do"
+size = 5987
+sha256 = "9fdd12bf5e25c4eb0f6535a3d3535fef9f3fc13bd52d1e60fc2f5835464da315"
+kind = "script"
+
+[[files]]
+path = "extensions/module_B_merge_append.do"
+size = 5676
+sha256 = "4b35c859700ae41220ee5c869737556c0d0891d3eb376de4edf139a26335a0dd"
+kind = "script"
+
+[[files]]
+path = "extensions/module_C_endogeneity.do"
+size = 8551
+sha256 = "efa98bf119f7bb5a1911176dcff899df8270150145742defe5a12b5cd06bd7e9"
+kind = "script"
+
+[[files]]
+path = "extensions/module_D_export_results.do"
+size = 5892
+sha256 = "4d47580547a24f677c83cb6e68063ba5da88f7ee9d50a46f01843d094081c6aa"
+kind = "script"
+
+[[files]]
+path = "extensions/module_E_project_structure.do"
+size = 6880
+sha256 = "fc95a6e6856d68c9d2ef8a883abc9a27a8934ae7a3e9c7adaa80cd7190aee8f5"
+kind = "script"
+
+[[datasets]]
+path = "classroom/wage_survey.dta"
+sha256 = "033e55c50dec00c188bd99a775dc3012bfa8991c6b12a2de00deaf383c80953a"
+size = 224735
+release = "118"
+observations = 8000
+dataset_label = "SIMULATED wage survey - Intro to Stata session (NOT real IFLS data)"
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%12.0g"
+label = "Respondent identifier"
+
+[[datasets.variables]]
+name = "hwage"
+type = "double"
+format = "%10.0g"
+label = "Hourly wage (Rupiah)"
+
+[[datasets.variables]]
+name = "schooling"
+type = "byte"
+format = "%8.0g"
+label = "Years of schooling completed"
+
+[[datasets.variables]]
+name = "cpoor"
+type = "byte"
+format = "%8.0g"
+label = "Grew up poor (childhood poverty indicator)"
+value_label = "yesno"
+
+[[datasets.variables]]
+name = "female"
+type = "byte"
+format = "%8.0g"
+label = "Female"
+value_label = "yesno"
+
+[[datasets.variables]]
+name = "urban"
+type = "byte"
+format = "%8.0g"
+label = "Lives in urban area"
+value_label = "yesno"
+
+[[datasets.variables]]
+name = "age"
+type = "int"
+format = "%8.0g"
+label = "Age at survey"
+
+[[datasets.variables]]
+name = "birthyr"
+type = "int"
+format = "%8.0g"
+label = "Year of birth (cohort)"
+
+[[datasets.variables]]
+name = "province"
+type = "byte"
+format = "%18.0g"
+label = "Province of residence"
+value_label = "provlbl"
+
+[[datasets.variables]]
+name = "ability"
+type = "double"
+format = "%10.0g"
+label = "Latent ability (UNOBSERVABLE in real data; Module C only)"
+
+[[datasets]]
+path = "data/simulated/wage_survey_raw.dta"
+sha256 = "04ab1f51eacc4262b8d520b49250adc82afa43c02648bde9a353c1e0f7b9aac4"
+size = 281363
+release = "118"
+observations = 8000
+dataset_label = "SIMULATED wage survey - Intro to Stata session (NOT real IFLS data)"
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%12.0g"
+label = "Respondent identifier"
+
+[[datasets.variables]]
+name = "hwage"
+type = "double"
+format = "%10.0g"
+label = "Hourly wage (Rupiah)"
+
+[[datasets.variables]]
+name = "lhwage"
+type = "double"
+format = "%10.0g"
+label = "Log hourly wage"
+
+[[datasets.variables]]
+name = "schooling"
+type = "byte"
+format = "%8.0g"
+label = "Years of schooling completed"
+
+[[datasets.variables]]
+name = "cpoor"
+type = "byte"
+format = "%8.0g"
+label = "Grew up poor (childhood poverty indicator)"
+value_label = "yesno"
+
+[[datasets.variables]]
+name = "female"
+type = "byte"
+format = "%8.0g"
+label = "Female"
+value_label = "yesno"
+
+[[datasets.variables]]
+name = "urban"
+type = "byte"
+format = "%8.0g"
+label = "Lives in urban area"
+value_label = "yesno"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+label = "Age at survey"
+
+[[datasets.variables]]
+name = "birthyr"
+type = "int"
+format = "%8.0g"
+label = "Year of birth (cohort)"
+
+[[datasets.variables]]
+name = "province"
+type = "byte"
+format = "%18.0g"
+label = "Province of residence"
+value_label = "provlbl"
+
+[[datasets.variables]]
+name = "ability"
+type = "double"
+format = "%10.0g"
+label = "Latent ability (UNOBSERVABLE in real data; Module C only)"
+
+[[scripts]]
+path = "classroom/make_classroom_data.do"
+kind = "script"
+sha256 = "72ceaa7737dcb36cc722502f49310e762f7b2b9bdfa09c97b8da15992ec5cf74"
+outputs = ["classroom/wage_survey.dta"]
+
+[[scripts]]
+path = "classroom/session.do"
+kind = "script"
+sha256 = "0a151cd317f0fc17c64013be13c2bb707490e797ada3d4e457c0a5eebe0f1785"
+inputs = ["wage_survey.dta"]
+outputs = ["session.log"]
+
+[[scripts]]
+path = "code/00_smoke_test.do"
+kind = "script"
+sha256 = "b73e741375963416c197cc22ca587fe11384202c7b550a528227248ec2267c1c"
+inputs = ["data/simulated/wage_survey_raw.dta"]
+outputs = ["my_first_log.log"]
+
+[[scripts]]
+path = "code/01_open_inspect.do"
+kind = "script"
+sha256 = "6e56cf70e48e0a95f270af166ad8fe33ffc67e08b82ba0e00ad3397d793dba64"
+inputs = ["data/simulated/wage_survey_raw.dta"]
+
+[[scripts]]
+path = "code/02_cleaning_missings.do"
+kind = "script"
+sha256 = "535810d4840688c9cb2a77341442d3992749498411307d0af1fa807a62586c70"
+inputs = ["data/simulated/wage_survey_raw.dta"]
+outputs = ["data/simulated/wage_survey_clean.dta"]
+
+[[scripts]]
+path = "code/03_generate_variables.do"
+kind = "script"
+sha256 = "d046002bdfd500a23157d3ca65cbbdbecc7a9b43c3e9b892317eb4adf44d80ff"
+inputs = ["data/simulated/wage_survey_clean.dta"]
+outputs = ["data/simulated/wage_survey_clean.dta"]
+
+[[scripts]]
+path = "code/04_mincer_regression.do"
+kind = "script"
+sha256 = "920a1a4b84856939d5fb06344fe74a5c25daa86e066dbc8d01ed3183c3b947ca"
+inputs = ["data/simulated/wage_survey_clean.dta"]
+
+[[scripts]]
+path = "code/99_instructor_check.do"
+kind = "script"
+sha256 = "a18aaca3b2591777fea274cec804aaeaadc88d254a048293ed1d30b7ef5e2271"
+inputs = ["data/simulated/wage_survey_raw.dta"]
+
+[[scripts]]
+path = "code/simulate_data.do"
+kind = "script"
+sha256 = "dc5b63d84eb4a1671c0a6f2011d2cd0c999eaa8c74702dcbfb7d453057996183"
+outputs = ["data/simulated/wage_survey_raw.dta"]
+
+[[scripts]]
+path = "exercises/solutions/solutions.do"
+kind = "script"
+sha256 = "98cfaf49e9dca63c106d72f1129f3378a134c42b2b0fc59daf645914f5e87450"
+inputs = ["data/simulated/wage_survey_clean.dta"]
+
+[[scripts]]
+path = "extensions/module_A_loops_locals.do"
+kind = "script"
+sha256 = "9fdd12bf5e25c4eb0f6535a3d3535fef9f3fc13bd52d1e60fc2f5835464da315"
+inputs = ["data/simulated/wage_survey_clean.dta"]
+
+[[scripts]]
+path = "extensions/module_B_merge_append.do"
+kind = "script"
+sha256 = "4b35c859700ae41220ee5c869737556c0d0891d3eb376de4edf139a26335a0dd"
+inputs = [
+    "data/simulated/wage_survey_clean.dta",
+    "data/simulated/tmp_urban.dta",
+    "data/simulated/tmp_rural.dta",
+    "data/simulated/tmp_province.dta",
+]
+outputs = [
+    "data/simulated/tmp_urban.dta",
+    "data/simulated/tmp_rural.dta",
+    "data/simulated/tmp_province.dta",
+]
+
+[[scripts]]
+path = "extensions/module_C_endogeneity.do"
+kind = "script"
+sha256 = "efa98bf119f7bb5a1911176dcff899df8270150145742defe5a12b5cd06bd7e9"
+inputs = ["data/simulated/wage_survey_clean.dta"]
+
+[[scripts]]
+path = "extensions/module_D_export_results.do"
+kind = "script"
+sha256 = "4d47580547a24f677c83cb6e68063ba5da88f7ee9d50a46f01843d094081c6aa"
+inputs = ["data/simulated/wage_survey_clean.dta"]
+outputs = ["results/mincer_table.rtf"]
+packages = ["estout"]
+
+[[scripts]]
+path = "extensions/module_E_project_structure.do"
+kind = "script"
+sha256 = "fc95a6e6856d68c9d2ef8a883abc9a27a8934ae7a3e9c7adaa80cd7190aee8f5"
+script_refs = [
+    "code/02_cleaning_missings.do",
+    "code/03_generate_variables.do",
+    "code/04_mincer_regression.do",
+]

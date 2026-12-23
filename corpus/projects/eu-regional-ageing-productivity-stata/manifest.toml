@@ -1,0 +1,241 @@
+datasets = []
+
+[project]
+id = "eu-regional-ageing-productivity-stata"
+source = "github"
+repository = "https://github.com/RaffaeleBozzi/eu-regional-ageing-productivity-stata"
+commit = "b1b9c03cde8fb3b5ea0f4e51abf407cc5408d030"
+license = "MIT"
+
+[summary]
+file_count = 28
+total_bytes = 7100567
+do_files = 11
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 11
+input_output_scripts = 0
+
+[[files]]
+path = "LICENSE"
+size = 1071
+sha256 = "047b4845a9eb2a038765b179f392c94eac1c6c01a3ead9455d8ca8c618c1f686"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 5444
+sha256 = "29cb1fe17dd06b3e32c18cdc0fbb2bb03d4c1e030b51d4df60ba9702b3ba13b3"
+kind = "file"
+
+[[files]]
+path = "benchmarks/matlab_reference.csv"
+size = 3624
+sha256 = "f2b50ac792d555fa6d94db3947d2aa233646ec76e45c535558cad40ca79e1aac"
+kind = "file"
+
+[[files]]
+path = "benchmarks/matlab_sample_keys.csv"
+size = 2968154
+sha256 = "06a22f387124863eee72ada88d15590a7c9474ec3dce15e593f9237da67805d2"
+kind = "file"
+
+[[files]]
+path = "data/REG_emp_reg.csv"
+size = 884661
+sha256 = "759c0a98ac961127753f83d69bfcf7a454030fea69c6b3a4a9d426c0aee68864"
+kind = "file"
+
+[[files]]
+path = "data/REG_emp_reg_iv.csv"
+size = 1064662
+sha256 = "a966d93d6eb47fdc39f1906c9d2f5608547149750233d2183064ce113fb3af9a"
+kind = "file"
+
+[[files]]
+path = "data/REG_lf_reg.csv"
+size = 884856
+sha256 = "bb908e37d87b2827c818a1455271eec6a700792bdf5df53b278a25fb1707ab3e"
+kind = "file"
+
+[[files]]
+path = "data/REG_lf_reg_iv.csv"
+size = 1064857
+sha256 = "83fc57d6c743ec6601cd1bfa2dc46e0556f4e13055084ee525812ce9f4a74d22"
+kind = "file"
+
+[[files]]
+path = "do/00_setup_import.do"
+size = 2765
+sha256 = "9e7874bb3c733d1eebcbe13cc29afb9c633ef7a68e7f198e48ea5c0d136a89f3"
+kind = "script"
+
+[[files]]
+path = "do/01_baseline_models.do"
+size = 2235
+sha256 = "8ead050172cf1f6a9a2151f1da58006f82e97684022c0141d8e3553346217b69"
+kind = "script"
+
+[[files]]
+path = "do/02_fe_robustness.do"
+size = 1039
+sha256 = "b8345573c865ec4c9ea01c919a3cdf0baee2a402243b7d53eff94795e3105d5c"
+kind = "script"
+
+[[files]]
+path = "do/03_identification_robustness.do"
+size = 1786
+sha256 = "8a39f0900036665209c04fc953e42e44c80efe18498c870128e87375f12cc0ce"
+kind = "script"
+
+[[files]]
+path = "do/04_endogeneity_test.do"
+size = 1800
+sha256 = "71e30bdbb511cc60fb62f9d364688f29c7f0d9f4720796b336c8a31fa840f67d"
+kind = "script"
+
+[[files]]
+path = "do/05_first_stage_iv.do"
+size = 1752
+sha256 = "8b5edb35c608f5e90b86ab56c5ba068924e36e456ed5d537a88536a157dc2450"
+kind = "script"
+
+[[files]]
+path = "do/06_fe_2sls.do"
+size = 2678
+sha256 = "889b7db9a657742708e1b8101c73afedb75e005fa634b81738fe07a401b5e507"
+kind = "script"
+
+[[files]]
+path = "do/07_compare_matlab_stata.do"
+size = 6077
+sha256 = "36004d439532f1bc0354aa37f3ecc9de22bba7f95bccec70a0e5f558ab38af0e"
+kind = "script"
+
+[[files]]
+path = "do/lib/build_fe_samples.do"
+size = 2829
+sha256 = "f61b04bf8d80bb1cf595349eae574c6c387e8fc53a5b94b6a5a14c87b20a64a7"
+kind = "script"
+
+[[files]]
+path = "do/lib/record_result.do"
+size = 2638
+sha256 = "f0fa870a8718ff64fa288624b5ceb6b4cc6ad1c7c4676e542978dcba6ad2b164"
+kind = "script"
+
+[[files]]
+path = "do/master.do"
+size = 2237
+sha256 = "97937529c5837d58c732777782eebe54aec043b8143f9bba3254f46506e51a39"
+kind = "script"
+
+[[files]]
+path = "output/comparison_summary.csv"
+size = 124
+sha256 = "40984e0a3b6fdb998ef78f4f05adcc92ed32d8af00565574b549e36c4462202d"
+kind = "file"
+
+[[files]]
+path = "output/data_audit.csv"
+size = 245
+sha256 = "65b1a8326de633725f424b569749365a04a34a6270b83ce002f29f4fb84f77e0"
+kind = "file"
+
+[[files]]
+path = "output/iv_year_coverage_emp.csv"
+size = 146
+sha256 = "f0961ed7b35f60c552df24f68de88f3c4d3034d57086c30f14082e11f45cf565"
+kind = "file"
+
+[[files]]
+path = "output/iv_year_coverage_lf.csv"
+size = 146
+sha256 = "f0961ed7b35f60c552df24f68de88f3c4d3034d57086c30f14082e11f45cf565"
+kind = "file"
+
+[[files]]
+path = "output/sample_comparison.csv"
+size = 1465
+sha256 = "22b704e797cccd7ae362fbd5bd90b7d6e10ac6c7a508a28c2e0b0e041300ea32"
+kind = "file"
+
+[[files]]
+path = "output/stata_matlab_comparison.csv"
+size = 16198
+sha256 = "08897bf8e7176bfb1f516910903cbfadf6db5a7e8f3a98582fbdf6b779258e7e"
+kind = "file"
+
+[[files]]
+path = "output/stata_results.csv"
+size = 8958
+sha256 = "0a6a3cdf762c6f03621e46a23cb96d7b9d4da92c3a010e3fdb0257e8b0fb43b0"
+kind = "file"
+
+[[files]]
+path = "output/stronger_fe_coefficients.pdf"
+size = 67558
+sha256 = "f710423a7f5c12c74d5e48ca23f505f351bd58f41faa6ca644ec07d73a3d13bc"
+kind = "file"
+
+[[files]]
+path = "output/stronger_fe_coefficients.png"
+size = 100562
+sha256 = "e324dba65f48960eec2dc3a1bbd0087daf8de7f78afb07944694f5a1ed5a33c2"
+kind = "file"
+
+[[scripts]]
+path = "do/00_setup_import.do"
+kind = "script"
+sha256 = "9e7874bb3c733d1eebcbe13cc29afb9c633ef7a68e7f198e48ea5c0d136a89f3"
+
+[[scripts]]
+path = "do/01_baseline_models.do"
+kind = "script"
+sha256 = "8ead050172cf1f6a9a2151f1da58006f82e97684022c0141d8e3553346217b69"
+
+[[scripts]]
+path = "do/02_fe_robustness.do"
+kind = "script"
+sha256 = "b8345573c865ec4c9ea01c919a3cdf0baee2a402243b7d53eff94795e3105d5c"
+
+[[scripts]]
+path = "do/03_identification_robustness.do"
+kind = "script"
+sha256 = "8a39f0900036665209c04fc953e42e44c80efe18498c870128e87375f12cc0ce"
+
+[[scripts]]
+path = "do/04_endogeneity_test.do"
+kind = "script"
+sha256 = "71e30bdbb511cc60fb62f9d364688f29c7f0d9f4720796b336c8a31fa840f67d"
+
+[[scripts]]
+path = "do/05_first_stage_iv.do"
+kind = "script"
+sha256 = "8b5edb35c608f5e90b86ab56c5ba068924e36e456ed5d537a88536a157dc2450"
+
+[[scripts]]
+path = "do/06_fe_2sls.do"
+kind = "script"
+sha256 = "889b7db9a657742708e1b8101c73afedb75e005fa634b81738fe07a401b5e507"
+
+[[scripts]]
+path = "do/07_compare_matlab_stata.do"
+kind = "script"
+sha256 = "36004d439532f1bc0354aa37f3ecc9de22bba7f95bccec70a0e5f558ab38af0e"
+
+[[scripts]]
+path = "do/lib/build_fe_samples.do"
+kind = "script"
+sha256 = "f61b04bf8d80bb1cf595349eae574c6c387e8fc53a5b94b6a5a14c87b20a64a7"
+
+[[scripts]]
+path = "do/lib/record_result.do"
+kind = "script"
+sha256 = "f0fa870a8718ff64fa288624b5ceb6b4cc6ad1c7c4676e542978dcba6ad2b164"
+
+[[scripts]]
+path = "do/master.do"
+kind = "script"
+sha256 = "97937529c5837d58c732777782eebe54aec043b8143f9bba3254f46506e51a39"

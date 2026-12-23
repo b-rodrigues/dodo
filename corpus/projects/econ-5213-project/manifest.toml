@@ -1,0 +1,240 @@
+datasets = []
+
+[project]
+id = "econ-5213-project"
+source = "github"
+repository = "https://github.com/nowshed-imran/ECON-5213-Project"
+commit = "efeb5342638c1d6a3376b601d4f8458754b6b0de"
+license = "MIT"
+
+[summary]
+file_count = 29
+total_bytes = 1498660
+do_files = 3
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 677
+sha256 = "0f9a902315bcaec078f0cada95605f0df30e5c648b80bfc392e13d6c02abb66a"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1078
+sha256 = "6eaf328b7dc0bf21f724deb53d13809e8daf2c9a60efbe8d175fffbfc0cc19e6"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 6092
+sha256 = "7c800d4f7920a6f7df905e38a8574b9fc91d655bd55bceee2c28409e5e249ace"
+kind = "file"
+
+[[files]]
+path = "code/00_master.do"
+size = 2916
+sha256 = "1342b44cf66baab8aeb8c1103fea9bf79bdd86bb3c4e0ca3cf4347ec149ae0e0"
+kind = "script"
+
+[[files]]
+path = "code/01_clean.do"
+size = 6089
+sha256 = "8201a9962c30c7fae2facc811a20126b236ec1c981a84a320f6cff6ff0d196de"
+kind = "script"
+
+[[files]]
+path = "code/02_analysis.do"
+size = 26301
+sha256 = "dcb92844f34ab3572cd533c921103c2a038f1ae81540e0376a5dc0024d240c05"
+kind = "script"
+
+[[files]]
+path = "data/README.md"
+size = 789
+sha256 = "7830b116c2e33444eb7980cad1fc95090531d066805be0fc2c2f363359c5c87f"
+kind = "file"
+
+[[files]]
+path = "output/discrepancy_table10a.csv"
+size = 398
+sha256 = "ee7f32b193906ea61ce5acc3b8a96fce9f2b34dcfa11ae6ddf2828def7532ace"
+kind = "file"
+
+[[files]]
+path = "output/discrepancy_table3a.csv"
+size = 705
+sha256 = "c769903f49af4e34989902c3e99317b7bbc91f7e6adf996c47fa739e9ca4e571"
+kind = "file"
+
+[[files]]
+path = "output/discrepancy_table4.csv"
+size = 677
+sha256 = "b7e47b14609bb25797e99c311345af36f84c2280ce34f23487fdd21b94b9fdd8"
+kind = "file"
+
+[[files]]
+path = "output/ext1_2023_probit_logit.csv"
+size = 316
+sha256 = "155f7492f8c93266d931fe6954f21f739e1b286110e3fc21de8b156fd0687205"
+kind = "file"
+
+[[files]]
+path = "output/ext1_probit_logit.csv"
+size = 438
+sha256 = "e3d017fd9894e4c961ae5bb62614c57e68259cc7e0926153f94110a0c8f1f02e"
+kind = "file"
+
+[[files]]
+path = "output/ext2_survival.csv"
+size = 458
+sha256 = "207fd6511a291100267c66d014624c0cf26cca729e1982c4237d85e0df0841b8"
+kind = "file"
+
+[[files]]
+path = "output/ext2_survival_probit.csv"
+size = 228
+sha256 = "5503a9986a171f8eeeac23dec0597f57cb1eae90e86de91af981f1580d027b22"
+kind = "file"
+
+[[files]]
+path = "output/ext2_survival_tests.csv"
+size = 337
+sha256 = "3b1df726e82c12f36babe7b51005773432c91e39be9dfad3d5e74f2fceba64ce"
+kind = "file"
+
+[[files]]
+path = "output/fig1_debt_by_score.png"
+size = 109325
+sha256 = "abb6dd8fd1946733ab06c9411705329047813e20623a5c759e7b3963b9d86ef2"
+kind = "file"
+
+[[files]]
+path = "output/fig2_estimators.png"
+size = 119830
+sha256 = "b1c44f155bab2a1e73656b907fe80e588a27fc07ab31035700f38a1767367af1"
+kind = "file"
+
+[[files]]
+path = "output/replication_log.log"
+size = 281545
+sha256 = "d2c72f9c7fbd1d9e283c32cab1db30dcee2b8961e69742edb3fe6dc6f841b21e"
+kind = "file"
+
+[[files]]
+path = "output/table10a_2023_sample.csv"
+size = 376
+sha256 = "b573225bdf4cd9b7f56df6ce9ea61a7299a8bc406bf55706cdf086a8adece2ae"
+kind = "file"
+
+[[files]]
+path = "output/table1_summary_stats.csv"
+size = 1884
+sha256 = "adebe63d125ab2779f5e8cc297ee049f8774bf85e2623632b22fe792732183c8"
+kind = "file"
+
+[[files]]
+path = "output/table3a_debt_use.csv"
+size = 1250
+sha256 = "96b6808bab87fdfffd1ccf557700c511f8e76c9f02e49d131aa139102f8e540b"
+kind = "file"
+
+[[files]]
+path = "output/table4_new_bank_loan.csv"
+size = 946
+sha256 = "14442cdd4dc4fcc9fb63e09b7397c55fa1c2b12b09c764ba3a6439115411d5a9"
+kind = "file"
+
+[[files]]
+path = "papers/README.md"
+size = 320
+sha256 = "946dc5423c1b08bd46949e2654caec966164c84a55fc2ebcea0722461605d5f7"
+kind = "file"
+
+[[files]]
+path = "report/ECON5213_Replication_Paper_Nowshed.pdf"
+size = 593669
+sha256 = "971d5f9acdc12d43480b2104f002ff967c22ee578b04b89c2299c1b07b4d1e61"
+kind = "file"
+
+[[files]]
+path = "report/ECON5213_Replication_Paper_Nowshed.tex"
+size = 38309
+sha256 = "ea065ef53d5b13595a323632286501c8346ea3a69138533858f618f4afc59794"
+kind = "file"
+
+[[files]]
+path = "report/elsarticle-harv.bst"
+size = 30002
+sha256 = "8f21c3397c5fddefb1284f36f28167c1163057ddf09ffe7b709493420ebffea3"
+kind = "file"
+
+[[files]]
+path = "report/elsarticle.cls"
+size = 44541
+sha256 = "23a341acd0e35c20148c836fc6e9251549aa45b059fc1750356ca2f3f11f3cb0"
+kind = "file"
+
+[[files]]
+path = "report/fig1_debt_by_score.png"
+size = 109334
+sha256 = "0bd54f6a9ec9481aeec9693e28c725c518397fa23a0571213574e3cccc5821d1"
+kind = "file"
+
+[[files]]
+path = "report/fig2_estimators.png"
+size = 119830
+sha256 = "b1c44f155bab2a1e73656b907fe80e588a27fc07ab31035700f38a1767367af1"
+kind = "file"
+
+[[scripts]]
+path = "code/00_master.do"
+kind = "script"
+sha256 = "1342b44cf66baab8aeb8c1103fea9bf79bdd86bb3c4e0ca3cf4347ec149ae0e0"
+outputs = ["output/replication_log.log"]
+script_refs = [
+    "code/01_clean.do",
+    "code/02_analysis.do",
+]
+
+[[scripts]]
+path = "code/01_clean.do"
+kind = "script"
+sha256 = "8201a9962c30c7fae2facc811a20126b236ec1c981a84a320f6cff6ff0d196de"
+inputs = [
+    "data/raw/paaso/cleaned_survey.dta",
+    "data/raw/paaso/2023_cleaned_survey.dta",
+]
+outputs = [
+    "data/clean/survey2020_clean.dta",
+    "data/clean/survey2023_clean.dta",
+]
+
+[[scripts]]
+path = "code/02_analysis.do"
+kind = "script"
+sha256 = "dcb92844f34ab3572cd533c921103c2a038f1ae81540e0376a5dc0024d240c05"
+inputs = [
+    "data/clean/survey2020_clean.dta",
+    "data/clean/survey2023_clean.dta",
+]
+outputs = [
+    "output/table1_summary_stats.csv",
+    "output/table3a_debt_use.csv",
+    "output/table4_new_bank_loan.csv",
+    "output/discrepancy_table3a.csv",
+    "output/discrepancy_table4.csv",
+    "output/table10a_2023_sample.csv",
+    "output/discrepancy_table10a.csv",
+    "output/ext1_2023_probit_logit.csv",
+    "output/ext1_probit_logit.csv",
+    "output/ext2_survival.csv",
+    "output/ext2_survival_probit.csv",
+    "output/fig1_debt_by_score.png",
+    "output/fig2_estimators.png",
+]
+packages = ["estout"]

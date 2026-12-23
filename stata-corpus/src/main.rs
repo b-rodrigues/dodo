@@ -1,9 +1,15 @@
-use std::collections::BTreeMap;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+mod analyzer;
+mod dta_info;
+mod import;
+mod inventory;
+
+use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
+
+use crate::dta_info::inspect_dta;
+use crate::import::{import_project, ImportOptions};
+use crate::inventory::{inspect, print_inventory};
 
 #[derive(Parser)]
 #[command(
@@ -23,17 +29,37 @@ enum Commands {
         /// Directory to inspect
         path: PathBuf,
     },
-}
-
-#[derive(Debug, Default)]
-struct Inventory {
-    files: usize,
-    bytes: u64,
-    extensions: BTreeMap<String, usize>,
-    do_files: usize,
-    dta_files: usize,
-    smcl_files: usize,
-    markup_do_files: usize,
+    /// Import a local project into the corpus with hashes, manifests, and analysis
+    Import {
+        /// Local repository or project directory to import
+        path: PathBuf,
+        /// Corpus project identifier
+        #[arg(long)]
+        id: String,
+        /// Corpus root directory
+        #[arg(long, default_value = "corpus")]
+        corpus: PathBuf,
+        /// Source kind (github, dataverse, openicpsr, zenodo, local, ...)
+        #[arg(long)]
+        source: Option<String>,
+        /// Source repository URL
+        #[arg(long)]
+        repository: Option<String>,
+        /// Source commit SHA
+        #[arg(long)]
+        commit: Option<String>,
+        /// License identifier
+        #[arg(long)]
+        license: Option<String>,
+        /// Replace an existing corpus project with the same id
+        #[arg(long)]
+        replace: bool,
+    },
+    /// Read metadata from a Stata .dta dataset
+    InspectDta {
+        /// Path to the .dta file
+        path: PathBuf,
+    },
 }
 
 fn main() -> Result<(), String> {
@@ -44,103 +70,64 @@ fn main() -> Result<(), String> {
             let inventory = inspect(&path).map_err(|err| format!("{}: {err}", path.display()))?;
             print_inventory(&path, &inventory);
         }
-    }
-
-    Ok(())
-}
-
-fn inspect(root: &Path) -> io::Result<Inventory> {
-    if !root.is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "not a directory",
-        ));
-    }
-
-    let mut inventory = Inventory::default();
-    walk(root, &mut inventory)?;
-    Ok(inventory)
-}
-
-fn walk(dir: &Path, inventory: &mut Inventory) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let file_type = entry.file_type()?;
-
-        if file_type.is_dir() {
-            if entry.file_name() != ".git" {
-                walk(&path, inventory)?;
-            }
-            continue;
+        Commands::Import {
+            path,
+            id,
+            corpus,
+            source,
+            repository,
+            commit,
+            license,
+            replace,
+        } => {
+            import_project(ImportOptions {
+                path,
+                id,
+                corpus,
+                source,
+                repository,
+                commit,
+                license,
+                replace,
+            })?;
         }
-
-        if !file_type.is_file() {
-            continue;
-        }
-
-        let metadata = entry.metadata()?;
-        inventory.files += 1;
-        inventory.bytes += metadata.len();
-
-        let extension = path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .map(|ext| ext.to_ascii_lowercase())
-            .unwrap_or_else(|| "(none)".to_string());
-
-        *inventory.extensions.entry(extension.clone()).or_insert(0) += 1;
-
-        match extension.as_str() {
-            "do" => {
-                inventory.do_files += 1;
-                if looks_like_smcl_markup(&path) {
-                    inventory.markup_do_files += 1;
-                }
+        Commands::InspectDta { path } => {
+            let info = inspect_dta(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+            println!("Dataset: {}", path.display());
+            println!("Release: {}", info.release);
+            println!("Observations: {}", info.observations);
+            println!("Variables: {}", info.variables.len());
+            if !info.dataset_label.is_empty() {
+                println!("Dataset label: {}", info.dataset_label);
             }
-            "dta" => inventory.dta_files += 1,
-            "smcl" => inventory.smcl_files += 1,
-            _ => {}
+            for variable in &info.variables {
+                println!(
+                    "  {} ({}) format={} label={} value_label={}",
+                    variable.name,
+                    variable.storage_type,
+                    variable.format,
+                    if variable.label.is_empty() {
+                        "-"
+                    } else {
+                        &variable.label
+                    },
+                    if variable.value_label.is_empty() {
+                        "-"
+                    } else {
+                        &variable.value_label
+                    }
+                );
+            }
         }
     }
 
     Ok(())
-}
-
-fn looks_like_smcl_markup(path: &Path) -> bool {
-    let Ok(bytes) = fs::read(path) else {
-        return false;
-    };
-
-    const TOKENS: &[&[u8]] = &[
-        b"{USE}", b"{cmd:", b"{DATA}", b"{BR}", b"{bf:", b"{it:", b"{COL}", b"{CEND}", b"{phang}",
-        b"{p_end}",
-    ];
-
-    TOKENS.iter().any(|token| {
-        bytes
-            .windows(token.len())
-            .any(|window| window == *token)
-    })
-}
-
-fn print_inventory(path: &Path, inventory: &Inventory) {
-    println!("Project: {}", path.display());
-    println!("Files: {}", inventory.files);
-    println!("Bytes: {}", inventory.bytes);
-    println!("Do-files: {}", inventory.do_files);
-    println!("  SMCL-markup/template do-files: {}", inventory.markup_do_files);
-    println!("DTA files: {}", inventory.dta_files);
-    println!("SMCL files: {}", inventory.smcl_files);
-    println!("Extensions:");
-    for (extension, count) in &inventory.extensions {
-        println!("  .{extension}: {count}");
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn detects_markup_in_smcl_template() {
@@ -159,8 +146,8 @@ mod tests {
         let script = dir.join("script.do");
         fs::write(&script, "use data.dta, clear\n").unwrap();
 
-        assert!(looks_like_smcl_markup(&markup));
-        assert!(!looks_like_smcl_markup(&script));
+        assert!(inventory::looks_like_smcl_markup(&markup));
+        assert!(!inventory::looks_like_smcl_markup(&script));
 
         fs::remove_dir_all(&dir).unwrap();
     }

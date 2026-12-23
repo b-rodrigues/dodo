@@ -1,0 +1,6281 @@
+[project]
+id = "intro-stata-econ"
+source = "github"
+repository = "https://github.com/paolajaimes/intro-stata-econ"
+commit = "fd31e8e1b0b828f5b457d0ea973c8545073a3401"
+license = "CC-BY-4.0"
+
+[summary]
+file_count = 12
+total_bytes = 5139995
+do_files = 3
+dta_files = 3
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = "LICENSE"
+size = 786
+sha256 = "3f6e878cf52447d6c63922d79ba4451ae6ec65173a8e620a1dfc62a43d6eabda"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 4160
+sha256 = "f199a9cbe7692685b41c408503ddf579ef665ea627536c40f358adf347109cc8"
+kind = "file"
+
+[[files]]
+path = "stata_tutorial_files/.gitkeep"
+size = 1
+sha256 = "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+kind = "file"
+
+[[files]]
+path = "stata_tutorial_files/1. Data Exploration.do"
+size = 3305
+sha256 = "6fcf669116c9fda67b2f0b4c25baa110e3cee21177e44e8180b441ce5702e85c"
+kind = "script"
+
+[[files]]
+path = "stata_tutorial_files/2. Data Manipulation and Graphing Techniques.do"
+size = 8087
+sha256 = "f4aa8b4de81d79e1be827b5ebcb88c65549593a8d21350c328b69503aab399f6"
+kind = "script"
+
+[[files]]
+path = "stata_tutorial_files/3. Regressions and Post-estimations.do"
+size = 6160
+sha256 = "de9a077f11d2ad19fb2f382ec399522d42bb456cea8838d528cc1a29347d249a"
+kind = "script"
+
+[[files]]
+path = "stata_tutorial_files/GSS_2022.dta"
+size = 4784256
+sha256 = "ccf116339ef3b69bf3ec2b446ecf04b63f5e9bf3e2c65982ca2a28a8428db666"
+kind = "dataset"
+
+[[files]]
+path = "stata_tutorial_files/Stata_Guide_PhD.pdf"
+size = 99467
+sha256 = "d430356371a02633468f8639bd656455395b03f4b52dc641a23c692fc8ffff24"
+kind = "file"
+
+[[files]]
+path = "stata_tutorial_files/auto.dta"
+size = 12765
+sha256 = "61f3aaaf74068331cb9d8bc59a18e3305a6fa008e4681115a26acbcc7c1e617d"
+kind = "dataset"
+
+[[files]]
+path = "stata_tutorial_files/auto.xlsx"
+size = 14074
+sha256 = "97fb947a12210775c3eab064fa9a26ab361a8fbf7c46ee8fc5da8a8b233e11ca"
+kind = "file"
+
+[[files]]
+path = "stata_tutorial_files/coca_crops_2001-2022.csv"
+size = 49831
+sha256 = "f6768be843e2aa42682a8ecef24e52cb21ef273d0501870979aaa13e0421490f"
+kind = "file"
+
+[[files]]
+path = "stata_tutorial_files/municipalities.dta"
+size = 157103
+sha256 = "580c453ba2506a327f0a9a874d3a09cf61f67898c39fed881d2451ad91993d0e"
+kind = "dataset"
+
+[[datasets]]
+path = "stata_tutorial_files/GSS_2022.dta"
+sha256 = "ccf116339ef3b69bf3ec2b446ecf04b63f5e9bf3e2c65982ca2a28a8428db666"
+size = 4784256
+release = "118"
+observations = 3544
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+label = "GSS year for this respondent"
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%8.0g"
+label = "Respondent's ID number"
+
+[[datasets.variables]]
+name = "wrkstat"
+type = "byte"
+format = "%8.0g"
+label = "Last week were you working full time, part time, going to school, keeping house,"
+value_label = "WRKSTAT"
+
+[[datasets.variables]]
+name = "HRS1"
+type = "byte"
+format = "%8.0g"
+label = "IF WORKING, FULL OR PART TIME: How many hours did you work last week, at all job"
+value_label = "HRS1"
+
+[[datasets.variables]]
+name = "HRS2"
+type = "byte"
+format = "%8.0g"
+label = "IF WITH A JOB, BUT NOT AT WORK: How many hours a week do you usually work, at al"
+
+[[datasets.variables]]
+name = "evwork"
+type = "byte"
+format = "%8.0g"
+label = "IF RETIRED, IN SCHOOL, KEEPING HOUSE, OR OTHER: Did you ever work for as long as"
+value_label = "EVWORK"
+
+[[datasets.variables]]
+name = "wrkslf"
+type = "byte"
+format = "%8.0g"
+label = "(Are/were) you self employed or (do/did) you work for someone else?"
+value_label = "WRKSLF"
+
+[[datasets.variables]]
+name = "OCC10"
+type = "int"
+format = "%8.0g"
+label = "RESPONDENT'S OCCUPATION"
+value_label = "OCC10"
+
+[[datasets.variables]]
+name = "PRESTG10"
+type = "byte"
+format = "%8.0g"
+label = "PRESTIGE OF RESPONDENT'S OCCUPATION"
+
+[[datasets.variables]]
+name = "INDUS10"
+type = "int"
+format = "%8.0g"
+label = "RESPONDENT'S INDUSTRY"
+value_label = "INDUS10"
+
+[[datasets.variables]]
+name = "marital"
+type = "byte"
+format = "%8.0g"
+label = "Are you currently married, widowed, divorced, separated, or have you never been "
+value_label = "MARITAL"
+
+[[datasets.variables]]
+name = "martype"
+type = "byte"
+format = "%8.0g"
+label = "CODE TYPE OF MARRIAGE"
+value_label = "MARTYPE"
+
+[[datasets.variables]]
+name = "divorce"
+type = "byte"
+format = "%8.0g"
+label = "IF CURRENTLY MARRIED OR WIDOWED: Have you ever been divorced or legally separate"
+value_label = "DIVORCE"
+
+[[datasets.variables]]
+name = "widowed"
+type = "byte"
+format = "%8.0g"
+label = "IF CURRENTLY MARRIED, SEPARATED, OR DIVORCED: Have you ever been widowed?"
+value_label = "WIDOWED"
+
+[[datasets.variables]]
+name = "SPOCC10"
+type = "int"
+format = "%8.0g"
+label = "RESPONDENT'S SPOUSE'S OCCUPATION"
+value_label = "SPOCC10"
+
+[[datasets.variables]]
+name = "SPPRES10"
+type = "byte"
+format = "%8.0g"
+label = "PRESTIGE OF RESPONDENT'S SPOUSE'S OCCUPATION"
+
+[[datasets.variables]]
+name = "SPIND10"
+type = "int"
+format = "%8.0g"
+label = "RESPONDENT'S SPOUSE'S INDUSTRY"
+value_label = "SPIND10"
+
+[[datasets.variables]]
+name = "COOCC10"
+type = "int"
+format = "%8.0g"
+label = "RESPONDENT'S PARTNER'S OCCUPATION"
+value_label = "COOCC10"
+
+[[datasets.variables]]
+name = "COIND10"
+type = "int"
+format = "%8.0g"
+label = "RESPONDENT'S PARTNER'S INDUSTRY"
+value_label = "COIND10"
+
+[[datasets.variables]]
+name = "mawrkslf"
+type = "byte"
+format = "%8.0g"
+label = "At this job, was [mother/stepmother/female relative you were living with when yo"
+value_label = "MAWRKSLF"
+
+[[datasets.variables]]
+name = "sibs"
+type = "byte"
+format = "%8.0g"
+label = "How many brothers and sisters did you have? Please count those born alive, but n"
+
+[[datasets.variables]]
+name = "childs"
+type = "byte"
+format = "%8.0g"
+label = "How many children have you ever had? Please count all that were born alive at an"
+value_label = "CHILDS"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+label = "RESPONDENT'S AGE"
+value_label = "AGE"
+
+[[datasets.variables]]
+name = "agekdbrn"
+type = "byte"
+format = "%8.0g"
+label = "How old were you when your first child was born?"
+
+[[datasets.variables]]
+name = "educ"
+type = "byte"
+format = "%8.0g"
+label = "RESPONDENT'S EDUCATION"
+value_label = "EDUC"
+
+[[datasets.variables]]
+name = "degree"
+type = "byte"
+format = "%8.0g"
+label = "RESPONDENT'S DEGREE"
+value_label = "DEGREE"
+
+[[datasets.variables]]
+name = "MAJOR1"
+type = "byte"
+format = "%8.0g"
+label = "What was your major or field of study when you received your (RESPONDENT'S COLLE"
+value_label = "MAJOR1"
+
+[[datasets.variables]]
+name = "dipged"
+type = "byte"
+format = "%8.0g"
+label = "Was that a diploma awarded by your high school at graduation at the end of 12th "
+value_label = "DIPGED"
+
+[[datasets.variables]]
+name = "sex"
+type = "byte"
+format = "%8.0g"
+label = "CODE RESPONDENT'S SEX"
+value_label = "SEX"
+
+[[datasets.variables]]
+name = "race"
+type = "byte"
+format = "%8.0g"
+label = "What race do you consider yourself? RECORD VERBATIM AND CODE. CODE WITHOUT ASKIN"
+value_label = "RACE"
+
+[[datasets.variables]]
+name = "RES16"
+type = "byte"
+format = "%8.0g"
+label = "Which of these categories comes closest to the type of place you were living in "
+value_label = "RES16"
+
+[[datasets.variables]]
+name = "REG16"
+type = "byte"
+format = "%8.0g"
+label = "In what state or foreign country were you living when you were 16 years old?"
+value_label = "REG16"
+
+[[datasets.variables]]
+name = "FAMILY16"
+type = "byte"
+format = "%8.0g"
+label = "Were you living with both your own mother and father around the time you were 16"
+value_label = "FAMILY16"
+
+[[datasets.variables]]
+name = "FAMDIF16"
+type = "byte"
+format = "%8.0g"
+label = "IF NOT LIVING WITH BOTH OWN MOTHER AND FATHER: What happened?"
+value_label = "FAMDIF16"
+
+[[datasets.variables]]
+name = "mawrkgrw"
+type = "byte"
+format = "%8.0g"
+label = "Did your mother ever work for pay for as long as a year, while you were growing "
+value_label = "MAWRKGRW"
+
+[[datasets.variables]]
+name = "INCOM16"
+type = "byte"
+format = "%8.0g"
+label = "Thinking about the time when you were 16 years old, compared with American famil"
+value_label = "INCOM16"
+
+[[datasets.variables]]
+name = "born"
+type = "byte"
+format = "%8.0g"
+label = "Were you born in this country?"
+value_label = "BORN"
+
+[[datasets.variables]]
+name = "granborn"
+type = "byte"
+format = "%8.0g"
+label = "Were all of your four grandparents born in this country? IF NO: How many were bo"
+value_label = "GRANBORN"
+
+[[datasets.variables]]
+name = "adults"
+type = "byte"
+format = "%8.0g"
+label = "Number of members over 17 years old. 18+ years"
+value_label = "ADULTS"
+
+[[datasets.variables]]
+name = "unrelat"
+type = "byte"
+format = "%8.0g"
+label = "Is everyone in the household related to you in some way? IF NO: How many persons"
+value_label = "UNRELAT"
+
+[[datasets.variables]]
+name = "earnrs"
+type = "byte"
+format = "%8.0g"
+label = "Just thinking about your family now--those people in the household who are relat"
+value_label = "EARNRS"
+
+[[datasets.variables]]
+name = "income"
+type = "byte"
+format = "%8.0g"
+label = "In which of these groups did your total family income, from all sources, fall la"
+value_label = "INCOME"
+
+[[datasets.variables]]
+name = "rincome"
+type = "byte"
+format = "%8.0g"
+label = "Did you earn any income from [OCCUPATION DESCRIBED IN OCC-INDUSTRY] in [the last"
+value_label = "RINCOME"
+
+[[datasets.variables]]
+name = "INCOME16"
+type = "byte"
+format = "%8.0g"
+label = "In which of these groups did your total family income, from all sources, fall la"
+value_label = "INCOME16"
+
+[[datasets.variables]]
+name = "RINCOM16"
+type = "byte"
+format = "%8.0g"
+label = "In which of these groups did your earnings from (OCC), from all sources for [the"
+value_label = "RINCOM16"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+label = "REGION OF INTERVIEW"
+value_label = "REGION"
+
+[[datasets.variables]]
+name = "partyid"
+type = "byte"
+format = "%8.0g"
+label = "Generally speaking, do you usually think of yourself as a Republican, Democrat, "
+value_label = "PARTYID"
+
+[[datasets.variables]]
+name = "VOTE16"
+type = "byte"
+format = "%8.0g"
+label = "In 2016, you remember that Hillary Clinton ran for President on the Democratic t"
+value_label = "VOTE16"
+
+[[datasets.variables]]
+name = "PRES16"
+type = "byte"
+format = "%8.0g"
+label = "Did you vote for Hillary Clinton or Donald Trump?"
+value_label = "PRES16"
+
+[[datasets.variables]]
+name = "IF16WHO"
+type = "byte"
+format = "%8.0g"
+label = "Who would you have voted for, for president, if you had voted?"
+value_label = "IF16WHO"
+
+[[datasets.variables]]
+name = "polviews"
+type = "byte"
+format = "%8.0g"
+label = "We hear a lot of talk these days about liberals and conservatives. I'm going to "
+value_label = "POLVIEWS"
+
+[[datasets.variables]]
+name = "natspac"
+type = "byte"
+format = "%8.0g"
+label = "(Let's begin with some things people think about today. We are faced with many p"
+value_label = "NATSPAC"
+
+[[datasets.variables]]
+name = "natenvir"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATENVIR"
+
+[[datasets.variables]]
+name = "natheal"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATHEAL"
+
+[[datasets.variables]]
+name = "natcity"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATCITY"
+
+[[datasets.variables]]
+name = "natcrime"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATCRIME"
+
+[[datasets.variables]]
+name = "natdrug"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATDRUG"
+
+[[datasets.variables]]
+name = "nateduc"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATEDUC"
+
+[[datasets.variables]]
+name = "natrace"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATRACE"
+
+[[datasets.variables]]
+name = "natarms"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATARMS"
+
+[[datasets.variables]]
+name = "nataid"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATAID"
+
+[[datasets.variables]]
+name = "natfare"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATFARE"
+
+[[datasets.variables]]
+name = "natroad"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATROAD"
+
+[[datasets.variables]]
+name = "natsoc"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATSOC"
+
+[[datasets.variables]]
+name = "natmass"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATMASS"
+
+[[datasets.variables]]
+name = "natpark"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATPARK"
+
+[[datasets.variables]]
+name = "natchld"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATCHLD"
+
+[[datasets.variables]]
+name = "natsci"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATSCI"
+
+[[datasets.variables]]
+name = "natenrgy"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATENRGY"
+
+[[datasets.variables]]
+name = "natspacy"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATSPACY"
+
+[[datasets.variables]]
+name = "natenviy"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATENVIY"
+
+[[datasets.variables]]
+name = "nathealy"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATHEALY"
+
+[[datasets.variables]]
+name = "natcityy"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATCITYY"
+
+[[datasets.variables]]
+name = "natcrimy"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATCRIMY"
+
+[[datasets.variables]]
+name = "natdrugy"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATDRUGY"
+
+[[datasets.variables]]
+name = "nateducy"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATEDUCY"
+
+[[datasets.variables]]
+name = "natracey"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATRACEY"
+
+[[datasets.variables]]
+name = "natarmsy"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATARMSY"
+
+[[datasets.variables]]
+name = "nataidy"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATAIDY"
+
+[[datasets.variables]]
+name = "natfarey"
+type = "byte"
+format = "%8.0g"
+label = "We are faced with many problems in this country, none of which can be solved eas"
+value_label = "NATFAREY"
+
+[[datasets.variables]]
+name = "eqwlth"
+type = "byte"
+format = "%8.0g"
+label = "Some people think that the government in Washington ought to reduce the income d"
+value_label = "EQWLTH"
+
+[[datasets.variables]]
+name = "spkath"
+type = "byte"
+format = "%8.0g"
+label = "There are always some people whose ideas are considered bad or dangerous by othe"
+value_label = "SPKATH"
+
+[[datasets.variables]]
+name = "colath"
+type = "byte"
+format = "%8.0g"
+label = "(There are always some people whose ideas are considered bad or dangerous by oth"
+value_label = "COLATH"
+
+[[datasets.variables]]
+name = "libath"
+type = "byte"
+format = "%8.0g"
+label = "(There are always some people whose ideas are considered bad or dangerous by oth"
+value_label = "LIBATH"
+
+[[datasets.variables]]
+name = "spkrac"
+type = "byte"
+format = "%8.0g"
+label = "Or consider a person who believes that Blacks are genetically inferior. If such "
+value_label = "SPKRAC"
+
+[[datasets.variables]]
+name = "colrac"
+type = "byte"
+format = "%8.0g"
+label = "(Or consider a person who believes that Blacks are genetically inferior...) Shou"
+value_label = "COLRAC"
+
+[[datasets.variables]]
+name = "librac"
+type = "byte"
+format = "%8.0g"
+label = "(Or consider a person who believes that Blacks are genetically inferior...) If s"
+value_label = "LIBRAC"
+
+[[datasets.variables]]
+name = "spkcom"
+type = "byte"
+format = "%8.0g"
+label = "Now, we would like to ask you some questions about a man who admits he is a Comm"
+value_label = "SPKCOM"
+
+[[datasets.variables]]
+name = "colcom"
+type = "byte"
+format = "%8.0g"
+label = "(Now, we would like to ask you some questions about a man who admits he is a Com"
+value_label = "COLCOM"
+
+[[datasets.variables]]
+name = "libcom"
+type = "byte"
+format = "%8.0g"
+label = "(Now, we would like to ask you some questions about a man who admits he is a Com"
+value_label = "LIBCOM"
+
+[[datasets.variables]]
+name = "spkmslm"
+type = "byte"
+format = "%8.0g"
+label = "Now consider a Muslim clergyman who preaches hatred of the United States. If suc"
+value_label = "SPKMSLM"
+
+[[datasets.variables]]
+name = "colmslm"
+type = "byte"
+format = "%8.0g"
+label = "Should such a person be allowed to teach in a college or university, or not?"
+value_label = "COLMSLM"
+
+[[datasets.variables]]
+name = "libmslm"
+type = "byte"
+format = "%8.0g"
+label = "(Now consider a Muslim clergyman who preaches hatred of the United States...) If"
+value_label = "LIBMSLM"
+
+[[datasets.variables]]
+name = "cappun"
+type = "byte"
+format = "%8.0g"
+label = "Do you favor or oppose the death penalty for persons convicted of murder?"
+value_label = "CAPPUN"
+
+[[datasets.variables]]
+name = "gunlaw"
+type = "byte"
+format = "%8.0g"
+label = "Would you favor or oppose a law which would require a person to obtain a police "
+value_label = "GUNLAW"
+
+[[datasets.variables]]
+name = "courts"
+type = "byte"
+format = "%8.0g"
+label = "In general, do you think the courts in this area deal too harshly or not harshly"
+value_label = "COURTS"
+
+[[datasets.variables]]
+name = "grass"
+type = "byte"
+format = "%8.0g"
+label = "Do you think the use of marijuana should be made legal or not?"
+value_label = "GRASS"
+
+[[datasets.variables]]
+name = "attend"
+type = "byte"
+format = "%8.0g"
+label = "How often do you attend religious services? (USE CATEGORIES AS PROBES, IF NECESS"
+value_label = "ATTEND"
+
+[[datasets.variables]]
+name = "postlife"
+type = "byte"
+format = "%8.0g"
+label = "Do you believe there is a life after death?"
+value_label = "POSTLIFE"
+
+[[datasets.variables]]
+name = "pray"
+type = "byte"
+format = "%8.0g"
+label = "About how often do you pray? (USE CATEGORIES AS PROBES.)"
+value_label = "PRAY"
+
+[[datasets.variables]]
+name = "prayer"
+type = "byte"
+format = "%8.0g"
+label = "The United States Supreme Court has ruled that no state or local government may "
+value_label = "PRAYER"
+
+[[datasets.variables]]
+name = "bible"
+type = "byte"
+format = "%8.0g"
+label = "Which of these statements comes closest to describing your feelings about the Bi"
+value_label = "BIBLE"
+
+[[datasets.variables]]
+name = "racopen"
+type = "byte"
+format = "%8.0g"
+label = "Suppose there is a community-wide vote on the general housing issue. There are t"
+value_label = "RACOPEN"
+
+[[datasets.variables]]
+name = "raclive"
+type = "byte"
+format = "%8.0g"
+label = "Are there any ('Whites' for Black respondents, 'Blacks' for non-Black respondent"
+value_label = "RACLIVE"
+
+[[datasets.variables]]
+name = "affrmact"
+type = "byte"
+format = "%8.0g"
+label = "Some people say that because of past discrimination, Blacks should be given pref"
+value_label = "AFFRMACT"
+
+[[datasets.variables]]
+name = "wrkwayup"
+type = "byte"
+format = "%8.0g"
+label = "Do you agree strongly, agree somewhat, neither agree nor disagree, disagree some"
+value_label = "WRKWAYUP"
+
+[[datasets.variables]]
+name = "happy"
+type = "byte"
+format = "%8.0g"
+label = "Taken all together, how would you say things are these days--would you say that "
+value_label = "HAPPY"
+
+[[datasets.variables]]
+name = "hapmar"
+type = "byte"
+format = "%8.0g"
+label = "(IF CURRENTLY MARRIED, ASK HAPMAR) Taking things all together, how would you des"
+value_label = "HAPMAR"
+
+[[datasets.variables]]
+name = "hapcohab"
+type = "byte"
+format = "%8.0g"
+label = "(IF CURRENTLY UNMARRIED OR ANSWERED PUNCHES 1 OR 2 FOR POSSLQ OR POSSLQY, ASK HA"
+value_label = "HAPCOHAB"
+
+[[datasets.variables]]
+name = "health"
+type = "byte"
+format = "%8.0g"
+label = "Would you say your own health, in general, is excellent, good, fair, or poor?"
+value_label = "HEALTH"
+
+[[datasets.variables]]
+name = "life"
+type = "byte"
+format = "%8.0g"
+label = "In general, do you find life exciting, pretty routine, or dull?"
+value_label = "LIFE"
+
+[[datasets.variables]]
+name = "helpful"
+type = "byte"
+format = "%8.0g"
+label = "Would you say that most of the time people try to be helpful, or that they are m"
+value_label = "HELPFUL"
+
+[[datasets.variables]]
+name = "fair"
+type = "byte"
+format = "%8.0g"
+label = "Do you think most people would try to take advantage of you if they got a chance"
+value_label = "FAIR"
+
+[[datasets.variables]]
+name = "trust"
+type = "byte"
+format = "%8.0g"
+label = "Generally speaking, would you say that most people can be trusted or that you ca"
+value_label = "TRUST"
+
+[[datasets.variables]]
+name = "confinan"
+type = "byte"
+format = "%8.0g"
+label = "(I am going to name some institutions in this country. As far as the people runn"
+value_label = "CONFINAN"
+
+[[datasets.variables]]
+name = "conbus"
+type = "byte"
+format = "%8.0g"
+label = "(I am going to name some institutions in this country. As far as the people runn"
+value_label = "CONBUS"
+
+[[datasets.variables]]
+name = "conclerg"
+type = "byte"
+format = "%8.0g"
+label = "(I am going to name some institutions in this country. As far as the people runn"
+value_label = "CONCLERG"
+
+[[datasets.variables]]
+name = "coneduc"
+type = "byte"
+format = "%8.0g"
+label = "(I am going to name some institutions in this country. As far as the people runn"
+value_label = "CONEDUC"
+
+[[datasets.variables]]
+name = "confed"
+type = "byte"
+format = "%8.0g"
+label = "(I am going to name some institutions in this country. As far as the people runn"
+value_label = "CONFED"
+
+[[datasets.variables]]
+name = "conlabor"
+type = "byte"
+format = "%8.0g"
+label = "(I am going to name some institutions in this country. As far as the people runn"
+value_label = "CONLABOR"
+
+[[datasets.variables]]
+name = "conpress"
+type = "byte"
+format = "%8.0g"
+label = "(I am going to name some institutions in this country. As far as the people runn"
+value_label = "CONPRESS"
+
+[[datasets.variables]]
+name = "conmedic"
+type = "byte"
+format = "%8.0g"
+label = "(I am going to name some institutions in this country. As far as the people runn"
+value_label = "CONMEDIC"
+
+[[datasets.variables]]
+name = "contv"
+type = "byte"
+format = "%8.0g"
+label = "(I am going to name some institutions in this country. As far as the people runn"
+value_label = "CONTV"
+
+[[datasets.variables]]
+name = "conjudge"
+type = "byte"
+format = "%8.0g"
+label = "(I am going to name some institutions in this country. As far as the people runn"
+value_label = "CONJUDGE"
+
+[[datasets.variables]]
+name = "consci"
+type = "byte"
+format = "%8.0g"
+label = "(I am going to name some institutions in this country. As far as the people runn"
+value_label = "CONSCI"
+
+[[datasets.variables]]
+name = "conlegis"
+type = "byte"
+format = "%8.0g"
+label = "(I am going to name some institutions in this country. As far as the people runn"
+value_label = "CONLEGIS"
+
+[[datasets.variables]]
+name = "conarmy"
+type = "byte"
+format = "%8.0g"
+label = "(I am going to name some institutions in this country. As far as the people runn"
+value_label = "CONARMY"
+
+[[datasets.variables]]
+name = "obey"
+type = "byte"
+format = "%8.0g"
+label = "(If you had to choose, which thing on this list would you pick as the most impor"
+value_label = "OBEY"
+
+[[datasets.variables]]
+name = "popular"
+type = "byte"
+format = "%8.0g"
+label = "(If you had to choose, which thing on this list would you pick as the most impor"
+value_label = "POPULAR"
+
+[[datasets.variables]]
+name = "thnkself"
+type = "byte"
+format = "%8.0g"
+label = "(If you had to choose, which thing on this list would you pick as the most impor"
+value_label = "THNKSELF"
+
+[[datasets.variables]]
+name = "workhard"
+type = "byte"
+format = "%8.0g"
+label = "(If you had to choose, which thing on this list would you pick as the most impor"
+value_label = "WORKHARD"
+
+[[datasets.variables]]
+name = "helpoth"
+type = "byte"
+format = "%8.0g"
+label = "(If you had to choose, which thing on this list would you pick as the most impor"
+value_label = "HELPOTH"
+
+[[datasets.variables]]
+name = "socrel"
+type = "byte"
+format = "%8.0g"
+label = "(For each of the next four questions, please select the answer that comes closes"
+value_label = "SOCREL"
+
+[[datasets.variables]]
+name = "socommun"
+type = "byte"
+format = "%8.0g"
+label = "(For each of the next four questions, please select the answer that comes closes"
+value_label = "SOCOMMUN"
+
+[[datasets.variables]]
+name = "socfrend"
+type = "byte"
+format = "%8.0g"
+label = "(For each of the next four questions, please select the answer that comes closes"
+value_label = "SOCFREND"
+
+[[datasets.variables]]
+name = "socbar"
+type = "byte"
+format = "%8.0g"
+label = "(For each of the next four questions, please select the answer that comes closes"
+value_label = "SOCBAR"
+
+[[datasets.variables]]
+name = "aged"
+type = "byte"
+format = "%8.0g"
+label = "As you know, many older people share a home with their grown children. Do you th"
+value_label = "AGED"
+
+[[datasets.variables]]
+name = "weekswrk"
+type = "byte"
+format = "%8.0g"
+label = "Now I'd like to ask you about last year. In [the last year] how many weeks did y"
+value_label = "WEEKSWRK"
+
+[[datasets.variables]]
+name = "joblose"
+type = "byte"
+format = "%8.0g"
+label = "Thinking about the next 12 months, how likely do you think it is that you will l"
+value_label = "JOBLOSE"
+
+[[datasets.variables]]
+name = "jobfind"
+type = "byte"
+format = "%8.0g"
+label = "About how easy would it be for you to find a job with another employer with appr"
+value_label = "JOBFIND"
+
+[[datasets.variables]]
+name = "satjob"
+type = "byte"
+format = "%8.0g"
+label = "On the whole, how satisfied are you with the work you do -- would you say you ar"
+value_label = "SATJOB"
+
+[[datasets.variables]]
+name = "richwork"
+type = "byte"
+format = "%8.0g"
+label = "(IF CURRENTLY WORKING OR TEMPORARILY NOT AT WORK, ASK RICHWORK.) If you were to "
+value_label = "RICHWORK"
+
+[[datasets.variables]]
+name = "class"
+type = "byte"
+format = "%8.0g"
+label = "If you were asked to use one of four names for your social class, which would yo"
+value_label = "CLASS"
+
+[[datasets.variables]]
+name = "rank"
+type = "byte"
+format = "%8.0g"
+label = "(In our society there are groups which tend to be towards the top and those that"
+value_label = "RANK"
+
+[[datasets.variables]]
+name = "satfin"
+type = "byte"
+format = "%8.0g"
+label = "We are interested in how people are getting along financially these days. So far"
+value_label = "SATFIN"
+
+[[datasets.variables]]
+name = "finalter"
+type = "byte"
+format = "%8.0g"
+label = "During the last few years, has your financial situation been getting better, wor"
+value_label = "FINALTER"
+
+[[datasets.variables]]
+name = "finrela"
+type = "byte"
+format = "%8.0g"
+label = "Compared with American families in general, would you say your family income is "
+value_label = "FINRELA"
+
+[[datasets.variables]]
+name = "unemp"
+type = "byte"
+format = "%8.0g"
+label = "ASK EVERYONE: At any time during the last 10 years, have you been unemployed and"
+value_label = "UNEMP"
+
+[[datasets.variables]]
+name = "union"
+type = "byte"
+format = "%8.0g"
+label = "Do you (or your spouse) belong to a labor union? (Who?)"
+value_label = "UNION"
+
+[[datasets.variables]]
+name = "UNION1"
+type = "byte"
+format = "%8.0g"
+label = "Do you (or your spouse or partner) belong to a labor union? (Who?)"
+value_label = "UNION1"
+
+[[datasets.variables]]
+name = "getahead"
+type = "byte"
+format = "%8.0g"
+label = "Some people say that people get ahead by their own hard work; others say that lu"
+value_label = "GETAHEAD"
+
+[[datasets.variables]]
+name = "parsol"
+type = "byte"
+format = "%8.0g"
+label = "Compared to your parents when they were the age you are now, do you think your o"
+value_label = "PARSOL"
+
+[[datasets.variables]]
+name = "kidssol"
+type = "byte"
+format = "%8.0g"
+label = "When your children are at the age you are now, do you think their standard of li"
+value_label = "KIDSSOL"
+
+[[datasets.variables]]
+name = "fepol"
+type = "byte"
+format = "%8.0g"
+label = "Tell me if you agree or disagree with this statement: Most men are better suited"
+value_label = "FEPOL"
+
+[[datasets.variables]]
+name = "abdefect"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell me whether or not you think it should be possible for a pregnant wo"
+value_label = "ABDEFECT"
+
+[[datasets.variables]]
+name = "abnomore"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell me whether or not you think it should be possible for a pregnant wo"
+value_label = "ABNOMORE"
+
+[[datasets.variables]]
+name = "abhlth"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell me whether or not you think it should be possible for a pregnant wo"
+value_label = "ABHLTH"
+
+[[datasets.variables]]
+name = "abpoor"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell me whether or not you think it should be possible for a pregnant wo"
+value_label = "ABPOOR"
+
+[[datasets.variables]]
+name = "abrape"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell me whether or not you think it should be possible for a pregnant wo"
+value_label = "ABRAPE"
+
+[[datasets.variables]]
+name = "absingle"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell me whether or not you think it should be possible for a pregnant wo"
+value_label = "ABSINGLE"
+
+[[datasets.variables]]
+name = "abany"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell me whether or not you think it should be possible for a pregnant wo"
+value_label = "ABANY"
+
+[[datasets.variables]]
+name = "chldidel"
+type = "byte"
+format = "%8.0g"
+label = "What do you think is the ideal number of children for a family to have?"
+value_label = "CHLDIDEL"
+
+[[datasets.variables]]
+name = "pillok"
+type = "byte"
+format = "%8.0g"
+label = "Do you strongly agree, agree, disagree, or strongly disagree that methods of bir"
+value_label = "PILLOK"
+
+[[datasets.variables]]
+name = "sexeduc"
+type = "byte"
+format = "%8.0g"
+label = "Would you be for or against sex education in the public schools?"
+value_label = "SEXEDUC"
+
+[[datasets.variables]]
+name = "premarsx"
+type = "byte"
+format = "%8.0g"
+label = "There's been a lot of discussion about the way morals and attitudes about sex ar"
+value_label = "PREMARSX"
+
+[[datasets.variables]]
+name = "teensex"
+type = "byte"
+format = "%8.0g"
+label = "What if they are in their early teens, say 14 to 16 years old? In that case, do "
+value_label = "TEENSEX"
+
+[[datasets.variables]]
+name = "xmarsex"
+type = "byte"
+format = "%8.0g"
+label = "What is your opinion about a married person having sexual relations with someone"
+value_label = "XMARSEX"
+
+[[datasets.variables]]
+name = "homosex"
+type = "byte"
+format = "%8.0g"
+label = "What about sexual relations between two adults of the same sex--do you think it "
+value_label = "HOMOSEX"
+
+[[datasets.variables]]
+name = "pornlaw"
+type = "byte"
+format = "%8.0g"
+label = "Which of these statements comes closest to your feelings about pornography laws?"
+value_label = "PORNLAW"
+
+[[datasets.variables]]
+name = "xmovie"
+type = "byte"
+format = "%8.0g"
+label = "Have you seen an X-rated movie in the last year?"
+value_label = "XMOVIE"
+
+[[datasets.variables]]
+name = "spanking"
+type = "byte"
+format = "%8.0g"
+label = "Do you strongly agree, agree, disagree, or strongly disagree that it is sometime"
+value_label = "SPANKING"
+
+[[datasets.variables]]
+name = "LETDIE1"
+type = "byte"
+format = "%8.0g"
+label = "When a person has a disease that cannot be cured, do you think doctors should be"
+value_label = "LETDIE1"
+
+[[datasets.variables]]
+name = "SUICIDE4"
+type = "byte"
+format = "%8.0g"
+label = "(Do you think a person has the right to end his or her own life if this person.."
+value_label = "SUICIDE4"
+
+[[datasets.variables]]
+name = "polhitok"
+type = "byte"
+format = "%8.0g"
+label = "Are there any situations you can imagine in which you would approve of a policem"
+value_label = "POLHITOK"
+
+[[datasets.variables]]
+name = "polabuse"
+type = "byte"
+format = "%8.0g"
+label = "(Would you approve of a policeman striking a citizen who...) Had said vulgar and"
+value_label = "POLABUSE"
+
+[[datasets.variables]]
+name = "polmurdr"
+type = "byte"
+format = "%8.0g"
+label = "(Would you approve of a policeman striking a citizen who...) Was being questione"
+value_label = "POLMURDR"
+
+[[datasets.variables]]
+name = "polescap"
+type = "byte"
+format = "%8.0g"
+label = "(Would you approve of a policeman striking a citizen who...) Was attempting to e"
+value_label = "POLESCAP"
+
+[[datasets.variables]]
+name = "polattak"
+type = "byte"
+format = "%8.0g"
+label = "(Would you approve of a policeman striking a citizen who...) Was attacking the p"
+value_label = "POLATTAK"
+
+[[datasets.variables]]
+name = "fear"
+type = "byte"
+format = "%8.0g"
+label = "Is there any area right around here--that is, within a mile--where you would be "
+value_label = "FEAR"
+
+[[datasets.variables]]
+name = "owngun"
+type = "byte"
+format = "%8.0g"
+label = "Do you happen to have in your home (IF HOUSE: or garage) any guns or revolvers?"
+value_label = "OWNGUN"
+
+[[datasets.variables]]
+name = "pistol"
+type = "byte"
+format = "%8.0g"
+label = "Is it a pistol, shotgun, rifle, or what? CODE ALL THAT APPLY. [Coded if Pistol]"
+value_label = "PISTOL"
+
+[[datasets.variables]]
+name = "shotgun"
+type = "byte"
+format = "%8.0g"
+label = "IF YES: CODED IF SHOTGUN"
+value_label = "SHOTGUN"
+
+[[datasets.variables]]
+name = "rifle"
+type = "byte"
+format = "%8.0g"
+label = "IF OWNGUN YES: CODED IF RIFLE"
+value_label = "RIFLE"
+
+[[datasets.variables]]
+name = "rowngun"
+type = "byte"
+format = "%8.0g"
+label = "Do any of these guns personally belong to you?"
+value_label = "ROWNGUN"
+
+[[datasets.variables]]
+name = "hunt"
+type = "byte"
+format = "%8.0g"
+label = "And now a question on a different topic. [(Do you/Do you or does your spouse] go"
+value_label = "HUNT"
+
+[[datasets.variables]]
+name = "HUNT1"
+type = "byte"
+format = "%8.0g"
+label = "Do you (or does your [husband/wife/partner]) go hunting?"
+value_label = "HUNT1"
+
+[[datasets.variables]]
+name = "news"
+type = "byte"
+format = "%8.0g"
+label = "How often do you read the newspaper--every day, a few times a week, once a week,"
+value_label = "NEWS"
+
+[[datasets.variables]]
+name = "tvhours"
+type = "byte"
+format = "%8.0g"
+label = "On the average day, about how many hours do you personally watch television?"
+value_label = "TVHOURS"
+
+[[datasets.variables]]
+name = "form"
+type = "byte"
+format = "%8.0g"
+label = "FORM OF SPLIT QUESTIONNAIRE ASKED"
+value_label = "FORM"
+
+[[datasets.variables]]
+name = "fechld"
+type = "byte"
+format = "%8.0g"
+label = "(Please read the following statements and indicate whether you strongly agree, a"
+value_label = "FECHLD"
+
+[[datasets.variables]]
+name = "fepresch"
+type = "byte"
+format = "%8.0g"
+label = "(Please read the following statements and indicate whether you strongly agree, a"
+value_label = "FEPRESCH"
+
+[[datasets.variables]]
+name = "fefam"
+type = "byte"
+format = "%8.0g"
+label = "(Please read the following statements and indicate whether you strongly agree, a"
+value_label = "FEFAM"
+
+[[datasets.variables]]
+name = "RACDIF1"
+type = "byte"
+format = "%8.0g"
+label = "On the average (Negroes/Blacks/African-Americans) have worse jobs, income, and h"
+value_label = "RACDIF1"
+
+[[datasets.variables]]
+name = "RACDIF2"
+type = "byte"
+format = "%8.0g"
+label = "(On the average (Negroes/Blacks/African-Americans) have worse jobs, income, and "
+value_label = "RACDIF2"
+
+[[datasets.variables]]
+name = "RACDIF3"
+type = "byte"
+format = "%8.0g"
+label = "(On the average (Negroes/Blacks/African-Americans) have worse jobs, income, and "
+value_label = "RACDIF3"
+
+[[datasets.variables]]
+name = "RACDIF4"
+type = "byte"
+format = "%8.0g"
+label = "(On the average (Negroes/Blacks/African-Americans) have worse jobs, income, and "
+value_label = "RACDIF4"
+
+[[datasets.variables]]
+name = "helppoor"
+type = "byte"
+format = "%8.0g"
+label = "Next, here are issues that some people tell us are important. Some people think "
+value_label = "HELPPOOR"
+
+[[datasets.variables]]
+name = "helpnot"
+type = "byte"
+format = "%8.0g"
+label = "Some people think that the government in Washington is trying to do too many thi"
+value_label = "HELPNOT"
+
+[[datasets.variables]]
+name = "helpsick"
+type = "byte"
+format = "%8.0g"
+label = "In general, some people think that it is the responsibility of the government in"
+value_label = "HELPSICK"
+
+[[datasets.variables]]
+name = "helpblk"
+type = "byte"
+format = "%8.0g"
+label = "Some people think that Blacks have been discriminated against for so long that t"
+value_label = "HELPBLK"
+
+[[datasets.variables]]
+name = "god"
+type = "byte"
+format = "%8.0g"
+label = "Which of the statements comes closest to expressing what you believe about God"
+value_label = "GOD"
+
+[[datasets.variables]]
+name = "reborn"
+type = "byte"
+format = "%8.0g"
+label = "Would you say you have been born again or have had a born again experience -- th"
+value_label = "REBORN"
+
+[[datasets.variables]]
+name = "savesoul"
+type = "byte"
+format = "%8.0g"
+label = "Have you ever tried to encourage someone to believe in Jesus Christ or to accept"
+value_label = "SAVESOUL"
+
+[[datasets.variables]]
+name = "wlthwhts"
+type = "byte"
+format = "%8.0g"
+label = "Now I have some questions about different groups in our society. Here is a seven"
+value_label = "WLTHWHTS"
+
+[[datasets.variables]]
+name = "wlthblks"
+type = "byte"
+format = "%8.0g"
+label = "(Do people in this group tend to be rich or poor?) Blacks?"
+value_label = "WLTHBLKS"
+
+[[datasets.variables]]
+name = "workwhts"
+type = "byte"
+format = "%8.0g"
+label = "I'm going to show you a seven-point scale on which the characteristics of people"
+value_label = "WORKWHTS"
+
+[[datasets.variables]]
+name = "workblks"
+type = "byte"
+format = "%8.0g"
+label = "(Do people in this group tend to be hardworking or lazy?) Blacks?"
+value_label = "WORKBLKS"
+
+[[datasets.variables]]
+name = "intlwhts"
+type = "byte"
+format = "%8.0g"
+label = "I'm going to show you a seven-point scale on which the characteristics of people"
+value_label = "INTLWHTS"
+
+[[datasets.variables]]
+name = "intlblks"
+type = "byte"
+format = "%8.0g"
+label = "(Do people in these groups tend to be unintelligent or tend to be intelligent?) "
+value_label = "INTLBLKS"
+
+[[datasets.variables]]
+name = "intlhsps"
+type = "byte"
+format = "%8.0g"
+label = "(Do people in these groups tend to be unintelligent or tend to be intelligent?) "
+value_label = "INTLHSPS"
+
+[[datasets.variables]]
+name = "marblk"
+type = "byte"
+format = "%8.0g"
+label = "What about having a close relative marry a Black person?"
+value_label = "MARBLK"
+
+[[datasets.variables]]
+name = "marasian"
+type = "byte"
+format = "%8.0g"
+label = "How about having a close relative marry an Asian American person?"
+value_label = "MARASIAN"
+
+[[datasets.variables]]
+name = "marhisp"
+type = "byte"
+format = "%8.0g"
+label = "How about having a close relative marry a Hispanic or Latino person?"
+value_label = "MARHISP"
+
+[[datasets.variables]]
+name = "marwht"
+type = "byte"
+format = "%8.0g"
+label = "What about having a close relative marry a White person? Would you be very in fa"
+value_label = "MARWHT"
+
+[[datasets.variables]]
+name = "racwork"
+type = "byte"
+format = "%8.0g"
+label = "IF EMPLOYED: Are the people who work where you work all White, mostly White, abo"
+value_label = "RACWORK"
+
+[[datasets.variables]]
+name = "discaff"
+type = "byte"
+format = "%8.0g"
+label = "What do you think the chances are these days that a White person won't get a job"
+value_label = "DISCAFF"
+
+[[datasets.variables]]
+name = "fejobaff"
+type = "byte"
+format = "%8.0g"
+label = "Some people say that because of past discrimination, women should be given prefe"
+value_label = "FEJOBAFF"
+
+[[datasets.variables]]
+name = "discaffm"
+type = "byte"
+format = "%8.0g"
+label = "What do you think the chances are these days that a man won't get a job or promo"
+value_label = "DISCAFFM"
+
+[[datasets.variables]]
+name = "discaffw"
+type = "byte"
+format = "%8.0g"
+label = "What do you think the chances are these days that a woman won't get a job or pro"
+value_label = "DISCAFFW"
+
+[[datasets.variables]]
+name = "fehire"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read several statements. As I read each one, please tell me whe"
+value_label = "FEHIRE"
+
+[[datasets.variables]]
+name = "relpersn"
+type = "byte"
+format = "%8.0g"
+label = "To what extent do you consider yourself a religious person? Are you very religio"
+value_label = "RELPERSN"
+
+[[datasets.variables]]
+name = "sprtprsn"
+type = "byte"
+format = "%8.0g"
+label = "To what extent do you consider yourself a spiritual person? Are you very spiritu"
+value_label = "SPRTPRSN"
+
+[[datasets.variables]]
+name = "othlang"
+type = "byte"
+format = "%8.0g"
+label = "Can you speak a language other than English [Spanish]?"
+value_label = "OTHLANG"
+
+[[datasets.variables]]
+name = "spklang"
+type = "byte"
+format = "%8.0g"
+label = "How well do you speak that language? [IF SPEAKS TWO OR MORE, ASK ONLY OF THE MOS"
+value_label = "SPKLANG"
+
+[[datasets.variables]]
+name = "letinhsp"
+type = "byte"
+format = "%8.0g"
+label = "What about the number of immigrants from Latin America (that is, Spanish-speakin"
+value_label = "LETINHSP"
+
+[[datasets.variables]]
+name = "letinasn"
+type = "byte"
+format = "%8.0g"
+label = "What about the number of immigrants from Asia? (Should it be increased a lot, in"
+value_label = "LETINASN"
+
+[[datasets.variables]]
+name = "compuse"
+type = "byte"
+format = "%8.0g"
+label = "Do you personally ever use a computer at home, at work, or at some other locatio"
+value_label = "COMPUSE"
+
+[[datasets.variables]]
+name = "wwwhr"
+type = "int"
+format = "%8.0g"
+label = "Not counting e-mail, about how many minutes or hours per week do you use the Web"
+
+[[datasets.variables]]
+name = "wrktype"
+type = "byte"
+format = "%8.0g"
+label = "How would you describe your work arrangement in your main job?"
+value_label = "WRKTYPE"
+
+[[datasets.variables]]
+name = "yearsjob"
+type = "float"
+format = "%9.0g"
+label = "How long have you worked in your present job for your current employer?"
+
+[[datasets.variables]]
+name = "waypaid"
+type = "byte"
+format = "%8.0g"
+label = "In your main job, are you salaried, paid by the hour, or what?"
+value_label = "WAYPAID"
+
+[[datasets.variables]]
+name = "wrksched"
+type = "byte"
+format = "%8.0g"
+label = "Which of the following best describes your usual work schedule?"
+value_label = "WRKSCHED"
+
+[[datasets.variables]]
+name = "moredays"
+type = "byte"
+format = "%8.0g"
+label = "How many days per month do you work extra hours beyond your usual schedule?"
+value_label = "MOREDAYS"
+
+[[datasets.variables]]
+name = "mustwork"
+type = "byte"
+format = "%8.0g"
+label = "When you work extra hours on your main job, is it mandatory (required by your em"
+value_label = "MUSTWORK"
+
+[[datasets.variables]]
+name = "wrkhome"
+type = "byte"
+format = "%8.0g"
+label = "How often do you work at home as part of your job?"
+value_label = "WRKHOME"
+
+[[datasets.variables]]
+name = "whywkhme"
+type = "byte"
+format = "%8.0g"
+label = "When you work at home, is it part of your primary job at another location, are y"
+value_label = "WHYWKHME"
+
+[[datasets.variables]]
+name = "famwkoff"
+type = "byte"
+format = "%8.0g"
+label = "How hard is it to take time off during your work to take care of personal or fam"
+value_label = "FAMWKOFF"
+
+[[datasets.variables]]
+name = "wkvsfam"
+type = "byte"
+format = "%8.0g"
+label = "How often do the demands of your job interfere with your family life?"
+value_label = "WKVSFAM"
+
+[[datasets.variables]]
+name = "famvswk"
+type = "byte"
+format = "%8.0g"
+label = "How often do the demands of your family interfere with your work on the job?"
+value_label = "FAMVSWK"
+
+[[datasets.variables]]
+name = "hrsrelax"
+type = "byte"
+format = "%8.0g"
+label = "After an average work day, about how many hours do you have to relax or pursue a"
+
+[[datasets.variables]]
+name = "secondwk"
+type = "byte"
+format = "%8.0g"
+label = "Do you have any jobs besides your main job or do any other work for pay?"
+value_label = "SECONDWK"
+
+[[datasets.variables]]
+name = "learnnew"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "LEARNNEW"
+
+[[datasets.variables]]
+name = "workfast"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "WORKFAST"
+
+[[datasets.variables]]
+name = "workdiff"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "WORKDIFF"
+
+[[datasets.variables]]
+name = "overwork"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "OVERWORK"
+
+[[datasets.variables]]
+name = "knowwhat"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "KNOWWHAT"
+
+[[datasets.variables]]
+name = "myskills"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "MYSKILLS"
+
+[[datasets.variables]]
+name = "respect"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "RESPECT"
+
+[[datasets.variables]]
+name = "trustman"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "TRUSTMAN"
+
+[[datasets.variables]]
+name = "safetywk"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "SAFETYWK"
+
+[[datasets.variables]]
+name = "safefrst"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "SAFEFRST"
+
+[[datasets.variables]]
+name = "teamsafe"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "TEAMSAFE"
+
+[[datasets.variables]]
+name = "safehlth"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "SAFEHLTH"
+
+[[datasets.variables]]
+name = "proudemp"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "PROUDEMP"
+
+[[datasets.variables]]
+name = "prodctiv"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "PRODCTIV"
+
+[[datasets.variables]]
+name = "wksmooth"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "WKSMOOTH"
+
+[[datasets.variables]]
+name = "trdunion"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you a list of statements that might or might not describe "
+value_label = "TRDUNION"
+
+[[datasets.variables]]
+name = "partteam"
+type = "byte"
+format = "%8.0g"
+label = "In your job, do you normally work as part of a team, or do you work mostly on yo"
+value_label = "PARTTEAM"
+
+[[datasets.variables]]
+name = "wkdecide"
+type = "byte"
+format = "%8.0g"
+label = "In your job, how often do you take part with others in making decisions that aff"
+value_label = "WKDECIDE"
+
+[[datasets.variables]]
+name = "toofewwk"
+type = "byte"
+format = "%8.0g"
+label = "How often are there not enough people or staff to get all the work done?"
+value_label = "TOOFEWWK"
+
+[[datasets.variables]]
+name = "promteok"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you another list of statements about your main job. For ea"
+value_label = "PROMTEOK"
+
+[[datasets.variables]]
+name = "opdevel"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you another list of statements about your main job. For ea"
+value_label = "OPDEVEL"
+
+[[datasets.variables]]
+name = "hlpequip"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you another list of statements about your main job. For ea"
+value_label = "HLPEQUIP"
+
+[[datasets.variables]]
+name = "haveinfo"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you another list of statements about your main job. For ea"
+value_label = "HAVEINFO"
+
+[[datasets.variables]]
+name = "wkfreedm"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you another list of statements about your main job. For ea"
+value_label = "WKFREEDM"
+
+[[datasets.variables]]
+name = "fringeok"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you another list of statements about your main job. For ea"
+value_label = "FRINGEOK"
+
+[[datasets.variables]]
+name = "supcares"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you another list of statements about your main job. For ea"
+value_label = "SUPCARES"
+
+[[datasets.variables]]
+name = "condemnd"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you another list of statements about your main job. For ea"
+value_label = "CONDEMND"
+
+[[datasets.variables]]
+name = "promtefr"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you another list of statements about your main job. For ea"
+value_label = "PROMTEFR"
+
+[[datasets.variables]]
+name = "cowrkint"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you another list of statements about your main job. For ea"
+value_label = "COWRKINT"
+
+[[datasets.variables]]
+name = "jobsecok"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you another list of statements about your main job. For ea"
+value_label = "JOBSECOK"
+
+[[datasets.variables]]
+name = "suphelp"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you another list of statements about your main job. For ea"
+value_label = "SUPHELP"
+
+[[datasets.variables]]
+name = "wrktime"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you another list of statements about your main job. For ea"
+value_label = "WRKTIME"
+
+[[datasets.variables]]
+name = "cowrkhlp"
+type = "byte"
+format = "%8.0g"
+label = "Now I'm going to read you another list of statements about your main job. For ea"
+value_label = "COWRKHLP"
+
+[[datasets.variables]]
+name = "manvsemp"
+type = "byte"
+format = "%8.0g"
+label = "In general, how would you describe relations in your work place between manageme"
+value_label = "MANVSEMP"
+
+[[datasets.variables]]
+name = "hvylift"
+type = "byte"
+format = "%8.0g"
+label = "Does your job require you to do repeated lifting, pushing, pulling or bending?"
+value_label = "HVYLIFT"
+
+[[datasets.variables]]
+name = "handmove"
+type = "byte"
+format = "%8.0g"
+label = "Does your job regularly require you to perform repetitive or forceful hand movem"
+value_label = "HANDMOVE"
+
+[[datasets.variables]]
+name = "wkpraise"
+type = "byte"
+format = "%8.0g"
+label = "When you do your job well, are you likely to be praised by your supervisor or em"
+value_label = "WKPRAISE"
+
+[[datasets.variables]]
+name = "fairearn"
+type = "byte"
+format = "%8.0g"
+label = "How fair is what you earn on your job in comparison to others doing the same typ"
+value_label = "FAIREARN"
+
+[[datasets.variables]]
+name = "rincblls"
+type = "byte"
+format = "%8.0g"
+label = "Do you feel that the income from your job alone is enough to meet your family's "
+value_label = "RINCBLLS"
+
+[[datasets.variables]]
+name = "laidoff"
+type = "byte"
+format = "%8.0g"
+label = "Were you laid off your main job at any time in the last year?"
+value_label = "LAIDOFF"
+
+[[datasets.variables]]
+name = "JOBFIND1"
+type = "byte"
+format = "%8.0g"
+label = "How easy would it be for you to find a job with another employer with approximat"
+value_label = "JOBFIND1"
+
+[[datasets.variables]]
+name = "trynewjb"
+type = "byte"
+format = "%8.0g"
+label = "Taking everything into consideration, how likely is it you will make a genuine e"
+value_label = "TRYNEWJB"
+
+[[datasets.variables]]
+name = "wkageism"
+type = "byte"
+format = "%8.0g"
+label = "Do you feel in any way discriminated against on your job because of your age?"
+value_label = "WKAGEISM"
+
+[[datasets.variables]]
+name = "wkracism"
+type = "byte"
+format = "%8.0g"
+label = "Do you feel in any way discriminated against on your job because of your race or"
+value_label = "WKRACISM"
+
+[[datasets.variables]]
+name = "wksexism"
+type = "byte"
+format = "%8.0g"
+label = "Do you feel in any way discriminated against on your job because of your gender?"
+value_label = "WKSEXISM"
+
+[[datasets.variables]]
+name = "wkharsex"
+type = "byte"
+format = "%8.0g"
+label = "In the last 12 months, were you sexually harassed by anyone while you were on th"
+value_label = "WKHARSEX"
+
+[[datasets.variables]]
+name = "wkharoth"
+type = "byte"
+format = "%8.0g"
+label = "In the last 12 months, were you threatened or harassed in any other way by anyon"
+value_label = "WKHAROTH"
+
+[[datasets.variables]]
+name = "HEALTH1"
+type = "byte"
+format = "%8.0g"
+label = "Would you say that in general your health is excellent, very good, good, fair, o"
+value_label = "HEALTH1"
+
+[[datasets.variables]]
+name = "physhlth"
+type = "byte"
+format = "%8.0g"
+label = "Now thinking about your physical health, which includes physical illness and inj"
+
+[[datasets.variables]]
+name = "mntlhlth"
+type = "byte"
+format = "%8.0g"
+label = "Now thinking about your mental health, which includes stress, depression, and pr"
+
+[[datasets.variables]]
+name = "hlthdays"
+type = "byte"
+format = "%8.0g"
+label = "During the past 30 days, for about how many days did your poor physical or menta"
+
+[[datasets.variables]]
+name = "usedup"
+type = "byte"
+format = "%8.0g"
+label = "How often during the past month have you felt used up at the end of the day?"
+value_label = "USEDUP"
+
+[[datasets.variables]]
+name = "backpain"
+type = "byte"
+format = "%8.0g"
+label = "In the past 12 months, have you had back pain every day for a week or more?"
+value_label = "BACKPAIN"
+
+[[datasets.variables]]
+name = "painarms"
+type = "byte"
+format = "%8.0g"
+label = "In the past 12 months, have you had pain in the hands, wrists, arms, or shoulder"
+value_label = "PAINARMS"
+
+[[datasets.variables]]
+name = "hurtatwk"
+type = "byte"
+format = "%8.0g"
+label = "In the past 12 months, how many times have you been injured on the job?"
+value_label = "HURTATWK"
+
+[[datasets.variables]]
+name = "spvtrfair"
+type = "byte"
+format = "%8.0g"
+label = "(Now I'm going to read you another list of statements about your main job. For e"
+value_label = "SPVTRFAIR"
+
+[[datasets.variables]]
+name = "strredpg"
+type = "byte"
+format = "%8.0g"
+label = "Do you have access to stress management or stress reduction programs at your cur"
+value_label = "STRREDPG"
+
+[[datasets.variables]]
+name = "phyeffrt"
+type = "byte"
+format = "%8.0g"
+label = "Please rate the overall physical effort at the job you normally do."
+value_label = "PHYEFFRT"
+
+[[datasets.variables]]
+name = "slpprblm"
+type = "byte"
+format = "%8.0g"
+label = "During the past 12 months, how often have you had trouble going to sleep or stay"
+value_label = "SLPPRBLM"
+
+[[datasets.variables]]
+name = "SATJOB1"
+type = "byte"
+format = "%8.0g"
+label = "All in all, how satisfied would you say you are with your job?"
+value_label = "SATJOB1"
+
+[[datasets.variables]]
+name = "knowschd"
+type = "byte"
+format = "%8.0g"
+label = "How far in advance do you usually know what days and hours you will need to work"
+value_label = "KNOWSCHD"
+
+[[datasets.variables]]
+name = "usetech"
+type = "float"
+format = "%9.0g"
+label = "During a typical week, about what percentage of your total time at work would yo"
+
+[[datasets.variables]]
+name = "STRESS12"
+type = "byte"
+format = "%8.0g"
+label = "In the past 12 months, have you participated in any of these stress management o"
+value_label = "STRESS12"
+
+[[datasets.variables]]
+name = "hyperten"
+type = "byte"
+format = "%8.0g"
+label = "Now I would like to ask you some questions about general health conditions. Has "
+value_label = "HYPERTEN"
+
+[[datasets.variables]]
+name = "arthrtis"
+type = "byte"
+format = "%8.0g"
+label = "Now I would like to ask you some questions about general health conditions. Has "
+value_label = "ARTHRTIS"
+
+[[datasets.variables]]
+name = "diabetes"
+type = "byte"
+format = "%8.0g"
+label = "Now I would like to ask you some questions about general health conditions. Has "
+value_label = "DIABETES"
+
+[[datasets.variables]]
+name = "depress"
+type = "byte"
+format = "%8.0g"
+label = "Now I would like to ask you some questions about general health conditions. Has "
+value_label = "DEPRESS"
+
+[[datasets.variables]]
+name = "weight"
+type = "int"
+format = "%8.0g"
+label = "About how much do you weigh without shoes?"
+
+[[datasets.variables]]
+name = "height"
+type = "byte"
+format = "%8.0g"
+label = "About how tall are you without shoes?"
+
+[[datasets.variables]]
+name = "ntwkhard"
+type = "float"
+format = "%9.0g"
+label = "During the past week, about what percentage of time did you not work as hard as "
+
+[[datasets.variables]]
+name = "misswork"
+type = "byte"
+format = "%8.0g"
+label = "During the past 30 days, about how many days did you miss work due to your menta"
+
+[[datasets.variables]]
+name = "lifenow"
+type = "byte"
+format = "%8.0g"
+label = "If you were asked to rate your overall life from zero to 10, where 10 represents"
+value_label = "LIFENOW"
+
+[[datasets.variables]]
+name = "LIFEIN5"
+type = "byte"
+format = "%8.0g"
+label = "If you were asked to rate your overall life from zero to 10, where 10 represents"
+value_label = "LIFEIN5"
+
+[[datasets.variables]]
+name = "abmoral"
+type = "byte"
+format = "%8.0g"
+label = "Leaving aside whether or not you think abortion should be legal, are you morally"
+value_label = "ABMORAL"
+
+[[datasets.variables]]
+name = "ABHELP1"
+type = "byte"
+format = "%8.0g"
+label = "(If a close family member or friend decided to have an abortion, which of the fo"
+value_label = "ABHELP1"
+
+[[datasets.variables]]
+name = "ABHELP2"
+type = "byte"
+format = "%8.0g"
+label = "(If a close family member or friend decided to have an abortion, which of the fo"
+value_label = "ABHELP2"
+
+[[datasets.variables]]
+name = "ABHELP3"
+type = "byte"
+format = "%8.0g"
+label = "(If a close family member or friend decided to have an abortion, which of the fo"
+value_label = "ABHELP3"
+
+[[datasets.variables]]
+name = "ABHELP4"
+type = "byte"
+format = "%8.0g"
+label = "(If a close family member or friend decided to have an abortion, which of the fo"
+value_label = "ABHELP4"
+
+[[datasets.variables]]
+name = "WORKFOR1"
+type = "byte"
+format = "%8.0g"
+label = "Do you work for a for-profit company, a non-profit or not-for-profit organizatio"
+value_label = "WORKFOR1"
+
+[[datasets.variables]]
+name = "ownstock"
+type = "byte"
+format = "%8.0g"
+label = "Do you own any shares of stock in the company where you now work, either directl"
+value_label = "OWNSTOCK"
+
+[[datasets.variables]]
+name = "stockops"
+type = "byte"
+format = "%8.0g"
+label = "Do you currently hold any stock options in your company (vested or unvested)?"
+value_label = "STOCKOPS"
+
+[[datasets.variables]]
+name = "extrapay"
+type = "byte"
+format = "%8.0g"
+label = "In your job are you eligible for any type of performance-based pay, such as indi"
+value_label = "EXTRAPAY"
+
+[[datasets.variables]]
+name = "compperf"
+type = "byte"
+format = "%8.0g"
+label = "Does the size of these performance-based payments depend on... Company profits o"
+value_label = "COMPPERF"
+
+[[datasets.variables]]
+name = "deptperf"
+type = "byte"
+format = "%8.0g"
+label = "Does the size of these performance-based payments depend on... Workgroup or depa"
+value_label = "DEPTPERF"
+
+[[datasets.variables]]
+name = "indperf"
+type = "byte"
+format = "%8.0g"
+label = "Does the size of these performance-based payments depend on... Individual perfor"
+value_label = "INDPERF"
+
+[[datasets.variables]]
+name = "extrayr"
+type = "int"
+format = "%8.0g"
+label = "What was the most recent year in which you received these performance-based paym"
+
+[[datasets.variables]]
+name = "yearval"
+type = "byte"
+format = "%8.0g"
+label = "What was the approximate total dollar value of these various payments in that ye"
+
+[[datasets.variables]]
+name = "nextgen"
+type = "byte"
+format = "%8.0g"
+label = "I'm going to read to you some statements like those you might find in a newspape"
+value_label = "NEXTGEN"
+
+[[datasets.variables]]
+name = "toofast"
+type = "byte"
+format = "%8.0g"
+label = "I'm going to read to you some statements like those you might find in a newspape"
+value_label = "TOOFAST"
+
+[[datasets.variables]]
+name = "advfront"
+type = "byte"
+format = "%8.0g"
+label = "I'm going to read to you some statements like those you might find in a newspape"
+value_label = "ADVFRONT"
+
+[[datasets.variables]]
+name = "scientgo"
+type = "byte"
+format = "%8.0g"
+label = "Scientific researchers are dedicated people who work for the good of humanity. D"
+value_label = "SCIENTGO"
+
+[[datasets.variables]]
+name = "scienthe"
+type = "byte"
+format = "%8.0g"
+label = "Scientists are helping to solve challenging problems. Do you strongly agree, agr"
+value_label = "SCIENTHE"
+
+[[datasets.variables]]
+name = "scientbe"
+type = "byte"
+format = "%8.0g"
+label = "Most scientists want to work on things that will make life better for the averag"
+value_label = "SCIENTBE"
+
+[[datasets.variables]]
+name = "buyvalue"
+type = "byte"
+format = "%8.0g"
+label = "Approximately what percent of the company stock that you own today did you buy w"
+
+[[datasets.variables]]
+name = "compwage"
+type = "byte"
+format = "%8.0g"
+label = "Do you believe your fixed annual wages in calendar year 2021 were higher or lowe"
+value_label = "COMPWAGE"
+
+[[datasets.variables]]
+name = "empinput"
+type = "byte"
+format = "%8.0g"
+label = "Some companies have organized workplace decision-making in ways to get more empl"
+value_label = "EMPINPUT"
+
+[[datasets.variables]]
+name = "slfmangd"
+type = "byte"
+format = "%8.0g"
+label = "Are you currently involved in a self-managed team?"
+value_label = "SLFMANGD"
+
+[[datasets.variables]]
+name = "emptrain"
+type = "byte"
+format = "%8.0g"
+label = "In the last 12 months have you received any formal training from your current em"
+value_label = "EMPTRAIN"
+
+[[datasets.variables]]
+name = "wealth"
+type = "byte"
+format = "%8.0g"
+label = "Please estimate your total wealth."
+value_label = "WEALTH"
+
+[[datasets.variables]]
+name = "esop"
+type = "byte"
+format = "%8.0g"
+label = "Are you a member of an Employee Stock Ownership Plan, commonly called an ESOP?"
+value_label = "ESOP"
+
+[[datasets.variables]]
+name = "defpensn"
+type = "byte"
+format = "%8.0g"
+label = "Do you have a defined benefit pension plan at your company?"
+value_label = "DEFPENSN"
+
+[[datasets.variables]]
+name = "posslq"
+type = "byte"
+format = "%8.0g"
+label = "Which of these statements applies to you?"
+value_label = "POSSLQ"
+
+[[datasets.variables]]
+name = "posslqy"
+type = "byte"
+format = "%8.0g"
+label = "Which of these statements applies to you? CODE ONE ONLY."
+value_label = "POSSLQY"
+
+[[datasets.variables]]
+name = "marcohab"
+type = "byte"
+format = "%8.0g"
+label = "Cohabitation status"
+value_label = "MARCOHAB"
+
+[[datasets.variables]]
+name = "healthissp"
+type = "byte"
+format = "%8.0g"
+label = "In general, would you say your health is excellent, very good, good, fair, or po"
+value_label = "HEALTHISSP"
+
+[[datasets.variables]]
+name = "goodlife"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell me/Please indicate) whether you strongly agree, agree, neither agre"
+value_label = "GOODLIFE"
+
+[[datasets.variables]]
+name = "famsuffr"
+type = "byte"
+format = "%8.0g"
+label = "Do you agree or disagree... All in all, family life suffers when the woman has a"
+value_label = "FAMSUFFR"
+
+[[datasets.variables]]
+name = "homekid"
+type = "byte"
+format = "%8.0g"
+label = "Do you agree or disagree... A job is alright, but what most women really want is"
+value_label = "HOMEKID"
+
+[[datasets.variables]]
+name = "housewrk"
+type = "byte"
+format = "%8.0g"
+label = "Do you agree or disagree... Being a housewife is just as fulfilling as working f"
+value_label = "HOUSEWRK"
+
+[[datasets.variables]]
+name = "wrkbaby"
+type = "byte"
+format = "%8.0g"
+label = "Do you think that women should work outside the home full-time, part-time or not"
+value_label = "WRKBABY"
+
+[[datasets.variables]]
+name = "wrksch"
+type = "byte"
+format = "%8.0g"
+label = "Do you think that women should work outside the home full-time, part-time or not"
+value_label = "WRKSCH"
+
+[[datasets.variables]]
+name = "marlegit"
+type = "byte"
+format = "%8.0g"
+label = "Do you agree or disagree... People who want children ought to get married."
+value_label = "MARLEGIT"
+
+[[datasets.variables]]
+name = "marmakid"
+type = "byte"
+format = "%8.0g"
+label = "Do you agree or disagree...  A single mother can bring up her child as well as a"
+value_label = "MARMAKID"
+
+[[datasets.variables]]
+name = "marpakid"
+type = "byte"
+format = "%8.0g"
+label = "Do you agree or disagree...  A single father can bring up his child as well as a"
+value_label = "MARPAKID"
+
+[[datasets.variables]]
+name = "marhomo"
+type = "byte"
+format = "%8.0g"
+label = "(Do you agree or disagree?) Homosexual couples should have the right to marry on"
+value_label = "MARHOMO"
+
+[[datasets.variables]]
+name = "numkids"
+type = "byte"
+format = "%8.0g"
+label = "All in all, what do you think is the ideal number of children for a family to ha"
+
+[[datasets.variables]]
+name = "kidnofre"
+type = "byte"
+format = "%8.0g"
+label = "To what extent do you agree or disagree...? Having children interferes too much "
+value_label = "KIDNOFRE"
+
+[[datasets.variables]]
+name = "HUBBYWK1"
+type = "byte"
+format = "%8.0g"
+label = "And, do you agree or disagree... A man's job is to earn money; a woman's job is "
+value_label = "HUBBYWK1"
+
+[[datasets.variables]]
+name = "meovrwrk"
+type = "byte"
+format = "%8.0g"
+label = "And, do you agree or disagree... Family life often suffers because men concentra"
+value_label = "MEOVRWRK"
+
+[[datasets.variables]]
+name = "cohabok"
+type = "byte"
+format = "%8.0g"
+label = "Do you agree or disagree... It is alright for a couple to live together without "
+value_label = "COHABOK"
+
+[[datasets.variables]]
+name = "LAUNDRY1"
+type = "byte"
+format = "%8.0g"
+label = "In your household who does the following things...? Does the laundry?"
+value_label = "LAUNDRY1"
+
+[[datasets.variables]]
+name = "CARESIK1"
+type = "byte"
+format = "%8.0g"
+label = "In your household who does the following things...? Cares for sick family member"
+value_label = "CARESIK1"
+
+[[datasets.variables]]
+name = "SHOP1"
+type = "byte"
+format = "%8.0g"
+label = "In your household who does the following things...? Shops for groceries?"
+value_label = "SHOP1"
+
+[[datasets.variables]]
+name = "COOKING1"
+type = "byte"
+format = "%8.0g"
+label = "In your household who does the following things...? Prepares the meals?"
+value_label = "COOKING1"
+
+[[datasets.variables]]
+name = "rhhwork"
+type = "int"
+format = "%8.0g"
+label = "On average, how many hours a week do you personally spend on household work, not"
+
+[[datasets.variables]]
+name = "sphhwork"
+type = "int"
+format = "%8.0g"
+label = "And what about your spouse/partner? On average, how many hours a week does he/sh"
+
+[[datasets.variables]]
+name = "HAPPY7"
+type = "byte"
+format = "%8.0g"
+label = "If you were to consider your life in general, how happy or unhappy would you say"
+value_label = "HAPPY7"
+
+[[datasets.variables]]
+name = "ssfchild"
+type = "byte"
+format = "%8.0g"
+label = "To what extent do you agree or disagree with the following statements? A same se"
+value_label = "SSFCHILD"
+
+[[datasets.variables]]
+name = "ssmchild"
+type = "byte"
+format = "%8.0g"
+label = "To what extent do you agree or disagree with the following statements? A same se"
+value_label = "SSMCHILD"
+
+[[datasets.variables]]
+name = "kidsocst"
+type = "byte"
+format = "%8.0g"
+label = "To what extent do you agree or disagree with the following statements? Having ch"
+value_label = "KIDSOCST"
+
+[[datasets.variables]]
+name = "paidlv"
+type = "byte"
+format = "%8.0g"
+label = "Consider a couple who both work full-time and now have a new born child. One of "
+value_label = "PAIDLV"
+
+[[datasets.variables]]
+name = "paidlvdv"
+type = "byte"
+format = "%8.0g"
+label = "Still thinking about the same couple, if both are in a similar work situation an"
+value_label = "PAIDLVDV"
+
+[[datasets.variables]]
+name = "famwkbst"
+type = "byte"
+format = "%8.0g"
+label = "Consider a family with a child under school age. What, in your opinion, is the b"
+value_label = "FAMWKBST"
+
+[[datasets.variables]]
+name = "famwklst"
+type = "byte"
+format = "%8.0g"
+label = "And, in your opinion, which of these options would be the least desirable?"
+value_label = "FAMWKLST"
+
+[[datasets.variables]]
+name = "careprov"
+type = "byte"
+format = "%8.0g"
+label = "People have different views on childcare for children under school age. Who do y"
+value_label = "CAREPROV"
+
+[[datasets.variables]]
+name = "carecost"
+type = "byte"
+format = "%8.0g"
+label = "Who do you think should primarily cover the costs of childcare for children unde"
+value_label = "CARECOST"
+
+[[datasets.variables]]
+name = "eldhelp"
+type = "byte"
+format = "%8.0g"
+label = "Thinking about elderly people who need some help in their everyday lives, such a"
+value_label = "ELDHELP"
+
+[[datasets.variables]]
+name = "eldcost"
+type = "byte"
+format = "%8.0g"
+label = "And who do you think should primarily cover the costs of this help to these elde"
+value_label = "ELDCOST"
+
+[[datasets.variables]]
+name = "HHCLEAN1"
+type = "byte"
+format = "%8.0g"
+label = "In your household who does the following things...? Is it always you, usually yo"
+value_label = "HHCLEAN1"
+
+[[datasets.variables]]
+name = "TIREDHM1"
+type = "byte"
+format = "%8.0g"
+label = "How often has each of the following happened to you during the past three months"
+value_label = "TIREDHM1"
+
+[[datasets.variables]]
+name = "JOBVSFA1"
+type = "byte"
+format = "%8.0g"
+label = "How often has each of the following happened to you during the past three months"
+value_label = "JOBVSFA1"
+
+[[datasets.variables]]
+name = "TIREDWK1"
+type = "byte"
+format = "%8.0g"
+label = "How often has each of the following happened to you during the past three months"
+value_label = "TIREDWK1"
+
+[[datasets.variables]]
+name = "FAMVSWK1"
+type = "byte"
+format = "%8.0g"
+label = "How often has each of the following happened to you during the past three months"
+value_label = "FAMVSWK1"
+
+[[datasets.variables]]
+name = "rfamlook"
+type = "int"
+format = "%8.0g"
+label = "On average, how many hours a week do you spend looking after family members (e.g"
+
+[[datasets.variables]]
+name = "spfalook"
+type = "int"
+format = "%8.0g"
+label = "And on average, how many hours a week does he/she spend looking after family mem"
+
+[[datasets.variables]]
+name = "stress"
+type = "byte"
+format = "%8.0g"
+label = "How often do you find your work stressful?"
+value_label = "STRESS"
+
+[[datasets.variables]]
+name = "supervis"
+type = "byte"
+format = "%8.0g"
+label = "In your main job, do you supervise or are you directly responsible for the work "
+value_label = "SUPERVIS"
+
+[[datasets.variables]]
+name = "hapunhap"
+type = "byte"
+format = "%8.0g"
+label = "If you were to consider your life in general these days, how happy or unhappy wo"
+value_label = "HAPUNHAP"
+
+[[datasets.variables]]
+name = "immcrime"
+type = "byte"
+format = "%8.0g"
+label = "There are different opinions about immigrants from other countries living in Ame"
+value_label = "IMMCRIME"
+
+[[datasets.variables]]
+name = "immjobs"
+type = "byte"
+format = "%8.0g"
+label = "There are different opinions about immigrants from other countries living in Ame"
+value_label = "IMMJOBS"
+
+[[datasets.variables]]
+name = "LETIN1A"
+type = "byte"
+format = "%8.0g"
+label = "Do you think the number of immigrants to America nowadays should be..."
+value_label = "LETIN1A"
+
+[[datasets.variables]]
+name = "partners"
+type = "byte"
+format = "%8.0g"
+label = "How many sex partners have you had in the last 12 months?"
+value_label = "PARTNERS"
+
+[[datasets.variables]]
+name = "matesex"
+type = "byte"
+format = "%8.0g"
+label = "Was one of the partners your husband or wife or regular sex partner?"
+value_label = "MATESEX"
+
+[[datasets.variables]]
+name = "frndsex"
+type = "byte"
+format = "%8.0g"
+label = "If you had other partners, does this describe any of them? Close personal friend"
+value_label = "FRNDSEX"
+
+[[datasets.variables]]
+name = "acqntsex"
+type = "byte"
+format = "%8.0g"
+label = "If you had other partners, does this describe any of them? Neighbor, co-worker, "
+value_label = "ACQNTSEX"
+
+[[datasets.variables]]
+name = "pikupsex"
+type = "byte"
+format = "%8.0g"
+label = "If you had other partners, does this describe any of them? Casual date or pick-u"
+value_label = "PIKUPSEX"
+
+[[datasets.variables]]
+name = "paidsex"
+type = "byte"
+format = "%8.0g"
+label = "If you had other partners, does this describe any of them? Person you paid or pa"
+value_label = "PAIDSEX"
+
+[[datasets.variables]]
+name = "othersex"
+type = "byte"
+format = "%8.0g"
+label = "If you had other partners, does this describe any of them? Other"
+value_label = "OTHERSEX"
+
+[[datasets.variables]]
+name = "sexsex"
+type = "byte"
+format = "%8.0g"
+label = "Have your sex partners in the last 12 months been..."
+value_label = "SEXSEX"
+
+[[datasets.variables]]
+name = "sexfreq"
+type = "byte"
+format = "%8.0g"
+label = "About how often did you have sex during the past 12 months?"
+value_label = "SEXFREQ"
+
+[[datasets.variables]]
+name = "numwomen"
+type = "int"
+format = "%8.0g"
+label = "Now thinking about the time since your 18th birthday, (including the recent past"
+
+[[datasets.variables]]
+name = "nummen"
+type = "int"
+format = "%8.0g"
+label = "Now thinking about the time since your 18th birthday (including the past 12 mont"
+
+[[datasets.variables]]
+name = "PARTNRS5"
+type = "byte"
+format = "%8.0g"
+label = "Now thinking about the past five years--the time since February/March 2015, and "
+value_label = "PARTNRS5"
+
+[[datasets.variables]]
+name = "SEXSEX5"
+type = "byte"
+format = "%8.0g"
+label = "(Now thinking about the past five years--the time since February/March 2015, and"
+value_label = "SEXSEX5"
+
+[[datasets.variables]]
+name = "evpaidsx"
+type = "byte"
+format = "%8.0g"
+label = "Thinking about the time since your 18th birthday, have you ever had sex with a p"
+value_label = "EVPAIDSX"
+
+[[datasets.variables]]
+name = "evstray"
+type = "byte"
+format = "%8.0g"
+label = "Have you ever had sex with someone other than your husband or wife while you wer"
+value_label = "EVSTRAY"
+
+[[datasets.variables]]
+name = "condom"
+type = "byte"
+format = "%8.0g"
+label = "The last time you had sex, was a condom used? By 'sex' we mean vaginal, oral or "
+value_label = "CONDOM"
+
+[[datasets.variables]]
+name = "relatsex"
+type = "byte"
+format = "%8.0g"
+label = "The last time you had sex, was it with someone you were in an on-going relations"
+value_label = "RELATSEX"
+
+[[datasets.variables]]
+name = "evidu"
+type = "byte"
+format = "%8.0g"
+label = "Have you ever, even once, taken any drugs by injection with a needle (like heroi"
+value_label = "EVIDU"
+
+[[datasets.variables]]
+name = "IDU30"
+type = "byte"
+format = "%8.0g"
+label = "How long has it been since you last used a needle to inject drugs?"
+value_label = "IDU30"
+
+[[datasets.variables]]
+name = "evcrack"
+type = "byte"
+format = "%8.0g"
+label = "Have you ever, even once, used 'crack' cocaine in chunk or rock form?"
+value_label = "EVCRACK"
+
+[[datasets.variables]]
+name = "CRACK30"
+type = "byte"
+format = "%8.0g"
+label = "How long has it been since you last used 'crack' cocaine in chunk or rock form?"
+value_label = "CRACK30"
+
+[[datasets.variables]]
+name = "hivtest"
+type = "byte"
+format = "%8.0g"
+label = "Have you ever been tested for HIV? Do not count tests you may have had as part o"
+value_label = "HIVTEST"
+
+[[datasets.variables]]
+name = "HIVTEST1"
+type = "long"
+format = "%12.0g"
+label = "Not including blood donations, in what month and year was your last HIV test?"
+value_label = "HIVTEST1"
+
+[[datasets.variables]]
+name = "HIVTEST2"
+type = "byte"
+format = "%8.0g"
+label = "Where did you have your last HIV test - at a private doctor or HMO office, at a "
+value_label = "HIVTEST2"
+
+[[datasets.variables]]
+name = "sexornt"
+type = "byte"
+format = "%8.0g"
+label = "Which of the following best describes you?"
+value_label = "SEXORNT"
+
+[[datasets.variables]]
+name = "realinc"
+type = "double"
+format = "%12.0g"
+label = "Family income in 1972-2006 surveys in constant dollars (base=1986)"
+
+[[datasets.variables]]
+name = "realrinc"
+type = "double"
+format = "%12.0g"
+label = "Respondent's income on 1972-2006 surveys in constant dollars (base=1986)"
+
+[[datasets.variables]]
+name = "coninc"
+type = "double"
+format = "%12.0g"
+label = "Inflation-adjusted family income"
+
+[[datasets.variables]]
+name = "conrinc"
+type = "double"
+format = "%12.0g"
+label = "Inflation-adjusted personal income"
+
+[[datasets.variables]]
+name = "ethnic"
+type = "int"
+format = "%8.0g"
+label = "(From what countries or part of the world did your ancestors come?) IF MORE THAN"
+value_label = "ETHNIC"
+
+[[datasets.variables]]
+name = "ETH1"
+type = "byte"
+format = "%8.0g"
+label = "(From what countries or part of the world did your ancestors come?) FIRST ETHNIC"
+value_label = "ETH1"
+
+[[datasets.variables]]
+name = "ETH2"
+type = "byte"
+format = "%8.0g"
+label = "(From what countries or part of the world did your ancestors come?) SECOND ETHNI"
+value_label = "ETH2"
+
+[[datasets.variables]]
+name = "ETH3"
+type = "byte"
+format = "%8.0g"
+label = "(From what countries or part of the world did your ancestors come?) THIRD ETHNIC"
+value_label = "ETH3"
+
+[[datasets.variables]]
+name = "hispanic"
+type = "byte"
+format = "%8.0g"
+label = "Are you Spanish, Hispanic, or Latino/Latina? IF YES: Which group are you from?"
+value_label = "HISPANIC"
+
+[[datasets.variables]]
+name = "RACECEN1"
+type = "byte"
+format = "%8.0g"
+label = "(What is your race? Indicate one or more races that you consider yourself to be."
+value_label = "RACECEN1"
+
+[[datasets.variables]]
+name = "RACECEN2"
+type = "byte"
+format = "%8.0g"
+label = "(What is your race? Indicate one or more races that you consider yourself to be."
+value_label = "RACECEN2"
+
+[[datasets.variables]]
+name = "RACECEN3"
+type = "byte"
+format = "%8.0g"
+label = "(What is your race? Indicate one or more races that you consider yourself to be."
+value_label = "RACECEN3"
+
+[[datasets.variables]]
+name = "uscitzn"
+type = "byte"
+format = "%8.0g"
+label = "Now we would like to ask you about U.S. citizenship. Are you..."
+value_label = "USCITZN"
+
+[[datasets.variables]]
+name = "fucitzn"
+type = "byte"
+format = "%8.0g"
+label = "Are you..."
+value_label = "FUCITZN"
+
+[[datasets.variables]]
+name = "vetyears"
+type = "byte"
+format = "%8.0g"
+label = "Have you ever been on active duty for military training or service for two conse"
+value_label = "VETYEARS"
+
+[[datasets.variables]]
+name = "dwelown"
+type = "byte"
+format = "%8.0g"
+label = "(Do you/does your family) own your (home/apartment), pay rent, or what?"
+value_label = "DWELOWN"
+
+[[datasets.variables]]
+name = "worda"
+type = "byte"
+format = "%8.0g"
+label = "We would like to know something about how people go about guessing words they do"
+value_label = "WORDA"
+
+[[datasets.variables]]
+name = "wordb"
+type = "byte"
+format = "%8.0g"
+label = "We would like to know something about how people go about guessing words they do"
+value_label = "WORDB"
+
+[[datasets.variables]]
+name = "wordc"
+type = "byte"
+format = "%8.0g"
+label = "We would like to know something about how people go about guessing words they do"
+value_label = "WORDC"
+
+[[datasets.variables]]
+name = "wordd"
+type = "byte"
+format = "%8.0g"
+label = "We would like to know something about how people go about guessing words they do"
+value_label = "WORDD"
+
+[[datasets.variables]]
+name = "worde"
+type = "byte"
+format = "%8.0g"
+label = "We would like to know something about how people go about guessing words they do"
+value_label = "WORDE"
+
+[[datasets.variables]]
+name = "wordf"
+type = "byte"
+format = "%8.0g"
+label = "We would like to know something about how people go about guessing words they do"
+value_label = "WORDF"
+
+[[datasets.variables]]
+name = "wordg"
+type = "byte"
+format = "%8.0g"
+label = "We would like to know something about how people go about guessing words they do"
+value_label = "WORDG"
+
+[[datasets.variables]]
+name = "wordh"
+type = "byte"
+format = "%8.0g"
+label = "We would like to know something about how people go about guessing words they do"
+value_label = "WORDH"
+
+[[datasets.variables]]
+name = "wordi"
+type = "byte"
+format = "%8.0g"
+label = "We would like to know something about how people go about guessing words they do"
+value_label = "WORDI"
+
+[[datasets.variables]]
+name = "wordj"
+type = "byte"
+format = "%8.0g"
+label = "We would like to know something about how people go about guessing words they do"
+value_label = "WORDJ"
+
+[[datasets.variables]]
+name = "wordsum"
+type = "byte"
+format = "%8.0g"
+label = "Total number of correct words"
+
+[[datasets.variables]]
+name = "dateintv"
+type = "int"
+format = "%8.0g"
+label = "Date of interview"
+
+[[datasets.variables]]
+name = "SEI10"
+type = "double"
+format = "%12.0g"
+label = "R's SOCIOECONOMIC INDEX (2010)"
+
+[[datasets.variables]]
+name = "SPSEI10"
+type = "double"
+format = "%12.0g"
+label = "R'S SPOUSE'S SOCIOECONOMIC INDEX (2010)"
+
+[[datasets.variables]]
+name = "COSEI10"
+type = "double"
+format = "%12.0g"
+label = "R'S PARTNER'S SOCIOECONOMIC INDEX (2010)"
+
+[[datasets.variables]]
+name = "COPRES10"
+type = "byte"
+format = "%8.0g"
+label = "PRESTIGE OF RESPONDENT'S PARTNER'S OCCUPATION"
+
+[[datasets.variables]]
+name = "cohort"
+type = "int"
+format = "%8.0g"
+label = "Birth cohort of respondent"
+
+[[datasets.variables]]
+name = "zodiac"
+type = "byte"
+format = "%8.0g"
+label = "Astrological sign of respondent"
+value_label = "ZODIAC"
+
+[[datasets.variables]]
+name = "mode"
+type = "byte"
+format = "%8.0g"
+label = "Interview done in-person, over the phone, a combination of in-person and over th"
+value_label = "MODE"
+
+[[datasets.variables]]
+name = "consent"
+type = "byte"
+format = "%8.0g"
+label = "PARTICIPATION/RECORDING CONSENT"
+value_label = "CONSENT"
+
+[[datasets.variables]]
+name = "adminconsent"
+type = "byte"
+format = "%8.0g"
+label = "May we try to link government records with your survey answers?"
+value_label = "ADMINCONSENT"
+
+[[datasets.variables]]
+name = "ballot"
+type = "byte"
+format = "%8.0g"
+label = "Ballot administered."
+value_label = "BALLOT"
+
+[[datasets.variables]]
+name = "formwt"
+type = "byte"
+format = "%8.0g"
+label = "Weight deal with experimental randomization"
+
+[[datasets.variables]]
+name = "sample"
+type = "byte"
+format = "%8.0g"
+label = "The GSS has employed various sampling procedures and frames. Appendix A gives fu"
+value_label = "SAMPLE"
+
+[[datasets.variables]]
+name = "oversamp"
+type = "byte"
+format = "%8.0g"
+label = "Weight for Black oversamples."
+value_label = "OVERSAMP"
+
+[[datasets.variables]]
+name = "spanself"
+type = "byte"
+format = "%8.0g"
+label = "If this survey had only been available in English, would you..."
+value_label = "SPANSELF"
+
+[[datasets.variables]]
+name = "vstrat"
+type = "int"
+format = "%8.0g"
+label = "Variance stratum"
+
+[[datasets.variables]]
+name = "vpsu"
+type = "byte"
+format = "%8.0g"
+label = "Variance primary sampling unit"
+
+[[datasets.variables]]
+name = "ETHWORLD1"
+type = "byte"
+format = "%8.0g"
+label = "From what part of the world did your ancestors come? Europe"
+value_label = "ETHWORLD1"
+
+[[datasets.variables]]
+name = "ETHWORLD2"
+type = "byte"
+format = "%8.0g"
+label = "From what part of the world did your ancestors come? Africa"
+value_label = "ETHWORLD2"
+
+[[datasets.variables]]
+name = "ETHWORLD3"
+type = "byte"
+format = "%8.0g"
+label = "From what part of the world did your ancestors come? Asia"
+value_label = "ETHWORLD3"
+
+[[datasets.variables]]
+name = "ETHWORLD4"
+type = "byte"
+format = "%8.0g"
+label = "From what part of the world did your ancestors come? Middle East"
+value_label = "ETHWORLD4"
+
+[[datasets.variables]]
+name = "ETHWORLD5"
+type = "byte"
+format = "%8.0g"
+label = "From what part of the world did your ancestors come? South America"
+value_label = "ETHWORLD5"
+
+[[datasets.variables]]
+name = "ETHWORLD6"
+type = "byte"
+format = "%8.0g"
+label = "From what part of the world did your ancestors come? Central America"
+value_label = "ETHWORLD6"
+
+[[datasets.variables]]
+name = "ETHWORLD7"
+type = "byte"
+format = "%8.0g"
+label = "From what part of the world did your ancestors come? North America"
+value_label = "ETHWORLD7"
+
+[[datasets.variables]]
+name = "ETHWORLD8"
+type = "byte"
+format = "%8.0g"
+label = "From what part of the world did your ancestors come? Caribbean"
+value_label = "ETHWORLD8"
+
+[[datasets.variables]]
+name = "ETHWORLD9"
+type = "byte"
+format = "%8.0g"
+label = "From what part of the world did your ancestors come? Oceana"
+value_label = "ETHWORLD9"
+
+[[datasets.variables]]
+name = "ETHREGION1"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Austria"
+value_label = "ETHREGION1"
+
+[[datasets.variables]]
+name = "ETHREGION2"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Belgium"
+value_label = "ETHREGION2"
+
+[[datasets.variables]]
+name = "ETHREGION3"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Czechoslovakia"
+value_label = "ETHREGION3"
+
+[[datasets.variables]]
+name = "ETHREGION4"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Denmark"
+value_label = "ETHREGION4"
+
+[[datasets.variables]]
+name = "ETHREGION5"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? England and Wales"
+value_label = "ETHREGION5"
+
+[[datasets.variables]]
+name = "ETHREGION6"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Finland"
+value_label = "ETHREGION6"
+
+[[datasets.variables]]
+name = "ETHREGION7"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? France"
+value_label = "ETHREGION7"
+
+[[datasets.variables]]
+name = "ETHREGION8"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Germany"
+value_label = "ETHREGION8"
+
+[[datasets.variables]]
+name = "ETHREGION9"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Greece"
+value_label = "ETHREGION9"
+
+[[datasets.variables]]
+name = "ETHREGION10"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Hungary"
+value_label = "ETHREGION10"
+
+[[datasets.variables]]
+name = "ETHREGION11"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Ireland"
+value_label = "ETHREGION11"
+
+[[datasets.variables]]
+name = "ETHREGION12"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Italy"
+value_label = "ETHREGION12"
+
+[[datasets.variables]]
+name = "ETHREGION13"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Lithuania"
+value_label = "ETHREGION13"
+
+[[datasets.variables]]
+name = "ETHREGION14"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Netherlands (Dutch/Holla"
+value_label = "ETHREGION14"
+
+[[datasets.variables]]
+name = "ETHREGION15"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Norway"
+value_label = "ETHREGION15"
+
+[[datasets.variables]]
+name = "ETHREGION16"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Poland"
+value_label = "ETHREGION16"
+
+[[datasets.variables]]
+name = "ETHREGION17"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Portugal"
+value_label = "ETHREGION17"
+
+[[datasets.variables]]
+name = "ETHREGION18"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Romania"
+value_label = "ETHREGION18"
+
+[[datasets.variables]]
+name = "ETHREGION19"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Russia (USSR)"
+value_label = "ETHREGION19"
+
+[[datasets.variables]]
+name = "ETHREGION20"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Scotland"
+value_label = "ETHREGION20"
+
+[[datasets.variables]]
+name = "ETHREGION21"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Spain"
+value_label = "ETHREGION21"
+
+[[datasets.variables]]
+name = "ETHREGION22"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Sweden"
+value_label = "ETHREGION22"
+
+[[datasets.variables]]
+name = "ETHREGION23"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Switzerland"
+value_label = "ETHREGION23"
+
+[[datasets.variables]]
+name = "ETHREGION24"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Turkey"
+value_label = "ETHREGION24"
+
+[[datasets.variables]]
+name = "ETHREGION25"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Yugoslavia"
+value_label = "ETHREGION25"
+
+[[datasets.variables]]
+name = "ETHREGION26"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Other (Europe)"
+value_label = "ETHREGION26"
+
+[[datasets.variables]]
+name = "ETHREGION27"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Algeria"
+value_label = "ETHREGION27"
+
+[[datasets.variables]]
+name = "ETHREGION28"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Democratic Republic of t"
+value_label = "ETHREGION28"
+
+[[datasets.variables]]
+name = "ETHREGION29"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Egypt"
+value_label = "ETHREGION29"
+
+[[datasets.variables]]
+name = "ETHREGION30"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Ethiopia"
+value_label = "ETHREGION30"
+
+[[datasets.variables]]
+name = "ETHREGION31"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Kenya"
+value_label = "ETHREGION31"
+
+[[datasets.variables]]
+name = "ETHREGION32"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Nigeria"
+value_label = "ETHREGION32"
+
+[[datasets.variables]]
+name = "ETHREGION33"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? South Africa"
+value_label = "ETHREGION33"
+
+[[datasets.variables]]
+name = "ETHREGION34"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Sudan"
+value_label = "ETHREGION34"
+
+[[datasets.variables]]
+name = "ETHREGION35"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Tanzania"
+value_label = "ETHREGION35"
+
+[[datasets.variables]]
+name = "ETHREGION36"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Uganda"
+value_label = "ETHREGION36"
+
+[[datasets.variables]]
+name = "ETHREGION37"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Other (Africa)"
+value_label = "ETHREGION37"
+
+[[datasets.variables]]
+name = "ETHREGION38"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Bangladesh"
+value_label = "ETHREGION38"
+
+[[datasets.variables]]
+name = "ETHREGION39"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? China"
+value_label = "ETHREGION39"
+
+[[datasets.variables]]
+name = "ETHREGION40"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? India"
+value_label = "ETHREGION40"
+
+[[datasets.variables]]
+name = "ETHREGION41"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Indonesia"
+value_label = "ETHREGION41"
+
+[[datasets.variables]]
+name = "ETHREGION42"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Japan"
+value_label = "ETHREGION42"
+
+[[datasets.variables]]
+name = "ETHREGION43"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Pakistan"
+value_label = "ETHREGION43"
+
+[[datasets.variables]]
+name = "ETHREGION44"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Philippines"
+value_label = "ETHREGION44"
+
+[[datasets.variables]]
+name = "ETHREGION45"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? South Korea"
+value_label = "ETHREGION45"
+
+[[datasets.variables]]
+name = "ETHREGION46"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Thailand"
+value_label = "ETHREGION46"
+
+[[datasets.variables]]
+name = "ETHREGION47"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Vietnam"
+value_label = "ETHREGION47"
+
+[[datasets.variables]]
+name = "ETHREGION48"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Other (Asia)"
+value_label = "ETHREGION48"
+
+[[datasets.variables]]
+name = "ETHREGION49"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Iran"
+value_label = "ETHREGION49"
+
+[[datasets.variables]]
+name = "ETHREGION50"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Iraq"
+value_label = "ETHREGION50"
+
+[[datasets.variables]]
+name = "ETHREGION51"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Israel"
+value_label = "ETHREGION51"
+
+[[datasets.variables]]
+name = "ETHREGION52"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Jordan"
+value_label = "ETHREGION52"
+
+[[datasets.variables]]
+name = "ETHREGION53"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Saudi Arabia"
+value_label = "ETHREGION53"
+
+[[datasets.variables]]
+name = "ETHREGION54"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Syria"
+value_label = "ETHREGION54"
+
+[[datasets.variables]]
+name = "ETHREGION55"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? United Arab Emirates"
+value_label = "ETHREGION55"
+
+[[datasets.variables]]
+name = "ETHREGION56"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Yemen"
+value_label = "ETHREGION56"
+
+[[datasets.variables]]
+name = "ETHREGION57"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Other (Middle East)"
+value_label = "ETHREGION57"
+
+[[datasets.variables]]
+name = "ETHREGION58"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Argentina"
+value_label = "ETHREGION58"
+
+[[datasets.variables]]
+name = "ETHREGION59"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Bolivia"
+value_label = "ETHREGION59"
+
+[[datasets.variables]]
+name = "ETHREGION60"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Brazil"
+value_label = "ETHREGION60"
+
+[[datasets.variables]]
+name = "ETHREGION61"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Chile"
+value_label = "ETHREGION61"
+
+[[datasets.variables]]
+name = "ETHREGION62"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Colombia"
+value_label = "ETHREGION62"
+
+[[datasets.variables]]
+name = "ETHREGION63"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Ecuador"
+value_label = "ETHREGION63"
+
+[[datasets.variables]]
+name = "ETHREGION64"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? French Guiana"
+value_label = "ETHREGION64"
+
+[[datasets.variables]]
+name = "ETHREGION65"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Guyana"
+value_label = "ETHREGION65"
+
+[[datasets.variables]]
+name = "ETHREGION66"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Paraguay"
+value_label = "ETHREGION66"
+
+[[datasets.variables]]
+name = "ETHREGION67"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Peru"
+value_label = "ETHREGION67"
+
+[[datasets.variables]]
+name = "ETHREGION68"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Suriname"
+value_label = "ETHREGION68"
+
+[[datasets.variables]]
+name = "ETHREGION69"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Uruguay"
+value_label = "ETHREGION69"
+
+[[datasets.variables]]
+name = "ETHREGION70"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Venezuela"
+value_label = "ETHREGION70"
+
+[[datasets.variables]]
+name = "ETHREGION71"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Other (South America)"
+value_label = "ETHREGION71"
+
+[[datasets.variables]]
+name = "ETHREGION72"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Belize"
+value_label = "ETHREGION72"
+
+[[datasets.variables]]
+name = "ETHREGION73"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Costa Rico"
+value_label = "ETHREGION73"
+
+[[datasets.variables]]
+name = "ETHREGION74"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? El Salvador"
+value_label = "ETHREGION74"
+
+[[datasets.variables]]
+name = "ETHREGION75"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Guatemala"
+value_label = "ETHREGION75"
+
+[[datasets.variables]]
+name = "ETHREGION76"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Honduras"
+value_label = "ETHREGION76"
+
+[[datasets.variables]]
+name = "ETHREGION77"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Mexico"
+value_label = "ETHREGION77"
+
+[[datasets.variables]]
+name = "ETHREGION78"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Nicaragua"
+value_label = "ETHREGION78"
+
+[[datasets.variables]]
+name = "ETHREGION79"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Panama"
+value_label = "ETHREGION79"
+
+[[datasets.variables]]
+name = "ETHREGION80"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Other (Central America)"
+value_label = "ETHREGION80"
+
+[[datasets.variables]]
+name = "ETHREGION81"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? American Indian"
+value_label = "ETHREGION81"
+
+[[datasets.variables]]
+name = "ETHREGION82"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Canada"
+value_label = "ETHREGION82"
+
+[[datasets.variables]]
+name = "ETHREGION83"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Canada (French)"
+value_label = "ETHREGION83"
+
+[[datasets.variables]]
+name = "ETHREGION84"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Puerto Rico"
+value_label = "ETHREGION84"
+
+[[datasets.variables]]
+name = "ETHREGION85"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Other (North America)"
+value_label = "ETHREGION85"
+
+[[datasets.variables]]
+name = "ETHREGION86"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Cuba"
+value_label = "ETHREGION86"
+
+[[datasets.variables]]
+name = "ETHREGION87"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Haiti"
+value_label = "ETHREGION87"
+
+[[datasets.variables]]
+name = "ETHREGION88"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Dominican Republic"
+value_label = "ETHREGION88"
+
+[[datasets.variables]]
+name = "ETHREGION89"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Jamaica"
+value_label = "ETHREGION89"
+
+[[datasets.variables]]
+name = "ETHREGION90"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Other (Caribbean)"
+value_label = "ETHREGION90"
+
+[[datasets.variables]]
+name = "ETHREGION91"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Australia"
+value_label = "ETHREGION91"
+
+[[datasets.variables]]
+name = "ETHREGION92"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Papua New Guinea"
+value_label = "ETHREGION92"
+
+[[datasets.variables]]
+name = "ETHREGION93"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? New Zealand"
+value_label = "ETHREGION93"
+
+[[datasets.variables]]
+name = "ETHREGION94"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Samoa"
+value_label = "ETHREGION94"
+
+[[datasets.variables]]
+name = "ETHREGION96"
+type = "byte"
+format = "%8.0g"
+label = "From what country or countries did your ancestors come? Other (Oceania)"
+value_label = "ETHREGION96"
+
+[[datasets.variables]]
+name = "spkathy"
+type = "byte"
+format = "%8.0g"
+label = "(There are always some people whose ideas are considered bad or dangerous by oth"
+value_label = "SPKATHY"
+
+[[datasets.variables]]
+name = "libathy"
+type = "byte"
+format = "%8.0g"
+label = "(There are always some people whose ideas are considered bad or dangerous by oth"
+value_label = "LIBATHY"
+
+[[datasets.variables]]
+name = "spkracy"
+type = "byte"
+format = "%8.0g"
+label = "Or consider a person who believes that Blacks are genetically inferior... If suc"
+value_label = "SPKRACY"
+
+[[datasets.variables]]
+name = "libracy"
+type = "byte"
+format = "%8.0g"
+label = "(Or consider a person who believes that Blacks are genetically inferior...) If s"
+value_label = "LIBRACY"
+
+[[datasets.variables]]
+name = "spkcomy"
+type = "byte"
+format = "%8.0g"
+label = "Now, we would like to ask you some questions about a self-identified Communist. "
+value_label = "SPKCOMY"
+
+[[datasets.variables]]
+name = "colcomy"
+type = "byte"
+format = "%8.0g"
+label = "(Now, we would like to ask you some questions about a self-identified Communist."
+value_label = "COLCOMY"
+
+[[datasets.variables]]
+name = "libcomy"
+type = "byte"
+format = "%8.0g"
+label = "(Now, we would like to ask you some questions about a self-identified Communist."
+value_label = "LIBCOMY"
+
+[[datasets.variables]]
+name = "spkmslmy"
+type = "byte"
+format = "%8.0g"
+label = "Now consider an Islamic religious leader who preaches hatred of the United State"
+value_label = "SPKMSLMY"
+
+[[datasets.variables]]
+name = "libmslmy"
+type = "byte"
+format = "%8.0g"
+label = "(Now consider a Islamic religious leader who preaches hatred of the United State"
+value_label = "LIBMSLMY"
+
+[[datasets.variables]]
+name = "RACEACS1"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? White"
+value_label = "RACEACS1"
+
+[[datasets.variables]]
+name = "RACEACS2"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? Black or African American"
+value_label = "RACEACS2"
+
+[[datasets.variables]]
+name = "RACEACS3"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? American Indian or Alaskan Native"
+value_label = "RACEACS3"
+
+[[datasets.variables]]
+name = "RACEACS4"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? Asian Indian"
+value_label = "RACEACS4"
+
+[[datasets.variables]]
+name = "RACEACS5"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? Chinese"
+value_label = "RACEACS5"
+
+[[datasets.variables]]
+name = "RACEACS6"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? Filipino"
+value_label = "RACEACS6"
+
+[[datasets.variables]]
+name = "RACEACS7"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? Japanese"
+value_label = "RACEACS7"
+
+[[datasets.variables]]
+name = "RACEACS8"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? Korean"
+value_label = "RACEACS8"
+
+[[datasets.variables]]
+name = "RACEACS9"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? Vietnamese"
+value_label = "RACEACS9"
+
+[[datasets.variables]]
+name = "RACEACS10"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? Other Asian"
+value_label = "RACEACS10"
+
+[[datasets.variables]]
+name = "RACEACS11"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? Native Hawaiian"
+value_label = "RACEACS11"
+
+[[datasets.variables]]
+name = "RACEACS12"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? Guamanian or Chamorro"
+value_label = "RACEACS12"
+
+[[datasets.variables]]
+name = "RACEACS13"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? Samoan"
+value_label = "RACEACS13"
+
+[[datasets.variables]]
+name = "RACEACS14"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? Other Pacific Islander"
+value_label = "RACEACS14"
+
+[[datasets.variables]]
+name = "RACEACS15"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? Some other race"
+value_label = "RACEACS15"
+
+[[datasets.variables]]
+name = "RACEACS16"
+type = "byte"
+format = "%8.0g"
+label = "What is your race? Hispanic"
+value_label = "RACEACS16"
+
+[[datasets.variables]]
+name = "abdefectg"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell me whether or not you think it should be possible for a pregnant wo"
+value_label = "ABDEFECTG"
+
+[[datasets.variables]]
+name = "abnomoreg"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell me whether or not you think it should be possible for a pregnant wo"
+value_label = "ABNOMOREG"
+
+[[datasets.variables]]
+name = "abhlthg"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell me whether or not you think it should be possible for a pregnant wo"
+value_label = "ABHLTHG"
+
+[[datasets.variables]]
+name = "abpoorg"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell me whether or not you think it should be possible for a pregnant wo"
+value_label = "ABPOORG"
+
+[[datasets.variables]]
+name = "abrapeg"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell me whether or not you think it should be possible for a pregnant wo"
+value_label = "ABRAPEG"
+
+[[datasets.variables]]
+name = "absingleg"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell me whether or not you think it should be possible for a pregnant wo"
+value_label = "ABSINGLEG"
+
+[[datasets.variables]]
+name = "SUICIDE1G"
+type = "byte"
+format = "%8.0g"
+label = "(Do you think a person has the right to end his or her own life if this person.."
+value_label = "SUICIDE1G"
+
+[[datasets.variables]]
+name = "SUICIDE2G"
+type = "byte"
+format = "%8.0g"
+label = "(Do you think a person has the right to end his or her own life if this person.."
+value_label = "SUICIDE2G"
+
+[[datasets.variables]]
+name = "SUICIDE3G"
+type = "byte"
+format = "%8.0g"
+label = "(Do you think a person has the right to end his or her own life if this person.."
+value_label = "SUICIDE3G"
+
+[[datasets.variables]]
+name = "SUICIDE4G"
+type = "byte"
+format = "%8.0g"
+label = "(Do you think a person has the right to end his or her own life if this person.."
+value_label = "SUICIDE4G"
+
+[[datasets.variables]]
+name = "SEXBIRTH1"
+type = "byte"
+format = "%8.0g"
+label = "Was your sex recorded as male or female at birth?"
+value_label = "SEXBIRTH1"
+
+[[datasets.variables]]
+name = "SEXNOW1"
+type = "byte"
+format = "%8.0g"
+label = "Do you describe yourself as male, female, or transgender?"
+value_label = "SEXNOW1"
+
+[[datasets.variables]]
+name = "hivafraid"
+type = "byte"
+format = "%8.0g"
+label = "Please indicate how much you agree or disagree with each of the following commen"
+value_label = "HIVAFRAID"
+
+[[datasets.variables]]
+name = "hivimmrl"
+type = "byte"
+format = "%8.0g"
+label = "(Please indicate how much you agree or disagree with each of the following comme"
+value_label = "HIVIMMRL"
+
+[[datasets.variables]]
+name = "hivdscrm"
+type = "byte"
+format = "%8.0g"
+label = "(Please indicate how much you agree or disagree with each of the following comme"
+value_label = "HIVDSCRM"
+
+[[datasets.variables]]
+name = "ptnrornt"
+type = "byte"
+format = "%8.0g"
+label = "To the best of your knowledge, which of the following best describes how your mo"
+value_label = "PTNRORNT"
+
+[[datasets.variables]]
+name = "ptnrsxbrth"
+type = "byte"
+format = "%8.0g"
+label = "To the best of your knowledge, was your most recent sexual partner's sex recorde"
+value_label = "PTNRSXBRTH"
+
+[[datasets.variables]]
+name = "ptnrsxnow"
+type = "byte"
+format = "%8.0g"
+label = "To the best of your knowledge, does your most recent sexual partner describe the"
+value_label = "PTNRSXNOW"
+
+[[datasets.variables]]
+name = "conpharvacy"
+type = "byte"
+format = "%8.0g"
+label = "(I am going to name some institutions in this country. As far as the people runn"
+value_label = "CONPHARVACY"
+
+[[datasets.variables]]
+name = "confedvacy"
+type = "byte"
+format = "%8.0g"
+label = "(I am going to name some institutions in this country. As far as the people runn"
+value_label = "CONFEDVACY"
+
+[[datasets.variables]]
+name = "wtssps"
+type = "double"
+format = "%12.0g"
+label = "Person post-stratification weight"
+
+[[datasets.variables]]
+name = "wtssnrps"
+type = "double"
+format = "%12.0g"
+label = "Person post-stratification weight, nonrespondents adjusted"
+
+[[datasets.variables]]
+name = "uswaryv"
+type = "byte"
+format = "%8.0g"
+label = "Do you expect the United States to fight in another world war within the next te"
+value_label = "USWARYV"
+
+[[datasets.variables]]
+name = "prayerv"
+type = "byte"
+format = "%8.0g"
+label = "The United States Supreme Court has ruled that no state or local government may "
+value_label = "PRAYERV"
+
+[[datasets.variables]]
+name = "courtsv"
+type = "byte"
+format = "%8.0g"
+label = "In general, do you think the courts in your area deal too harshly or not harshly"
+value_label = "COURTSV"
+
+[[datasets.variables]]
+name = "discaffwv"
+type = "byte"
+format = "%8.0g"
+label = "What do you think the chances are these days that a woman won't get a job or pro"
+value_label = "DISCAFFWV"
+
+[[datasets.variables]]
+name = "getaheadv"
+type = "byte"
+format = "%8.0g"
+label = "Some people say that people get ahead by their own hard work; others say that lu"
+value_label = "GETAHEADV"
+
+[[datasets.variables]]
+name = "divlawv"
+type = "byte"
+format = "%8.0g"
+label = "Should divorce in this country be easier or more difficult to obtain than it is "
+value_label = "DIVLAWV"
+
+[[datasets.variables]]
+name = "helpfulv"
+type = "byte"
+format = "%8.0g"
+label = "Would you say that most of the time people try to be helpful, or that they are m"
+value_label = "HELPFULV"
+
+[[datasets.variables]]
+name = "fairv"
+type = "byte"
+format = "%8.0g"
+label = "Do you think most people would try to take advantage of you if they got a chance"
+value_label = "FAIRV"
+
+[[datasets.variables]]
+name = "trustv"
+type = "byte"
+format = "%8.0g"
+label = "Generally speaking, would you say that most people can be trusted or that you ca"
+value_label = "TRUSTV"
+
+[[datasets.variables]]
+name = "agedv"
+type = "byte"
+format = "%8.0g"
+label = "As you know, many older people share a home with their grown children. Do you th"
+value_label = "AGEDV"
+
+[[datasets.variables]]
+name = "grassv"
+type = "byte"
+format = "%8.0g"
+label = "Do you think the use of marijuana should be made legal or not?"
+value_label = "GRASSV"
+
+[[datasets.variables]]
+name = "biblev"
+type = "byte"
+format = "%8.0g"
+label = "Which of these statements comes closest to describing your feelings about the Bi"
+value_label = "BIBLEV"
+
+[[datasets.variables]]
+name = "postlifev"
+type = "byte"
+format = "%8.0g"
+label = "Do you believe there is a life after death?"
+value_label = "POSTLIFEV"
+
+[[datasets.variables]]
+name = "kidssolv"
+type = "byte"
+format = "%8.0g"
+label = "When your children are at the age you are now, do you think their standard of li"
+value_label = "KIDSSOLV"
+
+[[datasets.variables]]
+name = "uscitznv"
+type = "byte"
+format = "%8.0g"
+label = "Now we would like to ask you about U.S. citizenship. Are you..."
+value_label = "USCITZNV"
+
+[[datasets.variables]]
+name = "fucitznv"
+type = "byte"
+format = "%8.0g"
+label = "Are you..."
+value_label = "FUCITZNV"
+
+[[datasets.variables]]
+name = "fepolv"
+type = "byte"
+format = "%8.0g"
+label = "Tell me if you agree or disagree with this statement: Most men are better suited"
+value_label = "FEPOLV"
+
+[[datasets.variables]]
+name = "uswarynv"
+type = "byte"
+format = "%8.0g"
+label = "Do you expect the United States to fight in another world war within the next 10"
+value_label = "USWARYNV"
+
+[[datasets.variables]]
+name = "prayernv"
+type = "byte"
+format = "%8.0g"
+label = "The United States Supreme Court has ruled that no state or local government may "
+value_label = "PRAYERNV"
+
+[[datasets.variables]]
+name = "courtsnv"
+type = "byte"
+format = "%8.0g"
+label = "In general, do you think the courts in this area deal too harshly or not harshly"
+value_label = "COURTSNV"
+
+[[datasets.variables]]
+name = "discaffwnv"
+type = "byte"
+format = "%8.0g"
+label = "What do you think the chances are these days that a woman won't get a job or pro"
+value_label = "DISCAFFWNV"
+
+[[datasets.variables]]
+name = "racopennv"
+type = "byte"
+format = "%8.0g"
+label = "Suppose there is a community-wide vote on the general housing issue. There are t"
+value_label = "RACOPENNV"
+
+[[datasets.variables]]
+name = "getaheadnv"
+type = "byte"
+format = "%8.0g"
+label = "Some people say that people get ahead by their own hard work: others say that lu"
+value_label = "GETAHEADNV"
+
+[[datasets.variables]]
+name = "divlawnv"
+type = "byte"
+format = "%8.0g"
+label = "Should divorce in this country be easier or more obtain than it is now?"
+value_label = "DIVLAWNV"
+
+[[datasets.variables]]
+name = "helpfulnv"
+type = "byte"
+format = "%8.0g"
+label = "Would you say that most of the time people try to be helpful, or that they are m"
+value_label = "HELPFULNV"
+
+[[datasets.variables]]
+name = "fairnv"
+type = "byte"
+format = "%8.0g"
+label = "Do you think most people would try to take advantage of you if they got a chance"
+value_label = "FAIRNV"
+
+[[datasets.variables]]
+name = "trustnv"
+type = "byte"
+format = "%8.0g"
+label = "Generally speaking, would you say that most people can be trusted or that you ca"
+value_label = "TRUSTNV"
+
+[[datasets.variables]]
+name = "agednv"
+type = "byte"
+format = "%8.0g"
+label = "As you know, many older people share a home with their grown children. Do you th"
+value_label = "AGEDNV"
+
+[[datasets.variables]]
+name = "grassnv"
+type = "byte"
+format = "%8.0g"
+label = "Do you think the use of marijuana should be made legal or not?"
+value_label = "GRASSNV"
+
+[[datasets.variables]]
+name = "biblenv"
+type = "byte"
+format = "%8.0g"
+label = "Which of these statements comes closest to describing your feelings about the Bi"
+value_label = "BIBLENV"
+
+[[datasets.variables]]
+name = "postlifenv"
+type = "byte"
+format = "%8.0g"
+label = "Do you believe there is a life after death?"
+value_label = "POSTLIFENV"
+
+[[datasets.variables]]
+name = "kidssolnv"
+type = "byte"
+format = "%8.0g"
+label = "When your children are at the age you are now, do you think their standard of li"
+value_label = "KIDSSOLNV"
+
+[[datasets.variables]]
+name = "uscitznnv"
+type = "byte"
+format = "%8.0g"
+label = "Now we would like to ask you about U.S. citizenship. Are you..."
+value_label = "USCITZNNV"
+
+[[datasets.variables]]
+name = "fucitznnv"
+type = "byte"
+format = "%8.0g"
+label = "Are you..."
+value_label = "FUCITZNNV"
+
+[[datasets.variables]]
+name = "fepolnv"
+type = "byte"
+format = "%8.0g"
+label = "Tell me if you agree or disagree with this statement: Most men are better suited"
+value_label = "FEPOLNV"
+
+[[datasets.variables]]
+name = "abanyg"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell me whether or not you think it should be possible for a pregnant wo"
+value_label = "ABANYG"
+
+[[datasets.variables]]
+name = "fileversion"
+type = "double"
+format = "%12.0g"
+label = "GSS data file version"
+
+[[datasets.variables]]
+name = "RACERANK1"
+type = "byte"
+format = "%8.0g"
+label = "If you had to choose, which of these races do you identify most with?"
+value_label = "RACERANK1"
+
+[[datasets.variables]]
+name = "RACERANK2"
+type = "byte"
+format = "%8.0g"
+label = "After [RACERANK1], which of these races do you identify most with?"
+value_label = "RACERANK2"
+
+[[datasets.variables]]
+name = "RACERANK3"
+type = "byte"
+format = "%8.0g"
+label = "After [RACERANK1] and [RACERANK2], which of these races do you identify most wit"
+value_label = "RACERANK3"
+
+[[datasets.variables]]
+name = "racopeny"
+type = "byte"
+format = "%8.0g"
+label = "Suppose there is a community-wide vote on the general housing issue. There are t"
+value_label = "RACOPENY"
+
+[[datasets.variables]]
+name = "adoptus"
+type = "byte"
+format = "%8.0g"
+label = "Do you think immigrants living in the U.S. should adopt U.S. culture, keep their"
+value_label = "ADOPTUS"
+
+[[datasets.variables]]
+name = "immfate"
+type = "byte"
+format = "%8.0g"
+label = "What should be done about immigrants who are currently living in the U.S. illega"
+value_label = "IMMFATE"
+
+[[datasets.variables]]
+name = "VOTE20"
+type = "byte"
+format = "%8.0g"
+label = "In 2020, you remember that Joe Biden ran for President on the Democratic ticket "
+value_label = "VOTE20"
+
+[[datasets.variables]]
+name = "PRES20"
+type = "byte"
+format = "%8.0g"
+label = "Did you vote for Joe Biden or Donald Trump?"
+value_label = "PRES20"
+
+[[datasets.variables]]
+name = "IF20WHO"
+type = "byte"
+format = "%8.0g"
+label = "Who would you have voted for, for President, if you had voted?"
+value_label = "IF20WHO"
+
+[[datasets.variables]]
+name = "wordk"
+type = "byte"
+format = "%8.0g"
+label = "We would like to know something about how people go about guessing words they do"
+value_label = "WORDK"
+
+[[datasets.variables]]
+name = "wordl"
+type = "byte"
+format = "%8.0g"
+label = "We would like to know something about how people go about guessing words they do"
+value_label = "WORDL"
+
+[[datasets.variables]]
+name = "wordn"
+type = "byte"
+format = "%8.0g"
+label = "We would like to know something about how people go about guessing words they do"
+value_label = "WORDN"
+
+[[datasets.variables]]
+name = "FECHLD2"
+type = "byte"
+format = "%8.0g"
+label = "To begin, we have some questions about women. To what extent do you agree or dis"
+value_label = "FECHLD2"
+
+[[datasets.variables]]
+name = "FEPRESCH2"
+type = "byte"
+format = "%8.0g"
+label = "(To what extent do you agree or disagree...?) A pre-school child is likely to su"
+value_label = "FEPRESCH2"
+
+[[datasets.variables]]
+name = "rspgndr"
+type = "byte"
+format = "%8.0g"
+label = "People have different opinions about how much responsibility women and men shoul"
+value_label = "RSPGNDR"
+
+[[datasets.variables]]
+name = "prntlk"
+type = "byte"
+format = "%8.0g"
+label = "People have different opinions about how well mothers and fathers are suited to "
+value_label = "PRNTLK"
+
+[[datasets.variables]]
+name = "prntfnce"
+type = "byte"
+format = "%8.0g"
+label = "Please consider a family with a father and a mother raising a child who is five "
+value_label = "PRNTFNCE"
+
+[[datasets.variables]]
+name = "prntcre"
+type = "byte"
+format = "%8.0g"
+label = "(In your opinion, which parent should do the following? Who should...) ...take c"
+value_label = "PRNTCRE"
+
+[[datasets.variables]]
+name = "prntply"
+type = "byte"
+format = "%8.0g"
+label = "(In your opinion, which parent should do the following? Who should...) ...play w"
+value_label = "PRNTPLY"
+
+[[datasets.variables]]
+name = "prntbhav"
+type = "byte"
+format = "%8.0g"
+label = "(In your opinion, which parent should do the following? Who should...) ...teach "
+value_label = "PRNTBHAV"
+
+[[datasets.variables]]
+name = "prntadvs"
+type = "byte"
+format = "%8.0g"
+label = "(In your opinion, which parent should do the following? Who should...) ...take t"
+value_label = "PRNTADVS"
+
+[[datasets.variables]]
+name = "prntmdl"
+type = "byte"
+format = "%8.0g"
+label = "(In your opinion, which parent should do the following? Who should...) ...try to"
+value_label = "PRNTMDL"
+
+[[datasets.variables]]
+name = "orginc"
+type = "byte"
+format = "%8.0g"
+label = "How do you and your spouse/partner organize the income that one or both of you r"
+value_label = "ORGINC"
+
+[[datasets.variables]]
+name = "PLAN1"
+type = "byte"
+format = "%8.0g"
+label = "(In your household who does the following things...?) Plans and organizes social"
+value_label = "PLAN1"
+
+[[datasets.variables]]
+name = "sharehhw"
+type = "byte"
+format = "%8.0g"
+label = "Which of the following best applies to the sharing of household work between you"
+value_label = "SHAREHHW"
+
+[[datasets.variables]]
+name = "clsrltv"
+type = "byte"
+format = "%8.0g"
+label = "People may have different perceptions about who they consider to be close relati"
+value_label = "CLSRLTV"
+
+[[datasets.variables]]
+name = "RSPRLTV1"
+type = "byte"
+format = "%8.0g"
+label = "People have different opinions about responsibilities towards relatives. Conside"
+value_label = "RSPRLTV1"
+
+[[datasets.variables]]
+name = "RSPRLTV2"
+type = "byte"
+format = "%8.0g"
+label = "Consider another couple living with their two children who has enough space in t"
+value_label = "RSPRLTV2"
+
+[[datasets.variables]]
+name = "eldfnce"
+type = "byte"
+format = "%8.0g"
+label = "Consider an elderly couple. One of their grandchildren is in need of temporary f"
+value_label = "ELDFNCE"
+
+[[datasets.variables]]
+name = "rlyrltv"
+type = "byte"
+format = "%8.0g"
+label = "People have different opinions about who you can rely on and who should be impor"
+value_label = "RLYRLTV"
+
+[[datasets.variables]]
+name = "frndfam"
+type = "byte"
+format = "%8.0g"
+label = "While some people think that close relatives should be the most important people"
+value_label = "FRNDFAM"
+
+[[datasets.variables]]
+name = "cabgndr"
+type = "byte"
+format = "%8.0g"
+label = "People may have different opinions about whether women or men are best suited to"
+value_label = "CABGNDR"
+
+[[datasets.variables]]
+name = "univgndr"
+type = "byte"
+format = "%8.0g"
+label = "(Please consider the following positions and select the options that come closes"
+value_label = "UNIVGNDR"
+
+[[datasets.variables]]
+name = "execgndr"
+type = "byte"
+format = "%8.0g"
+label = "(Please consider the following positions and select the options that come closes"
+value_label = "EXECGNDR"
+
+[[datasets.variables]]
+name = "endsmt"
+type = "byte"
+format = "%8.0g"
+label = "Thinking about your household's total income, including all the sources of incom"
+value_label = "ENDSMT"
+
+[[datasets.variables]]
+name = "yrfnce"
+type = "byte"
+format = "%8.0g"
+label = "Compared to 12 months ago, how do you think the financial situation of your hous"
+value_label = "YRFNCE"
+
+[[datasets.variables]]
+name = "nmbrkids"
+type = "byte"
+format = "%8.0g"
+label = "How many children have you ever had? Please include any biological, adoptive, fo"
+
+[[datasets.variables]]
+name = "conhlth"
+type = "byte"
+format = "%8.0g"
+label = "In general, how much confidence do you have in the health care system in the Uni"
+value_label = "CONHLTH"
+
+[[datasets.variables]]
+name = "hlthbtr"
+type = "byte"
+format = "%8.0g"
+label = "Is it fair or unfair that people with higher incomes can afford better health ca"
+value_label = "HLTHBTR"
+
+[[datasets.variables]]
+name = "hlthmore"
+type = "byte"
+format = "%8.0g"
+label = "How much do you agree or disagree with the following statements? People use heal"
+value_label = "HLTHMORE"
+
+[[datasets.variables]]
+name = "hlthgov"
+type = "byte"
+format = "%8.0g"
+label = "(How much do you agree or disagree with the following statements?) The governmen"
+value_label = "HLTHGOV"
+
+[[datasets.variables]]
+name = "hlthinf"
+type = "byte"
+format = "%8.0g"
+label = "(How much do you agree or disagree with the following statements?) In general, t"
+value_label = "HLTHINF"
+
+[[datasets.variables]]
+name = "hlthtax"
+type = "byte"
+format = "%8.0g"
+label = "How willing would you be to pay higher taxes to improve the level of health care"
+value_label = "HLTHTAX"
+
+[[datasets.variables]]
+name = "hlthctzn"
+type = "byte"
+format = "%8.0g"
+label = "How much do you agree or disagree with the following statements? People should h"
+value_label = "HLTHCTZN"
+
+[[datasets.variables]]
+name = "hlthdmg"
+type = "byte"
+format = "%8.0g"
+label = "(People should have access to publicly funded health care even if they...) Behav"
+value_label = "HLTHDMG"
+
+[[datasets.variables]]
+name = "HLTHACC1"
+type = "byte"
+format = "%8.0g"
+label = "In the United States, do you think it is easier or harder to get access to healt"
+value_label = "HLTHACC1"
+
+[[datasets.variables]]
+name = "HLTHACC2"
+type = "byte"
+format = "%8.0g"
+label = "In the United States, do you think it is easier or harder to get access to healt"
+value_label = "HLTHACC2"
+
+[[datasets.variables]]
+name = "HLTHACC3"
+type = "byte"
+format = "%8.0g"
+label = "In the United States, do you think it is easier or harder to get access to healt"
+value_label = "HLTHACC3"
+
+[[datasets.variables]]
+name = "HLTHACC4"
+type = "byte"
+format = "%8.0g"
+label = "In the United States, do you think it is easier or harder to get access to healt"
+value_label = "HLTHACC4"
+
+[[datasets.variables]]
+name = "hlthbeh"
+type = "byte"
+format = "%8.0g"
+label = "Severe health problems may have many causes. How much do you agree or disagree w"
+value_label = "HLTHBEH"
+
+[[datasets.variables]]
+name = "hlthenv"
+type = "byte"
+format = "%8.0g"
+label = "(People suffer from severe health problems...) Because of the environment they a"
+value_label = "HLTHENV"
+
+[[datasets.variables]]
+name = "hlthgene"
+type = "byte"
+format = "%8.0g"
+label = "(People suffer from severe health problems...) Because of their genes."
+value_label = "HLTHGENE"
+
+[[datasets.variables]]
+name = "hlthpoor"
+type = "byte"
+format = "%8.0g"
+label = "(People suffer from severe health problems...) Because they are poor."
+value_label = "HLTHPOOR"
+
+[[datasets.variables]]
+name = "altmed"
+type = "byte"
+format = "%8.0g"
+label = "How much do you agree or disagree with the following statement? Alternative medi"
+value_label = "ALTMED"
+
+[[datasets.variables]]
+name = "doctrst"
+type = "byte"
+format = "%8.0g"
+label = "How much do you agree or disagree with the following statements about doctors in"
+value_label = "DOCTRST"
+
+[[datasets.variables]]
+name = "docskls"
+type = "byte"
+format = "%8.0g"
+label = "(How much do you agree or disagree with the following statements about doctors i"
+value_label = "DOCSKLS"
+
+[[datasets.variables]]
+name = "docearn"
+type = "byte"
+format = "%8.0g"
+label = "(How much do you agree or disagree with the following statements about doctors i"
+value_label = "DOCEARN"
+
+[[datasets.variables]]
+name = "hlthweb"
+type = "byte"
+format = "%8.0g"
+label = "During the past 12 months, how often, if at all, did you use the internet on any"
+value_label = "HLTHWEB"
+
+[[datasets.variables]]
+name = "hlthwblif"
+type = "byte"
+format = "%8.0g"
+label = "During the past 12 months, how often, if at all, have you used the internet to l"
+value_label = "HLTHWBLIF"
+
+[[datasets.variables]]
+name = "hlthwbanx"
+type = "byte"
+format = "%8.0g"
+label = "(During the past 12 months, how often, if at all, have you used the internet to "
+value_label = "HLTHWBANX"
+
+[[datasets.variables]]
+name = "hlthwbvax"
+type = "byte"
+format = "%8.0g"
+label = "(During the past 12 months, how often, if at all, have you used the internet to "
+value_label = "HLTHWBVAX"
+
+[[datasets.variables]]
+name = "webhltbeh"
+type = "byte"
+format = "%8.0g"
+label = "To what extent do you agree or disagree with the following statements? During th"
+value_label = "WEBHLTBEH"
+
+[[datasets.variables]]
+name = "webdocexp"
+type = "byte"
+format = "%8.0g"
+label = "(To what extent do you agree or disagree with the following statements? During t"
+value_label = "WEBDOCEXP"
+
+[[datasets.variables]]
+name = "websympt"
+type = "byte"
+format = "%8.0g"
+label = "To what extent do you agree or disagree with the following statements? The inter"
+value_label = "WEBSYMPT"
+
+[[datasets.variables]]
+name = "webdradv"
+type = "byte"
+format = "%8.0g"
+label = "(To what extent do you agree or disagree with the following statements?) The int"
+value_label = "WEBDRADV"
+
+[[datasets.variables]]
+name = "webrely"
+type = "byte"
+format = "%8.0g"
+label = "(To what extent do you agree or disagree with the following statements?) It is n"
+value_label = "WEBRELY"
+
+[[datasets.variables]]
+name = "vaxdoharm"
+type = "byte"
+format = "%8.0g"
+label = "How much do you agree or disagree with the following statements about vaccinatio"
+value_label = "VAXDOHARM"
+
+[[datasets.variables]]
+name = "immunbetr"
+type = "byte"
+format = "%8.0g"
+label = "(How much do you agree or disagree with the following statements about vaccinati"
+value_label = "IMMUNBETR"
+
+[[datasets.variables]]
+name = "hlthprb"
+type = "byte"
+format = "%8.0g"
+label = "During the past four weeks how often... Have you had difficulties with work or h"
+value_label = "HLTHPRB"
+
+[[datasets.variables]]
+name = "hlthpain"
+type = "byte"
+format = "%8.0g"
+label = "(During the past four weeks how often...) Have you had bodily aches or pains?"
+value_label = "HLTHPAIN"
+
+[[datasets.variables]]
+name = "hlthdep"
+type = "byte"
+format = "%8.0g"
+label = "(During the past four weeks how often...) Have you felt unhappy and depressed?"
+value_label = "HLTHDEP"
+
+[[datasets.variables]]
+name = "hlthconf"
+type = "byte"
+format = "%8.0g"
+label = "(During the past four weeks how often...) Have you lost confidence in yourself?"
+value_label = "HLTHCONF"
+
+[[datasets.variables]]
+name = "hlthnot"
+type = "byte"
+format = "%8.0g"
+label = "(During the past four weeks how often...) Have you felt you could not overcome y"
+value_label = "HLTHNOT"
+
+[[datasets.variables]]
+name = "docvst"
+type = "byte"
+format = "%8.0g"
+label = "During the past 12 months, how often did you visit or were visited by... a docto"
+value_label = "DOCVST"
+
+[[datasets.variables]]
+name = "docalt"
+type = "byte"
+format = "%8.0g"
+label = "(During the past 12 months, how often did you visit or were visited by...) an al"
+value_label = "DOCALT"
+
+[[datasets.variables]]
+name = "medpay"
+type = "byte"
+format = "%8.0g"
+label = "During the past 12 months did it ever happen that you did not get the medical tr"
+value_label = "MEDPAY"
+
+[[datasets.variables]]
+name = "medcommt"
+type = "byte"
+format = "%8.0g"
+label = "(During the past 12 months did it ever happen that you did not get the medical t"
+value_label = "MEDCOMMT"
+
+[[datasets.variables]]
+name = "medwtlst"
+type = "byte"
+format = "%8.0g"
+label = "(During the past 12 months did it ever happen that you did not get the medical t"
+value_label = "MEDWTLST"
+
+[[datasets.variables]]
+name = "medbest"
+type = "byte"
+format = "%8.0g"
+label = "How likely is it that if you become seriously ill, you would get or not get the "
+value_label = "MEDBEST"
+
+[[datasets.variables]]
+name = "hlthsat"
+type = "byte"
+format = "%8.0g"
+label = "In general, how satisfied or dissatisfied are you with the health care system in"
+value_label = "HLTHSAT"
+
+[[datasets.variables]]
+name = "DOCSAT1"
+type = "byte"
+format = "%8.0g"
+label = "How satisfied or dissatisfied were you with the treatment you received... When y"
+value_label = "DOCSAT1"
+
+[[datasets.variables]]
+name = "altsat"
+type = "byte"
+format = "%8.0g"
+label = "(How satisfied or dissatisfied were you with the treatment you received...) When"
+value_label = "ALTSAT"
+
+[[datasets.variables]]
+name = "smokeday"
+type = "byte"
+format = "%8.0g"
+label = "Do you smoke cigarettes, and if so about how many cigarettes a day?"
+value_label = "SMOKEDAY"
+
+[[datasets.variables]]
+name = "DRINKDAY1"
+type = "byte"
+format = "%8.0g"
+label = "How often do you...Drink four or more alcoholic drinks on the same day?"
+value_label = "DRINKDAY1"
+
+[[datasets.variables]]
+name = "physact"
+type = "byte"
+format = "%8.0g"
+label = "How often do you...Do physical activity for at least 20 minutes that makes you s"
+value_label = "PHYSACT"
+
+[[datasets.variables]]
+name = "frtvegs"
+type = "byte"
+format = "%8.0g"
+label = "How often do you...Eat fresh fruit or vegetables?"
+value_label = "FRTVEGS"
+
+[[datasets.variables]]
+name = "disblty"
+type = "byte"
+format = "%8.0g"
+label = "Do you have a long-standing illness, a chronic condition, or a disability?"
+value_label = "DISBLTY"
+
+[[datasets.variables]]
+name = "WEIGHT_ISSP"
+type = "int"
+format = "%8.0g"
+label = "What is your weight?"
+
+[[datasets.variables]]
+name = "shutbus"
+type = "byte"
+format = "%8.0g"
+label = "Do you think the United States government should or should not have the right to"
+value_label = "SHUTBUS"
+
+[[datasets.variables]]
+name = "stayhome"
+type = "byte"
+format = "%8.0g"
+label = "(Do you think the United States government should or should not have the right t"
+value_label = "STAYHOME"
+
+[[datasets.variables]]
+name = "mobilsurv"
+type = "byte"
+format = "%8.0g"
+label = "(Do you think the United States government should or should not have the right t"
+value_label = "MOBILSURV"
+
+[[datasets.variables]]
+name = "reqmasks"
+type = "byte"
+format = "%8.0g"
+label = "(Do you think the United States government should or should not have the right t"
+value_label = "REQMASKS"
+
+[[datasets.variables]]
+name = "bangather"
+type = "byte"
+format = "%8.0g"
+label = "(Do you think the United States government should or should not have the right t"
+value_label = "BANGATHER"
+
+[[datasets.variables]]
+name = "STOCKVAL1"
+type = "byte"
+format = "%8.0g"
+label = "Please give a general estimate of how much cash you would get if all this stock "
+value_label = "STOCKVAL1"
+
+[[datasets.variables]]
+name = "stockyr"
+type = "byte"
+format = "%8.0g"
+label = "Were you granted shares of stock in the company where you work in 2021? This mea"
+value_label = "STOCKYR"
+
+[[datasets.variables]]
+name = "stockyrval"
+type = "byte"
+format = "%8.0g"
+label = "Please give a general estimate of the total value of all shares of company stock"
+value_label = "STOCKYRVAL"
+
+[[datasets.variables]]
+name = "stockoptyr"
+type = "byte"
+format = "%8.0g"
+label = "Were you granted stock options in the company where you work in 2021? A stock op"
+value_label = "STOCKOPTYR"
+
+[[datasets.variables]]
+name = "stoptyramt"
+type = "byte"
+format = "%8.0g"
+label = "Please give a general estimate of the total number of the stock options that you"
+value_label = "STOPTYRAMT"
+
+[[datasets.variables]]
+name = "EXTR2021"
+type = "byte"
+format = "%8.0g"
+label = "Did you receive any of these performance-based payments in the year 2021? Perfor"
+value_label = "EXTR2021"
+
+[[datasets.variables]]
+name = "EXTRAVAL1"
+type = "byte"
+format = "%8.0g"
+label = "What was the approximate total dollar value of these various payments in 2021?"
+value_label = "EXTRAVAL1"
+
+[[datasets.variables]]
+name = "NUMORG1"
+type = "byte"
+format = "%8.0g"
+label = "About how many people work in your organization at all locations? Count part-tim"
+value_label = "NUMORG1"
+
+[[datasets.variables]]
+name = "perfrt"
+type = "byte"
+format = "%8.0g"
+label = "If you received a performance rating from your organization in 2021, which state"
+value_label = "PERFRT"
+
+[[datasets.variables]]
+name = "chngtime"
+type = "byte"
+format = "%8.0g"
+label = "How often are you allowed to change your starting and quitting times on a daily "
+value_label = "CHNGTIME"
+
+[[datasets.variables]]
+name = "wrkmeangfl"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell us whether you strongly agree, agree, disagree, or strongly disagre"
+value_label = "WRKMEANGFL"
+
+[[datasets.variables]]
+name = "strmgtsup"
+type = "byte"
+format = "%8.0g"
+label = "To what extent to do you agree or disagree with the following statements? Senior"
+value_label = "STRMGTSUP"
+
+[[datasets.variables]]
+name = "psysamephys"
+type = "byte"
+format = "%8.0g"
+label = "(To what extent to do you agree or disagree with the following statements?) Seni"
+value_label = "PSYSAMEPHYS"
+
+[[datasets.variables]]
+name = "allorglevel"
+type = "byte"
+format = "%8.0g"
+label = "(To what extent to do you agree or disagree with the following statements?) In m"
+value_label = "ALLORGLEVEL"
+
+[[datasets.variables]]
+name = "feelnerv"
+type = "byte"
+format = "%8.0g"
+label = "Over the last two weeks, how often have you been bothered by the following probl"
+value_label = "FEELNERV"
+
+[[datasets.variables]]
+name = "worry"
+type = "byte"
+format = "%8.0g"
+label = "Over the last two weeks, how often have you been bothered by the following probl"
+value_label = "WORRY"
+
+[[datasets.variables]]
+name = "feeldown"
+type = "byte"
+format = "%8.0g"
+label = "Over the last two weeks, how often have you been bothered by the following probl"
+value_label = "FEELDOWN"
+
+[[datasets.variables]]
+name = "nointerest"
+type = "byte"
+format = "%8.0g"
+label = "Over the last two weeks, how often have you been bothered by the following probl"
+value_label = "NOINTEREST"
+
+[[datasets.variables]]
+name = "svyenjoy"
+type = "byte"
+format = "%8.0g"
+label = "Overall, how much do you enjoy participating in surveys? Would you say a great d"
+value_label = "SVYENJOY"
+
+[[datasets.variables]]
+name = "SVYID1"
+type = "byte"
+format = "%8.0g"
+label = "How likely is it that you would be willing to use a video chat for a survey inte"
+value_label = "SVYID1"
+
+[[datasets.variables]]
+name = "SVYID2"
+type = "byte"
+format = "%8.0g"
+label = "How likely is it that you would be willing to have someone visit your home for a"
+value_label = "SVYID2"
+
+[[datasets.variables]]
+name = "yrlvmus"
+type = "byte"
+format = "%8.0g"
+label = "First, we'd like to ask about some leisure or recreational activities that peopl"
+value_label = "YRLVMUS"
+
+[[datasets.variables]]
+name = "yrartxbt"
+type = "byte"
+format = "%8.0g"
+label = "(During the last 12 months, did you...) go in person to an art exhibit, such as "
+value_label = "YRARTXBT"
+
+[[datasets.variables]]
+name = "yrmovie"
+type = "byte"
+format = "%8.0g"
+label = "(During the last 12 months, did you...) go to the movies?"
+value_label = "YRMOVIE"
+
+[[datasets.variables]]
+name = "artsout"
+type = "byte"
+format = "%8.0g"
+label = "Thinking about all the types of events you said you attended, were any of those "
+value_label = "ARTSOUT"
+
+[[datasets.variables]]
+name = "yrcreat"
+type = "byte"
+format = "%8.0g"
+label = "(During the last 12 months, did you...) create or perform art of your own? This "
+value_label = "YRCREAT"
+
+[[datasets.variables]]
+name = "yrrdg"
+type = "byte"
+format = "%8.0g"
+label = "(During the last 12 months, did you...) read any novels or short stories, poetry"
+value_label = "YRRDG"
+
+[[datasets.variables]]
+name = "yrtour"
+type = "byte"
+format = "%8.0g"
+label = "The following questions are about arts events or activities you may have watched"
+value_label = "YRTOUR"
+
+[[datasets.variables]]
+name = "yrstmus"
+type = "byte"
+format = "%8.0g"
+label = "(During the last 12 months, did you...) watch or listen to a live-streamed event"
+value_label = "YRSTMUS"
+
+[[datasets.variables]]
+name = "yrarmus"
+type = "byte"
+format = "%8.0g"
+label = "(During the last 12 months, did you...) watch or listen to an archived web event"
+value_label = "YRARMUS"
+
+[[datasets.variables]]
+name = "yrstpo"
+type = "byte"
+format = "%8.0g"
+label = "(During the last 12 months, did you...) watch or listen to a live-streamed poetr"
+value_label = "YRSTPO"
+
+[[datasets.variables]]
+name = "yrarpo"
+type = "byte"
+format = "%8.0g"
+label = "(During the last 12 months, did you...) watch or listen to an archived web event"
+value_label = "YRARPO"
+
+[[datasets.variables]]
+name = "yrclass"
+type = "byte"
+format = "%8.0g"
+label = "(During the last 12 months, did you...) take any online classes or lessons -- or"
+value_label = "YRCLASS"
+
+[[datasets.variables]]
+name = "yrpod"
+type = "byte"
+format = "%8.0g"
+label = "(During the last 12 months, did you...) listen to podcasts about music, theater,"
+value_label = "YRPOD"
+
+[[datasets.variables]]
+name = "cvdlvmus"
+type = "byte"
+format = "%8.0g"
+label = "On March 13th, 2020, federal authorities declared a national emergency due to th"
+value_label = "CVDLVMUS"
+
+[[datasets.variables]]
+name = "cvdart"
+type = "byte"
+format = "%8.0g"
+label = "(Compared to the first year of the COVID-19 pandemic [March 2020 to March 2021],"
+value_label = "CVDART"
+
+[[datasets.variables]]
+name = "cvdmov"
+type = "byte"
+format = "%8.0g"
+label = "(Compared to the first year of the COVID-19 pandemic [March 2020 to March 2021],"
+value_label = "CVDMOV"
+
+[[datasets.variables]]
+name = "cvdcreat"
+type = "byte"
+format = "%8.0g"
+label = "(Compared to the first year of the COVID-19 pandemic [March 2020 to March 2021],"
+value_label = "CVDCREAT"
+
+[[datasets.variables]]
+name = "cvdrdg"
+type = "byte"
+format = "%8.0g"
+label = "(Compared to the first year of the COVID-19 pandemic [March 2020 to March 2021],"
+value_label = "CVDRDG"
+
+[[datasets.variables]]
+name = "cvdtour"
+type = "byte"
+format = "%8.0g"
+label = "(Compared to the first year of the COVID-19 pandemic [March 2020 to March 2021],"
+value_label = "CVDTOUR"
+
+[[datasets.variables]]
+name = "cvdstmus"
+type = "byte"
+format = "%8.0g"
+label = "(Compared to the first year of the COVID-19 pandemic [March 2020 to March 2021],"
+value_label = "CVDSTMUS"
+
+[[datasets.variables]]
+name = "cvdarmus"
+type = "byte"
+format = "%8.0g"
+label = "(Compared to the first year of the COVID-19 pandemic [March 2020 to March 2021],"
+value_label = "CVDARMUS"
+
+[[datasets.variables]]
+name = "cvdstpo"
+type = "byte"
+format = "%8.0g"
+label = "(Compared to the first year of the COVID-19 pandemic [March 2020 to March 2021],"
+value_label = "CVDSTPO"
+
+[[datasets.variables]]
+name = "cvdarpo"
+type = "byte"
+format = "%8.0g"
+label = "(Compared to the first year of the COVID-19 pandemic [March 2020 to March 2021],"
+value_label = "CVDARPO"
+
+[[datasets.variables]]
+name = "cvdclass"
+type = "byte"
+format = "%8.0g"
+label = "(Compared to the first year of the COVID-19 pandemic [March 2020 to March 2021],"
+value_label = "CVDCLASS"
+
+[[datasets.variables]]
+name = "cvdpod"
+type = "byte"
+format = "%8.0g"
+label = "(Compared to the first year of the COVID-19 pandemic [March 2020 to March 2021],"
+value_label = "CVDPOD"
+
+[[datasets.variables]]
+name = "neastatus"
+type = "byte"
+format = "%8.0g"
+label = "FLAG INDICATING WHETHER OR NOT THE RESPONDENT PARTICIPATED IN THE NEA FOLLOW-ON"
+value_label = "NEASTATUS"
+
+[[datasets.variables]]
+name = "WRKWAYUP_NEXT"
+type = "byte"
+format = "%8.0g"
+label = "Do you agree strongly, agree somewhat, neither agree nor disagree, disagree some"
+value_label = "WRKWAYUP_NEXT"
+
+[[datasets.variables]]
+name = "blkmblty"
+type = "byte"
+format = "%8.0g"
+label = "(Do you agree strongly, agree somewhat, neither agree nor disagree, disagree som"
+value_label = "BLKMBLTY"
+
+[[datasets.variables]]
+name = "blkdsrv"
+type = "byte"
+format = "%8.0g"
+label = "(Do you agree strongly, agree somewhat, neither agree nor disagree, disagree som"
+value_label = "BLKDSRV"
+
+[[datasets.variables]]
+name = "blktry"
+type = "byte"
+format = "%8.0g"
+label = "(Do you agree strongly, agree somewhat, neither agree nor disagree, disagree som"
+value_label = "BLKTRY"
+
+[[datasets.variables]]
+name = "BRV5"
+type = "byte"
+format = "%8.0g"
+label = "These next questions are about your experiences losing people close to you. Thin"
+value_label = "BRV5"
+
+[[datasets.variables]]
+name = "BRV5SP"
+type = "byte"
+format = "%8.0g"
+label = "DEATH OF SPOUSE OR PARTNER"
+value_label = "BRV5SP"
+
+[[datasets.variables]]
+name = "BRV5PAR"
+type = "byte"
+format = "%8.0g"
+label = "DEATH OF PARENT"
+value_label = "BRV5PAR"
+
+[[datasets.variables]]
+name = "BRV5GRAND"
+type = "byte"
+format = "%8.0g"
+label = "DEATH OF GRANDPARENT"
+value_label = "BRV5GRAND"
+
+[[datasets.variables]]
+name = "BRV5CHILD"
+type = "byte"
+format = "%8.0g"
+label = "DEATH OF CHILD"
+value_label = "BRV5CHILD"
+
+[[datasets.variables]]
+name = "BRV5SIB"
+type = "byte"
+format = "%8.0g"
+label = "DEATH OF SIBLING"
+value_label = "BRV5SIB"
+
+[[datasets.variables]]
+name = "BRV5OTH"
+type = "byte"
+format = "%8.0g"
+label = "DEATH OF SOMEONE ELSE"
+value_label = "BRV5OTH"
+
+[[datasets.variables]]
+name = "BRV5SPNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF SPOUSE DEATHS"
+value_label = "BRV5SPNUM"
+
+[[datasets.variables]]
+name = "BRV5PARTNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF PARTNER DEATHS"
+value_label = "BRV5PARTNUM"
+
+[[datasets.variables]]
+name = "BRV5DADNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF FATHER DEATHS"
+value_label = "BRV5DADNUM"
+
+[[datasets.variables]]
+name = "BRV5MOMNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF MOTHER DEATHS"
+value_label = "BRV5MOMNUM"
+
+[[datasets.variables]]
+name = "BRV5FILNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF FATHER IN LAW DEATHS"
+value_label = "BRV5FILNUM"
+
+[[datasets.variables]]
+name = "BRV5MILNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF MOTHER IN LAW DEATHS"
+value_label = "BRV5MILNUM"
+
+[[datasets.variables]]
+name = "BRV5GMANUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF GRANDMOTHER DEATHS"
+value_label = "BRV5GMANUM"
+
+[[datasets.variables]]
+name = "BRV5GPANUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF GRANDFATHER DEATHS"
+value_label = "BRV5GPANUM"
+
+[[datasets.variables]]
+name = "BRV5SONNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF SON DEATHS"
+value_label = "BRV5SONNUM"
+
+[[datasets.variables]]
+name = "BRV5DAUNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF DAUGHTER DEATHS"
+value_label = "BRV5DAUNUM"
+
+[[datasets.variables]]
+name = "BRV5CHINUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF STEPCHILD DEATHS"
+value_label = "BRV5CHINUM"
+
+[[datasets.variables]]
+name = "BRV5BRONUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF BROTHER DEATHS"
+value_label = "BRV5BRONUM"
+
+[[datasets.variables]]
+name = "BRV5SISNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF SISTER DEATHS"
+value_label = "BRV5SISNUM"
+
+[[datasets.variables]]
+name = "BRV5SILNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF BROTHER-IN-LAW OR SISTER-IN-LAW DEATHS"
+value_label = "BRV5SILNUM"
+
+[[datasets.variables]]
+name = "BRV5CUZNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF COUSIN DEATHS"
+value_label = "BRV5CUZNUM"
+
+[[datasets.variables]]
+name = "BRV5FRNDNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF FRIEND DEATHS"
+value_label = "BRV5FRNDNUM"
+
+[[datasets.variables]]
+name = "BRV5COWKNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF COWORKER DEATHS"
+value_label = "BRV5COWKNUM"
+
+[[datasets.variables]]
+name = "BRV5OTHNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF OTHER DEATHS"
+value_label = "BRV5OTHNUM"
+
+[[datasets.variables]]
+name = "BRV16"
+type = "byte"
+format = "%8.0g"
+label = "Before the time you were 16, did you experience the death of someone close to yo"
+value_label = "BRV16"
+
+[[datasets.variables]]
+name = "BRV16SP"
+type = "byte"
+format = "%8.0g"
+label = "DEATH OF SPOUSE OR PARTNER"
+value_label = "BRV16SP"
+
+[[datasets.variables]]
+name = "BRV16PAR"
+type = "byte"
+format = "%8.0g"
+label = "DEATH OF PARENT"
+value_label = "BRV16PAR"
+
+[[datasets.variables]]
+name = "BRV16GRAND"
+type = "byte"
+format = "%8.0g"
+label = "DEATH OF GRANDPARENT"
+value_label = "BRV16GRAND"
+
+[[datasets.variables]]
+name = "BRV16CHILD"
+type = "byte"
+format = "%8.0g"
+label = "DEATH OF CHILD"
+value_label = "BRV16CHILD"
+
+[[datasets.variables]]
+name = "BRV16SIB"
+type = "byte"
+format = "%8.0g"
+label = "DEATH OF SIBLING"
+value_label = "BRV16SIB"
+
+[[datasets.variables]]
+name = "BRV16OTH"
+type = "byte"
+format = "%8.0g"
+label = "DEATH OF SOMEONE ELSE"
+value_label = "BRV16OTH"
+
+[[datasets.variables]]
+name = "BRV16SPNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF SPOUSE DEATHS"
+value_label = "BRV16SPNUM"
+
+[[datasets.variables]]
+name = "BRV16PARTNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF PARTNER DEATHS"
+value_label = "BRV16PARTNUM"
+
+[[datasets.variables]]
+name = "BRV16DADNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF FATHER DEATHS"
+value_label = "BRV16DADNUM"
+
+[[datasets.variables]]
+name = "BRV16MOMNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF MOTHER DEATHS"
+value_label = "BRV16MOMNUM"
+
+[[datasets.variables]]
+name = "BRV16FILNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF FATHER IN LAW DEATHS"
+value_label = "BRV16FILNUM"
+
+[[datasets.variables]]
+name = "BRV16MILNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF MOTHER IN LAW DEATHS"
+value_label = "BRV16MILNUM"
+
+[[datasets.variables]]
+name = "BRV16GMANUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF GRANDMOTHER DEATHS"
+value_label = "BRV16GMANUM"
+
+[[datasets.variables]]
+name = "BRV16GPANUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF GRANDFATHER DEATHS"
+value_label = "BRV16GPANUM"
+
+[[datasets.variables]]
+name = "BRV16BRONUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF BROTHER DEATHS"
+value_label = "BRV16BRONUM"
+
+[[datasets.variables]]
+name = "BRV16SISNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF SISTER DEATHS"
+value_label = "BRV16SISNUM"
+
+[[datasets.variables]]
+name = "BRV16SILNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF BROTHER-IN-LAW OR SISTER-IN-LAW DEATHS"
+value_label = "BRV16SILNUM"
+
+[[datasets.variables]]
+name = "BRV16CUZNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF COUSIN DEATHS"
+value_label = "BRV16CUZNUM"
+
+[[datasets.variables]]
+name = "BRV16FRNDNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF FRIEND DEATHS"
+value_label = "BRV16FRNDNUM"
+
+[[datasets.variables]]
+name = "BRV16OTHNUM"
+type = "byte"
+format = "%8.0g"
+label = "NUMBER OF OTHER DEATHS"
+value_label = "BRV16OTHNUM"
+
+[[datasets.variables]]
+name = "gestate"
+type = "byte"
+format = "%8.0g"
+label = "Please tell us whether or not you think it should be possible for a pregnant wom"
+value_label = "GESTATE"
+
+[[datasets.variables]]
+name = "abgender"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell us whether or not you think it should be possible for a pregnant wo"
+value_label = "ABGENDER"
+
+[[datasets.variables]]
+name = "abbelief"
+type = "byte"
+format = "%8.0g"
+label = "Which of the following best represents you in terms of your belief about abortio"
+value_label = "ABBELIEF"
+
+[[datasets.variables]]
+name = "vaxhstncy"
+type = "byte"
+format = "%8.0g"
+label = "Now, we have a few questions for you about different kinds of vaccinations. Plea"
+value_label = "VAXHSTNCY"
+
+[[datasets.variables]]
+name = "vaxkids"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell us the extent to which you agree or disagree with the following sta"
+value_label = "VAXKIDS"
+
+[[datasets.variables]]
+name = "vaxsafe"
+type = "byte"
+format = "%8.0g"
+label = "(Please tell us the extent to which you agree or disagree with the following sta"
+value_label = "VAXSAFE"
+
+[[datasets.variables]]
+name = "fluvax"
+type = "byte"
+format = "%8.0g"
+label = "Did you receive a seasonal influenza vaccine ('flu shot') in the past 12 months?"
+value_label = "FLUVAX"
+
+[[datasets.variables]]
+name = "COVID12"
+type = "byte"
+format = "%8.0g"
+label = "Have you ever received a COVID-19 vaccine? (Regardless of how many doses.)"
+value_label = "COVID12"
+
+[[datasets.variables]]
+name = "covemply"
+type = "byte"
+format = "%8.0g"
+label = "Considering your work activity before the COVID-19 pandemic and at present, whic"
+value_label = "COVEMPLY"
+
+[[datasets.variables]]
+name = "pandinc"
+type = "byte"
+format = "%8.0g"
+label = "Thinking about the income of your household before the COVID-19 pandemic compare"
+value_label = "PANDINC"
+
+[[datasets.variables]]
+name = "pandmet"
+type = "byte"
+format = "%8.0g"
+label = "Thinking about how often you met with your extended family and friends in person"
+value_label = "PANDMET"
+
+[[datasets.variables]]
+name = "biokids"
+type = "byte"
+format = "%8.0g"
+label = "Now, we have some questions about your children. How many biological children ha"
+value_label = "BIOKIDS"
+
+[[datasets.variables]]
+name = "malekids"
+type = "byte"
+format = "%8.0g"
+label = "Among your biological children, how many children are male?"
+value_label = "MALEKIDS"
+
+[[datasets.variables]]
+name = "firstkidsex"
+type = "byte"
+format = "%8.0g"
+label = "Was your first biological child's sex recorded as male or female at birth?"
+value_label = "FIRSTKIDSEX"
+
+[[datasets.variables]]
+name = "nonbinkids"
+type = "byte"
+format = "%8.0g"
+label = "Are any of your biological children transgender or non-binary?"
+value_label = "NONBINKIDS"
+
+[[datasets.variables]]
+name = "femself"
+type = "byte"
+format = "%8.0g"
+label = "How feminine do you see yourself?"
+value_label = "FEMSELF"
+
+[[datasets.variables]]
+name = "mascself"
+type = "byte"
+format = "%8.0g"
+label = "How masculine do you see yourself?"
+value_label = "MASCSELF"
+
+[[datasets.variables]]
+name = "nextstatus"
+type = "byte"
+format = "%8.0g"
+label = "FLAG INDICATING WHETHER OR NOT THE RESPONDENT PARTICIPATED IN THE GSS NEXT FOLLO"
+value_label = "NEXTSTATUS"
+
+[[datasets.variables]]
+name = "worksick"
+type = "byte"
+format = "%8.0g"
+label = "During the past three months, how many days did you work while physically ill?"
+
+[[datasets.variables]]
+name = "rheight"
+type = "byte"
+format = "%8.0g"
+label = "What is your height?"
+
+[[datasets.variables]]
+name = "INSTYPE01"
+type = "byte"
+format = "%8.0g"
+label = "What kind of health insurance do you have? Please check all that apply. First ty"
+value_label = "INSTYPE01"
+
+[[datasets.variables]]
+name = "INSTYPE04"
+type = "byte"
+format = "%8.0g"
+label = "What kind of health insurance do you have? Please check all that apply. Fourth t"
+value_label = "INSTYPE04"
+
+[[datasets.variables]]
+name = "totalincentive"
+type = "int"
+format = "%8.0g"
+label = "TOTAL INCENTIVE FOR CASE, INCLUDING PRE- AND POST-INCENTIVE FOR BASELINE AND ANY"
+value_label = "TOTALINCENTIVE"
+
+[[datasets.variables]]
+name = "WTSSPS_NEA"
+type = "double"
+format = "%12.0g"
+label = "POSTSTRATIFICATION WEIGHT FOR ANALYZING NEA FOLLOW-ON"
+
+[[datasets.variables]]
+name = "WTSSNRPS_NEA"
+type = "double"
+format = "%12.0g"
+label = "POSTSTRATIFICATION AND NONRESPONSE WEIGHT FOR ANALYZING NEA FOLLOW-ON"
+
+[[datasets.variables]]
+name = "WTSSPS_NEXT"
+type = "double"
+format = "%12.0g"
+label = "POSTSTRATIFICATION WEIGHT FOR ANALYZING GSS NEXT FOLLOW-ON"
+
+[[datasets.variables]]
+name = "WTSSNRPS_NEXT"
+type = "double"
+format = "%12.0g"
+label = "POSTSTRATIFICATION AND NONRESPONSE WEIGHT FOR ANALYZING GSS NEXT FOLLOW-ON"
+
+[[datasets.variables]]
+name = "I_AGE"
+type = "byte"
+format = "%8.0g"
+label = "RESPONDENT'S AGE (Recoded for use with online analysis)"
+value_label = "I_AGE"
+
+[[datasets.variables]]
+name = "I_ATTEND"
+type = "byte"
+format = "%8.0g"
+label = "How often do you attend religious services? (USE CATEGORIES AS PROBES, IF NECESS"
+value_label = "I_ATTEND"
+
+[[datasets.variables]]
+name = "I_INCOME"
+type = "byte"
+format = "%8.0g"
+label = "In which of these groups did your total family income, from all sources, fall la"
+value_label = "I_INCOME"
+
+[[datasets.variables]]
+name = "I_PARTYID"
+type = "byte"
+format = "%8.0g"
+label = "Generally speaking, do you usually think of yourself as a Republican, Democrat, "
+value_label = "I_PARTYID"
+
+[[datasets.variables]]
+name = "I_SEX"
+type = "byte"
+format = "%8.0g"
+label = "CODE RESPONDENT'S SEX (for use with online analysis)"
+value_label = "I_SEX"
+
+[[datasets]]
+path = "stata_tutorial_files/auto.dta"
+sha256 = "61f3aaaf74068331cb9d8bc59a18e3305a6fa008e4681115a26acbcc7c1e617d"
+size = 12765
+release = "118"
+observations = 74
+dataset_label = "1978 automobile data"
+
+[[datasets.variables]]
+name = "make"
+type = "str18"
+format = "%-18s"
+label = "Make and model"
+
+[[datasets.variables]]
+name = "price"
+type = "int"
+format = "%8.0gc"
+label = "Price"
+
+[[datasets.variables]]
+name = "mpg"
+type = "int"
+format = "%8.0g"
+label = "Mileage (mpg)"
+
+[[datasets.variables]]
+name = "rep78"
+type = "int"
+format = "%8.0g"
+label = "Repair record 1978"
+
+[[datasets.variables]]
+name = "headroom"
+type = "float"
+format = "%6.1f"
+label = "Headroom (in.)"
+
+[[datasets.variables]]
+name = "trunk"
+type = "int"
+format = "%8.0g"
+label = "Trunk space (cu. ft.)"
+
+[[datasets.variables]]
+name = "weight"
+type = "int"
+format = "%8.0gc"
+label = "Weight (lbs.)"
+
+[[datasets.variables]]
+name = "length"
+type = "int"
+format = "%8.0g"
+label = "Length (in.)"
+
+[[datasets.variables]]
+name = "turn"
+type = "int"
+format = "%8.0g"
+label = "Turn circle (ft.)"
+
+[[datasets.variables]]
+name = "displacement"
+type = "int"
+format = "%8.0g"
+label = "Displacement (cu. in.)"
+
+[[datasets.variables]]
+name = "gear_ratio"
+type = "float"
+format = "%6.2f"
+label = "Gear ratio"
+
+[[datasets.variables]]
+name = "foreign"
+type = "byte"
+format = "%8.0g"
+label = "Car origin"
+value_label = "origin"
+
+[[datasets]]
+path = "stata_tutorial_files/municipalities.dta"
+sha256 = "580c453ba2506a327f0a9a874d3a09cf61f67898c39fed881d2451ad91993d0e"
+size = 157103
+release = "118"
+observations = 1122
+
+[[datasets.variables]]
+name = "mun_code"
+type = "double"
+format = "%10.0g"
+label = "Municipality id"
+
+[[datasets.variables]]
+name = "department"
+type = "str60"
+format = "%60s"
+label = "Department"
+
+[[datasets.variables]]
+name = "province"
+type = "str27"
+format = "%27s"
+label = "Province"
+
+[[datasets.variables]]
+name = "municipality"
+type = "str42"
+format = "%42s"
+label = "Municipality name"
+
+[[scripts]]
+path = "stata_tutorial_files/1. Data Exploration.do"
+kind = "script"
+sha256 = "6fcf669116c9fda67b2f0b4c25baa110e3cee21177e44e8180b441ce5702e85c"
+inputs = ["auto"]
+
+[[scripts]]
+path = "stata_tutorial_files/2. Data Manipulation and Graphing Techniques.do"
+kind = "script"
+sha256 = "f4aa8b4de81d79e1be827b5ebcb88c65549593a8d21350c328b69503aab399f6"
+inputs = [
+    "mypanel.dta",
+    "coca_crops_2001-2022_modified.dta",
+]
+outputs = [
+    "processed_voting_preferences.dta",
+    "mypanel.dta",
+    "coca_crops_2001-2022_modified.dta",
+    "mypanel_final.dta",
+]
+
+[[scripts]]
+path = "stata_tutorial_files/3. Regressions and Post-estimations.do"
+kind = "script"
+sha256 = "de9a077f11d2ad19fb2f382ec399522d42bb456cea8838d528cc1a29347d249a"
+outputs = [
+    "regression_results.xlsx",
+    "regression_results.tex",
+]

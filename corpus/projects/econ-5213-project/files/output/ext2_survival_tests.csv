@@ -1,0 +1,5 @@
+test,estimate,se,statistic,df1,df2,p_value
+Effect of high aversion when not sure of survival (lincom),  -0.0596,   0.0384,,,,   0.1275
+Interaction hdaXnotsure = 0 (F),,,    0.261,1,43,   0.6122
+Group differences with interactions clustered (F),,,    0.562,5,43,   0.7287
+Minimum detectable interaction (5% test 80% power),   0.1314,,,,,
