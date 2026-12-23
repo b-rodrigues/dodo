@@ -393,7 +393,12 @@ impl Interpreter {
 
         loop {
             let lower = rest.to_ascii_lowercase();
-            if let Some(after) = strip_prefix_word(&rest, "capture") {
+            if let Some(after) = strip_prefix_word(&rest, "capture")
+                .or_else(|| strip_prefix_word(&rest, "captur"))
+                .or_else(|| strip_prefix_word(&rest, "captu"))
+                .or_else(|| strip_prefix_word(&rest, "capt"))
+                .or_else(|| strip_prefix_word(&rest, "cap"))
+            {
                 capture = true;
                 rest = after.to_string();
                 continue;
@@ -466,6 +471,22 @@ impl Interpreter {
             }
             "egen" => {
                 self.exec_egen(rest)?;
+                Ok(Flow::Normal)
+            }
+            "xtile" => {
+                self.exec_xtile(rest)?;
+                Ok(Flow::Normal)
+            }
+            "levelsof" => {
+                self.exec_levelsof(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "tsset" | "xtset" => {
+                self.exec_xtset(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "format" => {
+                self.exec_format(rest)?;
                 Ok(Flow::Normal)
             }
             "expand" => {
@@ -2725,7 +2746,8 @@ impl Interpreter {
                     || option.eq_ignore_ascii_case("col")
                     || option.eq_ignore_ascii_case("column")
                     || option.eq_ignore_ascii_case("cell")
-                    || option.eq_ignore_ascii_case("nofreq"))
+                    || option.eq_ignore_ascii_case("nofreq")
+                    || option.eq_ignore_ascii_case("nokey"))
             {
                 // two-way formatting options
             } else if is_twoway && option.eq_ignore_ascii_case("chi2") {
@@ -6221,6 +6243,247 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_xtile(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut nq: usize = 2;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(
+                &opt,
+                &["nq", "nquantiles", "nquantile", "nquant", "nquan", "nqu"],
+            ) {
+                nq = inner
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid nquantiles({inner})"))?;
+                if nq < 2 {
+                    return Err("xtile nquantiles() must be at least 2".to_string());
+                }
+            } else {
+                return Err(format!("xtile option is not implemented: {opt}"));
+            }
+        }
+        let (_, newvar, expr, qualifiers) = parse_assignment(main)?;
+        let values = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            if dataset.variable_index(&newvar).is_some() {
+                return Err(format!("variable '{newvar}' already defined"));
+            }
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let row_count = dataset.row_count();
+            let mut row_vals: Vec<Option<f64>> = vec![None; row_count];
+            let mut nonmissing: Vec<f64> = Vec::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let env = self.row_env(dataset, r);
+                if let Some(v) = evaluate(&expr, &env)?.as_number() {
+                    row_vals[r] = Some(v);
+                    nonmissing.push(v);
+                }
+            }
+            nonmissing.sort_by(|a, b| a.total_cmp(b));
+            let mut cuts = Vec::with_capacity(nq - 1);
+            if !nonmissing.is_empty() {
+                for j in 1..nq {
+                    let p = (100.0 * j as f64) / (nq as f64);
+                    cuts.push(stata_percentile(&nonmissing, p));
+                }
+            }
+            let mut out = vec![Cell::Missing; row_count];
+            for (r, val_opt) in row_vals.into_iter().enumerate() {
+                if let Some(v) = val_opt {
+                    let mut bin = 1usize;
+                    for &cut in &cuts {
+                        if v > cut {
+                            bin += 1;
+                        }
+                    }
+                    out[r] = Cell::Number(bin as f64);
+                }
+            }
+            out
+        };
+        self.dataset
+            .as_mut()
+            .unwrap()
+            .add_variable(newvar, VariableType::Int, values)
+    }
+
+    fn exec_levelsof(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut local_name: Option<String> = None;
+        let mut include_missing = false;
+        let mut separate = " ".to_string();
+        let mut clean = false;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["local", "loc", "l"]) {
+                local_name = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["separate", "sep", "s"]) {
+                separate = strip_quotes(&inner).to_string();
+            } else if opt.eq_ignore_ascii_case("missing") || opt.eq_ignore_ascii_case("m") {
+                include_missing = true;
+            } else if opt.eq_ignore_ascii_case("clean") {
+                clean = true;
+            } else {
+                return Err(format!("levelsof option is not implemented: {opt}"));
+            }
+        }
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let var_name = var_str.trim();
+        if var_name.is_empty() {
+            return Err("levelsof requires a variable name".to_string());
+        }
+        let (levels_str, n_levels, n_obs) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let col = dataset.column_index(var_name)?;
+            let is_str = is_string_type(dataset.variables[col].storage_type);
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut distinct: Vec<Cell> = Vec::new();
+            let mut n_obs = 0usize;
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let cell = &dataset.rows[r][col];
+                let is_miss = cell.is_missing() || matches!(cell, Cell::String(s) if s.is_empty());
+                if is_miss && !include_missing {
+                    continue;
+                }
+                n_obs += 1;
+                if !distinct
+                    .iter()
+                    .any(|c| compare_cells(c, cell) == std::cmp::Ordering::Equal)
+                {
+                    distinct.push(cell.clone());
+                }
+            }
+            distinct.sort_by(compare_cells);
+            let formatted: Vec<String> = distinct
+                .iter()
+                .map(|c| {
+                    let s = format_cell_for_display(c);
+                    if is_str && !clean {
+                        format!("`\"{s}\"'")
+                    } else {
+                        s
+                    }
+                })
+                .collect();
+            let n_levels = formatted.len();
+            (formatted.join(&separate), n_levels, n_obs)
+        };
+        self.r_results.clear();
+        self.r_results
+            .insert("levels".to_string(), Cell::String(levels_str.clone()));
+        self.r_results
+            .insert("r".to_string(), Cell::Number(n_levels as f64));
+        self.r_results
+            .insert("N".to_string(), Cell::Number(n_obs as f64));
+        if let Some(loc) = local_name {
+            self.locals.insert(loc, levels_str.clone());
+        }
+        if !quiet {
+            println!("{levels_str}");
+        }
+        Ok(())
+    }
+
+    fn exec_xtset(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let names = split_names(main.trim());
+        if names.is_empty() {
+            return Ok(());
+        }
+        let (panel_name, time_name, tmin, tmax) = {
+            let dataset = self
+                .dataset
+                .as_mut()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let (pcol, tcol) = if names.len() == 1 {
+                (None, dataset.column_index(&names[0])?)
+            } else {
+                (
+                    Some(dataset.column_index(&names[0])?),
+                    dataset.column_index(&names[1])?,
+                )
+            };
+            let mut keys = Vec::new();
+            if let Some(pc) = pcol {
+                keys.push((pc, true));
+            }
+            keys.push((tcol, true));
+            dataset.sort_rows(&keys);
+            let mut tmin = f64::INFINITY;
+            let mut tmax = f64::NEG_INFINITY;
+            for row in &dataset.rows {
+                if let Some(v) = row[tcol].as_number() {
+                    if v < tmin {
+                        tmin = v;
+                    }
+                    if v > tmax {
+                        tmax = v;
+                    }
+                }
+            }
+            (
+                pcol.map(|c| dataset.variables[c].name.clone()),
+                dataset.variables[tcol].name.clone(),
+                tmin,
+                tmax,
+            )
+        };
+        self.r_results.clear();
+        if let Some(ref pv) = panel_name {
+            self.r_results
+                .insert("panelvar".to_string(), Cell::String(pv.clone()));
+        }
+        self.r_results
+            .insert("timevar".to_string(), Cell::String(time_name.clone()));
+        if tmin.is_finite() {
+            self.r_results
+                .insert("tmin".to_string(), Cell::Number(tmin));
+            self.r_results
+                .insert("tmax".to_string(), Cell::Number(tmax));
+        }
+        if !quiet {
+            if let Some(pv) = panel_name {
+                println!("Panel variable: {pv}, Time variable: {time_name}");
+            } else {
+                println!("Time variable: {time_name}");
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_format(&mut self, rest: &str) -> Result<(), String> {
+        let tokens: Vec<&str> = rest.split_whitespace().collect();
+        if tokens.len() < 2 {
+            return Err("format requires a format and variable list".to_string());
+        }
+        let (fmt, vars_str) = if tokens[0].starts_with('%') {
+            (tokens[0], tokens[1..].join(" "))
+        } else if tokens.last().is_some_and(|t| t.starts_with('%')) {
+            (*tokens.last().unwrap(), tokens[..tokens.len() - 1].join(" "))
+        } else {
+            return Err(format!("format requires a %fmt specification: {rest}"));
+        };
+        let dataset = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let cols = expand_varlist_columns(dataset, &vars_str)?;
+        for col in cols {
+            dataset.variables[col].format = fmt.to_string();
+        }
+        Ok(())
+    }
+
     fn exec_tabstat(&self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut stats: Vec<String> = vec!["mean".to_string()];
@@ -6233,7 +6496,9 @@ impl Interpreter {
                     .collect();
             } else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
                 by_var = Some(inner);
-            } else if opt.eq_ignore_ascii_case("nototal") {
+            } else if opt.eq_ignore_ascii_case("nototal")
+                || parse_paren_option(&opt, &["format", "f", "fmt"]).is_some()
+            {
                 // accepted
             } else {
                 return Err(format!("tabstat option is not implemented: {opt}"));
@@ -7002,6 +7267,46 @@ fn parse_statements(
             let statement = parse_if_block(&line, lines, index, depth + 1)?;
             statements.push(statement);
             continue;
+        }
+        if line.starts_with("if ") {
+            if let Some((cond, cmd)) = split_single_line_if(&line) {
+                *index += 1;
+                let mut else_body = Vec::new();
+                while *index < lines.len() {
+                    let next = lines[*index].trim();
+                    if next.starts_with("else if ") && !next.contains('{') {
+                        if let Some((econd, ecmd)) = split_single_line_if(&next[5..]) {
+                            *index += 1;
+                            else_body.push(Stmt::If {
+                                condition: econd,
+                                then_body: vec![Stmt::Command(ecmd)],
+                                else_body: Vec::new(),
+                            });
+                            continue;
+                        }
+                    } else if next.starts_with("else ") && !next.contains('{') {
+                        let ecmd = next[5..].trim().to_string();
+                        *index += 1;
+                        if let Some(Stmt::If {
+                            else_body: inner_else,
+                            ..
+                        }) = else_body.last_mut()
+                        {
+                            inner_else.push(Stmt::Command(ecmd));
+                        } else {
+                            else_body.push(Stmt::Command(ecmd));
+                        }
+                        break;
+                    }
+                    break;
+                }
+                statements.push(Stmt::If {
+                    condition: cond,
+                    then_body: vec![Stmt::Command(cmd)],
+                    else_body,
+                });
+                continue;
+            }
         }
         if line.starts_with("else") && (line.starts_with("else ") || line == "else") {
             if line.contains('{') {
@@ -8064,6 +8369,31 @@ fn is_program_define_line(line: &str) -> bool {
     let (second, _) = split_word(rest.trim());
     let second_lower = second.to_ascii_lowercase();
     !second_lower.is_empty() && second_lower != "drop" && second_lower != "dir" && second_lower != "list"
+}
+
+fn split_single_line_if(line: &str) -> Option<(String, String)> {
+    let rest = line.trim().strip_prefix("if ")?.trim();
+    let cmds = [
+        "display ", "di ", "replace ", "gen ", "generate ", "local ", "loc ", "global ", "glo ",
+        "drop ", "keep ", "exit", "return ", "ereturn ", "sreturn ", "assert ", "scalar ",
+        "quietly ", "qui ", "capture ", "cap ", "error ",
+    ];
+    let lower = rest.to_ascii_lowercase();
+    let mut best: Option<usize> = None;
+    for kw in cmds {
+        if let Some(pos) = lower.find(kw) {
+            if pos > 0 && rest.as_bytes()[pos - 1].is_ascii_whitespace() {
+                best = Some(best.map_or(pos, |b| b.min(pos)));
+            }
+        }
+    }
+    let pos = best?;
+    let cond = rest[..pos].trim().to_string();
+    let cmd = rest[pos..].trim().to_string();
+    if cond.is_empty() || cmd.is_empty() {
+        return None;
+    }
+    Some((cond, cmd))
 }
 
 fn parse_program_define_header(line: &str) -> Result<(String, bool, bool, bool), String> {

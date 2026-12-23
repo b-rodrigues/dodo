@@ -31,6 +31,10 @@ clean-room specifications, see `docs/specs/`.
 | `generate` | `gen` | `[type] var = exp [if] [in]`; types `byte`, `int`, `long`, `float` (default), `double`, `str#`; Stata float coercion | — |
 | `replace` | `replace var = exp [if] [in]`, `replace var[i] = exp` | Row-wise conditional replacement and left-side subscript assignment with storage-type coercion | — |
 | `egen` | `egen [type] var = fn(...) [if] [in] [, options]` | Functions: `mean`, `median`, `sd`, `min`, `max`, `sum`/`total` (`, missing`), `count`, `pc` (`, prop`), `rank` (`, field\|track\|unique`), `rowmiss`, `rownonmiss` (`, strok`), `rowmean`, `rowmin`, `rowmax`, `rowtotal` (`, missing`), `tag` (`, missing`), `group` (`, missing`); supports `by`/`bysort`, `, by(varlist)`, and `if`/`in` | [egen.md](specs/egen.md) |
+| `xtile` | `xtile newvar = exp [if] [in] [, nquantiles(#)]` | Quantile binning (`nq(#)`, default 2) using Stata percentile cutpoints | [xtile-levelsof.md](specs/xtile-levelsof.md) |
+| `format` | `format varlist %fmt`, `format %fmt varlist` | Sets variable display format | [xtile-levelsof.md](specs/xtile-levelsof.md) |
+| `tsset` / `xtset` | `tsset [panel] time`, `xtset panel [time]` | Sorts panel/time series and stores `r(panelvar)`, `r(timevar)`, `r(tmin)`, `r(tmax)` | [xtile-levelsof.md](specs/xtile-levelsof.md) |
+| `levelsof` | `levelsof var [if] [in] [, local() missing separate() clean]` | Collects sorted distinct values; stores `r(levels)`, `r(r)`, `r(N)` | [xtile-levelsof.md](specs/xtile-levelsof.md) |
 | `expand` | `expand [=]exp [if] [in] [, generate(newvar)]` | Appends duplicate copies to end of dataset; `n < 1` or missing treated as `1` | [expand.md](specs/expand.md) |
 | `recast` | `recast type varlist [, force]` | Safe storage-type promotion/demotion with precision/truncation guard unless `, force` | [recast.md](specs/recast.md) |
 | `drop` | `drop varlist`, `drop if ...`, `drop in ...` | Drops variables or observations; remaps `sort_order` | — |
@@ -82,7 +86,7 @@ clean-room specifications, see `docs/specs/`.
 | `local` / `global` | `local name value`, `local name = exp`, `local name : label lbl #`, `local name : word count ...`; nested local expansion (`` `a`i'' ``), inline expressions (`` `=exp' ``), `$name`, `${name}` | [programming-primitives.md](specs/programming-primitives.md) |
 | `scalar` | `scalar [define] name = exp`, `scalar drop { _all \| names }`, `scalar list\|dir` | [programming-primitives.md](specs/programming-primitives.md) |
 | `tempfile` / `tempvar` / `tempname` | Allocates unique temporary file paths (auto-cleaned on exit), variable names, and scalar/matrix names | [programming-primitives.md](specs/programming-primitives.md) |
-| `if` / `else if` / `else` | Block conditionals (`{ ... }`) | — |
+| `if` / `else if` / `else` | Block conditionals (`{ ... }`) and single-line `if cond cmd` / `else cmd` | — |
 | `foreach` | `foreach v in list`, `of local`, `of global`, `of varlist`, `of numlist` | — |
 | `forvalues` | `forval` — numeric ranges (`a/b`, `a(step)b`, `a b : c`, `a b to c`) | — |
 | `while` | `while exp { ... }` with `break`/`continue` and iteration guard | [programming-primitives.md](specs/programming-primitives.md) |
