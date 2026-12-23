@@ -420,6 +420,18 @@ impl Interpreter {
             "icc" => return self.exec_estat_icc(quiet),
             other => return Err(format!("estat {other} is not implemented")),
         }
+        let mut opts = ParsedOptions::parse("estat hettest", opts_part);
+        let use_rhs = opts.flag(&["rhs"]);
+        let use_iid = opts.flag(&["iid"]);
+        let use_normal = opts.flag(&["normal"]);
+        if use_iid && use_normal {
+            return Err(rc_err(198, "options iid and normal may not be combined"));
+        }
+        opts.finish()?;
+        let explicit_vars = after.trim();
+        if use_rhs && !explicit_vars.is_empty() {
+            return Err(rc_err(198, "option rhs may not be combined with varlist"));
+        }
         let reg = self
             .last_regression
             .clone()
@@ -428,41 +440,82 @@ impl Interpreter {
             .dataset
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
-        let mut yhat = Vec::new();
-        let mut e2 = Vec::new();
+        let explicit_cols = if !explicit_vars.is_empty() {
+            Some(expand_varlist_columns(dataset, explicit_vars)?)
+        } else {
+            None
+        };
+        let mut z_rows: Vec<Vec<f64>> = Vec::new();
+        let mut e2: Vec<f64> = Vec::new();
         for (r, &in_s) in reg.sample_mask.iter().enumerate() {
             if !in_s {
                 continue;
             }
-            if let (Some(xb), Some(res)) = (reg.predict_xb(dataset, r), reg.predict_residual(dataset, r)) {
-                yhat.push(xb);
+            let Some(res) = reg.predict_residual(dataset, r) else {
+                continue;
+            };
+            let row_z: Option<Vec<f64>> = if let Some(ref cols) = explicit_cols {
+                cols.iter()
+                    .map(|&c| dataset.rows[r][c].as_number())
+                    .collect()
+            } else if use_rhs {
+                reg.terms
+                    .iter()
+                    .map(|t| t.eval(&dataset.rows[r]))
+                    .collect()
+            } else {
+                reg.predict_xb(dataset, r).map(|xb| vec![xb])
+            };
+            if let Some(zv) = row_z {
+                let mut design = Vec::with_capacity(zv.len() + 1);
+                design.push(1.0);
+                design.extend(zv);
+                z_rows.push(design);
                 e2.push(res * res);
             }
         }
-        let n = yhat.len() as f64;
-        if n < 3.0 {
+        let n = e2.len() as f64;
+        if n < 3.0 || z_rows.is_empty() || z_rows[0].len() < 2 {
             return Err("insufficient observations for estat hettest".to_string());
         }
-        let s2 = e2.iter().sum::<f64>() / n;
-        let z: Vec<f64> = e2.iter().map(|&v| v / s2).collect();
-        let z_mean = z.iter().sum::<f64>() / n;
-        let x_mean = yhat.iter().sum::<f64>() / n;
-        let mut sxx = 0.0;
-        let mut sxz = 0.0;
-        for (&xi, &zi) in yhat.iter().zip(&z) {
-            let dx = xi - x_mean;
-            sxx += dx * dx;
-            sxz += dx * (zi - z_mean);
+        let (beta, _, rank) = crate::regression::solve_ols_qr(z_rows.clone(), e2.clone());
+        let df = rank.saturating_sub(1);
+        if df == 0 {
+            return Err(rc_err(
+                498,
+                "insufficient variation in regressors for estat hettest",
+            ));
         }
-        let mss = if sxx > 0.0 { (sxz * sxz) / sxx } else { 0.0 };
-        let chi2 = 0.5 * mss;
-        let p_val = chi2_sf(chi2, 1.0);
+        let e2_mean = e2.iter().sum::<f64>() / n;
+        let tss: f64 = e2.iter().map(|&v| (v - e2_mean) * (v - e2_mean)).sum();
+        let mut rss = 0.0;
+        for (row, &yi) in z_rows.iter().zip(&e2) {
+            let pred: f64 = row.iter().zip(&beta).map(|(x, b)| x * b).sum();
+            let u = yi - pred;
+            rss += u * u;
+        }
+        let mss = (tss - rss).max(0.0);
+        let chi2 = if use_iid {
+            if tss > 0.0 {
+                n * (mss / tss)
+            } else {
+                0.0
+            }
+        } else {
+            let s2 = e2_mean;
+            if s2 > 0.0 {
+                mss / (2.0 * s2 * s2)
+            } else {
+                0.0
+            }
+        };
+        let p_val = chi2_sf(chi2, df as f64);
         self.r_results.clear();
         self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
-        self.r_results.insert("df".to_string(), Cell::Number(1.0));
+        self.r_results.insert("df".to_string(), Cell::Number(df as f64));
         self.r_results.insert("p".to_string(), Cell::Number(p_val));
         if !quiet {
-            println!("Breusch-Pagan/Cook-Weisberg test: chi2(1) = {chi2:.4}, Prob > chi2 = {p_val:.4}");
+            println!("Breusch-Pagan/Cook-Weisberg test: chi2({df}) = {chi2:.4}, Prob > chi2 = {p_val:.4}");
         }
         Ok(())
     }

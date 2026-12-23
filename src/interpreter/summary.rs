@@ -3719,10 +3719,8 @@ impl Interpreter {
                     2.0 * (1.0 - crate::regression::normal_cdf(t))
                 };
                 if p < 0.01 {
-                    "***"
-                } else if p < 0.05 {
                     "**"
-                } else if p < 0.10 {
+                } else if p < 0.05 {
                     "*"
                 } else {
                     ""
@@ -3746,6 +3744,10 @@ impl Interpreter {
                     reg.ses[idx]
                 ));
             }
+        }
+        const STARS_NOTE: &str = "** p<.01, * p<.05";
+        if showstarsnote {
+            lines.push(STARS_NOTE.to_string());
         }
         let content = lines.join("\n") + "\n";
 
@@ -3825,7 +3827,7 @@ impl Interpreter {
                     row_out += 1;
                 }
                 if showstarsnote {
-                    ws.write_string(row_out, 0, "*** p<.01, ** p<.05, * p<.1")
+                    ws.write_string(row_out, 0, STARS_NOTE)
                         .map_err(|e| e.to_string())?;
                 }
                 if let Some(parent) = path.parent() {
@@ -3885,7 +3887,7 @@ impl Interpreter {
                     rows_docx.push(mrow);
                 }
                 let note = if showstarsnote {
-                    Some("*** p<.01, ** p<.05, * p<.1")
+                    Some(STARS_NOTE)
                 } else {
                     None
                 };

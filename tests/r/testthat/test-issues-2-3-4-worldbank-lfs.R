@@ -236,3 +236,63 @@ test_that("Corpus worldbank-lfs-dsanchezp18: 01_corruption_worldbank & 02_lfs_ma
   magic_lfs <- readBin(file.path(tmp_dir, "out_lfs_summary.xlsx"), what = "raw", n = 4)
   expect_equal(as.integer(magic_lfs[1:2]), c(0x50L, 0x4bL))
 })
+
+test_that("Issue #6: estat hettest supports rhs and iid and matches Stata 18 MP", {
+  out_dir <- tempfile("issue6_hettest_")
+  dir.create(out_dir, recursive = TRUE)
+  on.exit(unlink(out_dir, recursive = TRUE), add = TRUE)
+
+  tf <- tempfile(fileext = ".do")
+  on.exit(unlink(tf), add = TRUE)
+  writeLines(c(
+    "clear",
+    "input y x1 x2",
+    "1 1 2", "3 2 1", "2 3 5", "5 4 3", "4 5 9", "8 6 4", "7 7 8", "12 8 6",
+    "end",
+    "regress y x1 x2",
+    "estat hettest",
+    'display "DEF_DF=" r(df) " DEF_CHI2=" %12.7f r(chi2) " DEF_P=" %12.7f r(p)',
+    "estat hettest, rhs iid",
+    'display "RHS_DF=" r(df) " RHS_CHI2=" %12.7f r(chi2) " RHS_P=" %12.7f r(p)',
+    "capture estat hettest, unknownopt",
+    'display "BAD_RC=" _rc'
+  ), tf)
+  res <- run_dodo(tf, out_dir, quiet = FALSE)
+  expect_equal(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  out <- paste(res$output, collapse = "\n")
+  num <- function(key) as.numeric(sub(paste0(".*", key, "=\\s*([-0-9.]+).*"), "\\1", regmatches(out, regexpr(paste0(key, "=\\s*[-0-9.]+"), out))))
+
+  expect_equal(num("DEF_DF"), 1)
+  expect_equal(num("DEF_CHI2"), 2.3896176, tolerance = 1e-5)
+  expect_equal(num("DEF_P"), 0.1221435, tolerance = 1e-5)
+  expect_equal(num("RHS_DF"), 2)
+  expect_equal(num("RHS_CHI2"), 4.9451568, tolerance = 1e-5)
+  expect_equal(num("RHS_P"), 0.08436705, tolerance = 1e-5)
+  expect_true(grepl("BAD_RC=198", out, fixed = TRUE))
+})
+
+test_that("Issue #7: etable, showstars uses Stata 18 two-level default and prints showstarsnote", {
+  out_dir <- tempfile("issue7_stars_")
+  dir.create(out_dir, recursive = TRUE)
+  on.exit(unlink(out_dir, recursive = TRUE), add = TRUE)
+
+  tf <- tempfile(fileext = ".do")
+  on.exit(unlink(tf), add = TRUE)
+  writeLines(c(
+    "clear",
+    "input y x1 x2",
+    "1 1 2", "3 2 1", "2 3 5", "5 4 3", "4 5 9", "8 6 4", "7 7 8", "12 8 6",
+    "end",
+    "regress y x1 x2",
+    "estimates store m1",
+    "etable, estimates(m1) showstars showstarsnote"
+  ), tf)
+  res <- run_dodo(tf, out_dir, quiet = FALSE)
+  expect_equal(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  out <- paste(res$output, collapse = "\n")
+  expect_true(grepl("1.8430**", out, fixed = TRUE))
+  expect_true(grepl("-0.6184**", out, fixed = TRUE))
+  expect_false(grepl("***", out, fixed = TRUE))
+  expect_true(grepl("** p<.01, * p<.05", out, fixed = TRUE))
+  expect_false(grepl("* p<.1", out, fixed = TRUE))
+})

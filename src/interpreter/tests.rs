@@ -1423,3 +1423,76 @@ fn shared_parsed_options_enforces_vce_policies() {
         assert_eq!(crate::errors::error_to_rc(&err), 198, "{cmd}: {err}");
     }
 }
+
+#[test]
+fn issue6_estat_hettest_rhs_iid_match_stata_18() {
+    let mut interp = fuzz_interpreter();
+    interp
+        .exec_snippet(
+            "clear\ninput y x1 x2\n1 1 2\n3 2 1\n2 3 5\n5 4 3\n4 5 9\n8 6 4\n7 7 8\n12 8 6\nend\nregress y x1 x2",
+        )
+        .unwrap();
+
+    // Default: fitted values, normal errors (Stata 18 MP ground truth from Issue #6)
+    interp.exec_snippet("estat hettest").unwrap();
+    assert_eq!(r_num(&interp, "df"), 1.0);
+    assert!((r_num(&interp, "chi2") - 2.3896176).abs() < 1e-5, "chi2={}", r_num(&interp, "chi2"));
+    assert!((r_num(&interp, "p") - 0.1221435).abs() < 1e-5, "p={}", r_num(&interp, "p"));
+
+    // rhs iid (Koenker N*R^2 on RHS regressors; Stata 18 MP ground truth from Issue #6)
+    interp.exec_snippet("estat hettest, rhs iid").unwrap();
+    assert_eq!(r_num(&interp, "df"), 2.0);
+    assert!((r_num(&interp, "chi2") - 4.9451568).abs() < 1e-5, "chi2={}", r_num(&interp, "chi2"));
+    assert!((r_num(&interp, "p") - 0.08436705).abs() < 1e-5, "p={}", r_num(&interp, "p"));
+
+    // Unknown or conflicting options fail loudly with rc 198
+    for bad in [
+        "estat hettest, bogus",
+        "estat hettest, iid normal",
+        "estat hettest x1, rhs",
+    ] {
+        let err = interp.exec_snippet(bad).unwrap_err();
+        assert_eq!(crate::errors::error_to_rc(&err), 198, "{bad}: {err}");
+    }
+}
+
+#[test]
+fn issue7_etable_showstars_matches_stata_18_two_level_default() {
+    let dir = temp_dir("issue7_etable_stars");
+    let txt_path = dir.join("t.txt");
+    let xlsx_path = dir.join("t.xlsx");
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(&format!(
+            "clear\ninput y x1 x2\n1 1 2\n3 2 1\n2 3 5\n5 4 3\n4 5 9\n8 6 4\n7 7 8\n12 8 6\nend\n\
+             regress y x1 x2\n\
+             estimates store m1\n\
+             etable, estimates(m1) showstars showstarsnote export(\"{}\", replace)\n\
+             etable, estimates(m1) showstars showstarsnote export(\"{}\", replace)",
+            txt_path.display(),
+            xlsx_path.display()
+        ))
+        .unwrap();
+    let txt = fs::read_to_string(&txt_path).unwrap();
+    assert!(txt.contains("1.8430**"), "{txt}");
+    assert!(txt.contains("-0.6184**"), "{txt}");
+    assert!(!txt.contains("***"), "unexpected 3-star cutoff: {txt}");
+    assert!(txt.contains("** p<.01, * p<.05"), "{txt}");
+    assert!(!txt.contains("* p<.1"), "{txt}");
+
+    // Verify exported .xlsx shared strings contain Stata's two-level note, not three-level
+    let mut archive = zip::ZipArchive::new(fs::File::open(&xlsx_path).unwrap()).unwrap();
+    let mut shared = String::new();
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).unwrap();
+        if entry.name().ends_with("sharedStrings.xml") || entry.name().ends_with("sheet1.xml") {
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut s).unwrap();
+            shared.push_str(&s);
+        }
+    }
+    assert!(shared.contains("** p&lt;.01, * p&lt;.05") || shared.contains("** p<.01, * p<.05"), "{shared}");
+    assert!(!shared.contains("***"), "unexpected 3-star in xlsx: {shared}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
