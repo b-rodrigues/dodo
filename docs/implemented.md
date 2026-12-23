@@ -1,0 +1,84 @@
+# Implemented Stata commands and language features
+
+This document tracks the Stata commands, prefixes, expressions, and stored
+results currently implemented in **Dodo** (targeting **Stata 19** by default via
+`--stata-version 19`).
+
+For planned work and known gaps, see [roadmap.md](roadmap.md). For per-command
+clean-room specifications, see `docs/specs/`.
+
+## 1. Data I/O, files, and memory
+
+| Command | Aliases / forms | Supported options & notes | Spec |
+| --- | --- | --- | --- |
+| `use` | `use filename [, clear]` | Auto-appends `.dta`; guards against overwriting data in memory without `, clear` | — |
+| `save` | `save filename [, replace]` | Auto-appends `.dta`; atomic temp-file + rename; preserves DTA metadata and extended missings (`.a`–`.z`) | — |
+| `clear` | `clear`, `clear all` | Clears active dataset in memory | — |
+| `preserve` / `restore` | `preserve`, `restore` | Stack-based snapshot/restore of active dataset | — |
+| `append` | `append using file [...]` | `generate(newvar)`, `keep(varlist)`, `nolabel`, `nonotes`, `force`; aligns disjoint columns and widens types | [append.md](specs/append.md) |
+| `merge` | `merge {1:1 \| m:1 \| 1:m} keys using file` | `generate(newvar)`, `nogenerate`, `noreport`; `_merge` (`1`/`2`/`3`) with value labels; enforces key uniqueness | [merge.md](specs/merge.md) |
+| `erase` | `rm` | Deletes a single file relative to working directory | — |
+| `cd` | `cd path` | Changes working directory (bypassed when `--ignore-cd` is passed) | — |
+| `confirm` | `confirm [new] file`, `confirm [numeric\|string] variable` | Validates files and variables; sets `_rc` under `capture` | — |
+
+## 2. Data transformation and metadata
+
+| Command | Aliases / forms | Supported options & notes | Spec |
+| --- | --- | --- | --- |
+| `generate` | `gen` | `[type] var = exp [if] [in]`; types `byte`, `int`, `long`, `float` (default), `double`, `str#`; Stata float coercion | — |
+| `replace` | `replace var = exp [if] [in]` | Row-wise conditional replacement with storage-type coercion | — |
+| `egen` | `egen [type] var = fn(...) [if] [in] [, by(varlist)]` | Functions: `mean`, `median`, `min`, `max`, `sum`/`total`, `count`, `rowmiss`, `rownonmiss`, `rowmean`, `rowtotal`, `tag`, `group` | — |
+| `drop` | `drop varlist`, `drop if ...`, `drop in ...` | Drops variables or observations; remaps `sort_order` | — |
+| `keep` | `keep varlist`, `keep if ...`, `keep in ...` | Keeps variables or observations; remaps `sort_order` | — |
+| `collapse` | `collapse clist [if] [in] [, by(varlist)]` | Stats: `mean` (default), `median`/`p50`, `sd`, `sum`, `rawsum`, `count`, `min`, `max`, `first`, `last`, `firstnm`, `lastnm` | [collapse.md](specs/collapse.md) |
+| `sort` / `gsort` | `sort varlist`, `gsort [+\|-]var ...` | Ascending/descending sorting with Stata missing-value ordering | — |
+| `order` | `order varlist [, first last before(var) after(var)]` | Reorders variables and remaps `sort_order` | — |
+| `rename` | `rename old new`, `rename (olds) (news)`, `, upper \| lower` | Renames variables with Stata identifier validation | — |
+| `compress` | `compress` | Shrinks numeric and fixed-string storage types without data loss | — |
+| `label` | `label variable`, `label define`, `label values`, `label drop`, `label data` | Round-trips variable labels and value label sets through `.dta` | — |
+| `set` | `set obs #`, `set more off\|on` | Expands observations (fills with missing); rejects unsupported settings | — |
+
+## 3. Summary, statistics, and estimation
+
+| Command | Aliases / forms | Supported options & stored results | Spec |
+| --- | --- | --- | --- |
+| `count` | `count [if] [in]` | Stores `r(N)` | — |
+| `summarize` | `sum` | `[varlist] [if] [in] [, detail meanonly]`, `by`/`bysort`; stores `r(N)`, `r(sum_w)`, `r(mean)`, `r(Var)`, `r(sd)`, `r(min)`, `r(max)`, `r(sum)` | [summarize.md](specs/summarize.md) |
+| `tabulate` | `tab` | One-way `[if] [in] [, missing nolabel summarize(var)]`, `by`/`bysort`; stores `r(N)`, `r(r)` | [tabulate.md](specs/tabulate.md) |
+| `correlate` | `cor`, `corr` | `[varlist] [if] [in]`; listwise deletion; stores `r(N)`, `r(sum_w)`, `r(rho)` | [correlate.md](specs/correlate.md) |
+| `regress` | `reg`, `regr`, `regre`, `regres` | OLS via Householder QR; factor/interaction terms (`i.var`, `c.a#c.b`, `c.a#i.b`, `c.a##i.b`), `if`/`in`, `noconstant`; stores `e(N)`, `e(mss)`, `e(df_m)`, `e(rss)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(F)`, `e(rmse)`, `e(rank)`, `e(cmd)`, `e(depvar)`, `e(model)`, `e(sample)` | [regress.md](specs/regress.md) |
+| `predict` | `predict [type] newvar [if] [in] [, xb residuals]` | Postestimation after `regress`: fitted values (`xb`, default) and `residuals` (`resid`, `r`); honors `if e(sample)` | [regress.md](specs/regress.md) |
+
+## 4. Programming, control flow, and output
+
+| Construct / Command | Forms & notes | Spec |
+| --- | --- | --- |
+| `local` / `global` | `local name value`, `local name = exp`, `global name value`; single-pass left-to-right expansion (`` `name' ``, `$name`, `${name}`) | — |
+| `if` / `else if` / `else` | Block conditionals (`{ ... }`) | — |
+| `foreach` | `foreach v in list`, `of local`, `of global`, `of varlist`, `of numlist` | — |
+| `forvalues` | `forval` — numeric ranges (`a/b`, `a(step)b`, `a b : c`, `a b to c`) | — |
+| `break` / `continue` | Loop control inside `foreach` / `forvalues` | — |
+| `assert` | `assert exp [if] [in]` — verifies row-wise or scalar condition | — |
+| `display` | `di` — evaluates scalar expressions and mixed string/expression items | — |
+| `do` / `run` / `include` | Nested script execution with nesting depth limit | — |
+| `exit` | `exit [code]` — exits current script with status code | — |
+| `version` | `version`, `version #`, `version #: command`; `--stata-version` CLI flag (default `19`) | [version.md](specs/version.md) |
+| Prefixes | `capture` (sets `_rc`), `quietly`/`qui`, `noisily`/`noi`, `by`, `bysort` | — |
+| Comments & continuations | `*`, `//`, `/* ... */` (multi-line), `///` line continuations | — |
+
+## 5. Expressions, operators, and functions
+
+- **Operators (`[U] 13.2.5` precedence):** `!`/`~`, `^`, unary `-`/`+`, `/` and `*` (including string duplication `"a" * 3`), `-` and `+` (including string concatenation), relational (`!=`/`~=`, `>`, `<`, `<=`, `>=`, `==` with Stata missing ordering `finite < . < .a < ... < .z`), `&`, `|` (missing values are truthy per `[U] 13.2.4`).
+- **System variables & accessors:** `_n`, `_N`, `_rc`, variable subscripts `var[expr]`, `c(username)`, `c(pwd)`, `c(stata_version)`, `c(version)`, `c(os)`, `r(name)`, `e(name)`, `e(sample)`.
+- **Functions:** `cond()`, `missing()`, `ln()`/`log()`, `exp()`, `sqrt()`, `abs()`, `floor()`, `ceil()`, `round()`, `int()`, `min()`, `max()`.
+
+## 6. Currently accepted as no-op stubs
+
+These commands are parsed and succeed without side effects so corpus scripts
+can execute past them; full implementations are tracked in
+[roadmap.md](roadmap.md):
+
+- `describe` / `des`
+- `list`
+- `log`
+- `notes` / `note` / `note:`

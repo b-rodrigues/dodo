@@ -31,7 +31,9 @@ verified Stata outputs.
 The first phase of work is therefore corpus acquisition: discovering and
 collecting real Stata projects, analyzing their scripts and dependencies, and
 recording oracle outputs with clear provenance. See [docs/plan.md](docs/plan.md)
-for the full roadmap, [docs/stata-references.md](docs/stata-references.md) for
+for the corpus roadmap, [docs/implemented.md](docs/implemented.md) for the
+currently implemented Stata commands, [docs/roadmap.md](docs/roadmap.md) for
+remaining runtime gaps, [docs/stata-references.md](docs/stata-references.md) for
 the Stata language and command reference basis, and
 [docs/command-spec-template.md](docs/command-spec-template.md) for the
 per-command specification format.
@@ -137,8 +139,10 @@ nix build .#stata-corpus
 ├── docs/
 │   ├── command-spec-template.md
 │   ├── corpus-seed-inspection.md
+│   ├── implemented.md
 │   ├── plan.md
 │   ├── roadmap.md
+│   ├── specs/
 │   └── stata-references.md
 ├── scripts/
 │   └── fetch-stata-manual.sh
