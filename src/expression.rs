@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::path::Path;
 
 use dta::stata::missing_value::MissingValue;
@@ -13,6 +14,7 @@ pub struct EvalEnv<'a> {
     pub group_rows: Option<&'a [usize]>,
     pub group_position: Option<usize>,
     pub group_size: Option<usize>,
+    pub r_results: Option<&'a HashMap<String, Cell>>,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -25,6 +27,7 @@ impl<'a> EvalEnv<'a> {
             group_rows: None,
             group_position: None,
             group_size: None,
+            r_results: None,
         }
     }
 
@@ -37,6 +40,7 @@ impl<'a> EvalEnv<'a> {
             group_rows: None,
             group_position: None,
             group_size: None,
+            r_results: None,
         }
     }
 
@@ -57,7 +61,13 @@ impl<'a> EvalEnv<'a> {
             group_rows,
             group_position,
             group_size,
+            r_results: None,
         }
+    }
+
+    pub fn with_r_results(mut self, r_results: &'a HashMap<String, Cell>) -> Self {
+        self.r_results = Some(r_results);
+        self
     }
 }
 
@@ -101,6 +111,10 @@ enum Expr {
         index: Box<Expr>,
     },
     Characteristic(String),
+    StoredResult {
+        class: char,
+        name: String,
+    },
     Unary {
         op: String,
         expr: Box<Expr>,
@@ -381,6 +395,19 @@ impl Parser {
                         }
                         return Ok(Expr::Characteristic(characteristic));
                     }
+                    if name == "r" {
+                        self.next();
+                        let Some(Token::Ident(result_name)) = self.next() else {
+                            return Err("expected r(name)".to_string());
+                        };
+                        if !matches!(self.next(), Some(Token::RParen)) {
+                            return Err("expected ')' after r(name".to_string());
+                        }
+                        return Ok(Expr::StoredResult {
+                            class: 'r',
+                            name: result_name,
+                        });
+                    }
 
                     self.next();
                     let mut args = Vec::new();
@@ -446,6 +473,14 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
             };
             Ok(Cell::String(value))
         }
+        Expr::StoredResult { class, name } => match class {
+            'r' => Ok(env
+                .r_results
+                .and_then(|map| map.get(name))
+                .cloned()
+                .unwrap_or(Cell::Missing)),
+            other => Err(format!("stored result class {other}({name}) is not supported")),
+        },
         Expr::Variable(name) => {
             if name == "_N" {
                 if let Some(size) = env.group_size {
@@ -876,5 +911,19 @@ mod tests {
         assert_eq!(eval_num("cond(0, 10, 20)"), 20.0);
         // Missing is truthy in Stata, so cond(., 10, 20) selects the true branch
         assert_eq!(eval_num("cond(., 10, 20)"), 10.0);
+    }
+
+    #[test]
+    fn r_stored_results_lookup_is_case_sensitive_and_missing_when_undefined() {
+        let mut r_results = HashMap::new();
+        r_results.insert("N".to_string(), Cell::Number(42.0));
+        r_results.insert("mean".to_string(), Cell::Number(12.5));
+        let env = EvalEnv::scalar("tester", Path::new(".")).with_r_results(&r_results);
+
+        assert_eq!(evaluate("r(N)", &env).unwrap(), Cell::Number(42.0));
+        assert_eq!(evaluate("r(mean) * 2", &env).unwrap(), Cell::Number(25.0));
+        assert_eq!(evaluate("r(n)", &env).unwrap(), Cell::Missing);
+        assert_eq!(evaluate("r(undefined_scalar)", &env).unwrap(), Cell::Missing);
+        assert_eq!(evaluate("missing(r(undefined_scalar))", &env).unwrap(), Cell::Number(1.0));
     }
 }

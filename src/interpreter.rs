@@ -64,6 +64,7 @@ pub struct Interpreter {
     options: RunOptions,
     globals: HashMap<String, String>,
     locals: HashMap<String, String>,
+    r_results: HashMap<String, Cell>,
     depth: usize,
     active_groups: Option<Grouping>,
     preserves: Vec<Option<Dataset>>,
@@ -78,6 +79,7 @@ impl Interpreter {
             options,
             globals: HashMap::new(),
             locals: HashMap::new(),
+            r_results: HashMap::new(),
             depth: 0,
             active_groups: None,
             preserves: Vec::new(),
@@ -114,7 +116,7 @@ impl Interpreter {
                     else_body,
                 } => {
                     let condition = self.expand_macros(condition);
-                    let env = EvalEnv::scalar(&self.options.username, &self.cwd);
+                    let env = self.scalar_env();
                     let value = evaluate(&condition, &env)?;
                     let body = if value.truthy() { then_body } else { else_body };
                     let flow = self.exec_block(body)?;
@@ -453,6 +455,9 @@ impl Interpreter {
             }
             "count" => {
                 let count = self.count_rows(rest)?;
+                self.r_results.clear();
+                self.r_results
+                    .insert("N".to_string(), Cell::Number(count as f64));
                 if !quiet {
                     println!("  {count}");
                 }
@@ -487,7 +492,7 @@ impl Interpreter {
                 }
                 let value = value.trim();
                 let value = if let Some(after_eq) = value.strip_prefix('=') {
-                    let env = EvalEnv::scalar(&self.options.username, &self.cwd);
+                    let env = self.scalar_env();
                     match evaluate(after_eq.trim(), &env)? {
                         Cell::Number(number) => format_stata_number(number),
                         Cell::String(text) => text,
@@ -502,7 +507,7 @@ impl Interpreter {
             }
             "display" | "di" => {
                 if !quiet {
-                    println!("{}", display_text(rest));
+                    println!("{}", self.format_display(rest));
                 }
                 Ok(Flow::Normal)
             }
@@ -607,8 +612,62 @@ impl Interpreter {
         result
     }
 
+    fn scalar_env(&self) -> EvalEnv<'_> {
+        EvalEnv::scalar(&self.options.username, &self.cwd).with_r_results(&self.r_results)
+    }
+
+    fn format_display(&self, rest: &str) -> String {
+        let trimmed = rest.trim();
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        let env = self.scalar_env();
+        if let Ok(cell) = evaluate(trimmed, &env) {
+            return format_cell_for_display(&cell);
+        }
+
+        // Handle mixed string literals and expressions such as `display "result=" 3 * 4`.
+        let mut output = String::new();
+        let mut expr_buf = String::new();
+        let mut in_string = false;
+        let mut matched_any = false;
+        for ch in trimmed.chars() {
+            if ch == '"' {
+                if in_string {
+                    in_string = false;
+                } else {
+                    let candidate = expr_buf.trim();
+                    if !candidate.is_empty() {
+                        if let Ok(cell) = evaluate(candidate, &env) {
+                            output.push_str(&format_cell_for_display(&cell));
+                        }
+                    }
+                    expr_buf.clear();
+                    in_string = true;
+                    matched_any = true;
+                }
+            } else if in_string {
+                output.push(ch);
+            } else {
+                expr_buf.push(ch);
+            }
+        }
+        let trailing = expr_buf.trim();
+        if !trailing.is_empty() {
+            if let Ok(cell) = evaluate(trailing, &env) {
+                output.push_str(&format_cell_for_display(&cell));
+                matched_any = true;
+            }
+        }
+        if matched_any {
+            output
+        } else {
+            display_text(rest)
+        }
+    }
+
     fn row_env<'a>(&'a self, dataset: &'a Dataset, row: usize) -> EvalEnv<'a> {
-        if let Some(groups) = &self.active_groups {
+        let env = if let Some(groups) = &self.active_groups {
             let group_id = groups.group_of_row.get(row).copied().unwrap_or(0);
             let rows = groups.groups.get(group_id).map(Vec::as_slice);
             let position = groups.position.get(row).copied();
@@ -624,7 +683,8 @@ impl Interpreter {
             )
         } else {
             EvalEnv::row(dataset, row, &self.options.username, &self.cwd)
-        }
+        };
+        env.with_r_results(&self.r_results)
     }
 
     fn selected_mask(&self, dataset: &Dataset, qualifiers: &Qualifiers) -> Result<Vec<bool>, String> {
@@ -1090,43 +1150,56 @@ impl Interpreter {
     }
 
     fn exec_summarize(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let dataset = self
-            .dataset
-            .as_ref()
-            .ok_or_else(|| "no data in memory".to_string())?;
         let (main, options) = split_comma(rest);
+        let mut meanonly = false;
         for option in options.split(',').map(str::trim).filter(|value| !value.is_empty()) {
-            if !option.eq_ignore_ascii_case("detail") {
+            if option.eq_ignore_ascii_case("meanonly") {
+                meanonly = true;
+            } else if !option.eq_ignore_ascii_case("detail") {
                 return Err(format!("summarize option is not implemented: {option}"));
             }
         }
         let (main, qualifiers) = split_qualifiers(main)?;
         let names = split_names(&main);
-        let indices: Vec<usize> = if names.is_empty() {
-            (0..dataset.variables.len()).collect()
-        } else {
-            let mut indices = Vec::new();
-            for name in &names {
-                indices.push(dataset.column_index(name)?);
-            }
-            indices
+        let (indices, mask, partitions, key_columns) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let indices: Vec<usize> = if names.is_empty() {
+                (0..dataset.variables.len()).collect()
+            } else {
+                let mut indices = Vec::new();
+                for name in &names {
+                    indices.push(dataset.column_index(name)?);
+                }
+                indices
+            };
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let grouping = self.active_groups.clone();
+            let partitions: Vec<Vec<usize>> = grouping
+                .as_ref()
+                .map(|grouping| grouping.groups.clone())
+                .unwrap_or_else(|| vec![(0..dataset.row_count()).collect()]);
+            let key_columns = grouping
+                .as_ref()
+                .map(|grouping| grouping.key_columns.clone())
+                .unwrap_or_default();
+            (indices, mask, partitions, key_columns)
         };
-        let mask = self.selected_mask(dataset, &qualifiers)?;
-        if quiet {
-            return Ok(());
-        }
-        let grouping = self.active_groups.clone();
-        let partitions: Vec<Vec<usize>> = grouping
+
+        let suppress_output = quiet || meanonly;
+        let mut last_r: Option<HashMap<String, Cell>> = None;
+        let dataset = self
+            .dataset
             .as_ref()
-            .map(|grouping| grouping.groups.clone())
-            .unwrap_or_else(|| vec![(0..dataset.row_count()).collect()]);
-        let key_columns = grouping
-            .as_ref()
-            .map(|grouping| grouping.key_columns.clone())
-            .unwrap_or_default();
+            .ok_or_else(|| "no data in memory".to_string())?;
+
         for rows_in_group in &partitions {
-            print_group_header(dataset, &key_columns, rows_in_group);
-            println!("    Variable |        Obs        Mean    Std. dev.       Min        Max");
+            if !suppress_output {
+                print_group_header(dataset, &key_columns, rows_in_group);
+                println!("    Variable |        Obs        Mean    Std. dev.       Min        Max");
+            }
             for &index in &indices {
                 let variable = &dataset.variables[index];
                 let mut values = Vec::new();
@@ -1139,36 +1212,66 @@ impl Interpreter {
                     }
                 }
                 let count = values.len();
+                let mut r_map = HashMap::new();
+                r_map.insert("N".to_string(), Cell::Number(count as f64));
+                r_map.insert("sum_w".to_string(), Cell::Number(count as f64));
+
                 if count == 0 {
-                    println!("{:>12} | {:>10}           .", variable.name, 0);
+                    if !suppress_output {
+                        println!("{:>12} | {:>10}           .", variable.name, 0);
+                    }
+                    last_r = Some(r_map);
                     continue;
                 }
-                let mean = values.iter().sum::<f64>() / count as f64;
-                let variance = values
-                    .iter()
-                    .map(|value| (value - mean).powi(2))
-                    .sum::<f64>()
-                    / (count.saturating_sub(1).max(1) as f64);
-                let sd = variance.sqrt();
+
+                let sum: f64 = values.iter().sum();
+                let mean = sum / count as f64;
                 let min = values.iter().copied().fold(f64::INFINITY, f64::min);
                 let max = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                println!(
-                    "{:>12} | {:>10} {:>11.4} {:>11.4} {:>10.4} {:>10.4}",
-                    variable.name, count, mean, sd, min, max
-                );
+                r_map.insert("sum".to_string(), Cell::Number(sum));
+                r_map.insert("mean".to_string(), Cell::Number(mean));
+                r_map.insert("min".to_string(), Cell::Number(min));
+                r_map.insert("max".to_string(), Cell::Number(max));
+
+                if count > 1 && !meanonly {
+                    let variance = values
+                        .iter()
+                        .map(|value| (value - mean).powi(2))
+                        .sum::<f64>()
+                        / ((count - 1) as f64);
+                    let sd = variance.sqrt();
+                    r_map.insert("Var".to_string(), Cell::Number(variance));
+                    r_map.insert("sd".to_string(), Cell::Number(sd));
+                    if !suppress_output {
+                        println!(
+                            "{:>12} | {:>10} {:>11.4} {:>11.4} {:>10.4} {:>10.4}",
+                            variable.name, count, mean, sd, min, max
+                        );
+                    }
+                } else if !suppress_output {
+                    println!(
+                        "{:>12} | {:>10} {:>11.4}           . {:>10.4} {:>10.4}",
+                        variable.name, count, mean, min, max
+                    );
+                }
+
+                last_r = Some(r_map);
             }
+        }
+
+        if let Some(r_map) = last_r {
+            self.r_results = r_map;
         }
         Ok(())
     }
 
     fn exec_tabulate(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let dataset = self
-            .dataset
-            .as_ref()
-            .ok_or_else(|| "no data in memory".to_string())?;
         let (main, options) = split_comma(rest);
+        let mut include_missing = false;
         for option in options.split(',').map(str::trim).filter(|value| !value.is_empty()) {
-            if !option.eq_ignore_ascii_case("missing") && !option.eq_ignore_ascii_case("nolabel") {
+            if option.eq_ignore_ascii_case("missing") {
+                include_missing = true;
+            } else if !option.eq_ignore_ascii_case("nolabel") {
                 return Err(format!("tabulate option is not implemented: {option}"));
             }
         }
@@ -1177,41 +1280,70 @@ impl Interpreter {
         let Some(name) = names.first() else {
             return Err("tabulate requires a variable name".to_string());
         };
-        let index = dataset.column_index(name)?;
-        let mask = self.selected_mask(dataset, &qualifiers)?;
-        if quiet {
-            return Ok(());
-        }
-        let grouping = self.active_groups.clone();
-        let partitions: Vec<Vec<usize>> = grouping
+        let (index, mask, partitions, key_columns) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let index = dataset.column_index(name)?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let grouping = self.active_groups.clone();
+            let partitions: Vec<Vec<usize>> = grouping
+                .as_ref()
+                .map(|grouping| grouping.groups.clone())
+                .unwrap_or_else(|| vec![(0..dataset.row_count()).collect()]);
+            let key_columns = grouping
+                .as_ref()
+                .map(|grouping| grouping.key_columns.clone())
+                .unwrap_or_default();
+            (index, mask, partitions, key_columns)
+        };
+
+        let mut last_r: Option<HashMap<String, Cell>> = None;
+        let dataset = self
+            .dataset
             .as_ref()
-            .map(|grouping| grouping.groups.clone())
-            .unwrap_or_else(|| vec![(0..dataset.row_count()).collect()]);
-        let key_columns = grouping
-            .as_ref()
-            .map(|grouping| grouping.key_columns.clone())
-            .unwrap_or_default();
+            .ok_or_else(|| "no data in memory".to_string())?;
+
         for rows_in_group in &partitions {
-            print_group_header(dataset, &key_columns, rows_in_group);
             let mut counts: HashMap<String, usize> = HashMap::new();
+            let mut total_obs = 0usize;
             for &row_index in rows_in_group {
                 if !mask[row_index] {
                     continue;
                 }
-                let key = match &dataset.rows[row_index][index] {
+                let cell = &dataset.rows[row_index][index];
+                if !include_missing && cell.is_missing() {
+                    continue;
+                }
+                let key = match cell {
                     Cell::Missing => ".".to_string(),
                     Cell::ExtendedMissing(value) => value.to_string(),
                     Cell::Number(value) => format_stata_number(*value),
                     Cell::String(value) => value.clone(),
                 };
                 *counts.entry(key).or_insert(0) += 1;
+                total_obs += 1;
             }
-            let mut entries: Vec<_> = counts.into_iter().collect();
-            entries.sort_by(|left, right| left.0.cmp(&right.0));
-            println!("    {} |      Freq.", name);
-            for (value, count) in entries {
-                println!("{value:>12} | {count:>10}");
+
+            let mut r_map = HashMap::new();
+            r_map.insert("N".to_string(), Cell::Number(total_obs as f64));
+            r_map.insert("r".to_string(), Cell::Number(counts.len() as f64));
+            last_r = Some(r_map);
+
+            if !quiet {
+                print_group_header(dataset, &key_columns, rows_in_group);
+                let mut entries: Vec<_> = counts.into_iter().collect();
+                entries.sort_by(|left, right| left.0.cmp(&right.0));
+                println!("    {} |      Freq.", name);
+                for (value, count) in entries {
+                    println!("{value:>12} | {count:>10}");
+                }
             }
+        }
+
+        if let Some(r_map) = last_r {
+            self.r_results = r_map;
         }
         Ok(())
     }
@@ -1303,7 +1435,7 @@ impl Interpreter {
             }
             Ok(())
         } else {
-            let env = EvalEnv::scalar(&self.options.username, &self.cwd);
+            let env = self.scalar_env();
             if evaluate(condition, &env)?.truthy() {
                 Ok(())
             } else {
@@ -2634,6 +2766,15 @@ fn display_text(rest: &str) -> String {
     }
 }
 
+fn format_cell_for_display(cell: &Cell) -> String {
+    match cell {
+        Cell::Number(number) => format_stata_number(*number),
+        Cell::String(text) => text.clone(),
+        Cell::Missing => ".".to_string(),
+        Cell::ExtendedMissing(value) => value.to_string(),
+    }
+}
+
 fn format_stata_number(value: f64) -> String {
     if value.fract() == 0.0 {
         format!("{value:.0}")
@@ -2773,7 +2914,7 @@ display "ok"
         assert_eq!(dataset.rows[before][0], Cell::Missing);
         assert!(interpreter.exec_command("set obs 1", true).is_err());
         assert!(interpreter
-            .exec_command("summarize hwage, meanonly", true)
+            .exec_command("summarize hwage, format", true)
             .is_err());
         assert!(interpreter
             .exec_command("tabulate female, row", true)

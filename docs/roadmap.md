@@ -39,9 +39,15 @@ after the correctness, safety, and initial language/command passes.
 - Clippy warnings and unused `Dataset`/`Cell` methods were cleaned up.
 - Added reference basis ([stata-references.md](stata-references.md)),
   clean-room command spec template ([command-spec-template.md](command-spec-template.md)),
+  first per-command spec ([specs/summarize.md](specs/summarize.md)),
   on-demand local manual fetch/convert script (`scripts/fetch-stata-manual.sh`),
   and R + `haven` (ReadStat) + `testthat` oracle test scaffolding under
   [tests/r/](../tests/r/testthat.R).
+- Stored results `r()` populated by `summarize` (`r(N)`, `r(sum_w)`, `r(mean)`,
+  `r(Var)`, `r(sd)`, `r(min)`, `r(max)`, `r(sum)`, including `quietly`,
+  `meanonly`, and `N <= 1` missing variance/SD), `count` (`r(N)`), and
+  `tabulate` (`r(N)`, `r(r)`, honoring `, missing`); `r(name)` accessible in
+  expressions and `display` (with scalar expression evaluation).
 
 ## Remaining fixes
 
@@ -65,10 +71,10 @@ after the correctness, safety, and initial language/command passes.
 
 ### 2. Language and command gaps
 
-- **Stored/returned results (`r()`, `e()`, `s()`):** populate `r()` from
-  `summarize` (`r(N)`, `r(mean)`, `r(sd)`, `r(Var)`, `r(min)`, `r(max)`,
-  `r(sum)`), `count` (`r(N)`), and `tabulate` (`r(N)`, `r(r)`), and support
-  reading `r(...)`/`e(...)`/`s(...)` in expressions and `display`.
+- **Stored/returned results (`e()`, `s()`, `summarize, detail`):** extend
+  stored results beyond `r()` to `e()`/`s()` for estimation and parsing
+  commands, and populate `r(p1)`..`r(p99)`, `r(skewness)`, `r(kurtosis)` under
+  `summarize, detail`.
 - **`program define` / `program drop`:** support user-defined programs,
   arguments, `syntax`, return values, and `capture program drop`.
 - **Extended macro/expression features:** support local expression macros such
