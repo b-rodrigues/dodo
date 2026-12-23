@@ -53,6 +53,10 @@ after the correctness, safety, and initial language/command passes.
   rejecting undocumented versions), numeric `c(stata_version)` / `c(version)`,
   and `[P] version` (`version`, `version #`, `version #: command`; see
   [specs/version.md](specs/version.md)).
+- Implemented `import delimited` and `export delimited` (RFC-4180 CSV/TSV with
+  custom delimiters, `clear`, `replace`, `varnames(nonames)`, `novarnames`,
+  `if`/`in`), plus `summarize, detail` exact Stata percentiles (`r(p1)`..`r(p99)`),
+  `r(skewness)`, and `r(kurtosis)`.
 - Implemented `reshape wide` and `reshape long` (numeric and `, string` `j()`,
   unbalanced panels, uniqueness and constant-within-`i` validation).
 - Implemented `destring` (`generate()`, `replace`, `ignore()`, `force`),
@@ -107,14 +111,11 @@ after the correctness, safety, and initial language/command passes.
 
 ### 2. Language and command gaps
 
-- **Stored/returned results (`s()`, `summarize, detail`):**
-  extend stored results to `s()`, and populate `r(p1)`..`r(p99)`, `r(skewness)`,
-  `r(kurtosis)` under `summarize, detail`.
+- **Stored/returned results (`s()`):** extend stored results to `s()`.
 - **`program define` / `program drop`:** support user-defined programs,
   arguments, `syntax`, return values, and `capture program drop`.
-- **Data manipulation commands:** add `import delimited` / `export delimited`,
-  `merge` `update`/`replace`/`keep()`/`assert()`, and related common workflow
-  commands.
+- **Data manipulation commands:** add `merge` `update`/`replace`/`keep()`/`assert()`,
+  and related common workflow commands.
 - **Output/statistics commands:** implement common reporting and estimation
   commands (`logit`/`probit`, robust/clustered SEs on `regress`, `log`, `notes`,
   etc.) or explicitly reject their unsupported options.

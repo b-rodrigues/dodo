@@ -13,6 +13,8 @@ clean-room specifications, see `docs/specs/`.
 | --- | --- | --- | --- |
 | `use` | `use filename [, clear]` | Auto-appends `.dta`; guards against overwriting data in memory without `, clear` | — |
 | `save` | `save filename [, replace]` | Auto-appends `.dta`; atomic temp-file + rename; preserves DTA metadata and extended missings (`.a`–`.z`) | — |
+| `import delimited` | `import delimited [using] file [, clear delimiters() varnames()]` | RFC-4180 CSV/TSV reader with numeric/string type inference | [delimited-io.md](specs/delimited-io.md) |
+| `export delimited` | `export delimited [varlist] using file [if] [in] [, replace delimiter() novarnames]` | RFC-4180 CSV/TSV writer | [delimited-io.md](specs/delimited-io.md) |
 | `clear` | `clear`, `clear all` | Clears active dataset in memory | — |
 | `preserve` / `restore` | `preserve`, `restore` | Stack-based snapshot/restore of active dataset | — |
 | `append` | `append using file [...]` | `generate(newvar)`, `keep(varlist)`, `nolabel`, `nonotes`, `force`; aligns disjoint columns and widens types | [append.md](specs/append.md) |
@@ -51,7 +53,7 @@ clean-room specifications, see `docs/specs/`.
 | `describe` | `des`, `d` | `[varlist] [, short simple]`; prints dataset/variable metadata; stores `r(N)`, `r(k)`, `r(datalabel)`, `r(sortlist)` | [describe-list.md](specs/describe-list.md) |
 | `list` | `li`, `l` | `[varlist] [if] [in] [, clean noobs]`; tabular display of observations | [describe-list.md](specs/describe-list.md) |
 | `duplicates` | `duplicates report\|tag\|drop` | `[varlist] [if] [in] [, generate(var) force]`; stores `r(N)`, `r(unique_value)`, `r(N_drop)` | [duplicates.md](specs/duplicates.md) |
-| `summarize` | `sum` | `[varlist] [if] [in] [, detail meanonly]`, `by`/`bysort`; stores `r(N)`, `r(sum_w)`, `r(mean)`, `r(Var)`, `r(sd)`, `r(min)`, `r(max)`, `r(sum)` | [summarize.md](specs/summarize.md) |
+| `summarize` | `sum` | `[varlist] [if] [in] [, detail meanonly]`, `by`/`bysort`; stores `r(N)`, `r(sum_w)`, `r(mean)`, `r(Var)`, `r(sd)`, `r(min)`, `r(max)`, `r(sum)` plus `detail` percentiles `r(p1)`..`r(p99)`, `r(skewness)`, `r(kurtosis)` | [summarize.md](specs/summarize.md) |
 | `tabulate` | `tab` | One-way `[if] [in] [, missing nolabel summarize(var)]`, `by`/`bysort`; stores `r(N)`, `r(r)` | [tabulate.md](specs/tabulate.md) |
 | `correlate` | `cor`, `corr` | `[varlist] [if] [in]`; listwise deletion; stores `r(N)`, `r(sum_w)`, `r(rho)` | [correlate.md](specs/correlate.md) |
 | `regress` | `reg`, `regr`, `regre`, `regres` | OLS via Householder QR; factor/interaction terms (`i.var`, `c.a#c.b`, `c.a#i.b`, `c.a##i.b`), `if`/`in`, `noconstant`; stores `e(N)`, `e(mss)`, `e(df_m)`, `e(rss)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(F)`, `e(rmse)`, `e(rank)`, `e(cmd)`, `e(depvar)`, `e(model)`, `e(sample)` | [regress.md](specs/regress.md) |

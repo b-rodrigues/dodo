@@ -597,6 +597,14 @@ impl Interpreter {
                 self.exec_reshape(rest)?;
                 Ok(Flow::Normal)
             }
+            "import" => {
+                self.exec_import(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "export" => {
+                self.exec_export(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "confirm" => {
                 self.exec_confirm(rest)?;
                 Ok(Flow::Normal)
@@ -1481,10 +1489,13 @@ impl Interpreter {
     fn exec_summarize(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut meanonly = false;
+        let mut detail = false;
         for option in options.split(',').map(str::trim).filter(|value| !value.is_empty()) {
             if option.eq_ignore_ascii_case("meanonly") {
                 meanonly = true;
-            } else if !option.eq_ignore_ascii_case("detail") {
+            } else if option.eq_ignore_ascii_case("detail") || option.eq_ignore_ascii_case("d") {
+                detail = true;
+            } else {
                 return Err(format!("summarize option is not implemented: {option}"));
             }
         }
@@ -1582,6 +1593,32 @@ impl Interpreter {
                         "{:>12} | {:>10} {:>11.4}           . {:>10.4} {:>10.4}",
                         variable.name, count, mean, min, max
                     );
+                }
+
+                if detail && !meanonly {
+                    let mut sorted = values.clone();
+                    sorted.sort_by(|a, b| a.total_cmp(b));
+                    for &(p, key) in &[
+                        (1.0, "p1"),
+                        (5.0, "p5"),
+                        (10.0, "p10"),
+                        (25.0, "p25"),
+                        (50.0, "p50"),
+                        (75.0, "p75"),
+                        (90.0, "p90"),
+                        (95.0, "p95"),
+                        (99.0, "p99"),
+                    ] {
+                        r_map.insert(key.to_string(), Cell::Number(stata_percentile(&sorted, p)));
+                    }
+                    let n_f = count as f64;
+                    let m2 = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n_f;
+                    if m2 > 0.0 {
+                        let m3 = values.iter().map(|v| (v - mean).powi(3)).sum::<f64>() / n_f;
+                        let m4 = values.iter().map(|v| (v - mean).powi(4)).sum::<f64>() / n_f;
+                        r_map.insert("skewness".to_string(), Cell::Number(m3 / m2.powf(1.5)));
+                        r_map.insert("kurtosis".to_string(), Cell::Number(m4 / (m2 * m2)));
+                    }
                 }
 
                 last_r = Some(r_map);
@@ -3604,6 +3641,241 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_import(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (subcmd, after_sub) = split_word(rest.trim());
+        if !subcmd.eq_ignore_ascii_case("delimited") {
+            return Err(format!("import {subcmd} is not implemented"));
+        }
+        let (main, options) = split_comma(after_sub.trim());
+        let mut clear = false;
+        let mut delim: Option<char> = None;
+        let mut varnames_first_row = true;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("clear") {
+                clear = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["delimiters", "delimiter", "delim"]) {
+                let d = strip_quotes(&inner);
+                delim = if d.eq_ignore_ascii_case("tab") || d == "\\t" {
+                    Some('\t')
+                } else {
+                    d.chars().next()
+                };
+            } else if let Some(inner) = parse_paren_option(&opt, &["varnames"]) {
+                if inner.eq_ignore_ascii_case("nonames") {
+                    varnames_first_row = false;
+                } else if inner.trim() == "1" {
+                    varnames_first_row = true;
+                }
+            } else if parse_paren_option(&opt, &["encoding", "case"]).is_some() {
+                // accepted
+            } else {
+                return Err(format!("import delimited option is not implemented: {opt}"));
+            }
+        }
+        if self.dataset.is_some() && !clear {
+            return Err("data already in memory; specify , clear".to_string());
+        }
+
+        let main_trimmed = main.trim();
+        let raw_file = if let Some(after_using) = strip_prefix_word(main_trimmed, "using") {
+            strip_quotes(after_using.trim())
+        } else {
+            strip_quotes(main_trimmed)
+        };
+        if raw_file.is_empty() {
+            return Err("import delimited requires a filename".to_string());
+        }
+        let path = self.resolve_path(raw_file);
+        let content = fs::read_to_string(&path)
+            .map_err(|err| format!("file not found: {}: {err}", path.display()))?;
+        let sep = delim.unwrap_or_else(|| {
+            if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("tsv")) {
+                '\t'
+            } else {
+                ','
+            }
+        });
+
+        let parsed_rows = parse_delimited_records(&content, sep);
+        if parsed_rows.is_empty() {
+            return Err(format!("{}: empty delimited file", path.display()));
+        }
+
+        let (raw_headers, data_rows): (Vec<String>, &[Vec<String>]) = if varnames_first_row {
+            (parsed_rows[0].clone(), &parsed_rows[1..])
+        } else {
+            let ncols = parsed_rows[0].len();
+            ((1..=ncols).map(|i| format!("v{i}")).collect(), &parsed_rows[..])
+        };
+        let ncols = raw_headers.len();
+        let var_names = sanitize_var_names(&raw_headers);
+
+        let mut variables: Vec<VariableMeta> = Vec::with_capacity(ncols);
+        let mut columns: Vec<Vec<Cell>> = Vec::with_capacity(ncols);
+        for (c, vname) in var_names.iter().enumerate() {
+            let mut all_numeric = true;
+            let mut max_str_len = 1usize;
+            for r in data_rows {
+                let raw = r.get(c).map(String::as_str).unwrap_or("").trim();
+                max_str_len = max_str_len.max(raw.len());
+                if !raw.is_empty() && raw != "." && raw.parse::<f64>().is_err() {
+                    all_numeric = false;
+                }
+            }
+            if all_numeric {
+                let vals: Vec<Cell> = data_rows
+                    .iter()
+                    .map(|r| {
+                        let raw = r.get(c).map(String::as_str).unwrap_or("").trim();
+                        if raw.is_empty() || raw == "." {
+                            Cell::Missing
+                        } else {
+                            Cell::Number(raw.parse::<f64>().unwrap())
+                        }
+                    })
+                    .collect();
+                variables.push(VariableMeta {
+                    name: vname.clone(),
+                    storage_type: VariableType::Double,
+                    format: default_format(VariableType::Double).to_string(),
+                    label: String::new(),
+                    value_label: String::new(),
+                });
+                columns.push(vals);
+            } else {
+                let width = max_str_len.min(2045) as u16;
+                let stype = VariableType::FixedString(width);
+                let vals: Vec<Cell> = data_rows
+                    .iter()
+                    .map(|r| Cell::String(r.get(c).cloned().unwrap_or_default()))
+                    .collect();
+                variables.push(VariableMeta {
+                    name: vname.clone(),
+                    storage_type: stype,
+                    format: default_format(stype).to_string(),
+                    label: String::new(),
+                    value_label: String::new(),
+                });
+                columns.push(vals);
+            }
+        }
+
+        let nrows = data_rows.len();
+        let mut rows = Vec::with_capacity(nrows);
+        for r in 0..nrows {
+            let mut row = Vec::with_capacity(ncols);
+            for col in &columns {
+                row.push(col[r].clone());
+            }
+            rows.push(row);
+        }
+
+        if !quiet {
+            println!("({ncols} vars, {nrows} obs)");
+        }
+        self.dataset = Some(Dataset {
+            release: Release::V118,
+            byte_order: ByteOrder::LittleEndian,
+            dataset_label: String::new(),
+            timestamp: None,
+            variables,
+            rows,
+            value_labels: Vec::new(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+        });
+        Ok(())
+    }
+
+    fn exec_export(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (subcmd, after_sub) = split_word(rest.trim());
+        if !subcmd.eq_ignore_ascii_case("delimited") {
+            return Err(format!("export {subcmd} is not implemented"));
+        }
+        let (main, options) = split_comma(after_sub.trim());
+        let mut replace = false;
+        let mut novarnames = false;
+        let mut sep = ',';
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("replace") {
+                replace = true;
+            } else if opt.eq_ignore_ascii_case("novarnames") {
+                novarnames = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["delimiter", "delimiters", "delim"]) {
+                let d = strip_quotes(&inner);
+                if d.eq_ignore_ascii_case("tab") || d == "\\t" {
+                    sep = '\t';
+                } else if let Some(ch) = d.chars().next() {
+                    sep = ch;
+                }
+            } else if opt.eq_ignore_ascii_case("nolabel") || opt.eq_ignore_ascii_case("quote") {
+                // accepted
+            } else {
+                return Err(format!("export delimited option is not implemented: {opt}"));
+            }
+        }
+
+        let (before_qual, qualifiers) = split_qualifiers(main)?;
+        let (var_part, file_part) = split_using_clause(before_qual.trim())?;
+        let raw_file = strip_quotes(file_part.trim());
+        if raw_file.is_empty() {
+            return Err("export delimited requires a filename after 'using'".to_string());
+        }
+        let path = self.resolve_path(raw_file);
+        if path.exists() && !replace {
+            return Err(format!("file already exists: {} (specify , replace)", path.display()));
+        }
+
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let names = split_names(&var_part);
+        let indices: Vec<usize> = if names.is_empty() {
+            (0..dataset.variables.len()).collect()
+        } else {
+            let mut out = Vec::new();
+            for name in &names {
+                out.push(dataset.column_index(name)?);
+            }
+            out
+        };
+        let mask = self.selected_mask(dataset, &qualifiers)?;
+
+        let mut out = String::new();
+        if !novarnames {
+            let header: Vec<String> = indices
+                .iter()
+                .map(|&c| escape_delimited(&dataset.variables[c].name, sep))
+                .collect();
+            out.push_str(&header.join(&sep.to_string()));
+            out.push('\n');
+        }
+        for (r, &sel) in mask.iter().enumerate() {
+            if !sel {
+                continue;
+            }
+            let fields: Vec<String> = indices
+                .iter()
+                .map(|&c| {
+                    let raw = match &dataset.rows[r][c] {
+                        Cell::Missing | Cell::ExtendedMissing(_) => String::new(),
+                        Cell::Number(n) => format_stata_number(*n),
+                        Cell::String(s) => s.clone(),
+                    };
+                    escape_delimited(&raw, sep)
+                })
+                .collect();
+            out.push_str(&fields.join(&sep.to_string()));
+            out.push('\n');
+        }
+        fs::write(&path, out).map_err(|err| format!("{}: {err}", path.display()))?;
+        if !quiet {
+            println!("file {} saved", path.display());
+        }
+        Ok(())
+    }
+
     fn exec_rename(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let trimmed = main.trim();
@@ -5175,6 +5447,104 @@ fn apply_recode_rules(cell: &Cell, rules: &[RecodeRule]) -> Cell {
         }
     }
     cell.clone()
+}
+
+fn stata_percentile(sorted: &[f64], p: f64) -> f64 {
+    let n = sorted.len();
+    if n == 0 {
+        return f64::NAN;
+    }
+    let target = (n as f64) * p / 100.0;
+    let i = (target.floor() as usize + 1).min(n);
+    if i > 1 && (((i - 1) as f64) - target).abs() < 1e-12 {
+        (sorted[i - 2] + sorted[i - 1]) / 2.0
+    } else {
+        sorted[i - 1]
+    }
+}
+
+fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    for line in content.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() {
+            continue;
+        }
+        let mut fields = Vec::new();
+        let mut current = String::new();
+        let mut in_quotes = false;
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0usize;
+        while i < chars.len() {
+            let ch = chars[i];
+            if in_quotes {
+                if ch == '"' {
+                    if chars.get(i + 1) == Some(&'"') {
+                        current.push('"');
+                        i += 2;
+                    } else {
+                        in_quotes = false;
+                        i += 1;
+                    }
+                } else {
+                    current.push(ch);
+                    i += 1;
+                }
+            } else if ch == '"' && current.is_empty() {
+                in_quotes = true;
+                i += 1;
+            } else if ch == sep {
+                fields.push(std::mem::take(&mut current));
+                i += 1;
+            } else {
+                current.push(ch);
+                i += 1;
+            }
+        }
+        fields.push(current);
+        rows.push(fields);
+    }
+    rows
+}
+
+fn sanitize_var_names(headers: &[String]) -> Vec<String> {
+    let mut used = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(headers.len());
+    for (idx, raw) in headers.iter().enumerate() {
+        let mut clean: String = raw
+            .trim()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' {
+                    c.to_ascii_lowercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        if clean.is_empty() || clean.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            clean = format!("v{}", idx + 1);
+        }
+        if clean.len() > 32 {
+            clean.truncate(32);
+        }
+        let mut candidate = clean.clone();
+        let mut suffix = 1usize;
+        while !used.insert(candidate.clone()) {
+            suffix += 1;
+            candidate = format!("{clean}_{suffix}");
+        }
+        out.push(candidate);
+    }
+    out
+}
+
+fn escape_delimited(field: &str, sep: char) -> String {
+    if field.contains(sep) || field.contains('"') || field.contains('\n') || field.contains('\r') {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_string()
+    }
 }
 
 fn storage_type_label(t: VariableType) -> String {
