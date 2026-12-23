@@ -17,9 +17,9 @@ use crate::mi::{
     vec_to_row_matrix, MiRng, MiState, MiStyle,
 };
 use crate::regression::{
-    chi2_sf, compute_lincom, compute_wald_test, fit_areg, fit_binary_mle, fit_ivregress_2sls,
-    fit_ols, fit_qreg, fit_rreg, normal_cdf, normal_inv_cdf, t_inv_two_sided, FittedRegression,
-    ModelKind, VceMode, WeightKind, WeightSpec,
+    chi2_sf, compute_lincom, compute_wald_test, f_sf, fit_areg, fit_binary_mle, fit_ivregress_2sls,
+    fit_ols, fit_qreg, fit_rreg, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
+    FittedRegression, ModelKind, VceMode, WeightKind, WeightSpec,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -6668,12 +6668,10 @@ impl Interpreter {
             }
             "impute" | "imp" => self.exec_mi_impute(rest_after_sub.trim(), quiet),
             "estimate" | "est" => self.exec_mi_estimate(rest_after_sub.trim(), quiet),
-            "passive" | "pas" => {
-                // `mi passive: gen ...` — strip leading ':' and execute on active dataset
-                let cmd = rest_after_sub.trim().strip_prefix(':').unwrap_or(rest_after_sub.trim()).trim();
-                self.exec_command(cmd, quiet)?;
-                Ok(())
-            }
+            "convert" | "conv" => self.exec_mi_convert(rest_after_sub.trim()),
+            "extract" | "ext" => self.exec_mi_extract(rest_after_sub.trim()),
+            "test" => self.exec_mi_test(rest_after_sub.trim(), quiet),
+            "passive" | "pas" => self.exec_mi_passive(rest_after_sub.trim(), quiet),
             other => Err(format!("mi subcommand '{other}' is not implemented")),
         }
     }
@@ -7116,6 +7114,13 @@ impl Interpreter {
                         }
                     }
                 }
+                if let Some(id_col) = ds.variable_index("_mi_id") {
+                    m_rows.sort_by(|a, b| {
+                        let ka = a[id_col].as_number().unwrap_or(f64::INFINITY);
+                        let kb = b[id_col].as_number().unwrap_or(f64::INFINITY);
+                        ka.total_cmp(&kb)
+                    });
+                }
             }
             let mut out = ds.clone();
             out.rows = m_rows;
@@ -7306,6 +7311,302 @@ impl Interpreter {
                     rubin.b_mi[i], rubin.se_mi[i], rubin.df_mi[i], rubin.rvi_mi[i], rubin.fmi_mi[i]
                 );
             }
+        }
+        Ok(())
+    }
+
+    fn exec_mi_passive(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let cmd = rest.trim().strip_prefix(':').unwrap_or(rest.trim()).trim();
+        let total_m = self.detect_mi_m_count();
+        if self.mi.style == Some(MiStyle::Wide) && total_m > 0 {
+            let before_vars: Vec<String> = self
+                .dataset
+                .as_ref()
+                .map(|d| d.variables.iter().map(|v| v.name.clone()).collect())
+                .unwrap_or_default();
+            // Run on m=0 first
+            self.exec_command(cmd, quiet)?;
+            let after_vars: Vec<String> = self
+                .dataset
+                .as_ref()
+                .map(|d| d.variables.iter().map(|v| v.name.clone()).collect())
+                .unwrap_or_default();
+            let new_vars: Vec<String> = after_vars
+                .iter()
+                .filter(|v| !before_vars.contains(v))
+                .cloned()
+                .collect();
+            for v in &new_vars {
+                if !self.mi.passive_vars.contains(v) {
+                    self.mi.passive_vars.push(v.clone());
+                }
+            }
+            // Determine target variable(s): newly created var(s) or var named after replace
+            let targets: Vec<String> = if !new_vars.is_empty() {
+                new_vars
+            } else {
+                let (_, after_cmd) = split_word(cmd);
+                let (vname, _) = split_word(after_cmd.trim());
+                let vclean = vname.split('=').next().unwrap_or("").trim().to_string();
+                if vclean.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![vclean]
+                }
+            };
+            // Re-evaluate cmd on each completed dataset m=1..M and store `_{m}_{v}`
+            let saved_ds = self.dataset.clone();
+            let mut per_m_cols: Vec<(usize, String, VariableType, Vec<Cell>)> = Vec::new();
+            for m_num in 1..=total_m {
+                self.dataset = saved_ds.clone();
+                let mut comp = self.build_completed_dataset(m_num)?;
+                for t in &targets {
+                    let _ = comp.drop_variable(t);
+                }
+                self.dataset = Some(comp);
+                self.exec_command(cmd, true)?;
+                if let Some(ds_m) = &self.dataset {
+                    for t in &targets {
+                        if let Some(col) = ds_m.variable_index(t) {
+                            let stype = ds_m.variables[col].storage_type;
+                            let vals: Vec<Cell> = ds_m.rows.iter().map(|r| r[col].clone()).collect();
+                            per_m_cols.push((m_num, t.clone(), stype, vals));
+                        }
+                    }
+                }
+            }
+            self.dataset = saved_ds;
+            if let Some(ds) = self.dataset.as_mut() {
+                for (m_num, t, stype, vals) in per_m_cols {
+                    let wide_name = format!("_{m_num}_{t}");
+                    let _ = ds.drop_variable(&wide_name);
+                    ds.add_variable(wide_name, stype, vals)?;
+                }
+            }
+            Ok(())
+        } else {
+            self.exec_command(cmd, quiet)?;
+            Ok(())
+        }
+    }
+
+    fn exec_mi_extract(&mut self, rest: &str) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let m_num: usize = main
+            .trim()
+            .parse()
+            .map_err(|_| format!("mi extract requires an integer imputation number: {rest}"))?;
+        let mut extracted = if m_num == 0 {
+            self.extract_mi_m0_dataset()?
+        } else {
+            self.build_completed_dataset(m_num)?
+        };
+        // Drop MI system columns and wide `_{m}_*` columns
+        let drop_names: Vec<String> = extracted
+            .variables
+            .iter()
+            .filter(|v| {
+                matches!(v.name.as_str(), "_mi_m" | "_mi_id" | "_mi_miss")
+                    || (v.name.starts_with('_')
+                        && v.name[1..]
+                            .split_once('_')
+                            .is_some_and(|(num, _)| !num.is_empty() && num.chars().all(|c| c.is_ascii_digit())))
+            })
+            .map(|v| v.name.clone())
+            .collect();
+        for name in drop_names {
+            let _ = extracted.drop_variable(&name);
+        }
+        self.dataset = Some(extracted);
+        self.mi.reset();
+        Ok(())
+    }
+
+    fn exec_mi_convert(&mut self, rest: &str) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let target_style = match main.trim().to_ascii_lowercase().as_str() {
+            "wide" => MiStyle::Wide,
+            "mlong" => MiStyle::Mlong,
+            "flong" => MiStyle::Flong,
+            other => return Err(format!("mi convert style '{other}' is not supported")),
+        };
+        let total_m = self.detect_mi_m_count();
+        let m0 = self.extract_mi_m0_dataset()?;
+        let mut completed: Vec<Dataset> = Vec::with_capacity(total_m);
+        for m_num in 1..=total_m {
+            completed.push(self.build_completed_dataset(m_num)?);
+        }
+
+        // Clean m0 of existing MI helper columns
+        let mut base = m0;
+        let strip_names: Vec<String> = base
+            .variables
+            .iter()
+            .filter(|v| {
+                matches!(v.name.as_str(), "_mi_m" | "_mi_id" | "_mi_miss")
+                    || (v.name.starts_with('_')
+                        && v.name[1..]
+                            .split_once('_')
+                            .is_some_and(|(num, _)| !num.is_empty() && num.chars().all(|c| c.is_ascii_digit())))
+            })
+            .map(|v| v.name.clone())
+            .collect();
+        for name in strip_names {
+            let _ = base.drop_variable(&name);
+        }
+        let n_base = base.row_count();
+        let mut imp_and_pas = self.mi.imputed_vars.clone();
+        for v in &self.mi.passive_vars {
+            if !imp_and_pas.contains(v) {
+                imp_and_pas.push(v.clone());
+            }
+        }
+        let imp_cols: Vec<usize> = imp_and_pas
+            .iter()
+            .filter_map(|v| base.variable_index(v))
+            .collect();
+        let miss_flags: Vec<Cell> = base
+            .rows
+            .iter()
+            .map(|r| {
+                let is_m = imp_cols.iter().any(|&c| r[c].is_missing());
+                Cell::Number(if is_m { 1.0 } else { 0.0 })
+            })
+            .collect();
+
+        match target_style {
+            MiStyle::Wide => {
+                base.add_variable("_mi_miss".to_string(), VariableType::Byte, miss_flags)?;
+                for (m_idx, comp) in completed.iter().enumerate() {
+                    let m_num = m_idx + 1;
+                    for vname in &imp_and_pas {
+                        if let Some(c) = comp.variable_index(vname) {
+                            let stype = comp.variables[c].storage_type;
+                            let vals: Vec<Cell> = comp.rows.iter().map(|r| r[c].clone()).collect();
+                            base.add_variable(format!("_{m_num}_{vname}"), stype, vals)?;
+                        }
+                    }
+                }
+            }
+            MiStyle::Flong | MiStyle::Mlong => {
+                base.add_variable("_mi_miss".to_string(), VariableType::Byte, miss_flags.clone())?;
+                base.add_variable("_mi_m".to_string(), VariableType::Long, vec![Cell::Number(0.0); n_base])?;
+                let ids: Vec<Cell> = (1..=n_base).map(|i| Cell::Number(i as f64)).collect();
+                base.add_variable("_mi_id".to_string(), VariableType::Long, ids)?;
+                let m_col = base.column_index("_mi_m")?;
+                let id_col = base.column_index("_mi_id")?;
+                let miss_col = base.column_index("_mi_miss")?;
+                let base_var_names: Vec<String> = base.variables.iter().map(|v| v.name.clone()).collect();
+                for (m_idx, comp) in completed.iter().enumerate() {
+                    let m_num = m_idx + 1;
+                    for (r_idx, miss_flag) in miss_flags.iter().enumerate().take(n_base) {
+                        if target_style == MiStyle::Mlong && miss_flag.as_number().unwrap_or(0.0) == 0.0 {
+                            continue;
+                        }
+                        let mut new_row = vec![Cell::Missing; base_var_names.len()];
+                        for (dst_c, vname) in base_var_names.iter().enumerate() {
+                            if let Some(src_c) = comp.variable_index(vname) {
+                                new_row[dst_c] = comp.rows[r_idx][src_c].clone();
+                            }
+                        }
+                        new_row[m_col] = Cell::Number(m_num as f64);
+                        new_row[id_col] = Cell::Number((r_idx + 1) as f64);
+                        new_row[miss_col] = miss_flag.clone();
+                        base.rows.push(new_row);
+                    }
+                }
+            }
+        }
+        self.dataset = Some(base);
+        self.mi.style = Some(target_style);
+        self.mi.m_count = total_m;
+        Ok(())
+    }
+
+    fn exec_mi_test(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let test_vars = split_names(main.trim());
+        if test_vars.is_empty() {
+            return Err("mi test requires at least one variable name".to_string());
+        }
+        let b_mat = self
+            .e_matrices
+            .get("b_mi")
+            .cloned()
+            .ok_or_else(|| "mi test requires previous mi estimate results".to_string())?;
+        let w_mat = self
+            .e_matrices
+            .get("W_mi")
+            .cloned()
+            .ok_or_else(|| "mi test requires e(W_mi)".to_string())?;
+        let bvar_mat = self
+            .e_matrices
+            .get("B_mi")
+            .cloned()
+            .ok_or_else(|| "mi test requires e(B_mi)".to_string())?;
+        let m_f = self
+            .e_results
+            .get("M_mi")
+            .and_then(Cell::as_number)
+            .ok_or_else(|| "mi test requires e(M_mi)".to_string())?;
+
+        let mut idxs = Vec::with_capacity(test_vars.len());
+        for tv in &test_vars {
+            let pos = b_mat
+                .col_names
+                .iter()
+                .position(|n| n == tv)
+                .ok_or_else(|| format!("mi test: parameter '{tv}' not found in e(b_mi)"))?;
+            idxs.push(pos);
+        }
+        let k = idxs.len();
+        let p_all = b_mat.cols;
+        let q_sub: Vec<f64> = idxs.iter().map(|&i| b_mat.data[i]).collect();
+        let mut w_sub = vec![vec![0.0; k]; k];
+        let mut b_sub = vec![vec![0.0; k]; k];
+        for (ii, &ri) in idxs.iter().enumerate() {
+            for (jj, &cj) in idxs.iter().enumerate() {
+                w_sub[ii][jj] = w_mat.data[ri * p_all + cj];
+                b_sub[ii][jj] = bvar_mat.data[ri * p_all + cj];
+            }
+        }
+        let w_inv = invert_matrix(&w_sub)?;
+        // Equal-FMI multivariate Wald F-test (Li et al. 1991 / [MI] mi estimate eq. 6):
+        // r_avg = (1 + 1/M) * tr(B * W^-1) / k
+        let mut tr_bw = 0.0;
+        for i in 0..k {
+            for j in 0..k {
+                tr_bw += b_sub[i][j] * w_inv[j][i];
+            }
+        }
+        let r_avg = ((1.0 + 1.0 / m_f) * tr_bw / (k as f64)).max(0.0);
+        // W_stat = q' W^-1 q
+        let mut quad = 0.0;
+        for i in 0..k {
+            for j in 0..k {
+                quad += q_sub[i] * w_inv[i][j] * q_sub[j];
+            }
+        }
+        let f_stat = (quad / ((k as f64) * (1.0 + r_avg))).max(0.0);
+        // Denominator df (Li et al. 1991)
+        let t_df = (k as f64) * (m_f - 1.0);
+        let df_r = if r_avg < 1e-12 {
+            1e9
+        } else if t_df > 4.0 {
+            4.0 + (t_df - 4.0) * (1.0 + (1.0 - 2.0 / t_df) / r_avg).powi(2)
+        } else {
+            0.5 * t_df * (1.0 + 1.0 / (k as f64)) * (1.0 + 1.0 / r_avg).powi(2)
+        };
+        let p_val = f_sf(f_stat, k as f64, df_r);
+
+        self.r_results.clear();
+        self.r_results.insert("F".to_string(), Cell::Number(f_stat));
+        self.r_results.insert("df".to_string(), Cell::Number(k as f64));
+        self.r_results.insert("df_r".to_string(), Cell::Number(df_r));
+        self.r_results.insert("p".to_string(), Cell::Number(p_val));
+        self.r_results.insert("rvi".to_string(), Cell::Number(r_avg));
+        if !quiet {
+            println!("mi test ({}): F({k}, {df_r:.2}) = {f_stat:.4}, Prob > F = {p_val:.4}", test_vars.join(" "));
         }
         Ok(())
     }

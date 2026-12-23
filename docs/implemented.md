@@ -86,6 +86,11 @@ clean-room specifications, see `docs/specs/`.
 | `codebook` | `codebook [varlist] [if] [in]` | Prints storage type, unique/missing counts, range, and mean | [estimates-codebook.md](specs/estimates-codebook.md) |
 | `dtable` / `etable` | `dtable varlist [, export()]`, `etable [, estimates() export()]` | Renders descriptive balance tables and multi-model estimation tables with optional file export | [estimates-codebook.md](specs/estimates-codebook.md) |
 | `tabstat` | `tabstat varlist [if] [in] [, statistics() by()]` | Summary statistics table (`n`/`count`, `mean`, `sd`, `variance`, `min`, `max`, `sum`, `median`/`p50`, `p10`/`p25`/`p75`/`p90`) | [ttest-tabstat-rng.md](specs/ttest-tabstat-rng.md) |
+| `qreg` | `qreg depvar [indepvars] [if] [in] [, quantile(#)]` | Quantile regression (IRLS) with Koenker–Bassett SEs | — |
+| `margins` | `margins [marginlist] [, dydx(varlist) at(...)]` | Average marginal effects (`dydx`) and predictive margins with delta-method SEs | — |
+| `loneway` | `loneway depvar groupvar [if] [in]` | Large one-way ANOVA with intraclass correlation (`r(rho)`, `r(sd_b)`, `r(sd_w)`) | — |
+| `power twomeans` | `power twomeans m1 [m2] [, diff() sd() power() alpha() n() k1() k2() m1() m2() rho() cluster]` | Unclustered and cluster-randomized two-sample means power & sample size | — |
+| `mi` suite | `mi set (wide\|mlong\|flong)`, `mi register`, `mi query`, `mi unset`, `mi passive`, `mi impute (regress\|pmm\|logit\|monotone\|chained)`, `mi estimate`, `mi convert`, `mi extract`, `mi test` | Full Stata multiple imputation workflow with Rubin's Rules, Barnard–Rubin df, Li et al. (1991) `mi test`, and style conversion | — |
 
 ## 4. Programming, control flow, and output
 

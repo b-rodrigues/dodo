@@ -1396,7 +1396,7 @@ fn solve_linear_system(a: &[Vec<f64>], b: &[f64]) -> Result<Vec<f64>, String> {
     Ok((0..n).map(|i| aug[i][n]).collect())
 }
 
-fn invert_matrix(a: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, String> {
+pub fn invert_matrix(a: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, String> {
     let n = a.len();
     let mut inv = vec![vec![0.0; n]; n];
     for col in 0..n {

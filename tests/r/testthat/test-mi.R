@@ -354,3 +354,118 @@ test_that("MI statistical validation: MAR bias correction, 95% CI coverage, Stat
     expect_equal(get_val(r4$output, "D_SE_Z"), r_se_z, tolerance = 0.03)
   }
 })
+
+test_that("mi convert round-trips wide <-> flong <-> mlong <-> wide preserving mi estimate", {
+  tmp <- tempfile("dodo-mi-conv-")
+  dir.create(tmp, recursive = TRUE)
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+  s <- file.path(tmp, "convert.do")
+  writeLines(c(
+    'clear',
+    'set seed 20260701',
+    'set obs 150',
+    'gen z = rnormal()',
+    'gen x = 0.5 * z + rnormal()',
+    'gen y = 1.0 + 2.0 * x - 1.0 * z + rnormal()',
+    'replace x = . if runiform() < 0.25',
+    'mi set wide',
+    'mi register imputed x',
+    'mi impute regress x y z, add(5) rseed(12345)',
+    'mi estimate, post: regress y x z',
+    'display "B_WIDE=" %18.10f _b[x]',
+    'display "SE_WIDE=" %18.10f _se[x]',
+    'mi convert flong',
+    'mi query',
+    'display "M_F=" r(M)',
+    'display "N_F=" _N',
+    'mi estimate, post: regress y x z',
+    'display "B_FLONG=" %18.10f _b[x]',
+    'display "SE_FLONG=" %18.10f _se[x]',
+    'mi convert mlong',
+    'mi query',
+    'display "M_M=" r(M)',
+    'mi estimate, post: regress y x z',
+    'display "B_MLONG=" %18.10f _b[x]',
+    'display "SE_MLONG=" %18.10f _se[x]',
+    'mi convert wide',
+    'mi query',
+    'display "M_W=" r(M)',
+    'display "N_W=" _N',
+    'mi estimate, post: regress y x z',
+    'display "B_WIDE2=" %18.10f _b[x]',
+    'display "SE_WIDE2=" %18.10f _se[x]'
+  ), s)
+  res <- run_dodo(s, workdir = tmp, quiet = FALSE)
+  expect_identical(res$status, 0L, info = paste(res$output, collapse = "\n"))
+
+  out <- paste(res$output, collapse = "\n")
+  get_val <- function(key) {
+    m <- regmatches(out, regexpr(paste0(key, "=\\s*([-0-9.eE+]+)"), out))
+    as.numeric(sub(paste0(key, "=\\s*"), "", m[1]))
+  }
+  b_wide <- get_val("B_WIDE")
+  se_wide <- get_val("SE_WIDE")
+  expect_equal(get_val("B_FLONG"), b_wide, tolerance = 1e-9)
+  expect_equal(get_val("SE_FLONG"), se_wide, tolerance = 1e-9)
+  expect_equal(get_val("B_MLONG"), b_wide, tolerance = 1e-9)
+  expect_equal(get_val("SE_MLONG"), se_wide, tolerance = 1e-9)
+  expect_equal(get_val("B_WIDE2"), b_wide, tolerance = 1e-9)
+  expect_equal(get_val("SE_WIDE2"), se_wide, tolerance = 1e-9)
+  expect_equal(get_val("M_F"), 5)
+  expect_equal(get_val("N_F"), 150 * 6)
+  expect_equal(get_val("N_W"), 150)
+})
+
+test_that("mi extract, mi test, and wide-mode mi passive work accurately", {
+  tmp <- tempfile("dodo-mi-util-")
+  dir.create(tmp, recursive = TRUE)
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+  s <- file.path(tmp, "util.do")
+  writeLines(c(
+    'clear',
+    'set seed 20260702',
+    'set obs 200',
+    'gen z = rnormal()',
+    'gen x = 0.4 * z + rnormal()',
+    'gen y = 1.0 + 1.5 * x - 0.8 * z + rnormal()',
+    'replace x = . if runiform() < 0.25',
+    'mi set wide',
+    'mi register imputed x',
+    'mi impute regress x y z, add(6) rseed(555)',
+    'mi passive: gen x2 = x * 2',
+    'mi estimate, post: regress y x2 z',
+    'display "B_X2=" %18.10f _b[x2]',
+    'mi estimate, post: regress y x z',
+    'mi test x z',
+    'display "MT_F=" %18.10f r(F)',
+    'display "MT_DF=" r(df)',
+    'display "MT_DFR=" %18.10f r(df_r)',
+    'display "MT_P=" %18.10f r(p)',
+    'display "MT_RVI=" %18.10f r(rvi)',
+    'mi test x',
+    'local t_x = _b[x] / _se[x]',
+    'display "MT_F1=" %18.10f r(F)',
+    'display "T2=" %18.10f (`t_x\' * `t_x\')',
+    'mi extract 1',
+    'count if missing(x)',
+    'display "EXT_N=" _N',
+    'display "EXT_MISS=" r(N)'
+  ), s)
+  res <- run_dodo(s, workdir = tmp, quiet = FALSE)
+  expect_identical(res$status, 0L, info = paste(res$output, collapse = "\n"))
+
+  out <- paste(res$output, collapse = "\n")
+  get_val <- function(key) {
+    m <- regmatches(out, regexpr(paste0(key, "=\\s*([-0-9.eE+]+)"), out))
+    as.numeric(sub(paste0(key, "=\\s*"), "", m[1]))
+  }
+  expect_equal(get_val("B_X2"), 0.75, tolerance = 0.2)
+  expect_gt(get_val("MT_F"), 50)
+  expect_equal(get_val("MT_DF"), 2)
+  expect_gt(get_val("MT_DFR"), 10)
+  expect_lt(get_val("MT_P"), 1e-6)
+  expect_gte(get_val("MT_RVI"), 0)
+  expect_equal(get_val("MT_F1"), get_val("T2"), tolerance = 1e-7)
+  expect_equal(get_val("EXT_N"), 200)
+  expect_equal(get_val("EXT_MISS"), 0)
+})
