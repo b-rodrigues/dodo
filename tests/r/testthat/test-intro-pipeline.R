@@ -142,3 +142,28 @@ test_that("intro-to-stata master pipeline module_E_project_structure.do (02 -> 0
   expect_identical(res$status, 0L, info = res$output)
   expect_true(file.exists(file.path(workdir, "data", "simulated", "wage_survey_clean.dta")))
 })
+
+test_that("intro-to-stata extension module_A_loops_locals.do runs end-to-end", {
+  root <- repo_root()
+  project_dir <- file.path(root, "corpus", "projects", "intro-to-stata", "files")
+  script_02 <- file.path(project_dir, "code", "02_cleaning_missings.do")
+  script_03 <- file.path(project_dir, "code", "03_generate_variables.do")
+  script_a <- file.path(project_dir, "extensions", "module_A_loops_locals.do")
+  raw_dta <- file.path(project_dir, "data", "simulated", "wage_survey_raw.dta")
+
+  skip_if_not(file.exists(script_a), "module_A_loops_locals.do not present")
+  skip_if_not(file.exists(raw_dta), "wage_survey_raw.dta not present")
+
+  workdir <- tempfile("dodo-intro-moda-")
+  dir.create(file.path(workdir, "data", "simulated"), recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+  file.copy(raw_dta, file.path(workdir, "data", "simulated", "wage_survey_raw.dta"))
+
+  res_02 <- run_dodo(script_02, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
+  expect_identical(res_02$status, 0L, info = res_02$output)
+  res_03 <- run_dodo(script_03, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
+  expect_identical(res_03$status, 0L, info = res_03$output)
+
+  res_a <- run_dodo(script_a, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
+  expect_identical(res_a$status, 0L, info = res_a$output)
+})

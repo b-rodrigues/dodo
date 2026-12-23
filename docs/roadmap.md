@@ -53,6 +53,11 @@ after the correctness, safety, and initial language/command passes.
   rejecting undocumented versions), numeric `c(stata_version)` / `c(version)`,
   and `[P] version` (`version`, `version #`, `version #: command`; see
   [specs/version.md](specs/version.md)).
+- Implemented `while` loops (with `break`/`continue` and iteration guard),
+  `scalar` (`define`/`drop`/`list`), `tempfile`/`tempvar`, nested local macros
+  (`` `spec`s'' ``), inline expression macros (`` `=exp' ``), extended macro
+  `local : label`, and `_b[term]`/`_se[term]` OLS accessors; unlocked
+  `extensions/module_A_loops_locals.do` end-to-end.
 - End-to-end `intro-to-stata` master pipeline
   (`extensions/module_E_project_structure.do`: `02_cleaning_missings.do` →
   `03_generate_variables.do` → `04_mincer_regression.do`) and
@@ -95,15 +100,11 @@ after the correctness, safety, and initial language/command passes.
 
 ### 2. Language and command gaps
 
-- **Stored/returned results (`s()`, `_b[]`/`_se[]`, `summarize, detail`):**
-  extend stored results to `s()`, coefficient/SE accessors `_b[var]`/`_se[var]`,
-  and populate `r(p1)`..`r(p99)`, `r(skewness)`, `r(kurtosis)` under
-  `summarize, detail`.
+- **Stored/returned results (`s()`, `summarize, detail`):**
+  extend stored results to `s()`, and populate `r(p1)`..`r(p99)`, `r(skewness)`,
+  `r(kurtosis)` under `summarize, detail`.
 - **`program define` / `program drop`:** support user-defined programs,
   arguments, `syntax`, return values, and `capture program drop`.
-- **Extended macro/expression features:** support local expression macros such
-  as `` `=_N' ``, nested local expansion (`` ``name'' ``), `while` loops,
-  `tempvar`, `tempfile`, and `scalar`.
 - **Data manipulation commands:** add `reshape`, `duplicates`, `destring`,
   `tostring`, `merge` `update`/`replace`/`keep()`/`assert()`, and related
   common workflow commands.

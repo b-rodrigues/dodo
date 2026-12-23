@@ -17,6 +17,9 @@ pub struct EvalEnv<'a> {
     pub r_results: Option<&'a HashMap<String, Cell>>,
     pub e_results: Option<&'a HashMap<String, Cell>>,
     pub e_sample: Option<&'a [bool]>,
+    pub scalars: Option<&'a HashMap<String, Cell>>,
+    pub b_coefs: Option<&'a HashMap<String, f64>>,
+    pub se_coefs: Option<&'a HashMap<String, f64>>,
     pub last_rc: i32,
     pub stata_version: f64,
     pub active_version: f64,
@@ -35,6 +38,9 @@ impl<'a> EvalEnv<'a> {
             r_results: None,
             e_results: None,
             e_sample: None,
+            scalars: None,
+            b_coefs: None,
+            se_coefs: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -53,6 +59,9 @@ impl<'a> EvalEnv<'a> {
             r_results: None,
             e_results: None,
             e_sample: None,
+            scalars: None,
+            b_coefs: None,
+            se_coefs: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -79,6 +88,9 @@ impl<'a> EvalEnv<'a> {
             r_results: None,
             e_results: None,
             e_sample: None,
+            scalars: None,
+            b_coefs: None,
+            se_coefs: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -97,6 +109,21 @@ impl<'a> EvalEnv<'a> {
     ) -> Self {
         self.e_results = Some(e_results);
         self.e_sample = e_sample;
+        self
+    }
+
+    pub fn with_scalars(mut self, scalars: &'a HashMap<String, Cell>) -> Self {
+        self.scalars = Some(scalars);
+        self
+    }
+
+    pub fn with_est_coefs(
+        mut self,
+        b_coefs: Option<&'a HashMap<String, f64>>,
+        se_coefs: Option<&'a HashMap<String, f64>>,
+    ) -> Self {
+        self.b_coefs = b_coefs;
+        self.se_coefs = se_coefs;
         self
     }
 
@@ -155,6 +182,10 @@ enum Expr {
     StoredResult {
         class: char,
         name: String,
+    },
+    EstCoef {
+        is_se: bool,
+        term: String,
     },
     Unary {
         op: String,
@@ -416,6 +447,31 @@ impl Parser {
             Token::Ident(name) => {
                 if matches!(self.peek(), Some(Token::LBracket)) {
                     self.next();
+                    if name == "_b" || name == "_se" {
+                        let is_se = name == "_se";
+                        let mut term_parts = String::new();
+                        while let Some(tok) = self.next() {
+                            match tok {
+                                Token::RBracket => break,
+                                Token::Ident(s) => term_parts.push_str(&s),
+                                Token::Dot => term_parts.push('.'),
+                                Token::Number(n) => {
+                                    if n.fract() == 0.0 {
+                                        term_parts.push_str(&format!("{n:.0}"));
+                                    } else {
+                                        term_parts.push_str(&format!("{n}"));
+                                    }
+                                }
+                                other => {
+                                    return Err(format!("unexpected token {other:?} inside {name}[...]"));
+                                }
+                            }
+                        }
+                        return Ok(Expr::EstCoef {
+                            is_se,
+                            term: term_parts,
+                        });
+                    }
                     let index = self.parse_expr(0)?;
                     if !matches!(self.next(), Some(Token::RBracket)) {
                         return Err(format!("expected ']' after {name}[..."));
@@ -538,6 +594,20 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
             }
             other => Err(format!("stored result class {other}({name}) is not supported")),
         },
+        Expr::EstCoef { is_se, term } => {
+            let map = if *is_se { env.se_coefs } else { env.b_coefs };
+            let val = map.and_then(|m| {
+                m.get(term).copied().or_else(|| {
+                    m.iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case(term))
+                        .map(|(_, v)| *v)
+                })
+            });
+            match val {
+                Some(v) => Ok(Cell::Number(v)),
+                None => Err(format!("coefficient [{term}] not found")),
+            }
+        }
         Expr::Variable(name) => {
             if name == "_rc" {
                 return Ok(Cell::Number(f64::from(env.last_rc)));
@@ -562,17 +632,26 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 return Ok(Cell::Number((row + 1) as f64));
             }
 
+            if let (Some(dataset), Some(row)) = (env.dataset, env.row) {
+                if let Some(column) = dataset.variable_index(name) {
+                    return Ok(dataset
+                        .get_value(row, column)
+                        .cloned()
+                        .unwrap_or(Cell::Missing));
+                }
+            }
+            if let Some(scalar_val) = env.scalars.and_then(|s| s.get(name)) {
+                return Ok(scalar_val.clone());
+            }
+
             let dataset = env
                 .dataset
                 .ok_or_else(|| format!("variable '{name}' used without data in memory"))?;
-            let row = env
+            let _row = env
                 .row
                 .ok_or_else(|| format!("variable '{name}' used outside a data row"))?;
-            let column = dataset.column_index(name)?;
-            Ok(dataset
-                .get_value(row, column)
-                .cloned()
-                .unwrap_or(Cell::Missing))
+            let _column = dataset.column_index(name)?;
+            unreachable!()
         }
         Expr::Subscript { name, index } => {
             let dataset = env

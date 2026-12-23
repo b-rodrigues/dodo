@@ -59,6 +59,10 @@ enum Stmt {
         header: String,
         body: Vec<Stmt>,
     },
+    While {
+        condition: String,
+        body: Vec<Stmt>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,12 +97,25 @@ pub struct Interpreter {
     locals: HashMap<String, String>,
     r_results: HashMap<String, Cell>,
     e_results: HashMap<String, Cell>,
+    scalars: HashMap<String, Cell>,
+    b_coefs: Option<HashMap<String, f64>>,
+    se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
+    temp_counter: usize,
+    temp_files: Vec<PathBuf>,
     last_rc: i32,
     active_version: f64,
     depth: usize,
     active_groups: Option<Grouping>,
     preserves: Vec<Option<Dataset>>,
+}
+
+impl Drop for Interpreter {
+    fn drop(&mut self) {
+        for path in &self.temp_files {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 impl Interpreter {
@@ -113,7 +130,12 @@ impl Interpreter {
             locals: HashMap::new(),
             r_results: HashMap::new(),
             e_results: HashMap::new(),
+            scalars: HashMap::new(),
+            b_coefs: None,
+            se_coefs: None,
             last_regression: None,
+            temp_counter: 0,
+            temp_files: Vec::new(),
             last_rc: 0,
             active_version,
             depth: 0,
@@ -179,6 +201,28 @@ impl Interpreter {
                     let (variable, items) = self.forvalues_items(&expanded)?;
                     for item in items {
                         self.locals.insert(variable.clone(), item);
+                        let flow = self.exec_block(body)?;
+                        match flow {
+                            Flow::Normal => {}
+                            Flow::Continue => continue,
+                            Flow::Break => break,
+                            other => return Ok(other),
+                        }
+                    }
+                }
+                Stmt::While { condition, body } => {
+                    const MAX_WHILE_ITERS: usize = 1_000_000;
+                    let mut iters = 0usize;
+                    loop {
+                        let expanded = self.expand_macros(condition);
+                        let env = self.scalar_env();
+                        if !evaluate(&expanded, &env)?.truthy() {
+                            break;
+                        }
+                        iters += 1;
+                        if iters > MAX_WHILE_ITERS {
+                            return Err(format!("while loop iteration limit ({MAX_WHILE_ITERS}) exceeded"));
+                        }
                         let flow = self.exec_block(body)?;
                         match flow {
                             Flow::Normal => {}
@@ -583,10 +627,37 @@ impl Interpreter {
                         Cell::Missing => ".".to_string(),
                         Cell::ExtendedMissing(value) => value.to_string(),
                     }
+                } else if let Some(after_colon) = value.strip_prefix(':') {
+                    self.eval_extended_macro_fn(after_colon.trim())?
                 } else {
                     strip_quotes(value).to_string()
                 };
                 self.locals.insert(name.to_string(), value);
+                Ok(Flow::Normal)
+            }
+            "scalar" => {
+                self.exec_scalar(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "tempfile" => {
+                for name in split_names(rest) {
+                    self.temp_counter += 1;
+                    let path = std::env::temp_dir().join(format!(
+                        "dodo-tmp-{}-{}.dta",
+                        std::process::id(),
+                        self.temp_counter
+                    ));
+                    self.locals.insert(name, path.display().to_string());
+                    self.temp_files.push(path);
+                }
+                Ok(Flow::Normal)
+            }
+            "tempvar" => {
+                for name in split_names(rest) {
+                    self.temp_counter += 1;
+                    self.locals
+                        .insert(name, format!("__00{:04}", self.temp_counter));
+                }
                 Ok(Flow::Normal)
             }
             "display" | "di" => {
@@ -704,8 +775,87 @@ impl Interpreter {
                 &self.e_results,
                 self.last_regression.as_ref().map(|r| r.sample_mask.as_slice()),
             )
+            .with_scalars(&self.scalars)
+            .with_est_coefs(self.b_coefs.as_ref(), self.se_coefs.as_ref())
             .with_rc(self.last_rc)
             .with_versions(self.options.stata_version.as_f64(), self.active_version)
+    }
+
+    fn eval_extended_macro_fn(&self, expr: &str) -> Result<String, String> {
+        let (func, rest) = split_word(expr);
+        match func.to_ascii_lowercase().as_str() {
+            "label" => {
+                let (lblname, val_str) = split_word(rest.trim());
+                let val_str = val_str.trim();
+                if let Ok(code) = val_str.parse::<i32>() {
+                    if let Some(ds) = &self.dataset {
+                        if let Some(set) = ds.value_labels.iter().find(|s| s.name() == lblname) {
+                            if let Some(entry) = set.entries().iter().find(|e| e.value() == code) {
+                                return Ok(entry.label().to_string());
+                            }
+                        }
+                    }
+                }
+                Ok(val_str.to_string())
+            }
+            "word" => {
+                let (sub, after) = split_word(rest.trim());
+                if sub.eq_ignore_ascii_case("count") {
+                    Ok(after.split_whitespace().count().to_string())
+                } else {
+                    Err(format!("extended macro function 'word {sub}' is not implemented"))
+                }
+            }
+            other => Err(format!("extended macro function '{other}' is not implemented")),
+        }
+    }
+
+    fn exec_scalar(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let trimmed = rest.trim();
+        let (first, after_first) = split_word(trimmed);
+        match first.to_ascii_lowercase().as_str() {
+            "drop" => {
+                let target = after_first.trim();
+                if target == "_all" {
+                    self.scalars.clear();
+                } else {
+                    for name in split_names(target) {
+                        self.scalars.remove(&name);
+                    }
+                }
+                Ok(())
+            }
+            "list" | "dir" => {
+                if !quiet {
+                    let mut names: Vec<_> = self.scalars.keys().cloned().collect();
+                    names.sort();
+                    for name in names {
+                        if let Some(cell) = self.scalars.get(&name) {
+                            println!("{name:>12} = {}", format_cell_for_display(cell));
+                        }
+                    }
+                }
+                Ok(())
+            }
+            "define" => self.define_scalar(after_first.trim()),
+            _ => self.define_scalar(trimmed),
+        }
+    }
+
+    fn define_scalar(&mut self, assignment: &str) -> Result<(), String> {
+        let (name, after_name) = split_word(assignment);
+        if name.is_empty() {
+            return Err("scalar requires a name".to_string());
+        }
+        let expr = after_name
+            .trim_start()
+            .strip_prefix('=')
+            .ok_or_else(|| format!("scalar '{name}' requires '='"))?
+            .trim();
+        let env = self.scalar_env();
+        let val = evaluate(expr, &env)?;
+        self.scalars.insert(name.to_string(), val);
+        Ok(())
     }
 
     fn exec_version(&mut self, rest: &str, quiet: bool) -> Result<Flow, String> {
@@ -826,6 +976,8 @@ impl Interpreter {
                 &self.e_results,
                 self.last_regression.as_ref().map(|r| r.sample_mask.as_slice()),
             )
+            .with_scalars(&self.scalars)
+            .with_est_coefs(self.b_coefs.as_ref(), self.se_coefs.as_ref())
             .with_rc(self.last_rc)
             .with_versions(self.options.stata_version.as_f64(), self.active_version)
     }
@@ -2258,6 +2410,8 @@ impl Interpreter {
         };
 
         self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
         if !quiet {
             println!("      Source |       SS           df       MS      Number of obs   = {:>9}", fitted.n_obs);
             println!("-------------+----------------------------------   R-squared       = {:>9.4}", fitted.r2);
@@ -2709,11 +2863,35 @@ impl Interpreter {
                 continue;
             }
             if ch == '`' {
-                if let Some(offset) = chars[index + 1..].iter().position(|c| *c == '\'') {
-                    let close = index + 1 + offset;
-                    let name: String = chars[index + 1..close].iter().collect();
-                    if is_macro_name(&name) {
-                        if let Some(value) = self.locals.get(&name) {
+                // Find matching `'` while balancing nested `` `...`' `` pairs.
+                let mut depth = 1usize;
+                let mut scan = index + 1;
+                let mut matched_close = None;
+                while scan < chars.len() {
+                    if chars[scan] == '`' {
+                        depth += 1;
+                    } else if chars[scan] == '\'' {
+                        depth -= 1;
+                        if depth == 0 {
+                            matched_close = Some(scan);
+                            break;
+                        }
+                    }
+                    scan += 1;
+                }
+                if let Some(close) = matched_close {
+                    let raw_inner: String = chars[index + 1..close].iter().collect();
+                    let inner = self.expand_macros(&raw_inner);
+                    if let Some(expr) = inner.strip_prefix('=') {
+                        let env = self.scalar_env();
+                        if let Ok(cell) = evaluate(expr.trim(), &env) {
+                            output.push_str(&format_cell_for_display(&cell));
+                        }
+                        index = close + 1;
+                        continue;
+                    }
+                    if is_macro_name(&inner) {
+                        if let Some(value) = self.locals.get(&inner) {
                             output.push_str(value);
                         }
                         index = close + 1;
@@ -2878,6 +3056,24 @@ fn parse_statements(
             } else {
                 statements.push(Stmt::ForEach { header, body });
             }
+            continue;
+        }
+        if line.starts_with("while ") && line.contains('{') {
+            let open = line
+                .rfind('{')
+                .ok_or_else(|| format!("while requires '{{' on the same line: {line}"))?;
+            if !line[open + 1..].trim().is_empty() {
+                return Err(format!("unexpected text after '{{': {line}"));
+            }
+            let condition = line[..open]
+                .trim()
+                .strip_prefix("while ")
+                .ok_or_else(|| format!("invalid while line: {line}"))?
+                .trim()
+                .to_string();
+            *index += 1;
+            let body = parse_statements(lines, index, true, depth + 1)?;
+            statements.push(Stmt::While { condition, body });
             continue;
         }
         if line.starts_with("if ") && line.contains('{') {

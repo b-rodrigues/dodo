@@ -53,10 +53,13 @@ clean-room specifications, see `docs/specs/`.
 
 | Construct / Command | Forms & notes | Spec |
 | --- | --- | --- |
-| `local` / `global` | `local name value`, `local name = exp`, `global name value`; single-pass left-to-right expansion (`` `name' ``, `$name`, `${name}`) | — |
+| `local` / `global` | `local name value`, `local name = exp`, `local name : label lbl #`, `local name : word count ...`; nested local expansion (`` `a`i'' ``), inline expressions (`` `=exp' ``), `$name`, `${name}` | [programming-primitives.md](specs/programming-primitives.md) |
+| `scalar` | `scalar [define] name = exp`, `scalar drop { _all \| names }`, `scalar list\|dir` | [programming-primitives.md](specs/programming-primitives.md) |
+| `tempfile` / `tempvar` | Allocates unique temporary file paths (auto-cleaned on exit) and variable names | [programming-primitives.md](specs/programming-primitives.md) |
 | `if` / `else if` / `else` | Block conditionals (`{ ... }`) | — |
 | `foreach` | `foreach v in list`, `of local`, `of global`, `of varlist`, `of numlist` | — |
 | `forvalues` | `forval` — numeric ranges (`a/b`, `a(step)b`, `a b : c`, `a b to c`) | — |
+| `while` | `while exp { ... }` with `break`/`continue` and iteration guard | [programming-primitives.md](specs/programming-primitives.md) |
 | `break` / `continue` | Loop control inside `foreach` / `forvalues` | — |
 | `assert` | `assert exp [if] [in]` — verifies row-wise or scalar condition | — |
 | `display` | `di` — evaluates scalar expressions and mixed string/expression items | — |
@@ -69,7 +72,7 @@ clean-room specifications, see `docs/specs/`.
 ## 5. Expressions, operators, and functions
 
 - **Operators (`[U] 13.2.5` precedence):** `!`/`~`, `^`, unary `-`/`+`, `/` and `*` (including string duplication `"a" * 3`), `-` and `+` (including string concatenation), relational (`!=`/`~=`, `>`, `<`, `<=`, `>=`, `==` with Stata missing ordering `finite < . < .a < ... < .z`), `&`, `|` (missing values are truthy per `[U] 13.2.4`).
-- **System variables & accessors:** `_n`, `_N`, `_rc`, variable subscripts `var[expr]`, `c(username)`, `c(pwd)`, `c(stata_version)`, `c(version)`, `c(os)`, `r(name)`, `e(name)`, `e(sample)`.
+- **System variables & accessors:** `_n`, `_N`, `_rc`, `_b[term]`, `_se[term]`, variable subscripts `var[expr]`, `c(username)`, `c(pwd)`, `c(stata_version)`, `c(version)`, `c(os)`, `r(name)`, `e(name)`, `e(sample)`.
 - **Functions:** `cond()`, `missing()`, `ln()`/`log()`, `exp()`, `sqrt()`, `abs()`, `floor()`, `ceil()`, `round()`, `int()`, `min()`, `max()`.
 
 ## 6. Currently accepted as no-op stubs

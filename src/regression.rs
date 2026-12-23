@@ -89,6 +89,32 @@ impl FittedRegression {
         map.insert("model".to_string(), Cell::String("ols".to_string()));
         map
     }
+
+    pub fn coef_map(&self) -> HashMap<String, f64> {
+        let mut map = HashMap::new();
+        for (idx, name) in self.term_names.iter().enumerate() {
+            map.insert(name.clone(), self.coefs[idx]);
+        }
+        if !self.noconstant {
+            if let Some(&cons) = self.coefs.last() {
+                map.insert("_cons".to_string(), cons);
+            }
+        }
+        map
+    }
+
+    pub fn se_map(&self) -> HashMap<String, f64> {
+        let mut map = HashMap::new();
+        for (idx, name) in self.term_names.iter().enumerate() {
+            map.insert(name.clone(), self.ses[idx]);
+        }
+        if !self.noconstant {
+            if let Some(&cons) = self.ses.last() {
+                map.insert("_cons".to_string(), cons);
+            }
+        }
+        map
+    }
 }
 
 pub fn fit_ols(
