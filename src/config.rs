@@ -44,6 +44,7 @@ pub struct RuntimeSection {
     pub sandbox: Option<bool>,
     pub max_obs: Option<usize>,
     pub max_loop_iters: Option<usize>,
+    pub timeout_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

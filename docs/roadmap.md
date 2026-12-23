@@ -183,15 +183,21 @@ after the correctness, safety, and initial language/command passes.
 
 ### 2. Language and command gaps
 
-- **Additional estimation & postestimation:** `nbreg`, `tobit`, `heckman`,
-  `mixed`/`xtmixed`, and `ereturn post` with user matrices.
+- Implemented `[R] nbreg` (NB2 MLE), `[R] tobit`, `[R] heckman` (MLE & two-step),
+  `[ST] stset`/`stcox` (Breslow & Efron ties), `[ME] mixed`/`xtmixed` (ML & REML),
+  `mi impute ologit|mlogit|mvn` with `by()`, `mi xeq`, `mi describe`, `[D] ipolate`,
+  `_pctile` (unlocking unmodified SSC `winsor2.ado`), `bsample`, `r(table)`,
+  `--timeout-secs`, and `dodo repl`.
+- Verified digit-for-digit against real Stata 19 manual tables (`womenwk.dta`,
+  `drugtr.dta`, `pig.dta`) and UCLA OARC published Stata tables (`poisson_sim.dta`,
+  `ologit.dta`, `mlogit.dta`, `nb_data.dta`, `tobit.dta`).
 - **Control-flow completeness:** support remaining `exit` variants and
   advanced `#delimit` / program control-flow edge cases.
 
 ### 3. Safety and deployment
 
-- **Wall-clock execution timeout:** add an optional `--timeout-secs` guard in
-  addition to `--sandbox`, `--max-obs`, and `--max-loop-iters`.
+- **Wall-clock execution timeout:** `--timeout-secs` implemented; remaining work
+  is fine-grained mid-command cancellation for very large matrix operations.
 
 ### 4. Verification, specs, and corpus
 

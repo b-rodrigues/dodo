@@ -9,6 +9,7 @@ mod pkg;
 mod regression;
 
 use std::env;
+use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
@@ -78,6 +79,24 @@ enum Commands {
         /// Maximum iterations for a while loop (default: 1000000)
         #[arg(long)]
         max_loop_iters: Option<usize>,
+        /// Optional wall-clock execution timeout in seconds
+        #[arg(long)]
+        timeout_secs: Option<u64>,
+    },
+    /// Start an interactive Stata REPL session
+    Repl {
+        /// Working directory for relative paths (defaults to current directory)
+        #[arg(long)]
+        workdir: Option<PathBuf>,
+        /// Emulated Stata version (currently supported: 19)
+        #[arg(long)]
+        stata_version: Option<String>,
+        /// Treat GUI/plotting commands as non-fatal no-ops
+        #[arg(long)]
+        allow_gui_noop: bool,
+        /// Restrict all file/directory access strictly to --workdir
+        #[arg(long)]
+        sandbox: bool,
     },
     /// Manage community packages declared in dodo-config.toml
     Pkg {
@@ -143,6 +162,7 @@ fn main() -> Result<(), String> {
             sandbox,
             max_obs,
             max_loop_iters,
+            timeout_secs,
         } => {
             let invocation_dir =
                 env::current_dir().map_err(|err| format!("current directory: {err}"))?;
@@ -190,6 +210,7 @@ fn main() -> Result<(), String> {
             let eff_max_loop_iters = max_loop_iters
                 .or(cfg.runtime.max_loop_iters)
                 .unwrap_or(1_000_000);
+            let eff_timeout_secs = timeout_secs.or(cfg.runtime.timeout_secs);
 
             let resolved_workdir = match workdir {
                 Some(path) if path.is_absolute() => path,
@@ -239,9 +260,105 @@ fn main() -> Result<(), String> {
                 sandbox: eff_sandbox,
                 max_obs: eff_max_obs,
                 max_loop_iters: eff_max_loop_iters,
+                timeout_secs: eff_timeout_secs,
                 adopath,
             });
             interpreter.run_file(&script_path)?;
+        }
+        Commands::Repl {
+            workdir,
+            stata_version,
+            allow_gui_noop,
+            sandbox,
+        } => {
+            let invocation_dir =
+                env::current_dir().map_err(|err| format!("current directory: {err}"))?;
+            let resolved_workdir = match workdir {
+                Some(p) if p.is_absolute() => p,
+                Some(p) => invocation_dir.join(p),
+                None => invocation_dir,
+            }
+            .canonicalize()
+            .map_err(|err| format!("workdir: {err}"))?;
+            let sv = StataVersion::parse(stata_version.as_deref().unwrap_or("19"))?;
+            let adopath = DodoConfig::discover(&resolved_workdir)?
+                .map(|(root, cfg)| cfg.resolved_adopaths(&root))
+                .unwrap_or_default();
+            let mut interp = Interpreter::new(RunOptions {
+                workdir: resolved_workdir,
+                ignore_cd: false,
+                username: "dodo".to_string(),
+                quiet: false,
+                stata_version: sv,
+                allow_gui_noop,
+                sandbox,
+                max_obs: 10_000_000,
+                max_loop_iters: 1_000_000,
+                timeout_secs: None,
+                adopath,
+            });
+            println!(
+                "Dodo {} interactive REPL (Stata {} mode). Type `exit` or Ctrl-D to quit.",
+                env!("CARGO_PKG_VERSION"),
+                sv.as_f64()
+            );
+            let stdin = io::stdin();
+            let mut stdout = io::stdout();
+            let mut buffer = String::new();
+            let mut brace_depth: usize = 0;
+            let mut in_program = false;
+            loop {
+                if buffer.is_empty() {
+                    print!("dodo> ");
+                } else {
+                    print!("....> ");
+                }
+                let _ = stdout.flush();
+                let mut line = String::new();
+                let bytes = stdin
+                    .lock()
+                    .read_line(&mut line)
+                    .map_err(|e| format!("stdin error: {e}"))?;
+                if bytes == 0 {
+                    if !buffer.trim().is_empty() {
+                        if let Err(err) = interp.exec_snippet(&buffer) {
+                            eprintln!("Error: {err}");
+                        }
+                    }
+                    break;
+                }
+                let trimmed = line.trim();
+                if buffer.is_empty()
+                    && (trimmed.eq_ignore_ascii_case("quit") || trimmed.eq_ignore_ascii_case("exit"))
+                {
+                    break;
+                }
+                if trimmed.is_empty() && buffer.is_empty() {
+                    continue;
+                }
+                let lower = trimmed.to_ascii_lowercase();
+                if lower.starts_with("program define ") || lower.starts_with("prog def ") {
+                    in_program = true;
+                } else if in_program && lower == "end" {
+                    in_program = false;
+                }
+                for ch in trimmed.chars() {
+                    if ch == '{' {
+                        brace_depth += 1;
+                    } else if ch == '}' {
+                        brace_depth = brace_depth.saturating_sub(1);
+                    }
+                }
+                buffer.push_str(&line);
+                if brace_depth == 0 && !in_program {
+                    match interp.exec_snippet(&buffer) {
+                        Ok(true) => break,
+                        Ok(false) => {}
+                        Err(err) => eprintln!("Error: {err}"),
+                    }
+                    buffer.clear();
+                }
+            }
         }
         Commands::Pkg { action } => {
             let invocation_dir =

@@ -49,6 +49,9 @@ Common CLI flags:
 | `--sandbox` | Restrict all file/directory access strictly to `--workdir` |
 | `--max-obs N` | Maximum number of observations allowed (default: `10000000`) |
 | `--max-loop-iters N` | Maximum iterations for a `while` loop (default: `1000000`) |
+| `--timeout-secs N` | Optional wall-clock execution timeout in seconds |
+
+You can also start an interactive Stata session with `dodo repl`.
 
 ### 2. Set up a project with `dodo-config.toml`
 
@@ -180,13 +183,13 @@ Stata 19 workflows end-to-end. The repository currently provides:
 
 - A Nix flake with a Rust development shell, R/`haven`/`mice`/`testthat` oracle
   harness, and package builds for `dodo` and `stata-corpus`.
-- A non-interactive `dodo` CLI (`dodo run`, `dodo init --project`, `dodo pkg list`,
+- A `dodo` CLI (`dodo run`, `dodo repl`, `dodo init --project`, `dodo pkg list`,
   `dodo pkg sync`) targeting **Stata 19** (`--stata-version 19`), with
   `dodo-config.toml` project configuration and unmodified community `.ado`
-  package support (e.g., SSC `estout`).
+  package support (e.g., SSC `estout` and `winsor2`).
 - A committed corpus of **14 open-licensed Stata projects** (**438 `.do` files**
   and **47 `.dta` datasets**) with manifests, DTA metadata, and provenance-tracked
-  oracle tests across **38 R/`testthat` suites** + **47 Rust unit/manifest tests**.
+  oracle tests across **40 R/`testthat` suites** + **47 Rust unit/manifest tests**.
 
 ### Highlights of currently supported Stata features
 
@@ -204,11 +207,13 @@ Stata 19 workflows end-to-end. The repository currently provides:
   collinearity omission, factor/interaction terms `i.`/`c.`/`#`/`##`/`ib#.`, weights,
   OLS/HC1/CR1/Stata 18–19 multiway `vce(cluster)`/`vce(bootstrap)`), `areg`,
   `xtreg` (`fe`/`re`), `ivregress 2sls`, `rreg`, `qreg`, `logit`, `probit`,
-  `poisson` (`exposure()`/`offset()`/`irr`), `ologit`, `mlogit` (`baseoutcome()`/`rrr`),
-  `margins` (`dydx` & predictive margins with delta-method SEs), `predict`,
-  `lincom`, `test`, `estat hettest`, `hausman`, `estimates`, `bootstrap`,
-  `bsample`, `simulate`, `loneway`, `power twomeans` (unclustered & clustered),
-  `ttest`, `prtest`, `correlate`/`pwcorr`, `summarize` (with `detail`), `tabulate`,
+  `poisson` (`exposure()`/`offset()`/`irr`), `nbreg`, `tobit`, `heckman` (MLE &
+  two-step), `ologit`, `mlogit` (`baseoutcome()`/`rrr`), `stset`/`stcox`
+  (Breslow & Efron ties), `mixed`/`xtmixed` (ML & REML), `margins` (`dydx` &
+  predictive margins with delta-method SEs), `predict`, `lincom`, `test`,
+  `estat hettest`, `hausman`, `estimates`, `bootstrap`, `bsample`, `simulate`,
+  `loneway`, `power twomeans` (unclustered & clustered), `ttest`, `prtest`,
+  `correlate`/`pwcorr`, `summarize` (with `detail`), `_pctile`, `tabulate`,
   and `tabstat`.
 - **Multiple Imputation (`[MI]`):** `mi set` (`wide`/`mlong`/`flong`), `mi register`,
   `mi query`, `mi describe`, `mi unset`, `mi passive`, `mi impute` (`regress`, `pmm`,

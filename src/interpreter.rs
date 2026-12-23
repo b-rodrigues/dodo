@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use calamine::{open_workbook_auto, Data, Reader};
 use dta::stata::dta::byte_order::ByteOrder;
@@ -60,6 +61,7 @@ pub struct RunOptions {
     pub sandbox: bool,
     pub max_obs: usize,
     pub max_loop_iters: usize,
+    pub timeout_secs: Option<u64>,
     pub adopath: Vec<PathBuf>,
 }
 
@@ -182,6 +184,7 @@ pub struct Interpreter {
     mi: MiState,
     frames: HashMap<String, Option<Dataset>>,
     current_frame: String,
+    deadline: Option<Instant>,
 }
 
 impl Drop for Interpreter {
@@ -244,10 +247,14 @@ impl Interpreter {
             mi: MiState::default(),
             frames: HashMap::new(),
             current_frame: "default".to_string(),
+            deadline: None,
         }
     }
 
     pub fn run_file(&mut self, path: &Path) -> Result<(), String> {
+        if let Some(secs) = self.options.timeout_secs {
+            self.deadline = Some(Instant::now() + Duration::from_secs(secs));
+        }
         let bytes = fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
         let text = String::from_utf8_lossy(&bytes);
         let lines = prepare_lines(&text);
@@ -262,8 +269,28 @@ impl Interpreter {
         }
     }
 
+    /// Execute an interactive REPL snippet, keeping dataset, macros, scalars,
+    /// matrices, frames, and programs alive across turns. Returns `Ok(true)` if
+    /// the user invoked `exit`.
+    pub fn exec_snippet(&mut self, text: &str) -> Result<bool, String> {
+        let lines = prepare_lines(text);
+        let mut index = 0usize;
+        let statements = parse_statements(&lines, &mut index, false, 0)?;
+        match self.exec_block(&statements)? {
+            Flow::Normal => Ok(false),
+            Flow::Exit(_) => Ok(true),
+            Flow::Break => Err("break is only allowed inside a loop".to_string()),
+            Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
+        }
+    }
+
     fn exec_block(&mut self, statements: &[Stmt]) -> Result<Flow, String> {
         for statement in statements {
+            if let Some(dl) = self.deadline {
+                if Instant::now() > dl {
+                    return Err("execution timed out (--timeout-secs exceeded)".to_string());
+                }
+            }
             match statement {
                 Stmt::Command(line) => {
                     let flow = self
@@ -1413,6 +1440,7 @@ impl Interpreter {
                         sandbox: self.options.sandbox,
                         max_obs: self.options.max_obs,
                         max_loop_iters: self.options.max_loop_iters,
+                        timeout_secs: self.options.timeout_secs,
                         adopath: self.options.adopath.clone(),
                     });
                     child.depth = self.depth + 1;
@@ -17934,6 +17962,7 @@ global ok yes
             sandbox: false,
             max_obs: 10_000_000,
             max_loop_iters: 1_000_000,
+            timeout_secs: None,
             adopath: Vec::new(),
         });
         let error = interpreter
@@ -17978,6 +18007,7 @@ global ok yes
             sandbox: false,
             max_obs: 10_000_000,
             max_loop_iters: 1_000_000,
+            timeout_secs: None,
             adopath: Vec::new(),
         });
         interpreter
@@ -18026,6 +18056,7 @@ global ok yes
             sandbox: false,
             max_obs: 10_000_000,
             max_loop_iters: 1_000_000,
+            timeout_secs: None,
             adopath: Vec::new(),
         });
         interpreter.dataset = Some(dataset);
