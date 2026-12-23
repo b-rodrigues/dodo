@@ -20,6 +20,141 @@ Stata-based research workflows are often difficult to automate and reproduce
 outside a proprietary runtime. Dodo aims to make them lightweight, reliable,
 reproducible, and easy to deploy on open-source infrastructure.
 
+## Quickstart
+
+### 1. Run a `.do` file directly from the CLI
+
+Dodo is non-interactive. You can run any `.do` script directly without a project
+config file:
+
+```sh
+dodo run path/to/script.do \
+  --workdir path/to/project \
+  --ignore-cd \
+  --username researcher \
+  --allow-gui-noop
+```
+
+Common CLI flags:
+
+| Flag | Purpose |
+| --- | --- |
+| `--workdir DIR` | Working directory for relative file paths (defaults to config `workdir` or cwd) |
+| `--config PATH` | Explicit path to a `dodo-config.toml` file |
+| `--stata-version 19` | Target Stata version (default: `19`) |
+| `--ignore-cd` | Skip machine-specific `cd` commands in scripts |
+| `--username NAME` | Value returned by `c(username)` (default: `dodo`) |
+| `--quiet` | Suppress command output |
+| `--allow-gui-noop` | Treat GUI/plotting commands (`browse`, `histogram`, `twoway`, `graph`) as non-fatal no-ops |
+| `--sandbox` | Restrict all file/directory access strictly to `--workdir` |
+| `--max-obs N` | Maximum number of observations allowed (default: `10000000`) |
+| `--max-loop-iters N` | Maximum iterations for a `while` loop (default: `1000000`) |
+
+### 2. Set up a project with `dodo-config.toml`
+
+Scaffold a new project directory with `dodo init --project`:
+
+```sh
+dodo init --project my-study
+cd my-study
+dodo run
+```
+
+This creates a standard layout:
+
+```text
+my-study/
+├── dodo-config.toml
+├── README.md
+├── .gitignore
+├── do/
+│   └── main.do
+├── data/
+├── output/
+└── ado/
+```
+
+Every `dodo run` CLI flag can be configured in `dodo-config.toml`:
+
+```toml
+[project]
+name = "my-study"
+description = "Wage regression analysis"
+authors = ["Jane Doe"]
+entrypoint = "do/main.do"
+
+[runtime]
+workdir = "."
+stata_version = "19"
+ignore_cd = true
+username = "dodo"
+quiet = false
+allow_gui_noop = true
+sandbox = false
+max_obs = 10000000
+max_loop_iters = 1000000
+
+[packages]
+# Local .ado directories searched automatically (relative to project root)
+adopath = ["ado"]
+```
+
+When you run `dodo run` inside the project (or pass `--config path/to/dodo-config.toml`),
+Dodo automatically discovers `dodo-config.toml` and runs `[project].entrypoint`.
+Settings follow the precedence **CLI flags > `dodo-config.toml` > built-in defaults**,
+so you can still override any option or pass a different script on the command line:
+
+```sh
+dodo run do/robustness.do --quiet --sandbox
+```
+
+### 3. Community packages (SSC, GitHub, and local `.ado`)
+
+Dodo executes community `.ado` packages **as-is**—it does not re-implement them
+in Rust. Declare packages under `[[packages.community]]` in `dodo-config.toml`:
+
+```toml
+[packages]
+adopath = ["ado"]
+
+# Download from Boston College SSC
+[[packages.community]]
+name = "estout"
+source = "ssc"
+
+# Download from a GitHub repository (optional git tag/branch/commit in `version`)
+[[packages.community]]
+name = "reghdfe"
+source = "github"
+repo = "sergiocorreia/reghdfe"
+version = "v6.12.3"
+
+# Point to an existing local directory of .ado files
+[[packages.community]]
+name = "my_helpers"
+source = "local"
+path = "vendor/my_helpers"
+```
+
+Manage and sync declared packages with `dodo pkg`:
+
+```sh
+# Check declared packages and whether they are installed
+dodo pkg list
+
+# Download SSC/GitHub packages into .dodo/packages/<name>/ and verify local paths
+dodo pkg sync
+
+# Force re-download of cached packages
+dodo pkg sync --force
+```
+
+Synced packages are stored in `.dodo/packages/<name>/` (gitignored by default)
+and automatically added to Dodo's `adopath`, so `which <cmd>` and `.do` scripts
+load their `.ado` files directly. See
+[docs/specs/project-config.md](docs/specs/project-config.md) for the full
+configuration specification.
+
 ## Corpus-first approach
 
 A central part of the project is building a large, diverse corpus of real-world
@@ -69,25 +204,6 @@ grouped `summarize`/`tabulate`, `rename`, `assert`, `preserve`/`restore`,
 variable subscripts, macros, expressions, extended missing-value handling, and
 preserved DTA metadata. Many commands and language features are still
 unimplemented, and corpus discovery/analysis tooling is at an early stage.
-
-## Running a do-file
-
-Dodo is non-interactive for now. Run a do-file against a project working
-directory:
-
-```sh
-cargo run -p dodo -- run path/to/script.do \
-  --workdir path/to/project \
-  --ignore-cd \
-  --username adefebriady \
-  --quiet
-```
-
-`--ignore-cd` skips machine-specific `cd` commands so corpus scripts can be run
-from a reproducible working directory. The runner currently writes output
-files relative to `--workdir`; the repository's first end-to-end example runs
-`corpus/projects/intro-to-stata/files/code/02_cleaning_missings.do` and writes
-`data/simulated/wage_survey_clean.dta`.
 
 ## Development
 
@@ -147,13 +263,15 @@ nix build .#stata-corpus
 ├── scripts/
 │   └── fetch-stata-manual.sh
 ├── src/
+│   ├── config.rs
 │   ├── dataset.rs
 │   ├── expression.rs
 │   ├── interpreter.rs
+│   ├── lexer.rs
 │   ├── main.rs
+│   ├── pkg.rs
 │   └── regression.rs
 ├── tests/
-│   ├── critical_bugs.rs
 │   └── r/
 │       ├── testthat.R
 │       └── testthat/
