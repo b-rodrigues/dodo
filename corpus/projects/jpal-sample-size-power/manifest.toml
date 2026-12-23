@@ -1,0 +1,569 @@
+[project]
+id = "jpal-sample-size-power"
+source = "github"
+repository = "https://github.com/J-PAL/Sample_Size_and_Power"
+commit = "d7f17fd5b7d9b42527c013ea15ae3fe2d4fcbbe7"
+license = "MIT"
+
+[summary]
+file_count = 11
+total_bytes = 1541895
+do_files = 3
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 1
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 45
+sha256 = "982e407b3cacb2234aad9a242b18640f264d43a4eb9357fb06a2b97795ea354b"
+kind = "file"
+
+[[files]]
+path = "J-PAL_Power_built_in_commands.do"
+size = 22948
+sha256 = "29ef87b6e919fb20ecefa52668790e269ed6bde38ab7a76c4cfca34abb0f529a"
+kind = "script"
+
+[[files]]
+path = "J-PAL_Power_by_simulation_clusters.R"
+size = 9268
+sha256 = "33927e70def5ca2ec9b68d755d6147da41f89963b751f489795e44d75559bcb7"
+kind = "file"
+
+[[files]]
+path = "J-PAL_Power_by_simulation_clusters.do"
+size = 11356
+sha256 = "71730a0c66bca124f9858e95644f4d4d917cd3d8a7b43f5384757fb40c58ead1"
+kind = "script"
+
+[[files]]
+path = "J-PAL_Power_by_simulation_no_clusters.R"
+size = 6555
+sha256 = "752d0e833991647fc5a85344d4697d9e7efbdc749e785aaef9816915651c6339"
+kind = "file"
+
+[[files]]
+path = "J-PAL_Power_by_simulation_no_clusters.do"
+size = 6849
+sha256 = "2cd5ec8d62489d986ea96fcefa756723bf61529bdf62a7ed8a83d970bed5b525"
+kind = "script"
+
+[[files]]
+path = "JPAL_Power_built_in_commands.R"
+size = 23646
+sha256 = "1c63ee6050fd17e7a4964beabfba326b9c4fe6ef9fb5bb366eb11fd4a65eb9ee"
+kind = "file"
+
+[[files]]
+path = "LICENSE.txt"
+size = 1068
+sha256 = "afc0841e594b7836b735d8dfc62fbaeddbc81419ab3acab26e9bb2a32da15dec"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2139
+sha256 = "642585e94056b181230d74003fe014e9ebd141f482e68ce34164ccb4223a3c5a"
+kind = "file"
+
+[[files]]
+path = "baroda_0102_1obs.dta"
+size = 1457955
+sha256 = "4f5319c46a4568806019378d72bd4c518e9931cddf7ce7b1c63cfee23233e881"
+kind = "dataset"
+
+[[datasets]]
+path = "baroda_0102_1obs.dta"
+sha256 = "4f5319c46a4568806019378d72bd4c518e9931cddf7ce7b1c63cfee23233e881"
+size = 1457955
+release = "118"
+observations = 10198
+
+[[datasets.variables]]
+name = "studentid"
+type = "long"
+format = "%12.0g"
+label = "Student ID"
+
+[[datasets.variables]]
+name = "std"
+type = "byte"
+format = "%8.0g"
+label = "Grade"
+
+[[datasets.variables]]
+name = "schoolid"
+type = "int"
+format = "%8.0g"
+label = "School ID"
+
+[[datasets.variables]]
+name = "div"
+type = "str1"
+format = "%9s"
+label = "Division code"
+
+[[datasets.variables]]
+name = "gender"
+type = "str1"
+format = "%9s"
+label = "String variable for gender"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+label = "Age"
+
+[[datasets.variables]]
+name = "researchgroup"
+type = "byte"
+format = "%8.0g"
+label = "Supervising group for evaluation"
+
+[[datasets.variables]]
+name = "sessiond"
+type = "byte"
+format = "%10.0g"
+label = "School session (morning or afternoon)"
+value_label = "sessiond"
+
+[[datasets.variables]]
+name = "std3tc"
+type = "str1"
+format = "%9s"
+label = "Treatment school for grade 3"
+
+[[datasets.variables]]
+name = "std4tc"
+type = "str1"
+format = "%9s"
+label = "Treatment school for grade 4 CAL program"
+
+[[datasets.variables]]
+name = "caltc"
+type = "str1"
+format = "%9s"
+label = "CALTC"
+
+[[datasets.variables]]
+name = "precheated"
+type = "str3"
+format = "%9s"
+label = "Cheated on pre-test"
+
+[[datasets.variables]]
+name = "prehelped"
+type = "str3"
+format = "%9s"
+label = "Helped on pre-test"
+
+[[datasets.variables]]
+name = "prelater"
+type = "str3"
+format = "%9s"
+label = "Took the pre-test at a later date"
+
+[[datasets.variables]]
+name = "pre_tot"
+type = "byte"
+format = "%8.0g"
+label = "Absolute total score on pre-test"
+
+[[datasets.variables]]
+name = "prepapersubtotal"
+type = "byte"
+format = "%8.0g"
+label = "Total points possible on pre-test"
+
+[[datasets.variables]]
+name = "pretakehome"
+type = "byte"
+format = "%8.0g"
+label = "Test was administered at home"
+
+[[datasets.variables]]
+name = "standardtemp"
+type = "str3"
+format = "%9s"
+
+[[datasets.variables]]
+name = "midcheated"
+type = "str3"
+format = "%9s"
+label = "Cheated on mid-test"
+
+[[datasets.variables]]
+name = "midhelped"
+type = "str3"
+format = "%9s"
+label = "Helped on mid-test"
+
+[[datasets.variables]]
+name = "midlater"
+type = "str2"
+format = "%9s"
+label = "Took the mid-test at a later date"
+
+[[datasets.variables]]
+name = "mid_tot"
+type = "int"
+format = "%8.0g"
+label = "Absolute total score on mid-test"
+
+[[datasets.variables]]
+name = "midpapersubtotal"
+type = "byte"
+format = "%8.0g"
+label = "Total points possible on mid-test"
+
+[[datasets.variables]]
+name = "midtakehome"
+type = "byte"
+format = "%8.0g"
+label = "Test was administered at home"
+
+[[datasets.variables]]
+name = "postcheated"
+type = "str3"
+format = "%9s"
+label = "Cheated on post-test"
+
+[[datasets.variables]]
+name = "posthelped"
+type = "str3"
+format = "%9s"
+label = "Helped on post-test"
+
+[[datasets.variables]]
+name = "postlater"
+type = "str2"
+format = "%9s"
+label = "Took the post-test at a later date"
+
+[[datasets.variables]]
+name = "post_tot"
+type = "byte"
+format = "%8.0g"
+label = "Absolute total score on post-test"
+
+[[datasets.variables]]
+name = "postpapersubtotal"
+type = "byte"
+format = "%8.0g"
+label = "Total points possible on post-test"
+
+[[datasets.variables]]
+name = "posttakehome"
+type = "byte"
+format = "%8.0g"
+label = "Test was administered at home"
+
+[[datasets.variables]]
+name = "attritprepost"
+type = "byte"
+format = "%9.0g"
+label = "Attrition from pre to post"
+
+[[datasets.variables]]
+name = "attritpremid"
+type = "byte"
+format = "%9.0g"
+label = "Attrition from pre to mid"
+
+[[datasets.variables]]
+name = "attritmidpost"
+type = "byte"
+format = "%9.0g"
+label = "Attrition from mid to post"
+
+[[datasets.variables]]
+name = "pre_verb"
+type = "byte"
+format = "%9.0g"
+label = "Absolute verbal score on pre-test"
+
+[[datasets.variables]]
+name = "pre_math"
+type = "byte"
+format = "%9.0g"
+label = "Absolute math score on pre-test"
+
+[[datasets.variables]]
+name = "mid_verb"
+type = "byte"
+format = "%9.0g"
+label = "Absolute verbal score on mid-test"
+
+[[datasets.variables]]
+name = "mid_math"
+type = "int"
+format = "%9.0g"
+label = "Absolute math score on mid-test"
+
+[[datasets.variables]]
+name = "post_verb"
+type = "byte"
+format = "%9.0g"
+label = "Absolute verbal score on post-test"
+
+[[datasets.variables]]
+name = "post_math"
+type = "byte"
+format = "%9.0g"
+label = "Absolute math score on post-test"
+
+[[datasets.variables]]
+name = "bal"
+type = "byte"
+format = "%9.0g"
+label = "Dummy for balsakhi treatment"
+
+[[datasets.variables]]
+name = "male"
+type = "byte"
+format = "%9.0g"
+label = "Male"
+
+[[datasets.variables]]
+name = "rank"
+type = "float"
+format = "%9.0g"
+label = "rank of (pre_tot)    by schoolid std"
+
+[[datasets.variables]]
+name = "bot20"
+type = "byte"
+format = "%9.0g"
+label = "In bottom 20 in school-grade on pre-test"
+
+[[datasets.variables]]
+name = "third"
+type = "byte"
+format = "%9.0g"
+label = "Third in pre_tot distribution"
+
+[[datasets.variables]]
+name = "divid"
+type = "float"
+format = "%9.0g"
+label = "Unique for school, grade"
+
+[[datasets.variables]]
+name = "numstud"
+type = "int"
+format = "%9.0g"
+label = "Number of students in school-grade"
+
+[[datasets.variables]]
+name = "thirdinschool"
+type = "byte"
+format = "%9.0g"
+label = "Third in pre_tot in school, std"
+
+[[datasets.variables]]
+name = "bigschool"
+type = "byte"
+format = "%9.0g"
+label = "School-grade bigger than 50 students"
+
+[[datasets.variables]]
+name = "numthird"
+type = "byte"
+format = "%9.0g"
+label = "Num of Stud in third in school"
+
+[[datasets.variables]]
+name = "pre_mathnorm"
+type = "float"
+format = "%9.0g"
+label = "Normalized math score on pre-test"
+
+[[datasets.variables]]
+name = "mid_mathnorm"
+type = "float"
+format = "%9.0g"
+label = "Normalized math score on mid-test"
+
+[[datasets.variables]]
+name = "post_mathnorm"
+type = "float"
+format = "%9.0g"
+label = "Normalized math score on post-test"
+
+[[datasets.variables]]
+name = "pre_verbnorm"
+type = "float"
+format = "%9.0g"
+label = "Normalized verbal score on pre-test"
+
+[[datasets.variables]]
+name = "mid_verbnorm"
+type = "float"
+format = "%9.0g"
+label = "Normalized verbal score on mid-test"
+
+[[datasets.variables]]
+name = "post_verbnorm"
+type = "float"
+format = "%9.0g"
+label = "Normalized verbal score on post-test"
+
+[[datasets.variables]]
+name = "pre_totnorm"
+type = "float"
+format = "%9.0g"
+label = "Normalized total score on pre-test"
+
+[[datasets.variables]]
+name = "mid_totnorm"
+type = "float"
+format = "%9.0g"
+label = "Normalized total score on mid-test"
+
+[[datasets.variables]]
+name = "post_totnorm"
+type = "float"
+format = "%9.0g"
+label = "Normalized total score on post-test"
+
+[[datasets.variables]]
+name = "premath1std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 1 math competencies in pre-test"
+
+[[datasets.variables]]
+name = "premath2std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 2 math competencies in pre-test"
+
+[[datasets.variables]]
+name = "premath3std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 3 math competencies in pre-test"
+
+[[datasets.variables]]
+name = "preverb1std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 1 verbal competencies in pre-test"
+
+[[datasets.variables]]
+name = "preverb2std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 2 verbal competencies in pre-test"
+
+[[datasets.variables]]
+name = "preverb3std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 3 verbal competencies in pre-test"
+
+[[datasets.variables]]
+name = "midmath1std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 1 math competencies in mid-test"
+
+[[datasets.variables]]
+name = "midmath2std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 2 math competencies in mid-test"
+
+[[datasets.variables]]
+name = "midmath3std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 3 math competencies in mid-test"
+
+[[datasets.variables]]
+name = "midverb1std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 1 verbal competencies in mid-test"
+
+[[datasets.variables]]
+name = "midverb2std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 2 verbal competencies in mid-test"
+
+[[datasets.variables]]
+name = "midverb3std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 3 verbal competencies in mid-test"
+
+[[datasets.variables]]
+name = "postmath1std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 1 math competencies in post-test"
+
+[[datasets.variables]]
+name = "postmath2std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 2 math competencies in post-test"
+
+[[datasets.variables]]
+name = "postmath3std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 3 math competencies in post-test"
+
+[[datasets.variables]]
+name = "postverb1std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 1 verbal competencies in post-test"
+
+[[datasets.variables]]
+name = "postverb2std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 2 verbal competencies in post-test"
+
+[[datasets.variables]]
+name = "postverb3std"
+type = "byte"
+format = "%9.0g"
+label = "Passed standard 3 verbal competencies in post-test"
+
+[[datasets.variables]]
+name = "female"
+type = "float"
+format = "%9.0g"
+
+[[scripts]]
+path = "J-PAL_Power_built_in_commands.do"
+kind = "script"
+sha256 = "29ef87b6e919fb20ecefa52668790e269ed6bde38ab7a76c4cfca34abb0f529a"
+inputs = ["baroda_0102_1obs.dta"]
+outputs = ["power_built_in_commands"]
+
+[[scripts]]
+path = "J-PAL_Power_by_simulation_clusters.do"
+kind = "script"
+sha256 = "71730a0c66bca124f9858e95644f4d4d917cd3d8a7b43f5384757fb40c58ead1"
+outputs = ["power_by_simulation_clusters"]
+
+[[scripts]]
+path = "J-PAL_Power_by_simulation_no_clusters.do"
+kind = "script"
+sha256 = "2cd5ec8d62489d986ea96fcefa756723bf61529bdf62a7ed8a83d970bed5b525"
+outputs = ["power_by_simulation_no_clusters"]

@@ -575,6 +575,10 @@ impl Interpreter {
                 self.exec_expand(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "drawnorm" => {
+                self.exec_drawnorm(rest)?;
+                Ok(Flow::Normal)
+            }
             "recast" => {
                 self.exec_recast(rest)?;
                 Ok(Flow::Normal)
@@ -1113,7 +1117,7 @@ impl Interpreter {
                 self.locals.insert(name.to_string(), value);
                 Ok(Flow::Normal)
             }
-            "scalar" => {
+            "scalar" | "sca" | "scal" | "scala" => {
                 self.exec_scalar(rest, quiet)?;
                 Ok(Flow::Normal)
             }
@@ -4078,6 +4082,83 @@ impl Interpreter {
             .add_variable(name.to_string(), storage_type, values)
     }
 
+    fn exec_drawnorm(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let var_names = split_names(main.trim());
+        if var_names.is_empty() {
+            return Err("drawnorm requires at least one new variable name".to_string());
+        }
+        let mut means: Vec<f64> = Vec::new();
+        let mut sds: Vec<f64> = Vec::new();
+        let mut n_obs: Option<usize> = None;
+        let mut clear = false;
+        let mut double_storage = false;
+        let mut seed_val: Option<u64> = None;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("clear") {
+                clear = true;
+            } else if opt.eq_ignore_ascii_case("double") {
+                double_storage = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["means", "mean", "m"]) {
+                for tok in inner.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()) {
+                    let v = tok.parse::<f64>().map_err(|_| format!("drawnorm invalid means(): {inner}"))?;
+                    means.push(v);
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["sds", "sd", "s"]) {
+                for tok in inner.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()) {
+                    let v = tok.parse::<f64>().map_err(|_| format!("drawnorm invalid sds(): {inner}"))?;
+                    sds.push(v);
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["n"]) {
+                let n = inner.trim().parse::<usize>().map_err(|_| format!("drawnorm invalid n(): {inner}"))?;
+                n_obs = Some(n);
+            } else if let Some(inner) = parse_paren_option(&opt, &["seed"]) {
+                let s = inner.trim().parse::<u64>().map_err(|_| format!("drawnorm invalid seed(): {inner}"))?;
+                seed_val = Some(s);
+            } else {
+                return Err(format!("drawnorm option is not implemented: {opt}"));
+            }
+        }
+        if let Some(s) = seed_val {
+            *self.rng_state.borrow_mut() = s;
+        }
+        if clear {
+            self.dataset = None;
+        }
+        if let Some(n) = n_obs {
+            if self.dataset.is_none() || self.dataset.as_ref().is_some_and(|d| d.row_count() == 0) {
+                self.exec_set(&format!("obs {n}"))?;
+            }
+        }
+        let target_n = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory; specify n(#) or set obs".to_string())?
+            .row_count();
+        let stype = if double_storage || self.default_type == VariableType::Double {
+            VariableType::Double
+        } else {
+            VariableType::Float
+        };
+        let env = self.scalar_env();
+        let mut new_cols: Vec<(String, Vec<Cell>)> = Vec::with_capacity(var_names.len());
+        for (idx, name) in var_names.iter().enumerate() {
+            let mu = means.get(idx).or_else(|| means.first()).copied().unwrap_or(0.0);
+            let sd = sds.get(idx).or_else(|| sds.first()).copied().unwrap_or(1.0);
+            let expr = format!("rnormal({mu}, {sd})");
+            let mut vals = Vec::with_capacity(target_n);
+            for _ in 0..target_n {
+                vals.push(evaluate(&expr, &env)?);
+            }
+            new_cols.push((name.clone(), vals));
+        }
+        let dataset = self.dataset.as_mut().unwrap();
+        for (name, vals) in new_cols {
+            dataset.add_variable(name, stype, vals)?;
+        }
+        Ok(())
+    }
+
     fn exec_expand(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut gen_var: Option<String> = None;
@@ -4502,6 +4583,15 @@ impl Interpreter {
                 compute_chi2 = true;
             } else if let Some(inner) = parse_tab_summarize_option(option) {
                 summarize_var = Some(inner);
+            } else if option.eq_ignore_ascii_case("means")
+                || option.eq_ignore_ascii_case("standard")
+                || option.eq_ignore_ascii_case("freq")
+                || option.eq_ignore_ascii_case("obs")
+                || option.eq_ignore_ascii_case("nomeans")
+                || option.eq_ignore_ascii_case("nostandard")
+                || option.eq_ignore_ascii_case("noobs")
+            {
+                // tabulate, summarize() display options
             } else {
                 return Err(format!("tabulate option is not implemented: {option}"));
             }
@@ -12934,6 +13024,7 @@ fn is_builtin_command(cmd: &str) -> bool {
             | "disp"
             | "display"
             | "do"
+            | "drawnorm"
             | "drop"
             | "dtable"
             | "duplicates"

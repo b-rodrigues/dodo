@@ -22,8 +22,12 @@ redistributing or adapting any project.
 | `bertrand-mullainathan-replication` | MIT | 13 | 4 | 1 | 0 | 0 | https://github.com/hrmoriarty/bertrand-mullainathan-replication |
 | `eu-regional-ageing-productivity-stata` | MIT | 28 | 11 | 0 | 0 | 0 | https://github.com/RaffaeleBozzi/eu-regional-ageing-productivity-stata |
 | `beio-tmle` | MIT | 11 | 1 | 1 | 0 | 0 | https://github.com/migariane/BEIO-TMLE |
+| `da-coding-stata` | MIT | 34 | 13 | 3 | 0 | 0 | https://github.com/gabors-data-analysis/da-coding-stata |
+| `stataguide-accounting` | MIT | 49 | 31 | 13 | 0 | 0 | https://github.com/dveenman/stataguide |
+| `jpal-sample-size-power` | MIT | 11 | 3 | 1 | 0 | 1 | https://github.com/J-PAL/Sample_Size_and_Power |
+| `johansson-2023-jhe` | MIT | 14 | 9 | 1 | 0 | 0 | https://github.com/JohannesSKunz/ReductionsInOut-of-PocketPrices |
 
-Totals: 8 projects, 680 files, 351 `.do` files, 25 `.dta` files, and 77
+Totals: 12 projects, 788 files, 407 `.do` files, 43 `.dta` files, and 77
 `.smcl` files.
 
 The IPA repository contains many generated pseudo-SMCL `.do` templates (257 of

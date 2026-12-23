@@ -1,0 +1,281 @@
+[project]
+id = "johansson-2023-jhe"
+source = "github"
+repository = "https://github.com/JohannesSKunz/ReductionsInOut-of-PocketPrices"
+commit = "b611a1fcee9133fb496a781ad044a1856938d7db"
+license = "MIT"
+
+[summary]
+file_count = 14
+total_bytes = 4097247
+do_files = 9
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 9
+input_output_scripts = 0
+
+[[files]]
+path = "LICENSE"
+size = 1072
+sha256 = "4edae0ee808788013cf2fb27467403121a2cbfcf1bb83b16babf96ad9dc90970"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 5070
+sha256 = "8846dddb6380d2ec5d0b6040abbfc7a57a7456b8a9d35f9dd9af0db2bb7804ef"
+kind = "file"
+
+[[files]]
+path = "_replicationfiles/1. data set base.do"
+size = 3412
+sha256 = "96c1659d3d21d318d2497c18ba568b2745f8f8d3bab2f779eef7a80c94a3b8f1"
+kind = "script"
+
+[[files]]
+path = "_replicationfiles/2. sample & backgr covars.do"
+size = 11481
+sha256 = "ea7a6fd8b8f50580b8c6ddc89edec09b005712c622d2c06fbc7b3b82d7e2f8e1"
+kind = "script"
+
+[[files]]
+path = "_replicationfiles/3. organize visits data.do"
+size = 14758
+sha256 = "2072dae2b9e80ea62a77d75d931d7a8d9fd35b80db296257103d9399cb8d33c3"
+kind = "script"
+
+[[files]]
+path = "_replicationfiles/4. Search for optimal donut hole.do"
+size = 4981
+sha256 = "abbad237c83cffc6aaa6f9805017caebca5bca981fd60a45f9328c840f3b58b2"
+kind = "script"
+
+[[files]]
+path = "_replicationfiles/5. regression base.do"
+size = 10178
+sha256 = "687d0cad4c8754ed16e147eb0176a030f7c83752fce2bb601035e60a3b106e10"
+kind = "script"
+
+[[files]]
+path = "_simulation/1_simul_allinone.do"
+size = 2952
+sha256 = "7422aa04a11268f6dcf18ee278816bc52f2f1ab44f58e5ff73c2acee83e4d3bd"
+kind = "script"
+
+[[files]]
+path = "_simulation/2_1_gen_simuldata.do"
+size = 1083
+sha256 = "d928f9e17704481679869b03519aeb4d2e28d196d05b2fce97c5702827a85d7e"
+kind = "script"
+
+[[files]]
+path = "_simulation/2_2_estmainmodel.do"
+size = 1044
+sha256 = "8034c1e18c299e6146ba2edec29ae65e4a95b96e2f273da2464200b153a41f22"
+kind = "script"
+
+[[files]]
+path = "_simulation/2_3_findot_bw.do"
+size = 3582
+sha256 = "646b0e7f5295bab459ea5daa01038aba5a62cc3c64285b8beb79f0a5c78c212e"
+kind = "script"
+
+[[files]]
+path = "_simulation/README.md"
+size = 759
+sha256 = "53510ee008675ef356dfce6a2c7dfb0f0165f2ab744cb25b50b6bfcee1cee44d"
+kind = "file"
+
+[[files]]
+path = "_simulation/sim_data.dta"
+size = 3929515
+sha256 = "1867222ea1a0081359c654e5c12afe1ec319d945dea78b9f5747fb8713cd0291"
+kind = "dataset"
+
+[[files]]
+path = "_simulation/simulation_figure.png"
+size = 107360
+sha256 = "75a2d9c60e77cdf9ceda10f07129abc67cf658a88ecdceb207c441d35a235cb9"
+kind = "file"
+
+[[datasets]]
+path = "_simulation/sim_data.dta"
+sha256 = "1867222ea1a0081359c654e5c12afe1ec319d945dea78b9f5747fb8713cd0291"
+size = 3929515
+release = "118"
+observations = 70000
+
+[[datasets.variables]]
+name = "id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "time"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "age_m"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "age_n"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "PostBd"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "agePostBd"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "period1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "period4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "period1age"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "period4age"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "e"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[scripts]]
+path = "_replicationfiles/1. data set base.do"
+kind = "script"
+sha256 = "96c1659d3d21d318d2497c18ba568b2745f8f8d3bab2f779eef7a80c94a3b8f1"
+inputs = ["temp.dta"]
+outputs = [
+    "temp.dta",
+    "cells_2y_base.dta",
+    "cells_1y_base.dta",
+]
+
+[[scripts]]
+path = "_replicationfiles/2. sample & backgr covars.do"
+kind = "script"
+sha256 = "ea7a6fd8b8f50580b8c6ddc89edec09b005712c622d2c06fbc7b3b82d7e2f8e1"
+inputs = [
+    "SCB_backgr_ind.dta",
+    "sample.dta",
+    "cells_1y_base.dta",
+    "temp.dta",
+]
+outputs = [
+    "sample.dta",
+    "temp.dta",
+    "cells_new_1y.dta",
+]
+packages = ["personage"]
+
+[[scripts]]
+path = "_replicationfiles/3. organize visits data.do"
+kind = "script"
+sha256 = "2072dae2b9e80ea62a77d75d931d7a8d9fd35b80db296257103d9399cb8d33c3"
+inputs = [
+    "outp_sthlm.dta",
+    "vgr_full_set.dta",
+    "outp_vgr_nj.dta",
+    "outp_sthlm_nj.dta",
+    "temp.dta",
+    "temp2.dta",
+    "sample.dta",
+    "outp_visits.dta",
+    "cells_new_1y.dta",
+    "outp_visits_temp.dta",
+]
+outputs = [
+    "outp_sthlm_nj.dta",
+    "outp_vgr_nj.dta",
+    "temp.dta",
+    "temp2.dta",
+    "outp_visits.dta",
+    "outp_visits_temp.dta",
+    "cells_new_1y.dta",
+]
+
+[[scripts]]
+path = "_replicationfiles/4. Search for optimal donut hole.do"
+kind = "script"
+sha256 = "abbad237c83cffc6aaa6f9805017caebca5bca981fd60a45f9328c840f3b58b2"
+inputs = [
+    "cells_new_2y_st3133.dta",
+    "cells_new_1y_st3133.dta",
+]
+
+[[scripts]]
+path = "_replicationfiles/5. regression base.do"
+kind = "script"
+sha256 = "687d0cad4c8754ed16e147eb0176a030f7c83752fce2bb601035e60a3b106e10"
+inputs = [
+    "cells_new_1y_st3133.dta",
+    "temp_cells.dta",
+    "temp_cellday.dta",
+    "cellday_adj.dta",
+]
+outputs = [
+    "results.rtf",
+    "temp_cells.dta",
+    "temp_cellday.dta",
+    "cellday_adj.dta",
+]
+
+[[scripts]]
+path = "_simulation/1_simul_allinone.do"
+kind = "script"
+sha256 = "7422aa04a11268f6dcf18ee278816bc52f2f1ab44f58e5ff73c2acee83e4d3bd"
+outputs = ["simulation_figure.png"]
+
+[[scripts]]
+path = "_simulation/2_1_gen_simuldata.do"
+kind = "script"
+sha256 = "d928f9e17704481679869b03519aeb4d2e28d196d05b2fce97c5702827a85d7e"
+outputs = ["sim_data"]
+
+[[scripts]]
+path = "_simulation/2_2_estmainmodel.do"
+kind = "script"
+sha256 = "8034c1e18c299e6146ba2edec29ae65e4a95b96e2f273da2464200b153a41f22"
+inputs = ["sim_data.dta"]
+
+[[scripts]]
+path = "_simulation/2_3_findot_bw.do"
+kind = "script"
+sha256 = "646b0e7f5295bab459ea5daa01038aba5a62cc3c64285b8beb79f0a5c78c212e"
+inputs = ["sim_data.dta"]

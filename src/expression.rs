@@ -1108,11 +1108,44 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             None => Ok(Cell::Missing),
             Some(z) => Ok(Cell::Number(crate::regression::normal_cdf(z))),
         },
+        "invnormal" => match numeric_arg(&values, 0)? {
+            Some(p) if p > 0.0 && p < 1.0 => {
+                Ok(Cell::Number(crate::regression::normal_inv_cdf(p)))
+            }
+            _ => Ok(Cell::Missing),
+        },
         "ttail" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
             (Some(df), Some(t)) if df > 0.0 => {
                 let p_two = crate::regression::t_two_sided_p(t.abs(), df);
                 let upper = if t >= 0.0 { 0.5 * p_two } else { 1.0 - 0.5 * p_two };
                 Ok(Cell::Number(upper))
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "invttail" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+            (Some(df), Some(p)) if df > 0.0 && p > 0.0 && p < 1.0 => {
+                let t = if (p - 0.5).abs() < 1e-15 {
+                    0.0
+                } else if p < 0.5 {
+                    crate::regression::t_inv_two_sided(2.0 * p, df)
+                } else {
+                    -crate::regression::t_inv_two_sided(2.0 * (1.0 - p), df)
+                };
+                Ok(Cell::Number(t))
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "invt" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+            (Some(df), Some(p)) if df > 0.0 && p > 0.0 && p < 1.0 => {
+                let q = 1.0 - p;
+                let t = if (q - 0.5).abs() < 1e-15 {
+                    0.0
+                } else if q < 0.5 {
+                    crate::regression::t_inv_two_sided(2.0 * q, df)
+                } else {
+                    -crate::regression::t_inv_two_sided(2.0 * (1.0 - q), df)
+                };
+                Ok(Cell::Number(t))
             }
             _ => Ok(Cell::Missing),
         },

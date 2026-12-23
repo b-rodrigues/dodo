@@ -1,0 +1,1434 @@
+[project]
+id = "stataguide-accounting"
+source = "github"
+repository = "https://github.com/dveenman/stataguide"
+commit = "473f4d22e651fa12cb118505089f4bf8e42cc67b"
+license = "MIT"
+
+[summary]
+file_count = 50
+total_bytes = 11924247
+do_files = 31
+dta_files = 13
+smcl_files = 0
+markup_do_files = 3
+executable_scripts = 28
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 47
+sha256 = "0f43f8ca891cd639ef1e0d656c55ba8bb79c92c8531cfeff2eb369ed769fe2db"
+kind = "file"
+
+[[files]]
+path = "Appendices code/01_wrds_data.do"
+size = 3469
+sha256 = "641d1376b2498bba69f62958d01692bcd9003197cbcb2338cac51c15bed23063"
+kind = "script"
+
+[[files]]
+path = "Appendices code/02_dacc.do"
+size = 2725
+sha256 = "89ad37698ae6bf8d902eb1db865a7a1931fb9572baba81dfac89faebf379ed62"
+kind = "script"
+
+[[files]]
+path = "Appendices code/03_dd.do"
+size = 4187
+sha256 = "43c679dc77a7be72551b398bd3c361d4388cdf4db7bd501a2e34bb6f8d222d9e"
+kind = "script"
+
+[[files]]
+path = "Appendices code/04_reg_noreg.do"
+size = 2700
+sha256 = "4dc5729fdc043cf60b674f82ca83c6fc2281a167761eebda8469a5e5a8383221"
+kind = "script"
+
+[[files]]
+path = "Appendices code/04b_reg_noreg_gegen.do"
+size = 2721
+sha256 = "d1b8172a6a0571cefcda0d0adcc13069585582046f752d025b4c9a768c097677"
+kind = "script"
+
+[[files]]
+path = "Appendices code/05_transpose_data.do"
+size = 886
+sha256 = "eb5522b05c6c551bd38e3f192186222c1e8768a12ad2d14a79ecd317905f18c5"
+kind = "script"
+
+[[files]]
+path = "Appendices code/06_compustat_returns.do"
+size = 3035
+sha256 = "ecec1805594b007533f27ea80ef0a9cb79df3fbd275cb57f175eed562d51109a"
+kind = "script"
+
+[[files]]
+path = "Appendices code/07_ff3.do"
+size = 2656
+sha256 = "1eca2cf420237678eb9fee894267de5cf3ff4e6af65d3d9c2804a06680cea7e5"
+kind = "script"
+
+[[files]]
+path = "Appendices code/08_icc_mata.do"
+size = 1098
+sha256 = "60fe3e76fefdde0d0f7c010986818388a3af360e0b99d6cc6cd81919cd6701ef"
+kind = "script"
+
+[[files]]
+path = "Appendices code/08b_icc_mata_extra.do"
+size = 1431
+sha256 = "a895de7c8b3cb45d767d00786bf937c09279a4aefea69aa67376f98e5d75c819"
+kind = "script"
+
+[[files]]
+path = "Appendices code/09_marginal_effects.do"
+size = 595
+sha256 = "5d7ac04e3feeff927dfdbd649b83f80bef72d374980e4b449a40e2cff2353fcd"
+kind = "script"
+
+[[files]]
+path = "Appendices code/10_earnings_surprise.do"
+size = 1056
+sha256 = "6c5ad311b3f9fe86d8b3fd156a90590c0861669f6d99169e644e1b2eb802496e"
+kind = "script"
+
+[[files]]
+path = "Appendices code/11_earnings_surprise_indiv.do"
+size = 3125
+sha256 = "fb8b4f62108554599ea42459cd829700266a43499a2d1c84692db70c78450f49"
+kind = "script"
+
+[[files]]
+path = "Appendices code/12_vv2018_measures.do"
+size = 7975
+sha256 = "4c146b5a9f68b8ab5ac2615109321426d742cf25343ba5bf960a70d819f72cb0"
+kind = "script"
+
+[[files]]
+path = "Ch4 code/ch4_clustering.do"
+size = 748
+sha256 = "a35e4e54889dad6b57df279e3731a69db5bfe5bfc4ca6e3eb56a773eea30810a"
+kind = "script"
+
+[[files]]
+path = "Ch4 code/ch4_clustering_wcr.do"
+size = 440
+sha256 = "1409e4b5721cee36f3b7153f0ab97d2de1e3d5021f863014136fb5d63c93a9fb"
+kind = "script"
+
+[[files]]
+path = "Ch4 code/ch4_did.do"
+size = 2419
+sha256 = "e44838005fde612206e8c678c3714dfc97b343dabb9f67518187d7ce8878b440"
+kind = "script"
+
+[[files]]
+path = "Ch4 code/ch4_did_staggered_baker.do"
+size = 5180
+sha256 = "d738d58c17cda4295882878abf121a8c4beed3d607d1e4a3f185432c2f221743"
+kind = "script"
+
+[[files]]
+path = "Ch4 code/ch4_fixed_effects_sim.do"
+size = 1048
+sha256 = "b98ea466b76c160d7683c80c91819877fab9aaa4aaa80758e772b3ec28d4604b"
+kind = "script"
+
+[[files]]
+path = "Ch4 code/ch4_graphs_gv_sim.do"
+size = 3964
+sha256 = "fab8e77450fcf053ac8496aed86601e070a9addba23885e2ea9e7c63851d7035"
+kind = "smcl_template"
+
+[[files]]
+path = "Ch4 code/ch4_graphs_sv_walkdown.do"
+size = 6224
+sha256 = "ad8f31a1b8f42d817a5827ea21427d965567a0704409a468bd08c6a14cdad72b"
+kind = "smcl_template"
+
+[[files]]
+path = "Ch4 code/ch4_graphs_vv_fig2.do"
+size = 1258
+sha256 = "b2e8ab8ee0b38a325d6801f9d7065f9aac6d2265883467d07d1d8de01ddebdf8"
+kind = "smcl_template"
+
+[[files]]
+path = "Ch4 code/ch4_matching_ebal.do"
+size = 1233
+sha256 = "8080e305fe9bdb0b90f3a0f1b9c9923f679fc4e2dfed6fb91a8aba2d8fc17165"
+kind = "script"
+
+[[files]]
+path = "Ch4 code/ch4_matching_psm.do"
+size = 1290
+sha256 = "6f3bff77e9857d661ff39cbf13e705e669d33ebfcc70329f628e06bffb3c9b82"
+kind = "script"
+
+[[files]]
+path = "Ch4 code/ch4_matching_psm_replace.do"
+size = 2069
+sha256 = "152af7036682a070a0ee2e6e1ec454e9aee0dbce4b9dd71096532bedc49cdaf8"
+kind = "script"
+
+[[files]]
+path = "Ch4 code/ch4_robreg.do"
+size = 3273
+sha256 = "082af0c19250c78d0e5b96454ebfc94fc5be8c65bfa00035774d51e7a0c46714"
+kind = "script"
+
+[[files]]
+path = "Ch4 data/data_auditfees.dta"
+size = 1563445
+sha256 = "3ff4a96fed16233e374079027a6e101a37f93e0de1cd075950c239690482e2ff"
+kind = "dataset"
+
+[[files]]
+path = "Ch4 data/data_ifrs_liq.dta"
+size = 1453733
+sha256 = "457e8a9318ec1c30be5e709a12cd6cb6283ba76445eb0acfe0daecbbf68af777"
+kind = "dataset"
+
+[[files]]
+path = "Ch4 data/lvdata.dta"
+size = 1615772
+sha256 = "d4383b2af014cfc32dd1ec11d2edeb0900ce28417f6efff3add2493582f2be15"
+kind = "dataset"
+
+[[files]]
+path = "Ch4 data/output_walkdown_estimize.dta"
+size = 9885
+sha256 = "eeb97a9fad0bef8785a2b89eab579eb7d60f6f083967ea5ca6e05aa9e8ceeccc"
+kind = "dataset"
+
+[[files]]
+path = "Ch4 data/output_walkdown_estimize_excl.dta"
+size = 9885
+sha256 = "3595108d1c0acd142169e0ea726ab5b4b44ee29247632779dded7091c547a5f2"
+kind = "dataset"
+
+[[files]]
+path = "Ch4 data/output_walkdown_estimize_sales.dta"
+size = 9885
+sha256 = "44caadc948892d518d63ce32a91c7f4a40459e877cc6833461ac57914291624f"
+kind = "dataset"
+
+[[files]]
+path = "Ch4 data/output_walkdown_estimize_sales_excl.dta"
+size = 9885
+sha256 = "6c3c85c3e62f8d0cf996376ce66c75f91be3bc3a01fcc3b7c11a149da96d327c"
+kind = "dataset"
+
+[[files]]
+path = "Ch4 data/output_walkdown_estimize_sales_sellside.dta"
+size = 9885
+sha256 = "416e0a20dc78b54e850c9043c02a9205e363b236a1c2ea086080286310c1609f"
+kind = "dataset"
+
+[[files]]
+path = "Ch4 data/output_walkdown_estimize_sellside.dta"
+size = 9885
+sha256 = "a9bf5cdbdb4c145388a535fb0fc30de25d4655bf790f87fd62b82243a7075c4d"
+kind = "dataset"
+
+[[files]]
+path = "Ch4 data/output_walkdown_sellside.dta"
+size = 9885
+sha256 = "99e30f019fff9c0a9a7589871ee45037b184552d6b924fcd26b47f1d901367f2"
+kind = "dataset"
+
+[[files]]
+path = "Ch4 data/output_walkdown_sellside_sales.dta"
+size = 9885
+sha256 = "b314522bb067691d54393f0511475b5b6e6c1b425a8fcced407200b403eb5f88"
+kind = "dataset"
+
+[[files]]
+path = "Ch4 data/simulation_data_baker.dta"
+size = 2476779
+sha256 = "2afcc813a5404e80e7147f7807eb2d59a8448ec5ecf2c2992db7add4bef3bf3c"
+kind = "dataset"
+
+[[files]]
+path = "Ch4 data/vvdata_table6.dta"
+size = 2624848
+sha256 = "bd615083e527e3f026eddd3ebc3d90adaabe183a83b801236375c4a4bf7a1155"
+kind = "dataset"
+
+[[files]]
+path = "Ch5 ado programs/bootfast.ado"
+size = 4863
+sha256 = "3f8acd0e99d53f43cbd845a019af3f5b3934eafa760ec0f72ac67f299fe0e72b"
+kind = "file"
+
+[[files]]
+path = "Ch5 ado programs/cluster2alt.ado"
+size = 3393
+sha256 = "f52df725794a38177aab29a1f023848214699b2dd8aad159e72af52a6b40e399"
+kind = "file"
+
+[[files]]
+path = "Ch5 code/ch5_sim_example1.do"
+size = 3013
+sha256 = "ffa8ba2c8ef3a58fd410ee1ef00c270dac07e8c23a8accf131f3caa02284fa96"
+kind = "script"
+
+[[files]]
+path = "Ch5 code/ch5_sim_example2.do"
+size = 2688
+sha256 = "418ede5d4a54d5ab09077b968164b798e57605cc1a5c98c3be4d0323c2a54172"
+kind = "script"
+
+[[files]]
+path = "Ch5 code/ch5_sim_example3_boot.do"
+size = 507
+sha256 = "bbdb94588daeb1971066574476336edcbdbca126edddb192756df337c77cf969"
+kind = "script"
+
+[[files]]
+path = "Ch5 code/ch5_sim_example4_boot_cluster.do"
+size = 726
+sha256 = "496af5e0d619c7f3690e52ebcdfeabb30ed64d271717e26c40b3878af67a0858"
+kind = "script"
+
+[[files]]
+path = "Ch5 code/ch5_sim_example5_boot_cluster_program.do"
+size = 2227
+sha256 = "6a03e4681d8456b0c772495e52a1ac2d77b0ab648247010f6b65e58c721e072e"
+kind = "script"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "a6147226b250ecdc7d5f97668070b9648aeaa97495777d1270b8d3822b2485bd"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2180
+sha256 = "b3cc27e25b066236f23cd8e806b72de6af1f706b8555d1653028b6a56ebed7f1"
+kind = "file"
+
+[[files]]
+path = "Stata Guide - David Veenman v5.0 (Sept 2023).pdf"
+size = 2023076
+sha256 = "c4adb27f7766834f72ead083a9e11bc663d64c94f7406f8a827adaca50932682"
+kind = "file"
+
+[[datasets]]
+path = "Ch4 data/data_auditfees.dta"
+sha256 = "3ff4a96fed16233e374079027a6e101a37f93e0de1cd075950c239690482e2ff"
+size = 1563445
+release = "118"
+observations = 36115
+
+[[datasets.variables]]
+name = "gvkey"
+type = "long"
+format = "%10.0g"
+label = "Standard and Poor's Identifier"
+
+[[datasets.variables]]
+name = "fyear"
+type = "int"
+format = "%6.0g"
+label = "Data Year - Fiscal"
+
+[[datasets.variables]]
+name = "big4"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnassets"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "aturn"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "curr"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lev"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "roa"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnmv"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "cashflow"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "salesgrowth"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnauditfees"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "Ch4 data/data_ifrs_liq.dta"
+sha256 = "457e8a9318ec1c30be5e709a12cd6cb6283ba76445eb0acfe0daecbbf68af777"
+size = 1453733
+release = "118"
+observations = 120361
+
+[[datasets.variables]]
+name = "gvkey"
+type = "long"
+format = "%10.0g"
+label = "global company key - daily prices"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "zeroreturn"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "ifrs"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "countryid"
+type = "byte"
+format = "%9.0g"
+
+[[datasets]]
+path = "Ch4 data/lvdata.dta"
+sha256 = "d4383b2af014cfc32dd1ec11d2edeb0900ce28417f6efff3add2493582f2be15"
+size = 1615772
+release = "118"
+observations = 9259
+
+[[datasets.variables]]
+name = "cik"
+type = "long"
+format = "%10.0g"
+label = "CIK Number"
+
+[[datasets.variables]]
+name = "datadate"
+type = "int"
+format = "%d"
+label = "Data Date"
+
+[[datasets.variables]]
+name = "indusdum_1"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_2"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_3"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_4"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_5"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_6"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_7"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_8"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_9"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_10"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_11"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_12"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_13"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_14"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_15"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_16"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_17"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_18"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_19"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_20"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_21"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_22"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_23"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_24"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_25"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_26"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_27"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_28"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_29"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_30"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_31"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_32"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_33"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_34"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_35"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_36"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_37"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_38"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_39"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_40"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_41"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_42"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_43"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_44"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_45"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_46"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_47"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_48"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_49"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_50"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_51"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_52"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_53"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_54"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_55"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_56"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_57"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_58"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_59"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_60"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "indusdum_61"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "qid"
+type = "byte"
+format = "%9.0g"
+label = "group(year quarter)"
+
+[[datasets.variables]]
+name = "timedum_1"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_2"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_3"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_4"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_5"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_6"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_7"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_8"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_9"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_10"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_11"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_12"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_13"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_14"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_15"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_16"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_17"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_18"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_19"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_20"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_21"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_22"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_23"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_24"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_25"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_26"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_27"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_28"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_29"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_30"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_31"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_32"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_33"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_34"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_35"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "timedum_36"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "btm"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnta"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "depr"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "rnd"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "inta"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "expsc"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "salesgr"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnage"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "cfo"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "acc"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "cfop1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnsdearn"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "spdum"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "div"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "ng_indus"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "acc_gaap"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "treatment"
+type = "byte"
+format = "%9.0g"
+
+[[datasets]]
+path = "Ch4 data/output_walkdown_estimize.dta"
+sha256 = "eeb97a9fad0bef8785a2b89eab579eb7d60f6f083967ea5ca6e05aa9e8ceeccc"
+size = 9885
+release = "118"
+observations = 180
+
+[[datasets.variables]]
+name = "d"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "low2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mean2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "high2"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "Ch4 data/output_walkdown_estimize_excl.dta"
+sha256 = "3595108d1c0acd142169e0ea726ab5b4b44ee29247632779dded7091c547a5f2"
+size = 9885
+release = "118"
+observations = 180
+
+[[datasets.variables]]
+name = "d"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "low4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mean4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "high4"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "Ch4 data/output_walkdown_estimize_sales.dta"
+sha256 = "44caadc948892d518d63ce32a91c7f4a40459e877cc6833461ac57914291624f"
+size = 9885
+release = "118"
+observations = 180
+
+[[datasets.variables]]
+name = "d"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "low2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mean2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "high2"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "Ch4 data/output_walkdown_estimize_sales_excl.dta"
+sha256 = "6c3c85c3e62f8d0cf996376ce66c75f91be3bc3a01fcc3b7c11a149da96d327c"
+size = 9885
+release = "118"
+observations = 180
+
+[[datasets.variables]]
+name = "d"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "low4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mean4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "high4"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "Ch4 data/output_walkdown_estimize_sales_sellside.dta"
+sha256 = "416e0a20dc78b54e850c9043c02a9205e363b236a1c2ea086080286310c1609f"
+size = 9885
+release = "118"
+observations = 180
+
+[[datasets.variables]]
+name = "d"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "low3"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mean3"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "high3"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "Ch4 data/output_walkdown_estimize_sellside.dta"
+sha256 = "a9bf5cdbdb4c145388a535fb0fc30de25d4655bf790f87fd62b82243a7075c4d"
+size = 9885
+release = "118"
+observations = 180
+
+[[datasets.variables]]
+name = "d"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "low3"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mean3"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "high3"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "Ch4 data/output_walkdown_sellside.dta"
+sha256 = "99e30f019fff9c0a9a7589871ee45037b184552d6b924fcd26b47f1d901367f2"
+size = 9885
+release = "118"
+observations = 180
+
+[[datasets.variables]]
+name = "d"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "low1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mean1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "high1"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "Ch4 data/output_walkdown_sellside_sales.dta"
+sha256 = "b314522bb067691d54393f0511475b5b6e6c1b425a8fcced407200b403eb5f88"
+size = 9885
+release = "118"
+observations = 180
+
+[[datasets.variables]]
+name = "d"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "low1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mean1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "high1"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "Ch4 data/simulation_data_baker.dta"
+sha256 = "2afcc813a5404e80e7147f7807eb2d59a8448ec5ecf2c2992db7add4bef3bf3c"
+size = 2476779
+release = "118"
+observations = 176736
+
+[[datasets.variables]]
+name = "gvkey"
+type = "long"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fyear"
+type = "int"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "roa"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "Ch4 data/vvdata_table6.dta"
+sha256 = "bd615083e527e3f026eddd3ebc3d90adaabe183a83b801236375c4a4bf7a1155"
+size = 2624848
+release = "118"
+observations = 290774
+
+[[datasets.variables]]
+name = "gvkey"
+type = "long"
+format = "%10.0g"
+label = "Standard and Poor's Identifier"
+
+[[datasets.variables]]
+name = "surp_ibes"
+type = "int"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "qid"
+type = "int"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "qdispann"
+type = "byte"
+format = "%9.0g"
+
+[[scripts]]
+path = "Appendices code/01_wrds_data.do"
+kind = "script"
+sha256 = "641d1376b2498bba69f62958d01692bcd9003197cbcb2338cac51c15bed23063"
+
+[[scripts]]
+path = "Appendices code/02_dacc.do"
+kind = "script"
+sha256 = "89ad37698ae6bf8d902eb1db865a7a1931fb9572baba81dfac89faebf379ed62"
+
+[[scripts]]
+path = "Appendices code/03_dd.do"
+kind = "script"
+sha256 = "43c679dc77a7be72551b398bd3c361d4388cdf4db7bd501a2e34bb6f8d222d9e"
+
+[[scripts]]
+path = "Appendices code/04_reg_noreg.do"
+kind = "script"
+sha256 = "4dc5729fdc043cf60b674f82ca83c6fc2281a167761eebda8469a5e5a8383221"
+
+[[scripts]]
+path = "Appendices code/04b_reg_noreg_gegen.do"
+kind = "script"
+sha256 = "d1b8172a6a0571cefcda0d0adcc13069585582046f752d025b4c9a768c097677"
+
+[[scripts]]
+path = "Appendices code/05_transpose_data.do"
+kind = "script"
+sha256 = "eb5522b05c6c551bd38e3f192186222c1e8768a12ad2d14a79ecd317905f18c5"
+
+[[scripts]]
+path = "Appendices code/06_compustat_returns.do"
+kind = "script"
+sha256 = "ecec1805594b007533f27ea80ef0a9cb79df3fbd275cb57f175eed562d51109a"
+
+[[scripts]]
+path = "Appendices code/07_ff3.do"
+kind = "script"
+sha256 = "1eca2cf420237678eb9fee894267de5cf3ff4e6af65d3d9c2804a06680cea7e5"
+
+[[scripts]]
+path = "Appendices code/08_icc_mata.do"
+kind = "script"
+sha256 = "60fe3e76fefdde0d0f7c010986818388a3af360e0b99d6cc6cd81919cd6701ef"
+
+[[scripts]]
+path = "Appendices code/08b_icc_mata_extra.do"
+kind = "script"
+sha256 = "a895de7c8b3cb45d767d00786bf937c09279a4aefea69aa67376f98e5d75c819"
+
+[[scripts]]
+path = "Appendices code/09_marginal_effects.do"
+kind = "script"
+sha256 = "5d7ac04e3feeff927dfdbd649b83f80bef72d374980e4b449a40e2cff2353fcd"
+
+[[scripts]]
+path = "Appendices code/10_earnings_surprise.do"
+kind = "script"
+sha256 = "6c5ad311b3f9fe86d8b3fd156a90590c0861669f6d99169e644e1b2eb802496e"
+
+[[scripts]]
+path = "Appendices code/11_earnings_surprise_indiv.do"
+kind = "script"
+sha256 = "fb8b4f62108554599ea42459cd829700266a43499a2d1c84692db70c78450f49"
+
+[[scripts]]
+path = "Appendices code/12_vv2018_measures.do"
+kind = "script"
+sha256 = "4c146b5a9f68b8ab5ac2615109321426d742cf25343ba5bf960a70d819f72cb0"
+
+[[scripts]]
+path = "Ch4 code/ch4_clustering.do"
+kind = "script"
+sha256 = "a35e4e54889dad6b57df279e3731a69db5bfe5bfc4ca6e3eb56a773eea30810a"
+
+[[scripts]]
+path = "Ch4 code/ch4_clustering_wcr.do"
+kind = "script"
+sha256 = "1409e4b5721cee36f3b7153f0ab97d2de1e3d5021f863014136fb5d63c93a9fb"
+
+[[scripts]]
+path = "Ch4 code/ch4_did.do"
+kind = "script"
+sha256 = "e44838005fde612206e8c678c3714dfc97b343dabb9f67518187d7ce8878b440"
+
+[[scripts]]
+path = "Ch4 code/ch4_did_staggered_baker.do"
+kind = "script"
+sha256 = "d738d58c17cda4295882878abf121a8c4beed3d607d1e4a3f185432c2f221743"
+
+[[scripts]]
+path = "Ch4 code/ch4_fixed_effects_sim.do"
+kind = "script"
+sha256 = "b98ea466b76c160d7683c80c91819877fab9aaa4aaa80758e772b3ec28d4604b"
+
+[[scripts]]
+path = "Ch4 code/ch4_graphs_gv_sim.do"
+kind = "smcl_template"
+sha256 = "fab8e77450fcf053ac8496aed86601e070a9addba23885e2ea9e7c63851d7035"
+
+[[scripts]]
+path = "Ch4 code/ch4_graphs_sv_walkdown.do"
+kind = "smcl_template"
+sha256 = "ad8f31a1b8f42d817a5827ea21427d965567a0704409a468bd08c6a14cdad72b"
+
+[[scripts]]
+path = "Ch4 code/ch4_graphs_vv_fig2.do"
+kind = "smcl_template"
+sha256 = "b2e8ab8ee0b38a325d6801f9d7065f9aac6d2265883467d07d1d8de01ddebdf8"
+
+[[scripts]]
+path = "Ch4 code/ch4_matching_ebal.do"
+kind = "script"
+sha256 = "8080e305fe9bdb0b90f3a0f1b9c9923f679fc4e2dfed6fb91a8aba2d8fc17165"
+
+[[scripts]]
+path = "Ch4 code/ch4_matching_psm.do"
+kind = "script"
+sha256 = "6f3bff77e9857d661ff39cbf13e705e669d33ebfcc70329f628e06bffb3c9b82"
+
+[[scripts]]
+path = "Ch4 code/ch4_matching_psm_replace.do"
+kind = "script"
+sha256 = "152af7036682a070a0ee2e6e1ec454e9aee0dbce4b9dd71096532bedc49cdaf8"
+
+[[scripts]]
+path = "Ch4 code/ch4_robreg.do"
+kind = "script"
+sha256 = "082af0c19250c78d0e5b96454ebfc94fc5be8c65bfa00035774d51e7a0c46714"
+
+[[scripts]]
+path = "Ch5 code/ch5_sim_example1.do"
+kind = "script"
+sha256 = "ffa8ba2c8ef3a58fd410ee1ef00c270dac07e8c23a8accf131f3caa02284fa96"
+
+[[scripts]]
+path = "Ch5 code/ch5_sim_example2.do"
+kind = "script"
+sha256 = "418ede5d4a54d5ab09077b968164b798e57605cc1a5c98c3be4d0323c2a54172"
+
+[[scripts]]
+path = "Ch5 code/ch5_sim_example3_boot.do"
+kind = "script"
+sha256 = "bbdb94588daeb1971066574476336edcbdbca126edddb192756df337c77cf969"
+
+[[scripts]]
+path = "Ch5 code/ch5_sim_example4_boot_cluster.do"
+kind = "script"
+sha256 = "496af5e0d619c7f3690e52ebcdfeabb30ed64d271717e26c40b3878af67a0858"
+
+[[scripts]]
+path = "Ch5 code/ch5_sim_example5_boot_cluster_program.do"
+kind = "script"
+sha256 = "6a03e4681d8456b0c772495e52a1ac2d77b0ab648247010f6b65e58c721e072e"

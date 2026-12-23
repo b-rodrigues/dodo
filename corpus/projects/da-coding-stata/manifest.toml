@@ -1,0 +1,409 @@
+[project]
+id = "da-coding-stata"
+source = "github"
+repository = "https://github.com/gabors-data-analysis/da-coding-stata"
+commit = "43e029f823d250c1e02d34803fb30077e3021182"
+license = "MIT"
+
+[summary]
+file_count = 34
+total_bytes = 236359
+do_files = 13
+dta_files = 3
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 13
+input_output_scripts = 1
+
+[[files]]
+path = "README.md"
+size = 12891
+sha256 = "1beb695f8be892a950393000bf2ecf4ecbc8a5d54a19bc7144896e6df32abcd1"
+kind = "file"
+
+[[files]]
+path = "lec01_boring_stuff/README.md"
+size = 7349
+sha256 = "70fe297e8204bb0932d7e3e3f1dbea685d7e0b79b6b8a5cf96ae73765b34f2c5"
+kind = "file"
+
+[[files]]
+path = "lec02_open_save/README.md"
+size = 2517
+sha256 = "8b95159791f74c2e095f6d1be94e3ca1255eaf4daae4124b0998f48f491a2de9"
+kind = "file"
+
+[[files]]
+path = "lec02_open_save/lec02_opensave.do"
+size = 7666
+sha256 = "8337c69cd78a39dc76f439174e282aaa66692afc89ef5cce9198ab41ae43a27d"
+kind = "script"
+
+[[files]]
+path = "lec02_open_save/managers_epl.xlsx"
+size = 56204
+sha256 = "e4ed981ab83d44a594e0c201730bb8032a6a55a78c01bb85d9b8c98e4947b264"
+kind = "file"
+
+[[files]]
+path = "lec03_preparation/README.md"
+size = 4255
+sha256 = "f3f9ed1c17f5b44ac0882c9d1b9cf306c93964212742fcbabff215c4438a0370"
+kind = "file"
+
+[[files]]
+path = "lec03_preparation/lec03HW.dta"
+size = 4584
+sha256 = "b3a74038194fbf288ea3f0cae0fb91a37712e201510b6d60de96b35d36a2e068"
+kind = "dataset"
+
+[[files]]
+path = "lec03_preparation/lec03_preparation.do"
+size = 10868
+sha256 = "cb19db1239fb190aeb2afe80d2c6a7fb92f9474692430d5726136192cd961f6c"
+kind = "script"
+
+[[files]]
+path = "lec04_reshape/README.md"
+size = 2365
+sha256 = "9ba8d23a6e86d29d047c6a982d8c3daab51085bd00010cb158a0e368c7aa359f"
+kind = "file"
+
+[[files]]
+path = "lec04_reshape/lec04_reshape.do"
+size = 3682
+sha256 = "dbcad223384a0002cdabcea3d1139e331864584cf79db40cbc8aab4f94198356"
+kind = "script"
+
+[[files]]
+path = "lec05_eda/README.md"
+size = 3267
+sha256 = "a3db58fe60c85535f10945580aa39254fbba9e9f2a89d1f0f646142af11f2389"
+kind = "file"
+
+[[files]]
+path = "lec05_eda/lec05_eda.do"
+size = 7498
+sha256 = "bfbd0e05bdac66a0f4377e3a418e8cea525a1793be9cbb013d937447e574f359"
+kind = "script"
+
+[[files]]
+path = "lec06_subsamples/README.md"
+size = 2200
+sha256 = "7a925cfa51caf984ee2105efabd6cf82f4ff35bc6187dace344eb2db7b329a87"
+kind = "file"
+
+[[files]]
+path = "lec06_subsamples/lec06_subsamples.do"
+size = 6275
+sha256 = "2c2be3a6803a00c3bd27cf37270a39b69f880cabce9673740fc7d761fcbce57f"
+kind = "script"
+
+[[files]]
+path = "lec07_graphs/README.md"
+size = 3021
+sha256 = "224e065c09666d6fbac7f513128d3def43fc6d62adce47e91d991ab61305096f"
+kind = "file"
+
+[[files]]
+path = "lec07_graphs/lec07_graphs.do"
+size = 9667
+sha256 = "3f7514dcd3b4a48346cc51b37495e17b3ef46081d11affd3ee1eacacbf537fe9"
+kind = "script"
+
+[[files]]
+path = "lec08_moredatasets/README.md"
+size = 4548
+sha256 = "7e6095553f09e76c4d828c6fdf4ab0d80934152a0c176cbb49958858fd27acb1"
+kind = "file"
+
+[[files]]
+path = "lec08_moredatasets/lec08_hw_data1.xlsx"
+size = 10460
+sha256 = "f53d7bb5588d94881a062c3297223525934ebc460ade7f96ba95783fac265f1a"
+kind = "file"
+
+[[files]]
+path = "lec08_moredatasets/lec08_hw_data2.csv"
+size = 92
+sha256 = "bdd55a1561166d1bba455aa1bc1463c7f56fe3356e12b44125cc99f8872f0284"
+kind = "file"
+
+[[files]]
+path = "lec08_moredatasets/lec08_hw_data3.dta"
+size = 3179
+sha256 = "852e6b029b3e74d1694f18584cdc0a935517eea730a3807a8b588ebcfa8f07ff"
+kind = "dataset"
+
+[[files]]
+path = "lec08_moredatasets/lec08_hw_data4.dta"
+size = 1867
+sha256 = "215740ada62ac0fa580147361255fef60ccd0a39160ad1dbe57b7475e8b55746"
+kind = "dataset"
+
+[[files]]
+path = "lec08_moredatasets/lec08_moredatasets.do"
+size = 11245
+sha256 = "68b261805b5853286700656cd8d50de0371affd8fe7aa60f005646c3cfc2a4d0"
+kind = "script"
+
+[[files]]
+path = "lec09_datamanipulation/README.md"
+size = 4548
+sha256 = "bdc28eca104381f2277eb73e7e06ea075ffc5a6d06e519f228655971b780aa8b"
+kind = "file"
+
+[[files]]
+path = "lec09_datamanipulation/lec09_datamanipulation.do"
+size = 10170
+sha256 = "ad745acdeb20e79936ed4a0d9aa84deac616fd65cc70f49ad49d219011fabe17"
+kind = "script"
+
+[[files]]
+path = "lec10_macro_loop/README.md"
+size = 2854
+sha256 = "149dfbe4cceeba409631e6ecf9c8cc22e127024aaa8413c26f276eaccfd8fdc5"
+kind = "file"
+
+[[files]]
+path = "lec10_macro_loop/lec10_macro_loop.do"
+size = 10447
+sha256 = "36b9a24c7746d1b29f38fdec8f873ba9b08c2f7c6e87fa18c0119cce271604d6"
+kind = "script"
+
+[[files]]
+path = "lec11_hypothesis_testing/README.md"
+size = 1409
+sha256 = "c18ef4d8ffb9cfa664d2cb3dd21eac646030627a537bd648f4489d777c7fcd52"
+kind = "file"
+
+[[files]]
+path = "lec11_hypothesis_testing/lec11_hypothesistesting.do"
+size = 3504
+sha256 = "c339a176aeac4a107b25f819c6d7893836f3b753bd9398f64a0972e46fd230ed"
+kind = "script"
+
+[[files]]
+path = "lec12_regression_basics/README.md"
+size = 2778
+sha256 = "5781959cec761a1ebea7fb40225fd7f72ba6db3607e1155a7469e4103895f500"
+kind = "file"
+
+[[files]]
+path = "lec12_regression_basics/lec12_regression_basics.do"
+size = 7638
+sha256 = "42ff7ea753922ea1cb28acfce427fc1ad10427da79f5db417f277adc38b9d3ce"
+kind = "script"
+
+[[files]]
+path = "lec13_presenting_regresults/README.md"
+size = 2226
+sha256 = "727bf6db96bef9441589ad88d1d0f0597ee7d800d5787b84999e8ee456290500"
+kind = "file"
+
+[[files]]
+path = "lec13_presenting_regresults/lec13_presenting_regresults.do"
+size = 6116
+sha256 = "3b8d6e6dfb33c38bedd337f09f0170dec559de5a16cbe075ec7b6eac24c2a0c6"
+kind = "script"
+
+[[files]]
+path = "lec14_TSdata/README.md"
+size = 2129
+sha256 = "ba1de865d6dfdd8f6c4d9d39ccb3441f18a472686b87535ac1a4a5f3ed0f5e8d"
+kind = "file"
+
+[[files]]
+path = "lec14_TSdata/lect14_TSdata.do"
+size = 6840
+sha256 = "deb8ab14a1c6a5fd96a874ef327b84be644ea0b646d1f9d9a3888d6260ac7225"
+kind = "script"
+
+[[datasets]]
+path = "lec03_preparation/lec03HW.dta"
+sha256 = "b3a74038194fbf288ea3f0cae0fb91a37712e201510b6d60de96b35d36a2e068"
+size = 4584
+release = "118"
+observations = 21
+
+[[datasets.variables]]
+name = "ID"
+type = "byte"
+format = "%10.0g"
+label = "ID"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "union_membership"
+type = "str3"
+format = "%9s"
+
+[[datasets.variables]]
+name = "university"
+type = "byte"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "wage"
+type = "int"
+format = "%10.0g"
+
+[[datasets]]
+path = "lec08_moredatasets/lec08_hw_data3.dta"
+sha256 = "852e6b029b3e74d1694f18584cdc0a935517eea730a3807a8b588ebcfa8f07ff"
+size = 3179
+release = "118"
+observations = 4
+
+[[datasets.variables]]
+name = "id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "price"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "quantity"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "shop_id"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "lec08_moredatasets/lec08_hw_data4.dta"
+sha256 = "215740ada62ac0fa580147361255fef60ccd0a39160ad1dbe57b7475e8b55746"
+size = 1867
+release = "118"
+observations = 4
+
+[[datasets.variables]]
+name = "shop_id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "float"
+format = "%9.0g"
+
+[[scripts]]
+path = "lec02_open_save/lec02_opensave.do"
+kind = "script"
+sha256 = "8337c69cd78a39dc76f439174e282aaa66692afc89ef5cce9198ab41ae43a27d"
+inputs = [
+    "managers_epl.xlsx",
+    "managers_epl.dta",
+    "hotels-vienna.csv",
+]
+outputs = ["managers_epl.dta"]
+
+[[scripts]]
+path = "lec03_preparation/lec03_preparation.do"
+kind = "script"
+sha256 = "cb19db1239fb190aeb2afe80d2c6a7fb92f9474692430d5726136192cd961f6c"
+inputs = ["hotels-vienna.dta"]
+outputs = [
+    "myfirstlogfile.smcl",
+    "hotels-vienna_prep.dta",
+]
+
+[[scripts]]
+path = "lec04_reshape/lec04_reshape.do"
+kind = "script"
+sha256 = "dbcad223384a0002cdabcea3d1139e331864584cf79db40cbc8aab4f94198356"
+inputs = ["worldbank-immunization-panel.dta"]
+
+[[scripts]]
+path = "lec05_eda/lec05_eda.do"
+kind = "script"
+sha256 = "bfbd0e05bdac66a0f4377e3a418e8cea525a1793be9cbb013d937447e574f359"
+inputs = ["hotels-vienna_prep.dta"]
+packages = ["vioplot"]
+
+[[scripts]]
+path = "lec06_subsamples/lec06_subsamples.do"
+kind = "script"
+sha256 = "2c2be3a6803a00c3bd27cf37270a39b69f880cabce9673740fc7d761fcbce57f"
+inputs = ["hotels-vienna_prep.dta"]
+
+[[scripts]]
+path = "lec07_graphs/lec07_graphs.do"
+kind = "script"
+sha256 = "3f7514dcd3b4a48346cc51b37495e17b3ef46081d11affd3ee1eacacbf537fe9"
+inputs = ["hotels-vienna.dta"]
+outputs = ["figure_7_5.png"]
+
+[[scripts]]
+path = "lec08_moredatasets/lec08_moredatasets.do"
+kind = "script"
+sha256 = "68b261805b5853286700656cd8d50de0371affd8fe7aa60f005646c3cfc2a4d0"
+inputs = [
+    "football_season201617.dta",
+    "football_season201718.dta",
+    "football_season201819.dta",
+    "whm_empdata1.dta",
+    "whm_empdata2.dta",
+    "whm_empdata3.dta",
+]
+outputs = [
+    "football_season201617.dta",
+    "football_season201718.dta",
+    "football_season201819.dta",
+]
+
+[[scripts]]
+path = "lec09_datamanipulation/lec09_datamanipulation.do"
+kind = "script"
+sha256 = "ad745acdeb20e79936ed4a0d9aa84deac616fd65cc70f49ad49d219011fabe17"
+inputs = ["wms_da_textbook-xsec.dta"]
+
+[[scripts]]
+path = "lec10_macro_loop/lec10_macro_loop.do"
+kind = "script"
+sha256 = "36b9a24c7746d1b29f38fdec8f873ba9b08c2f7c6e87fa18c0119cce271604d6"
+inputs = ["wms_da_textbook-xsec.dta"]
+
+[[scripts]]
+path = "lec11_hypothesis_testing/lec11_hypothesistesting.do"
+kind = "script"
+sha256 = "c339a176aeac4a107b25f819c6d7893836f3b753bd9398f64a0972e46fd230ed"
+inputs = ["billion-prices.dta"]
+
+[[scripts]]
+path = "lec12_regression_basics/lec12_regression_basics.do"
+kind = "script"
+sha256 = "42ff7ea753922ea1cb28acfce427fc1ad10427da79f5db417f277adc38b9d3ce"
+inputs = ["hotels-vienna.dta"]
+
+[[scripts]]
+path = "lec13_presenting_regresults/lec13_presenting_regresults.do"
+kind = "script"
+sha256 = "3b8d6e6dfb33c38bedd337f09f0170dec559de5a16cbe075ec7b6eac24c2a0c6"
+inputs = ["cps-earnings.dta"]
+outputs = ["results"]
+packages = [
+    "coefplot",
+    "estout",
+    "outreg2",
+]
+
+[[scripts]]
+path = "lec14_TSdata/lect14_TSdata.do"
+kind = "script"
+sha256 = "deb8ab14a1c6a5fd96a874ef327b84be644ea0b646d1f9d9a3888d6260ac7225"
+inputs = ["sp500.dta"]

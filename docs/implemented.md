@@ -37,6 +37,7 @@ clean-room specifications, see `docs/specs/`.
 | `tsset` / `xtset` | `tsset [panel] time`, `xtset panel [time]` | Sorts panel/time series and stores `r(panelvar)`, `r(timevar)`, `r(tmin)`, `r(tmax)` | [xtile-levelsof.md](specs/xtile-levelsof.md) |
 | `levelsof` | `levelsof var [if] [in] [, local() missing separate() clean]` | Collects sorted distinct values; stores `r(levels)`, `r(r)`, `r(N)` | [xtile-levelsof.md](specs/xtile-levelsof.md) |
 | `expand` | `expand [=]exp [if] [in] [, generate(newvar)]` | Appends duplicate copies to end of dataset; `n < 1` or missing treated as `1` | [expand.md](specs/expand.md) |
+| `drawnorm` | `drawnorm varlist [, means() sds() n(#) clear double seed(#)]` | Generates normal random variables using active RNG stream | — |
 | `recast` | `recast type varlist [, force]` | Safe storage-type promotion/demotion with precision/truncation guard unless `, force` | [recast.md](specs/recast.md) |
 | `drop` | `drop varlist`, `drop if ...`, `drop in ...` | Drops variables or observations; remaps `sort_order` | — |
 | `keep` | `keep varlist`, `keep if ...`, `keep in ...` | Keeps variables or observations; remaps `sort_order` | — |
