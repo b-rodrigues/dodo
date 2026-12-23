@@ -8,7 +8,7 @@ use dta::stata::dta::variable_type::VariableType;
 
 use crate::dataset::{compare_cells, default_format, Cell, Dataset, VariableMeta};
 use crate::expression::{evaluate, EvalEnv};
-use crate::regression::{fit_ols, FittedRegression};
+use crate::regression::{fit_ols, FittedRegression, VceMode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StataVersion {
@@ -63,6 +63,17 @@ enum Stmt {
         condition: String,
         body: Vec<Stmt>,
     },
+    ProgramDefine {
+        name: String,
+        rclass: bool,
+        body: Vec<Stmt>,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct UserProgram {
+    rclass: bool,
+    body: Vec<Stmt>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +109,8 @@ pub struct Interpreter {
     r_results: HashMap<String, Cell>,
     e_results: HashMap<String, Cell>,
     scalars: HashMap<String, Cell>,
+    programs: HashMap<String, UserProgram>,
+    staged_return: Option<HashMap<String, Cell>>,
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
@@ -131,6 +144,8 @@ impl Interpreter {
             r_results: HashMap::new(),
             e_results: HashMap::new(),
             scalars: HashMap::new(),
+            programs: HashMap::new(),
+            staged_return: None,
             b_coefs: None,
             se_coefs: None,
             last_regression: None,
@@ -231,6 +246,19 @@ impl Interpreter {
                             other => return Ok(other),
                         }
                     }
+                }
+                Stmt::ProgramDefine { name, rclass, body } => {
+                    let key = name.to_ascii_lowercase();
+                    if self.programs.contains_key(&key) {
+                        return Err(format!("program '{name}' already defined"));
+                    }
+                    self.programs.insert(
+                        key,
+                        UserProgram {
+                            rclass: *rclass,
+                            body: body.clone(),
+                        },
+                    );
                 }
             }
         }
@@ -702,6 +730,25 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
+            "program" | "pr" | "prog" => {
+                self.exec_program_cmd(rest)?;
+                Ok(Flow::Normal)
+            }
+            "args" => {
+                for (idx, name) in split_names(rest).into_iter().enumerate() {
+                    let val = self
+                        .locals
+                        .get(&(idx + 1).to_string())
+                        .cloned()
+                        .unwrap_or_default();
+                    self.locals.insert(name, val);
+                }
+                Ok(Flow::Normal)
+            }
+            "return" | "ret" => {
+                self.exec_return(rest)?;
+                Ok(Flow::Normal)
+            }
             "display" | "di" => {
                 if !quiet {
                     println!("{}", self.format_display(rest));
@@ -775,7 +822,13 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            _ => Err(format!("command '{command}' is not implemented")),
+            _ => {
+                if let Some(prog) = self.programs.get(&command).cloned() {
+                    self.call_user_program(&prog, rest, quiet)
+                } else {
+                    Err(format!("command '{command}' is not implemented"))
+                }
+            }
         }
     }
 
@@ -881,6 +934,112 @@ impl Interpreter {
             }
             "define" => self.define_scalar(after_first.trim()),
             _ => self.define_scalar(trimmed),
+        }
+    }
+
+    fn exec_program_cmd(&mut self, rest: &str) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "drop" => {
+                let target = after.trim();
+                if target == "_all" {
+                    self.programs.clear();
+                } else {
+                    for name in split_names(target) {
+                        let key = name.to_ascii_lowercase();
+                        if self.programs.remove(&key).is_none() {
+                            return Err(format!("program '{name}' not found"));
+                        }
+                    }
+                }
+                Ok(())
+            }
+            "dir" => Ok(()),
+            other => Err(format!("program subcommand '{other}' is not implemented")),
+        }
+    }
+
+    fn exec_return(&mut self, rest: &str) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "clear" => {
+                if let Some(staged) = self.staged_return.as_mut() {
+                    staged.clear();
+                } else {
+                    self.r_results.clear();
+                }
+                Ok(())
+            }
+            "scalar" | "sca" => {
+                let (name, after_name) = split_word(after.trim());
+                let expr = after_name
+                    .trim_start()
+                    .strip_prefix('=')
+                    .ok_or_else(|| format!("return scalar '{name}' requires '='"))?
+                    .trim();
+                let env = self.scalar_env();
+                let val = evaluate(expr, &env)?;
+                if let Some(staged) = self.staged_return.as_mut() {
+                    staged.insert(name.to_string(), val);
+                } else {
+                    self.r_results.insert(name.to_string(), val);
+                }
+                Ok(())
+            }
+            "local" | "loc" => {
+                let (name, val_part) = split_word(after.trim());
+                let val = Cell::String(strip_quotes(val_part.trim()).to_string());
+                if let Some(staged) = self.staged_return.as_mut() {
+                    staged.insert(name.to_string(), val);
+                } else {
+                    self.r_results.insert(name.to_string(), val);
+                }
+                Ok(())
+            }
+            other => Err(format!("return subcommand '{other}' is not implemented")),
+        }
+    }
+
+    fn call_user_program(
+        &mut self,
+        prog: &UserProgram,
+        arg_str: &str,
+        quiet: bool,
+    ) -> Result<Flow, String> {
+        if self.depth >= MAX_NESTING_DEPTH {
+            return Err(format!("program call nesting limit ({MAX_NESTING_DEPTH}) exceeded"));
+        }
+        self.depth += 1;
+        let saved_locals = std::mem::take(&mut self.locals);
+        let saved_quiet = self.options.quiet;
+        let saved_staged = self.staged_return.take();
+        self.options.quiet = quiet || self.options.quiet;
+        if prog.rclass {
+            self.staged_return = Some(HashMap::new());
+        }
+
+        self.locals.insert("0".to_string(), arg_str.trim().to_string());
+        for (i, tok) in split_quoted_tokens(arg_str.trim()).into_iter().enumerate() {
+            self.locals.insert((i + 1).to_string(), tok);
+        }
+
+        let exec_res = self.exec_block(&prog.body);
+
+        self.options.quiet = saved_quiet;
+        self.locals = saved_locals;
+        self.depth -= 1;
+        let finished_staged = self.staged_return.take();
+        self.staged_return = saved_staged;
+
+        if prog.rclass && exec_res.is_ok() {
+            if let Some(map) = finished_staged {
+                self.r_results = map;
+            }
+        }
+        match exec_res? {
+            Flow::Normal | Flow::Exit(0) => Ok(Flow::Normal),
+            Flow::Exit(code) => Err(format!("program exited with status {code}")),
+            other => Ok(other),
         }
     }
 
@@ -2458,9 +2617,28 @@ impl Interpreter {
     fn exec_regress(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut noconstant = false;
+        let mut vce = VceMode::Ols;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
                 noconstant = true;
+            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
+                vce = VceMode::Robust;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                vce = VceMode::Cluster(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vtype, vrest) = split_word(inner.trim());
+                match vtype.to_ascii_lowercase().as_str() {
+                    "ols" => vce = VceMode::Ols,
+                    "robust" | "r" | "hc1" => vce = VceMode::Robust,
+                    "cluster" | "cl" => {
+                        let cvar = vrest.trim();
+                        if cvar.is_empty() {
+                            return Err("vce(cluster) requires a cluster variable name".to_string());
+                        }
+                        vce = VceMode::Cluster(cvar.to_string());
+                    }
+                    other => return Err(format!("regress vce({other}) is not implemented")),
+                }
             } else {
                 return Err(format!("regress option is not implemented: {opt}"));
             }
@@ -2477,7 +2655,7 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let mask = self.selected_mask(dataset, &qualifiers)?;
-            fit_ols(dataset, depvar, rhs_tokens, &mask, noconstant)?
+            fit_ols(dataset, depvar, rhs_tokens, &mask, noconstant, vce)?
         };
 
         self.e_results = fitted.to_e_results();
@@ -4421,6 +4599,28 @@ fn parse_statements(
             }
             continue;
         }
+        if is_program_define_line(&line) {
+            let (name, rclass) = parse_program_define_header(&line)?;
+            *index += 1;
+            let mut body_lines = Vec::new();
+            let mut found_end = false;
+            while *index < lines.len() {
+                let current = lines[*index].trim();
+                *index += 1;
+                if current.eq_ignore_ascii_case("end") {
+                    found_end = true;
+                    break;
+                }
+                body_lines.push(current.to_string());
+            }
+            if !found_end {
+                return Err(format!("program '{name}' is missing 'end'"));
+            }
+            let mut body_idx = 0usize;
+            let body = parse_statements(&body_lines, &mut body_idx, false, depth + 1)?;
+            statements.push(Stmt::ProgramDefine { name, rclass, body });
+            continue;
+        }
         if line.starts_with("while ") && line.contains('{') {
             let open = line
                 .rfind('{')
@@ -5447,6 +5647,34 @@ fn apply_recode_rules(cell: &Cell, rules: &[RecodeRule]) -> Cell {
         }
     }
     cell.clone()
+}
+
+fn is_program_define_line(line: &str) -> bool {
+    let (first, rest) = split_word(line.trim());
+    if !matches!(first.to_ascii_lowercase().as_str(), "program" | "pr" | "prog") {
+        return false;
+    }
+    let (second, _) = split_word(rest.trim());
+    let second_lower = second.to_ascii_lowercase();
+    !second_lower.is_empty() && second_lower != "drop" && second_lower != "dir" && second_lower != "list"
+}
+
+fn parse_program_define_header(line: &str) -> Result<(String, bool), String> {
+    let (_, after_prog) = split_word(line.trim());
+    let (main, options) = split_comma(after_prog.trim());
+    let (first, after_first) = split_word(main.trim());
+    let name = if first.eq_ignore_ascii_case("define") || first.eq_ignore_ascii_case("def") {
+        split_word(after_first.trim()).0
+    } else {
+        first
+    };
+    if name.is_empty() {
+        return Err(format!("program define requires a name: {line}"));
+    }
+    let rclass = split_option_tokens(options)
+        .iter()
+        .any(|opt| opt.eq_ignore_ascii_case("rclass"));
+    Ok((name.to_string(), rclass))
 }
 
 fn stata_percentile(sorted: &[f64], p: f64) -> f64 {

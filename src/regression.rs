@@ -2,6 +2,13 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::dataset::{Cell, Dataset};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VceMode {
+    Ols,
+    Robust,
+    Cluster(String),
+}
+
 #[derive(Debug, Clone)]
 pub enum DesignTerm {
     Continuous(usize),
@@ -48,6 +55,8 @@ pub struct FittedRegression {
     pub rmse: f64,
     pub f_stat: Option<f64>,
     pub rank: usize,
+    pub vce: VceMode,
+    pub n_clust: Option<usize>,
 }
 
 impl FittedRegression {
@@ -87,6 +96,23 @@ impl FittedRegression {
         map.insert("cmd".to_string(), Cell::String("regress".to_string()));
         map.insert("depvar".to_string(), Cell::String(self.depvar_name.clone()));
         map.insert("model".to_string(), Cell::String("ols".to_string()));
+        match &self.vce {
+            VceMode::Ols => {
+                map.insert("vce".to_string(), Cell::String("ols".to_string()));
+            }
+            VceMode::Robust => {
+                map.insert("vce".to_string(), Cell::String("robust".to_string()));
+                map.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
+            }
+            VceMode::Cluster(cvar) => {
+                map.insert("vce".to_string(), Cell::String("cluster".to_string()));
+                map.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
+                map.insert("clustvar".to_string(), Cell::String(cvar.clone()));
+                if let Some(g) = self.n_clust {
+                    map.insert("N_clust".to_string(), Cell::Number(g as f64));
+                }
+            }
+        }
         map
     }
 
@@ -123,9 +149,14 @@ pub fn fit_ols(
     rhs_tokens: &[String],
     mask: &[bool],
     noconstant: bool,
+    vce: VceMode,
 ) -> Result<FittedRegression, String> {
     let depvar_col = dataset.column_index(depvar)?;
     let depvar_name = dataset.variables[depvar_col].name.clone();
+    let cluster_col = match &vce {
+        VceMode::Cluster(cvar) => Some(dataset.column_index(cvar)?),
+        _ => None,
+    };
 
     // First identify rows where mask is true and all referenced variables are non-missing.
     let referenced_cols = collect_referenced_columns(dataset, rhs_tokens)?;
@@ -137,6 +168,11 @@ pub fn fit_ols(
         }
         if row[depvar_col].as_number().is_none() {
             continue;
+        }
+        if let Some(ccol) = cluster_col {
+            if row[ccol].is_missing() {
+                continue;
+            }
         }
         if referenced_cols
             .iter()
@@ -188,22 +224,20 @@ pub fn fit_ols(
         }
     }
 
-    let (coefs, r_mat, rank) = solve_ols_qr(a, y.clone());
+    let (coefs, r_mat, rank) = solve_ols_qr(a.clone(), y.clone());
 
-    // Compute fitted values, RSS, TSS, MSS, R^2, adj R^2, RMSE, F, and SEs.
+    // Compute fitted values, residuals, RSS, TSS, MSS, R^2, adj R^2, RMSE, F, and SEs.
     let mut rss = 0.0;
     let y_mean = y.iter().sum::<f64>() / (n as f64);
     let mut tss = 0.0;
-    for (i, &row_idx) in est_rows.iter().enumerate() {
-        let row = &dataset.rows[row_idx];
+    let mut resids = Vec::with_capacity(n);
+    for i in 0..n {
         let mut xb = 0.0;
-        for (j, term) in terms.iter().enumerate() {
-            xb += term.eval(row).unwrap() * coefs[j];
-        }
-        if !noconstant {
-            xb += coefs[p - 1];
+        for j in 0..p {
+            xb += a[i][j] * coefs[j];
         }
         let resid = y[i] - xb;
+        resids.push(resid);
         rss += resid * resid;
         if noconstant {
             tss += y[i] * y[i];
@@ -237,7 +271,55 @@ pub fn fit_ols(
         None
     };
 
-    let ses = compute_standard_errors(&r_mat, p, rmse);
+    let (ses, n_clust) = match &vce {
+        VceMode::Ols => (compute_standard_errors(&r_mat, p, rmse), None),
+        VceMode::Robust => {
+            let scale = if df_r > 0 { (n as f64) / (df_r as f64) } else { 1.0 };
+            let mut meat = vec![vec![0.0; p]; p];
+            for i in 0..n {
+                let e2 = resids[i] * resids[i];
+                for j in 0..p {
+                    for k in 0..p {
+                        meat[j][k] += e2 * a[i][j] * a[i][k];
+                    }
+                }
+            }
+            (compute_sandwich_ses(&r_mat, &meat, p, scale), None)
+        }
+        VceMode::Cluster(_) => {
+            let ccol = cluster_col.unwrap();
+            let mut cluster_scores: HashMap<String, Vec<f64>> = HashMap::new();
+            for (i, &row_idx) in est_rows.iter().enumerate() {
+                let ckey = match &dataset.rows[row_idx][ccol] {
+                    Cell::Number(v) => format!("{v}"),
+                    Cell::String(s) => s.clone(),
+                    _ => String::new(),
+                };
+                let score = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; p]);
+                for j in 0..p {
+                    score[j] += resids[i] * a[i][j];
+                }
+            }
+            let g = cluster_scores.len();
+            if g < 2 {
+                return Err("vce(cluster) requires at least 2 clusters".to_string());
+            }
+            let mut meat = vec![vec![0.0; p]; p];
+            for u in cluster_scores.values() {
+                for j in 0..p {
+                    for k in 0..p {
+                        meat[j][k] += u[j] * u[k];
+                    }
+                }
+            }
+            let scale = if df_r > 0 {
+                ((g as f64) / ((g - 1) as f64)) * (((n - 1) as f64) / (df_r as f64))
+            } else {
+                1.0
+            };
+            (compute_sandwich_ses(&r_mat, &meat, p, scale), Some(g))
+        }
+    };
 
     Ok(FittedRegression {
         depvar_col,
@@ -258,6 +340,8 @@ pub fn fit_ols(
         rmse,
         f_stat,
         rank,
+        vce,
+        n_clust,
     })
 }
 
@@ -457,7 +541,33 @@ fn solve_ols_qr(mut a: Vec<Vec<f64>>, mut y: Vec<f64>) -> (Vec<f64>, Vec<Vec<f64
 }
 
 fn compute_standard_errors(r_mat: &[Vec<f64>], p: usize, rmse: f64) -> Vec<f64> {
-    // Solve R * r_inv = I via back-substitution; diag((X'X)^-1)_i = sum_k r_inv[i][k]^2.
+    let xtx_inv = compute_xtx_inv(r_mat, p);
+    let mut ses = vec![0.0; p];
+    for i in 0..p {
+        ses[i] = rmse * xtx_inv[i][i].max(0.0).sqrt();
+    }
+    ses
+}
+
+fn compute_sandwich_ses(r_mat: &[Vec<f64>], meat: &[Vec<f64>], p: usize, scale: f64) -> Vec<f64> {
+    let bread = compute_xtx_inv(r_mat, p);
+    // V_ii = scale * sum_{j,k} bread[i][j] * meat[j][k] * bread[k][i]
+    let mut ses = vec![0.0; p];
+    for i in 0..p {
+        let mut var_i = 0.0;
+        for j in 0..p {
+            let bij = bread[i][j];
+            for k in 0..p {
+                var_i += bij * meat[j][k] * bread[k][i];
+            }
+        }
+        ses[i] = (scale * var_i).max(0.0).sqrt();
+    }
+    ses
+}
+
+fn compute_xtx_inv(r_mat: &[Vec<f64>], p: usize) -> Vec<Vec<f64>> {
+    // Solve R * r_inv = I via back-substitution; (X'X)^-1 = r_inv * r_inv^T.
     let mut r_inv = vec![vec![0.0; p]; p];
     #[allow(clippy::needless_range_loop)]
     for col in 0..p {
@@ -472,12 +582,18 @@ fn compute_standard_errors(r_mat: &[Vec<f64>], p: usize, rmse: f64) -> Vec<f64> 
             r_inv[i][col] = sum / r_mat[i][i];
         }
     }
-    let mut ses = vec![0.0; p];
+    let mut xtx_inv = vec![vec![0.0; p]; p];
+    #[allow(clippy::needless_range_loop)]
     for i in 0..p {
-        let diag_sq: f64 = r_inv[i].iter().map(|v| v * v).sum();
-        ses[i] = rmse * diag_sq.sqrt();
+        for j in 0..p {
+            let mut sum = 0.0;
+            for k in 0..p {
+                sum += r_inv[i][k] * r_inv[j][k];
+            }
+            xtx_inv[i][j] = sum;
+        }
     }
-    ses
+    xtx_inv
 }
 
 #[cfg(test)]

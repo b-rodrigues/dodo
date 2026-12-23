@@ -53,6 +53,9 @@ after the correctness, safety, and initial language/command passes.
   rejecting undocumented versions), numeric `c(stata_version)` / `c(version)`,
   and `[P] version` (`version`, `version #`, `version #: command`; see
   [specs/version.md](specs/version.md)).
+- Implemented `regress, vce(robust)` (HC1) and `vce(cluster var)` (CR1 with
+  `e(N_clust)`), plus `program define [, rclass]` ... `end`, `program drop`,
+  `args`, and `return scalar`/`return local`/`return clear`.
 - Implemented `import delimited` and `export delimited` (RFC-4180 CSV/TSV with
   custom delimiters, `clear`, `replace`, `varnames(nonames)`, `novarnames`,
   `if`/`in`), plus `summarize, detail` exact Stata percentiles (`r(p1)`..`r(p99)`),
@@ -112,13 +115,14 @@ after the correctness, safety, and initial language/command passes.
 ### 2. Language and command gaps
 
 - **Stored/returned results (`s()`):** extend stored results to `s()`.
-- **`program define` / `program drop`:** support user-defined programs,
-  arguments, `syntax`, return values, and `capture program drop`.
+- **`syntax` command for user-defined programs:** extend `program define`
+  beyond `args` to full `[P] syntax` argument/option parsing and `eclass`
+  programs (`ereturn`).
 - **Data manipulation commands:** add `merge` `update`/`replace`/`keep()`/`assert()`,
   and related common workflow commands.
-- **Output/statistics commands:** implement common reporting and estimation
-  commands (`logit`/`probit`, robust/clustered SEs on `regress`, `log`, `notes`,
-  etc.) or explicitly reject their unsupported options.
+- **Output/statistics commands:** implement additional estimation and inference
+  commands (`logit`/`probit`, `ttest`, `pwcorr`, `log`, `notes`, etc.) or
+  explicitly reject their unsupported options.
 - **Control-flow completeness:** support `return`, `exit` variants, and any
   remaining loop/program control-flow semantics.
 

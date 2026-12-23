@@ -56,7 +56,7 @@ clean-room specifications, see `docs/specs/`.
 | `summarize` | `sum` | `[varlist] [if] [in] [, detail meanonly]`, `by`/`bysort`; stores `r(N)`, `r(sum_w)`, `r(mean)`, `r(Var)`, `r(sd)`, `r(min)`, `r(max)`, `r(sum)` plus `detail` percentiles `r(p1)`..`r(p99)`, `r(skewness)`, `r(kurtosis)` | [summarize.md](specs/summarize.md) |
 | `tabulate` | `tab` | One-way `[if] [in] [, missing nolabel summarize(var)]`, `by`/`bysort`; stores `r(N)`, `r(r)` | [tabulate.md](specs/tabulate.md) |
 | `correlate` | `cor`, `corr` | `[varlist] [if] [in]`; listwise deletion; stores `r(N)`, `r(sum_w)`, `r(rho)` | [correlate.md](specs/correlate.md) |
-| `regress` | `reg`, `regr`, `regre`, `regres` | OLS via Householder QR; factor/interaction terms (`i.var`, `c.a#c.b`, `c.a#i.b`, `c.a##i.b`), `if`/`in`, `noconstant`; stores `e(N)`, `e(mss)`, `e(df_m)`, `e(rss)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(F)`, `e(rmse)`, `e(rank)`, `e(cmd)`, `e(depvar)`, `e(model)`, `e(sample)` | [regress.md](specs/regress.md) |
+| `regress` | `reg`, `regr`, `regre`, `regres` | OLS via Householder QR; factor/interaction terms (`i.var`, `c.a#c.b`, `c.a#i.b`, `c.a##i.b`), `if`/`in`, `noconstant`, `vce(robust)`/`robust` (HC1), `vce(cluster var)`/`cluster(var)` (CR1); stores `e(N)`, `e(N_clust)`, `e(mss)`, `e(df_m)`, `e(rss)`, `e(df_r)`, `e(r2)`, `e(r2_a)`, `e(F)`, `e(rmse)`, `e(rank)`, `e(vce)`, `e(vcetype)`, `e(clustvar)`, `e(cmd)`, `e(depvar)`, `e(model)`, `e(sample)` | [regress.md](specs/regress.md) |
 | `predict` | `predict [type] newvar [if] [in] [, xb residuals]` | Postestimation after `regress`: fitted values (`xb`, default) and `residuals` (`resid`, `r`); honors `if e(sample)` | [regress.md](specs/regress.md) |
 
 ## 4. Programming, control flow, and output
@@ -70,6 +70,7 @@ clean-room specifications, see `docs/specs/`.
 | `foreach` | `foreach v in list`, `of local`, `of global`, `of varlist`, `of numlist` | — |
 | `forvalues` | `forval` — numeric ranges (`a/b`, `a(step)b`, `a b : c`, `a b to c`) | — |
 | `while` | `while exp { ... }` with `break`/`continue` and iteration guard | [programming-primitives.md](specs/programming-primitives.md) |
+| `program` / `args` / `return` | `program [define] name [, rclass]` ... `end`, `program drop`, `args`, `return scalar\|local\|clear` | [program.md](specs/program.md) |
 | `break` / `continue` | Loop control inside `foreach` / `forvalues` | — |
 | `assert` | `assert exp [if] [in]` — verifies row-wise or scalar condition | — |
 | `display` | `di` — evaluates scalar expressions and mixed string/expression items | — |
