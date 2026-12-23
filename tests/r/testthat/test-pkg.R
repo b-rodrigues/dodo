@@ -272,3 +272,62 @@ test_that("[P] matrix engine matches R matrix algebra and lm() e(b)/e(V) exactly
   expect_equal(as.numeric(out$m_r3_c1), -99.0, tolerance = 1e-12)
   expect_equal(as.numeric(out$m_r3_c3), 20.0, tolerance = 1e-12)
 })
+
+test_that("_pctile matches exact Stata percentiles and unlocks unmodified SSC winsor2.ado", {
+  tmp <- tempfile("dodo-pctile-")
+  dir.create(tmp, recursive = TRUE)
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+  s <- file.path(tmp, "pctile.do")
+  writeLines(c(
+    'clear',
+    'set obs 100',
+    'gen x = _n',
+    '_pctile x, percentiles(5 50 95)',
+    'display "P5=" %12.4f r(r1) " P50=" %12.4f r(r2) " P95=" %12.4f r(r3)'
+  ), s)
+  res <- run_dodo(s, workdir = tmp, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+  out <- paste(res$output, collapse = "\n")
+  get_val <- function(key) {
+    m <- regmatches(out, regexpr(paste0(key, "=\\s*([-0-9.eE+]+)"), out))
+    as.numeric(sub(paste0(key, "=\\s*"), "", m[1]))
+  }
+  expect_equal(get_val("P5"), 5.5, tolerance = 1e-6)
+  expect_equal(get_val("P50"), 50.5, tolerance = 1e-6)
+  expect_equal(get_val("P95"), 95.5, tolerance = 1e-6)
+
+  # If SSC winsor2 is synced locally in .dodo/packages/winsor2, execute it unmodified
+  w2_dir <- file.path(repo_root(), ".dodo", "packages", "winsor2")
+  if (dir.exists(w2_dir)) {
+    cfg <- file.path(tmp, "dodo-config.toml")
+    writeLines(c(
+      '[project]',
+      'name = "w2-test"',
+      'entrypoint = "run_w2.do"',
+      '[runtime]',
+      'workdir = "."',
+      '[packages]',
+      sprintf('adopath = ["%s"]', w2_dir)
+    ), cfg)
+    s2 <- file.path(tmp, "run_w2.do")
+    writeLines(c(
+      'clear',
+      'set obs 100',
+      'gen x = _n',
+      'replace x = 10000 in 100',
+      'replace x = -5000 in 1',
+      'winsor2 x, cuts(5 95) suffix(_w)',
+      'summarize x_w',
+      'display "W_MIN=" %12.4f r(min) " W_MAX=" %12.4f r(max)'
+    ), s2)
+    r2 <- run_dodo(s2, workdir = tmp, quiet = FALSE, extra_args = c("--config", shQuote(cfg)))
+    expect_identical(r2$status, 0L, info = r2$output)
+    out2 <- paste(r2$output, collapse = "\n")
+    gv2 <- function(key) {
+      m <- regmatches(out2, regexpr(paste0(key, "=\\s*([-0-9.eE+]+)"), out2))
+      as.numeric(sub(paste0(key, "=\\s*"), "", m[1]))
+    }
+    expect_equal(gv2("W_MIN"), 5.5, tolerance = 1e-6)
+    expect_equal(gv2("W_MAX"), 95.5, tolerance = 1e-6)
+  }
+})

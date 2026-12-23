@@ -100,6 +100,7 @@ clean-room specifications, see `docs/specs/`.
 | `power twomeans` | `power twomeans m1 [m2] [, diff() sd() power() alpha() n() k1() k2() m1() m2() rho() cluster]` | Unclustered and cluster-randomized two-sample means power & sample size | — |
 | `mi` suite | `mi set (wide\|mlong\|flong)`, `mi register`, `mi query`, `mi describe`, `mi unset`, `mi passive`, `mi impute (regress\|pmm\|logit\|poisson\|ologit\|mlogit\|mvn\|monotone\|chained)` with `by()`, `mi estimate`, `mi convert`, `mi extract`, `mi test`, `mi xeq` | Full Stata multiple imputation workflow with Rubin's Rules, Barnard–Rubin df, Li et al. (1991) `mi test`, MVN MCMC data augmentation, and style conversion | — |
 | `ipolate` | `[by varlist:] ipolate yvar xvar [if] [in], generate(newvar) [epolate]` | Linear interpolation/extrapolation of missing values with duplicate-`x` averaging and `by` support | — |
+| `_pctile` | `_pctile varname [weight] [if] [in] [, percentiles(numlist) nquantiles(#)]` | Computes exact Stata percentiles stored in `r(r1)`..`r(rk)` (unlocks unmodified SSC `winsor2.ado`) | — |
 
 ## 4. Programming, control flow, and output
 

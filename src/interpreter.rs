@@ -955,6 +955,10 @@ impl Interpreter {
                 self.exec_ipolate(rest)?;
                 Ok(Flow::Normal)
             }
+            "_pctile" => {
+                self.exec_pctile(rest)?;
+                Ok(Flow::Normal)
+            }
             "ivregress" => {
                 self.exec_ivregress(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -8081,6 +8085,71 @@ impl Interpreter {
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?
             .add_variable(newvar, VariableType::Float, values)
+    }
+
+    fn exec_pctile(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut pcts: Vec<f64> = Vec::new();
+        let mut nq_opt: Option<usize> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["percentiles", "percentile", "p"]) {
+                for tok in inner.split_whitespace() {
+                    if let Ok(v) = tok.parse::<f64>() {
+                        pcts.push(v);
+                    }
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["nquantiles", "nq", "n"]) {
+                nq_opt = Some(
+                    inner
+                        .trim()
+                        .parse::<usize>()
+                        .map_err(|_| format!("invalid nquantiles({inner})"))?,
+                );
+            } else if opt.eq_ignore_ascii_case("altdef") {
+                // accepted
+            } else {
+                return Err(format!("_pctile option is not implemented: {opt}"));
+            }
+        }
+        if pcts.is_empty() {
+            let nq = nq_opt.unwrap_or(2);
+            for k in 1..nq {
+                pcts.push(100.0 * (k as f64) / (nq as f64));
+            }
+        }
+        let (main_no_w, _) = split_weight_clause(main)?;
+        let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let varname = var_str.trim();
+        let mut vals: Vec<f64> = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let col = ds.column_index(varname)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            ds.rows
+                .iter()
+                .enumerate()
+                .filter_map(|(r, row)| {
+                    if mask[r] {
+                        row[col].as_number()
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        };
+        vals.sort_by(|a, b| a.total_cmp(b));
+        self.r_results.clear();
+        for (idx, p) in pcts.iter().enumerate() {
+            let v = if vals.is_empty() {
+                Cell::Missing
+            } else {
+                Cell::Number(stata_percentile(&vals, *p))
+            };
+            self.r_results.insert(format!("r{}", idx + 1), v);
+        }
+        Ok(())
     }
 
     fn exec_rreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
