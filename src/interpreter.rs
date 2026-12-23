@@ -12,6 +12,7 @@ use dta::stata::dta::variable_type::VariableType;
 use crate::dataset::{compare_cells, default_format, Cell, Dataset, VariableMeta};
 use crate::expression::{evaluate, EvalEnv};
 use crate::lexer::prepare_lines;
+use crate::mata::{exec_mata_lines, MataContext, MataVal};
 use crate::matrix::{resolve_matrix, StataMatrix};
 use crate::mi::{
     impute_logit_draws, impute_mlogit_draws, impute_mvn_draws, impute_ologit_draws,
@@ -101,6 +102,7 @@ enum Stmt {
         header: String,
         data_lines: Vec<String>,
     },
+    MataBlock(Vec<String>),
 }
 
 #[derive(Debug, Clone)]
@@ -190,6 +192,7 @@ pub struct Interpreter {
     frames: HashMap<String, Option<Dataset>>,
     current_frame: String,
     deadline: Option<Instant>,
+    mata_vars: HashMap<String, MataVal>,
 }
 
 impl Drop for Interpreter {
@@ -254,6 +257,7 @@ impl Interpreter {
             frames: HashMap::new(),
             current_frame: "default".to_string(),
             deadline: None,
+            mata_vars: HashMap::new(),
         }
     }
 
@@ -400,6 +404,9 @@ impl Interpreter {
                 }
                 Stmt::Input { header, data_lines } => {
                     self.exec_input(header, data_lines)?;
+                }
+                Stmt::MataBlock(lines) => {
+                    self.exec_mata(lines, self.options.quiet)?;
                 }
                 Stmt::PrefixBlock {
                     capture,
@@ -1003,6 +1010,12 @@ impl Interpreter {
                 self.exec_tsfill(rest)?;
                 Ok(Flow::Normal)
             }
+            "mata:" | "mata" => {
+                if !rest.trim().is_empty() && self.exec_mata(&[rest.trim().to_string()], quiet).is_err() {
+                    self.exec_mata_inline(rest)?;
+                }
+                Ok(Flow::Normal)
+            }
             "ivregress" => {
                 self.exec_ivregress(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -1207,10 +1220,6 @@ impl Interpreter {
             }
             "mat_capp" => {
                 self.exec_mat_capp(rest)?;
-                Ok(Flow::Normal)
-            }
-            "mata:" => {
-                self.exec_mata_inline(rest)?;
                 Ok(Flow::Normal)
             }
             "numlist" => {
@@ -8539,6 +8548,20 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_mata(&mut self, lines: &[String], quiet: bool) -> Result<(), String> {
+        let mut ctx = MataContext {
+            vars: &mut self.mata_vars,
+            dataset: self.dataset.as_ref(),
+            matrices: &mut self.matrices,
+            e_matrices: &self.e_matrices,
+            r_matrices: &self.r_matrices,
+            scalars: &mut self.scalars,
+            locals: &mut self.locals,
+            quiet,
+        };
+        exec_mata_lines(lines, &mut ctx)
+    }
+
     fn exec_rreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut tol = 0.01_f64;
@@ -15670,13 +15693,18 @@ fn parse_statements(
         }
         if line.eq_ignore_ascii_case("mata:") || line.eq_ignore_ascii_case("mata") {
             *index += 1;
+            let mut mata_lines = Vec::new();
             while *index < lines.len() {
                 let current = lines[*index].trim();
                 *index += 1;
                 if current.eq_ignore_ascii_case("end") {
                     break;
                 }
+                if !current.is_empty() {
+                    mata_lines.push(current.to_string());
+                }
             }
+            statements.push(Stmt::MataBlock(mata_lines));
             continue;
         }
         let lower_line = line.to_ascii_lowercase();

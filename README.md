@@ -212,14 +212,16 @@ Stata 19 workflows end-to-end. The repository currently provides:
   package support (e.g., SSC `estout` and `winsor2`).
 - A committed corpus of **14 open-licensed Stata projects** (**438 `.do` files**
   and **47 `.dta` datasets**) with manifests, DTA metadata, and provenance-tracked
-  oracle tests across **40 R/`testthat` suites** + **47 Rust unit/manifest tests**.
+  oracle tests across **43 R/`testthat` suites** + **47 Rust unit/manifest tests**.
 
 ### Highlights of currently supported Stata features
 
 - **Data I/O & manipulation:** `use` (with `if`/`in`), `save` (atomic + `sync_all`),
-  `sysuse`, `import delimited` / `export delimited`, `import excel` (`.xlsx`/`.xls`/`.ods`),
-  `append`, `merge` (`1:1`, `m:1`, `1:m`, full options), `joinby`, `collapse`,
-  `contract`, `reshape` (`wide`/`long`), `ipolate` (with `epolate` & `by`),
+  `input ... end`, `sysuse`, `import delimited` / `export delimited`,
+  `import excel` (`.xlsx`/`.xls`/`.ods`), `append`, `merge` (`1:1`, `m:1`, `1:m`,
+  full options), `joinby`, `collapse`, `contract`, `reshape` (`wide`/`long`),
+  `fillin`, `tsfill`, `ipolate` (with `epolate` & `by`), time-series operators
+  (`L.`, `L#.`, `F.`, `D.`, `S.`),
   `generate`/`replace` (sequential lag/carry-forward & subscript assignment),
   `egen`, `destring`/`tostring`, `encode`/`decode`, `recode`, `mvencode`/`mvdecode`,
   `misstable`, `duplicates`, `sort`/`gsort`/`order`/`compress`, `expand`, `recast`,
@@ -231,11 +233,12 @@ Stata 19 workflows end-to-end. The repository currently provides:
   OLS/HC1/CR1/Stata 18–19 multiway `vce(cluster)`/`vce(bootstrap)`), `areg`,
   `xtreg` (`fe`/`re`), `ivregress 2sls`, `rreg`, `qreg`, `logit`, `probit`,
   `poisson` (`exposure()`/`offset()`/`irr`), `nbreg`, `tobit`, `heckman` (MLE &
-  two-step), `ologit`, `mlogit` (`baseoutcome()`/`rrr`), `stset`/`stcox`
-  (Breslow & Efron ties), `mixed`/`xtmixed` (ML & REML), `margins` (`dydx` &
-  predictive margins with delta-method SEs), `predict`, `lincom`, `test`,
-  `estat hettest`, `hausman`, `estimates`, `bootstrap`, `bsample`, `simulate`,
-  `loneway`, `power twomeans` (unclustered & clustered), `ttest`, `prtest`,
+  two-step), `ologit`, `oprobit`, `mlogit` (`baseoutcome()`/`rrr`), `glm`,
+  `stset`/`stcox` (Breslow & Efron ties), `mixed`/`xtmixed` (ML & REML),
+  `margins` (`dydx` & predictive margins with delta-method SEs), `predict`,
+  `lincom`, `test`, `nlcom`, `testnl`, `estat hettest`, `hausman`, `estimates`,
+  `bootstrap`, `bsample`, `simulate`, `loneway`, `oneway`, `power twomeans`
+  (unclustered & clustered), `ttest`, `prtest`, `ranksum`, `signrank`,
   `correlate`/`pwcorr`, `summarize` (with `detail`), `_pctile`, `tabulate`,
   and `tabstat`.
 - **Multiple Imputation (`[MI]`):** `mi set` (`wide`/`mlong`/`flong`), `mi register`,
@@ -245,7 +248,8 @@ Stata 19 workflows end-to-end. The repository currently provides:
   df), `mi convert`, `mi extract`, `mi test` (Li et al. 1991), and `mi xeq`.
 - **Programming & scripting:** `#delimit`, compound double quotes, nested/inline
   macros, `if`/`else`, `foreach`/`forvalues`/`while`, `by`/`bysort`, `capture`/`_rc`,
-  `program`/`syntax`/`args`/`return`/`ereturn`/`sreturn`, `[P] matrix`, `file`,
+  `program`/`syntax`/`args`/`return`/`ereturn`/`sreturn`, `[P] matrix`, `mata:`
+  (`st_data`, `st_matrix`, `st_numscalar`, `st_local`, `cross`, `invsym`), `file`,
   `tokenize`/`gettoken`, `c_local`, `numlist`, `log`, and `version`.
 
 ### Verification highlights

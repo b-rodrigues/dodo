@@ -3,6 +3,7 @@ mod dataset;
 mod expression;
 mod interpreter;
 mod lexer;
+mod mata;
 mod matrix;
 mod mi;
 mod pkg;
