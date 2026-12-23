@@ -22098,9 +22098,56 @@ impl Interpreter {
                 }
                 wb.save(&path)
                     .map_err(|err| format!("{}: {err}", path.display()))?;
-            } else if matches!(ext.as_str(), "docx" | "pdf" | "xls") {
+            } else if ext == "docx" {
+                let mut rows_docx: Vec<Vec<String>> = Vec::new();
+                let cols_re = expand_varlist_columns(dataset, varlist_str.trim())?;
+                for col in cols_re {
+                    let mut nums = Vec::new();
+                    for (r, &sel) in mask.iter().enumerate() {
+                        if sel {
+                            if let Some(v) = dataset.rows[r][col].as_number() {
+                                nums.push(v);
+                            }
+                        }
+                    }
+                    let n = nums.len();
+                    let mean_s = if n > 0 {
+                        format!("{:.4}", nums.iter().sum::<f64>() / n as f64)
+                    } else {
+                        String::new()
+                    };
+                    let sd_s = if n > 1 {
+                        let m = nums.iter().sum::<f64>() / n as f64;
+                        format!(
+                            "{:.4}",
+                            (nums.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (n - 1) as f64)
+                                .sqrt()
+                        )
+                    } else {
+                        String::new()
+                    };
+                    rows_docx.push(vec![
+                        dataset.variables[col].name.clone(),
+                        n.to_string(),
+                        mean_s,
+                        sd_s,
+                    ]);
+                }
+                write_table_docx(
+                    &path,
+                    None,
+                    &[
+                        "Variable".to_string(),
+                        "N".to_string(),
+                        "Mean".to_string(),
+                        "SD".to_string(),
+                    ],
+                    &rows_docx,
+                    None,
+                )?;
+            } else if matches!(ext.as_str(), "pdf" | "xls") {
                 return Err(format!(
-                    "dtable export format '.{ext}' is not supported (supported: .xlsx, .txt, .md, .tex, .csv, .html)"
+                    "dtable export format '.{ext}' is not supported (supported: .xlsx, .docx, .txt, .md, .tex, .csv, .html)"
                 ));
             } else {
                 fs::write(&path, &content)
@@ -22409,9 +22456,64 @@ impl Interpreter {
                 }
                 wb.save(&path)
                     .map_err(|err| format!("{}: {err}", path.display()))?;
-            } else if matches!(ext.as_str(), "docx" | "pdf" | "xls") {
+            } else if ext == "docx" {
+                let mut headers = vec![String::new()];
+                for &(name, reg) in &regs {
+                    headers.push(format!("{name} ({})", reg.depvar_name));
+                }
+                let mut rows_docx: Vec<Vec<String>> = Vec::new();
+                for pname in &all_params {
+                    let mut coef_row = vec![pname.clone()];
+                    let mut se_row = vec![String::new()];
+                    for &(_, reg) in &regs {
+                        let pnames = reg.param_names();
+                        if let Some(idx) = pnames.iter().position(|p| p == pname) {
+                            coef_row.push(fmt_coef(reg, idx));
+                            se_row.push(format!("({:.4})", reg.ses[idx]));
+                        } else {
+                            coef_row.push(String::new());
+                            se_row.push(String::new());
+                        }
+                    }
+                    rows_docx.push(coef_row);
+                    rows_docx.push(se_row);
+                }
+                let eff_mstats: Vec<&str> = if mstats.is_empty() {
+                    vec!["N"]
+                } else {
+                    mstats.iter().map(String::as_str).collect()
+                };
+                for ms in eff_mstats {
+                    let label = match ms {
+                        "N" => "Number of observations",
+                        "r2" => "R-squared",
+                        "r2_a" => "Adjusted R-squared",
+                        other => other,
+                    };
+                    let mut mrow = vec![label.to_string()];
+                    for &(_, reg) in &regs {
+                        let s = match ms {
+                            "N" => reg.n_obs.to_string(),
+                            "r2" => format!("{:.4}", reg.r2),
+                            "r2_a" => format!("{:.4}", reg.r2_a),
+                            "rmse" => format!("{:.4}", reg.rmse),
+                            "F" => reg.f_stat.map(|v| format!("{v:.4}")).unwrap_or_default(),
+                            "ll" => reg.ll.map(|v| format!("{v:.4}")).unwrap_or_default(),
+                            _ => String::new(),
+                        };
+                        mrow.push(s);
+                    }
+                    rows_docx.push(mrow);
+                }
+                let note = if showstarsnote {
+                    Some("*** p<.01, ** p<.05, * p<.1")
+                } else {
+                    None
+                };
+                write_table_docx(&path, title.as_deref(), &headers, &rows_docx, note)?;
+            } else if matches!(ext.as_str(), "pdf" | "xls") {
                 return Err(format!(
-                    "etable export format '.{ext}' is not supported (supported: .xlsx, .txt, .md, .tex, .csv, .html)"
+                    "etable export format '.{ext}' is not supported (supported: .xlsx, .docx, .txt, .md, .tex, .csv, .html)"
                 ));
             } else {
                 fs::write(&path, &content)
@@ -27043,6 +27145,106 @@ fn is_builtin_command(cmd: &str) -> bool {
             | "unab"
             | "xtset"
     )
+}
+
+fn xml_escape_docx(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn write_table_docx(
+    path: &Path,
+    title: Option<&str>,
+    headers: &[String],
+    rows: &[Vec<String>],
+    note: Option<&str>,
+) -> Result<(), String> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(parent);
+        }
+    }
+    let file = fs::File::create(path)
+        .map_err(|err| format!("{}: {err}", path.display()))?;
+    let mut zw = zip::ZipWriter::new(file);
+    let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+    zw.start_file("[Content_Types].xml", opts).map_err(|e| e.to_string())?;
+    zw.write_all(content_types.as_bytes()).map_err(|e| e.to_string())?;
+
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+    zw.start_file("_rels/.rels", opts).map_err(|e| e.to_string())?;
+    zw.write_all(rels.as_bytes()).map_err(|e| e.to_string())?;
+
+    let mut body = String::new();
+    if let Some(t) = title {
+        body.push_str(&format!(
+            "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>{}</w:t></w:r></w:p>",
+            xml_escape_docx(t)
+        ));
+    }
+    body.push_str("<w:tbl>");
+    if !headers.is_empty() {
+        body.push_str("<w:tr>");
+        for h in headers {
+            body.push_str(&format!(
+                "<w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>{}</w:t></w:r></w:p></w:tc>",
+                xml_escape_docx(h)
+            ));
+        }
+        body.push_str("</w:tr>");
+    }
+    for row in rows {
+        body.push_str("<w:tr>");
+        for cell in row {
+            body.push_str(&format!(
+                "<w:tc><w:p><w:r><w:t>{}</w:t></w:r></w:p></w:tc>",
+                xml_escape_docx(cell)
+            ));
+        }
+        body.push_str("</w:tr>");
+    }
+    body.push_str("</w:tbl>");
+    if let Some(n) = note {
+        body.push_str(&format!(
+            "<w:p><w:r><w:t>{}</w:t></w:r></w:p>",
+            xml_escape_docx(n)
+        ));
+    }
+
+    let doc_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>{body}<w:sectPr/></w:body>
+</w:document>"#
+    );
+    zw.start_file("word/document.xml", opts).map_err(|e| e.to_string())?;
+    zw.write_all(doc_xml.as_bytes()).map_err(|e| e.to_string())?;
+
+    zw.finish().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[cfg(test)]
