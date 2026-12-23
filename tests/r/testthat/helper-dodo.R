@@ -103,6 +103,53 @@ run_oracle_case <- function(case_dir,
   res
 }
 
+# Run an inline Stata .do script in a fresh temp workdir, optionally seeding
+# input.dta from an R data.frame. Returns run_dodo() result plus $workdir.
+run_do_string <- function(code,
+                          input_df = NULL,
+                          input_name = "input.dta",
+                          ignore_cd = TRUE,
+                          username = "dodo",
+                          quiet = TRUE) {
+  workdir <- tempfile("dodo-test-")
+  dir.create(workdir, recursive = TRUE)
+
+  if (!is.null(input_df)) {
+    haven::write_dta(input_df, file.path(workdir, input_name))
+  }
+
+  script_path <- file.path(workdir, "test.do")
+  writeLines(code, script_path)
+
+  res <- run_dodo(
+    script = script_path,
+    workdir = workdir,
+    ignore_cd = ignore_cd,
+    username = username,
+    quiet = quiet
+  )
+  res$workdir <- workdir
+  res
+}
+
+# Compare an actual .dta file against an expected R data.frame (written via haven).
+expect_dta_matches_df <- function(actual_path,
+                                  expected_df,
+                                  tolerance = 0,
+                                  check_labels = TRUE,
+                                  check_formats = FALSE) {
+  expected_path <- tempfile(fileext = ".dta")
+  on.exit(unlink(expected_path), add = TRUE)
+  haven::write_dta(expected_df, expected_path)
+  expect_dta_equal(
+    actual_path = actual_path,
+    expected_path = expected_path,
+    tolerance = tolerance,
+    check_labels = check_labels,
+    check_formats = check_formats
+  )
+}
+
 # Logical comparison of two .dta files read independently via haven (ReadStat).
 # Returns a character vector of differences (empty when identical).
 compare_dta <- function(actual_path,

@@ -140,7 +140,7 @@ nix build .#stata-corpus
 │       ├── testthat.R
 │       └── testthat/
 │           ├── helper-dodo.R
-│           └── test-dta-comparison.R
+│           └── test-*.R
 └── stata-corpus/
     ├── Cargo.toml
     └── src/
