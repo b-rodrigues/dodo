@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="logo.png" alt="Dodo logo" width="320">
+</p>
+
 # Dodo
 
 **Dodo** is an open-source, Stata-compatible runtime written in Rust. Its goal is
