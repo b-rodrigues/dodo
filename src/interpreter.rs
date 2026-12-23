@@ -80,6 +80,11 @@ enum Stmt {
         sclass: bool,
         body: Vec<Stmt>,
     },
+    PrefixBlock {
+        capture: bool,
+        quiet: Option<bool>,
+        body: Vec<Stmt>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -137,6 +142,7 @@ pub struct Interpreter {
     staged_sreturn: Option<HashMap<String, Cell>>,
     program_raw_args: Option<String>,
     open_logs: HashMap<String, PathBuf>,
+    open_files: HashMap<String, fs::File>,
     rng_state: RefCell<u64>,
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
@@ -149,6 +155,9 @@ pub struct Interpreter {
     temp_files: Vec<PathBuf>,
     last_rc: i32,
     active_version: f64,
+    caller_version: f64,
+    caller_locals_stack: Vec<HashMap<String, String>>,
+    held_returns: HashMap<String, HashMap<String, Cell>>,
     depth: usize,
     active_groups: Option<Grouping>,
     active_by_rows: Option<Vec<bool>>,
@@ -183,6 +192,7 @@ impl Interpreter {
             staged_sreturn: None,
             program_raw_args: None,
             open_logs: HashMap::new(),
+            open_files: HashMap::new(),
             rng_state: RefCell::new(123456789),
             b_coefs: None,
             se_coefs: None,
@@ -195,6 +205,9 @@ impl Interpreter {
             temp_files: Vec::new(),
             last_rc: 0,
             active_version,
+            caller_version: active_version,
+            caller_locals_stack: Vec::new(),
+            held_returns: HashMap::new(),
             depth: 0,
             active_groups: None,
             active_by_rows: None,
@@ -310,6 +323,30 @@ impl Interpreter {
                             body: body.clone(),
                         },
                     );
+                }
+                Stmt::PrefixBlock {
+                    capture,
+                    quiet,
+                    body,
+                } => {
+                    let saved_quiet = self.options.quiet;
+                    if let Some(q) = quiet {
+                        self.options.quiet = *q;
+                    }
+                    let res = self.exec_block(body);
+                    self.options.quiet = saved_quiet;
+                    if *capture {
+                        self.last_rc = match &res {
+                            Ok(Flow::Normal) | Ok(Flow::Continue) | Ok(Flow::Break) => 0,
+                            Ok(Flow::Exit(code)) => *code,
+                            Err(msg) => error_to_rc(msg),
+                        };
+                    } else {
+                        let flow = res?;
+                        if !matches!(flow, Flow::Normal) {
+                            return Ok(flow);
+                        }
+                    }
                 }
             }
         }
@@ -858,9 +895,51 @@ impl Interpreter {
                 self.exec_prtest(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "estimates" | "est" | "esti" => {
+            "estimates" | "est" | "esti" | "_estimates" | "_est" => {
                 self.exec_estimates(rest, quiet)?;
                 Ok(Flow::Normal)
+            }
+            "_return" => {
+                self.exec_underscore_return(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_on_colon_parse" => {
+                self.exec_on_colon_parse(rest)?;
+                Ok(Flow::Normal)
+            }
+            "c_local" => {
+                self.exec_c_local(rest)?;
+                Ok(Flow::Normal)
+            }
+            "gettoken" => {
+                self.exec_gettoken(rest)?;
+                Ok(Flow::Normal)
+            }
+            "tokenize" | "token" | "tok" => {
+                self.exec_tokenize(rest)?;
+                Ok(Flow::Normal)
+            }
+            "macro" | "mac" => {
+                self.exec_macro_cmd(rest)?;
+                Ok(Flow::Normal)
+            }
+            "file" => {
+                self.exec_file(rest)?;
+                Ok(Flow::Normal)
+            }
+            "error" | "err" => {
+                let code_str = rest.trim();
+                let env = self.scalar_env();
+                let code = if let Ok(Cell::Number(n)) = evaluate(code_str, &env) {
+                    n as i32
+                } else {
+                    code_str.parse::<i32>().unwrap_or(198)
+                };
+                if code == 0 {
+                    Ok(Flow::Normal)
+                } else {
+                    Err(format!("error {code}"))
+                }
             }
             "which" => {
                 self.exec_which(rest, quiet)?;
@@ -891,17 +970,46 @@ impl Interpreter {
                 if name.is_empty() {
                     return Err("global requires a name".to_string());
                 }
-                self.globals
-                    .insert(name.to_string(), strip_quotes(value.trim()).to_string());
+                let val = strip_quotes(value.trim());
+                if val.is_empty() {
+                    self.globals.remove(name);
+                } else {
+                    self.globals.insert(name.to_string(), val.to_string());
+                }
                 Ok(Flow::Normal)
             }
             "local" | "loc" => {
-                let (name, value) = split_word(rest);
-                if name.is_empty() {
+                let (raw_name, value) = split_word(rest);
+                if raw_name.is_empty() {
                     return Err("local requires a name".to_string());
                 }
+                let (name, colon_attached) = if let Some(stripped) = raw_name.strip_suffix(':') {
+                    (stripped, true)
+                } else {
+                    (raw_name, false)
+                };
+                if let Some(target) = name.strip_prefix("++") {
+                    let cur: i64 = self
+                        .locals
+                        .get(target)
+                        .and_then(|s| s.trim().parse::<i64>().ok())
+                        .unwrap_or(0);
+                    self.locals.insert(target.to_string(), (cur + 1).to_string());
+                    return Ok(Flow::Normal);
+                }
+                if let Some(target) = name.strip_prefix("--") {
+                    let cur: i64 = self
+                        .locals
+                        .get(target)
+                        .and_then(|s| s.trim().parse::<i64>().ok())
+                        .unwrap_or(0);
+                    self.locals.insert(target.to_string(), (cur - 1).to_string());
+                    return Ok(Flow::Normal);
+                }
                 let value = value.trim();
-                let value = if let Some(after_eq) = value.strip_prefix('=') {
+                let value = if colon_attached {
+                    self.eval_extended_macro_fn(value)?
+                } else if let Some(after_eq) = value.strip_prefix('=') {
                     let env = self.scalar_env();
                     match evaluate(after_eq.trim(), &env)? {
                         Cell::Number(number) => format_stata_number(number),
@@ -1078,13 +1186,22 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             _ => {
-                if let Some(prog) = self.programs.get(&command).cloned() {
-                    self.call_user_program(&prog, rest, quiet)
-                } else if self.try_load_ado(&command)? {
-                    let prog = self.programs.get(&command).cloned().ok_or_else(|| {
-                        format!("ado-file for '{command}' did not define program '{command}'")
+                let (eff_cmd, eff_rest_owned);
+                let eff_rest = if let Some(stripped) = command.strip_suffix(':') {
+                    eff_cmd = stripped.to_string();
+                    eff_rest_owned = format!(": {rest}");
+                    eff_rest_owned.as_str()
+                } else {
+                    eff_cmd = command.clone();
+                    rest
+                };
+                if let Some(prog) = self.programs.get(&eff_cmd).cloned() {
+                    self.call_user_program(&prog, eff_rest, quiet)
+                } else if self.try_load_ado(&eff_cmd)? {
+                    let prog = self.programs.get(&eff_cmd).cloned().ok_or_else(|| {
+                        format!("ado-file for '{eff_cmd}' did not define program '{eff_cmd}'")
                     })?;
-                    self.call_user_program(&prog, rest, quiet)
+                    self.call_user_program(&prog, eff_rest, quiet)
                 } else {
                     Err(format!("command '{command}' is not implemented"))
                 }
@@ -1151,7 +1268,8 @@ impl Interpreter {
     fn scalar_env(&self) -> EvalEnv<'_> {
         let mut env = EvalEnv::scalar(&self.options.username, &self.cwd);
         env.dataset = self.dataset.as_ref();
-        env.with_r_results(&self.r_results)
+        let mut env = env
+            .with_r_results(&self.r_results)
             .with_e_results(
                 &self.e_results,
                 self.last_regression.as_ref().map(|r| r.sample_mask.as_slice()),
@@ -1161,14 +1279,37 @@ impl Interpreter {
             .with_est_coefs(self.b_coefs.as_ref(), self.se_coefs.as_ref())
             .with_rng(&self.rng_state)
             .with_rc(self.last_rc)
-            .with_versions(self.options.stata_version.as_f64(), self.active_version)
+            .with_versions(self.options.stata_version.as_f64(), self.active_version);
+        env.caller_version = self.caller_version;
+        env
     }
 
     fn eval_extended_macro_fn(&self, expr: &str) -> Result<String, String> {
-        let (func, rest) = split_word(expr);
+        let trimmed = expr.trim();
+        let (func, rest) = split_word(trimmed);
         match func.to_ascii_lowercase().as_str() {
+            "di" | "dis" | "disp" | "display" => Ok(self.format_display(rest.trim())),
+            "sortedby" => {
+                if let Some(ds) = &self.dataset {
+                    let names: Vec<String> = ds
+                        .sort_order
+                        .iter()
+                        .filter_map(|&idx| {
+                            if idx > 0 {
+                                ds.variables.get((idx - 1) as usize).map(|v| v.name.clone())
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    Ok(names.join(" "))
+                } else {
+                    Ok(String::new())
+                }
+            }
             "label" => {
                 let (lblname, val_str) = split_word(rest.trim());
+                let lblname = lblname.trim_matches(|c| c == '(' || c == ')');
                 let val_str = val_str.trim();
                 if let Ok(code) = val_str.parse::<i32>() {
                     if let Some(ds) = &self.dataset {
@@ -1184,13 +1325,559 @@ impl Interpreter {
             "word" => {
                 let (sub, after) = split_word(rest.trim());
                 if sub.eq_ignore_ascii_case("count") {
-                    Ok(after.split_whitespace().count().to_string())
+                    Ok(split_quoted_tokens(after.trim()).len().to_string())
+                } else if let Ok(idx) = sub.parse::<i64>() {
+                    let (kw, list_str) = split_word(after.trim());
+                    if !kw.eq_ignore_ascii_case("of") {
+                        return Err(format!("invalid word extended macro function: {expr}"));
+                    }
+                    let words = split_quoted_tokens(list_str.trim());
+                    let chosen = if idx > 0 {
+                        words.get((idx - 1) as usize).cloned().unwrap_or_default()
+                    } else if idx < 0 {
+                        let rev = words.len() as i64 + idx;
+                        if rev >= 0 {
+                            words.get(rev as usize).cloned().unwrap_or_default()
+                        } else {
+                            String::new()
+                        }
+                    } else {
+                        String::new()
+                    };
+                    Ok(chosen)
                 } else {
                     Err(format!("extended macro function 'word {sub}' is not implemented"))
                 }
             }
+            "list" => self.eval_macro_list_fn(rest.trim()),
+            "e(scalars)" => Ok(self
+                .e_results
+                .iter()
+                .filter(|(_, v)| matches!(v, Cell::Number(_)))
+                .map(|(k, _)| k.clone())
+                .collect::<Vec<_>>()
+                .join(" ")),
+            "e(macros)" => Ok(self
+                .e_results
+                .iter()
+                .filter(|(_, v)| matches!(v, Cell::String(_)))
+                .map(|(k, _)| k.clone())
+                .collect::<Vec<_>>()
+                .join(" ")),
+            "e(matrices)" => {
+                if self.last_regression.is_some() {
+                    Ok("b V".to_string())
+                } else {
+                    Ok(String::new())
+                }
+            }
+            "e(functions)" => {
+                if self.last_regression.is_some() {
+                    Ok("sample".to_string())
+                } else {
+                    Ok(String::new())
+                }
+            }
+            "r(scalars)" => Ok(self
+                .r_results
+                .iter()
+                .filter(|(_, v)| matches!(v, Cell::Number(_)))
+                .map(|(k, _)| k.clone())
+                .collect::<Vec<_>>()
+                .join(" ")),
+            "r(macros)" => Ok(self
+                .r_results
+                .iter()
+                .filter(|(_, v)| matches!(v, Cell::String(_)))
+                .map(|(k, _)| k.clone())
+                .collect::<Vec<_>>()
+                .join(" ")),
             other => Err(format!("extended macro function '{other}' is not implemented")),
         }
+    }
+
+    fn eval_macro_list_fn(&self, rest: &str) -> Result<String, String> {
+        let lookup_list = |name: &str| -> Vec<String> {
+            let trimmed = name.trim();
+            if let Some(g) = trimmed.strip_prefix("global(").and_then(|s| s.strip_suffix(')')) {
+                self.globals
+                    .get(g.trim())
+                    .map(|v| split_quoted_tokens(v))
+                    .unwrap_or_default()
+            } else {
+                self.locals
+                    .get(trimmed)
+                    .map(|v| split_quoted_tokens(v))
+                    .unwrap_or_default()
+            }
+        };
+        let tokens = split_quoted_tokens(rest);
+        if tokens.is_empty() {
+            return Ok(String::new());
+        }
+        match tokens[0].to_ascii_lowercase().as_str() {
+            "sizeof" => {
+                let target = tokens.get(1).map(String::as_str).unwrap_or("");
+                Ok(lookup_list(target).len().to_string())
+            }
+            "uniq" => {
+                let target = tokens.get(1).map(String::as_str).unwrap_or("");
+                let mut seen = Vec::new();
+                for item in lookup_list(target) {
+                    if !seen.contains(&item) {
+                        seen.push(item);
+                    }
+                }
+                Ok(seen.join(" "))
+            }
+            "sort" => {
+                let target = tokens.get(1).map(String::as_str).unwrap_or("");
+                let mut items = lookup_list(target);
+                items.sort();
+                Ok(items.join(" "))
+            }
+            "posof" => {
+                // posof "elem" in macname
+                if tokens.len() >= 4 && tokens[2].eq_ignore_ascii_case("in") {
+                    let needle = &tokens[1];
+                    let haystack = lookup_list(&tokens[3]);
+                    let pos = haystack
+                        .iter()
+                        .position(|x| x == needle)
+                        .map(|i| i + 1)
+                        .unwrap_or(0);
+                    Ok(pos.to_string())
+                } else {
+                    Err(format!("invalid list posof syntax: {rest}"))
+                }
+            }
+            _ => {
+                if tokens.len() == 3 {
+                    let lhs = lookup_list(&tokens[0]);
+                    let op = tokens[1].to_ascii_lowercase();
+                    let rhs = lookup_list(&tokens[2]);
+                    match op.as_str() {
+                        "&" => {
+                            let res: Vec<String> = lhs
+                                .into_iter()
+                                .filter(|item| rhs.contains(item))
+                                .collect();
+                            Ok(res.join(" "))
+                        }
+                        "-" => {
+                            let res: Vec<String> = lhs
+                                .into_iter()
+                                .filter(|item| !rhs.contains(item))
+                                .collect();
+                            Ok(res.join(" "))
+                        }
+                        "|" => {
+                            let mut res = lhs;
+                            for item in rhs {
+                                if !res.contains(&item) {
+                                    res.push(item);
+                                }
+                            }
+                            Ok(res.join(" "))
+                        }
+                        "in" => {
+                            let all_in = lhs.iter().all(|item| rhs.contains(item));
+                            Ok(if all_in { "1" } else { "0" }.to_string())
+                        }
+                        "==" | "===" => {
+                            Ok(if lhs == rhs { "1" } else { "0" }.to_string())
+                        }
+                        _ => Err(format!("unsupported list operator '{op}' in: {rest}")),
+                    }
+                } else {
+                    Err(format!("unsupported macro list expression: {rest}"))
+                }
+            }
+        }
+    }
+
+    fn exec_underscore_return(&mut self, rest: &str) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        let name = after.trim().to_string();
+        match sub.to_ascii_lowercase().as_str() {
+            "hold" => {
+                self.held_returns.insert(name, self.r_results.clone());
+                Ok(())
+            }
+            "restore" => {
+                if let Some(saved) = self.held_returns.remove(&name) {
+                    self.r_results = saved;
+                }
+                Ok(())
+            }
+            "drop" => {
+                self.held_returns.remove(&name);
+                Ok(())
+            }
+            other => Err(format!("_return subcommand '{other}' is not implemented")),
+        }
+    }
+
+    fn exec_on_colon_parse(&mut self, rest: &str) -> Result<(), String> {
+        let mut in_quotes = false;
+        let mut paren_depth = 0usize;
+        let mut found = None;
+        for (idx, ch) in rest.char_indices() {
+            match ch {
+                '"' => in_quotes = !in_quotes,
+                '(' if !in_quotes => paren_depth += 1,
+                ')' if !in_quotes => paren_depth = paren_depth.saturating_sub(1),
+                ':' if !in_quotes && paren_depth == 0 => {
+                    found = Some(idx);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let Some(pos) = found else {
+            return Err("colon not found".to_string());
+        };
+        let before = rest[..pos].trim().to_string();
+        let after = rest[pos + 1..].trim().to_string();
+        self.s_results.insert("before".to_string(), Cell::String(before));
+        self.s_results.insert("after".to_string(), Cell::String(after));
+        Ok(())
+    }
+
+    fn exec_c_local(&mut self, rest: &str) -> Result<(), String> {
+        let (raw_name, value) = split_word(rest);
+        if raw_name.is_empty() {
+            return Err("c_local requires a macro name".to_string());
+        }
+        let (name, colon_attached, eq_attached) = if let Some(s) = raw_name.strip_suffix(':') {
+            (s, true, false)
+        } else if let Some(s) = raw_name.strip_suffix('=') {
+            (s, false, true)
+        } else {
+            (raw_name, false, false)
+        };
+        let value = value.trim();
+        let val = if colon_attached {
+            self.eval_extended_macro_fn(value)?
+        } else if eq_attached {
+            let env = self.scalar_env();
+            match evaluate(value, &env)? {
+                Cell::Number(number) => format_stata_number(number),
+                Cell::String(text) => text,
+                Cell::Missing => ".".to_string(),
+                Cell::ExtendedMissing(v) => v.to_string(),
+            }
+        } else if let Some(after_eq) = value.strip_prefix('=') {
+            let env = self.scalar_env();
+            match evaluate(after_eq.trim(), &env)? {
+                Cell::Number(number) => format_stata_number(number),
+                Cell::String(text) => text,
+                Cell::Missing => ".".to_string(),
+                Cell::ExtendedMissing(v) => v.to_string(),
+            }
+        } else if let Some(after_colon) = value.strip_prefix(':') {
+            self.eval_extended_macro_fn(after_colon.trim())?
+        } else {
+            strip_quotes(value).to_string()
+        };
+        if let Some(caller) = self.caller_locals_stack.last_mut() {
+            caller.insert(name.to_string(), val);
+        }
+        Ok(())
+    }
+
+    fn exec_gettoken(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let Some(colon) = main.find(':') else {
+            return Err(format!("gettoken requires ':': {rest}"));
+        };
+        let lhs_part = main[..colon].trim();
+        let src_name = main[colon + 1..].trim();
+        let lhs_names: Vec<&str> = lhs_part.split_whitespace().collect();
+        let Some(&tok_var) = lhs_names.first() else {
+            return Err("gettoken requires at least one target macro name".to_string());
+        };
+        let rest_var = lhs_names.get(1).copied();
+        let mut parse_chars: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["parse", "p"]) {
+                parse_chars = Some(strip_quotes(inner.trim()).to_string());
+            }
+        }
+        let src = self.locals.get(src_name).cloned().unwrap_or_default();
+        let trimmed = src.trim_start();
+        let (first_tok, remainder) = if trimmed.is_empty() {
+            (String::new(), String::new())
+        } else if let Some(ref pchars) = parse_chars {
+            let mut end = 0usize;
+            for (idx, ch) in trimmed.char_indices() {
+                if pchars.contains(ch) {
+                    if idx == 0 {
+                        end = ch.len_utf8();
+                    } else {
+                        end = idx;
+                    }
+                    break;
+                }
+                end = idx + ch.len_utf8();
+            }
+            (trimmed[..end].to_string(), trimmed[end..].trim_start().to_string())
+        } else if let Some(after_cq) = trimmed.strip_prefix("`\"") {
+            let bytes = trimmed.as_bytes();
+            if let Some(end) = skip_compound_quote(bytes, 0) {
+                (
+                    trimmed[2..end - 2].to_string(),
+                    trimmed[end..].trim_start().to_string(),
+                )
+            } else {
+                (after_cq.to_string(), String::new())
+            }
+        } else if let Some(after_q) = trimmed.strip_prefix('"') {
+            if let Some(close) = after_q.find('"') {
+                (
+                    after_q[..close].to_string(),
+                    after_q[close + 1..].trim_start().to_string(),
+                )
+            } else {
+                (after_q.to_string(), String::new())
+            }
+        } else {
+            let (w, r) = split_word(trimmed);
+            (w.to_string(), r.trim_start().to_string())
+        };
+        self.locals.insert(tok_var.to_string(), first_tok);
+        if let Some(rv) = rest_var {
+            self.locals.insert(rv.to_string(), remainder);
+        }
+        Ok(())
+    }
+
+    fn exec_tokenize(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut parse_chars: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["parse", "p"]) {
+                parse_chars = Some(strip_quotes(inner.trim()).to_string());
+            }
+        }
+        let source = if main.trim().is_empty() {
+            self.locals.get("0").cloned().unwrap_or_default()
+        } else {
+            strip_quotes(main.trim()).to_string()
+        };
+        let tokens: Vec<String> = if let Some(ref pchars) = parse_chars {
+            tokenize_with_parse(&source, pchars)
+        } else {
+            split_quoted_tokens(&source)
+        };
+        // Clear previous numbered positional locals (1..).
+        let old_num_keys: Vec<String> = self
+            .locals
+            .keys()
+            .filter(|k| k.parse::<usize>().is_ok_and(|n| n >= 1))
+            .cloned()
+            .collect();
+        for k in old_num_keys {
+            self.locals.remove(&k);
+        }
+        for (i, tok) in tokens.into_iter().enumerate() {
+            self.locals.insert((i + 1).to_string(), tok);
+        }
+        Ok(())
+    }
+
+    fn exec_macro_cmd(&mut self, rest: &str) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "shift" => {
+                let n: usize = after.trim().parse().unwrap_or(1);
+                let max_idx = self
+                    .locals
+                    .keys()
+                    .filter_map(|k| k.parse::<usize>().ok())
+                    .max()
+                    .unwrap_or(0);
+                for i in 1..=max_idx {
+                    if let Some(val) = self.locals.get(&(i + n).to_string()).cloned() {
+                        self.locals.insert(i.to_string(), val);
+                    } else {
+                        self.locals.remove(&i.to_string());
+                    }
+                }
+                Ok(())
+            }
+            "drop" => {
+                for name in split_names(after.trim()) {
+                    if name == "_all" {
+                        self.locals.clear();
+                    } else if let Some(loc) = name.strip_prefix('_') {
+                        self.locals.remove(loc);
+                    } else {
+                        self.globals.remove(&name);
+                    }
+                }
+                Ok(())
+            }
+            other => Err(format!("macro subcommand '{other}' is not implemented")),
+        }
+    }
+
+    fn exec_file(&mut self, rest: &str) -> Result<(), String> {
+        use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "open" => {
+                let (main, options) = split_comma(after);
+                let (handle, after_h) = split_word(main.trim());
+                if handle.is_empty() {
+                    return Err("file open requires a handle name".to_string());
+                }
+                let after_h = after_h.trim();
+                let raw_path = if let Some(stripped) = strip_prefix_word(after_h, "using") {
+                    strip_quotes(stripped.trim())
+                } else {
+                    strip_quotes(after_h)
+                };
+                let path = self.resolve_path(raw_path)?;
+                let mut read = false;
+                let mut write = false;
+                let mut replace = false;
+                let mut append = false;
+                for opt in split_option_tokens(options) {
+                    match opt.to_ascii_lowercase().as_str() {
+                        "read" | "r" => read = true,
+                        "write" | "w" => write = true,
+                        "replace" => replace = true,
+                        "append" => append = true,
+                        "text" | "binary" | "all" => {}
+                        _ => {}
+                    }
+                }
+                if !read && !write {
+                    read = true;
+                }
+                if write && !read && !replace && !append && path.exists() {
+                    return Err(format!("file {} already exists", path.display()));
+                }
+                let mut opts = fs::OpenOptions::new();
+                opts.read(read).write(write);
+                if write {
+                    opts.create(true);
+                    if replace && !read && !append {
+                        opts.truncate(true);
+                    }
+                    if append {
+                        opts.append(true);
+                    }
+                }
+                let file = opts
+                    .open(&path)
+                    .map_err(|err| format!("{}: {err}", path.display()))?;
+                self.open_files.insert(handle.to_string(), file);
+                Ok(())
+            }
+            "close" => {
+                let handle = after.trim();
+                if handle == "_all" {
+                    self.open_files.clear();
+                } else {
+                    self.open_files.remove(handle);
+                }
+                Ok(())
+            }
+            "read" => {
+                let (handle, macname) = split_word(after.trim());
+                let macname = macname.trim();
+                let file = self
+                    .open_files
+                    .get_mut(handle)
+                    .ok_or_else(|| format!("file handle '{handle}' is not open"))?;
+                let pos = file
+                    .stream_position()
+                    .map_err(|err| format!("file read seek: {err}"))?;
+                let mut reader = BufReader::new(&*file);
+                let mut line = String::new();
+                let bytes = reader
+                    .read_line(&mut line)
+                    .map_err(|err| format!("file read: {err}"))?;
+                file.seek(SeekFrom::Start(pos + bytes as u64))
+                    .map_err(|err| format!("file read seek: {err}"))?;
+                if bytes == 0 {
+                    self.r_results.insert("eof".to_string(), Cell::Number(1.0));
+                    self.locals.insert(macname.to_string(), String::new());
+                } else {
+                    if line.ends_with('\n') {
+                        line.pop();
+                        if line.ends_with('\r') {
+                            line.pop();
+                        }
+                    }
+                    self.r_results.insert("eof".to_string(), Cell::Number(0.0));
+                    self.locals.insert(macname.to_string(), line);
+                }
+                Ok(())
+            }
+            "write" => {
+                let (handle, items_str) = split_word(after.trim());
+                let formatted = self.format_file_write_items(items_str.trim());
+                let file = self
+                    .open_files
+                    .get_mut(handle)
+                    .ok_or_else(|| format!("file handle '{handle}' is not open"))?;
+                file.write_all(formatted.as_bytes())
+                    .map_err(|err| format!("file write: {err}"))?;
+                Ok(())
+            }
+            "seek" => {
+                let (handle, target) = split_word(after.trim());
+                let file = self
+                    .open_files
+                    .get_mut(handle)
+                    .ok_or_else(|| format!("file handle '{handle}' is not open"))?;
+                let target_lower = target.trim().to_ascii_lowercase();
+                let new_pos = match target_lower.as_str() {
+                    "query" => file
+                        .stream_position()
+                        .map_err(|err| format!("file seek: {err}"))?,
+                    "tof" => file
+                        .seek(SeekFrom::Start(0))
+                        .map_err(|err| format!("file seek: {err}"))?,
+                    "eof" => file
+                        .seek(SeekFrom::End(0))
+                        .map_err(|err| format!("file seek: {err}"))?,
+                    other => {
+                        let offset = other
+                            .parse::<u64>()
+                            .map_err(|_| format!("invalid file seek offset: {other}"))?;
+                        file.seek(SeekFrom::Start(offset))
+                            .map_err(|err| format!("file seek: {err}"))?
+                    }
+                };
+                self.r_results
+                    .insert("loc".to_string(), Cell::Number(new_pos as f64));
+                Ok(())
+            }
+            other => Err(format!("file subcommand '{other}' is not implemented")),
+        }
+    }
+
+    fn format_file_write_items(&self, items: &str) -> String {
+        let mut out = String::new();
+        for tok in split_quoted_tokens(items) {
+            if tok == "_n" || tok == "_newline" {
+                out.push('\n');
+            } else if tok == "_tab" {
+                out.push('\t');
+            } else if tok.starts_with("_n(") && tok.ends_with(')') {
+                let n: usize = tok[3..tok.len() - 1].trim().parse().unwrap_or(1);
+                for _ in 0..n {
+                    out.push('\n');
+                }
+            } else {
+                out.push_str(&tok);
+            }
+        }
+        out
     }
 
     fn exec_scalar(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
@@ -1356,13 +2043,15 @@ impl Interpreter {
 
     fn exec_syntax(&mut self, spec: &str) -> Result<(), String> {
         let raw_args = self
-            .program_raw_args
-            .clone()
+            .locals
+            .get("0")
+            .cloned()
+            .or_else(|| self.program_raw_args.clone())
             .ok_or_else(|| "syntax may only be used inside a program".to_string())?;
         let (spec_main, spec_opts) = split_comma(spec);
         let (arg_main, arg_opts) = split_comma(&raw_args);
 
-        // Parse main spec tokens: varlist / [varlist] / varname / [varname] / namelist / [namelist] / anything / [anything] / [if] / [in]
+        // Parse main spec tokens: varlist / [varlist] / varname / [varname] / namelist / [namelist] / name / [name] / anything / [anything] / [if] / [in]
         let mut allow_if = false;
         let mut allow_in = false;
         let mut main_kind: Option<(&str, bool, bool)> = None; // (kind, optional, default_none)
@@ -1374,9 +2063,9 @@ impl Interpreter {
                 (false, trimmed)
             };
             let lower = inner.to_ascii_lowercase();
-            if lower == "if" {
+            if lower == "if" || lower == "if/" {
                 allow_if = true;
-            } else if lower == "in" {
+            } else if lower == "in" || lower == "in/" {
                 allow_in = true;
             } else if lower.starts_with("varlist") {
                 let default_none = lower.contains("default=none");
@@ -1385,6 +2074,8 @@ impl Interpreter {
                 main_kind = Some(("varname", opt, true));
             } else if lower.starts_with("namelist") {
                 main_kind = Some(("namelist", opt, true));
+            } else if lower == "name" || lower.starts_with("name(") {
+                main_kind = Some(("name", opt, true));
             } else if lower.starts_with("anything") {
                 main_kind = Some(("anything", opt, true));
             }
@@ -1443,12 +2134,15 @@ impl Interpreter {
                     }
                     self.locals.insert("varlist".to_string(), vars.join(" "));
                 }
-                "namelist" => {
+                "namelist" | "name" => {
                     if body.is_empty() && !optional {
-                        return Err("namelist required".to_string());
+                        return Err(format!("{kind} required"));
                     }
-                    self.locals
-                        .insert("namelist".to_string(), split_names(body).join(" "));
+                    let names = split_names(body);
+                    if kind == "name" && names.len() > 1 {
+                        return Err("too many names specified for name".to_string());
+                    }
+                    self.locals.insert("namelist".to_string(), names.join(" "));
                 }
                 "anything" => {
                     if body.is_empty() && !optional {
@@ -1461,8 +2155,9 @@ impl Interpreter {
         }
 
         // Parse option specifications: required options outside [...], optional inside [...]
-        let opt_specs = parse_syntax_option_specs(spec_opts)?;
+        let (opt_specs, allow_star) = parse_syntax_option_specs(spec_opts)?;
         let mut provided: HashMap<String, Option<String>> = HashMap::new();
+        let mut extra_opts: Vec<String> = Vec::new();
         for tok in split_option_tokens(arg_opts) {
             let (raw_name, raw_val) = if let Some(open) = tok.find('(') {
                 if !tok.ends_with(')') {
@@ -1479,9 +2174,17 @@ impl Interpreter {
                 raw_name.len() >= s.min_abbrev && s.full_lower.starts_with(&raw_name)
             });
             let Some(spec_entry) = matched else {
+                if allow_star {
+                    extra_opts.push(tok);
+                    continue;
+                }
                 return Err(format!("option {raw_name} not allowed"));
             };
             provided.insert(spec_entry.full_lower.clone(), raw_val);
+        }
+        if allow_star {
+            self.locals
+                .insert("options".to_string(), extra_opts.join(" "));
         }
 
         for spec_entry in &opt_specs {
@@ -1511,20 +2214,21 @@ impl Interpreter {
                             let col = ds.column_index(raw)?;
                             ds.variables[col].name.clone()
                         }
+                        "passthru" => format!("{}({raw})", spec_entry.local_name),
                         _ => strip_quotes(raw).to_string(),
                     };
                     self.locals
-                        .insert(spec_entry.full_lower.clone(), validated);
+                        .insert(spec_entry.local_name.clone(), validated);
                 } else {
                     self.locals
-                        .insert(spec_entry.full_lower.clone(), spec_entry.full_lower.clone());
+                        .insert(spec_entry.local_name.clone(), spec_entry.full_lower.clone());
                 }
             } else if spec_entry.required {
                 return Err(format!("option {}() required", spec_entry.full_lower));
             } else {
                 let default_val = spec_entry.default.clone().unwrap_or_default();
                 self.locals
-                    .insert(spec_entry.full_lower.clone(), default_val);
+                    .insert(spec_entry.local_name.clone(), default_val);
             }
         }
         Ok(())
@@ -1541,7 +2245,11 @@ impl Interpreter {
         }
         self.depth += 1;
         let saved_locals = std::mem::take(&mut self.locals);
+        self.caller_locals_stack.push(saved_locals);
         let saved_quiet = self.options.quiet;
+        let saved_active_version = self.active_version;
+        let saved_caller_version = self.caller_version;
+        self.caller_version = saved_active_version;
         let saved_staged_r = self.staged_return.take();
         let saved_staged_e = self.staged_ereturn.take();
         let saved_staged_s = self.staged_sreturn.take();
@@ -1565,7 +2273,9 @@ impl Interpreter {
         let exec_res = self.exec_block(&prog.body);
 
         self.options.quiet = saved_quiet;
-        self.locals = saved_locals;
+        self.active_version = saved_active_version;
+        self.caller_version = saved_caller_version;
+        self.locals = self.caller_locals_stack.pop().unwrap_or_default();
         self.depth -= 1;
         self.program_raw_args = saved_raw_args;
         let finished_r = self.staged_return.take();
@@ -1583,7 +2293,9 @@ impl Interpreter {
             }
             if prog.eclass {
                 if let Some(map) = finished_e {
-                    self.e_results = map;
+                    if !map.is_empty() {
+                        self.e_results.extend(map);
+                    }
                 }
             }
             if prog.sclass {
@@ -6669,7 +7381,8 @@ impl Interpreter {
         let (sub, after) = split_word(rest.trim());
         match sub.to_ascii_lowercase().as_str() {
             "store" | "sto" => {
-                let name = after.trim();
+                let (main, _options) = split_comma(after.trim());
+                let name = main.trim();
                 if name.is_empty() {
                     return Err("estimates store requires a name".to_string());
                 }
@@ -6734,10 +7447,13 @@ impl Interpreter {
                 Ok(())
             }
             "dir" | "query" => {
+                let mut names: Vec<_> = self.stored_estimates.keys().cloned().collect();
+                names.sort();
+                let joined = names.join(" ");
+                self.r_results
+                    .insert("names".to_string(), Cell::String(joined.clone()));
                 if !quiet {
-                    let mut names: Vec<_> = self.stored_estimates.keys().cloned().collect();
-                    names.sort();
-                    println!("Stored estimates: {}", names.join(" "));
+                    println!("Stored estimates: {joined}");
                 }
                 Ok(())
             }
@@ -7789,6 +8505,12 @@ impl Interpreter {
                 continue;
             }
             if ch == '`' {
+                // Compound double quote opener `` `" `` is NOT a local macro reference.
+                if chars.get(index + 1) == Some(&'"') {
+                    output.push(ch);
+                    index += 1;
+                    continue;
+                }
                 // Find matching `'` while balancing nested `` `...`' `` pairs.
                 let mut depth = 1usize;
                 let mut scan = index + 1;
@@ -7812,6 +8534,24 @@ impl Interpreter {
                         let env = self.scalar_env();
                         if let Ok(cell) = evaluate(expr.trim(), &env) {
                             output.push_str(&format_cell_for_display(&cell));
+                        }
+                        index = close + 1;
+                        continue;
+                    }
+                    if let Some(ext) = inner.strip_prefix(':') {
+                        if let Ok(val) = self.eval_extended_macro_fn(ext.trim()) {
+                            output.push_str(&val);
+                        }
+                        index = close + 1;
+                        continue;
+                    }
+                    if let Some(mac_inner) = inner
+                        .strip_prefix("macval(")
+                        .and_then(|s| s.strip_suffix(')'))
+                    {
+                        let key = mac_inner.trim();
+                        if let Some(value) = self.locals.get(key) {
+                            output.push_str(value);
                         }
                         index = close + 1;
                         continue;
@@ -7919,8 +8659,11 @@ fn parse_statements(
         if line.starts_with("foreach ")
             || line.starts_with("forvalues ")
             || line.starts_with("forval ")
+            || line.starts_with("forv ")
         {
-            let is_forvalues = line.starts_with("forvalues ") || line.starts_with("forval ");
+            let is_forvalues = line.starts_with("forvalues ")
+                || line.starts_with("forval ")
+                || line.starts_with("forv ");
             let open = line
                 .rfind('{')
                 .ok_or_else(|| format!("foreach/forvalues requires '{{' on the same line: {line}"))?;
@@ -7983,6 +8726,16 @@ fn parse_statements(
             statements.push(Stmt::While { condition, body });
             continue;
         }
+        if let Some((capture, quiet)) = parse_prefix_block_opener(&line) {
+            *index += 1;
+            let body = parse_statements(lines, index, true, depth + 1)?;
+            statements.push(Stmt::PrefixBlock {
+                capture,
+                quiet,
+                body,
+            });
+            continue;
+        }
         if line.starts_with("if ") && line.ends_with('{') {
             *index += 1;
             let statement = parse_if_block(&line, lines, index, depth + 1)?;
@@ -7992,35 +8745,7 @@ fn parse_statements(
         if line.starts_with("if ") {
             if let Some((cond, cmd)) = split_single_line_if(&line) {
                 *index += 1;
-                let mut else_body = Vec::new();
-                while *index < lines.len() {
-                    let next = lines[*index].trim();
-                    if next.starts_with("else if ") && !next.ends_with('{') {
-                        if let Some((econd, ecmd)) = split_single_line_if(&next[5..]) {
-                            *index += 1;
-                            else_body.push(Stmt::If {
-                                condition: econd,
-                                then_body: vec![Stmt::Command(ecmd)],
-                                else_body: Vec::new(),
-                            });
-                            continue;
-                        }
-                    } else if next.starts_with("else ") && !next.ends_with('{') {
-                        let ecmd = next[5..].trim().to_string();
-                        *index += 1;
-                        if let Some(Stmt::If {
-                            else_body: inner_else,
-                            ..
-                        }) = else_body.last_mut()
-                        {
-                            inner_else.push(Stmt::Command(ecmd));
-                        } else {
-                            else_body.push(Stmt::Command(ecmd));
-                        }
-                        break;
-                    }
-                    break;
-                }
+                let else_body = parse_else_chain(lines, index, depth + 1)?;
                 statements.push(Stmt::If {
                     condition: cond,
                     then_body: vec![Stmt::Command(cmd)],
@@ -8048,6 +8773,51 @@ fn parse_statements(
     }
 }
 
+fn parse_else_chain(
+    lines: &[String],
+    index: &mut usize,
+    depth: usize,
+) -> Result<Vec<Stmt>, String> {
+    let mut scan = *index;
+    while scan < lines.len() && lines[scan].trim().is_empty() {
+        scan += 1;
+    }
+    if scan >= lines.len() {
+        return Ok(Vec::new());
+    }
+    let next = lines[scan].trim().to_string();
+    if next.starts_with("else if ") && next.ends_with('{') {
+        let nested_line = next
+            .strip_prefix("else ")
+            .ok_or_else(|| "invalid else if".to_string())?
+            .to_string();
+        *index = scan + 1;
+        let nested = parse_if_block(&nested_line, lines, index, depth + 1)?;
+        Ok(vec![nested])
+    } else if next.starts_with("else if ") {
+        if let Some((econd, ecmd)) = split_single_line_if(&next[5..]) {
+            *index = scan + 1;
+            let rest_else = parse_else_chain(lines, index, depth + 1)?;
+            Ok(vec![Stmt::If {
+                condition: econd,
+                then_body: vec![Stmt::Command(ecmd)],
+                else_body: rest_else,
+            }])
+        } else {
+            Ok(Vec::new())
+        }
+    } else if next.starts_with("else") && next.ends_with('{') && (next == "else{" || next.starts_with("else ")) {
+        *index = scan + 1;
+        parse_statements(lines, index, true, depth + 1)
+    } else if let Some(after_else) = next.strip_prefix("else ") {
+        let ecmd = after_else.trim().to_string();
+        *index = scan + 1;
+        Ok(vec![Stmt::Command(ecmd)])
+    } else {
+        Ok(Vec::new())
+    }
+}
+
 fn parse_if_block(
     first_line: &str,
     lines: &[String],
@@ -8056,23 +8826,7 @@ fn parse_if_block(
 ) -> Result<Stmt, String> {
     let condition = condition_from_if_line(first_line)?;
     let then_body = parse_statements(lines, index, true, depth)?;
-    let mut else_body = Vec::new();
-
-    if *index < lines.len() {
-        let next = lines[*index].trim().to_string();
-        if next.starts_with("else if ") && next.ends_with('{') {
-            let nested_line = next
-                .strip_prefix("else ")
-                .ok_or_else(|| "invalid else if".to_string())?
-                .to_string();
-            *index += 1;
-            let nested = parse_if_block(&nested_line, lines, index, depth + 1)?;
-            else_body.push(nested);
-        } else if next.starts_with("else") && next.ends_with('{') {
-            *index += 1;
-            else_body = parse_statements(lines, index, true, depth + 1)?;
-        }
-    }
+    let else_body = parse_else_chain(lines, index, depth)?;
 
     Ok(Stmt::If {
         condition,
@@ -8435,12 +9189,38 @@ fn parse_foreach_list(text: &str) -> Result<Vec<String>, String> {
         if index >= chars.len() {
             break;
         }
+        if chars[index] == '`' && chars.get(index + 1) == Some(&'"') {
+            index += 2;
+            let mut value = String::new();
+            let mut depth = 1usize;
+            while index < chars.len() {
+                if chars[index] == '`' && chars.get(index + 1) == Some(&'"') {
+                    depth += 1;
+                    value.push('`');
+                    value.push('"');
+                    index += 2;
+                } else if chars[index] == '"' && chars.get(index + 1) == Some(&'\'') {
+                    depth -= 1;
+                    index += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                    value.push('"');
+                    value.push('\'');
+                } else {
+                    value.push(chars[index]);
+                    index += 1;
+                }
+            }
+            items.push(value);
+            continue;
+        }
         if chars[index] == '"' {
             index += 1;
             let mut value = String::new();
             let mut closed = false;
             while index < chars.len() {
-                if chars[index] == '"' {
+        if chars[index] == '"' {
                     if chars.get(index + 1) == Some(&'"') {
                         value.push('"');
                         index += 2;
@@ -8986,7 +9766,7 @@ fn parse_label_pairs(text: &str) -> Result<Vec<(i32, String)>, String> {
         let mut label = String::new();
         let mut closed = false;
         while index < chars.len() {
-            if chars[index] == '"' {
+        if chars[index] == '"' {
                 if index + 1 < chars.len() && chars[index + 1] == '"' {
                     label.push('"');
                     index += 2;
@@ -9196,35 +9976,184 @@ fn is_program_define_line(line: &str) -> bool {
 
 fn split_single_line_if(line: &str) -> Option<(String, String)> {
     let rest = line.trim().strip_prefix("if ")?.trim();
-    let cmds = [
-        "display ", "di ", "replace ", "gen ", "generate ", "local ", "loc ", "global ", "glo ",
-        "drop ", "keep ", "exit", "return ", "ereturn ", "sreturn ", "assert ", "scalar ",
-        "quietly ", "qui ", "capture ", "cap ", "error ", "destring ", "tostring ", "misstable ",
-        "encode ", "decode ", "save ", "use ", "do ", "run ", "post ", "postclose ", "tabulate ",
-        "tab ", "summarize ", "sum ", "regress ", "reg ", "count ", "merge ", "append ",
-        "rename ", "label ", "sort ", "mkdir ", "erase ", "rm ", "format ", "log ",
-        "ssc ", "net ", "which ", "estimates ", "confirm ",
-    ];
-    let lower = rest.to_ascii_lowercase();
-    let mut best: Option<usize> = None;
-    for kw in cmds {
-        if let Some(pos) = lower.find(kw) {
-            if pos > 0 && rest.as_bytes()[pos - 1].is_ascii_whitespace() {
-                // Avoid matching inside quoted strings.
-                let quote_count = rest[..pos].chars().filter(|&c| c == '"').count();
-                if quote_count % 2 == 0 {
-                    best = Some(best.map_or(pos, |b| b.min(pos)));
+    let bytes = rest.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut expect_operand = true;
+    let mut saw_operand = false;
+
+    while i < len {
+        while i < len && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= len {
+            return None;
+        }
+        if !expect_operand {
+            // Check two-character binary operators first.
+            let two = if i + 2 <= len { &rest[i..i + 2] } else { "" };
+            if matches!(two, "==" | "!=" | "~=" | "<=" | ">=") {
+                i += 2;
+                expect_operand = true;
+                continue;
+            }
+            if matches!(
+                bytes[i],
+                b'<' | b'>' | b'&' | b'|' | b'+' | b'-' | b'*' | b'/' | b'^'
+            ) {
+                i += 1;
+                expect_operand = true;
+                continue;
+            }
+            if saw_operand {
+                let cond = rest[..i].trim().to_string();
+                let cmd = rest[i..].trim().to_string();
+                if !cond.is_empty() && !cmd.is_empty() {
+                    return Some((cond, cmd));
                 }
             }
+            return None;
+        }
+
+        // expect_operand == true
+        if matches!(bytes[i], b'!' | b'~' | b'+' | b'-') {
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'(' {
+            i = skip_balanced_delims(bytes, i, b'(', b')')?;
+            saw_operand = true;
+            expect_operand = false;
+            continue;
+        }
+        if bytes[i] == b'`' && i + 1 < len && bytes[i + 1] == b'"' {
+            i = skip_compound_quote(bytes, i)?;
+            saw_operand = true;
+            expect_operand = false;
+            continue;
+        }
+        if bytes[i] == b'"' {
+            i += 1;
+            while i < len && bytes[i] != b'"' {
+                i += 1;
+            }
+            if i >= len {
+                return None;
+            }
+            i += 1;
+            saw_operand = true;
+            expect_operand = false;
+            continue;
+        }
+        if bytes[i] == b'`' {
+            i = skip_macro_ref(bytes, i)?;
+            // Macro could be immediately followed by more of the same operand (e.g. `a'==1 or `a'b)
+            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'`') {
+                if bytes[i] == b'`' {
+                    i = skip_macro_ref(bytes, i)?;
+                } else {
+                    i += 1;
+                }
+            }
+            if i < len && bytes[i] == b'(' {
+                i = skip_balanced_delims(bytes, i, b'(', b')')?;
+            }
+            saw_operand = true;
+            expect_operand = false;
+            continue;
+        }
+        // Identifier, number, global macro, or function call
+        let start = i;
+        while i < len
+            && (bytes[i].is_ascii_alphanumeric()
+                || matches!(bytes[i], b'_' | b'.' | b'$' | b'{' | b'}'))
+        {
+            i += 1;
+        }
+        if i == start {
+            return None;
+        }
+        // Consume call parens or subscript brackets attached to identifier (e.g. r(N), _b[x], substr(...))
+        while i < len && (bytes[i] == b'(' || bytes[i] == b'[') {
+            if bytes[i] == b'(' {
+                i = skip_balanced_delims(bytes, i, b'(', b')')?;
+            } else {
+                i = skip_balanced_delims(bytes, i, b'[', b']')?;
+            }
+        }
+        saw_operand = true;
+        expect_operand = false;
+    }
+    None
+}
+
+fn skip_compound_quote(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut i = start + 2;
+    let mut depth = 1usize;
+    while i < bytes.len() {
+        if bytes[i] == b'`' && i + 1 < bytes.len() && bytes[i + 1] == b'"' {
+            depth += 1;
+            i += 2;
+        } else if bytes[i] == b'"' && i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+            depth -= 1;
+            i += 2;
+            if depth == 0 {
+                return Some(i);
+            }
+        } else {
+            i += 1;
         }
     }
-    let pos = best?;
-    let cond = rest[..pos].trim().to_string();
-    let cmd = rest[pos..].trim().to_string();
-    if cond.is_empty() || cmd.is_empty() {
-        return None;
+    None
+}
+
+fn skip_macro_ref(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut i = start + 1;
+    let mut depth = 1usize;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            depth += 1;
+        } else if bytes[i] == b'\'' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i + 1);
+            }
+        }
+        i += 1;
     }
-    Some((cond, cmd))
+    None
+}
+
+fn skip_balanced_delims(bytes: &[u8], start: usize, open: u8, close: u8) -> Option<usize> {
+    let mut i = start + 1;
+    let mut depth = 1usize;
+    while i < bytes.len() {
+        if bytes[i] == b'`' && i + 1 < bytes.len() && bytes[i + 1] == b'"' {
+            i = skip_compound_quote(bytes, i)?;
+            continue;
+        }
+        if bytes[i] == b'"' {
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'"' {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                return None;
+            }
+            i += 1;
+            continue;
+        }
+        if bytes[i] == open {
+            depth += 1;
+        } else if bytes[i] == close {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i + 1);
+            }
+        }
+        i += 1;
+    }
+    None
 }
 
 fn parse_program_define_header(line: &str) -> Result<(String, bool, bool, bool), String> {
@@ -9276,10 +10205,30 @@ fn split_weight_clause(main: &str) -> Result<(String, Option<(WeightKind, String
 
 struct SyntaxOptSpec {
     full_lower: String,
+    local_name: String,
     min_abbrev: usize,
     arg_kind: Option<String>,
     default: Option<String>,
     required: bool,
+}
+
+fn parse_prefix_block_opener(line: &str) -> Option<(bool, Option<bool>)> {
+    let before_brace = line.strip_suffix('{')?.trim();
+    if before_brace.is_empty() {
+        return None;
+    }
+    let mut capture = false;
+    let mut quiet: Option<bool> = None;
+    for tok in before_brace.split_whitespace() {
+        let lower = tok.trim_end_matches(':').to_ascii_lowercase();
+        match lower.as_str() {
+            "capture" | "captur" | "captu" | "capt" | "cap" => capture = true,
+            "quietly" | "quietl" | "quiet" | "quie" | "qui" => quiet = Some(true),
+            "noisily" | "noisil" | "noisi" | "nois" | "noi" => quiet = Some(false),
+            _ => return None,
+        }
+    }
+    Some((capture, quiet))
 }
 
 fn split_syntax_tokens(s: &str) -> Vec<String> {
@@ -9319,9 +10268,10 @@ fn split_syntax_tokens(s: &str) -> Vec<String> {
     out
 }
 
-fn parse_syntax_option_specs(spec_opts: &str) -> Result<Vec<SyntaxOptSpec>, String> {
+fn parse_syntax_option_specs(spec_opts: &str) -> Result<(Vec<SyntaxOptSpec>, bool), String> {
     // Strip outer [...] if the whole options section is wrapped, and track required vs optional.
     let mut out = Vec::new();
+    let mut allow_star = false;
     let mut required = true;
     let chars: Vec<char> = spec_opts.chars().collect();
     let mut i = 0usize;
@@ -9356,7 +10306,11 @@ fn parse_syntax_option_specs(spec_opts: &str) -> Result<Vec<SyntaxOptSpec>, Stri
             i += 1;
         }
         let tok: String = chars[start..i].iter().collect();
-        if tok.is_empty() || tok == "*" {
+        if tok.is_empty() {
+            continue;
+        }
+        if tok == "*" {
+            allow_star = true;
             continue;
         }
         let (name_raw, arg_kind, default) = if let Some(open) = tok.find('(') {
@@ -9365,34 +10319,51 @@ fn parse_syntax_option_specs(spec_opts: &str) -> Result<Vec<SyntaxOptSpec>, Stri
             }
             let inner = tok[open + 1..tok.len() - 1].trim();
             let (kind, rest) = split_word(inner);
-            let def = if rest.trim().is_empty() {
+            let kind_lower = kind.to_ascii_lowercase();
+            let rest_trimmed = rest.trim();
+            let def = if rest_trimmed.is_empty() {
                 None
+            } else if matches!(kind_lower.as_str(), "real" | "integer") {
+                Some(strip_quotes(rest_trimmed).to_string())
             } else {
-                Some(strip_quotes(rest.trim()).to_string())
+                None
             };
-            (&tok[..open], Some(kind.to_ascii_lowercase()), def)
+            (&tok[..open], Some(kind_lower), def)
         } else {
             (tok.as_str(), None, None)
         };
-        let upper_prefix = name_raw
-            .chars()
-            .take_while(|c| c.is_ascii_uppercase())
-            .count();
         let full_lower = name_raw.to_ascii_lowercase();
-        let min_abbrev = if upper_prefix > 0 {
-            upper_prefix
+        let (local_name, min_abbrev) = if name_raw.starts_with("no")
+            && name_raw.len() > 2
+            && name_raw.as_bytes()[2].is_ascii_uppercase()
+        {
+            let upper_after = name_raw[2..]
+                .chars()
+                .take_while(|c| c.is_ascii_uppercase())
+                .count();
+            (full_lower[2..].to_string(), 2 + upper_after)
         } else {
-            full_lower.len()
+            let upper_prefix = name_raw
+                .chars()
+                .take_while(|c| c.is_ascii_uppercase())
+                .count();
+            let min_a = if upper_prefix > 0 {
+                upper_prefix
+            } else {
+                full_lower.len()
+            };
+            (full_lower.clone(), min_a)
         };
         out.push(SyntaxOptSpec {
             full_lower,
+            local_name,
             min_abbrev,
             arg_kind,
             default,
             required,
         });
     }
-    Ok(out)
+    Ok((out, allow_star))
 }
 
 fn find_param_index(param_names: &[String], name: &str) -> Result<usize, String> {
@@ -9776,22 +10747,75 @@ fn promote_storage_type(
 }
 
 fn split_quoted_tokens(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut in_quotes = false;
-    for ch in text.chars() {
-        if ch == '"' {
-            in_quotes = !in_quotes;
-        } else if ch.is_whitespace() && !in_quotes {
-            if !current.is_empty() {
-                tokens.push(std::mem::take(&mut current));
-            }
-        } else {
-            current.push(ch);
+    let mut i = 0usize;
+    while i < chars.len() {
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
         }
-    }
-    if !current.is_empty() {
-        tokens.push(current);
+        if i >= chars.len() {
+            break;
+        }
+        // Compound double-quoted token: `"..."'
+        if chars[i] == '`' && chars.get(i + 1) == Some(&'"') {
+            i += 2;
+            let mut buf = String::new();
+            let mut depth = 1usize;
+            while i < chars.len() {
+                if chars[i] == '`' && chars.get(i + 1) == Some(&'"') {
+                    depth += 1;
+                    buf.push('`');
+                    buf.push('"');
+                    i += 2;
+                } else if chars[i] == '"' && chars.get(i + 1) == Some(&'\'') {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                    buf.push('"');
+                    buf.push('\'');
+                } else {
+                    buf.push(chars[i]);
+                    i += 1;
+                }
+            }
+            tokens.push(buf);
+            continue;
+        }
+        // Regular double-quoted token: "..."
+        if chars[i] == '"' {
+            i += 1;
+            let mut buf = String::new();
+            while i < chars.len() && chars[i] != '"' {
+                buf.push(chars[i]);
+                i += 1;
+            }
+            if i < chars.len() && chars[i] == '"' {
+                i += 1;
+            }
+            tokens.push(buf);
+            continue;
+        }
+        // Unquoted token
+        let mut buf = String::new();
+        while i < chars.len() && !chars[i].is_whitespace() {
+            if chars[i] == '"' {
+                i += 1;
+                while i < chars.len() && chars[i] != '"' {
+                    buf.push(chars[i]);
+                    i += 1;
+                }
+                if i < chars.len() && chars[i] == '"' {
+                    i += 1;
+                }
+            } else {
+                buf.push(chars[i]);
+                i += 1;
+            }
+        }
+        tokens.push(buf);
     }
     tokens
 }
@@ -10036,6 +11060,32 @@ fn format_cell_for_display(cell: &Cell) -> String {
         Cell::Missing => ".".to_string(),
         Cell::ExtendedMissing(value) => value.to_string(),
     }
+}
+
+fn tokenize_with_parse(source: &str, pchars: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    for ch in source.chars() {
+        if ch == '"' {
+            in_quotes = !in_quotes;
+            continue;
+        }
+        if !in_quotes && pchars.contains(ch) {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+            if !ch.is_whitespace() {
+                out.push(ch.to_string());
+            }
+        } else {
+            cur.push(ch);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
 }
 
 fn format_stata_number(value: f64) -> String {

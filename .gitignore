@@ -9,3 +9,6 @@
 
 # Local Stata reference manuals and converted text/markdown (copyrighted, never commit)
 /references/
+
+# Local downloaded community packages (synced on demand via `dodo pkg sync`)
+/.dodo/

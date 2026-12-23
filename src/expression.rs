@@ -26,6 +26,7 @@ pub struct EvalEnv<'a> {
     pub last_rc: i32,
     pub stata_version: f64,
     pub active_version: f64,
+    pub caller_version: f64,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -49,6 +50,7 @@ impl<'a> EvalEnv<'a> {
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
+            caller_version: 19.0,
         }
     }
 
@@ -72,6 +74,7 @@ impl<'a> EvalEnv<'a> {
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
+            caller_version: 19.0,
         }
     }
 
@@ -103,6 +106,7 @@ impl<'a> EvalEnv<'a> {
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
+            caller_version: 19.0,
         }
     }
 
@@ -434,7 +438,7 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                 tokens.push(Token::Hash);
                 index += 1;
             }
-            _ => return Err(format!("unexpected character '{ch}' in expression")),
+            _ => return Err(format!("unexpected character '{ch}' in expression: {text}")),
         }
     }
 
@@ -1092,6 +1096,21 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let end = (start + count).min(chars.len());
             Ok(Cell::String(chars[start..end].iter().collect()))
         }
+        "_caller" => {
+            if !args.is_empty() {
+                return Err("_caller() takes 0 arguments".to_string());
+            }
+            Ok(Cell::Number(env.caller_version))
+        }
+        "match" | "strmatch" => {
+            let s = string_arg(&values, 0)?;
+            let pat = string_arg(&values, 1)?;
+            Ok(Cell::Number(if stata_wildcard_match(s, pat) {
+                1.0
+            } else {
+                0.0
+            }))
+        }
         "strpos" | "index" => {
             let haystack = string_arg(&values, 0)?;
             let needle = string_arg(&values, 1)?;
@@ -1215,6 +1234,34 @@ fn numeric_arg(values: &[Cell], index: usize) -> Result<Option<f64>, String> {
         Cell::Missing | Cell::ExtendedMissing(_) => Ok(None),
         Cell::String(_) => Err("expected numeric argument".to_string()),
     }
+}
+
+fn stata_wildcard_match(text: &str, pattern: &str) -> bool {
+    let t: Vec<char> = text.chars().collect();
+    let p: Vec<char> = pattern.chars().collect();
+    let (mut ti, mut pi) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            ti += 1;
+            pi += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_pi = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
 }
 
 fn canonicalize_est_term(term: &str) -> Vec<String> {

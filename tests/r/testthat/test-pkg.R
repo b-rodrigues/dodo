@@ -91,3 +91,45 @@ test_that("dodo pkg list, dodo pkg sync, and which load .ado packages as-is", {
   expect_true(grepl("hello from local package", run_res$output, fixed = TRUE))
   expect_true(grepl("hello from cached ssc package", run_res$output, fixed = TRUE))
 })
+
+test_that("real unmodified SSC eststo.ado executes end-to-end when synced in .dodo/packages/estout", {
+  root <- repo_root()
+  estout_dir <- file.path(root, ".dodo", "packages", "estout")
+  skip_if_not(dir.exists(estout_dir), ".dodo/packages/estout not synced locally")
+
+  workdir <- tempfile("dodo-real-eststo-")
+  dir.create(workdir, recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+
+  writeLines(c(
+    '[project]',
+    'name = "eststo_real"',
+    'entrypoint = "test.do"',
+    '',
+    '[packages]',
+    sprintf('adopath = ["%s"]', normalizePath(estout_dir, winslash = "/"))
+  ), file.path(workdir, "dodo-config.toml"))
+
+  writeLines(c(
+    "clear all",
+    "set obs 10",
+    "gen double x = _n",
+    "gen double z = mod(_n, 3)",
+    "gen double y = 2 * x + 0.5 * z + 1",
+    "capture which eststo",
+    "assert _rc == 0",
+    "eststo clear",
+    "eststo m1: regress y x",
+    "eststo m2: regress y x z",
+    "eststo dir",
+    "display \"ESTSTO_LIST: $eststo\"",
+    "eststo drop m1",
+    "display \"ESTSTO_AFTER_DROP: $eststo\""
+  ), file.path(workdir, "test.do"))
+
+  res <- run_dodo_raw(c("run"), workdir)
+  expect_identical(res$status, 0L, info = res$output)
+  expect_true(grepl("ESTSTO_LIST: m1 m2", res$output, fixed = TRUE))
+  expect_true(grepl("(m1 dropped)", res$output, fixed = TRUE))
+  expect_true(grepl("ESTSTO_AFTER_DROP: m2", res$output, fixed = TRUE))
+})
