@@ -127,6 +127,7 @@ nix build .#stata-corpus
 │   ├── command-spec-template.md
 │   ├── corpus-seed-inspection.md
 │   ├── plan.md
+│   ├── roadmap.md
 │   └── stata-references.md
 ├── scripts/
 │   └── fetch-stata-manual.sh
