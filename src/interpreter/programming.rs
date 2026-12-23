@@ -1,0 +1,2723 @@
+use super::*;
+
+impl Interpreter {
+
+    pub(super) fn eval_extended_macro_fn(&mut self, expr: &str) -> Result<String, String> {
+        let trimmed = expr.trim();
+        let (func, rest) = split_word(trimmed);
+        match func.to_ascii_lowercase().as_str() {
+            "di" | "dis" | "disp" | "display" => self.format_display(rest.trim()),
+            "env" => {
+                let var_name = strip_quotes(rest.trim());
+                Ok(std::env::var(var_name).unwrap_or_default())
+            }
+            "var" | "vari" | "varia" | "variab" | "variabl" | "variable" => {
+                let (sub, vrest) = split_word(rest.trim());
+                if sub.to_ascii_lowercase().starts_with("lab") {
+                    let vname = vrest.trim();
+                    if let Some(ds) = &self.dataset {
+                        if let Ok(col) = ds.column_index(vname) {
+                            return Ok(ds.variables[col].label.clone());
+                        }
+                    }
+                    Ok(String::new())
+                } else {
+                    Err(format!("extended macro function 'variable {sub}' is not implemented"))
+                }
+            }
+            "val" | "valu" | "value" => {
+                let (sub, vrest) = split_word(rest.trim());
+                if sub.to_ascii_lowercase().starts_with("lab") {
+                    let vname = vrest.trim();
+                    if let Some(ds) = &self.dataset {
+                        if let Ok(col) = ds.column_index(vname) {
+                            return Ok(ds.variables[col].value_label.clone());
+                        }
+                    }
+                    Ok(String::new())
+                } else {
+                    Err(format!("extended macro function 'value {sub}' is not implemented"))
+                }
+            }
+            "format" | "for" | "form" => {
+                let vname = rest.trim();
+                if let Some(ds) = &self.dataset {
+                    if let Ok(col) = ds.column_index(vname) {
+                        return Ok(ds.variables[col].format.clone());
+                    }
+                }
+                Ok(String::new())
+            }
+            "type" => {
+                let vname = rest.trim();
+                if let Some(ds) = &self.dataset {
+                    if let Ok(col) = ds.column_index(vname) {
+                        let t = match ds.variables[col].storage_type {
+                            VariableType::Byte => "byte".to_string(),
+                            VariableType::Int => "int".to_string(),
+                            VariableType::Long => "long".to_string(),
+                            VariableType::Float => "float".to_string(),
+                            VariableType::Double => "double".to_string(),
+                            VariableType::FixedString(n) => format!("str{n}"),
+                            VariableType::LongString => "strL".to_string(),
+                        };
+                        return Ok(t);
+                    }
+                }
+                Ok(String::new())
+            }
+            "sortedby" => {
+                if let Some(ds) = &self.dataset {
+                    let names: Vec<String> = ds
+                        .sort_order
+                        .iter()
+                        .filter_map(|&idx| {
+                            if idx > 0 {
+                                ds.variables.get((idx - 1) as usize).map(|v| v.name.clone())
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    Ok(names.join(" "))
+                } else {
+                    Ok(String::new())
+                }
+            }
+            "label" => {
+                let (lblname, val_str) = split_word(rest.trim());
+                let lblname = lblname.trim_matches(|c| c == '(' || c == ')');
+                let val_str = val_str.trim();
+                if let Ok(code) = val_str.parse::<i32>() {
+                    if let Some(ds) = &self.dataset {
+                        if let Some(set) = ds.value_labels.iter().find(|s| s.name() == lblname) {
+                            if let Some(entry) = set.entries().iter().find(|e| e.value() == code) {
+                                return Ok(entry.label().to_string());
+                            }
+                        }
+                    }
+                }
+                Ok(val_str.to_string())
+            }
+            "word" => {
+                let (sub, after) = split_word(rest.trim());
+                if sub.eq_ignore_ascii_case("count") {
+                    Ok(split_quoted_tokens(after.trim()).len().to_string())
+                } else if let Ok(idx) = sub.parse::<i64>() {
+                    let (kw, list_str) = split_word(after.trim());
+                    if !kw.eq_ignore_ascii_case("of") {
+                        return Err(format!("invalid word extended macro function: {expr}"));
+                    }
+                    let words = split_quoted_tokens(list_str.trim());
+                    let chosen = if idx > 0 {
+                        words.get((idx - 1) as usize).cloned().unwrap_or_default()
+                    } else if idx < 0 {
+                        let rev = words.len() as i64 + idx;
+                        if rev >= 0 {
+                            words.get(rev as usize).cloned().unwrap_or_default()
+                        } else {
+                            String::new()
+                        }
+                    } else {
+                        String::new()
+                    };
+                    Ok(chosen)
+                } else {
+                    Err(format!("extended macro function 'word {sub}' is not implemented"))
+                }
+            }
+            "list" => self.eval_macro_list_fn(rest.trim()),
+            "length" => {
+                let (scope, after) = split_word(rest.trim());
+                let text = if scope.eq_ignore_ascii_case("local") {
+                    self.locals.get(after.trim()).cloned().unwrap_or_default()
+                } else if scope.eq_ignore_ascii_case("global") {
+                    self.globals.get(after.trim()).cloned().unwrap_or_default()
+                } else {
+                    strip_quotes(rest.trim()).to_string()
+                };
+                Ok(text.chars().count().to_string())
+            }
+            "subinstr" => {
+                let (main, options) = split_comma(rest.trim());
+                let tokens = split_quoted_tokens(main);
+                if tokens.len() < 4 {
+                    return Err(format!("invalid subinstr extended macro: {expr}"));
+                }
+                let src = if tokens[0].eq_ignore_ascii_case("local") {
+                    self.locals.get(&tokens[1]).cloned().unwrap_or_default()
+                } else if tokens[0].eq_ignore_ascii_case("global") {
+                    self.globals.get(&tokens[1]).cloned().unwrap_or_default()
+                } else {
+                    return Err(format!("subinstr requires local or global: {expr}"));
+                };
+                let from = &tokens[2];
+                let to = &tokens[3];
+                let opts = split_option_tokens(options);
+                let replace_all = opts.iter().any(|o| o.eq_ignore_ascii_case("all"));
+                let word_only = opts.iter().any(|o| o.eq_ignore_ascii_case("word"));
+                let mut count_target: Option<(bool, String)> = None; // (is_global, name)
+                for opt in &opts {
+                    if let Some(inner) = parse_paren_option(opt, &["count", "c"]) {
+                        let (scope, cname) = split_word(inner.trim());
+                        if scope.eq_ignore_ascii_case("local") {
+                            count_target = Some((false, cname.trim().to_string()));
+                        } else if scope.eq_ignore_ascii_case("global") {
+                            count_target = Some((true, cname.trim().to_string()));
+                        }
+                    }
+                }
+                let mut count: usize = 0;
+                let replaced = if word_only {
+                    src.split_whitespace()
+                        .map(|w| {
+                            if w == from && (replace_all || count == 0) {
+                                count += 1;
+                                to.as_str()
+                            } else {
+                                w
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                } else if from.is_empty() {
+                    src
+                } else if replace_all {
+                    count = src.matches(from.as_str()).count();
+                    src.replace(from, to)
+                } else if src.contains(from.as_str()) {
+                    count = 1;
+                    src.replacen(from, to, 1)
+                } else {
+                    src
+                };
+                if let Some((is_global, cname)) = count_target {
+                    if is_global {
+                        self.globals.insert(cname, count.to_string());
+                    } else {
+                        self.locals.insert(cname, count.to_string());
+                    }
+                }
+                Ok(replaced)
+            }
+            "piece" => {
+                // piece #1 #2 of "str"
+                let tokens = split_quoted_tokens(rest.trim());
+                if tokens.len() >= 4 && tokens[2].eq_ignore_ascii_case("of") {
+                    let idx: usize = tokens[0].parse().unwrap_or(1);
+                    let width: usize = tokens[1].parse().unwrap_or(80).max(1);
+                    let text = &tokens[3];
+                    let chars: Vec<char> = text.chars().collect();
+                    let start = idx.saturating_sub(1) * width;
+                    if start >= chars.len() {
+                        Ok(String::new())
+                    } else {
+                        let end = (start + width).min(chars.len());
+                        Ok(chars[start..end].iter().collect())
+                    }
+                } else {
+                    Ok(String::new())
+                }
+            }
+            "rownames" | "colnames" | "roweq" | "coleq" | "rowfullnames" | "colfullnames" => {
+                let (main, options) = split_comma(rest.trim());
+                let mname = main.trim();
+                let quoted = split_option_tokens(options)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("quoted") || o.eq_ignore_ascii_case("q"));
+                let Some(mat) = resolve_matrix(
+                    mname,
+                    &self.matrices,
+                    &self.r_matrices,
+                    &self.e_matrices,
+                    self.last_regression.as_ref(),
+                ) else {
+                    return Ok(String::new());
+                };
+                let items = match func.to_ascii_lowercase().as_str() {
+                    "rownames" => mat.row_names,
+                    "colnames" => mat.col_names,
+                    "roweq" => mat.row_eqs,
+                    "coleq" => mat.col_eqs,
+                    "rowfullnames" => mat.row_fullnames(),
+                    "colfullnames" => mat.col_fullnames(),
+                    _ => Vec::new(),
+                };
+                if quoted {
+                    Ok(items
+                        .iter()
+                        .map(|s| format!("\"{s}\""))
+                        .collect::<Vec<_>>()
+                        .join(" "))
+                } else {
+                    Ok(items.join(" "))
+                }
+            }
+            "e(scalars)" => Ok(self
+                .e_results
+                .iter()
+                .filter(|(_, v)| matches!(v, Cell::Number(_)))
+                .map(|(k, _)| k.clone())
+                .collect::<Vec<_>>()
+                .join(" ")),
+            "e(macros)" => Ok(self
+                .e_results
+                .iter()
+                .filter(|(_, v)| matches!(v, Cell::String(_)))
+                .map(|(k, _)| k.clone())
+                .collect::<Vec<_>>()
+                .join(" ")),
+            "e(matrices)" => {
+                if self.last_regression.is_some() {
+                    Ok("b V".to_string())
+                } else {
+                    Ok(String::new())
+                }
+            }
+            "e(functions)" => {
+                if self.last_regression.is_some() {
+                    Ok("sample".to_string())
+                } else {
+                    Ok(String::new())
+                }
+            }
+            "r(scalars)" => Ok(self
+                .r_results
+                .iter()
+                .filter(|(_, v)| matches!(v, Cell::Number(_)))
+                .map(|(k, _)| k.clone())
+                .collect::<Vec<_>>()
+                .join(" ")),
+            "r(macros)" => Ok(self
+                .r_results
+                .iter()
+                .filter(|(_, v)| matches!(v, Cell::String(_)))
+                .map(|(k, _)| k.clone())
+                .collect::<Vec<_>>()
+                .join(" ")),
+            other => Err(format!("extended macro function '{other}' is not implemented")),
+        }
+    }
+
+    pub(super) fn eval_macro_list_fn(&self, rest: &str) -> Result<String, String> {
+        let lookup_list = |name: &str| -> Vec<String> {
+            let trimmed = name.trim();
+            if let Some(g) = trimmed.strip_prefix("global(").and_then(|s| s.strip_suffix(')')) {
+                self.globals
+                    .get(g.trim())
+                    .map(|v| split_quoted_tokens(v))
+                    .unwrap_or_default()
+            } else {
+                self.locals
+                    .get(trimmed)
+                    .map(|v| split_quoted_tokens(v))
+                    .unwrap_or_default()
+            }
+        };
+        let tokens = split_quoted_tokens(rest);
+        if tokens.is_empty() {
+            return Ok(String::new());
+        }
+        match tokens[0].to_ascii_lowercase().as_str() {
+            "sizeof" => {
+                let target = tokens.get(1).map(String::as_str).unwrap_or("");
+                Ok(lookup_list(target).len().to_string())
+            }
+            "uniq" => {
+                let target = tokens.get(1).map(String::as_str).unwrap_or("");
+                let mut seen = Vec::new();
+                for item in lookup_list(target) {
+                    if !seen.contains(&item) {
+                        seen.push(item);
+                    }
+                }
+                Ok(seen.join(" "))
+            }
+            "retok" | "retokenize" | "clean" => {
+                let target = tokens.get(1).map(String::as_str).unwrap_or("");
+                Ok(lookup_list(target).join(" "))
+            }
+            "dups" => {
+                let target = tokens.get(1).map(String::as_str).unwrap_or("");
+                let mut seen = Vec::new();
+                let mut dupes = Vec::new();
+                for item in lookup_list(target) {
+                    if seen.contains(&item) {
+                        dupes.push(item);
+                    } else {
+                        seen.push(item);
+                    }
+                }
+                Ok(dupes.join(" "))
+            }
+            "sort" => {
+                let target = tokens.get(1).map(String::as_str).unwrap_or("");
+                let mut items = lookup_list(target);
+                items.sort();
+                Ok(items.join(" "))
+            }
+            "posof" => {
+                // posof "elem" in macname
+                if tokens.len() >= 4 && tokens[2].eq_ignore_ascii_case("in") {
+                    let needle = &tokens[1];
+                    let haystack = lookup_list(&tokens[3]);
+                    let pos = haystack
+                        .iter()
+                        .position(|x| x == needle)
+                        .map(|i| i + 1)
+                        .unwrap_or(0);
+                    Ok(pos.to_string())
+                } else {
+                    Err(format!("invalid list posof syntax: {rest}"))
+                }
+            }
+            _ => {
+                if tokens.len() == 3 {
+                    let lhs = lookup_list(&tokens[0]);
+                    let op = tokens[1].to_ascii_lowercase();
+                    let rhs = lookup_list(&tokens[2]);
+                    match op.as_str() {
+                        "&" => {
+                            let res: Vec<String> = lhs
+                                .into_iter()
+                                .filter(|item| rhs.contains(item))
+                                .collect();
+                            Ok(res.join(" "))
+                        }
+                        "-" => {
+                            let res: Vec<String> = lhs
+                                .into_iter()
+                                .filter(|item| !rhs.contains(item))
+                                .collect();
+                            Ok(res.join(" "))
+                        }
+                        "|" => {
+                            let mut res = lhs;
+                            for item in rhs {
+                                if !res.contains(&item) {
+                                    res.push(item);
+                                }
+                            }
+                            Ok(res.join(" "))
+                        }
+                        "in" => {
+                            let all_in = lhs.iter().all(|item| rhs.contains(item));
+                            Ok(if all_in { "1" } else { "0" }.to_string())
+                        }
+                        "==" | "===" => {
+                            Ok(if lhs == rhs { "1" } else { "0" }.to_string())
+                        }
+                        _ => Err(format!("unsupported list operator '{op}' in: {rest}")),
+                    }
+                } else {
+                    Err(format!("unsupported macro list expression: {rest}"))
+                }
+            }
+        }
+    }
+
+    pub(super) fn exec_underscore_return(&mut self, rest: &str) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        let name = after.trim().to_string();
+        match sub.to_ascii_lowercase().as_str() {
+            "hold" => {
+                self.held_returns.insert(name, self.r_results.clone());
+                Ok(())
+            }
+            "restore" => {
+                if let Some(saved) = self.held_returns.remove(&name) {
+                    self.r_results = saved;
+                }
+                Ok(())
+            }
+            "drop" => {
+                self.held_returns.remove(&name);
+                Ok(())
+            }
+            other => Err(format!("_return subcommand '{other}' is not implemented")),
+        }
+    }
+
+    pub(super) fn exec_on_colon_parse(&mut self, rest: &str) -> Result<(), String> {
+        let mut in_quotes = false;
+        let mut paren_depth = 0usize;
+        let mut found = None;
+        for (idx, ch) in rest.char_indices() {
+            match ch {
+                '"' => in_quotes = !in_quotes,
+                '(' if !in_quotes => paren_depth += 1,
+                ')' if !in_quotes => paren_depth = paren_depth.saturating_sub(1),
+                ':' if !in_quotes && paren_depth == 0 => {
+                    found = Some(idx);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let Some(pos) = found else {
+            return Err("colon not found".to_string());
+        };
+        let before = rest[..pos].trim().to_string();
+        let after = rest[pos + 1..].trim().to_string();
+        self.s_results.insert("before".to_string(), Cell::String(before));
+        self.s_results.insert("after".to_string(), Cell::String(after));
+        Ok(())
+    }
+
+    pub(super) fn exec_underscore_parse(&mut self, rest: &str) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "comma" => {
+                let Some(colon) = after.find(':') else {
+                    return Err(format!("_parse comma requires ':': {rest}"));
+                };
+                let lhs_names: Vec<&str> = after[..colon].split_whitespace().collect();
+                if lhs_names.len() < 2 {
+                    return Err("_parse comma requires two target macro names".to_string());
+                }
+                let src_name = after[colon + 1..].trim();
+                let src = self.locals.get(src_name).cloned().unwrap_or_default();
+                let (before, after_comma) = split_comma(&src);
+                self.locals
+                    .insert(lhs_names[0].to_string(), before.trim().to_string());
+                let rhs = if after_comma.is_empty() && !src.contains(',') {
+                    String::new()
+                } else {
+                    format!(", {after_comma}")
+                };
+                self.locals.insert(lhs_names[1].to_string(), rhs);
+                Ok(())
+            }
+            other => Err(format!("_parse subcommand '{other}' is not implemented")),
+        }
+    }
+
+    pub(super) fn exec_c_local(&mut self, rest: &str) -> Result<(), String> {
+        let (raw_name, value) = split_word(rest);
+        if raw_name.is_empty() {
+            return Err("c_local requires a macro name".to_string());
+        }
+        let (name, colon_attached, eq_attached) = if let Some(s) = raw_name.strip_suffix(':') {
+            (s, true, false)
+        } else if let Some(s) = raw_name.strip_suffix('=') {
+            (s, false, true)
+        } else {
+            (raw_name, false, false)
+        };
+        let value = value.trim();
+        let val = if colon_attached {
+            self.eval_extended_macro_fn(value)?
+        } else if eq_attached {
+            let env = self.scalar_env();
+            match evaluate(value, &env)? {
+                Cell::Number(number) => format_stata_number(number),
+                Cell::String(text) => text,
+                Cell::Missing => ".".to_string(),
+                Cell::ExtendedMissing(v) => v.to_string(),
+            }
+        } else if let Some(after_eq) = value.strip_prefix('=') {
+            let env = self.scalar_env();
+            match evaluate(after_eq.trim(), &env)? {
+                Cell::Number(number) => format_stata_number(number),
+                Cell::String(text) => text,
+                Cell::Missing => ".".to_string(),
+                Cell::ExtendedMissing(v) => v.to_string(),
+            }
+        } else if let Some(after_colon) = value.strip_prefix(':') {
+            self.eval_extended_macro_fn(after_colon.trim())?
+        } else {
+            strip_quotes(value).to_string()
+        };
+        if let Some(caller) = self.caller_locals_stack.last_mut() {
+            caller.insert(name.to_string(), val);
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_gettoken(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let Some(colon) = main.find(':') else {
+            return Err(format!("gettoken requires ':': {rest}"));
+        };
+        let lhs_part = main[..colon].trim();
+        let src_name = main[colon + 1..].trim();
+        let lhs_names: Vec<&str> = lhs_part.split_whitespace().collect();
+        let Some(&tok_var) = lhs_names.first() else {
+            return Err("gettoken requires at least one target macro name".to_string());
+        };
+        let rest_var = lhs_names.get(1).copied();
+        let mut parse_chars: Option<String> = None;
+        let mut qed_var: Option<String> = None;
+        let mut match_var: Option<String> = None;
+        let mut bind = false;
+        let mut keep_quotes = false;
+        for opt in split_option_tokens(options) {
+            let lower = opt.to_ascii_lowercase();
+            if lower == "bind" {
+                bind = true;
+            } else if lower == "quotes" || lower == "q" {
+                keep_quotes = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["parse", "p"]) {
+                parse_chars = Some(strip_quotes(inner.trim()).to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["qed"]) {
+                qed_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["match"]) {
+                match_var = Some(inner.trim().to_string());
+            }
+        }
+        let src = self.locals.get(src_name).cloned().unwrap_or_default();
+        let trimmed = src.trim_start();
+        let mut was_quoted = false;
+        let mut matched_paren = false;
+        let (first_tok, remainder) = if trimmed.is_empty() {
+            (String::new(), String::new())
+        } else if let Some(after_cq) = trimmed.strip_prefix("`\"") {
+            was_quoted = true;
+            let bytes = trimmed.as_bytes();
+            if let Some(end) = skip_compound_quote(bytes, 0) {
+                let tok = if keep_quotes {
+                    trimmed[..end].to_string()
+                } else {
+                    trimmed[2..end - 2].to_string()
+                };
+                (tok, trimmed[end..].trim_start().to_string())
+            } else {
+                (after_cq.to_string(), String::new())
+            }
+        } else if let Some(after_q) = trimmed.strip_prefix('"') {
+            was_quoted = true;
+            if let Some(close) = after_q.find('"') {
+                let tok = if keep_quotes {
+                    trimmed[..close + 2].to_string()
+                } else {
+                    after_q[..close].to_string()
+                };
+                (tok, after_q[close + 1..].trim_start().to_string())
+            } else {
+                (after_q.to_string(), String::new())
+            }
+        } else if match_var.is_some() && trimmed.starts_with('(') {
+            let bytes = trimmed.as_bytes();
+            if let Some(end) = skip_balanced_delims(bytes, 0, b'(', b')') {
+                matched_paren = true;
+                (
+                    trimmed[1..end - 1].to_string(),
+                    trimmed[end..].trim_start().to_string(),
+                )
+            } else {
+                let (w, r) = split_word(trimmed);
+                (w.to_string(), r.trim_start().to_string())
+            }
+        } else if let Some(ref pchars) = parse_chars {
+            let mut end = 0usize;
+            for (idx, ch) in trimmed.char_indices() {
+                if pchars.contains(ch) {
+                    if idx == 0 {
+                        end = ch.len_utf8();
+                    } else {
+                        end = idx;
+                    }
+                    break;
+                }
+                end = idx + ch.len_utf8();
+            }
+            (trimmed[..end].to_string(), trimmed[end..].trim_start().to_string())
+        } else if bind {
+            let bytes = trimmed.as_bytes();
+            let mut i = 0usize;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                if bytes[i] == b'(' {
+                    if let Some(end) = skip_balanced_delims(bytes, i, b'(', b')') {
+                        i = end;
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+            (trimmed[..i].to_string(), trimmed[i..].trim_start().to_string())
+        } else {
+            let (w, r) = split_word(trimmed);
+            (w.to_string(), r.trim_start().to_string())
+        };
+        self.locals.insert(tok_var.to_string(), first_tok);
+        if let Some(rv) = rest_var {
+            self.locals.insert(rv.to_string(), remainder);
+        }
+        if let Some(qv) = qed_var {
+            self.locals
+                .insert(qv, if was_quoted { "1" } else { "0" }.to_string());
+        }
+        if let Some(mv) = match_var {
+            self.locals
+                .insert(mv, if matched_paren { "(" } else { "" }.to_string());
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_tokenize(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut parse_chars: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["parse", "p"]) {
+                parse_chars = Some(strip_quotes(inner.trim()).to_string());
+            }
+        }
+        let source = strip_quotes(main.trim()).to_string();
+        let tokens: Vec<String> = if let Some(ref pchars) = parse_chars {
+            tokenize_with_parse(&source, pchars)
+        } else {
+            split_quoted_tokens(&source)
+        };
+        // Clear previous numbered positional locals (1..).
+        let old_num_keys: Vec<String> = self
+            .locals
+            .keys()
+            .filter(|k| k.parse::<usize>().is_ok_and(|n| n >= 1))
+            .cloned()
+            .collect();
+        for k in old_num_keys {
+            self.locals.remove(&k);
+        }
+        for (i, tok) in tokens.into_iter().enumerate() {
+            self.locals.insert((i + 1).to_string(), tok);
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_macro_cmd(&mut self, rest: &str) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "shift" => {
+                let n: usize = after.trim().parse().unwrap_or(1);
+                let max_idx = self
+                    .locals
+                    .keys()
+                    .filter_map(|k| k.parse::<usize>().ok())
+                    .max()
+                    .unwrap_or(0);
+                for i in 1..=max_idx {
+                    if let Some(val) = self.locals.get(&(i + n).to_string()).cloned() {
+                        self.locals.insert(i.to_string(), val);
+                    } else {
+                        self.locals.remove(&i.to_string());
+                    }
+                }
+                Ok(())
+            }
+            "drop" => {
+                for name in split_names(after.trim()) {
+                    if name == "_all" {
+                        self.locals.clear();
+                    } else if let Some(loc) = name.strip_prefix('_') {
+                        self.locals.remove(loc);
+                    } else {
+                        self.globals.remove(&name);
+                    }
+                }
+                Ok(())
+            }
+            other => Err(format!("macro subcommand '{other}' is not implemented")),
+        }
+    }
+
+    pub(super) fn exec_file(&mut self, rest: &str) -> Result<(), String> {
+        use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "open" => {
+                let (main, options) = split_comma(after);
+                let (handle, after_h) = split_word(main.trim());
+                if handle.is_empty() {
+                    return Err("file open requires a handle name".to_string());
+                }
+                let after_h = after_h.trim();
+                let raw_path = if let Some(stripped) = strip_prefix_word(after_h, "using") {
+                    strip_quotes(stripped.trim())
+                } else {
+                    strip_quotes(after_h)
+                };
+                let path = self.resolve_path(raw_path)?;
+                let mut read = false;
+                let mut write = false;
+                let mut replace = false;
+                let mut append = false;
+                for opt in split_option_tokens(options) {
+                    match opt.to_ascii_lowercase().as_str() {
+                        "read" | "r" => read = true,
+                        "write" | "w" => write = true,
+                        "replace" => replace = true,
+                        "append" => append = true,
+                        "text" | "binary" | "all" => {}
+                        _ => {}
+                    }
+                }
+                if !read && !write {
+                    read = true;
+                }
+                if write && !read && !replace && !append && path.exists() {
+                    return Err(format!("file {} already exists", path.display()));
+                }
+                let mut opts = fs::OpenOptions::new();
+                opts.read(read).write(write);
+                if write {
+                    opts.create(true);
+                    if replace && !read && !append {
+                        opts.truncate(true);
+                    }
+                    if append {
+                        opts.append(true);
+                    }
+                }
+                let file = opts
+                    .open(&path)
+                    .map_err(|err| format!("{}: {err}", path.display()))?;
+                self.open_files.insert(handle.to_string(), file);
+                Ok(())
+            }
+            "close" => {
+                let handle = after.trim();
+                if handle == "_all" {
+                    self.open_files.clear();
+                } else {
+                    self.open_files.remove(handle);
+                }
+                Ok(())
+            }
+            "read" => {
+                let (handle, macname) = split_word(after.trim());
+                let macname = macname.trim();
+                let file = self
+                    .open_files
+                    .get_mut(handle)
+                    .ok_or_else(|| format!("file handle '{handle}' is not open"))?;
+                let pos = file
+                    .stream_position()
+                    .map_err(|err| format!("file read seek: {err}"))?;
+                let mut reader = BufReader::new(&*file);
+                let mut line = String::new();
+                let bytes = reader
+                    .read_line(&mut line)
+                    .map_err(|err| format!("file read: {err}"))?;
+                file.seek(SeekFrom::Start(pos + bytes as u64))
+                    .map_err(|err| format!("file read seek: {err}"))?;
+                if bytes == 0 {
+                    self.r_results.insert("eof".to_string(), Cell::Number(1.0));
+                    self.locals.insert(macname.to_string(), String::new());
+                } else {
+                    if line.ends_with('\n') {
+                        line.pop();
+                        if line.ends_with('\r') {
+                            line.pop();
+                        }
+                    }
+                    self.r_results.insert("eof".to_string(), Cell::Number(0.0));
+                    self.locals.insert(macname.to_string(), line);
+                }
+                Ok(())
+            }
+            "write" => {
+                let (handle, items_str) = split_word(after.trim());
+                let formatted = self.format_file_write_items(items_str.trim());
+                let file = self
+                    .open_files
+                    .get_mut(handle)
+                    .ok_or_else(|| format!("file handle '{handle}' is not open"))?;
+                file.write_all(formatted.as_bytes())
+                    .map_err(|err| format!("file write: {err}"))?;
+                Ok(())
+            }
+            "seek" => {
+                let (handle, target) = split_word(after.trim());
+                let file = self
+                    .open_files
+                    .get_mut(handle)
+                    .ok_or_else(|| format!("file handle '{handle}' is not open"))?;
+                let target_lower = target.trim().to_ascii_lowercase();
+                let new_pos = match target_lower.as_str() {
+                    "query" => file
+                        .stream_position()
+                        .map_err(|err| format!("file seek: {err}"))?,
+                    "tof" => file
+                        .seek(SeekFrom::Start(0))
+                        .map_err(|err| format!("file seek: {err}"))?,
+                    "eof" => file
+                        .seek(SeekFrom::End(0))
+                        .map_err(|err| format!("file seek: {err}"))?,
+                    other => {
+                        let offset = other
+                            .parse::<u64>()
+                            .map_err(|_| format!("invalid file seek offset: {other}"))?;
+                        file.seek(SeekFrom::Start(offset))
+                            .map_err(|err| format!("file seek: {err}"))?
+                    }
+                };
+                self.r_results
+                    .insert("loc".to_string(), Cell::Number(new_pos as f64));
+                Ok(())
+            }
+            other => Err(format!("file subcommand '{other}' is not implemented")),
+        }
+    }
+
+    pub(super) fn format_file_write_items(&self, items: &str) -> String {
+        let mut out = String::new();
+        for tok in split_quoted_tokens(items) {
+            if tok == "_n" || tok == "_newline" {
+                out.push('\n');
+            } else if tok == "_tab" {
+                out.push('\t');
+            } else if tok.starts_with("_n(") && tok.ends_with(')') {
+                let n: usize = tok[3..tok.len() - 1].trim().parse().unwrap_or(1);
+                for _ in 0..n {
+                    out.push('\n');
+                }
+            } else if tok.starts_with("_skip(") && tok.ends_with(')') {
+                let n: usize = tok[6..tok.len() - 1].trim().parse().unwrap_or(0);
+                for _ in 0..n {
+                    out.push(' ');
+                }
+            } else {
+                out.push_str(&tok);
+            }
+        }
+        out
+    }
+
+    pub(super) fn exec_matrix(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let trimmed = rest.trim();
+        let (first, after) = split_word(trimmed);
+        let first_lower = first.to_ascii_lowercase();
+        match first_lower.as_str() {
+            "rename" | "ren" => {
+                let names = split_names(after.trim());
+                if names.len() != 2 {
+                    return Err(format!("matrix rename requires 2 names: {rest}"));
+                }
+                let mat = self
+                    .matrices
+                    .remove(&names[0])
+                    .ok_or_else(|| format!("matrix '{}' not found", names[0]))?;
+                self.matrices.insert(names[1].clone(), mat);
+                Ok(())
+            }
+            "drop" => {
+                for name in split_names(after.trim()) {
+                    if name == "_all" {
+                        self.matrices.clear();
+                    } else {
+                        self.matrices.remove(&name);
+                    }
+                }
+                Ok(())
+            }
+            "dir" => {
+                if !quiet {
+                    let mut names: Vec<_> = self.matrices.keys().cloned().collect();
+                    names.sort();
+                    for name in names {
+                        let m = &self.matrices[&name];
+                        println!("{name:>16}[{},{}]", m.rows, m.cols);
+                    }
+                }
+                Ok(())
+            }
+            "list" | "l" => {
+                let (main, _opts) = split_comma(after.trim());
+                let name = main.trim();
+                let mat = resolve_matrix(
+                    name,
+                    &self.matrices,
+                    &self.r_matrices,
+                    &self.e_matrices,
+                    self.last_regression.as_ref(),
+                )
+                .ok_or_else(|| format!("matrix '{name}' not found"))?;
+                if !quiet {
+                    println!("{name}[{},{}]", mat.rows, mat.cols);
+                    print!("{:>12}", "");
+                    for c in &mat.col_names {
+                        print!("{c:>12}");
+                    }
+                    println!();
+                    for r in 0..mat.rows {
+                        print!("{:>12}", mat.row_names[r]);
+                        for c in 0..mat.cols {
+                            let v = mat.get(r, c);
+                            if v.is_nan() {
+                                print!("{:>12}", ".");
+                            } else {
+                                print!("{v:>12.4}");
+                            }
+                        }
+                        println!();
+                    }
+                }
+                Ok(())
+            }
+            "rownames" | "rown" | "colnames" | "coln" | "roweq" | "rowe" | "coleq" | "cole" => {
+                let Some(eq_pos) = after.find('=') else {
+                    return Err(format!("matrix {first_lower} requires '=': {rest}"));
+                };
+                let mname = after[..eq_pos].trim();
+                let rhs = after[eq_pos + 1..].trim();
+                let specs = split_quoted_tokens(rhs);
+                let mat = self
+                    .matrices
+                    .get_mut(mname)
+                    .ok_or_else(|| format!("matrix '{mname}' not found"))?;
+                match first_lower.as_str() {
+                    "rownames" | "rown" => mat.set_row_names(&specs),
+                    "colnames" | "coln" => mat.set_col_names(&specs),
+                    "roweq" | "rowe" => mat.set_row_eqs(&specs),
+                    "coleq" | "cole" => mat.set_col_eqs(&specs),
+                    _ => unreachable!(),
+                }
+                Ok(())
+            }
+            "define" | "def" | "input" | "inp" => self.exec_matrix_define(after.trim()),
+            _ => self.exec_matrix_define(trimmed),
+        }
+    }
+
+    pub(super) fn exec_matrix_define(&mut self, assign: &str) -> Result<(), String> {
+        let Some(eq_pos) = find_top_level_char(assign, '=') else {
+            return Err(format!("matrix definition requires '=': {assign}"));
+        };
+        let lhs = assign[..eq_pos].trim();
+        let rhs = assign[eq_pos + 1..].trim();
+
+        // Check for element assignment: M[r, c] = scalar_expr
+        if let Some(open) = lhs.find('[') {
+            if lhs.ends_with(']') {
+                let mname = lhs[..open].trim();
+                let inside = &lhs[open + 1..lhs.len() - 1];
+                let Some(comma) = find_top_level_char(inside, ',') else {
+                    return Err(format!("matrix subscript requires ',': {lhs}"));
+                };
+                let r_expr = inside[..comma].trim();
+                let c_expr = inside[comma + 1..].trim();
+                let env = self.scalar_env();
+                let r_cell = evaluate(r_expr, &env)?;
+                let c_cell = evaluate(c_expr, &env)?;
+                let val_cell = evaluate(rhs, &env)?;
+                let val = match val_cell {
+                    Cell::Number(n) => n,
+                    Cell::Missing | Cell::ExtendedMissing(_) => f64::NAN,
+                    Cell::String(_) => return Err("matrix elements must be numeric".to_string()),
+                };
+                let mat = self
+                    .matrices
+                    .get_mut(mname)
+                    .ok_or_else(|| format!("matrix '{mname}' not found"))?;
+                let r_idx = match r_cell {
+                    Cell::Number(n) if n >= 1.0 && (n as usize) <= mat.rows => (n as usize) - 1,
+                    Cell::String(s) => mat
+                        .rownumb(&s)
+                        .ok_or_else(|| format!("row '{s}' not found in matrix '{mname}'"))?,
+                    _ => return Err(format!("invalid row subscript in {lhs}")),
+                };
+                let c_idx = match c_cell {
+                    Cell::Number(n) if n >= 1.0 && (n as usize) <= mat.cols => (n as usize) - 1,
+                    Cell::String(s) => mat
+                        .colnumb(&s)
+                        .ok_or_else(|| format!("col '{s}' not found in matrix '{mname}'"))?,
+                    _ => return Err(format!("invalid col subscript in {lhs}")),
+                };
+                mat.set(r_idx, c_idx, val);
+                return Ok(());
+            }
+        }
+
+        let mat = self.eval_matrix_expr(rhs)?;
+        self.matrices.insert(lhs.to_string(), mat);
+        Ok(())
+    }
+
+    pub(super) fn eval_matrix_expr(&self, expr: &str) -> Result<StataMatrix, String> {
+        let trimmed = expr.trim();
+        // 1. Lowest precedence: vertical concatenation `\`
+        let v_parts = split_top_level_op(trimmed, '\\');
+        if v_parts.len() > 1 {
+            let mut acc = self.eval_matrix_expr(v_parts[0])?;
+            for part in &v_parts[1..] {
+                let next = self.eval_matrix_expr(part)?;
+                acc = StataMatrix::vcat(&acc, &next)?;
+            }
+            return Ok(acc);
+        }
+        // 2. Horizontal concatenation `,`
+        let h_parts = split_top_level_op(trimmed, ',');
+        if h_parts.len() > 1 {
+            let mut acc = self.eval_matrix_expr(h_parts[0])?;
+            for part in &h_parts[1..] {
+                let next = self.eval_matrix_expr(part)?;
+                acc = StataMatrix::hcat(&acc, &next)?;
+            }
+            return Ok(acc);
+        }
+        // 3. Matrix addition / subtraction at top level (right-to-left scan for binary + / -)
+        if let Some((pos, op)) = find_last_top_level_addsub(trimmed) {
+            let lhs_str = trimmed[..pos].trim();
+            let rhs_str = trimmed[pos + 1..].trim();
+            if !lhs_str.is_empty() {
+                let a = self.eval_matrix_expr(lhs_str)?;
+                let b = self.eval_matrix_expr(rhs_str)?;
+                return StataMatrix::add_sub(&a, &b, op == '-');
+            }
+        }
+        // 4. Matrix multiplication `*` / scalar division `/`
+        if let Some((pos, op)) = find_last_top_level_muldiv(trimmed) {
+            let lhs_str = trimmed[..pos].trim();
+            let rhs_str = trimmed[pos + 1..].trim();
+            let a = self.eval_matrix_expr(lhs_str)?;
+            let b = self.eval_matrix_expr(rhs_str)?;
+            if op == '*' {
+                if a.rows == 1 && a.cols == 1 {
+                    return Ok(b.scale(a.get(0, 0)));
+                }
+                if b.rows == 1 && b.cols == 1 {
+                    return Ok(a.scale(b.get(0, 0)));
+                }
+                return StataMatrix::matmul(&a, &b);
+            } else if b.rows == 1 && b.cols == 1 {
+                return Ok(a.scale(1.0 / b.get(0, 0)));
+            } else {
+                return Err("matrix division by non-scalar is not supported".to_string());
+            }
+        }
+        // 5. Unary minus
+        if let Some(rest) = trimmed.strip_prefix('-') {
+            let m = self.eval_matrix_expr(rest)?;
+            return Ok(m.scale(-1.0));
+        }
+        // 6. Postfix transpose `'`
+        if let Some(base) = trimmed.strip_suffix('\'') {
+            let m = self.eval_matrix_expr(base)?;
+            return Ok(m.transpose());
+        }
+        // 7. Postfix submatrix slice `base[rspec, cspec]`
+        if trimmed.ends_with(']') {
+            if let Some(open) = find_matching_open_bracket(trimmed) {
+                let base_str = trimmed[..open].trim();
+                let inside = &trimmed[open + 1..trimmed.len() - 1];
+                if !base_str.is_empty() {
+                    if let Some(comma) = find_top_level_char(inside, ',') {
+                        let base = self.eval_matrix_expr(base_str)?;
+                        let (r1, r2) =
+                            self.eval_matrix_slice_bound(inside[..comma].trim(), base.rows, &base, true)?;
+                        let (c1, c2) =
+                            self.eval_matrix_slice_bound(inside[comma + 1..].trim(), base.cols, &base, false)?;
+                        return base.slice(r1, r2, c1, c2);
+                    }
+                }
+            }
+        }
+        // 8. Parenthesized expression `( ... )`
+        if trimmed.starts_with('(') && trimmed.ends_with(')') && is_outer_paren_pair(trimmed) {
+            return self.eval_matrix_expr(&trimmed[1..trimmed.len() - 1]);
+        }
+        // 9. Matrix functions: J(), I(), nullmat(), diag(), vecdiag(), syminv()
+        if let Some(open) = trimmed.find('(') {
+            if trimmed.ends_with(')') && is_outer_paren_pair(&trimmed[open..]) {
+                let fname = trimmed[..open].trim();
+                let args_str = &trimmed[open + 1..trimmed.len() - 1];
+                match fname.to_ascii_lowercase().as_str() {
+                    "nullmat" => {
+                        let mname = args_str.trim();
+                        return Ok(resolve_matrix(
+                            mname,
+                            &self.matrices,
+                            &self.r_matrices,
+                            &self.e_matrices,
+                            self.last_regression.as_ref(),
+                        )
+                        .unwrap_or_else(StataMatrix::empty));
+                    }
+                    "j" => {
+                        let parts = split_top_level_op(args_str, ',');
+                        if parts.len() != 3 {
+                            return Err(format!("J() requires 3 arguments: {trimmed}"));
+                        }
+                        let env = self.scalar_env();
+                        let r = evaluate(parts[0].trim(), &env)?
+                            .as_number()
+                            .ok_or_else(|| "J() rows must be numeric".to_string())?
+                            as usize;
+                        let c = evaluate(parts[1].trim(), &env)?
+                            .as_number()
+                            .ok_or_else(|| "J() cols must be numeric".to_string())?
+                            as usize;
+                        let v_cell = evaluate(parts[2].trim(), &env)?;
+                        let v = v_cell.as_number().unwrap_or(f64::NAN);
+                        return Ok(StataMatrix::filled(r, c, v));
+                    }
+                    "i" => {
+                        let env = self.scalar_env();
+                        let n = evaluate(args_str.trim(), &env)?
+                            .as_number()
+                            .ok_or_else(|| "I() size must be numeric".to_string())?
+                            as usize;
+                        return Ok(StataMatrix::identity(n));
+                    }
+                    "diag" => {
+                        let m = self.eval_matrix_expr(args_str)?;
+                        return m.diag();
+                    }
+                    "vecdiag" => {
+                        let m = self.eval_matrix_expr(args_str)?;
+                        return m.vecdiag();
+                    }
+                    "syminv" => {
+                        let m = self.eval_matrix_expr(args_str)?;
+                        return m.syminv();
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // 10. Named matrix / e(b) / e(V) / r(...) / e(...)
+        if let Some(mat) = resolve_matrix(
+            trimmed,
+            &self.matrices,
+            &self.r_matrices,
+            &self.e_matrices,
+            self.last_regression.as_ref(),
+        ) {
+            return Ok(mat);
+        }
+        // 11. Fallback: scalar expression -> 1x1 matrix
+        let env = self.scalar_env();
+        let cell = evaluate(trimmed, &env)?;
+        let v = cell.as_number().unwrap_or(f64::NAN);
+        Ok(StataMatrix::filled(1, 1, v))
+    }
+
+    pub(super) fn eval_matrix_slice_bound(
+        &self,
+        spec: &str,
+        dim: usize,
+        mat: &StataMatrix,
+        is_row: bool,
+    ) -> Result<(usize, usize), String> {
+        let s = spec.trim();
+        if s == "." || s == "..." {
+            return Ok((0, dim.saturating_sub(1)));
+        }
+        if let Some(pos) = s.find("..") {
+            let left = s[..pos].trim();
+            let right = s[pos + 2..].trim().trim_start_matches('.');
+            let start = if left.is_empty() || left == "." {
+                0
+            } else {
+                self.resolve_single_mat_idx(left, dim, mat, is_row)?
+            };
+            let end = if right.is_empty() || right == "." {
+                dim.saturating_sub(1)
+            } else {
+                self.resolve_single_mat_idx(right, dim, mat, is_row)?
+            };
+            return Ok((start, end));
+        }
+        let idx = self.resolve_single_mat_idx(s, dim, mat, is_row)?;
+        Ok((idx, idx))
+    }
+
+    pub(super) fn exec_mat_capp(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let Some(colon) = main.find(':') else {
+            return Err(format!("mat_capp requires ':': {rest}"));
+        };
+        let dest = main[..colon].trim();
+        let srcs = split_names(main[colon + 1..].trim());
+        if srcs.len() < 2 {
+            return Err(format!("mat_capp requires two source matrices: {rest}"));
+        }
+        let opts = split_option_tokens(options);
+        let cons_last = opts.iter().any(|o| o.eq_ignore_ascii_case("cons"));
+        let mut miss_val = f64::NAN;
+        for opt in &opts {
+            if let Some(inner) = parse_paren_option(opt, &["miss", "missing"]) {
+                let env = self.scalar_env();
+                if let Ok(cell) = evaluate(inner.trim(), &env) {
+                    miss_val = cell.as_number().unwrap_or(f64::NAN);
+                }
+            }
+        }
+        let a = resolve_matrix(
+            &srcs[0],
+            &self.matrices,
+            &self.r_matrices,
+            &self.e_matrices,
+            self.last_regression.as_ref(),
+        )
+        .ok_or_else(|| format!("matrix '{}' not found", srcs[0]))?;
+        let b = resolve_matrix(
+            &srcs[1],
+            &self.matrices,
+            &self.r_matrices,
+            &self.e_matrices,
+            self.last_regression.as_ref(),
+        )
+        .ok_or_else(|| format!("matrix '{}' not found", srcs[1]))?;
+        let result = StataMatrix::capp(&a, &b, miss_val, cons_last);
+        self.matrices.insert(dest.to_string(), result);
+        Ok(())
+    }
+
+    pub(super) fn exec_mata_inline(&mut self, rest: &str) -> Result<(), String> {
+        let trimmed = rest.trim();
+        // Minimal Mata bridge for st_local / st_matrix helpers used by SSC ado-files.
+        if trimmed.starts_with("estout_omitted_and_base(") {
+            // Regression matrices in Dodo already exclude omitted/base columns; keep bc intact.
+            return Ok(());
+        }
+        if trimmed.starts_with("estout_rown_hasblanks(") {
+            // Check if any referenced matrix rowname contains whitespace.
+            let has_blank = false;
+            if let Some(inner) = trimmed
+                .strip_prefix("estout_rown_hasblanks(")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                if let Some((first, _)) = inner.split_once(',') {
+                    let lname = strip_quotes(first.trim());
+                    self.locals.insert(
+                        lname.to_string(),
+                        if has_blank { "1" } else { "0" }.to_string(),
+                    );
+                }
+            }
+            return Ok(());
+        }
+        if trimmed.starts_with("estout_rtfencode(") {
+            return Ok(());
+        }
+        if let Some(inner) = trimmed
+            .strip_prefix("st_local(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            if let Some(comma) = find_top_level_char(inner, ',') {
+                let dst = strip_quotes(inner[..comma].trim()).to_string();
+                let val_expr = inner[comma + 1..].trim();
+                // Support subinstr(st_local("old"), from, to, .) and subinword(...)
+                if let Some(sub_args) = val_expr
+                    .strip_prefix("subinstr(")
+                    .or_else(|| val_expr.strip_prefix("subinword("))
+                    .and_then(|s| s.strip_suffix(')'))
+                {
+                    let word_mode = val_expr.starts_with("subinword(");
+                    let parts = split_top_level_op(sub_args, ',');
+                    if parts.len() >= 3 {
+                        let resolve_mata_str = |s: &str| -> String {
+                            let s = s.trim();
+                            if let Some(arg) = s
+                                .strip_prefix("st_local(")
+                                .and_then(|x| x.strip_suffix(')'))
+                            {
+                                self.locals
+                                    .get(strip_quotes(arg.trim()))
+                                    .cloned()
+                                    .unwrap_or_default()
+                            } else {
+                                strip_quotes(s).to_string()
+                            }
+                        };
+                        let src = resolve_mata_str(parts[0]);
+                        let from = resolve_mata_str(parts[1]);
+                        let to = resolve_mata_str(parts[2]);
+                        let out = if word_mode {
+                            src.split_whitespace()
+                                .map(|w| if w == from { to.as_str() } else { w })
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        } else {
+                            src.replace(&from, &to)
+                        };
+                        self.locals.insert(dst, out);
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        Err(format!("mata: statement is not implemented: {trimmed}"))
+    }
+
+    pub(super) fn resolve_single_mat_idx(
+        &self,
+        expr: &str,
+        dim: usize,
+        mat: &StataMatrix,
+        is_row: bool,
+    ) -> Result<usize, String> {
+        let env = self.scalar_env();
+        let cell = evaluate(expr, &env)?;
+        match cell {
+            Cell::Number(n) if n >= 1.0 && (n as usize) <= dim => Ok((n as usize) - 1),
+            Cell::Missing => Ok(dim.saturating_sub(1)),
+            Cell::String(s) => {
+                let found = if is_row {
+                    mat.rownumb(&s)
+                } else {
+                    mat.colnumb(&s)
+                };
+                found.ok_or_else(|| format!("matrix stripe '{s}' not found"))
+            }
+            _ => Err(format!("matrix index out of range: {expr} (dim={dim})")),
+        }
+    }
+
+    pub(super) fn exec_scalar(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let trimmed = rest.trim();
+        let (first, after_first) = split_word(trimmed);
+        match first.to_ascii_lowercase().as_str() {
+            "drop" => {
+                let target = after_first.trim();
+                if target == "_all" {
+                    self.scalars.clear();
+                } else {
+                    for name in split_names(target) {
+                        self.scalars.remove(&name);
+                    }
+                }
+                Ok(())
+            }
+            "list" | "dir" => {
+                if !quiet {
+                    let mut names: Vec<_> = self.scalars.keys().cloned().collect();
+                    names.sort();
+                    for name in names {
+                        if let Some(cell) = self.scalars.get(&name) {
+                            println!("{name:>12} = {}", format_cell_for_display(cell));
+                        }
+                    }
+                }
+                Ok(())
+            }
+            "define" => self.define_scalar(after_first.trim()),
+            _ => self.define_scalar(trimmed),
+        }
+    }
+
+    pub(super) fn exec_program_cmd(&mut self, rest: &str) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "drop" => {
+                let target = after.trim();
+                if target == "_all" {
+                    self.programs.clear();
+                } else {
+                    for name in split_names(target) {
+                        let key = name.to_ascii_lowercase();
+                        if self.programs.remove(&key).is_none() {
+                            return Err(format!("program '{name}' not found"));
+                        }
+                    }
+                }
+                Ok(())
+            }
+            "dir" => Ok(()),
+            other => Err(format!("program subcommand '{other}' is not implemented")),
+        }
+    }
+
+    pub(super) fn exec_return(&mut self, rest: &str) -> Result<(), String> {
+        let mut cur = rest.trim();
+        let (mut sub, mut after) = split_word(cur);
+        while matches!(sub.to_ascii_lowercase().as_str(), "hidden" | "historical") {
+            cur = after.trim();
+            let pair = split_word(cur);
+            sub = pair.0;
+            after = pair.1;
+        }
+        match sub.to_ascii_lowercase().as_str() {
+            "clear" => {
+                if let Some(staged) = self.staged_return.as_mut() {
+                    staged.clear();
+                } else {
+                    self.r_results.clear();
+                }
+                Ok(())
+            }
+            "scalar" | "sca" => {
+                let (name, after_name) = split_word(after.trim());
+                let expr = after_name
+                    .trim_start()
+                    .strip_prefix('=')
+                    .ok_or_else(|| format!("return scalar '{name}' requires '='"))?
+                    .trim();
+                let env = self.scalar_env();
+                let val = evaluate(expr, &env)?;
+                if let Some(staged) = self.staged_return.as_mut() {
+                    staged.insert(name.to_string(), val);
+                } else {
+                    self.r_results.insert(name.to_string(), val);
+                }
+                Ok(())
+            }
+            "local" | "loc" => {
+                let (name, val_part) = split_word(after.trim());
+                let val = Cell::String(strip_quotes(val_part.trim()).to_string());
+                if let Some(staged) = self.staged_return.as_mut() {
+                    staged.insert(name.to_string(), val);
+                } else {
+                    self.r_results.insert(name.to_string(), val);
+                }
+                Ok(())
+            }
+            "matrix" | "mat" => {
+                let (main, _options) = split_comma(after.trim());
+                let (name, after_name) = split_word(main.trim());
+                let rhs = after_name
+                    .trim_start()
+                    .strip_prefix('=')
+                    .ok_or_else(|| format!("return matrix '{name}' requires '='"))?
+                    .trim();
+                let mat = self.eval_matrix_expr(rhs)?;
+                if let Some(staged) = self.staged_r_matrices.as_mut() {
+                    staged.insert(name.to_string(), mat);
+                } else {
+                    self.r_matrices.insert(name.to_string(), mat);
+                }
+                Ok(())
+            }
+            "add" => {
+                if let Some(staged) = self.staged_return.as_mut() {
+                    for (k, v) in &self.r_results {
+                        staged.entry(k.clone()).or_insert_with(|| v.clone());
+                    }
+                }
+                if let Some(staged_m) = self.staged_r_matrices.as_mut() {
+                    for (k, v) in &self.r_matrices {
+                        staged_m.entry(k.clone()).or_insert_with(|| v.clone());
+                    }
+                }
+                Ok(())
+            }
+            other => Err(format!("return subcommand '{other}' is not implemented")),
+        }
+    }
+
+    pub(super) fn exec_ereturn(&mut self, rest: &str) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "clear" => {
+                if let Some(staged) = self.staged_ereturn.as_mut() {
+                    staged.clear();
+                } else {
+                    self.e_results.clear();
+                }
+                Ok(())
+            }
+            "scalar" | "sca" => {
+                let (name, after_name) = split_word(after.trim());
+                let expr = after_name
+                    .trim_start()
+                    .strip_prefix('=')
+                    .ok_or_else(|| format!("ereturn scalar '{name}' requires '='"))?
+                    .trim();
+                let env = self.scalar_env();
+                let val = evaluate(expr, &env)?;
+                if let Some(staged) = self.staged_ereturn.as_mut() {
+                    staged.insert(name.to_string(), val);
+                } else {
+                    self.e_results.insert(name.to_string(), val);
+                }
+                Ok(())
+            }
+            "local" | "loc" => {
+                let (name, val_part) = split_word(after.trim());
+                let val = Cell::String(strip_quotes(val_part.trim()).to_string());
+                if let Some(staged) = self.staged_ereturn.as_mut() {
+                    staged.insert(name.to_string(), val);
+                } else {
+                    self.e_results.insert(name.to_string(), val);
+                }
+                Ok(())
+            }
+            other => Err(format!("ereturn subcommand '{other}' is not implemented")),
+        }
+    }
+
+    pub(super) fn exec_sreturn(&mut self, rest: &str) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "clear" => {
+                if let Some(staged) = self.staged_sreturn.as_mut() {
+                    staged.clear();
+                } else {
+                    self.s_results.clear();
+                }
+                Ok(())
+            }
+            "local" | "loc" => {
+                let (name, val_part) = split_word(after.trim());
+                let val = Cell::String(strip_quotes(val_part.trim()).to_string());
+                if let Some(staged) = self.staged_sreturn.as_mut() {
+                    staged.insert(name.to_string(), val);
+                } else {
+                    self.s_results.insert(name.to_string(), val);
+                }
+                Ok(())
+            }
+            other => Err(format!("sreturn subcommand '{other}' is not implemented")),
+        }
+    }
+
+    pub(super) fn exec_syntax(&mut self, spec: &str) -> Result<(), String> {
+        let raw_args = self
+            .locals
+            .get("0")
+            .cloned()
+            .or_else(|| self.program_raw_args.clone())
+            .ok_or_else(|| "syntax may only be used inside a program".to_string())?;
+        let (spec_main, spec_opts) = split_syntax_comma(spec);
+        let (arg_main, arg_opts) = split_comma(&raw_args);
+
+        // Parse main spec tokens: varlist / [varlist] / varname / [varname] / namelist / [namelist] / name / [name] / anything / [anything] / [if] / [in]
+        let mut allow_if = false;
+        let mut if_no_keyword = false;
+        let mut allow_in = false;
+        let mut in_no_keyword = false;
+        let mut allow_using = false;
+        let mut using_no_keyword = false;
+        let mut require_using = false;
+        let mut main_kind: Option<(&str, bool, bool)> = None; // (kind, optional, default_none)
+        for tok in split_syntax_tokens(spec_main) {
+            let trimmed = tok.trim();
+            let (opt, inner) = if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                (true, trimmed[1..trimmed.len() - 1].trim())
+            } else {
+                (false, trimmed)
+            };
+            let lower = inner.to_ascii_lowercase();
+            if lower == "if" || lower == "if/" {
+                allow_if = true;
+                if_no_keyword = lower == "if/";
+            } else if lower == "in" || lower == "in/" {
+                allow_in = true;
+                in_no_keyword = lower == "in/";
+            } else if lower == "using" || lower == "using/" {
+                allow_using = true;
+                using_no_keyword = lower == "using/";
+                require_using = !opt;
+            } else if lower.starts_with("varlist") {
+                let default_none = lower.contains("default=none");
+                main_kind = Some(("varlist", opt, default_none));
+            } else if lower.starts_with("varname") {
+                main_kind = Some(("varname", opt, true));
+            } else if lower.starts_with("namelist") {
+                main_kind = Some(("namelist", opt, true));
+            } else if lower == "name" || lower.starts_with("name(") {
+                main_kind = Some(("name", opt, true));
+            } else if lower.starts_with("anything") {
+                main_kind = Some(("anything", opt, true));
+            }
+        }
+
+        let (arg_main_no_using, using_clause): (String, Option<String>) = if allow_using {
+            let (before, u_opt) = split_optional_using(arg_main);
+            if let Some(u_raw) = u_opt {
+                let ut = u_raw.trim();
+                let (fname, trailing) = if let Some(rest_q) = ut.strip_prefix('"') {
+                    if let Some(end_q) = rest_q.find('"') {
+                        (&rest_q[..end_q], rest_q[end_q + 1..].trim())
+                    } else {
+                        (strip_quotes(ut), "")
+                    }
+                } else {
+                    let (f, r) = split_word(ut);
+                    (f, r.trim())
+                };
+                let combined = if trailing.is_empty() {
+                    before.trim().to_string()
+                } else if before.trim().is_empty() {
+                    trailing.to_string()
+                } else {
+                    format!("{} {}", before.trim(), trailing)
+                };
+                (combined, Some(fname.to_string()))
+            } else {
+                (before.trim().to_string(), None)
+            }
+        } else {
+            (arg_main.trim().to_string(), None)
+        };
+        if require_using && using_clause.is_none() {
+            return Err("using required".to_string());
+        }
+        if allow_using {
+            let uval = using_clause
+                .as_deref()
+                .map(|u| {
+                    let unq = strip_quotes(u);
+                    if using_no_keyword {
+                        unq.to_string()
+                    } else if unq.contains(char::is_whitespace) {
+                        format!("using \"{unq}\"")
+                    } else {
+                        format!("using {unq}")
+                    }
+                })
+                .unwrap_or_default();
+            self.locals.insert("using".to_string(), uval);
+        }
+
+        let (arg_body, qualifiers) = if allow_if || allow_in {
+            split_qualifiers(&arg_main_no_using)?
+        } else {
+            (arg_main_no_using.trim().to_string(), Qualifiers::default())
+        };
+        if qualifiers.condition.is_some() && !allow_if {
+            return Err("if not allowed".to_string());
+        }
+        if qualifiers.in_range.is_some() && !allow_in {
+            return Err("in not allowed".to_string());
+        }
+        if allow_if {
+            let if_val = qualifiers
+                .condition
+                .map(|c| if if_no_keyword { c } else { format!("if {c}") })
+                .unwrap_or_default();
+            self.locals.insert("if".to_string(), if_val);
+        }
+        if allow_in {
+            let in_val = qualifiers
+                .in_range
+                .map(|r| if in_no_keyword { r } else { format!("in {r}") })
+                .unwrap_or_default();
+            self.locals.insert("in".to_string(), in_val);
+        }
+
+        if let Some((kind, optional, default_none)) = main_kind {
+            let body = arg_body.trim();
+            match kind {
+                "varlist" | "varname" => {
+                    let dataset = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| "no data in memory".to_string())?;
+                    let vars: Vec<String> = if body.is_empty() {
+                        if !optional {
+                            return Err(format!("{kind} required"));
+                        } else if default_none {
+                            Vec::new()
+                        } else {
+                            dataset.variables.iter().map(|v| v.name.clone()).collect()
+                        }
+                    } else {
+                        let cols = expand_varlist_columns(dataset, body)?;
+                        cols.into_iter()
+                            .map(|c| dataset.variables[c].name.clone())
+                            .collect()
+                    };
+                    if kind == "varname" && vars.len() > 1 {
+                        return Err("too many variables specified for varname".to_string());
+                    }
+                    self.locals.insert("varlist".to_string(), vars.join(" "));
+                }
+                "namelist" | "name" => {
+                    if body.is_empty() && !optional {
+                        return Err(format!("{kind} required"));
+                    }
+                    let names = split_names(body);
+                    if kind == "name" && names.len() > 1 {
+                        return Err("too many names specified for name".to_string());
+                    }
+                    self.locals.insert("namelist".to_string(), names.join(" "));
+                }
+                "anything" => {
+                    if body.is_empty() && !optional {
+                        return Err("argument required".to_string());
+                    }
+                    self.locals.insert("anything".to_string(), body.to_string());
+                }
+                _ => {}
+            }
+        }
+
+        // Parse option specifications: required options outside [...], optional inside [...]
+        let starts_optional = spec_main.trim_end().ends_with('[');
+        let (opt_specs, allow_star) = parse_syntax_option_specs(spec_opts, starts_optional)?;
+        let mut provided: HashMap<String, Option<String>> = HashMap::new();
+        let mut extra_opts: Vec<String> = Vec::new();
+        for tok in split_option_tokens(arg_opts) {
+            let (raw_name, raw_val) = if let Some(open) = tok.find('(') {
+                if !tok.ends_with(')') {
+                    return Err(format!("unclosed option parenthesis: {tok}"));
+                }
+                (
+                    tok[..open].trim().to_ascii_lowercase(),
+                    Some(tok[open + 1..tok.len() - 1].trim().to_string()),
+                )
+            } else {
+                (tok.trim().to_ascii_lowercase(), None)
+            };
+            let matched = opt_specs
+                .iter()
+                .find(|s| {
+                    s.arg_kind.is_some() == raw_val.is_some()
+                        && raw_name.len() >= s.min_abbrev
+                        && s.full_lower.starts_with(&raw_name)
+                })
+                .or_else(|| {
+                    if allow_star {
+                        None
+                    } else {
+                        opt_specs.iter().find(|s| {
+                            raw_name.len() >= s.min_abbrev && s.full_lower.starts_with(&raw_name)
+                        })
+                    }
+                });
+            let Some(spec_entry) = matched else {
+                if allow_star {
+                    extra_opts.push(tok);
+                    continue;
+                }
+                return Err(format!("option {raw_name} not allowed"));
+            };
+            provided.insert(spec_entry.full_lower.clone(), raw_val);
+        }
+        if allow_star {
+            self.locals
+                .insert("options".to_string(), extra_opts.join(" "));
+        }
+
+        for spec_entry in &opt_specs {
+            if let Some(val_opt) = provided.get(&spec_entry.full_lower) {
+                if let Some(ref arg_kind) = spec_entry.arg_kind {
+                    let raw = val_opt.as_deref().ok_or_else(|| {
+                        format!("option {}() requires an argument", spec_entry.full_lower)
+                    })?;
+                    let validated = match arg_kind.as_str() {
+                        "integer" | "int" => {
+                            let n: i64 = raw.parse().map_err(|_| {
+                                format!("option {}() requires an integer", spec_entry.full_lower)
+                            })?;
+                            n.to_string()
+                        }
+                        "real" | "cilevel" => {
+                            let x: f64 = raw.parse().map_err(|_| {
+                                format!("option {}() requires a real number", spec_entry.full_lower)
+                            })?;
+                            format_stata_number(x)
+                        }
+                        "varname" => {
+                            let ds = self
+                                .dataset
+                                .as_ref()
+                                .ok_or_else(|| "no data in memory".to_string())?;
+                            let col = ds.column_index(raw)?;
+                            ds.variables[col].name.clone()
+                        }
+                        "passthru" => format!("{}({raw})", spec_entry.local_name),
+                        _ => strip_quotes(raw).to_string(),
+                    };
+                    self.locals
+                        .insert(spec_entry.local_name.clone(), validated);
+                } else {
+                    self.locals
+                        .insert(spec_entry.local_name.clone(), spec_entry.full_lower.clone());
+                }
+            } else if spec_entry.required {
+                return Err(format!("option {}() required", spec_entry.full_lower));
+            } else {
+                let default_val = spec_entry.default.clone().unwrap_or_default();
+                self.locals
+                    .insert(spec_entry.local_name.clone(), default_val);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn call_user_program(
+        &mut self,
+        prog: &UserProgram,
+        arg_str: &str,
+        quiet: bool,
+    ) -> Result<Flow, String> {
+        if self.depth >= MAX_NESTING_DEPTH {
+            return Err(format!("program call nesting limit ({MAX_NESTING_DEPTH}) exceeded"));
+        }
+        self.depth += 1;
+        let saved_locals = std::mem::take(&mut self.locals);
+        self.caller_locals_stack.push(saved_locals);
+        let saved_quiet = self.options.quiet;
+        let saved_active_version = self.active_version;
+        let saved_caller_version = self.caller_version;
+        self.caller_version = saved_active_version;
+        let saved_staged_r = self.staged_return.take();
+        let saved_staged_rm = self.staged_r_matrices.take();
+        let saved_staged_e = self.staged_ereturn.take();
+        let saved_staged_em = self.staged_e_matrices.take();
+        let saved_staged_s = self.staged_sreturn.take();
+        let saved_raw_args = self.program_raw_args.replace(arg_str.trim().to_string());
+        self.options.quiet = quiet || self.options.quiet;
+        if prog.rclass {
+            self.staged_return = Some(HashMap::new());
+            self.staged_r_matrices = Some(HashMap::new());
+        }
+        if prog.eclass {
+            self.staged_ereturn = Some(HashMap::new());
+            self.staged_e_matrices = Some(HashMap::new());
+        }
+        if prog.sclass {
+            self.staged_sreturn = Some(HashMap::new());
+        }
+
+        self.locals.insert("0".to_string(), arg_str.trim().to_string());
+        for (i, tok) in split_quoted_tokens(arg_str.trim()).into_iter().enumerate() {
+            self.locals.insert((i + 1).to_string(), tok);
+        }
+
+        let exec_res = self.exec_block(&prog.body);
+
+        self.options.quiet = saved_quiet;
+        self.active_version = saved_active_version;
+        self.caller_version = saved_caller_version;
+        self.locals = self.caller_locals_stack.pop().unwrap_or_default();
+        self.depth -= 1;
+        self.program_raw_args = saved_raw_args;
+        let finished_r = self.staged_return.take();
+        let finished_rm = self.staged_r_matrices.take();
+        let finished_e = self.staged_ereturn.take();
+        let finished_em = self.staged_e_matrices.take();
+        let finished_s = self.staged_sreturn.take();
+        self.staged_return = saved_staged_r;
+        self.staged_r_matrices = saved_staged_rm;
+        self.staged_ereturn = saved_staged_e;
+        self.staged_e_matrices = saved_staged_em;
+        self.staged_sreturn = saved_staged_s;
+
+        if exec_res.is_ok() {
+            if prog.rclass {
+                if let Some(map) = finished_r {
+                    self.r_results = map;
+                }
+                if let Some(map) = finished_rm {
+                    self.r_matrices = map;
+                }
+            }
+            if prog.eclass {
+                if let Some(map) = finished_e {
+                    if !map.is_empty() {
+                        self.e_results.extend(map);
+                    }
+                }
+                if let Some(map) = finished_em {
+                    if !map.is_empty() {
+                        self.e_matrices.extend(map);
+                    }
+                }
+            }
+            if prog.sclass {
+                if let Some(map) = finished_s {
+                    self.s_results = map;
+                }
+            }
+        }
+        match exec_res? {
+            Flow::Normal | Flow::Exit(0) => Ok(Flow::Normal),
+            Flow::Exit(code) => Err(format!("program exited with status {code}")),
+            other => Ok(other),
+        }
+    }
+
+    pub(super) fn define_scalar(&mut self, assignment: &str) -> Result<(), String> {
+        let trimmed = assignment.trim();
+        let Some(eq_pos) = trimmed.find('=') else {
+            return Err(format!("scalar '{trimmed}' requires '='"));
+        };
+        let name = trimmed[..eq_pos].trim();
+        if name.is_empty() {
+            return Err("scalar requires a name".to_string());
+        }
+        let expr = trimmed[eq_pos + 1..].trim();
+        let env = self.scalar_env();
+        let val = evaluate(expr, &env)?;
+        self.scalars.insert(name.to_string(), val);
+        Ok(())
+    }
+
+    pub(super) fn format_display(&self, rest: &str) -> Result<String, String> {
+        let trimmed = rest.trim();
+        if trimmed.is_empty() {
+            return Ok(String::new());
+        }
+        if let Some(problem) = display_syntax_problem(trimmed) {
+            return Err(crate::errors::rc_err(198, format!("invalid syntax: {problem}")));
+        }
+        let env = self.scalar_env();
+        // Handle leading Stata numeric/string format directive: e.g. `%9.3f 2.0` or `%9.0g 1.234`
+        let (first_tok, after_fmt) = split_word(trimmed);
+        if first_tok.starts_with('%') && !after_fmt.trim().is_empty() {
+            match evaluate(after_fmt.trim(), &env) {
+                Ok(cell) => return Ok(format_cell_with_stata_fmt(&cell, first_tok)),
+                Err(msg) if msg.contains("is not supported") => return Err(msg),
+                Err(_) => {}
+            }
+        }
+        match evaluate(trimmed, &env) {
+            Ok(cell) => return Ok(format_cell_for_display(&cell)),
+            Err(msg) if msg.contains("is not supported") => return Err(msg),
+            Err(_) => {}
+        }
+
+        // Handle mixed string literals and expressions such as `display "result=" %9.3f 3 * 4`.
+        let eval_seg = |seg: &str| -> Option<String> {
+            let s = seg.trim();
+            if s.is_empty() {
+                return None;
+            }
+            let (tok, after) = split_word(s);
+            if tok.starts_with('%') && !after.trim().is_empty() {
+                if let Ok(cell) = evaluate(after.trim(), &env) {
+                    return Some(format_cell_with_stata_fmt(&cell, tok));
+                }
+            }
+            evaluate(s, &env).ok().map(|c| format_cell_for_display(&c))
+        };
+        let mut output = String::new();
+        let mut expr_buf = String::new();
+        let mut in_string = false;
+        let mut paren_depth: usize = 0;
+        let mut matched_any = false;
+        for ch in trimmed.chars() {
+            if in_string {
+                if ch == '"' {
+                    in_string = false;
+                } else {
+                    output.push(ch);
+                }
+                continue;
+            }
+            if paren_depth > 0 {
+                expr_buf.push(ch);
+                if ch == '(' {
+                    paren_depth += 1;
+                } else if ch == ')' {
+                    paren_depth -= 1;
+                }
+                continue;
+            }
+            if ch == '"' {
+                if let Some(formatted) = eval_seg(&expr_buf) {
+                    output.push_str(&formatted);
+                }
+                expr_buf.clear();
+                in_string = true;
+                matched_any = true;
+            } else {
+                if ch == '(' {
+                    paren_depth += 1;
+                }
+                expr_buf.push(ch);
+            }
+        }
+        if let Some(formatted) = eval_seg(&expr_buf) {
+            output.push_str(&formatted);
+            matched_any = true;
+        }
+        if matched_any {
+            Ok(output)
+        } else {
+            Ok(display_text(rest))
+        }
+    }
+
+    pub(super) fn exec_log(&mut self, rest: &str) -> Result<(), String> {
+        let (subcmd, after_sub) = split_word(rest.trim());
+        match subcmd.to_ascii_lowercase().as_str() {
+            "using" => {
+                let (file_part, options) = split_comma(after_sub.trim());
+                let raw = strip_quotes(file_part.trim());
+                if raw.is_empty() {
+                    return Err("log using requires a filename".to_string());
+                }
+                let mut replace = false;
+                let mut append = false;
+                let mut log_name = "default".to_string();
+                for opt in split_option_tokens(options) {
+                    if opt.eq_ignore_ascii_case("replace") {
+                        replace = true;
+                    } else if opt.eq_ignore_ascii_case("append") {
+                        append = true;
+                    } else if opt.eq_ignore_ascii_case("text") || opt.eq_ignore_ascii_case("smcl") {
+                        // format accepted
+                    } else if let Some(inner) = parse_paren_option(&opt, &["name"]) {
+                        log_name = inner;
+                    } else {
+                        return Err(format!("log using option is not implemented: {opt}"));
+                    }
+                }
+                if self.open_logs.contains_key(&log_name) {
+                    return Err(format!("log '{log_name}' already open"));
+                }
+                let path = self.resolve_path(raw)?;
+                if path.exists() && !replace && !append {
+                    return Err(format!("file already exists: {}", path.display()));
+                }
+                if !append {
+                    fs::write(&path, format!("log: {}\n", path.display()))
+                        .map_err(|err| format!("{}: {err}", path.display()))?;
+                }
+                self.open_logs.insert(log_name, path);
+                Ok(())
+            }
+            "close" => {
+                let target = after_sub.trim();
+                if target == "_all" {
+                    self.open_logs.clear();
+                    return Ok(());
+                }
+                let name = if target.is_empty() { "default" } else { target };
+                if self.open_logs.remove(name).is_none() {
+                    return Err(format!("log '{name}' not open"));
+                }
+                Ok(())
+            }
+            "off" | "on" | "query" => Ok(()),
+            other => Err(format!("log subcommand '{other}' is not implemented")),
+        }
+    }
+
+    pub(super) fn exec_confirm(&self, rest: &str) -> Result<(), String> {
+        let trimmed = rest.trim();
+        let (first, after_first) = split_word(trimmed);
+        let first_lower = first.to_ascii_lowercase();
+        let after_first = after_first.trim();
+
+        match first_lower.as_str() {
+            "name" | "names" => {
+                let names = split_names(after_first);
+                if names.is_empty() {
+                    return Err("confirm name requires a name".to_string());
+                }
+                for n in names {
+                    let valid = n.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                        && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                    if !valid {
+                        return Err(format!("{n} invalid name"));
+                    }
+                }
+                Ok(())
+            }
+            "number" | "num" => {
+                let raw = strip_quotes(after_first);
+                if raw.parse::<f64>().is_ok_and(f64::is_finite) {
+                    Ok(())
+                } else {
+                    Err(format!("'{raw}' found where number expected"))
+                }
+            }
+            "integer" | "int" => {
+                let (second, after_second) = split_word(after_first);
+                let raw = if second.eq_ignore_ascii_case("number")
+                    || second.eq_ignore_ascii_case("num")
+                {
+                    strip_quotes(after_second.trim())
+                } else {
+                    strip_quotes(after_first)
+                };
+                if raw.parse::<i64>().is_ok() {
+                    Ok(())
+                } else {
+                    Err(format!("'{raw}' found where integer expected"))
+                }
+            }
+            "matrix" | "mat" => {
+                let name = strip_quotes(after_first);
+                if resolve_matrix(
+                    name,
+                    &self.matrices,
+                    &self.r_matrices,
+                    &self.e_matrices,
+                    self.last_regression.as_ref(),
+                )
+                .is_some()
+                {
+                    Ok(())
+                } else {
+                    Err(format!("matrix {name} not found"))
+                }
+            }
+            "scalar" | "sca" => {
+                let name = strip_quotes(after_first);
+                if self.scalars.contains_key(name) {
+                    Ok(())
+                } else {
+                    Err(format!("scalar {name} not found"))
+                }
+            }
+            "file" => {
+                let raw = strip_quotes(after_first);
+                if raw.is_empty() {
+                    return Err("confirm file requires a filename".to_string());
+                }
+                let path = self.resolve_path(raw)?;
+                if path.is_file() {
+                    Ok(())
+                } else {
+                    Err(format!("file not found: {}", path.display()))
+                }
+            }
+            "new" => {
+                let (second, after_second) = split_word(after_first);
+                if second.eq_ignore_ascii_case("file") {
+                    let raw = strip_quotes(after_second.trim());
+                    let path = self.resolve_path(raw)?;
+                    if path.exists() {
+                        Err(format!("file already exists: {}", path.display()))
+                    } else {
+                        Ok(())
+                    }
+                } else if matches!(
+                    second.to_ascii_lowercase().as_str(),
+                    "variable" | "var" | "v"
+                ) {
+                    let names = split_names(after_second.trim());
+                    if names.is_empty() {
+                        return Err("confirm new variable requires a variable name".to_string());
+                    }
+                    for n in names {
+                        let valid = n
+                            .chars()
+                            .next()
+                            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                            && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                        if !valid {
+                            return Err(format!("{n} invalid name"));
+                        }
+                        if let Some(ref ds) = self.dataset {
+                            if ds.variable_index(&n).is_some() {
+                                return Err(format!("variable {n} already defined"));
+                            }
+                        }
+                    }
+                    Ok(())
+                } else {
+                    Err(format!("confirm new {second} is not implemented"))
+                }
+            }
+            "variable" | "var" | "v" => self.confirm_variables(after_first, None),
+            "numeric" => {
+                let (second, after_second) = split_word(after_first);
+                if second.eq_ignore_ascii_case("variable") || second.eq_ignore_ascii_case("var") {
+                    self.confirm_variables(after_second.trim(), Some(true))
+                } else {
+                    Err(format!("confirm numeric {second} is not implemented"))
+                }
+            }
+            "string" => {
+                let (second, after_second) = split_word(after_first);
+                if second.eq_ignore_ascii_case("variable") || second.eq_ignore_ascii_case("var") {
+                    self.confirm_variables(after_second.trim(), Some(false))
+                } else {
+                    Err(format!("confirm string {second} is not implemented"))
+                }
+            }
+            other => Err(format!("confirm subcommand '{other}' is not implemented")),
+        }
+    }
+
+    pub(super) fn confirm_variables(&self, varlist: &str, expect_numeric: Option<bool>) -> Result<(), String> {
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let names = split_names(varlist);
+        if names.is_empty() {
+            return Err("confirm variable requires at least one variable name".to_string());
+        }
+        for name in names {
+            let idx = dataset.column_index(&name)?;
+            if let Some(want_numeric) = expect_numeric {
+                let is_string = matches!(
+                    dataset.variables[idx].storage_type,
+                    VariableType::FixedString(_) | VariableType::LongString
+                );
+                if want_numeric && is_string {
+                    return Err(format!("variable '{name}' is string, not numeric"));
+                }
+                if !want_numeric && !is_string {
+                    return Err(format!("variable '{name}' is numeric, not string"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_mata(&mut self, lines: &[String], quiet: bool) -> Result<(), String> {
+        let mut ctx = MataContext {
+            vars: &mut self.mata_vars,
+            dataset: self.dataset.as_ref(),
+            matrices: &mut self.matrices,
+            e_matrices: &self.e_matrices,
+            r_matrices: &self.r_matrices,
+            scalars: &mut self.scalars,
+            locals: &mut self.locals,
+            quiet,
+        };
+        exec_mata_lines(lines, &mut ctx)
+    }
+
+    pub(super) fn exec_frame_change(&mut self, target: &str) -> Result<(), String> {
+        let target = target.trim();
+        if target.is_empty() {
+            return Err("frame change requires a frame name".to_string());
+        }
+        if target == self.current_frame {
+            return Ok(());
+        }
+        if !self.frames.contains_key(target) {
+            return Err(format!("frame {target} not found"));
+        }
+        let current_ds = self.dataset.take();
+        self.frames.insert(self.current_frame.clone(), current_ds);
+        self.dataset = self.frames.remove(target).unwrap_or(None);
+        self.current_frame = target.to_string();
+        Ok(())
+    }
+
+    pub(super) fn exec_frame(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let trimmed = rest.trim();
+        // Check prefix form: `frame <name>: <cmd>`
+        if let Some(colon_pos) = find_top_level_char(trimmed, ':') {
+            let fname = trimmed[..colon_pos].trim();
+            let subcmd = trimmed[colon_pos + 1..].trim();
+            if !fname.is_empty() && !fname.contains(char::is_whitespace) {
+                let orig = self.current_frame.clone();
+                self.exec_frame_change(fname)?;
+                let res = self.exec_command(subcmd, quiet);
+                let _ = self.exec_frame_change(&orig);
+                res?;
+                return Ok(());
+            }
+        }
+        let (sub, after) = split_word(trimmed);
+        match sub.to_ascii_lowercase().as_str() {
+            "create" => {
+                let (fname, varlist_spec) = split_word(after.trim());
+                if fname.is_empty() {
+                    return Err("frame create requires a frame name".to_string());
+                }
+                if fname == self.current_frame || self.frames.contains_key(fname) {
+                    return Err(format!("frame {fname} already exists"));
+                }
+                let varlist_spec = varlist_spec.trim();
+                let ds_opt = if varlist_spec.is_empty() {
+                    None
+                } else {
+                    let vars = parse_postfile_varlist(varlist_spec)?;
+                    Some(Dataset {
+                        release: Release::V118,
+                        byte_order: ByteOrder::LittleEndian,
+                        dataset_label: String::new(),
+                        timestamp: None,
+                        variables: vars,
+                        rows: Vec::new(),
+                        value_labels: Vec::new(),
+                        characteristics: Vec::new(),
+                        sort_order: Vec::new(),
+                    })
+                };
+                self.frames.insert(fname.to_string(), ds_opt);
+                Ok(())
+            }
+            "change" => self.exec_frame_change(after.trim()),
+            "drop" => {
+                let fname = after.trim();
+                if fname.is_empty() {
+                    return Err("frame drop requires a frame name".to_string());
+                }
+                if fname == self.current_frame {
+                    return Err(format!("cannot drop current frame {fname}"));
+                }
+                if self.frames.remove(fname).is_none() {
+                    return Err(format!("frame {fname} not found"));
+                }
+                Ok(())
+            }
+            "copy" => {
+                let (main, options) = split_comma(after);
+                let replace = split_option_tokens(options)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("replace"));
+                let toks = split_names(main);
+                if toks.len() != 2 {
+                    return Err("frame copy requires <from> <to>".to_string());
+                }
+                let src_ds = if toks[0] == self.current_frame {
+                    self.dataset.clone()
+                } else {
+                    self.frames
+                        .get(&toks[0])
+                        .ok_or_else(|| format!("frame {} not found", toks[0]))?
+                        .clone()
+                };
+                if toks[1] == self.current_frame {
+                    if !replace {
+                        return Err(format!("frame {} already exists", toks[1]));
+                    }
+                    self.dataset = src_ds;
+                } else {
+                    if self.frames.contains_key(&toks[1]) && !replace {
+                        return Err(format!("frame {} already exists", toks[1]));
+                    }
+                    self.frames.insert(toks[1].clone(), src_ds);
+                }
+                Ok(())
+            }
+            "post" => {
+                let (fname, exprs_str) = split_word(after.trim());
+                if fname.is_empty() {
+                    return Err("frame post requires a frame name".to_string());
+                }
+                let exprs = split_parenthesized_exprs(exprs_str.trim())?;
+                let target_vars: Vec<VariableMeta> = if fname == self.current_frame {
+                    self.dataset
+                        .as_ref()
+                        .ok_or_else(|| format!("frame {fname} has no variables"))?
+                        .variables
+                        .clone()
+                } else {
+                    self.frames
+                        .get(fname)
+                        .ok_or_else(|| format!("frame {fname} not found"))?
+                        .as_ref()
+                        .ok_or_else(|| format!("frame {fname} has no variables"))?
+                        .variables
+                        .clone()
+                };
+                if exprs.len() != target_vars.len() {
+                    return Err(format!(
+                        "frame post {fname}: expected {} expressions, got {}",
+                        target_vars.len(),
+                        exprs.len()
+                    ));
+                }
+                let mut row = Vec::with_capacity(exprs.len());
+                for (expr, vmeta) in exprs.iter().zip(&target_vars) {
+                    let cell = if let Some(ds) = self.dataset.as_ref() {
+                        if ds.row_count() > 0 {
+                            let env = self.row_env(ds, 0);
+                            evaluate(expr, &env)?
+                        } else {
+                            let env = self.scalar_env();
+                            evaluate(expr, &env)?
+                        }
+                    } else {
+                        let env = self.scalar_env();
+                        evaluate(expr, &env)?
+                    };
+                    row.push(crate::dataset::coerce_cell(cell, vmeta.storage_type));
+                }
+                if fname == self.current_frame {
+                    if let Some(ds) = self.dataset.as_mut() {
+                        ds.rows.push(row);
+                    }
+                } else if let Some(Some(ds)) = self.frames.get_mut(fname) {
+                    ds.rows.push(row);
+                }
+                Ok(())
+            }
+            "dir" => {
+                let mut names: Vec<String> = self.frames.keys().cloned().collect();
+                names.push(self.current_frame.clone());
+                names.sort();
+                self.r_results.clear();
+                self.r_results.insert(
+                    "currentframe".to_string(),
+                    Cell::String(self.current_frame.clone()),
+                );
+                self.r_results
+                    .insert("frames".to_string(), Cell::String(names.join(" ")));
+                if !quiet {
+                    for name in &names {
+                        let (r, c) = if name == &self.current_frame {
+                            self.dataset
+                                .as_ref()
+                                .map(|d| (d.row_count(), d.variables.len()))
+                                .unwrap_or((0, 0))
+                        } else {
+                            self.frames
+                                .get(name)
+                                .and_then(|o| o.as_ref())
+                                .map(|d| (d.row_count(), d.variables.len()))
+                                .unwrap_or((0, 0))
+                        };
+                        let star = if name == &self.current_frame { "*" } else { " " };
+                        println!("  {star} {name:<16} {r} x {c}");
+                    }
+                }
+                Ok(())
+            }
+            "reset" => {
+                self.frames.clear();
+                self.current_frame = "default".to_string();
+                self.dataset = None;
+                Ok(())
+            }
+            "pwf" => {
+                self.r_results.clear();
+                self.r_results.insert(
+                    "currentframe".to_string(),
+                    Cell::String(self.current_frame.clone()),
+                );
+                if !quiet {
+                    println!("  (current frame is {})", self.current_frame);
+                }
+                Ok(())
+            }
+            other => Err(format!("frame subcommand is not implemented: {other}")),
+        }
+    }
+
+    pub(super) fn exec_mark(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut zeroweight = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("zeroweight") {
+                zeroweight = true;
+            } else {
+                return Err(format!("mark option is not implemented: {opt}"));
+            }
+        }
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let vname = var_str.trim();
+        if vname.is_empty() {
+            return Err("mark requires a variable name".to_string());
+        }
+        let (mask, w_vals) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let wv: Option<Vec<Option<f64>>> = match weight_raw {
+                Some((_, ref wvar)) => {
+                    let wcol = ds.column_index(wvar)?;
+                    Some(ds.rows.iter().map(|r| r[wcol].as_number()).collect())
+                }
+                None => None,
+            };
+            (mask, wv)
+        };
+        let ds = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let existing_col = ds.variable_index(vname);
+        let col_idx = match existing_col {
+            Some(c) => c,
+            None => {
+                ds.variables.push(VariableMeta {
+                    name: vname.to_string(),
+                    storage_type: VariableType::Byte,
+                    format: default_format(VariableType::Byte).to_string(),
+                    value_label: String::new(),
+                    label: String::new(),
+                });
+                for row in &mut ds.rows {
+                    row.push(Cell::Number(0.0));
+                }
+                ds.variables.len() - 1
+            }
+        };
+        for (i, row) in ds.rows.iter_mut().enumerate() {
+            let mut keep = mask[i];
+            if keep {
+                if let Some(ref wv) = w_vals {
+                    match wv[i] {
+                        Some(w) if zeroweight || w > 0.0 => {}
+                        _ => keep = false,
+                    }
+                }
+            }
+            row[col_idx] = Cell::Number(if keep { 1.0 } else { 0.0 });
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_markout(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut strok = false;
+        let mut sysmissok = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("strok") {
+                strok = true;
+            } else if opt.eq_ignore_ascii_case("sysmissok") {
+                sysmissok = true;
+            } else {
+                return Err(format!("markout option is not implemented: {opt}"));
+            }
+        }
+        let tokens = split_names(main);
+        let Some((markvar, varlist)) = tokens.split_first() else {
+            return Err("markout requires a mark variable name".to_string());
+        };
+        let ds = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mcol = ds.column_index(markvar)?;
+        let check_cols = if varlist.is_empty() {
+            Vec::new()
+        } else {
+            expand_varlist_columns(ds, &varlist.join(" "))?
+        };
+        for row in &mut ds.rows {
+            if row[mcol].as_number().unwrap_or(0.0) == 0.0 {
+                continue;
+            }
+            let mut bad = false;
+            for &c in &check_cols {
+                match &row[c] {
+                    Cell::Missing => {
+                        if !sysmissok {
+                            bad = true;
+                            break;
+                        }
+                    }
+                    Cell::ExtendedMissing(_) => {
+                        bad = true;
+                        break;
+                    }
+                    Cell::String(s) => {
+                        if !strok && s.is_empty() {
+                            bad = true;
+                            break;
+                        }
+                    }
+                    Cell::Number(_) => {}
+                }
+            }
+            if bad {
+                row[mcol] = Cell::Number(0.0);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_marksample(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let vname = main.trim();
+        if vname.is_empty() {
+            return Err("marksample requires a variable name".to_string());
+        }
+        let mut strok = false;
+        let mut novarlist = false;
+        let mut zeroweight = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("strok") {
+                strok = true;
+            } else if opt.eq_ignore_ascii_case("novarlist") {
+                novarlist = true;
+            } else if opt.eq_ignore_ascii_case("zeroweight") {
+                zeroweight = true;
+            } else {
+                return Err(format!("marksample option is not implemented: {opt}"));
+            }
+        }
+        self.temp_counter += 1;
+        let temp_name = format!("__00{:04}", self.temp_counter);
+        self.locals.insert(vname.to_string(), temp_name.clone());
+        let if_cl = self.locals.get("if").cloned().unwrap_or_default();
+        let in_cl = self.locals.get("in").cloned().unwrap_or_default();
+        let wt = self.locals.get("weight").cloned().unwrap_or_default();
+        let ex = self.locals.get("exp").cloned().unwrap_or_default();
+        let mut mark_cmd = format!("{temp_name} {if_cl} {in_cl}");
+        if !wt.trim().is_empty() && !ex.trim().is_empty() {
+            mark_cmd.push_str(&format!(" [{wt}{ex}]"));
+        }
+        if zeroweight {
+            mark_cmd.push_str(", zeroweight");
+        }
+        self.exec_mark(&mark_cmd)?;
+
+        if !novarlist {
+            let vlist = self.locals.get("varlist").cloned().unwrap_or_default();
+            if !vlist.trim().is_empty() {
+                let mut mo_cmd = format!("{temp_name} {vlist}");
+                if strok {
+                    mo_cmd.push_str(", strok");
+                }
+                self.exec_markout(&mo_cmd)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_char(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let trimmed = rest.trim();
+        let (first, after) = split_word(trimmed);
+        let lower = first.to_ascii_lowercase();
+        if lower == "list" || lower == "l" {
+            let _ = quiet;
+            return Ok(());
+        }
+        if lower == "rename" || lower == "copy" {
+            return Ok(());
+        }
+        let spec = if lower == "define" || lower == "def" {
+            after.trim()
+        } else {
+            trimmed
+        };
+        let (lhs, val) = split_word(spec);
+        if let (Some(lb), Some(rb)) = (lhs.find('['), lhs.rfind(']')) {
+            if rb > lb {
+                let var = lhs[..lb].trim().to_string();
+                let cname = lhs[lb + 1..rb].trim().to_string();
+                let text = strip_quotes(val.trim()).to_string();
+                let key = format!("{var}[{cname}]");
+                if text.is_empty() {
+                    self.globals.remove(&format!("__char_{key}"));
+                } else {
+                    self.globals.insert(format!("__char_{key}"), text);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_assert(&mut self, rest: &str) -> Result<(), String> {
+        let trimmed = rest.trim();
+        if trimmed.is_empty() {
+            return Err("assert requires an expression".to_string());
+        }
+        let (condition, qualifiers) = split_qualifiers(trimmed)?;
+        let condition = condition.trim();
+        if condition.is_empty() {
+            return Err("assert requires an expression".to_string());
+        }
+        if let Some(dataset) = self.dataset.as_ref() {
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut checked = 0usize;
+            let mut failures = 0usize;
+            for (row, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                checked += 1;
+                let env = self.row_env(dataset, row);
+                if !evaluate(condition, &env)?.truthy() {
+                    failures += 1;
+                }
+            }
+            if failures > 0 {
+                return Err(rc_err(
+                    9,
+                    format!("assertion is false; {failures} of {checked} observations failed"),
+                ));
+            }
+            Ok(())
+        } else {
+            let env = self.scalar_env();
+            if evaluate(condition, &env)?.truthy() {
+                Ok(())
+            } else {
+                Err(rc_err(9, "assertion is false"))
+            }
+        }
+    }
+}

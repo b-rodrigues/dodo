@@ -1,0 +1,1425 @@
+use super::*;
+
+#[test]
+fn parses_nested_if_else() {
+    let lines = prepare_lines(
+        r#"
+if c(username) == "a" {
+display "a"
+}
+else if c(username) == "b" {
+display "b"
+}
+else {
+display "c"
+}
+"#,
+    );
+    let mut index = 0;
+    let statements = parse_statements(&lines, &mut index, false, 0).unwrap();
+    assert_eq!(statements.len(), 1);
+    assert!(matches!(statements[0], Stmt::If { .. }));
+}
+
+#[test]
+fn strips_comments_and_continuations() {
+    let lines = prepare_lines(
+        r#"
+* comment
+display "hello" // trailing
+display "one" ///
+"two"
+"#,
+    );
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0], "display \"hello\"");
+    assert_eq!(
+        lines[1].split_whitespace().collect::<Vec<_>>(),
+        vec!["display", "\"one\"", "\"two\""]
+    );
+}
+
+#[test]
+fn preserves_urls_block_comments_in_strings_and_star_continuations() {
+    let lines = prepare_lines(
+        r#"
+cd http://x.org
+use "https://example.org/a/*b" // trailing
+display "/* not a comment */"
+* comment ///
+display "must not run"
+display "ok"
+"#,
+    );
+    assert_eq!(
+        lines,
+        vec![
+            "cd http://x.org",
+            "use \"https://example.org/a/*b\"",
+            "display \"/* not a comment */\"",
+            "display \"ok\""
+        ]
+    );
+}
+
+#[test]
+fn expands_macros_without_prefix_clobbering_or_local_leakage() {
+    let target = temp_dir("macros");
+    let mut interpreter = classroom_interpreter(target.clone());
+    interpreter.globals.insert("d".to_string(), "x".to_string());
+    interpreter.globals.insert("data".to_string(), "dataset".to_string());
+    interpreter.globals.insert("name".to_string(), "global".to_string());
+    interpreter.locals.insert("name".to_string(), "local".to_string());
+    assert_eq!(interpreter.expand_macros("$data"), "dataset");
+    assert_eq!(interpreter.expand_macros("${data}"), "dataset");
+    assert_eq!(interpreter.expand_macros("$name"), "global");
+    assert_eq!(interpreter.expand_macros("`name'"), "local");
+    assert_eq!(interpreter.expand_macros("x$undefined y"), "x y");
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn rejects_else_on_the_same_line_as_closing_brace() {
+    let lines = prepare_lines(
+        "if 1 == 1 {\ndisplay \"a\"\n} else {\ndisplay \"b\"\n}\n",
+    );
+    let mut index = 0;
+    let error = parse_statements(&lines, &mut index, false, 0).unwrap_err();
+    assert!(error.contains("else"), "{error}");
+}
+
+#[test]
+fn run_preserves_globals_and_reports_unknown_variables() {
+    let target = temp_dir("run-globals");
+    fs::write(
+        target.join("child.do"),
+        "global seen \"$parent\"\nglobal child_value yes\n",
+    )
+    .unwrap();
+    let mut interpreter = classroom_interpreter(target.clone());
+    interpreter.globals.insert("parent".to_string(), "from_parent".to_string());
+    interpreter
+        .exec_command("run \"child.do\"", true)
+        .unwrap();
+    assert_eq!(
+        interpreter.globals.get("seen").map(String::as_str),
+        Some("from_parent")
+    );
+    assert_eq!(
+        interpreter.globals.get("child_value").map(String::as_str),
+        Some("yes")
+    );
+    assert!(interpreter.exec_command("summarize nosuchvar", true).is_err());
+    assert!(interpreter.exec_command("tab nosuchvar", true).is_err());
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn set_obs_changes_row_count_and_unsupported_options_error() {
+    let target = temp_dir("set-obs");
+    let mut interpreter = classroom_interpreter(target.clone());
+    let before = interpreter.dataset.as_ref().unwrap().row_count();
+    interpreter
+        .exec_command(&format!("set obs {}", before + 2), true)
+        .unwrap();
+    let dataset = interpreter.dataset.as_ref().unwrap();
+    assert_eq!(dataset.row_count(), before + 2);
+    assert_eq!(dataset.rows[before][0], Cell::Missing);
+    assert!(interpreter.exec_command("set obs 1", true).is_err());
+    assert!(interpreter
+        .exec_command("summarize hwage, format", true)
+        .is_err());
+    assert!(interpreter
+        .exec_command("tabulate female, row", true)
+        .is_err());
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn foreach_iterates_in_lists_varlists_locals_and_numlists() {
+    let target = temp_dir("foreach");
+    let script = target.join("foreach.do");
+    fs::write(
+        &script,
+        r#"
+local vars hwage schooling age
+gen loops = 0
+foreach v in `vars' {
+replace loops = loops + 1 if _n == 1
+}
+gen nums = 0
+foreach i of numlist 1/4 {
+replace nums = nums + 1 if _n == 1
+}
+gen varlist_count = 0
+foreach v of varlist hwage schooling {
+replace varlist_count = varlist_count + 1 if _n == 1
+}
+"#,
+    )
+    .unwrap();
+    let mut interpreter = classroom_interpreter(target.clone());
+    interpreter.run_file(&script).unwrap();
+    let dataset = interpreter.dataset.as_ref().unwrap();
+    for (name, expected) in [("loops", 3.0), ("nums", 4.0), ("varlist_count", 2.0)] {
+        let column = dataset.column_index(name).unwrap();
+        assert_eq!(dataset.rows[0][column], Cell::Number(expected));
+    }
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn bysort_and_egen_support_grouped_operations() {
+    let target = temp_dir("bysort");
+    let script = target.join("bysort.do");
+    fs::write(
+        &script,
+        r#"
+local vars hwage schooling age
+gen loops = 0
+foreach v in `vars' {
+replace loops = loops + 1 if _n == 1
+}
+bysort province: gen psize = _N
+bysort province (id): gen pidx = _n
+bysort province (id): gen first_id = id[1]
+bysort province (id): gen last_id = id[_N]
+egen double prov_mean = mean(hwage), by(province)
+bysort province: egen double prov_max = max(hwage)
+egen byte tag_prov = tag(province)
+egen grp = group(province)
+egen rowmiss_count = rowmiss(hwage age)
+"#,
+    )
+    .unwrap();
+    let mut interpreter = classroom_interpreter(target.clone());
+    interpreter.run_file(&script).unwrap();
+    let dataset = interpreter.dataset.as_ref().unwrap();
+    let province = dataset.column_index("province").unwrap();
+    let id = dataset.column_index("id").unwrap();
+    let hwage = dataset.column_index("hwage").unwrap();
+    let age = dataset.column_index("age").unwrap();
+    let psize = dataset.column_index("psize").unwrap();
+    let pidx = dataset.column_index("pidx").unwrap();
+    let first_id = dataset.column_index("first_id").unwrap();
+    let last_id = dataset.column_index("last_id").unwrap();
+    let prov_mean = dataset.column_index("prov_mean").unwrap();
+    let prov_max = dataset.column_index("prov_max").unwrap();
+    let tag_prov = dataset.column_index("tag_prov").unwrap();
+    let grp = dataset.column_index("grp").unwrap();
+    let rowmiss_count = dataset.column_index("rowmiss_count").unwrap();
+    let loops = dataset.column_index("loops").unwrap();
+    assert!(dataset.rows.iter().any(|row| row[loops] == Cell::Number(3.0)));
+
+    #[derive(Default)]
+    struct ProvinceStats {
+        count: usize,
+        nonmissing: usize,
+        sum: f64,
+        max: f64,
+        tags: usize,
+        group_id: i64,
+        min_id: i64,
+        max_id: i64,
+    }
+    let mut seen: HashMap<String, ProvinceStats> = HashMap::new();
+    for row in &dataset.rows {
+        let key = format!("{:?}", row[province]);
+        let entry = seen.entry(key).or_insert_with(|| ProvinceStats {
+            max: f64::MIN,
+            min_id: i64::MAX,
+            max_id: i64::MIN,
+            ..ProvinceStats::default()
+        });
+        entry.count += 1;
+        if let Cell::Number(value) = row[hwage] {
+            entry.nonmissing += 1;
+            entry.sum += value;
+            entry.max = entry.max.max(value);
+        }
+        if row[tag_prov] == Cell::Number(1.0) {
+            entry.tags += 1;
+        }
+        entry.group_id = row[grp].as_number().unwrap() as i64;
+        let id_value = row[id].as_number().unwrap() as i64;
+        entry.min_id = entry.min_id.min(id_value);
+        entry.max_id = entry.max_id.max(id_value);
+        let expected_missing = usize::from(row[hwage].is_missing())
+            + usize::from(row[age].is_missing());
+        assert_eq!(row[rowmiss_count], Cell::Number(expected_missing as f64));
+    }
+    let mut group_ids = std::collections::HashSet::new();
+    for row in &dataset.rows {
+        let key = format!("{:?}", row[province]);
+        let stats = &seen[&key];
+        assert_eq!(row[psize], Cell::Number(stats.count as f64));
+        assert_eq!(stats.tags, 1);
+        let expected_mean = if stats.nonmissing == 0 {
+            f64::NAN
+        } else {
+            stats.sum / stats.nonmissing as f64
+        };
+        let actual_mean = row[prov_mean].as_number().unwrap();
+        if stats.nonmissing == 0 {
+            assert!(row[prov_mean].is_missing());
+        } else {
+            assert!((actual_mean - expected_mean).abs() < 1e-6);
+        }
+        assert!((row[prov_max].as_number().unwrap() - stats.max).abs() < 1e-6);
+        assert_eq!(row[grp], Cell::Number(stats.group_id as f64));
+        group_ids.insert(stats.group_id);
+        let position = row[pidx].as_number().unwrap() as i64;
+        assert!(position >= 1 && position <= stats.count as i64);
+        assert_eq!(row[first_id].as_number().unwrap() as i64, stats.min_id);
+        assert_eq!(row[last_id].as_number().unwrap() as i64, stats.max_id);
+    }
+    assert_eq!(group_ids.len(), seen.len());
+    assert_eq!(
+        group_ids.iter().copied().collect::<std::collections::HashSet<_>>(),
+        (1..=seen.len() as i64).collect::<std::collections::HashSet<_>>()
+    );
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn loop_break_and_continue_work() {
+    let target = temp_dir("loop-flow");
+    let script = target.join("flow.do");
+    fs::write(
+        &script,
+        "gen counter = 0\nforeach i of numlist 1/5 {\n    if `i' == 2 {\n        continue\n    }\n    if `i' == 4 {\n        break\n    }\n    replace counter = counter + 1 if _n == 1\n}\n",
+    )
+    .unwrap();
+    let mut interpreter = classroom_interpreter(target.clone());
+    interpreter.run_file(&script).unwrap();
+    let dataset = interpreter.dataset.as_ref().unwrap();
+    let column = dataset.column_index("counter").unwrap();
+    assert_eq!(dataset.rows[0][column], Cell::Number(2.0));
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn forvalues_and_grouped_summaries_run() {
+    let target = temp_dir("forvalues");
+    let script = target.join("forvalues.do");
+    fs::write(
+        &script,
+        r#"
+gen total = 0
+forvalues i = 1/4 {
+replace total = total + `i' if _n == 1
+}
+forval j = 2/2 {
+replace total = total + `j' if _n == 1
+}
+bysort province: summarize hwage if _n == 1
+bysort female: tabulate urban
+"#,
+    )
+    .unwrap();
+    let mut interpreter = classroom_interpreter(target.clone());
+    interpreter.run_file(&script).unwrap();
+    let dataset = interpreter.dataset.as_ref().unwrap();
+    let total = dataset.column_index("total").unwrap();
+    assert!(dataset.rows.iter().any(|row| row[total] == Cell::Number(12.0)));
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn rename_assert_and_preserve_restore_work() {
+    let target = temp_dir("rename-preserve");
+    let script = target.join("script.do");
+    fs::write(
+        &script,
+        r#"
+rename hwage wage
+rename (province age) (prov age2)
+assert _N == 8000
+preserve
+drop if urban == 0
+assert _N < 8000
+restore
+assert _N == 8000
+rename wage, upper
+global ok yes
+"#,
+    )
+    .unwrap();
+    let mut interpreter = classroom_interpreter(target.clone());
+    interpreter.run_file(&script).unwrap();
+    let dataset = interpreter.dataset.as_ref().unwrap();
+    assert!(dataset.variable_index("wage").is_some());
+    assert!(dataset.variable_index("WAGE").is_some());
+    assert!(dataset.variable_index("prov").is_some());
+    assert!(dataset.variable_index("age2").is_some());
+    assert_eq!(dataset.row_count(), 8000);
+    assert_eq!(
+        interpreter.globals.get("ok").map(String::as_str),
+        Some("yes")
+    );
+    assert!(interpreter.exec_command("assert _N == 1", true).is_err());
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn recursive_do_file_fails_with_nesting_error() {
+    let target = temp_dir("recursion");
+    fs::write(target.join("rec.do"), "do \"rec.do\"\n").unwrap();
+    let mut interpreter = Interpreter::new(RunOptions {
+        workdir: target.clone(),
+        ignore_cd: true,
+        username: "tester".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: false,
+        max_obs: 10_000_000,
+        max_loop_iters: 1_000_000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+    let error = interpreter
+        .run_file(&target.join("rec.do"))
+        .unwrap_err();
+    assert!(error.contains("nesting limit"), "{error}");
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn parses_generate_expression_and_condition() {
+    let (type_name, name, expression, qualifiers) =
+        parse_assignment("byte finished_hs = schooling >= 12 if !missing(schooling)").unwrap();
+    assert_eq!(type_name.as_deref(), Some("byte"));
+    assert_eq!(name, "finished_hs");
+    assert_eq!(expression, "schooling >= 12");
+    assert_eq!(qualifiers.condition.as_deref(), Some("!missing(schooling)"));
+}
+
+#[test]
+fn runs_intro_cleaning_script_and_preserves_cleaning_rules() {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("corpus/projects/intro-to-stata/files");
+    let target = std::env::temp_dir().join(format!(
+        "dodo-run-intro-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    copy_dir(&source, &target).unwrap();
+
+    let input = Dataset::from_dta(&target.join("data/simulated/wage_survey_raw.dta")).unwrap();
+    let mut interpreter = Interpreter::new(RunOptions {
+        workdir: target.clone(),
+        ignore_cd: true,
+        username: "adefebriady".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: false,
+        max_obs: 10_000_000,
+        max_loop_iters: 1_000_000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+    interpreter
+        .run_file(&target.join("code/02_cleaning_missings.do"))
+        .unwrap();
+
+    let output = Dataset::from_dta(&target.join("data/simulated/wage_survey_clean.dta")).unwrap();
+    assert_eq!(output.variables.len(), 10);
+    assert!(output.variable_index("lhwage").is_none());
+    assert_eq!(output.row_count(), input.row_count());
+    assert_eq!(output.value_labels.len(), input.value_labels.len());
+    assert_eq!(output.variables[0].label, input.variables[0].label);
+
+    let input_col = input.column_index("hwage").unwrap();
+    let output_col = output.column_index("hwage").unwrap();
+    let mut expected_missing = 0usize;
+    for (input_row, output_row) in input.rows.iter().zip(&output.rows) {
+        let should_be_missing = match &input_row[input_col] {
+            Cell::Missing | Cell::ExtendedMissing(_) => true,
+            Cell::Number(value) => *value > 1_000_000.0 || *value <= 100.0,
+            Cell::String(_) => false,
+        };
+        if should_be_missing {
+            expected_missing += 1;
+            assert_eq!(output_row[output_col], Cell::Missing);
+        } else {
+            assert_eq!(output_row[output_col], input_row[input_col]);
+        }
+    }
+    assert!(expected_missing > 0);
+
+    fs::remove_dir_all(&target).ok();
+}
+
+fn classroom_interpreter(workdir: PathBuf) -> Interpreter {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("corpus/projects/intro-to-stata/files/classroom/wage_survey.dta");
+    let dataset = Dataset::from_dta(&path).unwrap();
+    let mut interpreter = Interpreter::new(RunOptions {
+        workdir,
+        ignore_cd: true,
+        username: "tester".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: false,
+        max_obs: 10_000_000,
+        max_loop_iters: 1_000_000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+    interpreter.dataset = Some(dataset);
+    interpreter
+}
+
+fn temp_dir(name: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "dodo-{name}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&path).unwrap();
+    path
+}
+
+#[test]
+fn respects_in_ranges_unary_precedence_and_float_storage() {
+    let target = temp_dir("qualifiers");
+    let mut interpreter = classroom_interpreter(target.clone());
+    interpreter.exec_command("gen z = 0", true).unwrap();
+    interpreter
+        .exec_command("replace z = 1 in 1/3", true)
+        .unwrap();
+    let dataset = interpreter.dataset.as_ref().unwrap();
+    let column = dataset.column_index("z").unwrap();
+    let ones: Vec<usize> = dataset
+        .rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row[column] == Cell::Number(1.0))
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(ones, vec![0, 1, 2]);
+
+    interpreter.exec_command("gen neg = -2^2", true).unwrap();
+    let dataset = interpreter.dataset.as_ref().unwrap();
+    let column = dataset.column_index("neg").unwrap();
+    assert!(dataset
+        .rows
+        .iter()
+        .all(|row| row[column] == Cell::Number(-4.0)));
+
+    interpreter.exec_command("gen x = 0.1", true).unwrap();
+    let dataset = interpreter.dataset.as_ref().unwrap();
+    let column = dataset.column_index("x").unwrap();
+    assert!(dataset
+        .rows
+        .iter()
+        .all(|row| row[column] != Cell::Number(0.1)));
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn sorts_orders_compresses_and_keeps_sorted_indices_valid() {
+    let target = temp_dir("sort");
+    let mut interpreter = classroom_interpreter(target.clone());
+    interpreter.exec_command("sort hwage", true).unwrap();
+    let dataset = interpreter.dataset.as_ref().unwrap();
+    let column = dataset.column_index("hwage").unwrap();
+    for pair in dataset.rows.windows(2) {
+        assert!(crate::dataset::compare_cells(&pair[0][column], &pair[1][column])
+            != std::cmp::Ordering::Greater);
+    }
+
+    interpreter
+        .exec_command("gsort -id", true)
+        .unwrap();
+    let dataset = interpreter.dataset.as_ref().unwrap();
+    let column = dataset.column_index("id").unwrap();
+    assert!(crate::dataset::compare_cells(
+        &dataset.rows[0][column],
+        &dataset.rows[1][column]
+    ) != std::cmp::Ordering::Less);
+
+    interpreter.exec_command("order hwage id", true).unwrap();
+    let dataset = interpreter.dataset.as_ref().unwrap();
+    assert_eq!(dataset.variables[0].name, "hwage");
+    assert_eq!(dataset.variables[1].name, "id");
+
+    interpreter.exec_command("gen double small = 1", true).unwrap();
+    interpreter.exec_command("compress", true).unwrap();
+    let dataset = interpreter.dataset.as_ref().unwrap();
+    let index = dataset.column_index("small").unwrap();
+    assert_eq!(dataset.variables[index].storage_type, VariableType::Byte);
+
+    interpreter.exec_command("sort id", true).unwrap();
+    interpreter.exec_command("keep id hwage", true).unwrap();
+    interpreter
+        .exec_command("save \"sorted.dta\", replace", true)
+        .unwrap();
+    assert!(target.join("sorted.dta").exists());
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn failed_save_leaves_existing_file_intact() {
+    let target = temp_dir("atomic");
+    let destination = target.join("existing.dta");
+    fs::write(&destination, b"sentinel").unwrap();
+    let mut interpreter = classroom_interpreter(target.clone());
+    interpreter
+        .dataset
+        .as_mut()
+        .unwrap()
+        .rows[0]
+        .pop();
+    let error = interpreter
+        .exec_command("save \"existing.dta\", replace", true)
+        .unwrap_err();
+    assert!(!error.is_empty());
+    assert_eq!(fs::read(&destination).unwrap(), b"sentinel");
+    let leftovers: Vec<_> = fs::read_dir(&target)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+        .filter(|name| name.ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "temporary files left behind: {leftovers:?}");
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn round_trips_extended_missings_and_value_labels() {
+    use dta::stata::missing_value::MissingValue;
+
+    let target = temp_dir("labels");
+    let mut interpreter = classroom_interpreter(target.clone());
+    interpreter.exec_command("gen byte z = 0", true).unwrap();
+    interpreter
+        .exec_command("replace z = .a in 2/2", true)
+        .unwrap();
+    interpreter
+        .exec_command("label define yn 1 \"Yes\" 2 \"No\"", true)
+        .unwrap();
+    interpreter
+        .exec_command("label values z yn", true)
+        .unwrap();
+    interpreter
+        .exec_command("save \"labeled.dta\", replace", true)
+        .unwrap();
+    let output = Dataset::from_dta(&target.join("labeled.dta")).unwrap();
+    let column = output.column_index("z").unwrap();
+    assert_eq!(
+        output.rows[1][column],
+        Cell::ExtendedMissing(MissingValue::A)
+    );
+    assert_eq!(output.variables[column].value_label, "yn");
+    let labels = output
+        .value_labels
+        .iter()
+        .find(|set| set.name() == "yn")
+        .expect("value label set is saved");
+    assert_eq!(labels.label_for(1), Some("Yes"));
+    assert_eq!(labels.label_for(2), Some("No"));
+    fs::remove_dir_all(&target).ok();
+}
+
+fn copy_dir(source: &Path, target: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            copy_dir(&path, &target.join(entry.file_name()))?;
+        } else if entry.file_type()?.is_file() {
+            fs::copy(&path, target.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn review_strip_prefix_word_is_multibyte_safe() {
+    // 3-byte word prefix lands inside the 2-byte "é": must be None, not a panic
+    assert_eq!(strip_prefix_word("\u{e9}\u{e9}x foo", "qui"), None);
+    assert_eq!(strip_prefix_word("\u{e9}\u{e9}\u{e9}\u{e9}\u{e9} foo", "capture"), None);
+    assert_eq!(strip_prefix_word("qui d\u{e9}but", "qui"), Some("d\u{e9}but"));
+    assert_eq!(strip_prefix_word("quickly x", "qui"), None);
+    assert_eq!(strip_prefix_word("capture, x", "capture"), Some(", x"));
+    assert_eq!(strip_prefix_word("capture r\u{e9}gress y x", "capture"), Some("r\u{e9}gress y x"));
+}
+
+#[test]
+fn review_multibyte_command_lines_return_errors_not_panics() {
+    let mut interp = fuzz_interpreter();
+    // 7th byte falls inside a multi-byte char (the old `line[..7]` slice panicked)
+    assert!(interp.exec_snippet("\u{e9}\u{e9}\u{e9}\u{e9} x").is_err());
+    assert!(interp.exec_snippet("clear\nset obs 3\ngen r\u{e9}gion = _n\nkeep r\u{e9}gion").is_ok());
+    assert!(interp.exec_snippet("summarize r\u{e9}gion").is_ok());
+    assert!(interp.exec_snippet("assert(r\u{e9}gion > 0)").is_ok());
+    assert!(interp.exec_snippet("display \"n\u{e9}\"").is_ok());
+}
+
+fn fit_small_logit() -> Interpreter {
+    let mut interp = fuzz_interpreter();
+    interp
+        .exec_snippet(
+            "clear\ninput y x\n0 1\n0 2\n1 3\n0 4\n1 5\n1 6\n0 2\n1 4\n1 7\n0 3\nend\nlogit y x",
+        )
+        .unwrap();
+    interp
+}
+
+fn first_number(line: &str, col: usize) -> f64 {
+    line.split('|').nth(1).unwrap().split_whitespace().nth(col).unwrap().parse().unwrap()
+}
+
+#[test]
+fn review_coef_table_prints_cons_z_p_and_ci() {
+    let interp = fit_small_logit();
+    let fitted = interp.last_regression.as_ref().unwrap();
+    let lines = format_coef_table(fitted, "y", None, None, 95.0);
+    assert_eq!(lines.len(), 3, "header + x + _cons: {lines:?}");
+    assert!(lines[0].contains("Coefficient") && lines[0].contains("P>|z|"));
+    assert!(lines[0].contains("[95% conf. interval]"));
+    assert!(lines[1].trim_start().starts_with("x |"));
+    assert!(lines[2].trim_start().starts_with("_cons |"));
+    let (b, se) = (fitted.coefs[0], fitted.ses[0]);
+    assert!((first_number(&lines[1], 0) - b).abs() < 1e-5);
+    assert!((first_number(&lines[1], 1) - se).abs() < 1e-5);
+    assert!((first_number(&lines[1], 2) - b / se).abs() < 5e-3); // z, 2 decimals
+    let z = (b / se).abs();
+    let p = 2.0 * (1.0 - crate::regression::normal_cdf(z));
+    assert!((first_number(&lines[1], 3) - p).abs() < 5e-4); // p, 3 decimals
+    assert!((first_number(&lines[1], 4) - (b - 1.959964 * se)).abs() < 1e-4);
+    assert!((first_number(&lines[1], 5) - (b + 1.959964 * se)).abs() < 1e-4);
+    // _cons uses the last coefficient
+    let ci = fitted.coefs.len() - 1;
+    assert!((first_number(&lines[2], 0) - fitted.coefs[ci]).abs() < 1e-5);
+}
+
+#[test]
+fn review_logit_or_prints_odds_ratios() {
+    let interp = fit_small_logit();
+    let fitted = interp.last_regression.as_ref().unwrap();
+    let (b, se) = (fitted.coefs[0], fitted.ses[0]);
+    let lines = format_coef_table(fitted, "y", None, Some("Odds ratio"), 95.0);
+    assert!(lines[0].contains("Odds ratio"));
+    let or = first_number(&lines[1], 0);
+    assert!((or - b.exp()).abs() < 1e-5, "odds ratio {or} vs exp(b) {}", b.exp());
+    assert!((first_number(&lines[1], 1) - b.exp() * se).abs() < 1e-5); // delta-method SE
+    // z and p are unchanged by exponentiation; CI is exponentiated
+    assert!((first_number(&lines[1], 2) - b / se).abs() < 5e-3);
+    assert!((first_number(&lines[1], 4) - (b - 1.959964 * se).exp()).abs() < 1e-3);
+    assert!((first_number(&lines[1], 5) - (b + 1.959964 * se).exp()).abs() < 1e-2);
+    // The real regression must differ from the raw coefficient table
+    let raw = format_coef_table(fitted, "y", None, None, 95.0);
+    assert_ne!(raw[1], lines[1]);
+}
+
+#[test]
+fn review_regress_t_table_uses_t_distribution() {
+    let mut interp = fuzz_interpreter();
+    interp
+        .exec_snippet("clear\ninput y x\n1 1\n3 2\n2 3\n5 4\n4 5\n8 6\nend\nregress y x, vce(hc3)")
+        .unwrap();
+    let fitted = interp.last_regression.as_ref().unwrap();
+    let lines = format_coef_table(fitted, "y", Some(fitted.df_r as f64), None, 95.0);
+    assert!(lines[0].contains("P>|t|"));
+    let t = fitted.coefs[0] / fitted.ses[0];
+    let p = crate::regression::t_two_sided_p(t.abs(), 4.0);
+    assert!((first_number(&lines[1], 3) - p).abs() < 5e-4);
+}
+
+#[test]
+fn issue2_vce_hc2_hc3_match_stata_18_mp() {
+    // Stata 18 MP: regress y x, vce(hc3|hc2) on the data from GitHub issue #2
+    let data = "clear\ninput y x\n1 1\n3 2\n2 3\n5 4\n4 5\n8 6\nend\n";
+    let mut interp = fuzz_interpreter();
+    interp.exec_snippet(&format!("{data}regress y x, vce(hc3)")).unwrap();
+    let se = interp.se_coefs.clone().unwrap();
+    let b = interp.b_coefs.clone().unwrap();
+    assert!((b["x"] - 1.171428571428571).abs() < 1e-12);
+    assert!((b["_cons"] - -0.2666666666666667).abs() < 1e-12);
+    assert!((se["x"] - 0.437174604292545).abs() < 1e-12);
+    assert!((se["_cons"] - 1.183578135292057).abs() < 1e-12);
+    assert_eq!(interp.e_results.get("vce"), Some(&Cell::String("hc3".into())));
+    assert_eq!(interp.e_results.get("vcetype"), Some(&Cell::String("Robust HC3".into())));
+
+    let mut interp = fuzz_interpreter();
+    interp.exec_snippet(&format!("{data}regress y x, vce(hc2)")).unwrap();
+    let se = interp.se_coefs.clone().unwrap();
+    assert!((se["x"] - 0.3213075472445065).abs() < 1e-12);
+    assert!((se["_cons"] - 0.9113931176081268).abs() < 1e-12);
+    assert_eq!(interp.e_results.get("vce"), Some(&Cell::String("hc2".into())));
+    assert_eq!(interp.e_results.get("vcetype"), Some(&Cell::String("Robust HC2".into())));
+
+    // HC1 (robust) is unchanged and distinct from HC2/HC3
+    let mut interp = fuzz_interpreter();
+    interp.exec_snippet(&format!("{data}regress y x, vce(robust)")).unwrap();
+    let se1 = interp.se_coefs.clone().unwrap()["x"];
+    assert!(se1 != 0.437174604292545 && se1 != 0.3213075472445065);
+}
+
+#[test]
+fn issue3_display_evaluates_functions_and_propagates_errors() {
+    let interp = fuzz_interpreter();
+    assert_eq!(interp.format_display("date(\"2024-03-15\", \"YMD\")").unwrap(), "23450");
+    assert_eq!(
+        interp.format_display("\"D1=\" date(\"2024-03-15\", \"YMD\")").unwrap(),
+        "D1=23450"
+    );
+    assert_eq!(interp.format_display("\"BAD=\" date(\"not a date\", \"YMD\")").unwrap(), "BAD=.");
+    // unknown function: error, never echoes the arguments (old: "2024-03-15YMD")
+    let err = interp.format_display("nosuchfunc(\"2024-03-15\", \"YMD\")").unwrap_err();
+    assert!(err.contains("is not supported"), "{err}");
+}
+
+#[test]
+fn review_display_format_with_commas() {
+    let interp = fuzz_interpreter();
+    assert_eq!(interp.format_display("%12.0fc 1234567").unwrap(), "1,234,567");
+    assert_eq!(interp.format_display("%9.2fc -1234.5").unwrap(), "-1,234.50");
+    assert_eq!(interp.format_display("%9.2f 3.14159").unwrap(), "3.14");
+}
+
+#[test]
+fn issue4_docx_writer_produces_valid_escaped_openxml() {
+    use std::io::Read;
+    let path = std::env::temp_dir().join(format!("dodo-docx-{}.docx", std::process::id()));
+    write_table_docx(
+        &path,
+        Some("Title & <More>"),
+        &["Var".to_string(), "N".to_string()],
+        &[vec!["a&b".to_string(), "3".to_string()], vec!["\u{e9}t\u{e9}".to_string(), "4".to_string()]],
+        Some("*** p<.01"),
+    )
+    .unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert_eq!(&bytes[..2], b"PK");
+    let mut zip = zip::ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
+    for part in ["[Content_Types].xml", "_rels/.rels", "word/document.xml"] {
+        assert!(zip.by_name(part).is_ok(), "missing part {part}");
+    }
+    let mut doc = String::new();
+    zip.by_name("word/document.xml").unwrap().read_to_string(&mut doc).unwrap();
+    assert!(doc.contains("Title &amp; &lt;More&gt;"));
+    assert!(doc.contains("a&amp;b"));
+    assert!(doc.contains("\u{e9}t\u{e9}"));
+    assert!(doc.contains("*** p&lt;.01"));
+    assert_eq!(doc.matches("<w:tr>").count(), 3); // header + 2 rows
+    let _ = fs::remove_file(&path);
+}
+
+#[test]
+fn issue4_etable_dtable_export_real_office_files_and_reject_unsupported() {
+    let dir = std::env::temp_dir().join(format!("dodo-etable-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = fuzz_interpreter();
+    interp
+        .exec_snippet(
+            "clear\ninput y x\n1 1\n3 2\n2 3\n5 4\n4 5\n8 6\nend\nregress y x\nestimates store m1",
+        )
+        .unwrap();
+    for ext in ["xlsx", "docx"] {
+        let file = dir.join(format!("t.{ext}"));
+        interp
+            .exec_snippet(&format!(
+                "etable, estimates(m1) mstat(N) showstars export(\"{}\", replace)",
+                file.display()
+            ))
+            .unwrap();
+        assert_eq!(&fs::read(&file).unwrap()[..2], b"PK", "etable .{ext} must be a ZIP package");
+        let dfile = dir.join(format!("d.{ext}"));
+        interp
+            .exec_snippet(&format!("dtable y x, export(\"{}\", replace)", dfile.display()))
+            .unwrap();
+        assert_eq!(&fs::read(&dfile).unwrap()[..2], b"PK", "dtable .{ext} must be a ZIP package");
+    }
+    // .xlsx must open as a workbook with the expected xml parts
+    let mut zip = zip::ZipArchive::new(fs::File::open(dir.join("t.xlsx")).unwrap()).unwrap();
+    assert!(zip.by_name("xl/workbook.xml").is_ok());
+    // unsupported binary formats fail loudly instead of writing text with a wrong extension
+    for ext in ["pdf", "xls"] {
+        let file = dir.join(format!("t.{ext}"));
+        let err = interp
+            .exec_snippet(&format!("etable, estimates(m1) export(\"{}\", replace)", file.display()))
+            .unwrap_err();
+        assert!(err.contains("not supported"), "{err}");
+        assert!(!file.exists());
+    }
+    // plain-text export keeps working and refuses to overwrite without `replace`
+    let txt = dir.join("t.txt");
+    interp
+        .exec_snippet(&format!("etable, estimates(m1) export(\"{}\", replace)", txt.display()))
+        .unwrap();
+    assert!(fs::read_to_string(&txt).unwrap().contains("m1"));
+    let err = interp
+        .exec_snippet(&format!("etable, estimates(m1) export(\"{}\")", txt.display()))
+        .unwrap_err();
+    assert!(err.contains("already exists"), "{err}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn issue4_export_excel_writes_a_workbook() {
+    let dir = std::env::temp_dir().join(format!("dodo-xlsx-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("data.xlsx");
+    let mut interp = fuzz_interpreter();
+    interp
+        .exec_snippet(&format!(
+            "clear\nset obs 3\ngen a = _n\ngen s = \"r\" + string(_n)\nexport excel using \"{}\", firstrow(variables) replace",
+            file.display()
+        ))
+        .unwrap();
+    assert_eq!(&fs::read(&file).unwrap()[..2], b"PK");
+    // round trip through import excel
+    interp
+        .exec_snippet(&format!("import excel \"{}\", firstrow clear", file.display()))
+        .unwrap();
+    assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 3);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn rc_after(interp: &mut Interpreter, cmd: &str) -> i32 {
+    interp.exec_snippet(&format!("capture {cmd}")).unwrap();
+    interp.last_rc
+}
+
+#[test]
+fn review_capture_sets_stata_return_codes() {
+    let mut interp = fuzz_interpreter();
+    interp.exec_snippet("clear\nset obs 3\ngen x = _n").unwrap();
+    assert_eq!(rc_after(&mut interp, "summarize x"), 0);
+    // unrecognized command -> 199 (was 1)
+    assert_eq!(rc_after(&mut interp, "foobar"), 199);
+    // failed assert -> 9 (was 1)
+    assert_eq!(rc_after(&mut interp, "assert x > 100"), 9);
+    assert_eq!(rc_after(&mut interp, "assert 1 == 2"), 9);
+    assert_eq!(rc_after(&mut interp, "assert x > 0"), 0);
+    // `error N` -> N (was 1)
+    assert_eq!(rc_after(&mut interp, "error 198"), 198);
+    assert_eq!(rc_after(&mut interp, "error 601"), 601);
+    assert_eq!(rc_after(&mut interp, "error 0"), 0);
+    // missing variable -> 111
+    assert_eq!(rc_after(&mut interp, "summarize nosuchvar"), 111);
+    assert_eq!(rc_after(&mut interp, "regress x nosuchvar"), 111);
+    // missing file -> 601
+    assert_eq!(rc_after(&mut interp, "use \"/definitely/not/here.dta\", clear"), 601);
+    // `_rc` is readable from the script and branches correctly
+    interp
+        .exec_snippet("capture foobar\nlocal r = _rc\nassert `r' == 199")
+        .unwrap();
+    interp
+        .exec_snippet("capture assert x > 100\nassert _rc == 9")
+        .unwrap();
+}
+
+#[test]
+fn review_error_codes_are_hidden_from_user_visible_messages() {
+    let mut interp = fuzz_interpreter();
+    let err = interp.exec_snippet("foobar").unwrap_err();
+    assert_eq!(crate::errors::error_to_rc(&err), 199);
+    let shown = crate::errors::strip_rc(&err);
+    assert!(shown.contains("command 'foobar' is not implemented"), "{shown}");
+    assert!(!shown.contains('\u{1}'), "control character leaked into message");
+    // a message tagged inside a program call still carries its code to capture
+    interp
+        .exec_snippet("program define bad\nassert 1 == 2\nend\ncapture bad\nassert _rc == 9")
+        .unwrap();
+}
+
+#[test]
+fn review_level_option_is_parsed_validated_and_scoped() {
+    assert_eq!(parse_level_option("logit y x").unwrap(), None);
+    assert_eq!(parse_level_option("logit y x, or").unwrap(), None);
+    assert_eq!(parse_level_option("logit y x, level(90)").unwrap(), Some(90.0));
+    assert_eq!(parse_level_option("regress y x, vce(robust) LEVEL( 99 )").unwrap(), Some(99.0));
+    assert_eq!(parse_level_option("poisson y x, level(97.5) irr").unwrap(), Some(97.5));
+    // not a whole word, or outside Stata's allowed range
+    assert_eq!(parse_level_option("regress y x, sublevel(90)").unwrap(), None);
+    for bad in ["level(5)", "level(100)", "level(abc)", "level(-1)"] {
+        let err = parse_level_option(&format!("logit y x, {bad}")).unwrap_err();
+        assert_eq!(crate::errors::error_to_rc(&err), 198, "{bad}");
+    }
+    // the level applies to one command only and does not leak into the next
+    let mut interp = fuzz_interpreter();
+    interp
+        .exec_snippet("clear\ninput y x\n0 1\n0 2\n1 3\n0 4\n1 5\n1 6\n0 2\n1 4\n1 7\n0 3\nend")
+        .unwrap();
+    interp.exec_snippet("logit y x, level(90)").unwrap();
+    assert_eq!(interp.level, 95.0);
+    interp.exec_snippet("set level 80").unwrap();
+    assert_eq!(interp.default_level, 80.0);
+    assert!(interp.exec_snippet("set level 5").is_err());
+    assert!(interp.exec_snippet("logit y x, level(150)").is_err());
+}
+
+#[test]
+fn review_coef_table_confidence_interval_honours_level() {
+    let interp = fit_small_logit();
+    let fitted = interp.last_regression.as_ref().unwrap();
+    let (b, se) = (fitted.coefs[0], fitted.ses[0]);
+    let l95 = format_coef_table(fitted, "y", None, None, 95.0);
+    let l90 = format_coef_table(fitted, "y", None, None, 90.0);
+    let l99 = format_coef_table(fitted, "y", None, None, 99.0);
+    assert!(l95[0].contains("[95% conf. interval]"));
+    assert!(l90[0].contains("[90% conf. interval]"));
+    assert!(l99[0].contains("[99% conf. interval]"));
+    let half = |l: &Vec<String>| first_number(&l[1], 5) - first_number(&l[1], 4);
+    assert!((half(&l90) / 2.0 - 1.644854 * se).abs() < 1e-4);
+    assert!((half(&l95) / 2.0 - 1.959964 * se).abs() < 1e-4);
+    assert!((half(&l99) / 2.0 - 2.575829 * se).abs() < 1e-4);
+    assert!(half(&l90) < half(&l95) && half(&l95) < half(&l99));
+    // the point estimate does not depend on the level
+    assert!((first_number(&l90[1], 0) - b).abs() < 1e-5);
+    // t-based tables also honour the level (df = 4: t_{0.95,4} = 2.131847)
+    let t90 = format_coef_table(fitted, "y", Some(4.0), None, 90.0);
+    assert!((half(&t90) / 2.0 - 2.131847 * se).abs() < 1e-3);
+}
+
+#[test]
+fn review_result_changing_options_are_rejected_not_silently_ignored() {
+    let mut interp = fuzz_interpreter();
+    interp
+        .exec_snippet("clear\nset obs 30\ngen t = _n\ngen y = mod(_n * 7, 11) + 0.1 * _n\ngen x = mod(_n * 3, 5)\ntsset t\nregress y x")
+        .unwrap();
+    for (cmd, needle) in [
+        ("_pctile y, percentiles(50) altdef", "altdef"),
+        ("estat bgodfrey, lags(1) small", "small"),
+        ("estat bgodfrey, lags(1) nomiss0", "nomiss0"),
+        ("estat durbinalt, small", "small"),
+        ("estat durbinalt, robust", "robust"),
+        ("var y x, lags(1) small", "small"),
+    ] {
+        let err = interp
+            .exec_snippet(cmd)
+            .expect_err(&format!("`{cmd}` must fail loudly, not ignore the option"));
+        assert!(
+            crate::errors::strip_rc(&err).contains(needle),
+            "`{cmd}` error should name the option: {err}"
+        );
+    }
+    // display-only options remain accepted
+    assert!(interp.exec_snippet("estat bgodfrey, lags(1)").is_ok());
+    assert!(interp.exec_snippet("var y x, lags(1) nolog").is_ok());
+}
+
+#[test]
+fn review_runiform_reproduces_stata_mt64_stream() {
+    // Values printed in the Stata 19 [R] set seed manual entry (default RNG: mt64)
+    let draws = |setup: &str| -> Vec<f64> {
+        let mut interp = fuzz_interpreter();
+        interp
+            .exec_snippet(&format!("clear\n{setup}\nset obs 2\ngen double u = runiform()"))
+            .unwrap();
+        let ds = interp.dataset.as_ref().unwrap();
+        let col = ds.column_index("u").unwrap();
+        ds.rows.iter().map(|r| r[col].as_number().unwrap()).collect()
+    };
+    // at launch (c(seed) = 123456789)
+    let d = draws("");
+    assert!((d[0] - 0.348871704556195).abs() < 1e-15, "{d:?}");
+    assert!((d[1] - 0.266885709753138).abs() < 1e-15, "{d:?}");
+    // set seed 472195
+    let d = draws("set seed 472195");
+    assert!((d[0] - 0.713028143573182).abs() < 1e-15, "{d:?}");
+    assert!((d[1] - 0.920524469911484).abs() < 1e-15, "{d:?}");
+    // same seed twice -> identical, different seed -> different
+    assert_eq!(draws("set seed 5"), draws("set seed 5"));
+    assert_ne!(draws("set seed 5"), draws("set seed 6"));
+    // runiform(a, b) is a + (b - a) * runiform()
+    let mut interp = fuzz_interpreter();
+    interp
+        .exec_snippet("clear\nset seed 472195\nset obs 1\ngen double v = runiform(10, 20)")
+        .unwrap();
+    let ds = interp.dataset.as_ref().unwrap();
+    let v = ds.rows[0][ds.column_index("v").unwrap()].as_number().unwrap();
+    assert!((v - (10.0 + 10.0 * 0.713028143573182)).abs() < 1e-12);
+}
+
+#[test]
+fn review_summary_stats_weighted_moments_match_hand_calculation() {
+    let x = [10.0, 20.0, 30.0, 40.0, 50.0, 60.0];
+    let w = [2.0, 1.0, 3.0, 1.0, 2.0, 1.0];
+    // unweighted
+    let s = summary_stats(&x, None, None);
+    assert_eq!((s.n, s.sum_w, s.mean), (6.0, 6.0, 35.0));
+    assert!((s.var.unwrap().sqrt() - 18.708286933869708).abs() < 1e-12);
+    // fweight: N = sum(w) = 10, mean = 330/10, var = 2610/9
+    let s = summary_stats(&x, Some(&w), Some(WeightKind::FWeight));
+    assert_eq!((s.n, s.sum_w, s.sum, s.mean), (10.0, 10.0, 330.0, 33.0));
+    assert!((s.var.unwrap() - 290.0).abs() < 1e-12);
+    // iweight behaves like fweight for N and variance
+    let s = summary_stats(&x, Some(&w), Some(WeightKind::IWeight));
+    assert_eq!((s.n, s.mean), (10.0, 33.0));
+    assert!((s.var.unwrap() - 290.0).abs() < 1e-12);
+    // aweight/pweight: N = 6 observations, var = 2610/10 * 6/5
+    for kind in [WeightKind::AWeight, WeightKind::PWeight] {
+        let s = summary_stats(&x, Some(&w), Some(kind));
+        assert_eq!((s.n, s.sum_w, s.mean), (6.0, 10.0, 33.0));
+        assert!((s.var.unwrap() - 313.2).abs() < 1e-12);
+    }
+    // a single observation has no variance
+    assert!(summary_stats(&[5.0], None, None).var.is_none());
+    // weights equal to 1 reproduce the unweighted result for every kind
+    let ones = [1.0; 6];
+    for kind in [WeightKind::FWeight, WeightKind::AWeight, WeightKind::PWeight, WeightKind::IWeight] {
+        let s = summary_stats(&x, Some(&ones), Some(kind));
+        assert!((s.var.unwrap() - 350.0).abs() < 1e-9, "{kind:?}");
+    }
+}
+
+const WEIGHT_DATA: &str = "clear\ninput annual_inc annual_exp wt y x\n10 1 2 0 1\n20 2 1 0 2\n30 3 3 1 3\n40 4 1 1 4\n50 5 2 1 2\n60 6 1 0 5\nend\n";
+
+fn r_num(interp: &Interpreter, key: &str) -> f64 {
+    interp.r_results[key].as_number().unwrap_or_else(|| panic!("r({key}) not numeric"))
+}
+
+#[test]
+fn review_summarize_supports_weights_wildcards_and_abbreviations() {
+    let mut interp = fuzz_interpreter();
+    interp.exec_snippet(WEIGHT_DATA).unwrap();
+    // fweight
+    interp.exec_snippet("summarize annual_inc [fweight=wt]").unwrap();
+    assert_eq!(r_num(&interp, "N"), 10.0);
+    assert_eq!(r_num(&interp, "sum_w"), 10.0);
+    assert_eq!(r_num(&interp, "mean"), 33.0);
+    assert!((r_num(&interp, "sd") - 290.0_f64.sqrt()).abs() < 1e-12);
+    // aweight / pweight: N stays the number of observations
+    interp.exec_snippet("summarize annual_inc [aweight=wt]").unwrap();
+    assert_eq!(r_num(&interp, "N"), 6.0);
+    assert_eq!(r_num(&interp, "sum_w"), 10.0);
+    assert!((r_num(&interp, "Var") - 313.2).abs() < 1e-9);
+    // detail percentiles with fweights replicate each value w times: median of
+    // 10 10 20 30 30 30 40 50 50 60 is (30 + 30) / 2
+    interp.exec_snippet("summarize annual_inc [fweight=wt], detail").unwrap();
+    assert_eq!(r_num(&interp, "p50"), 30.0);
+    assert_eq!(r_num(&interp, "p25"), 20.0);
+    // weights other than fweight cannot silently produce unweighted percentiles
+    assert!(interp.exec_snippet("summarize annual_inc [aweight=wt], detail").is_err());
+    // wildcard, abbreviation, abbreviation list
+    interp.exec_snippet("summarize annual*").unwrap();
+    assert_eq!(r_num(&interp, "N"), 6.0);
+    assert_eq!(r_num(&interp, "mean"), 3.5); // last variable summarised: annual_exp
+    interp.exec_snippet("summarize annual_i").unwrap();
+    assert_eq!(r_num(&interp, "mean"), 35.0);
+    interp.exec_snippet("summarize annual_i annual_e").unwrap();
+    assert_eq!(r_num(&interp, "mean"), 3.5);
+    // an ambiguous abbreviation is Stata's rc 111, not a silent pick
+    let err = interp.exec_snippet("summarize ann").unwrap_err();
+    assert_eq!(crate::errors::error_to_rc(&err), 111);
+    assert!(crate::errors::strip_rc(&err).contains("ambiguous abbreviation"));
+}
+
+#[test]
+fn review_abbreviations_resolve_in_estimation_commands_but_not_for_new_variables() {
+    let mut interp = fuzz_interpreter();
+    interp.exec_snippet(WEIGHT_DATA).unwrap();
+    interp.exec_snippet("regress y annual_i").unwrap();
+    assert_eq!(interp.last_regression.as_ref().unwrap().term_names, vec!["annual_inc".to_string()]);
+    // creating a variable whose name is only a *prefix* of an existing one is allowed
+    interp.exec_snippet("generate annual = 1").unwrap();
+    assert!(interp.dataset.as_ref().unwrap().variable_index("annual").is_some());
+    // an exact name always wins over longer names it prefixes
+    interp.exec_snippet("summarize annual").unwrap();
+    assert_eq!(r_num(&interp, "mean"), 1.0);
+}
+
+#[test]
+fn review_logit_fweight_equals_logit_on_replicated_observations() {
+    let mut weighted = fuzz_interpreter();
+    weighted.exec_snippet(WEIGHT_DATA).unwrap();
+    weighted.exec_snippet("logit y x [fweight=wt]").unwrap();
+    let mut replicated = fuzz_interpreter();
+    replicated.exec_snippet(WEIGHT_DATA).unwrap();
+    replicated.exec_snippet("expand wt\nlogit y x").unwrap();
+    let a = weighted.last_regression.as_ref().unwrap();
+    let b = replicated.last_regression.as_ref().unwrap();
+    assert_eq!(a.n_obs, 10);
+    assert_eq!(a.n_obs, b.n_obs);
+    for i in 0..a.coefs.len() {
+        assert!((a.coefs[i] - b.coefs[i]).abs() < 1e-8, "coef {i}");
+        assert!((a.ses[i] - b.ses[i]).abs() < 1e-7, "se {i}");
+    }
+    assert!((a.ll.unwrap() - b.ll.unwrap()).abs() < 1e-9);
+    assert!((a.ll_0.unwrap() - b.ll_0.unwrap()).abs() < 1e-9);
+    assert!((a.chi2.unwrap() - b.chi2.unwrap()).abs() < 1e-8);
+    // robust variance with fweights also matches the replicated data
+    let mut w2 = fuzz_interpreter();
+    w2.exec_snippet(WEIGHT_DATA).unwrap();
+    w2.exec_snippet("logit y x [fweight=wt], vce(robust)").unwrap();
+    let mut r2 = fuzz_interpreter();
+    r2.exec_snippet(WEIGHT_DATA).unwrap();
+    r2.exec_snippet("expand wt\nlogit y x, vce(robust)").unwrap();
+    let (a, b) = (w2.last_regression.as_ref().unwrap(), r2.last_regression.as_ref().unwrap());
+    for i in 0..a.ses.len() {
+        assert!((a.ses[i] - b.ses[i]).abs() < 1e-7, "robust se {i}");
+    }
+    // pweights: same point estimates as fweights, but a (different) robust variance
+    let mut pw = fuzz_interpreter();
+    pw.exec_snippet(WEIGHT_DATA).unwrap();
+    pw.exec_snippet("logit y x [pweight=wt]").unwrap();
+    let p = pw.last_regression.as_ref().unwrap();
+    assert_eq!(p.n_obs, 6);
+    assert!(matches!(p.vce, VceMode::Robust));
+    assert!((p.coefs[0] - weighted.last_regression.as_ref().unwrap().coefs[0]).abs() < 1e-8);
+    // aweights are not allowed for logit (rc 101)
+    let err = weighted.exec_snippet("logit y x [aweight=wt]").unwrap_err();
+    assert_eq!(crate::errors::error_to_rc(&err), 101);
+}
+
+#[test]
+fn review_tabulate_fweight_and_rejects_other_weights() {
+    let mut interp = fuzz_interpreter();
+    interp
+        .exec_snippet(
+            "clear\ninput g h x w\n1 0 10 2\n1 1 20 3\n2 0 30 1\n2 1 40 4\n3 0 50 0\nend",
+        )
+        .unwrap();
+    interp.exec_snippet("tabulate g [fweight=w]").unwrap();
+    assert_eq!(interp.r_results.get("N").and_then(Cell::as_number), Some(10.0));
+    // category g=3 has weight 0 and is excluded
+    assert_eq!(interp.r_results.get("r").and_then(Cell::as_number), Some(2.0));
+
+    interp.exec_snippet("tabulate g h [fw=w], chi2").unwrap();
+    assert_eq!(interp.r_results.get("N").and_then(Cell::as_number), Some(10.0));
+    let chi2_w = interp.r_results.get("chi2").and_then(Cell::as_number).unwrap();
+    // Compare against expanded (replicated) dataset
+    let mut rep = fuzz_interpreter();
+    rep.exec_snippet("clear\ninput g h\n1 0\n1 0\n1 1\n1 1\n1 1\n2 0\n2 1\n2 1\n2 1\n2 1\nend")
+        .unwrap();
+    rep.exec_snippet("tabulate g h, chi2").unwrap();
+    let chi2_rep = rep.r_results.get("chi2").and_then(Cell::as_number).unwrap();
+    assert!((chi2_w - chi2_rep).abs() < 1e-10, "chi2 {chi2_w} vs {chi2_rep}");
+
+    interp.exec_snippet("tabulate g [fweight=w], summarize(x)").unwrap();
+    assert_eq!(interp.r_results.get("N").and_then(Cell::as_number), Some(10.0));
+
+    for (bad, expected_rc) in [
+        ("tabulate g [aweight=w]", 101),
+        ("tabulate g [pweight=w]", 101),
+        ("tabulate g [iweight=w]", 101),
+    ] {
+        let err = interp.exec_snippet(bad).unwrap_err();
+        assert_eq!(crate::errors::error_to_rc(&err), expected_rc, "{bad}: {err}");
+    }
+    interp.exec_snippet("replace w = 1.5 in 1").unwrap();
+    let err = interp.exec_snippet("tabulate g [fweight=w]").unwrap_err();
+    assert_eq!(crate::errors::error_to_rc(&err), 401);
+    interp.exec_snippet("replace w = -1 in 1").unwrap();
+    let err = interp.exec_snippet("tabulate g [fweight=w]").unwrap_err();
+    assert_eq!(crate::errors::error_to_rc(&err), 402);
+}
+
+#[test]
+fn review_contract_nomiss_and_ksmirnov_exact() {
+    let mut interp = fuzz_interpreter();
+    interp
+        .exec_snippet("clear\ninput g x\n1 10\n1 20\n2 30\n. 40\nend\ncontract g")
+        .unwrap();
+    assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 3);
+
+    interp
+        .exec_snippet("clear\ninput g x\n1 10\n1 20\n2 30\n. 40\nend\ncontract g, nomiss")
+        .unwrap();
+    assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 2);
+
+    interp
+        .exec_snippet("clear\ninput g x\n0 1\n0 2\n1 3\n1 4\nend")
+        .unwrap();
+    let err = interp.exec_snippet("ksmirnov x, by(g) exact").unwrap_err();
+    assert_eq!(crate::errors::error_to_rc(&err), 198);
+}
+
+#[test]
+fn review_format_coef_table_skips_eform_on_aux_params_and_level_works_on_xtreg_ologit() {
+    let mut interp = fuzz_interpreter();
+    interp
+        .exec_snippet(
+            "clear\ninput id t y x\n1 1 0 1\n1 2 1 2\n1 3 0 3\n2 1 0 2\n2 2 2 4\n2 3 1 1\n3 1 1 3\n3 2 2 5\n3 3 1 2\n4 1 0 1\n4 2 2 3\n4 3 2 4\nend",
+        )
+        .unwrap();
+    interp.exec_snippet("ologit y x, or level(90)").unwrap();
+    assert_eq!(interp.level, 95.0);
+    let fitted = interp.last_regression.as_ref().unwrap();
+    let lines = format_coef_table(fitted, "y", None, Some("Odds ratio"), 90.0);
+    assert!(lines[0].contains("Odds ratio"));
+    assert!(lines[0].contains("[90% conf. interval]"));
+    let cut_idx = fitted.param_names().iter().position(|n| n.starts_with("/cut")).unwrap();
+    let cut_raw = fitted.coefs[cut_idx];
+    let cut_line = lines.iter().find(|l| l.contains("/cut")).unwrap();
+    let printed: f64 = cut_line.split('|').nth(1).unwrap().split_whitespace().next().unwrap().parse().unwrap();
+    assert!((printed - cut_raw).abs() < 1e-5, "cutpoint was exponentiated: {printed} vs {cut_raw}");
+
+    interp.exec_snippet("xtset id t\nxtreg y x, fe level(90)").unwrap();
+    assert_eq!(interp.level, 95.0);
+    let fe_fit = interp.last_regression.as_ref().unwrap();
+    let fe_lines = format_coef_table(
+        fe_fit,
+        &fe_fit.depvar_name,
+        if fe_fit.df_r > 0 { Some(fe_fit.df_r as f64) } else { None },
+        None,
+        90.0,
+    );
+    assert!(fe_lines[0].contains("P>|t|"));
+    assert!(fe_lines.iter().any(|l| l.trim_start().starts_with("x |")));
+}
+
+#[test]
+fn review_malformed_display_is_a_syntax_error_not_an_echo() {
+    let interp = fuzz_interpreter();
+    for bad in ["(((", "(1+2", "1 +", "1 + (2 *", "2)", "\"a\" +"] {
+        let err = interp.format_display(bad).unwrap_err();
+        assert_eq!(crate::errors::error_to_rc(&err), 198, "{bad}");
+    }
+    // well-formed forms still work
+    assert_eq!(interp.format_display("(1+2)*3").unwrap(), "9");
+    assert_eq!(interp.format_display("\"a (b\" 1+1").unwrap(), "a (b2");
+    assert_eq!(interp.format_display("\"unbalanced ( inside quotes\"").unwrap(), "unbalanced ( inside quotes");
+    assert_eq!(interp.format_display("1 - 1").unwrap(), "0");
+}
+
+fn fuzz_interpreter() -> Interpreter {
+    Interpreter::new(RunOptions {
+        workdir: std::env::temp_dir(),
+        ignore_cd: true,
+        username: "fuzz".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: true,
+        sandbox: false,
+        max_obs: 10_000,
+        max_loop_iters: 1_000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    })
+}
+
+/// Unicode (multi-byte) names and strings must never panic the dispatcher or
+/// command parsers: they may succeed or return `Err`, but not abort the process.
+#[test]
+fn unicode_input_never_panics() {
+    let names = ["\u{e2}ge", "r\u{e9}gion", "\u{e9}t\u{e9}", "\u{4e2d}\u{6587}", "caf\u{e9}_1", "\u{1f600}x"];
+    let templates = [
+        "gen {n} = 1",
+        "generate double {n} = _n",
+        "keep {n}",
+        "drop {n}",
+        "summarize {n}",
+        "sum {n}",
+        "tabulate {n}",
+        "regress {n} {n}",
+        "logit {n} {n}",
+        "rename {n} {n}x",
+        "label variable {n} \"d\u{e9}scription\"",
+        "display \"{n}\"",
+        "display \"n\u{e9}\"",
+        "local m \"{n}\"",
+        "scalar {n} = 3",
+        "sort {n}",
+        "replace {n} = 2 if {n} == 1",
+        "assert({n} == 1)",
+        "capture {n}",
+        "quietly summarize {n}",
+        "{n} foo bar",
+        "keep in 1/2",
+        "egen {n}2 = mean({n})",
+        "reshape wide {n}, i(_n) j(_n)",
+        "foreach v in {n} { \n display \"`v'\" \n }",
+    ];
+    for name in names {
+        for template in templates {
+            let cmd = template.replace("{n}", name);
+            let result = std::panic::catch_unwind(|| {
+                let mut interp = fuzz_interpreter();
+                let _ = interp.exec_snippet("clear\nset obs 3\ngen id = _n");
+                let _ = interp.exec_snippet(&format!("gen {name} = _n"));
+                let _ = interp.exec_snippet(&cmd);
+            });
+            assert!(result.is_ok(), "interpreter panicked on: {cmd}");
+        }
+    }
+}
+
+#[test]
+fn shared_parsed_options_consumes_aliases_and_rejects_unconsumed_with_rc_198() {
+    let mut opts = ParsedOptions::parse("logit", "NOCONS Or nolog level(90) vce(cluster grp)");
+    assert!(opts.flag(&["noconstant", "nocons"]));
+    assert!(opts.flag(&["or"]));
+    opts.accept_flag(&["nolog"]);
+    opts.accept_value(&["level", "l"]);
+    assert_eq!(
+        opts.parse_vce(VcePolicy::MLE).unwrap(),
+        Some(VceMode::Cluster("grp".to_string()))
+    );
+    assert!(opts.finish().is_ok());
+
+    // Unconsumed option fails loudly with rc 198
+    let mut bad = ParsedOptions::parse("logit", "or bogusopt");
+    assert!(bad.flag(&["or"]));
+    let err = bad.finish().unwrap_err();
+    assert_eq!(crate::errors::error_to_rc(&err), 198);
+    assert!(err.contains("bogusopt"), "{err}");
+
+    // Consumed token is never matched twice (e.g. glm link alias `l` before `level` alias `l`)
+    let mut glm_opts = ParsedOptions::parse("glm", "f(bin) l(probit)");
+    assert_eq!(glm_opts.value(&["family", "fam", "f"]).as_deref(), Some("bin"));
+    assert_eq!(glm_opts.value(&["link", "l"]).as_deref(), Some("probit"));
+    glm_opts.accept_value(&["level", "l"]);
+    assert!(glm_opts.finish().is_ok());
+
+    // Numeric helpers parse cleanly and return rc 198 on invalid input
+    let mut num = ParsedOptions::parse("newey", "lag(3) tol(0.05)");
+    assert_eq!(num.value_usize(&["lag"]).unwrap(), Some(3));
+    assert_eq!(num.value_f64(&["tol"]).unwrap(), Some(0.05));
+    assert!(num.finish().is_ok());
+    let mut bad_num = ParsedOptions::parse("newey", "lag(abc)");
+    assert_eq!(crate::errors::error_to_rc(&bad_num.value_usize(&["lag"]).unwrap_err()), 198);
+}
+
+#[test]
+fn shared_parsed_options_enforces_vce_policies() {
+    // HC2/HC3 and bootstrap allowed on regress
+    let mut reg_hc = ParsedOptions::parse("regress", "vce(hc3)");
+    assert_eq!(reg_hc.parse_vce(VcePolicy::OLS_HC_BOOT).unwrap(), Some(VceMode::Hc3));
+    assert!(reg_hc.finish().is_ok());
+
+    let mut reg_bs = ParsedOptions::parse("regress", "vce(bootstrap, reps(50))");
+    let (vce, bs) = reg_bs.parse_vce_ex(VcePolicy::OLS_HC_BOOT).unwrap();
+    assert_eq!(vce, None);
+    assert_eq!(bs.as_deref(), Some("reps(50)"));
+    assert!(reg_bs.finish().is_ok());
+
+    // HC3 rejected on MLE commands
+    let mut mle_hc = ParsedOptions::parse("logit", "vce(hc3)");
+    let err = mle_hc.parse_vce(VcePolicy::MLE).unwrap_err();
+    assert_eq!(crate::errors::error_to_rc(&err), 198);
+
+    // vce(cluster) without variable rejected with rc 198
+    let mut empty_cl = ParsedOptions::parse("regress", "vce(cluster)");
+    let err = empty_cl.parse_vce(VcePolicy::OLS_HC_BOOT).unwrap_err();
+    assert_eq!(crate::errors::error_to_rc(&err), 198);
+
+    // End-to-end: unknown option on migrated estimation commands gives rc 198
+    let mut interp = fuzz_interpreter();
+    interp
+        .exec_snippet("clear\ninput id t y x\n1 1 0 1\n1 2 1 2\n2 1 0 2\n2 2 1 4\n3 1 1 3\n3 2 0 1\nend\nxtset id t")
+        .unwrap();
+    for cmd in [
+        "regress y x, nope",
+        "logit y x, nope",
+        "xtreg y x, fe re",
+        "prais y x, vce(cluster id)",
+    ] {
+        let err = interp.exec_snippet(cmd).unwrap_err();
+        assert_eq!(crate::errors::error_to_rc(&err), 198, "{cmd}: {err}");
+    }
+}
