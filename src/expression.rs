@@ -229,7 +229,7 @@ enum Expr {
 pub fn evaluate(text: &str, env: &EvalEnv<'_>) -> Result<Cell, String> {
     let tokens = tokenize(text)?;
     let mut parser = Parser { tokens, pos: 0 };
-    let expr = parser.parse_expr(0)?;
+    let expr = parser.parse_expr(0).map_err(|e| format!("{e}: {text}"))?;
     if parser.pos != parser.tokens.len() {
         return Err(format!("unexpected token in expression: {text}"));
     }
@@ -637,6 +637,15 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "stata_version" => Ok(Cell::Number(env.stata_version)),
                 "version" => Ok(Cell::Number(env.active_version)),
                 "os" => Ok(Cell::String("Unix".to_string())),
+                "level" => Ok(Cell::Number(95.0)),
+                "SE" | "se" => Ok(Cell::Number(1.0)),
+                "MP" | "mp" => Ok(Cell::Number(0.0)),
+                "linesize" => Ok(Cell::Number(80.0)),
+                "dp" => Ok(Cell::String("period".to_string())),
+                "dirsep" => Ok(Cell::String("/".to_string())),
+                "max_macrolen" => Ok(Cell::Number(165200.0)),
+                "epsdouble" => Ok(Cell::Number(f64::EPSILON)),
+                "epsfloat" => Ok(Cell::Number(f32::EPSILON as f64)),
                 other => Err(format!("characteristic c({other}) is not supported")),
             }
         }
