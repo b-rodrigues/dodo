@@ -90,6 +90,7 @@ Build, test, and run:
 ```sh
 cargo build --workspace
 cargo test --workspace
+Rscript tests/r/testthat.R
 cargo run -p dodo -- --help
 cargo run -p dodo -- run path/to/script.do --workdir path/to/project --ignore-cd --quiet
 cargo run -p stata-corpus -- --help
@@ -134,6 +135,12 @@ nix build .#stata-corpus
 │   ├── expression.rs
 │   ├── interpreter.rs
 │   └── main.rs
+├── tests/
+│   └── r/
+│       ├── testthat.R
+│       └── testthat/
+│           ├── helper-dodo.R
+│           └── test-dta-comparison.R
 └── stata-corpus/
     ├── Cargo.toml
     └── src/

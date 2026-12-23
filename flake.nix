@@ -34,6 +34,14 @@
             };
           };
 
+        rEnv = pkgs.rWrapper.override {
+          packages = with pkgs.rPackages; [
+            haven
+            jsonlite
+            testthat
+          ];
+        };
+
         dodo = mkRustPackage {
           pname = "dodo";
           description = "A Stata-compatible runtime written in Rust";
@@ -72,6 +80,7 @@
             git
             curl
             poppler-utils
+            rEnv
           ];
 
           shellHook = ''
@@ -81,6 +90,7 @@
             echo "  cargo test                   - Run workspace tests"
             echo "  cargo run -p dodo            - Run the dodo binary"
             echo "  cargo run -p stata-corpus -- --help - Run the corpus CLI"
+            echo "  Rscript tests/r/testthat.R   - Run R/haven/testthat oracle tests"
             echo "  ./scripts/fetch-stata-manual.sh <entry> - Fetch & convert a Stata manual PDF locally"
           '';
         };

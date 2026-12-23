@@ -7,8 +7,9 @@ This file defines working conventions for agents and contributors developing
 ## 1. Environment and build commands
 
 - Use the Nix development shell (`nix develop`) for Rust tooling (`cargo`,
-  `rustc`, `clippy`, `rustfmt`) and local reference utilities (`curl`,
-  `pdftotext` from `poppler-utils`).
+  `rustc`, `clippy`, `rustfmt`), local reference utilities (`curl`,
+  `pdftotext` from `poppler-utils`), and the R oracle test harness (`Rscript`
+  with `haven`, `testthat`, and `jsonlite`).
 - Keep `dodo` and `stata-corpus` cleanly separated as workspace crates.
 
 ## 2. Specification-first workflow for Stata features
@@ -89,3 +90,13 @@ This file defines working conventions for agents and contributors developing
   storage types, missing-value codes, variable/value labels, formats, sort
   order, characteristics) rather than relying solely on raw file hashes. Never
   silently substitute approximate tolerances for exact equality.
+- **Independent ReadStat verification (R + `testthat` + `haven`):** use the R
+  test harness under [tests/r/](tests/r/testthat.R) (`expect_dta_equal()`,
+  `run_dodo()`, `run_oracle_case()`) to validate Dodo-generated `.dta` files
+  against Stata ground truth with an independent reader (`haven`/ReadStat).
+  Run it after building `dodo` with:
+
+  ```sh
+  cargo build -p dodo
+  Rscript tests/r/testthat.R
+  ```
