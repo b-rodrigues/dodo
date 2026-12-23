@@ -1144,6 +1144,14 @@ impl Interpreter {
                 self.exec_melogit(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "mepoisson" => {
+                self.exec_mepoisson(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtivreg" => {
+                self.exec_xtivreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "svyset" => {
                 self.exec_svyset(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -17450,6 +17458,182 @@ impl Interpreter {
         self.e_results = fitted.to_e_results();
         self.e_results
             .insert("cmd".to_string(), Cell::String("melogit".to_string()));
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_mepoisson(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (fe_part, re_and_opts) = rest
+            .split_once("||")
+            .ok_or_else(|| "mepoisson requires random-effects equation: mepoisson y x || group:".to_string())?;
+        let (fe_main, fe_opts) = split_comma(fe_part);
+        let (re_part, re_opts) = split_comma(re_and_opts);
+        let group_var = re_part
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if group_var.is_empty() {
+            return Err("mepoisson requires a group variable before ':'".to_string());
+        }
+        let mut vce = VceMode::Oim;
+        let mut show_irr = false;
+        let mut offset_var: Option<String> = None;
+        let mut offset_is_log = false;
+        for opts_src in [fe_opts, re_opts] {
+            for opt in split_option_tokens(opts_src) {
+                let low = opt.to_ascii_lowercase();
+                if low == "irr" {
+                    show_irr = true;
+                } else if low == "robust" || low == "r" {
+                    vce = VceMode::Robust;
+                } else if let Some(inner) = parse_paren_option(&opt, &["exposure", "exp"]) {
+                    offset_var = Some(inner.trim().to_string());
+                    offset_is_log = true;
+                } else if let Some(inner) = parse_paren_option(&opt, &["offset", "off"]) {
+                    offset_var = Some(inner.trim().to_string());
+                    offset_is_log = false;
+                } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                    let (vt, vr) = split_word(inner.trim());
+                    match vt.to_ascii_lowercase().as_str() {
+                        "oim" | "conventional" => vce = VceMode::Oim,
+                        "robust" | "r" => vce = VceMode::Robust,
+                        "cluster" | "cl" => vce = VceMode::Cluster(vr.trim().to_string()),
+                        other => return Err(format!("mepoisson vce({other}) is not implemented")),
+                    }
+                } else if parse_paren_option(&opt, &["intpoints", "intmethod", "level", "covariance"]).is_some()
+                    || low == "nolog"
+                    || low == "nofvlabel"
+                {
+                    // accepted
+                } else {
+                    return Err(format!("mepoisson option is not implemented: {opt}"));
+                }
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(fe_main.trim())?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err("mepoisson requires a dependent variable".to_string());
+        };
+        let (fitted, n_g, var_u, se_var_u) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            crate::regression::fit_mepoisson(
+                ds,
+                depvar,
+                rhs_tokens,
+                &group_var,
+                &mask,
+                vce,
+                offset_var.as_deref(),
+                offset_is_log,
+            )?
+        };
+        if !quiet {
+            println!(
+                "Mixed-effects Poisson regression    Number of obs = {}, Groups = {}, LL = {:.5}",
+                fitted.n_obs,
+                n_g,
+                fitted.ll.unwrap_or(f64::NAN)
+            );
+            for (i, name) in fitted.term_names.iter().enumerate() {
+                let b = fitted.coefs[i];
+                let se = fitted.ses[i];
+                if show_irr {
+                    println!("  {:14} | IRR = {:10.6}  SE = {:10.6}", name, b.exp(), b.exp() * se);
+                } else {
+                    println!("  {:14} | {:10.6}  {:10.6}", name, b, se);
+                }
+            }
+            let c_idx = fitted.coefs.len() - 1;
+            println!("  {:14} | {:10.6}  {:10.6}", "_cons", fitted.coefs[c_idx], fitted.ses[c_idx]);
+            println!("  {group_var}: var(_cons) = {var_u:.7}  (SE = {se_var_u:.7})");
+        }
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_xtivreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let panel_var = self
+            .panel_var
+            .clone()
+            .ok_or_else(|| "panel variable not set; use xtset".to_string())?;
+        let (main, options) = split_comma(rest);
+        let mut is_fe = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "fe" {
+                is_fe = true;
+            } else if low == "small" || low == "first" || low == "regress" {
+                // accepted
+            } else {
+                return Err(format!("xtivreg option is not implemented: {opt} (supported: fe)"));
+            }
+        }
+        if !is_fe {
+            return Err("xtivreg currently requires the fe option".to_string());
+        }
+        let open = main
+            .find('(')
+            .ok_or_else(|| "xtivreg requires (endog = instruments)".to_string())?;
+        let close = main
+            .rfind(')')
+            .ok_or_else(|| "unclosed '(' in xtivreg".to_string())?;
+        let before = main[..open].trim();
+        let inside = main[open + 1..close].trim();
+        let after = main[close + 1..].trim();
+        let (endog_str, instr_str) = inside
+            .split_once('=')
+            .ok_or_else(|| "xtivreg requires '=' inside (endog = instruments)".to_string())?;
+        let (_, qualifiers) = split_qualifiers(after)?;
+        let before_tokens = split_names(before);
+        let Some((depvar, exog_tokens)) = before_tokens.split_first() else {
+            return Err("xtivreg requires a dependent variable".to_string());
+        };
+        let endog_tokens = split_names(endog_str);
+        let instr_tokens = split_names(instr_str);
+        if endog_tokens.is_empty() || instr_tokens.is_empty() {
+            return Err("xtivreg requires endogenous variables and instruments".to_string());
+        }
+
+        let (fitted, n_g, sigma_u, sigma_e, rho) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            crate::regression::fit_xtivreg_fe(
+                ds,
+                depvar,
+                exog_tokens,
+                &endog_tokens,
+                &instr_tokens,
+                &panel_var,
+                &mask,
+            )?
+        };
+        if !quiet {
+            println!(
+                "Fixed-effects (within) IV regression   Obs = {}, Groups = {}, sigma_u = {:.6}, sigma_e = {:.6}, rho = {:.6}",
+                fitted.n_obs, n_g, sigma_u, sigma_e, rho
+            );
+            for (i, name) in fitted.term_names.iter().enumerate() {
+                println!("  {:14} | {:11.7}  {:10.7}", name, fitted.coefs[i], fitted.ses[i]);
+            }
+            let ci = fitted.coefs.len() - 1;
+            println!("  {:14} | {:11.7}  {:10.7}", "_cons", fitted.coefs[ci], fitted.ses[ci]);
+        }
+        self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
         self.last_regression = Some(fitted);
