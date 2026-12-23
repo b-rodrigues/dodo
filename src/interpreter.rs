@@ -6,7 +6,7 @@ use dta::stata::dta::byte_order::ByteOrder;
 use dta::stata::dta::release::Release;
 use dta::stata::dta::variable_type::VariableType;
 
-use crate::dataset::{Cell, Dataset};
+use crate::dataset::{compare_cells, default_format, Cell, Dataset, VariableMeta};
 use crate::expression::{evaluate, EvalEnv};
 
 pub struct RunOptions {
@@ -65,6 +65,7 @@ pub struct Interpreter {
     globals: HashMap<String, String>,
     locals: HashMap<String, String>,
     r_results: HashMap<String, Cell>,
+    last_rc: i32,
     depth: usize,
     active_groups: Option<Grouping>,
     preserves: Vec<Option<Dataset>>,
@@ -80,6 +81,7 @@ impl Interpreter {
             globals: HashMap::new(),
             locals: HashMap::new(),
             r_results: HashMap::new(),
+            last_rc: 0,
             depth: 0,
             active_groups: None,
             preserves: Vec::new(),
@@ -273,6 +275,11 @@ impl Interpreter {
 
         let result = self.exec_command(&rest, quiet);
         if capture {
+            self.last_rc = match &result {
+                Ok(Flow::Normal) | Ok(Flow::Continue) | Ok(Flow::Break) => 0,
+                Ok(Flow::Exit(code)) => *code,
+                Err(msg) => error_to_rc(msg),
+            };
             Ok(Flow::Normal)
         } else {
             result
@@ -287,7 +294,12 @@ impl Interpreter {
         let (command, rest) = if line.len() > 7 && line[..7].eq_ignore_ascii_case("assert(") {
             ("assert", &line[6..])
         } else {
-            split_word(line)
+            let (raw_cmd, raw_rest) = split_word(line);
+            if let Some(comma_pos) = raw_cmd.find(',') {
+                (&line[..comma_pos], &line[comma_pos..])
+            } else {
+                (raw_cmd, raw_rest)
+            }
         };
         let command = command.to_ascii_lowercase();
         let rest = rest.trim_start();
@@ -472,6 +484,31 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "list" => Ok(Flow::Normal),
+            "confirm" => {
+                self.exec_confirm(rest)?;
+                Ok(Flow::Normal)
+            }
+            "erase" | "rm" => {
+                let raw = strip_quotes(rest.trim());
+                if raw.is_empty() {
+                    return Err("erase requires a filename".to_string());
+                }
+                let path = self.resolve_path(raw);
+                fs::remove_file(&path).map_err(|err| format!("file not found: {}: {err}", path.display()))?;
+                Ok(Flow::Normal)
+            }
+            "append" => {
+                self.exec_append(rest)?;
+                Ok(Flow::Normal)
+            }
+            "collapse" => {
+                self.exec_collapse(rest)?;
+                Ok(Flow::Normal)
+            }
+            "merge" => {
+                self.exec_merge(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "label" => {
                 self.exec_label(rest)?;
                 Ok(Flow::Normal)
@@ -613,7 +650,9 @@ impl Interpreter {
     }
 
     fn scalar_env(&self) -> EvalEnv<'_> {
-        EvalEnv::scalar(&self.options.username, &self.cwd).with_r_results(&self.r_results)
+        EvalEnv::scalar(&self.options.username, &self.cwd)
+            .with_r_results(&self.r_results)
+            .with_rc(self.last_rc)
     }
 
     fn format_display(&self, rest: &str) -> String {
@@ -684,7 +723,7 @@ impl Interpreter {
         } else {
             EvalEnv::row(dataset, row, &self.options.username, &self.cwd)
         };
-        env.with_r_results(&self.r_results)
+        env.with_r_results(&self.r_results).with_rc(self.last_rc)
     }
 
     fn selected_mask(&self, dataset: &Dataset, qualifiers: &Qualifiers) -> Result<Vec<bool>, String> {
@@ -1404,6 +1443,561 @@ impl Interpreter {
 
         if let Some(r_map) = last_r {
             self.r_results = r_map;
+        }
+        Ok(())
+    }
+
+    fn exec_confirm(&self, rest: &str) -> Result<(), String> {
+        let trimmed = rest.trim();
+        let (first, after_first) = split_word(trimmed);
+        let first_lower = first.to_ascii_lowercase();
+        let after_first = after_first.trim();
+
+        match first_lower.as_str() {
+            "file" => {
+                let raw = strip_quotes(after_first);
+                if raw.is_empty() {
+                    return Err("confirm file requires a filename".to_string());
+                }
+                let path = self.resolve_path(raw);
+                if path.is_file() {
+                    Ok(())
+                } else {
+                    Err(format!("file not found: {}", path.display()))
+                }
+            }
+            "new" => {
+                let (second, after_second) = split_word(after_first);
+                if second.eq_ignore_ascii_case("file") {
+                    let raw = strip_quotes(after_second.trim());
+                    let path = self.resolve_path(raw);
+                    if path.exists() {
+                        Err(format!("file already exists: {}", path.display()))
+                    } else {
+                        Ok(())
+                    }
+                } else {
+                    Err(format!("confirm new {second} is not implemented"))
+                }
+            }
+            "variable" | "var" | "v" => self.confirm_variables(after_first, None),
+            "numeric" => {
+                let (second, after_second) = split_word(after_first);
+                if second.eq_ignore_ascii_case("variable") || second.eq_ignore_ascii_case("var") {
+                    self.confirm_variables(after_second.trim(), Some(true))
+                } else {
+                    Err(format!("confirm numeric {second} is not implemented"))
+                }
+            }
+            "string" => {
+                let (second, after_second) = split_word(after_first);
+                if second.eq_ignore_ascii_case("variable") || second.eq_ignore_ascii_case("var") {
+                    self.confirm_variables(after_second.trim(), Some(false))
+                } else {
+                    Err(format!("confirm string {second} is not implemented"))
+                }
+            }
+            other => Err(format!("confirm subcommand '{other}' is not implemented")),
+        }
+    }
+
+    fn confirm_variables(&self, varlist: &str, expect_numeric: Option<bool>) -> Result<(), String> {
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let names = split_names(varlist);
+        if names.is_empty() {
+            return Err("confirm variable requires at least one variable name".to_string());
+        }
+        for name in names {
+            let idx = dataset.column_index(&name)?;
+            if let Some(want_numeric) = expect_numeric {
+                let is_string = matches!(
+                    dataset.variables[idx].storage_type,
+                    VariableType::FixedString(_) | VariableType::LongString
+                );
+                if want_numeric && is_string {
+                    return Err(format!("variable '{name}' is string, not numeric"));
+                }
+                if !want_numeric && !is_string {
+                    return Err(format!("variable '{name}' is numeric, not string"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_append(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (kw, files_part) = split_word(main.trim());
+        if !kw.eq_ignore_ascii_case("using") {
+            return Err("append requires 'using filename'".to_string());
+        }
+        let file_tokens = split_quoted_tokens(files_part.trim());
+        if file_tokens.is_empty() {
+            return Err("append using requires at least one filename".to_string());
+        }
+
+        let mut gen_var: Option<String> = None;
+        let mut keep_vars: Option<Vec<String>> = None;
+        let mut nolabel = false;
+        let mut force = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("nolabel") {
+                nolabel = true;
+            } else if opt.eq_ignore_ascii_case("force") {
+                force = true;
+            } else if opt.eq_ignore_ascii_case("nonotes") {
+                // notes are not copied
+            } else if let Some(inner) = parse_paren_option(&opt, &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"]) {
+                gen_var = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["keep"]) {
+                keep_vars = Some(split_names(&inner));
+            } else {
+                return Err(format!("append option is not implemented: {opt}"));
+            }
+        }
+
+        let using_paths: Vec<PathBuf> = file_tokens
+            .iter()
+            .map(|raw| {
+                let mut p = self.resolve_path(raw);
+                if p.extension().is_none() {
+                    p.set_extension("dta");
+                }
+                p
+            })
+            .collect();
+
+        let master = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+
+        if let Some(ref gname) = gen_var {
+            if master.variable_index(gname).is_some() {
+                return Err(format!("variable '{gname}' already defined"));
+            }
+        }
+
+        let orig_master_rows = master.row_count();
+        let mut source_ids: Vec<i32> = vec![0; orig_master_rows];
+
+        for (file_idx, path) in using_paths.iter().enumerate() {
+            let mut using_ds = Dataset::from_dta(path)?;
+            if let Some(ref keep) = keep_vars {
+                let mut keep_indices = Vec::new();
+                for name in keep {
+                    if let Some(idx) = using_ds.variable_index(name) {
+                        if !keep_indices.contains(&idx) {
+                            keep_indices.push(idx);
+                        }
+                    }
+                }
+                using_ds.retain_variables(&keep_indices)?;
+            }
+
+            // Map each using column to a master column (adding new columns as needed).
+            let mut using_to_master: Vec<usize> = Vec::with_capacity(using_ds.variables.len());
+            for uvar in &using_ds.variables {
+                if let Some(midx) = master.variable_index(&uvar.name) {
+                    let promoted = promote_storage_type(
+                        master.variables[midx].storage_type,
+                        uvar.storage_type,
+                        force,
+                    )?;
+                    master.variables[midx].storage_type = promoted;
+                    using_to_master.push(midx);
+                } else {
+                    let fill = default_missing_cell(uvar.storage_type);
+                    let new_idx = master.variables.len();
+                    master.variables.push(uvar.clone());
+                    for row in &mut master.rows {
+                        row.push(fill.clone());
+                    }
+                    using_to_master.push(new_idx);
+                }
+            }
+
+            // Append rows from using_ds.
+            let num_cols = master.variables.len();
+            for urow in &using_ds.rows {
+                let mut new_row: Vec<Cell> = master
+                    .variables
+                    .iter()
+                    .map(|v| default_missing_cell(v.storage_type))
+                    .collect();
+                for (uidx, cell) in urow.iter().enumerate() {
+                    let midx = using_to_master[uidx];
+                    let target_type = master.variables[midx].storage_type;
+                    let is_target_str = is_string_type(target_type);
+                    let is_cell_str = matches!(cell, Cell::String(_));
+                    if force && is_target_str != is_cell_str {
+                        new_row[midx] = default_missing_cell(target_type);
+                    } else {
+                        new_row[midx] = cell.clone();
+                    }
+                }
+                debug_assert_eq!(new_row.len(), num_cols);
+                master.rows.push(new_row);
+                source_ids.push((file_idx + 1) as i32);
+            }
+
+            if !nolabel {
+                for set in using_ds.value_labels {
+                    if !master.value_labels.iter().any(|s| s.name() == set.name()) {
+                        master.value_labels.push(set);
+                    }
+                }
+            }
+        }
+
+        if let Some(gname) = gen_var {
+            let values: Vec<Cell> = source_ids
+                .into_iter()
+                .map(|id| Cell::Number(f64::from(id)))
+                .collect();
+            master.add_variable(gname, VariableType::Byte, values)?;
+        }
+
+        master.sort_order.clear();
+        Ok(())
+    }
+
+    fn exec_collapse(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut by_vars: Vec<String> = Vec::new();
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_vars = split_names(&inner);
+            } else if opt.eq_ignore_ascii_case("fast") {
+                // no-op optimization hint
+            } else {
+                return Err(format!("collapse option is not implemented: {opt}"));
+            }
+        }
+
+        let (clist_str, qualifiers) = split_qualifiers(main)?;
+        let specs = parse_collapse_clist(&clist_str)?;
+        if specs.is_empty() {
+            return Err("collapse requires at least one variable specification".to_string());
+        }
+
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(dataset, &qualifiers)?;
+
+        let mut by_indices: Vec<usize> = Vec::with_capacity(by_vars.len());
+        for name in &by_vars {
+            by_indices.push(dataset.column_index(name)?);
+        }
+
+        let mut resolved_specs: Vec<(String, String, usize)> = Vec::with_capacity(specs.len());
+        let mut seen_targets: std::collections::HashSet<String> =
+            by_vars.iter().map(|s| s.to_ascii_lowercase()).collect();
+        for (stat, target, source) in specs {
+            let src_idx = dataset.column_index(&source)?;
+            let target_lower = target.to_ascii_lowercase();
+            if !seen_targets.insert(target_lower) {
+                return Err(format!("variable '{target}' already defined in collapse"));
+            }
+            resolved_specs.push((stat, target, src_idx));
+        }
+
+        // Group selected rows by `by` keys.
+        let mut group_order: Vec<Vec<usize>> = Vec::new();
+        if by_indices.is_empty() {
+            let rows: Vec<usize> = (0..dataset.row_count()).filter(|&r| mask[r]).collect();
+            if !rows.is_empty() {
+                group_order.push(rows);
+            }
+        } else {
+            let mut selected_rows: Vec<usize> =
+                (0..dataset.row_count()).filter(|&r| mask[r]).collect();
+            selected_rows.sort_by(|&a, &b| {
+                for &col in &by_indices {
+                    let ord = compare_cells(&dataset.rows[a][col], &dataset.rows[b][col]);
+                    if ord != std::cmp::Ordering::Equal {
+                        return ord;
+                    }
+                }
+                std::cmp::Ordering::Equal
+            });
+            let mut key_map: HashMap<Vec<KeyVal>, usize> = HashMap::new();
+            for row_idx in selected_rows {
+                let key: Vec<KeyVal> = by_indices
+                    .iter()
+                    .map(|&col| KeyVal::from_cell(&dataset.rows[row_idx][col]))
+                    .collect();
+                if let Some(&gidx) = key_map.get(&key) {
+                    group_order[gidx].push(row_idx);
+                } else {
+                    let gidx = group_order.len();
+                    key_map.insert(key, gidx);
+                    group_order.push(vec![row_idx]);
+                }
+            }
+        }
+
+        let mut new_variables: Vec<VariableMeta> = Vec::new();
+        for &col in &by_indices {
+            new_variables.push(dataset.variables[col].clone());
+        }
+        for (stat, target, src_idx) in &resolved_specs {
+            let stype = if matches!(stat.as_str(), "first" | "last" | "firstnm" | "lastnm") {
+                dataset.variables[*src_idx].storage_type
+            } else {
+                VariableType::Double
+            };
+            new_variables.push(VariableMeta {
+                name: target.clone(),
+                storage_type: stype,
+                format: default_format(stype).to_string(),
+                label: format!("({stat}) {}", dataset.variables[*src_idx].name),
+                value_label: String::new(),
+            });
+        }
+
+        let mut new_rows: Vec<Vec<Cell>> = Vec::with_capacity(group_order.len());
+        for group in &group_order {
+            let mut row = Vec::with_capacity(new_variables.len());
+            let first_row = group[0];
+            for &col in &by_indices {
+                row.push(dataset.rows[first_row][col].clone());
+            }
+            for (stat, _, src_idx) in &resolved_specs {
+                let cells: Vec<&Cell> = group.iter().map(|&r| &dataset.rows[r][*src_idx]).collect();
+                row.push(compute_collapse_stat(stat, &cells)?);
+            }
+            new_rows.push(row);
+        }
+
+        let sort_order: Vec<u32> = (0..by_indices.len()).map(|i| i as u32).collect();
+        self.dataset = Some(Dataset {
+            release: dataset.release,
+            byte_order: dataset.byte_order,
+            dataset_label: dataset.dataset_label.clone(),
+            timestamp: dataset.timestamp,
+            variables: new_variables,
+            rows: new_rows,
+            value_labels: dataset.value_labels.clone(),
+            characteristics: Vec::new(),
+            sort_order,
+        });
+        Ok(())
+    }
+
+    fn exec_merge(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (merge_type_raw, after_type) = split_word(main.trim());
+        let merge_type = merge_type_raw.to_ascii_lowercase();
+        if !matches!(merge_type.as_str(), "1:1" | "m:1" | "1:m") {
+            return Err(format!("merge type '{merge_type_raw}' is not supported (use 1:1, m:1, or 1:m)"));
+        }
+
+        let (keys_str, using_file_raw) = split_using_clause(after_type.trim())?;
+        let key_names = split_names(&keys_str);
+        if key_names.is_empty() {
+            return Err("merge requires key variable(s) before 'using'".to_string());
+        }
+        let raw_path = strip_quotes(using_file_raw.trim());
+        if raw_path.is_empty() {
+            return Err("merge requires a filename after 'using'".to_string());
+        }
+
+        let mut merge_var_name = Some("_merge".to_string());
+        let mut noreport = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("nogenerate") || opt.eq_ignore_ascii_case("nogen") {
+                merge_var_name = None;
+            } else if opt.eq_ignore_ascii_case("noreport") {
+                noreport = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"]) {
+                merge_var_name = Some(inner);
+            } else {
+                return Err(format!("merge option is not implemented: {opt}"));
+            }
+        }
+
+        let mut using_path = self.resolve_path(raw_path);
+        if using_path.extension().is_none() {
+            using_path.set_extension("dta");
+        }
+        let using_ds = Dataset::from_dta(&using_path)?;
+
+        let master = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+
+        if let Some(ref mname) = merge_var_name {
+            if master.variable_index(mname).is_some() || using_ds.variable_index(mname).is_some() {
+                return Err(format!("variable '{mname}' already defined"));
+            }
+        }
+
+        let mut master_key_cols = Vec::with_capacity(key_names.len());
+        let mut using_key_cols = Vec::with_capacity(key_names.len());
+        for k in &key_names {
+            master_key_cols.push(master.column_index(k)?);
+            using_key_cols.push(using_ds.column_index(k)?);
+        }
+
+        // Check master key uniqueness for 1:1 and 1:m.
+        if merge_type == "1:1" || merge_type == "1:m" {
+            let mut seen_master: std::collections::HashSet<Vec<KeyVal>> =
+                std::collections::HashSet::new();
+            for row in &master.rows {
+                let key: Vec<KeyVal> = master_key_cols
+                    .iter()
+                    .map(|&c| KeyVal::from_cell(&row[c]))
+                    .collect();
+                if !seen_master.insert(key) {
+                    return Err(format!(
+                        "variables {} do not uniquely identify observations in the master data",
+                        key_names.join(" ")
+                    ));
+                }
+            }
+        }
+
+        // Index using rows by key and check using uniqueness for 1:1 and m:1.
+        let mut using_index: HashMap<Vec<KeyVal>, Vec<usize>> = HashMap::new();
+        for (row_idx, row) in using_ds.rows.iter().enumerate() {
+            let key: Vec<KeyVal> = using_key_cols
+                .iter()
+                .map(|&c| KeyVal::from_cell(&row[c]))
+                .collect();
+            let entry = using_index.entry(key).or_default();
+            if (merge_type == "1:1" || merge_type == "m:1") && !entry.is_empty() {
+                return Err(format!(
+                    "variables {} do not uniquely identify observations in the using data",
+                    key_names.join(" ")
+                ));
+            }
+            entry.push(row_idx);
+        }
+
+        // Build output schema: master vars + using-only vars + optional _merge.
+        let mut new_variables = master.variables.clone();
+        let mut using_only_cols: Vec<usize> = Vec::new();
+        for (uidx, uvar) in using_ds.variables.iter().enumerate() {
+            if master.variable_index(&uvar.name).is_none() {
+                using_only_cols.push(uidx);
+                new_variables.push(uvar.clone());
+            }
+        }
+        let has_merge_col = merge_var_name.is_some();
+        if let Some(ref mname) = merge_var_name {
+            new_variables.push(VariableMeta {
+                name: mname.clone(),
+                storage_type: VariableType::Byte,
+                format: default_format(VariableType::Byte).to_string(),
+                label: "Matching result from merge".to_string(),
+                value_label: "_merge".to_string(),
+            });
+        }
+
+        let mut using_matched = vec![false; using_ds.row_count()];
+        let mut new_rows: Vec<Vec<Cell>> = Vec::new();
+        let mut n_master_only = 0usize;
+        let mut n_using_only = 0usize;
+        let mut n_matched = 0usize;
+
+        for mrow in &master.rows {
+            let key: Vec<KeyVal> = master_key_cols
+                .iter()
+                .map(|&c| KeyVal::from_cell(&mrow[c]))
+                .collect();
+            if let Some(uro_indices) = using_index.get(&key) {
+                for &uidx in uro_indices {
+                    using_matched[uidx] = true;
+                    let mut out_row = mrow.clone();
+                    for &ucol in &using_only_cols {
+                        out_row.push(using_ds.rows[uidx][ucol].clone());
+                    }
+                    if has_merge_col {
+                        out_row.push(Cell::Number(3.0));
+                    }
+                    new_rows.push(out_row);
+                    n_matched += 1;
+                }
+            } else {
+                let mut out_row = mrow.clone();
+                for &ucol in &using_only_cols {
+                    out_row.push(default_missing_cell(using_ds.variables[ucol].storage_type));
+                }
+                if has_merge_col {
+                    out_row.push(Cell::Number(1.0));
+                }
+                new_rows.push(out_row);
+                n_master_only += 1;
+            }
+        }
+
+        for (uidx, matched) in using_matched.iter().enumerate() {
+            if *matched {
+                continue;
+            }
+            let mut out_row: Vec<Cell> = master
+                .variables
+                .iter()
+                .map(|v| default_missing_cell(v.storage_type))
+                .collect();
+            // Fill key columns from using row.
+            for (&mcol, &ucol) in master_key_cols.iter().zip(&using_key_cols) {
+                out_row[mcol] = using_ds.rows[uidx][ucol].clone();
+            }
+            for &ucol in &using_only_cols {
+                out_row.push(using_ds.rows[uidx][ucol].clone());
+            }
+            if has_merge_col {
+                out_row.push(Cell::Number(2.0));
+            }
+            new_rows.push(out_row);
+            n_using_only += 1;
+        }
+
+        let mut merged = Dataset {
+            release: master.release,
+            byte_order: master.byte_order,
+            dataset_label: master.dataset_label.clone(),
+            timestamp: master.timestamp,
+            variables: new_variables,
+            rows: new_rows,
+            value_labels: master.value_labels.clone(),
+            characteristics: master.characteristics.clone(),
+            sort_order: Vec::new(),
+        };
+        for set in using_ds.value_labels {
+            if !merged.value_labels.iter().any(|s| s.name() == set.name()) {
+                merged.value_labels.push(set);
+            }
+        }
+        if has_merge_col {
+            merged.define_value_label(
+                "_merge",
+                &[
+                    (1, "Master only (1)".to_string()),
+                    (2, "Using only (2)".to_string()),
+                    (3, "Matched (3)".to_string()),
+                ],
+                false,
+            );
+        }
+
+        self.dataset = Some(merged);
+        if !quiet && !noreport {
+            println!("    Result                      Number of obs");
+            println!("    -----------------------------------------");
+            println!("    Not matched                 {:>13}", n_master_only + n_using_only);
+            println!("        from master             {:>13}  (_merge==1)", n_master_only);
+            println!("        from using              {:>13}  (_merge==2)", n_using_only);
+            println!("    Matched                     {:>13}  (_merge==3)", n_matched);
+            println!("    -----------------------------------------");
         }
         Ok(())
     }
@@ -2823,6 +3417,304 @@ fn display_text(rest: &str) -> String {
         rest.to_string()
     } else {
         output
+    }
+}
+
+fn error_to_rc(msg: &str) -> i32 {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("file not found") || lower.contains("directory not found") {
+        601
+    } else if lower.contains("variable") && lower.contains("not found") {
+        111
+    } else if lower.contains("already exists") {
+        602
+    } else {
+        1
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum KeyVal {
+    Missing,
+    ExtendedMissing(u8),
+    Number(u64),
+    String(String),
+}
+
+impl KeyVal {
+    fn from_cell(cell: &Cell) -> Self {
+        match cell {
+            Cell::Missing => KeyVal::Missing,
+            Cell::ExtendedMissing(v) => KeyVal::ExtendedMissing(v.code()),
+            Cell::Number(v) => {
+                let normalized = if *v == 0.0 { 0.0 } else { *v };
+                KeyVal::Number(normalized.to_bits())
+            }
+            Cell::String(s) => KeyVal::String(s.clone()),
+        }
+    }
+}
+
+fn is_string_type(t: VariableType) -> bool {
+    matches!(t, VariableType::FixedString(_) | VariableType::LongString)
+}
+
+fn default_missing_cell(t: VariableType) -> Cell {
+    if is_string_type(t) {
+        Cell::String(String::new())
+    } else {
+        Cell::Missing
+    }
+}
+
+fn promote_storage_type(
+    master: VariableType,
+    using: VariableType,
+    force: bool,
+) -> Result<VariableType, String> {
+    if master == using {
+        return Ok(master);
+    }
+    match (master, using) {
+        (VariableType::FixedString(w1), VariableType::FixedString(w2)) => {
+            Ok(VariableType::FixedString(w1.max(w2)))
+        }
+        (a, b) if !is_string_type(a) && !is_string_type(b) => {
+            use VariableType::*;
+            let promoted = match (a, b) {
+                (Double, _) | (_, Double) => Double,
+                (Long, Float) | (Float, Long) => Double,
+                (Float, _) | (_, Float) => Float,
+                (Long, _) | (_, Long) => Long,
+                (Int, _) | (_, Int) => Int,
+                _ => Byte,
+            };
+            Ok(promoted)
+        }
+        _ if force => Ok(master),
+        _ => Err("type mismatch between master and using variables (specify , force)".to_string()),
+    }
+}
+
+fn split_quoted_tokens(text: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    for ch in text.chars() {
+        if ch == '"' {
+            in_quotes = !in_quotes;
+        } else if ch.is_whitespace() && !in_quotes {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+fn split_option_tokens(options: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut paren_depth = 0usize;
+    let mut in_quotes = false;
+    for ch in options.chars() {
+        if ch == '"' {
+            in_quotes = !in_quotes;
+            current.push(ch);
+        } else if !in_quotes && ch == '(' {
+            paren_depth += 1;
+            current.push(ch);
+        } else if !in_quotes && ch == ')' {
+            paren_depth = paren_depth.saturating_sub(1);
+            current.push(ch);
+        } else if !in_quotes && paren_depth == 0 && (ch.is_whitespace() || ch == ',') {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+fn parse_paren_option(option: &str, allowed_names: &[&str]) -> Option<String> {
+    let open = option.find('(')?;
+    if !option.ends_with(')') {
+        return None;
+    }
+    let name = option[..open].trim().to_ascii_lowercase();
+    if !allowed_names.iter().any(|&a| a == name) {
+        return None;
+    }
+    let inner = option[open + 1..option.len() - 1].trim();
+    if inner.is_empty() {
+        None
+    } else {
+        Some(inner.to_string())
+    }
+}
+
+fn split_using_clause(text: &str) -> Result<(String, String), String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut in_quotes = false;
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '"' {
+            in_quotes = !in_quotes;
+            i += 1;
+            continue;
+        }
+        if !in_quotes && i + 5 <= chars.len() {
+            let before_ok = i == 0 || chars[i - 1].is_whitespace();
+            let after_ok = i + 5 == chars.len() || chars[i + 5].is_whitespace();
+            if before_ok && after_ok {
+                let word: String = chars[i..i + 5].iter().collect();
+                if word.eq_ignore_ascii_case("using") {
+                    let left: String = chars[..i].iter().collect();
+                    let right: String = chars[i + 5..].iter().collect();
+                    return Ok((left.trim().to_string(), right.trim().to_string()));
+                }
+            }
+        }
+        i += 1;
+    }
+    Err("merge requires 'using filename'".to_string())
+}
+
+fn parse_collapse_clist(clist: &str) -> Result<Vec<(String, String, String)>, String> {
+    // Tokenize clist into `(stat)`, `=`, and identifiers.
+    let mut tokens: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut in_paren = false;
+    for ch in clist.chars() {
+        if in_paren {
+            current.push(ch);
+            if ch == ')' {
+                in_paren = false;
+                tokens.push(std::mem::take(&mut current));
+            }
+        } else if ch == '(' {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+            in_paren = true;
+            current.push(ch);
+        } else if ch == '=' {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+            tokens.push("=".to_string());
+        } else if ch.is_whitespace() {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+
+    let mut stat = "mean".to_string();
+    let mut specs = Vec::new();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let tok = &tokens[i];
+        if tok.starts_with('(') && tok.ends_with(')') {
+            stat = tok[1..tok.len() - 1].trim().to_ascii_lowercase();
+            i += 1;
+            continue;
+        }
+        if i + 2 < tokens.len() && tokens[i + 1] == "=" {
+            let target = tok.clone();
+            let source = tokens[i + 2].clone();
+            specs.push((stat.clone(), target, source));
+            i += 3;
+        } else {
+            specs.push((stat.clone(), tok.clone(), tok.clone()));
+            i += 1;
+        }
+    }
+    Ok(specs)
+}
+
+fn compute_collapse_stat(stat: &str, cells: &[&Cell]) -> Result<Cell, String> {
+    match stat {
+        "first" => Ok(cells.first().map(|c| (*c).clone()).unwrap_or(Cell::Missing)),
+        "last" => Ok(cells.last().map(|c| (*c).clone()).unwrap_or(Cell::Missing)),
+        "firstnm" => Ok(cells
+            .iter()
+            .find(|c| !c.is_missing())
+            .map(|c| (*c).clone())
+            .unwrap_or(Cell::Missing)),
+        "lastnm" => Ok(cells
+            .iter()
+            .rev()
+            .find(|c| !c.is_missing())
+            .map(|c| (*c).clone())
+            .unwrap_or(Cell::Missing)),
+        "count" => {
+            let n = cells.iter().filter(|c| !c.is_missing()).count();
+            Ok(Cell::Number(n as f64))
+        }
+        _ => {
+            let mut nums: Vec<f64> = cells.iter().filter_map(|c| c.as_number()).collect();
+            match stat {
+                "sum" | "rawsum" => Ok(Cell::Number(nums.iter().sum())),
+                "mean" => {
+                    if nums.is_empty() {
+                        Ok(Cell::Missing)
+                    } else {
+                        Ok(Cell::Number(nums.iter().sum::<f64>() / nums.len() as f64))
+                    }
+                }
+                "sd" => {
+                    if nums.len() <= 1 {
+                        Ok(Cell::Missing)
+                    } else {
+                        let mean = nums.iter().sum::<f64>() / nums.len() as f64;
+                        let var = nums.iter().map(|v| (v - mean).powi(2)).sum::<f64>()
+                            / ((nums.len() - 1) as f64);
+                        Ok(Cell::Number(var.sqrt()))
+                    }
+                }
+                "min" => Ok(nums
+                    .into_iter()
+                    .reduce(f64::min)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing)),
+                "max" => Ok(nums
+                    .into_iter()
+                    .reduce(f64::max)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing)),
+                "median" | "p50" => {
+                    if nums.is_empty() {
+                        Ok(Cell::Missing)
+                    } else {
+                        nums.sort_by(|a, b| a.total_cmp(b));
+                        let mid = nums.len() / 2;
+                        let med = if nums.len() % 2 == 1 {
+                            nums[mid]
+                        } else {
+                            (nums[mid - 1] + nums[mid]) / 2.0
+                        };
+                        Ok(Cell::Number(med))
+                    }
+                }
+                other => Err(format!("collapse statistic '{other}' is not supported")),
+            }
+        }
     }
 }
 

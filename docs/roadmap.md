@@ -50,8 +50,16 @@ after the correctness, safety, and initial language/command passes.
   `r(name)` accessible in expressions and `display` (with scalar expression
   evaluation).
 - End-to-end `intro-to-stata` pipeline (`02_cleaning_missings.do` →
-  `03_generate_variables.do`) runs cleanly and is verified against independent
-  R/`haven` ground truth in `tests/r/testthat/test-intro-pipeline.R`.
+  `03_generate_variables.do` → `extensions/module_B_merge_append.do`) runs
+  cleanly and is verified against independent R/`haven` ground truth in
+  `tests/r/testthat/test-intro-pipeline.R`.
+- Implemented `_rc` (populated by `capture`), `confirm` (`file`, `new file`,
+  `variable`/`numeric variable`/`string variable`), `erase`/`rm`, `append using`
+  (`generate()`, `keep()`, `nolabel`, `force`), `collapse` (`mean`, `median`/
+  `p50`, `sd`, `sum`, `rawsum`, `count`, `min`, `max`, `first`, `last`,
+  `firstnm`, `lastnm`, `by()`), and `merge` (`1:1`, `m:1`, `1:m`, `_merge` with
+  value labels, `generate()`, `nogenerate`, `noreport`, key uniqueness checks),
+  plus command-with-attached-comma parsing (e.g., `list, clean`).
 
 ## Remaining fixes
 
@@ -84,8 +92,9 @@ after the correctness, safety, and initial language/command passes.
 - **Extended macro/expression features:** support local expression macros such
   as `` `=_N' ``, nested local expansion (`` ``name'' ``), `while` loops,
   `tempvar`, `tempfile`, and `scalar`.
-- **Data manipulation commands:** add `merge`, `append`, `reshape`, `duplicates`,
-  `destring`, `tostring`, `collapse`, and related common workflow commands.
+- **Data manipulation commands:** add `reshape`, `duplicates`, `destring`,
+  `tostring`, `merge` `update`/`replace`/`keep()`/`assert()`, and related
+  common workflow commands.
 - **Output/statistics commands:** implement common reporting and estimation
   commands (`describe`, `list`, `regress`, `log`, `notes`, etc.) or explicitly
   reject their unsupported options; currently several output-only commands

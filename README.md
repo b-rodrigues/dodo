@@ -52,16 +52,18 @@ Dodo is at an early stage. The repository currently provides:
   report from inspecting the first seed repositories.
 
 The runtime currently supports enough of Stata to run the corpus's
-`code/02_cleaning_missings.do` → `code/03_generate_variables.do` end-to-end
-pipeline, including `use`, `save`, `generate`, `replace`, `drop`, `keep`,
-`sort`/`gsort`, `order`, `compress`, `count`, `summarize` (with `meanonly` and
-`r()` results), `tabulate` (with `missing` and `summarize()`), `display`
-expressions, value labels, `if`/`else` blocks, `foreach`/`forvalues` loops with
-`break`/`continue`, `by`/`bysort` grouped commands, basic `egen` functions,
-grouped `summarize`/`tabulate`, `rename`, `assert`, `preserve`/`restore`,
-variable subscripts, macros, expressions, extended missing-value handling, and
-preserved DTA metadata. Many commands and language features are still
-unimplemented, and corpus discovery/analysis tooling is at an early stage.
+`code/02_cleaning_missings.do` → `code/03_generate_variables.do` →
+`extensions/module_B_merge_append.do` end-to-end pipeline, including `use`,
+`save`, `erase`, `confirm` + `_rc`, `append`, `collapse`, `merge` (`1:1`,
+`m:1`, `1:m`), `generate`, `replace`, `drop`, `keep`, `sort`/`gsort`, `order`,
+`compress`, `count`, `summarize` (with `meanonly` and `r()` results),
+`tabulate` (with `missing` and `summarize()`), `display` expressions, value
+labels, `if`/`else` blocks, `foreach`/`forvalues` loops with `break`/`continue`,
+`by`/`bysort` grouped commands, basic `egen` functions, grouped
+`summarize`/`tabulate`, `rename`, `assert`, `preserve`/`restore`, variable
+subscripts, macros, expressions, extended missing-value handling, and preserved
+DTA metadata. Many commands and language features are still unimplemented, and
+corpus discovery/analysis tooling is at an early stage.
 
 ## Running a do-file
 

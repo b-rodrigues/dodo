@@ -15,6 +15,7 @@ pub struct EvalEnv<'a> {
     pub group_position: Option<usize>,
     pub group_size: Option<usize>,
     pub r_results: Option<&'a HashMap<String, Cell>>,
+    pub last_rc: i32,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -28,6 +29,7 @@ impl<'a> EvalEnv<'a> {
             group_position: None,
             group_size: None,
             r_results: None,
+            last_rc: 0,
         }
     }
 
@@ -41,6 +43,7 @@ impl<'a> EvalEnv<'a> {
             group_position: None,
             group_size: None,
             r_results: None,
+            last_rc: 0,
         }
     }
 
@@ -62,11 +65,17 @@ impl<'a> EvalEnv<'a> {
             group_position,
             group_size,
             r_results: None,
+            last_rc: 0,
         }
     }
 
     pub fn with_r_results(mut self, r_results: &'a HashMap<String, Cell>) -> Self {
         self.r_results = Some(r_results);
+        self
+    }
+
+    pub fn with_rc(mut self, last_rc: i32) -> Self {
+        self.last_rc = last_rc;
         self
     }
 }
@@ -482,6 +491,9 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
             other => Err(format!("stored result class {other}({name}) is not supported")),
         },
         Expr::Variable(name) => {
+            if name == "_rc" {
+                return Ok(Cell::Number(f64::from(env.last_rc)));
+            }
             if name == "_N" {
                 if let Some(size) = env.group_size {
                     return Ok(Cell::Number(size as f64));

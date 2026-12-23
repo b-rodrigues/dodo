@@ -79,3 +79,34 @@ test_that("intro-to-stata pipeline 02_cleaning_missings -> 03_generate_variables
     c("15-21" = 1, "22-28" = 2, "29-35" = 3)
   )
 })
+
+test_that("intro-to-stata extension module_B_merge_append.do runs end-to-end", {
+  root <- repo_root()
+  project_dir <- file.path(root, "corpus", "projects", "intro-to-stata", "files")
+  script_02 <- file.path(project_dir, "code", "02_cleaning_missings.do")
+  script_03 <- file.path(project_dir, "code", "03_generate_variables.do")
+  script_b <- file.path(project_dir, "extensions", "module_B_merge_append.do")
+  raw_dta <- file.path(project_dir, "data", "simulated", "wage_survey_raw.dta")
+
+  skip_if_not(file.exists(script_b), "module_B_merge_append.do not present")
+  skip_if_not(file.exists(raw_dta), "wage_survey_raw.dta not present")
+
+  workdir <- tempfile("dodo-intro-modb-")
+  dir.create(file.path(workdir, "data", "simulated"), recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+  file.copy(raw_dta, file.path(workdir, "data", "simulated", "wage_survey_raw.dta"))
+
+  res_02 <- run_dodo(script_02, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
+  expect_identical(res_02$status, 0L, info = res_02$output)
+
+  res_03 <- run_dodo(script_03, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
+  expect_identical(res_03$status, 0L, info = res_03$output)
+
+  res_b <- run_dodo(script_b, workdir = workdir, ignore_cd = TRUE, username = "adefebriady")
+  expect_identical(res_b$status, 0L, info = res_b$output)
+
+  # Module B cleans up its temporary datasets at the end
+  expect_false(file.exists(file.path(workdir, "data", "simulated", "tmp_urban.dta")))
+  expect_false(file.exists(file.path(workdir, "data", "simulated", "tmp_rural.dta")))
+  expect_false(file.exists(file.path(workdir, "data", "simulated", "tmp_province.dta")))
+})
