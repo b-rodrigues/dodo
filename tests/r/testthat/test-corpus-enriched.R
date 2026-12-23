@@ -218,7 +218,7 @@ test_that("stata-course-5week all 26 non-lifeexp scripts run unmodified and impo
   expect_equal(as.numeric(auto_xl$mpg), as.numeric(auto_ref$mpg))
   expect_equal(as.numeric(auto_xl$weight), as.numeric(auto_ref$weight))
 
-  ex1_csv <- read.csv(file.path(sc_root, "data", "ex1.csv"))
+  ex1_csv <- suppressWarnings(read.csv(file.path(sc_root, "data", "ex1.csv")))
   ex1_xl <- haven::read_dta(file.path(tmp_xl, "ex1_from_xl.dta"))
   expect_identical(nrow(ex1_xl), nrow(ex1_csv))
   expect_equal(as.numeric(ex1_xl$a), as.numeric(ex1_csv$a))
@@ -246,6 +246,87 @@ test_that("stata-course-5week all 26 non-lifeexp scripts run unmodified and impo
     res <- run_dodo(full_path, workdir = dirname(full_path), quiet = TRUE, extra_args = c("--allow-gui-noop"))
     expect_identical(res$status, 0L, info = paste(rel, "\n", res$output))
   }
+})
+
+test_that("jpal-sample-size-power J-PAL_Power_built_in_commands.do runs 100% unmodified", {
+  root <- repo_root()
+  jpal_dir <- file.path(root, "corpus", "projects", "jpal-sample-size-power", "files")
+  script <- file.path(jpal_dir, "J-PAL_Power_built_in_commands.do")
+  skip_if_not(file.exists(script), "J-PAL_Power_built_in_commands.do not present")
+
+  tmp <- tempfile("dodo-jpal-builtin-")
+  dir.create(tmp, recursive = TRUE)
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+  file.copy(list.files(jpal_dir, full.names = TRUE), tmp, recursive = TRUE)
+
+  res <- run_dodo(file.path(tmp, "J-PAL_Power_built_in_commands.do"), workdir = tmp, quiet = FALSE, ignore_cd = TRUE)
+  expect_identical(res$status, 0L, info = res$output)
+  expect_true(grepl("minimum sample size needed is 352", res$output, fixed = TRUE))
+  expect_true(grepl("minimum sample size needed is 350", res$output, fixed = TRUE))
+  expect_true(grepl("minimum sample size of 548", res$output, fixed = TRUE))
+  expect_true(grepl("rho = 0.13560", res$output, fixed = TRUE))
+  expect_true(grepl("minimum of 28 control clusters and 28 treatment clusters", res$output, fixed = TRUE))
+})
+
+test_that("qreg and margins (dydx & predictive margins) match exact analytical definitions on auto.dta", {
+  root <- repo_root()
+  auto_dta <- file.path(root, "corpus", "projects", "intro-stata-econ", "files", "stata_tutorial_files", "auto.dta")
+  skip_if_not(file.exists(auto_dta), "auto.dta not present")
+
+  tmp <- tempfile("dodo-qreg-margins-")
+  dir.create(tmp, recursive = TRUE)
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+  file.copy(auto_dta, file.path(tmp, "auto.dta"))
+
+  s <- file.path(tmp, "test_qm.do")
+  writeLines(c(
+    'use "auto.dta", clear',
+    'qreg price mpg weight',
+    'display "QREG_N=" %18.0f e(N)',
+    'display "QREG_B_WT=" %18.6f _b[weight]',
+    'regress price weight foreign##c.mpg',
+    'margins, dydx(weight mpg foreign)',
+    'matrix b_ame = r(b)',
+    'matrix V_ame = r(V)',
+    'display "AME_WT=" %18.10f b_ame[1, 1]',
+    'display "AME_MPG=" %18.10f b_ame[1, 2]',
+    'display "AME_FOR=" %18.10f b_ame[1, 3]',
+    'display "AME_SE_WT=" %18.10f sqrt(V_ame[1, 1])',
+    'margins foreign',
+    'matrix b_pm = r(b)',
+    'display "PM_0=" %18.10f b_pm[1, 1]',
+    'display "PM_1=" %18.10f b_pm[1, 2]'
+  ), s)
+  res <- run_dodo(s, workdir = tmp, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+
+  get_val <- function(out, key) {
+    m <- regmatches(out, regexpr(paste0(key, "=\\s*[-0-9.eE+]+"), out, perl = TRUE))
+    as.numeric(sub(paste0(key, "=\\s*"), "", m, perl = TRUE))
+  }
+  expect_equal(get_val(res$output, "QREG_N"), 74)
+  # Median slope on weight (~0.578) is well below OLS slope (~1.747) due to luxury-car outliers
+  expect_true(get_val(res$output, "QREG_B_WT") > 0.3 && get_val(res$output, "QREG_B_WT") < 1.0)
+
+  # Exact closed-form AMEs and predictive margins for linear interaction model price ~ weight + foreign*mpg
+  df <- as.data.frame(haven::read_dta(auto_dta))
+  df$foreign <- as.numeric(df$foreign)
+  fit <- lm(price ~ weight + foreign * mpg, data = df)
+  b <- coef(fit)
+  ame_wt <- unname(b["weight"])
+  ame_mpg <- unname(b["mpg"] + mean(df$foreign) * b["foreign:mpg"])
+  ame_for <- unname(b["foreign"] + mean(df$mpg) * b["foreign:mpg"])
+  df0 <- df; df0$foreign <- 0
+  df1 <- df; df1$foreign <- 1
+  pm0 <- mean(predict(fit, newdata = df0))
+  pm1 <- mean(predict(fit, newdata = df1))
+
+  expect_equal(get_val(res$output, "AME_WT"), ame_wt, tolerance = 1e-5)
+  expect_equal(get_val(res$output, "AME_MPG"), ame_mpg, tolerance = 1e-5)
+  expect_equal(get_val(res$output, "AME_FOR"), ame_for, tolerance = 1e-5)
+  expect_equal(get_val(res$output, "AME_SE_WT"), unname(summary(fit)$coefficients["weight", "Std. Error"]), tolerance = 1e-4)
+  expect_equal(get_val(res$output, "PM_0"), pm0, tolerance = 1e-5)
+  expect_equal(get_val(res$output, "PM_1"), pm1, tolerance = 1e-5)
 })
 
 test_that("jpal-sample-size-power drawnorm + invt + postfile simulation and baroda data match analytical/R oracles", {

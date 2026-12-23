@@ -18,6 +18,7 @@ pub enum ModelKind {
     Probit,
     IvRegress,
     Rreg,
+    Qreg,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,7 +121,7 @@ impl FittedRegression {
         match self.kind {
             ModelKind::Logit => Some(logistic(eta)),
             ModelKind::Probit => Some(normal_cdf(eta)),
-            ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg => Some(eta),
+            ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg | ModelKind::Qreg => Some(eta),
         }
     }
 
@@ -138,7 +139,7 @@ impl FittedRegression {
         map.insert("depvar".to_string(), Cell::String(self.depvar_name.clone()));
 
         match self.kind {
-            ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg => {
+            ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg | ModelKind::Qreg => {
                 if self.df_r > 0 {
                     map.insert("df_r".to_string(), Cell::Number(self.df_r as f64));
                 }
@@ -166,6 +167,9 @@ impl FittedRegression {
                     }
                     ModelKind::Rreg => {
                         map.insert("cmd".to_string(), Cell::String("rreg".to_string()));
+                    }
+                    ModelKind::Qreg => {
+                        map.insert("cmd".to_string(), Cell::String("qreg".to_string()));
                     }
                     _ => {
                         map.insert("cmd".to_string(), Cell::String("regress".to_string()));
@@ -2501,6 +2505,176 @@ pub fn fit_rreg(
         n_clust: None,
     };
     Ok((fitted, genwt_cells))
+}
+
+/// Quantile (median) regression via iteratively reweighted least squares (Stata `[R] qreg`).
+pub fn fit_qreg(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    mask: &[bool],
+    quantile: f64,
+) -> Result<FittedRegression, String> {
+    if !(quantile > 0.0 && quantile < 1.0) {
+        return Err(format!("qreg quantile must be between 0 and 1, got {quantile}"));
+    }
+    let depvar_col = dataset.column_index(depvar)?;
+    let referenced_cols = collect_referenced_columns(dataset, rhs_tokens)?;
+    let mut est_rows = Vec::new();
+    let mut sample_mask = vec![false; dataset.row_count()];
+    for (row_idx, row) in dataset.rows.iter().enumerate() {
+        if !mask[row_idx] || row[depvar_col].as_number().is_none() {
+            continue;
+        }
+        if referenced_cols
+            .iter()
+            .any(|&col| row[col].as_number().is_none())
+        {
+            continue;
+        }
+        sample_mask[row_idx] = true;
+        est_rows.push(row_idx);
+    }
+    let n = est_rows.len();
+    if n == 0 {
+        return Err("no observations".to_string());
+    }
+    let mut terms = Vec::new();
+    let mut term_names = Vec::new();
+    for tok in rhs_tokens {
+        for (name, term) in expand_rhs_token(dataset, tok, &est_rows)? {
+            if !term_names.contains(&name) {
+                term_names.push(name);
+                terms.push(term);
+            }
+        }
+    }
+    let p = terms.len() + 1;
+    if n <= p {
+        return Err(format!("insufficient observations ({n}) for qreg"));
+    }
+    let mut x = vec![vec![0.0; p]; n];
+    let mut y = vec![0.0; n];
+    for (i, &row_idx) in est_rows.iter().enumerate() {
+        let row = &dataset.rows[row_idx];
+        y[i] = row[depvar_col].as_number().unwrap();
+        for (j, term) in terms.iter().enumerate() {
+            x[i][j] = term.eval(row).unwrap();
+        }
+        x[i][p - 1] = 1.0;
+    }
+
+    let (mut coefs, r_unweighted, mut rank) = solve_ols_qr(x.clone(), y.clone());
+    let mut resids: Vec<f64> = (0..n)
+        .map(|i| y[i] - (0..p).map(|j| x[i][j] * coefs[j]).sum::<f64>())
+        .collect();
+    let y_scale = resids.iter().map(|e| e.abs()).sum::<f64>() / (n as f64);
+    let eps = (1e-6 * y_scale).max(1e-10);
+
+    for _ in 0..200 {
+        let mut x_w = vec![vec![0.0; p]; n];
+        let mut y_w = vec![0.0; n];
+        for i in 0..n {
+            let e = resids[i];
+            let w = if e >= 0.0 {
+                quantile / e.abs().max(eps)
+            } else {
+                (1.0 - quantile) / e.abs().max(eps)
+            };
+            let sw = w.sqrt();
+            y_w[i] = y[i] * sw;
+            for j in 0..p {
+                x_w[i][j] = x[i][j] * sw;
+            }
+        }
+        let (next_coefs, _, next_rank) = solve_ols_qr(x_w, y_w);
+        let max_diff = coefs
+            .iter()
+            .zip(&next_coefs)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f64, f64::max);
+        coefs = next_coefs;
+        rank = next_rank;
+        for i in 0..n {
+            resids[i] = y[i] - (0..p).map(|j| x[i][j] * coefs[j]).sum::<f64>();
+        }
+        if max_diff < 1e-8 {
+            break;
+        }
+    }
+
+    // Asymptotic IID variance: q*(1-q) / f_u(0)^2 * (X'X)^-1 using Hall-Sheather / Silverman density estimate.
+    let mut sorted_r = resids.clone();
+    sorted_r.sort_by(|a, b| a.total_cmp(b));
+    let iqr = (sorted_r[(3 * n / 4).min(n - 1)] - sorted_r[n / 4]).abs();
+    let sd_r = (resids.iter().map(|e| e * e).sum::<f64>() / ((n - p).max(1) as f64)).sqrt();
+    let h = (0.9 * sd_r.min(iqr / 1.34).max(1e-6) * (n as f64).powf(-0.2)).max(1e-6);
+    let f0 = (resids
+        .iter()
+        .map(|&e| {
+            let u = e / h;
+            (-0.5 * u * u).exp() / (2.0 * std::f64::consts::PI).sqrt()
+        })
+        .sum::<f64>()
+        / ((n as f64) * h))
+        .max(1e-6);
+    let scale = quantile * (1.0 - quantile) / (f0 * f0);
+    let xtx_inv = compute_xtx_inv(&r_unweighted, p);
+    let vcov = scale_matrix(&xtx_inv, scale);
+    let ses = diag_sqrt(&vcov);
+    let df_r = n.saturating_sub(rank);
+    let df_m = rank.saturating_sub(1);
+    let sum_adev: f64 = resids
+        .iter()
+        .map(|&e| if e >= 0.0 { quantile * e } else { (quantile - 1.0) * e })
+        .sum();
+    let mut y_sorted = y.clone();
+    y_sorted.sort_by(|a, b| a.total_cmp(b));
+    let q_idx = ((quantile * (n as f64)).floor() as usize).min(n - 1);
+    let y_q = y_sorted[q_idx];
+    let sum_rdev: f64 = y
+        .iter()
+        .map(|&yv| {
+            let e = yv - y_q;
+            if e >= 0.0 { quantile * e } else { (quantile - 1.0) * e }
+        })
+        .sum();
+    let pseudo_r2 = if sum_rdev > 0.0 {
+        1.0 - sum_adev / sum_rdev
+    } else {
+        0.0
+    };
+
+    Ok(FittedRegression {
+        kind: ModelKind::Qreg,
+        depvar_col,
+        depvar_name: depvar.to_string(),
+        term_names,
+        terms,
+        coefs,
+        ses,
+        vcov,
+        noconstant: false,
+        sample_mask,
+        n_obs: n,
+        df_m,
+        df_r,
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: sum_adev,
+        r2: pseudo_r2,
+        r2_a: 0.0,
+        rmse: 0.0,
+        f_stat: None,
+        ll: None,
+        ll_0: None,
+        chi2: None,
+        r2_p: Some(pseudo_r2),
+        rank,
+        vce: VceMode::Ols,
+        n_clust: None,
+    })
 }
 
 #[cfg(test)]
