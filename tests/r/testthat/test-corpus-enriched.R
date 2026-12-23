@@ -179,41 +179,73 @@ test_that("stataguide-accounting 50-variable collinear logit on lvdata.dta match
   expect_equal(get_val(res$output, "LV_SE_CONS"), 0.4257103, tolerance = 1e-4)
 })
 
-test_that("stata-course-5week CSV datasets (gapminder, tips) import and aggregate cleanly", {
+test_that("stata-course-5week all 26 non-lifeexp scripts run unmodified and import excel matches CSV/DTA ground truth", {
   root <- repo_root()
-  sc_data <- file.path(root, "corpus", "projects", "stata-course-5week", "files", "data")
-  gap_csv <- file.path(sc_data, "gapminder.csv")
-  tips_csv <- file.path(sc_data, "tips.csv")
-  skip_if_not(file.exists(gap_csv) && file.exists(tips_csv), "stata-course-5week data not present")
+  sc_root <- file.path(root, "corpus", "projects", "stata-course-5week", "files")
+  auto_dta <- file.path(root, "corpus", "projects", "intro-stata-econ", "files", "stata_tutorial_files", "auto.dta")
+  auto_xlsx <- file.path(root, "corpus", "projects", "intro-stata-econ", "files", "stata_tutorial_files", "auto.xlsx")
+  da_xlsx1 <- file.path(root, "corpus", "projects", "da-coding-stata", "files", "lec02_open_save", "managers_epl.xlsx")
+  da_xlsx2 <- file.path(root, "corpus", "projects", "da-coding-stata", "files", "lec08_moredatasets", "lec08_hw_data1.xlsx")
+  skip_if_not(file.exists(auto_dta) && file.exists(auto_xlsx) && dir.exists(sc_root), "course/excel files not present")
 
-  workdir <- tempfile("dodo-sc5w-")
-  dir.create(workdir, recursive = TRUE)
-  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
-  file.copy(gap_csv, file.path(workdir, "gapminder.csv"))
-  file.copy(tips_csv, file.path(workdir, "tips.csv"))
+  # 1. Verify import excel on auto.xlsx matches auto.dta (exact row count, columns, and numeric values)
+  tmp_xl <- tempfile("dodo-excel-")
+  dir.create(tmp_xl, recursive = TRUE)
+  on.exit(unlink(tmp_xl, recursive = TRUE), add = TRUE)
+  file.copy(auto_xlsx, file.path(tmp_xl, "auto.xlsx"))
+  file.copy(file.path(sc_root, "data", "ex1.xlsx"), file.path(tmp_xl, "ex1.xlsx"))
+  file.copy(da_xlsx1, file.path(tmp_xl, "managers_epl.xlsx"))
+  file.copy(da_xlsx2, file.path(tmp_xl, "lec08_hw_data1.xlsx"))
 
-  s <- file.path(workdir, "sc_check.do")
+  xl_do <- file.path(tmp_xl, "test_excel.do")
   writeLines(c(
-    'import delimited "tips.csv", clear',
-    'gen tip_pct = 100 * tip / total_bill',
-    'summarize tip_pct, meanonly',
-    'display "TIPS_N=" %18.0f r(N)',
-    'display "TIPS_PCT=" %18.10f r(mean)',
-    'import delimited "gapminder.csv", clear',
-    'display "GAP_N=" %18.0f _N'
-  ), s)
-  res <- run_dodo(s, workdir = workdir, quiet = FALSE)
-  expect_identical(res$status, 0L, info = res$output)
+    'import excel "auto.xlsx", firstrow clear',
+    'save "auto_from_xl.dta", replace',
+    'import excel "ex1.xlsx", firstrow clear',
+    'save "ex1_from_xl.dta", replace',
+    'import excel "managers_epl.xlsx", firstrow clear',
+    'assert _N > 0',
+    'import excel "lec08_hw_data1.xlsx", firstrow clear',
+    'assert _N > 0'
+  ), xl_do)
+  r_xl <- run_dodo(xl_do, workdir = tmp_xl, quiet = TRUE)
+  expect_identical(r_xl$status, 0L, info = r_xl$output)
 
-  get_val <- function(out, key) {
-    m <- regmatches(out, regexpr(paste0(key, "=\\s*[-0-9.eE+]+"), out, perl = TRUE))
-    as.numeric(sub(paste0(key, "=\\s*"), "", m, perl = TRUE))
+  auto_ref <- haven::read_dta(auto_dta)
+  auto_xl <- haven::read_dta(file.path(tmp_xl, "auto_from_xl.dta"))
+  expect_identical(nrow(auto_xl), nrow(auto_ref))
+  expect_equal(as.numeric(auto_xl$price), as.numeric(auto_ref$price))
+  expect_equal(as.numeric(auto_xl$mpg), as.numeric(auto_ref$mpg))
+  expect_equal(as.numeric(auto_xl$weight), as.numeric(auto_ref$weight))
+
+  ex1_csv <- read.csv(file.path(sc_root, "data", "ex1.csv"))
+  ex1_xl <- haven::read_dta(file.path(tmp_xl, "ex1_from_xl.dta"))
+  expect_identical(nrow(ex1_xl), nrow(ex1_csv))
+  expect_equal(as.numeric(ex1_xl$a), as.numeric(ex1_csv$a))
+  expect_equal(as.character(ex1_xl$message), as.character(ex1_csv$message))
+
+  # 2. Run all 26 non-lifeexp scripts from stata-course-5week unmodified
+  tmp_sc <- tempfile("dodo-sc5w-")
+  dir.create(tmp_sc, recursive = TRUE)
+  on.exit(unlink(tmp_sc, recursive = TRUE), add = TRUE)
+  file.copy(list.files(sc_root, full.names = TRUE), tmp_sc, recursive = TRUE)
+  for (w in paste0("week", 1:5)) {
+    file.copy(auto_dta, file.path(tmp_sc, w, "auto.dta"))
   }
-  tips_df <- read.csv(tips_csv)
-  gap_df <- read.csv(gap_csv)
-  expect_equal(get_val(res$output, "TIPS_N"), nrow(tips_df))
-  expect_equal(get_val(res$output, "TIPS_PCT"), mean(100 * tips_df$tip / tips_df$total_bill), tolerance = 1e-6)
-  expect_equal(get_val(res$output, "GAP_N"), nrow(gap_df))
+  lifeexp_scripts <- c(
+    "week1/session1_lecture.do",
+    "week1/session2_answers.do",
+    "week1/session2_homework.do",
+    "week2/session3_answers.do"
+  )
+  all_dos <- sort(list.files(tmp_sc, pattern = "\\.do$", recursive = TRUE))
+  runnable_dos <- setdiff(all_dos, lifeexp_scripts)
+  expect_identical(length(runnable_dos), 26L)
+  for (rel in runnable_dos) {
+    full_path <- file.path(tmp_sc, rel)
+    res <- run_dodo(full_path, workdir = dirname(full_path), quiet = TRUE, extra_args = c("--allow-gui-noop"))
+    expect_identical(res$status, 0L, info = paste(rel, "\n", res$output))
+  }
 })
 
 test_that("jpal-sample-size-power drawnorm + invt + postfile simulation and baroda data match analytical/R oracles", {
