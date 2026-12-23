@@ -22,9 +22,10 @@ use crate::mi::{
 use crate::regression::{
     chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, f_sf, fit_areg, fit_binary_mle,
     fit_clogit, fit_glm_gamma_log, fit_heckman, fit_ivregress_2sls, fit_mixed, fit_mlogit_mle,
-    fit_nbreg_mle, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_qreg, fit_rreg,
-    fit_stcox, fit_tobit_mle, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
-    t_two_sided_p, FittedRegression, ModelKind, VceMode, WeightKind, WeightSpec,
+    fit_nbreg_mle, fit_newey, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_qreg,
+    fit_rreg, fit_stcox, fit_tobit_mle, fit_xtpoisson_fe, fit_xtpoisson_re, invert_matrix,
+    normal_cdf, normal_inv_cdf, t_inv_two_sided, t_two_sided_p, FittedRegression, ModelKind,
+    VceMode, WeightKind, WeightSpec,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -621,8 +622,12 @@ impl Interpreter {
                 self.exec_levelsof(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "tsset" | "xtset" => {
-                self.exec_xtset(rest, quiet)?;
+            "tsset" => {
+                self.exec_xtset(rest, quiet, false)?;
+                Ok(Flow::Normal)
+            }
+            "xtset" => {
+                self.exec_xtset(rest, quiet, true)?;
                 Ok(Flow::Normal)
             }
             "format" => {
@@ -1068,6 +1073,18 @@ impl Interpreter {
             }
             "xtreg" => {
                 self.exec_xtreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtlogit" => {
+                self.exec_xtlogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtpoisson" => {
+                self.exec_xtpoisson(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "newey" => {
+                self.exec_newey(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "estat" => {
@@ -11509,6 +11526,335 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_newey(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut lag_opt: Option<usize> = None;
+        let mut noconstant = false;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["lag", "lags"]) {
+                lag_opt = Some(
+                    inner
+                        .trim()
+                        .parse::<usize>()
+                        .map_err(|_| format!("invalid lag({inner})"))?,
+                );
+            } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+                noconstant = true;
+            } else if opt.eq_ignore_ascii_case("force")
+                || parse_paren_option(&opt, &["level", "l"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("newey option is not implemented: {opt}"));
+            }
+        }
+        let lag = lag_opt.ok_or_else(|| "newey requires lag(#)".to_string())?;
+        let tname = self
+            .time_var
+            .clone()
+            .ok_or_else(|| "time variable not set (run tsset before newey)".to_string())?;
+        let pname = self.panel_var.clone();
+
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err("newey requires a dependent variable".to_string());
+        };
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let time_col = dataset.column_index(&tname)?;
+            let panel_col = match pname {
+                Some(ref pv) => Some(dataset.column_index(pv)?),
+                None => None,
+            };
+            let weight = match weight_raw {
+                Some((kind, ref wvar)) => Some(WeightSpec {
+                    kind,
+                    col: dataset.column_index(wvar)?,
+                }),
+                None => None,
+            };
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            fit_newey(
+                dataset,
+                depvar,
+                rhs_tokens,
+                &mask,
+                time_col,
+                panel_col,
+                lag,
+                noconstant,
+                weight,
+            )?
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.r_matrices
+            .insert("table".to_string(), build_r_table(&fitted));
+        if !quiet {
+            println!(
+                "Regression with Newey-West standard errors (N = {}, Maximum lag = {lag})",
+                fitted.n_obs
+            );
+            for (idx, name) in fitted.param_names().iter().enumerate() {
+                println!("{name:>14} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_xtlogit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut is_fe = false;
+        let mut ivar_opt: Option<String> = None;
+        let mut offset_var: Option<String> = None;
+        let mut vce = VceMode::Oim;
+        let mut show_or = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("fe") {
+                is_fe = true;
+            } else if opt.eq_ignore_ascii_case("or") {
+                show_or = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["i", "group"]) {
+                ivar_opt = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["offset"]) {
+                offset_var = Some(inner.trim().to_string());
+            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
+                vce = VceMode::Robust;
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vtype, vrest) = split_word(inner.trim());
+                match vtype.to_ascii_lowercase().as_str() {
+                    "oim" => vce = VceMode::Oim,
+                    "robust" | "r" => vce = VceMode::Robust,
+                    "cluster" | "cl" => vce = VceMode::Cluster(vrest.trim().to_string()),
+                    other => return Err(format!("vce({other}) is not implemented")),
+                }
+            } else if opt.eq_ignore_ascii_case("nolog")
+                || parse_paren_option(&opt, &["level", "l"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(format!("xtlogit option is not implemented: {opt}"));
+            }
+        }
+        if !is_fe {
+            return Err("xtlogit currently supports the fe option (conditional fixed-effects logit)".to_string());
+        }
+        let ivar = ivar_opt
+            .or_else(|| self.panel_var.clone())
+            .ok_or_else(|| "must xtset data or specify i(varname) before xtlogit".to_string())?;
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        if tokens.is_empty() {
+            return Err("xtlogit requires a dependent variable".to_string());
+        }
+        let depvar_name = tokens[0].clone();
+        let rhs_tokens = &tokens[1..];
+        let mut fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let depvar_col = dataset.column_index(&depvar_name)?;
+            let group_col = dataset.column_index(&ivar)?;
+            let offset_col = match offset_var {
+                Some(ref ov) => Some(dataset.column_index(ov)?),
+                None => None,
+            };
+            let weight = match weight_raw {
+                Some((kind, ref wvar)) => Some((kind, dataset.column_index(wvar)?)),
+                None => None,
+            };
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let row_indices: Vec<usize> = mask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
+                .collect();
+            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            fit_clogit(
+                dataset,
+                depvar_col,
+                depvar_name,
+                group_col,
+                ivar.clone(),
+                term_names,
+                terms,
+                &row_indices,
+                offset_col,
+                weight,
+                vce,
+            )?
+        };
+        fitted
+            .extra_e
+            .insert("cmd".to_string(), Cell::String("xtlogit".to_string()));
+        fitted
+            .extra_e
+            .insert("model".to_string(), Cell::String("fe".to_string()));
+        fitted
+            .extra_e
+            .insert("ivar".to_string(), Cell::String(ivar));
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.r_matrices
+            .insert("table".to_string(), build_r_table(&fitted));
+        if !quiet {
+            println!(
+                "Conditional fixed-effects logistic regression (N = {}, Log likelihood = {:.6})",
+                fitted.n_obs,
+                fitted.ll.unwrap_or(0.0)
+            );
+            for (idx, name) in fitted.param_names().iter().enumerate() {
+                let (c, s) = if show_or {
+                    let orv = fitted.coefs[idx].exp();
+                    (orv, orv * fitted.ses[idx])
+                } else {
+                    (fitted.coefs[idx], fitted.ses[idx])
+                };
+                println!("{name:>14} | {:>11.6} {:>10.6}", c, s);
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
+    fn exec_xtpoisson(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut is_fe = false;
+        let mut ivar_opt: Option<String> = None;
+        let mut offset_var: Option<(String, bool)> = None;
+        let mut noconstant = false;
+        let mut vce = VceMode::Oim;
+        let mut show_irr = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("fe") {
+                is_fe = true;
+            } else if opt.eq_ignore_ascii_case("re") || opt.eq_ignore_ascii_case("nolog") {
+                // accepted (re is default)
+            } else if opt.eq_ignore_ascii_case("irr") {
+                show_irr = true;
+            } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+                noconstant = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["i", "group"]) {
+                ivar_opt = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["exposure", "exp"]) {
+                offset_var = Some((inner.trim().to_string(), true));
+            } else if let Some(inner) = parse_paren_option(&opt, &["offset", "off"]) {
+                offset_var = Some((inner.trim().to_string(), false));
+            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("r") {
+                vce = VceMode::Robust;
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vtype, vrest) = split_word(inner.trim());
+                match vtype.to_ascii_lowercase().as_str() {
+                    "oim" => vce = VceMode::Oim,
+                    "robust" | "r" => vce = VceMode::Robust,
+                    "cluster" | "cl" => vce = VceMode::Cluster(vrest.trim().to_string()),
+                    other => return Err(format!("vce({other}) is not implemented")),
+                }
+            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+                // accepted
+            } else {
+                return Err(format!("xtpoisson option is not implemented: {opt}"));
+            }
+        }
+        let ivar = ivar_opt
+            .or_else(|| self.panel_var.clone())
+            .ok_or_else(|| "must xtset data or specify i(varname) before xtpoisson".to_string())?;
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let tokens = split_names(&varlist_str);
+        if tokens.is_empty() {
+            return Err("xtpoisson requires a dependent variable".to_string());
+        }
+        let depvar_name = tokens[0].clone();
+        let rhs_tokens = &tokens[1..];
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let depvar_col = dataset.column_index(&depvar_name)?;
+            let group_col = dataset.column_index(&ivar)?;
+            let (offset_col, offset_is_log) = match offset_var {
+                Some((ref ov, is_log)) => (Some(dataset.column_index(ov)?), is_log),
+                None => (None, false),
+            };
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let row_indices: Vec<usize> = mask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
+                .collect();
+            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            if is_fe {
+                fit_xtpoisson_fe(
+                    dataset,
+                    depvar_col,
+                    depvar_name,
+                    group_col,
+                    ivar,
+                    term_names,
+                    terms,
+                    &row_indices,
+                    offset_col,
+                    offset_is_log,
+                    vce,
+                )?
+            } else {
+                fit_xtpoisson_re(
+                    dataset,
+                    depvar_col,
+                    depvar_name,
+                    group_col,
+                    ivar,
+                    term_names,
+                    terms,
+                    &row_indices,
+                    noconstant,
+                    offset_col,
+                    offset_is_log,
+                )?
+            }
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.r_matrices
+            .insert("table".to_string(), build_r_table(&fitted));
+        if !quiet {
+            let title = if is_fe {
+                "Conditional fixed-effects Poisson regression"
+            } else {
+                "Random-effects Poisson regression"
+            };
+            println!(
+                "{title} (N = {}, Log likelihood = {:.6})",
+                fitted.n_obs,
+                fitted.ll.unwrap_or(0.0)
+            );
+            for (idx, name) in fitted.param_names().iter().enumerate() {
+                let is_aux = name.starts_with('/');
+                let (c, s) = if show_irr && !is_aux {
+                    let irr = fitted.coefs[idx].exp();
+                    (irr, irr * fitted.ses[idx])
+                } else {
+                    (fitted.coefs[idx], fitted.ses[idx])
+                };
+                println!("{name:>14} | {:>11.6} {:>10.6}", c, s);
+            }
+        }
+        self.last_regression = Some(fitted);
+        Ok(())
+    }
+
     fn exec_clogit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut group_var: Option<String> = None;
@@ -15903,7 +16249,7 @@ impl Interpreter {
         Ok(())
     }
 
-    fn exec_xtset(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+    fn exec_xtset(&mut self, rest: &str, quiet: bool, is_xtset: bool) -> Result<(), String> {
         let (main, _options) = split_comma(rest);
         let names = split_names(main.trim());
         if names.is_empty() {
@@ -15915,47 +16261,57 @@ impl Interpreter {
                 .as_mut()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let (pcol, tcol) = if names.len() == 1 {
-                (None, dataset.column_index(&names[0])?)
+                if is_xtset {
+                    (Some(dataset.column_index(&names[0])?), None)
+                } else {
+                    (None, Some(dataset.column_index(&names[0])?))
+                }
             } else {
                 (
                     Some(dataset.column_index(&names[0])?),
-                    dataset.column_index(&names[1])?,
+                    Some(dataset.column_index(&names[1])?),
                 )
             };
             let mut keys = Vec::new();
             if let Some(pc) = pcol {
                 keys.push((pc, true));
             }
-            keys.push((tcol, true));
+            if let Some(tc) = tcol {
+                keys.push((tc, true));
+            }
             dataset.sort_rows(&keys);
             let mut tmin = f64::INFINITY;
             let mut tmax = f64::NEG_INFINITY;
-            for row in &dataset.rows {
-                if let Some(v) = row[tcol].as_number() {
-                    if v < tmin {
-                        tmin = v;
-                    }
-                    if v > tmax {
-                        tmax = v;
+            if let Some(tc) = tcol {
+                for row in &dataset.rows {
+                    if let Some(v) = row[tc].as_number() {
+                        if v < tmin {
+                            tmin = v;
+                        }
+                        if v > tmax {
+                            tmax = v;
+                        }
                     }
                 }
             }
             (
                 pcol.map(|c| dataset.variables[c].name.clone()),
-                dataset.variables[tcol].name.clone(),
+                tcol.map(|c| dataset.variables[c].name.clone()),
                 tmin,
                 tmax,
             )
         };
         self.r_results.clear();
         self.panel_var = panel_name.clone();
-        self.time_var = Some(time_name.clone());
+        self.time_var = time_name.clone();
         if let Some(ref pv) = panel_name {
             self.r_results
                 .insert("panelvar".to_string(), Cell::String(pv.clone()));
         }
-        self.r_results
-            .insert("timevar".to_string(), Cell::String(time_name.clone()));
+        if let Some(ref tv) = time_name {
+            self.r_results
+                .insert("timevar".to_string(), Cell::String(tv.clone()));
+        }
         if tmin.is_finite() {
             self.r_results
                 .insert("tmin".to_string(), Cell::Number(tmin));
@@ -15963,10 +16319,12 @@ impl Interpreter {
                 .insert("tmax".to_string(), Cell::Number(tmax));
         }
         if !quiet {
-            if let Some(pv) = panel_name {
-                println!("Panel variable: {pv}, Time variable: {time_name}");
-            } else {
-                println!("Time variable: {time_name}");
+            if let (Some(pv), Some(tv)) = (&panel_name, &time_name) {
+                println!("Panel variable: {pv}, Time variable: {tv}");
+            } else if let Some(pv) = &panel_name {
+                println!("Panel variable: {pv}");
+            } else if let Some(tv) = &time_name {
+                println!("Time variable: {tv}");
             }
         }
         Ok(())
