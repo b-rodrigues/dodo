@@ -24,8 +24,7 @@ reproducible, and easy to deploy on open-source infrastructure.
 
 ### 1. Run a `.do` file directly from the CLI
 
-Dodo is non-interactive. You can run any `.do` script directly without a project
-config file:
+You can run any `.do` script non-interactively without a project config file:
 
 ```sh
 dodo run path/to/script.do \
@@ -50,8 +49,6 @@ Common CLI flags:
 | `--max-obs N` | Maximum number of observations allowed (default: `10000000`) |
 | `--max-loop-iters N` | Maximum iterations for a `while` loop (default: `1000000`) |
 | `--timeout-secs N` | Optional wall-clock execution timeout in seconds |
-
-You can also start an interactive Stata session with `dodo repl`.
 
 ### 2. Set up a project with `dodo-config.toml`
 
@@ -157,6 +154,32 @@ and automatically added to Dodo's `adopath`, so `which <cmd>` and `.do` scripts
 load their `.ado` files directly. See
 [docs/specs/project-config.md](docs/specs/project-config.md) for the full
 configuration specification.
+
+### 4. Interactive REPL (`dodo repl`)
+
+For exploratory analysis or quick checks, start an interactive Stata session
+with `dodo repl`:
+
+```sh
+dodo repl --workdir path/to/project
+```
+
+The REPL keeps your active dataset, frames, macros, scalars, matrices, and
+estimation results alive across commands, supports multi-line `{ ... }` and
+`program define ... end` blocks, and automatically picks up `adopath` from any
+discovered `dodo-config.toml`:
+
+```stata
+dodo> clear
+dodo> set obs 100
+dodo> gen x = rnormal()
+dodo> gen y = 2 + 3 * x + rnormal()
+dodo> regress y x
+dodo> exit
+```
+
+Flags supported by `dodo repl`: `--workdir DIR`, `--stata-version 19`,
+`--allow-gui-noop`, and `--sandbox`.
 
 ## Corpus-first approach
 
