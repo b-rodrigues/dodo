@@ -825,8 +825,15 @@ exact blockers):
   estimators. Unmodified `benjann/oaxaca.ado` matches exact R OLS + Delta-method
   SEs to 10 digits (`tests/r/testthat/test-stata-enriched-unlocked.R`);
   `pooled`/`omega` still need `suest`. `stata-ethiodate-guturago` (1,501-year
-  round-trip suite + historical dates) and `here-korenmiklos` are also verified
-  in `tests/r/testthat/test-stata-enriched-unlocked.R`.
+  round-trip suite + historical dates), `here-korenmiklos`,
+  `ronwag2005-phdid-stata` (all 231/231 CRAN-R `phdid 0.1.0` certification
+  checks), `mattdwebb-summclust` (`certify_summclust.do` 5.0.0 certification),
+  `ericabooth-rateshrink-stata-public` (all 15 test groups + R-frozen ML
+  reference values), `ryanedmundkessler-simultaneous-confidence-bands`
+  (`basic_functionality.do` 9/9 + `monte_carlo.do`),
+  `ericabooth-conformalpred-stata-public`, and `dearfh-twopartlog` (verified
+  against R) are also unlocked and verified in
+  `tests/r/testthat/test-stata-enriched-unlocked.R`.
 - **`coefplot` / `kmatch` / `ebalfit`:** need full ado/Mata package runtime
   beyond import.
 - **`interflex`:** estimation/graph scripts need full `interflex` ado/Mata

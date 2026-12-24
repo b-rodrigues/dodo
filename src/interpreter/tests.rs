@@ -1854,3 +1854,183 @@ assert _rc == 3499
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave2_corpus_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo-wave2-parity-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let csv_path = dir.join("grid.csv");
+    fs::write(&csv_path, "hdr,a,b\nr1,10,20\nr2,30,40\nr3,50,60\n").unwrap();
+    let log_path = dir.join("cap.log");
+    let empty_dta = dir.join("empty.dta");
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(&format!(
+            r#"
+* 1. import delimited rowrange/colrange
+import delimited "{csv}", clear varnames(nonames) rowrange(2:3) colrange(2:3)
+assert _N == 2 & v1[1] == 10 & v2[2] == 40
+
+* 2. set matsize, rngstate, rmsg, sortseed; c(rngstate) round-trip
+set matsize 800
+set rmsg off
+set sortseed 123
+set seed 42
+local s0 = c(rngstate)
+local u1 = runiform()
+set rngstate `s0'
+local u2 = runiform()
+assert abs(`u1' - `u2') < 1e-15
+
+* 3. drawnorm, cov() and mkmat / putmata / getmata / matlist
+matrix S = (1, 0.5 \ 0.5, 1)
+drawnorm z1 z2, n(50) cov(S) clear double
+assert _N == 50
+mkmat z1 z2, matrix(ZMAT)
+assert rowsof(ZMAT) == 50 & colsof(ZMAT) == 2
+matlist S
+matrix BAD = (-1, 0 \ 0, -1)
+capture drawnorm b1 b2, n(5) cov(BAD) clear
+assert _rc == 506
+
+putmata Z=(z1 z2), replace
+mata: Z2 = Z :* 2
+getmata z2_out = Z2, force replace double
+assert abs(z2_out1[1] - 2 * z1[1]) < 1e-12
+
+* 4. cii (exact Clopper-Pearson proportion & mean t-CI)
+quietly cii 100 50
+assert abs(r(proportion) - 0.5) < 1e-12 & r(lb) > 0.39 & r(lb) < 0.41 & r(ub) > 0.59 & r(ub) < 0.61
+quietly cii 25 10.0 2.0
+assert abs(r(mean) - 10.0) < 1e-12 & abs(r(se) - 0.4) < 1e-12
+
+* 5. RNG & distribution functions + strofreal()
+clear
+set obs 20
+gen int ri = runiformint(3, 7)
+assert ri >= 3 & ri <= 7
+gen double rb = rbeta(2, 5)
+assert rb > 0 & rb < 1
+gen double rg = rgamma(3, 2)
+assert rg > 0
+gen int rp = rpoisson(4.5)
+assert rp >= 0
+assert abs(ibeta(2, 3, invibeta(2, 3, 0.35)) - 0.35) < 1e-10
+assert abs(gammap(2.5, invgammap(2.5, 0.4)) - 0.4) < 1e-10
+assert strofreal(123) == "123"
+
+* 6. Extended macros (: copy, : r(matrices), : s(macros)) & display _dup() + log capture
+local src "hello world"
+local dst : copy local src
+assert "`dst'" == "hello world"
+local duped : display "-" _dup(3) "&" "-"
+assert "`duped'" == "-&&&-"
+quietly log using "{logf}", text replace name(tlog)
+noisily display "LOG_CAPTURED_MARKER_99"
+quietly log close tlog
+mata: assert(any(strpos(cat("{logf}"), "LOG_CAPTURED_MARKER_99") :> 0))
+
+* 7. in f/l, confirm variable exact, compound quotes in split_qualifiers, egen without spaces,
+*    forvalues with spaces around /, recast rc 0 when lossy, datasignature, save emptyok, sum det
+clear
+set obs 4
+gen double x = _n + 0.5
+gen str8 s = "u" + string(_n)
+replace s = `"a"b"' in f
+replace s = "last" in l
+assert s[1] == `"a"b"' & s[4] == "last"
+capture confirm variable x, exact
+assert _rc == 0
+capture confirm variable xx, exact
+assert _rc != 0
+egen g=group(s)
+assert g[1] >= 1
+recast int x
+assert abs(x[1] - 1.5) < 1e-12
+quietly summarize x, det
+assert !missing(r(p50))
+quietly datasignature
+local sig1 "`r(datasignature)'"
+quietly datasignature
+assert "`r(datasignature)'" == "`sig1'"
+local acc = 0
+forvalues k = 1 / 4 {{
+    local acc = `acc' + `k'
+}}
+assert `acc' == 10
+clear
+save "{empty_dta}", replace emptyok
+
+* 8. eclass ereturn post + test [eq]var, lincom, nlcom; regress/poisson e(cmdline)/e(offset)/e(wtype)
+clear
+set obs 20
+gen double x = _n
+gen double w = 1 + mod(_n, 3)
+gen double y = 2 * x + 1 + mod(_n, 2)
+gen int cnt = round(abs(x))
+quietly regress y x [aw=w], noconstant
+assert strpos("`e(cmdline)'", "noconstant") > 0 & "`e(wtype)'" == "aweight"
+quietly poisson cnt x, exposure(w)
+assert "`e(offset)'" == "ln(w)"
+
+program define mk_e_cells, eclass
+    matrix b = (1.5, 2.5)
+    matrix colnames b = 2004:2006 2006:2006
+    matrix V = (0.04, 0 \ 0, 0.09)
+    matrix colnames V = 2004:2006 2006:2006
+    matrix rownames V = 2004:2006 2006:2006
+    ereturn post b V
+end
+mk_e_cells
+quietly test [2004]2006 = [2006]2006
+assert abs(r(chi2) - (1.0 / 0.13)) < 1e-10
+quietly lincom _b[2004:2006] - _b[2006:2006]
+assert abs(r(estimate) - (-1.0)) < 1e-12
+quietly nlcom _b[2006:2006] / _b[2004:2006]
+assert abs(el(r(b), 1, 1) - (2.5 / 1.5)) < 1e-10
+
+* 9. simulate with spaces around `=`
+program define sim_one, rclass
+    return scalar a = 7
+    return scalar b = 11
+end
+quietly simulate va = r(a) vb = r(b), reps(5) : sim_one
+assert _N == 5 & va[1] == 7 & vb[5] == 11
+
+* 10. Mata: whitespace after `.`, `mata : expr`, rank(), cond(), lnnormalden(), digamma/trigamma, strofreal(x, fmt)
+mata : __sp = 42
+mata:
+    assert(__sp == 42)
+    class SpDot {{
+        real scalar v
+    }}
+    sd = SpDot()
+    sd. v = 13
+    assert(sd. v == 13)
+    A = (1, 2 \ 2, 4)
+    assert(rank(A) == 1)
+    B = (3, 0 \ 0, 1)
+    assert(rank(B) == 2 & abs(cond(B) - 3) < 1e-12)
+    assert(abs(lnnormalden(0) - (-0.5 * ln(2 * pi()))) < 1e-12)
+    assert(abs(lnnormalden(2, 2, 3) - (-0.5 * ln(2 * pi()) - ln(3))) < 1e-12)
+    // digamma(1) = -gamma_Euler, trigamma(1) = pi^2 / 6
+    assert(abs(digamma(1) - (-0.5772156649015329)) < 1e-12)
+    assert(abs(trigamma(1) - (pi()^2 / 6)) < 1e-12)
+    // strofreal(x, "%21.0g") preserves full double precision
+    assert(abs(strtoreal(strofreal(15.1626121690225, "%21.0g")) - 15.1626121690225) < 1e-13)
+end
+"#,
+            csv = csv_path.display(),
+            logf = log_path.display(),
+            empty_dta = empty_dta.display()
+        ))
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+

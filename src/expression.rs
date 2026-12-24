@@ -813,6 +813,12 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "username" => Ok(Cell::String(env.username.to_string())),
                 "pwd" => Ok(Cell::String(env.cwd.display().to_string())),
                 "tmpdir" => Ok(Cell::String(std::env::temp_dir().display().to_string())),
+                "rngstate" => Ok(Cell::String(
+                    env.rng_state
+                        .map(|r| r.borrow().to_state_string())
+                        .unwrap_or_default(),
+                )),
+                "rng" => Ok(Cell::String("mt64".to_string())),
                 "stata_version" => Ok(Cell::Number(env.stata_version)),
                 "version" => Ok(Cell::Number(env.active_version)),
                 "os" => Ok(Cell::String("Unix".to_string())),
@@ -1892,7 +1898,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 Ok(s.parse::<f64>().map(Cell::Number).unwrap_or(Cell::Missing))
             }
         }
-        "string" => match values.first() {
+        "string" | "strofreal" => match values.first() {
             None => Err("string() requires at least 1 argument".to_string()),
             Some(Cell::Missing) => Ok(Cell::String(".".to_string())),
             Some(Cell::ExtendedMissing(m)) => Ok(Cell::String(m.to_string())),
@@ -1977,6 +1983,164 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 Err("runiform() expects 0 or 2 arguments".to_string())
             }
         }
+        "runiformint" => {
+            if values.len() != 2 {
+                return Err("runiformint() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(a), Some(b)) => {
+                    let lo = a.ceil() as i64;
+                    let hi = b.floor() as i64;
+                    if hi < lo {
+                        Ok(Cell::Missing)
+                    } else {
+                        let span = (hi - lo + 1) as f64;
+                        let u = next_uniform(env.rng_state);
+                        let v = (lo as f64 + (u * span).floor()).min(hi as f64);
+                        Ok(Cell::Number(v))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rgamma" => {
+            if values.len() != 2 {
+                return Err("rgamma() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(a), Some(b)) if a > 0.0 && b > 0.0 => {
+                    Ok(Cell::Number(sample_gamma(env.rng_state, a) * b))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rbeta" => {
+            if values.len() != 2 {
+                return Err("rbeta() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(a), Some(b)) if a > 0.0 && b > 0.0 => {
+                    let g1 = sample_gamma(env.rng_state, a);
+                    let g2 = sample_gamma(env.rng_state, b);
+                    let s = g1 + g2;
+                    if s > 0.0 {
+                        Ok(Cell::Number(g1 / s))
+                    } else {
+                        Ok(Cell::Missing)
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rpoisson" => {
+            if values.len() != 1 {
+                return Err("rpoisson() expects 1 argument".to_string());
+            }
+            match numeric_arg(&values, 0)? {
+                Some(m) if m > 0.0 && m.is_finite() => {
+                    Ok(Cell::Number(sample_poisson(env.rng_state, m) as f64))
+                }
+                Some(0.0) => Ok(Cell::Number(0.0)),
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "ibeta" => {
+            if values.len() != 3 {
+                return Err("ibeta() expects 3 arguments".to_string());
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+            ) {
+                (Some(a), Some(b), Some(x)) if a > 0.0 && b > 0.0 => {
+                    if x <= 0.0 {
+                        Ok(Cell::Number(0.0))
+                    } else if x >= 1.0 {
+                        Ok(Cell::Number(1.0))
+                    } else {
+                        Ok(Cell::Number(crate::regression::reg_incomplete_beta(x, a, b)))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "invibeta" => {
+            if values.len() != 3 {
+                return Err("invibeta() expects 3 arguments".to_string());
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+            ) {
+                (Some(a), Some(b), Some(p)) if a > 0.0 && b > 0.0 && (0.0..=1.0).contains(&p) => {
+                    if p == 0.0 {
+                        Ok(Cell::Number(0.0))
+                    } else if p == 1.0 {
+                        Ok(Cell::Number(1.0))
+                    } else {
+                        let mut lo = 0.0_f64;
+                        let mut hi = 1.0_f64;
+                        for _ in 0..80 {
+                            let mid = 0.5 * (lo + hi);
+                            if crate::regression::reg_incomplete_beta(mid, a, b) < p {
+                                lo = mid;
+                            } else {
+                                hi = mid;
+                            }
+                        }
+                        Ok(Cell::Number(0.5 * (lo + hi)))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "gammap" => {
+            if values.len() != 2 {
+                return Err("gammap() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(a), Some(x)) if a > 0.0 => {
+                    if x <= 0.0 {
+                        Ok(Cell::Number(0.0))
+                    } else {
+                        Ok(Cell::Number(reg_lower_gamma(a, x)))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "invgammap" => {
+            if values.len() != 2 {
+                return Err("invgammap() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(a), Some(p)) if a > 0.0 && (0.0..=1.0).contains(&p) => {
+                    if p == 0.0 {
+                        Ok(Cell::Number(0.0))
+                    } else if p == 1.0 {
+                        Ok(Cell::Missing)
+                    } else {
+                        let mut lo = 0.0_f64;
+                        let mut hi = (a + 10.0 * a.sqrt()).max(10.0);
+                        while reg_lower_gamma(a, hi) < p && hi < 1e150 {
+                            hi *= 2.0;
+                        }
+                        for _ in 0..100 {
+                            let mid = 0.5 * (lo + hi);
+                            if reg_lower_gamma(a, mid) < p {
+                                lo = mid;
+                            } else {
+                                hi = mid;
+                            }
+                        }
+                        Ok(Cell::Number(0.5 * (lo + hi)))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
         "rnormal" => {
             let u1 = next_uniform(env.rng_state).max(1e-15);
             let u2 = next_uniform(env.rng_state);
@@ -2029,6 +2193,134 @@ fn next_uniform(rng_state: Option<&RefCell<crate::rng::Mt64>>) -> f64 {
         None => 0x8000_0000_0000_0000,
     };
     (bits >> 11) as f64 / ((1u64 << 53) as f64)
+}
+
+fn next_std_normal(rng_state: Option<&RefCell<crate::rng::Mt64>>) -> f64 {
+    let u1 = next_uniform(rng_state).max(1e-300);
+    let u2 = next_uniform(rng_state);
+    (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+}
+
+/// Marsaglia–Tsang Gamma(shape, 1) sampler with boost for shape < 1.
+fn sample_gamma(rng_state: Option<&RefCell<crate::rng::Mt64>>, shape: f64) -> f64 {
+    if shape < 1.0 {
+        let g = sample_gamma(rng_state, shape + 1.0);
+        let u = next_uniform(rng_state).max(1e-300);
+        return g * u.powf(1.0 / shape);
+    }
+    let d = shape - 1.0 / 3.0;
+    let c = 1.0 / (9.0 * d).sqrt();
+    for _ in 0..10_000 {
+        let x = next_std_normal(rng_state);
+        let v = 1.0 + c * x;
+        if v <= 0.0 {
+            continue;
+        }
+        let v3 = v * v * v;
+        let u = next_uniform(rng_state);
+        let x2 = x * x;
+        if u < 1.0 - 0.0331 * x2 * x2 || u.max(1e-300).ln() < 0.5 * x2 + d * (1.0 - v3 + v3.ln()) {
+            return d * v3;
+        }
+    }
+    shape
+}
+
+/// Exact Poisson sampler: Knuth for lambda < 30, Hörmann PTRS for lambda >= 30.
+fn sample_poisson(rng_state: Option<&RefCell<crate::rng::Mt64>>, lambda: f64) -> u64 {
+    if lambda < 30.0 {
+        let l = (-lambda).exp();
+        let mut k = 0u64;
+        let mut p = 1.0_f64;
+        loop {
+            k += 1;
+            p *= next_uniform(rng_state);
+            if p <= l {
+                return k - 1;
+            }
+        }
+    }
+    // PTRS transformed rejection (Hörmann 1993).
+    let b = 0.931 + 2.53 * lambda.sqrt();
+    let a = -0.059 + 0.02483 * b;
+    let inv_alpha = 1.1239 + 1.1328 / (b - 3.4);
+    let vr = 0.9277 - 3.6224 / (b - 2.0);
+    let log_lam = lambda.ln();
+    for _ in 0..10_000 {
+        let u = next_uniform(rng_state) - 0.5;
+        let v = next_uniform(rng_state);
+        let us = 0.5 - u.abs();
+        let k_f = ((2.0 * a / us + b) * u + lambda + 0.43).floor();
+        if k_f < 0.0 {
+            continue;
+        }
+        let k = k_f as u64;
+        if us >= 0.07 && v <= vr {
+            return k;
+        }
+        if k < 10 && us < 0.013 && v > us {
+            continue;
+        }
+        // Log-factorial via Stirling/lgamma
+        let lfac = ln_gamma_scalar(k_f + 1.0);
+        if (v * inv_alpha / (a / (us * us) + b)).max(1e-300).ln()
+            <= -lambda + k_f * log_lam - lfac
+        {
+            return k;
+        }
+    }
+    lambda.round() as u64
+}
+
+fn ln_gamma_scalar(z: f64) -> f64 {
+    crate::regression::ln_gamma(z)
+}
+
+/// Regularized lower incomplete gamma P(a, x) (series for x < a+1, Lentz CF otherwise).
+fn reg_lower_gamma(a: f64, x: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    let gln = ln_gamma_scalar(a);
+    if x < a + 1.0 {
+        let mut ap = a;
+        let mut sum = 1.0 / a;
+        let mut del = sum;
+        for _ in 0..500 {
+            ap += 1.0;
+            del *= x / ap;
+            sum += del;
+            if del.abs() < sum.abs() * 1e-15 {
+                break;
+            }
+        }
+        (sum * (-x + a * x.ln() - gln).exp()).clamp(0.0, 1.0)
+    } else {
+        let mut b = x + 1.0 - a;
+        let mut c = 1.0 / 1e-30;
+        let mut d = 1.0 / b;
+        let mut h = d;
+        for i in 1..=500 {
+            let an = -(i as f64) * ((i as f64) - a);
+            b += 2.0;
+            d = an * d + b;
+            if d.abs() < 1e-30 {
+                d = 1e-30;
+            }
+            c = b + an / c;
+            if c.abs() < 1e-30 {
+                c = 1e-30;
+            }
+            d = 1.0 / d;
+            let del = d * c;
+            h *= del;
+            if (del - 1.0).abs() < 1e-15 {
+                break;
+            }
+        }
+        let q = ((-x + a * x.ln() - gln).exp() * h).clamp(0.0, 1.0);
+        (1.0 - q).clamp(0.0, 1.0)
+    }
 }
 
 fn string_arg(values: &[Cell], index: usize) -> Result<&str, String> {

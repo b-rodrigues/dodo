@@ -7,6 +7,19 @@ impl Interpreter {
         let (func, rest) = split_word(trimmed);
         match func.to_ascii_lowercase().as_str() {
             "di" | "dis" | "disp" | "display" => self.format_display(rest.trim()),
+            "copy" => {
+                let (scope, name_raw) = split_word(rest.trim());
+                let name = name_raw.trim();
+                match scope.to_ascii_lowercase().as_str() {
+                    "loc" | "loca" | "local" => Ok(self.locals.get(name).cloned().unwrap_or_default()),
+                    "glo" | "glob" | "globa" | "global" => {
+                        Ok(self.globals.get(name).cloned().unwrap_or_default())
+                    }
+                    other => Err(format!(
+                        "extended macro function 'copy {other}' is not implemented"
+                    )),
+                }
+            }
             "env" => {
                 let var_name = strip_quotes(rest.trim());
                 Ok(std::env::var(var_name).unwrap_or_default())
@@ -269,14 +282,20 @@ impl Interpreter {
                 .collect::<Vec<_>>()
                 .join(" ")),
             "e(matrices)" => {
+                let mut ks: Vec<String> = self.e_matrices.keys().cloned().collect();
                 if self.last_regression.is_some() {
-                    Ok("b V".to_string())
-                } else {
-                    Ok(String::new())
+                    if !ks.iter().any(|k| k == "b") {
+                        ks.push("b".to_string());
+                    }
+                    if !ks.iter().any(|k| k == "V") {
+                        ks.push("V".to_string());
+                    }
                 }
+                ks.sort();
+                Ok(ks.join(" "))
             }
             "e(functions)" => {
-                if self.last_regression.is_some() {
+                if self.last_regression.is_some() || self.e_sample.is_some() {
                     Ok("sample".to_string())
                 } else {
                     Ok(String::new())
@@ -296,6 +315,16 @@ impl Interpreter {
                 .map(|(k, _)| k.clone())
                 .collect::<Vec<_>>()
                 .join(" ")),
+            "r(matrices)" => {
+                let mut ks: Vec<String> = self.r_matrices.keys().cloned().collect();
+                ks.sort();
+                Ok(ks.join(" "))
+            }
+            "s(macros)" => {
+                let mut ks: Vec<String> = self.s_results.keys().cloned().collect();
+                ks.sort();
+                Ok(ks.join(" "))
+            }
             "environment" => {
                 let var = strip_quotes(rest.trim());
                 Ok(std::env::var(var).unwrap_or_default())
@@ -2490,15 +2519,20 @@ impl Interpreter {
         };
         let mut output = String::new();
         let mut expr_buf = String::new();
+        let mut str_buf = String::new();
         let mut in_string = false;
         let mut paren_depth: usize = 0;
         let mut matched_any = false;
+        let mut pending_dup: Option<usize> = None;
         for ch in trimmed.chars() {
             if in_string {
                 if ch == '"' {
                     in_string = false;
+                    let rep = pending_dup.take().unwrap_or(1);
+                    output.push_str(&str_buf.repeat(rep));
+                    str_buf.clear();
                 } else {
-                    output.push(ch);
+                    str_buf.push(ch);
                 }
                 continue;
             }
@@ -2512,7 +2546,16 @@ impl Interpreter {
                 continue;
             }
             if ch == '"' {
-                if let Some(formatted) = eval_seg(&expr_buf) {
+                let seg = expr_buf.trim();
+                if let Some(inner) = seg
+                    .strip_prefix("_dup(")
+                    .or_else(|| seg.strip_prefix("_d("))
+                    .and_then(|r| r.strip_suffix(')'))
+                {
+                    if let Ok(Cell::Number(v)) = evaluate(inner.trim(), &env) {
+                        pending_dup = Some(v.max(0.0).floor() as usize);
+                    }
+                } else if let Some(formatted) = eval_seg(&expr_buf) {
                     output.push_str(&formatted);
                 }
                 expr_buf.clear();
@@ -2686,7 +2729,8 @@ impl Interpreter {
                     second.to_ascii_lowercase().as_str(),
                     "variable" | "var" | "v"
                 ) {
-                    let names = split_names(after_second.trim());
+                    let (vpart, _vopts) = split_comma(after_second.trim());
+                    let names = split_names(vpart.trim());
                     if names.is_empty() {
                         return Err("confirm new variable requires a variable name".to_string());
                     }
@@ -2736,12 +2780,27 @@ impl Interpreter {
             .dataset
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
-        let names = split_names(varlist);
+        let (main, opts) = split_comma(varlist);
+        let mut exact = false;
+        for opt in split_option_tokens(opts) {
+            if opt.eq_ignore_ascii_case("exact") || opt.eq_ignore_ascii_case("ex") {
+                exact = true;
+            } else {
+                return Err(rc_err(198, format!("confirm variable option is not implemented: {opt}")));
+            }
+        }
+        let names = split_names(main.trim());
         if names.is_empty() {
             return Err("confirm variable requires at least one variable name".to_string());
         }
         for name in names {
-            let idx = dataset.column_index(&name)?;
+            let idx = if exact {
+                dataset
+                    .variable_index(&name)
+                    .ok_or_else(|| rc_err(111, format!("variable '{name}' not found")))?
+            } else {
+                dataset.column_index(&name)?
+            };
             if let Some(want_numeric) = expect_numeric {
                 let is_string = matches!(
                     dataset.variables[idx].storage_type,
@@ -3363,6 +3422,50 @@ impl Interpreter {
             }
         }
         let _ = std::io::stdout().flush();
+        Ok(())
+    }
+
+    /// `[P] matlist matexp [, options]` — formatted display of a Stata matrix.
+    pub(super) fn exec_matlist(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let expr = main.trim();
+        if expr.is_empty() {
+            return Err(rc_err(198, "matlist requires a matrix expression"));
+        }
+        let mat = if let Some(m) = resolve_matrix(
+            expr,
+            &self.matrices,
+            &self.r_matrices,
+            &self.e_matrices,
+            self.last_regression.as_ref(),
+        ) {
+            m
+        } else {
+            self.eval_matrix_expr(expr)?
+        };
+        if !quiet && !self.options.quiet {
+            let mut header = format!("{:>14} |", "");
+            for c in 0..mat.cols {
+                let cn = mat.col_names.get(c).map(String::as_str).unwrap_or("");
+                let lbl = if cn.is_empty() { format!("c{}", c + 1) } else { cn.to_string() };
+                header.push_str(&format!(" {:>11}", lbl));
+            }
+            println!("{header}");
+            for r in 0..mat.rows {
+                let rn = mat.row_names.get(r).map(String::as_str).unwrap_or("");
+                let lbl = if rn.is_empty() { format!("r{}", r + 1) } else { rn.to_string() };
+                let mut line = format!("{:>14} |", lbl);
+                for c in 0..mat.cols {
+                    let v = mat.data[r * mat.cols + c];
+                    if v.is_nan() {
+                        line.push_str(&format!(" {:>11}", "."));
+                    } else {
+                        line.push_str(&format!(" {:>11.6}", v));
+                    }
+                }
+                println!("{line}");
+            }
+        }
         Ok(())
     }
 }

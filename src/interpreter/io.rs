@@ -402,6 +402,8 @@ impl Interpreter {
         let mut stringcols: std::collections::HashSet<usize> = std::collections::HashSet::new();
         let mut numericcols_all = false;
         let mut numericcols: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        let mut rowrange: Option<(usize, Option<usize>)> = None;
+        let mut colrange: Option<(usize, Option<usize>)> = None;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("clear") {
                 clear = true;
@@ -418,6 +420,60 @@ impl Interpreter {
                 } else if inner.trim() == "1" {
                     varnames_first_row = true;
                 }
+            } else if let Some(inner) = parse_paren_option(&opt, &["rowrange", "rowr"]) {
+                let s = inner.trim();
+                let (a, b) = if let Some((l, r)) = s.split_once(':') {
+                    let start = if l.trim().is_empty() {
+                        1usize
+                    } else {
+                        l.trim()
+                            .parse::<usize>()
+                            .map_err(|_| crate::errors::rc_err(198, format!("invalid rowrange({s})")))?
+                    };
+                    let end = if r.trim().is_empty() {
+                        None
+                    } else {
+                        Some(
+                            r.trim()
+                                .parse::<usize>()
+                                .map_err(|_| crate::errors::rc_err(198, format!("invalid rowrange({s})")))?,
+                        )
+                    };
+                    (start.max(1), end)
+                } else {
+                    let start = s
+                        .parse::<usize>()
+                        .map_err(|_| crate::errors::rc_err(198, format!("invalid rowrange({s})")))?;
+                    (start.max(1), None)
+                };
+                rowrange = Some((a, b));
+            } else if let Some(inner) = parse_paren_option(&opt, &["colrange", "colr"]) {
+                let s = inner.trim();
+                let (a, b) = if let Some((l, r)) = s.split_once(':') {
+                    let start = if l.trim().is_empty() {
+                        1usize
+                    } else {
+                        l.trim()
+                            .parse::<usize>()
+                            .map_err(|_| crate::errors::rc_err(198, format!("invalid colrange({s})")))?
+                    };
+                    let end = if r.trim().is_empty() {
+                        None
+                    } else {
+                        Some(
+                            r.trim()
+                                .parse::<usize>()
+                                .map_err(|_| crate::errors::rc_err(198, format!("invalid colrange({s})")))?,
+                        )
+                    };
+                    (start.max(1), end)
+                } else {
+                    let start = s
+                        .parse::<usize>()
+                        .map_err(|_| crate::errors::rc_err(198, format!("invalid colrange({s})")))?;
+                    (start.max(1), None)
+                };
+                colrange = Some((a, b));
             } else if let Some(inner) = parse_paren_option(&opt, &["stringcols", "stringc"]) {
                 let s = inner.trim();
                 if s.eq_ignore_ascii_case("_all") {
@@ -477,7 +533,27 @@ impl Interpreter {
             }
         });
 
-        let parsed_rows = parse_delimited_records(&content, sep);
+        let mut parsed_rows = parse_delimited_records(&content, sep);
+        if let Some((r_start, r_end)) = rowrange {
+            let start_idx = r_start.saturating_sub(1);
+            let end_idx = r_end.unwrap_or(parsed_rows.len()).min(parsed_rows.len());
+            if start_idx >= parsed_rows.len() || start_idx >= end_idx {
+                parsed_rows.clear();
+            } else {
+                parsed_rows = parsed_rows[start_idx..end_idx].to_vec();
+            }
+        }
+        if let Some((c_start, c_end)) = colrange {
+            let start_idx = c_start.saturating_sub(1);
+            for row in &mut parsed_rows {
+                let end_idx = c_end.unwrap_or(row.len()).min(row.len());
+                if start_idx >= row.len() || start_idx >= end_idx {
+                    row.clear();
+                } else {
+                    *row = row[start_idx..end_idx].to_vec();
+                }
+            }
+        }
         if parsed_rows.is_empty() {
             return Err(format!("{}: empty delimited file", path.display()));
         }

@@ -115,6 +115,429 @@ impl Interpreter {
         Ok(())
     }
 
+    /// `[P] mkmat varlist [if] [in] [, matrix(name) nomissing rownames(varname)]`
+    pub(super) fn exec_mkmat(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (varlist_raw, qualifiers) = split_qualifiers(main)?;
+        let mut mat_name: Option<String> = None;
+        let mut nomissing = false;
+        let mut rownames_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["matrix", "mat"]) {
+                mat_name = Some(inner.trim().to_string());
+            } else if opt.eq_ignore_ascii_case("nomissing") || opt.eq_ignore_ascii_case("nomiss") {
+                nomissing = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["rownames", "rowname"]) {
+                rownames_var = Some(inner.trim().to_string());
+            } else {
+                return Err(rc_err(198, format!("mkmat option is not implemented: {opt}")));
+            }
+        }
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(2000, "no dataset in memory"))?;
+        let cols = expand_varlist_columns(ds, varlist_raw.trim())?;
+        if cols.is_empty() {
+            return Err(rc_err(100, "mkmat requires a varlist"));
+        }
+        let var_names: Vec<String> = cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let rn_col = match &rownames_var {
+            Some(rn) => Some(ds.column_index(rn)?),
+            None => None,
+        };
+        let mut kept_rows = Vec::new();
+        for (r, &sel) in mask.iter().enumerate() {
+            if !sel {
+                continue;
+            }
+            if nomissing && cols.iter().any(|&c| ds.rows[r][c].as_number().is_none()) {
+                continue;
+            }
+            kept_rows.push(r);
+        }
+        let nr = kept_rows.len();
+        let nc = cols.len();
+        let mut row_names: Vec<String> = Vec::with_capacity(nr);
+        for (idx, &r) in kept_rows.iter().enumerate() {
+            if let Some(rc) = rn_col {
+                row_names.push(format_cell_for_display(&ds.rows[r][rc]));
+            } else {
+                row_names.push(format!("r{}", idx + 1));
+            }
+        }
+        if let Some(mname) = mat_name {
+            let mut data = Vec::with_capacity(nr * nc);
+            for &r in &kept_rows {
+                for &c in &cols {
+                    data.push(ds.rows[r][c].as_number().unwrap_or(f64::NAN));
+                }
+            }
+            let mat = StataMatrix {
+                rows: nr,
+                cols: nc,
+                data,
+                row_names,
+                col_names: var_names,
+                row_eqs: vec![String::new(); nr],
+                col_eqs: vec![String::new(); nc],
+            };
+            self.matrices.insert(mname, mat);
+        } else {
+            for (ci, vname) in var_names.into_iter().enumerate() {
+                let c = cols[ci];
+                let data: Vec<f64> = kept_rows
+                    .iter()
+                    .map(|&r| ds.rows[r][c].as_number().unwrap_or(f64::NAN))
+                    .collect();
+                let mat = StataMatrix {
+                    rows: nr,
+                    cols: 1,
+                    data,
+                    row_names: row_names.clone(),
+                    col_names: vec![vname.clone()],
+                    row_eqs: vec![String::new(); nr],
+                    col_eqs: vec![String::new()],
+                };
+                self.matrices.insert(vname, mat);
+            }
+        }
+        Ok(())
+    }
+
+    /// `[D] putmata varlist | X=(varlist) ... [if] [in] [, replace view omitmissing]`
+    pub(super) fn exec_putmata(&mut self, rest: &str) -> Result<(), String> {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let (main, options) = split_comma(rest);
+        let (spec_raw, qualifiers) = split_qualifiers(main)?;
+        let mut replace = false;
+        let mut omitmissing = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("replace") {
+                replace = true;
+            } else if opt.eq_ignore_ascii_case("omitmissing") || opt.eq_ignore_ascii_case("omit") {
+                omitmissing = true;
+            } else if opt.eq_ignore_ascii_case("view") {
+                // accepted: materialized copy in Dodo
+            } else {
+                return Err(rc_err(198, format!("putmata option is not implemented: {opt}")));
+            }
+        }
+        // Parse specs: either `M=(varlist)` / `M = (varlist)` or bare `varname` / `varlist`.
+        let mut specs: Vec<(String, Vec<usize>)> = Vec::new();
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(2000, "no dataset in memory"))?;
+        let s = spec_raw.trim();
+        let bytes = s.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            let start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' {
+                i += 1;
+            }
+            let tok = s[start..i].trim();
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == b'=' {
+                i += 1;
+                while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                if i < bytes.len() && bytes[i] == b'(' {
+                    i += 1;
+                    let inner_start = i;
+                    let mut depth = 1usize;
+                    while i < bytes.len() && depth > 0 {
+                        if bytes[i] == b'(' {
+                            depth += 1;
+                        } else if bytes[i] == b')' {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        i += 1;
+                    }
+                    let inner = &s[inner_start..i];
+                    if i < bytes.len() && bytes[i] == b')' {
+                        i += 1;
+                    }
+                    let cols = expand_varlist_columns(ds, inner.trim())?;
+                    specs.push((tok.to_string(), cols));
+                } else {
+                    let rhs_start = i;
+                    while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                    let rhs = s[rhs_start..i].trim();
+                    let cols = expand_varlist_columns(ds, rhs)?;
+                    specs.push((tok.to_string(), cols));
+                }
+            } else if !tok.is_empty() {
+                let cols = expand_varlist_columns(ds, tok)?;
+                for c in cols {
+                    let vname = ds.variables[c].name.clone();
+                    specs.push((vname, vec![c]));
+                }
+            }
+        }
+        if specs.is_empty() {
+            return Err(rc_err(100, "putmata requires variable or matrix specifications"));
+        }
+        if !replace {
+            if let Some(mata) = self.mata.as_ref() {
+                for (mname, _) in &specs {
+                    if mata.globals.contains_key(mname) {
+                        return Err(rc_err(110, format!("Mata matrix {mname} already exists; specify replace")));
+                    }
+                }
+            }
+        }
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let mut all_cols: Vec<usize> = Vec::new();
+        let mut resolved: Vec<(String, Vec<usize>, bool)> = Vec::new();
+        for (mname, cols) in specs {
+            let is_str = cols.iter().any(|&ci| {
+                matches!(
+                    ds.variables[ci].storage_type,
+                    VariableType::FixedString(_) | VariableType::LongString
+                )
+            });
+            all_cols.extend(&cols);
+            resolved.push((mname, cols, is_str));
+        }
+        let mut kept_rows = Vec::new();
+        for (r, &sel) in mask.iter().enumerate() {
+            if !sel {
+                continue;
+            }
+            if omitmissing
+                && all_cols.iter().any(|&c| match &ds.rows[r][c] {
+                    Cell::Missing | Cell::ExtendedMissing(_) => true,
+                    Cell::String(st) => st.is_empty(),
+                    Cell::Number(x) => !x.is_finite(),
+                })
+            {
+                continue;
+            }
+            kept_rows.push(r);
+        }
+        let nr = kept_rows.len();
+        let mut built: Vec<(String, crate::mata::Value)> = Vec::with_capacity(resolved.len());
+        for (mname, cols, is_str) in resolved {
+            let nc = cols.len();
+            let val = if is_str {
+                let mut d = Vec::with_capacity(nr * nc);
+                for &r in &kept_rows {
+                    for &c in &cols {
+                        d.push(match &ds.rows[r][c] {
+                            Cell::String(st) => st.clone(),
+                            other => format_cell_for_display(other),
+                        });
+                    }
+                }
+                crate::mata::Value::Str(crate::mata::SMat { r: nr, c: nc, d })
+            } else {
+                let mut d = Vec::with_capacity(nr * nc);
+                for &r in &kept_rows {
+                    for &c in &cols {
+                        d.push(ds.rows[r][c].as_number().unwrap_or(crate::mata::MISSING));
+                    }
+                }
+                crate::mata::Value::Real(crate::mata::Mat { r: nr, c: nc, d })
+            };
+            built.push((mname, val));
+        }
+        let mata = self.mata.get_or_insert_with(crate::mata::Mata::default);
+        for (mname, val) in built {
+            mata.globals.insert(mname, Rc::new(RefCell::new(val)));
+        }
+        Ok(())
+    }
+
+    /// `[D] getmata newvar = matname | varlist [, force replace double]`
+    pub(super) fn exec_getmata(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut force = false;
+        let mut replace = false;
+        let mut double_storage = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("force") {
+                force = true;
+            } else if opt.eq_ignore_ascii_case("replace") {
+                replace = true;
+            } else if opt.eq_ignore_ascii_case("double") {
+                double_storage = true;
+            } else if parse_paren_option(&opt, &["id"]).is_some()
+                || opt.eq_ignore_ascii_case("update")
+            {
+                // accepted
+            } else {
+                return Err(rc_err(198, format!("getmata option is not implemented: {opt}")));
+            }
+        }
+        // Parse pairs: `newvar = matname` or bare `matname` (creates var `matname`).
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        let s = main.trim();
+        let bytes = s.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            let start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' {
+                i += 1;
+            }
+            let lhs = s[start..i].trim().to_string();
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == b'=' {
+                i += 1;
+                while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                let rstart = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                let rhs = s[rstart..i].trim().to_string();
+                pairs.push((lhs, rhs));
+            } else if !lhs.is_empty() {
+                pairs.push((lhs.clone(), lhs));
+            }
+        }
+        if pairs.is_empty() {
+            return Err(rc_err(100, "getmata requires variable/matrix specifications"));
+        }
+        let mut resolved: Vec<(String, crate::mata::Value)> = Vec::with_capacity(pairs.len());
+        {
+            let mata = self
+                .mata
+                .as_ref()
+                .ok_or_else(|| rc_err(111, "Mata matrix not found"))?;
+            for (vname, mname) in pairs {
+                let val = mata
+                    .globals
+                    .get(&mname)
+                    .ok_or_else(|| rc_err(111, format!("Mata matrix {mname} not found")))?
+                    .borrow()
+                    .clone();
+                resolved.push((vname, val));
+            }
+        }
+        let max_rows = resolved
+            .iter()
+            .map(|(_, v)| match v {
+                crate::mata::Value::Real(m) => m.r,
+                crate::mata::Value::Str(m) => m.r,
+                _ => 0,
+            })
+            .max()
+            .unwrap_or(0);
+        let ds = self.dataset.get_or_insert_with(|| Dataset {
+            release: Release::V118,
+            byte_order: ByteOrder::LittleEndian,
+            dataset_label: String::new(),
+            timestamp: None,
+            variables: Vec::new(),
+            rows: Vec::new(),
+            value_labels: Vec::new(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+        });
+        let cur_n = ds.row_count();
+        if cur_n != max_rows && !force && cur_n != 0 {
+            return Err(rc_err(
+                459,
+                format!("getmata: matrix rows ({max_rows}) differ from _N ({cur_n}); specify force"),
+            ));
+        }
+        let target_n = cur_n.max(max_rows);
+        if target_n > cur_n {
+            let blank_row: Vec<Cell> = ds
+                .variables
+                .iter()
+                .map(|v| match v.storage_type {
+                    VariableType::FixedString(_) | VariableType::LongString => {
+                        Cell::String(String::new())
+                    }
+                    _ => Cell::Missing,
+                })
+                .collect();
+            while ds.rows.len() < target_n {
+                ds.rows.push(blank_row.clone());
+            }
+        }
+        let stype = if double_storage || self.default_type == VariableType::Double {
+            VariableType::Double
+        } else {
+            VariableType::Float
+        };
+        for (vname, val) in resolved {
+            if replace && ds.column_index(&vname).is_ok() {
+                let _ = ds.drop_variable(&vname);
+            }
+            match val {
+                crate::mata::Value::Real(m) => {
+                    if m.c <= 1 {
+                        let mut col = vec![Cell::Missing; target_n];
+                        for (r, slot) in col.iter_mut().enumerate().take(m.r) {
+                            let x = m.d[r];
+                            if !crate::mata::is_miss(x) && x.is_finite() {
+                                *slot = Cell::Number(x);
+                            }
+                        }
+                        ds.add_variable(vname, stype, col)?;
+                    } else {
+                        for c in 0..m.c {
+                            let cname = format!("{vname}{}", c + 1);
+                            if replace && ds.column_index(&cname).is_ok() {
+                                let _ = ds.drop_variable(&cname);
+                            }
+                            let mut col = vec![Cell::Missing; target_n];
+                            for (r, slot) in col.iter_mut().enumerate().take(m.r) {
+                                let x = m.d[r * m.c + c];
+                                if !crate::mata::is_miss(x) && x.is_finite() {
+                                    *slot = Cell::Number(x);
+                                }
+                            }
+                            ds.add_variable(cname, stype, col)?;
+                        }
+                    }
+                }
+                crate::mata::Value::Str(m) => {
+                    let mut col = vec![Cell::String(String::new()); target_n];
+                    let mut max_len = 1usize;
+                    for (r, slot) in col.iter_mut().enumerate().take(m.r) {
+                        let s = m.d[r * m.c].clone();
+                        max_len = max_len.max(s.len());
+                        *slot = Cell::String(s);
+                    }
+                    let st = VariableType::FixedString(max_len.min(2045) as u16);
+                    ds.add_variable(vname, st, col)?;
+                }
+                _ => return Err(rc_err(198, format!("getmata: unsupported matrix type for {vname}"))),
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn exec_unab(&mut self, rest: &str) -> Result<(), String> {
         let (main, _options) = split_comma(rest);
         let (lmac, varlist) = main

@@ -31,14 +31,15 @@ test_that("recast protects against precision loss/truncation unless , force is g
   expect_identical(as.numeric(o1$y), c(10, 20, 30))
   expect_identical(as.character(o1$s), c("hello", "world", "hi"))
 
-  # Lossy numeric recast without force fails; with force succeeds
+  # Lossy numeric/string recast without force leaves variable unchanged (rc 0 per [D] recast);
+  # with force it coerces/truncates.
   r2 <- run_do_string(c(
     'use "input.dta", clear',
-    'capture recast int x',
-    'assert _rc != 0',
+    'recast int x',
+    'assert abs(x[1] - 1.5) < 1e-6',
     'recast int x, force',
-    'capture recast str3 s',
-    'assert _rc != 0',
+    'recast str3 s',
+    'assert s[1] == "hello"',
     'recast str3 s, force',
     'save "out2.dta", replace'
   ), input_df = df)

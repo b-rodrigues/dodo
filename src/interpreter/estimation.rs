@@ -36,10 +36,10 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let mask = self.selected_mask(dataset, &qualifiers)?;
-            let weight = match weight_clause {
+            let weight = match &weight_clause {
                 Some((kind, var_name)) => Some(WeightSpec {
-                    kind,
-                    col: dataset.column_index(&var_name)?,
+                    kind: *kind,
+                    col: dataset.column_index(var_name)?,
                 }),
                 None => None,
             };
@@ -63,6 +63,20 @@ impl Interpreter {
         }
 
         self.e_results = fitted.to_e_results();
+        self.e_results
+            .insert("cmdline".to_string(), Cell::String(format!("regress {rest}")));
+        if let Some((wk, wv)) = &weight_clause {
+            let wt_str = match wk {
+                WeightKind::AWeight => "aweight",
+                WeightKind::FWeight => "fweight",
+                WeightKind::PWeight => "pweight",
+                WeightKind::IWeight => "iweight",
+            };
+            self.e_results
+                .insert("wtype".to_string(), Cell::String(wt_str.to_string()));
+            self.e_results
+                .insert("wexp".to_string(), Cell::String(format!("= {wv}")));
+        }
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
@@ -708,10 +722,10 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let mask = self.selected_mask(dataset, &qualifiers)?;
-            let weights = match weight_raw {
+            let weights = match &weight_raw {
                 Some((wk, wvar)) => Some(WeightSpec {
-                    kind: wk,
-                    col: dataset.column_index(&wvar)?,
+                    kind: *wk,
+                    col: dataset.column_index(wvar)?,
                 }),
                 None => None,
             };
@@ -777,10 +791,10 @@ impl Interpreter {
             let depvar_col = dataset.column_index(depvar)?;
             let depvar_name = dataset.variables[depvar_col].name.clone();
             let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
-            let weights = match weight_raw {
+            let weights = match &weight_raw {
                 Some((wk, wvar)) => Some(WeightSpec {
-                    kind: wk,
-                    col: dataset.column_index(&wvar)?,
+                    kind: *wk,
+                    col: dataset.column_index(wvar)?,
                 }),
                 None => None,
             };
@@ -803,6 +817,29 @@ impl Interpreter {
             )?
         };
         self.e_results = fitted.to_e_results();
+        self.e_results
+            .insert("cmdline".to_string(), Cell::String(format!("poisson {rest}")));
+        if let Some(ov) = &offset_var {
+            let off_val = if offset_is_log {
+                format!("ln({ov})")
+            } else {
+                ov.clone()
+            };
+            self.e_results
+                .insert("offset".to_string(), Cell::String(off_val));
+        }
+        if let Some((wk, wv)) = &weight_raw {
+            let wt_str = match wk {
+                WeightKind::AWeight => "aweight",
+                WeightKind::FWeight => "fweight",
+                WeightKind::PWeight => "pweight",
+                WeightKind::IWeight => "iweight",
+            };
+            self.e_results
+                .insert("wtype".to_string(), Cell::String(wt_str.to_string()));
+            self.e_results
+                .insert("wexp".to_string(), Cell::String(format!("= {wv}")));
+        }
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
@@ -854,10 +891,10 @@ impl Interpreter {
             let depvar_col = dataset.column_index(depvar)?;
             let depvar_name = dataset.variables[depvar_col].name.clone();
             let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
-            let weights = match weight_raw {
+            let weights = match &weight_raw {
                 Some((wk, wvar)) => Some(WeightSpec {
-                    kind: wk,
-                    col: dataset.column_index(&wvar)?,
+                    kind: *wk,
+                    col: dataset.column_index(wvar)?,
                 }),
                 None => None,
             };
@@ -930,10 +967,10 @@ impl Interpreter {
             let depvar_col = dataset.column_index(depvar)?;
             let depvar_name = dataset.variables[depvar_col].name.clone();
             let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
-            let weights = match weight_raw {
+            let weights = match &weight_raw {
                 Some((wk, wvar)) => Some(WeightSpec {
-                    kind: wk,
-                    col: dataset.column_index(&wvar)?,
+                    kind: *wk,
+                    col: dataset.column_index(wvar)?,
                 }),
                 None => None,
             };
@@ -1010,10 +1047,10 @@ impl Interpreter {
             let depvar_col = dataset.column_index(depvar)?;
             let depvar_name = dataset.variables[depvar_col].name.clone();
             let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
-            let weights = match weight_raw {
+            let weights = match &weight_raw {
                 Some((wk, wvar)) => Some(WeightSpec {
-                    kind: wk,
-                    col: dataset.column_index(&wvar)?,
+                    kind: *wk,
+                    col: dataset.column_index(wvar)?,
                 }),
                 None => None,
             };
@@ -1036,6 +1073,29 @@ impl Interpreter {
             )?
         };
         self.e_results = fitted.to_e_results();
+        self.e_results
+            .insert("cmdline".to_string(), Cell::String(format!("nbreg {rest}")));
+        if let Some(ov) = &offset_var {
+            let off_val = if offset_is_log {
+                format!("ln({ov})")
+            } else {
+                ov.clone()
+            };
+            self.e_results
+                .insert("offset".to_string(), Cell::String(off_val));
+        }
+        if let Some((wk, wv)) = &weight_raw {
+            let wt_str = match wk {
+                WeightKind::AWeight => "aweight",
+                WeightKind::FWeight => "fweight",
+                WeightKind::PWeight => "pweight",
+                WeightKind::IWeight => "iweight",
+            };
+            self.e_results
+                .insert("wtype".to_string(), Cell::String(wt_str.to_string()));
+            self.e_results
+                .insert("wexp".to_string(), Cell::String(format!("= {wv}")));
+        }
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
@@ -1136,10 +1196,10 @@ impl Interpreter {
                 None => None,
             };
             let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
-            let weights = match weight_raw {
+            let weights = match &weight_raw {
                 Some((wk, wvar)) => Some(WeightSpec {
-                    kind: wk,
-                    col: dataset.column_index(&wvar)?,
+                    kind: *wk,
+                    col: dataset.column_index(wvar)?,
                 }),
                 None => None,
             };
@@ -1381,10 +1441,10 @@ impl Interpreter {
             let depvar_col = dataset.column_index(depvar)?;
             let depvar_name = dataset.variables[depvar_col].name.clone();
             let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
-            let weights = match weight_raw {
+            let weights = match &weight_raw {
                 Some((wk, wvar)) => Some(WeightSpec {
-                    kind: wk,
-                    col: dataset.column_index(&wvar)?,
+                    kind: *wk,
+                    col: dataset.column_index(wvar)?,
                 }),
                 None => None,
             };

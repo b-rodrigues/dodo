@@ -944,7 +944,16 @@ pub fn c_sprintf(fmt: &str, args: &[Value]) -> R<String> {
                 if super::value::is_miss(x) {
                     ".".to_string()
                 } else {
-                    let p = prec.unwrap_or(6).max(1);
+                    // Stata `%w.0g` uses as many significant digits as fit in width `w` (up to 16).
+                    let p = match prec {
+                        Some(0) => width
+                            .parse::<usize>()
+                            .ok()
+                            .map(|w| w.saturating_sub(5).clamp(8, 16))
+                            .unwrap_or(15),
+                        Some(n) => n.max(1),
+                        None => 6,
+                    };
                     if x == 0.0 {
                         "0".to_string()
                     } else {
@@ -963,6 +972,27 @@ pub fn c_sprintf(fmt: &str, args: &[Value]) -> R<String> {
                                 s
                             }
                         }
+                    }
+                }
+            }
+            'x' | 'X' => {
+                let x = arg.num()?;
+                if super::value::is_miss(x) {
+                    ".".to_string()
+                } else if x == 0.0 {
+                    "+0.0000000000000X+000".to_string()
+                } else {
+                    // Stata %21x IEEE-754 hexadecimal floating-point representation
+                    let bits = x.to_bits();
+                    let sign = if (bits >> 63) != 0 { '-' } else { '+' };
+                    let exp_bits = ((bits >> 52) & 0x7ff) as i32;
+                    let frac = bits & 0x000f_ffff_ffff_ffff;
+                    if exp_bits == 0 {
+                        format!("{sign}0.{frac:013x}X-3fe")
+                    } else {
+                        let exp = exp_bits - 1023;
+                        let esign = if exp < 0 { '-' } else { '+' };
+                        format!("{sign}1.{frac:013x}X{esign}{:03x}", exp.abs())
                     }
                 }
             }
@@ -1806,6 +1836,12 @@ impl Mata {
             "lngamma" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
                 if x <= 0.0 { MISSING } else { crate::regression::ln_gamma(x) }
             }))),
+            "digamma" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
+                if x <= 0.0 && x == x.floor() { MISSING } else { digamma_fn(x) }
+            }))),
+            "trigamma" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
+                if x <= 0.0 && x == x.floor() { MISSING } else { trigamma_fn(x) }
+            }))),
             "lnfactorial" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
                 if x < 0.0 || x.fract() != 0.0 { MISSING } else { crate::regression::ln_gamma(x + 1.0) }
             }))),
@@ -1880,9 +1916,42 @@ impl Mata {
                 })?))
             }
             "normal" => Ok(Value::Real(map_real(real(name, v, 0)?, normal_cdf))),
-            "normalden" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
-                (-0.5 * x * x).exp() / (2.0 * std::f64::consts::PI).sqrt()
-            }))),
+            "normalden" => {
+                nargs(name, v, 1, 3)?;
+                let c = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
+                match v.len() {
+                    1 => Ok(Value::Real(map_real(real(name, v, 0)?, |x| (-0.5 * x * x).exp() * c))),
+                    2 => Ok(Value::Real(ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |x, s| {
+                        if is_miss(x) || is_miss(s) || s <= 0.0 { MISSING } else { let z = x / s; (-0.5 * z * z).exp() * c / s }
+                    })?)),
+                    _ => {
+                        let xm = ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |x, m| {
+                            if is_miss(x) || is_miss(m) { MISSING } else { x - m }
+                        })?;
+                        Ok(Value::Real(ops::broadcast(&xm, real(name, v, 2)?, |d, s| {
+                            if is_miss(d) || is_miss(s) || s <= 0.0 { MISSING } else { let z = d / s; (-0.5 * z * z).exp() * c / s }
+                        })?))
+                    }
+                }
+            }
+            "lnnormalden" => {
+                nargs(name, v, 1, 3)?;
+                let half_ln_2pi = 0.5 * (2.0 * std::f64::consts::PI).ln();
+                match v.len() {
+                    1 => Ok(Value::Real(map_real(real(name, v, 0)?, |x| -half_ln_2pi - 0.5 * x * x))),
+                    2 => Ok(Value::Real(ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |x, s| {
+                        if is_miss(x) || is_miss(s) || s <= 0.0 { MISSING } else { let z = x / s; -half_ln_2pi - 0.5 * z * z - s.ln() }
+                    })?)),
+                    _ => {
+                        let xm = ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |x, m| {
+                            if is_miss(x) || is_miss(m) { MISSING } else { x - m }
+                        })?;
+                        Ok(Value::Real(ops::broadcast(&xm, real(name, v, 2)?, |d, s| {
+                            if is_miss(d) || is_miss(s) || s <= 0.0 { MISSING } else { let z = d / s; -half_ln_2pi - 0.5 * z * z - s.ln() }
+                        })?))
+                    }
+                }
+            }
             "invnormal" => Ok(Value::Real(map_real(real(name, v, 0)?, |p| {
                 if p <= 0.0 || p >= 1.0 { MISSING } else { normal_inv_cdf(p) }
             }))),
@@ -2122,14 +2191,23 @@ impl Mata {
                 }))
             }
             "strofreal" => {
-                match &v[0] {
-                    Value::Real(m) => Ok(Value::Str(SMat {
-                        r: m.r,
-                        c: m.c,
-                        d: m.d.iter().map(|&x| super::interp::fmt_num(x)).collect(),
-                    })),
-                    _ => Err(rc_err(3250, "strofreal(): real expected")),
+                nargs(name, v, 1, 2)?;
+                let m = real(name, v, 0)?;
+                let fmt_opt = if v.len() == 2 {
+                    Some(text(name, v, 1)?)
+                } else {
+                    None
+                };
+                let mut d = Vec::with_capacity(m.d.len());
+                for &x in &m.d {
+                    if let Some(ref fmt) = fmt_opt {
+                        let s = c_sprintf(fmt, &[Value::scalar(x)])?;
+                        d.push(s.trim().to_string());
+                    } else {
+                        d.push(super::interp::fmt_num(x));
+                    }
                 }
+                Ok(Value::Str(SMat { r: m.r, c: m.c, d }))
             }
             "sprintf" => {
                 let fmt = text(name, v, 0)?;
@@ -2746,6 +2824,36 @@ impl Mata {
             "det" => Ok(Value::scalar(det_lu(real(name, v, 0)?)?)),
             "symeigenvalues" => Ok(Value::Real(symeigen_decomp(real(name, v, 0)?)?.1)),
             "svdsv" => Ok(Value::Real(svd_decomp(real(name, v, 0)?)?.1)),
+            "rank" => {
+                nargs(name, v, 1, 1)?;
+                let a = real(name, v, 0)?;
+                if a.r == 0 || a.c == 0 {
+                    return Ok(Value::scalar(0.0));
+                }
+                let (_, s, _) = svd_decomp(a)?;
+                let s_max = s.d.iter().copied().fold(0.0_f64, f64::max);
+                let tol = (a.r.max(a.c) as f64) * f64::EPSILON * s_max;
+                let rk = s.d.iter().filter(|&&sv| sv > tol).count();
+                Ok(Value::scalar(rk as f64))
+            }
+            "cond" => {
+                nargs(name, v, 1, 1)?;
+                let a = real(name, v, 0)?;
+                if a.r == 0 || a.c == 0 {
+                    return Ok(Value::scalar(MISSING));
+                }
+                let (_, s, _) = svd_decomp(a)?;
+                if s.d.is_empty() {
+                    return Ok(Value::scalar(MISSING));
+                }
+                let s_max = s.d.iter().copied().fold(0.0_f64, f64::max);
+                let s_min = s.d.iter().copied().fold(f64::INFINITY, f64::min);
+                if s_min == 0.0 || !s_min.is_finite() {
+                    Ok(Value::scalar(MISSING))
+                } else {
+                    Ok(Value::scalar(s_max / s_min))
+                }
+            }
             "asarray_create" => Ok(Value::Assoc(std::rc::Rc::new(std::cell::RefCell::new(
                 super::value::AssocMap::new(),
             )))),
@@ -2948,4 +3056,54 @@ impl Mata {
             _ => Err(rc_err(3499, format!("{name}(): function not found"))),
         }
     }
+}
+
+/// Digamma function psi(x) = d/dx ln Gamma(x), accurate to ~1e-15.
+fn digamma_fn(mut x: f64) -> f64 {
+    if x < 0.0 {
+        let pi = std::f64::consts::PI;
+        return digamma_fn(1.0 - x) - pi / (pi * x).tan();
+    }
+    let mut res = 0.0;
+    while x < 8.0 {
+        res -= 1.0 / x;
+        x += 1.0;
+    }
+    let inv = 1.0 / x;
+    let inv2 = inv * inv;
+    res + x.ln()
+        - 0.5 * inv
+        - inv2
+            * (1.0 / 12.0
+                - inv2
+                    * (1.0 / 120.0
+                        - inv2
+                            * (1.0 / 252.0
+                                - inv2 * (1.0 / 240.0 - inv2 * (1.0 / 132.0 - inv2 * (691.0 / 32760.0))))))
+}
+
+/// Trigamma function psi_1(x) = d^2/dx^2 ln Gamma(x), accurate to ~1e-15.
+fn trigamma_fn(mut x: f64) -> f64 {
+    if x < 0.0 {
+        let pi = std::f64::consts::PI;
+        let s = (pi * x).sin();
+        return (pi / s) * (pi / s) - trigamma_fn(1.0 - x);
+    }
+    let mut res = 0.0;
+    while x < 8.0 {
+        res += 1.0 / (x * x);
+        x += 1.0;
+    }
+    let inv = 1.0 / x;
+    let inv2 = inv * inv;
+    res + inv
+        + 0.5 * inv2
+        + inv2
+            * inv
+            * (1.0 / 6.0
+                - inv2
+                    * (1.0 / 30.0
+                        - inv2
+                            * (1.0 / 42.0
+                                - inv2 * (1.0 / 30.0 - inv2 * (5.0 / 66.0 - inv2 * (691.0 / 2730.0))))))
 }

@@ -1104,9 +1104,16 @@ impl Interpreter {
                     return Err("save requires a filename".to_string());
                 }
                 let mut replace = false;
-                for option in options.split(',').map(str::trim).filter(|value| !value.is_empty()) {
+                let mut emptyok = false;
+                for option in split_option_tokens(options) {
                     if option.eq_ignore_ascii_case("replace") {
                         replace = true;
+                    } else if option.eq_ignore_ascii_case("emptyok") {
+                        emptyok = true;
+                    } else if option.eq_ignore_ascii_case("orphans")
+                        || option.eq_ignore_ascii_case("all")
+                    {
+                        // accepted
                     } else {
                         return Err(format!("save option is not implemented: {option}"));
                     }
@@ -1123,10 +1130,25 @@ impl Interpreter {
                         return Err(format!("directory not found: {}", parent.display()));
                     }
                 }
-                let dataset = self
-                    .dataset
-                    .as_ref()
-                    .ok_or_else(|| "no data in memory to save".to_string())?;
+                let empty_ds;
+                let dataset = if let Some(ds) = self.dataset.as_ref() {
+                    ds
+                } else if emptyok {
+                    empty_ds = Dataset {
+                        release: Release::V118,
+                        byte_order: ByteOrder::LittleEndian,
+                        dataset_label: String::new(),
+                        timestamp: None,
+                        variables: Vec::new(),
+                        rows: Vec::new(),
+                        value_labels: Vec::new(),
+                        characteristics: Vec::new(),
+                        sort_order: Vec::new(),
+                    };
+                    &empty_ds
+                } else {
+                    return Err("no data in memory to save".to_string());
+                };
                 let temp_path = temp_save_path(&path);
                 if let Err(error) = dataset.to_dta(&temp_path) {
                     let _ = fs::remove_file(&temp_path);
@@ -1464,11 +1486,13 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "mata:" | "mata" => {
-                if !rest.trim().is_empty() {
-                    if let Err(e) = self.exec_mata(&[rest.trim().to_string()], quiet) {
+                let code = rest.trim();
+                let code = code.strip_prefix(':').map(str::trim_start).unwrap_or(code);
+                if !code.is_empty() {
+                    if let Err(e) = self.exec_mata(&[code.to_string()], quiet) {
                         // host shims for ado-files Dodo special-cases (estout helpers);
                         // otherwise report the real Mata error
-                        if self.exec_mata_inline(rest).is_err() {
+                        if self.exec_mata_inline(code).is_err() {
                             return Err(e);
                         }
                     }
@@ -1541,6 +1565,22 @@ impl Interpreter {
             }
             "svmat" => {
                 self.exec_svmat(rest)?;
+                Ok(Flow::Normal)
+            }
+            "mkmat" => {
+                self.exec_mkmat(rest)?;
+                Ok(Flow::Normal)
+            }
+            "putmata" => {
+                self.exec_putmata(rest)?;
+                Ok(Flow::Normal)
+            }
+            "getmata" => {
+                self.exec_getmata(rest)?;
+                Ok(Flow::Normal)
+            }
+            "datasignature" | "datasig" => {
+                self.exec_datasignature(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "unab" => {
@@ -1760,6 +1800,14 @@ impl Interpreter {
             }
             "ttesti" => {
                 self.exec_ttesti(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cii" => {
+                self.exec_cii(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "matlist" => {
+                self.exec_matlist(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "mean" => {
@@ -2104,10 +2152,17 @@ impl Interpreter {
                 self.exec_sreturn(rest)?;
                 Ok(Flow::Normal)
             }
-            "display" | "di" => {
+            "display" | "di" | "dis" | "disp" | "displ" | "displa" => {
                 let rendered = self.format_display(rest)?;
                 if !quiet {
-                    println!("{}", render_smcl(&rendered));
+                    let line = render_smcl(&rendered);
+                    println!("{line}");
+                    for path in self.open_logs.values() {
+                        if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
+                            use std::io::Write;
+                            let _ = writeln!(f, "{line}");
+                        }
+                    }
                 }
                 Ok(Flow::Normal)
             }
@@ -2634,6 +2689,23 @@ impl Interpreter {
                 self.rng_state.borrow_mut().reseed(seed);
                 Ok(())
             }
+            "rngstate" => {
+                self.rng_state
+                    .borrow_mut()
+                    .set_from_str(value)
+                    .map_err(|e| crate::errors::rc_err(198, e))?;
+                Ok(())
+            }
+            "matsize" => {
+                let sz: usize = value
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid set matsize value '{value}'")))?;
+                if !(10..=11000).contains(&sz) {
+                    return Err(crate::errors::rc_err(198, "matsize must be between 10 and 11000"));
+                }
+                Ok(())
+            }
             "level" => {
                 let lvl: f64 = value
                     .trim()
@@ -2687,7 +2759,8 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "more" | "linesize" | "trace" | "mem" | "memory" | "varabbrev" | "logtype" => {
+            "more" | "linesize" | "trace" | "mem" | "memory" | "varabbrev" | "logtype"
+            | "rmsg" | "segmentsize" | "emptycells" | "sortseed" => {
                 Ok(())
             }
             "type" => match value.to_ascii_lowercase().as_str() {

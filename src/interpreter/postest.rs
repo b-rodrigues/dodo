@@ -823,6 +823,104 @@ impl Interpreter {
         Ok(())
     }
 
+    /// Return the active `FittedRegression`, or synthesize one from `e(b)` and `e(V)`
+    /// posted by an `eclass` command (`ereturn post`).
+    fn active_regression_or_eclass(&self) -> Result<FittedRegression, String> {
+        if let Some(reg) = self.last_regression.as_ref() {
+            return Ok(reg.clone());
+        }
+        let b = self
+            .e_matrices
+            .get("b")
+            .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let v = self
+            .e_matrices
+            .get("V")
+            .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let p = b.cols;
+        if b.rows != 1 || v.rows != p || v.cols != p {
+            return Err(rc_err(301, "last estimates not found"));
+        }
+        let term_names: Vec<String> = (0..p)
+            .map(|j| {
+                let cn = b.col_names.get(j).map(String::as_str).unwrap_or("");
+                let eq = b.col_eqs.get(j).map(String::as_str).unwrap_or("");
+                if !eq.is_empty() && eq != "_" {
+                    format!("{eq}:{cn}")
+                } else if cn.is_empty() {
+                    format!("c{}", j + 1)
+                } else {
+                    cn.to_string()
+                }
+            })
+            .collect();
+        let coefs = b.data.clone();
+        let mut vcov = vec![vec![0.0; p]; p];
+        let mut ses = vec![0.0; p];
+        for (i, row) in vcov.iter_mut().enumerate() {
+            row.copy_from_slice(&v.data[i * p..(i + 1) * p]);
+            ses[i] = row[i].max(0.0).sqrt();
+        }
+        let df_r = self
+            .e_results
+            .get("df_r")
+            .and_then(|c| c.as_number())
+            .filter(|x| x.is_finite() && *x > 0.0)
+            .map(|x| x.round() as usize)
+            .unwrap_or(0);
+        let n_obs = self
+            .e_results
+            .get("N")
+            .and_then(|c| c.as_number())
+            .filter(|x| x.is_finite() && *x >= 0.0)
+            .map(|x| x.round() as usize)
+            .unwrap_or(0);
+        let kind = if df_r > 0 {
+            ModelKind::Ols
+        } else {
+            ModelKind::Logit
+        };
+        Ok(FittedRegression {
+            kind,
+            depvar_col: 0,
+            depvar_name: self
+                .e_results
+                .get("depvar")
+                .map(format_cell_for_display)
+                .unwrap_or_default(),
+            term_names,
+            terms: Vec::new(),
+            coefs,
+            ses,
+            vcov,
+            noconstant: true,
+            sample_mask: self.e_sample.clone().unwrap_or_default(),
+            n_obs,
+            df_m: p,
+            df_r,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: 0.0,
+            r2_a: 0.0,
+            rmse: 0.0,
+            f_stat: None,
+            rank: p,
+            vce: VceMode::Oim,
+            n_clust: None,
+            ll: None,
+            ll_0: None,
+            chi2: None,
+            r2_p: None,
+            offset_col: None,
+            offset_is_log: false,
+            categories: Vec::new(),
+            base_outcome: None,
+            extra_e: HashMap::new(),
+        })
+    }
+
     #[allow(clippy::needless_range_loop)]
     pub(super) fn exec_nlcom(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
@@ -837,10 +935,7 @@ impl Interpreter {
                 return Err(format!("nlcom option is not implemented: {opt}"));
             }
         }
-        let reg = self
-            .last_regression
-            .clone()
-            .ok_or_else(|| "last estimates not found".to_string())?;
+        let reg = self.active_regression_or_eclass()?;
         let param_names = reg.param_names();
         let p = param_names.len();
 
@@ -958,10 +1053,7 @@ impl Interpreter {
     #[allow(clippy::needless_range_loop)]
     pub(super) fn exec_testnl(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, _) = split_comma(rest);
-        let reg = self
-            .last_regression
-            .clone()
-            .ok_or_else(|| "last estimates not found".to_string())?;
+        let reg = self.active_regression_or_eclass()?;
         let param_names = reg.param_names();
         let p = param_names.len();
         let raw_items: Vec<String> = if main.trim().starts_with('(') {
@@ -1062,13 +1154,10 @@ impl Interpreter {
                 return Err(format!("lincom option is not implemented: {opt}"));
             }
         }
-        let reg = self
-            .last_regression
-            .as_ref()
-            .ok_or_else(|| "last estimates not found".to_string())?;
+        let reg = self.active_regression_or_eclass()?;
         let param_names = reg.param_names();
         let (weights, constant) = parse_linear_combination(main.trim(), &param_names)?;
-        let res = compute_lincom(reg, &weights, constant, level, eform)?;
+        let res = compute_lincom(&reg, &weights, constant, level, eform)?;
         let mut r_map = HashMap::new();
         r_map.insert("estimate".to_string(), Cell::Number(res.estimate));
         r_map.insert("se".to_string(), Cell::Number(res.se));
@@ -1105,10 +1194,7 @@ impl Interpreter {
         if trimmed.is_empty() {
             return Err("test requires a hypothesis specification".to_string());
         }
-        let reg = self
-            .last_regression
-            .as_ref()
-            .ok_or_else(|| "last estimates not found".to_string())?;
+        let reg = self.active_regression_or_eclass()?;
         let param_names = reg.param_names();
         let p = param_names.len();
 
@@ -1187,7 +1273,7 @@ impl Interpreter {
         if kept_r.is_empty() {
             return Err("all constraints dropped in test".to_string());
         }
-        let res = compute_wald_test(reg, &kept_r, &kept_q)?;
+        let res = compute_wald_test(&reg, &kept_r, &kept_q)?;
         let mut r_map = HashMap::new();
         r_map.insert("df".to_string(), Cell::Number(res.df as f64));
         r_map.insert("p".to_string(), Cell::Number(res.p_value));

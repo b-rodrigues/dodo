@@ -7,9 +7,12 @@ impl Interpreter {
         let mut meanonly = false;
         let mut detail = false;
         for option in options.split(',').map(str::trim).filter(|value| !value.is_empty()) {
-            if option.eq_ignore_ascii_case("meanonly") {
+            if option.eq_ignore_ascii_case("meanonly") || option.eq_ignore_ascii_case("mean") {
                 meanonly = true;
-            } else if option.eq_ignore_ascii_case("detail") || option.eq_ignore_ascii_case("d") {
+            } else if matches!(
+                option.to_ascii_lowercase().as_str(),
+                "d" | "de" | "det" | "deta" | "detai" | "detail"
+            ) {
                 detail = true;
             } else {
                 return Err(format!("summarize option is not implemented: {option}"));
@@ -4598,6 +4601,145 @@ impl Interpreter {
             Ok(())
         } else {
             Err(crate::errors::rc_err(198, "ttesti requires 4 or 6 numeric arguments"))
+        }
+    }
+
+    /// `[R] ci` immediate `cii` (proportions 2-arg exact Clopper-Pearson & means 3-arg t-CI).
+    pub(super) fn exec_cii(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut level = self.default_level;
+        let mut method = "exact".to_string();
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                let lv: f64 = inner
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid level({inner})")))?;
+                if !(10.0..=99.99).contains(&lv) {
+                    return Err(crate::errors::rc_err(198, "level() must be between 10 and 99.99"));
+                }
+                level = lv;
+            } else if opt.eq_ignore_ascii_case("exact")
+                || opt.eq_ignore_ascii_case("wald")
+                || opt.eq_ignore_ascii_case("wilson")
+                || opt.eq_ignore_ascii_case("agresti")
+                || opt.eq_ignore_ascii_case("jeffreys")
+                || opt.eq_ignore_ascii_case("binomial")
+            {
+                method = opt.to_ascii_lowercase();
+            } else {
+                return Err(crate::errors::rc_err(198, format!("cii option is not implemented: {opt}")));
+            }
+        }
+        let tokens: Vec<&str> = main.split_whitespace().collect();
+        let (sub, num_toks) = if let Some(first) = tokens.first() {
+            let low = first.to_ascii_lowercase();
+            if low.starts_with("prop") || low.starts_with("mean") || low.starts_with("var") {
+                (Some(low), &tokens[1..])
+            } else {
+                (None, &tokens[..])
+            }
+        } else {
+            return Err(crate::errors::rc_err(198, "cii requires numeric arguments"));
+        };
+        let env = self.scalar_env();
+        let mut nums = Vec::with_capacity(num_toks.len());
+        for tok in num_toks {
+            match evaluate(tok, &env)? {
+                Cell::Number(v) if v.is_finite() => nums.push(v),
+                _ => return Err(crate::errors::rc_err(198, format!("cii invalid numeric argument '{tok}'"))),
+            }
+        }
+        let alpha = 1.0 - level / 100.0;
+        let is_prop = sub.as_deref().is_some_and(|s| s.starts_with("prop"))
+            || (sub.is_none() && nums.len() == 2);
+        if is_prop && nums.len() == 2 {
+            let n = nums[0];
+            let k_raw = nums[1];
+            if n <= 0.0 {
+                return Err(crate::errors::rc_err(198, "cii requires positive N"));
+            }
+            // Stata `cii N k`: if 0 < k < 1, k is treated as proportion p, else count k.
+            let k = if k_raw > 0.0 && k_raw < 1.0 {
+                (k_raw * n).round()
+            } else {
+                k_raw.round()
+            };
+            if k < 0.0 || k > n {
+                return Err(crate::errors::rc_err(198, "cii count out of range"));
+            }
+            let p_hat = k / n;
+            let se = (p_hat * (1.0 - p_hat) / n).sqrt();
+            let (lb, ub) = if method == "wald" {
+                let z = crate::regression::normal_inv_cdf(1.0 - alpha / 2.0);
+                ((p_hat - z * se).max(0.0), (p_hat + z * se).min(1.0))
+            } else {
+                // Exact Clopper–Pearson binomial CI via inverse regularized incomplete beta.
+                let inv_beta = |prob: f64, a: f64, b: f64| -> f64 {
+                    let mut lo = 0.0_f64;
+                    let mut hi = 1.0_f64;
+                    for _ in 0..80 {
+                        let mid = 0.5 * (lo + hi);
+                        if crate::regression::reg_incomplete_beta(mid, a, b) < prob {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    0.5 * (lo + hi)
+                };
+                let lb = if k <= 0.0 {
+                    0.0
+                } else {
+                    inv_beta(alpha / 2.0, k, n - k + 1.0)
+                };
+                let ub = if k >= n {
+                    1.0
+                } else {
+                    inv_beta(1.0 - alpha / 2.0, k + 1.0, n - k)
+                };
+                (lb, ub)
+            };
+            self.r_results.clear();
+            self.r_results.insert("N".to_string(), Cell::Number(n));
+            self.r_results.insert("proportion".to_string(), Cell::Number(p_hat));
+            self.r_results.insert("mean".to_string(), Cell::Number(p_hat));
+            self.r_results.insert("se".to_string(), Cell::Number(se));
+            self.r_results.insert("lb".to_string(), Cell::Number(lb));
+            self.r_results.insert("ub".to_string(), Cell::Number(ub));
+            self.r_results.insert("level".to_string(), Cell::Number(level));
+            if !quiet {
+                println!(
+                    "Binomial exact: N = {:.0}, Prop = {:.6}, SE = {:.6}, [{:.6}, {:.6}]",
+                    n, p_hat, se, lb, ub
+                );
+            }
+            Ok(())
+        } else if nums.len() == 3 {
+            let (n, mean, sd) = (nums[0], nums[1], nums[2]);
+            if n <= 1.0 || sd < 0.0 {
+                return Err(crate::errors::rc_err(198, "cii requires N > 1 and sd >= 0"));
+            }
+            let se = sd / n.sqrt();
+            let tcrit = crate::regression::t_inv_two_sided(alpha, n - 1.0);
+            let lb = mean - tcrit * se;
+            let ub = mean + tcrit * se;
+            self.r_results.clear();
+            self.r_results.insert("N".to_string(), Cell::Number(n));
+            self.r_results.insert("mean".to_string(), Cell::Number(mean));
+            self.r_results.insert("se".to_string(), Cell::Number(se));
+            self.r_results.insert("lb".to_string(), Cell::Number(lb));
+            self.r_results.insert("ub".to_string(), Cell::Number(ub));
+            self.r_results.insert("level".to_string(), Cell::Number(level));
+            if !quiet {
+                println!(
+                    "Mean CI: N = {:.0}, Mean = {:.6}, SE = {:.6}, [{:.6}, {:.6}]",
+                    n, mean, se, lb, ub
+                );
+            }
+            Ok(())
+        } else {
+            Err(crate::errors::rc_err(198, "cii requires 2 (proportions) or 3 (means) numeric arguments"))
         }
     }
 }

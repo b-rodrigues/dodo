@@ -788,6 +788,7 @@ pub(super) fn print_group_header(dataset: &Dataset, key_columns: &[usize], rows:
 
 pub(super) fn find_top_level_char(text: &str, target: char) -> Option<usize> {
     let mut depth = 0usize;
+    let mut bdepth = 0usize;
     let mut in_string = false;
     for (index, ch) in text.char_indices() {
         if ch == '"' {
@@ -802,13 +803,24 @@ pub(super) fn find_top_level_char(text: &str, target: char) -> Option<usize> {
             continue;
         }
         if ch == '(' {
-            if target == '(' && depth == 0 {
+            if target == '(' && depth == 0 && bdepth == 0 {
                 return Some(index);
             }
             depth += 1;
             continue;
         }
-        if depth == 0 && ch == target {
+        if ch == ']' {
+            bdepth = bdepth.saturating_sub(1);
+            continue;
+        }
+        if ch == '[' {
+            if target == '[' && depth == 0 && bdepth == 0 {
+                return Some(index);
+            }
+            bdepth += 1;
+            continue;
+        }
+        if depth == 0 && bdepth == 0 && ch == target {
             return Some(index);
         }
     }
@@ -1264,8 +1276,27 @@ pub(super) fn eval_numlist_value(expr: &str) -> Result<i64, String> {
 }
 
 pub(super) fn parse_numlist(text: &str) -> Result<Vec<String>, String> {
+    // Collapse whitespace around `/` so `1 / 4`, `1 /4`, `1/ 4` parse as `1/4`.
+    let mut norm = String::with_capacity(text.len());
+    let chars: Vec<char> = text.chars().collect();
+    let mut ci = 0usize;
+    while ci < chars.len() {
+        if chars[ci] == '/' {
+            while norm.ends_with(|c: char| c.is_whitespace()) {
+                norm.pop();
+            }
+            norm.push('/');
+            ci += 1;
+            while ci < chars.len() && chars[ci].is_whitespace() {
+                ci += 1;
+            }
+        } else {
+            norm.push(chars[ci]);
+            ci += 1;
+        }
+    }
     let mut values = Vec::new();
-    for token in text.split_whitespace() {
+    for token in norm.split_whitespace() {
         let token = token.trim_matches(',');
         if token.is_empty() {
             continue;
@@ -1696,7 +1727,49 @@ pub(super) fn parse_exp_list(spec: &str) -> Result<Vec<(String, String)>, String
             }
             i += 1;
         }
-        let item: String = chars[start..i].iter().collect();
+        let mut item: String = chars[start..i].iter().collect();
+        // Handle whitespace around `=` in `name = expr`, `name= expr`, `name =expr`.
+        let mut peek = i;
+        while peek < chars.len() && chars[peek].is_whitespace() {
+            peek += 1;
+        }
+        let need_rhs = if item.ends_with('=') {
+            i = peek;
+            true
+        } else if !item.contains('=') && peek < chars.len() && chars[peek] == '=' {
+            item.push('=');
+            i = peek + 1;
+            while i < chars.len() && chars[i].is_whitespace() {
+                i += 1;
+            }
+            true
+        } else {
+            false
+        };
+        if need_rhs && i < chars.len() {
+            let rhs_start = i;
+            let mut rdepth = 0usize;
+            let mut rbdepth = 0usize;
+            let mut rin_quote = false;
+            while i < chars.len() {
+                let ch = chars[i];
+                if ch == '"' {
+                    rin_quote = !rin_quote;
+                } else if !rin_quote {
+                    match ch {
+                        '(' => rdepth += 1,
+                        ')' => rdepth = rdepth.saturating_sub(1),
+                        '[' => rbdepth += 1,
+                        ']' => rbdepth = rbdepth.saturating_sub(1),
+                        c if c.is_whitespace() && rdepth == 0 && rbdepth == 0 => break,
+                        _ => {}
+                    }
+                }
+                i += 1;
+            }
+            let rhs_tok: String = chars[rhs_start..i].iter().collect();
+            item.push_str(&rhs_tok);
+        }
         if let Some(eq_pos) = item.find('=') {
             let lhs = item[..eq_pos].trim().to_string();
             let rhs = item[eq_pos + 1..].trim();
@@ -1829,10 +1902,25 @@ pub(super) fn split_qualifiers(text: &str) -> Result<(String, Qualifiers), Strin
     let bytes = text.as_bytes();
     let mut words: Vec<(usize, usize)> = Vec::new();
     let mut in_string = false;
+    let mut compound_depth = 0usize;
     let mut paren_depth = 0usize;
     let mut bracket_depth = 0usize;
     let mut index = 0usize;
     while index < bytes.len() {
+        if !in_string && index + 1 < bytes.len() && bytes[index] == b'`' && bytes[index + 1] == b'"' {
+            compound_depth += 1;
+            index += 2;
+            continue;
+        }
+        if compound_depth > 0 {
+            if index + 1 < bytes.len() && bytes[index] == b'"' && bytes[index + 1] == b'\'' {
+                compound_depth -= 1;
+                index += 2;
+                continue;
+            }
+            index += 1;
+            continue;
+        }
         let ch = bytes[index] as char;
         if ch == '"' {
             in_string = !in_string;
@@ -1907,10 +1995,22 @@ pub(super) fn parse_in_range(spec: &str, row_count: usize) -> Result<(usize, usi
         return Err("in qualifier requires a row range".to_string());
     }
     let resolve = |raw: &str| -> Result<usize, String> {
-        let number: i64 = raw
-            .trim()
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("f") {
+            if row_count == 0 {
+                return Err("observation number f is out of range".to_string());
+            }
+            return Ok(0);
+        }
+        if trimmed.eq_ignore_ascii_case("l") {
+            if row_count == 0 {
+                return Err("observation number l is out of range".to_string());
+            }
+            return Ok(row_count - 1);
+        }
+        let number: i64 = trimmed
             .parse()
-            .map_err(|_| format!("invalid observation number '{raw}'") )?;
+            .map_err(|_| format!("invalid observation number '{raw}'"))?;
         if number == 0 {
             return Err("observation numbers start at 1".to_string());
         }
@@ -2722,10 +2822,27 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         .and_then(|s| s.strip_suffix(']'))
         .unwrap_or(name)
         .trim();
+    // Normalize Stata `[eq]var` syntax into `eq:var`.
+    let normalized = if let Some(rest) = cleaned.strip_prefix('[') {
+        if let Some(close) = rest.find(']') {
+            let eq = rest[..close].trim();
+            let var = rest[close + 1..].trim();
+            if !eq.is_empty() && !var.is_empty() {
+                Some(format!("{eq}:{var}"))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let target = normalized.as_deref().unwrap_or(cleaned);
     param_names
         .iter()
-        .position(|p| p.eq_ignore_ascii_case(cleaned))
-        .ok_or_else(|| format!("parameter '{cleaned}' not found in active estimation"))
+        .position(|p| p.eq_ignore_ascii_case(target))
+        .ok_or_else(|| format!("parameter '{target}' not found in active estimation"))
 }
 
 pub(super) fn parse_linear_combination(
@@ -3699,6 +3816,10 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "dis"
             | "disp"
             | "display"
+            | "displ"
+            | "displa"
+            | "matlist"
+            | "cii"
             | "do"
             | "drawnorm"
             | "drop"
@@ -3851,6 +3972,11 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "svy"
             | "svy:"
             | "svmat"
+            | "mkmat"
+            | "putmata"
+            | "getmata"
+            | "datasignature"
+            | "datasig"
             | "unab"
             | "xtset"
     )

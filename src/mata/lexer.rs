@@ -196,11 +196,19 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
                 i += 2;
                 continue;
             }
-            let prev_is_value = matches!(
-                toks.last(),
-                Some(Tok::Ident(_)) | Some(Tok::Op(")")) | Some(Tok::Op("]")) | Some(Tok::Op("|]"))
-            );
-            if prev_is_value && i + 1 < n && (ch[i + 1].is_alphabetic() || ch[i + 1] == '_') {
+            let prev_is_value = match toks.last() {
+                Some(Tok::Ident(s)) => !matches!(s.as_str(), "return" | "else"),
+                Some(Tok::Op(")")) | Some(Tok::Op("]")) | Some(Tok::Op("|]")) => true,
+                _ => false,
+            };
+            let mut next_non_ws = i + 1;
+            while next_non_ws < n && matches!(ch[next_non_ws], ' ' | '\t') {
+                next_non_ws += 1;
+            }
+            if prev_is_value
+                && next_non_ws < n
+                && (ch[next_non_ws].is_alphabetic() || ch[next_non_ws] == '_')
+            {
                 push!(Tok::Op("."));
                 i += 1;
                 continue;

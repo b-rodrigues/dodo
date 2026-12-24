@@ -316,15 +316,14 @@ impl Interpreter {
         } else {
             (None, trimmed)
         };
-        let (name, after_name) = split_word(after_type);
+        let (name_raw, expression_text) = after_type
+            .split_once('=')
+            .ok_or_else(|| format!("egen '{after_type}' requires '='"))?;
+        let name = name_raw.trim();
         if name.is_empty() {
             return Err("egen requires a variable name".to_string());
         }
-        let after_name = after_name.trim_start();
-        let expression_text = after_name
-            .strip_prefix('=')
-            .ok_or_else(|| format!("egen '{name}' requires '='"))?
-            .trim();
+        let expression_text = expression_text.trim();
         let open = expression_text
             .find('(')
             .ok_or_else(|| format!("egen requires a function: {expression_text}"))?;
@@ -799,6 +798,8 @@ impl Interpreter {
         }
         let mut means: Vec<f64> = Vec::new();
         let mut sds: Vec<f64> = Vec::new();
+        let mut cov_mat_name: Option<String> = None;
+        let mut corr_mat_name: Option<String> = None;
         let mut n_obs: Option<usize> = None;
         let mut clear = false;
         let mut double_storage = false;
@@ -809,17 +810,46 @@ impl Interpreter {
             } else if opt.eq_ignore_ascii_case("double") {
                 double_storage = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["means", "mean", "m"]) {
-                for tok in inner.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()) {
-                    let v = tok.parse::<f64>().map_err(|_| format!("drawnorm invalid means(): {inner}"))?;
-                    means.push(v);
+                let trimmed = inner.trim();
+                if let Some(m) = resolve_matrix(
+                    trimmed,
+                    &self.matrices,
+                    &self.r_matrices,
+                    &self.e_matrices,
+                    self.last_regression.as_ref(),
+                ) {
+                    means.extend(m.data.iter().copied());
+                } else {
+                    for tok in trimmed.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()) {
+                        let v = tok.parse::<f64>().map_err(|_| format!("drawnorm invalid means(): {inner}"))?;
+                        means.push(v);
+                    }
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["sds", "sd", "s"]) {
-                for tok in inner.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()) {
-                    let v = tok.parse::<f64>().map_err(|_| format!("drawnorm invalid sds(): {inner}"))?;
-                    sds.push(v);
+                let trimmed = inner.trim();
+                if let Some(m) = resolve_matrix(
+                    trimmed,
+                    &self.matrices,
+                    &self.r_matrices,
+                    &self.e_matrices,
+                    self.last_regression.as_ref(),
+                ) {
+                    sds.extend(m.data.iter().copied());
+                } else {
+                    for tok in trimmed.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()) {
+                        let v = tok.parse::<f64>().map_err(|_| format!("drawnorm invalid sds(): {inner}"))?;
+                        sds.push(v);
+                    }
                 }
+            } else if let Some(inner) = parse_paren_option(&opt, &["cov", "cova", "covar", "covaria", "covarianc", "covariance"]) {
+                cov_mat_name = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["corr", "corre", "correl", "correlation"]) {
+                corr_mat_name = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["n"]) {
                 let n = inner.trim().parse::<usize>().map_err(|_| format!("drawnorm invalid n(): {inner}"))?;
+                if n == 0 {
+                    return Err(crate::errors::rc_err(198, "drawnorm n() must be positive"));
+                }
                 n_obs = Some(n);
             } else if let Some(inner) = parse_paren_option(&opt, &["seed"]) {
                 let s = inner.trim().parse::<u64>().map_err(|_| format!("drawnorm invalid seed(): {inner}"))?;
@@ -828,6 +858,61 @@ impl Interpreter {
                 return Err(format!("drawnorm option is not implemented: {opt}"));
             }
         }
+        // Resolve and validate covariance / correlation matrix BEFORE mutating dataset.
+        let p = var_names.len();
+        let chol_lower: Option<Vec<f64>> = if let Some(ref mname) = cov_mat_name.clone().or(corr_mat_name.clone()) {
+            let is_corr = cov_mat_name.is_none();
+            let m = resolve_matrix(
+                mname,
+                &self.matrices,
+                &self.r_matrices,
+                &self.e_matrices,
+                self.last_regression.as_ref(),
+            )
+            .ok_or_else(|| crate::errors::rc_err(111, format!("matrix {mname} not found")))?;
+            if m.rows != m.cols {
+                return Err(crate::errors::rc_err(505, format!("matrix {mname} is not square")));
+            }
+            if m.rows != p {
+                return Err(crate::errors::rc_err(503, format!("matrix {mname} is not conformable with varlist")));
+            }
+            let mut sigma = m.data.clone();
+            if is_corr && !sds.is_empty() {
+                for r in 0..p {
+                    let sr = sds.get(r).or_else(|| sds.first()).copied().unwrap_or(1.0);
+                    for c in 0..p {
+                        let sc = sds.get(c).or_else(|| sds.first()).copied().unwrap_or(1.0);
+                        sigma[r * p + c] *= sr * sc;
+                    }
+                }
+            }
+            // Check symmetry and compute Cholesky factor L (L * L' = Sigma).
+            let mut l = vec![0.0_f64; p * p];
+            for i in 0..p {
+                for j in 0..=i {
+                    let sym_diff = (sigma[i * p + j] - sigma[j * p + i]).abs();
+                    let scale = sigma[i * p + j].abs().max(sigma[j * p + i].abs()).max(1.0);
+                    if !sigma[i * p + j].is_finite() || sym_diff > 1e-6 * scale {
+                        return Err(crate::errors::rc_err(505, format!("matrix {mname} is not symmetric")));
+                    }
+                    let mut sum = sigma[i * p + j];
+                    for k in 0..j {
+                        sum -= l[i * p + k] * l[j * p + k];
+                    }
+                    if i == j {
+                        if sum <= 0.0 {
+                            return Err(crate::errors::rc_err(506, format!("matrix {mname} is not positive definite")));
+                        }
+                        l[i * p + j] = sum.sqrt();
+                    } else {
+                        l[i * p + j] = sum / l[j * p + j];
+                    }
+                }
+            }
+            Some(l)
+        } else {
+            None
+        };
         if let Some(s) = seed_val {
             self.rng_state.borrow_mut().reseed(s);
         }
@@ -850,16 +935,40 @@ impl Interpreter {
             VariableType::Float
         };
         let env = self.scalar_env();
-        let mut new_cols: Vec<(String, Vec<Cell>)> = Vec::with_capacity(var_names.len());
-        for (idx, name) in var_names.iter().enumerate() {
-            let mu = means.get(idx).or_else(|| means.first()).copied().unwrap_or(0.0);
-            let sd = sds.get(idx).or_else(|| sds.first()).copied().unwrap_or(1.0);
-            let expr = format!("rnormal({mu}, {sd})");
-            let mut vals = Vec::with_capacity(target_n);
+        let mut new_cols: Vec<(String, Vec<Cell>)> = Vec::with_capacity(p);
+        if let Some(l) = chol_lower {
+            let mut cols_data: Vec<Vec<Cell>> = (0..p).map(|_| Vec::with_capacity(target_n)).collect();
+            let mut z = vec![0.0_f64; p];
             for _ in 0..target_n {
-                vals.push(evaluate(&expr, &env)?);
+                for slot in &mut z {
+                    *slot = match evaluate("rnormal()", &env)? {
+                        Cell::Number(v) => v,
+                        _ => 0.0,
+                    };
+                }
+                for i in 0..p {
+                    let mu = means.get(i).or_else(|| means.first()).copied().unwrap_or(0.0);
+                    let mut acc = mu;
+                    for j in 0..=i {
+                        acc += l[i * p + j] * z[j];
+                    }
+                    cols_data[i].push(Cell::Number(acc));
+                }
             }
-            new_cols.push((name.clone(), vals));
+            for (name, vals) in var_names.into_iter().zip(cols_data) {
+                new_cols.push((name, vals));
+            }
+        } else {
+            for (idx, name) in var_names.iter().enumerate() {
+                let mu = means.get(idx).or_else(|| means.first()).copied().unwrap_or(0.0);
+                let sd = sds.get(idx).or_else(|| sds.first()).copied().unwrap_or(1.0);
+                let expr = format!("rnormal({mu}, {sd})");
+                let mut vals = Vec::with_capacity(target_n);
+                for _ in 0..target_n {
+                    vals.push(evaluate(&expr, &env)?);
+                }
+                new_cols.push((name.clone(), vals));
+            }
         }
         let dataset = self.dataset.as_mut().unwrap();
         for (name, vals) in new_cols {
@@ -959,6 +1068,7 @@ impl Interpreter {
         }
         let target_type = storage_type_from_name(Some(type_word))?;
         let target_is_str = is_string_type(target_type);
+        let quiet_opt = self.options.quiet;
         let dataset = self
             .dataset
             .as_mut()
@@ -1009,10 +1119,13 @@ impl Interpreter {
                 }
             }
             if changed_count > 0 && !force {
-                return Err(format!(
-                    "{}: {changed_count} values would be changed; not changed",
-                    dataset.variables[col].name
-                ));
+                if !quiet_opt {
+                    println!(
+                        "{}: {changed_count} values would be changed; not changed",
+                        dataset.variables[col].name
+                    );
+                }
+                continue;
             }
             for (row, val) in dataset.rows.iter_mut().zip(new_vals) {
                 row[col] = val;
@@ -4448,6 +4561,67 @@ impl Interpreter {
                     seen.insert(key, val);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// `[D] datasignature` — deterministic signature of dataset dimensions, schema, and values.
+    pub(super) fn exec_datasignature(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _opts) = split_comma(rest.trim());
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| crate::errors::rc_err(2000, "no dataset in memory"))?;
+        let cols: Vec<usize> = if main.trim().is_empty() {
+            (0..ds.variables.len()).collect()
+        } else {
+            expand_varlist_columns(ds, main.trim())?
+        };
+        let fnv_mix = |mut h: u64, bytes: &[u8]| -> u64 {
+            for &b in bytes {
+                h ^= b as u64;
+                h = h.wrapping_mul(0x1000_0000_01b3);
+            }
+            h
+        };
+        let mut h_names: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut h_data: u64 = 0xcbf2_9ce4_8422_2325;
+        for &c in &cols {
+            let v = &ds.variables[c];
+            h_names = fnv_mix(h_names, v.name.as_bytes());
+            h_names = fnv_mix(h_names, &[0xff]);
+            let ttag = format!("{:?}", v.storage_type);
+            h_data = fnv_mix(h_data, ttag.as_bytes());
+            for row in &ds.rows {
+                match &row[c] {
+                    Cell::Number(x) => {
+                        h_data = fnv_mix(h_data, &[1]);
+                        h_data = fnv_mix(h_data, &x.to_bits().to_le_bytes());
+                    }
+                    Cell::String(s) => {
+                        h_data = fnv_mix(h_data, &[2]);
+                        h_data = fnv_mix(h_data, &(s.len() as u64).to_le_bytes());
+                        h_data = fnv_mix(h_data, s.as_bytes());
+                    }
+                    Cell::Missing => h_data = fnv_mix(h_data, &[3]),
+                    Cell::ExtendedMissing(m) => {
+                        h_data = fnv_mix(h_data, &[4, format!("{m:?}").len() as u8]);
+                    }
+                }
+            }
+        }
+        let sig = format!(
+            "{}:{}({:05}):{:010}:{:010}",
+            ds.row_count(),
+            cols.len(),
+            h_names % 100_000,
+            h_data % 10_000_000_000,
+            (h_data.rotate_left(17) ^ h_names) % 10_000_000_000
+        );
+        self.r_results
+            .insert("datasignature".to_string(), Cell::String(sig.clone()));
+        if !quiet && !self.options.quiet {
+            println!("  {sig}");
         }
         Ok(())
     }
