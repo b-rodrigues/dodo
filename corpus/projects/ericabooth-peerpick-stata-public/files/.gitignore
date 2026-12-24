@@ -1,0 +1,8 @@
+tests/*.log
+tests/*.png
+tests/*.gph
+examples/*.log
+examples/*.gph
+.DS_Store
+examples/*.csv
+examples/*.dta

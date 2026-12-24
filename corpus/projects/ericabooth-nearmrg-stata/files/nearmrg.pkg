@@ -1,0 +1,25 @@
+v 3
+d nearmrg: nearest match merging of two datasets on a numeric variable
+d
+d nearmrg merges a using dataset onto the data in memory by NEAREST value of a
+d numeric variable rather than by exact equality, which is what you want when
+d the keys are dates, timestamps, or measurements that differ by rounding.  For
+d every master observation it finds the closest value of nearvar() in the using
+d file, optionally within exact matches of a varlist, and optionally restricted
+d to values at or below (lower) or at or above (upper) the master value.  A
+d limit() caps how far a match may reach; distance() records how far it did.
+d Master and using variables may carry different names, and all standard merge
+d options (keepusing, update, replace) pass through.
+d
+d Requires: Stata 11.0 or newer
+d
+d Author: Eric A. Booth, Sr Researcher, Texas 2036
+d Support: eric.a.booth@gmail.com
+d
+d Original package co-authored by Michael Blasnik and Katherine Smith (2003);
+d taken over and rewritten by Eric A. Booth beginning in 2010.
+d
+d Distribution-Date: 20261224
+d
+f nearmrg.ado
+f nearmrg.sthlp

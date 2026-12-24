@@ -1,0 +1,182 @@
+datasets = []
+
+[project]
+id = "bojeryd91-stata-jtools"
+source = "github"
+repository = "https://github.com/bojeryd91/stata-jtools"
+commit = "0d85f285ccad846d2d855c0c1980ddbdcf065edf"
+license = "MIT"
+
+[summary]
+file_count = 19
+total_bytes = 57008
+do_files = 8
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 8
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 72
+sha256 = "21fd4b5f6d4cfe0a576fe92047257dece767afc278fa9dcba06fa6fbf2339fd1"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 328
+sha256 = "1c0c5a7bf7362c8b34d13f74fb772b572480c1839c5d14260a6a8dd6011a4f0f"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1071
+sha256 = "b0f1eff4466a3381d6c31fb51d25ccb5fe18ecb1e9fbd20640d829f734f05a28"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 13022
+sha256 = "5a1cc6767b88b714b226550c31181420f6ce86a37969cb644cf709e38bbc3f83"
+kind = "file"
+
+[[files]]
+path = "_jbatches.ado"
+size = 3662
+sha256 = "d91b3cd40e62199c1f4ff209906656e343a1a27dbd6a38d5997a7b56a1092da4"
+kind = "file"
+
+[[files]]
+path = "_jusing.ado"
+size = 4352
+sha256 = "9742deae19aa44674295495dc3da3677c58c4313458649e796111c1cc910ff47"
+kind = "file"
+
+[[files]]
+path = "bench-jcollapse.do"
+size = 848
+sha256 = "c0abe590f0568287724cb0905b2cf137ee2a1616625ac6ead8fbcbce641fe1e7"
+kind = "script"
+
+[[files]]
+path = "bench-jreshape.do"
+size = 926
+sha256 = "fe5676b92b8ff7a8b116728b8a7358507f39d772d43c77c8097242025a48c4a2"
+kind = "script"
+
+[[files]]
+path = "cleanup.do"
+size = 1026
+sha256 = "68194c6f3a7057908af31f952faa6b56a702fc561db379ba1bb7c452ebe2444c"
+kind = "script"
+
+[[files]]
+path = "jcollapse.ado"
+size = 3561
+sha256 = "472feff62ecf2b0f71192e114fa85b28d49ada7e4dc47dbdb39b035e9d4d6572"
+kind = "file"
+
+[[files]]
+path = "jjoinby.ado"
+size = 3979
+sha256 = "b7bbdd7f72b46a6055e8874181bcd03acc01f630b2e0dce6cb4445d787f5d20a"
+kind = "file"
+
+[[files]]
+path = "jmerge.ado"
+size = 7500
+sha256 = "37f085deb53fe2def96d3632fa01302656309751efb5c2283b93dfa4b380e8a4"
+kind = "file"
+
+[[files]]
+path = "jreshape.ado"
+size = 3347
+sha256 = "d19585f881b35c44aef5b8c71bad5c4cd0777eb236fcc104ecc138fb3b01aebe"
+kind = "file"
+
+[[files]]
+path = "run-benchmarks-jcollapse.do"
+size = 2491
+sha256 = "d6b7c9c1038e6faab9df017fb57bafcc86e0a2d59ca6a2b509c42fef32dde9b2"
+kind = "script"
+
+[[files]]
+path = "run-benchmarks-jreshape.do"
+size = 2716
+sha256 = "33e35187834c23b41a6587936408195dba80b1cbbb0b34a7d8e9a6d0a7df0a45"
+kind = "script"
+
+[[files]]
+path = "test-jcollapse.do"
+size = 487
+sha256 = "9b5d806865544e4ade52e0d8381ec702f05e527eb5cb1b947eb462686a2dcaa6"
+kind = "script"
+
+[[files]]
+path = "test-jmerge.do"
+size = 3180
+sha256 = "4a5f4f362a3b837c9b877b2a1cceb1e0871f27be5beb71453bbcc17a38bac81d"
+kind = "script"
+
+[[files]]
+path = "test-jreshape.do"
+size = 4374
+sha256 = "9a3bde1f5f2408afdd83cd5625e7da1833effa41a181fd89fb6c91f93f72453c"
+kind = "script"
+
+[[scripts]]
+path = "bench-jcollapse.do"
+kind = "script"
+sha256 = "c0abe590f0568287724cb0905b2cf137ee2a1616625ac6ead8fbcbce641fe1e7"
+inputs = ["test_data_collapse"]
+
+[[scripts]]
+path = "bench-jreshape.do"
+kind = "script"
+sha256 = "fe5676b92b8ff7a8b116728b8a7358507f39d772d43c77c8097242025a48c4a2"
+
+[[scripts]]
+path = "cleanup.do"
+kind = "script"
+sha256 = "68194c6f3a7057908af31f952faa6b56a702fc561db379ba1bb7c452ebe2444c"
+
+[[scripts]]
+path = "run-benchmarks-jcollapse.do"
+kind = "script"
+sha256 = "d6b7c9c1038e6faab9df017fb57bafcc86e0a2d59ca6a2b509c42fef32dde9b2"
+inputs = ["mem_results_jcollapse"]
+outputs = ["test_data_collapse"]
+script_refs = ["cleanup.do"]
+
+[[scripts]]
+path = "run-benchmarks-jreshape.do"
+kind = "script"
+sha256 = "33e35187834c23b41a6587936408195dba80b1cbbb0b34a7d8e9a6d0a7df0a45"
+inputs = ["mem_results_jreshape"]
+outputs = [
+    "test_data_wide",
+    "test_data_long",
+]
+script_refs = ["cleanup.do"]
+
+[[scripts]]
+path = "test-jcollapse.do"
+kind = "script"
+sha256 = "9b5d806865544e4ade52e0d8381ec702f05e527eb5cb1b947eb462686a2dcaa6"
+
+[[scripts]]
+path = "test-jmerge.do"
+kind = "script"
+sha256 = "4a5f4f362a3b837c9b877b2a1cceb1e0871f27be5beb71453bbcc17a38bac81d"
+
+[[scripts]]
+path = "test-jreshape.do"
+kind = "script"
+sha256 = "9a3bde1f5f2408afdd83cd5625e7da1833effa41a181fd89fb6c91f93f72453c"

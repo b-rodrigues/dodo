@@ -1,0 +1,83 @@
+datasets = []
+
+[project]
+id = "ericabooth-writeinput-stata"
+source = "github"
+repository = "https://github.com/ericabooth/Writeinput-Stata"
+commit = "1b4b72e62416ea275be0413cce6bab44845d53b2"
+license = "MIT"
+
+[summary]
+file_count = 10
+total_bytes = 40217
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 29
+sha256 = "64b546486291857e9a3174b073fdce1ff50d47bc63781cedbc0868113acdf442"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 338
+sha256 = "af9fbb8c0d030b4b65964725cd3e73e80c1e780d729c10620ba3921566af6116"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "b2cb8f7d188c13dd2f774bd63255e4ed8050dd1f8edb00f67bbe669949e05934"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 5851
+sha256 = "41e54032fb5054aa2a6d685b511f2a77c95e3ffb1531fa808d6e8588893d3278"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 178
+sha256 = "08db2626bd2e319f96f79e2b69218e7f66864e55e14a112bf01bfe85c50bd55d"
+kind = "file"
+
+[[files]]
+path = "test_writeinput.do"
+size = 11414
+sha256 = "cc7c9d8167c9e802db68e6adfcad1b9c7a0b5cb346a106a5feece29a09578829"
+kind = "script"
+
+[[files]]
+path = "writeinput.ado"
+size = 12797
+sha256 = "034b2256463153d7d8326aab2aba07718912c7e96dc6d7f473a1672ab30f2a30"
+kind = "file"
+
+[[files]]
+path = "writeinput.pkg"
+size = 1056
+sha256 = "a327202aba2d4cd9c5bd2abf16159d7097ff4d32f28e24131c7bf232cd83d76b"
+kind = "file"
+
+[[files]]
+path = "writeinput.sthlp"
+size = 7418
+sha256 = "85354ed653f5f567ff9f8523c4c10d8f2945363a13fc2b59cc8fec1f11beae3c"
+kind = "file"
+
+[[scripts]]
+path = "test_writeinput.do"
+kind = "script"
+sha256 = "cc7c9d8167c9e802db68e6adfcad1b9c7a0b5cb346a106a5feece29a09578829"

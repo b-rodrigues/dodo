@@ -1,0 +1,83 @@
+datasets = []
+
+[project]
+id = "ericabooth-nearmrg-stata"
+source = "github"
+repository = "https://github.com/ericabooth/Nearmrg-stata"
+commit = "53e954e522984c1c441e84fa21b1a86f920f9889"
+license = "MIT"
+
+[summary]
+file_count = 10
+total_bytes = 28293
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 29
+sha256 = "64b546486291857e9a3174b073fdce1ff50d47bc63781cedbc0868113acdf442"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 332
+sha256 = "36a0ccf7ff9bd9d553a29e263d810036bf86d64e074edad71ae2275df766de71"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "b2cb8f7d188c13dd2f774bd63255e4ed8050dd1f8edb00f67bbe669949e05934"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 4063
+sha256 = "d1cedb7c04abac0394fae2e9298573e26a1d5c13e33bd5d08e8e9e0ec1680581"
+kind = "file"
+
+[[files]]
+path = "nearmrg.ado"
+size = 8275
+sha256 = "c7fb16cadc0291b9b4b753fd23738608c5caba99eb5ea843e7b5ebc6fcd5c8d7"
+kind = "file"
+
+[[files]]
+path = "nearmrg.pkg"
+size = 1087
+sha256 = "d01f7b6ab944298b5a6f0d7c3a329f4bb8a8e2276dda6d9707f2492841a55e10"
+kind = "file"
+
+[[files]]
+path = "nearmrg.sthlp"
+size = 5597
+sha256 = "72efaf6ca93266f2f70a01c88e7e353948efb0750f71c9a4962fb1b9764b976a"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 152
+sha256 = "fcee3a46a77f4d8d3b64a09342652473d9d1bb14df2143e9c7149d07e1764d8c"
+kind = "file"
+
+[[files]]
+path = "test_nearmrg.do"
+size = 7622
+sha256 = "243158c6ea8a7c7deaee9edc236c075315048002cd150b3eecf585fbf2e3b7e2"
+kind = "script"
+
+[[scripts]]
+path = "test_nearmrg.do"
+kind = "script"
+sha256 = "243158c6ea8a7c7deaee9edc236c075315048002cd150b3eecf585fbf2e3b7e2"

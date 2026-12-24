@@ -1,0 +1,77 @@
+datasets = []
+
+[project]
+id = "ericabooth-undummy-stata-public"
+source = "github"
+repository = "https://github.com/ericabooth/undummy-stata-public"
+commit = "2aa1bfd38f19ac7be027190ff90f7a10c36c5a29"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 27454
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 38
+sha256 = "cbdc3899b4318c5c36fe96f169f7951827ab14c29fc0aa5d7299f51a2bbac9cd"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 346
+sha256 = "2f02fcde436d1c0f8e95f5efe2b49b86539b3af765b57d01aa7285d42a378533"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "b2cb8f7d188c13dd2f774bd63255e4ed8050dd1f8edb00f67bbe669949e05934"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 3788
+sha256 = "cf400f2ecab96065850bd8b219059328b8311832de4e78f3f50eaaee38022b5b"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 91
+sha256 = "2875979ff6e11b0b3372f0acc7b2399bb0471434dc9339bb48f44c4c90b21805"
+kind = "file"
+
+[[files]]
+path = "test_undummy.do"
+size = 6970
+sha256 = "ebc6ecc8af8cf19c7312438e0ec2e923f94ff57e607db9197b51be715e031d0d"
+kind = "script"
+
+[[files]]
+path = "undummy.ado"
+size = 5482
+sha256 = "64bb5667bdc096679382afd95db3c3495ca29d6867de8c0c63276bdecf0a9053"
+kind = "file"
+
+[[files]]
+path = "undummy.pkg"
+size = 784
+sha256 = "0c8cf58c9689e48c277b4e2161d20ff7eac8c707eee489cdea1e1c4c09c99608"
+kind = "file"
+
+[[files]]
+path = "undummy.sthlp"
+size = 8885
+sha256 = "561d2427d940644380a8195b5ace1085b397af1a0b836f8166382eca23d6e44a"
+kind = "file"
+
+[[scripts]]
+path = "test_undummy.do"
+kind = "script"
+sha256 = "ebc6ecc8af8cf19c7312438e0ec2e923f94ff57e607db9197b51be715e031d0d"

@@ -1,0 +1,162 @@
+[project]
+id = "ytoyinyusuf-prog-xtutest"
+source = "github"
+repository = "https://github.com/ytoyinyusuf-prog/xtutest"
+commit = "5da5b9e9fa49b2d9d28c5552c5fc6caa0f9785b5"
+license = "MIT"
+
+[summary]
+file_count = 14
+total_bytes = 99920
+do_files = 1
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 332
+sha256 = "03148fbd9c89c1712a5cc28ab4a77efa6889dcca0b625b07635bf94397c53206"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1073
+sha256 = "57cba7a63293b86e054d0d139796622f50661d6bd1e08110253270334c6e59e9"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1181
+sha256 = "8552ddd2e98841c8419674387fd7038bf36138fc0381c816e70286b027af83fc"
+kind = "file"
+
+[[files]]
+path = "_xtutest_display.ado"
+size = 9361
+sha256 = "37d79aa29971fa7a8b00f3fc02fe54485f82401a5d1b8ca11f1bbfeb16810277"
+kind = "file"
+
+[[files]]
+path = "_xtutest_load.ado"
+size = 611
+sha256 = "dc9758f1394a932894a46aaa3c9d295e6d7c3e9ca612fd89b179d8f0493124d0"
+kind = "file"
+
+[[files]]
+path = "_xtutest_mata.ado"
+size = 14835
+sha256 = "64817e8594419cd66faf20d313e4cc3d3410d977fdbed238d11dc791a4cf4d43"
+kind = "file"
+
+[[files]]
+path = "_xtutest_pooled.ado"
+size = 10647
+sha256 = "3b8ca80aa932a4bac8674f68fdccf776811de60bd0da30d7d0e4b6f9dceaf071"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 126
+sha256 = "990342224f43654c74ff42f07d326cbe5d0b1ebe0dce7d9c6ea07e70e19e370b"
+kind = "file"
+
+[[files]]
+path = "xtutest.ado"
+size = 9706
+sha256 = "59d2995b1e43d33e5c1e15a733bfa02c3c207b2cf480d457898190c21e5f1e7a"
+kind = "file"
+
+[[files]]
+path = "xtutest.pkg"
+size = 1042
+sha256 = "cb07e1cf745950e04bcd760ad79a70bf079f1b00384ab5e50dad03ba2d87be52"
+kind = "file"
+
+[[files]]
+path = "xtutest.sthlp"
+size = 18741
+sha256 = "b5a429691b2fa6faa3814e318687b2fcc1b4ee958c494e8d52633e3d2d2431f4"
+kind = "file"
+
+[[files]]
+path = "xtutest_apec.dta"
+size = 27601
+sha256 = "794be6a95b2814912e4d36fc9606145b494f824dbd974476977ba87fbe710812"
+kind = "dataset"
+
+[[files]]
+path = "xtutest_example.do"
+size = 1549
+sha256 = "6776f316f84cd1903d22a41f82c187015092578ac1813e2d7cb2fe8b1682d5a6"
+kind = "script"
+
+[[files]]
+path = "xtutest_graph.ado"
+size = 3115
+sha256 = "c6a121c0bdaee9abb3a81006f521fa2c889bdb5dbdc93ce1b76b83c265dabe4e"
+kind = "file"
+
+[[datasets]]
+path = "xtutest_apec.dta"
+sha256 = "794be6a95b2814912e4d36fc9606145b494f824dbd974476977ba87fbe710812"
+size = 27601
+release = "118"
+observations = 384
+dataset_label = "APEC economies 2000-2023 (WDI and GFN)"
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%8.0g"
+label = "Economy id"
+
+[[datasets.variables]]
+name = "country"
+type = "str18"
+format = "%18s"
+label = "Economy"
+
+[[datasets.variables]]
+name = "iso3"
+type = "str3"
+format = "%3s"
+label = "ISO3 code"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+label = "Year"
+
+[[datasets.variables]]
+name = "EF"
+type = "double"
+format = "%10.0g"
+label = "Ecological footprint, gha per person (GFN)"
+
+[[datasets.variables]]
+name = "NET"
+type = "double"
+format = "%10.0g"
+label = "Individuals using the Internet, % of population (IT.NET.USER.ZS)"
+
+[[datasets.variables]]
+name = "GLB"
+type = "double"
+format = "%10.0g"
+label = "Trade, % of GDP (NE.TRD.GNFS.ZS)"
+
+[[datasets.variables]]
+name = "CO2"
+type = "double"
+format = "%10.0g"
+label = "CO2 from industrial processes, Mt CO2e (EN.GHG.CO2.IP.MT.CE.AR5)"
+
+[[scripts]]
+path = "xtutest_example.do"
+kind = "script"
+sha256 = "6776f316f84cd1903d22a41f82c187015092578ac1813e2d7cb2fe8b1682d5a6"
+inputs = ["xtutest_apec"]

@@ -1,0 +1,58 @@
+v 3
+d peerpick: choose a comparison group for one unit and check how much the choice matters
+d
+d peerpick builds a comparison group (peers) for one unit -- a county,
+d a city, a school, a hospital, a firm, a region, a country -- from a
+d dataset of candidates: nearest
+d neighbours by Mahalanobis or standardized Euclidean distance, coarsened
+d cells, typology cells, propensity scores, predicted values, k-means
+d clusters, entropy balancing, a hand-picked list, trajectory distance on
+d a panel, or synthetic-control weights.  Every method leaves the same
+d things behind: a flag, a weight, a distance, a rank, a balance table,
+d and the gap on an outcome with an interval.
+d
+d Pruning is reported by default and applied on request: every unit
+d gets a status (peer, not picked, outside the stratum, pruned for
+d missing values, size, outliers, a flag, or distance), the counts are
+d returned in r() for a table or chart, and ledger() writes one row per
+d unit with the reason.  Factors and the pre-period outcome path can
+d be matched together, with a stated weight.
+d
+d peerpick compare runs the other methods on the same candidates and
+d factors and puts the groups in one table: how close the peers' mean
+d is, how close a typical peer is, the factor that fits worst, the
+d overlap, and the reason a method found no group.
+d
+d Three subcommands replay the call to check the choice: a specification
+d curve over k, distance, factors, and strata; placebo gaps with every
+d unit as the focal; and leave-one-out stability over comparison units
+d and factors.
+d
+d Base Stata and Mata, no dependencies.  Example data: Texas counties
+d (ACS, PLACES, RUCC), a SAIPE county poverty panel, and a FRED state
+d panel.  An in-browser simulator (one offline HTML file) lets you make
+d the same choices by hand and watch the group and the gap change.
+d
+d Requires: Stata version 16
+d
+d Author: Eric A. Booth, Sr Researcher, Texas 2036
+d Support: email eric.a.booth@gmail.com
+d
+d Distribution-Date: 20261224
+f src/peerpick.ado
+f src/peerpick.sthlp
+f data/tx_counties.dta
+f data/tx_county_panel.dta
+f data/us_states.dta
+f examples/peerpick_examples.do
+f tests/peerpick_test01_methods.do
+f tests/peerpick_test02_panel_subcommands.do
+f tests/peerpick_test03_regressions.do
+f tests/peerpick_test04_v020.do
+f tests/peerpick_test05_pruning.do
+f tests/peerpick_test06_v021.do
+f tests/peerpick_test07_v030.do
+f tests/peerpick_test08_matches.do
+f tests/peerpick_test09_validate.do
+f tests/peerpick_runall.do
+f simulator/peer_simulator.html

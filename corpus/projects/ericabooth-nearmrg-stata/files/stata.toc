@@ -1,0 +1,4 @@
+v 3
+d nearmrg: nearest match merging of two datasets on a numeric variable
+d Eric A. Booth, Sr Researcher, Texas 2036, eric.a.booth@gmail.com
+p nearmrg

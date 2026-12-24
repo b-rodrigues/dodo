@@ -1,0 +1,465 @@
+[project]
+id = "ericabooth-peerpick-stata-public"
+source = "github"
+repository = "https://github.com/ericabooth/peerpick-stata-public"
+commit = "84aef9f2cb9ba63ef12cc901c35a85faf2354bad"
+license = "MIT"
+
+[summary]
+file_count = 31
+total_bytes = 2467092
+do_files = 12
+dta_files = 3
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 12
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 106
+sha256 = "94581076db46f4e2d3eaed5a039880e6ef75a6139fd162abaed97a742a9d76a2"
+kind = "file"
+
+[[files]]
+path = "CHANGELOG.md"
+size = 15147
+sha256 = "d8ee34314f450af809dd1ca7c62672cac1701db7dfa99c6e4d516b3808cb96c7"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 349
+sha256 = "7404f4b1b520931b3d588dffe0c6c02a50f8b3ca2ceec7261ab8ea1a3c7b36bd"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "b2cb8f7d188c13dd2f774bd63255e4ed8050dd1f8edb00f67bbe669949e05934"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 35505
+sha256 = "e29678984457f60fcf425e48966caf6216e8786f5eb3a79b60721e39d9bca261"
+kind = "file"
+
+[[files]]
+path = "data/tx_counties.dta"
+size = 44589
+sha256 = "c9e18765f87193851462582f8db3dbf4ea0ca99879e60b21c42127fd1e2eb140"
+kind = "dataset"
+
+[[files]]
+path = "data/tx_county_panel.dta"
+size = 158238
+sha256 = "9848334755dcacb6134b6eb79673937d4b822ff8c90022faeb25a287ca1c23b0"
+kind = "dataset"
+
+[[files]]
+path = "data/us_states.dta"
+size = 25037
+sha256 = "25beeecaa342214fe64e89d24fb7a748513284549f9beee613bb809ce4870014"
+kind = "dataset"
+
+[[files]]
+path = "examples/peerpick_examples.do"
+size = 6538
+sha256 = "e950720a35489c6252002bd59bbbb40d80aa95b25fcb59fdb03983d452334322"
+kind = "script"
+
+[[files]]
+path = "peerpick.pkg"
+size = 2521
+sha256 = "771a8f4a38f63169edf6ef3c6689df25792500108110f1bee483f7d639fed99e"
+kind = "file"
+
+[[files]]
+path = "simulator/build_simulator.py"
+size = 2151
+sha256 = "dc5b13f69ad3dc013d402142a66cdd128d6e253337695860ce28687ac110875a"
+kind = "file"
+
+[[files]]
+path = "simulator/county_data.csv"
+size = 21616
+sha256 = "54f144995391a90847ee4ed4a1e87e968e699f0fde4e2d25b7ccabeb32336b65"
+kind = "file"
+
+[[files]]
+path = "simulator/fonts/EBGaramond-SemiBold.otf"
+size = 446180
+sha256 = "acb4449bc7c1ad5563c873565f25ccd9d5de9f55e9b17dff2fb207f8ed0a52d6"
+kind = "file"
+
+[[files]]
+path = "simulator/fonts/OpenSans-Regular.ttf"
+size = 96428
+sha256 = "34ad67cfc362403e3baabe4ad0f4ef0b4b6b68e2f252dd703bbb1e10198188e2"
+kind = "file"
+
+[[files]]
+path = "simulator/fonts/OpenSans-SemiBold.ttf"
+size = 100256
+sha256 = "c729fb9e9113b95da37edd1ee95a983d22c46b646fc2427641943ecd3b86e104"
+kind = "file"
+
+[[files]]
+path = "simulator/peer_simulator.html"
+size = 1044446
+sha256 = "fd66ac56898fbbb78317cef2e18736b798cdefeb92791dacf8e8364dd71c9710"
+kind = "file"
+
+[[files]]
+path = "simulator/peer_simulator_template.html"
+size = 128480
+sha256 = "5593267cfe02c38e6c9967bc21022b2848ada04fd97946d1ec51963668dfa652"
+kind = "file"
+
+[[files]]
+path = "src/peerpick.ado"
+size = 165580
+sha256 = "3181382bb5fcee945723848685704ffc692bfd4710b3f756d2920e4ae239cc8f"
+kind = "file"
+
+[[files]]
+path = "src/peerpick.sthlp"
+size = 72959
+sha256 = "6e3514b67ac534fae50cfdfbaef5daf588e535f39cc4ba1fbf02b59ab3d2f3b1"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 147
+sha256 = "e0c5500ff8e19a777ec8bc434a1a0c0c4ebbbcb55679909b615e94cc4ef696aa"
+kind = "file"
+
+[[files]]
+path = "tests/build_testdata.do"
+size = 3213
+sha256 = "4a1007704e293ef4d05d6e0035ca6495087ad619d53b3c90b763be809b62781e"
+kind = "script"
+
+[[files]]
+path = "tests/peerpick_runall.do"
+size = 783
+sha256 = "84d901adc43eab539bb843dfe8b3650c67731693b170e75dd872ef32fa498f76"
+kind = "script"
+
+[[files]]
+path = "tests/peerpick_test01_methods.do"
+size = 10037
+sha256 = "05d629c59b289e607d4469b35ee0cfed53cc156c0647d534ae787fb98c5c9b1f"
+kind = "script"
+
+[[files]]
+path = "tests/peerpick_test02_panel_subcommands.do"
+size = 7852
+sha256 = "929049a762628cbd948ce132c852dd88f5e160d0461c79eb03d168eaf678b7e8"
+kind = "script"
+
+[[files]]
+path = "tests/peerpick_test03_regressions.do"
+size = 6363
+sha256 = "dea772c7127ca840e64dd019a4cfd33e28c2493ee788f2d38c38191b8350c165"
+kind = "script"
+
+[[files]]
+path = "tests/peerpick_test04_v020.do"
+size = 12748
+sha256 = "7ab69aa9e8c8fddf9651890fc27c664f66c290aacb4c5d289eb79761cc9dee01"
+kind = "script"
+
+[[files]]
+path = "tests/peerpick_test05_pruning.do"
+size = 13256
+sha256 = "6cdeb564b8f8183d93e8940566340058e14ba68a9266df25a8c674aaab0ec598"
+kind = "script"
+
+[[files]]
+path = "tests/peerpick_test06_v021.do"
+size = 13260
+sha256 = "a3c50c97fa9a1bf51123db8a9892f1f8d9e58664fc37a387e499251a8e683dc1"
+kind = "script"
+
+[[files]]
+path = "tests/peerpick_test07_v030.do"
+size = 14142
+sha256 = "c8e5ca04962a0caf58ccbdfb6b4362c68836f4abbb0532d153278bd40a71e261"
+kind = "script"
+
+[[files]]
+path = "tests/peerpick_test08_matches.do"
+size = 7291
+sha256 = "b037e8e29369cc2b13df3ad77aeb75bcf27164d9593134ac9156664efc548622"
+kind = "script"
+
+[[files]]
+path = "tests/peerpick_test09_validate.do"
+size = 10804
+sha256 = "1e6f38a8e7ae2edda9caa82198f65d9e186d670c5d5bff886b3e3dde04b40ff9"
+kind = "script"
+
+[[datasets]]
+path = "data/tx_counties.dta"
+sha256 = "c9e18765f87193851462582f8db3dbf4ea0ca99879e60b21c42127fd1e2eb140"
+size = 44589
+release = "118"
+observations = 254
+dataset_label = "Texas counties: ACS 2019-23 features + PLACES 2023 uninsured"
+
+[[datasets.variables]]
+name = "fips5"
+type = "str5"
+format = "%9s"
+
+[[datasets.variables]]
+name = "county_name"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "unins"
+type = "double"
+format = "%10.0g"
+label = "Uninsured adults 18-64, % (PLACES 2023 release)"
+
+[[datasets.variables]]
+name = "unins_lo"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "unins_hi"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "lpop"
+type = "float"
+format = "%9.0g"
+label = "log population"
+
+[[datasets.variables]]
+name = "pop"
+type = "long"
+format = "%10.0g"
+label = "DP05_0001E"
+
+[[datasets.variables]]
+name = "pov"
+type = "double"
+format = "%10.0g"
+label = "Poverty rate, %"
+
+[[datasets.variables]]
+name = "hisp"
+type = "double"
+format = "%10.0g"
+label = "Hispanic or Latino, %"
+
+[[datasets.variables]]
+name = "medage"
+type = "double"
+format = "%10.0g"
+label = "Median age"
+
+[[datasets.variables]]
+name = "pct65"
+type = "double"
+format = "%10.0g"
+label = "Age 65+, %"
+
+[[datasets.variables]]
+name = "bach"
+type = "double"
+format = "%10.0g"
+label = "Bachelor's or higher, % of 25+"
+
+[[datasets.variables]]
+name = "unemp"
+type = "double"
+format = "%10.0g"
+label = "Unemployment rate, %"
+
+[[datasets.variables]]
+name = "rucc"
+type = "byte"
+format = "%8.0g"
+label = "Rural-urban continuum code 2023"
+
+[[datasets.variables]]
+name = "metro"
+type = "byte"
+format = "%9.0g"
+label = "Metro county (RUCC 1-3)"
+
+[[datasets.variables]]
+name = "border"
+type = "byte"
+format = "%9.0g"
+label = "Shares a border with Mexico"
+
+[[datasets]]
+path = "data/tx_county_panel.dta"
+sha256 = "9848334755dcacb6134b6eb79673937d4b822ff8c90022faeb25a287ca1c23b0"
+size = 158238
+release = "118"
+observations = 4826
+dataset_label = "Texas counties: SAIPE poverty and income, 2005-2023"
+
+[[datasets.variables]]
+name = "county_name"
+type = "str13"
+format = "%13s"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "pov"
+type = "double"
+format = "%10.0g"
+label = "Poverty rate, all ages, % (SAIPE)"
+
+[[datasets.variables]]
+name = "mhi"
+type = "long"
+format = "%10.0g"
+label = "Median household income, $ (SAIPE)"
+
+[[datasets.variables]]
+name = "fips5"
+type = "str5"
+format = "%9s"
+
+[[datasets]]
+path = "data/us_states.dta"
+sha256 = "25beeecaa342214fe64e89d24fb7a748513284549f9beee613bb809ce4870014"
+size = 25037
+release = "118"
+observations = 1326
+dataset_label = "US states + DC: unemployment, income, population, 2000-2024 (FRED)"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "state"
+type = "str2"
+format = "%9s"
+
+[[datasets.variables]]
+name = "ur"
+type = "float"
+format = "%9.0g"
+label = "Unemployment rate, annual avg % (BLS via FRED)"
+
+[[datasets.variables]]
+name = "pcpi"
+type = "long"
+format = "%12.0g"
+label = "Per capita personal income, $ (BEA via FRED)"
+
+[[datasets.variables]]
+name = "pop"
+type = "float"
+format = "%9.0g"
+label = "Resident population, thousands (Census via FRED)"
+
+[[scripts]]
+path = "examples/peerpick_examples.do"
+kind = "script"
+sha256 = "e950720a35489c6252002bd59bbbb40d80aa95b25fcb59fdb03983d452334322"
+inputs = ["webb_ledger.csv"]
+
+[[scripts]]
+path = "tests/build_testdata.do"
+kind = "script"
+sha256 = "4a1007704e293ef4d05d6e0035ca6495087ad619d53b3c90b763be809b62781e"
+inputs = ["json"]
+
+[[scripts]]
+path = "tests/peerpick_runall.do"
+kind = "script"
+sha256 = "84d901adc43eab539bb843dfe8b3650c67731693b170e75dd872ef32fa498f76"
+script_refs = [
+    "peerpick_test01_methods.do",
+    "peerpick_test02_panel_subcommands.do",
+    "peerpick_test03_regressions.do",
+    "peerpick_test04_v020.do",
+    "peerpick_test05_pruning.do",
+    "peerpick_test06_v021.do",
+    "peerpick_test07_v030.do",
+    "peerpick_test08_matches.do",
+    "peerpick_test09_validate.do",
+]
+
+[[scripts]]
+path = "tests/peerpick_test01_methods.do"
+kind = "script"
+sha256 = "05d629c59b289e607d4469b35ee0cfed53cc156c0647d534ae787fb98c5c9b1f"
+outputs = [
+    "peerpick_test01_methods.log",
+    "test01_dot.png",
+]
+
+[[scripts]]
+path = "tests/peerpick_test02_panel_subcommands.do"
+kind = "script"
+sha256 = "929049a762628cbd948ce132c852dd88f5e160d0461c79eb03d168eaf678b7e8"
+outputs = [
+    "peerpick_test02_panel_subcommands.log",
+    "test02_spec.png",
+    "test02_placebo.png",
+]
+
+[[scripts]]
+path = "tests/peerpick_test03_regressions.do"
+kind = "script"
+sha256 = "dea772c7127ca840e64dd019a4cfd33e28c2493ee788f2d38c38191b8350c165"
+outputs = ["peerpick_test03_regressions.log"]
+
+[[scripts]]
+path = "tests/peerpick_test04_v020.do"
+kind = "script"
+sha256 = "7ab69aa9e8c8fddf9651890fc27c664f66c290aacb4c5d289eb79761cc9dee01"
+outputs = ["peerpick_test04_v020.log"]
+
+[[scripts]]
+path = "tests/peerpick_test05_pruning.do"
+kind = "script"
+sha256 = "6cdeb564b8f8183d93e8940566340058e14ba68a9266df25a8c674aaab0ec598"
+outputs = ["peerpick_test05_pruning.log"]
+
+[[scripts]]
+path = "tests/peerpick_test06_v021.do"
+kind = "script"
+sha256 = "a3c50c97fa9a1bf51123db8a9892f1f8d9e58664fc37a387e499251a8e683dc1"
+outputs = ["peerpick_test06_v021.log"]
+
+[[scripts]]
+path = "tests/peerpick_test07_v030.do"
+kind = "script"
+sha256 = "c8e5ca04962a0caf58ccbdfb6b4362c68836f4abbb0532d153278bd40a71e261"
+outputs = [
+    "peerpick_test07_v030.log",
+    "test07_similar.png",
+]
+
+[[scripts]]
+path = "tests/peerpick_test08_matches.do"
+kind = "script"
+sha256 = "b037e8e29369cc2b13df3ad77aeb75bcf27164d9593134ac9156664efc548622"
+outputs = ["peerpick_test08_matches.log"]
+
+[[scripts]]
+path = "tests/peerpick_test09_validate.do"
+kind = "script"
+sha256 = "1e6f38a8e7ae2edda9caa82198f65d9e186d670c5d5bff886b3e3dde04b40ff9"
+outputs = ["peerpick_test09_validate.log"]
