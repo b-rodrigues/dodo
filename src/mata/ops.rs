@@ -150,6 +150,12 @@ pub fn kron(a: &Mat, b: &Mat) -> Mat {
 }
 
 fn str_op(op: &BinOp, a: &SMat, b: &SMat) -> Result<Value, String> {
+    // Non-elementwise == / != compare entire matrices and never fail on mismatched dimensions.
+    if matches!(op, BinOp::Eq | BinOp::Ne) {
+        let same = a.r == b.r && a.c == b.c && a.d == b.d;
+        let t = if matches!(op, BinOp::Eq) { same } else { !same };
+        return Ok(Value::bool(t));
+    }
     let (r, c) = bshape((a.r, a.c), (b.r, b.c))?;
     match op {
         BinOp::Add | BinOp::CAdd => {
@@ -181,11 +187,6 @@ fn str_op(op: &BinOp, a: &SMat, b: &SMat) -> Result<Value, String> {
                 }
             }
             Ok(Value::Real(Mat { r, c, d }))
-        }
-        BinOp::Eq | BinOp::Ne => {
-            let same = a.r == b.r && a.c == b.c && a.d == b.d;
-            let t = if matches!(op, BinOp::Eq) { same } else { !same };
-            Ok(Value::bool(t))
         }
         BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
             if a.d.len() == 1 && b.d.len() == 1 {
@@ -318,7 +319,8 @@ pub fn range(a: f64, b: f64, col: bool) -> Result<Mat, String> {
     if is_miss(a) || is_miss(b) {
         return Err(rc_err(3351, "range operator: missing value"));
     }
-    let (a, b) = (a.round() as i64, b.round() as i64);
+    // Stata/Mata range operators truncate endpoints toward zero (e.g. 0::31.5 -> 0..31).
+    let (a, b) = (a.trunc() as i64, b.trunc() as i64);
     let v: Vec<f64> = if a <= b {
         (a..=b).map(|x| x as f64).collect()
     } else {

@@ -226,6 +226,11 @@ pub(super) fn call(_m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host
             }
         }
         "st_tempfilename" => Ok(Value::string(h.temp_filename())),
+        "st_tempname" => Ok(Value::string(h.temp_name())),
+        "findfile" => {
+            let n = v[0].text()?;
+            Ok(Value::string(h.find_file(&n).unwrap_or_default()))
+        }
         "st_nobs" => Ok(Value::scalar(h.nobs() as f64)),
         "st_nvar" => Ok(Value::scalar(h.nvars() as f64)),
         "st_varname" => {

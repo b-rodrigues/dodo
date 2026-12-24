@@ -402,3 +402,67 @@ test_that("csdid2 [w=lpop] matches R `did` with weightsname='lpop' to machine pr
   expect_lt(max(abs(se[pos] - ag$se.egt[ev_idx[keep]])), 1e-5, label = "weighted event SE")
   expect_lt(abs(b[match("Post_avg", cols)] - ag$overall.att), 1e-8, label = "weighted Post_avg")
 })
+
+test_that("csdid2 estat simple, group, and calendar match R `did::aggte`", {
+  skip_if_not_installed("did")
+  dir <- proj_dir()
+  skip_if_not(dir.exists(dir), "csdid2-friosavila corpus project not present")
+
+  tf <- tempfile(fileext = ".do")
+  on.exit(unlink(tf), add = TRUE)
+  writeLines(c(
+    preamble(dir),
+    "csdid2 lemp, ivar(countyreal) tvar(year) gvar(first_treat)",
+    "estat simple",
+    'mata: t=st_matrix("r(table)"); printf("SIM=%.12f %.12f\\n", t[1,1], t[2,1])',
+    "estat group",
+    'mata: t=st_matrix("r(table)"); for (j=1;j<=cols(t);j++) printf("GRP_%f=%.12f %.12f\\n", j, t[1,j], t[2,j])',
+    "estat calendar",
+    'mata: t=st_matrix("r(table)"); for (j=1;j<=cols(t);j++) printf("CAL_%f=%.12f %.12f\\n", j, t[1,j], t[2,j])'
+  ), tf)
+  wd <- tempfile("csdid2_aggs_")
+  dir.create(wd)
+  on.exit(unlink(wd, recursive = TRUE), add = TRUE)
+  res <- run_dodo(tf, wd, quiet = FALSE)
+  expect_equal(res$status, 0L, info = res$output)
+
+  line_pair <- function(key) {
+    ln <- grep(sprintf("^%s=", key), res$lines, value = TRUE)[1]
+    as.numeric(strsplit(sub(sprintf("^%s=", key), "", ln), " ")[[1]])
+  }
+
+  data("mpdta", package = "did", envir = environment())
+  gt <- did::att_gt(
+    yname = "lemp", gname = "first.treat", idname = "countyreal", tname = "year",
+    xformla = ~1, data = mpdta, est_method = "reg", control_group = "nevertreated",
+    base_period = "universal", bstrap = FALSE, cband = FALSE
+  )
+
+  # simple
+  ag_s <- did::aggte(gt, type = "simple", bstrap = FALSE, cband = FALSE, na.rm = TRUE)
+  sim <- line_pair("SIM")
+  expect_equal(sim[1], ag_s$overall.att, tolerance = 1e-8)
+  expect_equal(sim[2], ag_s$overall.se, tolerance = 1e-5)
+
+  # group: overall, g2004, g2006, g2007
+  ag_g <- did::aggte(gt, type = "group", bstrap = FALSE, cband = FALSE, na.rm = TRUE)
+  grp_ov <- line_pair("GRP_1")
+  expect_equal(grp_ov[1], ag_g$overall.att, tolerance = 1e-8)
+  expect_equal(grp_ov[2], ag_g$overall.se, tolerance = 1e-5)
+  for (j in seq_along(ag_g$egt)) {
+    got <- line_pair(sprintf("GRP_%d", j + 1))
+    expect_equal(got[1], ag_g$att.egt[j], tolerance = 1e-8)
+    expect_equal(got[2], ag_g$se.egt[j], tolerance = 1e-5)
+  }
+
+  # calendar: overall, t2004..t2007
+  ag_c <- did::aggte(gt, type = "calendar", bstrap = FALSE, cband = FALSE, na.rm = TRUE)
+  cal_ov <- line_pair("CAL_1")
+  expect_equal(cal_ov[1], ag_c$overall.att, tolerance = 1e-8)
+  expect_equal(cal_ov[2], ag_c$overall.se, tolerance = 1e-5)
+  for (j in seq_along(ag_c$egt)) {
+    got <- line_pair(sprintf("CAL_%d", j + 1))
+    expect_equal(got[1], ag_c$att.egt[j], tolerance = 1e-8)
+    expect_equal(got[2], ag_c$se.egt[j], tolerance = 1e-5)
+  }
+})

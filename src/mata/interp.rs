@@ -27,8 +27,19 @@ pub trait Host {
             .display()
             .to_string()
     }
+    fn temp_name(&mut self) -> String {
+        "__m00001".to_string()
+    }
     fn resolve_path(&self, raw: &str) -> Result<std::path::PathBuf, String> {
         Ok(std::path::PathBuf::from(raw))
+    }
+    fn find_file(&self, name: &str) -> Option<String> {
+        let p = std::path::Path::new(name);
+        if p.is_file() {
+            Some(p.display().to_string())
+        } else {
+            None
+        }
     }
     fn run_stata(&mut self, cmd: &str) -> Result<(), String>;
     fn uniform(&mut self) -> f64;
@@ -85,6 +96,91 @@ pub(super) enum Flow {
     Return(Value),
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct TokenState {
+    wchars: Vec<String>,
+    pchars: Vec<String>,
+    qchars: Vec<(String, String)>,
+    input: String,
+    pos: usize,
+}
+
+impl TokenState {
+    fn new() -> Self {
+        Self {
+            wchars: vec![" ".to_string(), "\t".to_string(), "\n".to_string(), "\r".to_string()],
+            pchars: Vec::new(),
+            qchars: vec![("\"".to_string(), "\"".to_string()), ("`\"".to_string(), "\"'".to_string())],
+            input: String::new(),
+            pos: 0,
+        }
+    }
+    fn skip_ws(&mut self) {
+        while self.pos < self.input.len() {
+            let rest = &self.input[self.pos..];
+            if let Some(w) = self.wchars.iter().find(|w| !w.is_empty() && rest.starts_with(w.as_str())) {
+                self.pos += w.len();
+            } else {
+                break;
+            }
+        }
+    }
+    fn next_token(&mut self) -> String {
+        self.skip_ws();
+        if self.pos >= self.input.len() {
+            return String::new();
+        }
+        let rest = &self.input[self.pos..];
+        // Check parsing chars (returned as standalone token)
+        if let Some(p) = self.pchars.iter().find(|p| !p.is_empty() && rest.starts_with(p.as_str())) {
+            let tok = p.clone();
+            self.pos += tok.len();
+            return tok;
+        }
+        // Check quoted string
+        for (open, close) in &self.qchars {
+            if !open.is_empty() && rest.starts_with(open.as_str()) {
+                let start = self.pos;
+                self.pos += open.len();
+                while self.pos < self.input.len() {
+                    if self.input[self.pos..].starts_with(close.as_str()) {
+                        self.pos += close.len();
+                        break;
+                    }
+                    let ch = self.input[self.pos..].chars().next().unwrap();
+                    self.pos += ch.len_utf8();
+                }
+                return self.input[start..self.pos].to_string();
+            }
+        }
+        let start = self.pos;
+        while self.pos < self.input.len() {
+            let r = &self.input[self.pos..];
+            if self.wchars.iter().any(|w| !w.is_empty() && r.starts_with(w.as_str()))
+                || self.pchars.iter().any(|p| !p.is_empty() && r.starts_with(p.as_str()))
+                || self.qchars.iter().any(|(o, _)| !o.is_empty() && r.starts_with(o.as_str()))
+            {
+                break;
+            }
+            let ch = r.chars().next().unwrap();
+            self.pos += ch.len_utf8();
+        }
+        self.input[start..self.pos].to_string()
+    }
+    fn rest(&self) -> String {
+        let mut p = self.pos;
+        while p < self.input.len() {
+            let r = &self.input[p..];
+            if let Some(w) = self.wchars.iter().find(|w| !w.is_empty() && r.starts_with(w.as_str())) {
+                p += w.len();
+            } else {
+                break;
+            }
+        }
+        self.input[p..].to_string()
+    }
+}
+
 #[derive(Default)]
 pub struct Mata {
     pub globals: HashMap<String, Rc<RefCell<Value>>>,
@@ -92,6 +188,8 @@ pub struct Mata {
     pub(super) classes: HashMap<String, ClassDef>,
     pub(super) open_files: HashMap<i64, std::fs::File>,
     pub(super) next_fh: i64,
+    pub(super) tokenizers: HashMap<i64, TokenState>,
+    pub(super) next_th: i64,
     pub(super) regex_caps: Vec<String>,
     depth: usize,
 }
@@ -117,6 +215,7 @@ pub fn default_value(spec: &TypeSpec) -> Value {
                 Value::Real(Mat::empty())
             }
         }
+        "pointer" => Value::Ptr(None),
         _ => Value::Real(Mat::empty()),
     }
 }
@@ -309,6 +408,9 @@ impl Mata {
     // ---------------------------------------------------------------- variables
 
     pub(super) fn instantiate(&mut self, class: &str, h: &mut dyn Host) -> Result<Value, String> {
+        if class == "AssociativeArray" {
+            return Ok(Value::Assoc(Rc::new(RefCell::new(super::value::AssocMap::new()))));
+        }
         let def = self
             .classes
             .get(class)
@@ -320,7 +422,7 @@ impl Mata {
             let v = if spec.eltype == "class" && spec.class_name.as_deref() != Some(class) {
                 // nested class members start as fresh instances
                 match &spec.class_name {
-                    Some(cn) if self.classes.contains_key(cn) => self.instantiate(cn, h)?,
+                    Some(cn) if cn == "AssociativeArray" || self.classes.contains_key(cn) => self.instantiate(cn, h)?,
                     _ => default_value(spec),
                 }
             } else {
@@ -637,11 +739,11 @@ impl Mata {
                 self.assign_to(t, val.clone(), f, h)?;
                 Ok(val)
             }
-            Expr::IncDec(t, d) => {
-                let cur = self.eval(t, f, h)?;
-                let n = cur.num()? + d;
-                self.assign_to(t, Value::scalar(n), f, h)?;
-                Ok(Value::scalar(n))
+            Expr::IncDec(t, d, is_post) => {
+                let old = self.eval(t, f, h)?.num()?;
+                let new = old + d;
+                self.assign_to(t, Value::scalar(new), f, h)?;
+                Ok(Value::scalar(if *is_post { old } else { new }))
             }
             Expr::AddrOf(n) => Ok(Value::Func(n.clone())),
             Expr::Addr(inner) => match inner.as_ref() {
@@ -727,6 +829,63 @@ impl Mata {
             Expr::GlobalCall(name, args) => self.eval_call(name, args, f, h, false),
             Expr::MethodCall(o, name, args) => {
                 let ov = self.eval(o, f, h)?;
+                if let Value::Assoc(a) = ov {
+                    let vals = self.eval_args(args, f, h)?;
+                    return match name.as_str() {
+                        "put" => {
+                            if vals.len() != 2 {
+                                return Err(rc_err(3001, "AssociativeArray.put(): expected 2 arguments"));
+                            }
+                            let key = super::value::assoc_key(&vals[0])?;
+                            let mut b = a.borrow_mut();
+                            b.keys.insert(key.clone(), vals[0].clone());
+                            b.map.insert(key, vals[1].clone());
+                            Ok(Value::Void)
+                        }
+                        "get" => {
+                            if vals.len() != 1 {
+                                return Err(rc_err(3001, "AssociativeArray.get(): expected 1 argument"));
+                            }
+                            let key = super::value::assoc_key(&vals[0])?;
+                            let b = a.borrow();
+                            Ok(b.map.get(&key).cloned().unwrap_or_else(|| b.notfound.clone()))
+                        }
+                        "N" => Ok(Value::scalar(a.borrow().map.len() as f64)),
+                        "exists" => {
+                            if vals.len() != 1 {
+                                return Err(rc_err(3001, "AssociativeArray.exists(): expected 1 argument"));
+                            }
+                            let key = super::value::assoc_key(&vals[0])?;
+                            Ok(Value::bool(a.borrow().map.contains_key(&key)))
+                        }
+                        "remove" => {
+                            if vals.len() != 1 {
+                                return Err(rc_err(3001, "AssociativeArray.remove(): expected 1 argument"));
+                            }
+                            let key = super::value::assoc_key(&vals[0])?;
+                            let mut b = a.borrow_mut();
+                            b.map.remove(&key);
+                            b.keys.remove(&key);
+                            Ok(Value::Void)
+                        }
+                        "clear" | "reinit" => {
+                            let mut b = a.borrow_mut();
+                            b.map.clear();
+                            b.keys.clear();
+                            Ok(Value::Void)
+                        }
+                        "notfound" => {
+                            if vals.is_empty() {
+                                Ok(a.borrow().notfound.clone())
+                            } else {
+                                a.borrow_mut().notfound = vals[0].clone();
+                                Ok(Value::Void)
+                            }
+                        }
+                        "keys" => self.call_builtin("asarray_keys", vec![Value::Assoc(a)], h),
+                        _ => Err(rc_err(3499, format!("AssociativeArray.{name}(): method not found"))),
+                    };
+                }
                 let Value::Obj(obj) = ov else {
                     return Err(rc_err(3250, format!("{name}(): not a class instance")));
                 };
@@ -971,7 +1130,9 @@ impl Mata {
                 }
                 return Ok(Value::Void);
             }
-            "fopen" | "fclose" | "fget" | "fput" | "fseek" | "regexm" | "regexs" | "regexr" => {
+            "fopen" | "fclose" | "fget" | "fput" | "fseek" | "regexm" | "regexs" | "regexr"
+            | "tokeninit" | "tokenset" | "tokenget" | "tokenrest" | "tokengetall" | "tokenpchars" | "tokenwchars"
+            | "findexternal" | "crexternal" | "rmexternal" => {
                 let vals = self.eval_args(args, f, h)?;
                 return self.call_stateful_builtin(name, vals, h);
             }
@@ -992,7 +1153,7 @@ impl Mata {
             return self.call_with_args(&def, args, None, f, h);
         }
         // class constructor
-        if self.classes.contains_key(name) {
+        if name == "AssociativeArray" || self.classes.contains_key(name) {
             return self.instantiate(name, h);
         }
         let vals = self.eval_args(args, f, h)?;
@@ -1212,6 +1373,110 @@ impl Mata {
                 let rep = v.get(2).ok_or_else(|| rc_err(3001, "regexr(): missing replacement"))?.text()?;
                 let re = regex::Regex::new(&pat).map_err(|e| rc_err(198, format!("regexr(): {e}")))?;
                 Ok(Value::string(re.replace(&s, rep.as_str()).into_owned()))
+            }
+            "tokeninit" => {
+                let mut st = TokenState::new();
+                if let Some(wc) = v.first() {
+                    if let Ok(m) = wc.smat() {
+                        // In Stata [M-5] tokeninit(), explicit "" disables whitespace splitting.
+                        st.wchars = m.d.iter().filter(|s| !s.is_empty()).cloned().collect();
+                    }
+                }
+                if let Some(pc) = v.get(1) {
+                    if let Ok(m) = pc.smat() {
+                        st.pchars = m.d.iter().filter(|s| !s.is_empty()).cloned().collect();
+                    }
+                }
+                if let Some(qc) = v.get(2) {
+                    if let Ok(m) = qc.smat() {
+                        st.qchars = m
+                            .d
+                            .iter()
+                            .filter(|s| !s.is_empty())
+                            .map(|s| {
+                                let mut it = s.split_whitespace();
+                                let o = it.next().unwrap_or("").to_string();
+                                let c = it.next().unwrap_or(&o).to_string();
+                                (o, c)
+                            })
+                            .collect();
+                    }
+                }
+                let id = self.next_th + 1;
+                self.next_th = id;
+                self.tokenizers.insert(id, st);
+                Ok(Value::scalar(id as f64))
+            }
+            "tokenset" => {
+                let id = v.first().ok_or_else(|| rc_err(3001, "tokenset(): missing handle"))?.num()? as i64;
+                let s = v.get(1).ok_or_else(|| rc_err(3001, "tokenset(): missing string"))?.text()?;
+                let st = self.tokenizers.get_mut(&id).ok_or_else(|| rc_err(3300, "tokenset(): invalid handle"))?;
+                st.input = s;
+                st.pos = 0;
+                Ok(Value::Void)
+            }
+            "tokenget" => {
+                let id = v.first().ok_or_else(|| rc_err(3001, "tokenget(): missing handle"))?.num()? as i64;
+                let st = self.tokenizers.get_mut(&id).ok_or_else(|| rc_err(3300, "tokenget(): invalid handle"))?;
+                Ok(Value::string(st.next_token()))
+            }
+            "tokenrest" => {
+                let id = v.first().ok_or_else(|| rc_err(3001, "tokenrest(): missing handle"))?.num()? as i64;
+                let st = self.tokenizers.get(&id).ok_or_else(|| rc_err(3300, "tokenrest(): invalid handle"))?;
+                Ok(Value::string(st.rest()))
+            }
+            "tokengetall" => {
+                let id = v.first().ok_or_else(|| rc_err(3001, "tokengetall(): missing handle"))?.num()? as i64;
+                let st = self.tokenizers.get_mut(&id).ok_or_else(|| rc_err(3300, "tokengetall(): invalid handle"))?;
+                let mut toks = Vec::new();
+                loop {
+                    let t = st.next_token();
+                    if t.is_empty() {
+                        break;
+                    }
+                    toks.push(t);
+                }
+                Ok(Value::Str(SMat::row(toks)))
+            }
+            "tokenpchars" => {
+                let id = v.first().ok_or_else(|| rc_err(3001, "tokenpchars(): missing handle"))?.num()? as i64;
+                let st = self.tokenizers.get_mut(&id).ok_or_else(|| rc_err(3300, "tokenpchars(): invalid handle"))?;
+                if let Some(val) = v.get(1) {
+                    st.pchars = val.smat()?.d.iter().filter(|s| !s.is_empty()).cloned().collect();
+                    Ok(Value::Void)
+                } else {
+                    Ok(Value::Str(SMat::row(st.pchars.clone())))
+                }
+            }
+            "tokenwchars" => {
+                let id = v.first().ok_or_else(|| rc_err(3001, "tokenwchars(): missing handle"))?.num()? as i64;
+                let st = self.tokenizers.get_mut(&id).ok_or_else(|| rc_err(3300, "tokenwchars(): invalid handle"))?;
+                if let Some(val) = v.get(1) {
+                    st.wchars = val.smat()?.d.iter().filter(|s| !s.is_empty()).cloned().collect();
+                    Ok(Value::Void)
+                } else {
+                    Ok(Value::Str(SMat::row(st.wchars.clone())))
+                }
+            }
+            "findexternal" => {
+                let n = v.first().ok_or_else(|| rc_err(3001, "findexternal(): missing name"))?.text()?;
+                Ok(match self.globals.get(&n) {
+                    Some(slot) => Value::Ptr(Some(Rc::clone(slot))),
+                    None => Value::Ptr(None),
+                })
+            }
+            "crexternal" => {
+                let n = v.first().ok_or_else(|| rc_err(3001, "crexternal(): missing name"))?.text()?;
+                let slot = self
+                    .globals
+                    .entry(n)
+                    .or_insert_with(|| Rc::new(RefCell::new(Value::Real(Mat::empty()))));
+                Ok(Value::Ptr(Some(Rc::clone(slot))))
+            }
+            "rmexternal" => {
+                let n = v.first().ok_or_else(|| rc_err(3001, "rmexternal(): missing name"))?.text()?;
+                self.globals.remove(&n);
+                Ok(Value::Void)
             }
             _ => unreachable!(),
         }

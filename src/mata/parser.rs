@@ -77,8 +77,8 @@ pub enum Expr {
     Deref(Box<Expr>),
     /// `(*expr)(args)` indirect call through a pointer
     IndCall(Box<Expr>, Vec<Sub>),
-    /// x++ / x-- (post), and ++x / --x
-    IncDec(Box<Expr>, f64),
+    /// x++ / x-- (is_post = true), and ++x / --x (is_post = false)
+    IncDec(Box<Expr>, f64, bool),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -809,7 +809,7 @@ impl Parser {
                 let d = if self.is_op("++") { 1.0 } else { -1.0 };
                 self.pos += 1;
                 let e = self.parse_unary()?;
-                Ok(Expr::IncDec(Box::new(e), d))
+                Ok(Expr::IncDec(Box::new(e), d, false))
             }
             Tok::Op("*") => {
                 self.pos += 1;
@@ -949,8 +949,7 @@ impl Parser {
                 Tok::Op("++") | Tok::Op("--") if matches!(e, Expr::Var(_) | Expr::Member(..) | Expr::Index(..)) => {
                     let d = if self.is_op("++") { 1.0 } else { -1.0 };
                     self.pos += 1;
-                    // post-increment value semantics are not needed; treat as in-place update
-                    e = Expr::IncDec(Box::new(e), d);
+                    e = Expr::IncDec(Box::new(e), d, true);
                 }
                 _ => break,
             }

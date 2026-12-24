@@ -39,6 +39,32 @@ pub(super) fn normalize_and_canonicalize(path: &Path) -> Result<PathBuf, String>
     Ok(resolved)
 }
 
+fn brace_delta_mata(line: &str) -> i32 {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut depth = 0;
+    let mut in_str = false;
+    while i < bytes.len() {
+        if !in_str && bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            break;
+        }
+        if bytes[i] == b'"' {
+            in_str = !in_str;
+            i += 1;
+            continue;
+        }
+        if !in_str {
+            if bytes[i] == b'{' {
+                depth += 1;
+            } else if bytes[i] == b'}' {
+                depth -= 1;
+            }
+        }
+        i += 1;
+    }
+    depth
+}
+
 pub(super) fn parse_statements(
     lines: &[String],
     index: &mut usize,
@@ -107,6 +133,48 @@ pub(super) fn parse_statements(
             }
             statements.push(Stmt::MataBlock(mata_lines));
             continue;
+        }
+        // Colon-less `mata <func_header> { ... }` (used inside Stata loops, terminated by `}` instead of `end`).
+        if let Some(header) = line
+            .get(..5)
+            .filter(|h| h.eq_ignore_ascii_case("mata "))
+            .map(|_| line[5..].trim())
+        {
+            let first_word = header.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+            let is_mata_cmd = matches!(
+                first_word.as_str(),
+                "set" | "drop" | "clear" | "describe" | "which" | "memory" | "mlib" | "mosave" | "rename" | "save" | "use" | "matuse" | "matsave"
+            );
+            let next_nonempty = lines.get(*index + 1..).and_then(|rest| {
+                rest.iter().find(|l| !l.trim().is_empty()).map(|l| l.trim())
+            });
+            let header_has_open_brace = brace_delta_mata(header) > 0;
+            let next_opens_brace = header.contains('(')
+                && !header.contains('{')
+                && next_nonempty.is_some_and(|l| l.starts_with('{'));
+            if !is_mata_cmd && (header_has_open_brace || next_opens_brace) {
+                let mut mata_lines = vec![header.to_string()];
+                let mut bdepth = brace_delta_mata(header);
+                let mut saw_open = bdepth > 0;
+                *index += 1;
+                while *index < lines.len() {
+                    let current = lines[*index].trim();
+                    *index += 1;
+                    if !current.is_empty() {
+                        let d = brace_delta_mata(current);
+                        if d > 0 {
+                            saw_open = true;
+                        }
+                        bdepth += d;
+                        mata_lines.push(current.to_string());
+                        if saw_open && bdepth <= 0 {
+                            break;
+                        }
+                    }
+                }
+                statements.push(Stmt::MataBlock(mata_lines));
+                continue;
+            }
         }
         let lower_line = line.to_ascii_lowercase();
         if lower_line == "input" || lower_line.starts_with("input ") {

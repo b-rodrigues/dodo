@@ -803,7 +803,7 @@ impl Mata {
         if name.starts_with("moptimize") {
             return self.moptimize_dispatch(name, vals, h);
         }
-        if name.starts_with("st_") || name.starts_with("_st_") || name == "stata" || name == "_stata" {
+        if name.starts_with("st_") || name.starts_with("_st_") || name == "stata" || name == "_stata" || name == "findfile" {
             return super::stata_if::call(self, name, vals, h);
         }
         let v = &vals;
@@ -907,17 +907,24 @@ impl Mata {
                 }
                 Ok(Value::Real(Mat::col(out)))
             }
-            "runningsum" => {
+            "runningsum" | "quadrunningsum" => {
+                nargs(name, v, 1, 2)?;
                 let m = real(name, v, 0)?;
+                let prop_miss = if v.len() >= 2 { num(name, v, 1)? != 0.0 } else { false };
                 let mut out = m.clone();
                 for j in 0..m.c {
                     let mut s = 0.0;
+                    let mut hit_miss = false;
                     for i in 0..m.r {
                         let x = m.at(i, j);
-                        if !is_miss(x) {
+                        if is_miss(x) {
+                            if prop_miss {
+                                hit_miss = true;
+                            }
+                        } else if !hit_miss {
                             s += x;
                         }
-                        out.set(i, j, s);
+                        out.set(i, j, if hit_miss { MISSING } else { s });
                     }
                 }
                 Ok(Value::Real(out))
@@ -1049,11 +1056,23 @@ impl Mata {
                 nargs(name, v, 2, 3)?;
                 let x = real(name, v, 0)?;
                 let (w, info) = if v.len() == 3 { (Some(real(name, v, 1)?), real(name, v, 2)?) } else { (None, real(name, v, 1)?) };
+                if let Some(wm) = w {
+                    if wm.d.len() != 1 && wm.d.len() != x.r {
+                        return Err(rc_err(3200, "panelsum(): weights not conformable"));
+                    }
+                }
+                if info.r > 0 && info.c < 2 {
+                    return Err(rc_err(3200, "panelsum(): info matrix must have 2 columns"));
+                }
                 let mut out = Mat::filled(info.r, x.c, 0.0);
                 for p in 0..info.r {
-                    let (a, b) = (info.at(p, 0) as usize - 1, info.at(p, 1) as usize - 1);
+                    let a = (info.at(p, 0) as usize).saturating_sub(1);
+                    let b = (info.at(p, 1) as usize).saturating_sub(1).min(x.r.saturating_sub(1));
+                    if x.r == 0 || a > b {
+                        continue;
+                    }
                     for i in a..=b {
-                        let wi = w.map(|w| w.d[i]).unwrap_or(1.0);
+                        let wi = w.map(|w| if w.d.len() == 1 { w.d[0] } else { w.d[i] }).unwrap_or(1.0);
                         for j in 0..x.c {
                             let xv = x.at(i, j);
                             if !is_miss(xv) {
@@ -1079,8 +1098,8 @@ impl Mata {
                 let m = real(name, v, 0)?;
                 Ok(Value::scalar(sum_nm(&m.d)))
             }
-            "colsum" => Ok(Value::Real(colwise(real(name, v, 0)?, |c| sum_nm(&c)))),
-            "rowsum" => Ok(Value::Real(rowwise(real(name, v, 0)?, sum_nm))),
+            "colsum" | "quadcolsum" => Ok(Value::Real(colwise(real(name, v, 0)?, |c| sum_nm(&c)))),
+            "rowsum" | "quadrowsum" => Ok(Value::Real(rowwise(real(name, v, 0)?, sum_nm))),
             "min" => Ok(Value::scalar(min_nm(&real(name, v, 0)?.d))),
             "max" => Ok(Value::scalar(max_nm(&real(name, v, 0)?.d))),
             "colmin" => Ok(Value::Real(colwise(real(name, v, 0)?, |c| min_nm(&c)))),
@@ -1197,6 +1216,40 @@ impl Mata {
                 Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
             }
             // ---------------------------------------------------------- math
+            "reldif" => {
+                nargs(name, v, 2, 2)?;
+                Ok(Value::Real(ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |a, b| {
+                    if a == b || (is_miss(a) && is_miss(b) && a.to_bits() == b.to_bits()) {
+                        0.0
+                    } else if is_miss(a) || is_miss(b) {
+                        MISSING
+                    } else {
+                        (a - b).abs() / (b.abs() + 1.0)
+                    }
+                })?))
+            }
+            "mreldif" => {
+                nargs(name, v, 2, 2)?;
+                let a = real(name, v, 0)?;
+                let b = real(name, v, 1)?;
+                if a.r != b.r || a.c != b.c {
+                    return Err(rc_err(3200, "mreldif(): conformability error"));
+                }
+                let mut mx = 0.0_f64;
+                for (&x, &y) in a.d.iter().zip(&b.d) {
+                    let d = if x == y || (is_miss(x) && is_miss(y) && x.to_bits() == y.to_bits()) {
+                        0.0
+                    } else if is_miss(x) || is_miss(y) {
+                        return Ok(Value::scalar(MISSING));
+                    } else {
+                        (x - y).abs() / (y.abs() + 1.0)
+                    };
+                    if d > mx {
+                        mx = d;
+                    }
+                }
+                Ok(Value::scalar(mx))
+            }
             "abs" => match &v[0] {
                 Value::Complex(m) => Ok(Value::Real(Mat {
                     r: m.r,
@@ -1272,6 +1325,19 @@ impl Mata {
             "sign" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
                 if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }
             }))),
+            "sin" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::sin))),
+            "cos" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::cos))),
+            "tan" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::tan))),
+            "asin" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| if !(-1.0..=1.0).contains(&x) { MISSING } else { x.asin() }))),
+            "acos" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| if !(-1.0..=1.0).contains(&x) { MISSING } else { x.acos() }))),
+            "atan" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::atan))),
+            "atan2" => {
+                // Stata/Mata [M-5] atan2(x, y) reverses the C/Rust argument order!
+                nargs(name, v, 2, 2)?;
+                Ok(Value::Real(ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |x, y| {
+                    if is_miss(x) || is_miss(y) { MISSING } else { y.atan2(x) }
+                })?))
+            }
             "floor" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::floor))),
             "ceil" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::ceil))),
             "round" => {
@@ -1292,7 +1358,185 @@ impl Mata {
                     })?))
                 }
             }
+            "inbase" => {
+                nargs(name, v, 2, 4)?;
+                let base = num(name, v, 0)?.trunc() as u32;
+                let x = real(name, v, 1)?;
+                let digs = if v.len() >= 3 && !is_miss(num(name, v, 2)?) {
+                    num(name, v, 2)?.max(0.0) as usize
+                } else {
+                    0
+                };
+                let upper = if v.len() >= 4 { num(name, v, 3)? != 0.0 } else { false };
+                if !(2..=62).contains(&base) {
+                    return Err(rc_err(3300, "inbase(): base must be in 2..62"));
+                }
+                let digits: &[u8] = if upper {
+                    b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+                } else {
+                    b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                };
+                let mut d = Vec::with_capacity(x.d.len());
+                for &val in &x.d {
+                    if is_miss(val) || val < 0.0 {
+                        d.push(String::new());
+                        continue;
+                    }
+                    let mut n = val.trunc() as u64;
+                    let mut s = String::new();
+                    if n == 0 {
+                        s.push('0');
+                    } else {
+                        while n > 0 {
+                            s.push(digits[(n % base as u64) as usize] as char);
+                            n /= base as u64;
+                        }
+                        s = s.chars().rev().collect();
+                    }
+                    if digs > 0 && s.len() < digs {
+                        let pad = digs - s.len();
+                        s = format!("{}{s}", "0".repeat(pad));
+                    }
+                    d.push(s);
+                }
+                Ok(Value::Str(SMat { r: x.r, c: x.c, d }))
+            }
+            "frombase" => {
+                nargs(name, v, 2, 2)?;
+                let base = num(name, v, 0)?.trunc() as u32;
+                let m = v[1].smat()?;
+                if !(2..=62).contains(&base) {
+                    return Err(rc_err(3300, "frombase(): base must be in 2..62"));
+                }
+                let mut d = Vec::with_capacity(m.d.len());
+                for s in &m.d {
+                    let s = s.trim();
+                    if s.is_empty() {
+                        d.push(MISSING);
+                        continue;
+                    }
+                    let mut val: f64 = 0.0;
+                    let mut ok = true;
+                    for ch in s.chars() {
+                        let dig = match ch {
+                            '0'..='9' => (ch as u32) - ('0' as u32),
+                            'a'..='z' => (ch as u32) - ('a' as u32) + 10,
+                            'A'..='Z' => {
+                                if base <= 36 {
+                                    (ch as u32) - ('A' as u32) + 10
+                                } else {
+                                    (ch as u32) - ('A' as u32) + 36
+                                }
+                            }
+                            _ => {
+                                ok = false;
+                                break;
+                            }
+                        };
+                        if dig >= base {
+                            ok = false;
+                            break;
+                        }
+                        val = val * base as f64 + dig as f64;
+                    }
+                    d.push(if ok { val } else { MISSING });
+                }
+                Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
+            }
             "int" | "trunc" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::trunc))),
+            "comb" => {
+                nargs(name, v, 2, 2)?;
+                Ok(Value::Real(ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |n, k| {
+                    if is_miss(n) || is_miss(k) || n < 0.0 || n.fract() != 0.0 || k.fract() != 0.0 {
+                        MISSING
+                    } else if k < 0.0 || k > n {
+                        0.0
+                    } else {
+                        let kk = k.min(n - k);
+                        if kk <= 50.0 {
+                            let mut res = 1.0_f64;
+                            let m = kk as usize;
+                            for i in 1..=m {
+                                res = res * (n - (m - i) as f64) / i as f64;
+                            }
+                            res.round()
+                        } else {
+                            let lg = crate::regression::ln_gamma;
+                            (lg(n + 1.0) - lg(k + 1.0) - lg(n - k + 1.0)).exp().round()
+                        }
+                    }
+                })?))
+            }
+            "lngamma" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
+                if x <= 0.0 { MISSING } else { crate::regression::ln_gamma(x) }
+            }))),
+            "lnfactorial" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
+                if x < 0.0 || x.fract() != 0.0 { MISSING } else { crate::regression::ln_gamma(x + 1.0) }
+            }))),
+            "ibeta" => {
+                nargs(name, v, 3, 3)?;
+                let a = real(name, v, 0)?;
+                let b = real(name, v, 1)?;
+                let x = real(name, v, 2)?;
+                let ab = ops::broadcast(a, b, |ai, bi| {
+                    if is_miss(ai) || is_miss(bi) { MISSING } else { ai }
+                })?;
+                let shape = ops::broadcast(&ab, x, |_, _| 0.0)?;
+                let (r, c) = (shape.r, shape.c);
+                let pick = |m: &Mat, i: usize, j: usize| m.at(if m.r == 1 { 0 } else { i }, if m.c == 1 { 0 } else { j });
+                let mut d = Vec::with_capacity(r * c);
+                for i in 0..r {
+                    for j in 0..c {
+                        let ai = pick(a, i, j);
+                        let bi = pick(b, i, j);
+                        let xi = pick(x, i, j);
+                        if is_miss(ai) || is_miss(bi) || is_miss(xi) || ai <= 0.0 || bi <= 0.0 {
+                            d.push(MISSING);
+                        } else if xi <= 0.0 {
+                            d.push(0.0);
+                        } else if xi >= 1.0 {
+                            d.push(1.0);
+                        } else {
+                            d.push(fix(crate::regression::reg_incomplete_beta(xi, ai, bi)));
+                        }
+                    }
+                }
+                Ok(Value::Real(Mat { r, c, d }))
+            }
+            "betaden" => {
+                nargs(name, v, 3, 3)?;
+                let a = real(name, v, 0)?;
+                let b = real(name, v, 1)?;
+                let x = real(name, v, 2)?;
+                let ab = ops::broadcast(a, b, |ai, bi| {
+                    if is_miss(ai) || is_miss(bi) { MISSING } else { ai }
+                })?;
+                let shape = ops::broadcast(&ab, x, |_, _| 0.0)?;
+                let (r, c) = (shape.r, shape.c);
+                let pick = |m: &Mat, i: usize, j: usize| m.at(if m.r == 1 { 0 } else { i }, if m.c == 1 { 0 } else { j });
+                let lg = crate::regression::ln_gamma;
+                let mut d = Vec::with_capacity(r * c);
+                for i in 0..r {
+                    for j in 0..c {
+                        let ai = pick(a, i, j);
+                        let bi = pick(b, i, j);
+                        let xi = pick(x, i, j);
+                        if is_miss(ai) || is_miss(bi) || is_miss(xi) || ai <= 0.0 || bi <= 0.0 {
+                            d.push(MISSING);
+                        } else if !(0.0..=1.0).contains(&xi) {
+                            d.push(0.0);
+                        } else if xi == 0.0 {
+                            d.push(if ai == 1.0 { bi } else if ai > 1.0 { 0.0 } else { MISSING });
+                        } else if xi == 1.0 {
+                            d.push(if bi == 1.0 { ai } else if bi > 1.0 { 0.0 } else { MISSING });
+                        } else {
+                            let val = (lg(ai + bi) - lg(ai) - lg(bi) + (ai - 1.0) * xi.ln() + (bi - 1.0) * (1.0 - xi).ln()).exp();
+                            d.push(fix(val));
+                        }
+                    }
+                }
+                Ok(Value::Real(Mat { r, c, d }))
+            }
             "mod" => {
                 nargs(name, v, 2, 2)?;
                 Ok(Value::Real(ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |a, b| {
@@ -1334,7 +1578,10 @@ impl Mata {
                 })?))
             }
             "pi" => Ok(Value::scalar(std::f64::consts::PI)),
-            "runiform" => {
+            "runiform" | "uniform" => {
+                if v.is_empty() {
+                    return Ok(Value::scalar(h.uniform()));
+                }
                 nargs(name, v, 2, 4)?;
                 let r = dim(name, num(name, v, 0)?)?;
                 let c = dim(name, num(name, v, 1)?)?;
@@ -1342,6 +1589,16 @@ impl Mata {
                 let b = if v.len() > 3 { num(name, v, 3)? } else { 1.0 };
                 let d: Vec<f64> = (0..r * c).map(|_| a + (b - a) * h.uniform()).collect();
                 Ok(Value::Real(Mat { r, c, d }))
+            }
+            "unorder" => {
+                nargs(name, v, 1, 1)?;
+                let n = dim(name, num(name, v, 0)?)?;
+                let mut d: Vec<f64> = (1..=n).map(|i| i as f64).collect();
+                for i in (1..n).rev() {
+                    let j = (h.uniform() * (i + 1) as f64).floor() as usize;
+                    d.swap(i, j.min(i));
+                }
+                Ok(Value::Real(Mat::col(d)))
             }
             "rnormal" => {
                 nargs(name, v, 2, 4)?;
@@ -1397,13 +1654,35 @@ impl Mata {
             }
             "substr" => {
                 nargs(name, v, 3, 3)?;
-                let s = text(name, v, 0)?;
-                let start = num(name, v, 1)?;
-                let len = num(name, v, 2)?;
-                let chars: Vec<char> = s.chars().collect();
-                let st = (start.max(1.0) as usize).saturating_sub(1);
-                let ln = if is_miss(len) || len < 0.0 { chars.len() } else { len as usize };
-                Ok(Value::string(chars.iter().skip(st).take(ln).collect::<String>()))
+                let m = v[0].smat()?;
+                let st_m = real(name, v, 1)?;
+                let ln_m = real(name, v, 2)?;
+                let r = m.r.max(st_m.r).max(ln_m.r);
+                let c = m.c.max(st_m.c).max(ln_m.c);
+                let pick_s = |i: usize, j: usize| &m.d[(if m.r == 1 { 0 } else { i }) * m.c + if m.c == 1 { 0 } else { j }];
+                let pick_n = |x: &Mat, i: usize, j: usize| x.at(if x.r == 1 { 0 } else { i }, if x.c == 1 { 0 } else { j });
+                let ok_dim = |dr: usize, dc: usize| (dr == 1 || dr == r) && (dc == 1 || dc == c);
+                if !ok_dim(m.r, m.c) || !ok_dim(st_m.r, st_m.c) || !ok_dim(ln_m.r, ln_m.c) {
+                    return Err(rc_err(3200, "substr(): arguments not conformable"));
+                }
+                let mut d = Vec::with_capacity(r * c);
+                for i in 0..r {
+                    for j in 0..c {
+                        let s = pick_s(i, j);
+                        let start = pick_n(st_m, i, j);
+                        let len = pick_n(ln_m, i, j);
+                        let chars: Vec<char> = s.chars().collect();
+                        let st = if start < 0.0 {
+                            let from_end = (-start).trunc() as isize;
+                            (chars.len() as isize - from_end).max(0) as usize
+                        } else {
+                            (start.max(1.0) as usize).saturating_sub(1)
+                        };
+                        let ln = if is_miss(len) || len < 0.0 { chars.len() } else { len as usize };
+                        d.push(chars.iter().skip(st).take(ln).collect::<String>());
+                    }
+                }
+                Ok(Value::Str(SMat { r, c, d }))
             }
             "subinstr" | "usubinstr" => {
                 nargs(name, v, 3, 4)?;
@@ -1425,12 +1704,26 @@ impl Mata {
             }
             "strpos" => {
                 nargs(name, v, 2, 2)?;
-                let s = text(name, v, 0)?;
-                let t = text(name, v, 1)?;
-                Ok(Value::scalar(match s.find(&t) {
-                    Some(b) => (s[..b].chars().count() + 1) as f64,
-                    None => 0.0,
-                }))
+                let m = v[0].smat()?;
+                let tm = v[1].smat()?;
+                let r = m.r.max(tm.r);
+                let c = m.c.max(tm.c);
+                let ok_dim = |dr: usize, dc: usize| (dr == 1 || dr == r) && (dc == 1 || dc == c);
+                if !ok_dim(m.r, m.c) || !ok_dim(tm.r, tm.c) {
+                    return Err(rc_err(3200, "strpos(): arguments not conformable"));
+                }
+                let mut d = Vec::with_capacity(r * c);
+                for i in 0..r {
+                    for j in 0..c {
+                        let s = &m.d[(if m.r == 1 { 0 } else { i }) * m.c + if m.c == 1 { 0 } else { j }];
+                        let t = &tm.d[(if tm.r == 1 { 0 } else { i }) * tm.c + if tm.c == 1 { 0 } else { j }];
+                        d.push(match s.find(t.as_str()) {
+                            Some(b) => (s[..b].chars().count() + 1) as f64,
+                            None => 0.0,
+                        });
+                    }
+                }
+                Ok(Value::Real(Mat { r, c, d }))
             }
             "strtoreal" => {
                 let m = v[0].smat()?;
@@ -1524,6 +1817,12 @@ impl Mata {
                 }
                 Ok(Value::Void)
             }
+            "stataversion" => Ok(Value::scalar(1900.0)),
+            "hasmissing" => {
+                nargs(name, v, 1, 1)?;
+                let m = real(name, v, 0)?;
+                Ok(Value::bool(m.d.iter().any(|&x| is_miss(x))))
+            }
             "any" => {
                 let m = real(name, v, 0)?;
                 Ok(Value::bool(m.d.iter().any(|&x| x != 0.0)))
@@ -1553,6 +1852,16 @@ impl Mata {
                 nargs(name, v, 1, 1)?;
                 Ok(Value::string(v[0].type_name()))
             }
+            "classname" => {
+                nargs(name, v, 1, 1)?;
+                let cname = match &v[0] {
+                    Value::Obj(o) => o.borrow().class.clone(),
+                    Value::Assoc(_) => "AssociativeArray".to_string(),
+                    _ => String::new(),
+                };
+                Ok(Value::string(cname))
+            }
+            "setbreakintr" => Ok(Value::scalar(0.0)),
             "missingof" => {
                 nargs(name, v, 1, 1)?;
                 match &v[0] {
@@ -1719,6 +2028,8 @@ impl Mata {
                 Ok(Value::Void)
             }
             "isreal" => Ok(Value::bool(matches!(v[0], Value::Real(_)))),
+            "iscomplex" => Ok(Value::bool(matches!(v[0], Value::Complex(_)))),
+            "ispointer" => Ok(Value::bool(matches!(v[0], Value::Ptr(_) | Value::Func(_) | Value::PMat(_)))),
             "isstring" => Ok(Value::bool(matches!(v[0], Value::Str(_)))),
             "exit" | "_exit" => {
                 let rc = if v.is_empty() { 0 } else { num(name, v, 0)? as i32 };

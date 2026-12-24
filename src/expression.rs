@@ -820,6 +820,8 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "max_macrolen" => Ok(Cell::Number(165200.0)),
                 "epsdouble" => Ok(Cell::Number(f64::EPSILON)),
                 "epsfloat" => Ok(Cell::Number(f32::EPSILON as f64)),
+                "n" => Ok(Cell::Number(env.dataset.map_or(0, |d| d.row_count()) as f64)),
+                "k" => Ok(Cell::Number(env.dataset.map_or(0, |d| d.variables.len()) as f64)),
                 other => Err(format!("characteristic c({other}) is not supported")),
             }
         }

@@ -158,8 +158,33 @@ impl<'a> crate::mata::Host for MataHost<'a> {
         self.interp.temp_files.push(path);
         s
     }
+    fn temp_name(&mut self) -> String {
+        self.interp.temp_counter += 1;
+        format!("__{:06}", self.interp.temp_counter)
+    }
     fn resolve_path(&self, raw: &str) -> Result<std::path::PathBuf, String> {
         self.interp.resolve_path(raw)
+    }
+    fn find_file(&self, name: &str) -> Option<String> {
+        if let Ok(p) = self.interp.resolve_path(name) {
+            if p.is_file() {
+                return Some(p.display().to_string());
+            }
+        }
+        let first = name.chars().next().map(|c| c.to_ascii_lowercase().to_string());
+        for dir in &self.interp.options.adopath {
+            let c1 = dir.join(name);
+            if c1.is_file() {
+                return Some(c1.display().to_string());
+            }
+            if let Some(ref f) = first {
+                let c2 = dir.join(f).join(name);
+                if c2.is_file() {
+                    return Some(c2.display().to_string());
+                }
+            }
+        }
+        None
     }
     fn run_stata(&mut self, cmd: &str) -> Result<(), String> {
         self.interp.exec_snippet(cmd).map(|_| ())

@@ -24,9 +24,11 @@ test_that("corpus: knearest-robertaue kd-tree tests match brute-force search", {
   kdir <- file.path(repo_root(), "corpus", "projects", "knearest-robertaue", "files")
   skip_if_not(dir.exists(kdir), "knearest-robertaue corpus project not present")
 
-  # test_median.do
+  # test_median.do: assert exact printed medians (2, 2, 1, 2)
   r_med <- run_dodo(file.path(kdir, "test_median.do"), workdir = kdir, quiet = FALSE)
   expect_identical(r_med$status, 0L, info = r_med$output)
+  med_vals <- as.numeric(trimws(grep("^\\s*\\d+\\s*$", r_med$lines, value = TRUE)))
+  expect_equal(med_vals, c(2, 2, 1, 2))
 
   # test_find_nn.do: recursive struct/pointer kd-tree matches brute force
   r_nn <- run_dodo(file.path(kdir, "test_find_nn.do"), workdir = kdir, quiet = FALSE)
@@ -422,4 +424,355 @@ test_that("mata: matches printed Stata outputs from Schmidheiny 'Coding with Mat
   expect_equal(line_val("EVEC"), "0 1 0 0 0")
   expect_equal(as.numeric(strsplit(line_val("CHOLSOLVE"), " ")[[1]]), c(-0.125, 0.75), tolerance = 1e-9)
   expect_equal(as.numeric(strsplit(line_val("LUSOLVE"), " ")[[1]]), c(-0.125, 0.75), tolerance = 1e-9)
+})
+
+test_that("corpus: ftools fcollapse_functions.mata aggregates & scalar-weight panelsum()", {
+  src_dir <- file.path(repo_root(), "corpus", "projects", "ftools-sergiocorreia", "files", "src")
+  skip_if_not(dir.exists(src_dir), "ftools-sergiocorreia corpus project not present")
+
+  tf <- tempfile(fileext = ".do")
+  wd <- tempfile("dodo-ftools-agg-")
+  dir.create(wd)
+  on.exit({ unlink(tf); unlink(wd, recursive = TRUE) }, add = TRUE)
+
+  writeLines(c(
+    sprintf('include "%s"', file.path(src_dir, "ftools_type_aliases.mata")),
+    sprintf('include "%s"', file.path(src_dir, "ftools_common.mata")),
+    sprintf('include "%s"', file.path(src_dir, "ftools_main.mata")),
+    'loc is_vector 1',
+    sprintf('include "%s"', file.path(src_dir, "ftools_hash1.mata")),
+    'loc is_vector 0',
+    sprintf('include "%s"', file.path(src_dir, "ftools_hash1.mata")),
+    sprintf('include "%s"', file.path(src_dir, "fcollapse_functions.mata")),
+    'clear',
+    'set obs 8',
+    'gen g = cond(_n <= 3, 1, cond(_n <= 6, 2, 3))',
+    'gen x = _n * 10',
+    'replace x = . if _n == 2',
+    'mata:',
+    'F = factor("g", ., 0, "hash1")',
+    'F.panelsetup()',
+    'x = F.sort(st_data(., "x"))',
+    'printf("CNT=%s\\n", invtokens(strofreal(aggregate_count(F, x, J(0,1,.), "")\')))',
+    'printf("SUM=%s\\n", invtokens(strofreal(aggregate_sum(F, x, J(0,1,.), "")\')))',
+    'printf("MEAN=%s\\n", invtokens(strofreal(aggregate_mean(F, x, J(0,1,.), "")\')))',
+    'printf("MIN=%s\\n", invtokens(strofreal(aggregate_min(F, x, J(0,1,.), "")\')))',
+    'printf("MAX=%s\\n", invtokens(strofreal(aggregate_max(F, x, J(0,1,.), "")\')))',
+    'printf("FIRST=%s\\n", invtokens(strofreal(aggregate_first(F, x, J(0,1,.), "")\')))',
+    'printf("LAST=%s\\n", invtokens(strofreal(aggregate_last(F, x, J(0,1,.), "")\')))',
+    'printf("FIRSTNM=%s\\n", invtokens(strofreal(aggregate_firstnm(F, x, J(0,1,.), "")\')))',
+    'printf("LASTNM=%s\\n", invtokens(strofreal(aggregate_lastnm(F, x, J(0,1,.), "")\')))',
+    'sd = aggregate_sd(F, x, J(0,1,.), "")',
+    'printf("SD=%.8f %.8f %.8f\\n", sd[1], sd[2], sd[3])',
+    '// regression test: panelsum() with scalar weight (previously panicked on w.d[i])',
+    'ps_s = panelsum(x, 2, F.info)',
+    'ps_w = panelsum(x, J(rows(x), 1, 2), F.info)',
+    'printf("PS_SCALAR=%s\\n", invtokens(strofreal(ps_s\')))',
+    'printf("PS_VEC=%s\\n", invtokens(strofreal(ps_w\')))',
+    'end'
+  ), tf)
+
+  res <- run_dodo(tf, workdir = wd, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+
+  line_val <- function(key) {
+    ln <- grep(sprintf("^%s=", key), res$lines, value = TRUE)[1]
+    sub(sprintf("^%s=", key), "", ln)
+  }
+  expect_equal(line_val("CNT"), "2 3 2")
+  expect_equal(line_val("SUM"), "40 150 150")
+  expect_equal(line_val("MEAN"), "20 50 75")
+  expect_equal(line_val("MIN"), "10 40 70")
+  expect_equal(line_val("MAX"), "30 60 80")
+  expect_equal(line_val("FIRST"), "10 40 70")
+  expect_equal(line_val("LAST"), "30 60 80")
+  expect_equal(line_val("FIRSTNM"), "10 40 70")
+  expect_equal(line_val("LASTNM"), "30 60 80")
+  expect_equal(
+    as.numeric(strsplit(line_val("SD"), " ")[[1]]),
+    c(sd(c(10, 30)), sd(c(40, 50, 60)), sd(c(70, 80))),
+    tolerance = 1e-7
+  )
+  expect_equal(line_val("PS_SCALAR"), "80 300 300")
+  expect_equal(line_val("PS_VEC"), "80 300 300")
+})
+
+test_that("corpus: moremata extended numerical verification (stats, calculus, regression, FFT density)", {
+  src_dir <- file.path(repo_root(), "corpus", "projects", "moremata-benjann", "files", "source")
+  skip_if_not(dir.exists(src_dir), "moremata-benjann corpus project not present")
+
+  needed <- c(
+    "mm_freq.mata", "mm_collapse.mata", "mm_expand.mata", "mm_group.mata",
+    "mm_nunique.mata", "mm_isconstant.mata", "mm_locate.mata", "mm_cut.mata",
+    "mm_rowdrop.mata", "mm_strexpand.mata", "mm_realofstr.mata",
+    "mm_colrunsum.mata", "_mm_colrunsum10.mata", "mm_colvar.mata",
+    "mm_variance0.mata", "mm_mse.mata", "mm_nobs.mata", "mm_iqrange.mata",
+    "mm_hdq.mata", "mm_hl.mata", "mm_ecdf.mata", "mm_relrank.mata",
+    "mm_ranks.mata", "mm_ipolate.mata", "mm_integrate.mata", "mm_nrroot.mata",
+    "mm_finvert.mata", "mm_cauchy.mata", "mm_quantile.mata", "mm_median.mata",
+    "mm_panels.mata", "mm_which.mata", "mm_posof.mata", "mm_diff.mata",
+    "mm_clip.mata", "mm_seq.mata", "mm_cond.mata", "mm_callf.mata",
+    "mm_root.mata", "mm_unorder2.mata", "mm_jumble2.mata", "mm_kern.mata",
+    "mm_linbin.mata", "mm_exactbin.mata", "mm_ddens.mata", "mm_ls.mata",
+    "mm_qr.mata", "mm_areg.mata", "mm_aqreg.mata", "mm_sort.mata",
+    "mm_polint.mata", "mm_benford.mata", "mm_sample.mata", "mm_srswr.mata",
+    "mm_srswor.mata", "mm_prod.mata"
+  )
+  tf <- tempfile(fileext = ".do")
+  wd <- tempfile("dodo-mm-ext-")
+  dir.create(wd)
+  on.exit({ unlink(tf); unlink(wd, recursive = TRUE) }, add = TRUE)
+
+  script <- c(
+    sprintf('run "%s"', file.path(src_dir, needed)),
+    "clear",
+    "set obs 20",
+    "gen x1 = _n",
+    "gen x2 = mod(_n * 7, 11)",
+    "gen g = ceil(_n / 5)",
+    "gen y = 2 + 3 * x1 - 0.5 * x2 + 0.1 * mod(_n, 3)",
+    "mata:",
+    "// utility / panel / missing propagation",
+    "x = (1 \\ 2 \\ 2 \\ 3 \\ 3 \\ 3)",
+    'printf("MM_FREQ=%s\\n", invtokens(strofreal(mm_freq(x)\')))',
+    'printf("MM_NUNIQUE=%g\\n", mm_nunique(x))',
+    'printf("MM_ISCONST=%g %g\\n", mm_isconstant((5\\5\\5)), mm_isconstant((5\\6\\5)))',
+    'printf("MM_COLRUNSUM=%s\\n", invtokens(strofreal(mm_colrunsum((1\\2\\3\\4))\')))',
+    'printf("MM_QCOLRUNSUM=%s\\n", invtokens(strofreal(mm_colrunsum((1\\.\\3\\4), 0, 1)\')))',
+    'printf("MM_COLRUNSUM_MIS=%s\\n", invtokens(strofreal(mm_colrunsum((1\\.\\3\\4), 1)\')))',
+    'printf("MM_COLVAR=%.8f %.8f\\n", mm_colvar((1,10\\2,20\\3,30\\4,40))[1], mm_colvar((1,10\\2,20\\3,30\\4,40))[2])',
+    'printf("MM_VAR0=%.10f\\n", mm_variance0((1\\2\\3\\4)))',
+    'printf("MM_GROUP=%s\\n", invtokens(strofreal(mm_group((10\\10\\20\\10\\30\\20))\')))',
+    'printf("MM_COLLAPSE=%s\\n", invtokens(strofreal(mm_collapse((10\\20\\30\\40\\50), 1, (1\\1\\2\\2\\2))\')))',
+    'printf("MM_CUT=%s\\n", invtokens(strofreal(mm_cut((1\\5\\10\\15), (0\\6\\12\\20))\')))',
+    'printf("MM_STREXP=%s\\n", mm_strexpand("ap", ("apple", "banana", "cherry")))',
+    'printf("MM_REALOFSTR=%g\\n", mm_realofstr("3.14159"))',
+    'printf("MM_MSE=%.10f\\n", mm_mse((1\\2\\3), (1\\2\\6), 1))',
+    'printf("MM_IQR=%g\\n", mm_iqrange((1\\2\\3\\4\\5\\6\\7\\8\\9)))',
+    'printf("MM_ECDF=%s\\n", invtokens(strofreal(mm_ecdf((1\\2\\2\\4))\')))',
+    'printf("MM_RELRANK=%s\\n", invtokens(strofreal(mm_relrank((1\\2\\3\\4), 1, (1\\2\\3\\4))\')))',
+    'printf("MM_RANKS=%s\\n", invtokens(strofreal(mm_ranks((10\\30\\20\\20))\')))',
+    'printf("MM_IPOLATE=%s\\n", invtokens(strofreal(mm_ipolate((0\\2\\4), (0\\20\\40), (1\\3))\')))',
+    'printf("MM_EXPAND=%s\\n", invtokens(strofreal(mm_expand((10\\20), (2\\3))\')))',
+    "rd = mm_rowdrop((1,2\\3,4\\5,6), 2)",
+    'printf("MM_ROWDROP=%g %g %g %g\\n", rd[1,1], rd[1,2], rd[2,1], rd[2,2])',
+    "// distributions, integration, root-finding, interpolation, kernels",
+    "real scalar f_sq(real scalar t) return(t:^2)",
+    "real scalar f_sq_d(real scalar t) return(2*t)",
+    "real scalar f_cb_fdf(real scalar t) return((t^2 - 2, 2*t))",
+    'printf("MM_CAUCHY=%.10f %.10f %.10f\\n", mm_cauchy(1, 0, 1), mm_cauchyden(0, 0, 1), mm_invcauchy(0.75, 0, 1))',
+    'printf("MM_INT_SR=%.10f\\n", mm_integrate_sr(&f_sq(), 0, 3, 100))',
+    'printf("MM_INT_38=%.10f\\n", mm_integrate_38(&f_sq(), 0, 3, 99))',
+    "xr = 1; rc_nr = mm_nrroot(xr, &f_cb_fdf(), 1e-12, 100)",
+    'printf("MM_NRROOT=%g %.12f\\n", rc_nr, xr)',
+    'printf("MM_FINVERT=%.12f %.12f\\n", mm_finvert(9, &f_sq(), 0, 10), mm_finvert(9, &f_sq(), &f_sq_d(), 1))',
+    'printf("MM_HL=%.10f\\n", mm_hl((1\\2\\4\\8)))',
+    "xa = (1\\1\\2\\4\\8\\16)",
+    'printf("MM_HDQ=%.10f %.10f %.10f\\n", mm_hdq(xa, 1, 0.25), mm_hdq(xa, 1, 0.5), mm_hdq(xa, 1, 0.75))',
+    'printf("MM_POLINT=%.10f %.10f\\n", mm_polint((0\\1\\2), (1\\3\\7), 1.5, 1), mm_polint((0\\1\\2), (1\\3\\9), 1.5, 2))',
+    'printf("MM_KERN=%.10f %.10f\\n", mm_kern_gaussian(0), mm_kern_epanechnikov(0))',
+    "bf = mm_benford(1::9, 1)",
+    'printf("MM_BENFORD=%.10f %.10f\\n", sum(bf), bf[1])',
+    "// sampling invariants (uniform())",
+    "sr = mm_srswor(5, 10); swr = mm_srswr(20, 5); p = mm_unorder2(10)",
+    'printf("MM_SAMP=%g %g %g %g %g %g %g\\n", rows(sr), mm_nunique(sr), (min(sr)>=1 & max(sr)<=10), rows(swr), (min(swr)>=1 & max(swr)<=5), rows(p), mm_nunique(p))',
+    "// range truncation & postfix vs prefix ++/-- regression",
+    'printf("SEQ64=%g %g\\n", rows(mm_seq(1, 64, 2)), max(mm_seq(1, 64, 2)))',
+    "k = 5; a_post = k--; a_pre = --k",
+    'printf("INCDEC=%g %g %g\\n", a_post, a_pre, k)',
+    "// builtins added during verification",
+    'printf("BUILTINS=%g %g %g %g %g %g %.10f %.10f\\n", stataversion(), hasmissing((1\\.)), hasmissing((1\\2)), iscomplex(1i), ispointer(&k), comb(10, 3), betaden(2, 5, 0.3), lnfactorial(5))',
+    'printf("TRIG=%.10f %.10f %.10f\\n", sin(pi()/6), cos(pi()/3), atan(1))',
+    'printf("TEMPNAME=%g\\n", strlen(st_tempname()) > 0)',
+    "// regression: mm_ls, mm_areg, mm_qr",
+    'yv = st_data(., "y"); Xv = st_data(., ("x1", "x2")); gv = st_data(., "g")',
+    "Ls = mm_ls(yv, Xv)",
+    'printf("MM_LS=%.10f %.10f %.10f\\n", mm_ls_b(Ls)[1], mm_ls_b(Ls)[2], mm_ls_b(Ls)[3])',
+    "Ar = mm_areg(yv, gv, Xv)",
+    'printf("MM_AREG=%.10f %.10f\\n", mm_areg_b(Ar)[1], mm_areg_b(Ar)[2])',
+    "Q = mm_qr(); Q.data(yv, Xv); Q.p(0.5); qb = Q.b()",
+    'printf("MM_QR=%.10f %.10f %.10f\\n", qb[1], qb[2], qb[3])',
+    "// complex FFT diffusion density: mm_ddens",
+    "D = mm_ddens(yv, 1, ., 64, ., 1)",
+    'printf("MM_DDENS=%g %.8f\\n", rows(D), sum(D[,1]) * (D[64,2] - D[1,2]) / 64)',
+    "end"
+  )
+  writeLines(script, tf)
+  res <- run_dodo(tf, workdir = wd, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+
+  line_val <- function(key) {
+    ln <- grep(sprintf("^%s=", key), res$lines, value = TRUE)[1]
+    sub(sprintf("^%s=", key), "", ln)
+  }
+  num_vec <- function(key) as.numeric(strsplit(line_val(key), " ")[[1]])
+
+  expect_equal(line_val("MM_FREQ"), "1 2 3")
+  expect_equal(as.numeric(line_val("MM_NUNIQUE")), 3)
+  expect_equal(line_val("MM_ISCONST"), "1 0")
+  expect_equal(line_val("MM_COLRUNSUM"), "1 3 6 10")
+  expect_equal(line_val("MM_QCOLRUNSUM"), "1 1 4 8")
+  expect_equal(line_val("MM_COLRUNSUM_MIS"), "1 . . .")
+  expect_equal(num_vec("MM_COLVAR"), c(var(1:4), var(c(10, 20, 30, 40))), tolerance = 1e-6)
+  expect_equal(as.numeric(line_val("MM_VAR0")), 1.25, tolerance = 1e-9)
+  expect_equal(line_val("MM_GROUP"), "1 1 2 1 3 2")
+  expect_equal(line_val("MM_COLLAPSE"), "1 2 15 40")
+  expect_equal(line_val("MM_CUT"), "0 0 6 12")
+  expect_equal(line_val("MM_STREXP"), "apple")
+  expect_equal(as.numeric(line_val("MM_REALOFSTR")), 3.14159, tolerance = 1e-9)
+  expect_equal(as.numeric(line_val("MM_MSE")), 26 / 9, tolerance = 1e-9)
+  expect_equal(as.numeric(line_val("MM_IQR")), 4)
+  expect_equal(line_val("MM_ECDF"), "0.25 0.75 0.75 1")
+  expect_equal(line_val("MM_RELRANK"), "0.25 0.5 0.75 1")
+  expect_equal(line_val("MM_RANKS"), "1 4 2 3")
+  expect_equal(line_val("MM_IPOLATE"), "10 30")
+  expect_equal(line_val("MM_EXPAND"), "10 20 10 20 20")
+  expect_equal(line_val("MM_ROWDROP"), "1 2 5 6")
+
+  expect_equal(num_vec("MM_CAUCHY"), c(pcauchy(1), dcauchy(0), qcauchy(0.75)), tolerance = 1e-9)
+  expect_equal(as.numeric(line_val("MM_INT_SR")), 9, tolerance = 1e-9)
+  expect_equal(as.numeric(line_val("MM_INT_38")), 9, tolerance = 1e-9)
+  expect_equal(num_vec("MM_NRROOT"), c(0, sqrt(2)), tolerance = 1e-11)
+  expect_equal(num_vec("MM_FINVERT"), c(3, 3), tolerance = 1e-10)
+  expect_equal(as.numeric(line_val("MM_HL")), 3.75, tolerance = 1e-9)
+
+  xa <- c(1, 1, 2, 4, 8, 16)
+  hdq_r <- vapply(c(0.25, 0.5, 0.75), function(p) {
+    n <- length(xa)
+    sum(diff(pbeta((0:n) / n, (n + 1) * p, (n + 1) * (1 - p))) * xa)
+  }, numeric(1))
+  expect_equal(num_vec("MM_HDQ"), hdq_r, tolerance = 1e-9)
+
+  # degree 1 linear through (1,3),(2,7) at 1.5 -> 5.0; degree 2 quadratic 1+2x^2 through (0,1),(1,3),(2,9) at 1.5 -> 5.5
+  expect_equal(num_vec("MM_POLINT"), c(5.0, 5.5), tolerance = 1e-9)
+  expect_equal(num_vec("MM_KERN"), c(1 / sqrt(2 * pi), 3 / (4 * sqrt(5))), tolerance = 1e-9)
+  expect_equal(num_vec("MM_BENFORD"), c(1, log10(2)), tolerance = 1e-9)
+  expect_equal(line_val("MM_SAMP"), "5 5 1 20 1 10 10")
+  expect_equal(line_val("SEQ64"), "32 63")
+  expect_equal(line_val("INCDEC"), "5 3 3")
+  expect_equal(
+    num_vec("BUILTINS"),
+    c(1900, 1, 0, 1, 1, choose(10, 3), dbeta(0.3, 2, 5), lfactorial(5)),
+    tolerance = 1e-9
+  )
+  expect_equal(num_vec("TRIG"), c(0.5, 0.5, pi / 4), tolerance = 1e-9)
+  expect_equal(as.numeric(line_val("TEMPNAME")), 1)
+
+  # Cross-check mm_ls and mm_areg against R lm()
+  x1 <- 1:20
+  x2 <- (x1 * 7) %% 11
+  g <- ceiling(x1 / 5)
+  y <- 2 + 3 * x1 - 0.5 * x2 + 0.1 * (x1 %% 3)
+  lm_fit <- coef(lm(y ~ x1 + x2))
+  areg_fit <- coef(lm(y ~ x1 + x2 + factor(g)))
+  expect_equal(num_vec("MM_LS"), unname(c(lm_fit["x1"], lm_fit["x2"], lm_fit["(Intercept)"])), tolerance = 1e-6)
+  expect_equal(num_vec("MM_AREG"), unname(c(areg_fit["x1"], areg_fit["x2"])), tolerance = 1e-6)
+
+  # Verify mm_qr satisfies exact convex KKT subgradient optimality for L1 median regression
+  qb <- num_vec("MM_QR")
+  X <- cbind(x1, x2, 1)
+  r <- y - as.vector(X %*% qb)
+  nz <- abs(r) > 1e-4
+  sg <- colSums(sign(r[nz]) * X[nz, , drop = FALSE])
+  bd <- colSums(abs(X[!nz, , drop = FALSE]))
+  expect_true(all(abs(sg) <= bd + 1e-9), info = paste("mm_qr KKT:", paste(sg, collapse = ",")))
+
+  # Diffusion KDE integrates to 1 over the bin domain
+  dd <- num_vec("MM_DDENS")
+  expect_equal(dd[1], 64)
+  expect_equal(dd[2], 1.0, tolerance = 1e-6)
+})
+
+test_that("mata & stata parity regressions from ftools/test and benjann/colrspace cscript", {
+  tf <- tempfile(fileext = ".do")
+  wd <- tempfile("dodo-mata-parity-")
+  dir.create(wd)
+  on.exit({ unlink(tf); unlink(wd, recursive = TRUE) }, add = TRUE)
+
+  writeLines(c(
+    "clear",
+    "set obs 10",
+    "gen x = _n",
+    "gen y = x * 2",
+    'display "CN_CK=" c(N) " " c(k)',
+    # auto-restore preserve on program exit (ftools ValidateFactor)
+    "program define mut_and_preserve",
+    "    preserve",
+    "    drop if x > 3",
+    "    gen z = 99",
+    '    display "IN_PROG=" c(N) " " c(k)',
+    "end",
+    "mut_and_preserve",
+    'display "AFTER_PROG=" c(N) " " c(k)',
+    # colon-less `mata <func_header> { ... }` inside foreach loop (colrspace)
+    "foreach fn in add1 add2 {",
+    "    mata real scalar `fn'(real scalar t)",
+    "    {",
+    "        if (`\"`fn'\"' == \"add1\") return(t + 1)",
+    "        return(t + 2)",
+    "    }",
+    "}",
+    "mata:",
+    'printf("LOOP_FN=%g %g\\n", add1(10), add2(10))',
+    # string == / != on mismatched dimensions never throws 3200 (ftools m1 m2)
+    's0 = J(0, 0, ""); s2 = ("a", "b")',
+    'printf("STR_EQ=%g %g %g\\n", s0 == s2, s0 != s2, s2 == ("a", "b"))',
+    # pointer field defaults to NULL (colrspace)
+    "class PtrBox {",
+    "    pointer(real scalar) scalar p",
+    "    class AssociativeArray scalar aa",
+    "}",
+    "B = PtrBox()",
+    "B.aa.notfound(-1)",
+    'B.aa.put("k", 42)',
+    'printf("PTR_AA=%g %g %g %g %s\\n", B.p == NULL, B.aa.N(), B.aa.get("k"), B.aa.get("nope"), classname(B.aa))',
+    # external globals: findexternal / crexternal / rmexternal
+    'printf("EXT0=%g\\n", findexternal("dodo_ext_test") == NULL)',
+    'ep = crexternal("dodo_ext_test"); *ep = 123',
+    'printf("EXT1=%g\\n", *findexternal("dodo_ext_test"))',
+    'rmexternal("dodo_ext_test")',
+    'printf("EXT2=%g\\n", findexternal("dodo_ext_test") == NULL)',
+    # Stata/Mata atan2(x, y) order (colrspace CAM02!)
+    'printf("ATAN2=%.10f %.10f %.10f\\n", atan2(1, 0), atan2(0, 1), atan2(-1, 0))',
+    # tokeninit("", pchars, "") explicit empty wchars (colrspace)
+    'th = tokeninit("", ("%", "*"), "")',
+    'tokenset(th, "HSL 356.04 0.46 0.38%50")',
+    'printf("TOK=[%s]|[%s]|[%s]\\n", tokenget(th), tokenget(th), tokenrest(th))',
+    # element-wise substr (with negative start) & strpos
+    'sv = ("abcdef" \\ "xyz")',
+    'printf("SUBSTR=%s %s %s\\n", substr(sv, 1, 2)[1], substr(sv, 1, 2)[2], substr("abcde", -2, 2))',
+    'printf("STRPOS=%g %g\\n", strpos(sv, "cd")[1], strpos(sv, "cd")[2])',
+    # inbase / frombase, mreldif / reldif, unorder
+    'printf("BASE=%s %g\\n", inbase(16, 255), frombase(16, "ff"))',
+    'printf("RELDIF=%.10f %.10f\\n", mreldif((1, 2), (1, 2.5)), reldif(1, 2))',
+    "uo = unorder(10)",
+    'printf("UNORDER=%g %g %g\\n", rows(uo), min(uo), max(uo))',
+    "end"
+  ), tf)
+
+  res <- run_dodo(tf, workdir = wd, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+
+  line_val <- function(key) {
+    ln <- grep(sprintf("^%s=", key), res$lines, value = TRUE)[1]
+    sub(sprintf("^%s=", key), "", ln)
+  }
+  num_vec <- function(key) as.numeric(strsplit(line_val(key), " ")[[1]])
+
+  expect_equal(line_val("CN_CK"), "10 2")
+  expect_equal(line_val("IN_PROG"), "3 3")
+  expect_equal(line_val("AFTER_PROG"), "10 2")
+  expect_equal(line_val("LOOP_FN"), "11 12")
+  expect_equal(line_val("STR_EQ"), "0 1 1")
+  expect_equal(line_val("PTR_AA"), "1 1 42 -1 AssociativeArray")
+  expect_equal(line_val("EXT0"), "1")
+  expect_equal(line_val("EXT1"), "123")
+  expect_equal(line_val("EXT2"), "1")
+  expect_equal(num_vec("ATAN2"), c(0, pi / 2, pi), tolerance = 1e-9)
+  expect_equal(line_val("TOK"), "[HSL 356.04 0.46 0.38]|[%]|[50]")
+  expect_equal(line_val("SUBSTR"), "ab xy de")
+  expect_equal(line_val("STRPOS"), "3 0")
+  expect_equal(line_val("BASE"), "ff 255")
+  expect_equal(num_vec("RELDIF"), c(0.5 / 3.5, 1 / 3), tolerance = 1e-9)
+  expect_equal(line_val("UNORDER"), "10 1 10")
 })

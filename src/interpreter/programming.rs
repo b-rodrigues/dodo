@@ -1899,6 +1899,7 @@ impl Interpreter {
         let saved_staged_em = self.staged_e_matrices.take();
         let saved_staged_s = self.staged_sreturn.take();
         let saved_raw_args = self.program_raw_args.replace(arg_str.trim().to_string());
+        let preserve_depth = self.preserves.len();
         self.options.quiet = quiet || self.options.quiet;
         if prog.rclass {
             self.staged_return = Some(HashMap::new());
@@ -1918,6 +1919,13 @@ impl Interpreter {
         }
 
         let exec_res = self.exec_block(&prog.body);
+
+        // Stata auto-restores any preserve created inside a program unless cancelled by `restore, not`.
+        while self.preserves.len() > preserve_depth {
+            if let Some(dataset) = self.preserves.pop() {
+                self.dataset = dataset;
+            }
+        }
 
         self.options.quiet = saved_quiet;
         self.active_version = saved_active_version;

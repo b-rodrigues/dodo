@@ -281,7 +281,7 @@ pub fn normal_inv_cdf(p: f64) -> f64 {
     }
 }
 
-pub(super) fn ln_gamma(z: f64) -> f64 {
+pub(crate) fn ln_gamma(z: f64) -> f64 {
     // Lanczos approximation (g = 7, n = 9).
     const COEFFS: [f64; 9] = [
         0.9999999999998099,
@@ -308,7 +308,7 @@ pub(super) fn ln_gamma(z: f64) -> f64 {
 }
 
 // Regularized incomplete beta I_x(a, b) via Lentz's continued fraction.
-pub(super) fn reg_incomplete_beta(x: f64, a: f64, b: f64) -> f64 {
+pub(crate) fn reg_incomplete_beta(x: f64, a: f64, b: f64) -> f64 {
     if x <= 0.0 {
         return 0.0;
     }

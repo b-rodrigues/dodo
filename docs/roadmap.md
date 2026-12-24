@@ -236,6 +236,30 @@ after the correctness, safety, and initial language/command passes.
   Verified against R `stats::fft()` (`< 1e-11`) and printed Stata outputs from Kurt
   Schmidheiny's *Coding with Mata in Stata* (`tests/r/testthat/test-mata-corpus.R`,
   105 assertions).
+- Completed deep behavioral & external-certification verification pass across
+  `csdid2` (`estat simple`/`group`/`calendar` matching R `did::aggte` to 10 digits),
+  `ftools` (`fcollapse_functions.mata` aggregates, all 12/12 `ValidateFactor` checks
+  in `test/test_mata.do`, and 8/8 `nested_within()` checks), `moremata` (`mm_ls`,
+  `mm_areg`, `mm_qr` KKT optimality, `mm_ddens` FFT density integral, `mm_hl`,
+  `mm_hdq`, `mm_polint`, `mm_nrroot`, `mm_finvert`, `mm_integrate_*`, `mm_cauchy`,
+  `mm_kern_*`, `mm_benford`, sampling & utility functions), `knearest/test_median.do`
+  exact outputs, and `benjann/colrspace` (`colrspace_source.sthlp` 5,629 lines + all
+  220 color-space round-trip assertions in `colrspace_cscript.do` to `1e-12`–`1e-15`).
+  Caught and fixed 12 real parity bugs: `panelsum()` scalar-weight panic, postfix
+  `x++`/`x--` returning new instead of old value, `..`/`::` rounding instead of
+  truncating, `runningsum()` missing propagation, `c(N)`/`c(k)`, automatic
+  `preserve`/`restore` on program exit, colon-less `mata <func_header> { ... }`
+  inside loops, string `==`/`!=` throwing conformability errors on mismatched
+  dimensions, scalar-only `substr()`/`strpos()` (and negative `substr()` starts),
+  `tokeninit("", pchars, "")` overriding explicit empty `wchars`, pointer fields
+  defaulting to `0x0` real instead of `NULL`, and **reversed `atan2(x, y)` argument
+  order** (Stata/Mata uses `(x, y)` vs C/Rust `(y, x)`). Added `AssociativeArray`
+  built-in class, `findexternal()`/`crexternal()`/`rmexternal()`, `classname()`,
+  `setbreakintr()`, `findfile()`, `inbase()`/`frombase()`, `mreldif()`/`reldif()`,
+  `unorder()`, `uniform()`, `comb()`, `lngamma()`, `lnfactorial()`, `ibeta()`,
+  `betaden()`, trig builtins, `stataversion()`, `hasmissing()`, `iscomplex()`,
+  `ispointer()`, `st_tempname()`, `quadcolsum()`/`quadrowsum()`/`quadrunningsum()`,
+  and `token*()` handle API.
 - Expanded corpus to **31 open-licensed Stata projects** (513 `.do` files,
   66 `.dta` datasets, 103 `.mata` files) verified across **64 R/`testthat` oracle suites**
   + **89 Rust tests** (81 `dodo`, 7 `stata-corpus`, 1 `corpus_manifest`).
@@ -308,8 +332,9 @@ after the correctness, safety, and initial language/command passes.
 - **Control-flow completeness:** support remaining `exit` variants and
   advanced `#delimit` / program control-flow edge cases.
 - **Mata completeness:** non-symmetric `eigensystem()`, `.mlib` binaries, class
-  inheritance, general `optimize()`, numerical verification of remaining `moremata`
-  functions (`mm_qr`, `mm_ebalance`, `mm_ddens`, `mm_density`, `mm_aqreg`), and
+  inheritance/`virtual` methods (`jrfiedler/mata_testcase`), general `optimize()`,
+  `uniformseed()` (legacy KISS RNG), case-sensitive Stata dataset variable names,
+  remaining `moremata` functions (`mm_ebalance`, `mm_density`, `mm_aqreg`), and
   multi-equation / `d0`/`d1`/`lf`/`gf` evaluators in `moptimize()`.
 
 ### 4. Safety and deployment
