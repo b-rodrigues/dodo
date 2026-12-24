@@ -3749,3 +3749,43 @@ pub(super) fn write_table_docx(
     Ok(())
 }
 
+
+/// Recognise `quietly:`, `qui:`, `capture:`, `cap:`, `noisily:` and `noi:` prefixes
+/// (colon directly after the word, optional blanks around it). Returns the prefix kind
+/// (`'q'`, `'c'`, `'n'`) and the remaining command text.
+pub(super) fn strip_colon_prefix(text: &str) -> Option<(char, &str)> {
+    let t = text.trim_start();
+    const WORDS: &[(&str, char)] = &[
+        ("quietly", 'q'),
+        ("qui", 'q'),
+        ("capture", 'c'),
+        ("captur", 'c'),
+        ("captu", 'c'),
+        ("capt", 'c'),
+        ("cap", 'c'),
+        ("noisily", 'n'),
+        ("noi", 'n'),
+    ];
+    for (word, kind) in WORDS {
+        let Some(head) = t.get(..word.len()) else { continue };
+        if !head.eq_ignore_ascii_case(word) {
+            continue;
+        }
+        let Some(tail) = t.get(word.len()..) else { continue };
+        if let Some(after) = tail.trim_start().strip_prefix(':') {
+            return Some((*kind, after.trim_start()));
+        }
+    }
+    None
+}
+
+/// True when a `syntax` item (without brackets) is a weight specification such as
+/// `aw pw iw/` or `fweight`.
+pub(super) fn is_weight_spec(lower: &str) -> bool {
+    let body = lower.trim_end_matches('/');
+    let words: Vec<&str> = body.split_whitespace().collect();
+    !words.is_empty()
+        && words.iter().all(|w| {
+            matches!(*w, "fw" | "fweight" | "aw" | "aweight" | "pw" | "pweight" | "iw" | "iweight")
+        })
+}

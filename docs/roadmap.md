@@ -185,8 +185,23 @@ after the correctness, safety, and initial language/command passes.
   `dodo --help <cmd>` / `dodo help <cmd> [--open]`, `dodo repl`, and 8 unmodified
   SSC community packages (`estout`, `winsor2`, `distinct`, `simsum`, `regsave`,
   `regsave_tbl`, `texsave`, `appendfile`).
-- Expanded corpus to **26 open-licensed Stata projects** (501 `.do` files,
-  64 `.dta` datasets) verified across **62 R/`testthat` oracle suites** + **89 Rust tests**
+- Replaced legacy `src/mata.rs` with a real tree-walking Mata engine under `src/mata/`
+  (~4,455 lines: lexer, AST parser, frames, classes/methods, `st_view()`/`st_data()`/
+  `st_store()`/`st_matrix()` stripes, symmetric-sweep `invsym()`, Mata-style `sprintf()`,
+  and single-equation `d2` `moptimize()`), plus Stata runtime primitives (`ereturn post`/
+  `ereturn matrix`, `_coef_table`, `_get_diopts`, `_coef_table_header`, `._tab` table
+  objects, `_dots`, `_xtreg_chk_cl2`, `replay()`, colon prefixes `qui:`/`cap:`/`noi:`,
+  `[aw pw iw/]` in `syntax`, `estat` dispatch to `e(estat_cmd)`, `: colname`/`: rowname`
+  abbreviations, case-sensitive `display _n`, and session-sharing `run`). Imported
+  `csdid2-friosavila` (MIT, commit `738defce`) and added R `did` to `flake.nix`;
+  `tests/r/testthat/test-csdid2.R` runs unmodified `csdid2.ado`/`csdid2_estat.ado` and
+  its ~2,400 lines of `.mata` end-to-end: exact `mreldif < 1e-8` against `unit_test.do`
+  unweighted Stata matrices, digit-for-digit match to the README `estat event` table,
+  `estat event, wboot` table matching point estimates, and machine-precision agreement
+  with R `did` 2.5.1 for unweighted, weighted (`[w=lpop]`), and covariate/DR (`reg`,
+  `dripw`, `stdipw`, plus `drimp`) estimators.
+- Expanded corpus to **27 open-licensed Stata projects** (505 `.do` files,
+  66 `.dta` datasets) verified across **63 R/`testthat` oracle suites** + **89 Rust tests**
   (81 `dodo`, 7 `stata-corpus`, 1 `corpus_manifest`).
 - Fixed GitHub Issues **#2, #3, #4, #6, and #7** (verified against Stata 18 MP outputs):
   `vce(hc2)`/`vce(hc3)` on `regress`/`areg`, `date()`/`mofd()`/`dofm()`/`qofd()`/`dofq()`/`yofd()`
@@ -256,6 +271,9 @@ after the correctness, safety, and initial language/command passes.
   rasterization.
 - **Control-flow completeness:** support remaining `exit` variants and
   advanced `#delimit` / program control-flow edge cases.
+- **Mata completeness:** `struct`s, general pointers, `asarray()`, class inheritance,
+  `svd()`/`qrd()`/`eigensystem()`/`cholesky()`, general `optimize()`, and multi-equation /
+  `d0`/`d1`/`lf`/`gf` evaluators in `moptimize()`.
 
 ### 4. Safety and deployment
 

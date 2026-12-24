@@ -1,0 +1,486 @@
+//! Matrix primitives for the Mata engine: colon operators with broadcasting, products,
+
+#![allow(clippy::needless_range_loop)]
+//! joins, subscripting, ranges.
+
+use super::parser::BinOp;
+use super::value::{fix, is_miss, Mat, SMat, Value, MISSING};
+use crate::errors::rc_err;
+
+fn conform_err(a: (usize, usize), b: (usize, usize)) -> String {
+    rc_err(
+        3200,
+        format!(
+            "conformability error: {}x{} and {}x{} are not conformable",
+            a.0, a.1, b.0, b.1
+        ),
+    )
+}
+
+/// Result dimensions of a broadcast between two shapes.
+fn bshape(a: (usize, usize), b: (usize, usize)) -> Result<(usize, usize), String> {
+    let r = if a.0 == b.0 {
+        a.0
+    } else if a.0 == 1 {
+        b.0
+    } else if b.0 == 1 {
+        a.0
+    } else {
+        return Err(conform_err(a, b));
+    };
+    let c = if a.1 == b.1 {
+        a.1
+    } else if a.1 == 1 {
+        b.1
+    } else if b.1 == 1 {
+        a.1
+    } else {
+        return Err(conform_err(a, b));
+    };
+    Ok((r, c))
+}
+
+pub fn broadcast(a: &Mat, b: &Mat, f: impl Fn(f64, f64) -> f64) -> Result<Mat, String> {
+    let (r, c) = bshape((a.r, a.c), (b.r, b.c))?;
+    let mut d = Vec::with_capacity(r * c);
+    for i in 0..r {
+        let ia = if a.r == 1 { 0 } else { i };
+        let ib = if b.r == 1 { 0 } else { i };
+        for j in 0..c {
+            let ja = if a.c == 1 { 0 } else { j };
+            let jb = if b.c == 1 { 0 } else { j };
+            d.push(f(a.d[ia * a.c + ja], b.d[ib * b.c + jb]));
+        }
+    }
+    Ok(Mat { r, c, d })
+}
+
+fn arith(op: &BinOp, x: f64, y: f64) -> f64 {
+    if is_miss(x) || is_miss(y) {
+        return MISSING;
+    }
+    match op {
+        BinOp::Add | BinOp::CAdd => fix(x + y),
+        BinOp::Sub | BinOp::CSub => fix(x - y),
+        BinOp::Mul | BinOp::CMul => fix(x * y),
+        BinOp::Div | BinOp::CDiv => {
+            if y == 0.0 {
+                MISSING
+            } else {
+                fix(x / y)
+            }
+        }
+        BinOp::Pow | BinOp::CPow => fix(x.powf(y)),
+        _ => MISSING,
+    }
+}
+
+fn cmp(op: &BinOp, x: f64, y: f64) -> f64 {
+    let t = match op {
+        BinOp::Eq | BinOp::CEq => x == y,
+        BinOp::Ne | BinOp::CNe => x != y,
+        BinOp::Lt | BinOp::CLt => x < y,
+        BinOp::Gt | BinOp::CGt => x > y,
+        BinOp::Le | BinOp::CLe => x <= y,
+        BinOp::Ge | BinOp::CGe => x >= y,
+        _ => false,
+    };
+    if t {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+pub fn matmul(a: &Mat, b: &Mat) -> Result<Mat, String> {
+    if a.is_scalar() || b.is_scalar() {
+        return broadcast(a, b, |x, y| arith(&BinOp::Mul, x, y));
+    }
+    if a.c != b.r {
+        return Err(conform_err((a.r, a.c), (b.r, b.c)));
+    }
+    let mut d = vec![0.0; a.r * b.c];
+    for i in 0..a.r {
+        for k in 0..a.c {
+            let aik = a.d[i * a.c + k];
+            if aik == 0.0 {
+                continue;
+            }
+            for j in 0..b.c {
+                d[i * b.c + j] += aik * b.d[k * b.c + j];
+            }
+        }
+    }
+    // missing propagation
+    if a.d.iter().any(|&x| is_miss(x)) || b.d.iter().any(|&x| is_miss(x)) {
+        for i in 0..a.r {
+            for j in 0..b.c {
+                let mut m = false;
+                for k in 0..a.c {
+                    if is_miss(a.d[i * a.c + k]) || is_miss(b.d[k * b.c + j]) {
+                        m = true;
+                        break;
+                    }
+                }
+                if m {
+                    d[i * b.c + j] = MISSING;
+                }
+            }
+        }
+    }
+    for x in d.iter_mut() {
+        *x = fix(*x);
+    }
+    Ok(Mat { r: a.r, c: b.c, d })
+}
+
+pub fn kron(a: &Mat, b: &Mat) -> Mat {
+    let (r, c) = (a.r * b.r, a.c * b.c);
+    let mut d = vec![0.0; r * c];
+    for i in 0..a.r {
+        for j in 0..a.c {
+            for k in 0..b.r {
+                for l in 0..b.c {
+                    d[(i * b.r + k) * c + (j * b.c + l)] = fix(a.at(i, j) * b.at(k, l));
+                }
+            }
+        }
+    }
+    Mat { r, c, d }
+}
+
+fn str_op(op: &BinOp, a: &SMat, b: &SMat) -> Result<Value, String> {
+    let (r, c) = bshape((a.r, a.c), (b.r, b.c))?;
+    match op {
+        BinOp::Add | BinOp::CAdd => {
+            let mut d = Vec::with_capacity(r * c);
+            for i in 0..r {
+                for j in 0..c {
+                    let x = &a.d[(if a.r == 1 { 0 } else { i }) * a.c + if a.c == 1 { 0 } else { j }];
+                    let y = &b.d[(if b.r == 1 { 0 } else { i }) * b.c + if b.c == 1 { 0 } else { j }];
+                    d.push(format!("{x}{y}"));
+                }
+            }
+            Ok(Value::Str(SMat { r, c, d }))
+        }
+        BinOp::CEq | BinOp::CNe | BinOp::CLt | BinOp::CGt | BinOp::CLe | BinOp::CGe => {
+            let mut d = Vec::with_capacity(r * c);
+            for i in 0..r {
+                for j in 0..c {
+                    let x = &a.d[(if a.r == 1 { 0 } else { i }) * a.c + if a.c == 1 { 0 } else { j }];
+                    let y = &b.d[(if b.r == 1 { 0 } else { i }) * b.c + if b.c == 1 { 0 } else { j }];
+                    let t = match op {
+                        BinOp::CEq => x == y,
+                        BinOp::CNe => x != y,
+                        BinOp::CLt => x < y,
+                        BinOp::CGt => x > y,
+                        BinOp::CLe => x <= y,
+                        _ => x >= y,
+                    };
+                    d.push(if t { 1.0 } else { 0.0 });
+                }
+            }
+            Ok(Value::Real(Mat { r, c, d }))
+        }
+        BinOp::Eq | BinOp::Ne => {
+            let same = a.r == b.r && a.c == b.c && a.d == b.d;
+            let t = if matches!(op, BinOp::Eq) { same } else { !same };
+            Ok(Value::bool(t))
+        }
+        BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
+            if a.d.len() == 1 && b.d.len() == 1 {
+                let (x, y) = (&a.d[0], &b.d[0]);
+                let t = match op {
+                    BinOp::Lt => x < y,
+                    BinOp::Gt => x > y,
+                    BinOp::Le => x <= y,
+                    _ => x >= y,
+                };
+                Ok(Value::bool(t))
+            } else {
+                Err(rc_err(3200, "conformability error: string scalars expected"))
+            }
+        }
+        _ => Err(rc_err(3250, "type mismatch: operator not defined for strings")),
+    }
+}
+
+pub fn binary(op: &BinOp, a: &Value, b: &Value) -> Result<Value, String> {
+    // strings
+    if let (Value::Str(x), Value::Str(y)) = (a, b) {
+        return str_op(op, x, y);
+    }
+    if matches!(a, Value::Str(_)) || matches!(b, Value::Str(_)) {
+        // comparisons of string with real are always unequal
+        if matches!(op, BinOp::Eq | BinOp::CEq) {
+            return Ok(Value::bool(false));
+        }
+        if matches!(op, BinOp::Ne | BinOp::CNe) {
+            return Ok(Value::bool(true));
+        }
+        return Err(rc_err(3250, "type mismatch"));
+    }
+    let (x, y) = (a.mat()?, b.mat()?);
+    match op {
+        BinOp::Add | BinOp::Sub | BinOp::CAdd | BinOp::CSub | BinOp::CMul | BinOp::CDiv | BinOp::CPow => {
+            Ok(Value::Real(broadcast(x, y, |p, q| arith(op, p, q))?))
+        }
+        BinOp::Mul => Ok(Value::Real(matmul(x, y)?)),
+        BinOp::Div => {
+            if y.is_scalar() {
+                Ok(Value::Real(broadcast(x, y, |p, q| arith(&BinOp::Div, p, q))?))
+            } else {
+                Err(rc_err(3200, "conformability error: divisor must be scalar"))
+            }
+        }
+        BinOp::Pow => {
+            if x.is_scalar() && y.is_scalar() {
+                Ok(Value::scalar(arith(&BinOp::Pow, x.d[0], y.d[0])))
+            } else if y.is_scalar() && x.r == x.c && y.d[0] >= 0.0 && y.d[0].fract() == 0.0 {
+                let mut result = identity(x.r);
+                for _ in 0..(y.d[0] as usize) {
+                    result = matmul(&result, x)?;
+                }
+                Ok(Value::Real(result))
+            } else {
+                Err(rc_err(3200, "conformability error: ^ requires scalars"))
+            }
+        }
+        BinOp::Kron => Ok(Value::Real(kron(x, y))),
+        BinOp::CEq | BinOp::CNe | BinOp::CLt | BinOp::CGt | BinOp::CLe | BinOp::CGe => {
+            Ok(Value::Real(broadcast(x, y, |p, q| cmp(op, p, q))?))
+        }
+        BinOp::CAnd => Ok(Value::Real(broadcast(x, y, |p, q| {
+            if p != 0.0 && q != 0.0 { 1.0 } else { 0.0 }
+        })?)),
+        BinOp::COr => Ok(Value::Real(broadcast(x, y, |p, q| {
+            if p != 0.0 || q != 0.0 { 1.0 } else { 0.0 }
+        })?)),
+        BinOp::Eq | BinOp::Ne => {
+            let same = x.r == y.r && x.c == y.c && x.d == y.d;
+            // scalars compare numerically (treat missing equal to missing of same code)
+            let same = if x.is_scalar() && y.is_scalar() { x.d[0] == y.d[0] } else { same };
+            Ok(Value::bool(if matches!(op, BinOp::Eq) { same } else { !same }))
+        }
+        BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
+            if x.is_scalar() && y.is_scalar() {
+                Ok(Value::scalar(cmp(op, x.d[0], y.d[0])))
+            } else {
+                // matrix comparison: true when it holds for every element pair
+                let m = broadcast(x, y, |p, q| cmp(op, p, q))?;
+                Ok(Value::bool(m.d.iter().all(|&v| v != 0.0)))
+            }
+        }
+        BinOp::And | BinOp::Or => Err(rc_err(3000, "internal: logical operators are short-circuited")),
+        BinOp::HJoin | BinOp::VJoin | BinOp::RangeRow | BinOp::RangeCol => {
+            Err(rc_err(3000, "internal: join/range handled elsewhere"))
+        }
+    }
+}
+
+pub fn identity(n: usize) -> Mat {
+    let mut m = Mat::filled(n, n, 0.0);
+    for i in 0..n {
+        m.d[i * n + i] = 1.0;
+    }
+    m
+}
+
+pub fn range(a: f64, b: f64, col: bool) -> Result<Mat, String> {
+    if is_miss(a) || is_miss(b) {
+        return Err(rc_err(3351, "range operator: missing value"));
+    }
+    let (a, b) = (a.round() as i64, b.round() as i64);
+    let v: Vec<f64> = if a <= b {
+        (a..=b).map(|x| x as f64).collect()
+    } else {
+        (b..=a).rev().map(|x| x as f64).collect()
+    };
+    Ok(if col { Mat::col(v) } else { Mat::row(v) })
+}
+
+pub fn hjoin(a: Value, b: Value) -> Result<Value, String> {
+    match (a, b) {
+        (Value::Real(x), Value::Real(y)) => {
+            if x.r == 0 && x.c == 0 {
+                return Ok(Value::Real(y));
+            }
+            if y.r == 0 && y.c == 0 {
+                return Ok(Value::Real(x));
+            }
+            if x.r != y.r {
+                return Err(conform_err((x.r, x.c), (y.r, y.c)));
+            }
+            let c = x.c + y.c;
+            let mut d = Vec::with_capacity(x.r * c);
+            for i in 0..x.r {
+                d.extend_from_slice(x.row_vec(i));
+                d.extend_from_slice(y.row_vec(i));
+            }
+            Ok(Value::Real(Mat { r: x.r, c, d }))
+        }
+        (Value::Str(x), Value::Str(y)) => {
+            if x.r == 0 && x.c == 0 {
+                return Ok(Value::Str(y));
+            }
+            if y.r == 0 && y.c == 0 {
+                return Ok(Value::Str(x));
+            }
+            if x.r != y.r {
+                return Err(conform_err((x.r, x.c), (y.r, y.c)));
+            }
+            let c = x.c + y.c;
+            let mut d = Vec::with_capacity(x.r * c);
+            for i in 0..x.r {
+                d.extend_from_slice(&x.d[i * x.c..(i + 1) * x.c]);
+                d.extend_from_slice(&y.d[i * y.c..(i + 1) * y.c]);
+            }
+            Ok(Value::Str(SMat { r: x.r, c, d }))
+        }
+        (Value::Real(x), Value::Str(y)) if x.r == 0 && x.c == 0 => Ok(Value::Str(y)),
+        (Value::Str(x), Value::Real(y)) if y.r == 0 && y.c == 0 => Ok(Value::Str(x)),
+        _ => Err(rc_err(3250, "type mismatch in column join")),
+    }
+}
+
+pub fn vjoin(a: Value, b: Value) -> Result<Value, String> {
+    match (a, b) {
+        (Value::Real(x), Value::Real(y)) => {
+            if x.r == 0 && x.c == 0 {
+                return Ok(Value::Real(y));
+            }
+            if y.r == 0 && y.c == 0 {
+                return Ok(Value::Real(x));
+            }
+            if x.c != y.c {
+                return Err(conform_err((x.r, x.c), (y.r, y.c)));
+            }
+            let mut d = x.d;
+            d.extend_from_slice(&y.d);
+            Ok(Value::Real(Mat { r: x.r + y.r, c: x.c, d }))
+        }
+        (Value::Str(x), Value::Str(y)) => {
+            if x.r == 0 && x.c == 0 {
+                return Ok(Value::Str(y));
+            }
+            if y.r == 0 && y.c == 0 {
+                return Ok(Value::Str(x));
+            }
+            if x.c != y.c {
+                return Err(conform_err((x.r, x.c), (y.r, y.c)));
+            }
+            let mut d = x.d;
+            d.extend(y.d);
+            Ok(Value::Str(SMat { r: x.r + y.r, c: x.c, d }))
+        }
+        (Value::Real(x), Value::Str(y)) if x.r == 0 && x.c == 0 => Ok(Value::Str(y)),
+        (Value::Str(x), Value::Real(y)) if y.r == 0 && y.c == 0 => Ok(Value::Str(x)),
+        _ => Err(rc_err(3250, "type mismatch in row join")),
+    }
+}
+
+/// A resolved subscript: explicit zero-based indices, or everything.
+pub enum Idx {
+    All,
+    List(Vec<usize>),
+}
+
+pub fn make_idx(v: &Value, extent: usize) -> Result<Idx, String> {
+    let m = v.mat()?;
+    if m.d.len() == 1 && is_miss(m.d[0]) {
+        return Ok(Idx::All);
+    }
+    let mut out = Vec::with_capacity(m.d.len());
+    for &x in &m.d {
+        if is_miss(x) {
+            return Err(rc_err(3300, "subscript invalid: missing value"));
+        }
+        let k = x.round() as i64;
+        let idx = if k < 0 {
+            // negative subscripts count from the end
+            extent as i64 + k + 1
+        } else {
+            k
+        };
+        if idx < 1 || idx as usize > extent {
+            return Err(rc_err(
+                3300,
+                format!("subscript invalid: index {k} out of range 1..{extent}"),
+            ));
+        }
+        out.push(idx as usize - 1);
+    }
+    Ok(Idx::List(out))
+}
+
+impl Idx {
+    pub fn resolve(&self, extent: usize) -> Vec<usize> {
+        match self {
+            Idx::All => (0..extent).collect(),
+            Idx::List(v) => v.clone(),
+        }
+    }
+}
+
+pub fn index_real(m: &Mat, rows: &Idx, cols: &Idx) -> Mat {
+    let ri = rows.resolve(m.r);
+    let ci = cols.resolve(m.c);
+    let mut d = Vec::with_capacity(ri.len() * ci.len());
+    for &i in &ri {
+        for &j in &ci {
+            d.push(m.d[i * m.c + j]);
+        }
+    }
+    Mat { r: ri.len(), c: ci.len(), d }
+}
+
+pub fn index_str(m: &SMat, rows: &Idx, cols: &Idx) -> SMat {
+    let ri = rows.resolve(m.r);
+    let ci = cols.resolve(m.c);
+    let mut d = Vec::with_capacity(ri.len() * ci.len());
+    for &i in &ri {
+        for &j in &ci {
+            d.push(m.d[i * m.c + j].clone());
+        }
+    }
+    SMat { r: ri.len(), c: ci.len(), d }
+}
+
+/// Assign `src` into the submatrix selected by `rows` x `cols` of `m`.
+pub fn assign_real(m: &mut Mat, rows: &Idx, cols: &Idx, src: &Mat) -> Result<(), String> {
+    let ri = rows.resolve(m.r);
+    let ci = cols.resolve(m.c);
+    let scalar = src.is_scalar();
+    if !scalar && (src.r != ri.len() || src.c != ci.len()) {
+        // allow a vector to fill a selection of the same length regardless of orientation
+        if !(src.d.len() == ri.len() * ci.len() && (ri.len() == 1 || ci.len() == 1)) {
+            return Err(conform_err((ri.len(), ci.len()), (src.r, src.c)));
+        }
+    }
+    let mut k = 0;
+    for &i in &ri {
+        for &j in &ci {
+            let v = if scalar { src.d[0] } else { src.d[k] };
+            m.d[i * m.c + j] = v;
+            k += 1;
+        }
+    }
+    Ok(())
+}
+
+pub fn assign_str(m: &mut SMat, rows: &Idx, cols: &Idx, src: &SMat) -> Result<(), String> {
+    let ri = rows.resolve(m.r);
+    let ci = cols.resolve(m.c);
+    let scalar = src.d.len() == 1;
+    if !scalar && src.d.len() != ri.len() * ci.len() {
+        return Err(conform_err((ri.len(), ci.len()), (src.r, src.c)));
+    }
+    let mut k = 0;
+    for &i in &ri {
+        for &j in &ci {
+            m.d[i * m.c + j] = if scalar { src.d[0].clone() } else { src.d[k].clone() };
+            k += 1;
+        }
+    }
+    Ok(())
+}

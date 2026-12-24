@@ -4355,3 +4355,51 @@ impl Interpreter {
         dataset.reorder_variables(&order)
     }
 }
+
+impl Interpreter {
+    /// `_xtreg_chk_cl2 clustvar ivar [touse]` (Stata internal): verify that the panel
+    /// variable is nested within the cluster variable, i.e. `clustvar` is constant
+    /// within each `ivar`. Fails with r(459) otherwise.
+    pub(super) fn exec_xtreg_chk_cl2(&mut self, rest: &str) -> Result<(), String> {
+        let toks = split_names(rest);
+        if toks.len() < 2 {
+            return Err(rc_err(198, "_xtreg_chk_cl2 requires clustvar ivar [touse]"));
+        }
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(3, "no data in memory"))?;
+        let cl = dataset.column_index(&toks[0])?;
+        let iv = dataset.column_index(&toks[1])?;
+        let touse = match toks.get(2) {
+            Some(t) => Some(dataset.column_index(t)?),
+            None => None,
+        };
+        let mut seen: HashMap<String, String> = HashMap::new();
+        for row in &dataset.rows {
+            if let Some(t) = touse {
+                if !matches!(&row[t], Cell::Number(x) if *x != 0.0) {
+                    continue;
+                }
+            }
+            let key = format_cell_for_display(&row[iv]);
+            let val = format_cell_for_display(&row[cl]);
+            match seen.get(&key) {
+                Some(prev) if *prev != val => {
+                    return Err(rc_err(
+                        459,
+                        format!(
+                            "{} is not nested within {} (variable {} varies within {})",
+                            toks[1], toks[0], toks[0], toks[1]
+                        ),
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    seen.insert(key, val);
+                }
+            }
+        }
+        Ok(())
+    }
+}

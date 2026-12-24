@@ -1,0 +1,953 @@
+//! Mata evaluator: frames, classes, assignment targets, subscripting, calls.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use super::ops::{self, Idx};
+use super::parser::{parse_program, BinOp, ClassDef, Expr, FuncDef, Stmt, Sub, TopItem, TypeSpec};
+use super::value::{Mat, Object, SMat, Value, MISSING};
+use crate::errors::rc_err;
+use crate::matrix::StataMatrix;
+
+/// Bridge from the Mata engine to the surrounding Stata interpreter.
+pub trait Host {
+    fn quiet(&self) -> bool;
+    fn matrix(&self, name: &str) -> Option<StataMatrix>;
+    fn set_matrix(&mut self, name: &str, m: StataMatrix);
+    fn scalar(&self, name: &str) -> Option<f64>;
+    fn set_scalar(&mut self, name: &str, v: f64);
+    fn local(&self, name: &str) -> Option<String>;
+    fn set_local(&mut self, name: &str, v: &str);
+    fn global_macro(&self, name: &str) -> Option<String>;
+    fn run_stata(&mut self, cmd: &str) -> Result<(), String>;
+    fn uniform(&mut self) -> f64;
+    /// Expand a Stata varlist (abbreviations, wildcards) into variable names.
+    fn varlist(&self, spec: &str) -> Result<Vec<String>, String>;
+    fn st_data(
+        &self,
+        rows: Option<&[usize]>,
+        vars: &[String],
+        select: Option<&str>,
+    ) -> Result<Mat, String>;
+    fn st_sdata(
+        &self,
+        rows: Option<&[usize]>,
+        vars: &[String],
+        select: Option<&str>,
+    ) -> Result<SMat, String>;
+    fn st_store(&mut self, rows: Option<&[usize]>, vars: &[String], m: &Mat) -> Result<(), String>;
+    fn st_sstore(&mut self, rows: Option<&[usize]>, vars: &[String], m: &SMat) -> Result<(), String>;
+    fn add_var(&mut self, ty: &str, name: &str) -> Result<usize, String>;
+    fn nobs(&self) -> usize;
+    fn nvars(&self) -> usize;
+    fn var_name(&self, idx: usize) -> Option<String>;
+    fn var_is_string(&self, name: &str) -> Option<bool>;
+}
+
+pub(super) struct Frame {
+    pub locals: HashMap<String, Value>,
+    pub this: Option<super::value::ObjRef>,
+    pub class: Option<String>,
+    pub argc: usize,
+}
+
+impl Frame {
+    fn new() -> Self {
+        Frame { locals: HashMap::new(), this: None, class: None, argc: 0 }
+    }
+}
+
+pub(super) enum Flow {
+    Normal,
+    Break,
+    Continue,
+    Return(Value),
+}
+
+#[derive(Default)]
+pub struct Mata {
+    pub globals: HashMap<String, Value>,
+    pub(super) funcs: HashMap<String, Rc<FuncDef>>,
+    pub(super) classes: HashMap<String, ClassDef>,
+    depth: usize,
+}
+
+/// Functions shipped as host shims for ado-files that Dodo already special-cases;
+/// their Mata definitions are not loaded (the shims in the interpreter win).
+const SHIMMED: &[&str] = &["estout_omitted_and_base", "estout_rown_hasblanks", "estout_rtfencode"];
+
+pub fn default_value(spec: &TypeSpec) -> Value {
+    let scalar = spec.org == "scalar";
+    match spec.eltype.as_str() {
+        "string" => {
+            if scalar {
+                Value::Str(SMat::scalar(""))
+            } else {
+                Value::Str(SMat::empty())
+            }
+        }
+        "real" | "numeric" | "complex" => {
+            if scalar {
+                Value::scalar(MISSING)
+            } else {
+                Value::Real(Mat::empty())
+            }
+        }
+        _ => Value::Real(Mat::empty()),
+    }
+}
+
+impl Mata {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.globals.clear();
+        self.funcs.clear();
+        self.classes.clear();
+    }
+
+    pub fn drop_names(&mut self, names: &[String]) {
+        for n in names {
+            self.globals.remove(n);
+            self.funcs.remove(n);
+            self.classes.remove(n);
+        }
+    }
+
+    /// Parse and run Mata source (a `mata:` block or a one-liner).
+    pub fn run_source(&mut self, src: &str, host: &mut dyn Host) -> Result<(), String> {
+        let items = parse_program(src)?;
+        let mut frame = Frame::new();
+        frame.locals = std::mem::take(&mut self.globals);
+        let mut result = Ok(());
+        for item in items {
+            match item {
+                TopItem::Func(def) => self.define_func(def),
+                TopItem::Class(def) => {
+                    let name = def.name.clone();
+                    // keep previously attached methods when a class is re-declared
+                    let prev = self.classes.remove(&name);
+                    let mut def = def;
+                    if let Some(p) = prev {
+                        def.methods = p.methods;
+                    }
+                    self.classes.insert(name, def);
+                }
+                TopItem::Stmt(s) => match self.exec_stmt(&s, &mut frame, host) {
+                    Ok(_) => {}
+                    Err(e) => {
+                        result = Err(e);
+                        break;
+                    }
+                },
+            }
+        }
+        self.globals = std::mem::take(&mut frame.locals);
+        result
+    }
+
+    fn define_func(&mut self, def: FuncDef) {
+        if def.class.is_none() && SHIMMED.contains(&def.name.as_str()) {
+            return;
+        }
+        let def = Rc::new(def);
+        match &def.class {
+            Some(cn) => {
+                let entry = self.classes.entry(cn.clone()).or_insert_with(|| ClassDef {
+                    name: cn.clone(),
+                    ..Default::default()
+                });
+                entry.methods.insert(def.name.clone(), def.clone());
+            }
+            None => {
+                self.funcs.insert(def.name.clone(), def);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- statements
+
+    pub(super) fn exec_stmt(
+        &mut self,
+        s: &Stmt,
+        f: &mut Frame,
+        h: &mut dyn Host,
+    ) -> Result<Flow, String> {
+        match s {
+            Stmt::Expr(e, line) => {
+                let is_assign = matches!(e, Expr::Assign(..) | Expr::IncDec(..));
+                let v = self.eval(e, f, h).map_err(|err| annotate(err, *line))?;
+                if !is_assign && !h.quiet() {
+                    print_value(&v);
+                }
+                Ok(Flow::Normal)
+            }
+            Stmt::Decl(spec, names) => {
+                for (n, init) in names {
+                    if let Some(e) = init {
+                        let v = self.eval(e, f, h)?;
+                        self.write_var(n, v, f);
+                        continue;
+                    }
+                    if f.locals.contains_key(n) {
+                        continue;
+                    }
+                    let v = if let Some(cn) = &spec.class_name {
+                        if spec.eltype == "class" {
+                            self.instantiate(cn, h)?
+                        } else {
+                            default_value(spec)
+                        }
+                    } else {
+                        default_value(spec)
+                    };
+                    f.locals.insert(n.clone(), v);
+                }
+                Ok(Flow::Normal)
+            }
+            Stmt::Block(stmts) => {
+                for st in stmts {
+                    match self.exec_stmt(st, f, h)? {
+                        Flow::Normal => {}
+                        other => return Ok(other),
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+            Stmt::If(c, t, e) => {
+                let cond = self.eval(c, f, h)?.truthy()?;
+                if cond {
+                    self.exec_stmt(t, f, h)
+                } else if let Some(e) = e {
+                    self.exec_stmt(e, f, h)
+                } else {
+                    Ok(Flow::Normal)
+                }
+            }
+            Stmt::For(init, cond, incr, body) => {
+                if let Some(i) = init {
+                    self.eval(i, f, h)?;
+                }
+                loop {
+                    if let Some(c) = cond {
+                        if !self.eval(c, f, h)?.truthy()? {
+                            break;
+                        }
+                    }
+                    match self.exec_stmt(body, f, h)? {
+                        Flow::Break => break,
+                        Flow::Return(v) => return Ok(Flow::Return(v)),
+                        _ => {}
+                    }
+                    if let Some(i) = incr {
+                        self.eval(i, f, h)?;
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+            Stmt::While(c, body) => {
+                while self.eval(c, f, h)?.truthy()? {
+                    match self.exec_stmt(body, f, h)? {
+                        Flow::Break => break,
+                        Flow::Return(v) => return Ok(Flow::Return(v)),
+                        _ => {}
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+            Stmt::DoWhile(body, c) => {
+                loop {
+                    match self.exec_stmt(body, f, h)? {
+                        Flow::Break => break,
+                        Flow::Return(v) => return Ok(Flow::Return(v)),
+                        _ => {}
+                    }
+                    if !self.eval(c, f, h)?.truthy()? {
+                        break;
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+            Stmt::Return(e) => {
+                let v = match e {
+                    Some(e) => self.eval(e, f, h)?,
+                    None => Value::Void,
+                };
+                Ok(Flow::Return(v))
+            }
+            Stmt::Break => Ok(Flow::Break),
+            Stmt::Continue => Ok(Flow::Continue),
+        }
+    }
+
+    // ---------------------------------------------------------------- variables
+
+    pub(super) fn instantiate(&mut self, class: &str, h: &mut dyn Host) -> Result<Value, String> {
+        let def = self
+            .classes
+            .get(class)
+            .ok_or_else(|| rc_err(3000, format!("class {class} not found")))?;
+        let mut fields = HashMap::new();
+        let spec_list: Vec<(String, TypeSpec)> = def.fields.clone();
+        let ctor = def.methods.get("new").cloned();
+        for (n, spec) in &spec_list {
+            let v = if spec.eltype == "class" && spec.class_name.as_deref() != Some(class) {
+                // nested class members start as fresh instances
+                match &spec.class_name {
+                    Some(cn) if self.classes.contains_key(cn) => self.instantiate(cn, h)?,
+                    _ => default_value(spec),
+                }
+            } else {
+                default_value(spec)
+            };
+            fields.insert(n.clone(), v);
+        }
+        let obj = Rc::new(RefCell::new(Object { class: class.to_string(), fields }));
+        if let Some(c) = ctor {
+            self.call_user(&c, Vec::new(), Some(obj.clone()), h)?;
+        }
+        Ok(Value::Obj(obj))
+    }
+
+    fn read_var(&self, name: &str, f: &Frame) -> Result<Value, String> {
+        if let Some(v) = f.locals.get(name) {
+            return Ok(v.clone());
+        }
+        if let Some(obj) = &f.this {
+            if name == "this" {
+                return Ok(Value::Obj(obj.clone()));
+            }
+            if let Some(v) = obj.borrow().fields.get(name) {
+                return Ok(v.clone());
+            }
+        }
+        Err(rc_err(3499, format!("{name}: variable not found")))
+    }
+
+    fn write_var(&mut self, name: &str, v: Value, f: &mut Frame) {
+        if f.locals.contains_key(name) {
+            f.locals.insert(name.to_string(), v);
+            return;
+        }
+        if let Some(obj) = &f.this {
+            let mut o = obj.borrow_mut();
+            if o.fields.contains_key(name) {
+                o.fields.insert(name.to_string(), v);
+                return;
+            }
+        }
+        f.locals.insert(name.to_string(), v);
+    }
+
+    fn assign_to(
+        &mut self,
+        target: &Expr,
+        v: Value,
+        f: &mut Frame,
+        h: &mut dyn Host,
+    ) -> Result<(), String> {
+        match target {
+            Expr::Var(n) => {
+                self.write_var(n, v, f);
+                Ok(())
+            }
+            Expr::Member(obj_e, name) => {
+                let o = self.eval(obj_e, f, h)?;
+                match o {
+                    Value::Obj(r) => {
+                        r.borrow_mut().fields.insert(name.clone(), v);
+                        Ok(())
+                    }
+                    _ => Err(rc_err(3250, format!("{name}: member of a non-class value"))),
+                }
+            }
+            Expr::Index(base, subs) => {
+                let cur = self.eval(base, f, h)?;
+                let newv = self.assign_index(cur, subs, v, f, h)?;
+                self.assign_to(base, newv, f, h)
+            }
+            Expr::RangeIndex(base, a, b) => {
+                let cur = self.eval(base, f, h)?;
+                let (ri, ci) = self.resolve_range(&cur, a, b, f, h)?;
+                let newv = Self::assign_idx(cur, &ri, &ci, v)?;
+                self.assign_to(base, newv, f, h)
+            }
+            _ => Err(rc_err(3000, "invalid assignment target")),
+        }
+    }
+
+    fn assign_index(
+        &mut self,
+        cur: Value,
+        subs: &[Sub],
+        v: Value,
+        f: &mut Frame,
+        h: &mut dyn Host,
+    ) -> Result<Value, String> {
+        let (ri, ci) = self.resolve_subs(&cur, subs, f, h)?;
+        Self::assign_idx(cur, &ri, &ci, v)
+    }
+
+    fn assign_idx(cur: Value, ri: &Idx, ci: &Idx, v: Value) -> Result<Value, String> {
+        match (cur, v) {
+            (Value::Real(mut m), Value::Real(src)) => {
+                if m.r == 0 && m.c == 0 {
+                    return Err(rc_err(3300, "subscript invalid: assigning into empty matrix"));
+                }
+                ops::assign_real(&mut m, ri, ci, &src)?;
+                Ok(Value::Real(m))
+            }
+            (Value::Str(mut m), Value::Str(src)) => {
+                ops::assign_str(&mut m, ri, ci, &src)?;
+                Ok(Value::Str(m))
+            }
+            _ => Err(rc_err(3250, "type mismatch in subscript assignment")),
+        }
+    }
+
+    /// Resolve `[| r1,c1 \ r2,c2 |]`, `[| i,j |]` and `[| M |]` (M holds corner coordinates).
+    fn resolve_range(
+        &mut self,
+        base: &Value,
+        a: &[Sub],
+        b: &[Sub],
+        f: &mut Frame,
+        h: &mut dyn Host,
+    ) -> Result<(Idx, Idx), String> {
+        let (rows, cols) = match base {
+            Value::Real(m) => (m.r, m.c),
+            Value::Str(m) => (m.r, m.c),
+            _ => return Err(rc_err(3250, "subscripts require a matrix")),
+        };
+        let scal = |me: &mut Mata, subs: &[Sub], f: &mut Frame, h: &mut dyn Host| -> Result<Vec<f64>, String> {
+            let mut vals = Vec::new();
+            for s in subs {
+                vals.push(match s {
+                    Sub::All => MISSING,
+                    Sub::E(e) => me.eval(e, f, h)?.num()?,
+                });
+            }
+            Ok(vals)
+        };
+        let (r1, c1, r2, c2);
+        if b.is_empty() && a.len() == 1 {
+            let Sub::E(e) = &a[0] else {
+                return Err(rc_err(3200, "invalid range subscript"));
+            };
+            let m = self.eval(e, f, h)?.into_mat()?;
+            if m.r == 2 && m.c == 2 {
+                r1 = m.at(0, 0);
+                c1 = m.at(0, 1);
+                r2 = m.at(1, 0);
+                c2 = m.at(1, 1);
+            } else if m.d.len() == 2 {
+                r1 = m.d[0];
+                c1 = m.d[1];
+                r2 = r1;
+                c2 = c1;
+            } else {
+                return Err(rc_err(3200, "range subscript matrix must be 1x2 or 2x2"));
+            }
+        } else if b.is_empty() {
+            let v = scal(self, a, f, h)?;
+            if v.len() != 2 {
+                return Err(rc_err(3200, "range subscript needs two coordinates"));
+            }
+            r1 = v[0];
+            c1 = v[1];
+            r2 = r1;
+            c2 = c1;
+        } else {
+            let mut va = scal(self, a, f, h)?;
+            let mut vb = scal(self, b, f, h)?;
+            if va.len() == 1 {
+                va.push(MISSING);
+            }
+            if vb.len() == 1 {
+                vb.push(MISSING);
+            }
+            r1 = va[0];
+            c1 = va[1];
+            r2 = vb[0];
+            c2 = vb[1];
+        }
+        let rng = |lo: f64, hi: f64, ext: usize, default_lo: usize| -> Vec<usize> {
+            let lo = if super::value::is_miss(lo) { default_lo } else { lo as usize };
+            let hi = if super::value::is_miss(hi) { ext } else { hi as usize };
+            (lo.max(1)..=hi.min(ext)).map(|x| x - 1).collect()
+        };
+        // x[| i \ j |] on a row vector selects columns i..j
+        if rows == 1 && cols > 1 && a.len() == 1 && b.len() == 1 {
+            return Ok((Idx::All, Idx::List(rng(r1, r2, cols, 1))));
+        }
+        Ok((Idx::List(rng(r1, r2, rows, 1)), Idx::List(rng(c1, c2, cols, 1))))
+    }
+
+    fn resolve_subs(
+        &mut self,
+        base: &Value,
+        subs: &[Sub],
+        f: &mut Frame,
+        h: &mut dyn Host,
+    ) -> Result<(Idx, Idx), String> {
+        let (rows, cols) = match base {
+            Value::Real(m) => (m.r, m.c),
+            Value::Str(m) => (m.r, m.c),
+            _ => return Err(rc_err(3250, "subscripts require a matrix")),
+        };
+        let mut idxs: Vec<Idx> = Vec::new();
+        let extents: Vec<usize> = if subs.len() == 1 {
+            vec![if rows == 1 { cols } else { rows }]
+        } else {
+            vec![rows, cols]
+        };
+        for (k, s) in subs.iter().enumerate() {
+            let ext = *extents.get(k).ok_or_else(|| rc_err(3200, "too many subscripts"))?;
+            match s {
+                Sub::All => idxs.push(Idx::All),
+                Sub::E(e) => {
+                    let v = self.eval(e, f, h)?;
+                    idxs.push(ops::make_idx(&v, ext)?);
+                }
+            }
+        }
+        match idxs.len() {
+            1 => {
+                let one = idxs.pop().unwrap();
+                if rows == 1 {
+                    Ok((Idx::All, one))
+                } else if cols == 1 {
+                    Ok((one, Idx::All))
+                } else {
+                    Err(rc_err(3200, "single subscript requires a vector"))
+                }
+            }
+            2 => {
+                let c = idxs.pop().unwrap();
+                let r = idxs.pop().unwrap();
+                Ok((r, c))
+            }
+            _ => Err(rc_err(3200, "invalid number of subscripts")),
+        }
+    }
+
+    // ---------------------------------------------------------------- expressions
+
+    pub(super) fn eval(&mut self, e: &Expr, f: &mut Frame, h: &mut dyn Host) -> Result<Value, String> {
+        match e {
+            Expr::Num(v) => Ok(Value::scalar(*v)),
+            Expr::Str(s) => Ok(Value::string(s.clone())),
+            Expr::Var(n) => {
+                if n == "this" {
+                    if let Some(o) = &f.this {
+                        return Ok(Value::Obj(o.clone()));
+                    }
+                }
+                self.read_var(n, f)
+            }
+            Expr::Neg(x) => {
+                let v = self.eval(x, f, h)?;
+                let m = v.mat()?;
+                Ok(Value::Real(Mat {
+                    r: m.r,
+                    c: m.c,
+                    d: m.d.iter().map(|&a| if super::value::is_miss(a) { MISSING } else { -a }).collect(),
+                }))
+            }
+            Expr::Not(x) => {
+                let v = self.eval(x, f, h)?;
+                let m = v.mat()?;
+                Ok(Value::Real(Mat {
+                    r: m.r,
+                    c: m.c,
+                    d: m.d.iter().map(|&a| if a == 0.0 { 1.0 } else { 0.0 }).collect(),
+                }))
+            }
+            Expr::Transpose(x) => match self.eval(x, f, h)? {
+                Value::Real(m) => Ok(Value::Real(m.t())),
+                Value::Str(m) => Ok(Value::Str(m.t())),
+                other => Ok(other),
+            },
+            Expr::Bin(op, a, b) => self.eval_bin(op, a, b, f, h),
+            Expr::Cond(c, a, b) => {
+                if self.eval(c, f, h)?.truthy()? {
+                    self.eval(a, f, h)
+                } else {
+                    self.eval(b, f, h)
+                }
+            }
+            Expr::Assign(t, v) => {
+                let val = self.eval(v, f, h)?;
+                self.assign_to(t, val.clone(), f, h)?;
+                Ok(val)
+            }
+            Expr::IncDec(t, d) => {
+                let cur = self.eval(t, f, h)?;
+                let n = cur.num()? + d;
+                self.assign_to(t, Value::scalar(n), f, h)?;
+                Ok(Value::scalar(n))
+            }
+            Expr::AddrOf(n) => Ok(Value::Func(n.clone())),
+            Expr::Member(o, name) => {
+                let ov = self.eval(o, f, h)?;
+                match ov {
+                    Value::Obj(r) => r
+                        .borrow()
+                        .fields
+                        .get(name)
+                        .cloned()
+                        .ok_or_else(|| rc_err(3499, format!("{name}: member not found"))),
+                    _ => Err(rc_err(3250, format!("{name}: member of a non-class value"))),
+                }
+            }
+            Expr::Index(base, subs) => {
+                let b = self.eval(base, f, h)?;
+                let (ri, ci) = self.resolve_subs(&b, subs, f, h)?;
+                match b {
+                    Value::Real(m) => Ok(Value::Real(ops::index_real(&m, &ri, &ci))),
+                    Value::Str(m) => Ok(Value::Str(ops::index_str(&m, &ri, &ci))),
+                    _ => Err(rc_err(3250, "subscripts require a matrix")),
+                }
+            }
+            Expr::RangeIndex(base, a, b) => {
+                let bv = self.eval(base, f, h)?;
+                let (ri, ci) = self.resolve_range(&bv, a, b, f, h)?;
+                match bv {
+                    Value::Real(m) => Ok(Value::Real(ops::index_real(&m, &ri, &ci))),
+                    Value::Str(m) => Ok(Value::Str(ops::index_str(&m, &ri, &ci))),
+                    _ => Err(rc_err(3250, "subscripts require a matrix")),
+                }
+            }
+            Expr::Call(name, args) => self.eval_call(name, args, f, h),
+            Expr::MethodCall(o, name, args) => {
+                let ov = self.eval(o, f, h)?;
+                let Value::Obj(obj) = ov else {
+                    return Err(rc_err(3250, format!("{name}(): not a class instance")));
+                };
+                let class = obj.borrow().class.clone();
+                let def = self
+                    .classes
+                    .get(&class)
+                    .and_then(|c| c.methods.get(name))
+                    .cloned()
+                    .ok_or_else(|| rc_err(3499, format!("{class}.{name}(): method not found")))?;
+                self.call_with_args(&def, args, Some(obj), f, h)
+            }
+        }
+    }
+
+    fn eval_bin(
+        &mut self,
+        op: &BinOp,
+        a: &Expr,
+        b: &Expr,
+        f: &mut Frame,
+        h: &mut dyn Host,
+    ) -> Result<Value, String> {
+        match op {
+            BinOp::And => {
+                let x = self.eval(a, f, h)?;
+                if !x.truthy()? {
+                    return Ok(Value::bool(false));
+                }
+                Ok(Value::bool(self.eval(b, f, h)?.truthy()?))
+            }
+            BinOp::Or => {
+                let x = self.eval(a, f, h)?;
+                if x.truthy()? {
+                    return Ok(Value::bool(true));
+                }
+                Ok(Value::bool(self.eval(b, f, h)?.truthy()?))
+            }
+            BinOp::HJoin => {
+                let x = self.eval(a, f, h)?;
+                let y = self.eval(b, f, h)?;
+                ops::hjoin(x, y)
+            }
+            BinOp::VJoin => {
+                let x = self.eval(a, f, h)?;
+                let y = self.eval(b, f, h)?;
+                ops::vjoin(x, y)
+            }
+            BinOp::RangeRow | BinOp::RangeCol => {
+                let x = self.eval(a, f, h)?.num()?;
+                let y = self.eval(b, f, h)?.num()?;
+                Ok(Value::Real(ops::range(x, y, matches!(op, BinOp::RangeCol))?))
+            }
+            _ => {
+                let x = self.eval(a, f, h)?;
+                let y = self.eval(b, f, h)?;
+                ops::binary(op, &x, &y)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- calls
+
+    fn eval_args(
+        &mut self,
+        args: &[Sub],
+        f: &mut Frame,
+        h: &mut dyn Host,
+    ) -> Result<Vec<Value>, String> {
+        let mut out = Vec::with_capacity(args.len());
+        for a in args {
+            out.push(match a {
+                Sub::All => Value::scalar(MISSING),
+                Sub::E(e) => self.eval(e, f, h)?,
+            });
+        }
+        Ok(out)
+    }
+
+    fn lvalue_of(e: &Expr) -> Option<&Expr> {
+        match e {
+            Expr::Var(_) | Expr::Member(..) => Some(e),
+            Expr::Assign(t, _) if matches!(**t, Expr::Var(_) | Expr::Member(..)) => Some(t),
+            _ => None,
+        }
+    }
+
+    fn eval_call(
+        &mut self,
+        name: &str,
+        args: &[Sub],
+        f: &mut Frame,
+        h: &mut dyn Host,
+    ) -> Result<Value, String> {
+        // out-parameter builtins: the first argument is assigned to
+        match name {
+            "st_view" => return self.st_view_call(args, f, h),
+            "_editmissing" => {
+                let Some(Sub::E(t)) = args.first() else {
+                    return Err(rc_err(3001, "_editmissing(): invalid arguments"));
+                };
+                let t = Self::lvalue_of(t).unwrap_or(t);
+                let rest = self.eval_args(&args[1..], f, h)?;
+                let m = self.eval(t, f, h)?.into_mat()?;
+                let to = rest.first().map(|v| v.num()).transpose()?.unwrap_or(MISSING);
+                let out = Mat {
+                    r: m.r,
+                    c: m.c,
+                    d: m.d.iter().map(|&x| if super::value::is_miss(x) { to } else { x }).collect(),
+                };
+                self.assign_to(t, Value::Real(out), f, h)?;
+                return Ok(Value::Void);
+            }
+            "_sort" => {
+                let Some(Sub::E(t)) = args.first() else {
+                    return Err(rc_err(3001, "_sort(): invalid arguments"));
+                };
+                let t = Self::lvalue_of(t).unwrap_or(t);
+                let rest = self.eval_args(&args[1..], f, h)?;
+                let cur = self.eval(t, f, h)?;
+                let sorted = super::builtins::sort_value(&cur, rest.first())?;
+                self.assign_to(t, sorted, f, h)?;
+                return Ok(Value::Void);
+            }
+            "swap" => {
+                if let (Some(Sub::E(a)), Some(Sub::E(b))) = (args.first(), args.get(1)) {
+                    let va = self.eval(a, f, h)?;
+                    let vb = self.eval(b, f, h)?;
+                    self.assign_to(a, vb, f, h)?;
+                    self.assign_to(b, va, f, h)?;
+                    return Ok(Value::Void);
+                }
+            }
+            "args" if args.is_empty() => return Ok(Value::scalar(f.argc as f64)),
+            _ => {}
+        }
+        // method of the current class
+        if let Some(cn) = f.class.clone() {
+            let def = self.classes.get(&cn).and_then(|c| c.methods.get(name)).cloned();
+            if let Some(def) = def {
+                let this = f.this.clone();
+                return self.call_with_args(&def, args, this, f, h);
+            }
+        }
+        // user-defined function
+        if let Some(def) = self.funcs.get(name).cloned() {
+            return self.call_with_args(&def, args, None, f, h);
+        }
+        // class constructor
+        if self.classes.contains_key(name) {
+            return self.instantiate(name, h);
+        }
+        let vals = self.eval_args(args, f, h)?;
+        self.call_builtin(name, vals, h)
+    }
+
+    fn call_with_args(
+        &mut self,
+        def: &Rc<FuncDef>,
+        args: &[Sub],
+        this: Option<super::value::ObjRef>,
+        f: &mut Frame,
+        h: &mut dyn Host,
+    ) -> Result<Value, String> {
+        let vals = self.eval_args(args, f, h)?;
+        let (ret, finals) = self.call_user_full(def, vals, this, h)?;
+        // copy-out: Mata passes arguments by reference
+        for (i, a) in args.iter().enumerate() {
+            if let (Sub::E(e), Some(fin)) = (a, finals.get(i)) {
+                if let Some(lv) = Self::lvalue_of(e) {
+                    if let Some(v) = fin {
+                        let lv = lv.clone();
+                        self.assign_to(&lv, v.clone(), f, h)?;
+                    }
+                }
+            }
+        }
+        Ok(ret)
+    }
+
+    pub(super) fn call_user(
+        &mut self,
+        def: &Rc<FuncDef>,
+        vals: Vec<Value>,
+        this: Option<super::value::ObjRef>,
+        h: &mut dyn Host,
+    ) -> Result<Value, String> {
+        Ok(self.call_user_full(def, vals, this, h)?.0)
+    }
+
+    /// Returns the function value plus the final values of the parameters (for copy-out).
+    pub(super) fn call_user_full(
+        &mut self,
+        def: &Rc<FuncDef>,
+        vals: Vec<Value>,
+        this: Option<super::value::ObjRef>,
+        h: &mut dyn Host,
+    ) -> Result<(Value, Vec<Option<Value>>), String> {
+        let required = def.params.iter().filter(|p| !p.optional).count();
+        if vals.len() < required || vals.len() > def.params.len() {
+            return Err(rc_err(
+                3001,
+                format!(
+                    "{}(): {} arguments passed, {} to {} expected",
+                    def.name,
+                    vals.len(),
+                    required,
+                    def.params.len()
+                ),
+            ));
+        }
+        if self.depth > 400 {
+            return Err(rc_err(3900, "Mata: recursion too deep"));
+        }
+        let mut frame = Frame::new();
+        frame.argc = vals.len();
+        frame.class = def.class.clone().or_else(|| {
+            this.as_ref().map(|o| o.borrow().class.clone())
+        });
+        frame.this = this;
+        let n_in = vals.len();
+        for (i, p) in def.params.iter().enumerate() {
+            let v = if i < n_in {
+                vals[i].clone()
+            } else {
+                Value::Real(Mat::empty())
+            };
+            frame.locals.insert(p.name.clone(), v);
+        }
+        self.depth += 1;
+        let flow = self.exec_stmt(&def.body, &mut frame, h);
+        self.depth -= 1;
+        let ret = match flow? {
+            Flow::Return(v) => v,
+            _ => Value::Void,
+        };
+        let finals: Vec<Option<Value>> = def
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| if i < n_in { frame.locals.remove(&p.name) } else { None })
+            .collect();
+        Ok((ret, finals))
+    }
+
+    /// Call a function by name with already-evaluated arguments (used for `moptimize`
+    /// evaluators). Returns the result and the final parameter values.
+    pub(super) fn call_named(
+        &mut self,
+        name: &str,
+        vals: Vec<Value>,
+        h: &mut dyn Host,
+    ) -> Result<(Value, Vec<Option<Value>>), String> {
+        let def = self
+            .funcs
+            .get(name)
+            .cloned()
+            .ok_or_else(|| rc_err(3499, format!("{name}(): function not found")))?;
+        self.call_user_full(&def, vals, None, h)
+    }
+
+    fn st_view_call(&mut self, args: &[Sub], f: &mut Frame, h: &mut dyn Host) -> Result<Value, String> {
+        let Some(Sub::E(target)) = args.first() else {
+            return Err(rc_err(3001, "st_view(): invalid arguments"));
+        };
+        let target = Self::lvalue_of(target).unwrap_or(target).clone();
+        let target = &target;
+        let rest = self.eval_args(&args[1..], f, h)?;
+        if rest.len() < 2 {
+            return Err(rc_err(3001, "st_view(): too few arguments"));
+        }
+        let m = super::stata_if::st_data_args(h, &rest[0], &rest[1], rest.get(2))?;
+        self.assign_to(target, Value::Real(m), f, h)?;
+        Ok(Value::Void)
+    }
+}
+
+fn annotate(err: String, line: usize) -> String {
+    if err.contains("[mata line") {
+        err
+    } else {
+        format!("{err} [mata line {line}]")
+    }
+}
+
+pub fn fmt_num(x: f64) -> String {
+    if super::value::is_miss(x) {
+        return ".".to_string();
+    }
+    if x == 0.0 {
+        return "0".to_string();
+    }
+    if x == x.trunc() && x.abs() < 1e15 {
+        return format!("{}", x as i64);
+    }
+    let s = format!("{x:.7}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.is_empty() { "0".to_string() } else { s.to_string() }
+}
+
+pub fn print_value(v: &Value) {
+    match v {
+        Value::Void => {}
+        Value::Str(m) => {
+            if m.d.len() == 1 {
+                println!("  {}", m.d[0]);
+            } else {
+                for i in 0..m.r {
+                    println!("  {}", m.d[i * m.c..(i + 1) * m.c].join("  "));
+                }
+            }
+        }
+        Value::Real(m) => {
+            if m.d.len() == 1 {
+                println!("  {}", fmt_num(m.d[0]));
+            } else {
+                for i in 0..m.r {
+                    let row: Vec<String> = (0..m.c).map(|j| format!("{:>10}", fmt_num(m.at(i, j)))).collect();
+                    println!("  {}", row.join(" "));
+                }
+            }
+        }
+        Value::Func(n) => println!("  &{n}()"),
+        Value::Obj(o) => println!("  <class {}>", o.borrow().class),
+        Value::Opt(_) => println!("  <moptimize object>"),
+    }
+}

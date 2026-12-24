@@ -1,0 +1,214 @@
+//! Mata value model: real/string matrices, function pointers, class instances and
+//! `moptimize` problem handles.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/// Stata's system missing value `.` (2^1023). Extended missings `.a`..`.z` are
+/// `MISSING + code * 2^40` as raw bit patterns, exactly as in Stata.
+pub const MISSING: f64 = f64::from_bits(0x7fe0_0000_0000_0000);
+
+pub fn is_miss(x: f64) -> bool {
+    x.is_nan() || x >= MISSING
+}
+
+pub fn ext_missing(code: u8) -> f64 {
+    f64::from_bits(0x7fe0_0000_0000_0000u64 + ((code as u64) << 40))
+}
+
+/// Normalise an arithmetic result: NaN/inf/overflow become `.`.
+#[inline]
+pub fn fix(x: f64) -> f64 {
+    if x.is_nan() || x.is_infinite() || x.abs() >= MISSING {
+        MISSING
+    } else {
+        x
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mat {
+    pub r: usize,
+    pub c: usize,
+    /// Row-major data.
+    pub d: Vec<f64>,
+}
+
+impl Mat {
+    pub fn scalar(x: f64) -> Self {
+        Self { r: 1, c: 1, d: vec![x] }
+    }
+    pub fn empty() -> Self {
+        Self { r: 0, c: 0, d: Vec::new() }
+    }
+    pub fn filled(r: usize, c: usize, v: f64) -> Self {
+        Self { r, c, d: vec![v; r * c] }
+    }
+    pub fn col(v: Vec<f64>) -> Self {
+        Self { r: v.len(), c: 1, d: v }
+    }
+    pub fn row(v: Vec<f64>) -> Self {
+        Self { r: 1, c: v.len(), d: v }
+    }
+    pub fn is_scalar(&self) -> bool {
+        self.r == 1 && self.c == 1
+    }
+    #[inline]
+    pub fn at(&self, i: usize, j: usize) -> f64 {
+        self.d[i * self.c + j]
+    }
+    #[inline]
+    pub fn set(&mut self, i: usize, j: usize, v: f64) {
+        let c = self.c;
+        self.d[i * c + j] = v;
+    }
+    pub fn t(&self) -> Mat {
+        let mut out = vec![0.0; self.d.len()];
+        for i in 0..self.r {
+            for j in 0..self.c {
+                out[j * self.r + i] = self.d[i * self.c + j];
+            }
+        }
+        Mat { r: self.c, c: self.r, d: out }
+    }
+    pub fn col_vec(&self, j: usize) -> Vec<f64> {
+        (0..self.r).map(|i| self.at(i, j)).collect()
+    }
+    pub fn row_vec(&self, i: usize) -> &[f64] {
+        &self.d[i * self.c..(i + 1) * self.c]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SMat {
+    pub r: usize,
+    pub c: usize,
+    pub d: Vec<String>,
+}
+
+impl SMat {
+    pub fn scalar(s: impl Into<String>) -> Self {
+        Self { r: 1, c: 1, d: vec![s.into()] }
+    }
+    pub fn empty() -> Self {
+        Self { r: 0, c: 0, d: Vec::new() }
+    }
+    pub fn row(v: Vec<String>) -> Self {
+        Self { r: 1, c: v.len(), d: v }
+    }
+    pub fn t(&self) -> SMat {
+        let mut out = vec![String::new(); self.d.len()];
+        for i in 0..self.r {
+            for j in 0..self.c {
+                out[j * self.r + i] = self.d[i * self.c + j].clone();
+            }
+        }
+        SMat { r: self.c, c: self.r, d: out }
+    }
+}
+
+pub type ObjRef = Rc<RefCell<Object>>;
+
+#[derive(Debug)]
+pub struct Object {
+    pub class: String,
+    pub fields: HashMap<String, Value>,
+}
+
+#[derive(Clone)]
+pub enum Value {
+    Real(Mat),
+    Str(SMat),
+    /// `&name()` function pointer.
+    Func(String),
+    Obj(ObjRef),
+    /// `moptimize_init()` handle.
+    Opt(Rc<RefCell<super::moptimize::MoptState>>),
+    Void,
+}
+
+impl std::fmt::Debug for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Value::Real(m) => write!(f, "Real({}x{})", m.r, m.c),
+            Value::Str(m) => write!(f, "Str({}x{})", m.r, m.c),
+            Value::Func(n) => write!(f, "Func({n})"),
+            Value::Obj(o) => write!(f, "Obj({})", o.borrow().class),
+            Value::Opt(_) => write!(f, "Opt"),
+            Value::Void => write!(f, "Void"),
+        }
+    }
+}
+
+impl Value {
+    pub fn scalar(x: f64) -> Value {
+        Value::Real(Mat::scalar(x))
+    }
+    pub fn string(s: impl Into<String>) -> Value {
+        Value::Str(SMat::scalar(s))
+    }
+    pub fn bool(b: bool) -> Value {
+        Value::scalar(if b { 1.0 } else { 0.0 })
+    }
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Value::Real(_) => "real",
+            Value::Str(_) => "string",
+            Value::Func(_) => "pointer",
+            Value::Obj(_) => "class",
+            Value::Opt(_) => "transmorphic",
+            Value::Void => "void",
+        }
+    }
+    pub fn mat(&self) -> Result<&Mat, String> {
+        match self {
+            Value::Real(m) => Ok(m),
+            other => Err(crate::errors::rc_err(
+                3250,
+                format!("type mismatch: real expected, found {}", other.type_name()),
+            )),
+        }
+    }
+    pub fn into_mat(self) -> Result<Mat, String> {
+        match self {
+            Value::Real(m) => Ok(m),
+            other => Err(crate::errors::rc_err(
+                3250,
+                format!("type mismatch: real expected, found {}", other.type_name()),
+            )),
+        }
+    }
+    pub fn smat(&self) -> Result<&SMat, String> {
+        match self {
+            Value::Str(m) => Ok(m),
+            other => Err(crate::errors::rc_err(
+                3250,
+                format!("type mismatch: string expected, found {}", other.type_name()),
+            )),
+        }
+    }
+    pub fn num(&self) -> Result<f64, String> {
+        let m = self.mat()?;
+        if m.d.len() == 1 {
+            Ok(m.d[0])
+        } else {
+            Err(crate::errors::rc_err(3200, "conformability error: scalar expected"))
+        }
+    }
+    pub fn text(&self) -> Result<String, String> {
+        let m = self.smat()?;
+        if m.d.len() == 1 {
+            Ok(m.d[0].clone())
+        } else {
+            Err(crate::errors::rc_err(3200, "conformability error: string scalar expected"))
+        }
+    }
+    pub fn truthy(&self) -> Result<bool, String> {
+        let m = self.mat()?;
+        if m.d.is_empty() {
+            return Ok(false);
+        }
+        Ok(m.d.iter().all(|&x| x != 0.0))
+    }
+}

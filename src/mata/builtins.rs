@@ -1,0 +1,984 @@
+//! Mata builtin functions (matrix algebra, statistics, strings, ordering).
+
+#![allow(clippy::needless_range_loop)]
+
+use super::interp::{Host, Mata};
+use super::ops;
+use super::value::{fix, is_miss, Mat, SMat, Value, MISSING};
+use crate::errors::rc_err;
+use crate::regression::{chi2_sf, normal_cdf, normal_inv_cdf, t_inv_two_sided, t_two_sided_p};
+
+type R<T> = Result<T, String>;
+
+fn nargs(name: &str, vals: &[Value], lo: usize, hi: usize) -> R<()> {
+    if vals.len() < lo || vals.len() > hi {
+        return Err(rc_err(
+            3001,
+            format!("{name}(): {} arguments passed, {lo} to {hi} expected", vals.len()),
+        ));
+    }
+    Ok(())
+}
+
+fn real<'a>(name: &str, vals: &'a [Value], i: usize) -> R<&'a Mat> {
+    vals.get(i)
+        .ok_or_else(|| rc_err(3001, format!("{name}(): missing argument {}", i + 1)))?
+        .mat()
+}
+
+fn num(name: &str, vals: &[Value], i: usize) -> R<f64> {
+    vals.get(i)
+        .ok_or_else(|| rc_err(3001, format!("{name}(): missing argument {}", i + 1)))?
+        .num()
+}
+
+fn text(name: &str, vals: &[Value], i: usize) -> R<String> {
+    vals.get(i)
+        .ok_or_else(|| rc_err(3001, format!("{name}(): missing argument {}", i + 1)))?
+        .text()
+}
+
+fn dim(name: &str, v: f64) -> R<usize> {
+    if is_miss(v) || v < 0.0 {
+        return Err(rc_err(3300, format!("{name}(): invalid dimension")));
+    }
+    Ok(v.round() as usize)
+}
+
+pub fn map_real(m: &Mat, f: impl Fn(f64) -> f64) -> Mat {
+    Mat {
+        r: m.r,
+        c: m.c,
+        d: m.d.iter().map(|&x| if is_miss(x) { MISSING } else { fix(f(x)) }).collect(),
+    }
+}
+
+fn nonmissing(v: &[f64]) -> impl Iterator<Item = f64> + '_ {
+    v.iter().copied().filter(|&x| !is_miss(x))
+}
+
+fn colwise(m: &Mat, f: impl Fn(Vec<f64>) -> f64) -> Mat {
+    let mut d = Vec::with_capacity(m.c);
+    for j in 0..m.c {
+        d.push(f(m.col_vec(j)));
+    }
+    Mat { r: 1, c: m.c, d }
+}
+
+fn rowwise(m: &Mat, f: impl Fn(&[f64]) -> f64) -> Mat {
+    let mut d = Vec::with_capacity(m.r);
+    for i in 0..m.r {
+        d.push(f(m.row_vec(i)));
+    }
+    Mat { r: m.r, c: 1, d }
+}
+
+fn sum_nm(v: &[f64]) -> f64 {
+    nonmissing(v).sum()
+}
+
+fn min_nm(v: &[f64]) -> f64 {
+    nonmissing(v).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |y| y.min(x)))).unwrap_or(MISSING)
+}
+
+fn max_nm(v: &[f64]) -> f64 {
+    nonmissing(v).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |y| y.max(x)))).unwrap_or(MISSING)
+}
+
+/// Sort row order: columns `cols` (negative = descending), stable.
+fn order_rows(m: &Mat, cols: &[isize]) -> Vec<usize> {
+    let mut idx: Vec<usize> = (0..m.r).collect();
+    idx.sort_by(|&a, &b| {
+        for &c in cols {
+            let j = (c.unsigned_abs()) - 1;
+            let (x, y) = (m.at(a, j), m.at(b, j));
+            let ord = x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal);
+            let ord = if c < 0 { ord.reverse() } else { ord };
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
+            }
+        }
+        std::cmp::Ordering::Equal
+    });
+    idx
+}
+
+fn order_rows_str(m: &SMat, cols: &[isize]) -> Vec<usize> {
+    let mut idx: Vec<usize> = (0..m.r).collect();
+    idx.sort_by(|&a, &b| {
+        for &c in cols {
+            let j = (c.unsigned_abs()) - 1;
+            let ord = m.d[a * m.c + j].cmp(&m.d[b * m.c + j]);
+            let ord = if c < 0 { ord.reverse() } else { ord };
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
+            }
+        }
+        std::cmp::Ordering::Equal
+    });
+    idx
+}
+
+fn sort_cols(spec: Option<&Value>, ncols: usize) -> R<Vec<isize>> {
+    match spec {
+        None => Ok((1..=ncols as isize).collect()),
+        Some(v) => {
+            let m = v.mat()?;
+            let mut out = Vec::new();
+            for &x in &m.d {
+                let k = x.round() as isize;
+                if k == 0 || k.unsigned_abs() > ncols {
+                    return Err(rc_err(3300, "sort: column index out of range"));
+                }
+                out.push(k);
+            }
+            Ok(out)
+        }
+    }
+}
+
+pub fn sort_value(v: &Value, spec: Option<&Value>) -> R<Value> {
+    match v {
+        Value::Real(m) => {
+            let cols = sort_cols(spec, m.c)?;
+            let idx = order_rows(m, &cols);
+            Ok(Value::Real(ops::index_real(m, &ops::Idx::List(idx), &ops::Idx::All)))
+        }
+        Value::Str(m) => {
+            let cols = sort_cols(spec, m.c)?;
+            let idx = order_rows_str(m, &cols);
+            Ok(Value::Str(ops::index_str(m, &ops::Idx::List(idx), &ops::Idx::All)))
+        }
+        _ => Err(rc_err(3250, "sort(): type mismatch")),
+    }
+}
+
+/// Stata-style `invsym`: symmetric sweep operator; a (near-)zero pivot marks a collinear
+/// row/column, which is zeroed out in the result (as Stata does).
+pub fn invsym(a: &Mat) -> R<Mat> {
+    if a.r != a.c {
+        return Err(rc_err(3200, "invsym(): matrix not square"));
+    }
+    let n = a.r;
+    let mut m = a.d.clone();
+    let tol = 1e-13;
+    let scale: Vec<f64> = (0..n).map(|i| a.at(i, i).abs()).collect();
+    for k in 0..n {
+        let piv = m[k * n + k];
+        if is_miss(piv) || piv.abs() <= tol * scale[k].max(1e-300) || piv.abs() < 1e-300 {
+            for j in 0..n {
+                m[k * n + j] = 0.0;
+                m[j * n + k] = 0.0;
+            }
+            continue;
+        }
+        let inv = 1.0 / piv;
+        let row: Vec<f64> = (0..n).map(|j| m[k * n + j]).collect();
+        let col: Vec<f64> = (0..n).map(|i| m[i * n + k]).collect();
+        for i in 0..n {
+            if i == k {
+                continue;
+            }
+            for j in 0..n {
+                if j == k {
+                    continue;
+                }
+                m[i * n + j] -= col[i] * row[j] * inv;
+            }
+        }
+        for j in 0..n {
+            if j != k {
+                m[k * n + j] = row[j] * inv;
+            }
+        }
+        for i in 0..n {
+            if i != k {
+                m[i * n + k] = -col[i] * inv;
+            }
+        }
+        m[k * n + k] = inv;
+    }
+    // symmetrise
+    for i in 0..n {
+        for j in 0..i {
+            let v = 0.5 * (m[i * n + j] + m[j * n + i]);
+            m[i * n + j] = v;
+            m[j * n + i] = v;
+        }
+    }
+    Ok(Mat { r: n, c: n, d: m })
+}
+
+fn cross_mats(a: &Mat, ac: bool, w: Option<&Mat>, b: &Mat, bc: bool) -> R<Mat> {
+    let n = a.r;
+    if b.r != n {
+        return Err(rc_err(3200, "cross(): matrices not conformable"));
+    }
+    let wv: Vec<f64> = match w {
+        Some(w) => {
+            if w.d.len() != n && w.d.len() != 1 {
+                return Err(rc_err(3200, "cross(): weights not conformable"));
+            }
+            if w.d.len() == 1 { vec![w.d[0]; n] } else { w.d.clone() }
+        }
+        None => vec![1.0; n],
+    };
+    let ka = a.c + ac as usize;
+    let kb = b.c + bc as usize;
+    let mut d = vec![0.0; ka * kb];
+    for i in 0..n {
+        let wi = wv[i];
+        for p in 0..ka {
+            let x = if p < a.c { a.at(i, p) } else { 1.0 };
+            let wx = x * wi;
+            for q in 0..kb {
+                let y = if q < b.c { b.at(i, q) } else { 1.0 };
+                d[p * kb + q] += wx * y;
+            }
+        }
+    }
+    Ok(Mat { r: ka, c: kb, d: d.into_iter().map(fix).collect() })
+}
+
+fn tokens_of(s: &str, delims: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_q = false;
+    let mut had = false;
+    for ch in s.chars() {
+        if ch == '"' {
+            in_q = !in_q;
+            cur.push(ch);
+            had = true;
+            continue;
+        }
+        if !in_q && (delims.contains(ch) || (delims == " " && ch.is_whitespace())) {
+            if had {
+                out.push(std::mem::take(&mut cur));
+                had = false;
+            }
+            continue;
+        }
+        cur.push(ch);
+        had = true;
+    }
+    if had {
+        out.push(cur);
+    }
+    // strip surrounding quotes
+    out.into_iter()
+        .map(|t| if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') { t[1..t.len() - 1].to_string() } else { t })
+        .collect()
+}
+
+pub fn c_sprintf(fmt: &str, args: &[Value]) -> R<String> {
+    // Mata printf processes \n \t \\ escapes in the format
+    let fmt = fmt.replace("\\n", "\n").replace("\\t", "\t").replace("\\\\", "\\");
+    let ch: Vec<char> = fmt.chars().collect();
+    let mut out = String::new();
+    let mut k = 0usize;
+    let mut i = 0usize;
+    while i < ch.len() {
+        if ch[i] != '%' {
+            out.push(ch[i]);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        if i < ch.len() && ch[i] == '%' {
+            out.push('%');
+            i += 1;
+            continue;
+        }
+        let mut flags = String::new();
+        while i < ch.len() && "-+ 0#".contains(ch[i]) {
+            flags.push(ch[i]);
+            i += 1;
+        }
+        let mut width = String::new();
+        while i < ch.len() && ch[i].is_ascii_digit() {
+            width.push(ch[i]);
+            i += 1;
+        }
+        let mut prec: Option<usize> = None;
+        if i < ch.len() && ch[i] == '.' {
+            i += 1;
+            let mut p = String::new();
+            while i < ch.len() && ch[i].is_ascii_digit() {
+                p.push(ch[i]);
+                i += 1;
+            }
+            prec = Some(p.parse().unwrap_or(0));
+        }
+        if i >= ch.len() {
+            break;
+        }
+        let conv = ch[i];
+        i += 1;
+        let arg = args.get(k).ok_or_else(|| rc_err(3001, "sprintf(): too few arguments"))?;
+        k += 1;
+        let body = match conv {
+            's' => arg.text().or_else(|_| arg.num().map(super::interp::fmt_num))?,
+            'd' | 'i' => format!("{}", arg.num()?.round() as i64),
+            // Mata's %f without a precision prints the shortest exact representation (so
+            // sprintf("g%f", 2004) is "g2004"), unlike C's six fixed decimals.
+            'f' if prec.is_none() => {
+                let x = arg.num()?;
+                if super::value::is_miss(x) { ".".to_string() } else { format!("{x}") }
+            }
+            'f' => format!("{:.*}", prec.unwrap_or(6), arg.num()?),
+            'e' | 'E' => {
+                let s = format!("{:.*e}", prec.unwrap_or(6), arg.num()?);
+                // Rust prints 1.5e2; C prints 1.5e+02
+                if let Some(pos) = s.find('e') {
+                    let (m, e) = s.split_at(pos);
+                    let exp: i32 = e[1..].parse().unwrap_or(0);
+                    format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+                } else {
+                    s
+                }
+            }
+            'g' | 'G' => {
+                let x = arg.num()?;
+                let p = prec.unwrap_or(6).max(1);
+                if x == 0.0 {
+                    "0".to_string()
+                } else {
+                    let e = x.abs().log10().floor() as i32;
+                    if e < -5 || e >= p as i32 {
+                        let s = format!("{:.*e}", p - 1, x);
+                        let (m, ex) = s.split_at(s.find('e').unwrap());
+                        let m = if m.contains('.') { m.trim_end_matches('0').trim_end_matches('.') } else { m };
+                        let exp: i32 = ex[1..].parse().unwrap_or(0);
+                        format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+                    } else {
+                        let s = format!("{:.*}", (p as i32 - 1 - e).max(0) as usize, x);
+                        if s.contains('.') {
+                            s.trim_end_matches('0').trim_end_matches('.').to_string()
+                        } else {
+                            s
+                        }
+                    }
+                }
+            }
+            c => return Err(rc_err(3300, format!("sprintf(): unsupported conversion %{c}"))),
+        };
+        let w: usize = width.parse().unwrap_or(0);
+        let padded = if body.chars().count() >= w {
+            body
+        } else if flags.contains('-') {
+            format!("{body:<w$}")
+        } else if flags.contains('0') && conv != 's' {
+            format!("{body:0>w$}")
+        } else {
+            format!("{body:>w$}")
+        };
+        out.push_str(&padded);
+    }
+    Ok(out)
+}
+
+impl Mata {
+    pub(super) fn call_builtin(&mut self, name: &str, vals: Vec<Value>, h: &mut dyn Host) -> R<Value> {
+        if name.starts_with("moptimize") {
+            return self.moptimize_dispatch(name, vals, h);
+        }
+        if name.starts_with("st_") || name.starts_with("_st_") || name == "stata" || name == "_stata" {
+            return super::stata_if::call(self, name, vals, h);
+        }
+        let v = &vals;
+        match name {
+            // ---------------------------------------------------------- shape
+            "rows" | "cols" | "length" => {
+                nargs(name, v, 1, 1)?;
+                let (r, c) = match &v[0] {
+                    Value::Real(m) => (m.r, m.c),
+                    Value::Str(m) => (m.r, m.c),
+                    _ => (1, 1),
+                };
+                Ok(Value::scalar(match name {
+                    "rows" => r as f64,
+                    "cols" => c as f64,
+                    _ => (r * c) as f64,
+                }))
+            }
+            "J" => {
+                nargs(name, v, 3, 3)?;
+                let r = dim("J", num(name, v, 0)?)?;
+                let c = dim("J", num(name, v, 1)?)?;
+                // J(r, c, X): X replicated r x c times (block replication for non-scalar X)
+                match &v[2] {
+                    Value::Real(m) if m.is_scalar() => Ok(Value::Real(Mat::filled(r, c, m.d[0]))),
+                    Value::Real(m) => {
+                        let (rr, cc) = (r * m.r, c * m.c);
+                        let mut d = Vec::with_capacity(rr * cc);
+                        for i in 0..rr {
+                            for j in 0..cc {
+                                d.push(m.at(i % m.r, j % m.c));
+                            }
+                        }
+                        Ok(Value::Real(Mat { r: rr, c: cc, d }))
+                    }
+                    Value::Str(m) if m.d.len() == 1 => {
+                        Ok(Value::Str(SMat { r, c, d: vec![m.d[0].clone(); r * c] }))
+                    }
+                    Value::Str(m) => {
+                        let (rr, cc) = (r * m.r, c * m.c);
+                        let mut d = Vec::with_capacity(rr * cc);
+                        for i in 0..rr {
+                            for j in 0..cc {
+                                d.push(m.d[(i % m.r) * m.c + (j % m.c)].clone());
+                            }
+                        }
+                        Ok(Value::Str(SMat { r: rr, c: cc, d }))
+                    }
+                    _ => Err(rc_err(3250, "J(): third argument must be real or string")),
+                }
+            }
+            "I" => {
+                nargs(name, v, 1, 1)?;
+                Ok(Value::Real(ops::identity(dim("I", num(name, v, 0)?)?)))
+            }
+            "diag" => {
+                let m = real(name, v, 0)?;
+                let n = m.d.len();
+                let mut out = Mat::filled(n, n, 0.0);
+                for i in 0..n {
+                    out.d[i * n + i] = m.d[i];
+                }
+                Ok(Value::Real(out))
+            }
+            "diagonal" => {
+                let m = real(name, v, 0)?;
+                let n = m.r.min(m.c);
+                Ok(Value::Real(Mat::col((0..n).map(|i| m.at(i, i)).collect())))
+            }
+            "trace" => {
+                let m = real(name, v, 0)?;
+                let n = m.r.min(m.c);
+                Ok(Value::scalar((0..n).map(|i| m.at(i, i)).sum()))
+            }
+            "range" => {
+                nargs(name, v, 3, 3)?;
+                let (a, b, d) = (num(name, v, 0)?, num(name, v, 1)?, num(name, v, 2)?);
+                if d == 0.0 || is_miss(a) || is_miss(b) || is_miss(d) {
+                    return Err(rc_err(3300, "range(): invalid arguments"));
+                }
+                let mut out = Vec::new();
+                let mut k = 0.0;
+                loop {
+                    let x = a + k * d;
+                    if (d > 0.0 && x > b + 1e-9 * d.abs()) || (d < 0.0 && x < b - 1e-9 * d.abs()) {
+                        break;
+                    }
+                    out.push(x);
+                    k += 1.0;
+                }
+                Ok(Value::Real(Mat::col(out)))
+            }
+            "runningsum" => {
+                let m = real(name, v, 0)?;
+                let mut out = m.clone();
+                for j in 0..m.c {
+                    let mut s = 0.0;
+                    for i in 0..m.r {
+                        let x = m.at(i, j);
+                        if !is_miss(x) {
+                            s += x;
+                        }
+                        out.set(i, j, s);
+                    }
+                }
+                Ok(Value::Real(out))
+            }
+            "invorder" => {
+                let m = real(name, v, 0)?;
+                let mut out = vec![0.0; m.d.len()];
+                for (i, &p) in m.d.iter().enumerate() {
+                    out[p as usize - 1] = (i + 1) as f64;
+                }
+                Ok(Value::Real(Mat { r: m.r, c: m.c, d: out }))
+            }
+            "order" => {
+                nargs(name, v, 2, 2)?;
+                match &v[0] {
+                    Value::Real(m) => {
+                        let cols = sort_cols(Some(&v[1]), m.c)?;
+                        let idx = order_rows(m, &cols);
+                        Ok(Value::Real(Mat::col(idx.into_iter().map(|i| (i + 1) as f64).collect())))
+                    }
+                    Value::Str(m) => {
+                        let cols = sort_cols(Some(&v[1]), m.c)?;
+                        let idx = order_rows_str(m, &cols);
+                        Ok(Value::Real(Mat::col(idx.into_iter().map(|i| (i + 1) as f64).collect())))
+                    }
+                    _ => Err(rc_err(3250, "order(): type mismatch")),
+                }
+            }
+            "sort" => {
+                nargs(name, v, 2, 2)?;
+                sort_value(&v[0], Some(&v[1]))
+            }
+            "uniqrows" => {
+                nargs(name, v, 1, 2)?;
+                let counts = v.get(1).map(|x| x.num()).transpose()?.unwrap_or(0.0) != 0.0;
+                match &v[0] {
+                    Value::Real(m) => {
+                        let cols: Vec<isize> = (1..=m.c as isize).collect();
+                        let idx = order_rows(m, &cols);
+                        let mut rows: Vec<Vec<f64>> = Vec::new();
+                        let mut cnt: Vec<f64> = Vec::new();
+                        for i in idx {
+                            let r = m.row_vec(i).to_vec();
+                            if let Some(last) = rows.last() {
+                                if *last == r {
+                                    *cnt.last_mut().unwrap() += 1.0;
+                                    continue;
+                                }
+                            }
+                            rows.push(r);
+                            cnt.push(1.0);
+                        }
+                        let c = m.c + counts as usize;
+                        let mut d = Vec::with_capacity(rows.len() * c);
+                        for (r, n) in rows.iter().zip(&cnt) {
+                            d.extend_from_slice(r);
+                            if counts {
+                                d.push(*n);
+                            }
+                        }
+                        Ok(Value::Real(Mat { r: rows.len(), c, d }))
+                    }
+                    Value::Str(m) => {
+                        let cols: Vec<isize> = (1..=m.c as isize).collect();
+                        let idx = order_rows_str(m, &cols);
+                        let mut rows: Vec<Vec<String>> = Vec::new();
+                        for i in idx {
+                            let r = m.d[i * m.c..(i + 1) * m.c].to_vec();
+                            if rows.last() != Some(&r) {
+                                rows.push(r);
+                            }
+                        }
+                        let d: Vec<String> = rows.iter().flatten().cloned().collect();
+                        Ok(Value::Str(SMat { r: rows.len(), c: m.c, d }))
+                    }
+                    _ => Err(rc_err(3250, "uniqrows(): type mismatch")),
+                }
+            }
+            "select" => {
+                nargs(name, v, 2, 2)?;
+                let sel = v[1].mat()?;
+                let (rows, cols) = match &v[0] {
+                    Value::Real(m) => (m.r, m.c),
+                    Value::Str(m) => (m.r, m.c),
+                    _ => return Err(rc_err(3250, "select(): type mismatch")),
+                };
+                let (ri, ci) = if sel.c == 1 && sel.r == rows {
+                    (
+                        ops::Idx::List((0..rows).filter(|&i| sel.d[i] != 0.0).collect()),
+                        ops::Idx::All,
+                    )
+                } else if sel.r == 1 && sel.c == cols {
+                    (
+                        ops::Idx::All,
+                        ops::Idx::List((0..cols).filter(|&j| sel.d[j] != 0.0).collect()),
+                    )
+                } else {
+                    return Err(rc_err(3200, "select(): conformability error"));
+                };
+                match &v[0] {
+                    Value::Real(m) => Ok(Value::Real(ops::index_real(m, &ri, &ci))),
+                    Value::Str(m) => Ok(Value::Str(ops::index_str(m, &ri, &ci))),
+                    _ => unreachable!(),
+                }
+            }
+            "selectindex" => {
+                let m = real(name, v, 0)?;
+                let idx: Vec<f64> = (0..m.d.len()).filter(|&i| m.d[i] != 0.0).map(|i| (i + 1) as f64).collect();
+                Ok(Value::Real(if m.r == 1 { Mat::row(idx) } else { Mat::col(idx) }))
+            }
+            "panelsetup" => {
+                nargs(name, v, 2, 2)?;
+                let m = real(name, v, 0)?;
+                let cols: Vec<usize> = v[1].mat()?.d.iter().map(|&x| x as usize - 1).collect();
+                let mut info: Vec<f64> = Vec::new();
+                let mut start = 0usize;
+                for i in 1..=m.r {
+                    let boundary = i == m.r
+                        || cols.iter().any(|&c| m.at(i, c) != m.at(i - 1, c));
+                    if boundary && m.r > 0 {
+                        info.push((start + 1) as f64);
+                        info.push(i as f64);
+                        start = i;
+                    }
+                }
+                Ok(Value::Real(Mat { r: info.len() / 2, c: 2, d: info }))
+            }
+            "panelsum" => {
+                nargs(name, v, 2, 3)?;
+                let x = real(name, v, 0)?;
+                let (w, info) = if v.len() == 3 { (Some(real(name, v, 1)?), real(name, v, 2)?) } else { (None, real(name, v, 1)?) };
+                let mut out = Mat::filled(info.r, x.c, 0.0);
+                for p in 0..info.r {
+                    let (a, b) = (info.at(p, 0) as usize - 1, info.at(p, 1) as usize - 1);
+                    for i in a..=b {
+                        let wi = w.map(|w| w.d[i]).unwrap_or(1.0);
+                        for j in 0..x.c {
+                            let xv = x.at(i, j);
+                            if !is_miss(xv) {
+                                out.d[p * x.c + j] += wi * xv;
+                            }
+                        }
+                    }
+                }
+                Ok(Value::Real(out))
+            }
+            "editmissing" => {
+                nargs(name, v, 2, 2)?;
+                let m = real(name, v, 0)?;
+                let to = num(name, v, 1)?;
+                Ok(Value::Real(Mat {
+                    r: m.r,
+                    c: m.c,
+                    d: m.d.iter().map(|&x| if is_miss(x) { to } else { x }).collect(),
+                }))
+            }
+            // ---------------------------------------------------------- reductions
+            "sum" => {
+                let m = real(name, v, 0)?;
+                Ok(Value::scalar(sum_nm(&m.d)))
+            }
+            "colsum" => Ok(Value::Real(colwise(real(name, v, 0)?, |c| sum_nm(&c)))),
+            "rowsum" => Ok(Value::Real(rowwise(real(name, v, 0)?, sum_nm))),
+            "min" => Ok(Value::scalar(min_nm(&real(name, v, 0)?.d))),
+            "max" => Ok(Value::scalar(max_nm(&real(name, v, 0)?.d))),
+            "colmin" => Ok(Value::Real(colwise(real(name, v, 0)?, |c| min_nm(&c)))),
+            "colmax" => Ok(Value::Real(colwise(real(name, v, 0)?, |c| max_nm(&c)))),
+            "rowmin" => Ok(Value::Real(rowwise(real(name, v, 0)?, min_nm))),
+            "rowmax" => Ok(Value::Real(rowwise(real(name, v, 0)?, max_nm))),
+            "colnonmissing" => Ok(Value::Real(colwise(real(name, v, 0)?, |c| {
+                c.iter().filter(|&&x| !is_miss(x)).count() as f64
+            }))),
+            "rownonmissing" => Ok(Value::Real(rowwise(real(name, v, 0)?, |r| {
+                r.iter().filter(|&&x| !is_miss(x)).count() as f64
+            }))),
+            "colmissing" => Ok(Value::Real(colwise(real(name, v, 0)?, |c| {
+                c.iter().filter(|&&x| is_miss(x)).count() as f64
+            }))),
+            "rowmissing" => Ok(Value::Real(rowwise(real(name, v, 0)?, |r| {
+                r.iter().filter(|&&x| is_miss(x)).count() as f64
+            }))),
+            "nonmissing" => Ok(Value::scalar(real(name, v, 0)?.d.iter().filter(|&&x| !is_miss(x)).count() as f64)),
+            "missing" => match &v[0] {
+                Value::Real(m) => Ok(Value::scalar(m.d.iter().filter(|&&x| is_miss(x)).count() as f64)),
+                Value::Str(m) => Ok(Value::scalar(m.d.iter().filter(|s| s.is_empty()).count() as f64)),
+                _ => Ok(Value::scalar(0.0)),
+            },
+            "mean" => {
+                nargs(name, v, 1, 2)?;
+                let m = real(name, v, 0)?;
+                let w = if v.len() == 2 { Some(real(name, v, 1)?) } else { None };
+                let mut d = Vec::with_capacity(m.c);
+                for j in 0..m.c {
+                    let (mut s, mut sw) = (0.0, 0.0);
+                    for i in 0..m.r {
+                        let x = m.at(i, j);
+                        let wi = w.map(|w| if w.d.len() == 1 { w.d[0] } else { w.d[i] }).unwrap_or(1.0);
+                        if !is_miss(x) && !is_miss(wi) {
+                            s += wi * x;
+                            sw += wi;
+                        }
+                    }
+                    d.push(if sw > 0.0 { s / sw } else { MISSING });
+                }
+                Ok(Value::Real(Mat { r: 1, c: m.c, d }))
+            }
+            "variance" | "quadvariance" => {
+                nargs(name, v, 1, 2)?;
+                let m = real(name, v, 0)?;
+                let w = if v.len() == 2 { Some(real(name, v, 1)?) } else { None };
+                let rows: Vec<usize> = (0..m.r).filter(|&i| (0..m.c).all(|j| !is_miss(m.at(i, j)))).collect();
+                let wv: Vec<f64> = rows.iter().map(|&i| w.map(|w| if w.d.len() == 1 { w.d[0] } else { w.d[i] }).unwrap_or(1.0)).collect();
+                let sw: f64 = wv.iter().sum();
+                let mut mean = vec![0.0; m.c];
+                for (k, &i) in rows.iter().enumerate() {
+                    for j in 0..m.c {
+                        mean[j] += wv[k] * m.at(i, j);
+                    }
+                }
+                for x in mean.iter_mut() {
+                    *x /= sw;
+                }
+                let mut out = Mat::filled(m.c, m.c, 0.0);
+                for (k, &i) in rows.iter().enumerate() {
+                    for a in 0..m.c {
+                        for b in 0..m.c {
+                            out.d[a * m.c + b] += wv[k] * (m.at(i, a) - mean[a]) * (m.at(i, b) - mean[b]);
+                        }
+                    }
+                }
+                let denom = sw - 1.0;
+                for x in out.d.iter_mut() {
+                    *x = if denom > 0.0 { *x / denom } else { MISSING };
+                }
+                Ok(Value::Real(out))
+            }
+            "cross" | "quadcross" => {
+                nargs(name, v, 2, 5)?;
+                match v.len() {
+                    2 => Ok(Value::Real(cross_mats(real(name, v, 0)?, false, None, real(name, v, 1)?, false)?)),
+                    3 => Ok(Value::Real(cross_mats(real(name, v, 0)?, false, Some(real(name, v, 1)?), real(name, v, 2)?, false)?)),
+                    4 => Ok(Value::Real(cross_mats(
+                        real(name, v, 0)?,
+                        num(name, v, 1)? != 0.0,
+                        None,
+                        real(name, v, 2)?,
+                        num(name, v, 3)? != 0.0,
+                    )?)),
+                    _ => Ok(Value::Real(cross_mats(
+                        real(name, v, 0)?,
+                        num(name, v, 1)? != 0.0,
+                        Some(real(name, v, 2)?),
+                        real(name, v, 3)?,
+                        num(name, v, 4)? != 0.0,
+                    )?)),
+                }
+            }
+            "crossdev" | "quadcrossdev" => {
+                nargs(name, v, 4, 5)?;
+                let x = real(name, v, 0)?;
+                let xc = real(name, v, 1)?;
+                let (w, z, zc) = if v.len() == 5 {
+                    (Some(real(name, v, 2)?), real(name, v, 3)?, real(name, v, 4)?)
+                } else {
+                    (None, real(name, v, 2)?, real(name, v, 3)?)
+                };
+                let xd = ops::broadcast(x, xc, |a, b| fix(a - b))?;
+                let zd = ops::broadcast(z, zc, |a, b| fix(a - b))?;
+                Ok(Value::Real(cross_mats(&xd, false, w, &zd, false)?))
+            }
+            "invsym" => Ok(Value::Real(invsym(real(name, v, 0)?)?)),
+            "luinv" | "cholinv" | "pinv" | "inv" => {
+                let m = real(name, v, 0)?;
+                let rows: Vec<Vec<f64>> = (0..m.r).map(|i| m.row_vec(i).to_vec()).collect();
+                let inv = crate::regression::invert_matrix(&rows)
+                    .map_err(|e| rc_err(3352, format!("{name}(): {e}")))?;
+                let d: Vec<f64> = inv.into_iter().flatten().collect();
+                Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
+            }
+            // ---------------------------------------------------------- math
+            "abs" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::abs))),
+            "sqrt" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| if x < 0.0 { MISSING } else { x.sqrt() }))),
+            "exp" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::exp))),
+            "ln" | "log" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| if x <= 0.0 { MISSING } else { x.ln() }))),
+            "log10" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| if x <= 0.0 { MISSING } else { x.log10() }))),
+            "sign" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
+                if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }
+            }))),
+            "floor" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::floor))),
+            "ceil" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::ceil))),
+            "round" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| (x + 0.5).floor()))),
+            "int" | "trunc" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::trunc))),
+            "mod" => {
+                nargs(name, v, 2, 2)?;
+                Ok(Value::Real(ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |a, b| {
+                    if is_miss(a) || is_miss(b) || b == 0.0 { MISSING } else { a - b * (a / b).floor() }
+                })?))
+            }
+            "normal" => Ok(Value::Real(map_real(real(name, v, 0)?, normal_cdf))),
+            "normalden" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
+                (-0.5 * x * x).exp() / (2.0 * std::f64::consts::PI).sqrt()
+            }))),
+            "invnormal" => Ok(Value::Real(map_real(real(name, v, 0)?, |p| {
+                if p <= 0.0 || p >= 1.0 { MISSING } else { normal_inv_cdf(p) }
+            }))),
+            "logistic" | "invlogit" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| 1.0 / (1.0 + (-x).exp())))),
+            "logit" => Ok(Value::Real(map_real(real(name, v, 0)?, |p| {
+                if p <= 0.0 || p >= 1.0 { MISSING } else { (p / (1.0 - p)).ln() }
+            }))),
+            "chi2tail" => {
+                nargs(name, v, 2, 2)?;
+                Ok(Value::Real(ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |df, x| {
+                    if is_miss(df) || is_miss(x) { MISSING } else { chi2_sf(x, df) }
+                })?))
+            }
+            "ttail" => {
+                nargs(name, v, 2, 2)?;
+                Ok(Value::Real(ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |df, t| {
+                    if is_miss(df) || is_miss(t) {
+                        MISSING
+                    } else {
+                        let p2 = t_two_sided_p(t.abs(), df);
+                        if t >= 0.0 { p2 / 2.0 } else { 1.0 - p2 / 2.0 }
+                    }
+                })?))
+            }
+            "invttail" => {
+                nargs(name, v, 2, 2)?;
+                Ok(Value::Real(ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |df, p| {
+                    if is_miss(df) || is_miss(p) || p <= 0.0 || p >= 1.0 { MISSING } else { t_inv_two_sided(2.0 * p, df) }
+                })?))
+            }
+            "pi" => Ok(Value::scalar(std::f64::consts::PI)),
+            "runiform" => {
+                nargs(name, v, 2, 4)?;
+                let r = dim(name, num(name, v, 0)?)?;
+                let c = dim(name, num(name, v, 1)?)?;
+                let a = if v.len() > 2 { num(name, v, 2)? } else { 0.0 };
+                let b = if v.len() > 3 { num(name, v, 3)? } else { 1.0 };
+                let d: Vec<f64> = (0..r * c).map(|_| a + (b - a) * h.uniform()).collect();
+                Ok(Value::Real(Mat { r, c, d }))
+            }
+            "rnormal" => {
+                nargs(name, v, 2, 4)?;
+                let r = dim(name, num(name, v, 0)?)?;
+                let c = dim(name, num(name, v, 1)?)?;
+                let mu = if v.len() > 2 { num(name, v, 2)? } else { 0.0 };
+                let sd = if v.len() > 3 { num(name, v, 3)? } else { 1.0 };
+                let d: Vec<f64> = (0..r * c)
+                    .map(|_| mu + sd * normal_inv_cdf(h.uniform().max(1e-300)))
+                    .collect();
+                Ok(Value::Real(Mat { r, c, d }))
+            }
+            "rbinomial" => {
+                nargs(name, v, 4, 4)?;
+                let r = dim(name, num(name, v, 0)?)?;
+                let c = dim(name, num(name, v, 1)?)?;
+                let n = real(name, v, 2)?;
+                let p = real(name, v, 3)?;
+                let mut d = Vec::with_capacity(r * c);
+                for k in 0..r * c {
+                    let nn = if n.d.len() == 1 { n.d[0] } else { n.d[k % n.d.len()] };
+                    let pp = if p.d.len() == 1 { p.d[0] } else { p.d[k % p.d.len()] };
+                    let mut s = 0.0;
+                    for _ in 0..(nn.round() as usize) {
+                        if h.uniform() < pp {
+                            s += 1.0;
+                        }
+                    }
+                    d.push(s);
+                }
+                Ok(Value::Real(Mat { r, c, d }))
+            }
+            // ---------------------------------------------------------- strings
+            "strlen" | "ustrlen" => match &v[0] {
+                Value::Str(m) => Ok(Value::Real(Mat {
+                    r: m.r,
+                    c: m.c,
+                    d: m.d.iter().map(|s| s.chars().count() as f64).collect(),
+                })),
+                _ => Err(rc_err(3250, "strlen(): string expected")),
+            },
+            "strlower" | "strupper" | "strtrim" | "strltrim" | "strrtrim" | "stritrim" => {
+                let m = v[0].smat()?;
+                let f: fn(&str) -> String = match name {
+                    "strlower" => |s| s.to_lowercase(),
+                    "strupper" => |s| s.to_uppercase(),
+                    "strtrim" => |s| s.trim().to_string(),
+                    "strltrim" => |s| s.trim_start().to_string(),
+                    "strrtrim" => |s| s.trim_end().to_string(),
+                    _ => |s| s.split_whitespace().collect::<Vec<_>>().join(" "),
+                };
+                Ok(Value::Str(SMat { r: m.r, c: m.c, d: m.d.iter().map(|s| f(s)).collect() }))
+            }
+            "substr" => {
+                nargs(name, v, 3, 3)?;
+                let s = text(name, v, 0)?;
+                let start = num(name, v, 1)?;
+                let len = num(name, v, 2)?;
+                let chars: Vec<char> = s.chars().collect();
+                let st = (start.max(1.0) as usize).saturating_sub(1);
+                let ln = if is_miss(len) || len < 0.0 { chars.len() } else { len as usize };
+                Ok(Value::string(chars.iter().skip(st).take(ln).collect::<String>()))
+            }
+            "subinstr" | "usubinstr" => {
+                nargs(name, v, 3, 4)?;
+                let m = v[0].smat()?;
+                let from = text(name, v, 1)?;
+                let to = text(name, v, 2)?;
+                let count = if v.len() > 3 { num(name, v, 3)? } else { MISSING };
+                let f = |s: &String| -> String {
+                    if from.is_empty() {
+                        return s.clone();
+                    }
+                    if is_miss(count) {
+                        s.replace(&from, &to)
+                    } else {
+                        s.replacen(&from, &to, count as usize)
+                    }
+                };
+                Ok(Value::Str(SMat { r: m.r, c: m.c, d: m.d.iter().map(f).collect() }))
+            }
+            "strpos" => {
+                nargs(name, v, 2, 2)?;
+                let s = text(name, v, 0)?;
+                let t = text(name, v, 1)?;
+                Ok(Value::scalar(match s.find(&t) {
+                    Some(b) => (s[..b].chars().count() + 1) as f64,
+                    None => 0.0,
+                }))
+            }
+            "strtoreal" => {
+                let m = v[0].smat()?;
+                Ok(Value::Real(Mat {
+                    r: m.r,
+                    c: m.c,
+                    d: m.d.iter().map(|s| s.trim().parse::<f64>().unwrap_or(MISSING)).collect(),
+                }))
+            }
+            "strofreal" => {
+                match &v[0] {
+                    Value::Real(m) => Ok(Value::Str(SMat {
+                        r: m.r,
+                        c: m.c,
+                        d: m.d.iter().map(|&x| super::interp::fmt_num(x)).collect(),
+                    })),
+                    _ => Err(rc_err(3250, "strofreal(): real expected")),
+                }
+            }
+            "sprintf" => {
+                let fmt = text(name, v, 0)?;
+                Ok(Value::string(c_sprintf(&fmt, &vals[1..])?))
+            }
+            "printf" => {
+                let fmt = text(name, v, 0)?;
+                let s = c_sprintf(&fmt, &vals[1..])?;
+                if !h.quiet() {
+                    print!("{s}");
+                }
+                Ok(Value::Void)
+            }
+            "tokens" => {
+                nargs(name, v, 1, 2)?;
+                let s = text(name, v, 0)?;
+                let delims = if v.len() > 1 { text(name, v, 1)? } else { " ".to_string() };
+                let t = tokens_of(&s, &delims);
+                if t.is_empty() {
+                    Ok(Value::Str(SMat { r: 1, c: 0, d: vec![] }))
+                } else {
+                    Ok(Value::Str(SMat::row(t)))
+                }
+            }
+            "isreal" => Ok(Value::bool(matches!(v[0], Value::Real(_)))),
+            "isstring" => Ok(Value::bool(matches!(v[0], Value::Str(_)))),
+            "exit" | "_exit" => {
+                let rc = if v.is_empty() { 0 } else { num(name, v, 0)? as i32 };
+                if rc == 0 {
+                    Ok(Value::Void)
+                } else {
+                    Err(rc_err(rc, ""))
+                }
+            }
+            "_error" | "error" => {
+                let (rc, msg) = match v.first() {
+                    Some(Value::Real(m)) => (m.d.first().copied().unwrap_or(3000.0) as i32, v.get(1).and_then(|x| x.text().ok()).unwrap_or_default()),
+                    Some(Value::Str(s)) => (3498, s.d.first().cloned().unwrap_or_default()),
+                    _ => (3000, String::new()),
+                };
+                Err(rc_err(rc, msg))
+            }
+            "asarray_create" | "asarray" => Err(rc_err(3499, "asarray() is not implemented")),
+            _ => Err(rc_err(3499, format!("{name}(): function not found"))),
+        }
+    }
+}

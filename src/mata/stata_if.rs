@@ -1,0 +1,272 @@
+//! Mata <-> Stata interface functions (`st_view`, `st_data`, `st_store`, `st_matrix`, ...).
+
+use super::interp::{Host, Mata};
+use super::value::{ext_missing, is_miss, Mat, SMat, Value, MISSING};
+use crate::errors::rc_err;
+use crate::matrix::StataMatrix;
+
+type R<T> = Result<T, String>;
+
+fn rows_arg(i: &Value) -> R<Option<Vec<usize>>> {
+    match i {
+        Value::Real(m) => {
+            if m.d.len() == 1 && is_miss(m.d[0]) {
+                return Ok(None);
+            }
+            let mut out = Vec::with_capacity(m.d.len());
+            for &x in &m.d {
+                if is_miss(x) || x < 1.0 {
+                    return Err(rc_err(3300, "st_data(): observation number out of range"));
+                }
+                out.push(x as usize - 1);
+            }
+            Ok(Some(out))
+        }
+        _ => Err(rc_err(3250, "st_data(): real observation index expected")),
+    }
+}
+
+fn vars_arg(h: &dyn Host, j: &Value) -> R<Vec<String>> {
+    match j {
+        Value::Str(s) => {
+            let mut out = Vec::new();
+            for spec in &s.d {
+                out.extend(h.varlist(spec)?);
+            }
+            Ok(out)
+        }
+        Value::Real(m) => {
+            let mut out = Vec::new();
+            for &x in &m.d {
+                let name = h
+                    .var_name(x as usize)
+                    .ok_or_else(|| rc_err(3300, "st_data(): variable index out of range"))?;
+                out.push(name);
+            }
+            Ok(out)
+        }
+        _ => Err(rc_err(3250, "st_data(): varlist expected")),
+    }
+}
+
+fn select_arg(sel: Option<&Value>) -> R<Option<String>> {
+    match sel {
+        Some(Value::Str(s)) if s.d.len() == 1 && !s.d[0].is_empty() => Ok(Some(s.d[0].clone())),
+        _ => Ok(None),
+    }
+}
+
+pub fn st_data_args(h: &dyn Host, i: &Value, j: &Value, sel: Option<&Value>) -> R<Mat> {
+    let rows = rows_arg(i)?;
+    let vars = vars_arg(h, j)?;
+    let select = select_arg(sel)?;
+    h.st_data(rows.as_deref(), &vars, select.as_deref())
+}
+
+fn matrix_to_mat(m: &StataMatrix) -> Mat {
+    Mat {
+        r: m.rows,
+        c: m.cols,
+        d: m.data.iter().map(|&x| if x.is_nan() { MISSING } else { x }).collect(),
+    }
+}
+
+fn eq_label(s: &str) -> String {
+    if s == "_" {
+        String::new()
+    } else {
+        s.to_string()
+    }
+}
+
+pub(super) fn call(_m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host) -> R<Value> {
+    let v = &vals;
+    match name {
+        "st_data" | "st_sdata" | "st_sview" => {
+            if v.len() < 2 {
+                return Err(rc_err(3001, format!("{name}(): too few arguments")));
+            }
+            let rows = rows_arg(&v[0])?;
+            let vars = vars_arg(h, &v[1])?;
+            let select = select_arg(v.get(2))?;
+            if name == "st_data" {
+                Ok(Value::Real(h.st_data(rows.as_deref(), &vars, select.as_deref())?))
+            } else {
+                Ok(Value::Str(h.st_sdata(rows.as_deref(), &vars, select.as_deref())?))
+            }
+        }
+        "st_store" | "st_sstore" => {
+            if v.len() != 3 {
+                return Err(rc_err(3001, format!("{name}(): 3 arguments expected")));
+            }
+            let rows = rows_arg(&v[0])?;
+            let vars = vars_arg(h, &v[1])?;
+            if name == "st_store" {
+                h.st_store(rows.as_deref(), &vars, v[2].mat()?)?;
+            } else {
+                h.st_sstore(rows.as_deref(), &vars, v[2].smat()?)?;
+            }
+            Ok(Value::Void)
+        }
+        "_st_addvar" | "st_addvar" => {
+            if v.len() != 2 {
+                return Err(rc_err(3001, format!("{name}(): 2 arguments expected")));
+            }
+            let names: Vec<String> = match &v[1] {
+                Value::Str(s) => s.d.iter().flat_map(|x| x.split_whitespace().map(str::to_string).collect::<Vec<_>>()).collect(),
+                _ => return Err(rc_err(3250, "st_addvar(): names must be strings")),
+            };
+            let types: Vec<String> = match &v[0] {
+                Value::Str(s) => s.d.clone(),
+                _ => return Err(rc_err(3250, "st_addvar(): type must be a string")),
+            };
+            let mut idxs = Vec::new();
+            for (k, n) in names.iter().enumerate() {
+                let ty = if types.len() == 1 { &types[0] } else { types.get(k).unwrap_or(&types[0]) };
+                idxs.push((h.add_var(ty, n)? + 1) as f64);
+            }
+            Ok(Value::Real(Mat::col(idxs)))
+        }
+        "st_matrix" => {
+            if v.len() == 1 {
+                let n = v[0].text()?;
+                let m = h
+                    .matrix(&n)
+                    .ok_or_else(|| rc_err(3499, format!("st_matrix(): matrix {n} not found")))?;
+                Ok(Value::Real(matrix_to_mat(&m)))
+            } else {
+                let n = v[0].text()?;
+                let src = v[1].mat()?;
+                let mut sm = StataMatrix::new(
+                    src.r,
+                    src.c,
+                    src.d.iter().map(|&x| if is_miss(x) { f64::NAN } else { x }).collect(),
+                );
+                if let Some(old) = h.matrix(&n) {
+                    if old.rows == sm.rows && old.cols == sm.cols {
+                        sm.row_names = old.row_names;
+                        sm.row_eqs = old.row_eqs;
+                        sm.col_names = old.col_names;
+                        sm.col_eqs = old.col_eqs;
+                    }
+                }
+                h.set_matrix(&n, sm);
+                Ok(Value::Void)
+            }
+        }
+        "st_matrixcolstripe" | "st_matrixrowstripe" => {
+            let n = v[0].text()?;
+            let col = name == "st_matrixcolstripe";
+            if v.len() == 1 {
+                let m = h
+                    .matrix(&n)
+                    .ok_or_else(|| rc_err(3499, format!("{name}(): matrix {n} not found")))?;
+                let (names, eqs) = if col { (&m.col_names, &m.col_eqs) } else { (&m.row_names, &m.row_eqs) };
+                let mut d = Vec::new();
+                for (a, b) in eqs.iter().zip(names) {
+                    d.push(eq_label(a));
+                    d.push(b.clone());
+                }
+                Ok(Value::Str(SMat { r: names.len(), c: 2, d }))
+            } else {
+                let s = v[1].smat()?;
+                let mut m = h
+                    .matrix(&n)
+                    .ok_or_else(|| rc_err(3499, format!("{name}(): matrix {n} not found")))?;
+                let k = if col { m.cols } else { m.rows };
+                if s.r != k || s.c != 2 {
+                    return Err(rc_err(3200, format!("{name}(): stripe must be {k}x2")));
+                }
+                let (mut names, mut eqs) = (Vec::new(), Vec::new());
+                for i in 0..k {
+                    let eq = s.d[i * 2].clone();
+                    eqs.push(if eq.is_empty() { "_".to_string() } else { eq });
+                    names.push(s.d[i * 2 + 1].clone());
+                }
+                if col {
+                    m.col_names = names;
+                    m.col_eqs = eqs;
+                } else {
+                    m.row_names = names;
+                    m.row_eqs = eqs;
+                }
+                h.set_matrix(&n, m);
+                Ok(Value::Void)
+            }
+        }
+        "st_numscalar" => {
+            let n = v[0].text()?;
+            if v.len() == 1 {
+                match h.scalar(&n) {
+                    Some(x) => Ok(Value::scalar(if x.is_nan() { MISSING } else { x })),
+                    None => Ok(Value::scalar(MISSING)),
+                }
+            } else {
+                let x = v[1].num()?;
+                h.set_scalar(&n, if is_miss(x) { f64::NAN } else { x });
+                Ok(Value::Void)
+            }
+        }
+        "st_local" => {
+            let n = v[0].text()?;
+            if v.len() == 1 {
+                Ok(Value::string(h.local(&n).unwrap_or_default()))
+            } else {
+                h.set_local(&n, &v[1].text()?);
+                Ok(Value::Void)
+            }
+        }
+        "st_global" => {
+            let n = v[0].text()?;
+            Ok(Value::string(h.global_macro(&n).unwrap_or_default()))
+        }
+        "st_nobs" => Ok(Value::scalar(h.nobs() as f64)),
+        "st_nvar" => Ok(Value::scalar(h.nvars() as f64)),
+        "st_varname" => {
+            let k = v[0].num()? as usize;
+            Ok(Value::string(h.var_name(k).unwrap_or_default()))
+        }
+        "st_varindex" => {
+            let names = vars_arg(h, &v[0])?;
+            let mut out = Vec::new();
+            for n in names {
+                let idx = (0..h.nvars())
+                    .find(|&i| h.var_name(i + 1).as_deref() == Some(n.as_str()))
+                    .map(|i| (i + 1) as f64)
+                    .unwrap_or(MISSING);
+                out.push(idx);
+            }
+            Ok(Value::Real(Mat::col(out)))
+        }
+        "st_isnumvar" | "st_isstrvar" => {
+            let names = vars_arg(h, &v[0])?;
+            let want_str = name == "st_isstrvar";
+            let mut out = Vec::new();
+            for n in names {
+                let is_str = h.var_is_string(&n).unwrap_or(false);
+                out.push(if is_str == want_str { 1.0 } else { 0.0 });
+            }
+            Ok(Value::Real(Mat::col(out)))
+        }
+        "stata" | "_stata" => {
+            let cmd = v[0].text()?;
+            match h.run_stata(&cmd) {
+                Ok(()) => Ok(if name == "_stata" { Value::scalar(0.0) } else { Value::Void }),
+                Err(e) => {
+                    if name == "_stata" {
+                        Ok(Value::scalar(crate::errors::error_to_rc(&e) as f64))
+                    } else {
+                        Err(e)
+                    }
+                }
+            }
+        }
+        "st_updata" | "st_rclear" | "st_eclear" | "st_sclear" => Ok(Value::Void),
+        _ => Err(rc_err(3499, format!("{name}(): function not found"))),
+    }
+}
+
+#[allow(dead_code)]
+fn _keep(_: f64) -> f64 {
+    ext_missing(1)
+}

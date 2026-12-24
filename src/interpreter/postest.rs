@@ -403,6 +403,15 @@ impl Interpreter {
     }
 
     pub(super) fn exec_estat(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        // Estimators that register `e(estat_cmd)` own their `estat` subcommands.
+        if let Some(Cell::String(cmd)) = self.e_results.get("estat_cmd") {
+            let cmd = cmd.trim().to_string();
+            if !cmd.is_empty() {
+                let line = format!("{cmd} {}", rest.trim());
+                self.exec_command_line(&line, quiet)?;
+                return Ok(());
+            }
+        }
         let (main_part, opts_part) = split_comma(rest.trim());
         let (sub, after) = split_word(main_part.trim());
         let full_after = if opts_part.trim().is_empty() {

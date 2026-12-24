@@ -39,6 +39,9 @@ pub struct EvalEnv<'a> {
     pub last_regression: Option<&'a FittedRegression>,
     pub panel_var: Option<&'a str>,
     pub time_var: Option<&'a str>,
+    /// `replay()` inside an ado program: true when the program was called with no
+    /// arguments or only options (`'0'` is empty or starts with a comma).
+    pub replay: bool,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -69,6 +72,7 @@ impl<'a> EvalEnv<'a> {
             last_regression: None,
             panel_var: None,
             time_var: None,
+            replay: false,
         }
     }
 
@@ -99,6 +103,7 @@ impl<'a> EvalEnv<'a> {
             last_regression: None,
             panel_var: None,
             time_var: None,
+            replay: false,
         }
     }
 
@@ -137,6 +142,7 @@ impl<'a> EvalEnv<'a> {
             last_regression: None,
             panel_var: None,
             time_var: None,
+            replay: false,
         }
     }
 
@@ -901,11 +907,12 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
             let dataset = env
                 .dataset
                 .ok_or_else(|| format!("variable '{name}' used without data in memory"))?;
-            let _row = env
+            let row = env
                 .row
                 .ok_or_else(|| format!("variable '{name}' used outside a data row"))?;
-            let _column = dataset.column_index(name)?;
-            unreachable!()
+            // unique abbreviation of a variable name
+            let column = dataset.column_index(name)?;
+            Ok(dataset.get_value(row, column).cloned().unwrap_or(Cell::Missing))
         }
         Expr::MatrixIndex { name, row, col } => {
             let empty_map = HashMap::new();
@@ -1782,6 +1789,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 .map_err(|e| format!("ustrregexra(): invalid regular expression '{pat}': {e}"))?;
             Ok(Cell::String(re.replace_all(s, rep).into_owned()))
         }
+        "replay" => Ok(Cell::Number(if env.replay { 1.0 } else { 0.0 })),
         "runiform" | "uniform" => {
             let u = next_uniform(env.rng_state);
             if values.is_empty() {

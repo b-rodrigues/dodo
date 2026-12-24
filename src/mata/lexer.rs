@@ -1,0 +1,235 @@
+//! Mata lexer: newline-sensitive tokens, compound double quotes, colon operators,
+//! missing-value literals and `..`/`::` ranges.
+
+use super::value::{ext_missing, MISSING};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Tok {
+    Num(f64),
+    Str(String),
+    Ident(String),
+    /// Operators and punctuation.
+    Op(&'static str),
+    Newline,
+    Semi,
+    Eof,
+}
+
+pub struct Lexed {
+    pub toks: Vec<Tok>,
+    /// 1-based source line of each token (for error messages).
+    pub lines: Vec<usize>,
+}
+
+const OPS: &[&str] = &[
+    ":==", ":!=", ":~=", ":<=", ":>=", "[|", "|]", ":<", ":>", ":&", ":|", ":*", ":/", ":+",
+    ":-", ":^", "::", "..", "==", "!=", "~=", "<=", ">=", "++", "--", "(", ")", "[", "]", "{",
+    "}", ",", "\\", "=", "<", ">", "+", "-", "*", "/", "^", "&", "|", "!", "~", "'", "?", ":",
+    "#", "@",
+];
+
+pub fn lex(src: &str) -> Result<Lexed, String> {
+    let ch: Vec<char> = src.chars().collect();
+    let n = ch.len();
+    let mut toks: Vec<Tok> = Vec::new();
+    let mut lines: Vec<usize> = Vec::new();
+    let mut i = 0usize;
+    let mut line = 1usize;
+    let mut depth: i32 = 0; // () and [] nesting: newlines are insignificant inside
+    macro_rules! push {
+        ($t:expr) => {{
+            toks.push($t);
+            lines.push(line);
+        }};
+    }
+    while i < n {
+        let c = ch[i];
+        // whitespace
+        if c == '\n' {
+            if depth <= 0 && !matches!(toks.last(), Some(Tok::Newline) | None) {
+                push!(Tok::Newline);
+            }
+            line += 1;
+            i += 1;
+            continue;
+        }
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        // comments
+        if c == '/' && i + 1 < n && ch[i + 1] == '/' {
+            while i < n && ch[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '/' && i + 1 < n && ch[i + 1] == '*' {
+            i += 2;
+            while i + 1 < n && !(ch[i] == '*' && ch[i + 1] == '/') {
+                if ch[i] == '\n' {
+                    line += 1;
+                }
+                i += 1;
+            }
+            i = (i + 2).min(n);
+            continue;
+        }
+        // compound double quotes `"..."'
+        if c == '`' && i + 1 < n && ch[i + 1] == '"' {
+            let mut j = i + 2;
+            let mut nest = 1;
+            let mut s = String::new();
+            while j < n {
+                if ch[j] == '`' && j + 1 < n && ch[j + 1] == '"' {
+                    nest += 1;
+                    s.push_str("`\"");
+                    j += 2;
+                    continue;
+                }
+                if ch[j] == '"' && j + 1 < n && ch[j + 1] == '\'' {
+                    nest -= 1;
+                    if nest == 0 {
+                        break;
+                    }
+                    s.push_str("\"'");
+                    j += 2;
+                    continue;
+                }
+                if ch[j] == '\n' {
+                    line += 1;
+                }
+                s.push(ch[j]);
+                j += 1;
+            }
+            if nest != 0 {
+                return Err("Mata: unterminated compound double quote".to_string());
+            }
+            push!(Tok::Str(s));
+            i = j + 2;
+            continue;
+        }
+        // plain string (no escapes in Mata)
+        if c == '"' {
+            let mut j = i + 1;
+            let mut s = String::new();
+            while j < n && ch[j] != '"' {
+                if ch[j] == '\n' {
+                    return Err("Mata: unterminated string".to_string());
+                }
+                s.push(ch[j]);
+                j += 1;
+            }
+            if j >= n {
+                return Err("Mata: unterminated string".to_string());
+            }
+            push!(Tok::Str(s));
+            i = j + 1;
+            continue;
+        }
+        // numbers
+        if c.is_ascii_digit() || (c == '.' && i + 1 < n && ch[i + 1].is_ascii_digit()) {
+            let start = i;
+            while i < n && ch[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i < n && ch[i] == '.' && !(i + 1 < n && ch[i + 1] == '.') {
+                // fractional part only if a digit follows, or a lone trailing dot not
+                // starting a member/missing token
+                if i + 1 < n && ch[i + 1].is_ascii_digit() {
+                    i += 1;
+                    while i < n && ch[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
+            }
+            if i < n && (ch[i] == 'e' || ch[i] == 'E') {
+                let mut j = i + 1;
+                if j < n && (ch[j] == '+' || ch[j] == '-') {
+                    j += 1;
+                }
+                if j < n && ch[j].is_ascii_digit() {
+                    while j < n && ch[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                    i = j;
+                }
+            }
+            let text: String = ch[start..i].iter().collect();
+            let v: f64 = text
+                .parse()
+                .map_err(|_| format!("Mata: invalid number {text}"))?;
+            push!(Tok::Num(v));
+            continue;
+        }
+        // identifiers
+        if c.is_alphabetic() || c == '_' {
+            let start = i;
+            while i < n && (ch[i].is_alphanumeric() || ch[i] == '_') {
+                i += 1;
+            }
+            let s: String = ch[start..i].iter().collect();
+            push!(Tok::Ident(s));
+            continue;
+        }
+        // '.' : member access, range, or missing literal
+        if c == '.' {
+            if i + 1 < n && ch[i + 1] == '.' {
+                push!(Tok::Op(".."));
+                i += 2;
+                continue;
+            }
+            let prev_is_value = matches!(
+                toks.last(),
+                Some(Tok::Ident(_)) | Some(Tok::Op(")")) | Some(Tok::Op("]")) | Some(Tok::Op("|]"))
+            );
+            if prev_is_value && i + 1 < n && (ch[i + 1].is_alphabetic() || ch[i + 1] == '_') {
+                push!(Tok::Op("."));
+                i += 1;
+                continue;
+            }
+            // extended missing .a-.z (not followed by identifier characters)
+            if i + 1 < n
+                && ch[i + 1].is_ascii_lowercase()
+                && !(i + 2 < n && (ch[i + 2].is_alphanumeric() || ch[i + 2] == '_'))
+            {
+                let code = (ch[i + 1] as u8 - b'a') + 1;
+                push!(Tok::Num(ext_missing(code)));
+                i += 2;
+                continue;
+            }
+            push!(Tok::Num(MISSING));
+            i += 1;
+            continue;
+        }
+        // operators (longest match)
+        let mut matched = false;
+        for op in OPS {
+            let oc: Vec<char> = op.chars().collect();
+            if i + oc.len() <= n && ch[i..i + oc.len()] == oc[..] {
+                // `[|` only when the bracket is genuinely a range subscript opener
+                match *op {
+                    "(" | "[" | "[|" => depth += 1,
+                    ")" | "]" | "|]" => depth -= 1,
+                    _ => {}
+                }
+                push!(Tok::Op(op));
+                i += oc.len();
+                matched = true;
+                break;
+            }
+        }
+        if matched {
+            continue;
+        }
+        if c == ';' {
+            push!(Tok::Semi);
+            i += 1;
+            continue;
+        }
+        return Err(format!("Mata: invalid character '{c}' on line {line}"));
+    }
+    push!(Tok::Newline);
+    push!(Tok::Eof);
+    Ok(Lexed { toks, lines })
+}

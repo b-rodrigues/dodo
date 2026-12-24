@@ -1,0 +1,369 @@
+[project]
+id = "csdid2-friosavila"
+source = "github"
+repository = "https://github.com/friosavila/stpackages"
+commit = "738defceb5413face7051754b259c82798c67e52"
+license = "MIT"
+
+[summary]
+file_count = 19
+total_bytes = 345317
+do_files = 4
+dta_files = 2
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 4
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 1081
+sha256 = "85fc557516cd8033972c99dd9e120b41eb5cdef5eada0359ccd062d134cac84c"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1076
+sha256 = "4d873d8aabbf24c198994b736604333001983fe8b47a25a5bf6d21ee99ca1f4a"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 4010
+sha256 = "30c21e6e60de4aec9b894b78c2014f211eb35fde0ab94562cec5c5d9bfea67ae"
+kind = "file"
+
+[[files]]
+path = "compiler.do"
+size = 206
+sha256 = "7471a0d0caadc2db75d3ebb6900542a7d987916f7c1163f2c67c50685507a447"
+kind = "script"
+
+[[files]]
+path = "csdid.mata"
+size = 14567
+sha256 = "8881caaa6645c5037608b0eb8021be90a8ade914869dcfd1b797354d498881b1"
+kind = "file"
+
+[[files]]
+path = "csdid2.ado"
+size = 12450
+sha256 = "916a2fb5d3cf4b4c7b53eff6315f02926b2394d80313323f8b51e45eed34270b"
+kind = "file"
+
+[[files]]
+path = "csdid2_clean.ado"
+size = 612
+sha256 = "d34dc9be0080d0fc2ccacfacc34b4cf9bae269421a485e6f73ba1bb0621668f4"
+kind = "file"
+
+[[files]]
+path = "csdid2_estat.ado"
+size = 9661
+sha256 = "f7c0415736430a24c506e5f2cbe818d328b20f4b29f031d7c5f53ca506ab9b16"
+kind = "file"
+
+[[files]]
+path = "csdid2_plot.ado"
+size = 9116
+sha256 = "96aa42503d94a1323e25861a5ef168023481184f7057c291a3ffd8990a2faa5a"
+kind = "file"
+
+[[files]]
+path = "csdid2_plotx.ado"
+size = 7804
+sha256 = "1ced04c2f94d8199e9e381d3631fee2c5582a3fa2ed1ade61e429eff12b367fc"
+kind = "file"
+
+[[files]]
+path = "csdid2_setup.ado"
+size = 386
+sha256 = "beb7a5fccdfc241e33695efc3897f0edf95e2bd9271ade07f4897ef7954bf721"
+kind = "file"
+
+[[files]]
+path = "csdid_stats.mata"
+size = 16887
+sha256 = "1f748ac402ea63c730e91646c7bdd8d817b49e03ae0b45f28c3e162da3a7531d"
+kind = "file"
+
+[[files]]
+path = "ddd_csdid.ipynb"
+size = 14864
+sha256 = "a9562970a3a29edb7717384ebc62287d6f8435795091066430e374065a3eacb0"
+kind = "file"
+
+[[files]]
+path = "drdid.mata"
+size = 39877
+sha256 = "d5991728573f7433b087232003b13805f10123e800bc2e9247c2e4b72d06b44b"
+kind = "file"
+
+[[files]]
+path = "mpdta.dta"
+size = 63810
+sha256 = "1a94be9961c28d5e5179babe8960bc37ca73ce67f05e371f83a62cccae9185a1"
+kind = "dataset"
+
+[[files]]
+path = "saux.dta"
+size = 129708
+sha256 = "f3ef0ef1e6a17dd1b22a7f7150423f4cac7eca898535c79ccc3d0339333a6617"
+kind = "dataset"
+
+[[files]]
+path = "spcsdid.do"
+size = 304
+sha256 = "07d7b5c6722fcc2da2524e7bfac1d020f05b85636d47059eab3455f1c6e33f24"
+kind = "script"
+
+[[files]]
+path = "unit_test.do"
+size = 17344
+sha256 = "ec5b3a24df8649ac87a8fd23299a1aaedc96f4102da6fc62edcaec4f500dfe12"
+kind = "script"
+
+[[files]]
+path = "wboot_sbs.do"
+size = 1554
+sha256 = "dd467ac3185b86f11c34a2d254dc63cd766e307b2b4daa672359047d85c8dbc7"
+kind = "script"
+
+[[datasets]]
+path = "mpdta.dta"
+sha256 = "1a94be9961c28d5e5179babe8960bc37ca73ce67f05e371f83a62cccae9185a1"
+size = 63810
+release = "115"
+observations = 2500
+dataset_label = "Written by R.              "
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%9.0g"
+label = "year"
+
+[[datasets.variables]]
+name = "countyreal"
+type = "long"
+format = "%9.0g"
+label = "countyreal"
+
+[[datasets.variables]]
+name = "lpop"
+type = "double"
+format = "%9.0g"
+label = "lpop"
+
+[[datasets.variables]]
+name = "lemp"
+type = "double"
+format = "%9.0g"
+label = "lemp"
+
+[[datasets.variables]]
+name = "first_treat"
+type = "int"
+format = "%9.0g"
+label = "first.treat"
+
+[[datasets.variables]]
+name = "treat"
+type = "byte"
+format = "%9.0g"
+label = "treat"
+
+[[datasets]]
+path = "saux.dta"
+sha256 = "f3ef0ef1e6a17dd1b22a7f7150423f4cac7eca898535c79ccc3d0339333a6617"
+size = 129708
+release = "118"
+observations = 500
+dataset_label = "Written by R.              "
+
+[[datasets.variables]]
+name = "countyreal"
+type = "long"
+format = "%9.0g"
+label = "countyreal"
+
+[[datasets.variables]]
+name = "year"
+type = "float"
+format = "%9.0g"
+label = "(mean) year"
+
+[[datasets.variables]]
+name = "first_treat"
+type = "float"
+format = "%9.0g"
+label = "(mean) first_treat"
+
+[[datasets.variables]]
+name = "_g2004_2003_2004"
+type = "double"
+format = "%10.0g"
+label = "(mean) _g2004_2003_2004"
+
+[[datasets.variables]]
+name = "_g2004_2003_2005"
+type = "double"
+format = "%10.0g"
+label = "(mean) _g2004_2003_2005"
+
+[[datasets.variables]]
+name = "_g2004_2003_2006"
+type = "double"
+format = "%10.0g"
+label = "(mean) _g2004_2003_2006"
+
+[[datasets.variables]]
+name = "_g2004_2003_2007"
+type = "double"
+format = "%10.0g"
+label = "(mean) _g2004_2003_2007"
+
+[[datasets.variables]]
+name = "_g2006_2003_2005"
+type = "double"
+format = "%10.0g"
+label = "(mean) _g2006_2003_2005"
+
+[[datasets.variables]]
+name = "_g2006_2004_2005"
+type = "double"
+format = "%10.0g"
+label = "(mean) _g2006_2004_2005"
+
+[[datasets.variables]]
+name = "_g2006_2005_2006"
+type = "double"
+format = "%10.0g"
+label = "(mean) _g2006_2005_2006"
+
+[[datasets.variables]]
+name = "_g2006_2005_2007"
+type = "double"
+format = "%10.0g"
+label = "(mean) _g2006_2005_2007"
+
+[[datasets.variables]]
+name = "_g2007_2003_2006"
+type = "double"
+format = "%10.0g"
+label = "(mean) _g2007_2003_2006"
+
+[[datasets.variables]]
+name = "_g2007_2004_2006"
+type = "double"
+format = "%10.0g"
+label = "(mean) _g2007_2004_2006"
+
+[[datasets.variables]]
+name = "_g2007_2005_2006"
+type = "double"
+format = "%10.0g"
+label = "(mean) _g2007_2005_2006"
+
+[[datasets.variables]]
+name = "_g2007_2006_2007"
+type = "double"
+format = "%10.0g"
+label = "(mean) _g2007_2006_2007"
+
+[[datasets.variables]]
+name = "__wgt__"
+type = "float"
+format = "%9.0g"
+label = "Weight Variable"
+
+[[datasets.variables]]
+name = "_blank_"
+type = "float"
+format = "%8.0g"
+label = "(mean) _blank_"
+
+[[datasets.variables]]
+name = "w2004_2004"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "w2004_2005"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "w2004_2006"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "w2004_2007"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "w2006_2004"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "w2006_2005"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "w2006_2006"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "w2006_2007"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "w2007_2004"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "w2007_2005"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "w2007_2006"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "w2007_2007"
+type = "double"
+format = "%10.0g"
+
+[[scripts]]
+path = "compiler.do"
+kind = "script"
+sha256 = "7471a0d0caadc2db75d3ebb6900542a7d987916f7c1163f2c67c50685507a447"
+script_refs = [
+    "drdid.mata",
+    "csdid.mata",
+    "csdid_stats.mata",
+]
+
+[[scripts]]
+path = "spcsdid.do"
+kind = "script"
+sha256 = "07d7b5c6722fcc2da2524e7bfac1d020f05b85636d47059eab3455f1c6e33f24"
+
+[[scripts]]
+path = "unit_test.do"
+kind = "script"
+sha256 = "ec5b3a24df8649ac87a8fd23299a1aaedc96f4102da6fc62edcaec4f500dfe12"
+
+[[scripts]]
+path = "wboot_sbs.do"
+kind = "script"
+sha256 = "dd467ac3185b86f11c34a2d254dc63cd766e307b2b4daa672359047d85c8dbc7"

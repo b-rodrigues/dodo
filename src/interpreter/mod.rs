@@ -13,7 +13,6 @@ use crate::dataset::{compare_cells, default_format, Cell, Dataset, VariableMeta}
 use crate::errors::{error_to_rc, rc_err};
 use crate::expression::{evaluate, EvalEnv};
 use crate::lexer::prepare_lines;
-use crate::mata::{exec_mata_lines, MataContext, MataVal};
 use crate::matrix::{resolve_matrix, StataMatrix};
 use crate::mi::{
     impute_logit_draws, impute_mlogit_draws, impute_mvn_draws, impute_ologit_draws,
@@ -41,6 +40,9 @@ mod survey_causal;
 mod survival_ts;
 mod resampling;
 mod graphics_cmd;
+mod coef_table;
+mod mata_host;
+mod tab_object;
 mod options;
 mod parser;
 #[cfg(test)]
@@ -229,6 +231,11 @@ pub struct Interpreter {
     held_returns: HashMap<String, HashMap<String, Cell>>,
     depth: usize,
     loading_ado: bool,
+    /// A progress-dots line (`_dots`) is open and must be terminated before other output.
+    dots_open: bool,
+    /// Programs defined with uppercase letters (e.g. `Display`): Stata command names are
+    /// case-sensitive, so these must not be shadowed by same-named built-ins.
+    mixed_case_programs: std::collections::HashSet<String>,
     active_groups: Option<Grouping>,
     active_by_rows: Option<Vec<bool>>,
     preserves: Vec<Option<Dataset>>,
@@ -236,7 +243,8 @@ pub struct Interpreter {
     frames: HashMap<String, Option<Dataset>>,
     current_frame: String,
     deadline: Option<Instant>,
-    mata_vars: HashMap<String, MataVal>,
+    mata: Option<crate::mata::Mata>,
+    tab_objects: HashMap<String, tab_object::TabObj>,
 }
 
 impl Drop for Interpreter {
@@ -299,6 +307,8 @@ impl Interpreter {
             held_returns: HashMap::new(),
             depth: 0,
             loading_ado: false,
+            dots_open: false,
+            mixed_case_programs: std::collections::HashSet::new(),
             active_groups: None,
             active_by_rows: None,
             preserves: Vec::new(),
@@ -306,7 +316,8 @@ impl Interpreter {
             frames: HashMap::new(),
             current_frame: "default".to_string(),
             deadline: None,
-            mata_vars: HashMap::new(),
+            mata: Some(crate::mata::Mata::new()),
+            tab_objects: HashMap::new(),
         }
     }
 
@@ -443,6 +454,9 @@ impl Interpreter {
                     body,
                 } => {
                     let key = name.to_ascii_lowercase();
+                    if key != *name {
+                        self.mixed_case_programs.insert(name.clone());
+                    }
                     if self.programs.contains_key(&key) && !self.loading_ado {
                         return Err(format!("program '{name}' already defined"));
                     }
@@ -586,6 +600,19 @@ impl Interpreter {
         let mut quiet = inherited_quiet;
 
         loop {
+            // colon forms: `quietly: cmd`, `qui:cmd`, `capture: cmd`, `noisily: cmd`
+            if let Some((kind, after)) = strip_colon_prefix(&rest) {
+                match kind {
+                    'c' => {
+                        capture = true;
+                        quiet = true;
+                    }
+                    'q' => quiet = true,
+                    _ => quiet = false,
+                }
+                rest = after.to_string();
+                continue;
+            }
             let lower = rest.to_ascii_lowercase();
             if let Some(after) = strip_prefix_word(&rest, "capture")
                 .or_else(|| strip_prefix_word(&rest, "captur"))
@@ -594,6 +621,7 @@ impl Interpreter {
                 .or_else(|| strip_prefix_word(&rest, "cap"))
             {
                 capture = true;
+                quiet = true; // `capture` suppresses output (use `capture noisily` to see it)
                 rest = after.to_string();
                 continue;
             }
@@ -685,12 +713,23 @@ impl Interpreter {
         if line.is_empty() {
             return Ok(Flow::Normal);
         }
+        if self.dots_open && !line.starts_with("_dots") {
+            println!();
+            self.dots_open = false;
+        }
+        if line.starts_with('.') {
+            self.exec_dot_command(line, quiet)?;
+            return Ok(Flow::Normal);
+        }
         let assert_paren = line.len() > 7
             && line
                 .get(..7)
                 .is_some_and(|head| head.eq_ignore_ascii_case("assert("));
+        let mata_colon = line.len() > 5 && line.get(..5).is_some_and(|head| head.eq_ignore_ascii_case("mata:"));
         let (command, rest) = if assert_paren {
             ("assert", &line[6..])
+        } else if mata_colon {
+            ("mata", &line[5..])
         } else {
             let (raw_cmd, raw_rest) = split_word(line);
             if let Some(comma_pos) = raw_cmd.find(',') {
@@ -699,8 +738,14 @@ impl Interpreter {
                 (raw_cmd, raw_rest)
             }
         };
+        let raw_command = command.to_string();
         let command = command.to_ascii_lowercase();
         let rest = rest.trim_start();
+        if self.mixed_case_programs.contains(&raw_command) {
+            if let Some(prog) = self.programs.get(&command).cloned() {
+                return self.call_user_program(&prog, rest, quiet);
+            }
+        }
 
         match command.as_str() {
             "by" => {
@@ -1194,9 +1239,35 @@ impl Interpreter {
                 self.exec_char(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "_get_diopts" => {
+                self.exec_get_diopts(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_coef_table_header" => {
+                self.exec_coef_table_header(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "_coef_table" => {
+                self.exec_coef_table(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "_dots" => {
+                self.exec_dots(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "_xtreg_chk_cl2" => {
+                self.exec_xtreg_chk_cl2(rest)?;
+                Ok(Flow::Normal)
+            }
             "mata:" | "mata" => {
-                if !rest.trim().is_empty() && self.exec_mata(&[rest.trim().to_string()], quiet).is_err() {
-                    self.exec_mata_inline(rest)?;
+                if !rest.trim().is_empty() {
+                    if let Err(e) = self.exec_mata(&[rest.trim().to_string()], quiet) {
+                        // host shims for ado-files Dodo special-cases (estout helpers);
+                        // otherwise report the real Mata error
+                        if self.exec_mata_inline(rest).is_err() {
+                            return Err(e);
+                        }
+                    }
                 }
                 Ok(Flow::Normal)
             }
@@ -1902,39 +1973,9 @@ impl Interpreter {
                         path = with_do;
                     }
                 }
-                if command == "run" {
-                    if self.depth >= MAX_NESTING_DEPTH {
-                        return Err(format!(
-                            "do-file nesting limit ({MAX_NESTING_DEPTH}) exceeded while running {}",
-                            path.display()
-                        ));
-                    }
-                    let mut child = Interpreter::new(RunOptions {
-                        workdir: self.cwd.clone(),
-                        ignore_cd: self.options.ignore_cd,
-                        username: self.options.username.clone(),
-                        quiet: true,
-                        stata_version: self.options.stata_version,
-                        allow_gui_noop: self.options.allow_gui_noop,
-                        sandbox: self.options.sandbox,
-                        max_obs: self.options.max_obs,
-                        max_loop_iters: self.options.max_loop_iters,
-                        timeout_secs: self.options.timeout_secs,
-                        adopath: self.options.adopath.clone(),
-                    });
-                    child.depth = self.depth + 1;
-                    child.dataset = self.dataset.take();
-                    child.globals = std::mem::take(&mut self.globals);
-                    child.programs = std::mem::take(&mut self.programs);
-                    let result = child.run_file(&path);
-                    self.dataset = child.dataset.take();
-                    self.globals = std::mem::take(&mut child.globals);
-                    self.programs = std::mem::take(&mut child.programs);
-                    self.options.adopath = std::mem::take(&mut child.options.adopath);
-                    result?;
-                } else {
-                    self.run_nested(&path, quiet, command == "include")?;
-                }
+                // `run` is `do` without echoing output; it shares the whole session (data,
+                // matrices, scalars, Mata, programs) and only scopes local macros.
+                self.run_nested(&path, quiet || command == "run", command == "include")?;
                 Ok(Flow::Normal)
             }
             _ => {
@@ -2049,6 +2090,11 @@ impl Interpreter {
         env.last_regression = self.last_regression.as_ref();
         env.panel_var = self.panel_var.as_deref();
         env.time_var = self.time_var.as_deref();
+        env.replay = self
+            .locals
+            .get("0")
+            .map(|a| a.trim().is_empty() || a.trim_start().starts_with(','))
+            .unwrap_or(true);
         env
     }
 

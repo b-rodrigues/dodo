@@ -1,0 +1,247 @@
+//! Bridge between the Mata engine (`crate::mata`) and the Stata interpreter.
+
+use dta::stata::missing_value::MissingValue;
+use dta::stata::dta::variable_type::VariableType;
+
+use super::*;
+use crate::mata::{ext_missing, is_miss, Mat, SMat, MISSING};
+
+/// Adapter handing the interpreter to the Mata engine as its `Host`.
+pub(super) struct MataHost<'a> {
+    pub interp: &'a mut Interpreter,
+    pub quiet: bool,
+}
+
+fn cell_num(c: &Cell) -> Option<f64> {
+    match c {
+        Cell::Number(x) => Some(*x),
+        Cell::Missing => Some(MISSING),
+        Cell::ExtendedMissing(mv) => Some(ext_missing(mv.code())),
+        Cell::String(_) => None,
+    }
+}
+
+fn num_cell(x: f64) -> Cell {
+    if !is_miss(x) {
+        return Cell::Number(x);
+    }
+    let code = ((x.to_bits().wrapping_sub(0x7fe0_0000_0000_0000)) >> 40) as u8;
+    if x.is_nan() || code == 0 || code > 26 {
+        return Cell::Missing;
+    }
+    match MissingValue::try_from(0x65u8 + code) {
+        Ok(mv) => Cell::from_missing_value(mv),
+        Err(_) => Cell::Missing,
+    }
+}
+
+impl<'a> MataHost<'a> {
+    fn ds(&self) -> Result<&Dataset, String> {
+        self.interp
+            .dataset
+            .as_ref()
+            .ok_or_else(|| crate::errors::rc_err(3498, "no data in memory"))
+    }
+
+    fn row_list(&self, rows: Option<&[usize]>, select: Option<&str>) -> Result<Vec<usize>, String> {
+        let ds = self.ds()?;
+        let n = ds.row_count();
+        let mut out: Vec<usize> = match rows {
+            Some(r) => {
+                for &i in r {
+                    if i >= n {
+                        return Err(crate::errors::rc_err(3300, "observation number out of range"));
+                    }
+                }
+                r.to_vec()
+            }
+            None => (0..n).collect(),
+        };
+        if let Some(sv) = select {
+            let col = ds.column_index(sv)?;
+            out.retain(|&i| match &ds.rows[i][col] {
+                Cell::Number(x) => *x != 0.0,
+                _ => false,
+            });
+        }
+        Ok(out)
+    }
+}
+
+impl<'a> crate::mata::Host for MataHost<'a> {
+    fn quiet(&self) -> bool {
+        self.quiet
+    }
+    fn matrix(&self, name: &str) -> Option<StataMatrix> {
+        resolve_matrix(
+            name,
+            &self.interp.matrices,
+            &self.interp.r_matrices,
+            &self.interp.e_matrices,
+            self.interp.last_regression.as_ref(),
+        )
+    }
+    fn set_matrix(&mut self, name: &str, m: StataMatrix) {
+        if let Some(inner) = name.strip_prefix("e(").and_then(|s| s.strip_suffix(')')) {
+            self.interp.e_matrices.insert(inner.to_string(), m);
+        } else if let Some(inner) = name.strip_prefix("r(").and_then(|s| s.strip_suffix(')')) {
+            self.interp.r_matrices.insert(inner.to_string(), m);
+        } else {
+            self.interp.matrices.insert(name.to_string(), m);
+        }
+    }
+    fn scalar(&self, name: &str) -> Option<f64> {
+        if let Some(inner) = name.strip_prefix("r(").and_then(|s| s.strip_suffix(')')) {
+            return self.interp.r_results.get(inner).and_then(Cell::as_number);
+        }
+        if let Some(inner) = name.strip_prefix("e(").and_then(|s| s.strip_suffix(')')) {
+            return self.interp.e_results.get(inner).and_then(Cell::as_number);
+        }
+        self.interp.scalars.get(name).and_then(Cell::as_number)
+    }
+    fn set_scalar(&mut self, name: &str, v: f64) {
+        let cell = if v.is_nan() { Cell::Missing } else { Cell::Number(v) };
+        if let Some(inner) = name.strip_prefix("r(").and_then(|s| s.strip_suffix(')')) {
+            self.interp.r_results.insert(inner.to_string(), cell);
+        } else if let Some(inner) = name.strip_prefix("e(").and_then(|s| s.strip_suffix(')')) {
+            self.interp.e_results.insert(inner.to_string(), cell);
+        } else {
+            self.interp.scalars.insert(name.to_string(), cell);
+        }
+    }
+    fn local(&self, name: &str) -> Option<String> {
+        self.interp.locals.get(name).cloned()
+    }
+    fn set_local(&mut self, name: &str, v: &str) {
+        self.interp.locals.insert(name.to_string(), v.to_string());
+    }
+    fn global_macro(&self, name: &str) -> Option<String> {
+        self.interp.globals.get(name).cloned()
+    }
+    fn run_stata(&mut self, cmd: &str) -> Result<(), String> {
+        self.interp.exec_snippet(cmd).map(|_| ())
+    }
+    fn uniform(&mut self) -> f64 {
+        let bits = self.interp.rng_state.borrow_mut().next_u64();
+        (bits >> 11) as f64 / ((1u64 << 53) as f64)
+    }
+    fn varlist(&self, spec: &str) -> Result<Vec<String>, String> {
+        let ds = self.ds()?;
+        let cols = expand_varlist_columns(ds, spec.trim())?;
+        Ok(cols.into_iter().map(|c| ds.variables[c].name.clone()).collect())
+    }
+    fn st_data(
+        &self,
+        rows: Option<&[usize]>,
+        vars: &[String],
+        select: Option<&str>,
+    ) -> Result<Mat, String> {
+        let ds = self.ds()?;
+        let list = self.row_list(rows, select)?;
+        let cols: Vec<usize> = vars.iter().map(|v| ds.column_index(v)).collect::<Result<_, _>>()?;
+        let mut d = Vec::with_capacity(list.len() * cols.len());
+        for &i in &list {
+            for &c in &cols {
+                d.push(cell_num(&ds.rows[i][c]).ok_or_else(|| {
+                    crate::errors::rc_err(3254, format!("{}: variable is string; use st_sdata()", ds.variables[c].name))
+                })?);
+            }
+        }
+        Ok(Mat { r: list.len(), c: cols.len(), d })
+    }
+    fn st_sdata(
+        &self,
+        rows: Option<&[usize]>,
+        vars: &[String],
+        select: Option<&str>,
+    ) -> Result<SMat, String> {
+        let ds = self.ds()?;
+        let list = self.row_list(rows, select)?;
+        let cols: Vec<usize> = vars.iter().map(|v| ds.column_index(v)).collect::<Result<_, _>>()?;
+        let mut d = Vec::with_capacity(list.len() * cols.len());
+        for &i in &list {
+            for &c in &cols {
+                d.push(match &ds.rows[i][c] {
+                    Cell::String(s) => s.clone(),
+                    other => format_cell_for_display(other),
+                });
+            }
+        }
+        Ok(SMat { r: list.len(), c: cols.len(), d })
+    }
+    fn st_store(&mut self, rows: Option<&[usize]>, vars: &[String], m: &Mat) -> Result<(), String> {
+        let list = self.row_list(rows, None)?;
+        if m.r != list.len() && !(m.r == 1 && m.c == 1) {
+            return Err(crate::errors::rc_err(3200, "st_store(): matrix rows do not match observations"));
+        }
+        if m.c != vars.len() && !(m.c == 1 && m.r == 1) {
+            return Err(crate::errors::rc_err(3200, "st_store(): matrix columns do not match variables"));
+        }
+        let ds = self.interp.dataset.as_mut().ok_or("no data in memory")?;
+        let cols: Vec<usize> = vars.iter().map(|v| ds.column_index(v)).collect::<Result<_, _>>()?;
+        for (k, &i) in list.iter().enumerate() {
+            for (l, &c) in cols.iter().enumerate() {
+                let x = if m.d.len() == 1 { m.d[0] } else { m.at(k, l) };
+                let ty = ds.variables[c].storage_type;
+                ds.rows[i][c] = crate::dataset::coerce_cell(num_cell(x), ty);
+            }
+        }
+        Ok(())
+    }
+    fn st_sstore(&mut self, rows: Option<&[usize]>, vars: &[String], m: &SMat) -> Result<(), String> {
+        let list = self.row_list(rows, None)?;
+        if m.r != list.len() && m.d.len() != 1 {
+            return Err(crate::errors::rc_err(3200, "st_sstore(): rows do not match observations"));
+        }
+        let ds = self.interp.dataset.as_mut().ok_or("no data in memory")?;
+        let cols: Vec<usize> = vars.iter().map(|v| ds.column_index(v)).collect::<Result<_, _>>()?;
+        for (k, &i) in list.iter().enumerate() {
+            for (l, &c) in cols.iter().enumerate() {
+                let s = if m.d.len() == 1 { m.d[0].clone() } else { m.d[k * m.c + l].clone() };
+                ds.rows[i][c] = Cell::String(s);
+            }
+        }
+        Ok(())
+    }
+    fn add_var(&mut self, ty: &str, name: &str) -> Result<usize, String> {
+        let vt = storage_type_from_name(Some(ty))?;
+        let ds = self.interp.dataset.as_mut().ok_or("no data in memory")?;
+        let fill = if matches!(vt, VariableType::FixedString(_)) { Cell::String(String::new()) } else { Cell::Missing };
+        let n = ds.row_count();
+        ds.add_variable(name.to_string(), vt, vec![fill; n])?;
+        Ok(ds.variables.len() - 1)
+    }
+    fn nobs(&self) -> usize {
+        self.interp.dataset.as_ref().map(|d| d.row_count()).unwrap_or(0)
+    }
+    fn nvars(&self) -> usize {
+        self.interp.dataset.as_ref().map(|d| d.variables.len()).unwrap_or(0)
+    }
+    fn var_name(&self, idx: usize) -> Option<String> {
+        self.interp
+            .dataset
+            .as_ref()
+            .and_then(|d| d.variables.get(idx.checked_sub(1)?).map(|v| v.name.clone()))
+    }
+    fn var_is_string(&self, name: &str) -> Option<bool> {
+        let ds = self.interp.dataset.as_ref()?;
+        let c = ds.variable_index(name)?;
+        Some(is_string_type(ds.variables[c].storage_type))
+    }
+}
+
+impl Interpreter {
+    /// Run Mata source (a `mata:` block or one-liner) through the Mata engine.
+    pub(super) fn run_mata_source(&mut self, src: &str, quiet: bool) -> Result<(), String> {
+        let mut engine = match self.mata.take() {
+            Some(m) => m,
+            None => return Err("Mata: nested Mata calls from stata() are not supported".to_string()),
+        };
+        let result = {
+            let mut host = MataHost { interp: self, quiet };
+            engine.run_source(src, &mut host)
+        };
+        self.mata = Some(engine);
+        result
+    }
+}

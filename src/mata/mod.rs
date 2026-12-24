@@ -1,0 +1,15 @@
+//! Mata language engine: lexer, parser, evaluator, classes, `moptimize`, and the
+//! Stata interface functions. See `src/interpreter/mata_host.rs` for the bridge to
+//! the Stata interpreter.
+
+mod builtins;
+mod interp;
+mod lexer;
+mod moptimize;
+mod ops;
+mod parser;
+mod stata_if;
+mod value;
+
+pub use interp::{Host, Mata};
+pub use value::{ext_missing, is_miss, Mat, SMat, MISSING};

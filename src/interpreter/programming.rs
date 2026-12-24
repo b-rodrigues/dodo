@@ -219,7 +219,8 @@ impl Interpreter {
                     Ok(String::new())
                 }
             }
-            "rownames" | "colnames" | "roweq" | "coleq" | "rowfullnames" | "colfullnames" => {
+            "rownames" | "rowname" | "colnames" | "colname" | "roweq" | "coleq"
+            | "rowfullnames" | "rowfullname" | "colfullnames" | "colfullname" => {
                 let (main, options) = split_comma(rest.trim());
                 let mname = main.trim();
                 let quoted = split_option_tokens(options)
@@ -235,12 +236,12 @@ impl Interpreter {
                     return Ok(String::new());
                 };
                 let items = match func.to_ascii_lowercase().as_str() {
-                    "rownames" => mat.row_names,
-                    "colnames" => mat.col_names,
+                    "rownames" | "rowname" => mat.row_names,
+                    "colnames" | "colname" => mat.col_names,
                     "roweq" => mat.row_eqs,
                     "coleq" => mat.col_eqs,
-                    "rowfullnames" => mat.row_fullnames(),
-                    "colfullnames" => mat.col_fullnames(),
+                    "rowfullnames" | "rowfullname" => mat.row_fullnames(),
+                    "colfullnames" | "colfullname" => mat.col_fullnames(),
                     _ => Vec::new(),
                 };
                 if quoted {
@@ -1499,11 +1500,16 @@ impl Interpreter {
     pub(super) fn exec_ereturn(&mut self, rest: &str) -> Result<(), String> {
         let (sub, after) = split_word(rest.trim());
         match sub.to_ascii_lowercase().as_str() {
+            "post" => self.exec_ereturn_post(after),
+            "matrix" | "mat" => self.exec_ereturn_matrix(after),
             "clear" => {
                 if let Some(staged) = self.staged_ereturn.as_mut() {
                     staged.clear();
                 } else {
                     self.e_results.clear();
+                    self.e_matrices.clear();
+                    self.b_coefs = None;
+                    self.se_coefs = None;
                 }
                 Ok(())
             }
@@ -1516,20 +1522,19 @@ impl Interpreter {
                     .trim();
                 let env = self.scalar_env();
                 let val = evaluate(expr, &env)?;
+                // results are visible through e() immediately, as in Stata
+                self.e_results.insert(name.to_string(), val.clone());
                 if let Some(staged) = self.staged_ereturn.as_mut() {
                     staged.insert(name.to_string(), val);
-                } else {
-                    self.e_results.insert(name.to_string(), val);
                 }
                 Ok(())
             }
             "local" | "loc" => {
                 let (name, val_part) = split_word(after.trim());
                 let val = Cell::String(strip_quotes(val_part.trim()).to_string());
+                self.e_results.insert(name.to_string(), val.clone());
                 if let Some(staged) = self.staged_ereturn.as_mut() {
                     staged.insert(name.to_string(), val);
-                } else {
-                    self.e_results.insert(name.to_string(), val);
                 }
                 Ok(())
             }
@@ -1581,6 +1586,8 @@ impl Interpreter {
         let mut using_no_keyword = false;
         let mut require_using = false;
         let mut main_kind: Option<(&str, bool, bool)> = None; // (kind, optional, default_none)
+        let mut weight_types: Vec<String> = Vec::new();
+        let mut weight_slash = false;
         for tok in split_syntax_tokens(spec_main) {
             let trimmed = tok.trim();
             let (opt, inner) = if trimmed.starts_with('[') && trimmed.ends_with(']') {
@@ -1599,6 +1606,17 @@ impl Interpreter {
                 allow_using = true;
                 using_no_keyword = lower == "using/";
                 require_using = !opt;
+            } else if is_weight_spec(&lower) {
+                weight_slash = lower.ends_with('/');
+                for w in lower.trim_end_matches('/').split_whitespace() {
+                    let canon = match w {
+                        "aw" | "aweight" => "aweight",
+                        "fw" | "fweight" => "fweight",
+                        "pw" | "pweight" => "pweight",
+                        _ => "iweight",
+                    };
+                    weight_types.push(canon.to_string());
+                }
             } else if lower.starts_with("varlist") {
                 let default_none = lower.contains("default=none");
                 main_kind = Some(("varlist", opt, default_none));
@@ -1643,6 +1661,37 @@ impl Interpreter {
         };
         if require_using && using_clause.is_none() {
             return Err("using required".to_string());
+        }
+        let mut arg_main_no_using = arg_main_no_using;
+        if !weight_types.is_empty() {
+            let mut wtype = String::new();
+            let mut wexp = String::new();
+            if let (Some(open), Some(close)) = (arg_main_no_using.find('['), arg_main_no_using.find(']')) {
+                if close > open {
+                    let inside = arg_main_no_using[open + 1..close].trim().to_string();
+                    if let Some(eq) = inside.find('=') {
+                        let tname = inside[..eq].trim().to_ascii_lowercase();
+                        let e = inside[eq + 1..].trim();
+                        let canon = match tname.as_str() {
+                            "aw" | "aweight" => "aweight",
+                            "fw" | "fweight" => "fweight",
+                            "pw" | "pweight" => "pweight",
+                            "iw" | "iweight" => "iweight",
+                            "w" | "weight" | "" => "",
+                            other => return Err(rc_err(101, format!("{other} weights not allowed"))),
+                        };
+                        let ctype = if canon.is_empty() { weight_types[0].clone() } else { canon.to_string() };
+                        if !weight_types.contains(&ctype) {
+                            return Err(rc_err(101, format!("{ctype}s not allowed")));
+                        }
+                        wtype = ctype;
+                        wexp = if weight_slash { e.to_string() } else { format!("= {e}") };
+                    }
+                    arg_main_no_using.replace_range(open..=close, "");
+                }
+            }
+            self.locals.insert("weight".to_string(), wtype);
+            self.locals.insert("exp".to_string(), wexp);
         }
         if allow_using {
             let uval = using_clause
@@ -1967,6 +2016,15 @@ impl Interpreter {
             if s.is_empty() {
                 return None;
             }
+            // Stata directives `_n` / `_newline` are case-sensitive (`_N` is observation count).
+            if s == "_n" || s == "_newline" {
+                return Some("\n".to_string());
+            }
+            if let Some(inner) = s.strip_prefix("_n(").and_then(|r| r.strip_suffix(')')) {
+                if let Ok(n) = inner.trim().parse::<usize>() {
+                    return Some("\n".repeat(n));
+                }
+            }
             let (tok, after) = split_word(s);
             if tok.starts_with('%') && !after.trim().is_empty() {
                 if let Ok(cell) = evaluate(after.trim(), &env) {
@@ -2246,17 +2304,65 @@ impl Interpreter {
     }
 
     pub(super) fn exec_mata(&mut self, lines: &[String], quiet: bool) -> Result<(), String> {
-        let mut ctx = MataContext {
-            vars: &mut self.mata_vars,
-            dataset: self.dataset.as_ref(),
-            matrices: &mut self.matrices,
-            e_matrices: &self.e_matrices,
-            r_matrices: &self.r_matrices,
-            scalars: &mut self.scalars,
-            locals: &mut self.locals,
-            quiet,
-        };
-        exec_mata_lines(lines, &mut ctx)
+        // Lines of the form `mata <subcommand>` are Stata-level commands that may appear
+        // inside a `mata:` block (e.g. `mata set matastrict on`); run them in order and
+        // feed everything else to the Mata engine.
+        let mut buf: Vec<String> = Vec::new();
+        for raw in lines {
+            let line = raw.trim();
+            let mut body = line;
+            let mut was_prefixed = false;
+            while let Some(rest) = body
+                .strip_prefix("mata ")
+                .or_else(|| body.strip_prefix("MATA "))
+                .or_else(|| body.strip_prefix("mata:"))
+            {
+                body = rest.trim_start();
+                was_prefixed = true;
+            }
+            let lower = body.to_ascii_lowercase();
+            if lower.starts_with("pragma ") {
+                continue;
+            }
+            let (first, after) = split_word(body);
+            let sub = first.to_ascii_lowercase();
+            let is_stata_level = matches!(
+                sub.as_str(),
+                "clear" | "drop" | "mlib" | "set" | "describe" | "query" | "which" | "memory"
+            ) && (was_prefixed || buf.is_empty() && lines.len() == 1)
+                && (!body.contains('(') || sub == "mlib");
+            if is_stata_level {
+                if !buf.is_empty() {
+                    let src = buf.join("\n");
+                    buf.clear();
+                    self.run_mata_source(&src, quiet)?;
+                }
+                match sub.as_str() {
+                    "clear" if after.trim().is_empty() => {
+                        if let Some(m) = self.mata.as_mut() {
+                            m.clear();
+                        }
+                    }
+                    "drop" => {
+                        let names: Vec<String> =
+                            after.split_whitespace().map(str::to_string).collect();
+                        if let Some(m) = self.mata.as_mut() {
+                            m.drop_names(&names);
+                        }
+                    }
+                    // library management / display-only subcommands: Mata sources are
+                    // interpreted directly rather than compiled into .mlib files
+                    _ => {}
+                }
+                continue;
+            }
+            buf.push(if was_prefixed { body.to_string() } else { raw.clone() });
+        }
+        if buf.is_empty() {
+            return Ok(());
+        }
+        let src = buf.join("\n");
+        self.run_mata_source(&src, quiet)
     }
 
     pub(super) fn exec_frame_change(&mut self, target: &str) -> Result<(), String> {
@@ -2719,5 +2825,39 @@ impl Interpreter {
                 Err(rc_err(9, "assertion is false"))
             }
         }
+    }
+}
+
+impl Interpreter {
+    /// `_dots #i #rc` progress indicator used by many ado-files (`_dots 0` prints the
+    /// ruler; later calls print `.` for rc 0 and `x` otherwise, 50 per line).
+    pub(super) fn exec_dots(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _opts) = split_comma(rest);
+        let toks: Vec<&str> = main.split_whitespace().collect();
+        if toks.is_empty() {
+            return Err(rc_err(198, "_dots requires a rep number"));
+        }
+        let i: f64 = toks[0]
+            .parse()
+            .map_err(|_| rc_err(198, format!("_dots: invalid repetition number {}", toks[0])))?;
+        let rc: f64 = toks.get(1).and_then(|t| t.parse().ok()).unwrap_or(0.0);
+        if quiet || self.options.quiet {
+            return Ok(());
+        }
+        use std::io::Write;
+        if i == 0.0 {
+            println!("----+--- 1 ---+--- 2 ---+--- 3 ---+--- 4 ---+--- 5 ");
+            self.dots_open = false;
+        } else {
+            print!("{}", if rc == 0.0 { "." } else { "x" });
+            if (i as i64) % 50 == 0 {
+                println!(" {:>4}", i as i64);
+                self.dots_open = false;
+            } else {
+                self.dots_open = true;
+            }
+        }
+        let _ = std::io::stdout().flush();
+        Ok(())
     }
 }

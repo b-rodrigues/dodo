@@ -36,6 +36,7 @@
 
         rEnv = pkgs.rWrapper.override {
           packages = with pkgs.rPackages; [
+            did
             haven
             jsonlite
             mice
