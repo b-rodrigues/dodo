@@ -50,6 +50,7 @@ mod tests;
 
 use self::options::*;
 use self::parser::*;
+pub(crate) use self::parser::render_smcl as render_smcl_pub;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StataVersion {
@@ -1093,6 +1094,35 @@ impl Interpreter {
                 let path = self.resolve_path(raw)?;
                 fs::create_dir(&path)
                     .map_err(|err| format!("could not create directory {}: {err}", path.display()))?;
+                Ok(Flow::Normal)
+            }
+            "rmdir" => {
+                let (main, _options) = split_comma(rest);
+                let raw = strip_quotes(main.trim());
+                if raw.is_empty() {
+                    return Err(rc_err(198, "rmdir requires a directory name"));
+                }
+                let path = self.resolve_path(raw)?;
+                fs::remove_dir(&path)
+                    .map_err(|err| rc_err(693, format!("could not remove directory {}: {err}", path.display())))?;
+                Ok(Flow::Normal)
+            }
+            "copy" => {
+                let (main, options) = split_comma(rest);
+                let args = split_quoted_tokens(main.trim());
+                if args.len() != 2 {
+                    return Err(rc_err(198, "copy requires source and destination paths"));
+                }
+                let replace = split_option_tokens(options)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("replace"));
+                let src = self.resolve_path(&args[0])?;
+                let dst = self.resolve_path(&args[1])?;
+                if dst.exists() && !replace {
+                    return Err(rc_err(602, format!("file {} already exists", dst.display())));
+                }
+                fs::copy(&src, &dst)
+                    .map_err(|err| rc_err(601, format!("copy {} {}: {err}", src.display(), dst.display())))?;
                 Ok(Flow::Normal)
             }
             "erase" | "rm" => {

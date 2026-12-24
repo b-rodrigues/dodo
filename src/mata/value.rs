@@ -122,6 +122,8 @@ pub enum Value {
     Str(SMat),
     /// `&name()` function pointer.
     Func(String),
+    /// General pointer (`&var`, `&expr`, or `NULL` when `None`).
+    Ptr(Option<Rc<RefCell<Value>>>),
     Obj(ObjRef),
     /// `moptimize_init()` handle.
     Opt(Rc<RefCell<super::moptimize::MoptState>>),
@@ -134,6 +136,8 @@ impl std::fmt::Debug for Value {
             Value::Real(m) => write!(f, "Real({}x{})", m.r, m.c),
             Value::Str(m) => write!(f, "Str({}x{})", m.r, m.c),
             Value::Func(n) => write!(f, "Func({n})"),
+            Value::Ptr(None) => write!(f, "NULL"),
+            Value::Ptr(Some(r)) => write!(f, "Ptr({:?})", r.borrow()),
             Value::Obj(o) => write!(f, "Obj({})", o.borrow().class),
             Value::Opt(_) => write!(f, "Opt"),
             Value::Void => write!(f, "Void"),
@@ -155,7 +159,7 @@ impl Value {
         match self {
             Value::Real(_) => "real",
             Value::Str(_) => "string",
-            Value::Func(_) => "pointer",
+            Value::Func(_) | Value::Ptr(_) => "pointer",
             Value::Obj(_) => "class",
             Value::Opt(_) => "transmorphic",
             Value::Void => "void",

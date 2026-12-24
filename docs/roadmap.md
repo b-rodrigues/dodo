@@ -200,9 +200,24 @@ after the correctness, safety, and initial language/command passes.
   `estat event, wboot` table matching point estimates, and machine-precision agreement
   with R `did` 2.5.1 for unweighted, weighted (`[w=lpop]`), and covariate/DR (`reg`,
   `dripw`, `stdipw`, plus `drimp`) estimators.
-- Expanded corpus to **27 open-licensed Stata projects** (505 `.do` files,
-  66 `.dta` datasets) verified across **63 R/`testthat` oracle suites** + **89 Rust tests**
-  (81 `dodo`, 7 `stata-corpus`, 1 `corpus_manifest`).
+- Expanded Mata engine and corpus with `moremata-benjann` (MIT, 90 `.mata` sources),
+  `knearest-robertaue` (GPL-3.0, recursive kd-tree + brute-force tests), and
+  `pip-mata-worldbank` (CC-BY-4.0, offline `test_pip_fun_mata.do` unit suite). Added
+  `struct`s, general live-aliased pointers (`&var`, `&expr`, `*p`, `p->field`, `NULL`,
+  `(*f)(args)`), `public:`/`private:`/`protected:` labels, optional `function` keyword,
+  parameter-list newlines, Stata macro expansion inside `mata:` blocks, `st_global()`
+  for `r()`/`e()`/`s()`, descending `range(a, b, d)`, scalar-weight `cross()`,
+  6/7-arg `crossdev()`, `minindex()`/`maxindex()`, `st_tempfilename()`, sandbox-safe
+  Mata file/path I/O & regex builtins, `copy`/`rmdir`/`c(tmpdir)`, `display()`,
+  `displayflush()`, `errprintf()`, `liststruct()`, `assert()`, `epsilon()`,
+  `isfleeting()`, and `any`/`all`/`anyof`/`allof`/`invtokens`/`rangen`/`minmax`/
+  `quadsum`/`panelsubmatrix`/`eltype`/`missingof`. Verified in
+  `tests/r/testthat/test-mata-corpus.R` (all 7 `pip` tests pass, `knearest` `find_nn`
+  & 10k `find_knn` match brute force, 85/90 `moremata` files load, and `mm_root`/
+  `mm_cond`/`mm_quantile`/`mm_gini` match exact values).
+- Expanded corpus to **30 open-licensed Stata projects** (513 `.do` files,
+  66 `.dta` datasets, 94 `.mata` files) verified across **64 R/`testthat` oracle suites**
+  + **89 Rust tests** (81 `dodo`, 7 `stata-corpus`, 1 `corpus_manifest`).
 - Fixed GitHub Issues **#2, #3, #4, #6, and #7** (verified against Stata 18 MP outputs):
   `vce(hc2)`/`vce(hc3)` on `regress`/`areg`, `date()`/`mofd()`/`dofm()`/`qofd()`/`dofq()`/`yofd()`
   with paren-aware `display`, `.xlsx` (`rust_xlsxwriter`) and OpenXML `.docx` export
@@ -271,9 +286,10 @@ after the correctness, safety, and initial language/command passes.
   rasterization.
 - **Control-flow completeness:** support remaining `exit` variants and
   advanced `#delimit` / program control-flow edge cases.
-- **Mata completeness:** `struct`s, general pointers, `asarray()`, class inheritance,
-  `svd()`/`qrd()`/`eigensystem()`/`cholesky()`, general `optimize()`, and multi-equation /
-  `d0`/`d1`/`lf`/`gf` evaluators in `moptimize()`.
+- **Mata completeness:** `asarray()`, pointer matrices (`J(r,c,NULL)`), `.mlib`
+  binaries, class inheritance, `svd()`/`qrd()`/`eigensystem()`/`cholesky()`, general
+  `optimize()`, `ftools` compatibility, and multi-equation / `d0`/`d1`/`lf`/`gf`
+  evaluators in `moptimize()`.
 
 ### 4. Safety and deployment
 

@@ -137,6 +137,47 @@ fn sort_cols(spec: Option<&Value>, ncols: usize) -> R<Vec<isize>> {
     }
 }
 
+pub fn minmax_index(vec_v: &Value, k_raw: f64, is_max: bool) -> R<(Mat, Mat)> {
+    let m = vec_v.mat()?;
+    let mut pairs: Vec<(usize, f64)> = m
+        .d
+        .iter()
+        .enumerate()
+        .filter(|(_, &x)| !is_miss(x))
+        .map(|(i, &x)| (i + 1, x))
+        .collect();
+    pairs.sort_by(|a, b| {
+        let ord = a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal);
+        if is_max { ord.reverse() } else { ord }.then_with(|| a.0.cmp(&b.0))
+    });
+    let k = if is_miss(k_raw) { 1 } else { k_raw.max(0.0) as usize };
+    if pairs.is_empty() || k == 0 {
+        return Ok((Mat::col(vec![]), Mat { r: 0, c: 2, d: vec![] }));
+    }
+    let take = k.min(pairs.len());
+    // Include ties matching the k-th value (Mata minindex/maxindex semantics).
+    let cutoff = pairs[take - 1].1;
+    let mut end = take;
+    while end < pairs.len() && pairs[end].1 == cutoff {
+        end += 1;
+    }
+    let idx: Vec<f64> = pairs[..end].iter().map(|&(i, _)| i as f64).collect();
+    let mut w = Vec::new();
+    let mut s = 0usize;
+    while s < end {
+        let val = pairs[s].1;
+        let mut e = s + 1;
+        while e < end && pairs[e].1 == val {
+            e += 1;
+        }
+        w.push((s + 1) as f64);
+        w.push(e as f64);
+        s = e;
+    }
+    let nr = w.len() / 2;
+    Ok((Mat::col(idx), Mat { r: nr, c: 2, d: w }))
+}
+
 pub fn sort_value(v: &Value, spec: Option<&Value>) -> R<Value> {
     match v {
         Value::Real(m) => {
@@ -210,8 +251,14 @@ pub fn invsym(a: &Mat) -> R<Mat> {
 }
 
 fn cross_mats(a: &Mat, ac: bool, w: Option<&Mat>, b: &Mat, bc: bool) -> R<Mat> {
-    let n = a.r;
-    if b.r != n {
+    let n = if a.d.len() == 1 && !ac && b.r > 1 {
+        b.r
+    } else {
+        a.r
+    };
+    let a_bcast = a.d.len() == 1 && !ac && n > 1;
+    let b_bcast = b.d.len() == 1 && !bc && n > 1;
+    if (!a_bcast && a.r != n) || (!b_bcast && b.r != n) {
         return Err(rc_err(3200, "cross(): matrices not conformable"));
     }
     let wv: Vec<f64> = match w {
@@ -228,11 +275,13 @@ fn cross_mats(a: &Mat, ac: bool, w: Option<&Mat>, b: &Mat, bc: bool) -> R<Mat> {
     let mut d = vec![0.0; ka * kb];
     for i in 0..n {
         let wi = wv[i];
+        let ia = if a_bcast { 0 } else { i };
+        let ib = if b_bcast { 0 } else { i };
         for p in 0..ka {
-            let x = if p < a.c { a.at(i, p) } else { 1.0 };
+            let x = if p < a.c { a.at(ia, p) } else { 1.0 };
             let wx = x * wi;
             for q in 0..kb {
-                let y = if q < b.c { b.at(i, q) } else { 1.0 };
+                let y = if q < b.c { b.at(ib, q) } else { 1.0 };
                 d[p * kb + q] += wx * y;
             }
         }
@@ -460,10 +509,12 @@ impl Mata {
             }
             "range" => {
                 nargs(name, v, 3, 3)?;
-                let (a, b, d) = (num(name, v, 0)?, num(name, v, 1)?, num(name, v, 2)?);
-                if d == 0.0 || is_miss(a) || is_miss(b) || is_miss(d) {
+                let (a, b, d_raw) = (num(name, v, 0)?, num(name, v, 1)?, num(name, v, 2)?);
+                if d_raw == 0.0 || is_miss(a) || is_miss(b) || is_miss(d_raw) {
                     return Err(rc_err(3300, "range(): invalid arguments"));
                 }
+                // Stata/Mata range(a, b, d) steps by |d| from a toward b (descending if a > b).
+                let d = if a <= b { d_raw.abs() } else { -d_raw.abs() };
                 let mut out = Vec::new();
                 let mut k = 0.0;
                 loop {
@@ -745,17 +796,16 @@ impl Mata {
                 }
             }
             "crossdev" | "quadcrossdev" => {
-                nargs(name, v, 4, 5)?;
-                let x = real(name, v, 0)?;
-                let xc = real(name, v, 1)?;
-                let (w, z, zc) = if v.len() == 5 {
-                    (Some(real(name, v, 2)?), real(name, v, 3)?, real(name, v, 4)?)
-                } else {
-                    (None, real(name, v, 2)?, real(name, v, 3)?)
+                nargs(name, v, 4, 7)?;
+                let (x, xc_flag, xmean, w, z, zc_flag, zmean) = match v.len() {
+                    4 => (real(name, v, 0)?, false, real(name, v, 1)?, None, real(name, v, 2)?, false, real(name, v, 3)?),
+                    5 => (real(name, v, 0)?, false, real(name, v, 1)?, Some(real(name, v, 2)?), real(name, v, 3)?, false, real(name, v, 4)?),
+                    6 => (real(name, v, 0)?, num(name, v, 1)? != 0.0, real(name, v, 2)?, None, real(name, v, 3)?, num(name, v, 4)? != 0.0, real(name, v, 5)?),
+                    _ => (real(name, v, 0)?, num(name, v, 1)? != 0.0, real(name, v, 2)?, Some(real(name, v, 3)?), real(name, v, 4)?, num(name, v, 5)? != 0.0, real(name, v, 6)?),
                 };
-                let xd = ops::broadcast(x, xc, |a, b| fix(a - b))?;
-                let zd = ops::broadcast(z, zc, |a, b| fix(a - b))?;
-                Ok(Value::Real(cross_mats(&xd, false, w, &zd, false)?))
+                let xd = ops::broadcast(x, xmean, |a, b| fix(a - b))?;
+                let zd = ops::broadcast(z, zmean, |a, b| fix(a - b))?;
+                Ok(Value::Real(cross_mats(&xd, xc_flag, w, &zd, zc_flag)?))
             }
             "invsym" => Ok(Value::Real(invsym(real(name, v, 0)?)?)),
             "luinv" | "cholinv" | "pinv" | "inv" => {
@@ -959,6 +1009,228 @@ impl Mata {
                     Ok(Value::Str(SMat::row(t)))
                 }
             }
+            "invtokens" => {
+                nargs(name, v, 1, 2)?;
+                let m = v[0].smat()?;
+                let sep = if v.len() > 1 { text(name, v, 1)? } else { " ".to_string() };
+                Ok(Value::string(m.d.join(&sep)))
+            }
+            "display" => {
+                if !h.quiet() {
+                    if let Some(val) = v.first() {
+                        match val {
+                            Value::Str(m) if m.d.len() == 1 => {
+                                println!("{}", crate::interpreter::render_smcl_pub(&m.d[0]));
+                            }
+                            other => super::interp::print_value(other),
+                        }
+                    }
+                }
+                Ok(Value::Void)
+            }
+            "displayflush" => {
+                use std::io::Write;
+                let _ = std::io::stdout().flush();
+                Ok(Value::Void)
+            }
+            "errprintf" => {
+                let fmt = text(name, v, 0)?;
+                let s = c_sprintf(&fmt, &vals[1..])?;
+                if !h.quiet() {
+                    eprint!("{}", crate::interpreter::render_smcl_pub(&s));
+                }
+                Ok(Value::Void)
+            }
+            "liststruct" => {
+                if !h.quiet() {
+                    if let Some(val) = v.first() {
+                        match val {
+                            Value::Obj(o) => {
+                                let b = o.borrow();
+                                println!("  struct {}", b.class);
+                                let mut keys: Vec<_> = b.fields.keys().collect();
+                                keys.sort();
+                                for k in keys {
+                                    println!("    {k}: {:?}", b.fields[k]);
+                                }
+                            }
+                            other => super::interp::print_value(other),
+                        }
+                    }
+                }
+                Ok(Value::Void)
+            }
+            "any" => {
+                let m = real(name, v, 0)?;
+                Ok(Value::bool(m.d.iter().any(|&x| x != 0.0)))
+            }
+            "all" => {
+                let m = real(name, v, 0)?;
+                Ok(Value::bool(m.d.iter().all(|&x| x != 0.0)))
+            }
+            "anyof" | "allof" => {
+                nargs(name, v, 2, 2)?;
+                let is_any = name == "anyof";
+                let res = match (&v[0], &v[1]) {
+                    (Value::Real(a), Value::Real(b)) => {
+                        let target = b.d.first().copied().unwrap_or(MISSING);
+                        let eq = |&x: &f64| if is_miss(target) { is_miss(x) } else { x == target };
+                        if is_any { a.d.iter().any(eq) } else { a.d.iter().all(eq) }
+                    }
+                    (Value::Str(a), Value::Str(b)) => {
+                        let target = b.d.first().map(String::as_str).unwrap_or("");
+                        if is_any { a.d.iter().any(|s| s == target) } else { a.d.iter().all(|s| s == target) }
+                    }
+                    _ => return Err(rc_err(3250, format!("{name}(): type mismatch"))),
+                };
+                Ok(Value::bool(res))
+            }
+            "eltype" => {
+                nargs(name, v, 1, 1)?;
+                Ok(Value::string(v[0].type_name()))
+            }
+            "missingof" => {
+                nargs(name, v, 1, 1)?;
+                match &v[0] {
+                    Value::Str(_) => Ok(Value::string("")),
+                    _ => Ok(Value::scalar(MISSING)),
+                }
+            }
+            "rangen" => {
+                nargs(name, v, 3, 3)?;
+                let a = num(name, v, 0)?;
+                let b = num(name, v, 1)?;
+                let n = num(name, v, 2)?.round() as usize;
+                if n == 0 {
+                    return Ok(Value::Real(Mat::col(vec![])));
+                }
+                if n == 1 {
+                    return Ok(Value::Real(Mat::col(vec![a])));
+                }
+                let step = (b - a) / ((n - 1) as f64);
+                let d: Vec<f64> = (0..n).map(|i| if i == n - 1 { b } else { a + i as f64 * step }).collect();
+                Ok(Value::Real(Mat::col(d)))
+            }
+            "minmax" => {
+                let m = real(name, v, 0)?;
+                let mut lo = f64::INFINITY;
+                let mut hi = f64::NEG_INFINITY;
+                for &x in &m.d {
+                    if !is_miss(x) {
+                        if x < lo { lo = x; }
+                        if x > hi { hi = x; }
+                    }
+                }
+                if lo.is_infinite() {
+                    Ok(Value::Real(Mat::row(vec![MISSING, MISSING])))
+                } else {
+                    Ok(Value::Real(Mat::row(vec![lo, hi])))
+                }
+            }
+            "quadsum" => {
+                let m = real(name, v, 0)?;
+                let s: f64 = m.d.iter().filter(|&&x| !is_miss(x)).sum();
+                Ok(Value::scalar(s))
+            }
+            "panelsubmatrix" => {
+                nargs(name, v, 3, 3)?;
+                let x = real(name, v, 0)?;
+                let i = num(name, v, 1)?.round() as usize;
+                let info = real(name, v, 2)?;
+                if i == 0 || i > info.r || info.c < 2 {
+                    return Err(rc_err(3300, "panelsubmatrix(): panel index out of range"));
+                }
+                let r1 = (info.at(i - 1, 0) as usize).saturating_sub(1);
+                let r2 = (info.at(i - 1, 1) as usize).min(x.r);
+                if r1 >= r2 {
+                    return Ok(Value::Real(Mat { r: 0, c: x.c, d: vec![] }));
+                }
+                let mut d = Vec::with_capacity((r2 - r1) * x.c);
+                for r in r1..r2 {
+                    d.extend_from_slice(&x.d[r * x.c..(r + 1) * x.c]);
+                }
+                Ok(Value::Real(Mat { r: r2 - r1, c: x.c, d }))
+            }
+            "fileexists" => {
+                let raw = text(name, v, 0)?;
+                let ok = h.resolve_path(&raw).map(|p| p.is_file()).unwrap_or(false);
+                Ok(Value::bool(ok))
+            }
+            "direxists" => {
+                let raw = text(name, v, 0)?;
+                let ok = h.resolve_path(&raw).map(|p| p.is_dir()).unwrap_or(false);
+                Ok(Value::bool(ok))
+            }
+            "pathjoin" => {
+                nargs(name, v, 2, 2)?;
+                let a = text(name, v, 0)?;
+                let b = text(name, v, 1)?;
+                let p = std::path::Path::new(&a).join(&b);
+                Ok(Value::string(p.display().to_string()))
+            }
+            "pathbasename" => {
+                let a = text(name, v, 0)?;
+                let b = std::path::Path::new(&a)
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                Ok(Value::string(b))
+            }
+            "pathgetparent" => {
+                let a = text(name, v, 0)?;
+                let parent = std::path::Path::new(&a)
+                    .parent()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                Ok(Value::string(parent))
+            }
+            "epsilon" => {
+                nargs(name, v, 1, 1)?;
+                let m = real(name, v, 0)?;
+                let eps = |x: f64| -> f64 {
+                    if is_miss(x) {
+                        MISSING
+                    } else if x == 0.0 || x.abs() < f64::MIN_POSITIVE {
+                        f64::from_bits(1)
+                    } else {
+                        let a = x.abs();
+                        f64::from_bits(a.to_bits() + 1) - a
+                    }
+                };
+                Ok(Value::Real(Mat { r: m.r, c: m.c, d: m.d.iter().map(|&x| eps(x)).collect() }))
+            }
+            "pathrmsuffix" => {
+                let a = text(name, v, 0)?;
+                let s = match a.rfind('.') {
+                    Some(dot) if a[dot..].find(['/', '\\']).is_none() => a[..dot].to_string(),
+                    _ => a,
+                };
+                Ok(Value::string(s))
+            }
+            "unlink" => {
+                let raw = text(name, v, 0)?;
+                let path = h.resolve_path(&raw)?;
+                std::fs::remove_file(&path).map_err(|e| rc_err(603, format!("unlink({raw}): {e}")))?;
+                Ok(Value::Void)
+            }
+            "isfleeting" => Ok(Value::scalar(0.0)),
+            "_mkdir" => {
+                let raw = text(name, v, 0)?;
+                let rc = match h.resolve_path(&raw) {
+                    Ok(path) => match std::fs::create_dir(&path) {
+                        Ok(()) => 0.0,
+                        Err(_) => 693.0,
+                    },
+                    Err(_) => 693.0,
+                };
+                Ok(Value::scalar(rc))
+            }
+            "mkdir" => {
+                let raw = text(name, v, 0)?;
+                let path = h.resolve_path(&raw)?;
+                std::fs::create_dir(&path).map_err(|e| rc_err(693, format!("mkdir({raw}): {e}")))?;
+                Ok(Value::Void)
+            }
             "isreal" => Ok(Value::bool(matches!(v[0], Value::Real(_)))),
             "isstring" => Ok(Value::bool(matches!(v[0], Value::Str(_)))),
             "exit" | "_exit" => {
@@ -968,6 +1240,13 @@ impl Mata {
                 } else {
                     Err(rc_err(rc, ""))
                 }
+            }
+            "assert" => {
+                nargs(name, v, 1, 1)?;
+                if !v[0].truthy()? {
+                    return Err(rc_err(3498, "assertion is false"));
+                }
+                Ok(Value::Void)
             }
             "_error" | "error" => {
                 let (rc, msg) = match v.first() {

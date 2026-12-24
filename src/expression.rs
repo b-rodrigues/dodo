@@ -807,6 +807,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
             match lower.as_str() {
                 "username" => Ok(Cell::String(env.username.to_string())),
                 "pwd" => Ok(Cell::String(env.cwd.display().to_string())),
+                "tmpdir" => Ok(Cell::String(std::env::temp_dir().display().to_string())),
                 "stata_version" => Ok(Cell::Number(env.stata_version)),
                 "version" => Ok(Cell::Number(env.active_version)),
                 "os" => Ok(Cell::String("Unix".to_string())),

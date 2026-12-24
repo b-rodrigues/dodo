@@ -20,6 +20,16 @@ pub trait Host {
     fn local(&self, name: &str) -> Option<String>;
     fn set_local(&mut self, name: &str, v: &str);
     fn global_macro(&self, name: &str) -> Option<String>;
+    fn set_global_macro(&mut self, _name: &str, _v: &str) {}
+    fn temp_filename(&mut self) -> String {
+        std::env::temp_dir()
+            .join(format!("dodo-mtmp-{}.tmp", std::process::id()))
+            .display()
+            .to_string()
+    }
+    fn resolve_path(&self, raw: &str) -> Result<std::path::PathBuf, String> {
+        Ok(std::path::PathBuf::from(raw))
+    }
     fn run_stata(&mut self, cmd: &str) -> Result<(), String>;
     fn uniform(&mut self) -> f64;
     /// Expand a Stata varlist (abbreviations, wildcards) into variable names.
@@ -46,7 +56,7 @@ pub trait Host {
 }
 
 pub(super) struct Frame {
-    pub locals: HashMap<String, Value>,
+    pub locals: HashMap<String, Rc<RefCell<Value>>>,
     pub this: Option<super::value::ObjRef>,
     pub class: Option<String>,
     pub argc: usize,
@@ -67,9 +77,12 @@ pub(super) enum Flow {
 
 #[derive(Default)]
 pub struct Mata {
-    pub globals: HashMap<String, Value>,
+    pub globals: HashMap<String, Rc<RefCell<Value>>>,
     pub(super) funcs: HashMap<String, Rc<FuncDef>>,
     pub(super) classes: HashMap<String, ClassDef>,
+    pub(super) open_files: HashMap<i64, std::fs::File>,
+    pub(super) next_fh: i64,
+    pub(super) regex_caps: Vec<String>,
     depth: usize,
 }
 
@@ -204,7 +217,7 @@ impl Mata {
                     } else {
                         default_value(spec)
                     };
-                    f.locals.insert(n.clone(), v);
+                    f.locals.insert(n.clone(), Rc::new(RefCell::new(v)));
                 }
                 Ok(Flow::Normal)
             }
@@ -313,8 +326,8 @@ impl Mata {
     }
 
     fn read_var(&self, name: &str, f: &Frame) -> Result<Value, String> {
-        if let Some(v) = f.locals.get(name) {
-            return Ok(v.clone());
+        if let Some(slot) = f.locals.get(name) {
+            return Ok(slot.borrow().clone());
         }
         if let Some(obj) = &f.this {
             if name == "this" {
@@ -324,12 +337,15 @@ impl Mata {
                 return Ok(v.clone());
             }
         }
+        if name == "NULL" {
+            return Ok(Value::Ptr(None));
+        }
         Err(rc_err(3499, format!("{name}: variable not found")))
     }
 
     fn write_var(&mut self, name: &str, v: Value, f: &mut Frame) {
-        if f.locals.contains_key(name) {
-            f.locals.insert(name.to_string(), v);
+        if let Some(slot) = f.locals.get(name) {
+            *slot.borrow_mut() = v;
             return;
         }
         if let Some(obj) = &f.this {
@@ -339,7 +355,7 @@ impl Mata {
                 return;
             }
         }
-        f.locals.insert(name.to_string(), v);
+        f.locals.insert(name.to_string(), Rc::new(RefCell::new(v)));
     }
 
     fn assign_to(
@@ -353,6 +369,17 @@ impl Mata {
             Expr::Var(n) => {
                 self.write_var(n, v, f);
                 Ok(())
+            }
+            Expr::Deref(ptr_e) => {
+                let p = self.eval(ptr_e, f, h)?;
+                match p {
+                    Value::Ptr(Some(slot)) => {
+                        *slot.borrow_mut() = v;
+                        Ok(())
+                    }
+                    Value::Ptr(None) => Err(rc_err(3300, "dereference of NULL pointer")),
+                    _ => Err(rc_err(3250, "pointer required for dereference")),
+                }
             }
             Expr::Member(obj_e, name) => {
                 let o = self.eval(obj_e, f, h)?;
@@ -591,6 +618,51 @@ impl Mata {
                 Ok(Value::scalar(n))
             }
             Expr::AddrOf(n) => Ok(Value::Func(n.clone())),
+            Expr::Addr(inner) => match inner.as_ref() {
+                Expr::Var(name) => {
+                    if let Some(slot) = f.locals.get(name) {
+                        Ok(Value::Ptr(Some(Rc::clone(slot))))
+                    } else if name == "NULL" {
+                        Ok(Value::Ptr(None))
+                    } else if self.funcs.contains_key(name) {
+                        Ok(Value::Func(name.clone()))
+                    } else if let Some(obj) = &f.this {
+                        if let Some(v) = obj.borrow().fields.get(name).cloned() {
+                            Ok(Value::Ptr(Some(Rc::new(RefCell::new(v)))))
+                        } else {
+                            let slot = Rc::new(RefCell::new(Value::Real(Mat::empty())));
+                            f.locals.insert(name.clone(), Rc::clone(&slot));
+                            Ok(Value::Ptr(Some(slot)))
+                        }
+                    } else {
+                        let slot = Rc::new(RefCell::new(Value::Real(Mat::empty())));
+                        f.locals.insert(name.clone(), Rc::clone(&slot));
+                        Ok(Value::Ptr(Some(slot)))
+                    }
+                }
+                other => {
+                    let v = self.eval(other, f, h)?;
+                    Ok(Value::Ptr(Some(Rc::new(RefCell::new(v)))))
+                }
+            },
+            Expr::Deref(inner) => match self.eval(inner, f, h)? {
+                Value::Ptr(Some(slot)) => Ok(slot.borrow().clone()),
+                Value::Ptr(None) => Err(rc_err(3300, "dereference of NULL pointer")),
+                Value::Func(n) => Ok(Value::Func(n)),
+                other => Err(rc_err(3250, format!("pointer required, found {}", other.type_name()))),
+            },
+            Expr::IndCall(callee, args) => {
+                let target = self.eval(callee, f, h)?;
+                let fname = match target {
+                    Value::Func(n) => n,
+                    Value::Ptr(Some(slot)) => match slot.borrow().clone() {
+                        Value::Func(n) => n,
+                        other => return Err(rc_err(3250, format!("function pointer expected, found {}", other.type_name()))),
+                    },
+                    other => return Err(rc_err(3250, format!("function pointer expected, found {}", other.type_name()))),
+                };
+                self.eval_call(&fname, args, f, h)
+            }
             Expr::Member(o, name) => {
                 let ov = self.eval(o, f, h)?;
                 match ov {
@@ -758,6 +830,37 @@ impl Mata {
                 }
             }
             "args" if args.is_empty() => return Ok(Value::scalar(f.argc as f64)),
+            "minindex" | "maxindex" => {
+                if args.len() < 4 {
+                    return Err(rc_err(3001, format!("{name}() requires 4 arguments")));
+                }
+                let vec_v = match &args[0] {
+                    Sub::E(e) => self.eval(e, f, h)?,
+                    Sub::All => return Err(rc_err(3001, format!("{name}(): invalid vector"))),
+                };
+                let k_v = match &args[1] {
+                    Sub::E(e) => self.eval(e, f, h)?.num()?,
+                    Sub::All => 1.0,
+                };
+                let (idx_m, w_m) = super::builtins::minmax_index(&vec_v, k_v, name == "maxindex")?;
+                if let Sub::E(ie) = &args[2] {
+                    if let Some(t) = Self::lvalue_of(ie) {
+                        let t = t.clone();
+                        self.assign_to(&t, Value::Real(idx_m), f, h)?;
+                    }
+                }
+                if let Sub::E(we) = &args[3] {
+                    if let Some(t) = Self::lvalue_of(we) {
+                        let t = t.clone();
+                        self.assign_to(&t, Value::Real(w_m), f, h)?;
+                    }
+                }
+                return Ok(Value::Void);
+            }
+            "fopen" | "fclose" | "fget" | "fput" | "fseek" | "regexm" | "regexs" | "regexr" => {
+                let vals = self.eval_args(args, f, h)?;
+                return self.call_stateful_builtin(name, vals, h);
+            }
             _ => {}
         }
         // method of the current class
@@ -851,7 +954,7 @@ impl Mata {
             } else {
                 Value::Real(Mat::empty())
             };
-            frame.locals.insert(p.name.clone(), v);
+            frame.locals.insert(p.name.clone(), Rc::new(RefCell::new(v)));
         }
         self.depth += 1;
         let flow = self.exec_stmt(&def.body, &mut frame, h);
@@ -864,7 +967,13 @@ impl Mata {
             .params
             .iter()
             .enumerate()
-            .map(|(i, p)| if i < n_in { frame.locals.remove(&p.name) } else { None })
+            .map(|(i, p)| {
+                if i < n_in {
+                    frame.locals.remove(&p.name).map(|s| s.borrow().clone())
+                } else {
+                    None
+                }
+            })
             .collect();
         Ok((ret, finals))
     }
@@ -883,6 +992,113 @@ impl Mata {
             .cloned()
             .ok_or_else(|| rc_err(3499, format!("{name}(): function not found")))?;
         self.call_user_full(&def, vals, None, h)
+    }
+
+    fn call_stateful_builtin(
+        &mut self,
+        name: &str,
+        v: Vec<Value>,
+        h: &mut dyn Host,
+    ) -> Result<Value, String> {
+        use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
+        match name {
+            "fopen" => {
+                let raw = v.first().ok_or_else(|| rc_err(3001, "fopen(): missing path"))?.text()?;
+                let mode = v.get(1).ok_or_else(|| rc_err(3001, "fopen(): missing mode"))?.text()?;
+                let path = h.resolve_path(&raw)?;
+                let mut opts = std::fs::OpenOptions::new();
+                match mode.trim() {
+                    "r" => { opts.read(true); }
+                    "w" => { opts.write(true).create(true).truncate(true); }
+                    "a" => { opts.write(true).create(true).append(true); }
+                    "rw" | "wr" => { opts.read(true).write(true).create(true); }
+                    other => return Err(rc_err(601, format!("fopen(): unsupported mode '{other}'"))),
+                }
+                let file = opts.open(&path).map_err(|e| rc_err(601, format!("fopen({raw}): {e}")))?;
+                let fh = self.next_fh;
+                self.next_fh += 1;
+                self.open_files.insert(fh, file);
+                Ok(Value::scalar(fh as f64))
+            }
+            "fclose" => {
+                let fh = v.first().ok_or_else(|| rc_err(3001, "fclose(): missing handle"))?.num()? as i64;
+                self.open_files.remove(&fh);
+                Ok(Value::Void)
+            }
+            "fget" => {
+                let fh = v.first().ok_or_else(|| rc_err(3001, "fget(): missing handle"))?.num()? as i64;
+                let file = self
+                    .open_files
+                    .get_mut(&fh)
+                    .ok_or_else(|| rc_err(601, "fget(): file handle not open"))?;
+                let pos = file.stream_position().unwrap_or(0);
+                let mut reader = BufReader::new(&*file);
+                let mut line = String::new();
+                let n = reader.read_line(&mut line).map_err(|e| rc_err(692, format!("fget(): {e}")))?;
+                // Keep underlying file offset exact for subsequent fget/fseek calls.
+                let _ = file.seek(SeekFrom::Start(pos + n as u64));
+                if n == 0 {
+                    return Ok(Value::Str(SMat::empty()));
+                }
+                while line.ends_with('\n') || line.ends_with('\r') {
+                    line.pop();
+                }
+                Ok(Value::string(line))
+            }
+            "fput" => {
+                let fh = v.first().ok_or_else(|| rc_err(3001, "fput(): missing handle"))?.num()? as i64;
+                let s = v.get(1).ok_or_else(|| rc_err(3001, "fput(): missing text"))?.text()?;
+                let file = self
+                    .open_files
+                    .get_mut(&fh)
+                    .ok_or_else(|| rc_err(601, "fput(): file handle not open"))?;
+                writeln!(file, "{s}").map_err(|e| rc_err(693, format!("fput(): {e}")))?;
+                Ok(Value::Void)
+            }
+            "fseek" => {
+                let fh = v.first().ok_or_else(|| rc_err(3001, "fseek(): missing handle"))?.num()? as i64;
+                let off = v.get(1).ok_or_else(|| rc_err(3001, "fseek(): missing offset"))?.num()? as i64;
+                let whence = v.get(2).ok_or_else(|| rc_err(3001, "fseek(): missing whence"))?.num()? as i32;
+                let file = self
+                    .open_files
+                    .get_mut(&fh)
+                    .ok_or_else(|| rc_err(601, "fseek(): file handle not open"))?;
+                let pos = match whence {
+                    -1 => SeekFrom::Start(off.max(0) as u64),
+                    0 => SeekFrom::Current(off),
+                    1 => SeekFrom::End(off),
+                    _ => return Err(rc_err(198, "fseek(): whence must be -1, 0, or 1")),
+                };
+                file.seek(pos).map_err(|e| rc_err(692, format!("fseek(): {e}")))?;
+                Ok(Value::Void)
+            }
+            "regexm" => {
+                let s = v.first().ok_or_else(|| rc_err(3001, "regexm(): missing string"))?.text()?;
+                let pat = v.get(1).ok_or_else(|| rc_err(3001, "regexm(): missing pattern"))?.text()?;
+                let re = regex::Regex::new(&pat).map_err(|e| rc_err(198, format!("regexm(): {e}")))?;
+                if let Some(caps) = re.captures(&s) {
+                    self.regex_caps = (0..caps.len())
+                        .map(|i| caps.get(i).map(|m| m.as_str().to_string()).unwrap_or_default())
+                        .collect();
+                    Ok(Value::scalar(1.0))
+                } else {
+                    self.regex_caps.clear();
+                    Ok(Value::scalar(0.0))
+                }
+            }
+            "regexs" => {
+                let i = v.first().ok_or_else(|| rc_err(3001, "regexs(): missing index"))?.num()? as usize;
+                Ok(Value::string(self.regex_caps.get(i).cloned().unwrap_or_default()))
+            }
+            "regexr" => {
+                let s = v.first().ok_or_else(|| rc_err(3001, "regexr(): missing string"))?.text()?;
+                let pat = v.get(1).ok_or_else(|| rc_err(3001, "regexr(): missing pattern"))?.text()?;
+                let rep = v.get(2).ok_or_else(|| rc_err(3001, "regexr(): missing replacement"))?.text()?;
+                let re = regex::Regex::new(&pat).map_err(|e| rc_err(198, format!("regexr(): {e}")))?;
+                Ok(Value::string(re.replace(&s, rep.as_str()).into_owned()))
+            }
+            _ => unreachable!(),
+        }
     }
 
     fn st_view_call(&mut self, args: &[Sub], f: &mut Frame, h: &mut dyn Host) -> Result<Value, String> {
@@ -947,6 +1163,8 @@ pub fn print_value(v: &Value) {
             }
         }
         Value::Func(n) => println!("  &{n}()"),
+        Value::Ptr(None) => println!("  NULL"),
+        Value::Ptr(Some(_)) => println!("  <pointer>"),
         Value::Obj(o) => println!("  <class {}>", o.borrow().class),
         Value::Opt(_) => println!("  <moptimize object>"),
     }

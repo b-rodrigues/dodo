@@ -116,7 +116,50 @@ impl<'a> crate::mata::Host for MataHost<'a> {
         self.interp.locals.insert(name.to_string(), v.to_string());
     }
     fn global_macro(&self, name: &str) -> Option<String> {
+        let cell_str = |c: &Cell| match c {
+            Cell::String(s) => s.clone(),
+            other => format_cell_for_display(other),
+        };
+        if let Some(inner) = name.strip_prefix("r(").and_then(|s| s.strip_suffix(')')) {
+            return self.interp.r_results.get(inner).map(cell_str);
+        }
+        if let Some(inner) = name.strip_prefix("e(").and_then(|s| s.strip_suffix(')')) {
+            return self.interp.e_results.get(inner).map(cell_str);
+        }
+        if let Some(inner) = name.strip_prefix("s(").and_then(|s| s.strip_suffix(')')) {
+            return self.interp.s_results.get(inner).map(cell_str);
+        }
         self.interp.globals.get(name).cloned()
+    }
+    fn set_global_macro(&mut self, name: &str, v: &str) {
+        if let Some(inner) = name.strip_prefix("r(").and_then(|s| s.strip_suffix(')')) {
+            self.interp.r_results.insert(inner.to_string(), Cell::String(v.to_string()));
+        } else if let Some(inner) = name.strip_prefix("e(").and_then(|s| s.strip_suffix(')')) {
+            self.interp.e_results.insert(inner.to_string(), Cell::String(v.to_string()));
+        } else if let Some(inner) = name.strip_prefix("s(").and_then(|s| s.strip_suffix(')')) {
+            self.interp.s_results.insert(inner.to_string(), Cell::String(v.to_string()));
+        } else {
+            self.interp.globals.insert(name.to_string(), v.to_string());
+        }
+    }
+    fn temp_filename(&mut self) -> String {
+        self.interp.temp_counter += 1;
+        let base_tmp = if self.interp.options.sandbox {
+            self.interp.cwd.clone()
+        } else {
+            std::env::temp_dir()
+        };
+        let path = base_tmp.join(format!(
+            "dodo-mtmp-{}-{}.tmp",
+            std::process::id(),
+            self.interp.temp_counter
+        ));
+        let s = path.display().to_string();
+        self.interp.temp_files.push(path);
+        s
+    }
+    fn resolve_path(&self, raw: &str) -> Result<std::path::PathBuf, String> {
+        self.interp.resolve_path(raw)
     }
     fn run_stata(&mut self, cmd: &str) -> Result<(), String> {
         self.interp.exec_snippet(cmd).map(|_| ())

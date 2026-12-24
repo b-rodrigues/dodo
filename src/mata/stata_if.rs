@@ -218,8 +218,14 @@ pub(super) fn call(_m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host
         }
         "st_global" => {
             let n = v[0].text()?;
-            Ok(Value::string(h.global_macro(&n).unwrap_or_default()))
+            if v.len() == 1 {
+                Ok(Value::string(h.global_macro(&n).unwrap_or_default()))
+            } else {
+                h.set_global_macro(&n, &v[1].text()?);
+                Ok(Value::Void)
+            }
         }
+        "st_tempfilename" => Ok(Value::string(h.temp_filename())),
         "st_nobs" => Ok(Value::scalar(h.nobs() as f64)),
         "st_nvar" => Ok(Value::scalar(h.nvars() as f64)),
         "st_varname" => {

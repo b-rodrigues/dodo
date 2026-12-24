@@ -1,0 +1,105 @@
+datasets = []
+
+[project]
+id = "knearest-robertaue"
+source = "https://github.com/robertaue/knearest"
+repository = "/tmp/mata_stage/knearest"
+commit = "unknown"
+license = "GPL-3.0"
+
+[summary]
+file_count = 9
+total_bytes = 55328
+do_files = 6
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 6
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 248
+sha256 = "6926db518fd78e82f952efdd87818063f81597ede58e85340db5ff1be2af0821"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1021
+sha256 = "277811e98e3969f1b8733bd0778d022a4d9d4c6549571bd73f45de0d98b711f6"
+kind = "file"
+
+[[files]]
+path = "mata_knn.do"
+size = 11796
+sha256 = "a01e9bb2dcef840d4392064760bb0c20ebb4976281e69eb35d43049db7af6c38"
+kind = "script"
+
+[[files]]
+path = "mata_nn_average.do"
+size = 1257
+sha256 = "d3a326f1ce9ede1ef52dcd5e774df56a8fa87c0bb91117f36890efe1a07d4a8a"
+kind = "script"
+
+[[files]]
+path = "test_duplicates.do"
+size = 2863
+sha256 = "638833b241a4eabe89d5363933109a053f6caeae1371abeab0c4e2133fb838a4"
+kind = "script"
+
+[[files]]
+path = "test_find_knn.do"
+size = 974
+sha256 = "7f500648de980553392c5e49a7313caae3baf43b5169ccef7b7682f79568b7d4"
+kind = "script"
+
+[[files]]
+path = "test_find_nn.do"
+size = 1200
+sha256 = "3df14249bdbae80b30cf5804c7f1e8ae621993a4bc0cec8e6ff067b19da697d2"
+kind = "script"
+
+[[files]]
+path = "test_median.do"
+size = 820
+sha256 = "a0e11ef8eae73613d9d28ae3a0eb91931b314883060849e53299d1563fdf319a"
+kind = "script"
+
+[[scripts]]
+path = "mata_knn.do"
+kind = "script"
+sha256 = "a01e9bb2dcef840d4392064760bb0c20ebb4976281e69eb35d43049db7af6c38"
+
+[[scripts]]
+path = "mata_nn_average.do"
+kind = "script"
+sha256 = "d3a326f1ce9ede1ef52dcd5e774df56a8fa87c0bb91117f36890efe1a07d4a8a"
+
+[[scripts]]
+path = "test_duplicates.do"
+kind = "script"
+sha256 = "638833b241a4eabe89d5363933109a053f6caeae1371abeab0c4e2133fb838a4"
+script_refs = ["mata_knn.do"]
+
+[[scripts]]
+path = "test_find_knn.do"
+kind = "script"
+sha256 = "7f500648de980553392c5e49a7313caae3baf43b5169ccef7b7682f79568b7d4"
+script_refs = ["mata_knn.do"]
+
+[[scripts]]
+path = "test_find_nn.do"
+kind = "script"
+sha256 = "3df14249bdbae80b30cf5804c7f1e8ae621993a4bc0cec8e6ff067b19da697d2"
+script_refs = ["mata_knn.do"]
+
+[[scripts]]
+path = "test_median.do"
+kind = "script"
+sha256 = "a0e11ef8eae73613d9d28ae3a0eb91931b314883060849e53299d1563fdf319a"

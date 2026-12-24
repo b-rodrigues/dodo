@@ -1,0 +1,68 @@
+datasets = []
+
+[project]
+id = "pip-mata-worldbank"
+source = "https://github.com/worldbank/pip"
+repository = "/tmp/mata_stage/pip"
+commit = "unknown"
+license = "CC-BY-4.0"
+
+[summary]
+file_count = 6
+total_bytes = 51305
+do_files = 2
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 2
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 323
+sha256 = "c7f49006b117aef1bd4eeea4bf6525b4336052253d81b5bcfb3f9313f05c316d"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 18658
+sha256 = "f5b745ef98087f531e719ee8ca6a96809444573ecc7173c6fa68eaad39b3cc3f"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 4659
+sha256 = "71c9e09ed0ece3db04c6e2046402cd60a54f8aac5707358b041ea8728fff2e4c"
+kind = "file"
+
+[[files]]
+path = "pip_fun.mata"
+size = 11320
+sha256 = "7becf9525f599ecc4c9d5cb99d89ead0463a8db7d0cab51b783e8ee04d0acbb1"
+kind = "file"
+
+[[files]]
+path = "tests/test_helpers.do"
+size = 9156
+sha256 = "096fa907db01ea2aedc4cf8332a5a5e5cdf709bee7cf0d8ab56358a95a885df8"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_pip_fun_mata.do"
+size = 7189
+sha256 = "8259dddbe928bc3fc190b4a579b83dc913c3cfcc4234cf43aa63b2f58bc07ddc"
+kind = "script"
+
+[[scripts]]
+path = "tests/test_helpers.do"
+kind = "script"
+sha256 = "096fa907db01ea2aedc4cf8332a5a5e5cdf709bee7cf0d8ab56358a95a885df8"
+
+[[scripts]]
+path = "tests/unit/test_pip_fun_mata.do"
+kind = "script"
+sha256 = "8259dddbe928bc3fc190b4a579b83dc913c3cfcc4234cf43aa63b2f58bc07ddc"
+script_refs = [
+    "../../pip_fun.mata",
+    "../test_helpers.do",
+]

@@ -1,0 +1,577 @@
+datasets = []
+scripts = []
+
+[project]
+id = "moremata-benjann"
+source = "https://github.com/benjann/moremata"
+repository = "/tmp/mata_stage/moremata"
+commit = "unknown"
+license = "MIT"
+
+[summary]
+file_count = 93
+total_bytes = 428871
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 310
+sha256 = "17426b31ae4ebb37b83f2132eee41d33c28e63567a6be49ded7b1a3c49877760"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1064
+sha256 = "e628a99c83dbca34a76729c0356b14804099099cd29f0fb96ae090abd98bdff0"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 27154
+sha256 = "1188309fc0dffa6b524a0bc8529f9c9cf5047f76ccdcdb9d75064e5cefa0870f"
+kind = "file"
+
+[[files]]
+path = "source/_mm_colrunsum10.mata"
+size = 873
+sha256 = "65241f46332b80090fce8d74b598adad21e2e7c650b65a36fce5b31c021a6a5c"
+kind = "file"
+
+[[files]]
+path = "source/_mm_pieces14.mata"
+size = 2762
+sha256 = "9f2f470355265bcc33f8120b85f6c67fefcb8737a6594ea23ba13d3aadeef188"
+kind = "file"
+
+[[files]]
+path = "source/mm__jumble2.mata"
+size = 154
+sha256 = "c46fe5b1706c63c5508c5d55aa094e6de0bc8c5a74fb411d1e096c4496e9bb88"
+kind = "file"
+
+[[files]]
+path = "source/mm_aqreg.mata"
+size = 6185
+sha256 = "d6777790043085070c7baa7d2d5532b2247a4b45ee329f41c0479323d3aa82cd"
+kind = "file"
+
+[[files]]
+path = "source/mm_areg.mata"
+size = 9814
+sha256 = "121f0e7d0c2bdf4c1b8c902a96a77e6a10d100e6a5e88deaf00da190627e787e"
+kind = "file"
+
+[[files]]
+path = "source/mm_benford.mata"
+size = 1100
+sha256 = "ec519c2cdd6567ea792a4b25d6310f9cd51b8717874e6be5ed6e2d03157df6b1"
+kind = "file"
+
+[[files]]
+path = "source/mm_bs.mata"
+size = 7925
+sha256 = "4a4e52fa567c00cd5d667e98ed875bb0b7941ccfe745579432718735d5e7acf8"
+kind = "file"
+
+[[files]]
+path = "source/mm_callf.mata"
+size = 4113
+sha256 = "0110cf89f340a39208a249ba6080a9ea8815f7f04017351ae8bc22672c6ce84d"
+kind = "file"
+
+[[files]]
+path = "source/mm_cauchy.mata"
+size = 1450
+sha256 = "fa594b3c85e79effc7863db763966abed5601a63d59aec3b6dafc145986e986a"
+kind = "file"
+
+[[files]]
+path = "source/mm_cebinomial.mata"
+size = 1292
+sha256 = "834e2d5cb8350dff220f1c4b231d8ef910da60f6b4c15ff0cc27761917f79a97"
+kind = "file"
+
+[[files]]
+path = "source/mm_clip.mata"
+size = 2287
+sha256 = "fcdc11560a81568edb50583ad3f06d350887e5f3cd127050a7425bb6981e32a8"
+kind = "file"
+
+[[files]]
+path = "source/mm_collapse.mata"
+size = 6039
+sha256 = "ff314e101e60ad4573e9a7db95465c5c45ae33c09ca7c3afb15f9200978fdaf5"
+kind = "file"
+
+[[files]]
+path = "source/mm_colrunsum.mata"
+size = 1057
+sha256 = "7e87ea33aad3bff4b0bfb42dddfeca2b4e7174e513d7c0a78a4103f38a6b7382"
+kind = "file"
+
+[[files]]
+path = "source/mm_colvar.mata"
+size = 566
+sha256 = "2cff384d70c2008b9f1d6b723efe4ff44a75dd9acee9537f9af145508d0c3c91"
+kind = "file"
+
+[[files]]
+path = "source/mm_cond.mata"
+size = 1047
+sha256 = "4c303192488986809a5e34dbe628a6d68f6d981c485c04e7ddd4ea19fc63b1f7"
+kind = "file"
+
+[[files]]
+path = "source/mm_crosswalk.mata"
+size = 4077
+sha256 = "a08b0cc01147fad2045a024ca8e8757e9f893d61a708cda3caae0d47f14ffc4c"
+kind = "file"
+
+[[files]]
+path = "source/mm_cut.mata"
+size = 647
+sha256 = "1906a3723880fda14bfd630eb5064bc8e207e3d55af81c3701aa7bcc07973f17"
+kind = "file"
+
+[[files]]
+path = "source/mm_ddens.mata"
+size = 5627
+sha256 = "0123c50efd7d51da01065d5b88a110cef3491af256b5cdecd44711e61c8cac89"
+kind = "file"
+
+[[files]]
+path = "source/mm_density.mata"
+size = 35862
+sha256 = "cfa659eb25fa9fa4aff32666c11fbf2651890064eb91272fc9a558e19cfd7198"
+kind = "file"
+
+[[files]]
+path = "source/mm_diff.mata"
+size = 1116
+sha256 = "b009e6ddad7965802628fcb97372e34c336e1ef0e52af03675e7bbee946e76ba"
+kind = "file"
+
+[[files]]
+path = "source/mm_ebal.mata"
+size = 11656
+sha256 = "7171e760a2e5ffe5f97cb75c135f682287cb342aa01ebbe0e4549ad884a47f9f"
+kind = "file"
+
+[[files]]
+path = "source/mm_ebalance.mata"
+size = 27183
+sha256 = "2b3403dc285b5be2bbdbf598bf1467e08f63878c4c8e66e47473e5895c02e0e7"
+kind = "file"
+
+[[files]]
+path = "source/mm_ecdf.mata"
+size = 2001
+sha256 = "366e5e590de4221dc0187b79652ef77764abbc929c3dbfaf6ddcd5f73280ca24"
+kind = "file"
+
+[[files]]
+path = "source/mm_exactbin.mata"
+size = 6510
+sha256 = "1963b6de326d83917e1f27aee45dda878d377d880763ca6d07e4c9d66153411e"
+kind = "file"
+
+[[files]]
+path = "source/mm_expand.mata"
+size = 2420
+sha256 = "50f957917fde14d6ff06e23e4de8d1b7135721199892800f348ed230de3d7154"
+kind = "file"
+
+[[files]]
+path = "source/mm_finvert.mata"
+size = 3222
+sha256 = "af3df4f8ca5244546f832b32d5eb90b8c4ba45725dd9630c51d1b4d381cd2e6c"
+kind = "file"
+
+[[files]]
+path = "source/mm_freq.mata"
+size = 1935
+sha256 = "c5e45e4d4154f1c7dcccd973b65f07ee0b14ba8d09da708089cbd255ac7f4c66"
+kind = "file"
+
+[[files]]
+path = "source/mm_gini.mata"
+size = 632
+sha256 = "8b8133862ee62ee2dd23f47258b9b018eaaf58ba97b096c3f02a4f121e56ca3b"
+kind = "file"
+
+[[files]]
+path = "source/mm_greedy.mata"
+size = 6649
+sha256 = "02fd7e18fa1caaa99200cf8b6bc0c0e4531f65d85d39c99c2cf802521ce0ab32"
+kind = "file"
+
+[[files]]
+path = "source/mm_group.mata"
+size = 870
+sha256 = "87c8fb6ab6c8ea2f838f8ef797d4b93532c1a24f03adf6d8f07610cea8c3f67f"
+kind = "file"
+
+[[files]]
+path = "source/mm_hdq.mata"
+size = 1759
+sha256 = "917445262984fab72653a43efde405de3dd89626d39c0cc9291cc91486f2aa23"
+kind = "file"
+
+[[files]]
+path = "source/mm_histogram.mata"
+size = 669
+sha256 = "1a6dcc980b9fffbbce68f2c2baf139d9bf72dfe83e023188a6260476bbd9d01a"
+kind = "file"
+
+[[files]]
+path = "source/mm_hl.mata"
+size = 46220
+sha256 = "7d17d09774ac9479f42cfa7d1cfdfb4a65d415ea25e5aaf0ead0e14d601936fd"
+kind = "file"
+
+[[files]]
+path = "source/mm_infile.mata"
+size = 1562
+sha256 = "f4996ff83fe5de338a8f6902134ae3bb2f89e3468b793401e249a891e50511f7"
+kind = "file"
+
+[[files]]
+path = "source/mm_insheet.mata"
+size = 1825
+sha256 = "c43b97346fc64f711a8a17b3f489ca6d647b238f856108aa6325dc712f60222b"
+kind = "file"
+
+[[files]]
+path = "source/mm_integrate.mata"
+size = 2908
+sha256 = "9d5cb41525cfd3fbc73f7b1dc5a6673e632534786947ce7e432787681ecb6fde"
+kind = "file"
+
+[[files]]
+path = "source/mm_invtokens.mata"
+size = 668
+sha256 = "a5647876ab02c48d3ccc357fc1d1df4e285aa7ab659857a667ac1502edf2e61c"
+kind = "file"
+
+[[files]]
+path = "source/mm_ipolate.mata"
+size = 2603
+sha256 = "9ef50c961a53464d808d55535e2f9c90038f669ee8eeffa541367bf88d57d089"
+kind = "file"
+
+[[files]]
+path = "source/mm_iqrange.mata"
+size = 788
+sha256 = "4dfa3c3fd6d7cfafb3914f087ecd6fe63a990ac8290021f8a4f2662101808e2d"
+kind = "file"
+
+[[files]]
+path = "source/mm_isconstant.mata"
+size = 1033
+sha256 = "2efbe9ee262a2086572846c8d1c6f2e1d0d16a4d9be9b4f3605404b760916c2c"
+kind = "file"
+
+[[files]]
+path = "source/mm_jk.mata"
+size = 5400
+sha256 = "195aac04072a951067131d3a387eb04aa6d5ae0cd5bc597cf80ddb7339a56344"
+kind = "file"
+
+[[files]]
+path = "source/mm_jumble2.mata"
+size = 166
+sha256 = "bb8ba9e657c6f9d278364068fcaabe1eb3c892322cc337550c7495dfe5f1403c"
+kind = "file"
+
+[[files]]
+path = "source/mm_kern.mata"
+size = 11549
+sha256 = "28bb069348daf30fff4ea13b4026f97c748d6885ebd1863273d5c2dc0d316d27"
+kind = "file"
+
+[[files]]
+path = "source/mm_linbin.mata"
+size = 4304
+sha256 = "20d12477314b0da6493f1759278df3dd43425cc24535aa176bd95050930846a5"
+kind = "file"
+
+[[files]]
+path = "source/mm_linbin2.mata"
+size = 3843
+sha256 = "a8235acbf6aa4edca07adb5cd9cb3ca2614f6090b35a3074b4e79711528d15bd"
+kind = "file"
+
+[[files]]
+path = "source/mm_locate.mata"
+size = 2249
+sha256 = "2983e2b75a6b993c9ec1451edfce766e58c0266608cb0abd1828c60a3ebd0ee7"
+kind = "file"
+
+[[files]]
+path = "source/mm_loclin.mata"
+size = 4297
+sha256 = "43b5298ee6565c6a1fc960693b627b24cf6c6dc48826f28e88b848d9d2f37f79"
+kind = "file"
+
+[[files]]
+path = "source/mm_ls.mata"
+size = 6797
+sha256 = "754ee702856fb65ba0a12954cf19374664dcd525df93c093231462f7e09d2abe"
+kind = "file"
+
+[[files]]
+path = "source/mm_makegrid.mata"
+size = 456
+sha256 = "3b51294ace657cb7e95cad569870597b02884d1eb308f5adbbc93448d5a2000b"
+kind = "file"
+
+[[files]]
+path = "source/mm_matlist.mata"
+size = 5897
+sha256 = "8e2d244f2d68c56e4ededbf088024a7564dfe972370aac65bb7e5e81e2a05964"
+kind = "file"
+
+[[files]]
+path = "source/mm_median.mata"
+size = 685
+sha256 = "945530be399b69cc3ae921ee81ab6b349dc1b619bd3ec7815d49b6db02ceaf53"
+kind = "file"
+
+[[files]]
+path = "source/mm_mgof.mata"
+size = 17459
+sha256 = "2cc565f2210302f933fcf9a6a40ae4097a2ccfde4f07ba5aefa5eaf02c8d9929"
+kind = "file"
+
+[[files]]
+path = "source/mm_minim.mata"
+size = 4686
+sha256 = "4f0a422e5d2305d2323fb5600b11c9c3792767cf3dda3d19573f77e7200569e7"
+kind = "file"
+
+[[files]]
+path = "source/mm_mloc.mata"
+size = 9324
+sha256 = "3e5d0daa143660aa2399b55d3d57cab7aa528ea5b5d8cbdde807f34f6d222c34"
+kind = "file"
+
+[[files]]
+path = "source/mm_mse.mata"
+size = 1025
+sha256 = "8a30befd5efb62b4a36b4d7d4db89b4dd1b4a8d7d610b9870cf5f6fd51fb8874"
+kind = "file"
+
+[[files]]
+path = "source/mm_nobs.mata"
+size = 218
+sha256 = "ad5b4449d4e53d79c0051a03b91aad964bcba734d2bf2258b1afa40e27da1a34"
+kind = "file"
+
+[[files]]
+path = "source/mm_nrroot.mata"
+size = 1211
+sha256 = "4c1571052f4498b765a07d8bb5d3381a2737a37957973affafb17ef90497dc67"
+kind = "file"
+
+[[files]]
+path = "source/mm_nunique.mata"
+size = 5240
+sha256 = "408d2d804847a2d2c6351136fb602e4de938646bcab46671ceb69f9e4d069488"
+kind = "file"
+
+[[files]]
+path = "source/mm_outsheet.mata"
+size = 590
+sha256 = "a4b4c9ed61ec0a186467f97ecda9d301ce9f100c84b1df1e6a2df6bc6c006767"
+kind = "file"
+
+[[files]]
+path = "source/mm_panels.mata"
+size = 2172
+sha256 = "f773537b06c398bc6356a3e6e44728d24e9cec5024bb594b819a54925ff0ef58"
+kind = "file"
+
+[[files]]
+path = "source/mm_pieces.mata"
+size = 3156
+sha256 = "906b94ed6df323752ee2c14ad2097c08dd65fd9f0010a5d0c8fbc6370a674718"
+kind = "file"
+
+[[files]]
+path = "source/mm_plot.mata"
+size = 1015
+sha256 = "0c1f26520e928f31cd2ec1ef9d8eda864b67abb7d86d5cf0bef530fd5537d293"
+kind = "file"
+
+[[files]]
+path = "source/mm_polint.mata"
+size = 1759
+sha256 = "1d5aabf17698484beb0490e88cfb5df67666fa8d9d2535b1ba5126482314d3e2"
+kind = "file"
+
+[[files]]
+path = "source/mm_posof.mata"
+size = 264
+sha256 = "e0466f791f1b2b9e271b5f58dffa0a112da0894a093c1021c1f38eabcb8cd1cc"
+kind = "file"
+
+[[files]]
+path = "source/mm_prod.mata"
+size = 599
+sha256 = "79621e1047e219a4c6fa309c6af90d4b5c095874cf3f05e2ce2d4fe16ef6869a"
+kind = "file"
+
+[[files]]
+path = "source/mm_qr.mata"
+size = 14889
+sha256 = "db8c423a6d7e75f2c77dfa49f54a9244ca0d41a2ea4ac7dd959112293c87dfb2"
+kind = "file"
+
+[[files]]
+path = "source/mm_quantile.mata"
+size = 21011
+sha256 = "17dd062c48ad6bd0ec70df356dbb1ab9ba4a8d036eb35fbc6dc5685b9a086958"
+kind = "file"
+
+[[files]]
+path = "source/mm_ranks.mata"
+size = 3732
+sha256 = "1249966ad593bec5ac01d7ed330bb08be528bc4e739d16bcb6347d545a564d97"
+kind = "file"
+
+[[files]]
+path = "source/mm_rbinomial.mata"
+size = 1030
+sha256 = "5170af712b0f1c0fd6c56ce03d9b42b51a5418dae3be2b164ebf5820347208a8"
+kind = "file"
+
+[[files]]
+path = "source/mm_read_csv.mata"
+size = 2960
+sha256 = "cb1aa9a1692392111900b2e4dbafbee529258ea18b8436493b8b0938f0461de9"
+kind = "file"
+
+[[files]]
+path = "source/mm_realofstr.mata"
+size = 447
+sha256 = "ed7ce5a0e4d407875585d7032b177daaaf7459709d429f7f1d0c88fa53bfec86"
+kind = "file"
+
+[[files]]
+path = "source/mm_regexr.mata"
+size = 1752
+sha256 = "f656c6571ca5b7bbef0dba99b47a1d649ed024b6037ebce5293aaa0d742a3465"
+kind = "file"
+
+[[files]]
+path = "source/mm_relrank.mata"
+size = 8624
+sha256 = "ba07a886b26f8a28825c61d136a85b2493965aac5068fee65979129d652ac644"
+kind = "file"
+
+[[files]]
+path = "source/mm_root.mata"
+size = 6654
+sha256 = "72aa7cc86ca2dabe18c9baf8e1162a911a35ef7125c3f267db634ff3c80ed542"
+kind = "file"
+
+[[files]]
+path = "source/mm_rowdrop.mata"
+size = 1536
+sha256 = "a651c9f52da0edbdc13a4e9c1df5576320d70a4e022d45d3a9bfe3cc1253f571"
+kind = "file"
+
+[[files]]
+path = "source/mm_sample.mata"
+size = 4362
+sha256 = "db8bb9625d3cbf2e2a2d9c7e4fd2c69fb6589053b700db8c4de2a267e414c396"
+kind = "file"
+
+[[files]]
+path = "source/mm_seq.mata"
+size = 326
+sha256 = "0371db0f2e3e08d404dbd525283f67626cc37737595ba001336433a73b0afde6"
+kind = "file"
+
+[[files]]
+path = "source/mm_sort.mata"
+size = 1293
+sha256 = "3d07ce24ac067fbf84a2c24e4ddf288d8a5ed72020fe29f87b8e1f274a5dd174"
+kind = "file"
+
+[[files]]
+path = "source/mm_sqrt.mata"
+size = 363
+sha256 = "32061ee5eb4754c21ab0c72725551cfd4798eb1bf87ef1e4a05afe89e077447b"
+kind = "file"
+
+[[files]]
+path = "source/mm_srswor.mata"
+size = 1683
+sha256 = "fd1f176dd91b9174de22ed5cac39291a18a19945b84cd152f656219e84263497"
+kind = "file"
+
+[[files]]
+path = "source/mm_srswr.mata"
+size = 606
+sha256 = "3cf2d3e2af3d70f29b4116e0e8c15bdba7b7cc68f4ed16a521de44e27906a664"
+kind = "file"
+
+[[files]]
+path = "source/mm_strexpand.mata"
+size = 1025
+sha256 = "87fb3b4d48c2c2ca476e93b9542ed65f91b7ab93bde7f752501babde1f1acf02"
+kind = "file"
+
+[[files]]
+path = "source/mm_subset.mata"
+size = 12936
+sha256 = "ac5a319e1d737785ccb6b09b6535903ddcc88f055d1b93ba8faabaacd1fd9496"
+kind = "file"
+
+[[files]]
+path = "source/mm_unorder2.mata"
+size = 145
+sha256 = "687634b75b3b524783abb5edb053b90d3564fc8f90d24c59054cabfca0f26d1b"
+kind = "file"
+
+[[files]]
+path = "source/mm_upswor.mata"
+size = 1249
+sha256 = "5643dbf4f3cb96b9ae91fdd38a2defc4853d3a7524b3aaddef0bd1d3c15f13ae"
+kind = "file"
+
+[[files]]
+path = "source/mm_upswr.mata"
+size = 858
+sha256 = "7eb4f2a1e6b5053b5487e4f45ea66a7250b707a6df9a563786a2cf72c0e97e08"
+kind = "file"
+
+[[files]]
+path = "source/mm_variance0.mata"
+size = 760
+sha256 = "edd00dd34265b2b76d035c51b45c3127a38e49304576d28154bdedb0c5b076d8"
+kind = "file"
+
+[[files]]
+path = "source/mm_version.mata"
+size = 100
+sha256 = "e8638f06d649e64d2e70cc2f2462d7dfebe19c915208b9bf3a608cf7ba6e801b"
+kind = "file"
+
+[[files]]
+path = "source/mm_wbal.mata"
+size = 339
+sha256 = "ede959429eb6de9bb97e9adf6ddf23acf02d22265cf2fdf0b92f13716add21d1"
+kind = "file"
+
+[[files]]
+path = "source/mm_which.mata"
+size = 196
+sha256 = "6c7bf38f0889b8edae0987e4da7aabda20055c9b78537711d0c38f05ad0d6552"
+kind = "file"

@@ -2309,7 +2309,8 @@ impl Interpreter {
         // feed everything else to the Mata engine.
         let mut buf: Vec<String> = Vec::new();
         for raw in lines {
-            let line = raw.trim();
+            let expanded = self.expand_macros(raw);
+            let line = expanded.trim();
             let mut body = line;
             let mut was_prefixed = false;
             while let Some(rest) = body
@@ -2356,7 +2357,7 @@ impl Interpreter {
                 }
                 continue;
             }
-            buf.push(if was_prefixed { body.to_string() } else { raw.clone() });
+            buf.push(if was_prefixed { body.to_string() } else { expanded });
         }
         if buf.is_empty() {
             return Ok(());

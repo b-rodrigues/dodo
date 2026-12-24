@@ -68,6 +68,12 @@ pub enum Expr {
     Cond(Box<Expr>, Box<Expr>, Box<Expr>),
     /// `&name()` / `&name`
     AddrOf(String),
+    /// `&expr` (general pointer to variable or value)
+    Addr(Box<Expr>),
+    /// `*expr` pointer dereference
+    Deref(Box<Expr>),
+    /// `(*expr)(args)` indirect call through a pointer
+    IndCall(Box<Expr>, Vec<Sub>),
     /// x++ / x-- (post), and ++x / --x
     IncDec(Box<Expr>, f64),
 }
@@ -205,15 +211,20 @@ impl Parser {
     // ---------- top level ----------
 
     fn parse_top(&mut self) -> PResult<TopItem> {
-        // class definition: class Name {
-        if self.ident_is(0, "class")
+        // class or struct definition: class|struct Name { ... } (newline allowed before '{')
+        if (self.ident_is(0, "class") || self.ident_is(0, "struct"))
             && matches!(self.peek_at(1), Tok::Ident(_))
-            && matches!(self.peek_at(2), Tok::Op("{"))
         {
-            return Ok(TopItem::Class(self.parse_class()?));
+            let mut k = 2;
+            while matches!(self.peek_at(k), Tok::Newline) {
+                k += 1;
+            }
+            if matches!(self.peek_at(k), Tok::Op("{")) {
+                return Ok(TopItem::Class(self.parse_class()?));
+            }
         }
         if let Tok::Ident(w) = self.peek() {
-            if (TYPE_WORDS.contains(&w.as_str()) || MODIFIERS.contains(&w.as_str()))
+            if (TYPE_WORDS.contains(&w.as_str()) || MODIFIERS.contains(&w.as_str()) || w == "function")
                 && self.looks_like_func_def()
             {
                 return Ok(TopItem::Func(self.parse_func_def()?));
@@ -259,6 +270,9 @@ impl Parser {
                 _ => break,
             }
         }
+        if matches!(&self.toks[j], Tok::Ident(w) if w == "function") {
+            j += 1;
+        }
         if !matches!(self.toks[j], Tok::Ident(_)) {
             return false;
         }
@@ -300,6 +314,9 @@ impl Parser {
                         spec.eltype = w;
                     }
                 }
+                Tok::Ident(w) if w == "function" => {
+                    self.pos += 1;
+                }
                 Tok::Ident(w) if ORG_WORDS.contains(&w.as_str()) => {
                     self.pos += 1;
                     spec.org = w;
@@ -316,6 +333,7 @@ impl Parser {
             Tok::Ident(s) => s,
             t => return Err(format!("Mata: bad class name {t:?}")),
         };
+        self.skip_newlines();
         self.expect_op("{")?;
         let mut def = ClassDef { name, ..Default::default() };
         loop {
@@ -325,6 +343,13 @@ impl Parser {
             }
             if matches!(self.peek(), Tok::Eof) {
                 return Err("Mata: unterminated class definition".to_string());
+            }
+            // C++/Mata access specifier labels: `public:` / `private:` / `protected:`
+            if matches!(self.peek(), Tok::Ident(w) if w == "public" || w == "private" || w == "protected")
+                && matches!(self.peek_at(1), Tok::Op(":"))
+            {
+                self.pos += 2;
+                continue;
             }
             let spec = self.parse_type_spec();
             loop {
@@ -384,6 +409,7 @@ impl Parser {
         let mut params = Vec::new();
         let mut optional = false;
         loop {
+            self.skip_newlines();
             if self.eat_op(")") {
                 break;
             }
@@ -395,6 +421,7 @@ impl Parser {
                 continue;
             }
             let _spec = self.parse_type_spec();
+            self.skip_newlines();
             let pname = match self.bump() {
                 Tok::Ident(s) => s,
                 t => {
@@ -535,7 +562,8 @@ impl Parser {
                     self.end_stmt()?;
                     Ok(Stmt::Continue)
                 }
-                _ if TYPE_WORDS.contains(&w.as_str()) && !matches!(self.peek_at(1), Tok::Op("(")) => {
+                _ if TYPE_WORDS.contains(&w.as_str())
+                    && (w == "pointer" || !matches!(self.peek_at(1), Tok::Op("("))) => {
                     let spec = self.parse_type_spec();
                     let mut names = Vec::new();
                     loop {
@@ -779,16 +807,24 @@ impl Parser {
                 let e = self.parse_unary()?;
                 Ok(Expr::IncDec(Box::new(e), d))
             }
+            Tok::Op("*") => {
+                self.pos += 1;
+                let e = self.parse_unary()?;
+                Ok(Expr::Deref(Box::new(e)))
+            }
             Tok::Op("&") => {
                 self.pos += 1;
-                let name = match self.bump() {
-                    Tok::Ident(s) => s,
-                    t => return Err(format!("Mata: bad address-of operand {t:?}")),
-                };
-                if self.eat_op("(") {
-                    self.expect_op(")")?;
+                if matches!(self.peek(), Tok::Ident(_))
+                    && matches!(self.peek_at(1), Tok::Op("("))
+                    && matches!(self.peek_at(2), Tok::Op(")"))
+                {
+                    let Tok::Ident(name) = self.bump() else { unreachable!() };
+                    self.pos += 2; // ()
+                    Ok(Expr::AddrOf(name))
+                } else {
+                    let e = self.parse_unary()?;
+                    Ok(Expr::Addr(Box::new(e)))
                 }
-                Ok(Expr::AddrOf(name))
             }
             _ => self.parse_pow(),
         }
@@ -858,6 +894,26 @@ impl Parser {
                 Tok::Op("'") => {
                     self.pos += 1;
                     e = Expr::Transpose(Box::new(e));
+                }
+                Tok::Op("(") if matches!(e, Expr::Deref(_) | Expr::AddrOf(_) | Expr::Index(..) | Expr::Member(..)) => {
+                    self.pos += 1;
+                    let args = self.parse_args(")")?;
+                    e = Expr::IndCall(Box::new(e), args);
+                }
+                Tok::Op("->") => {
+                    self.pos += 1;
+                    let name = match self.bump() {
+                        Tok::Ident(s) => s,
+                        t => return Err(format!("Mata: bad member {t:?} on line {}", self.line())),
+                    };
+                    let deref = Expr::Deref(Box::new(e));
+                    if self.is_op("(") {
+                        self.pos += 1;
+                        let args = self.parse_args(")")?;
+                        e = Expr::MethodCall(Box::new(deref), name, args);
+                    } else {
+                        e = Expr::Member(Box::new(deref), name);
+                    }
                 }
                 Tok::Op(".") => {
                     self.pos += 1;

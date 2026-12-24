@@ -1842,7 +1842,7 @@ pub(super) fn storage_type_from_name(name: Option<&str>) -> Result<VariableType,
     }
 }
 
-pub(super) fn render_smcl(input: &str) -> String {
+pub(crate) fn render_smcl(input: &str) -> String {
     if !input.contains('{') {
         return input.to_string();
     }

@@ -206,6 +206,20 @@ fn str_op(op: &BinOp, a: &SMat, b: &SMat) -> Result<Value, String> {
 }
 
 pub fn binary(op: &BinOp, a: &Value, b: &Value) -> Result<Value, String> {
+    // pointer / function-pointer equality (including NULL)
+    if matches!(a, Value::Ptr(_) | Value::Func(_)) || matches!(b, Value::Ptr(_) | Value::Func(_)) {
+        if matches!(op, BinOp::Eq | BinOp::CEq | BinOp::Ne | BinOp::CNe) {
+            let same = match (a, b) {
+                (Value::Ptr(None), Value::Ptr(None)) => true,
+                (Value::Ptr(Some(p)), Value::Ptr(Some(q))) => std::rc::Rc::ptr_eq(p, q),
+                (Value::Func(f), Value::Func(g)) => f == g,
+                _ => false,
+            };
+            let t = if matches!(op, BinOp::Eq | BinOp::CEq) { same } else { !same };
+            return Ok(Value::bool(t));
+        }
+        return Err(rc_err(3250, "type mismatch: operator not defined for pointers"));
+    }
     // strings
     if let (Value::Str(x), Value::Str(y)) = (a, b) {
         return str_op(op, x, y);
