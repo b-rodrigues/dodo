@@ -1,0 +1,3844 @@
+[project]
+id = "reghdfe-sergiocorreia"
+source = "github"
+repository = "https://github.com/sergiocorreia/reghdfe"
+commit = "29b2b203f534413369d675d0c0f674d61291f536"
+license = "MIT"
+
+[summary]
+file_count = 246
+total_bytes = 4300646
+do_files = 109
+dta_files = 20
+smcl_files = 0
+markup_do_files = 1
+executable_scripts = 108
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 329
+sha256 = "b474d002bcf6bb3d33871d70039d0fe9cc019881a09d961a47f31c7072f7eb24"
+kind = "file"
+
+[[files]]
+path = ".github/ISSUE_TEMPLATE/bug_report.md"
+size = 1187
+sha256 = "3ee33194941c2a42d5044651c3e6a461499e94928f8f62d7643e43e4d63cb05a"
+kind = "file"
+
+[[files]]
+path = ".github/ISSUE_TEMPLATE/feature_request.md"
+size = 1792
+sha256 = "d8cf1fb58c6487e0719db48ebc8aa27135d6f869824cbaa1bbec15431269ee35"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 74
+sha256 = "b379172a1e498909598d026e0f91288c5af77c4f45bc75ee15fa5c56d42f169b"
+kind = "file"
+
+[[files]]
+path = ".zenodo.json"
+size = 438
+sha256 = "3c983863a39320599a686e1a01c20879f617ceb9f0b5fd787e0933e32f6717b8"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 315
+sha256 = "bda7a4dfb5b6278ee15041889b5bd3e658270cac9f93c392be391236da81c64c"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1081
+sha256 = "6629ad88c9fc876672b808975aed1ab776e959862522e3971518c194647ec069"
+kind = "file"
+
+[[files]]
+path = "Readme.md"
+size = 15090
+sha256 = "f37e9c19584c394c05654f49b5edb4744de9e87a60cd66bc67d9f32a6089d7bb"
+kind = "file"
+
+[[files]]
+path = "TODO.md"
+size = 2217
+sha256 = "3b9a948227f14288ece16eebd91605f21ee230a37b8a26c357237acbcdd6d061"
+kind = "file"
+
+[[files]]
+path = "WISHLIST.md"
+size = 1237
+sha256 = "810449d993284a2f22de2adda7fc6257c745a04528fb55ba82a9cb1d9559ac42"
+kind = "file"
+
+[[files]]
+path = "benchmark/v5/1-generate-datasets.r"
+size = 1021
+sha256 = "87a1d894d4e4015f3dcd8e7963bb4a6403b4dc1edd9ade65aacc426086b9c76d"
+kind = "file"
+
+[[files]]
+path = "benchmark/v5/areg_xtreg.do"
+size = 1000
+sha256 = "93e15db79bb1cdb91a1b34312214626b270453f0b9624a417cc9e04270fa185a"
+kind = "script"
+
+[[files]]
+path = "benchmark/v5/cgsym vs experimental attempts (cg still wins).png"
+size = 36392
+sha256 = "cb455d6411374a43ff9efa52e9c7c00ca10d9464e175189aaef1d50b608ad997"
+kind = "file"
+
+[[files]]
+path = "benchmark/v5/hard.do"
+size = 5318
+sha256 = "e2f9328ac5b833c72713d70051112a47cdcecc4fa99156e591011c7ab13f43cf"
+kind = "script"
+
+[[files]]
+path = "benchmark/v5/hardest.do"
+size = 2087
+sha256 = "b4234a32c57465434be8a0b2faad9da496a9dcd0752e388c6cc18e805677ecbf"
+kind = "script"
+
+[[files]]
+path = "benchmark/v5/memory.do"
+size = 762
+sha256 = "341eab452eabdb0a689f6787ee216d5e1d0c38a9f3baf08fe8fb7cd59daee5d8"
+kind = "script"
+
+[[files]]
+path = "benchmark/v5/resfe.do"
+size = 1946
+sha256 = "1082d2fcf5eff0f89e03c8b040ad49cef0bf98e872d64411acfc37ac8de36e02"
+kind = "script"
+
+[[files]]
+path = "benchmark/v5/timeit.ado"
+size = 161
+sha256 = "60d9f0408920cabb363bd1bbf1af5034b50a23173b5e0d294d4da88b4e0a8cf4"
+kind = "file"
+
+[[files]]
+path = "benchmark/v5/twowayreg.ado"
+size = 6961
+sha256 = "13546b3f64ec9d8e53601092a89cb179eb234cb9bd4d09227a5a8ebe62b08f95"
+kind = "file"
+
+[[files]]
+path = "benchmark/v6/benchmark-parallel.do"
+size = 3728
+sha256 = "864d3d38195d8aaf751f98f165efb51c998644a3e896942a6f09b084d082ecac"
+kind = "script"
+
+[[files]]
+path = "benchmark/v6/create_benchmark_team_dataset.do"
+size = 2583
+sha256 = "134de961c83def3645c52e94e65284a2ec59e31c1e857e45107ee22883a85711"
+kind = "script"
+
+[[files]]
+path = "benchmark/v6/creghdfe.do"
+size = 7185
+sha256 = "d7f41518cf278f0b74bdadc465d04bd8925b4f8b88e790676c3cf8d962f721e3"
+kind = "script"
+
+[[files]]
+path = "benchmark/v6/debug/debug-parallel-indiv.do"
+size = 2243
+sha256 = "9f198661a650ab8c2ffe347e80f8d8efcea9a0b3f2ab9e660bf97bfa07372f16"
+kind = "script"
+
+[[files]]
+path = "benchmark/v6/debug/debug-parallel.do"
+size = 1702
+sha256 = "768600944379c7bdf3da68e5a21355f36060b70b64d41400069dc6d1fc75eae2"
+kind = "script"
+
+[[files]]
+path = "benchmark/v6/demo-indiv-parallel.do"
+size = 471
+sha256 = "9dcc66558550e39512c8df4e46cbbd9213f84c0e866d01a734f71809c04768fa"
+kind = "script"
+
+[[files]]
+path = "benchmark/v6/demo-parallel.do"
+size = 945
+sha256 = "4bb8f3e3e6c38890c38421dde509a7bb2506bd77f8156650fce710fac0e8107a"
+kind = "script"
+
+[[files]]
+path = "benchmark/v6/hard.do"
+size = 7596
+sha256 = "d145bb087c7e75b926d79ce6d6197f1ad1124e79383f8196c904c42646669071"
+kind = "script"
+
+[[files]]
+path = "benchmark/v6/output/figures/tolerance.pdf"
+size = 66863
+sha256 = "650ae72f0116a3e63f4989bcd40b7fd09c852586cdb91e4658cc77e56e358036"
+kind = "file"
+
+[[files]]
+path = "benchmark/v6/output/figures/tolerance.png"
+size = 28153
+sha256 = "cf14a655bd01f794cc617b4de3ca5722a4c28f7146ebde4d400bb5dca0431de6"
+kind = "file"
+
+[[files]]
+path = "benchmark/v6/simple.do"
+size = 604
+sha256 = "34460f0c58357b7121a4177b2fcb7aa172a6d107f1b1d1a1943666c990a45eda"
+kind = "script"
+
+[[files]]
+path = "benchmark/v6/technique_tests.do"
+size = 2948
+sha256 = "2e8a4d13299f9e245f9a4a067203236d7c45dcc20cf5557a4e6c73370d3ab36c"
+kind = "script"
+
+[[files]]
+path = "benchmark/v6/technique_tests_sergio.do"
+size = 4279
+sha256 = "777f1c228acdddb08e152c709859b049ec4b8d2e50ce233609f913ee833f56be"
+kind = "script"
+
+[[files]]
+path = "benchmark/v6/timeit.ado"
+size = 399
+sha256 = "1a2b53e809899a953ccd5bb760a45300950ad1a1c344f1c6b2d90c7fe953bddd"
+kind = "file"
+
+[[files]]
+path = "create_html_help.do"
+size = 711
+sha256 = "4b9497765b51aa1aebf265f24a5ae825b339f6157972512db9b064e0ea29f75b"
+kind = "script"
+
+[[files]]
+path = "current-code/Bipartite.mata"
+size = 17581
+sha256 = "18ef028755c730f852c88c76a88e6a617dde35d50f1afad4df55fdfde91b6ee4"
+kind = "file"
+
+[[files]]
+path = "current-code/Common.mata"
+size = 11233
+sha256 = "2f0e9a8a2fd9bb694919f8c1aa3bc069b6e84db5ca46a3a9c745dd22ff1d4eed"
+kind = "file"
+
+[[files]]
+path = "current-code/DoF.mata"
+size = 9520
+sha256 = "10c9fbbae5ade953a9d0537bd26c2561150fb7822abcb17796ec3a44510e1690"
+kind = "file"
+
+[[files]]
+path = "current-code/Driscoll_Kraay.mata"
+size = 6039
+sha256 = "e37c150c249adcf750949341f706ed0c2aafcfc5e9b09496ffd3c06a4f3f1b98"
+kind = "file"
+
+[[files]]
+path = "current-code/FE.mata"
+size = 40471
+sha256 = "12b3bb117c1a97f7527d1c3b864ab9e3a3c3a743925b8b530aa001fc03100558"
+kind = "file"
+
+[[files]]
+path = "current-code/Factor_FE.mata"
+size = 18359
+sha256 = "cbace54c237302b9f849a5a858c24b4768df2a26a98fad1876ac3a1cbe37e63f"
+kind = "file"
+
+[[files]]
+path = "current-code/Factor_Indiv.mata"
+size = 18286
+sha256 = "274573dade16403e7277eac8c9181cae136cdc037f74522ed5d2cb34c9b058b4"
+kind = "file"
+
+[[files]]
+path = "current-code/LSMR.mata"
+size = 12654
+sha256 = "9a8b3f6ee42a5c1ebbd6277aec0fe14d2762db5f6dbec91e875e159e897ef137"
+kind = "file"
+
+[[files]]
+path = "current-code/LSQR.mata"
+size = 9409
+sha256 = "3290bcb37db4e02a447d281378609f28c4fd9435a4562fd6c8498b5bdc39b75c"
+kind = "file"
+
+[[files]]
+path = "current-code/MAP.mata"
+size = 1228
+sha256 = "589dc6e42659fea1bfc863ce9dc06f75c2f2d6143b41abab61d3eb444af467bb"
+kind = "file"
+
+[[files]]
+path = "current-code/MAP_Accelerations.mata"
+size = 10742
+sha256 = "90a64046a23deff3df6f2a7178c2fa44e0b4b6b186d99c70afb91fd5880966d1"
+kind = "file"
+
+[[files]]
+path = "current-code/MAP_Transformations.mata"
+size = 2250
+sha256 = "ffad88c1231403946a06e25ae697a7e09d598bf39a44656b07fa92c081420226"
+kind = "file"
+
+[[files]]
+path = "current-code/Parallel.mata"
+size = 9031
+sha256 = "32a7d2e24b9a88a04500b2de482a514d6c18348172ca838e158ac76f0102c913"
+kind = "file"
+
+[[files]]
+path = "current-code/README.md"
+size = 104
+sha256 = "9808c63bc4573f51a63f663557bb6cf074d39b0e9e6a8574b270d371f8b562eb"
+kind = "file"
+
+[[files]]
+path = "current-code/Regression.mata"
+size = 21924
+sha256 = "52fdd51f42849b547345c154f70169f7f05101b4239d231b45c6242851df5e98"
+kind = "file"
+
+[[files]]
+path = "current-code/Solution.mata"
+size = 9181
+sha256 = "ab4fee91bb7398ea19e49a6b30d7af476754411cd6e55b6a17a6a3078a8d04c9"
+kind = "file"
+
+[[files]]
+path = "current-code/build.py"
+size = 5022
+sha256 = "3687dd0eb572de8b89e5789b5db650aa1726700dc3ad37b08f2134519c8f189a"
+kind = "file"
+
+[[files]]
+path = "current-code/build.txt"
+size = 16
+sha256 = "539eda90f02872673e1fe9c59bdf1a41796c528911609d9e7619b4bb9e3b7f2a"
+kind = "file"
+
+[[files]]
+path = "current-code/estfe.ado"
+size = 4771
+sha256 = "a2913f84bf90792230b525de0c495cbddfc810dc78c83dd351bac4cf9e353333"
+kind = "file"
+
+[[files]]
+path = "current-code/reghdfe.ado"
+size = 30978
+sha256 = "e9b96033602a6f1785f1be0b6393b44d48ef0974009ee2bffee308bc251a6abc"
+kind = "file"
+
+[[files]]
+path = "current-code/reghdfe.mata"
+size = 3100
+sha256 = "8da288a5b13cebbb9f4ab414bab235453e5a43c8e4545f95a06843a6834d1092"
+kind = "file"
+
+[[files]]
+path = "current-code/reghdfe.pkg"
+size = 1303
+sha256 = "4d641ceb5b96970debee2fc2ef48491321d3861d4c37fc21cbb8b61c465db3a7"
+kind = "file"
+
+[[files]]
+path = "current-code/reghdfe.sthlp"
+size = 48387
+sha256 = "5c99c4d0b34eebe53d6f1158ba093d693cf4d0c74a3f7eb9603c6b0972b072c1"
+kind = "file"
+
+[[files]]
+path = "current-code/reghdfe_estat.ado"
+size = 884
+sha256 = "c824d5d2ca8e5bbeeb1916cc80afd05554c668467ebed96c7a5ca86b8a5a87bb"
+kind = "file"
+
+[[files]]
+path = "current-code/reghdfe_footnote.ado"
+size = 1725
+sha256 = "39efcab7ff05fe00ccfa24e2d6e428a216471bacc7896f97d12544aae33602ac"
+kind = "file"
+
+[[files]]
+path = "current-code/reghdfe_header.ado"
+size = 5138
+sha256 = "2d39165ed4363c1fc503b0d599dc942db55c87415733957e98ba26eccc66f65d"
+kind = "file"
+
+[[files]]
+path = "current-code/reghdfe_p.ado"
+size = 2352
+sha256 = "ce736f81cfe3cecbd5d5f66c275582ce0d622ea8e67161df8bc7855dfd0b1639"
+kind = "file"
+
+[[files]]
+path = "current-code/reghdfe_programming.sthlp"
+size = 15516
+sha256 = "db849ee333a5fa269381cf928fdf9c5c465ce13cd3219a31737f8b6299cd67c2"
+kind = "file"
+
+[[files]]
+path = "current-code/stata.toc"
+size = 317
+sha256 = "8cbfc6f475d7607abeda9338e0c6c0cbe136b8c2bb04537fe24f6036525b73c0"
+kind = "file"
+
+[[files]]
+path = "docs/Notes.md"
+size = 5414
+sha256 = "a70c49344d17a5c0780021bde443dd2ff4b8c6c4d1a92219f964737d899b4fb3"
+kind = "file"
+
+[[files]]
+path = "docs/author.md"
+size = 2598
+sha256 = "76df9c6ba84568a9daf6959e27845b89ec00d1fbb68ebf92c947a50cb1e0622f"
+kind = "file"
+
+[[files]]
+path = "docs/dicts_in_stata.md"
+size = 1880
+sha256 = "989508e6a06579bfb83511b51532325c8586ce29ffac007dbae717ba75e9b8dc"
+kind = "file"
+
+[[files]]
+path = "docs/examples.md"
+size = 12
+sha256 = "6b5ff39200f98b7fd92acd96a96896ad58fa6863b9dfdce764ca772dc045d61b"
+kind = "file"
+
+[[files]]
+path = "docs/explanation.pdf"
+size = 166716
+sha256 = "aaaaa78defbda75cd6974806f41cde3cc7bdaace7177b189d5e4c89804d16dd7"
+kind = "file"
+
+[[files]]
+path = "docs/explanation.tex"
+size = 9670
+sha256 = "3d206b29d1e9fb5e8c663e102b91aa57ac81e01aca47611781fb3002e0e9057e"
+kind = "file"
+
+[[files]]
+path = "docs/guide.md"
+size = 629
+sha256 = "752469dd6d4185fda42c7b345358cd641f38202fb03ab1a3a1f7a4d7448f7906"
+kind = "file"
+
+[[files]]
+path = "docs/hdfe.html"
+size = 11724
+sha256 = "ec0b21ec84c4a780565c730296a97afeaf053e366b9af2b234def1b013c9498a"
+kind = "file"
+
+[[files]]
+path = "docs/help.css"
+size = 345
+sha256 = "0f75b124cdc02252d6cd370da1acb938b9fbc8f9df7acbd2a6aa3987b08fd341"
+kind = "file"
+
+[[files]]
+path = "docs/index.md"
+size = 1429
+sha256 = "3e7f72ede9c8efdedef078cbda0dcb39fe686982b580020c67d289dc62f00dfc"
+kind = "file"
+
+[[files]]
+path = "docs/install.md"
+size = 1295
+sha256 = "4b0a816d87b193975bb50dccf1103484736967abdaccdb5e3ae664fdb1a4c2e3"
+kind = "file"
+
+[[files]]
+path = "docs/kaczmarz.md"
+size = 632
+sha256 = "2c1981ac61a32e920c23fa32be47eee979821745850107141069846349967340"
+kind = "file"
+
+[[files]]
+path = "docs/map.md"
+size = 4256
+sha256 = "81d5c88be65648e1358910ae370167c80a31d1146e76c52bb94fbb5af1936ccc"
+kind = "file"
+
+[[files]]
+path = "docs/mata-demo.do"
+size = 940
+sha256 = "5d52beaff69ceddb39e1596042ff51b4a2021c85ae6ce60fe296fa81659242ab"
+kind = "script"
+
+[[files]]
+path = "docs/missing_features.md"
+size = 2253
+sha256 = "2f9803c9504a54100e0adc54c348a4d061b436d6fd5f0d4688ec20ccd94ddef7"
+kind = "file"
+
+[[files]]
+path = "docs/nested_within_cluster.md"
+size = 9877
+sha256 = "c16ea9b30055fa6900bba6d973f486dfa19b9a5f69ad2b1b1ef1f2bf6f69cd03"
+kind = "file"
+
+[[files]]
+path = "docs/nested_within_cluster.pdf"
+size = 59582
+sha256 = "948adc51e6c9752ad9857ed3ad9d59d30b93d62c7807defc49592aaeb304fe44"
+kind = "file"
+
+[[files]]
+path = "docs/reghdfe.html"
+size = 61969
+sha256 = "c4c8aa535666cca9b723116cab31efa6b452529ddf37c229c69f27ec57f171cb"
+kind = "file"
+
+[[files]]
+path = "docs/removed.md"
+size = 9021
+sha256 = "cb669003093732367976d6334858200aa2519803510570524c74aba25b994ede"
+kind = "file"
+
+[[files]]
+path = "docs/syntax.md"
+size = 872
+sha256 = "8e735edd3a70bf1cc66ca69d7831bf068dc173ed3afd065c969a550371ee462e"
+kind = "file"
+
+[[files]]
+path = "docs/technical_notes.md"
+size = 528
+sha256 = "1328afba63d59db58042234d74817df124d742633d0c5d50036a2e20e87544f3"
+kind = "file"
+
+[[files]]
+path = "docs/warnings.md"
+size = 1714
+sha256 = "c49c6f7c9f2e2fdd4d8eea2f91368df6860f13c82bdd761655d04cb323687e49"
+kind = "file"
+
+[[files]]
+path = "historical-code/reghdfe3.ado"
+size = 171012
+sha256 = "06ae4682ad1421c08dfa520dc98609141006602192d9703ab147310c0aa1db5b"
+kind = "file"
+
+[[files]]
+path = "historical-code/reghdfe3.sthlp"
+size = 47324
+sha256 = "54bdd8cd01fd4273978d989e29e310d5158461fc72edd874272da5cfbb42d62a"
+kind = "file"
+
+[[files]]
+path = "historical-code/reghdfe3_estat.ado"
+size = 762
+sha256 = "9e9ceaa020bdfd1f6803e671531f162a5194440f14330f4c0fe629d8a878b73a"
+kind = "file"
+
+[[files]]
+path = "historical-code/reghdfe3_footnote.ado"
+size = 3602
+sha256 = "66558aab202a6345540988cf555037794eace5e09a17ddebaacafa0890bfc4ea"
+kind = "file"
+
+[[files]]
+path = "historical-code/reghdfe3_p.ado"
+size = 2727
+sha256 = "422280314dd7dc48b9a3b6238face0abd698f459160918ca2b0195125587b3d2"
+kind = "file"
+
+[[files]]
+path = "historical-code/reghdfe5.ado"
+size = 14934
+sha256 = "0ccc39e990efeb8aa6c603ac7feb89bec47ed73d5ace095d13504390cd1baf2a"
+kind = "file"
+
+[[files]]
+path = "historical-code/reghdfe5.mata"
+size = 127858
+sha256 = "f99d6502e5d5b300041a4c6290de25ebc5f8c20bc629292adcdc1cdaa9658187"
+kind = "file"
+
+[[files]]
+path = "historical-code/reghdfe5.sthlp"
+size = 42214
+sha256 = "0f9b33f8d36ba36de40e56738f52f7a5ee20aa8296b48d9ae9a699316f1875fa"
+kind = "file"
+
+[[files]]
+path = "historical-code/reghdfe5_estat.ado"
+size = 885
+sha256 = "911cb9a178f13b6b68a9e3757b57880549e53b64ad9e5d3154ea5da7e191774b"
+kind = "file"
+
+[[files]]
+path = "historical-code/reghdfe5_footnote.ado"
+size = 1726
+sha256 = "a70ae8289b52d86c28e01fafddb10ef381d922e80da875d4b3907a3dc9fd8d5a"
+kind = "file"
+
+[[files]]
+path = "historical-code/reghdfe5_header.ado"
+size = 4975
+sha256 = "df5d665c5f504355ac345e87f8c3b3fe0adced08b73b5d1e51715f1eae2bfba6"
+kind = "file"
+
+[[files]]
+path = "historical-code/reghdfe5_p.ado"
+size = 2353
+sha256 = "7b04d29494f2f8d977dc94ffaca701c6b7ec28768066f4cd3b93a5437e89e003"
+kind = "file"
+
+[[files]]
+path = "historical-code/reghdfe5_parse.ado"
+size = 4518
+sha256 = "13662b3579e740e4233700d0f966b4cf7e03f6109a08cacd44e33fcf098cb20a"
+kind = "file"
+
+[[files]]
+path = "interim-tests/bench_slopes.do"
+size = 1069
+sha256 = "7a8364ba1f57050a12ccd2cde27a24307816f4dced7f7ecc4e2a874583619127"
+kind = "script"
+
+[[files]]
+path = "interim-tests/data/error-15feb2021.dta"
+size = 97970
+sha256 = "ce96089ce09d823edd87bdfb0ea407b41057b452d99f4c0e59e8eee9c08febd9"
+kind = "dataset"
+
+[[files]]
+path = "interim-tests/debug_groups.do"
+size = 933
+sha256 = "538440fcb19153964bb8ca6248f6c44e9228697ebcf4aad0eed364e542a6e98f"
+kind = "script"
+
+[[files]]
+path = "interim-tests/demo_weights.do"
+size = 1233
+sha256 = "15ced9b4599b2fe0b6aaf9e7bc93199714f9b4089697f0ba8ffb8469bc29dc53"
+kind = "script"
+
+[[files]]
+path = "interim-tests/extra/chaos_monkey.do"
+size = 2432
+sha256 = "fcec22da1be3a3ececd2dbb0dcbf79232f27415c454eda4e5bfb974f0091cf7b"
+kind = "script"
+
+[[files]]
+path = "interim-tests/extra/example-create-mwe.do"
+size = 1120
+sha256 = "da4ea1a5723b3f9839b132ad05b5f8a2b074c52261e05b03d7381570f7a3a15a"
+kind = "script"
+
+[[files]]
+path = "interim-tests/quick_benchmark.do"
+size = 938
+sha256 = "87108cd784676f6d4f23df1feedf1ba394a03e0f255dffdeb080b5b3fe3fcc5e"
+kind = "script"
+
+[[files]]
+path = "interim-tests/setup.do"
+size = 4564
+sha256 = "31042634c0a5a534c509d56ddae872aa6de138c2b052b4b735225b365f564d35"
+kind = "script"
+
+[[files]]
+path = "misc/cache.do"
+size = 1913
+sha256 = "337de183e344e91a97ab64c8cf7b4c502e49d8598770a2f4aa3c22f51cbbda92"
+kind = "script"
+
+[[files]]
+path = "misc/cf_example.do"
+size = 6059
+sha256 = "0f8b4cd5a1d12526ccbd14e7864ebee69dcab9a32a5ddcdcf912a7eeb4c37318"
+kind = "script"
+
+[[files]]
+path = "misc/data/Note.txt"
+size = 66
+sha256 = "1b6605db0d2eba17141a12b188bf76ef5c17bba25be1ecc65b8c0d53095fbbd9"
+kind = "file"
+
+[[files]]
+path = "misc/data/callao_tmp.dta"
+size = 531651
+sha256 = "ed77e24ea0ed7ece6e786d24030d3270c5e080c239aeabe0fbae91064a538913"
+kind = "dataset"
+
+[[files]]
+path = "misc/data/fe.do"
+size = 826
+sha256 = "6a8c03ae6ee6548aa8666a18f757945b1f16bca6d8d40fca88940880cef337a4"
+kind = "script"
+
+[[files]]
+path = "misc/data/felsdvsimul.dta"
+size = 4233
+sha256 = "58b30c70f4d4abc956975370833b13bd9253f8ccc84813083bf5c327450c88f4"
+kind = "dataset"
+
+[[files]]
+path = "misc/data/nlswork.dta"
+size = 947064
+sha256 = "6275d56497b78c04d92b9dc51028233fc1309fbd0600e263696d8bb1d98da16a"
+kind = "dataset"
+
+[[files]]
+path = "misc/old/bug_ereturn_post.do"
+size = 339
+sha256 = "8a80206a8775526d7d4786df26cc07f2df7c4e755d516334767a92a84e5347f0"
+kind = "script"
+
+[[files]]
+path = "misc/old/check_nested_bug.do"
+size = 2406
+sha256 = "60a38d61e972a34105165a652ca17f5bafbcbdd687f063d4609b009b5531b8c3"
+kind = "script"
+
+[[files]]
+path = "misc/old/example.dta"
+size = 1193
+sha256 = "95a0dc1519ff1da800474c318dc830073024cb06978f1a2ad6f56357c6ad7bdb"
+kind = "dataset"
+
+[[files]]
+path = "misc/old/example12.dta"
+size = 741
+sha256 = "b1ab86b0294d57882c7b26ae2a03c2f0e980dbd6a5b69541a3a429a56e5ca7ae"
+kind = "dataset"
+
+[[files]]
+path = "misc/old/example_nested_bug.do"
+size = 5161
+sha256 = "7cf66d557b7cb54fbd206f297f0b4a2cba92ca91bef619cf987e35070a216152"
+kind = "script"
+
+[[files]]
+path = "misc/old/example_nested_bug.dta"
+size = 13658
+sha256 = "7e57983e0491bcaf01edcfdee206cf44ad2732c2ed5503153f5529572554557e"
+kind = "dataset"
+
+[[files]]
+path = "misc/old/example_nested_bug_v2.dta"
+size = 200058
+sha256 = "2307b7af73fa0cfa669cf6d576d53e7f7288929dd4f312b821014fc7057250fc"
+kind = "dataset"
+
+[[files]]
+path = "misc/old/example_robust_errors_by_hand.do"
+size = 1143
+sha256 = "abefa017b747c439c3c13379f1432b9691c2a861aac7c7231e0d2c228f8f5bb1"
+kind = "script"
+
+[[files]]
+path = "misc/old/fstat.dta"
+size = 33499
+sha256 = "8e04a82e3970bf15f91cc8b8f02acb47ae23d18af8771b9a14288751fe0bdceb"
+kind = "dataset"
+
+[[files]]
+path = "misc/old/generate_id_example.do"
+size = 358
+sha256 = "a5faf8a4f675a949826001a29734beda132770ea093c62ffc8edf65ac60c58e6"
+kind = "script"
+
+[[files]]
+path = "misc/old/montecarlo_r2_adj_within.do"
+size = 1089
+sha256 = "b5d3454d2b90fbaf033fc797f418429aa3990f2e133f41f7656f7e0d619c68f6"
+kind = "script"
+
+[[files]]
+path = "misc/old/r2_adjusted_within.do"
+size = 1098
+sha256 = "d041e6d1ccb1e6097c05e3745c574db7e40546e12ad554244359ba9a9939dfef"
+kind = "script"
+
+[[files]]
+path = "misc/old/utility_example.do"
+size = 3022
+sha256 = "e1a66f33d08632f481ab9971047c1371fe6ce5ab64038e89a39588d526344d6a"
+kind = "script"
+
+[[files]]
+path = "misc/old/utility_example_simple.do"
+size = 3221
+sha256 = "10fa374fff40ba520c66403f1753126bb3924c6f2f8e0f0758cad571621e2f90"
+kind = "script"
+
+[[files]]
+path = "misc/old-Benchmarks/areg_xtreg.log.txt"
+size = 12368
+sha256 = "4bcb9ae3214a00694d1dc71beb49c810cd452314cc71053db4b840d7c973446f"
+kind = "file"
+
+[[files]]
+path = "misc/old-Benchmarks/benchy.do"
+size = 2081
+sha256 = "31ba6da3d8f2e6de3d08e2738a2a88d0462b6b1f5ca1842d6eda23fde1af9f69"
+kind = "script"
+
+[[files]]
+path = "misc/old-Benchmarks/by.do"
+size = 1956
+sha256 = "d88961ad205fabf42f9c49eff36155c049efa3b9d36fe97a7580c1162aa5bc83"
+kind = "script"
+
+[[files]]
+path = "misc/old-Benchmarks/groupsize.do"
+size = 1480
+sha256 = "a846b254501421cdcb3c727c0d022c451230769df28014288715d9cc0cc50c32"
+kind = "script"
+
+[[files]]
+path = "misc/old-Benchmarks/insheet.do"
+size = 195
+sha256 = "98c82672ff8395f8ba2223cfd55039e50d38e315c1012164f3e9b45dcc8a6e4a"
+kind = "script"
+
+[[files]]
+path = "misc/old-Benchmarks/multicore_performance.do"
+size = 1792
+sha256 = "d93ae1003d3fe7a61829684afecf737af5c893a9d65b5f2259a7841c465db620"
+kind = "script"
+
+[[files]]
+path = "misc/old-Benchmarks/one_fe.do"
+size = 565
+sha256 = "d47981ef5dcf4e842e65c3d208e3345d65e1fe36294a85594a0334da66c918b1"
+kind = "script"
+
+[[files]]
+path = "misc/old-Benchmarks/res2fe.log.txt"
+size = 27388
+sha256 = "958edf36b5148d5a42f28287a4dc0916082ed6d9e43553ad4cb13def60b141d5"
+kind = "file"
+
+[[files]]
+path = "misc/old-Benchmarks/tic.ado"
+size = 100
+sha256 = "a6c8c4da755323c0bded3e94a4d153f955e03db302352a29259889514fc30450"
+kind = "file"
+
+[[files]]
+path = "misc/old-Benchmarks/toc.ado"
+size = 295
+sha256 = "5881833aaaad7235533fafc0efb7753900aed04ba4ae6a126d28601f81df8c19"
+kind = "file"
+
+[[files]]
+path = "misc/quick_chaos.do"
+size = 507
+sha256 = "7dcd288991f73556b233ca0d65443fd0edd768470f7c22da4cd8c6655a765c48"
+kind = "script"
+
+[[files]]
+path = "mkdocs.yml"
+size = 762
+sha256 = "fbb349b13d6634abfbfe7c4e69580606eed8e054dacc6cf58b46d4dc8cb08aca"
+kind = "file"
+
+[[files]]
+path = "publish.md"
+size = 308
+sha256 = "d00e1bbfede8d10b86b2407d05add756e1296d2d72fc5e31425f73b808f40173"
+kind = "file"
+
+[[files]]
+path = "src/estfe.ado"
+size = 4771
+sha256 = "a2913f84bf90792230b525de0c495cbddfc810dc78c83dd351bac4cf9e353333"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe.ado"
+size = 30978
+sha256 = "e9b96033602a6f1785f1be0b6393b44d48ef0974009ee2bffee308bc251a6abc"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe.mata"
+size = 200358
+sha256 = "55827e1e3c9bec3a0c9310c1147a24c3b997ca0a5dd256a353d98407f876dcf6"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe.pkg"
+size = 1324
+sha256 = "ba312a2115a98951824542901999039bd791f01fda2c124499bdbdb347427d15"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe.sthlp"
+size = 48387
+sha256 = "5c99c4d0b34eebe53d6f1158ba093d693cf4d0c74a3f7eb9603c6b0972b072c1"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe3.ado"
+size = 171012
+sha256 = "06ae4682ad1421c08dfa520dc98609141006602192d9703ab147310c0aa1db5b"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe3.sthlp"
+size = 47324
+sha256 = "54bdd8cd01fd4273978d989e29e310d5158461fc72edd874272da5cfbb42d62a"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe3_estat.ado"
+size = 762
+sha256 = "9e9ceaa020bdfd1f6803e671531f162a5194440f14330f4c0fe629d8a878b73a"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe3_footnote.ado"
+size = 3602
+sha256 = "66558aab202a6345540988cf555037794eace5e09a17ddebaacafa0890bfc4ea"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe3_p.ado"
+size = 2727
+sha256 = "422280314dd7dc48b9a3b6238face0abd698f459160918ca2b0195125587b3d2"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe5.ado"
+size = 14934
+sha256 = "0ccc39e990efeb8aa6c603ac7feb89bec47ed73d5ace095d13504390cd1baf2a"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe5.mata"
+size = 127858
+sha256 = "f99d6502e5d5b300041a4c6290de25ebc5f8c20bc629292adcdc1cdaa9658187"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe5.sthlp"
+size = 42214
+sha256 = "0f9b33f8d36ba36de40e56738f52f7a5ee20aa8296b48d9ae9a699316f1875fa"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe5_estat.ado"
+size = 885
+sha256 = "911cb9a178f13b6b68a9e3757b57880549e53b64ad9e5d3154ea5da7e191774b"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe5_footnote.ado"
+size = 1726
+sha256 = "a70ae8289b52d86c28e01fafddb10ef381d922e80da875d4b3907a3dc9fd8d5a"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe5_header.ado"
+size = 4975
+sha256 = "df5d665c5f504355ac345e87f8c3b3fe0adced08b73b5d1e51715f1eae2bfba6"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe5_p.ado"
+size = 2353
+sha256 = "7b04d29494f2f8d977dc94ffaca701c6b7ec28768066f4cd3b93a5437e89e003"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe5_parse.ado"
+size = 4518
+sha256 = "13662b3579e740e4233700d0f966b4cf7e03f6109a08cacd44e33fcf098cb20a"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe_estat.ado"
+size = 884
+sha256 = "c824d5d2ca8e5bbeeb1916cc80afd05554c668467ebed96c7a5ca86b8a5a87bb"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe_footnote.ado"
+size = 1725
+sha256 = "39efcab7ff05fe00ccfa24e2d6e428a216471bacc7896f97d12544aae33602ac"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe_header.ado"
+size = 5138
+sha256 = "2d39165ed4363c1fc503b0d599dc942db55c87415733957e98ba26eccc66f65d"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe_p.ado"
+size = 2352
+sha256 = "ce736f81cfe3cecbd5d5f66c275582ce0d622ea8e67161df8bc7855dfd0b1639"
+kind = "file"
+
+[[files]]
+path = "src/reghdfe_programming.sthlp"
+size = 15516
+sha256 = "db849ee333a5fa269381cf928fdf9c5c465ce13cd3219a31737f8b6299cd67c2"
+kind = "file"
+
+[[files]]
+path = "src/stata.toc"
+size = 317
+sha256 = "8cbfc6f475d7607abeda9338e0c6c0cbe136b8c2bb04537fe24f6036525b73c0"
+kind = "file"
+
+[[files]]
+path = "test/chaos_drop_obs.ado"
+size = 932
+sha256 = "8001e0546d50b1f6d1b2a36f12de7e16e78bac9f759e3152cc8903d90f6f2477"
+kind = "file"
+
+[[files]]
+path = "test/compatibility/simple-test.do"
+size = 581
+sha256 = "598c94db86b8db725da2ccae49699a70120080a4be82807137e51029244f87a3"
+kind = "script"
+
+[[files]]
+path = "test/part1/alphas.do"
+size = 3666
+sha256 = "230410f2df7ce42ce80d4ee1acc93d045655a042b26a3881c66c305a9778ab15"
+kind = "script"
+
+[[files]]
+path = "test/part1/bug_cluster.do"
+size = 669
+sha256 = "39af00da7c3668afd6ebca800d8d2ce9d32dc3bcadd4bd2954aed06acbbe43e5"
+kind = "script"
+
+[[files]]
+path = "test/part1/bug_compact.do"
+size = 729
+sha256 = "db5d97030568481b22bd9e3b4b4a2690d6fd42e9f4429cb68c30cf41b46578aa"
+kind = "script"
+
+[[files]]
+path = "test/part1/cgmreg.ado"
+size = 14970
+sha256 = "01ef078e82fd1774de126eb478c8153a94b2fb48747990acc251b3c2454637d6"
+kind = "file"
+
+[[files]]
+path = "test/part1/cluster-after-expand.do"
+size = 1214
+sha256 = "760ae127e435a4ee91c863d5a1b905914aa5cf14ab8537e22c5ba58ef6d60ab8"
+kind = "script"
+
+[[files]]
+path = "test/part1/cluster-equals-robust.do"
+size = 2372
+sha256 = "6ffaf7be8ddd64a0f828a01c09558d51e425b98b3b4c36bb1a8f8adb988946fe"
+kind = "script"
+
+[[files]]
+path = "test/part1/cluster-mwc-meat.do"
+size = 3865
+sha256 = "841c225e4c1842a15bec1d6e8a581fb5a48b660ba1a92d687b6d11abba20adb4"
+kind = "script"
+
+[[files]]
+path = "test/part1/cluster-mwc.do"
+size = 3036
+sha256 = "8ca5b84459e7a33d4b01f6ae965011cc49926c71a6071fa99ccfb7c2467bc94a"
+kind = "script"
+
+[[files]]
+path = "test/part1/cluster-nested.do"
+size = 2828
+sha256 = "f6a7dbffad21609b51b7965127ef98f08672eedf7f55f6740533b9afa2958b28"
+kind = "script"
+
+[[files]]
+path = "test/part1/cluster-strictly-nested.do"
+size = 1569
+sha256 = "e4530c70f37b7e9a92574a4ae2869f6498bf96a66921790e936083ffb9a4602f"
+kind = "script"
+
+[[files]]
+path = "test/part1/cluster-string.do"
+size = 990
+sha256 = "4703435e65ba62cd92fd88e0ee18b3886837c256b737595c8475cc2c4926576b"
+kind = "script"
+
+[[files]]
+path = "test/part1/cluster.do"
+size = 1881
+sha256 = "c484e6b373a1a16eb340ee01562d27e5211182ad8673e5581add0a06918166c7"
+kind = "script"
+
+[[files]]
+path = "test/part1/dkraay.do"
+size = 6476
+sha256 = "d6932ded4f41f6f1d5660b48166d1c81b24f3f37bafec87d7e43cbe9b9edd5e1"
+kind = "script"
+
+[[files]]
+path = "test/part1/estat-ic.do"
+size = 366
+sha256 = "f15d0aa31db0987a5c4226bc5b3470757cb4e02a5f35aaead24090f08f6c1a9a"
+kind = "script"
+
+[[files]]
+path = "test/part1/extreme_values.do"
+size = 682
+sha256 = "02f87a4c15729f8cc79f3a95fe877770f1b9308626b16c1b5b989805ab3c27ad"
+kind = "script"
+
+[[files]]
+path = "test/part1/extreme_values.dta"
+size = 19753
+sha256 = "e321dedb403a8acbcc0010dc1a455c097c8ac0d5cd2174422a67d6c62ea2837c"
+kind = "dataset"
+
+[[files]]
+path = "test/part1/fixed_cgmreg.ado"
+size = 15106
+sha256 = "ac8e1db7803300c1c4314eece4843cd3d3770cd4800851156b35dc30bc2f3f90"
+kind = "file"
+
+[[files]]
+path = "test/part1/fvstrip.do"
+size = 4790
+sha256 = "45833622418f2cb7ab869ae7a76367a364b0392df62032fd485ffee472a30ddf"
+kind = "script"
+
+[[files]]
+path = "test/part1/groupvar.do"
+size = 664
+sha256 = "c192ceda605f65fe28f319b68aa63d9ace19a8494b2266133048e17574d4eb26"
+kind = "script"
+
+[[files]]
+path = "test/part1/inconsistent-r2.do"
+size = 518
+sha256 = "d20e2c551b553cc7d4c3d780da748092d5cfe9b406040333325848468bf391f3"
+kind = "script"
+
+[[files]]
+path = "test/part1/lagged-slope.do"
+size = 1185
+sha256 = "6cb656eb1a164e6c1e84cb12425c8e721d555ce6c46f798d77e6da9b8188b570"
+kind = "script"
+
+[[files]]
+path = "test/part1/margins.do"
+size = 2523
+sha256 = "03523208c6bb7b1ab8789a415b8f644f7c206b66f57d143ae79dc80bd00a99e0"
+kind = "script"
+
+[[files]]
+path = "test/part1/memory.do"
+size = 2032
+sha256 = "419e822008af60c701c63e99bffa9594eaea4d145b9a5315683ca9163bb11ad0"
+kind = "script"
+
+[[files]]
+path = "test/part1/missing-absvar.do"
+size = 347
+sha256 = "898b4de2d7ab781f6db5c3e558082eb78981c50ab6d24f4fb14ea4cb9d16a484"
+kind = "script"
+
+[[files]]
+path = "test/part1/more-weights.do"
+size = 1142
+sha256 = "c0396898ef5696a400a48f8a34485cb8a511941c801eebc83c09f4f9df882352"
+kind = "script"
+
+[[files]]
+path = "test/part1/noabsorb.do"
+size = 641
+sha256 = "600f232af79aab59ee8742d647fd61c0e209bab60ecf2b232b3a69fd30d26830"
+kind = "script"
+
+[[files]]
+path = "test/part1/notrim.ado"
+size = 339
+sha256 = "6e32aa2f1b958311e1367829a332b09ae529272b23aba9da10b8b49da35ae211"
+kind = "file"
+
+[[files]]
+path = "test/part1/omitted.do"
+size = 2390
+sha256 = "4eea8f64d5a8a0241214228accce61d4a64e511a216625d463f873dcfad2e891"
+kind = "script"
+
+[[files]]
+path = "test/part1/options.do"
+size = 1075
+sha256 = "7730097697aa057b30b811b981cbffddc5036d00981f50fb82cc249e74aedc8d"
+kind = "script"
+
+[[files]]
+path = "test/part1/predict-aweight.do"
+size = 1477
+sha256 = "39206d709a8ede7496a6ee20e5fd132a36ecc63412de952d0f674ff453333bc0"
+kind = "script"
+
+[[files]]
+path = "test/part1/predict-fweight.do"
+size = 1477
+sha256 = "313345bbf15fc8f0cb6a11ccfaf404143b3ce7615e281fa95f5328d938f100ca"
+kind = "script"
+
+[[files]]
+path = "test/part1/predict-pweight.do"
+size = 1500
+sha256 = "f3f7e91b80cbca36cc7b3590796d84d41a8a171e13ec5649e300f0425a76a8bf"
+kind = "script"
+
+[[files]]
+path = "test/part1/predict-slope-only-nocons.do"
+size = 1258
+sha256 = "220a374cebcb746432d053ac319160fb42d715092d86ceab571f6c51c3d8ecb7"
+kind = "script"
+
+[[files]]
+path = "test/part1/predict-slope-only.do"
+size = 1530
+sha256 = "3d515a7d3ec3bbe2d52aea73765fc69f29baad9bcd9b2aa3140006d629d75702"
+kind = "script"
+
+[[files]]
+path = "test/part1/predict-slope.do"
+size = 1199
+sha256 = "d310e7c3dac20c0a4ee76a91f39dc2ffe41c8456d5e66fb9142b2d3521409a76"
+kind = "script"
+
+[[files]]
+path = "test/part1/predict.do"
+size = 1891
+sha256 = "dd8839da943da90790b6010b9080381207656895e7f5e6969cf32729f2b81746"
+kind = "script"
+
+[[files]]
+path = "test/part1/prune.do"
+size = 593
+sha256 = "e61c7b6d7979b67c207ce58b0869a9b441ed6f6636d5a400ebaf8958b64613b7"
+kind = "script"
+
+[[files]]
+path = "test/part1/prune1.dta"
+size = 1712
+sha256 = "ea8edf9fc3678ebbac8d50546f81e8ecf60d8dee35a2ae23fabcb0b751816a98"
+kind = "dataset"
+
+[[files]]
+path = "test/part1/prune2.dta"
+size = 1712
+sha256 = "b6dcf992007c902e532719670917465ee56b7388ee8845e93b6ea105b1300b6d"
+kind = "dataset"
+
+[[files]]
+path = "test/part1/prune3.dta"
+size = 1688
+sha256 = "c98caf8be260e9cf153c658885c521d249bc0f7155b3935eab2e4794b420fe0d"
+kind = "dataset"
+
+[[files]]
+path = "test/part1/prune4.dta"
+size = 1712
+sha256 = "010c47ec0ea1a4c8988de82bfe94e9242535915d15fef1ba0b493018eb0949fd"
+kind = "dataset"
+
+[[files]]
+path = "test/part1/prune5.dta"
+size = 1520
+sha256 = "9c407a1de31499a48cf5a32ff7afa685fcefbe35ab4cf46324d49309fc362739"
+kind = "dataset"
+
+[[files]]
+path = "test/part1/pweight-cluster.do"
+size = 1954
+sha256 = "fa5fa93a5e8b6d27a915e4737931fae42bbf5a665a6a5d32605a072867465532"
+kind = "script"
+
+[[files]]
+path = "test/part1/report_constant.do"
+size = 2589
+sha256 = "625e95a275f200e7a6bd19a5f7383681d1bf8ff55ba3b6a06da9c754dcb811f6"
+kind = "script"
+
+[[files]]
+path = "test/part1/robust.do"
+size = 803
+sha256 = "860fb0d160c57a01146531920d5d030c0dcbca7491c11f2e82f94e4615fb15fc"
+kind = "script"
+
+[[files]]
+path = "test/part1/singleton-and-fweights.do"
+size = 629
+sha256 = "1067225bac00adf8effbdb91c2552437aa471b541621e560b313a18248c548ad"
+kind = "script"
+
+[[files]]
+path = "test/part1/singleton-x.do"
+size = 1369
+sha256 = "ddf0431afb9473a1db86ae49bf2ec86f92caaec398adc4b73ddd469c098d4683"
+kind = "script"
+
+[[files]]
+path = "test/part1/stdata1.do"
+size = 3347
+sha256 = "f5e7af25b49e9924c5632653afe02272e7569541e59eef36ac3ff960b7fb2504"
+kind = "script"
+
+[[files]]
+path = "test/part1/stdata2.do"
+size = 1685
+sha256 = "f4b0e200934f193190c6680fef6582d9fccb16408ca382cc1eaeff0e7fc936bf"
+kind = "script"
+
+[[files]]
+path = "test/part1/stdata3.do"
+size = 1926
+sha256 = "24f6478a7a7b7f883b224486c582b31883fe7961c3cc10332dfa09a78201fbf8"
+kind = "script"
+
+[[files]]
+path = "test/part1/trim_cons.ado"
+size = 497
+sha256 = "4d72252d373ba8ab45af6f7a8374ee1299e08667015588c966afc26607d00d9f"
+kind = "file"
+
+[[files]]
+path = "test/part1/unadjusted-if.do"
+size = 886
+sha256 = "43e2c7c6fb4c9ea7e12b3588a9543ae3aba677f8de771d88feaf9b2af31b7cba"
+kind = "script"
+
+[[files]]
+path = "test/part1/unadjusted-singular.do"
+size = 2534
+sha256 = "956cbb174e1b20354d1252441ad0f37611eded0b72a498f6548f78fd689f94e8"
+kind = "script"
+
+[[files]]
+path = "test/part1/unadjusted.do"
+size = 1202
+sha256 = "b752a67afab0b3c26bab7fa97561e1d41a7a593e1990c3553454a7182374a0d2"
+kind = "script"
+
+[[files]]
+path = "test/part2/create_toy_patent_dataset.do"
+size = 2547
+sha256 = "c33e1db33717e35e2ad52329cef81688ab3f504e6294f81999fef24d841641f1"
+kind = "script"
+
+[[files]]
+path = "test/part2/create_toy_team_dataset.do"
+size = 2594
+sha256 = "d0fe24b6fd9256130a2533720b1bd53556321a77485f243dcba77d7ff443e494"
+kind = "script"
+
+[[files]]
+path = "test/part2/demo_groups.do"
+size = 5397
+sha256 = "f1992a23855bf99ffeb2be9901e56cceb271ff6419339bba9da8eff2541be422"
+kind = "script"
+
+[[files]]
+path = "test/part2/demo_indiv_preconditioner.do"
+size = 1910
+sha256 = "1e581c76e5bd8c541b146753b90b0f503406efce36abcd0759fb21f31b6da320"
+kind = "script"
+
+[[files]]
+path = "test/part2/demo_teams.do"
+size = 1248
+sha256 = "c94c8208a60896ddcc71bec2afd0ae49cb20d7a23e85029a02617e2c63045457"
+kind = "script"
+
+[[files]]
+path = "test/part2/test-aggregation.do"
+size = 2432
+sha256 = "2d06d716a25cb1e1a1ec538a6f8a9b935608aa4a9578b0ed11236335a04c2fcd"
+kind = "script"
+
+[[files]]
+path = "test/part2/test-alphas.do"
+size = 12803
+sha256 = "525cb96b4bfc495d64a4e8ceb09577b21140e51f22bbf49122d8aec3d00aeb7d"
+kind = "script"
+
+[[files]]
+path = "test/part2/test-bug-sort.do"
+size = 2547
+sha256 = "acf81466aa088c2602cc841f001990bb060165be59d2744e7aaea82099b2ce9c"
+kind = "script"
+
+[[files]]
+path = "test/part2/test-error-missing-values.do"
+size = 441
+sha256 = "d8c0b6db9b6f26a580bca7a20b227bcf8a4fefecfa50c64253f7f5d49dd9a2b5"
+kind = "script"
+
+[[files]]
+path = "test/part2/test-error-no-obs.do"
+size = 627
+sha256 = "97e194119b8193409acbe4d5ba4721bf3ca3080f002aff49c46c17908a7e31c7"
+kind = "script"
+
+[[files]]
+path = "test/part2/test-error-sample.do"
+size = 470
+sha256 = "0d3216c211934c9cd4b6d55c74f1b3d8a79faffd9b4cf46f1c4dabff4f9d7227"
+kind = "script"
+
+[[files]]
+path = "test/part2/test-parallel-save-load.do"
+size = 2857
+sha256 = "b5747711d5c87bb7abe0d922a7670cd51d16900e5b275462c369ed71c3cab231"
+kind = "script"
+
+[[files]]
+path = "test/part2/test-simple-absorb.do"
+size = 1365
+sha256 = "4d81ae6ce27c8df0d82020a20f0e60abe64bbdd9f0c6be25a6e8038fb003abea"
+kind = "script"
+
+[[files]]
+path = "test/part2/test-st_data_pool.do"
+size = 548
+sha256 = "199d40532a1d2a18fc451a4a9625093cb5735cb62fdd5f25fd69d43d6e41476b"
+kind = "script"
+
+[[files]]
+path = "test/part2/test-trivial-group.do"
+size = 146
+sha256 = "5f37657d7635f7e3df4824f77dee9c1143b997a9ca6a97cc39663fccfb8e27c0"
+kind = "script"
+
+[[files]]
+path = "test/part2/toy-patents-long.dta"
+size = 20431
+sha256 = "309268b36ac05a7da015d1f83d0d7443bcafe968bb0d0a1adf7546abf8f9b2eb"
+kind = "dataset"
+
+[[files]]
+path = "test/part2/toy-patents-wide-average.dta"
+size = 34295
+sha256 = "b5e5ae3b70e884d97ca948163788f63697d512bbd9369e682bd3b9266c61a8ab"
+kind = "dataset"
+
+[[files]]
+path = "test/part2/toy-patents-wide.dta"
+size = 33359
+sha256 = "1c3be725962682c123757d4629b383400e8fb17a6029de1a2c06fc8277f62cab"
+kind = "dataset"
+
+[[files]]
+path = "test/part2/toy-teams-long.dta"
+size = 17666
+sha256 = "6bea6dabdcb3b4427d5ff66168d066446e5d2dace6a845240ef3e80e4e83df0c"
+kind = "dataset"
+
+[[files]]
+path = "test/part2/toy-teams-wide.dta"
+size = 31686
+sha256 = "f55e4deba5618bd3d0f2b48b16014791d81e8018f5144e3eff6b12fc8aa05b3b"
+kind = "dataset"
+
+[[files]]
+path = "test/part2/trim_coefs.ado"
+size = 500
+sha256 = "340604c573efbf0f7bbd3b4b1b051e50ee8a09ced3f78123332b0beb18f258bf"
+kind = "file"
+
+[[files]]
+path = "test/setup.do"
+size = 2497
+sha256 = "c127ec2c78ba11a7f1b69788a7265709ec30b264fd4dfce1eb903e17b944a83a"
+kind = "script"
+
+[[files]]
+path = "test/test-dependencies.do"
+size = 1190
+sha256 = "644ed818032070f22a04272b8fed9760518a7426f3902a4c7efe1da184d6dffc"
+kind = "script"
+
+[[files]]
+path = "test/test_dkraay.do"
+size = 7763
+sha256 = "1a8edcf2b87dc775bbaac2f2bf14955b580e0c04ec5c2f8105e700b795c6aadb"
+kind = "script"
+
+[[files]]
+path = "test/test_dkraay_unbalanced.do"
+size = 10406
+sha256 = "fee5ee97462646576cbb7602d2ab8010611fe79b45ce48a741ee9557e8cdfb47"
+kind = "smcl_template"
+
+[[files]]
+path = "test/testall.do"
+size = 3821
+sha256 = "cb23e31fedadc1665767d0b35babc05ec56c89442f9a6bc3530258edc4d0269d"
+kind = "script"
+
+[[datasets]]
+path = "interim-tests/data/error-15feb2021.dta"
+sha256 = "ce96089ce09d823edd87bdfb0ea407b41057b452d99f4c0e59e8eee9c08febd9"
+size = 97970
+release = "118"
+observations = 4925
+
+[[datasets.variables]]
+name = "group_id"
+type = "float"
+format = "%9.0g"
+label = "Team-Game ID"
+
+[[datasets.variables]]
+name = "season"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "byte"
+format = "%8.0g"
+label = "Point Differential"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+label = "Win Pct: Last 3 Games"
+
+[[datasets.variables]]
+name = "indiv_id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "opp_team_id"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "misc/data/callao_tmp.dta"
+sha256 = "ed77e24ea0ed7ece6e786d24030d3270c5e080c239aeabe0fbae91064a538913"
+size = 531651
+release = "117"
+observations = 15424
+dataset_label = "Sunat dataset"
+
+[[datasets.variables]]
+name = "i"
+type = "double"
+format = "%11.0f"
+
+[[datasets.variables]]
+name = "t"
+type = "int"
+format = "%tq"
+
+[[datasets.variables]]
+name = "ubigeo"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x2"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "j1"
+type = "int"
+format = "%12.0g"
+label = "group(grid t)"
+
+[[datasets.variables]]
+name = "j2"
+type = "int"
+format = "%9.0g"
+label = "group(ubigeo t)"
+
+[[datasets]]
+path = "misc/data/felsdvsimul.dta"
+sha256 = "58b30c70f4d4abc956975370833b13bd9253f8ccc84813083bf5c327450c88f4"
+size = 4233
+release = "113"
+observations = 100
+
+[[datasets.variables]]
+name = "g"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "i"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "j"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "t"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "x1"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "x2"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "peff"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feff"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "teff"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "y_hat"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "u"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "misc/data/nlswork.dta"
+sha256 = "6275d56497b78c04d92b9dc51028233fc1309fbd0600e263696d8bb1d98da16a"
+size = 947064
+release = "117"
+observations = 28534
+dataset_label = "National Longitudinal Survey.  Young Women 14-26 years of age in 1968"
+
+[[datasets.variables]]
+name = "idcode"
+type = "int"
+format = "%8.0g"
+label = "NLS ID"
+
+[[datasets.variables]]
+name = "year"
+type = "byte"
+format = "%8.0g"
+label = "interview year"
+
+[[datasets.variables]]
+name = "birth_yr"
+type = "byte"
+format = "%8.0g"
+label = "birth year"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+label = "age in current year"
+
+[[datasets.variables]]
+name = "race"
+type = "byte"
+format = "%8.0g"
+label = "race"
+value_label = "racelbl"
+
+[[datasets.variables]]
+name = "msp"
+type = "byte"
+format = "%8.0g"
+label = "1 if married, spouse present"
+
+[[datasets.variables]]
+name = "nev_mar"
+type = "byte"
+format = "%8.0g"
+label = "1 if never married"
+
+[[datasets.variables]]
+name = "grade"
+type = "byte"
+format = "%8.0g"
+label = "current grade completed"
+
+[[datasets.variables]]
+name = "collgrad"
+type = "byte"
+format = "%8.0g"
+label = "1 if college graduate"
+
+[[datasets.variables]]
+name = "not_smsa"
+type = "byte"
+format = "%8.0g"
+label = "1 if not SMSA"
+
+[[datasets.variables]]
+name = "c_city"
+type = "byte"
+format = "%8.0g"
+label = "1 if central city"
+
+[[datasets.variables]]
+name = "south"
+type = "byte"
+format = "%8.0g"
+label = "1 if south"
+
+[[datasets.variables]]
+name = "ind_code"
+type = "byte"
+format = "%8.0g"
+label = "industry of employment"
+
+[[datasets.variables]]
+name = "occ_code"
+type = "byte"
+format = "%8.0g"
+label = "occupation"
+
+[[datasets.variables]]
+name = "union"
+type = "byte"
+format = "%8.0g"
+label = "1 if union"
+
+[[datasets.variables]]
+name = "wks_ue"
+type = "byte"
+format = "%8.0g"
+label = "weeks unemployed last year"
+
+[[datasets.variables]]
+name = "ttl_exp"
+type = "float"
+format = "%9.0g"
+label = "total work experience"
+
+[[datasets.variables]]
+name = "tenure"
+type = "float"
+format = "%9.0g"
+label = "job tenure, in years"
+
+[[datasets.variables]]
+name = "hours"
+type = "int"
+format = "%8.0g"
+label = "usual hours worked"
+
+[[datasets.variables]]
+name = "wks_work"
+type = "int"
+format = "%8.0g"
+label = "weeks worked last year"
+
+[[datasets.variables]]
+name = "ln_wage"
+type = "float"
+format = "%9.0g"
+label = "ln(wage/GNP deflator)"
+
+[[datasets]]
+path = "misc/old/example.dta"
+sha256 = "95a0dc1519ff1da800474c318dc830073024cb06978f1a2ad6f56357c6ad7bdb"
+size = 1193
+release = "117"
+observations = 5
+
+[[datasets.variables]]
+name = "y"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "double"
+format = "%9.0g"
+
+[[datasets]]
+path = "misc/old/example12.dta"
+sha256 = "b1ab86b0294d57882c7b26ae2a03c2f0e980dbd6a5b69541a3a429a56e5ca7ae"
+size = 741
+release = "115"
+observations = 5
+
+[[datasets.variables]]
+name = "y"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "double"
+format = "%9.0g"
+
+[[datasets]]
+path = "misc/old/example_nested_bug.dta"
+sha256 = "7e57983e0491bcaf01edcfdee206cf44ad2732c2ed5503153f5529572554557e"
+size = 13658
+release = "117"
+observations = 100
+
+[[datasets.variables]]
+name = "id"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "t"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "N"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "singleton"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "pvalue_AOF"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XOF"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_AOS"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XOS"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_ARF"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XRF"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_ARS"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XRS"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_ACF"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XCF"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_ACS"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XCS"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XBF"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XBS"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XJF"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "alpha"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "e"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "misc/old/example_nested_bug_v2.dta"
+sha256 = "2307b7af73fa0cfa669cf6d576d53e7f7288929dd4f312b821014fc7057250fc"
+size = 200058
+release = "117"
+observations = 1000
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "t"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "N"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "singleton"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "pvalue_AOF"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XOF"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_AOS"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XOS"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_ARF"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XRF"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_ARS"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XRS"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_ACF"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XCF"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_ACS"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XCS"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XBF"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pvalue_XBS"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "alpha"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "e"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "accept05_AOF"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept10_AOF"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept05_XOF"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept10_XOF"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept05_AOS"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept10_AOS"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept05_XOS"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept10_XOS"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept05_ARF"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept10_ARF"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept05_XRF"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept10_XRF"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept05_ARS"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept10_ARS"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept05_XRS"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept10_XRS"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept05_ACF"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept10_ACF"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept05_XCF"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept10_XCF"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept05_ACS"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept10_ACS"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept05_XCS"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept10_XCS"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept05_XBF"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept10_XBF"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept05_XBS"
+type = "float"
+format = "%5.3f"
+
+[[datasets.variables]]
+name = "accept10_XBS"
+type = "float"
+format = "%5.3f"
+
+[[datasets]]
+path = "misc/old/fstat.dta"
+sha256 = "8e04a82e3970bf15f91cc8b8f02acb47ae23d18af8771b9a14288751fe0bdceb"
+size = 33499
+release = "115"
+observations = 130
+
+[[datasets.variables]]
+name = "id1"
+type = "byte"
+format = "%8.0g"
+label = "[ID] fe"
+
+[[datasets.variables]]
+name = "clustervar"
+type = "byte"
+format = "%8.0g"
+label = "[CLUSTER] clustervar"
+
+[[datasets.variables]]
+name = "y"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x2"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x3"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x4"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x5"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x6"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x7"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x8"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x9"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x10"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x11"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x12"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x13"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x14"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x15"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x16"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x17"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x18"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x19"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x20"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x21"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x22"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x23"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "test/part1/extreme_values.dta"
+sha256 = "e321dedb403a8acbcc0010dc1a455c097c8ac0d5cd2174422a67d6c62ea2837c"
+size = 19753
+release = "117"
+observations = 736
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x1"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x2"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x3"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x4"
+type = "double"
+format = "%12.0g"
+label = "variable that cause the problem"
+
+[[datasets.variables]]
+name = "i"
+type = "int"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "j"
+type = "int"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/part1/prune1.dta"
+sha256 = "ea8edf9fc3678ebbac8d50546f81e8ecf60d8dee35a2ae23fabcb0b751816a98"
+size = 1712
+release = "117"
+observations = 8
+
+[[datasets.variables]]
+name = "id1"
+type = "long"
+format = "%12.0g"
+label = "group(worker)"
+
+[[datasets.variables]]
+name = "id2"
+type = "long"
+format = "%12.0g"
+label = "group(firm)"
+
+[[datasets.variables]]
+name = "y"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "test/part1/prune2.dta"
+sha256 = "b6dcf992007c902e532719670917465ee56b7388ee8845e93b6ea105b1300b6d"
+size = 1712
+release = "117"
+observations = 8
+
+[[datasets.variables]]
+name = "id1"
+type = "long"
+format = "%12.0g"
+label = "group(worker)"
+
+[[datasets.variables]]
+name = "id2"
+type = "long"
+format = "%12.0g"
+label = "group(firm)"
+
+[[datasets.variables]]
+name = "y"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "test/part1/prune3.dta"
+sha256 = "c98caf8be260e9cf153c658885c521d249bc0f7155b3935eab2e4794b420fe0d"
+size = 1688
+release = "117"
+observations = 7
+
+[[datasets.variables]]
+name = "id1"
+type = "long"
+format = "%12.0g"
+label = "group(worker)"
+
+[[datasets.variables]]
+name = "id2"
+type = "long"
+format = "%12.0g"
+label = "group(firm)"
+
+[[datasets.variables]]
+name = "y"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "test/part1/prune4.dta"
+sha256 = "010c47ec0ea1a4c8988de82bfe94e9242535915d15fef1ba0b493018eb0949fd"
+size = 1712
+release = "117"
+observations = 8
+
+[[datasets.variables]]
+name = "id1"
+type = "long"
+format = "%12.0g"
+label = "group(worker)"
+
+[[datasets.variables]]
+name = "id2"
+type = "long"
+format = "%12.0g"
+label = "group(firm)"
+
+[[datasets.variables]]
+name = "y"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "test/part1/prune5.dta"
+sha256 = "9c407a1de31499a48cf5a32ff7afa685fcefbe35ab4cf46324d49309fc362739"
+size = 1520
+release = "117"
+observations = 17
+
+[[datasets.variables]]
+name = "id1"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "id2"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%8.0g"
+label = "y "
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%8.0g"
+
+[[datasets]]
+path = "test/part2/toy-patents-long.dta"
+sha256 = "309268b36ac05a7da015d1f83d0d7443bcafe968bb0d0a1adf7546abf8f9b2eb"
+size = 20431
+release = "118"
+observations = 314
+dataset_label = "1978 Automobile Data"
+
+[[datasets.variables]]
+name = "lab_size"
+type = "float"
+format = "%8.0gc"
+label = "Price"
+
+[[datasets.variables]]
+name = "funding"
+type = "float"
+format = "%8.0gc"
+label = "Weight (lbs.)"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+label = "Turn Circle (ft.) "
+
+[[datasets.variables]]
+name = "patent_id"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "inventor_id"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "citations"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "c"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "w1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "w2"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/part2/toy-patents-wide-average.dta"
+sha256 = "b5e5ae3b70e884d97ca948163788f63697d512bbd9369e682bd3b9266c61a8ab"
+size = 34295
+release = "118"
+observations = 74
+dataset_label = "1978 Automobile Data"
+
+[[datasets.variables]]
+name = "patent_id"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "citations"
+type = "float"
+format = "%9.0g"
+label = "(first) citations"
+
+[[datasets.variables]]
+name = "lab_size"
+type = "float"
+format = "%8.0gc"
+label = "(first) Price"
+
+[[datasets.variables]]
+name = "funding"
+type = "float"
+format = "%8.0gc"
+label = "(first) Weight (lbs.)"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+label = "(first) Turn Circle (ft.) "
+
+[[datasets.variables]]
+name = "c"
+type = "byte"
+format = "%8.0g"
+label = "(first) c"
+
+[[datasets.variables]]
+name = "w1"
+type = "double"
+format = "%10.0g"
+label = "(first) w1"
+
+[[datasets.variables]]
+name = "w2"
+type = "double"
+format = "%10.0g"
+label = "(first) w2"
+
+[[datasets.variables]]
+name = "dummy1"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     1.0000"
+
+[[datasets.variables]]
+name = "dummy2"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     2.0000"
+
+[[datasets.variables]]
+name = "dummy3"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     3.0000"
+
+[[datasets.variables]]
+name = "dummy4"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     4.0000"
+
+[[datasets.variables]]
+name = "dummy5"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     5.0000"
+
+[[datasets.variables]]
+name = "dummy6"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     6.0000"
+
+[[datasets.variables]]
+name = "dummy7"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     7.0000"
+
+[[datasets.variables]]
+name = "dummy8"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     8.0000"
+
+[[datasets.variables]]
+name = "dummy9"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     9.0000"
+
+[[datasets.variables]]
+name = "dummy10"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    10.0000"
+
+[[datasets.variables]]
+name = "dummy11"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    11.0000"
+
+[[datasets.variables]]
+name = "dummy12"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    12.0000"
+
+[[datasets.variables]]
+name = "dummy13"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    13.0000"
+
+[[datasets.variables]]
+name = "dummy14"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    14.0000"
+
+[[datasets.variables]]
+name = "dummy15"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    15.0000"
+
+[[datasets.variables]]
+name = "dummy16"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    16.0000"
+
+[[datasets.variables]]
+name = "dummy17"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    17.0000"
+
+[[datasets.variables]]
+name = "dummy18"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    18.0000"
+
+[[datasets.variables]]
+name = "dummy19"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    19.0000"
+
+[[datasets.variables]]
+name = "dummy20"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    20.0000"
+
+[[datasets.variables]]
+name = "n"
+type = "long"
+format = "%8.0g"
+label = "(count) inventor_id"
+
+[[datasets]]
+path = "test/part2/toy-patents-wide.dta"
+sha256 = "1c3be725962682c123757d4629b383400e8fb17a6029de1a2c06fc8277f62cab"
+size = 33359
+release = "118"
+observations = 74
+dataset_label = "1978 Automobile Data"
+
+[[datasets.variables]]
+name = "patent_id"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "citations"
+type = "float"
+format = "%9.0g"
+label = "(first) citations"
+
+[[datasets.variables]]
+name = "lab_size"
+type = "float"
+format = "%8.0gc"
+label = "(first) Price"
+
+[[datasets.variables]]
+name = "funding"
+type = "float"
+format = "%8.0gc"
+label = "(first) Weight (lbs.)"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+label = "(first) Turn Circle (ft.) "
+
+[[datasets.variables]]
+name = "c"
+type = "byte"
+format = "%8.0g"
+label = "(first) c"
+
+[[datasets.variables]]
+name = "w1"
+type = "double"
+format = "%10.0g"
+label = "(first) w1"
+
+[[datasets.variables]]
+name = "w2"
+type = "double"
+format = "%10.0g"
+label = "(first) w2"
+
+[[datasets.variables]]
+name = "dummy1"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     1.0000"
+
+[[datasets.variables]]
+name = "dummy2"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     2.0000"
+
+[[datasets.variables]]
+name = "dummy3"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     3.0000"
+
+[[datasets.variables]]
+name = "dummy4"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     4.0000"
+
+[[datasets.variables]]
+name = "dummy5"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     5.0000"
+
+[[datasets.variables]]
+name = "dummy6"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     6.0000"
+
+[[datasets.variables]]
+name = "dummy7"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     7.0000"
+
+[[datasets.variables]]
+name = "dummy8"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     8.0000"
+
+[[datasets.variables]]
+name = "dummy9"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==     9.0000"
+
+[[datasets.variables]]
+name = "dummy10"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    10.0000"
+
+[[datasets.variables]]
+name = "dummy11"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    11.0000"
+
+[[datasets.variables]]
+name = "dummy12"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    12.0000"
+
+[[datasets.variables]]
+name = "dummy13"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    13.0000"
+
+[[datasets.variables]]
+name = "dummy14"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    14.0000"
+
+[[datasets.variables]]
+name = "dummy15"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    15.0000"
+
+[[datasets.variables]]
+name = "dummy16"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    16.0000"
+
+[[datasets.variables]]
+name = "dummy17"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    17.0000"
+
+[[datasets.variables]]
+name = "dummy18"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    18.0000"
+
+[[datasets.variables]]
+name = "dummy19"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    19.0000"
+
+[[datasets.variables]]
+name = "dummy20"
+type = "double"
+format = "%8.0g"
+label = "(sum) inventor_id==    20.0000"
+
+[[datasets]]
+path = "test/part2/toy-teams-long.dta"
+sha256 = "6bea6dabdcb3b4427d5ff66168d066446e5d2dace6a845240ef3e80e4e83df0c"
+size = 17666
+release = "118"
+observations = 240
+
+[[datasets.variables]]
+name = "year"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "game_id"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "is_home"
+type = "byte"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "team_id"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "game_year_id"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "player_id"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "x1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "home_id"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "away_id"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "slope"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "test/part2/toy-teams-wide.dta"
+sha256 = "f55e4deba5618bd3d0f2b48b16014791d81e8018f5144e3eff6b12fc8aa05b3b"
+size = 31686
+release = "118"
+observations = 60
+
+[[datasets.variables]]
+name = "game_year_id"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "game_id"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "year"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+label = "(first) y"
+
+[[datasets.variables]]
+name = "x1"
+type = "float"
+format = "%9.0g"
+label = "(first) x1"
+
+[[datasets.variables]]
+name = "x2"
+type = "float"
+format = "%9.0g"
+label = "(first) x2"
+
+[[datasets.variables]]
+name = "home_id"
+type = "byte"
+format = "%8.0g"
+label = "(first) home_id"
+
+[[datasets.variables]]
+name = "away_id"
+type = "byte"
+format = "%8.0g"
+label = "(first) away_id"
+
+[[datasets.variables]]
+name = "dummy1"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==     1.0000"
+
+[[datasets.variables]]
+name = "dummy2"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==     2.0000"
+
+[[datasets.variables]]
+name = "dummy3"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==     3.0000"
+
+[[datasets.variables]]
+name = "dummy4"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==     4.0000"
+
+[[datasets.variables]]
+name = "dummy5"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==     5.0000"
+
+[[datasets.variables]]
+name = "dummy6"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==     6.0000"
+
+[[datasets.variables]]
+name = "dummy7"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==     7.0000"
+
+[[datasets.variables]]
+name = "dummy8"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==     8.0000"
+
+[[datasets.variables]]
+name = "dummy9"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==     9.0000"
+
+[[datasets.variables]]
+name = "dummy10"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==    10.0000"
+
+[[datasets.variables]]
+name = "dummy11"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==    11.0000"
+
+[[datasets.variables]]
+name = "dummy12"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==    12.0000"
+
+[[datasets.variables]]
+name = "dummy13"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==    13.0000"
+
+[[datasets.variables]]
+name = "dummy14"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==    14.0000"
+
+[[datasets.variables]]
+name = "dummy15"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==    15.0000"
+
+[[datasets.variables]]
+name = "dummy16"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==    16.0000"
+
+[[datasets.variables]]
+name = "dummy17"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==    17.0000"
+
+[[datasets.variables]]
+name = "dummy18"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==    18.0000"
+
+[[datasets.variables]]
+name = "dummy19"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==    19.0000"
+
+[[datasets.variables]]
+name = "dummy20"
+type = "double"
+format = "%8.0g"
+label = "(sum) player_id==    20.0000"
+
+[[scripts]]
+path = "benchmark/v5/areg_xtreg.do"
+kind = "script"
+sha256 = "93e15db79bb1cdb91a1b34312214626b270453f0b9624a417cc9e04270fa185a"
+outputs = ["areg_xtreg.log"]
+
+[[scripts]]
+path = "benchmark/v5/hard.do"
+kind = "script"
+sha256 = "e2f9328ac5b833c72713d70051112a47cdcecc4fa99156e591011c7ab13f43cf"
+
+[[scripts]]
+path = "benchmark/v5/hardest.do"
+kind = "script"
+sha256 = "b4234a32c57465434be8a0b2faad9da496a9dcd0752e388c6cc18e805677ecbf"
+script_refs = ["twowayreg.ado"]
+
+[[scripts]]
+path = "benchmark/v5/memory.do"
+kind = "script"
+sha256 = "341eab452eabdb0a689f6787ee216d5e1d0c38a9f3baf08fe8fb7cd59daee5d8"
+
+[[scripts]]
+path = "benchmark/v5/resfe.do"
+kind = "script"
+sha256 = "1082d2fcf5eff0f89e03c8b040ad49cef0bf98e872d64411acfc37ac8de36e02"
+outputs = ["res2fe.log"]
+script_refs = ["twowayreg.ado"]
+
+[[scripts]]
+path = "benchmark/v6/benchmark-parallel.do"
+kind = "script"
+sha256 = "864d3d38195d8aaf751f98f165efb51c998644a3e896942a6f09b084d082ecac"
+
+[[scripts]]
+path = "benchmark/v6/create_benchmark_team_dataset.do"
+kind = "script"
+sha256 = "134de961c83def3645c52e94e65284a2ec59e31c1e857e45107ee22883a85711"
+outputs = ["benchmark-teams-long"]
+
+[[scripts]]
+path = "benchmark/v6/creghdfe.do"
+kind = "script"
+sha256 = "d7f41518cf278f0b74bdadc465d04bd8925b4f8b88e790676c3cf8d962f721e3"
+
+[[scripts]]
+path = "benchmark/v6/debug/debug-parallel-indiv.do"
+kind = "script"
+sha256 = "9f198661a650ab8c2ffe347e80f8d8efcea9a0b3f2ab9e660bf97bfa07372f16"
+inputs = ["../../test/part2/toy-patents-long"]
+script_refs = ["reghdfe.mata"]
+
+[[scripts]]
+path = "benchmark/v6/debug/debug-parallel.do"
+kind = "script"
+sha256 = "768600944379c7bdf3da68e5a21355f36060b70b64d41400069dc6d1fc75eae2"
+script_refs = ["reghdfe.mata"]
+
+[[scripts]]
+path = "benchmark/v6/demo-indiv-parallel.do"
+kind = "script"
+sha256 = "9dcc66558550e39512c8df4e46cbbd9213f84c0e866d01a734f71809c04768fa"
+inputs = ["../test/part2/toy-patents-long"]
+script_refs = ["setup.do"]
+
+[[scripts]]
+path = "benchmark/v6/demo-parallel.do"
+kind = "script"
+sha256 = "4bb8f3e3e6c38890c38421dde509a7bb2506bd77f8156650fce710fac0e8107a"
+inputs = ["../test/part2/toy-patents-long"]
+script_refs = ["setup.do"]
+
+[[scripts]]
+path = "benchmark/v6/hard.do"
+kind = "script"
+sha256 = "d145bb087c7e75b926d79ce6d6197f1ad1124e79383f8196c904c42646669071"
+
+[[scripts]]
+path = "benchmark/v6/simple.do"
+kind = "script"
+sha256 = "34460f0c58357b7121a4177b2fcb7aa172a6d107f1b1d1a1943666c990a45eda"
+
+[[scripts]]
+path = "benchmark/v6/technique_tests.do"
+kind = "script"
+sha256 = "2e8a4d13299f9e245f9a4a067203236d7c45dcc20cf5557a4e6c73370d3ab36c"
+
+[[scripts]]
+path = "benchmark/v6/technique_tests_sergio.do"
+kind = "script"
+sha256 = "777f1c228acdddb08e152c709859b049ec4b8d2e50ce233609f913ee833f56be"
+inputs = ["borrar"]
+outputs = ["borrar"]
+
+[[scripts]]
+path = "create_html_help.do"
+kind = "script"
+sha256 = "4b9497765b51aa1aebf265f24a5ae825b339f6157972512db9b064e0ea29f75b"
+
+[[scripts]]
+path = "docs/mata-demo.do"
+kind = "script"
+sha256 = "5d52beaff69ceddb39e1596042ff51b4a2021c85ae6ce60fe296fa81659242ab"
+
+[[scripts]]
+path = "interim-tests/bench_slopes.do"
+kind = "script"
+sha256 = "7a8364ba1f57050a12ccd2cde27a24307816f4dced7f7ecc4e2a874583619127"
+
+[[scripts]]
+path = "interim-tests/debug_groups.do"
+kind = "script"
+sha256 = "538440fcb19153964bb8ca6248f6c44e9228697ebcf4aad0eed364e542a6e98f"
+script_refs = ["../src/groupreg.mata"]
+
+[[scripts]]
+path = "interim-tests/demo_weights.do"
+kind = "script"
+sha256 = "15ced9b4599b2fe0b6aaf9e7bc93199714f9b4089697f0ba8ffb8469bc29dc53"
+script_refs = ["groupreg.mata"]
+
+[[scripts]]
+path = "interim-tests/extra/chaos_monkey.do"
+kind = "script"
+sha256 = "fcec22da1be3a3ececd2dbb0dcbf79232f27415c454eda4e5bfb974f0091cf7b"
+
+[[scripts]]
+path = "interim-tests/extra/example-create-mwe.do"
+kind = "script"
+sha256 = "da4ea1a5723b3f9839b132ad05b5f8a2b074c52261e05b03d7381570f7a3a15a"
+
+[[scripts]]
+path = "interim-tests/quick_benchmark.do"
+kind = "script"
+sha256 = "87108cd784676f6d4f23df1feedf1ba394a03e0f255dffdeb080b5b3fe3fcc5e"
+
+[[scripts]]
+path = "interim-tests/setup.do"
+kind = "script"
+sha256 = "31042634c0a5a534c509d56ddae872aa6de138c2b052b4b735225b365f564d35"
+script_refs = [
+    "groupreg.mata",
+    "alphas",
+    "test-error-sample",
+    "../test/test_simple-absorb.do",
+    "../test/test_aggregation.do",
+    "demo_indiv_preconditioner",
+    "demo_groups",
+]
+packages = [
+    "ftools",
+    "groupreg",
+]
+
+[[scripts]]
+path = "misc/cache.do"
+kind = "script"
+sha256 = "337de183e344e91a97ab64c8cf7b4c502e49d8598770a2f4aa3c22f51cbbda92"
+
+[[scripts]]
+path = "misc/cf_example.do"
+kind = "script"
+sha256 = "0f8b4cd5a1d12526ccbd14e7864ebee69dcab9a32a5ddcdcf912a7eeb4c37318"
+
+[[scripts]]
+path = "misc/data/fe.do"
+kind = "script"
+sha256 = "6a8c03ae6ee6548aa8666a18f757945b1f16bca6d8d40fca88940880cef337a4"
+inputs = ["callao_tmp"]
+
+[[scripts]]
+path = "misc/old/bug_ereturn_post.do"
+kind = "script"
+sha256 = "8a80206a8775526d7d4786df26cc07f2df7c4e755d516334767a92a84e5347f0"
+
+[[scripts]]
+path = "misc/old/check_nested_bug.do"
+kind = "script"
+sha256 = "60a38d61e972a34105165a652ca17f5bafbcbdd687f063d4609b009b5531b8c3"
+
+[[scripts]]
+path = "misc/old/example_nested_bug.do"
+kind = "script"
+sha256 = "7cf66d557b7cb54fbd206f297f0b4a2cba92ca91bef619cf987e35070a216152"
+outputs = ["example_nested_bug.dta"]
+
+[[scripts]]
+path = "misc/old/example_robust_errors_by_hand.do"
+kind = "script"
+sha256 = "abefa017b747c439c3c13379f1432b9691c2a861aac7c7231e0d2c228f8f5bb1"
+
+[[scripts]]
+path = "misc/old/generate_id_example.do"
+kind = "script"
+sha256 = "a5faf8a4f675a949826001a29734beda132770ea093c62ffc8edf65ac60c58e6"
+
+[[scripts]]
+path = "misc/old/montecarlo_r2_adj_within.do"
+kind = "script"
+sha256 = "b5d3454d2b90fbaf033fc797f418429aa3990f2e133f41f7656f7e0d619c68f6"
+
+[[scripts]]
+path = "misc/old/r2_adjusted_within.do"
+kind = "script"
+sha256 = "d041e6d1ccb1e6097c05e3745c574db7e40546e12ad554244359ba9a9939dfef"
+
+[[scripts]]
+path = "misc/old/utility_example.do"
+kind = "script"
+sha256 = "e1a66f33d08632f481ab9971047c1371fe6ce5ab64038e89a39588d526344d6a"
+
+[[scripts]]
+path = "misc/old/utility_example_simple.do"
+kind = "script"
+sha256 = "10fa374fff40ba520c66403f1753126bb3924c6f2f8e0f0758cad571621e2f90"
+
+[[scripts]]
+path = "misc/old-Benchmarks/benchy.do"
+kind = "script"
+sha256 = "31ba6da3d8f2e6de3d08e2738a2a88d0462b6b1f5ca1842d6eda23fde1af9f69"
+packages = ["reghdfe"]
+
+[[scripts]]
+path = "misc/old-Benchmarks/by.do"
+kind = "script"
+sha256 = "d88961ad205fabf42f9c49eff36155c049efa3b9d36fe97a7580c1162aa5bc83"
+
+[[scripts]]
+path = "misc/old-Benchmarks/groupsize.do"
+kind = "script"
+sha256 = "a846b254501421cdcb3c727c0d022c451230769df28014288715d9cc0cc50c32"
+
+[[scripts]]
+path = "misc/old-Benchmarks/insheet.do"
+kind = "script"
+sha256 = "98c82672ff8395f8ba2223cfd55039e50d38e315c1012164f3e9b45dcc8a6e4a"
+
+[[scripts]]
+path = "misc/old-Benchmarks/multicore_performance.do"
+kind = "script"
+sha256 = "d93ae1003d3fe7a61829684afecf737af5c893a9d65b5f2259a7841c465db620"
+packages = ["reghdfe"]
+
+[[scripts]]
+path = "misc/old-Benchmarks/one_fe.do"
+kind = "script"
+sha256 = "d47981ef5dcf4e842e65c3d208e3345d65e1fe36294a85594a0334da66c918b1"
+
+[[scripts]]
+path = "misc/quick_chaos.do"
+kind = "script"
+sha256 = "7dcd288991f73556b233ca0d65443fd0edd768470f7c22da4cd8c6655a765c48"
+
+[[scripts]]
+path = "test/compatibility/simple-test.do"
+kind = "script"
+sha256 = "598c94db86b8db725da2ccae49699a70120080a4be82807137e51029244f87a3"
+
+[[scripts]]
+path = "test/part1/alphas.do"
+kind = "script"
+sha256 = "230410f2df7ce42ce80d4ee1acc93d045655a042b26a3881c66c305a9778ab15"
+
+[[scripts]]
+path = "test/part1/bug_cluster.do"
+kind = "script"
+sha256 = "39af00da7c3668afd6ebca800d8d2ce9d32dc3bcadd4bd2954aed06acbbe43e5"
+
+[[scripts]]
+path = "test/part1/bug_compact.do"
+kind = "script"
+sha256 = "db5d97030568481b22bd9e3b4b4a2690d6fd42e9f4429cb68c30cf41b46578aa"
+
+[[scripts]]
+path = "test/part1/cluster-after-expand.do"
+kind = "script"
+sha256 = "760ae127e435a4ee91c863d5a1b905914aa5cf14ab8537e22c5ba58ef6d60ab8"
+
+[[scripts]]
+path = "test/part1/cluster-equals-robust.do"
+kind = "script"
+sha256 = "6ffaf7be8ddd64a0f828a01c09558d51e425b98b3b4c36bb1a8f8adb988946fe"
+
+[[scripts]]
+path = "test/part1/cluster-mwc-meat.do"
+kind = "script"
+sha256 = "841c225e4c1842a15bec1d6e8a581fb5a48b660ba1a92d687b6d11abba20adb4"
+
+[[scripts]]
+path = "test/part1/cluster-mwc.do"
+kind = "script"
+sha256 = "8ca5b84459e7a33d4b01f6ae965011cc49926c71a6071fa99ccfb7c2467bc94a"
+
+[[scripts]]
+path = "test/part1/cluster-nested.do"
+kind = "script"
+sha256 = "f6a7dbffad21609b51b7965127ef98f08672eedf7f55f6740533b9afa2958b28"
+
+[[scripts]]
+path = "test/part1/cluster-strictly-nested.do"
+kind = "script"
+sha256 = "e4530c70f37b7e9a92574a4ae2869f6498bf96a66921790e936083ffb9a4602f"
+
+[[scripts]]
+path = "test/part1/cluster-string.do"
+kind = "script"
+sha256 = "4703435e65ba62cd92fd88e0ee18b3886837c256b737595c8475cc2c4926576b"
+
+[[scripts]]
+path = "test/part1/cluster.do"
+kind = "script"
+sha256 = "c484e6b373a1a16eb340ee01562d27e5211182ad8673e5581add0a06918166c7"
+
+[[scripts]]
+path = "test/part1/dkraay.do"
+kind = "script"
+sha256 = "d6932ded4f41f6f1d5660b48166d1c81b24f3f37bafec87d7e43cbe9b9edd5e1"
+
+[[scripts]]
+path = "test/part1/estat-ic.do"
+kind = "script"
+sha256 = "f15d0aa31db0987a5c4226bc5b3470757cb4e02a5f35aaead24090f08f6c1a9a"
+
+[[scripts]]
+path = "test/part1/extreme_values.do"
+kind = "script"
+sha256 = "02f87a4c15729f8cc79f3a95fe877770f1b9308626b16c1b5b989805ab3c27ad"
+inputs = ["extreme_values"]
+
+[[scripts]]
+path = "test/part1/fvstrip.do"
+kind = "script"
+sha256 = "45833622418f2cb7ab869ae7a76367a364b0392df62032fd485ffee472a30ddf"
+
+[[scripts]]
+path = "test/part1/groupvar.do"
+kind = "script"
+sha256 = "c192ceda605f65fe28f319b68aa63d9ace19a8494b2266133048e17574d4eb26"
+
+[[scripts]]
+path = "test/part1/inconsistent-r2.do"
+kind = "script"
+sha256 = "d20e2c551b553cc7d4c3d780da748092d5cfe9b406040333325848468bf391f3"
+
+[[scripts]]
+path = "test/part1/lagged-slope.do"
+kind = "script"
+sha256 = "6cb656eb1a164e6c1e84cb12425c8e721d555ce6c46f798d77e6da9b8188b570"
+
+[[scripts]]
+path = "test/part1/margins.do"
+kind = "script"
+sha256 = "03523208c6bb7b1ab8789a415b8f644f7c206b66f57d143ae79dc80bd00a99e0"
+
+[[scripts]]
+path = "test/part1/memory.do"
+kind = "script"
+sha256 = "419e822008af60c701c63e99bffa9594eaea4d145b9a5315683ca9163bb11ad0"
+
+[[scripts]]
+path = "test/part1/missing-absvar.do"
+kind = "script"
+sha256 = "898b4de2d7ab781f6db5c3e558082eb78981c50ab6d24f4fb14ea4cb9d16a484"
+
+[[scripts]]
+path = "test/part1/more-weights.do"
+kind = "script"
+sha256 = "c0396898ef5696a400a48f8a34485cb8a511941c801eebc83c09f4f9df882352"
+
+[[scripts]]
+path = "test/part1/noabsorb.do"
+kind = "script"
+sha256 = "600f232af79aab59ee8742d647fd61c0e209bab60ecf2b232b3a69fd30d26830"
+
+[[scripts]]
+path = "test/part1/omitted.do"
+kind = "script"
+sha256 = "4eea8f64d5a8a0241214228accce61d4a64e511a216625d463f873dcfad2e891"
+
+[[scripts]]
+path = "test/part1/options.do"
+kind = "script"
+sha256 = "7730097697aa057b30b811b981cbffddc5036d00981f50fb82cc249e74aedc8d"
+
+[[scripts]]
+path = "test/part1/predict-aweight.do"
+kind = "script"
+sha256 = "39206d709a8ede7496a6ee20e5fd132a36ecc63412de952d0f674ff453333bc0"
+
+[[scripts]]
+path = "test/part1/predict-fweight.do"
+kind = "script"
+sha256 = "313345bbf15fc8f0cb6a11ccfaf404143b3ce7615e281fa95f5328d938f100ca"
+
+[[scripts]]
+path = "test/part1/predict-pweight.do"
+kind = "script"
+sha256 = "f3f7e91b80cbca36cc7b3590796d84d41a8a171e13ec5649e300f0425a76a8bf"
+
+[[scripts]]
+path = "test/part1/predict-slope-only-nocons.do"
+kind = "script"
+sha256 = "220a374cebcb746432d053ac319160fb42d715092d86ceab571f6c51c3d8ecb7"
+
+[[scripts]]
+path = "test/part1/predict-slope-only.do"
+kind = "script"
+sha256 = "3d515a7d3ec3bbe2d52aea73765fc69f29baad9bcd9b2aa3140006d629d75702"
+
+[[scripts]]
+path = "test/part1/predict-slope.do"
+kind = "script"
+sha256 = "d310e7c3dac20c0a4ee76a91f39dc2ffe41c8456d5e66fb9142b2d3521409a76"
+
+[[scripts]]
+path = "test/part1/predict.do"
+kind = "script"
+sha256 = "dd8839da943da90790b6010b9080381207656895e7f5e6969cf32729f2b81746"
+
+[[scripts]]
+path = "test/part1/prune.do"
+kind = "script"
+sha256 = "e61c7b6d7979b67c207ce58b0869a9b441ed6f6636d5a400ebaf8958b64613b7"
+
+[[scripts]]
+path = "test/part1/pweight-cluster.do"
+kind = "script"
+sha256 = "fa5fa93a5e8b6d27a915e4737931fae42bbf5a665a6a5d32605a072867465532"
+
+[[scripts]]
+path = "test/part1/report_constant.do"
+kind = "script"
+sha256 = "625e95a275f200e7a6bd19a5f7383681d1bf8ff55ba3b6a06da9c754dcb811f6"
+
+[[scripts]]
+path = "test/part1/robust.do"
+kind = "script"
+sha256 = "860fb0d160c57a01146531920d5d030c0dcbca7491c11f2e82f94e4615fb15fc"
+
+[[scripts]]
+path = "test/part1/singleton-and-fweights.do"
+kind = "script"
+sha256 = "1067225bac00adf8effbdb91c2552437aa471b541621e560b313a18248c548ad"
+
+[[scripts]]
+path = "test/part1/singleton-x.do"
+kind = "script"
+sha256 = "ddf0431afb9473a1db86ae49bf2ec86f92caaec398adc4b73ddd469c098d4683"
+
+[[scripts]]
+path = "test/part1/stdata1.do"
+kind = "script"
+sha256 = "f5e7af25b49e9924c5632653afe02272e7569541e59eef36ac3ff960b7fb2504"
+
+[[scripts]]
+path = "test/part1/stdata2.do"
+kind = "script"
+sha256 = "f4b0e200934f193190c6680fef6582d9fccb16408ca382cc1eaeff0e7fc936bf"
+
+[[scripts]]
+path = "test/part1/stdata3.do"
+kind = "script"
+sha256 = "24f6478a7a7b7f883b224486c582b31883fe7961c3cc10332dfa09a78201fbf8"
+
+[[scripts]]
+path = "test/part1/unadjusted-if.do"
+kind = "script"
+sha256 = "43e2c7c6fb4c9ea7e12b3588a9543ae3aba677f8de771d88feaf9b2af31b7cba"
+
+[[scripts]]
+path = "test/part1/unadjusted-singular.do"
+kind = "script"
+sha256 = "956cbb174e1b20354d1252441ad0f37611eded0b72a498f6548f78fd689f94e8"
+
+[[scripts]]
+path = "test/part1/unadjusted.do"
+kind = "script"
+sha256 = "b752a67afab0b3c26bab7fa97561e1d41a7a593e1990c3553454a7182374a0d2"
+
+[[scripts]]
+path = "test/part2/create_toy_patent_dataset.do"
+kind = "script"
+sha256 = "c33e1db33717e35e2ad52329cef81688ab3f504e6294f81999fef24d841641f1"
+outputs = [
+    "toy-patents-wide",
+    "toy-patents-wide-average",
+    "toy-patents-long",
+]
+
+[[scripts]]
+path = "test/part2/create_toy_team_dataset.do"
+kind = "script"
+sha256 = "d0fe24b6fd9256130a2533720b1bd53556321a77485f243dcba77d7ff443e494"
+outputs = [
+    "toy-teams-wide",
+    "toy-teams-long",
+]
+
+[[scripts]]
+path = "test/part2/demo_groups.do"
+kind = "script"
+sha256 = "f1992a23855bf99ffeb2be9901e56cceb271ff6419339bba9da8eff2541be422"
+inputs = [
+    "./toy-patents-long",
+    "./toy-patents-wide",
+]
+
+[[scripts]]
+path = "test/part2/demo_indiv_preconditioner.do"
+kind = "script"
+sha256 = "1e581c76e5bd8c541b146753b90b0f503406efce36abcd0759fb21f31b6da320"
+inputs = ["./toy-patents-long"]
+
+[[scripts]]
+path = "test/part2/demo_teams.do"
+kind = "script"
+sha256 = "c94c8208a60896ddcc71bec2afd0ae49cb20d7a23e85029a02617e2c63045457"
+inputs = [
+    "./toy-teams-wide",
+    "./toy-teams-long",
+]
+
+[[scripts]]
+path = "test/part2/test-aggregation.do"
+kind = "script"
+sha256 = "2d06d716a25cb1e1a1ec538a6f8a9b935608aa4a9578b0ed11236335a04c2fcd"
+inputs = ["./toy-patents-long"]
+
+[[scripts]]
+path = "test/part2/test-alphas.do"
+kind = "script"
+sha256 = "525cb96b4bfc495d64a4e8ceb09577b21140e51f22bbf49122d8aec3d00aeb7d"
+
+[[scripts]]
+path = "test/part2/test-bug-sort.do"
+kind = "script"
+sha256 = "acf81466aa088c2602cc841f001990bb060165be59d2744e7aaea82099b2ce9c"
+inputs = ["./toy-patents-long"]
+
+[[scripts]]
+path = "test/part2/test-error-missing-values.do"
+kind = "script"
+sha256 = "d8c0b6db9b6f26a580bca7a20b227bcf8a4fefecfa50c64253f7f5d49dd9a2b5"
+
+[[scripts]]
+path = "test/part2/test-error-no-obs.do"
+kind = "script"
+sha256 = "97e194119b8193409acbe4d5ba4721bf3ca3080f002aff49c46c17908a7e31c7"
+
+[[scripts]]
+path = "test/part2/test-error-sample.do"
+kind = "script"
+sha256 = "0d3216c211934c9cd4b6d55c74f1b3d8a79faffd9b4cf46f1c4dabff4f9d7227"
+
+[[scripts]]
+path = "test/part2/test-parallel-save-load.do"
+kind = "script"
+sha256 = "b5747711d5c87bb7abe0d922a7670cd51d16900e5b275462c369ed71c3cab231"
+inputs = ["../../test/part2/toy-patents-long"]
+script_refs = ["reghdfe.mata"]
+
+[[scripts]]
+path = "test/part2/test-simple-absorb.do"
+kind = "script"
+sha256 = "4d81ae6ce27c8df0d82020a20f0e60abe64bbdd9f0c6be25a6e8038fb003abea"
+
+[[scripts]]
+path = "test/part2/test-st_data_pool.do"
+kind = "script"
+sha256 = "199d40532a1d2a18fc451a4a9625093cb5735cb62fdd5f25fd69d43d6e41476b"
+script_refs = ["reghdfe.mata"]
+
+[[scripts]]
+path = "test/part2/test-trivial-group.do"
+kind = "script"
+sha256 = "5f37657d7635f7e3df4824f77dee9c1143b997a9ca6a97cc39663fccfb8e27c0"
+
+[[scripts]]
+path = "test/setup.do"
+kind = "script"
+sha256 = "c127ec2c78ba11a7f1b69788a7265709ec30b264fd4dfce1eb903e17b944a83a"
+script_refs = ["reghdfe.mata"]
+packages = [
+    "ftools",
+    "reghdfe",
+]
+
+[[scripts]]
+path = "test/test-dependencies.do"
+kind = "script"
+sha256 = "644ed818032070f22a04272b8fed9760518a7426f3902a4c7efe1da184d6dffc"
+packages = ["require"]
+
+[[scripts]]
+path = "test/test_dkraay.do"
+kind = "script"
+sha256 = "1a8edcf2b87dc775bbaac2f2bf14955b580e0c04ec5c2f8105e700b795c6aadb"
+packages = [
+    'xtscc"',
+    'ivreg2"',
+]
+
+[[scripts]]
+path = "test/test_dkraay_unbalanced.do"
+kind = "smcl_template"
+sha256 = "fee5ee97462646576cbb7602d2ab8010611fe79b45ce48a741ee9557e8cdfb47"
+
+[[scripts]]
+path = "test/testall.do"
+kind = "script"
+sha256 = "cb23e31fedadc1665767d0b35babc05ec56c89442f9a6bc3530258edc4d0269d"
+script_refs = [
+    "setup",
+    "test-aggregation",
+    "test-trivial-group",
+    "test-simple-absorb",
+    "test-error-no-obs",
+    "test-error-sample",
+    "test-error-missing-values",
+    "test-bug-sort",
+    "test-parallel-save-load",
+    "test-alphas",
+    "report_constant",
+    "alphas",
+    "unadjusted",
+    "unadjusted-if",
+    "unadjusted-singular",
+    "robust",
+    "cluster",
+    "cluster-equals-robust",
+    "cluster-nested",
+    "cluster-strictly-nested",
+    "cluster-string",
+    "cluster-mwc",
+    "cluster-mwc-meat",
+    "missing-absvar",
+    "options",
+    "omitted",
+    "noabsorb",
+    "more-weights",
+    "fvstrip",
+    "stdata1",
+    "stdata2",
+    "stdata3",
+    "singleton-x",
+    "inconsistent-r2",
+    "singleton-and-fweights",
+    "prune",
+    "memory",
+    "predict",
+    "predict-pweight",
+    "predict-fweight",
+    "predict-aweight",
+    "predict-slope",
+    "predict-slope-only",
+    "predict-slope-only-nocons",
+    "pweight-cluster",
+    "estat-ic",
+    "bug_cluster",
+    "extreme_values",
+    "bug_compact",
+    "margins",
+    "groupvar",
+]

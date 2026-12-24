@@ -1,0 +1,127 @@
+datasets = []
+scripts = []
+
+[project]
+id = "estout-benjann"
+source = "github"
+repository = "https://github.com/benjann/estout"
+commit = "80cbefd8471650096ca7b5a67484fa2b845dce7a"
+license = "MIT"
+
+[summary]
+file_count = 18
+total_bytes = 707405
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 321
+sha256 = "55e83af8601fb5ce7e6b9db49bfc076a2b2721f69a179fa6e6bfb48a20cf70e9"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1075
+sha256 = "63108a5450068808fa1b84e9da5e8f68d2c9edec97c6b7ce524366ec8dd760e9"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 32945
+sha256 = "d3c8d28e27afbf0c6f8e3080b8d91ff0d61708ed84383827831d47503ea4bffa"
+kind = "file"
+
+[[files]]
+path = "_eststo.ado"
+size = 841
+sha256 = "7b86cc151206d19afb94c963cc7b8bb4c70cf74712094bf49a10e6928bcfd72a"
+kind = "file"
+
+[[files]]
+path = "_eststo.hlp"
+size = 11
+sha256 = "0b29b22f8b501afd1edf6b9a7dbfc95fe3867fcb8ae3b8bf06d4c1713f58f3d9"
+kind = "file"
+
+[[files]]
+path = "estadd.ado"
+size = 80656
+sha256 = "95248496573a22af468f12379d1edf5411fd937c392206587e41168d610669b2"
+kind = "file"
+
+[[files]]
+path = "estadd.hlp"
+size = 36878
+sha256 = "618c36d66045907d19e5d8654b7d07b9fc6d274786e6c0b8e4fd0bedf5f98aad"
+kind = "file"
+
+[[files]]
+path = "estout.ado"
+size = 181106
+sha256 = "ba0bb0b2c4e3d5f331a77d8ff2eda87730b48906c9868921bbd90c9718c40282"
+kind = "file"
+
+[[files]]
+path = "estout.hlp"
+size = 110831
+sha256 = "8c78c3a6d14ab348169098679b5a2c6af15af3277bda56de342e158248ae0f98"
+kind = "file"
+
+[[files]]
+path = "estout.pkg"
+size = 321
+sha256 = "de48e4c5d8ef6994ddba5afa79d455d8a3496094724f75d94cbfabb2da36cac0"
+kind = "file"
+
+[[files]]
+path = "estout_mystyle.def"
+size = 4111
+sha256 = "b2c16e8a977533232c9ed5a16d2a77beeeeefd7b8f33e82ca21c9f5be0b1f741"
+kind = "file"
+
+[[files]]
+path = "estpost.ado"
+size = 69927
+sha256 = "381ffb4b169f57011f75cd83d33f21937a5a75a897bcba1a1e9f86dd7ed49f5f"
+kind = "file"
+
+[[files]]
+path = "estpost.hlp"
+size = 69662
+sha256 = "a08316e2e0decd0b1ac6e4fefef66cbe2c2db4164b0bc714a7b65242d65dd6d4"
+kind = "file"
+
+[[files]]
+path = "eststo.ado"
+size = 10223
+sha256 = "bb840b34354d6989cac64c83d78e50c31e261f695cdca2cea305092a1b365168"
+kind = "file"
+
+[[files]]
+path = "eststo.hlp"
+size = 11617
+sha256 = "4a1abf78e9d3c6669d1c6c917dc5e0319a193c02a8306711e67375ee2fef9a0c"
+kind = "file"
+
+[[files]]
+path = "esttab.ado"
+size = 56174
+sha256 = "4e5136fba0f0112fcd49027d4852e2acbc2b551d61322aaf36859d5e10013c2c"
+kind = "file"
+
+[[files]]
+path = "esttab.hlp"
+size = 40660
+sha256 = "523beb11d6ab1493596ca4ac9856b82e36e3ec21197eb51898b8a12d008060b2"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 46
+sha256 = "a4599ff75e319931ae5a96c0f7381fed6c39dc45ca61c77cfba5deca7987d50b"
+kind = "file"

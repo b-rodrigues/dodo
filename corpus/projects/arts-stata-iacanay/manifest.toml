@@ -1,0 +1,235 @@
+[project]
+id = "arts-stata-iacanay"
+source = "github"
+repository = "https://github.com/iacanay/arts-stata"
+commit = "06b02e80a7fddea9d038f46cd0ac3650eb3ea25a"
+license = "MIT"
+
+[summary]
+file_count = 11
+total_bytes = 319816
+do_files = 2
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 2
+input_output_scripts = 1
+
+[[files]]
+path = ".gitignore"
+size = 89
+sha256 = "dcb3cb0385b9fc67a630bc6838efafa7607a9680d4b1316e6f271bc3118b7576"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 300
+sha256 = "9edd5ab55f8cd91e79849e7b349912fd469a9517434457b5067ec31373c1e684"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1093
+sha256 = "31e314cf845f40f2e833190c4717f5022054b4c986a8aac10bf9116c40feafdf"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1710
+sha256 = "7103144537e54ecad821c6a12caf98b0730fc435d0bab8d11efefe6b6b75b1d3"
+kind = "file"
+
+[[files]]
+path = "known_issues.do"
+size = 449
+sha256 = "a77a7ba31706ada12cd7393a4892fa887aec1d5bbf8030bacb86b7bc6b5c59ab"
+kind = "script"
+
+[[files]]
+path = "v.1.1.1/art.ado"
+size = 25424
+sha256 = "3a2df2446485c87537317dcbf0d545eee8564f9c4dcfa2ef86d12a060cdb1f85"
+kind = "file"
+
+[[files]]
+path = "v.1.1.1/art.hlp"
+size = 5783
+sha256 = "24e4ad689d98e6f21e06c4117d061804ff8acdf32deaab8a9f26ffcf54f655db"
+kind = "file"
+
+[[files]]
+path = "v.1.1.1/art_example.do"
+size = 2693
+sha256 = "6d433b541bb8f329b8eaa1bcb63949f8747417aff58b21d213ed748c31ccd561"
+kind = "script"
+
+[[files]]
+path = "v.1.1.1/art_tutorial.pdf"
+size = 135447
+sha256 = "a42f80b3a4e8478904a5beaf7032fd0470fea68d6d621acb985c16cc05df25ba"
+kind = "file"
+
+[[files]]
+path = "v.1.1.1/base01.dta"
+size = 145543
+sha256 = "16f07ab3bea4ab6f003b729dfcc075389b719de6b38df5ad97acc02a206d0fbd"
+kind = "dataset"
+
+[[files]]
+path = "v.1.1.1/readme.txt"
+size = 1285
+sha256 = "e0c44d57a00bbcc59ab9f43a4d005dcd6dd477906c8dd15cf322a650d26a793a"
+kind = "file"
+
+[[datasets]]
+path = "v.1.1.1/base01.dta"
+sha256 = "16f07ab3bea4ab6f003b729dfcc075389b719de6b38df5ad97acc02a206d0fbd"
+size = 145543
+release = "113"
+observations = 3821
+
+[[datasets.variables]]
+name = "treated"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "pair"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "m_ahim"
+type = "byte"
+format = "%8.0g"
+label = "# sibs"
+
+[[datasets.variables]]
+name = "boy"
+type = "byte"
+format = "%8.0g"
+label = "boy dummy"
+
+[[datasets.variables]]
+name = "ole5"
+type = "byte"
+format = "%8.0g"
+label = "immgr. 5 years"
+
+[[datasets.variables]]
+name = "educav"
+type = "byte"
+format = "%8.0g"
+label = "fath. educ."
+
+[[datasets.variables]]
+name = "educem"
+type = "byte"
+format = "%8.0g"
+label = "moth. educ."
+
+[[datasets.variables]]
+name = "zakaibag"
+type = "byte"
+format = "%8.0g"
+label = "bagrut status"
+
+[[datasets.variables]]
+name = "lagscore"
+type = "float"
+format = "%8.0g"
+label = "lagged score"
+
+[[datasets.variables]]
+name = "semrel"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "semarab"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "att18"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "att20"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "att22"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "att24"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "awr18"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "awr20"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "awr22"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "awr24"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "achv_math"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "achv_eng"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "achv_hib"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "year"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "student_id"
+type = "float"
+format = "%9.0g"
+label = "group(zehut)"
+
+[[datasets.variables]]
+name = "school_id"
+type = "float"
+format = "%9.0g"
+label = "group(semelmos)"
+
+[[scripts]]
+path = "known_issues.do"
+kind = "script"
+sha256 = "a77a7ba31706ada12cd7393a4892fa887aec1d5bbf8030bacb86b7bc6b5c59ab"
+
+[[scripts]]
+path = "v.1.1.1/art_example.do"
+kind = "script"
+sha256 = "6d433b541bb8f329b8eaa1bcb63949f8747417aff58b21d213ed748c31ccd561"
+inputs = ["base01.dta"]
+outputs = ["art_example.smcl"]

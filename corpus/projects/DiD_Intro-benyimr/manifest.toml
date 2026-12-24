@@ -1,0 +1,563 @@
+datasets = []
+
+[project]
+id = "DiD_Intro-benyimr"
+source = "github"
+repository = "https://github.com/benyimr/DiD_Intro"
+commit = "7c60bf753434cddaa24c1f0bb0ef2852777f6d55"
+license = "MIT"
+
+[summary]
+file_count = 77
+total_bytes = 26679903
+do_files = 7
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 7
+input_output_scripts = 0
+
+[[files]]
+path = ".github/workflows/test.yaml"
+size = 2199
+sha256 = "f43df33bd648578822fcf273aff24847e510f6133221f5c683180c01f0fe2eaa"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 428
+sha256 = "c55e3132f10d7f04420eff74c2b4aedcb158fe16b070605d7aabe17f881ef119"
+kind = "file"
+
+[[files]]
+path = "DiD_JEL.Rproj"
+size = 205
+sha256 = "3a81ccc25a62f1a31c7d3404389935ced50831abea5e848408745ad1a1bf6126"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1156
+sha256 = "40527f4c22f24288c7768f14f0edd07955b467c5eb3944656c8281c78dcc1cd6"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 41102
+sha256 = "5ccbfc98ec15949e0e105d149f70d5b5d53c2be1e72215543377482df95df252"
+kind = "file"
+
+[[files]]
+path = "README.pdf"
+size = 459573
+sha256 = "7eca98117fe0fd50012329b5d5176885c8df4248823e6de9493fe762db962485"
+kind = "file"
+
+[[files]]
+path = "data/bls/laucnty09.xlsx"
+size = 248827
+sha256 = "804a280de4d3541a7ba7583b3738ead7055ad3f312a808c8abbc4b754aebab2e"
+kind = "file"
+
+[[files]]
+path = "data/bls/laucnty10.xlsx"
+size = 249412
+sha256 = "924b691aba4904eb60264aa5c0ed44cc687cc5da463957e94441b567a6e91116"
+kind = "file"
+
+[[files]]
+path = "data/bls/laucnty11.xlsx"
+size = 248643
+sha256 = "1ec5ef48194a74beeb77fb5a7f7b36cfd2f9a4f19aae15619d086393c2cb8837"
+kind = "file"
+
+[[files]]
+path = "data/bls/laucnty12.xlsx"
+size = 248346
+sha256 = "6bc1cab570849476e8bdfd20f99261ff209a3e30a96483886ca7afd3befe31af"
+kind = "file"
+
+[[files]]
+path = "data/bls/laucnty13.xlsx"
+size = 247873
+sha256 = "47d6cac1262c6c1e725fddaf3f88e75ceeee4dd9fc14d6adf9268aacaefd5236"
+kind = "file"
+
+[[files]]
+path = "data/bls/laucnty14.xlsx"
+size = 247376
+sha256 = "37feeb1888df12f6f15c1181dd2126c6fc4275ef08c9ad73b18c8f06b22d7947"
+kind = "file"
+
+[[files]]
+path = "data/bls/laucnty15.xlsx"
+size = 246888
+sha256 = "d7786792880571312c45831640f22fc0135ac30356479c16f8180c9dfcd4ccd6"
+kind = "file"
+
+[[files]]
+path = "data/bls/laucnty16.xlsx"
+size = 246961
+sha256 = "5a43d2eda713e99e4681ab82462d2b02a8898b8cff0521a9d5bef788c57b0c02"
+kind = "file"
+
+[[files]]
+path = "data/bls/laucnty17.xlsx"
+size = 246072
+sha256 = "1b06b6605c5f273ccf41dea639311bc527711ae416d856849988c9584360ddab"
+kind = "file"
+
+[[files]]
+path = "data/bls/laucnty18.xlsx"
+size = 245420
+sha256 = "1b9e93cc41b9b5ae1585013e0f5f07b63f15948d9b317bf890d5439ed4b83798"
+kind = "file"
+
+[[files]]
+path = "data/bls/laucnty19.xlsx"
+size = 245174
+sha256 = "daecce8573ee3c88cd4d94cd9b2f8e3c66e4701ee644895ca1b1b823ef48a6d1"
+kind = "file"
+
+[[files]]
+path = "data/cdc/female_pop.csv"
+size = 1985847
+sha256 = "3318b9f3edb5c3309ea3712579c200933de9fd4f8df8261cb246c241c4b8837c"
+kind = "file"
+
+[[files]]
+path = "data/cdc/hispanic_pop.csv"
+size = 2074805
+sha256 = "3029a05cd78ccff2187f6658546e0054ee567a6d3d3a153a48e22f0a35aa7495"
+kind = "file"
+
+[[files]]
+path = "data/cdc/mortality.csv"
+size = 2128108
+sha256 = "f5c4ba40aba025a458c2425a75fc735fb7c8c198c8716e2ef4424a94309b6c02"
+kind = "file"
+
+[[files]]
+path = "data/cdc/total_pop.csv"
+size = 2344587
+sha256 = "261e46fc5ce2ae3b63b7ffeff9ee50402416be6bdf321ccd4e4bb8e9b52e8188"
+kind = "file"
+
+[[files]]
+path = "data/cdc/white_pop.csv"
+size = 1935446
+sha256 = "aefdcd193e90f17c34853066da5d02819298147f54205af77a71c318f458da22"
+kind = "file"
+
+[[files]]
+path = "data/county_mortality_data.csv"
+size = 6260985
+sha256 = "06beff83aac89236ab851316394574eba973ec762e54a3e98f830ecbb692684f"
+kind = "file"
+
+[[files]]
+path = "data/kff/expansion_status.csv"
+size = 3670
+sha256 = "d3b9330d28fafb2a421728ad19cc8a822d17825b802c8c0342bdafca374ae354"
+kind = "file"
+
+[[files]]
+path = "figures/figure1_R.pdf"
+size = 5977
+sha256 = "21cdd0655a83faaf227dc6fe4ee4329c8c0f839588045df3a8563ff210dddbd3"
+kind = "file"
+
+[[files]]
+path = "figures/figure1_stata.pdf"
+size = 68411
+sha256 = "47ab722361807044bd89304101807eea07a06ae236a944a36db79e81e919e964"
+kind = "file"
+
+[[files]]
+path = "figures/figure2_R.pdf"
+size = 6381
+sha256 = "b5271c3a197b6730655c5fc092bbcecbb861b50adffee0d0498bfbc353cbcea7"
+kind = "file"
+
+[[files]]
+path = "figures/figure2_stata.pdf"
+size = 60492
+sha256 = "0090a918487a7ba881b289aa9978a0200862e53071f7573856238b73ccf8130b"
+kind = "file"
+
+[[files]]
+path = "figures/figure3_R.pdf"
+size = 5904
+sha256 = "2cc3a1839279159c8b8af5064fd1070611d0260deda46a95ce51d94c9dfa0b0d"
+kind = "file"
+
+[[files]]
+path = "figures/figure3_stata.pdf"
+size = 125538
+sha256 = "2c7aaf183fc3cba4ddb76ad1bb28355b532fee787b1481c056db90289fc7c237"
+kind = "file"
+
+[[files]]
+path = "figures/figure4_R.pdf"
+size = 8058
+sha256 = "89c5b76a1dafa623308c95909d85fc7e63ad277e8e651269fcc03dda0145b529"
+kind = "file"
+
+[[files]]
+path = "figures/figure4_stata.pdf"
+size = 66354
+sha256 = "771261770973ea8eb141ce2ce6788ae209966b187f0cfec7279bc1af6c47a905"
+kind = "file"
+
+[[files]]
+path = "figures/figure5_R.pdf"
+size = 8592
+sha256 = "f841d38e601c87cdbdb5ee28a98e77ac6c848685f4c182c45ab2ba7b2f23d21e"
+kind = "file"
+
+[[files]]
+path = "figures/figure5_stata.pdf"
+size = 65388
+sha256 = "6794bc5fb785e516dcf781299803cf7c872c2a6e0b4f48c0e6bdf5e01ae8e262"
+kind = "file"
+
+[[files]]
+path = "figures/figure6_R.pdf"
+size = 8859
+sha256 = "96dbe3182f99a8b85854e23100c3baa611acd1a03ade2093e619a3e7187272b8"
+kind = "file"
+
+[[files]]
+path = "figures/figure6_stata.pdf"
+size = 64115
+sha256 = "38964694c2d91863e96bf6043e9300ed65f92d19010e20a8a554c643355af5bb"
+kind = "file"
+
+[[files]]
+path = "figures/figure7_R.pdf"
+size = 7833
+sha256 = "1e385c5106ffd6a7dc644e6601f3d844526a7f69fe9bb179d702a5ab6df60a6c"
+kind = "file"
+
+[[files]]
+path = "figures/figure7_stata.pdf"
+size = 56858
+sha256 = "6ea2a76ad563af01b856d1d545b9d37e209478ba708f8dcf5ad4a90ca108c9cf"
+kind = "file"
+
+[[files]]
+path = "figures/figure8_R.pdf"
+size = 5915
+sha256 = "da57b260c3d1aa3c00edeeb31dcf9a33376831079c4a7d88dab9558a47053958"
+kind = "file"
+
+[[files]]
+path = "figures/figure8_stata.pdf"
+size = 126747
+sha256 = "217737a1a3799815409f8dc6f631e24773a90ea6e39b2404b07dfdf7e369babf"
+kind = "file"
+
+[[files]]
+path = "figures/figure9_R.pdf"
+size = 5951
+sha256 = "59e9da3cc17621d481a31857192950f75e63c9d9408365c0007361d8a5642743"
+kind = "file"
+
+[[files]]
+path = "figures/figure9_stata.pdf"
+size = 126419
+sha256 = "63620467964771b8319e817a39cd92ab881ec4576d1252630099fffe19c2ad42"
+kind = "file"
+
+[[files]]
+path = "index.html"
+size = 50235
+sha256 = "5b193444ceb3fd7c15d4e553eb1a9aed3aeddf84aff98883c7cce410b6fa64b3"
+kind = "file"
+
+[[files]]
+path = "markdown/R_Stata/Code_Appendix.html"
+size = 5073874
+sha256 = "97ff0397731997ab503cda804483b1d212ee115a6144e7959fe5d39d1df7e938"
+kind = "file"
+
+[[files]]
+path = "markdown/R_Stata/Code_Appendix.qmd"
+size = 106710
+sha256 = "d9e1daddf4c2679143a5131bafe81dd5dda5072b2f004470736275e96814c27d"
+kind = "file"
+
+[[files]]
+path = "renv/.gitignore"
+size = 56
+sha256 = "2c31e978189a98022566bd6084936f5608222b2bb9230b8d189b5a1c97a2c2da"
+kind = "file"
+
+[[files]]
+path = "renv/activate.R"
+size = 36745
+sha256 = "4ddc4b5d661f7c5283f318282df1b9c692d9aa4da8de0138610cb63d2d5c5ab7"
+kind = "file"
+
+[[files]]
+path = "renv/settings.json"
+size = 412
+sha256 = "965ebd30972d4dee75c91a2ba32242c64d5d0a4c6f1d386f6c73b3979ee4dc19"
+kind = "file"
+
+[[files]]
+path = "renv.lock"
+size = 452053
+sha256 = "4c94c83b08794c1a1c013ca77b048fc93e6ce4c08f2d75e669c040b541108632"
+kind = "file"
+
+[[files]]
+path = "scripts/R/00_master_did_jel.R"
+size = 1026
+sha256 = "ccd0bab8298e46179a35b4524f04baab9ad7eec48c8607363259901594618e18"
+kind = "file"
+
+[[files]]
+path = "scripts/R/0_make_data.R"
+size = 8832
+sha256 = "eeb67f53a1ac8037150bc9ba640e9dfd5871adbf5619a1863af5aed64888ca5f"
+kind = "file"
+
+[[files]]
+path = "scripts/R/1_Adoption_Table.R"
+size = 2910
+sha256 = "05d371dbde0f369f8c1c7a942071f5b964b6f77712aaa3381b2395b3828e3d46"
+kind = "file"
+
+[[files]]
+path = "scripts/R/2_2x2.R"
+size = 30991
+sha256 = "8a23be36a22224b1aea771dc5128a6a9ea859520f1cb091a02a97c5c9d604433"
+kind = "file"
+
+[[files]]
+path = "scripts/R/3_2XT.R"
+size = 9341
+sha256 = "31de2c3904681ae836cd481cab84794017dd39bb9c8eb903edf37c12cf870282"
+kind = "file"
+
+[[files]]
+path = "scripts/R/4_GxT.R"
+size = 11221
+sha256 = "27bffbe969a5f383a45ab3ebc551af7ebbbe6d902aa255b17e84b9583ee43bb4"
+kind = "file"
+
+[[files]]
+path = "scripts/R/5_honestdid.R"
+size = 4909
+sha256 = "c7d3621c9debb9af786f16f1b269bf024bd15996b967be61e3e82bb0ec222ef2"
+kind = "file"
+
+[[files]]
+path = "scripts/Stata/00_stata_master_did_jel.do"
+size = 2016
+sha256 = "21b5638fd535a51c3f831b8481d0fa248d528c1d0f08293a15c22dee0b7afaec"
+kind = "script"
+
+[[files]]
+path = "scripts/Stata/0_stata_Make_data.do"
+size = 3005
+sha256 = "2151df48ee3dd38c70b3b4f6e934ea5df0a9c08d5c795f34363f78f7f44b77c2"
+kind = "script"
+
+[[files]]
+path = "scripts/Stata/1_stata_adoption_table.do"
+size = 6449
+sha256 = "0029b61c9e8cc40956970b24ee56735ebc8bd48c0a435e00d9be3ff9742c6917"
+kind = "script"
+
+[[files]]
+path = "scripts/Stata/2_stata_2x2.do"
+size = 36546
+sha256 = "79e8f2da5d2fe1878a9e89b477911b5b0bd6fe6ccee9f3b67a84a61c11995676"
+kind = "script"
+
+[[files]]
+path = "scripts/Stata/3_stata_2xT.do"
+size = 18541
+sha256 = "9c0af9690fb6181bc6780f146e7eef10cead5db1799a255bef42b1f5966a65d4"
+kind = "script"
+
+[[files]]
+path = "scripts/Stata/4_stata_GxT.do"
+size = 13673
+sha256 = "4ed40992c0721459ea70031bde79e31667a9651f2dd7c257b99cd9f07e478239"
+kind = "script"
+
+[[files]]
+path = "scripts/Stata/5_stata_honestdid.do"
+size = 1489
+sha256 = "52297bd5db6e793fe73cdaa69e5534787d77b956102a5f773c38ba5cd873e06b"
+kind = "script"
+
+[[files]]
+path = "tables/table1_R.tex"
+size = 1199
+sha256 = "5a77f07f82dc7b0fd70842d21940ca10adedbd5e46d4801bdac7cd470be5eb7a"
+kind = "file"
+
+[[files]]
+path = "tables/table1_stata.tex"
+size = 1142
+sha256 = "c235623657d22d3b7e1d09581ca14bbc4ca46e4644844be56c98f98a8a854991"
+kind = "file"
+
+[[files]]
+path = "tables/table2_R.tex"
+size = 2128
+sha256 = "9fd202cefb0bb0b772f8cc1c2f386ea82d61118d3d13fe22c2c120712c1af514"
+kind = "file"
+
+[[files]]
+path = "tables/table2_stata.tex"
+size = 2064
+sha256 = "b1cd0a4e67b0c3bdf1525c5fdae6c5b563e8b39eab93742cb3de7e11ee84ef69"
+kind = "file"
+
+[[files]]
+path = "tables/table3_R.tex"
+size = 3042
+sha256 = "428fafcc0ebcc227b3503ea3a8da75d79759177291e29a49304c8d896bb7a6e6"
+kind = "file"
+
+[[files]]
+path = "tables/table3_stata.tex"
+size = 2230
+sha256 = "092ef6e94e3a49b43219f58285808d5f3ab72f6d7f69c2a472428771944a44a7"
+kind = "file"
+
+[[files]]
+path = "tables/table4_R.tex"
+size = 2406
+sha256 = "f9bc8ae7e17eddadcf079c886c254ad8ef4944480f04d7b32110825fc15b7c0e"
+kind = "file"
+
+[[files]]
+path = "tables/table4_stata.tex"
+size = 1173
+sha256 = "3a2ebf9c0dcfab1857f467b9b6bc9cf6edef178e29b48d4368397cd71e810d16"
+kind = "file"
+
+[[files]]
+path = "tables/table5_R.tex"
+size = 2108
+sha256 = "3bcfa3114beaae6cca3d1cefd8a06f8f51042e8b379a3b0e60a6b9453c0fc88a"
+kind = "file"
+
+[[files]]
+path = "tables/table5_stata.tex"
+size = 866
+sha256 = "4abddd521c9448c1bbe58e9f509c229585978f56674be6b21c80b11a30100dd0"
+kind = "file"
+
+[[files]]
+path = "tables/table6_R.tex"
+size = 2813
+sha256 = "e3006e1096a3f31bbd02f3632d8ba72ecacb8397966f3d0c1d2d6d8c0afa2a06"
+kind = "file"
+
+[[files]]
+path = "tables/table6_stata.tex"
+size = 2294
+sha256 = "5044ba08871a7fb0eb417f06bb43a819de87997316b6ce90f4bc8dc072152860"
+kind = "file"
+
+[[files]]
+path = "tables/table7_R.tex"
+size = 1393
+sha256 = "7f17d14481e4c56d9a2ebd43c0a8759c80bdf8edec49ab00be01bcb7813b895e"
+kind = "file"
+
+[[files]]
+path = "tables/table7_stata.tex"
+size = 1116
+sha256 = "734461c1b59ccd50ef38bab1a527aa30ebcbfc6a5fd419aca10ed9776f3ed706"
+kind = "file"
+
+[[scripts]]
+path = "scripts/Stata/00_stata_master_did_jel.do"
+kind = "script"
+sha256 = "21b5638fd535a51c3f831b8481d0fa248d528c1d0f08293a15c22dee0b7afaec"
+script_refs = [
+    "scripts/Stata/0_stata_Make_data.do",
+    "scripts/Stata/1_stata_adoption_table.do",
+    "scripts/Stata/2_stata_2x2.do",
+    "scripts/Stata/3_stata_2xT.do",
+    "scripts/Stata/4_stata_GxT.do",
+    "scripts/Stata/5_stata_honestdid.do",
+]
+packages = [
+    "drdid",
+    "csdid",
+    "honestdid",
+    "regsave",
+    "estout",
+    "coefplot",
+    "grc1leg2",
+]
+
+[[scripts]]
+path = "scripts/Stata/0_stata_Make_data.do"
+kind = "script"
+sha256 = "2151df48ee3dd38c70b3b4f6e934ea5df0a9c08d5c795f34363f78f7f44b77c2"
+outputs = ["data/did_jel_aca_replication_data"]
+
+[[scripts]]
+path = "scripts/Stata/1_stata_adoption_table.do"
+kind = "script"
+sha256 = "0029b61c9e8cc40956970b24ee56735ebc8bd48c0a435e00d9be3ff9742c6917"
+
+[[scripts]]
+path = "scripts/Stata/2_stata_2x2.do"
+kind = "script"
+sha256 = "79e8f2da5d2fe1878a9e89b477911b5b0bd6fe6ccee9f3b67a84a61c11995676"
+inputs = ["data/did_jel_aca_replication_data"]
+outputs = [
+    "tables/table3_stata.tex",
+    "tables/table4_stata.tex",
+    "tables/table5_stata.tex",
+    "tables/table6_stata.tex",
+]
+
+[[scripts]]
+path = "scripts/Stata/3_stata_2xT.do"
+kind = "script"
+sha256 = "9c0af9690fb6181bc6780f146e7eef10cead5db1799a255bef42b1f5966a65d4"
+inputs = [
+    "data/did_jel_aca_replication_data",
+    "testo",
+]
+outputs = [
+    "figures/figure2_stata.emf",
+    "testo",
+    "figures/figure3_stata.emf",
+    "figures/figure4_stata.emf",
+]
+
+[[scripts]]
+path = "scripts/Stata/4_stata_GxT.do"
+kind = "script"
+sha256 = "4ed40992c0721459ea70031bde79e31667a9651f2dd7c257b99cd9f07e478239"
+inputs = [
+    "data/did_jel_aca_replication_data",
+    "testo",
+]
+outputs = [
+    "figures/figure5_stata.emf",
+    "testo",
+    "figures/figure6_stata.emf",
+    "figures/figure7_stata.emf",
+    "figures/figure8_stata.emf",
+    "figures/figure9_stata.emf",
+]
+
+[[scripts]]
+path = "scripts/Stata/5_stata_honestdid.do"
+kind = "script"
+sha256 = "52297bd5db6e793fe73cdaa69e5534787d77b956102a5f773c38ba5cd873e06b"
+inputs = ["data/did_jel_aca_replication_data"]

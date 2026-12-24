@@ -1,0 +1,73 @@
+datasets = []
+scripts = []
+
+[project]
+id = "mata_testcase-jrfiedler"
+source = "github"
+repository = "https://github.com/jrfiedler/mata_testcase"
+commit = "652386efc6399e0a5321e28e3c8b434a5decfc76"
+license = "GPL-3.0"
+
+[summary]
+file_count = 9
+total_bytes = 221169
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 14
+sha256 = "d7d06e6adcba3a58e2f7d1e8157f7ec4af36108ad0d74a3355179c9b93f77a3b"
+kind = "file"
+
+[[files]]
+path = "DOC.md"
+size = 10232
+sha256 = "a9a9b4b62c66b87d28edfa14d729ceff61cc466f482ed45b405c140f0fda1d37"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 506
+sha256 = "e2a37806094e4752ca012bf6364fd8794ee1f4a6e2c092d6e66175f8c2dd2d49"
+kind = "file"
+
+[[files]]
+path = "EXAMPLES.md"
+size = 4955
+sha256 = "912d6801d3be52e8e590288e59bef91b0e607e957df53f74f6f4834ccf9420d1"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1391
+sha256 = "a77895a301abef91e3434dc8d5d3d54dee5bf14bd5b0ec429da9dd5ecf9f592c"
+kind = "file"
+
+[[files]]
+path = "ltestcase.mlib"
+size = 136960
+sha256 = "b3989d7efe1b1d1bc1d8ceb12e583815f583e7272234c8dc8d8bfd745cbbc9e3"
+kind = "file"
+
+[[files]]
+path = "testcase.mata"
+size = 27174
+sha256 = "fd999875110da768323a5310fd3bec25cb2a968cc2d29c7eecd84ca80a86c0f3"
+kind = "file"
+
+[[files]]
+path = "testcase.sthlp"
+size = 18935
+sha256 = "e6b0be241bf38693885f149d4ff6b23b266b6a5d71f16736712f9ea374e7879f"
+kind = "file"
+
+[[files]]
+path = "testcase_test.mata"
+size = 21002
+sha256 = "93340fc61e5e1461a8e26c4ee07ae64b4136b2f51679e36d27a14fff354cb2eb"
+kind = "file"

@@ -1,0 +1,1540 @@
+[project]
+id = "iefieldkit-worldbank"
+source = "github"
+repository = "https://github.com/worldbank/iefieldkit"
+commit = "c3fdfcce9c59b3aad9b8cb574f21d8925aa29ced"
+license = "MIT"
+
+[summary]
+file_count = 121
+total_bytes = 4817730
+do_files = 22
+dta_files = 9
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 22
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 1765
+sha256 = "aad3b1030f56196ca508d60c6571b806dc3aa8978d89662b6e4f16e98c7839cf"
+kind = "file"
+
+[[files]]
+path = "CITATION.cff"
+size = 569
+sha256 = "0c383b95eac9f846812ab2a04103ee9ee8043cd121be15308efad3e5220fd7de"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 387
+sha256 = "2c66fa4a1a56c7da2b8adf19b07af8f363abc759ea75278dd25e4690865f051f"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1067
+sha256 = "a519f52b908e27ad3ad8d25fd782fda82b82824f83c457bd5c033a92deed0c81"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 6925
+sha256 = "53464b8bde1dd76ee300f0bac6ce3fef848836f317878c53da07ce13e587588b"
+kind = "file"
+
+[[files]]
+path = "WB-IGO-RIDER.md"
+size = 2557
+sha256 = "0eb2ebbc7e1181ea7d5b6f58698f2b9c85313455b4c923ed8b7de1709d52d548"
+kind = "file"
+
+[[files]]
+path = "admin/checklist-submitting-SSC.md"
+size = 5482
+sha256 = "1f90f9d40999290a62ea830b1120891e300924eda947bebd9bfad99e786b1f1f"
+kind = "file"
+
+[[files]]
+path = "admin/early-planning/command_outline.md"
+size = 5014
+sha256 = "922eba6690558caebcd290295b518f1266d021283216a1d5632b846d06007fd3"
+kind = "file"
+
+[[files]]
+path = "admin/iefieldkit-requirements.md"
+size = 418
+sha256 = "20c6b8021bcd5fa25d98786ff12cd1596af9c2d430fb71737c23e253197e6f2d"
+kind = "file"
+
+[[files]]
+path = "admin/multiple-package-source-error.md"
+size = 5461
+sha256 = "07e277887cb1a54497be357168f7b1366b29c5f5598b2b3369f114a4815f8a2c"
+kind = "file"
+
+[[files]]
+path = "admin/run/iecorrect_run.do"
+size = 378
+sha256 = "ba604ee9fa83ed57c36c25e0923bf80b40389eee9ac82b1417cd29397a6690bf"
+kind = "script"
+
+[[files]]
+path = "admin/ssc-description.md"
+size = 2365
+sha256 = "5027595d3510a0f1b6b320624e038eb8755ac5d7330791a2119d48a13bed04f4"
+kind = "file"
+
+[[files]]
+path = "iefieldkit.pdf"
+size = 3814221
+sha256 = "13f39a8a9a3a1a290c3a1490ad6d388d37197a1546337629032cf5beba206c3e"
+kind = "file"
+
+[[files]]
+path = "iefieldkit.stpr"
+size = 531
+sha256 = "247645919f886c8b5155129cefd316713b988d3501465e49b9dcaa1a4099ac46"
+kind = "file"
+
+[[files]]
+path = "run/auto_data.dta"
+size = 11837
+sha256 = "4737a044fd3f663f85e2b0e357322bb224c60c89f1d2fc5ba8a7417e4a454e4d"
+kind = "dataset"
+
+[[files]]
+path = "run/iecodebook.do"
+size = 18506
+sha256 = "8fe0be202de89196d77110c6acdfbd47ceb3f0cd8cecb2a1ea30b1d792ff94bc"
+kind = "script"
+
+[[files]]
+path = "run/iecompdup.do"
+size = 3158
+sha256 = "b609165e9aa881bcafa6e826d8a9dfa356699b27a9a4ff06aa9641757c18559d"
+kind = "script"
+
+[[files]]
+path = "run/iecorrect.do"
+size = 10951
+sha256 = "393aae3fca7be4bd1e17fc49fbbb73daa7755fcc29b54b78c65311b689ad4776"
+kind = "script"
+
+[[files]]
+path = "run/ieduplicates.do"
+size = 3188
+sha256 = "497eca61fbe81f392ad003ed7e7ea7be1cd7eab83f77896d55ac379dda9030e4"
+kind = "script"
+
+[[files]]
+path = "run/ietestform.do"
+size = 3322
+sha256 = "1e013424b5fdf528bebfdb3a77e4b9c8d7f59b4bc82140e1dbf143e83637ae1f"
+kind = "script"
+
+[[files]]
+path = "run/master.do"
+size = 2727
+sha256 = "0dc907b899d61705d1c8a853a660908355f1da5a28398cb200f39f122eaa68fd"
+kind = "script"
+
+[[files]]
+path = "run/output/iecodebook/append_incomplete_vars.xlsx"
+size = 11700
+sha256 = "273fee2401242b067d25306f1e3370b08b152a905dd544796bb221c9b1fff6f4"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto.dta"
+size = 12207
+sha256 = "f86ccbb5c2f77f63ac0ddaaff1e56bc3750224327ed4442b0df8190618340a32"
+kind = "dataset"
+
+[[files]]
+path = "run/output/iecodebook/auto.xlsx"
+size = 4669
+sha256 = "fc887a8fa270f52936ce107405e585a011cdb515da18ece34a91fcc460a0bc17"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto1.dta"
+size = 12207
+sha256 = "61a3f91cd2dc7cc2abea36fb768e74a8d94787c3e5d11a56f14bf91861b26ee7"
+kind = "dataset"
+
+[[files]]
+path = "run/output/iecodebook/auto3.dta"
+size = 12207
+sha256 = "61a3f91cd2dc7cc2abea36fb768e74a8d94787c3e5d11a56f14bf91861b26ee7"
+kind = "dataset"
+
+[[files]]
+path = "run/output/iecodebook/auto_addlabel.xlsx"
+size = 11288
+sha256 = "e6546c881067133e73731424f7785b6b712f0946d50d14f42d84be9c2f70847e"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto_data.dta"
+size = 12395
+sha256 = "eba89fb6fb6f3e46b0641e4071ee46b66100b3341ae3a03d78af2e912c7ba465"
+kind = "dataset"
+
+[[files]]
+path = "run/output/iecodebook/auto_dot.xlsx"
+size = 11068
+sha256 = "eb0ec168881ac8ffe46199f51a4911c356a4d245bb76aa6a0818ea33abc099a7"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto_drop.xlsx"
+size = 11012
+sha256 = "8ad9f62c7ecbaabd94e4ea28f7ce36fc2232d811e1fa6bf460fd6fa0b0410f4a"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto_droplabel.xlsx"
+size = 11205
+sha256 = "911201f79a72e749268f29aad181c2bb721ac335f180b66a7953dca907bae8af"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto_export-sig.txt"
+size = 553
+sha256 = "8dc619bef8172b6033012081ceea8ca13e00ba1c0571989f82711bc8c5452697"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto_export.dta"
+size = 12395
+sha256 = "d1a7d0d40c36d6fbb6fbb401b9318c06fd190a307c36585986e85e7db4b27246"
+kind = "dataset"
+
+[[files]]
+path = "run/output/iecodebook/auto_export.txt"
+size = 977
+sha256 = "076c632267fb795330acd1710cdc8b83255bf6a7af5fc13b6c560d5c932c305d"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto_export.xlsx"
+size = 3800
+sha256 = "ac559fcf1c36a0bf25f8eb3b84908d47ce5ec8872d2691ee08a63e0d00347561"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto_export_trim.dta"
+size = 5695
+sha256 = "37c08f555cb46a436c627d1a9dff77aee8f2e91288a8d079e5c2f99f1fea949a"
+kind = "dataset"
+
+[[files]]
+path = "run/output/iecodebook/auto_export_trim.xlsx"
+size = 3675
+sha256 = "689cdd76e7c4ffa0e61029b74d365e76124b668e4b93836616e8d3795e0074e0"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto_incomplete_vars.xlsx"
+size = 11060
+sha256 = "c3442a927dde618e4372c6a4ff6c401005774ae46a93398784bc6f9350153aee"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto_label_missing.xlsx"
+size = 11250
+sha256 = "d1e6c9a30c0511d725b6d780ac7fe3d359936e5dd0a101c81f6117b006d64ed9"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto_label_space.xlsx"
+size = 11256
+sha256 = "f391ff8d409607c6a95be7bfdc2f60ca3a1e9f5d2b69e5527ed622ad1a896d4a"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto_labelling.xlsx"
+size = 11248
+sha256 = "95d704b58f2439b29fa3b2669c78201bcb78170c5a061cbfede8a03db5be94d9"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto_missingvalues.xlsx"
+size = 11255
+sha256 = "0e737d012a7c085b73e8b1c81d041a6a393dd0dce94ddaa13ae1095b9c081955"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto_new.dta"
+size = 11837
+sha256 = "e775579da61a2b7463e398874bd5e99cca0722d157f84d04ac0f5f2109b2f6b8"
+kind = "dataset"
+
+[[files]]
+path = "run/output/iecodebook/auto_recode.xlsx"
+size = 11241
+sha256 = "66df67afafa83f162294a1b68143d774a0256c8b97570cabfc6ab53c1d5dd212"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/auto_renaming.xlsx"
+size = 11033
+sha256 = "89f78e1bf17f0dbf0c5431872435c2466d440da1a76f2dffbb21376c797168a7"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/harmonization.xlsx"
+size = 12448
+sha256 = "c31f405514d1205828440786666136e324741c3ef6cc186040ac61dd5f0249ac"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/harmonization_keep.xlsx"
+size = 13800
+sha256 = "1b0c8188f20d101b686ff11c59372ef1a1d46d3b6ba79966f56c121f1ac57270"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/harmonization_keep_report.xlsx"
+size = 3626
+sha256 = "1ef68672be6f571f7bab82dfc66a5f32ed6a5d242d3c1185ee951b7978db024a"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/harmonization_merge.xlsx"
+size = 15489
+sha256 = "0bf862ed27a942521036fd93c5c262d3d3e94c5d7afe170cc2cd3e83d7a84e45"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/harmonization_missing.xlsx"
+size = 13556
+sha256 = "a76f10211808e5ae86eddf8817c53d36ca814147b99221f7af6cc98be3172416"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/harmonization_report.xlsx"
+size = 3839
+sha256 = "7d57816ce8d1b07664c6aa5710fd72170fcfaa5d06f568ef12f5c810749aeaf4"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/iecodebook_trim1.do"
+size = 74
+sha256 = "c255c9510840aa026db16b177c6ffb73c72c045684a96f16506fc49e1e463475"
+kind = "script"
+
+[[files]]
+path = "run/output/iecodebook/iecodebook_trim2.do"
+size = 40
+sha256 = "ab582b89f2d2f19948f6fcc92b64864ebadc70a194f8c54b57c196506f65ed4a"
+kind = "script"
+
+[[files]]
+path = "run/output/iecodebook/template_apply1.xlsx"
+size = 5934
+sha256 = "219bc34cf3fd9274439c7b49670be571984d93b5b50115baa869739e32804aa0"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/template_apply2.xlsx"
+size = 5587
+sha256 = "75ee85cd5bcc40e3e38d6136644938892d8567f1375496273b92c110a0e20c87"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/template_apply3.xlsx"
+size = 5930
+sha256 = "acb52010d1b8258a7d557a2c734c21d7eb7a836c1bbe411c93d2be18d813ebf3"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/template_error.xlsx"
+size = 5942
+sha256 = "0f7918ed980d0285410116a3a319ad436eb36d77e43f437278a56fdf1eb996c6"
+kind = "file"
+
+[[files]]
+path = "run/output/iecodebook/template_survey.xlsx"
+size = 12448
+sha256 = "c31f405514d1205828440786666136e324741c3ef6cc186040ac61dd5f0249ac"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/hyphen-id.do"
+size = 429
+sha256 = "04273830660ac0fcdec4526bebd6795a20b1ad4f3e50614a318f7c1b271b1636"
+kind = "script"
+
+[[files]]
+path = "run/output/iecorrect/hyphen-id.xlsx"
+size = 7887
+sha256 = "2ec8fec6279649be197b15659a89866ba676d34a39f9f9bf3d09a45ade4ed76f"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-blankid-blankcurrent.xlsx"
+size = 9831
+sha256 = "fe0dec5631491d95158686bb80f54040fc9b7427fdb7e8a793c51b8f19710444"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-blankid.xlsx"
+size = 9832
+sha256 = "569a5f0210076081835ade9be411653c46e27e47c4a3822cbd4c9a5ad0d075fd"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-missingid.do"
+size = 607
+sha256 = "49d538bc47c069d25a59ae978f9ddf1f5f17b47aa54002ba6b28d9ea74028c65"
+kind = "script"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-missingid.xlsx"
+size = 8069
+sha256 = "8c2fc4266e32665fbec819eddf39ca56e79119a311b0a5fc0915b81038dae6d5"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-missvarname.xlsx"
+size = 9822
+sha256 = "752e40507f0eba47021f6538504f4da73aa8be20dc2e0af3c930241efd9b82ab"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-multiple-ids.do"
+size = 607
+sha256 = "49d538bc47c069d25a59ae978f9ddf1f5f17b47aa54002ba6b28d9ea74028c65"
+kind = "script"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-multiple-ids.xlsx"
+size = 8050
+sha256 = "45cdd0ccb3318ee7822389ab2fd517ce074d10f94b9db4b70233e30090941aff"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-no-corrections.xlsx"
+size = 7998
+sha256 = "93c16d731f495c956c36d3c97011c050447cdbf181fe4a515bc4117394c3468f"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-nobs.do"
+size = 431
+sha256 = "9907acb4cfb2ca84e1c556ae0667d04df39cb307f37a8164f7e774b9220f92d9"
+kind = "script"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-nobs.xlsx"
+size = 7940
+sha256 = "5c94c0d02df0e83fa509dede78d8ac90f4b4b3af6454393d253ff6a8d6ebf385"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-noid.xlsx"
+size = 14452
+sha256 = "6eb6e63b5c8f9d76c98cb8b85b13de485f0dac6d745563d6e8df56530428727c"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-noidnovalue.xlsx"
+size = 11211
+sha256 = "bab0d218717d8c3f252b17ff032a47d0ebc60b3bf8c9b7483647896f71bc9623"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-nonobs.xlsx"
+size = 10000
+sha256 = "745b6664a8ee1c3aa922bd9ef029073af9eade662a99ee7eb4d93fc99d19c377"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-numid.xlsx"
+size = 10035
+sha256 = "c1e58725c6006d71d0c7fa27f5fe0ec3fc22188e3f0db322ae701ebb93601c5a"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-numvarname.xlsx"
+size = 9838
+sha256 = "84cfc6c09d126e1b55badf4a0d5b2d2f3b6569444c7c6925ec9f84ca20e95e54"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-precision.do"
+size = 496
+sha256 = "16fb943eb5ec398f7e5d17a8d1ad8f49d8c1dca695a804e52714534c23641e30"
+kind = "script"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-precision.xlsx"
+size = 7630
+sha256 = "567ffb86da82006011d2b6cb7034f17174ac85dd278f0206f54699118e50f52f"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-simple-gen.xlsx"
+size = 14584
+sha256 = "6c1bb4f44ead325d027c46b3dff706d2c4e83dabd20771d56c8aab1ef5c44dc3"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-simple-num-id-drop.do"
+size = 384
+sha256 = "fbe4f0c0d90434525c60ae2de801c2a7b469b5ca58200becb8656e7b56a8263c"
+kind = "script"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-simple-num-id-numeric.do"
+size = 455
+sha256 = "01ae535f70cce2a862974b503bb2acc4b130a7bbb23e4e63f018b8e997287cf1"
+kind = "script"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-simple-num-id-other.do"
+size = 481
+sha256 = "4e37e9ed3ce55b84bca778c02775da1243be014b503ac8a9d67baa08571f5997"
+kind = "script"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-simple-num-id-string.do"
+size = 478
+sha256 = "c2708f50fddea9f922270f9a7d053efead956e4036092143f371094ef1234097"
+kind = "script"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-simple-num-id.do"
+size = 633
+sha256 = "ca1204d0a017eeb96539d8c705b5f8cd3a6602b0c704152a20f91742e0d2a9a3"
+kind = "script"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-simple-num-id.xlsx"
+size = 12833
+sha256 = "1820e16d9a3baa9e46611d5eb01db5a83c6d7eb32eee40e8a27e8b3388059ba9"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-simple-str-id.xlsx"
+size = 14735
+sha256 = "1105d707daf6c55b42f65579ac66f9cdb05e7b96d1931e125e17916890df05bb"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-stringid.xlsx"
+size = 10045
+sha256 = "edb50afc3b525f080009d82188de4336359ab535b7acbd00c761aab2c08d289b"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-template-multiple-ids.xlsx"
+size = 3907
+sha256 = "117db16575193d492b268d2b04b896f9861804aa3e03603a0d8ca9d908c96588"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-template-no-file-extension.xls"
+size = 41984
+sha256 = "112d8fdfc8ce24e432cdb1464893f51d52cc905d9a2176f07dc346bb77ba5a11"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-template-no-file-extension.xlsx"
+size = 3735
+sha256 = "05e12e3efd6885b581875104b8a978e9c37365ce56e2df79b1b826f83dfbf028"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-template-single-id.do"
+size = 342
+sha256 = "e8e4acf5df1c6c1643d337c848282c787f266972029059a70e7d77ffd0359064"
+kind = "script"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-template-single-id.xlsx"
+size = 3879
+sha256 = "e7a2a9a25b924a26fd1503dac8d339b8e171b6738c7908169225430e18c1cdd9"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-template.xlsx"
+size = 3878
+sha256 = "4d99b3d8e583ec5913a213436a7d2693dd0e5aa1f1c416876b2c8f0dffeffbd4"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-test-idcond.do"
+size = 509
+sha256 = "425acd702de9a214e8470806edb6a43e5a4f1c913f543af9c4be2688f1126cb5"
+kind = "script"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-test-idcond.xlsx"
+size = 9016
+sha256 = "ba768d6bad677ec9f16e05e86fa78a1d7c9f178e6723724ef9fdbf9bfea3fd9c"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-wildcard-strings.do"
+size = 449
+sha256 = "7a0daea3de2c5f91f66654c2a8059bf3aa4f97c81edc9903557c7e69e6b47b5b"
+kind = "script"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-wildcard-strings.xlsx"
+size = 7950
+sha256 = "b30dbb98f1e52987b15d3e44ea6f8612964b3e778741c86e036c19fe3e18a2a0"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-wrong-type.xlsx"
+size = 10066
+sha256 = "8b111e37bc137d671b37a708828d4288c80a056ccea421502337ac7ab216d49f"
+kind = "file"
+
+[[files]]
+path = "run/output/iecorrect/iecorrect-wrongvalue.xlsx"
+size = 9830
+sha256 = "71f392f1f7708aff3c90bcfe8dce328a05242b932c52590ccff48a0ad534e82e"
+kind = "file"
+
+[[files]]
+path = "run/output/ieduplicates/Daily/foo2_9Jan2023.xlsx"
+size = 2989
+sha256 = "c2487f9476793f0154e82ac7ff603429f7a66190cf5d15df721b7924571b2914"
+kind = "file"
+
+[[files]]
+path = "run/output/ieduplicates/Daily/foo_9Jan2023.xlsx"
+size = 3116
+sha256 = "eca1c2142bdebde039735415b6325c1d7a6ece449675492b0ab68de689c913f8"
+kind = "file"
+
+[[files]]
+path = "run/output/ieduplicates/Daily/iedupreport_9Jan2023.xlsx"
+size = 3116
+sha256 = "eca1c2142bdebde039735415b6325c1d7a6ece449675492b0ab68de689c913f8"
+kind = "file"
+
+[[files]]
+path = "run/output/ieduplicates/Daily/iedupreport_bar_9Jan2023.xlsx"
+size = 3116
+sha256 = "eca1c2142bdebde039735415b6325c1d7a6ece449675492b0ab68de689c913f8"
+kind = "file"
+
+[[files]]
+path = "run/output/ieduplicates/auto_data.dta"
+size = 11837
+sha256 = "d08a6116cd6b8d280444fcf890170a9016bde9c61c558374dba0c2fc86daba0e"
+kind = "dataset"
+
+[[files]]
+path = "run/output/ieduplicates/foo.xlsx"
+size = 3120
+sha256 = "b7c9b4441cbcac537bcc3fdd13b3939b2da0103ec98702e7e93e34aecb35d31b"
+kind = "file"
+
+[[files]]
+path = "run/output/ieduplicates/foo2.xlsx"
+size = 2987
+sha256 = "96f0d4f5c9cc61671ec5e13e84fe63f68432c794195db13c2d4655e5d0bd5c06"
+kind = "file"
+
+[[files]]
+path = "run/output/ieduplicates/iedupreport.xlsx"
+size = 3120
+sha256 = "b7c9b4441cbcac537bcc3fdd13b3939b2da0103ec98702e7e93e34aecb35d31b"
+kind = "file"
+
+[[files]]
+path = "run/output/ieduplicates/iedupreport_bar.xlsx"
+size = 3120
+sha256 = "b7c9b4441cbcac537bcc3fdd13b3939b2da0103ec98702e7e93e34aecb35d31b"
+kind = "file"
+
+[[files]]
+path = "src/ado_files/iecodebook.ado"
+size = 35501
+sha256 = "a84dd4a01a71dda1bb11b452fe06275be1f8ecf1a3e01699866cc51821cb3857"
+kind = "file"
+
+[[files]]
+path = "src/ado_files/iecompdup.ado"
+size = 9318
+sha256 = "21d0075fc3328823b13d9317f4970d639e9ac41761c2457d80ffa1706871b75c"
+kind = "file"
+
+[[files]]
+path = "src/ado_files/iecorrect.ado"
+size = 44826
+sha256 = "83ba97560faa97c3a78dc55ca75434ca352840106d9ea9e3d66d137c727cae9c"
+kind = "file"
+
+[[files]]
+path = "src/ado_files/ieduplicates.ado"
+size = 41507
+sha256 = "26144c7e58e4487e08cfc5e8ac55c498c528eeef1bcd44a267f67cd7cda3be95"
+kind = "file"
+
+[[files]]
+path = "src/ado_files/iefieldkit.ado"
+size = 1093
+sha256 = "725e024824269879198a46fd6f424473641d58fc67855778eb9034515a7cf518"
+kind = "file"
+
+[[files]]
+path = "src/ado_files/ietestform.ado"
+size = 66193
+sha256 = "adca3324c7b662e076784180ca2b721c49cc1cae675758e761676aefaf40fc18"
+kind = "file"
+
+[[files]]
+path = "src/help_files/iecodebook.sthlp"
+size = 17446
+sha256 = "16496cd8c04b3cfac49c96ee7fdb6e13c38e35d1cec3327be68e349e9adbb566"
+kind = "file"
+
+[[files]]
+path = "src/help_files/iecompdup.sthlp"
+size = 11555
+sha256 = "8efec0dba241b8a1ad56d5e4d525a40d117d7462205f9d9c47dffb852ea572f4"
+kind = "file"
+
+[[files]]
+path = "src/help_files/iecorrect.sthlp"
+size = 10341
+sha256 = "50213e08e3ae6ec4c8cd4438f5aa1b2f74de5724d02ffe893205fccb99c1e12e"
+kind = "file"
+
+[[files]]
+path = "src/help_files/ieduplicates.sthlp"
+size = 22563
+sha256 = "1a93badb52ddde961bc48888849044ae5ee612ca131a2509648f33351b2e0c02"
+kind = "file"
+
+[[files]]
+path = "src/help_files/iefieldkit.sthlp"
+size = 2560
+sha256 = "ff8e339c29938a4e6efa882756031188c1cbe06775fd82abb5307bdd529bb670"
+kind = "file"
+
+[[files]]
+path = "src/help_files/ietestform.sthlp"
+size = 5612
+sha256 = "fe4c722882a2725d85c97082aeedec8eba57232df7954e9ceb8f88feb28819bd"
+kind = "file"
+
+[[files]]
+path = "src/iefieldkit.pkg"
+size = 469
+sha256 = "5cb08d7b24c7e14614730b34812a3089482edda7b0d5801717867b8ccacb68e6"
+kind = "file"
+
+[[files]]
+path = "src/stata.toc"
+size = 112
+sha256 = "2a2e423adc98d20b8024f6743bc50685fb1adda4a5bf5b1d9c4fa81bb2f33203"
+kind = "file"
+
+[[datasets]]
+path = "run/auto_data.dta"
+sha256 = "4737a044fd3f663f85e2b0e357322bb224c60c89f1d2fc5ba8a7417e4a454e4d"
+size = 11837
+release = "118"
+observations = 74
+dataset_label = "1978 Automobile Data"
+
+[[datasets.variables]]
+name = "make"
+type = "str17"
+format = "%-17s"
+label = "Make and Model"
+
+[[datasets.variables]]
+name = "price"
+type = "int"
+format = "%8.0gc"
+label = "Price"
+
+[[datasets.variables]]
+name = "mpg"
+type = "byte"
+format = "%8.0g"
+label = "Mileage (mpg)"
+
+[[datasets.variables]]
+name = "rep78"
+type = "byte"
+format = "%8.0g"
+label = "Repair Record 1978"
+
+[[datasets.variables]]
+name = "headroom"
+type = "float"
+format = "%6.1f"
+label = "Headroom (in.)"
+
+[[datasets.variables]]
+name = "trunk"
+type = "byte"
+format = "%8.0g"
+label = "Trunk space (cu. ft.)"
+
+[[datasets.variables]]
+name = "weight"
+type = "int"
+format = "%8.0gc"
+label = "Weight (lbs.)"
+
+[[datasets.variables]]
+name = "length"
+type = "int"
+format = "%8.0g"
+label = "Length (in.)"
+
+[[datasets.variables]]
+name = "turn"
+type = "byte"
+format = "%8.0g"
+label = "Turn Circle (ft.) "
+
+[[datasets.variables]]
+name = "displacement"
+type = "int"
+format = "%8.0g"
+label = "Displacement (cu. in.)"
+
+[[datasets.variables]]
+name = "gear_ratio"
+type = "float"
+format = "%6.2f"
+label = "Gear Ratio"
+
+[[datasets.variables]]
+name = "foreign"
+type = "byte"
+format = "%8.0g"
+label = "Car type"
+value_label = "origin"
+
+[[datasets]]
+path = "run/output/iecodebook/auto.dta"
+sha256 = "f86ccbb5c2f77f63ac0ddaaff1e56bc3750224327ed4442b0df8190618340a32"
+size = 12207
+release = "118"
+observations = 74
+dataset_label = "1978 Automobile Data"
+
+[[datasets.variables]]
+name = "make"
+type = "str18"
+format = "%-18s"
+label = "Make and Model"
+
+[[datasets.variables]]
+name = "price"
+type = "int"
+format = "%8.0gc"
+label = "Price"
+
+[[datasets.variables]]
+name = "mpg"
+type = "int"
+format = "%8.0g"
+label = "Mileage (mpg)"
+
+[[datasets.variables]]
+name = "rep78"
+type = "int"
+format = "%8.0g"
+label = "Repair Record 1978"
+
+[[datasets.variables]]
+name = "headroom"
+type = "float"
+format = "%6.1f"
+label = "Headroom (in.)"
+
+[[datasets.variables]]
+name = "trunk"
+type = "int"
+format = "%8.0g"
+label = "Trunk space (cu. ft.)"
+
+[[datasets.variables]]
+name = "weight"
+type = "int"
+format = "%8.0gc"
+label = "Weight (lbs.)"
+
+[[datasets.variables]]
+name = "length"
+type = "int"
+format = "%8.0g"
+label = "Length (in.)"
+
+[[datasets.variables]]
+name = "turn"
+type = "int"
+format = "%8.0g"
+label = "Turn Circle (ft.) "
+
+[[datasets.variables]]
+name = "displacement"
+type = "int"
+format = "%8.0g"
+label = "Displacement (cu. in.)"
+
+[[datasets.variables]]
+name = "gear_ratio"
+type = "float"
+format = "%6.2f"
+label = "Gear Ratio"
+
+[[datasets.variables]]
+name = "foreign"
+type = "byte"
+format = "%8.0g"
+label = "Car type"
+value_label = "origin"
+
+[[datasets]]
+path = "run/output/iecodebook/auto1.dta"
+sha256 = "61a3f91cd2dc7cc2abea36fb768e74a8d94787c3e5d11a56f14bf91861b26ee7"
+size = 12207
+release = "118"
+observations = 74
+dataset_label = "1978 Automobile Data"
+
+[[datasets.variables]]
+name = "make"
+type = "str18"
+format = "%-18s"
+label = "Make and Model"
+
+[[datasets.variables]]
+name = "price"
+type = "int"
+format = "%8.0gc"
+label = "Price"
+
+[[datasets.variables]]
+name = "mpg"
+type = "int"
+format = "%8.0g"
+label = "Mileage (mpg)"
+
+[[datasets.variables]]
+name = "rep78"
+type = "int"
+format = "%8.0g"
+label = "Repair Record 1978"
+
+[[datasets.variables]]
+name = "headroom"
+type = "float"
+format = "%6.1f"
+label = "Headroom (in.)"
+
+[[datasets.variables]]
+name = "trunk"
+type = "int"
+format = "%8.0g"
+label = "Trunk space (cu. ft.)"
+
+[[datasets.variables]]
+name = "weight"
+type = "int"
+format = "%8.0gc"
+label = "Weight (lbs.)"
+
+[[datasets.variables]]
+name = "length"
+type = "int"
+format = "%8.0g"
+label = "Length (in.)"
+
+[[datasets.variables]]
+name = "turn"
+type = "int"
+format = "%8.0g"
+label = "Turn Circle (ft.) "
+
+[[datasets.variables]]
+name = "displacement"
+type = "int"
+format = "%8.0g"
+label = "Displacement (cu. in.)"
+
+[[datasets.variables]]
+name = "gear_ratio"
+type = "float"
+format = "%6.2f"
+label = "Gear Ratio"
+
+[[datasets.variables]]
+name = "foreign"
+type = "byte"
+format = "%8.0g"
+label = "Car type"
+value_label = "origin"
+
+[[datasets]]
+path = "run/output/iecodebook/auto3.dta"
+sha256 = "61a3f91cd2dc7cc2abea36fb768e74a8d94787c3e5d11a56f14bf91861b26ee7"
+size = 12207
+release = "118"
+observations = 74
+dataset_label = "1978 Automobile Data"
+
+[[datasets.variables]]
+name = "make"
+type = "str18"
+format = "%-18s"
+label = "Make and Model"
+
+[[datasets.variables]]
+name = "price"
+type = "int"
+format = "%8.0gc"
+label = "Price"
+
+[[datasets.variables]]
+name = "mpg"
+type = "int"
+format = "%8.0g"
+label = "Mileage (mpg)"
+
+[[datasets.variables]]
+name = "rep78"
+type = "int"
+format = "%8.0g"
+label = "Repair Record 1978"
+
+[[datasets.variables]]
+name = "headroom"
+type = "float"
+format = "%6.1f"
+label = "Headroom (in.)"
+
+[[datasets.variables]]
+name = "trunk"
+type = "int"
+format = "%8.0g"
+label = "Trunk space (cu. ft.)"
+
+[[datasets.variables]]
+name = "weight"
+type = "int"
+format = "%8.0gc"
+label = "Weight (lbs.)"
+
+[[datasets.variables]]
+name = "length"
+type = "int"
+format = "%8.0g"
+label = "Length (in.)"
+
+[[datasets.variables]]
+name = "turn"
+type = "int"
+format = "%8.0g"
+label = "Turn Circle (ft.) "
+
+[[datasets.variables]]
+name = "displacement"
+type = "int"
+format = "%8.0g"
+label = "Displacement (cu. in.)"
+
+[[datasets.variables]]
+name = "gear_ratio"
+type = "float"
+format = "%6.2f"
+label = "Gear Ratio"
+
+[[datasets.variables]]
+name = "foreign"
+type = "byte"
+format = "%8.0g"
+label = "Car type"
+value_label = "origin"
+
+[[datasets]]
+path = "run/output/iecodebook/auto_data.dta"
+sha256 = "eba89fb6fb6f3e46b0641e4071ee46b66100b3341ae3a03d78af2e912c7ba465"
+size = 12395
+release = "118"
+observations = 74
+dataset_label = "1978 automobile data"
+
+[[datasets.variables]]
+name = "make"
+type = "str17"
+format = "%-17s"
+label = "Make and model"
+
+[[datasets.variables]]
+name = "price"
+type = "int"
+format = "%8.0gc"
+label = "Price"
+
+[[datasets.variables]]
+name = "mpg"
+type = "byte"
+format = "%8.0g"
+label = "Mileage (mpg)"
+
+[[datasets.variables]]
+name = "rep78"
+type = "byte"
+format = "%8.0g"
+label = "Repair record 1978"
+
+[[datasets.variables]]
+name = "headroom"
+type = "float"
+format = "%6.1f"
+label = "Headroom (in.)"
+
+[[datasets.variables]]
+name = "trunk"
+type = "byte"
+format = "%8.0g"
+label = "Trunk space (cu. ft.)"
+
+[[datasets.variables]]
+name = "weight"
+type = "int"
+format = "%8.0gc"
+label = "Weight (lbs.)"
+
+[[datasets.variables]]
+name = "length"
+type = "int"
+format = "%8.0g"
+label = "Length (in.)"
+
+[[datasets.variables]]
+name = "turn"
+type = "byte"
+format = "%8.0g"
+label = "Turn circle (ft.)"
+
+[[datasets.variables]]
+name = "displacement"
+type = "int"
+format = "%8.0g"
+label = "Displacement (cu. in.)"
+
+[[datasets.variables]]
+name = "gear_ratio"
+type = "float"
+format = "%6.2f"
+label = "Gear ratio"
+
+[[datasets.variables]]
+name = "foreign"
+type = "byte"
+format = "%8.0g"
+label = "Car origin"
+value_label = "origin"
+
+[[datasets]]
+path = "run/output/iecodebook/auto_export.dta"
+sha256 = "d1a7d0d40c36d6fbb6fbb401b9318c06fd190a307c36585986e85e7db4b27246"
+size = 12395
+release = "118"
+observations = 74
+dataset_label = "1978 automobile data"
+
+[[datasets.variables]]
+name = "make"
+type = "str17"
+format = "%-17s"
+label = "Make and model"
+
+[[datasets.variables]]
+name = "price"
+type = "int"
+format = "%8.0gc"
+label = "Price"
+
+[[datasets.variables]]
+name = "mpg"
+type = "byte"
+format = "%8.0g"
+label = "Mileage (mpg)"
+
+[[datasets.variables]]
+name = "rep78"
+type = "byte"
+format = "%8.0g"
+label = "Repair record 1978"
+
+[[datasets.variables]]
+name = "headroom"
+type = "float"
+format = "%6.1f"
+label = "Headroom (in.)"
+
+[[datasets.variables]]
+name = "trunk"
+type = "byte"
+format = "%8.0g"
+label = "Trunk space (cu. ft.)"
+
+[[datasets.variables]]
+name = "weight"
+type = "int"
+format = "%8.0gc"
+label = "Weight (lbs.)"
+
+[[datasets.variables]]
+name = "length"
+type = "int"
+format = "%8.0g"
+label = "Length (in.)"
+
+[[datasets.variables]]
+name = "turn"
+type = "byte"
+format = "%8.0g"
+label = "Turn circle (ft.)"
+
+[[datasets.variables]]
+name = "displacement"
+type = "int"
+format = "%8.0g"
+label = "Displacement (cu. in.)"
+
+[[datasets.variables]]
+name = "gear_ratio"
+type = "float"
+format = "%6.2f"
+label = "Gear ratio"
+
+[[datasets.variables]]
+name = "foreign"
+type = "byte"
+format = "%8.0g"
+label = "Car origin"
+value_label = "origin"
+
+[[datasets]]
+path = "run/output/iecodebook/auto_export_trim.dta"
+sha256 = "37c08f555cb46a436c627d1a9dff77aee8f2e91288a8d079e5c2f99f1fea949a"
+size = 5695
+release = "118"
+observations = 74
+dataset_label = "1978 automobile data"
+
+[[datasets.variables]]
+name = "price"
+type = "int"
+format = "%8.0gc"
+label = "Price"
+
+[[datasets.variables]]
+name = "mpg"
+type = "byte"
+format = "%8.0g"
+label = "Mileage (mpg)"
+
+[[datasets.variables]]
+name = "weight"
+type = "int"
+format = "%8.0gc"
+label = "Weight (lbs.)"
+
+[[datasets.variables]]
+name = "length"
+type = "int"
+format = "%8.0g"
+label = "Length (in.)"
+
+[[datasets.variables]]
+name = "foreign"
+type = "byte"
+format = "%8.0g"
+label = "Car origin"
+value_label = "origin"
+
+[[datasets]]
+path = "run/output/iecodebook/auto_new.dta"
+sha256 = "e775579da61a2b7463e398874bd5e99cca0722d157f84d04ac0f5f2109b2f6b8"
+size = 11837
+release = "118"
+observations = 74
+dataset_label = "1978 Automobile Data"
+
+[[datasets.variables]]
+name = "make"
+type = "str17"
+format = "%-17s"
+label = "Make and Model"
+
+[[datasets.variables]]
+name = "price"
+type = "int"
+format = "%8.0gc"
+label = "Price"
+
+[[datasets.variables]]
+name = "mpg"
+type = "byte"
+format = "%8.0g"
+label = "Mileage (mpg)"
+
+[[datasets.variables]]
+name = "rep78"
+type = "byte"
+format = "%8.0g"
+label = "Repair Record 1978"
+
+[[datasets.variables]]
+name = "headroom"
+type = "float"
+format = "%6.1f"
+label = "Headroom (in.)"
+
+[[datasets.variables]]
+name = "trunk"
+type = "byte"
+format = "%8.0g"
+label = "Trunk space (cu. ft.)"
+
+[[datasets.variables]]
+name = "weight"
+type = "int"
+format = "%8.0gc"
+label = "Weight (lbs.)"
+
+[[datasets.variables]]
+name = "length"
+type = "int"
+format = "%8.0g"
+label = "Length (in.)"
+
+[[datasets.variables]]
+name = "turn"
+type = "byte"
+format = "%8.0g"
+label = "Turn Circle (ft.) "
+
+[[datasets.variables]]
+name = "displacement"
+type = "int"
+format = "%8.0g"
+label = "Displacement (cu. in.)"
+
+[[datasets.variables]]
+name = "gear_ratio"
+type = "float"
+format = "%6.2f"
+label = "Gear Ratio"
+
+[[datasets.variables]]
+name = "foreign"
+type = "byte"
+format = "%8.0g"
+label = "Car type"
+value_label = "origin"
+
+[[datasets]]
+path = "run/output/ieduplicates/auto_data.dta"
+sha256 = "d08a6116cd6b8d280444fcf890170a9016bde9c61c558374dba0c2fc86daba0e"
+size = 11837
+release = "118"
+observations = 74
+dataset_label = "1978 Automobile Data"
+
+[[datasets.variables]]
+name = "make"
+type = "str17"
+format = "%-17s"
+label = "Make and Model"
+
+[[datasets.variables]]
+name = "price"
+type = "int"
+format = "%8.0gc"
+label = "Price"
+
+[[datasets.variables]]
+name = "mpg"
+type = "byte"
+format = "%8.0g"
+label = "Mileage (mpg)"
+
+[[datasets.variables]]
+name = "rep78"
+type = "byte"
+format = "%8.0g"
+label = "Repair Record 1978"
+
+[[datasets.variables]]
+name = "headroom"
+type = "float"
+format = "%6.1f"
+label = "Headroom (in.)"
+
+[[datasets.variables]]
+name = "trunk"
+type = "byte"
+format = "%8.0g"
+label = "Trunk space (cu. ft.)"
+
+[[datasets.variables]]
+name = "weight"
+type = "int"
+format = "%8.0gc"
+label = "Weight (lbs.)"
+
+[[datasets.variables]]
+name = "length"
+type = "int"
+format = "%8.0g"
+label = "Length (in.)"
+
+[[datasets.variables]]
+name = "turn"
+type = "byte"
+format = "%8.0g"
+label = "Turn Circle (ft.) "
+
+[[datasets.variables]]
+name = "displacement"
+type = "int"
+format = "%8.0g"
+label = "Displacement (cu. in.)"
+
+[[datasets.variables]]
+name = "gear_ratio"
+type = "float"
+format = "%6.2f"
+label = "Gear Ratio"
+
+[[datasets.variables]]
+name = "foreign"
+type = "byte"
+format = "%8.0g"
+label = "Car type"
+value_label = "origin"
+
+[[scripts]]
+path = "admin/run/iecorrect_run.do"
+kind = "script"
+sha256 = "ba604ee9fa83ed57c36c25e0923bf80b40389eee9ac82b1417cd29397a6690bf"
+
+[[scripts]]
+path = "run/iecodebook.do"
+kind = "script"
+sha256 = "8fe0be202de89196d77110c6acdfbd47ceb3f0cd8cecb2a1ea30b1d792ff94bc"
+inputs = ["run/output/iecodebook/auto_export_trim.dta"]
+
+[[scripts]]
+path = "run/iecompdup.do"
+kind = "script"
+sha256 = "b609165e9aa881bcafa6e826d8a9dfa356699b27a9a4ff06aa9641757c18559d"
+
+[[scripts]]
+path = "run/iecorrect.do"
+kind = "script"
+sha256 = "393aae3fca7be4bd1e17fc49fbbb73daa7755fcc29b54b78c65311b689ad4776"
+
+[[scripts]]
+path = "run/ieduplicates.do"
+kind = "script"
+sha256 = "497eca61fbe81f392ad003ed7e7ea7be1cd7eab83f77896d55ac379dda9030e4"
+
+[[scripts]]
+path = "run/ietestform.do"
+kind = "script"
+sha256 = "1e013424b5fdf528bebfdb3a77e4b9c8d7f59b4bc82140e1dbf143e83637ae1f"
+
+[[scripts]]
+path = "run/master.do"
+kind = "script"
+sha256 = "0dc907b899d61705d1c8a853a660908355f1da5a28398cb200f39f122eaa68fd"
+
+[[scripts]]
+path = "run/output/iecodebook/iecodebook_trim1.do"
+kind = "script"
+sha256 = "c255c9510840aa026db16b177c6ffb73c72c045684a96f16506fc49e1e463475"
+
+[[scripts]]
+path = "run/output/iecodebook/iecodebook_trim2.do"
+kind = "script"
+sha256 = "ab582b89f2d2f19948f6fcc92b64864ebadc70a194f8c54b57c196506f65ed4a"
+
+[[scripts]]
+path = "run/output/iecorrect/hyphen-id.do"
+kind = "script"
+sha256 = "04273830660ac0fcdec4526bebd6795a20b1ad4f3e50614a318f7c1b271b1636"
+
+[[scripts]]
+path = "run/output/iecorrect/iecorrect-missingid.do"
+kind = "script"
+sha256 = "49d538bc47c069d25a59ae978f9ddf1f5f17b47aa54002ba6b28d9ea74028c65"
+
+[[scripts]]
+path = "run/output/iecorrect/iecorrect-multiple-ids.do"
+kind = "script"
+sha256 = "49d538bc47c069d25a59ae978f9ddf1f5f17b47aa54002ba6b28d9ea74028c65"
+
+[[scripts]]
+path = "run/output/iecorrect/iecorrect-nobs.do"
+kind = "script"
+sha256 = "9907acb4cfb2ca84e1c556ae0667d04df39cb307f37a8164f7e774b9220f92d9"
+
+[[scripts]]
+path = "run/output/iecorrect/iecorrect-precision.do"
+kind = "script"
+sha256 = "16fb943eb5ec398f7e5d17a8d1ad8f49d8c1dca695a804e52714534c23641e30"
+
+[[scripts]]
+path = "run/output/iecorrect/iecorrect-simple-num-id-drop.do"
+kind = "script"
+sha256 = "fbe4f0c0d90434525c60ae2de801c2a7b469b5ca58200becb8656e7b56a8263c"
+
+[[scripts]]
+path = "run/output/iecorrect/iecorrect-simple-num-id-numeric.do"
+kind = "script"
+sha256 = "01ae535f70cce2a862974b503bb2acc4b130a7bbb23e4e63f018b8e997287cf1"
+
+[[scripts]]
+path = "run/output/iecorrect/iecorrect-simple-num-id-other.do"
+kind = "script"
+sha256 = "4e37e9ed3ce55b84bca778c02775da1243be014b503ac8a9d67baa08571f5997"
+
+[[scripts]]
+path = "run/output/iecorrect/iecorrect-simple-num-id-string.do"
+kind = "script"
+sha256 = "c2708f50fddea9f922270f9a7d053efead956e4036092143f371094ef1234097"
+
+[[scripts]]
+path = "run/output/iecorrect/iecorrect-simple-num-id.do"
+kind = "script"
+sha256 = "ca1204d0a017eeb96539d8c705b5f8cd3a6602b0c704152a20f91742e0d2a9a3"
+
+[[scripts]]
+path = "run/output/iecorrect/iecorrect-template-single-id.do"
+kind = "script"
+sha256 = "e8e4acf5df1c6c1643d337c848282c787f266972029059a70e7d77ffd0359064"
+
+[[scripts]]
+path = "run/output/iecorrect/iecorrect-test-idcond.do"
+kind = "script"
+sha256 = "425acd702de9a214e8470806edb6a43e5a4f1c913f543af9c4be2688f1126cb5"
+
+[[scripts]]
+path = "run/output/iecorrect/iecorrect-wildcard-strings.do"
+kind = "script"
+sha256 = "7a0daea3de2c5f91f66654c2a8059bf3aa4f97c81edc9903557c7e69e6b47b5b"

@@ -1,0 +1,61 @@
+datasets = []
+scripts = []
+
+[project]
+id = "mittag-leffler-droodman"
+source = "github"
+repository = "https://github.com/droodman/Mittag-Leffler-for-Stata"
+commit = "a07ecd739f579755fd35f3a4de52a1dc32934c71"
+license = "GPL-3.0"
+
+[summary]
+file_count = 7
+total_bytes = 53169
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 395
+sha256 = "4d10548de129c43a108effde96cc5c721c849a886e1be4e8deaf973d4b89c291"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35129
+sha256 = "605e9047a563c5c8396ffb18232aa4304ec56586aee537c45064c6fb425e44ad"
+kind = "file"
+
+[[files]]
+path = "MittagLeffler.mata"
+size = 14349
+sha256 = "ff4b6b6e2b4a96f9cf9084cc3bc4b5f34357651f4dc260dc1cdf4a37d1537e43"
+kind = "file"
+
+[[files]]
+path = "MittagLeffler.pkg"
+size = 1644
+sha256 = "b831b729c8ee248bfebf384cfbac6e12349a9a8afd528daf23f9f0b3171c9e94"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1414
+sha256 = "1a5dea1126c954b423a70ba02c735a2c1ba8ba08a3a9880f108f02931972f6fa"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 172
+sha256 = "1eb5d4bac481c0ab2f2120932aaf7e3e6dbf45070d0a307b7c4df03afd9c44c0"
+kind = "file"

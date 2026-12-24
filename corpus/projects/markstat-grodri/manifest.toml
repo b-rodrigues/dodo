@@ -1,0 +1,1928 @@
+datasets = []
+
+[project]
+id = "markstat-grodri"
+source = "github"
+repository = "https://github.com/grodri/markstat"
+commit = "3ed5c4c4121e2b6b43764afccd743f9a18fd5c5f"
+license = "MIT"
+
+[summary]
+file_count = 309
+total_bytes = 8107855
+do_files = 10
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 10
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 307
+sha256 = "d681b13e89b41866a9ec28a7a3925041cb4d76166f0b30a70573adb237ae06be"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1075
+sha256 = "ea8838b13c2054f6a02dd2dc345a68237ce54b85fbc5f5609237a4ea4896331b"
+kind = "file"
+
+[[files]]
+path = "docs/Rplots.pdf"
+size = 9038
+sha256 = "20964183e786fe72979d1e0f61d984c01706e51ff23acda1b9ac1312c17977bc"
+kind = "file"
+
+[[files]]
+path = "docs/_data/sections.yml"
+size = 145
+sha256 = "345579377f594c3ffec49635e2249e34a5f1dd3734821e70793de0f91babe681"
+kind = "file"
+
+[[files]]
+path = "docs/_gpnupt.ado"
+size = 469
+sha256 = "ef6bdd4a7bb326528369a587db69a9c9f21ba42e386b0c0ba41b73a6c2f953cf"
+kind = "file"
+
+[[files]]
+path = "docs/_layouts/alt.html"
+size = 2566
+sha256 = "371e5291f25e096b799de315fa0704614354de6959604e0f6808f73cf8b9a9c9"
+kind = "file"
+
+[[files]]
+path = "docs/_layouts/default.html"
+size = 3313
+sha256 = "1f726824dd1398939c38676db42faf3f8ba981a0b72b1d0390b74b616c6b24f0"
+kind = "file"
+
+[[files]]
+path = "docs/_site/Rplots.pdf"
+size = 9038
+sha256 = "20964183e786fe72979d1e0f61d984c01706e51ff23acda1b9ac1312c17977bc"
+kind = "file"
+
+[[files]]
+path = "docs/_site/auto-snip.png"
+size = 35153
+sha256 = "c59c45953391e549706a25af1ba06c63534f93c2d545629fef194b2540e5c199"
+kind = "file"
+
+[[files]]
+path = "docs/_site/auto.docx"
+size = 38916
+sha256 = "f9a046e1055bfab1efaa0b67e7c7c3051c6fdc90ee3266e589f875b26f4213f5"
+kind = "file"
+
+[[files]]
+path = "docs/_site/auto.html"
+size = 8237
+sha256 = "afd16acd9258df03b074872931d40f2d7e1587b5bf9f5adbb7334165c9912ca6"
+kind = "file"
+
+[[files]]
+path = "docs/_site/auto.pdf"
+size = 161316
+sha256 = "05b1a419a63505442c5693017efedac3abb49826918573d1480a8f808f0fefe5"
+kind = "file"
+
+[[files]]
+path = "docs/_site/auto.png"
+size = 20953
+sha256 = "6651297a6758107b16a571aa90d4c2a0f129d2c9a54c30e0405bf32d109f6efe"
+kind = "file"
+
+[[files]]
+path = "docs/_site/auto.stmd"
+size = 1119
+sha256 = "0a5f1eba25b5f105bfd427fa97cb2a95f937764f1f8a2cf577304d26191eb3ac"
+kind = "file"
+
+[[files]]
+path = "docs/_site/auto2.html"
+size = 36185
+sha256 = "97f7e02805c47d0a72ce6a27c4430463f88417c5a86db866e3e73fa051f389c4"
+kind = "file"
+
+[[files]]
+path = "docs/_site/auto2.stmd"
+size = 1119
+sha256 = "0a5f1eba25b5f105bfd427fa97cb2a95f937764f1f8a2cf577304d26191eb3ac"
+kind = "file"
+
+[[files]]
+path = "docs/_site/beamer-snip.png"
+size = 11215
+sha256 = "7db7912b2df765a1f7c2140417584bb344ef3cfe98d658e078578eaeee1aa8bb"
+kind = "file"
+
+[[files]]
+path = "docs/_site/beamer.pdf"
+size = 146786
+sha256 = "688d46f602a86f1a164b4fc05205bc569af0b4ebb90dbfb7f885c296eac7bd23"
+kind = "file"
+
+[[files]]
+path = "docs/_site/bugs.html"
+size = 4287
+sha256 = "05c44715650540d2fc8d5b782ef3010f5b029e67604e426931271060003547a8"
+kind = "file"
+
+[[files]]
+path = "docs/_site/bundledImages.html"
+size = 4714
+sha256 = "a72d29c7df99aec05d0f6f7dc5f7c53f799b06fa7c2c37e47b1915edd7594cdc"
+kind = "file"
+
+[[files]]
+path = "docs/_site/citations.html"
+size = 8277
+sha256 = "349e43256287cc51ea2fc5f133ed69195e93af609f65642dca849b082a4de79d"
+kind = "file"
+
+[[files]]
+path = "docs/_site/cite.bib"
+size = 907
+sha256 = "bc2acaccf7d9a1ab6be8cbbfb3150f48fb2fbd2968a260d3bfa72fa909986008"
+kind = "file"
+
+[[files]]
+path = "docs/_site/cite.html"
+size = 7322
+sha256 = "93166851d81420f2553757327060ff7bbd56cc27808112b63581a139c022a9df"
+kind = "file"
+
+[[files]]
+path = "docs/_site/cite.stmd"
+size = 309
+sha256 = "f4ea087dc2cb4140fab2c8b00d1a027686dd08dd323f66c0956b678176ec26f1"
+kind = "file"
+
+[[files]]
+path = "docs/_site/cite2.html"
+size = 7416
+sha256 = "3079adc03fc006d75ade66eb0bae1d6b7288626da2f262dfad47b572b9e80b1d"
+kind = "file"
+
+[[files]]
+path = "docs/_site/coefplot1.png"
+size = 9570
+sha256 = "218fed028d3ff0101d3a9f6d06ce995c97d96bc43c6352cb482e94d6e553a34e"
+kind = "file"
+
+[[files]]
+path = "docs/_site/coefplot2.png"
+size = 36009
+sha256 = "8e8c684f6df8f420e62c5e9488eaa4a3f5719dee6aaec3b8450c5ea3627f6e41"
+kind = "file"
+
+[[files]]
+path = "docs/_site/coefplot3.png"
+size = 34181
+sha256 = "a371c9b43d798d8f6d7b3acc86e80458fb5a9617a3f0800bb6c4f5836f98699c"
+kind = "file"
+
+[[files]]
+path = "docs/_site/collectionTables.html"
+size = 10687
+sha256 = "9fffd2bea0e427cf6403459612fb01eb4ba005add5cdb4b9a4302805c449f9ac"
+kind = "file"
+
+[[files]]
+path = "docs/_site/cox.html"
+size = 34840
+sha256 = "767b2e9988646ae5599a56470e86520d2d8c2a6fbef6bab4c4684132f6797537"
+kind = "file"
+
+[[files]]
+path = "docs/_site/cox.stmd"
+size = 13291
+sha256 = "aac423da004baeb88cad419c0a1bb8147223475070af94b41040f2888e84e6f3"
+kind = "file"
+
+[[files]]
+path = "docs/_site/coxkm.png"
+size = 15127
+sha256 = "b05a04c280117898c3f3e6cf9637bbd50130c44e55767cc30850ee682d4a025f"
+kind = "file"
+
+[[files]]
+path = "docs/_site/coxkmr.png"
+size = 4144
+sha256 = "87df27a0d9b063dc041f270b6186a60c378b6839673218292ab8b785d5de6c38"
+kind = "file"
+
+[[files]]
+path = "docs/_site/coxphplot.png"
+size = 18109
+sha256 = "214ec2147be3af719674133a8bdd18cb103c35b880ded91efb8d6361bfedae51"
+kind = "file"
+
+[[files]]
+path = "docs/_site/coxphplotr.png"
+size = 4842
+sha256 = "13b7e11705331492f741cb156a5126aff38825ae0a0dc97046e0fc9c61042807"
+kind = "file"
+
+[[files]]
+path = "docs/_site/coxsurv.png"
+size = 14554
+sha256 = "56a592d30db3f32abbe411700a7d46adff2c629cdfead15b855296c46261616b"
+kind = "file"
+
+[[files]]
+path = "docs/_site/crossref.html"
+size = 4936
+sha256 = "85ed226e8a136187eb7a784bf364814ea4582856f555ea5dfb565df5226a2d16"
+kind = "file"
+
+[[files]]
+path = "docs/_site/crossrefs.pdf"
+size = 175900
+sha256 = "08834e941ae4524332c5c5c0fc9b8b3fa5839d4b79eab622d0efe826a8726d1e"
+kind = "file"
+
+[[files]]
+path = "docs/_site/crossrefs.stmd"
+size = 3176
+sha256 = "71e29ee8edc5a6594ce0d79a6b089ff4c645d1d26a05cf4f29e9c9cd533d5d92"
+kind = "file"
+
+[[files]]
+path = "docs/_site/debug.html"
+size = 3363
+sha256 = "a7451471875455d05005d1116e59fe27c6a549557733bea97f17f33f147c1acd"
+kind = "file"
+
+[[files]]
+path = "docs/_site/deck.stmd"
+size = 1532
+sha256 = "823c6774c46b64c2c0025219948e640d102a60f10fc619abc1b273a3c21e6daf"
+kind = "file"
+
+[[files]]
+path = "docs/_site/deck2.html"
+size = 112328
+sha256 = "7940a5ef52870b7b0643433e02c67e66d22410507d5e6bb29e40efcb171a1427"
+kind = "file"
+
+[[files]]
+path = "docs/_site/deck2.pdf"
+size = 175909
+sha256 = "443e6d2073a10b81911df044b70f907fc1ba357420a5aa2f1a504c23499ca3f1"
+kind = "file"
+
+[[files]]
+path = "docs/_site/deck2.stmd"
+size = 1701
+sha256 = "70023781ae195ab2b29371cb1546055c2e092b67439948854598eb4b995e72bc"
+kind = "file"
+
+[[files]]
+path = "docs/_site/documentation.html"
+size = 30670
+sha256 = "b75b8dc0900dd048381d149ca09ede5a231be956edf20931be8fde89f2f7c5ff"
+kind = "file"
+
+[[files]]
+path = "docs/_site/docx-snip.png"
+size = 76949
+sha256 = "a3333a257597f3e2b38dbd51a16a88bf5ca55a221ed80d52358b1a24b1e983a1"
+kind = "file"
+
+[[files]]
+path = "docs/_site/docx.html"
+size = 10927
+sha256 = "75bf012d03cfa60e7ac8dde7245dc890f6ec6b48819132c124eed6c0f98e6dad"
+kind = "file"
+
+[[files]]
+path = "docs/_site/dynatab.html"
+size = 6145
+sha256 = "95f0b24c6d73342390b5814766bf1a0d5f43b3ea7c1d7d6262dbffe40ad1e537"
+kind = "file"
+
+[[files]]
+path = "docs/_site/dynatab.stmd"
+size = 893
+sha256 = "3504e01ae6a818a834ac9241634124b092e78de3011164ae104687ee5a334d35"
+kind = "file"
+
+[[files]]
+path = "docs/_site/dyndoc.do"
+size = 871
+sha256 = "a3f2c4633b03f7e9a8a3d65976d9bb96daaef15fe5b0afa80aa48588a74b5745"
+kind = "script"
+
+[[files]]
+path = "docs/_site/dyndoc.html"
+size = 6640
+sha256 = "66ff693f2e05547f0957fd3eda3d1e71a9d2a720e184e093aef63e2e71621214"
+kind = "file"
+
+[[files]]
+path = "docs/_site/dyndoc1.do"
+size = 871
+sha256 = "a3f2c4633b03f7e9a8a3d65976d9bb96daaef15fe5b0afa80aa48588a74b5745"
+kind = "script"
+
+[[files]]
+path = "docs/_site/dyndoc1.html"
+size = 1885
+sha256 = "4cdd14af6eb2a15db8d5a99acccaa87c22d9886af5922548cfdd90075a4b9480"
+kind = "file"
+
+[[files]]
+path = "docs/_site/dyndoc2.html"
+size = 4635
+sha256 = "f1939d4c5a1d4e8aa864437e43ad6166e091ab4d39b5a5fb419d487209bc4d68"
+kind = "file"
+
+[[files]]
+path = "docs/_site/dyndoc2.stmd"
+size = 743
+sha256 = "683f3162ad86b1a397b7ba677c02b2b430788513d4e25354500c986c8905e8f0"
+kind = "file"
+
+[[files]]
+path = "docs/_site/economist.png"
+size = 42118
+sha256 = "9b27e550902ca83ec76803f5f827aecda979bc57120897f3486d136059d4c91d"
+kind = "file"
+
+[[files]]
+path = "docs/_site/estimates.html"
+size = 5898
+sha256 = "1f5fca5496069fc58875bb2b52df0624f9f7b284323040ba36323e2eb28de8cd"
+kind = "file"
+
+[[files]]
+path = "docs/_site/esttab.html"
+size = 6721
+sha256 = "2490064aff798c2f0416b78145559f1f59194073533d216bebaff9dc699dcaa4"
+kind = "file"
+
+[[files]]
+path = "docs/_site/esttab.stmd"
+size = 659
+sha256 = "c02028a72bb3e942f895ca313ae25f7d105bfae399d76dcceeeae805efab7cac"
+kind = "file"
+
+[[files]]
+path = "docs/_site/examples.html"
+size = 8144
+sha256 = "78e10be117ef3b8f4ca79c9fabb078d158a47f966552eb026b13be217909584d"
+kind = "file"
+
+[[files]]
+path = "docs/_site/fuel.pdf"
+size = 137035
+sha256 = "e74c4ce29e3c867b22ca749f6ac2681be9424c7e7f2e4fc5105734a3623a4f93"
+kind = "file"
+
+[[files]]
+path = "docs/_site/fuel.stmd"
+size = 883
+sha256 = "7a43cb7fcb729a0908bdd0f27068926c924295805ccc4e2198909ad87db9aed9"
+kind = "file"
+
+[[files]]
+path = "docs/_site/fuelg-docx.png"
+size = 40489
+sha256 = "86554060e7acdd097e28d2fe6d731a8dd144596e72fb8b23c886492c4e9e47f7"
+kind = "file"
+
+[[files]]
+path = "docs/_site/fuelg-pdf.png"
+size = 37998
+sha256 = "5b524e4b196f00a146318313765ca8be475464300573ca17bacd3ec62d27df61"
+kind = "file"
+
+[[files]]
+path = "docs/_site/gettingStarted.html"
+size = 8343
+sha256 = "a05ff237d91fe51e18c1d554915d5a6af6f029c20067010179ebbba8ddfd0e7b"
+kind = "file"
+
+[[files]]
+path = "docs/_site/gpnupt.html"
+size = 4746
+sha256 = "2f54b584d6611c775296be319b72ea7a0dd41f41e2bb5a5bd56036763557a6eb"
+kind = "file"
+
+[[files]]
+path = "docs/_site/headroom.min.js"
+size = 4569
+sha256 = "228f6ed3762377fd6238c8c25d5e295088fdc3fe01a26b1b9d5ecb4ab31bc33c"
+kind = "file"
+
+[[files]]
+path = "docs/_site/iframe.js"
+size = 314
+sha256 = "19e832e059ff6a8e88058f1bb600b069ba880f92078ee74f346470710822cddf"
+kind = "file"
+
+[[files]]
+path = "docs/_site/index.html"
+size = 5336
+sha256 = "12dcd4a046fd8fb9cae13ea9f040c25d59c536026356b8fb9dd340a65b5dc15c"
+kind = "file"
+
+[[files]]
+path = "docs/_site/index.old.html"
+size = 7984
+sha256 = "96406ad2918673a7d8dc8d2610b11dfc90b488a2f0c53fd21725a10de44c038f"
+kind = "file"
+
+[[files]]
+path = "docs/_site/madrid-snip.png"
+size = 15875
+sha256 = "c705c606cd9d686c804103e6aa60c3d085d7eba417a3c7fe0902f52f6f2b1cc3"
+kind = "file"
+
+[[files]]
+path = "docs/_site/madrid.pdf"
+size = 164410
+sha256 = "c4d3ad4eec04b16a6cb6403dedf6c5239c0a886195e09a208cb56be2d9a7c225"
+kind = "file"
+
+[[files]]
+path = "docs/_site/markstat.htm"
+size = 51342
+sha256 = "2e83048d88d9313ded88ce9aac066129fd3c7b371cdb566ae385bb7341a9f5fa"
+kind = "file"
+
+[[files]]
+path = "docs/_site/markstat.html"
+size = 6701
+sha256 = "e6528b7357dec89e4677a4cbe9b44484cc94cf36be06e8ad4972db70b0732f5d"
+kind = "file"
+
+[[files]]
+path = "docs/_site/markstat.pdf"
+size = 413235
+sha256 = "48e65d6a2f4b94ce02cb84edb793db3620d87ef3c68840305e33683d627d25cb"
+kind = "file"
+
+[[files]]
+path = "docs/_site/markstat.png"
+size = 1384
+sha256 = "859157721f79a99d9b7710f3a87621fbb06fbb3efc7aa7ea320743e3c0fb3d06"
+kind = "file"
+
+[[files]]
+path = "docs/_site/markstat2docs.png"
+size = 193677
+sha256 = "33dfceb296e881ebd8f3fdb8cfc91896d11ebc34e811c9e81ac659f74bec0dc5"
+kind = "file"
+
+[[files]]
+path = "docs/_site/markstat2slides.png"
+size = 153193
+sha256 = "afdedc40efc95d6f821c9305d3425ba8bb10327d72d1110fa8b427426e62f2ef"
+kind = "file"
+
+[[files]]
+path = "docs/_site/mata.html"
+size = 8203
+sha256 = "9cd4abf9163c9161b05a87a3e4dd46310a0383f20f686bfe515ef8c5bcbac25b"
+kind = "file"
+
+[[files]]
+path = "docs/_site/mata.md"
+size = 2992
+sha256 = "d81eed6d790bda876952b2c0d6bbfd1e69408cb9e20f8955081745a7197c80dd"
+kind = "file"
+
+[[files]]
+path = "docs/_site/mata.pdf"
+size = 162223
+sha256 = "13a35584d2cf548a75e6b8df5dc03ce032d8a5fabb45e450bf54d32eb0b29b78"
+kind = "file"
+
+[[files]]
+path = "docs/_site/mata.stmd"
+size = 1345
+sha256 = "6c2c86b7c512b5a2d9e7774267e83967fdfaefa3869fa7751201a47d712d2f61"
+kind = "file"
+
+[[files]]
+path = "docs/_site/mataMatters.html"
+size = 7036
+sha256 = "9df267cce00a5e9a825da7301ca1495ac426d221efa823fce4d8f52a1a0ba3cb"
+kind = "file"
+
+[[files]]
+path = "docs/_site/meta.html"
+size = 5437
+sha256 = "d5e926bb12c29b94361dee555903a0dd8c91a949aead0a12901fa57723eaa29f"
+kind = "file"
+
+[[files]]
+path = "docs/_site/meta.stmd"
+size = 86
+sha256 = "0036b153a0d0cb16f9b535058106b074ab53341573043b99d4e2d97e6d8e503d"
+kind = "file"
+
+[[files]]
+path = "docs/_site/metadata.html"
+size = 5803
+sha256 = "78c24c7dcc0526a18f58294475eecb1328ea8f8eb5f29d9beb200a0c9d063d09"
+kind = "file"
+
+[[files]]
+path = "docs/_site/mkdocx.stmd"
+size = 830
+sha256 = "67466d8a7def963a4a4a55bb58b6928be092807184e4dbd3891b456c9c893472"
+kind = "file"
+
+[[files]]
+path = "docs/_site/mkpdf.pdf"
+size = 151159
+sha256 = "e52bc4d42c70aae2c9769c6d9c2be172f5ad028fe9a341955854306eb37ee96f"
+kind = "file"
+
+[[files]]
+path = "docs/_site/mkpdf.stmd"
+size = 772
+sha256 = "532f0b64b3b725ba0f38df05ccf32dd52965dd589f7ec2c63dce66218d729c9e"
+kind = "file"
+
+[[files]]
+path = "docs/_site/mkpdf2.stmd"
+size = 811
+sha256 = "db81b3e1375d10df092858e0d03f06e7b4b7f6ab36ea898d8f1284e964c4c7b0"
+kind = "file"
+
+[[files]]
+path = "docs/_site/native.html"
+size = 5509
+sha256 = "2a4845b41dfbd58650363d910668efe8bcab719b962ae135a1549be0caf7403d"
+kind = "file"
+
+[[files]]
+path = "docs/_site/nav.html"
+size = 5398
+sha256 = "c498c95725a45009d031b77c978259a02bbeec9068a8d66f6da005e955b48568"
+kind = "file"
+
+[[files]]
+path = "docs/_site/phplot.png"
+size = 15634
+sha256 = "db329b529195277a0cd277fef7514816d490e7e5323ff18577055c2d6d97d87e"
+kind = "file"
+
+[[files]]
+path = "docs/_site/phplotr.png"
+size = 3763
+sha256 = "7a33a916f5a12389ff5082ffd7a2279df1299c7b5f33ddf05ae7f36af5583300"
+kind = "file"
+
+[[files]]
+path = "docs/_site/presentations.html"
+size = 9061
+sha256 = "6a56cde94c260428338996bcdb9ee0f3147109213632c73fdf8cab0cf8f055cb"
+kind = "file"
+
+[[files]]
+path = "docs/_site/prototype.html"
+size = 3150
+sha256 = "8fc4317dd5e134bb9064a07a3695c5fe7cfdff0bb4ba6c9e02511fc6bc593164"
+kind = "file"
+
+[[files]]
+path = "docs/_site/putdocx-snip.png"
+size = 48891
+sha256 = "d459565f566f88ef35def0939b5420cfc0676a732c54ec255ab61f501e20e504"
+kind = "file"
+
+[[files]]
+path = "docs/_site/putdocx.html"
+size = 7411
+sha256 = "2a7547abc9d9543b2ad39c3b1750a22ba19b688d993bb699ba288f73e54037ea"
+kind = "file"
+
+[[files]]
+path = "docs/_site/putpdf-snip.png"
+size = 35396
+sha256 = "b83cd53a0d6407d62ec9c1eb2b074c941792a66262d3a9ff57c362e4caeafb2c"
+kind = "file"
+
+[[files]]
+path = "docs/_site/putpdf.html"
+size = 7379
+sha256 = "f05194f5f51c3d232aebc086079ce635f9052ab292d4208d18ab4ad8c9d6af09"
+kind = "file"
+
+[[files]]
+path = "docs/_site/qsr.html"
+size = 7061
+sha256 = "32607092d8f9bedc1f7c584d3002d99da268f94d5f579bf07a13af4ee5ebd4ff"
+kind = "file"
+
+[[files]]
+path = "docs/_site/qsr.stmd"
+size = 1153
+sha256 = "921e8e7fe08652665ec317ab1b3598ed83a7f7f6d75d76aa69285cb38c7d9342"
+kind = "file"
+
+[[files]]
+path = "docs/_site/quantiles.html"
+size = 7640
+sha256 = "69ff40ba9db9e74931cfc82f95901bc087a126825b3c1d960c3fb79dbed68e68"
+kind = "file"
+
+[[files]]
+path = "docs/_site/s5-snip.png"
+size = 24719
+sha256 = "1fb5cea1973736ea6e9827f5cd6a4b25f9ec3c4de906befa70ed9b95e15fcdba"
+kind = "file"
+
+[[files]]
+path = "docs/_site/s5.html"
+size = 95991
+sha256 = "d4e5cb3c398d501fed84a3aeb608142c721d743f8e400ec8f046e77830639440"
+kind = "file"
+
+[[files]]
+path = "docs/_site/samplereport-docx.do"
+size = 1258
+sha256 = "e34eabf110a650a8d6797d7601a65e030728bdca2bba9b08dbe98d200b981d02"
+kind = "script"
+
+[[files]]
+path = "docs/_site/samplereport-pdf.do"
+size = 1243
+sha256 = "8a0573410094a67a8a7dd1f16209b748fb417cdb487891a7c1bf66653878918c"
+kind = "script"
+
+[[files]]
+path = "docs/_site/samplereport.do"
+size = 1270
+sha256 = "a8584be6f711744b1033a2e76d654f41ed84b384791b7f99b48fde6b92c8f00d"
+kind = "script"
+
+[[files]]
+path = "docs/_site/santiago-snip.png"
+size = 17908
+sha256 = "d4a1f4d2e461300cb59caa15779057bfc072d3ff64db000e71142bded171db7b"
+kind = "file"
+
+[[files]]
+path = "docs/_site/santiago.html"
+size = 81981
+sha256 = "2c4109ae0ccca56e568aa27f10811a2fcd32c5ce58523176a66218f25c17ef8a"
+kind = "file"
+
+[[files]]
+path = "docs/_site/simpleScript.html"
+size = 5662
+sha256 = "de8e4df9ffd845219a88534fbf81045b1ff52fbbe44f0fb1f611821841845e1d"
+kind = "file"
+
+[[files]]
+path = "docs/_site/stata-r-tabs.html"
+size = 9831
+sha256 = "e49e60918d84dffae581219540e4572119dccdceb8ffeb497f1a6fbc0b79cf47"
+kind = "file"
+
+[[files]]
+path = "docs/_site/stata15.html"
+size = 16875
+sha256 = "3edc8daba9e22e514083ab1002ce2141cee0bfa51035bcd0adb1654e683d30b8"
+kind = "file"
+
+[[files]]
+path = "docs/_site/stataTutorial.bib"
+size = 1995
+sha256 = "4698649b3575ea1785cef2254a6563348110caeb2cb18582813acb49103f957e"
+kind = "file"
+
+[[files]]
+path = "docs/_site/stataTutorial.stmd"
+size = 113395
+sha256 = "e5aec3f8c2415e7326f0d63606b2a0232e3966b45f818f7695a1e5c437443255"
+kind = "file"
+
+[[files]]
+path = "docs/_site/styles.css"
+size = 1670
+sha256 = "69526892785edbd07ab344cfedaead7f7372f8e457cbea90689e5ec9e1377191"
+kind = "file"
+
+[[files]]
+path = "docs/_site/tabest.html"
+size = 16925
+sha256 = "91fb2048c410fd95843173acc10864ddd9545af0ca90dacad80493c76fa2dca6"
+kind = "file"
+
+[[files]]
+path = "docs/_site/tabest.stmd"
+size = 992
+sha256 = "200f23513554506ac21222d35dc84be08f70dcd8a7a321be206e29eac976cd30"
+kind = "file"
+
+[[files]]
+path = "docs/_site/tablecollections.html"
+size = 7424
+sha256 = "c755103602118efa57307780ac8d913286bcf6526067ac3a06cdbd49f8a2a32f"
+kind = "file"
+
+[[files]]
+path = "docs/_site/tables.html"
+size = 5696
+sha256 = "dc2c175ecb8f68700a59fac8d77fdfe1b78c638627974982832729fa50cb4192"
+kind = "file"
+
+[[files]]
+path = "docs/_site/tabout.html"
+size = 7932
+sha256 = "213a73d20fa8ab998f618b046a1022ecfade195dfbd453e09b7b47bf15b37ab2"
+kind = "file"
+
+[[files]]
+path = "docs/_site/tabout1.html"
+size = 7379
+sha256 = "ac27033c34cac49f36eafbc1d74d6db2949bebf1aee91c9ebfcc1b89e7dd396b"
+kind = "file"
+
+[[files]]
+path = "docs/_site/tabout1.stmd"
+size = 804
+sha256 = "186169e1fce5df515cd477a8985776879b039edcf1058e766d2d383629d398ae"
+kind = "file"
+
+[[files]]
+path = "docs/_site/tabout2.pdf"
+size = 144345
+sha256 = "7f3388185882f7171a78c4080265d869f7e9dc568bb466235492786e78855a36"
+kind = "file"
+
+[[files]]
+path = "docs/_site/tabout2.stmd"
+size = 862
+sha256 = "0b0f64ccf41f626deb0b50ac0eb4437ad28028d017184cab2965e81524a622ab"
+kind = "file"
+
+[[files]]
+path = "docs/_site/tabstat.html"
+size = 16202
+sha256 = "bf2cace9a1c82b1a596154eadcd91036a3a4b509cfb0a71fccaf168f9fda0673"
+kind = "file"
+
+[[files]]
+path = "docs/_site/tabstat.stmd"
+size = 478
+sha256 = "4be0ab2f67a48453a5760fe19eb3be619ff7aef8d877967820a9f713a5ef84a3"
+kind = "file"
+
+[[files]]
+path = "docs/_site/temp.html"
+size = 2918
+sha256 = "12333cf040412ae1ad798a9f3a5ee1c6656b81128e0b8ad7577b8b043705e823"
+kind = "file"
+
+[[files]]
+path = "docs/_site/testing.html"
+size = 3483
+sha256 = "50f885265bbd4ec0f5e4157252f168cbdee015b5d5a9999161160781fff76315"
+kind = "file"
+
+[[files]]
+path = "docs/_site/tutorial.html"
+size = 10229
+sha256 = "bdbbef0904e64ab1909ba1fac29f9dfa43ff899073ee71e0ec7eaa18eee6a543"
+kind = "file"
+
+[[files]]
+path = "docs/_site/tweaks.tex"
+size = 799
+sha256 = "201128c3d40cc81192c5f0eb78062233dbe7b4ad5358fcb33f6d6885564706cc"
+kind = "file"
+
+[[files]]
+path = "docs/_site/twoColumnSlides.html"
+size = 8685
+sha256 = "93ade2a17deff343417c98679ae32782bf38ab4c199024d7715819d82abbc172"
+kind = "file"
+
+[[files]]
+path = "docs/_site/view-wfs.html"
+size = 19850
+sha256 = "4eb5638d78a69ba5d036300fdb58dc7e0e26d0e3634132305ac367e60ac1a674"
+kind = "file"
+
+[[files]]
+path = "docs/_site/view.html"
+size = 19169
+sha256 = "e03bf53978d157c140d98fa570e1217c2e4231b458f64eb86ca4ed6aff4f59bf"
+kind = "file"
+
+[[files]]
+path = "docs/_site/wfs.html"
+size = 24868
+sha256 = "47051283b972f99d45210e325063d0d59420d7186b96c2fbc7f44240bc6f7526"
+kind = "file"
+
+[[files]]
+path = "docs/_site/wfs.pdf"
+size = 286866
+sha256 = "fe67db1596016dcefffc8a3031f090596b70f65f9bf2360a129e088922609232"
+kind = "file"
+
+[[files]]
+path = "docs/_site/wfs.stmd"
+size = 15865
+sha256 = "13d7f4ddd5b66f993bef6cfbd9f18e42e76eec1d1ca99a9036383b80c9e54150"
+kind = "file"
+
+[[files]]
+path = "docs/_site/wfsx.html"
+size = 6183
+sha256 = "1668500349ea5d70a2bcd64d9294407414f1df183a22208608d7951173aec27d"
+kind = "file"
+
+[[files]]
+path = "docs/auto-snip.png"
+size = 35153
+sha256 = "c59c45953391e549706a25af1ba06c63534f93c2d545629fef194b2540e5c199"
+kind = "file"
+
+[[files]]
+path = "docs/auto.docx"
+size = 38916
+sha256 = "f9a046e1055bfab1efaa0b67e7c7c3051c6fdc90ee3266e589f875b26f4213f5"
+kind = "file"
+
+[[files]]
+path = "docs/auto.html"
+size = 8237
+sha256 = "afd16acd9258df03b074872931d40f2d7e1587b5bf9f5adbb7334165c9912ca6"
+kind = "file"
+
+[[files]]
+path = "docs/auto.pdf"
+size = 161316
+sha256 = "05b1a419a63505442c5693017efedac3abb49826918573d1480a8f808f0fefe5"
+kind = "file"
+
+[[files]]
+path = "docs/auto.png"
+size = 20953
+sha256 = "6651297a6758107b16a571aa90d4c2a0f129d2c9a54c30e0405bf32d109f6efe"
+kind = "file"
+
+[[files]]
+path = "docs/auto.stmd"
+size = 1119
+sha256 = "0a5f1eba25b5f105bfd427fa97cb2a95f937764f1f8a2cf577304d26191eb3ac"
+kind = "file"
+
+[[files]]
+path = "docs/auto2.html"
+size = 36185
+sha256 = "97f7e02805c47d0a72ce6a27c4430463f88417c5a86db866e3e73fa051f389c4"
+kind = "file"
+
+[[files]]
+path = "docs/auto2.stmd"
+size = 1119
+sha256 = "0a5f1eba25b5f105bfd427fa97cb2a95f937764f1f8a2cf577304d26191eb3ac"
+kind = "file"
+
+[[files]]
+path = "docs/beamer-snip.png"
+size = 11215
+sha256 = "7db7912b2df765a1f7c2140417584bb344ef3cfe98d658e078578eaeee1aa8bb"
+kind = "file"
+
+[[files]]
+path = "docs/beamer.pdf"
+size = 146786
+sha256 = "688d46f602a86f1a164b4fc05205bc569af0b4ebb90dbfb7f885c296eac7bd23"
+kind = "file"
+
+[[files]]
+path = "docs/bugs.md"
+size = 784
+sha256 = "661bf9acb3e517122974f249b6cae3d12fd21368322eb4bb07c5c2bd184efd81"
+kind = "file"
+
+[[files]]
+path = "docs/bundledImages.md"
+size = 801
+sha256 = "d7e2328f794c28d9fd68d597158ddead3064be62795cdfd19addd9e8000cd924"
+kind = "file"
+
+[[files]]
+path = "docs/citations.md"
+size = 3055
+sha256 = "b1dea8847226b902c9e189470193296e1135bb238b0caf571d41a10c42e945bd"
+kind = "file"
+
+[[files]]
+path = "docs/cite.bib"
+size = 907
+sha256 = "bc2acaccf7d9a1ab6be8cbbfb3150f48fb2fbd2968a260d3bfa72fa909986008"
+kind = "file"
+
+[[files]]
+path = "docs/cite.html"
+size = 7322
+sha256 = "93166851d81420f2553757327060ff7bbd56cc27808112b63581a139c022a9df"
+kind = "file"
+
+[[files]]
+path = "docs/cite.stmd"
+size = 416
+sha256 = "f632b90826e987a79516d564cf0d7163555e63227de86ec4ad19edabcb9151e6"
+kind = "file"
+
+[[files]]
+path = "docs/cite2.html"
+size = 7416
+sha256 = "3079adc03fc006d75ade66eb0bae1d6b7288626da2f262dfad47b572b9e80b1d"
+kind = "file"
+
+[[files]]
+path = "docs/coefplot1.png"
+size = 9570
+sha256 = "218fed028d3ff0101d3a9f6d06ce995c97d96bc43c6352cb482e94d6e553a34e"
+kind = "file"
+
+[[files]]
+path = "docs/coefplot2.png"
+size = 36009
+sha256 = "8e8c684f6df8f420e62c5e9488eaa4a3f5719dee6aaec3b8450c5ea3627f6e41"
+kind = "file"
+
+[[files]]
+path = "docs/coefplot3.png"
+size = 34181
+sha256 = "a371c9b43d798d8f6d7b3acc86e80458fb5a9617a3f0800bb6c4f5836f98699c"
+kind = "file"
+
+[[files]]
+path = "docs/collectionTables.md"
+size = 3554
+sha256 = "2acc7796647efc79ce93b2d3125b10f6f4355a20197d82be8e005ceeb200fcf6"
+kind = "file"
+
+[[files]]
+path = "docs/cox.html"
+size = 35188
+sha256 = "9d16e3bcf548e0d96cfa5086607132061b232467aa4c9427e59a22f53b18f5b3"
+kind = "file"
+
+[[files]]
+path = "docs/cox.stmd"
+size = 13456
+sha256 = "ecbbd25efbd1c008a1440a1b56bbf6e5aae68c02303b6a8a1e57ba45b4604a0f"
+kind = "file"
+
+[[files]]
+path = "docs/coxkm.png"
+size = 15127
+sha256 = "b05a04c280117898c3f3e6cf9637bbd50130c44e55767cc30850ee682d4a025f"
+kind = "file"
+
+[[files]]
+path = "docs/coxkmr.png"
+size = 4144
+sha256 = "87df27a0d9b063dc041f270b6186a60c378b6839673218292ab8b785d5de6c38"
+kind = "file"
+
+[[files]]
+path = "docs/coxphplot.png"
+size = 18109
+sha256 = "214ec2147be3af719674133a8bdd18cb103c35b880ded91efb8d6361bfedae51"
+kind = "file"
+
+[[files]]
+path = "docs/coxphplotr.png"
+size = 4842
+sha256 = "13b7e11705331492f741cb156a5126aff38825ae0a0dc97046e0fc9c61042807"
+kind = "file"
+
+[[files]]
+path = "docs/coxsurv.png"
+size = 14554
+sha256 = "56a592d30db3f32abbe411700a7d46adff2c629cdfead15b855296c46261616b"
+kind = "file"
+
+[[files]]
+path = "docs/crossref.md"
+size = 1382
+sha256 = "63e767e76673b99ba0d33bc86a5dac98e10cad32c0545939f47ee6aa1b6389e2"
+kind = "file"
+
+[[files]]
+path = "docs/crossrefs.pdf"
+size = 175900
+sha256 = "08834e941ae4524332c5c5c0fc9b8b3fa5839d4b79eab622d0efe826a8726d1e"
+kind = "file"
+
+[[files]]
+path = "docs/crossrefs.stmd"
+size = 3289
+sha256 = "9299aaf8cd67e709200147273dfe2ef01b51cda6f1ef9a6e1dda9c57e7f3e49a"
+kind = "file"
+
+[[files]]
+path = "docs/debug.md"
+size = 151
+sha256 = "4dafbedd15adbe7ff0acfdb86d852b57a2148d254b23c91ec2ea231e289cba14"
+kind = "file"
+
+[[files]]
+path = "docs/deck.stmd"
+size = 1532
+sha256 = "823c6774c46b64c2c0025219948e640d102a60f10fc619abc1b273a3c21e6daf"
+kind = "file"
+
+[[files]]
+path = "docs/deck2.html"
+size = 112328
+sha256 = "7940a5ef52870b7b0643433e02c67e66d22410507d5e6bb29e40efcb171a1427"
+kind = "file"
+
+[[files]]
+path = "docs/deck2.pdf"
+size = 175909
+sha256 = "443e6d2073a10b81911df044b70f907fc1ba357420a5aa2f1a504c23499ca3f1"
+kind = "file"
+
+[[files]]
+path = "docs/deck2.stmd"
+size = 1701
+sha256 = "70023781ae195ab2b29371cb1546055c2e092b67439948854598eb4b995e72bc"
+kind = "file"
+
+[[files]]
+path = "docs/documentation.md"
+size = 19854
+sha256 = "41843e168baee17bf97825f799c520ada6cabf65e13d4864066d0294a6782afd"
+kind = "file"
+
+[[files]]
+path = "docs/docx-snip.png"
+size = 76949
+sha256 = "a3333a257597f3e2b38dbd51a16a88bf5ca55a221ed80d52358b1a24b1e983a1"
+kind = "file"
+
+[[files]]
+path = "docs/docx.md"
+size = 4754
+sha256 = "9259b054cbaa9b1dda01b1d843db24ca5cf84f26bdace6cfb50a97553d2ab590"
+kind = "file"
+
+[[files]]
+path = "docs/dynatab.html"
+size = 6145
+sha256 = "95f0b24c6d73342390b5814766bf1a0d5f43b3ea7c1d7d6262dbffe40ad1e537"
+kind = "file"
+
+[[files]]
+path = "docs/dynatab.stmd"
+size = 893
+sha256 = "3504e01ae6a818a834ac9241634124b092e78de3011164ae104687ee5a334d35"
+kind = "file"
+
+[[files]]
+path = "docs/dyndoc.do"
+size = 871
+sha256 = "a3f2c4633b03f7e9a8a3d65976d9bb96daaef15fe5b0afa80aa48588a74b5745"
+kind = "script"
+
+[[files]]
+path = "docs/dyndoc.md"
+size = 1383
+sha256 = "b8acb29f0f0b4c84a62d8a6bb10d6cbef083b82993fc73014f1051f5c8a5ffb8"
+kind = "file"
+
+[[files]]
+path = "docs/dyndoc1.do"
+size = 996
+sha256 = "30d2b805f1a149ddd7001e67df88915848f3734a9714e4a5b7bc203cd382d163"
+kind = "script"
+
+[[files]]
+path = "docs/dyndoc1.html"
+size = 1885
+sha256 = "4cdd14af6eb2a15db8d5a99acccaa87c22d9886af5922548cfdd90075a4b9480"
+kind = "file"
+
+[[files]]
+path = "docs/dyndoc2.html"
+size = 4635
+sha256 = "f1939d4c5a1d4e8aa864437e43ad6166e091ab4d39b5a5fb419d487209bc4d68"
+kind = "file"
+
+[[files]]
+path = "docs/dyndoc2.stmd"
+size = 743
+sha256 = "683f3162ad86b1a397b7ba677c02b2b430788513d4e25354500c986c8905e8f0"
+kind = "file"
+
+[[files]]
+path = "docs/economist.png"
+size = 42118
+sha256 = "9b27e550902ca83ec76803f5f827aecda979bc57120897f3486d136059d4c91d"
+kind = "file"
+
+[[files]]
+path = "docs/estimates.md"
+size = 1250
+sha256 = "176072ebc2d93754e03cb8f1abfa7e7ed0732c9c30fd6a07e07cdc696a674ee9"
+kind = "file"
+
+[[files]]
+path = "docs/esttab.html"
+size = 6721
+sha256 = "2490064aff798c2f0416b78145559f1f59194073533d216bebaff9dc699dcaa4"
+kind = "file"
+
+[[files]]
+path = "docs/esttab.stmd"
+size = 659
+sha256 = "c02028a72bb3e942f895ca313ae25f7d105bfae399d76dcceeeae805efab7cac"
+kind = "file"
+
+[[files]]
+path = "docs/examples.md"
+size = 4196
+sha256 = "af8865f0e070c4878dfb58fde2218a8d9e8dc3957d66651f1dc9ff05c921c373"
+kind = "file"
+
+[[files]]
+path = "docs/fuel.pdf"
+size = 137035
+sha256 = "e74c4ce29e3c867b22ca749f6ac2681be9424c7e7f2e4fc5105734a3623a4f93"
+kind = "file"
+
+[[files]]
+path = "docs/fuel.stmd"
+size = 883
+sha256 = "7a43cb7fcb729a0908bdd0f27068926c924295805ccc4e2198909ad87db9aed9"
+kind = "file"
+
+[[files]]
+path = "docs/fuelg-docx.png"
+size = 40489
+sha256 = "86554060e7acdd097e28d2fe6d731a8dd144596e72fb8b23c886492c4e9e47f7"
+kind = "file"
+
+[[files]]
+path = "docs/fuelg-pdf.png"
+size = 37998
+sha256 = "5b524e4b196f00a146318313765ca8be475464300573ca17bacd3ec62d27df61"
+kind = "file"
+
+[[files]]
+path = "docs/gettingStarted.md"
+size = 3620
+sha256 = "659a65850e692a246354a1d968ceefca823a905ea2faec1d5fe93e83377d0315"
+kind = "file"
+
+[[files]]
+path = "docs/gpnupt.md"
+size = 1485
+sha256 = "a67b7aaf3f5d879e3d1fe42d816189b8da97a4c7bbaf532914975f507a04a530"
+kind = "file"
+
+[[files]]
+path = "docs/headroom.min.js"
+size = 4569
+sha256 = "228f6ed3762377fd6238c8c25d5e295088fdc3fe01a26b1b9d5ecb4ab31bc33c"
+kind = "file"
+
+[[files]]
+path = "docs/iframe.js"
+size = 314
+sha256 = "19e832e059ff6a8e88058f1bb600b069ba880f92078ee74f346470710822cddf"
+kind = "file"
+
+[[files]]
+path = "docs/index.md"
+size = 1997
+sha256 = "b150ffda6842bf8a512d1b8a3fef1aaf1472fbc6a0bb774400665eb2b4735a10"
+kind = "file"
+
+[[files]]
+path = "docs/index.old.md"
+size = 3909
+sha256 = "8bcd59cbd6cb10de819d245119f484e29c0d36ae65ea4a462c76f830efa63676"
+kind = "file"
+
+[[files]]
+path = "docs/madrid-snip.png"
+size = 15875
+sha256 = "c705c606cd9d686c804103e6aa60c3d085d7eba417a3c7fe0902f52f6f2b1cc3"
+kind = "file"
+
+[[files]]
+path = "docs/madrid.pdf"
+size = 164410
+sha256 = "c4d3ad4eec04b16a6cb6403dedf6c5239c0a886195e09a208cb56be2d9a7c225"
+kind = "file"
+
+[[files]]
+path = "docs/markstat.bib"
+size = 5106
+sha256 = "42a7b6f4eeb991c8f9bf24c19abccadeea9d885dc18b5e03d83e79f381edfa8a"
+kind = "file"
+
+[[files]]
+path = "docs/markstat.htm"
+size = 51413
+sha256 = "6d1fa96c5d1413fa90721592e15b384bdd6f8fd2f2096584af6dc5a2f1a455d8"
+kind = "file"
+
+[[files]]
+path = "docs/markstat.md"
+size = 2772
+sha256 = "c7454d3f36848afc803217d3367f31a3cecd9ff0f351eaaeef5b8e276514f512"
+kind = "file"
+
+[[files]]
+path = "docs/markstat.pdf"
+size = 413235
+sha256 = "48e65d6a2f4b94ce02cb84edb793db3620d87ef3c68840305e33683d627d25cb"
+kind = "file"
+
+[[files]]
+path = "docs/markstat.png"
+size = 1384
+sha256 = "859157721f79a99d9b7710f3a87621fbb06fbb3efc7aa7ea320743e3c0fb3d06"
+kind = "file"
+
+[[files]]
+path = "docs/markstat.stmd"
+size = 38571
+sha256 = "1c02cd2a2feb2f6c3d95423dd08c6bdbafa2bba7b74e1a32df650dacdd132a8f"
+kind = "file"
+
+[[files]]
+path = "docs/markstat2docs.png"
+size = 165654
+sha256 = "7bd6cec7806ea4124718ee04988638eb3820d79e6d878a60bd057175015a3c67"
+kind = "file"
+
+[[files]]
+path = "docs/markstat2slides.png"
+size = 130308
+sha256 = "23693777dd6056ae054033a7834f27e368dc3b569855c33baa32b3e64376d3bb"
+kind = "file"
+
+[[files]]
+path = "docs/mata.html"
+size = 8203
+sha256 = "9cd4abf9163c9161b05a87a3e4dd46310a0383f20f686bfe515ef8c5bcbac25b"
+kind = "file"
+
+[[files]]
+path = "docs/mata.md"
+size = 2992
+sha256 = "d81eed6d790bda876952b2c0d6bbfd1e69408cb9e20f8955081745a7197c80dd"
+kind = "file"
+
+[[files]]
+path = "docs/mata.pdf"
+size = 162223
+sha256 = "13a35584d2cf548a75e6b8df5dc03ce032d8a5fabb45e450bf54d32eb0b29b78"
+kind = "file"
+
+[[files]]
+path = "docs/mata.stmd"
+size = 1345
+sha256 = "6c2c86b7c512b5a2d9e7774267e83967fdfaefa3869fa7751201a47d712d2f61"
+kind = "file"
+
+[[files]]
+path = "docs/mataMatters.md"
+size = 1945
+sha256 = "953e6cf067fe4afca3d622b0056e389fde1f35c6e2016ed30ba53d6fafd07a2f"
+kind = "file"
+
+[[files]]
+path = "docs/meta.html"
+size = 5437
+sha256 = "d5e926bb12c29b94361dee555903a0dd8c91a949aead0a12901fa57723eaa29f"
+kind = "file"
+
+[[files]]
+path = "docs/meta.stmd"
+size = 86
+sha256 = "0036b153a0d0cb16f9b535058106b074ab53341573043b99d4e2d97e6d8e503d"
+kind = "file"
+
+[[files]]
+path = "docs/metadata.md"
+size = 2128
+sha256 = "a70b95bcce109d8a653ca9338965cae0e7380be4ed406647424f5371d07af173"
+kind = "file"
+
+[[files]]
+path = "docs/mkdocx.stmd"
+size = 830
+sha256 = "67466d8a7def963a4a4a55bb58b6928be092807184e4dbd3891b456c9c893472"
+kind = "file"
+
+[[files]]
+path = "docs/mkpdf.pdf"
+size = 151159
+sha256 = "e52bc4d42c70aae2c9769c6d9c2be172f5ad028fe9a341955854306eb37ee96f"
+kind = "file"
+
+[[files]]
+path = "docs/mkpdf.stmd"
+size = 772
+sha256 = "532f0b64b3b725ba0f38df05ccf32dd52965dd589f7ec2c63dce66218d729c9e"
+kind = "file"
+
+[[files]]
+path = "docs/mkpdf2.stmd"
+size = 860
+sha256 = "5206fb6bfb75989f175a5322d1301d73aa20673c903227b1e3f8270705f06e54"
+kind = "file"
+
+[[files]]
+path = "docs/native.md"
+size = 1269
+sha256 = "ca5c60768d80f0f878950534cca9edf4050ac831a3a5c27168eb6486cf145f75"
+kind = "file"
+
+[[files]]
+path = "docs/nav.md"
+size = 2201
+sha256 = "9cfe038037207e25992440d26972b310379d24781903e38af8d39442e3b79fb3"
+kind = "file"
+
+[[files]]
+path = "docs/phplot.png"
+size = 15634
+sha256 = "db329b529195277a0cd277fef7514816d490e7e5323ff18577055c2d6d97d87e"
+kind = "file"
+
+[[files]]
+path = "docs/phplotr.png"
+size = 3763
+sha256 = "7a33a916f5a12389ff5082ffd7a2279df1299c7b5f33ddf05ae7f36af5583300"
+kind = "file"
+
+[[files]]
+path = "docs/presentations.md"
+size = 3381
+sha256 = "75e4f9c1f09df9f33015f4ce931ca945b3571c9221533f8765e3c2ada5db5292"
+kind = "file"
+
+[[files]]
+path = "docs/prototype.md"
+size = 413
+sha256 = "5c2036a19469f329d4fbf13e7e8166a7822190a7b16d1ea6e6ddfcbde62a293d"
+kind = "file"
+
+[[files]]
+path = "docs/putdocx-snip.png"
+size = 48891
+sha256 = "d459565f566f88ef35def0939b5420cfc0676a732c54ec255ab61f501e20e504"
+kind = "file"
+
+[[files]]
+path = "docs/putdocx.md"
+size = 1689
+sha256 = "348d48e838848509d91fda1bf436490e250a793de0643425d0c42197b910813a"
+kind = "file"
+
+[[files]]
+path = "docs/putpdf-snip.png"
+size = 35396
+sha256 = "b83cd53a0d6407d62ec9c1eb2b074c941792a66262d3a9ff57c362e4caeafb2c"
+kind = "file"
+
+[[files]]
+path = "docs/putpdf.md"
+size = 1654
+sha256 = "3b965754d85141da1ed7e7d9c5ed716982ae8d3ed23accb5677f05d6e5d9cfc4"
+kind = "file"
+
+[[files]]
+path = "docs/qsr.html"
+size = 7061
+sha256 = "32607092d8f9bedc1f7c584d3002d99da268f94d5f579bf07a13af4ee5ebd4ff"
+kind = "file"
+
+[[files]]
+path = "docs/qsr.stmd"
+size = 1153
+sha256 = "921e8e7fe08652665ec317ab1b3598ed83a7f7f6d75d76aa69285cb38c7d9342"
+kind = "file"
+
+[[files]]
+path = "docs/quantiles.md"
+size = 2141
+sha256 = "fa5951909bf6cc5d3f8bb82e6647cea424d1ce2f52b3ffcd70a6900e9a47f59d"
+kind = "file"
+
+[[files]]
+path = "docs/s5-snip.png"
+size = 24719
+sha256 = "1fb5cea1973736ea6e9827f5cd6a4b25f9ec3c4de906befa70ed9b95e15fcdba"
+kind = "file"
+
+[[files]]
+path = "docs/s5.html"
+size = 95991
+sha256 = "d4e5cb3c398d501fed84a3aeb608142c721d743f8e400ec8f046e77830639440"
+kind = "file"
+
+[[files]]
+path = "docs/samplereport-docx.do"
+size = 1258
+sha256 = "e34eabf110a650a8d6797d7601a65e030728bdca2bba9b08dbe98d200b981d02"
+kind = "script"
+
+[[files]]
+path = "docs/samplereport-pdf.do"
+size = 1243
+sha256 = "8a0573410094a67a8a7dd1f16209b748fb417cdb487891a7c1bf66653878918c"
+kind = "script"
+
+[[files]]
+path = "docs/samplereport.do"
+size = 1270
+sha256 = "a8584be6f711744b1033a2e76d654f41ed84b384791b7f99b48fde6b92c8f00d"
+kind = "script"
+
+[[files]]
+path = "docs/santiago-snip.png"
+size = 17908
+sha256 = "d4a1f4d2e461300cb59caa15779057bfc072d3ff64db000e71142bded171db7b"
+kind = "file"
+
+[[files]]
+path = "docs/santiago.html"
+size = 81981
+sha256 = "2c4109ae0ccca56e568aa27f10811a2fcd32c5ce58523176a66218f25c17ef8a"
+kind = "file"
+
+[[files]]
+path = "docs/simpleScript.md"
+size = 823
+sha256 = "1d4a00c3e17817f35fdcc4382bbc1f090b94d546dbabcb9263a950d4f3633efd"
+kind = "file"
+
+[[files]]
+path = "docs/stata-r-tabs.md"
+size = 4768
+sha256 = "733dad2ea49983021c14405bffaf7cfca1928ebb76dd26f170acf1a4e8f2e562"
+kind = "file"
+
+[[files]]
+path = "docs/stata15.md"
+size = 8489
+sha256 = "bcd5f15bb2afca776bc9ea3fa01a81f3cde7110715a29660bbd733538ac72dc9"
+kind = "file"
+
+[[files]]
+path = "docs/stataTutorial.bib"
+size = 1995
+sha256 = "4698649b3575ea1785cef2254a6563348110caeb2cb18582813acb49103f957e"
+kind = "file"
+
+[[files]]
+path = "docs/stataTutorial.stmd"
+size = 113395
+sha256 = "e5aec3f8c2415e7326f0d63606b2a0232e3966b45f818f7695a1e5c437443255"
+kind = "file"
+
+[[files]]
+path = "docs/statistics.md"
+size = 2506
+sha256 = "efef6fdb33308b2fe967c262b6fc9dea28a534922b804466aa1ff74192716816"
+kind = "file"
+
+[[files]]
+path = "docs/styles.css"
+size = 1670
+sha256 = "69526892785edbd07ab344cfedaead7f7372f8e457cbea90689e5ec9e1377191"
+kind = "file"
+
+[[files]]
+path = "docs/tabest.html"
+size = 16925
+sha256 = "91fb2048c410fd95843173acc10864ddd9545af0ca90dacad80493c76fa2dca6"
+kind = "file"
+
+[[files]]
+path = "docs/tabest.stmd"
+size = 992
+sha256 = "200f23513554506ac21222d35dc84be08f70dcd8a7a321be206e29eac976cd30"
+kind = "file"
+
+[[files]]
+path = "docs/tablecollections.md"
+size = 2105
+sha256 = "abae790cf548d2d62499e5e49b7dddeca989675ef6fb2ead71b8d0ac858e1d6d"
+kind = "file"
+
+[[files]]
+path = "docs/tables.md"
+size = 1089
+sha256 = "e3f2807a5f711c5f4c2ebca59bc35cf4753d2939d6363206bdae3d090236105b"
+kind = "file"
+
+[[files]]
+path = "docs/tabout.md"
+size = 2371
+sha256 = "41b760f04d88780ec14088006e5d5df43fb9502e0b41028f85193cbcafa8651a"
+kind = "file"
+
+[[files]]
+path = "docs/tabout1.html"
+size = 7379
+sha256 = "ac27033c34cac49f36eafbc1d74d6db2949bebf1aee91c9ebfcc1b89e7dd396b"
+kind = "file"
+
+[[files]]
+path = "docs/tabout1.stmd"
+size = 804
+sha256 = "186169e1fce5df515cd477a8985776879b039edcf1058e766d2d383629d398ae"
+kind = "file"
+
+[[files]]
+path = "docs/tabout2.pdf"
+size = 144345
+sha256 = "7f3388185882f7171a78c4080265d869f7e9dc568bb466235492786e78855a36"
+kind = "file"
+
+[[files]]
+path = "docs/tabout2.stmd"
+size = 862
+sha256 = "0b0f64ccf41f626deb0b50ac0eb4437ad28028d017184cab2965e81524a622ab"
+kind = "file"
+
+[[files]]
+path = "docs/tabstat.html"
+size = 16202
+sha256 = "bf2cace9a1c82b1a596154eadcd91036a3a4b509cfb0a71fccaf168f9fda0673"
+kind = "file"
+
+[[files]]
+path = "docs/tabstat.stmd"
+size = 478
+sha256 = "4be0ab2f67a48453a5760fe19eb3be619ff7aef8d877967820a9f713a5ef84a3"
+kind = "file"
+
+[[files]]
+path = "docs/temp.html"
+size = 2918
+sha256 = "12333cf040412ae1ad798a9f3a5ee1c6656b81128e0b8ad7577b8b043705e823"
+kind = "file"
+
+[[files]]
+path = "docs/testing.md"
+size = 303
+sha256 = "805c4ad7157055168928b9f29fd1815c34b0a938c38ede7ff08d4e5c072b273e"
+kind = "file"
+
+[[files]]
+path = "docs/tutorial.md"
+size = 5429
+sha256 = "45ff90c5d91ec57bf722920c82410929a7f6002053342b5b39a96668adecb736"
+kind = "file"
+
+[[files]]
+path = "docs/tweaks.tex"
+size = 799
+sha256 = "201128c3d40cc81192c5f0eb78062233dbe7b4ad5358fcb33f6d6885564706cc"
+kind = "file"
+
+[[files]]
+path = "docs/twoColumnSlides.md"
+size = 3171
+sha256 = "8fc8113f3f64ecfc26a0c126617cfca70ef6c2394cc0e8040050b5f632ea348d"
+kind = "file"
+
+[[files]]
+path = "docs/view-wfs.md"
+size = 818
+sha256 = "3322f66b9b5eceddd9e54bb01f433e1eed6f0a03c0f9a54b7a8544c060fe2a1f"
+kind = "file"
+
+[[files]]
+path = "docs/view.md"
+size = 137
+sha256 = "2fd80839576b58ef1880282bcc6e97cdfe420572875188e47b42d8fbacf6857b"
+kind = "file"
+
+[[files]]
+path = "docs/wfs.html"
+size = 24868
+sha256 = "47051283b972f99d45210e325063d0d59420d7186b96c2fbc7f44240bc6f7526"
+kind = "file"
+
+[[files]]
+path = "docs/wfs.pdf"
+size = 286866
+sha256 = "fe67db1596016dcefffc8a3031f090596b70f65f9bf2360a129e088922609232"
+kind = "file"
+
+[[files]]
+path = "docs/wfs.stmd"
+size = 15865
+sha256 = "13d7f4ddd5b66f993bef6cfbd9f18e42e76eec1d1ca99a9036383b80c9e54150"
+kind = "file"
+
+[[files]]
+path = "docs/wfsx.md"
+size = 2087
+sha256 = "f06222928b6b038f7d1fba13ee3e6f3e16f7bbae4b1486dc47ab215622d53536"
+kind = "file"
+
+[[files]]
+path = "readme.md"
+size = 827
+sha256 = "3f52f25259316d50a1ad6dde9d7d6bf110a36d2b4a9ef3379abfd69ba390ff54"
+kind = "file"
+
+[[files]]
+path = "v2/_closeAllFiles.ado"
+size = 110
+sha256 = "6b65a4eee72dbf70f51a37f0f9f0865667ede7306932e3c00229c6f00a989fdb"
+kind = "file"
+
+[[files]]
+path = "v2/_markstat.ado"
+size = 4417
+sha256 = "e3d0c0d271b4125dc88743f176367764495b4c49ff625c55ad6f6ba191b175d9"
+kind = "file"
+
+[[files]]
+path = "v2/_pandoc.ado"
+size = 1946
+sha256 = "27c2792953a164e64ceb4b94eddb3444b45947bd5fd72b5edc71ccf7c1b3ab7f"
+kind = "file"
+
+[[files]]
+path = "v2/_runr.ado"
+size = 276
+sha256 = "e5f08762f849e67dbe72695e7d6feb9c9bb1a6fb98638abef823d6586b06497e"
+kind = "file"
+
+[[files]]
+path = "v2/addSuffix.mata"
+size = 168
+sha256 = "f9fd58e70ca5b8f1158e1fdc535bdbc159d0ebfcc9ae9b35764ccea3b909bf00"
+kind = "file"
+
+[[files]]
+path = "v2/blockCloser.mata"
+size = 421
+sha256 = "56bdbeeb78660c32f63ec81c42c197bb6ee66117b1d88986df9994f9f7cb597e"
+kind = "file"
+
+[[files]]
+path = "v2/checkRout.mata"
+size = 699
+sha256 = "01f9e7ff6575edf2075fccaa44154f89f60b237228c0ceebcd77a57da63308c0"
+kind = "file"
+
+[[files]]
+path = "v2/cleanup.mata"
+size = 812
+sha256 = "20f00f520091192b0a40c657fca773efb876bda22dc1b0d9b5053819bb94c928"
+kind = "file"
+
+[[files]]
+path = "v2/drawRules.mata"
+size = 977
+sha256 = "ff71485f0ac5830def3bbca939c64d4845f1c153fa779d65a47bcacc4a25f236"
+kind = "file"
+
+[[files]]
+path = "v2/endsBlock.mata"
+size = 151
+sha256 = "c4e1b01adcf2ec5aa29ac0f599b12469b029d613b26b981bab78c31bf05c9a30"
+kind = "file"
+
+[[files]]
+path = "v2/endsStata.mata"
+size = 269
+sha256 = "97118ee8e99df6391b79d62b1bc5bd64bee436867386ffcda483325be2b1cbd2"
+kind = "file"
+
+[[files]]
+path = "v2/findFile.mata"
+size = 647
+sha256 = "94c6b4af733ad73cef767730889e3e24120672a89aa224c46a0b5852d680d27e"
+kind = "file"
+
+[[files]]
+path = "v2/fopenwr.mata"
+size = 168
+sha256 = "f865ec2355b97d891808a8c5bf7ef97bbfd2352a01bf55f24122fa08ca917dbf"
+kind = "file"
+
+[[files]]
+path = "v2/fputvec.mata"
+size = 326
+sha256 = "43e843e215453882cdd29bbd89e0db472d5e5ecca1660620be15b453f626848a"
+kind = "file"
+
+[[files]]
+path = "v2/getFolder.mata"
+size = 155
+sha256 = "bbf837b65bc9675b3941fbd0e1c6408d71284e27fb4a6d94fbbdd14e6450e747"
+kind = "file"
+
+[[files]]
+path = "v2/handleUnderline.mata"
+size = 356
+sha256 = "2630effb8b867ee3c8f6d5fed7ab10601430b94806c1e8f6ed5512c5e98762fc"
+kind = "file"
+
+[[files]]
+path = "v2/hasInlineCode.mata"
+size = 1477
+sha256 = "1ae58df7b336812c42206463286b1f55e564f8619d88e3460912720208cbbe12"
+kind = "file"
+
+[[files]]
+path = "v2/htmlEncode.mata"
+size = 424
+sha256 = "2ebd1ebfe910fb7da183df367f2033a555c1337903608362e95b1e46f5c3e516"
+kind = "file"
+
+[[files]]
+path = "v2/injectCss.mata"
+size = 331
+sha256 = "1a580bab8aa290450b776ce00ee9ea70e03b461f1cf9c6fd7232932359a7af9c"
+kind = "file"
+
+[[files]]
+path = "v2/isIndented.mata"
+size = 176
+sha256 = "75f16182f19389807ecf453e900d78148cb2f15cfa11952cc27af04d61c71419"
+kind = "file"
+
+[[files]]
+path = "v2/isMataRules.mata"
+size = 461
+sha256 = "ac7efb362f94c972fe8992f59f2f2a8330d0e8b70b5f34e9d34b6cc8a2525858"
+kind = "file"
+
+[[files]]
+path = "v2/isStrict.mata"
+size = 1186
+sha256 = "62acdec8a278dcb01e915abc27b4d2d8f15266e86f41e9eec82f2de3a54b0b81"
+kind = "file"
+
+[[files]]
+path = "v2/markstat.ado"
+size = 39461
+sha256 = "69f367c37d3a8da31c27f67bb84510064442c42e2f869bbda2cea5fb08d98a92"
+kind = "file"
+
+[[files]]
+path = "v2/markstat.mkm"
+size = 988
+sha256 = "b9430baf8fa6efe67ace2a1817b4b5d12ac28864c832f6ad50b4db1157bbee12"
+kind = "file"
+
+[[files]]
+path = "v2/removeCommands.mata"
+size = 1556
+sha256 = "46c800c1d4f34eea4201bf4a000df4362b7f9feafdf7ddc759a88121be02ff0e"
+kind = "file"
+
+[[files]]
+path = "v2/renderLog.mata"
+size = 2054
+sha256 = "6aec4586daac8c205fb709fc34394a29bcfa754fc1756a4bd4614585bb47c373"
+kind = "file"
+
+[[files]]
+path = "v2/splitPath.mata"
+size = 471
+sha256 = "143c9752f379a2c700f31c59d00c829423e698dcb4a62872470a2ec54b75eadb"
+kind = "file"
+
+[[files]]
+path = "v2/startsBlock.mata"
+size = 208
+sha256 = "936fc724188c009547c95e0a3eb13bda85cc8358671d0da9b73e528be76e9db7"
+kind = "file"
+
+[[files]]
+path = "v2/startsStata.mata"
+size = 1020
+sha256 = "10d31f0cedf90e4cd70e45f006c96515c7a7ebdcae8f6f4af7d941bcb918e39d"
+kind = "file"
+
+[[files]]
+path = "v2/startsWith.mata"
+size = 224
+sha256 = "c49bd802ac42058fd2fc9da161b92b57338a18e4836e2c08f5f41e667903f0a1"
+kind = "file"
+
+[[files]]
+path = "v2/tag2tex.mata"
+size = 1045
+sha256 = "9bdf3d0e78278c4db20e66b9593bd547270158c5850654a2c5ee885424d3736d"
+kind = "file"
+
+[[files]]
+path = "v2/tangle.mata"
+size = 7359
+sha256 = "ef5ba5a1e3de40b279f13d7ced7625df80c2f2af2d20fbe2ed245fbba1a2bc3b"
+kind = "file"
+
+[[files]]
+path = "v2/texify.mata"
+size = 714
+sha256 = "3adaf7c7974105d073758eb56a63cf25d71d2ed2897019237ac030e1944c8b7f"
+kind = "file"
+
+[[files]]
+path = "v2/translateLog.mata"
+size = 1795
+sha256 = "67a707f49db008ac23ccead42f7a84801b05b2cdaec489e33db5b3acc940c286"
+kind = "file"
+
+[[files]]
+path = "v2/unify.mata"
+size = 585
+sha256 = "40ec212a3e7ffa54b6ef6c21f99565a671afb71f4b68de87aec418b9187c413b"
+kind = "file"
+
+[[files]]
+path = "v2/unzipS5.mata"
+size = 368
+sha256 = "617a2edcc4efed7ce525f051fbff6f2db83bd50a0af1591bd9f4a6b55cf2fde1"
+kind = "file"
+
+[[files]]
+path = "v2/weave.mata"
+size = 5508
+sha256 = "55ea39756cd68231f8c37170287610059d82d90b011a10721600f7bc7154f70e"
+kind = "file"
+
+[[scripts]]
+path = "docs/_site/dyndoc.do"
+kind = "script"
+sha256 = "a3f2c4633b03f7e9a8a3d65976d9bb96daaef15fe5b0afa80aa48588a74b5745"
+
+[[scripts]]
+path = "docs/_site/dyndoc1.do"
+kind = "script"
+sha256 = "a3f2c4633b03f7e9a8a3d65976d9bb96daaef15fe5b0afa80aa48588a74b5745"
+
+[[scripts]]
+path = "docs/_site/samplereport-docx.do"
+kind = "script"
+sha256 = "e34eabf110a650a8d6797d7601a65e030728bdca2bba9b08dbe98d200b981d02"
+outputs = ["hist.png"]
+
+[[scripts]]
+path = "docs/_site/samplereport-pdf.do"
+kind = "script"
+sha256 = "8a0573410094a67a8a7dd1f16209b748fb417cdb487891a7c1bf66653878918c"
+outputs = ["hist.png"]
+
+[[scripts]]
+path = "docs/_site/samplereport.do"
+kind = "script"
+sha256 = "a8584be6f711744b1033a2e76d654f41ed84b384791b7f99b48fde6b92c8f00d"
+outputs = ["hist.png"]
+
+[[scripts]]
+path = "docs/dyndoc.do"
+kind = "script"
+sha256 = "a3f2c4633b03f7e9a8a3d65976d9bb96daaef15fe5b0afa80aa48588a74b5745"
+
+[[scripts]]
+path = "docs/dyndoc1.do"
+kind = "script"
+sha256 = "30d2b805f1a149ddd7001e67df88915848f3734a9714e4a5b7bc203cd382d163"
+
+[[scripts]]
+path = "docs/samplereport-docx.do"
+kind = "script"
+sha256 = "e34eabf110a650a8d6797d7601a65e030728bdca2bba9b08dbe98d200b981d02"
+outputs = ["hist.png"]
+
+[[scripts]]
+path = "docs/samplereport-pdf.do"
+kind = "script"
+sha256 = "8a0573410094a67a8a7dd1f16209b748fb417cdb487891a7c1bf66653878918c"
+outputs = ["hist.png"]
+
+[[scripts]]
+path = "docs/samplereport.do"
+kind = "script"
+sha256 = "a8584be6f711744b1033a2e76d654f41ed84b384791b7f99b48fde6b92c8f00d"
+outputs = ["hist.png"]

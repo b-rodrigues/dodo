@@ -1,0 +1,29 @@
+v 3
+d targetree: Threshold-focused classification trees with PFS and MDFS
+d
+d Version: 0.1.8
+d Distribution-Date: 20260908
+d Requires: Stata version 16
+d Author: Lei Bill Wang and targetree contributors
+d Support: https://github.com/lhy-0594/targetree-stata/issues
+d
+f targetree.ado
+f targetree_p.ado
+f targetree_risk.ado
+f targetree_honest.ado
+f targetree_print.ado
+f targetree_plot.ado
+f _targetree_load.ado
+f _targetree_plot_load.ado
+f targetree.mata
+f targetree_plot_v2.mata
+f targetree.sthlp
+f targetree_postestimation.sthlp
+f targetree_risk.sthlp
+f targetree_honest.sthlp
+f targetree_print.sthlp
+f targetree_plot.sthlp
+F targetree_diabetes.dta
+F targetree_forestfires.dta
+F targetree_diabetes_example.do
+F targetree_forestfires_example.do

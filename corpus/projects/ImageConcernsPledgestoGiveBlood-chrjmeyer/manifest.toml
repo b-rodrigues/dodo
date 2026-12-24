@@ -1,0 +1,638 @@
+[project]
+id = "ImageConcernsPledgestoGiveBlood-chrjmeyer"
+source = "github"
+repository = "https://github.com/chrjmeyer/ImageConcernsPledgestoGiveBlood"
+commit = "f3644bc204c0aa7099c7c904fa27a988c0b479d8"
+license = "MIT"
+
+[summary]
+file_count = 38
+total_bytes = 473305
+do_files = 17
+dta_files = 4
+smcl_files = 1
+markup_do_files = 0
+executable_scripts = 17
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 1174
+sha256 = "336d6a7a8ae42776940fc5e86b994b68f80fd3a29140b3d0d18709c8fe61936b"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 401
+sha256 = "0a3ff1a95d3023a38160575e5199962d03c178cd3f4ad70d2ecc3d999ca15a89"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1057
+sha256 = "afb11426e09da40a1ae4f8fa17ddcc6b6a52d14df04c29bc5bcd06eb8730624d"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 8558
+sha256 = "56788f097e6d4bd60d62b48a1feb6a087fe9c780f92b8be5ccf3785237d810c5"
+kind = "file"
+
+[[files]]
+path = "code/do_files/Figure 1.do"
+size = 2899
+sha256 = "e383cc023076a2bfa995fea6d6135c142c6aad65c1946b8472ee1ae269884c2b"
+kind = "script"
+
+[[files]]
+path = "code/do_files/Figure B1.do"
+size = 3706
+sha256 = "483d5514b6ac5ffeab9fe08ecbb9ff0656179ea76217e888fb81ab712ff06610"
+kind = "script"
+
+[[files]]
+path = "code/do_files/Rplots.pdf"
+size = 5033
+sha256 = "f33a0aaa0d003d6217ad8f5b41129b0eb5e08a510f22a6b8da1060a97ea994a3"
+kind = "file"
+
+[[files]]
+path = "code/do_files/Table 1.do"
+size = 4472
+sha256 = "99c837dceddfde1fa8a65ed6811b342ebeec0614f93ffd4a26110772ce0bb78c"
+kind = "script"
+
+[[files]]
+path = "code/do_files/Table 2.do"
+size = 2425
+sha256 = "d1a6439c53d945b592fdd9fb424bb48af463d38c2bd0495738291a92d22aa263"
+kind = "script"
+
+[[files]]
+path = "code/do_files/Table 3.do"
+size = 6244
+sha256 = "69218160495a579fa2528c993c87b66bceacb519f3f597ed97304a842f4c2cdd"
+kind = "script"
+
+[[files]]
+path = "code/do_files/Table 4.do"
+size = 2511
+sha256 = "49a99a4ba7c72143e6cc6099912a403385708eada77abc91bcc19148c646a10e"
+kind = "script"
+
+[[files]]
+path = "code/do_files/Table A1.do"
+size = 3489
+sha256 = "7d9dbc1059badb35ef8f8b52b1779febe45af01fb1821383a03928815564c2c6"
+kind = "script"
+
+[[files]]
+path = "code/do_files/Table A2.do"
+size = 2026
+sha256 = "896274edb0c7b742e7af1c1544909b83e10af0109f581d5dc7c7908bd66b6196"
+kind = "script"
+
+[[files]]
+path = "code/do_files/Table A3.do"
+size = 6484
+sha256 = "cb85f485bbfece98b0c9cba3a45c3cd7879fa34e0588cdf21742ee91ff540c3d"
+kind = "script"
+
+[[files]]
+path = "code/do_files/Table B1a.do"
+size = 6357
+sha256 = "c75015294e15fb68bf22c6bce3803aef42bf6f512aff456b3c55558b3140353a"
+kind = "script"
+
+[[files]]
+path = "code/do_files/Table B1b.do"
+size = 6328
+sha256 = "b539cd56e657f499eefb266a792c3ea9e89ff140d48ec292b9acaaa963ce72e4"
+kind = "script"
+
+[[files]]
+path = "code/do_files/Table D1.do"
+size = 3371
+sha256 = "ba98ee1e12881e26588428d916b640eab262e22e3beee0cf4eab748cb32a58b4"
+kind = "script"
+
+[[files]]
+path = "code/min.do"
+size = 2310
+sha256 = "687bd0b6739dbca80a3209055cbf8a9fda74115d90ed39f27ed4c3de825cd5d8"
+kind = "script"
+
+[[files]]
+path = "code/min_tab_4.do"
+size = 95
+sha256 = "fdb6a621dc2db9cfce8b59a4aead1fc9107fce0d2706f7e362edea676a79400c"
+kind = "script"
+
+[[files]]
+path = "code/min_tab_a1.do"
+size = 108
+sha256 = "aae5842cd8742507f97fb8a884c7e1c472c451a9757ac5193911f7009f7359b5"
+kind = "script"
+
+[[files]]
+path = "code/min_tab_d1.do"
+size = 119
+sha256 = "b167c4860221a17b5ddb84eb77e07fa434c68e6cb573cabaf7d9277cc6c7d4fd"
+kind = "script"
+
+[[files]]
+path = "code/replication.do"
+size = 1699
+sha256 = "5cb02c3b53047f2f6d578baf052b973b8a64ef1dade2d4cb20b945f8ccb2a331"
+kind = "script"
+
+[[files]]
+path = "data/data_table_4.dta"
+size = 14988
+sha256 = "1d107178557df5300c490e939abe35f4668a3fff962e41e557da47ab94b1d72e"
+kind = "dataset"
+
+[[files]]
+path = "data/data_table_a1.dta"
+size = 18370
+sha256 = "d3e56ac4f74b949b69bd0fc728bcb5ea902b1a43e11de95dc490858ef5b9130c"
+kind = "dataset"
+
+[[files]]
+path = "data/data_table_d1.dta"
+size = 14155
+sha256 = "5069859599604affd965711afc2483d2f51bf0bb5aa62bac7db8d1d29031b371"
+kind = "dataset"
+
+[[files]]
+path = "data/main.dta"
+size = 50528
+sha256 = "10a36735aa9e0ec6de9b91f18e3187d970adbadafd18b761c7aa97a21dfa1d25"
+kind = "dataset"
+
+[[files]]
+path = "logs/replication.smcl"
+size = 98906
+sha256 = "e4de44447002663db2e785ad7419e6e0d8ecb82a053599e3cb2fbdb83ec840ba"
+kind = "smcl"
+
+[[files]]
+path = "replication.md"
+size = 96430
+sha256 = "b171f6bca1130de9f6541f6f6d59ef7f98e9f7525afc3c8e018f8892150dab75"
+kind = "file"
+
+[[files]]
+path = "results/Figure_1.png"
+size = 14028
+sha256 = "b0227bc7982313892633a0bb02e31b9ad5307fb1738ec0da5590216d3f7bff8c"
+kind = "file"
+
+[[files]]
+path = "results/Figure_B1.png"
+size = 69330
+sha256 = "f8e31a39cadb6bf9f43dd9b8b9e6becf9fd7329ef690ae82f5eb06c58396e178"
+kind = "file"
+
+[[files]]
+path = "results/Table_1.xlsx"
+size = 5616
+sha256 = "63cf9960b67d3b5c4cd18765c5fc9e929436851a5172f25f415896a4fc81025f"
+kind = "file"
+
+[[files]]
+path = "results/Table_2.tex"
+size = 1916
+sha256 = "a67d78f2851f9bfcff47125622e1c89aee81031a20885e21db187882566a6f19"
+kind = "file"
+
+[[files]]
+path = "results/Table_3.tex"
+size = 3544
+sha256 = "d45e7b97fac080a5cdfdb2da96f6a5d5b84b884dc032cc249d3d034ff65ee5a7"
+kind = "file"
+
+[[files]]
+path = "results/Table_A1.xlsx"
+size = 3254
+sha256 = "8c20a75fe6514ab30557f1b0dd1efad0751bd90bfb3be8ff91a09fb67f0c1893"
+kind = "file"
+
+[[files]]
+path = "results/Table_A2.tex"
+size = 1373
+sha256 = "533962c901a1fa89c12ee19f9eca4eb364016656065e0a9cd5c3e6b4ad1b64d7"
+kind = "file"
+
+[[files]]
+path = "results/Table_A3.tex"
+size = 2965
+sha256 = "145c5c766d98d9eab5473e4ea3105f735bd4c5383eeb484a1a1bb229624931da"
+kind = "file"
+
+[[files]]
+path = "results/Table_B1a.tex"
+size = 3524
+sha256 = "1a4351dd7427d84ff6d2bff54ac5cc0e8c728d44cef6f0771d6574aabf6b5c1d"
+kind = "file"
+
+[[files]]
+path = "results/Table_B1b.tex"
+size = 3512
+sha256 = "f466624c9e8cd65a623888105f47bd67b08fff5ff1619983f2cfd795d21c4e48"
+kind = "file"
+
+[[datasets]]
+path = "data/data_table_4.dta"
+sha256 = "1d107178557df5300c490e939abe35f4668a3fff962e41e557da47ab94b1d72e"
+size = 14988
+release = "118"
+observations = 614
+
+[[datasets.variables]]
+name = "socialimage"
+type = "byte"
+format = "%8.0g"
+label = "PublicImageCondition"
+value_label = "socialimage"
+
+[[datasets.variables]]
+name = "donation_treatment"
+type = "float"
+format = "%15.0g"
+value_label = "treatment"
+
+[[datasets.variables]]
+name = "donation_willing"
+type = "float"
+format = "%9.0g"
+label = "Pledged to donate"
+
+[[datasets.variables]]
+name = "donated_during_study_period"
+type = "float"
+format = "%9.0g"
+value_label = "yes_no"
+
+[[datasets.variables]]
+name = "already_donor"
+type = "float"
+format = "%14.0g"
+value_label = "already_donor"
+
+[[datasets]]
+path = "data/data_table_a1.dta"
+sha256 = "d3e56ac4f74b949b69bd0fc728bcb5ea902b1a43e11de95dc490858ef5b9130c"
+size = 18370
+release = "118"
+observations = 1072
+
+[[datasets.variables]]
+name = "postsurvey_gender"
+type = "byte"
+format = "%8.0g"
+label = "Respondent gender"
+value_label = "gender"
+
+[[datasets.variables]]
+name = "postsurvey_group"
+type = "byte"
+format = "%8.0g"
+label = "Respondent came in group"
+value_label = "postsurvey_group"
+
+[[datasets.variables]]
+name = "postsurvey_socialimage"
+type = "byte"
+format = "%11.0g"
+label = "Intensity of social image concern (5 point likert scale)"
+value_label = "postsurvey_socialimage"
+
+[[datasets.variables]]
+name = "age_group"
+type = "float"
+format = "%11.0g"
+label = "Respondent age group"
+value_label = "postsurvey_age"
+
+[[datasets.variables]]
+name = "postsurvey_migration_any"
+type = "byte"
+format = "%23.0g"
+label = "Respondent migrant status"
+value_label = "postsurvey_migration_any"
+
+[[datasets.variables]]
+name = "selection"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "data/data_table_d1.dta"
+sha256 = "5069859599604affd965711afc2483d2f51bf0bb5aa62bac7db8d1d29031b371"
+size = 14155
+release = "118"
+observations = 333
+
+[[datasets.variables]]
+name = "socialimage"
+type = "byte"
+format = "%8.0g"
+label = "PublicImageCondition"
+value_label = "socialimage"
+
+[[datasets.variables]]
+name = "donation_treatment"
+type = "float"
+format = "%15.0g"
+value_label = "treatment"
+
+[[datasets.variables]]
+name = "donation_willing"
+type = "float"
+format = "%9.0g"
+label = "Pledged to donate"
+
+[[datasets.variables]]
+name = "choose_drk"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "choose_haema"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "donated_during_study_period"
+type = "float"
+format = "%9.0g"
+value_label = "yes_no"
+
+[[datasets.variables]]
+name = "already_donor"
+type = "float"
+format = "%14.0g"
+value_label = "already_donor"
+
+[[datasets]]
+path = "data/main.dta"
+sha256 = "10a36735aa9e0ec6de9b91f18e3187d970adbadafd18b761c7aa97a21dfa1d25"
+size = 50528
+release = "118"
+observations = 614
+
+[[datasets.variables]]
+name = "publicimagecondition"
+type = "byte"
+format = "%8.0g"
+label = "PublicImageCondition"
+
+[[datasets.variables]]
+name = "postsurvey_gender"
+type = "byte"
+format = "%8.0g"
+label = "Respondent gender"
+value_label = "gender"
+
+[[datasets.variables]]
+name = "postsurvey_group"
+type = "byte"
+format = "%8.0g"
+label = "Respondent came in group"
+value_label = "postsurvey_group"
+
+[[datasets.variables]]
+name = "postsurvey_socialimage"
+type = "byte"
+format = "%11.0g"
+label = "Intensity of social image concern (5 point likert scale)"
+value_label = "postsurvey_socialimage"
+
+[[datasets.variables]]
+name = "postsurvey_attention"
+type = "byte"
+format = "%9.0g"
+label = "Attention/ability to complete survey (5 point likert scale)"
+value_label = "postsurvey_attention"
+
+[[datasets.variables]]
+name = "survey1_social"
+type = "byte"
+format = "%10.0g"
+label = "Frequency of altruistic activity (5 point likert scale)"
+value_label = "survey1_social"
+
+[[datasets.variables]]
+name = "survey1_blooddonation"
+type = "byte"
+format = "%20.0g"
+label = "Importance of donating blood (5 point likert scale)"
+value_label = "survey1_blooddonation"
+
+[[datasets.variables]]
+name = "survey1_othersaltruism"
+type = "byte"
+format = "%15.0g"
+label = "Perception of blood donors as altruists (5 point likert scale)"
+value_label = "survey1_othersaltruism"
+
+[[datasets.variables]]
+name = "survey2_awarenessdeutschesrotesk"
+type = "byte"
+format = "%8.0g"
+label = "Awareness of institutions: DRK"
+
+[[datasets.variables]]
+name = "survey2_awarenesshaema"
+type = "byte"
+format = "%8.0g"
+label = "Awareness of institutions: Haema"
+
+[[datasets.variables]]
+name = "survey2_awarenessuniversitätskli"
+type = "byte"
+format = "%8.0g"
+label = "Awareness of institutions: UKB"
+
+[[datasets.variables]]
+name = "survey2_yearsinbonn"
+type = "byte"
+format = "%8.0g"
+label = "Respondent years lived in Bonn"
+
+[[datasets.variables]]
+name = "socialimage"
+type = "byte"
+format = "%8.0g"
+label = "PublicImageCondition"
+value_label = "socialimage"
+
+[[datasets.variables]]
+name = "groupdummy"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "donation_treatment"
+type = "float"
+format = "%15.0g"
+value_label = "treatment"
+
+[[datasets.variables]]
+name = "donation_condition"
+type = "byte"
+format = "%17.0g"
+value_label = "donation_condition"
+
+[[datasets.variables]]
+name = "visibility_composition"
+type = "byte"
+format = "%14.0g"
+value_label = "visibility_composition"
+
+[[datasets.variables]]
+name = "donation_willing"
+type = "float"
+format = "%9.0g"
+label = "Pledged to donate"
+
+[[datasets.variables]]
+name = "age"
+type = "float"
+format = "%9.0g"
+label = "Respondent age"
+
+[[datasets.variables]]
+name = "age_group"
+type = "float"
+format = "%11.0g"
+label = "Respondent age group"
+value_label = "postsurvey_age"
+
+[[datasets.variables]]
+name = "survey2_wheredonate_drk"
+type = "byte"
+format = "%8.0g"
+label = "Where would you go to donate: DRK"
+
+[[datasets.variables]]
+name = "survey2_wheredonate_haema"
+type = "byte"
+format = "%8.0g"
+label = "Where would you go to donate: Haema"
+
+[[datasets.variables]]
+name = "survey2_wheredonate_ukb"
+type = "byte"
+format = "%8.0g"
+label = "Where would you go to donate: UKB"
+
+[[datasets.variables]]
+name = "postsurvey_migration_any"
+type = "byte"
+format = "%23.0g"
+label = "Respondent migrant status"
+value_label = "postsurvey_migration_any"
+
+[[datasets.variables]]
+name = "longer_than_8_years"
+type = "float"
+format = "%9.0g"
+label = "Lived in Bonn for longer than 8 years"
+
+[[datasets.variables]]
+name = "already_donor"
+type = "float"
+format = "%14.0g"
+value_label = "already_donor"
+
+[[scripts]]
+path = "code/do_files/Figure 1.do"
+kind = "script"
+sha256 = "e383cc023076a2bfa995fea6d6135c142c6aad65c1946b8472ee1ae269884c2b"
+
+[[scripts]]
+path = "code/do_files/Figure B1.do"
+kind = "script"
+sha256 = "483d5514b6ac5ffeab9fe08ecbb9ff0656179ea76217e888fb81ab712ff06610"
+
+[[scripts]]
+path = "code/do_files/Table 1.do"
+kind = "script"
+sha256 = "99c837dceddfde1fa8a65ed6811b342ebeec0614f93ffd4a26110772ce0bb78c"
+
+[[scripts]]
+path = "code/do_files/Table 2.do"
+kind = "script"
+sha256 = "d1a6439c53d945b592fdd9fb424bb48af463d38c2bd0495738291a92d22aa263"
+
+[[scripts]]
+path = "code/do_files/Table 3.do"
+kind = "script"
+sha256 = "69218160495a579fa2528c993c87b66bceacb519f3f597ed97304a842f4c2cdd"
+
+[[scripts]]
+path = "code/do_files/Table 4.do"
+kind = "script"
+sha256 = "49a99a4ba7c72143e6cc6099912a403385708eada77abc91bcc19148c646a10e"
+
+[[scripts]]
+path = "code/do_files/Table A1.do"
+kind = "script"
+sha256 = "7d9dbc1059badb35ef8f8b52b1779febe45af01fb1821383a03928815564c2c6"
+
+[[scripts]]
+path = "code/do_files/Table A2.do"
+kind = "script"
+sha256 = "896274edb0c7b742e7af1c1544909b83e10af0109f581d5dc7c7908bd66b6196"
+
+[[scripts]]
+path = "code/do_files/Table A3.do"
+kind = "script"
+sha256 = "cb85f485bbfece98b0c9cba3a45c3cd7879fa34e0588cdf21742ee91ff540c3d"
+
+[[scripts]]
+path = "code/do_files/Table B1a.do"
+kind = "script"
+sha256 = "c75015294e15fb68bf22c6bce3803aef42bf6f512aff456b3c55558b3140353a"
+
+[[scripts]]
+path = "code/do_files/Table B1b.do"
+kind = "script"
+sha256 = "b539cd56e657f499eefb266a792c3ea9e89ff140d48ec292b9acaaa963ce72e4"
+
+[[scripts]]
+path = "code/do_files/Table D1.do"
+kind = "script"
+sha256 = "ba98ee1e12881e26588428d916b640eab262e22e3beee0cf4eab748cb32a58b4"
+
+[[scripts]]
+path = "code/min.do"
+kind = "script"
+sha256 = "687bd0b6739dbca80a3209055cbf8a9fda74115d90ed39f27ed4c3de825cd5d8"
+
+[[scripts]]
+path = "code/min_tab_4.do"
+kind = "script"
+sha256 = "fdb6a621dc2db9cfce8b59a4aead1fc9107fce0d2706f7e362edea676a79400c"
+
+[[scripts]]
+path = "code/min_tab_a1.do"
+kind = "script"
+sha256 = "aae5842cd8742507f97fb8a884c7e1c472c451a9757ac5193911f7009f7359b5"
+
+[[scripts]]
+path = "code/min_tab_d1.do"
+kind = "script"
+sha256 = "b167c4860221a17b5ddb84eb77e07fa434c68e6cb573cabaf7d9277cc6c7d4fd"
+
+[[scripts]]
+path = "code/replication.do"
+kind = "script"
+sha256 = "5cb02c3b53047f2f6d578baf052b973b8a64ef1dade2d4cb20b945f8ccb2a331"
+packages = [
+    "`p'",
+    "dm79",
+]

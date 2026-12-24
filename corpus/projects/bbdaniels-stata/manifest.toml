@@ -1,0 +1,1409 @@
+datasets = []
+
+[project]
+id = "bbdaniels-stata"
+source = "github"
+repository = "https://github.com/bbdaniels/stata"
+commit = "ff314425f60cbb2de3f281010da2da167138b37a"
+license = "MIT"
+
+[summary]
+file_count = 231
+total_bytes = 3393750
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".github/workflows/site.yml"
+size = 1567
+sha256 = "9a21df9be965826b9f54a5792b445944b65d8132203b874ea3abc90f14ffccfb"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 19
+sha256 = "6ce23f01b0f3fbba3faca0249510bd3076f1af7e5cde678d2f6dffad1e349e9b"
+kind = "file"
+
+[[files]]
+path = "CITATION.cff"
+size = 346
+sha256 = "816e206f5203e3a28841ae03de7fc42da4596ae07519317286c86b1c10bb4c75"
+kind = "file"
+
+[[files]]
+path = "CODEOWNERS"
+size = 11
+sha256 = "41013b20706fbe6a03d3da70092b868b706f58e5c681ebcefb47b27745520b99"
+kind = "file"
+
+[[files]]
+path = "CODE_OF_CONDUCT.md"
+size = 5221
+sha256 = "8abd142b1b8ca8f34e4518ddd10f6ad1b14fd8ca6f4d07b4ad782ba3149a72cd"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 285
+sha256 = "524ab74ec242d614fe6ec648d02ea99c3e6e054a3929250aadd1b48ef7bb3746"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1073
+sha256 = "7e703c693d40aa4fb9b38383d0796a7e93e4d61054a576d81634ff7c20d900df"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 5056
+sha256 = "4e817942f1a7e005f5d7de99e64686128cf62b1a09485c82cf2d34f6dbf7103e"
+kind = "file"
+
+[[files]]
+path = "_pkg.do"
+size = 1647
+sha256 = "ca1fafa62910dd6d8ffc04a0e86e21b04121b038f0bc6d72297811a02f603014"
+kind = "script"
+
+[[files]]
+path = "anycat.pkg"
+size = 63
+sha256 = "3f0145104e172503d0c7b2db567b0abc7fce49d5d29fc2126657aba23bb6bd7f"
+kind = "file"
+
+[[files]]
+path = "betterbar.pkg"
+size = 117
+sha256 = "a5513539e406cdeade8d1f0645365c1e2c6f9e84ec5aa6cb4aa3753b4a7e02c4"
+kind = "file"
+
+[[files]]
+path = "bintab.pkg"
+size = 63
+sha256 = "69ce31a8b48d76d340ddb4b3700cda869f904e5f6d3b8a2584f62977f6da7d45"
+kind = "file"
+
+[[files]]
+path = "bivreg.pkg"
+size = 43
+sha256 = "c16058e36f0faa8c234c4e3726b86397a96b8a1f92887d7ca4dd4260884a124e"
+kind = "file"
+
+[[files]]
+path = "bstrappoly.pkg"
+size = 71
+sha256 = "1f1ddcd3f2a99100704c7420d45a4209a66c3c7764c6ee4a6d0ffe0f61eae56c"
+kind = "file"
+
+[[files]]
+path = "crossfold.pkg"
+size = 69
+sha256 = "c626a15f13c68d2786a1a99197366d2279d77e7f9c65580501cd9db715474d24"
+kind = "file"
+
+[[files]]
+path = "dayofweek.pkg"
+size = 69
+sha256 = "a123c8460412608ade52f5ea87c92d87ed25d331e7f85d42660a00b1a337f856"
+kind = "file"
+
+[[files]]
+path = "devkit.pkg"
+size = 143
+sha256 = "f3f1e08a9a7deb6f9cef0aea793b60dcd6c55ba84e12e82cf30b11f363859dd8"
+kind = "file"
+
+[[files]]
+path = "docs/.gitignore"
+size = 73
+sha256 = "7ec8d08c9887585e2d3cd9a1e656c25979b8093051f7fc00b33c008c5351db05"
+kind = "file"
+
+[[files]]
+path = "docs/Gemfile"
+size = 167
+sha256 = "c988ce4b5c5953bba45126f1e74e7483783a68e42ba180aab03841b74cdc4c17"
+kind = "file"
+
+[[files]]
+path = "docs/_config.yml"
+size = 685
+sha256 = "739b9bf8ab6d46da4ea6d3111f842731ec0b3bcf03139dec4ba33de33f8772e9"
+kind = "file"
+
+[[files]]
+path = "docs/_layouts/default.html"
+size = 1209
+sha256 = "1ee778d98bbd84968561517f347fb5c41fd53a1c9d52d5d0989171cf775720b5"
+kind = "file"
+
+[[files]]
+path = "docs/_layouts/package.html"
+size = 781
+sha256 = "7d02046fd5f0aae4a7d8cb3d3efc70897df8f70c64688c0edc0e8d9c97635137"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/anycat.md"
+size = 679
+sha256 = "fd27b9942f9d14d103f0fd65344fb0828ea3ffffeb59eb1a508d31ab5bd23e14"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/betterbar.md"
+size = 1967
+sha256 = "9a934e7da9b8ffc13d4afd559a733356e180fca7d9dae1589fa07e6624513ce9"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/bintab.md"
+size = 1171
+sha256 = "b501e7e684793910f3546bc26fd57301316aa6bb1ab6e24f257cfc5de7b32b88"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/bivreg.md"
+size = 355
+sha256 = "26fefdc8962f6fdc6a5432d3e3fda83f2d09100b18e4d72fbf39ba67f76cf1b6"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/bstrappoly.md"
+size = 1223
+sha256 = "b55d0c9f008b629ec11503b40ca060016a75649061377b1adbc241b3eaf749d3"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/crossfold.md"
+size = 2346
+sha256 = "e4c9ef6ac7132c6b896068de98e07dfdfc99c1f8aaf001b7ad527025cf3afbc9"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/dayofweek.md"
+size = 807
+sha256 = "a26d2154606a82ab1e9c05b89fbdb963c7ac18d8695cebb4de91a4cb4b429dfe"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/devkit.md"
+size = 798
+sha256 = "3ff2d22ddba2bdc8364ce70d5f56fdb42cd6e3021d770195063320b487b913d9"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/dta2kml.md"
+size = 1242
+sha256 = "8d9be943c4cc9a32ce4c8b3be726cfce2d6061fa86bf01f08a5ded1ef5420321"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/easyirt.md"
+size = 1058
+sha256 = "9b771ff82f54748bcef9b7d3e163435fcfba1c657ef00f012ef78938983a940e"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/forest.md"
+size = 2997
+sha256 = "82b3b8f2dcbf15a57e00a958f4206146aa64bcccfa74f438a069e7225dcd10d9"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/freeshape.md"
+size = 1103
+sha256 = "f05565266973ce41b1b1c39f4ff6b472c6a003201a1692c7a93c9782a331a790"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/knapsack.md"
+size = 1232
+sha256 = "01acf9054dee9017973294c4124940822158e496fd28fa479f9135308760ac00"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/labelcollapse.md"
+size = 895
+sha256 = "3cff8de58b56517997d24df3ce20b56b434fc47ced2a143f279fcf90c2af9c1a"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/makeid.md"
+size = 1399
+sha256 = "f255fe330508763cf22365008417a7bd7620b39c19cf339ca9eadc16462ffebf"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/manski.md"
+size = 1787
+sha256 = "c5f87b6c2c25294f0f57753697d2223362b2adf3e910a4af8a039b96fa0ee281"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/multicat.md"
+size = 822
+sha256 = "773573c7360c2cf12a65671b13ecd86e1b727cc0ab434a3b7557bb15dc4c19e9"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/outwrite.md"
+size = 2441
+sha256 = "14d603769968a8f473210b6e96124de25509a9a6793fc07d0682cc6025aace73"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/rctreg.md"
+size = 1289
+sha256 = "34d91a2d8dc592b0e88368b45d0c5f5df3b5693e554caf63142d2cfa13a4277f"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/reftab.md"
+size = 1467
+sha256 = "3b05aec8a110ba372c466c45e94bca7a36153388e8e986927d48b1743fba2bcc"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/rencode.md"
+size = 590
+sha256 = "cc1f94d11c0a1410ed17c9df3a7daf0ac4a059aa6f0dd30ac14d6f074ae0e9a7"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/specc.md"
+size = 3410
+sha256 = "3a4b4fbd43908b64f7fa342e3a1b4534fb3a258c301de69fd2fa01d60ab99326"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/statflow.md"
+size = 1059
+sha256 = "9322e53c1e053513ac5fc3109655423475c1e6d1f8c353ccdac514dd3ea71b49"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/strprop.md"
+size = 914
+sha256 = "710550ca0e0c6cdf75e54fb03352b53a8b9c4ee0fa39e0362b66018fd1a333d2"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/sumstats.md"
+size = 1870
+sha256 = "ae092b3fcca3cc3868d4f349ba6a22a8a3d95445364b29529199895f59acc91d"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/tabgen.md"
+size = 573
+sha256 = "db974eb880c31db5f97d9e0f98e7c8f32e3621c6227d600cdcaae08f5b0ac748"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/tabstatout.md"
+size = 978
+sha256 = "0206fad33e39e74849fb9c7ed5b436c936855c87e8451945558e6286bdaf695e"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/txt2qr.md"
+size = 783
+sha256 = "9f25fcc2606ae74464c1517e7b3576e40b0949a656d923dae8e70ea4bd39eedd"
+kind = "file"
+
+[[files]]
+path = "docs/_packages/weightab.md"
+size = 1104
+sha256 = "36fbc4cf35317cc0780df16f378bc490638f307d91e215478a6d8c1aaca5f0ca"
+kind = "file"
+
+[[files]]
+path = "docs/assets/css/style.css"
+size = 6127
+sha256 = "19de208e7ef3180d7ea3f67ae7f2d0958444dcf5139c73f40e4395bf3dfc209b"
+kind = "file"
+
+[[files]]
+path = "docs/index.md"
+size = 2621
+sha256 = "b2bbe12962105fbe034e779951f7893e804297596a8648a7b9e000aab5577312"
+kind = "file"
+
+[[files]]
+path = "docs/packages/index.md"
+size = 9426
+sha256 = "fdf348d779f734877ef7182583b0e2b1cddb86bc53315006fd7724d3a1693364"
+kind = "file"
+
+[[files]]
+path = "dta2kml.pkg"
+size = 65
+sha256 = "3554f125b724b5cd2349f8fabd6c5230a28bd8870428747b7877a5d667c43715"
+kind = "file"
+
+[[files]]
+path = "easyirt.pkg"
+size = 65
+sha256 = "c5951ab7d068a14a61380ea10fab4a6b3f54d64d2f30e69e175a4a87e04501f7"
+kind = "file"
+
+[[files]]
+path = "estfs.ster"
+size = 811851
+sha256 = "196c926357b0a3af5ce1adaf2f6a53acb60f4d1da1467e9c8885af7b14e535d6"
+kind = "file"
+
+[[files]]
+path = "estiv.ster"
+size = 833664
+sha256 = "828676c1fd6895cdb92fc40035f28db042f65db762895cddfbc66e728520a675"
+kind = "file"
+
+[[files]]
+path = "estmod.ster"
+size = 666957
+sha256 = "a0dcb086e3acc3e68ed513fabda3279c2217b5b2c50d27c0d99b6c5b55baf2e4"
+kind = "file"
+
+[[files]]
+path = "forest.pkg"
+size = 87
+sha256 = "b22d3cc49c47fdec28a28b07079d63b36ff9d37f8e4e3457d4e2860932ec5f7a"
+kind = "file"
+
+[[files]]
+path = "freeshape.pkg"
+size = 69
+sha256 = "cbd8cde73fa2fa26bc58156f3ac9e34e4a75a0c25def7244166390bfda962e66"
+kind = "file"
+
+[[files]]
+path = "knapsack.pkg"
+size = 67
+sha256 = "d3a07df17ae1a37abd1d077493b6eebab310dfb8ac6476796a0b4fe389645d7d"
+kind = "file"
+
+[[files]]
+path = "labelcollapse.pkg"
+size = 77
+sha256 = "99a156625d5a0affe4fab7fa4caf73d5540932f130ee41e5f3d4c9dcaa9f9bda"
+kind = "file"
+
+[[files]]
+path = "makeid.pkg"
+size = 63
+sha256 = "b0df1eb29ecb30013db038a7bab80fd2e33e7f7d5f0b6785a2050f126b5e497d"
+kind = "file"
+
+[[files]]
+path = "manski.pkg"
+size = 63
+sha256 = "c0e9ee2d96e21573eb36f53bf80b862271c58a0ffb97b8bdda4a07614be67a81"
+kind = "file"
+
+[[files]]
+path = "multicat.pkg"
+size = 67
+sha256 = "7f06f3ac56a8977f8a32a119e5f85dfbdd4c143711743f8306fa22d9a666a687"
+kind = "file"
+
+[[files]]
+path = "outwrite.pkg"
+size = 67
+sha256 = "62c2b787101303ec64da9688d7b4c51125965c1ab759c570c480a8c3f463937d"
+kind = "file"
+
+[[files]]
+path = "pkg/anycat.ado"
+size = 1249
+sha256 = "bd0448454db183418f501c480160a2e2f3b4cc69696ab62e1fd3beb6928fcda7"
+kind = "file"
+
+[[files]]
+path = "pkg/anycat.sthlp"
+size = 400
+sha256 = "933a764bcc1462f3410efdfe38c7d564954915ba70626609d97cc759a9b604db"
+kind = "file"
+
+[[files]]
+path = "pkg/betterbar.ado"
+size = 7132
+sha256 = "5a643a3ee2b3dc041bdba20369acb72076cb3a52aaabbabca59140f6e393d9ad"
+kind = "file"
+
+[[files]]
+path = "pkg/betterbar.sthlp"
+size = 2249
+sha256 = "4c8d0e282f202ba1b8bba6b880ba047e6683250d7f33d56ee434f5f4d1691ed9"
+kind = "file"
+
+[[files]]
+path = "pkg/betterbarci.ado"
+size = 419
+sha256 = "8fed6327f1d034f770a48210473a22ea1cb5aa588de94d8646ad7c21d858eb51"
+kind = "file"
+
+[[files]]
+path = "pkg/betterbarci.sthlp"
+size = 2249
+sha256 = "4c8d0e282f202ba1b8bba6b880ba047e6683250d7f33d56ee434f5f4d1691ed9"
+kind = "file"
+
+[[files]]
+path = "pkg/bintab.ado"
+size = 5833
+sha256 = "db67d09f58a435dd7146f3946c09156b8842602882869c2bb3416a96beeba8a7"
+kind = "file"
+
+[[files]]
+path = "pkg/bintab.sthlp"
+size = 1430
+sha256 = "8cb4def3f5502d6e1dfa5917c297c27a3c72147ccb106e888eaf0569338e740a"
+kind = "file"
+
+[[files]]
+path = "pkg/bivreg.ado"
+size = 1118
+sha256 = "47ddaf047a1b90a220f50f0952e6cdb50c9eabfc16d43c25f26807e0f6e5e172"
+kind = "file"
+
+[[files]]
+path = "pkg/bstrappoly.ado"
+size = 1615
+sha256 = "37c809cf3ce55a1f25b9941f72ad7da5d9c25105816b1594b99386b9bf4541c8"
+kind = "file"
+
+[[files]]
+path = "pkg/bstrappoly.sthlp"
+size = 761
+sha256 = "ce13ba0db5b7180753934358d0158d3c2f62a605c534438a7c9f290bd6c4fda9"
+kind = "file"
+
+[[files]]
+path = "pkg/crossfold.ado"
+size = 2509
+sha256 = "99283b7ca2232fe5ef7e87e50b2e943fee2f3b1d129dcbda7bfe1ea7bca1c6d0"
+kind = "file"
+
+[[files]]
+path = "pkg/crossfold.sthlp"
+size = 4127
+sha256 = "d09a8d8d056cd57b3578b9507b713921922b9114f79179f17570b86d732a3be3"
+kind = "file"
+
+[[files]]
+path = "pkg/dayofweek.ado"
+size = 380
+sha256 = "dec6677666ff250ba97a81b2327f65390c7477d4b16eb15bc7f0b365403708bc"
+kind = "file"
+
+[[files]]
+path = "pkg/dayofweek.sthlp"
+size = 658
+sha256 = "2ca41cd4f103a701d3bb6f7b1957d9e50781abc93cff899769c9cab4c2ed1e12"
+kind = "file"
+
+[[files]]
+path = "pkg/dirset.ado"
+size = 254
+sha256 = "40dc448a88afb5d7a65016fa94e93ebc2d2f1116ded6d67e717be5e5e5c039de"
+kind = "file"
+
+[[files]]
+path = "pkg/dta2kml.ado"
+size = 3971
+sha256 = "f50b37ca46477e7a7ba9ce6f1aa9d2afbc7aea8028887391d7eadddb1e8cd376"
+kind = "file"
+
+[[files]]
+path = "pkg/dta2kml.sthlp"
+size = 1306
+sha256 = "c6171c1584a1c8380e68a2a429b89e502ab58ae14f9251f4721c5805bb6d0c82"
+kind = "file"
+
+[[files]]
+path = "pkg/dtaify.ado"
+size = 914
+sha256 = "722774adf1925058ea7e5fb09a4faf0a4df93a1882f92cfddb10d93b91cec1c0"
+kind = "file"
+
+[[files]]
+path = "pkg/easyirt.ado"
+size = 2011
+sha256 = "abeb17ce97ac6359b82d746714350e15b411a8a61e8dcf288139190c1937a5fd"
+kind = "file"
+
+[[files]]
+path = "pkg/easyirt.sthlp"
+size = 1286
+sha256 = "eb97d203358f0e354657a888eaf1821410b1cb0b4a08ac50a79a4fbd502931d5"
+kind = "file"
+
+[[files]]
+path = "pkg/forest.ado"
+size = 8532
+sha256 = "a689be4a8952d33431312fc2bd5d74f4e65ffd2dfd994eb9d2fabb3ebac19523"
+kind = "file"
+
+[[files]]
+path = "pkg/forest.sthlp"
+size = 5020
+sha256 = "00993d13afda3ef5c14652a21def21cb9e5cded03483b4c2390a1f051b1e8604"
+kind = "file"
+
+[[files]]
+path = "pkg/forest_power.ado"
+size = 2842
+sha256 = "78d0c4268a3812ab4c9c596494f94abe28137115476ab05f50154465dd64b76b"
+kind = "file"
+
+[[files]]
+path = "pkg/freeshape.ado"
+size = 948
+sha256 = "880d294e43ad68d06340f1d594c3ef4641f4752c8ae93192f59bf9a192dd4b70"
+kind = "file"
+
+[[files]]
+path = "pkg/freeshape.sthlp"
+size = 594
+sha256 = "449c1736bda0f11b1199f375fcc232c9445af3059c4fd83bee32842e7356efd8"
+kind = "file"
+
+[[files]]
+path = "pkg/hhirange.ado"
+size = 1515
+sha256 = "446a46afb66c78c26e42d7e99436ed2560a627456beaaae5a9425149a633a4aa"
+kind = "file"
+
+[[files]]
+path = "pkg/intervals.ado"
+size = 2489
+sha256 = "d2c57ae96818a979d9957bec51b994d276b91b457437587d685f7d48d4bf4854"
+kind = "file"
+
+[[files]]
+path = "pkg/knapsack.ado"
+size = 1816
+sha256 = "788aff49c316b1dd6328465118b8bc130ef52d74b4014779a58d31fe7b83c0da"
+kind = "file"
+
+[[files]]
+path = "pkg/knapsack.sthlp"
+size = 1178
+sha256 = "80248b78d7f06608688429caaf91e6161d0176dc6ceb0aa786300ee7485aaedc"
+kind = "file"
+
+[[files]]
+path = "pkg/labelcollapse.ado"
+size = 1019
+sha256 = "c22fd545e099a2c6e89de2da3e0c192880e20933803b5d71ecb3494f118f6544"
+kind = "file"
+
+[[files]]
+path = "pkg/labelcollapse.sthlp"
+size = 614
+sha256 = "0e1c61605810f3c8a4633edf3b5e1adcfe117d2becbfa41d2c2c628857f89832"
+kind = "file"
+
+[[files]]
+path = "pkg/makeid.ado"
+size = 1306
+sha256 = "fa683eca707068f75fa736c1681a4253cb4f37aa49d516c00148dbaba761faca"
+kind = "file"
+
+[[files]]
+path = "pkg/makeid.sthlp"
+size = 1909
+sha256 = "c9977b65dbc6257f30c846087ab1eff8c92dacb277146a2d2f73941c4b09788d"
+kind = "file"
+
+[[files]]
+path = "pkg/manski.ado"
+size = 4234
+sha256 = "c7de77613b2a80ca86b54cd7367e443a1fa66b3a597c041fa8cd1cd79702f325"
+kind = "file"
+
+[[files]]
+path = "pkg/manski.sthlp"
+size = 1879
+sha256 = "cf8392fa66e45fd4e679c683aa1f6178d7d366b49ea4419d910bcb9f41c979b8"
+kind = "file"
+
+[[files]]
+path = "pkg/multicat.ado"
+size = 482
+sha256 = "f92b4066042f9dc65ece87abb4c489d84cdf08a6461eeaa52844231d1d25b3ff"
+kind = "file"
+
+[[files]]
+path = "pkg/multicat.sthlp"
+size = 549
+sha256 = "75c86e1d40bd2433dd277cab7531ceb20c601f7d07371a7f91347665299c5acf"
+kind = "file"
+
+[[files]]
+path = "pkg/outwrite.ado"
+size = 74464
+sha256 = "5411588a4717027e83f70a9de269733e4df16a67c636ce1ac3e7cf7c0ca382c3"
+kind = "file"
+
+[[files]]
+path = "pkg/outwrite.sthlp"
+size = 3455
+sha256 = "c2ae6ff32a2d1956aff4d79c05c2faa92ae06dc10965739898a9211e8f51084c"
+kind = "file"
+
+[[files]]
+path = "pkg/rctreg.ado"
+size = 8199
+sha256 = "5c674bcd68a9476bdbe64c4a65e3647dd2b33b47611e2d99025dcd317c12e588"
+kind = "file"
+
+[[files]]
+path = "pkg/rctreg.sthlp"
+size = 2454
+sha256 = "af5ac3c097ef4de76b96c2bab05cd55a505fd751958bd8ea5d51b40078c62c12"
+kind = "file"
+
+[[files]]
+path = "pkg/reftab.ado"
+size = 6700
+sha256 = "5f19cad57cca5610ffdc16875b8e00065c2fb58d6a44f858ae01923ad5c3f42a"
+kind = "file"
+
+[[files]]
+path = "pkg/reftab.sthlp"
+size = 2129
+sha256 = "3dd620268fa5d0d61830ae6618a8c88fc866e1ca9abae90f65e49be6053c8e1d"
+kind = "file"
+
+[[files]]
+path = "pkg/rencode.ado"
+size = 208
+sha256 = "fcaee03383eeec7fbb2a9de57fcb0f8a7e0f257b0113ba80ded4fcb57b7b0831"
+kind = "file"
+
+[[files]]
+path = "pkg/rencode.sthlp"
+size = 264
+sha256 = "50e3cf543cfce8b1d291890038969d0792e6830ad3d58e2f3a34789154c978c2"
+kind = "file"
+
+[[files]]
+path = "pkg/specc.ado"
+size = 12070
+sha256 = "5232a86d0ddd7e40a131755e8d725f6be660e400becf40d98ccf3a1e51f3fe7b"
+kind = "file"
+
+[[files]]
+path = "pkg/specc.sthlp"
+size = 7733
+sha256 = "8545918c36a6a0b0c989ac179af09d3a429d7a9ab1ad0aaae0b5b1910139ca39"
+kind = "file"
+
+[[files]]
+path = "pkg/statflow.ado"
+size = 1619
+sha256 = "fa968bc174983dd051bc50f3caf59156e699fdee582122bdaaa208d85902278a"
+kind = "file"
+
+[[files]]
+path = "pkg/statflow.sthlp"
+size = 1236
+sha256 = "6da89d69382f720ed1cc994e279689fd0a7895bdc939bc001abb7a9c9dfd2192"
+kind = "file"
+
+[[files]]
+path = "pkg/strprop.ado"
+size = 618
+sha256 = "5eeb40e1a053ecffd0cdca27314073b9117271bcf37daaa94adfc3e07cdd2881"
+kind = "file"
+
+[[files]]
+path = "pkg/strprop.sthlp"
+size = 724
+sha256 = "817000e3ed55ccf42f10da42a05b8255a2e7a7dfe0d323f75f8bc75033a23652"
+kind = "file"
+
+[[files]]
+path = "pkg/sumstats.ado"
+size = 3132
+sha256 = "8728e58900ac3f711348b7f9d7e5401782a249bb34d3d4d11c6fb482574d96a2"
+kind = "file"
+
+[[files]]
+path = "pkg/sumstats.sthlp"
+size = 1728
+sha256 = "3b819a2a25157802d2f61b760e778cf9d7a6ac8d3d96d33819a072846b53da62"
+kind = "file"
+
+[[files]]
+path = "pkg/tabgen.ado"
+size = 511
+sha256 = "5a7092d6a82b02c0b6c3097ca79785d88c683dd3c0b47c9b3bb1babe3f141418"
+kind = "file"
+
+[[files]]
+path = "pkg/tabgen.sthlp"
+size = 288
+sha256 = "b8f666fcad4d121e36493554a752605f725e3e6fa7408c0c1a818814f708e491"
+kind = "file"
+
+[[files]]
+path = "pkg/tabstatout.ado"
+size = 3873
+sha256 = "e38c453011f867ce9c4b8dacd210685dc048a2ce91bbf946c09ca2c1e51d7a6d"
+kind = "file"
+
+[[files]]
+path = "pkg/tabstatout.sthlp"
+size = 1290
+sha256 = "f012c54a865392fb18bdecf36a6bc046541879f14cd903cdf5b5dfc26b87157c"
+kind = "file"
+
+[[files]]
+path = "pkg/txt2qr.ado"
+size = 395
+sha256 = "b623a815cdfd965cd070a91321020fc0184a9e53ec763d6ecbbe73c3b7837ce5"
+kind = "file"
+
+[[files]]
+path = "pkg/txt2qr.sthlp"
+size = 980
+sha256 = "0955ece1543d26029507c1a54846d8bfc6e7a3b588d29f69f02e572dbc064226"
+kind = "file"
+
+[[files]]
+path = "pkg/weightab.ado"
+size = 5491
+sha256 = "c46d69c8e9fc0be8528a40bc9646e0153ccf2e4efe988b38a53d25caf626cf12"
+kind = "file"
+
+[[files]]
+path = "pkg/weightab.sthlp"
+size = 1614
+sha256 = "dd57f67ce3447fc51aafc505393835dbb545bc14631819449ea8d76e3eddc8ea"
+kind = "file"
+
+[[files]]
+path = "pkg/youngknife.ado"
+size = 1981
+sha256 = "722a8e87135db776868a2ae3f2499fb80b9315e3a152533117a3b81a68f828c8"
+kind = "file"
+
+[[files]]
+path = "pkg/zcenter.ado"
+size = 2143
+sha256 = "0350c935520767c0bc2ca39629b2ca86d6c3f3b0c27cb00d9ed0c67ccfa2563f"
+kind = "file"
+
+[[files]]
+path = "rctreg.pkg"
+size = 63
+sha256 = "8973d5b92f006fbada02df05ea5ea0df239af21bbec7352d9c531a323e57c6a1"
+kind = "file"
+
+[[files]]
+path = "reftab.pkg"
+size = 63
+sha256 = "05a5f86a401eb6c99f69c5bf950a992819856f68537c668876909f39c395c41c"
+kind = "file"
+
+[[files]]
+path = "rencode.pkg"
+size = 65
+sha256 = "b910987f238e26c8bee427dffa20674af121223955777ff6f050bd0aba5d4c93"
+kind = "file"
+
+[[files]]
+path = "specc.pkg"
+size = 61
+sha256 = "3e6a7e114b029bb81a36ca0bf295bb4944c3f706a5e0e158254e96da50c5a050"
+kind = "file"
+
+[[files]]
+path = "src/anycat/anycat.ado"
+size = 1249
+sha256 = "bd0448454db183418f501c480160a2e2f3b4cc69696ab62e1fd3beb6928fcda7"
+kind = "file"
+
+[[files]]
+path = "src/anycat/anycat.sthlp"
+size = 400
+sha256 = "933a764bcc1462f3410efdfe38c7d564954915ba70626609d97cc759a9b604db"
+kind = "file"
+
+[[files]]
+path = "src/betterbar/LICENSE"
+size = 1073
+sha256 = "7e703c693d40aa4fb9b38383d0796a7e93e4d61054a576d81634ff7c20d900df"
+kind = "file"
+
+[[files]]
+path = "src/betterbar/README.md"
+size = 109
+sha256 = "f94ba475c8a876e9c2fcaeee49c7fa441d5e35d4abcee23c059cf0815ad7714a"
+kind = "file"
+
+[[files]]
+path = "src/betterbar/betterbar.ado"
+size = 7132
+sha256 = "5a643a3ee2b3dc041bdba20369acb72076cb3a52aaabbabca59140f6e393d9ad"
+kind = "file"
+
+[[files]]
+path = "src/betterbar/betterbar.sthlp"
+size = 2249
+sha256 = "4c8d0e282f202ba1b8bba6b880ba047e6683250d7f33d56ee434f5f4d1691ed9"
+kind = "file"
+
+[[files]]
+path = "src/betterbar/betterbarci.ado"
+size = 419
+sha256 = "8fed6327f1d034f770a48210473a22ea1cb5aa588de94d8646ad7c21d858eb51"
+kind = "file"
+
+[[files]]
+path = "src/betterbar/betterbarci.sthlp"
+size = 2249
+sha256 = "4c8d0e282f202ba1b8bba6b880ba047e6683250d7f33d56ee434f5f4d1691ed9"
+kind = "file"
+
+[[files]]
+path = "src/bintab/bintab.ado"
+size = 5833
+sha256 = "db67d09f58a435dd7146f3946c09156b8842602882869c2bb3416a96beeba8a7"
+kind = "file"
+
+[[files]]
+path = "src/bintab/bintab.sthlp"
+size = 1430
+sha256 = "8cb4def3f5502d6e1dfa5917c297c27a3c72147ccb106e888eaf0569338e740a"
+kind = "file"
+
+[[files]]
+path = "src/bivreg/bivreg.ado"
+size = 1118
+sha256 = "47ddaf047a1b90a220f50f0952e6cdb50c9eabfc16d43c25f26807e0f6e5e172"
+kind = "file"
+
+[[files]]
+path = "src/bstrappoly/bstrappoly.ado"
+size = 1615
+sha256 = "37c809cf3ce55a1f25b9941f72ad7da5d9c25105816b1594b99386b9bf4541c8"
+kind = "file"
+
+[[files]]
+path = "src/bstrappoly/bstrappoly.sthlp"
+size = 761
+sha256 = "ce13ba0db5b7180753934358d0158d3c2f62a605c534438a7c9f290bd6c4fda9"
+kind = "file"
+
+[[files]]
+path = "src/crossfold/LICENSE"
+size = 1073
+sha256 = "7e703c693d40aa4fb9b38383d0796a7e93e4d61054a576d81634ff7c20d900df"
+kind = "file"
+
+[[files]]
+path = "src/crossfold/README.md"
+size = 60
+sha256 = "ea2e65905a2e425c756eaf5a7ea8ad4d188eddf69847b2e931dcd9e6fc61dda7"
+kind = "file"
+
+[[files]]
+path = "src/crossfold/crossfold.ado"
+size = 2509
+sha256 = "99283b7ca2232fe5ef7e87e50b2e943fee2f3b1d129dcbda7bfe1ea7bca1c6d0"
+kind = "file"
+
+[[files]]
+path = "src/crossfold/crossfold.sthlp"
+size = 4127
+sha256 = "d09a8d8d056cd57b3578b9507b713921922b9114f79179f17570b86d732a3be3"
+kind = "file"
+
+[[files]]
+path = "src/dayofweek/dayofweek.ado"
+size = 380
+sha256 = "dec6677666ff250ba97a81b2327f65390c7477d4b16eb15bc7f0b365403708bc"
+kind = "file"
+
+[[files]]
+path = "src/dayofweek/dayofweek.sthlp"
+size = 658
+sha256 = "2ca41cd4f103a701d3bb6f7b1957d9e50781abc93cff899769c9cab4c2ed1e12"
+kind = "file"
+
+[[files]]
+path = "src/devkit/dirset.ado"
+size = 254
+sha256 = "40dc448a88afb5d7a65016fa94e93ebc2d2f1116ded6d67e717be5e5e5c039de"
+kind = "file"
+
+[[files]]
+path = "src/devkit/dtaify.ado"
+size = 914
+sha256 = "722774adf1925058ea7e5fb09a4faf0a4df93a1882f92cfddb10d93b91cec1c0"
+kind = "file"
+
+[[files]]
+path = "src/devkit/hhirange.ado"
+size = 1515
+sha256 = "446a46afb66c78c26e42d7e99436ed2560a627456beaaae5a9425149a633a4aa"
+kind = "file"
+
+[[files]]
+path = "src/devkit/intervals.ado"
+size = 2489
+sha256 = "d2c57ae96818a979d9957bec51b994d276b91b457437587d685f7d48d4bf4854"
+kind = "file"
+
+[[files]]
+path = "src/devkit/youngknife.ado"
+size = 1981
+sha256 = "722a8e87135db776868a2ae3f2499fb80b9315e3a152533117a3b81a68f828c8"
+kind = "file"
+
+[[files]]
+path = "src/devkit/zcenter.ado"
+size = 2143
+sha256 = "0350c935520767c0bc2ca39629b2ca86d6c3f3b0c27cb00d9ed0c67ccfa2563f"
+kind = "file"
+
+[[files]]
+path = "src/dta2kml/LICENSE"
+size = 1073
+sha256 = "7e703c693d40aa4fb9b38383d0796a7e93e4d61054a576d81634ff7c20d900df"
+kind = "file"
+
+[[files]]
+path = "src/dta2kml/README.md"
+size = 88
+sha256 = "deb98eca52bffe430dc5c73abcb434cbcab4edd81bc0999b8332edcdbcaf33dc"
+kind = "file"
+
+[[files]]
+path = "src/dta2kml/dta2kml.ado"
+size = 3971
+sha256 = "f50b37ca46477e7a7ba9ce6f1aa9d2afbc7aea8028887391d7eadddb1e8cd376"
+kind = "file"
+
+[[files]]
+path = "src/dta2kml/dta2kml.sthlp"
+size = 1306
+sha256 = "c6171c1584a1c8380e68a2a429b89e502ab58ae14f9251f4721c5805bb6d0c82"
+kind = "file"
+
+[[files]]
+path = "src/easyirt/easyirt.ado"
+size = 2011
+sha256 = "abeb17ce97ac6359b82d746714350e15b411a8a61e8dcf288139190c1937a5fd"
+kind = "file"
+
+[[files]]
+path = "src/easyirt/easyirt.sthlp"
+size = 1286
+sha256 = "eb97d203358f0e354657a888eaf1821410b1cb0b4a08ac50a79a4fbd502931d5"
+kind = "file"
+
+[[files]]
+path = "src/forest/LICENSE"
+size = 1073
+sha256 = "7e703c693d40aa4fb9b38383d0796a7e93e4d61054a576d81634ff7c20d900df"
+kind = "file"
+
+[[files]]
+path = "src/forest/README.md"
+size = 102
+sha256 = "9d3305a235e23c78317875f0850807d9c78615007c02ab7c738668505bf3e746"
+kind = "file"
+
+[[files]]
+path = "src/forest/forest.ado"
+size = 8532
+sha256 = "a689be4a8952d33431312fc2bd5d74f4e65ffd2dfd994eb9d2fabb3ebac19523"
+kind = "file"
+
+[[files]]
+path = "src/forest/forest.sthlp"
+size = 5020
+sha256 = "00993d13afda3ef5c14652a21def21cb9e5cded03483b4c2390a1f051b1e8604"
+kind = "file"
+
+[[files]]
+path = "src/forest/forest_power.ado"
+size = 2842
+sha256 = "78d0c4268a3812ab4c9c596494f94abe28137115476ab05f50154465dd64b76b"
+kind = "file"
+
+[[files]]
+path = "src/freeshape/freeshape.ado"
+size = 948
+sha256 = "880d294e43ad68d06340f1d594c3ef4641f4752c8ae93192f59bf9a192dd4b70"
+kind = "file"
+
+[[files]]
+path = "src/freeshape/freeshape.sthlp"
+size = 594
+sha256 = "449c1736bda0f11b1199f375fcc232c9445af3059c4fd83bee32842e7356efd8"
+kind = "file"
+
+[[files]]
+path = "src/knapsack/LICENSE"
+size = 1073
+sha256 = "7e703c693d40aa4fb9b38383d0796a7e93e4d61054a576d81634ff7c20d900df"
+kind = "file"
+
+[[files]]
+path = "src/knapsack/README.md"
+size = 78
+sha256 = "5c6ff52342bd203abf9a991872a9c384b402c3ac0334df0bd9cdb58f5b2082a8"
+kind = "file"
+
+[[files]]
+path = "src/knapsack/knapsack.ado"
+size = 1816
+sha256 = "788aff49c316b1dd6328465118b8bc130ef52d74b4014779a58d31fe7b83c0da"
+kind = "file"
+
+[[files]]
+path = "src/knapsack/knapsack.sthlp"
+size = 1178
+sha256 = "80248b78d7f06608688429caaf91e6161d0176dc6ceb0aa786300ee7485aaedc"
+kind = "file"
+
+[[files]]
+path = "src/labelcollapse/labelcollapse.ado"
+size = 1019
+sha256 = "c22fd545e099a2c6e89de2da3e0c192880e20933803b5d71ecb3494f118f6544"
+kind = "file"
+
+[[files]]
+path = "src/labelcollapse/labelcollapse.sthlp"
+size = 614
+sha256 = "0e1c61605810f3c8a4633edf3b5e1adcfe117d2becbfa41d2c2c628857f89832"
+kind = "file"
+
+[[files]]
+path = "src/makeid/LICENSE"
+size = 1073
+sha256 = "7e703c693d40aa4fb9b38383d0796a7e93e4d61054a576d81634ff7c20d900df"
+kind = "file"
+
+[[files]]
+path = "src/makeid/README.md"
+size = 46
+sha256 = "2bb795bc774c6c26f0d1904d4fe361b443df3b02da931ebc410b2153f5b576bc"
+kind = "file"
+
+[[files]]
+path = "src/makeid/makeid.ado"
+size = 1306
+sha256 = "fa683eca707068f75fa736c1681a4253cb4f37aa49d516c00148dbaba761faca"
+kind = "file"
+
+[[files]]
+path = "src/makeid/makeid.sthlp"
+size = 1909
+sha256 = "c9977b65dbc6257f30c846087ab1eff8c92dacb277146a2d2f73941c4b09788d"
+kind = "file"
+
+[[files]]
+path = "src/manski/manski.ado"
+size = 4234
+sha256 = "c7de77613b2a80ca86b54cd7367e443a1fa66b3a597c041fa8cd1cd79702f325"
+kind = "file"
+
+[[files]]
+path = "src/manski/manski.sthlp"
+size = 1879
+sha256 = "cf8392fa66e45fd4e679c683aa1f6178d7d366b49ea4419d910bcb9f41c979b8"
+kind = "file"
+
+[[files]]
+path = "src/multicat/multicat.ado"
+size = 482
+sha256 = "f92b4066042f9dc65ece87abb4c489d84cdf08a6461eeaa52844231d1d25b3ff"
+kind = "file"
+
+[[files]]
+path = "src/multicat/multicat.sthlp"
+size = 549
+sha256 = "75c86e1d40bd2433dd277cab7531ceb20c601f7d07371a7f91347665299c5acf"
+kind = "file"
+
+[[files]]
+path = "src/outwrite/LICENSE"
+size = 1073
+sha256 = "7e703c693d40aa4fb9b38383d0796a7e93e4d61054a576d81634ff7c20d900df"
+kind = "file"
+
+[[files]]
+path = "src/outwrite/README.md"
+size = 122
+sha256 = "d28a7ac34da8a8bbac68ca06e28db7485fd78d19a7813b83dea7d72d720c78ab"
+kind = "file"
+
+[[files]]
+path = "src/outwrite/outwrite.ado"
+size = 74464
+sha256 = "5411588a4717027e83f70a9de269733e4df16a67c636ce1ac3e7cf7c0ca382c3"
+kind = "file"
+
+[[files]]
+path = "src/outwrite/outwrite.sthlp"
+size = 3455
+sha256 = "c2ae6ff32a2d1956aff4d79c05c2faa92ae06dc10965739898a9211e8f51084c"
+kind = "file"
+
+[[files]]
+path = "src/rctreg/rctreg.ado"
+size = 8199
+sha256 = "5c674bcd68a9476bdbe64c4a65e3647dd2b33b47611e2d99025dcd317c12e588"
+kind = "file"
+
+[[files]]
+path = "src/rctreg/rctreg.sthlp"
+size = 2454
+sha256 = "af5ac3c097ef4de76b96c2bab05cd55a505fd751958bd8ea5d51b40078c62c12"
+kind = "file"
+
+[[files]]
+path = "src/reftab/reftab.ado"
+size = 6700
+sha256 = "5f19cad57cca5610ffdc16875b8e00065c2fb58d6a44f858ae01923ad5c3f42a"
+kind = "file"
+
+[[files]]
+path = "src/reftab/reftab.sthlp"
+size = 2129
+sha256 = "3dd620268fa5d0d61830ae6618a8c88fc866e1ca9abae90f65e49be6053c8e1d"
+kind = "file"
+
+[[files]]
+path = "src/rencode/rencode.ado"
+size = 208
+sha256 = "fcaee03383eeec7fbb2a9de57fcb0f8a7e0f257b0113ba80ded4fcb57b7b0831"
+kind = "file"
+
+[[files]]
+path = "src/rencode/rencode.sthlp"
+size = 264
+sha256 = "50e3cf543cfce8b1d291890038969d0792e6830ad3d58e2f3a34789154c978c2"
+kind = "file"
+
+[[files]]
+path = "src/specc/LICENSE"
+size = 1073
+sha256 = "4b628727a0bb37882a2d23fb8890cda662b79cf54b29d0d10e38211c5d473a67"
+kind = "file"
+
+[[files]]
+path = "src/specc/README.md"
+size = 76
+sha256 = "bd81f0a2fad57f05b091b73b24855c0618c58e201cfe7cb28a46b4bca9eded93"
+kind = "file"
+
+[[files]]
+path = "src/specc/demo.png"
+size = 543116
+sha256 = "6ad5d9e8e4e234d63fa7c25f6eb30daf2340ee9e415d93b69301472b5efc073a"
+kind = "file"
+
+[[files]]
+path = "src/specc/specc.ado"
+size = 12070
+sha256 = "5232a86d0ddd7e40a131755e8d725f6be660e400becf40d98ccf3a1e51f3fe7b"
+kind = "file"
+
+[[files]]
+path = "src/specc/specc.sthlp"
+size = 7733
+sha256 = "8545918c36a6a0b0c989ac179af09d3a429d7a9ab1ad0aaae0b5b1910139ca39"
+kind = "file"
+
+[[files]]
+path = "src/statflow/LICENSE"
+size = 1073
+sha256 = "7e703c693d40aa4fb9b38383d0796a7e93e4d61054a576d81634ff7c20d900df"
+kind = "file"
+
+[[files]]
+path = "src/statflow/README.md"
+size = 69
+sha256 = "b26b82e54a0557ca40b58c74e1ecf83b9fcffa86ed6e1524969e81b1cf3ad2b6"
+kind = "file"
+
+[[files]]
+path = "src/statflow/statflow.ado"
+size = 1619
+sha256 = "fa968bc174983dd051bc50f3caf59156e699fdee582122bdaaa208d85902278a"
+kind = "file"
+
+[[files]]
+path = "src/statflow/statflow.sthlp"
+size = 1236
+sha256 = "6da89d69382f720ed1cc994e279689fd0a7895bdc939bc001abb7a9c9dfd2192"
+kind = "file"
+
+[[files]]
+path = "src/strprop/strprop.ado"
+size = 618
+sha256 = "5eeb40e1a053ecffd0cdca27314073b9117271bcf37daaa94adfc3e07cdd2881"
+kind = "file"
+
+[[files]]
+path = "src/strprop/strprop.sthlp"
+size = 724
+sha256 = "817000e3ed55ccf42f10da42a05b8255a2e7a7dfe0d323f75f8bc75033a23652"
+kind = "file"
+
+[[files]]
+path = "src/sumstats/LICENSE"
+size = 1073
+sha256 = "7e703c693d40aa4fb9b38383d0796a7e93e4d61054a576d81634ff7c20d900df"
+kind = "file"
+
+[[files]]
+path = "src/sumstats/README.md"
+size = 74
+sha256 = "7c0d46458a83891e771ae5d74fa0b47708766e2fdc4f450855748cbc77d2a5e2"
+kind = "file"
+
+[[files]]
+path = "src/sumstats/sumstats.ado"
+size = 3132
+sha256 = "8728e58900ac3f711348b7f9d7e5401782a249bb34d3d4d11c6fb482574d96a2"
+kind = "file"
+
+[[files]]
+path = "src/sumstats/sumstats.sthlp"
+size = 1728
+sha256 = "3b819a2a25157802d2f61b760e778cf9d7a6ac8d3d96d33819a072846b53da62"
+kind = "file"
+
+[[files]]
+path = "src/tabgen/tabgen.ado"
+size = 511
+sha256 = "5a7092d6a82b02c0b6c3097ca79785d88c683dd3c0b47c9b3bb1babe3f141418"
+kind = "file"
+
+[[files]]
+path = "src/tabgen/tabgen.sthlp"
+size = 288
+sha256 = "b8f666fcad4d121e36493554a752605f725e3e6fa7408c0c1a818814f708e491"
+kind = "file"
+
+[[files]]
+path = "src/tabstatout/tabstatout.ado"
+size = 3873
+sha256 = "e38c453011f867ce9c4b8dacd210685dc048a2ce91bbf946c09ca2c1e51d7a6d"
+kind = "file"
+
+[[files]]
+path = "src/tabstatout/tabstatout.sthlp"
+size = 1290
+sha256 = "f012c54a865392fb18bdecf36a6bc046541879f14cd903cdf5b5dfc26b87157c"
+kind = "file"
+
+[[files]]
+path = "src/txt2qr/LICENSE"
+size = 1073
+sha256 = "7e703c693d40aa4fb9b38383d0796a7e93e4d61054a576d81634ff7c20d900df"
+kind = "file"
+
+[[files]]
+path = "src/txt2qr/README.md"
+size = 42
+sha256 = "bd8d9738851bb3b3f0d710fa9d1beab9e1554c6ff84d287c32c5aeb0877321b1"
+kind = "file"
+
+[[files]]
+path = "src/txt2qr/txt2qr.ado"
+size = 395
+sha256 = "b623a815cdfd965cd070a91321020fc0184a9e53ec763d6ecbbe73c3b7837ce5"
+kind = "file"
+
+[[files]]
+path = "src/txt2qr/txt2qr.sthlp"
+size = 980
+sha256 = "0955ece1543d26029507c1a54846d8bfc6e7a3b588d29f69f02e572dbc064226"
+kind = "file"
+
+[[files]]
+path = "src/weightab/weightab.ado"
+size = 5491
+sha256 = "c46d69c8e9fc0be8528a40bc9646e0153ccf2e4efe988b38a53d25caf626cf12"
+kind = "file"
+
+[[files]]
+path = "src/weightab/weightab.sthlp"
+size = 1614
+sha256 = "dd57f67ce3447fc51aafc505393835dbb545bc14631819449ea8d76e3eddc8ea"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 573
+sha256 = "bda36a70ea4ba861e254ed122111001540bdae9202ade520533cc5b9ff3dad6a"
+kind = "file"
+
+[[files]]
+path = "statflow.pkg"
+size = 67
+sha256 = "63fa33d16484b5fb8690f4d6cc2a3665ecb9cf5cb962e9addbbaeb21f450e194"
+kind = "file"
+
+[[files]]
+path = "strprop.pkg"
+size = 65
+sha256 = "da2439a80392d153935bedd0d557e40aa30149146d4e24f06c701f27de466a96"
+kind = "file"
+
+[[files]]
+path = "sumstats.pkg"
+size = 67
+sha256 = "02644ab8ac5575f7df4f42840eb48dce1c4842cef8d35bad27a0af54d52c56df"
+kind = "file"
+
+[[files]]
+path = "tabgen.pkg"
+size = 63
+sha256 = "70d08c3de6d75625701e6a21d1497e4d8ce1af30922f8126d42cea56734c9a5a"
+kind = "file"
+
+[[files]]
+path = "tabstatout.pkg"
+size = 71
+sha256 = "579b70f552f20fbc2a564f9ff6fae527a48ec00f55f69989e921d0928959eedc"
+kind = "file"
+
+[[files]]
+path = "txt2qr.pkg"
+size = 63
+sha256 = "2f500958891eee7a39818742bc919b46ec6b1e7a2503ca120db8590070cc1cb9"
+kind = "file"
+
+[[files]]
+path = "weightab.pkg"
+size = 67
+sha256 = "dc5962e817324d881162a95d45624b15a62e9cbbcf28ac657fc5b30e1972b77c"
+kind = "file"
+
+[[files]]
+path = "zip/readme.MD"
+size = 12
+sha256 = "2f73349cfc4630255319c6c8dfc1b46a8996ace9d14d8e07563b165915918ec2"
+kind = "file"
+
+[[scripts]]
+path = "_pkg.do"
+kind = "script"
+sha256 = "ca1fafa62910dd6d8ffc04a0e86e21b04121b038f0bc6d72297811a02f603014"

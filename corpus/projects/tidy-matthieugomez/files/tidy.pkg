@@ -1,0 +1,11 @@
+d tidy
+d {bf: M. Gomez}
+d Distribution-Date: 20260330
+f gather.ado
+f spread.ado
+f unite.ado
+f gather.sthlp
+f spread.sthlp
+f unite.sthlp
+f tidy.sthlp
+

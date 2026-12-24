@@ -1,0 +1,59 @@
+datasets = []
+
+[project]
+id = "stata-cconv-econcz"
+source = "github"
+repository = "https://github.com/econcz/stata-cconv.git"
+commit = "1529803d83654247a57bb9a4501552b41aa311e3"
+license = "MIT"
+
+[summary]
+file_count = 6
+total_bytes = 197925
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 463
+sha256 = "0fcc4daeb0420a3181a2a9479001ce2bf25d4aa73e74bcb7d8770ee15b6b9f31"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "1810fce58a285b3a63ae740bd8ddc341ab7bf349d82d1a2225a19c024bfb2a5e"
+kind = "file"
+
+[[files]]
+path = "cconv.ado"
+size = 34064
+sha256 = "9902ffe167d09f4f28299ac3bc579d11c9261975f3da96b6c09264394a56d597"
+kind = "file"
+
+[[files]]
+path = "cconv.sthlp"
+size = 45908
+sha256 = "84144746244b0074b73f8371a3294f96d9eab15425e26783b96cfbceae2d310a"
+kind = "file"
+
+[[files]]
+path = "cconv_certification.do"
+size = 34813
+sha256 = "f23d6c1252ebdafa2c3e9ac482621012c4e1b34642b79ece0cb683c13b6aa89a"
+kind = "script"
+
+[[files]]
+path = "cconv_classification.json"
+size = 81607
+sha256 = "ce66d00eccf6a519c78bddeece064e4cf90a3329a80bf660f1613342bb3aa5ad"
+kind = "file"
+
+[[scripts]]
+path = "cconv_certification.do"
+kind = "script"
+sha256 = "f23d6c1252ebdafa2c3e9ac482621012c4e1b34642b79ece0cb683c13b6aa89a"

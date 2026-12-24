@@ -1,0 +1,299 @@
+datasets = []
+
+[project]
+id = "Stata-pkg-itemresponsewarehouse"
+source = "github"
+repository = "https://github.com/itemresponsewarehouse/Stata-pkg"
+commit = "c957efa123532fdf7e00680417b56d194449c577"
+license = "MIT"
+
+[summary]
+file_count = 45
+total_bytes = 104478
+do_files = 2
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 2
+input_output_scripts = 0
+
+[[files]]
+path = ".github/workflows/endpoints.yaml"
+size = 668
+sha256 = "a6e3994e776b79d63ac9240790e6b9e3ab0180143a650621ca2a52b68a923fca"
+kind = "file"
+
+[[files]]
+path = ".github/workflows/pkgfile.yaml"
+size = 1213
+sha256 = "b2606dcb001461b41433567ae08856106ac36cb6826f72a913bbf932fb5dd458"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 62
+sha256 = "877ceeaeadd9871fd13f22d97e91548fd7a8194d8321e5261341bc5f362721b2"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 329
+sha256 = "a54a442e762646af41d20b9aaf3ac347ee560c83df871b1bbeba3fbd2243394c"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1080
+sha256 = "8afef38e4d25702f2271a12c9efeb0b97e56a8ed79f6d8916b32dc3040257380"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 6437
+sha256 = "ec6cd6800bc777a0b586f01d4e7ba8449e402d7360f06ead3cd2e091fca75390"
+kind = "file"
+
+[[files]]
+path = "_irw_cachedir.ado"
+size = 1084
+sha256 = "812852492781762c75c28be49b1083cb6e561bdb2b2dfdb4032007bcc36a8b84"
+kind = "file"
+
+[[files]]
+path = "_irw_clean.ado"
+size = 1506
+sha256 = "5388abce4a2f88c4e9f968f7f5746d99e7a458194757190c725e95701ea1edd4"
+kind = "file"
+
+[[files]]
+path = "_irw_dataset.ado"
+size = 2123
+sha256 = "e4d2991e44de923189dd7feaffffa2768271a979162773591cbf1dca9bb04d17"
+kind = "file"
+
+[[files]]
+path = "_irw_get.ado"
+size = 3740
+sha256 = "82ace4ab65032b71a397ac06da5495fd89b0c980c2a87b51e552ef2cfabbc2db"
+kind = "file"
+
+[[files]]
+path = "_irw_json.ado"
+size = 977
+sha256 = "53f58cda831011f4b3922ba2f0a9d60265ae95dea63eda73fbc51e4bf73fa80f"
+kind = "file"
+
+[[files]]
+path = "_irw_meta.ado"
+size = 2256
+sha256 = "7aad63544b767a690b24de4c109ded9d3ab65205446ecc7d4841e94be55326e4"
+kind = "file"
+
+[[files]]
+path = "_irw_metatable.ado"
+size = 925
+sha256 = "6c9abcaf04bb841a9fea7de085af4affefa27d27baff2f636fc6024ccbbbfd6c"
+kind = "file"
+
+[[files]]
+path = "_irw_shards.ado"
+size = 1030
+sha256 = "17da0afc31fa72725e2db60e3f0cf52c2aa41c4079e51f40d1c2b2e1f44555e6"
+kind = "file"
+
+[[files]]
+path = "_irw_tableinfo.ado"
+size = 1162
+sha256 = "49c10577e142ced7c68848faf359781ce75974d32d73cfe7f5a143f2b37c962e"
+kind = "file"
+
+[[files]]
+path = "_irw_tagkeep.ado"
+size = 400
+sha256 = "3c5b335ffe00800230a44fee37ffb25066dfc54e4ac116265d0caf30e321caef"
+kind = "file"
+
+[[files]]
+path = "irw.pkg"
+size = 1074
+sha256 = "e76754d0b8e30261cd3df7fc574dfd46d2302d74df8561f6d7884020e225bfbf"
+kind = "file"
+
+[[files]]
+path = "irw.sthlp"
+size = 4638
+sha256 = "bbc9a2c9543e5cfbf5d71d8a62e2466b70dfd8945c4dd9f4c1d480ee07cf27d9"
+kind = "file"
+
+[[files]]
+path = "irw_cache.ado"
+size = 1305
+sha256 = "85bdcbada9a315b3a6c64e857931ef3a1f570d4fab7f1a8777eef6188dc99f87"
+kind = "file"
+
+[[files]]
+path = "irw_cache.sthlp"
+size = 1419
+sha256 = "458e25a178840a05b5acc351f5ff1b23069a2f3586518067d55d46de1845bbf2"
+kind = "file"
+
+[[files]]
+path = "irw_cite.ado"
+size = 3582
+sha256 = "50a88f64f3b466bdb5ff24089d4dad4e52c9032e6f57c628d13e46c8f0129e7c"
+kind = "file"
+
+[[files]]
+path = "irw_cite.sthlp"
+size = 1539
+sha256 = "cc0dbc3aaba861953df60fa4641cb2b1ba0743296886ac22c9735219b8e6ec50"
+kind = "file"
+
+[[files]]
+path = "irw_describe.ado"
+size = 1903
+sha256 = "380917c58e7fe6ff97112660ea2bbb6735923bdbd486d24fdbd9e665b9046e79"
+kind = "file"
+
+[[files]]
+path = "irw_describe.sthlp"
+size = 1311
+sha256 = "8f08311b049b21be80086bb4fa0d5de44cac293eb24fe6a985047b973f7cae9c"
+kind = "file"
+
+[[files]]
+path = "irw_fetch.ado"
+size = 3273
+sha256 = "4a47f544c5e4b925120f5c72698f6c7d92e5cad71d8186b2d4ffea716a3c0195"
+kind = "file"
+
+[[files]]
+path = "irw_fetch.sthlp"
+size = 5602
+sha256 = "6cc75962268504469df484d4b169d42a5c7dc0b18b39008ae7c6fb7ee04435f6"
+kind = "file"
+
+[[files]]
+path = "irw_info.ado"
+size = 1376
+sha256 = "b094dbc1122af93d588857788d6d0c6f5ea8dfb7b1245c93e1e53e106c9976d3"
+kind = "file"
+
+[[files]]
+path = "irw_info.sthlp"
+size = 828
+sha256 = "1c2ae9a4f7c7eefc91140a45638d453b5f687f13c93a9035cbe1b293547698c5"
+kind = "file"
+
+[[files]]
+path = "irw_itemtext.ado"
+size = 1569
+sha256 = "2aac8f1346eaaa1360c6a5b4b937d6c39cfccacbb93f37eadf3937cce5d97b7f"
+kind = "file"
+
+[[files]]
+path = "irw_itemtext.sthlp"
+size = 1164
+sha256 = "b00c8d70486bc99f35cf203038f51157df70e43fcf8171736d3d82d0d5e50078"
+kind = "file"
+
+[[files]]
+path = "irw_long.ado"
+size = 1919
+sha256 = "2ccd360ac2f1875f9dc11b20198006b7a7bf9907ea96ae8c8c94c43e2b1ab51b"
+kind = "file"
+
+[[files]]
+path = "irw_long.sthlp"
+size = 1156
+sha256 = "64716d66828f773ac0c7bfbed86d1c00505865dfad69eb99c4fc10e56406110c"
+kind = "file"
+
+[[files]]
+path = "irw_metadata.ado"
+size = 829
+sha256 = "46baa482bf66f1021b393e0cfd12f484e6fa53161a9727814cfb4cae966ff540"
+kind = "file"
+
+[[files]]
+path = "irw_metadata.sthlp"
+size = 1401
+sha256 = "fb0c813720d25dc524812cf16e1f73ecc662dd5d05bbe0ac64066faca42ab81f"
+kind = "file"
+
+[[files]]
+path = "irw_search.ado"
+size = 3572
+sha256 = "944cab3b6d57073577396d7b329f2627809776c680d25423e2774410ea28a0c0"
+kind = "file"
+
+[[files]]
+path = "irw_search.sthlp"
+size = 3099
+sha256 = "a95d393cff219a2a4da7418da38901564a8a33c036bb59f8cb46868e4b6d3db0"
+kind = "file"
+
+[[files]]
+path = "irw_tags.ado"
+size = 1346
+sha256 = "925c9ee0f71eec03f8e06d8a23fa2ac06fb26e87fc58a35688259f34490ffa83"
+kind = "file"
+
+[[files]]
+path = "irw_tags.sthlp"
+size = 1050
+sha256 = "1d01fe01b989c67e56af6f66d46bb6893f71d55c7f2c4ac570462cff4f37adbc"
+kind = "file"
+
+[[files]]
+path = "irw_wide.ado"
+size = 4255
+sha256 = "cb09aa00a9c6af219b0a914f8f0ef1d43b6ae24d7d4484ccaea0087f0e7e55bd"
+kind = "file"
+
+[[files]]
+path = "irw_wide.sthlp"
+size = 4082
+sha256 = "54e5eb28308583e8fb9b958224012130ec4d4d39e0684ecdef71a41fc82e0d49"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 222
+sha256 = "3faaf8b53c717f9c4a35a9081e3a3b502020fa72b1832d76912e6eb2573a549d"
+kind = "file"
+
+[[files]]
+path = "tests/fixtures/backticks.json"
+size = 120
+sha256 = "f241648130b0787ec629a70dcd8e8cd60cfb62947effd2a5ab6e2ca3f0d33d64"
+kind = "file"
+
+[[files]]
+path = "tests/smoke.do"
+size = 6899
+sha256 = "55c5cf561f682457cfb4460911f23eb4cda9ab9e66d60e9bc1f7dc9e7089dc99"
+kind = "script"
+
+[[files]]
+path = "tests/test_endpoints.py"
+size = 9384
+sha256 = "ff9aed3d746966e5b79699d82564498bec7acfb64242f8833e0cc43908698a1c"
+kind = "file"
+
+[[files]]
+path = "tests/unit.do"
+size = 9569
+sha256 = "9de2283b44a350bf29f4d17f11b19fb184d7c82fa59f8f12c4c5b3d82e0cc2ca"
+kind = "script"
+
+[[scripts]]
+path = "tests/smoke.do"
+kind = "script"
+sha256 = "55c5cf561f682457cfb4460911f23eb4cda9ab9e66d60e9bc1f7dc9e7089dc99"
+outputs = ["irw_smoke"]
+
+[[scripts]]
+path = "tests/unit.do"
+kind = "script"
+sha256 = "9de2283b44a350bf29f4d17f11b19fb184d7c82fa59f8f12c4c5b3d82e0cc2ca"

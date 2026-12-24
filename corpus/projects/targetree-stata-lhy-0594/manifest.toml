@@ -1,0 +1,394 @@
+[project]
+id = "targetree-stata-lhy-0594"
+source = "github"
+repository = "https://github.com/lhy-0594/targetree-stata.git"
+commit = "81ace1d790341525fa85d970834c5c729c695b8c"
+license = "MIT"
+
+[summary]
+file_count = 36
+total_bytes = 1307697
+do_files = 4
+dta_files = 2
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 4
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 30
+sha256 = "c6b7b06edfaf91abef9b18d79e63d0b56dfc23e0b049c7ab26dc79c8a9c46def"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 442
+sha256 = "0e014033951bb5bb5a1dd51d7a3c8f0e5c14418155a872f3e3dde3e8824a557e"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1098
+sha256 = "186888c879b5fff29f4d3dbdecbdeb6d6e067b31a3d39efd4355be957dc02b7f"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 8086
+sha256 = "b6855ae1512e38f525394df99a451851bf88614b3c5cb2e9d2789bf11b95617b"
+kind = "file"
+
+[[files]]
+path = "_targetree_load.ado"
+size = 228
+sha256 = "5d508009ed0333a757b727e782a41d4186aacc1e3c1c39ab81a4ca0993c65f8a"
+kind = "file"
+
+[[files]]
+path = "_targetree_plot_load.ado"
+size = 447
+sha256 = "5cf75f91d0e04ff72577e91de2a919c64049e9a2b7e5ed70c8089ba1a1a4e6fc"
+kind = "file"
+
+[[files]]
+path = "examples/basic_usage.do"
+size = 1035
+sha256 = "0b24cd27905b7b41e61dbe6db827cf8e75830fd4fd4672b4bb25e612d63876c8"
+kind = "script"
+
+[[files]]
+path = "examples/figures/cart_tree.pdf"
+size = 31563
+sha256 = "56e46cddf1142947245c3de6a60e9443b83313818c3992958a86e38f15e6d305"
+kind = "file"
+
+[[files]]
+path = "examples/figures/diabetes-cart.png"
+size = 186385
+sha256 = "c0283acd97c973198a0779abb3ddbd5186fe7034e8aac90390f34ed7ce0631e2"
+kind = "file"
+
+[[files]]
+path = "examples/figures/diabetes-mdfs.png"
+size = 185890
+sha256 = "86cf3ba1de3392e2bee2a8a84bea8dbfc840eef8c4682b9cdfebbf1ef0d28605"
+kind = "file"
+
+[[files]]
+path = "examples/figures/diabetes-pfs.png"
+size = 182449
+sha256 = "62f1114fe7bd9edc87d25edaac81ed53198abfdd78e557375081faaa0ca666fc"
+kind = "file"
+
+[[files]]
+path = "examples/figures/forestfires-cart.png"
+size = 187405
+sha256 = "b4c7d8c3518e01c690b72ce8158dd44249f636b9f757afadd486976f84498713"
+kind = "file"
+
+[[files]]
+path = "examples/figures/forestfires-mdfs.png"
+size = 187636
+sha256 = "688f03ac8a2f4edac29223a1248ae2058cb45ade6e7201133d61d7b7ef277fe2"
+kind = "file"
+
+[[files]]
+path = "examples/figures/forestfires-pfs.png"
+size = 192060
+sha256 = "f7ae18189d7c35a98a04cdafc462c8e157aa1182979e7293e161bb5465a26b73"
+kind = "file"
+
+[[files]]
+path = "examples/figures/mdfs_tree.pdf"
+size = 31074
+sha256 = "9cf4fc9274ab374e725ee1daaaba6c9f2ce42d6233d92a54bcbbe0a639bf46d7"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 133
+sha256 = "06c5e001fad1d1c6ef9f5c9109dbfa54c3fa0bccb38cf376ad8981ad2c06e911"
+kind = "file"
+
+[[files]]
+path = "targetree.ado"
+size = 3835
+sha256 = "3345cd96613f8f5f9a16b1c0de95cd853a3ec5c41bc5c682aecc843e89aa6c01"
+kind = "file"
+
+[[files]]
+path = "targetree.mata"
+size = 26661
+sha256 = "85883727b17f55189f8b707d9506ce8653cb4c0f609301846c9a5575ed6e6a64"
+kind = "file"
+
+[[files]]
+path = "targetree.pkg"
+size = 745
+sha256 = "f75e777ee8d80b095a417be056501fea2d705827bd80e7e79bfe7c6d1ca746d7"
+kind = "file"
+
+[[files]]
+path = "targetree.sthlp"
+size = 3978
+sha256 = "106e4cc8110b117eab91d10c4338ddf6f22f57181857921a1f2c01fdd4e73b35"
+kind = "file"
+
+[[files]]
+path = "targetree_diabetes.dta"
+size = 20808
+sha256 = "f57fd5d8da5a5bf0eee22eef6a1025c44d6217666c3d88fa78c1537df6568e59"
+kind = "dataset"
+
+[[files]]
+path = "targetree_diabetes_example.do"
+size = 1412
+sha256 = "4b3076e54140a09278826b1503e2950ecea5c20ea2a7416304686dd7949440db"
+kind = "script"
+
+[[files]]
+path = "targetree_forestfires.dta"
+size = 30732
+sha256 = "823627a8eb14dff9008f39d07b1bbcc607621125e7ebe50e711dae4b0befd264"
+kind = "dataset"
+
+[[files]]
+path = "targetree_forestfires_example.do"
+size = 1475
+sha256 = "3faa58e711df27e7b7b56fc18347fff021bab49783053b5aca9b9410e179b845"
+kind = "script"
+
+[[files]]
+path = "targetree_honest.ado"
+size = 1027
+sha256 = "007dc32efaf9bc719851674072308a0cb7a1579d446b00b744873bff0f56d0e3"
+kind = "file"
+
+[[files]]
+path = "targetree_honest.sthlp"
+size = 656
+sha256 = "929dc20e453ca715b34b46f46f5d239e1307c4bbe3d55fa7bb568ddfff2815f2"
+kind = "file"
+
+[[files]]
+path = "targetree_p.ado"
+size = 1015
+sha256 = "ea44d019b0f378e51291515e2d1277636bba9fb40416ef1233aa98c693e78685"
+kind = "file"
+
+[[files]]
+path = "targetree_plot.ado"
+size = 4830
+sha256 = "0d8ff2ec9f6bad1a5c9b13a0dff3505a96c60743ce7ce9f630ed107cefe02cb1"
+kind = "file"
+
+[[files]]
+path = "targetree_plot.sthlp"
+size = 2196
+sha256 = "35ff6c45bf4ef150a33c00628e0d2f8f6143323cdd216d4cb50fbe281e06940f"
+kind = "file"
+
+[[files]]
+path = "targetree_plot_v2.mata"
+size = 4737
+sha256 = "6470882e6c09eaff5864bac6b9925c47e7856bb9746489025c64eeebf1696949"
+kind = "file"
+
+[[files]]
+path = "targetree_postestimation.sthlp"
+size = 941
+sha256 = "b594ec9630355e1ccad7ac5e6d0fdc4b086f50718b8ba212f92b39976e479f6e"
+kind = "file"
+
+[[files]]
+path = "targetree_print.ado"
+size = 612
+sha256 = "ffd518640e4175c6503e65f25a3265e5653b591a585d30a8a755b7a9f569af07"
+kind = "file"
+
+[[files]]
+path = "targetree_print.sthlp"
+size = 440
+sha256 = "c396e4bd8e22331ab9c54bcda8e924fc8bdeb2fe4ec896dea405d9a0019bd35e"
+kind = "file"
+
+[[files]]
+path = "targetree_risk.ado"
+size = 1795
+sha256 = "ecf79d320d2ef82dfd8655b1ea1df6d2e0b6bd294488c8643c2b3a2b69c0e0f7"
+kind = "file"
+
+[[files]]
+path = "targetree_risk.sthlp"
+size = 1052
+sha256 = "a5e8e90a6499f37ed04f57a06136b6c688e58174a43a7f80bf176c588dea32c7"
+kind = "file"
+
+[[files]]
+path = "tests/certify.do"
+size = 2789
+sha256 = "9e9543c6d6f43118a4c1f5ae75a69ff06c2f4bb2ff6b1527a53158833d3bb01b"
+kind = "script"
+
+[[datasets]]
+path = "targetree_diabetes.dta"
+sha256 = "f57fd5d8da5a5bf0eee22eef6a1025c44d6217666c3d88fa78c1537df6568e59"
+size = 20808
+release = "118"
+observations = 768
+dataset_label = "Pima Indians diabetes example data for targetree"
+
+[[datasets.variables]]
+name = "pregnancies"
+type = "byte"
+format = "%8.0g"
+label = "Pregnancies"
+
+[[datasets.variables]]
+name = "glucose"
+type = "int"
+format = "%8.0g"
+label = "Glucose"
+
+[[datasets.variables]]
+name = "bloodpressure"
+type = "int"
+format = "%8.0g"
+label = "BloodPressure"
+
+[[datasets.variables]]
+name = "skinthickness"
+type = "byte"
+format = "%8.0g"
+label = "SkinThickness"
+
+[[datasets.variables]]
+name = "insulin"
+type = "int"
+format = "%8.0g"
+label = "Insulin"
+
+[[datasets.variables]]
+name = "bmi"
+type = "float"
+format = "%9.0g"
+label = "BMI"
+
+[[datasets.variables]]
+name = "diabetespedigreefunction"
+type = "float"
+format = "%9.0g"
+label = "DiabetesPedigreeFunction"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+label = "Age"
+
+[[datasets.variables]]
+name = "outcome"
+type = "byte"
+format = "%8.0g"
+label = "Outcome"
+
+[[datasets]]
+path = "targetree_forestfires.dta"
+sha256 = "823627a8eb14dff9008f39d07b1bbcc607621125e7ebe50e711dae4b0befd264"
+size = 30732
+release = "118"
+observations = 517
+dataset_label = "Forest fires example data for targetree"
+
+[[datasets.variables]]
+name = "x"
+type = "byte"
+format = "%8.0g"
+label = "X"
+
+[[datasets.variables]]
+name = "y"
+type = "byte"
+format = "%8.0g"
+label = "Y"
+
+[[datasets.variables]]
+name = "month"
+type = "str3"
+format = "%9s"
+
+[[datasets.variables]]
+name = "day"
+type = "str3"
+format = "%9s"
+
+[[datasets.variables]]
+name = "ffmc"
+type = "float"
+format = "%9.0g"
+label = "FFMC"
+
+[[datasets.variables]]
+name = "dmc"
+type = "float"
+format = "%9.0g"
+label = "DMC"
+
+[[datasets.variables]]
+name = "dc"
+type = "float"
+format = "%9.0g"
+label = "DC"
+
+[[datasets.variables]]
+name = "isi"
+type = "float"
+format = "%9.0g"
+label = "ISI"
+
+[[datasets.variables]]
+name = "temp"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "rh"
+type = "byte"
+format = "%8.0g"
+label = "RH"
+
+[[datasets.variables]]
+name = "wind"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "rain"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "area"
+type = "float"
+format = "%9.0g"
+
+[[scripts]]
+path = "examples/basic_usage.do"
+kind = "script"
+sha256 = "0b24cd27905b7b41e61dbe6db827cf8e75830fd4fd4672b4bb25e612d63876c8"
+
+[[scripts]]
+path = "targetree_diabetes_example.do"
+kind = "script"
+sha256 = "4b3076e54140a09278826b1503e2950ecea5c20ea2a7416304686dd7949440db"
+
+[[scripts]]
+path = "targetree_forestfires_example.do"
+kind = "script"
+sha256 = "3faa58e711df27e7b7b56fc18347fff021bab49783053b5aca9b9410e179b845"
+
+[[scripts]]
+path = "tests/certify.do"
+kind = "script"
+sha256 = "9e9543c6d6f43118a4c1f5ae75a69ff06c2f4bb2ff6b1527a53158833d3bb01b"

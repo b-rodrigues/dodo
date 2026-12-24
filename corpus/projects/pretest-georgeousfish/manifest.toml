@@ -1,0 +1,386 @@
+[project]
+id = "pretest-georgeousfish"
+source = "github"
+repository = "https://github.com/gorgeousfish/pretest"
+commit = "105323393258489a42aec795d3bef48564b0b99a"
+license = "AGPL-3.0"
+
+[summary]
+file_count = 38
+total_bytes = 12080754
+do_files = 3
+dta_files = 2
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 31
+sha256 = "530e63b5d1e858d772e7e73262cc27b00b6ff0c38b017849dd0415ed7a306d5d"
+kind = "file"
+
+[[files]]
+path = "CHANGELOG.md"
+size = 5117
+sha256 = "87033d9582cc7d238e420c95a9f8105293e56f5f300a2a3b3a2c313723656b86"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 385
+sha256 = "69eb1c52d03cde984a767ca60697d71b806f26bbb012f41a4fbe0107cbe33e80"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 34523
+sha256 = "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 19571
+sha256 = "12be125857965df6ae2170aecd15715df01b42c6f0b4fcd958d46f5b3f01f144"
+kind = "file"
+
+[[files]]
+path = "_pretest_mata.do"
+size = 5600
+sha256 = "039f0291ab64bcd4b033c1899da0e727d2e39c2b1be37df8142937965543843f"
+kind = "script"
+
+[[files]]
+path = "ado/_pretest_data_quality.ado"
+size = 13779
+sha256 = "cb36f2e4676719883ac5f841bc6fbdf22039535667c80ec12fdc79247bfe6550"
+kind = "file"
+
+[[files]]
+path = "ado/_pretest_detect_panel.ado"
+size = 3151
+sha256 = "614e249d484e3ddbe6fdf8b24ac0b50b32c00a130f8b5b08d2c88aeaa45cbacb"
+kind = "file"
+
+[[files]]
+path = "ado/_pretest_graph.ado"
+size = 22842
+sha256 = "0b571276119f3912cb7d54f9111d5b084d28bf80b944b0faa9b7c071159ee087"
+kind = "file"
+
+[[files]]
+path = "ado/_pretest_output.ado"
+size = 15084
+sha256 = "abb676965672507563403bc434686d69fdc8d40580e7ad1b0783c2e32a8ebf09"
+kind = "file"
+
+[[files]]
+path = "ado/_pretest_parse.ado"
+size = 3354
+sha256 = "6b65b323998c73d27c4db4e61fe3e9159783d663d037336dfd493cbf57411ee0"
+kind = "file"
+
+[[files]]
+path = "ado/_pretest_parse_time.ado"
+size = 10805
+sha256 = "220f855895d73b71c0f111031ba922fdb49f360923308382af5dc2f57210c0f5"
+kind = "file"
+
+[[files]]
+path = "ado/_pretest_validate.ado"
+size = 9486
+sha256 = "64588bc1a6c45125a5600969b4d0d2701d3afab12bcf5156af28bd052db28715"
+kind = "file"
+
+[[files]]
+path = "build_mlib.do"
+size = 3662
+sha256 = "143f3c12da1c990c3d95533b225e4c514361b7e30fe5fadb50a34a05557b3234"
+kind = "script"
+
+[[files]]
+path = "examples/Graph1.jpg"
+size = 752287
+sha256 = "968cba05c2b92679c07388a2cb819a395aa600566db7f0ae4dab01f2fa207cc0"
+kind = "file"
+
+[[files]]
+path = "examples/Graph2.jpg"
+size = 816866
+sha256 = "877413baba57c15ed20198d493cf0b02818e74e00738c73236fc839060f8b237"
+kind = "file"
+
+[[files]]
+path = "examples/Graph3.jpg"
+size = 605220
+sha256 = "bba3a5382c8ae3330887923511cd9731f01877d8b8bea13846e23af523b22c7a"
+kind = "file"
+
+[[files]]
+path = "examples/Graph4.jpg"
+size = 874940
+sha256 = "33f4d8b7c3886d33d7f13eb9a9993b04b366c61576cf018ed32d6c7f13f4efe9"
+kind = "file"
+
+[[files]]
+path = "examples/example_prop99.do"
+size = 2415
+sha256 = "1b51a5564f8a14dc04d5abe22edd604b998d63ea1b1478491d903b6f7f81f1dc"
+kind = "script"
+
+[[files]]
+path = "examples/example_prop99.log"
+size = 11898
+sha256 = "759b594c2483a0922f1f70faea138bea9f19f5570caf8290200a534bd0237e19"
+kind = "file"
+
+[[files]]
+path = "examples/prop99_smoking.dta"
+size = 83870
+sha256 = "2d3bcc12cadde4edb224138c44f1943bbf0ef648bab914a009ee7f5e17781cb2"
+kind = "dataset"
+
+[[files]]
+path = "image/README/1766840162916.png"
+size = 8115483
+sha256 = "e3db766b8bf5d1b2946fe99580e3747f7ddd6284f2d74d6c5c615542f411d2d7"
+kind = "file"
+
+[[files]]
+path = "lpretest.mlib"
+size = 368308
+sha256 = "9599618d35d69eca0135e2d988fcb4de4fc28037bbcd2ab756e43f3b20220aab"
+kind = "file"
+
+[[files]]
+path = "mata/_pretest_ci.mata"
+size = 20291
+sha256 = "c1252929a842a4f0cc12eacc03223bbc672c164245701498b4160fce44010846"
+kind = "file"
+
+[[files]]
+path = "mata/_pretest_covariance.mata"
+size = 21958
+sha256 = "ecdb78057ca4cdd9634a2be62ac515feaab2c213697974562193193ac180e5c3"
+kind = "file"
+
+[[files]]
+path = "mata/_pretest_estimators.mata"
+size = 9895
+sha256 = "11e91ec8f2d1eec19bb2bc51d42c5eee5fa2d96a62f364f29c8dbdd1c1a48d12"
+kind = "file"
+
+[[files]]
+path = "mata/_pretest_kappa.mata"
+size = 2739
+sha256 = "7b3c7208c5906b39470a074d89a0358d38b8310ace3468c0c407959100e22210"
+kind = "file"
+
+[[files]]
+path = "mata/_pretest_main.mata"
+size = 24424
+sha256 = "ee416402721fa53f7a19007b5be65e05a3ab0fa5ba79321ab6f9b8b0b7169102"
+kind = "file"
+
+[[files]]
+path = "mata/_pretest_psi.mata"
+size = 16840
+sha256 = "2640320e3286c1cb2c2b231defd6c5ad5d7eb2c2fc3952e91833011120f3c7fe"
+kind = "file"
+
+[[files]]
+path = "mata/_pretest_simulation.mata"
+size = 24311
+sha256 = "61d8a08dcae232c3dbdf560bc7d3d6ec7d8a86601e4dc088a25161601aa9bc73"
+kind = "file"
+
+[[files]]
+path = "mata/_pretest_utils.mata"
+size = 8406
+sha256 = "b287bbc823a6a86bd8012fcc3b62101194b8ef42655b2345dcfc76ec25c418aa"
+kind = "file"
+
+[[files]]
+path = "mata/_pretest_violations.mata"
+size = 22119
+sha256 = "8c4c19794440ca5cfd476f61765aca5a2bffea3cdccbd4f2b156900608b9c464"
+kind = "file"
+
+[[files]]
+path = "pretest.ado"
+size = 28436
+sha256 = "9e19a8427cb8724e010e23bf9de78b8de63960bc0c5d25ee2fd2dde96a0703da"
+kind = "file"
+
+[[files]]
+path = "pretest.pkg"
+size = 1960
+sha256 = "5d943959b11b0f390ce472cac769fcc51917b37ce6aae91ed498bc70346d57a3"
+kind = "file"
+
+[[files]]
+path = "pretest.sthlp"
+size = 34090
+sha256 = "fdd1651839b009942b744120ad6c4febd7160faa1a4e5d27e062ad36e0957ae5"
+kind = "file"
+
+[[files]]
+path = "prop99_smoking.dta"
+size = 83870
+sha256 = "2d3bcc12cadde4edb224138c44f1943bbf0ef648bab914a009ee7f5e17781cb2"
+kind = "dataset"
+
+[[files]]
+path = "rebuild_mlib.log"
+size = 2362
+sha256 = "401dfa7645e1aac70263bb5b94943d02d25b2ebf0b778b0b70a4cf2b6d3ecb2a"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 376
+sha256 = "05cc9d2040916080fff1622162a09da789711bb22ffe959439e5623918320965"
+kind = "file"
+
+[[datasets]]
+path = "examples/prop99_smoking.dta"
+sha256 = "2d3bcc12cadde4edb224138c44f1943bbf0ef648bab914a009ee7f5e17781cb2"
+size = 83870
+release = "118"
+observations = 1209
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+label = "Year"
+
+[[datasets.variables]]
+name = "cigsale"
+type = "float"
+format = "%9.0g"
+label = "Cigarette sales (packs per capita)"
+
+[[datasets.variables]]
+name = "lnincome"
+type = "str16"
+format = "%16s"
+
+[[datasets.variables]]
+name = "beer"
+type = "str16"
+format = "%16s"
+
+[[datasets.variables]]
+name = "age15to24"
+type = "str17"
+format = "%17s"
+
+[[datasets.variables]]
+name = "retprice"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "treated"
+type = "byte"
+format = "%10.0g"
+label = "Treatment (1=California)"
+value_label = "treated_lbl"
+
+[[datasets.variables]]
+name = "state_id"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "state"
+type = "byte"
+format = "%14.0g"
+label = "State"
+value_label = "state_num"
+
+[[datasets]]
+path = "prop99_smoking.dta"
+sha256 = "2d3bcc12cadde4edb224138c44f1943bbf0ef648bab914a009ee7f5e17781cb2"
+size = 83870
+release = "118"
+observations = 1209
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+label = "Year"
+
+[[datasets.variables]]
+name = "cigsale"
+type = "float"
+format = "%9.0g"
+label = "Cigarette sales (packs per capita)"
+
+[[datasets.variables]]
+name = "lnincome"
+type = "str16"
+format = "%16s"
+
+[[datasets.variables]]
+name = "beer"
+type = "str16"
+format = "%16s"
+
+[[datasets.variables]]
+name = "age15to24"
+type = "str17"
+format = "%17s"
+
+[[datasets.variables]]
+name = "retprice"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "treated"
+type = "byte"
+format = "%10.0g"
+label = "Treatment (1=California)"
+value_label = "treated_lbl"
+
+[[datasets.variables]]
+name = "state_id"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "state"
+type = "byte"
+format = "%14.0g"
+label = "State"
+value_label = "state_num"
+
+[[scripts]]
+path = "_pretest_mata.do"
+kind = "script"
+sha256 = "039f0291ab64bcd4b033c1899da0e727d2e39c2b1be37df8142937965543843f"
+
+[[scripts]]
+path = "build_mlib.do"
+kind = "script"
+sha256 = "143f3c12da1c990c3d95533b225e4c514361b7e30fe5fadb50a34a05557b3234"
+script_refs = [
+    "mata/_pretest_utils.mata",
+    "mata/_pretest_estimators.mata",
+    "mata/_pretest_violations.mata",
+    "mata/_pretest_covariance.mata",
+    "mata/_pretest_kappa.mata",
+    "mata/_pretest_psi.mata",
+    "mata/_pretest_ci.mata",
+    "mata/_pretest_simulation.mata",
+    "mata/_pretest_main.mata",
+]
+
+[[scripts]]
+path = "examples/example_prop99.do"
+kind = "script"
+sha256 = "1b51a5564f8a14dc04d5abe22edd604b998d63ea1b1478491d903b6f7f81f1dc"

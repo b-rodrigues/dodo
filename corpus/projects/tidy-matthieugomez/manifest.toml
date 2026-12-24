@@ -1,0 +1,107 @@
+datasets = []
+
+[project]
+id = "tidy-matthieugomez"
+source = "github"
+repository = "https://github.com/matthieugomez/tidy.git"
+commit = "ba21f63fd1b005e5d1a92e2ffbfb7ec3f3e7c8ca"
+license = "MIT"
+
+[summary]
+file_count = 14
+total_bytes = 19882
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 24
+sha256 = "1f8a3017016e8f43b63d862821ebe9fe384941528b863fe4551221999b0169eb"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 285
+sha256 = "ceb102b20128287eb37e0d66b905f656d8c0229b005d650ea585394ad3caf647"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 3213
+sha256 = "efc19ea18f8e74b3c71024aa798a00eaeaa9259ed5dbc2b5d3e477e56ee48e66"
+kind = "file"
+
+[[files]]
+path = "gather.ado"
+size = 2821
+sha256 = "1096d797adff0795d397a0f076484a4043523e012435c59d136acd147079f589"
+kind = "file"
+
+[[files]]
+path = "gather.sthlp"
+size = 1669
+sha256 = "720d7ef869c87fe8142e0d2f42590fb6736a6de2a6b030aac7a449ab69eb2706"
+kind = "file"
+
+[[files]]
+path = "license.txt"
+size = 1100
+sha256 = "cba3c94fc7528e661d62ed8b2338b9c86e7522e704298dcc60aa7f8569aea931"
+kind = "file"
+
+[[files]]
+path = "spread.ado"
+size = 3296
+sha256 = "532dba4207d619a525e57fbaa4a15937cc8427a1d9b3448fa91db152656e1066"
+kind = "file"
+
+[[files]]
+path = "spread.sthlp"
+size = 1444
+sha256 = "8e7e05cbc0b95b56b74bc13d29b6c03d685a713efb39f230a234ff3a5c053ae5"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 257
+sha256 = "beb6967b12f0d15b4fd50c992d0406030a938ce7bcd55f5a5c3ac152d7e7a2a6"
+kind = "file"
+
+[[files]]
+path = "test.do"
+size = 2273
+sha256 = "c3cfe8c5038722d8f3a9177bd430381908cc1b87e8fd92fa14a034d5dd5afb07"
+kind = "script"
+
+[[files]]
+path = "tidy.pkg"
+size = 150
+sha256 = "1782613476e323caed039d6986d0412af3bf7d3994c7979da3cf3a1b5ac939ad"
+kind = "file"
+
+[[files]]
+path = "tidy.sthlp"
+size = 942
+sha256 = "5a63b5e036bdd6da0fca7f259765abdfb376ca0a53b63c68134e3aaa2797ea97"
+kind = "file"
+
+[[files]]
+path = "unite.ado"
+size = 898
+sha256 = "dadf38c414d2b0e0ed03a8fa00eea5ae95dff7f923cda58040718fbac6f1eb0f"
+kind = "file"
+
+[[files]]
+path = "unite.sthlp"
+size = 1510
+sha256 = "49892b49cb470dc5db09081703184a89f5c10976482f7cfbf64f90f5d9ef4529"
+kind = "file"
+
+[[scripts]]
+path = "test.do"
+kind = "script"
+sha256 = "c3cfe8c5038722d8f3a9177bd430381908cc1b87e8fd92fa14a034d5dd5afb07"

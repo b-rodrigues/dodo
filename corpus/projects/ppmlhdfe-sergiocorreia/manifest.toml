@@ -1,0 +1,1729 @@
+[project]
+id = "ppmlhdfe-sergiocorreia"
+source = "github"
+repository = "https://github.com/sergiocorreia/ppmlhdfe"
+commit = "b85665d8f674e93c1e07446a9a2b29be7f797910"
+license = "MIT"
+
+[summary]
+file_count = 155
+total_bytes = 22900993
+do_files = 69
+dta_files = 9
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 69
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 23
+sha256 = "30656c2e7910185e83f704ffaa2a9180e7812d314591402f2c5fea50e220fd5b"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 316
+sha256 = "952692254ff7f0ff0ee322e7b81e8c355c863f26b1fe8ef0830be5a2baeadff2"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1108
+sha256 = "2d7ce417359f3b47868f7ea60fb5110956c9a0f2ffb0e5e9571843389bbffee4"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 7170
+sha256 = "30593adebac5cd69e38ddf28c9b3ac7eb81d07e18513a4592524a74be8b0072f"
+kind = "file"
+
+[[files]]
+path = "examples/EXAMPLE_TRADE_FTA_DATA.dta"
+size = 1075041
+sha256 = "bf0a9dc9aebe75f57232f7d864b5e7871259aeaf28dfa3af3eec04c3632cbc84"
+kind = "dataset"
+
+[[files]]
+path = "examples/algorithm.do"
+size = 1577
+sha256 = "024dac7e3ea7ec25b7e6e21357c4b662bc007fc1c0234096fd993b3d3264c37a"
+kind = "script"
+
+[[files]]
+path = "examples/citations_example.dta"
+size = 18435903
+sha256 = "bf9035a0300dd9ba7859e97f445b2a2262a4e71101585137288d785bc24fa8c9"
+kind = "dataset"
+
+[[files]]
+path = "examples/examples.do"
+size = 1236
+sha256 = "448b6002c5629466ef906f647bd072e1208e26f66985c2c3a02e102cae480f2b"
+kind = "script"
+
+[[files]]
+path = "guides/README.md"
+size = 2106
+sha256 = "a9c3045241f81b2cdfc8df5435316cfcc1c63cf419f02f6924617657db1828e2"
+kind = "file"
+
+[[files]]
+path = "guides/code/1-agresti-eight-points.do"
+size = 2160
+sha256 = "e2978e281e0da135b577991b76aa5d404a7fa7e3ae807fcb303710d2fa5e1813"
+kind = "script"
+
+[[files]]
+path = "guides/code/2-agresti-ten-points.do"
+size = 1984
+sha256 = "6e1aa82a9509f59b22a6b085f4935693ba5f78a890cb1e48fd96a967cab61845"
+kind = "script"
+
+[[files]]
+path = "guides/code/3-endometrial.do"
+size = 3727
+sha256 = "117bbb43da5ea6f8ab04936a4df7038e3f48ca360744e34d1fe1be28ba9b6faf"
+kind = "script"
+
+[[files]]
+path = "guides/code/4-alligators.do"
+size = 2807
+sha256 = "f4b6d0bbe3e0b66b231f6104ebdd8730fc0b5c6cce83dc01b68703cc5909dde1"
+kind = "script"
+
+[[files]]
+path = "guides/code/5-geyer-contingency.do"
+size = 907
+sha256 = "e6500d9a4f17ed5a73e5d43d1ec0f157e1c73feda96b4e85ab8f12741f0ce26f"
+kind = "script"
+
+[[files]]
+path = "guides/code/6-cgz-poisson-benchmarks.do"
+size = 2366
+sha256 = "1df59841b7a22cf10867aae8bbe596ed8cb077925afb60b8c616fdca583d7adf"
+kind = "script"
+
+[[files]]
+path = "guides/code/7-example-tobit.do"
+size = 949
+sha256 = "f88f8738744f849477351479cc9b161591b79cee73f86b1aabd6b85d6882c2e4"
+kind = "script"
+
+[[files]]
+path = "guides/code/common.do"
+size = 1036
+sha256 = "a4e97eed298044789e1709619c589b33b53a06da8ad416bf9c5eca39006a58ed"
+kind = "script"
+
+[[files]]
+path = "guides/code/reshape_logit.ado"
+size = 767
+sha256 = "56de1451d8d061d0b571cea8834c89ba6632cb9e4144007f56529cf0af603521"
+kind = "file"
+
+[[files]]
+path = "guides/csv/example1.csv"
+size = 143
+sha256 = "6a1629dc6b231604e5225f7cee1742b71922aed921e85ae1ae769af5dc1b0c93"
+kind = "file"
+
+[[files]]
+path = "guides/csv/example2.csv"
+size = 152
+sha256 = "bfab606bf23b12abeedab74ed197ff0d119036380ca58be6f1bd737458462915"
+kind = "file"
+
+[[files]]
+path = "guides/csv/fe1.csv"
+size = 192
+sha256 = "d16e45f39daa06a5eb9676932ca98e9ad1f6dd6e214395650d34f20f3b1b56c2"
+kind = "file"
+
+[[files]]
+path = "guides/csv/fe2.csv"
+size = 76
+sha256 = "0135831d3b96fae2fe70e521e0b010e2553819f5fea56aad61a6f002afe4fd3b"
+kind = "file"
+
+[[files]]
+path = "guides/csv/fe3.csv"
+size = 141
+sha256 = "027b43b3ffbd996b9e7c5fa84071fe7cb529c98ea2954fae136877dcbfb4477f"
+kind = "file"
+
+[[files]]
+path = "guides/figures/agresti-eight.png"
+size = 56125
+sha256 = "9dc0ea4991461e7bf1a7517c72cd746a3380aedc0736edfb97020152d611c525"
+kind = "file"
+
+[[files]]
+path = "guides/figures/agresti-ten.png"
+size = 55528
+sha256 = "6b3d433c47249694b58c84cae28913363e7c9ec5edaa50c24fc68a3306b3568f"
+kind = "file"
+
+[[files]]
+path = "guides/figures/benchmark_ppmlhdfe.png"
+size = 25654
+sha256 = "c4e1e67d7c6548cbe9964a9c5657210ccba65fa1cc3997230e91d2b7ccf0143b"
+kind = "file"
+
+[[files]]
+path = "guides/figures/benchmark_simple_poisson.png"
+size = 48539
+sha256 = "d6c3d0f3b07d9819193cf43c745534b6a95f28184a226acfcf72bff9243a997c"
+kind = "file"
+
+[[files]]
+path = "guides/figures/julia_screenshot_example1.png"
+size = 14709
+sha256 = "96b8f579c0ddb423bb78ca4c11664e587c2f0ef639023157b21713f15b5f0f17"
+kind = "file"
+
+[[files]]
+path = "guides/figures/julia_screenshot_example2.png"
+size = 43380
+sha256 = "3159a6d825e69013f709a361e006026a63f28e6b4f3440e71553c9ed83334dd8"
+kind = "file"
+
+[[files]]
+path = "guides/figures/julia_screenshot_example3.png"
+size = 20126
+sha256 = "91d0a0d6d13927b6e78fd92b4a9c6517c40a7fa239b19eaf56a4027d5689f109"
+kind = "file"
+
+[[files]]
+path = "guides/figures/matlab_screenshot_example1.png"
+size = 10732
+sha256 = "01ff16a58e4555f9724667a716d5f7cacba287ba851acc8e2654d60705e049b2"
+kind = "file"
+
+[[files]]
+path = "guides/figures/matlab_screenshot_example1_alt.png"
+size = 31734
+sha256 = "0b5828479fbe0c9d68806937bad01cdc4a6c0f8f765e935e45a2a92d28f0aea4"
+kind = "file"
+
+[[files]]
+path = "guides/figures/matlab_screenshot_example2.png"
+size = 32196
+sha256 = "34735a7b9c9bf70b750e6d1af6ceb97a011a8e704996b371f45cf137b59c37fa"
+kind = "file"
+
+[[files]]
+path = "guides/figures/primer_geyer.png"
+size = 12759
+sha256 = "9bf6da452ffe58206608cce9560d92d178f3478c81d847726df3d1a7d4a1780a"
+kind = "file"
+
+[[files]]
+path = "guides/figures/primer_ppmlhdfe.png"
+size = 38065
+sha256 = "bd5985aeaf5b314f06563889365809fd188644fb603d056f36438248b6d9f991"
+kind = "file"
+
+[[files]]
+path = "guides/figures/primer_sep_fe.png"
+size = 37328
+sha256 = "e35937aa44aa7c56cac71d27b363d4cabb94a6f19c7cc9ad484960a27f6c46e2"
+kind = "file"
+
+[[files]]
+path = "guides/figures/primer_sep_mu.png"
+size = 68215
+sha256 = "e6976322b4a1177a7c75a3d2bbafbbd4f01e2d7eb9d0374d3b898418f97351e5"
+kind = "file"
+
+[[files]]
+path = "guides/figures/primer_sep_relu.png"
+size = 37790
+sha256 = "de2c1628b9a0ea75af2f2201830a2ba5761a58ffb594183b67cfc96e88a0919e"
+kind = "file"
+
+[[files]]
+path = "guides/figures/primer_simple_example.png"
+size = 10233
+sha256 = "1ba6fa7c90316d77fbeeaed0e5a7338b634531729dc7e2f2d46bfde591ee55ae"
+kind = "file"
+
+[[files]]
+path = "guides/figures/primer_tagsep.png"
+size = 42658
+sha256 = "3e2efbcdc5947b182bee8e26eca1641db405a99433e35c653fa430bf08e2d0ae"
+kind = "file"
+
+[[files]]
+path = "guides/figures/pseudo_code.png"
+size = 77300
+sha256 = "8f8f08ecbbfe1e319ca0be8108eee9dc34a88605caacc5d9ee9b000f3a5a727b"
+kind = "file"
+
+[[files]]
+path = "guides/figures/relu_log.png"
+size = 67591
+sha256 = "20ff4af204a3eb15ebc5c533bfcd5c865054f290e198f8ea3812230ef235d23c"
+kind = "file"
+
+[[files]]
+path = "guides/figures/undocumented_display.png"
+size = 22911
+sha256 = "1d561aa3312de78292bb8727dac9efa017c1fd57ecfd8fa74ba4308dc7b45d74"
+kind = "file"
+
+[[files]]
+path = "guides/figures/undocumented_esttab.png"
+size = 13451
+sha256 = "620e0308d9815456bb092b0c31f49ed26ea7d9edd3954b70b4f1e5a59c52eba7"
+kind = "file"
+
+[[files]]
+path = "guides/figures/undocumented_noisy.png"
+size = 53749
+sha256 = "e23605834b1ef078fceaec53495640aba05ff3615175a15cf4f0ebb03a39d7ac"
+kind = "file"
+
+[[files]]
+path = "guides/figures/undocumented_quiet.png"
+size = 21547
+sha256 = "b2179577927481b3481b062a49c8af547f250564cb603b3872c9068df3ad1392"
+kind = "file"
+
+[[files]]
+path = "guides/figures/undocumented_simplex.png"
+size = 23391
+sha256 = "69d53a25dc6fcd61dc8e82db5da0799dcbb589e9a98b0e79619c850c7dd45a46"
+kind = "file"
+
+[[files]]
+path = "guides/glm_benchmarks.Rmd"
+size = 1850
+sha256 = "e226c548c18d97e425c7da35be285ff897ddb109ccfad0ebab1a1ee5a79a1ba8"
+kind = "file"
+
+[[files]]
+path = "guides/input/alligators.dta"
+size = 6492
+sha256 = "76e1e1a2c9e056a038838a4f18d7eba79840596565ce368bfc407f55c55b7f88"
+kind = "dataset"
+
+[[files]]
+path = "guides/input/catrec.txt"
+size = 3886
+sha256 = "077a399c8ae1776b2e139ce143a7b3d6557ccd492b724677fe81172eac56a31e"
+kind = "file"
+
+[[files]]
+path = "guides/input/endometrial.dat"
+size = 1361
+sha256 = "1ba81669b32c6e426d3ab7f5cccf822556d57d12abd1a8c517cd2766f3eee6c8"
+kind = "file"
+
+[[files]]
+path = "guides/input/mock-sst2011-tobit.dta"
+size = 3111
+sha256 = "79a16bc812fa1849c8699fcfacf6cc65e7c9d532600446ad4e2e08159aad552f"
+kind = "dataset"
+
+[[files]]
+path = "guides/nonexistence_benchmarks.md"
+size = 19098
+sha256 = "7b694605b12b0c805b0e06b85efc52fd0f3994c94ae8043be772e528b3db7388"
+kind = "file"
+
+[[files]]
+path = "guides/nonexistence_examples.md"
+size = 30444
+sha256 = "b7c4c074786e273e8563be42329c6c5d9d426e11c8709dd29fe77be18295bcea"
+kind = "file"
+
+[[files]]
+path = "guides/nonexistence_primer.md"
+size = 19587
+sha256 = "cde3ba54e30ab3c69aeb97191e7c74a524038c451870493748da85f4a4a960b1"
+kind = "file"
+
+[[files]]
+path = "guides/r/glm_benchmarks.html"
+size = 793880
+sha256 = "31b75df4847d18b2a8d70e119936ff6ef2e5e0f8966e507b3b30a573d1208134"
+kind = "file"
+
+[[files]]
+path = "guides/r/glm_benchmarks.md"
+size = 7966
+sha256 = "ef73d94cd245785613fe7ac6aee1599664b09a168d0d8e24427d87395635c3aa"
+kind = "file"
+
+[[files]]
+path = "guides/r/glm_benchmarks.nb.html"
+size = 813196
+sha256 = "2ca8d230e83840356601690475cafa6548e69d3651326a7cd8c107d7b0a514b0"
+kind = "file"
+
+[[files]]
+path = "guides/r/glm_benchmarks.pdf"
+size = 154949
+sha256 = "f20965df6d70cbab238202017eec34671916d756b5aeeef17ea5f1e8ae356461"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/01.csv"
+size = 3494
+sha256 = "387602d63fe6994ffa9003cf1dd5f897f44632379be6bbed3420868a983c12f1"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/02.csv"
+size = 60
+sha256 = "255eff7b9ab1e1ccd7fc09d528cce7da133de26e848f42258e33027cdc7f41ac"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/03.csv"
+size = 184
+sha256 = "29957dcc5c4b328c1983a291f9b723708f504020f806862bff1ced9acb8cc5dd"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/04.csv"
+size = 966
+sha256 = "974dee508db865dfde21ce8241103bead71577d799d8e37242592cf56ab8d570"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/05.csv"
+size = 138
+sha256 = "0c22021aceca6f85ee5f61ff0b1566e12e648b2bdfbb263f4b8ee10bf8cccd82"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/06.csv"
+size = 162
+sha256 = "7ac3141b85b911589142cf436201b0604bdf780af77df9f40c221f8fc014ce0f"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/07.csv"
+size = 242
+sha256 = "f39e2221c9a93e596d2f4ac4dab46044666f4e80d6008ec5dd11801316c2cb4d"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/08.csv"
+size = 134
+sha256 = "c264165ac90d81d7e9ebe37841d64eec0730df82bd5d8b1378bee81ec20fa088"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/09.csv"
+size = 168
+sha256 = "c15a148dad228068f589b94d6676105c503da2e9a853ff0dce78a4bd10e33a5d"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/10.csv"
+size = 233
+sha256 = "95e863b891e927f0f17aa6c7d4e06b1fcbd0e206cfa7f392f50ac19ea347ec57"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/11.csv"
+size = 9328
+sha256 = "f1406a226b0ca298e27d9804bec97935f8e7243fc7abb848ceec09fd8e919f11"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/12.csv"
+size = 166
+sha256 = "3d7704ff4138e9d7ddd847dba943a111b10d67a5ea956331492bcac7180a39c2"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/13.csv"
+size = 133
+sha256 = "67365b0af3a00b35a1690de1c2a0e65c5a2bb43290d6ed04716b8fbd221a74e9"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/14.csv"
+size = 257
+sha256 = "616cc65561a6076c6725f8419289ba2013fd86c137e3f0525ad4048b5a3f50e2"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/15.csv"
+size = 1381
+sha256 = "af5439fc38de301127d38e03b186ea9e0b873d86322c6692bb34ac4d7921554d"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/16.csv"
+size = 1321
+sha256 = "3a86c49084b358c258a6febab7ffe08d3f75e49a22d71faa2f35ac3795a878c0"
+kind = "file"
+
+[[files]]
+path = "guides/separation_datasets/17.csv"
+size = 1371
+sha256 = "8defff5d001a7b1b322a1d6c144806d82073789d3416e9c38b06420c99d743a5"
+kind = "file"
+
+[[files]]
+path = "guides/undocumented.md"
+size = 10599
+sha256 = "1bfc88dc0efd52f1e5749bbc509bcdb3c09aebd25f5802585dfd235885ab096f"
+kind = "file"
+
+[[files]]
+path = "ppmlhdfe.bib"
+size = 705
+sha256 = "702c136fd3a2591bd085bb2c764859c11b81e8985129cb78734dbcab83b930a2"
+kind = "file"
+
+[[files]]
+path = "src/ppmlhdfe.ado"
+size = 14480
+sha256 = "0c1f65bb13e2a8a7ceb157a6fc38b70fd4de16b97412b5de0aef46c86e1a91b0"
+kind = "file"
+
+[[files]]
+path = "src/ppmlhdfe.mata"
+size = 33442
+sha256 = "20246794d857a76c96eeb8d5e2ddce0787e26da9169f8d2e9158799bc4b66135"
+kind = "file"
+
+[[files]]
+path = "src/ppmlhdfe.pkg"
+size = 1268
+sha256 = "f285b4fce23f5058288ebd614019b006cc805a594bc97daa21f748e621c212cc"
+kind = "file"
+
+[[files]]
+path = "src/ppmlhdfe.sthlp"
+size = 17558
+sha256 = "28baa95bd5b6d2887736d1fe334edec95f40f9defdc1cb87ff70b0e22da8ea30"
+kind = "file"
+
+[[files]]
+path = "src/ppmlhdfe_functions.mata"
+size = 12137
+sha256 = "dcedc8070f2224572b1832b1d0b3e2c04d8c15ea92aa6357ef784e58330bbc23"
+kind = "file"
+
+[[files]]
+path = "src/ppmlhdfe_header.ado"
+size = 1872
+sha256 = "ed4ecd016b75635fb6c970f1b5a6fd43f2dd89ab6829b8e75110a224ea8aa851"
+kind = "file"
+
+[[files]]
+path = "src/ppmlhdfe_p.ado"
+size = 3909
+sha256 = "49a276f6c9f9099831c17d7e0b4c8f66b479af4036970a10453d052c52502e73"
+kind = "file"
+
+[[files]]
+path = "src/ppmlhdfe_separation_relu.mata"
+size = 12650
+sha256 = "e7b7f8d58fb578255a76a7a79b430860956e7af0ea399f7b1dea73d9b3329c21"
+kind = "file"
+
+[[files]]
+path = "src/ppmlhdfe_separation_simplex.mata"
+size = 22880
+sha256 = "ea1c5f342080011fe870d19c88340f0a7ec554ac7eec6902ad65b2f0b5038fd9"
+kind = "file"
+
+[[files]]
+path = "src/stata.toc"
+size = 379
+sha256 = "713a1933cee2519aa4725288ca7894ca6f3b7738fa07d2900a62ab9937ba5744"
+kind = "file"
+
+[[files]]
+path = "test/allzero.do"
+size = 394
+sha256 = "cfa3b161086632031f31409bc89f72729baae2cbb094007b9914ae2aa23ef3ff"
+kind = "script"
+
+[[files]]
+path = "test/alternative_estimators.do"
+size = 498
+sha256 = "211365d0613fb48c306fc39a6bf942653de82f9489dbdab9cbf606471e260392"
+kind = "script"
+
+[[files]]
+path = "test/collinear1.do"
+size = 995
+sha256 = "28d96a9d9c046861361e3706aa80b8b5d64df611c4568ff3fdb4949a5b154862"
+kind = "script"
+
+[[files]]
+path = "test/collinear2.do"
+size = 1782
+sha256 = "f6d327aa10201e811efe0183e9e0c077f864fe4668bb1842bcb05f5e3a72caaa"
+kind = "script"
+
+[[files]]
+path = "test/collinear3.do"
+size = 1322
+sha256 = "999c256b0f393cfc3adf56e8c0bad4ecdcb3b130b1ee7a652cd348eb7cf23bda"
+kind = "script"
+
+[[files]]
+path = "test/collinear4.do"
+size = 1319
+sha256 = "4091cb4be104fcfce54a7ddbe2816eb0df5acee10870300bf4237b44f33db266"
+kind = "script"
+
+[[files]]
+path = "test/collinear5.do"
+size = 1323
+sha256 = "518d7d501ff0d12b091f0303a98779f84b68acde05c87905ef9dec05050e9ef4"
+kind = "script"
+
+[[files]]
+path = "test/collinear6.do"
+size = 1392
+sha256 = "55e160e60d6182b502f6e12c1d773784b829ac9735687ac180920f7bad1218d3"
+kind = "script"
+
+[[files]]
+path = "test/collinear7.do"
+size = 2931
+sha256 = "7cfbd0f65fef00f3019c8da842e6647dc4fbf6bfa896d9de5c3fee339314d121"
+kind = "script"
+
+[[files]]
+path = "test/datasets/collinear.dta"
+size = 6025
+sha256 = "4e1354d94166e6bcbd5461ace704d36272a13f7ee66747bef1b31942a286400c"
+kind = "dataset"
+
+[[files]]
+path = "test/datasets/lf_bug.dta"
+size = 9938
+sha256 = "d90a735f8856c8ec0aa2a399eae812d694749b20e1d060f37465a456e88480ac"
+kind = "dataset"
+
+[[files]]
+path = "test/datasets/mus18data.dta"
+size = 285719
+sha256 = "09129d59c6723c6e57a3cc6427ab987bb89bdf07a4388869030827aa6aa24717"
+kind = "dataset"
+
+[[files]]
+path = "test/datasets/problem6.dta"
+size = 5057
+sha256 = "95ddf4aa22659355db8a86c1da225be29e208fc8538f5a63b2e3267d0ba62ac4"
+kind = "dataset"
+
+[[files]]
+path = "test/datasets/spinout.csv"
+size = 55068
+sha256 = "078ea2170a65b202fc11c710c1686cf38df700b8fd9d7b2ce4060dc2f7b47b5c"
+kind = "file"
+
+[[files]]
+path = "test/datasets/tagsep_issue.dta"
+size = 29350
+sha256 = "6a30b5c8cc4b9a32cd96e5c1cc0d63e6bd262e66320750b7b5b2cc8cc88f02d6"
+kind = "dataset"
+
+[[files]]
+path = "test/exposure.do"
+size = 1359
+sha256 = "1a9fa77d745b4574bfaeccee56282ec8887454bc0d0b4d8e193fa5748bfe96c1"
+kind = "script"
+
+[[files]]
+path = "test/factor_and_time.do"
+size = 1246
+sha256 = "b3bc7200d649526a29f3676889de27b174b71ebc2c6d3155fef3e5548822fcf0"
+kind = "script"
+
+[[files]]
+path = "test/fweight.do"
+size = 2887
+sha256 = "c2f6259f43d46745045f93b88947c398cfa1c89bd22058ecfea3a96a5b110b28"
+kind = "script"
+
+[[files]]
+path = "test/glm2_r_example.do"
+size = 533
+sha256 = "8750c94eccf81970e454dc7814ecac9cc6396e87d406ba50cbbab1686528c5bb"
+kind = "script"
+
+[[files]]
+path = "test/hard.do"
+size = 704
+sha256 = "4040c1a01b89f23e1530d84f42bb068ba57440fef4829a0f7a5d485cf6ccd758"
+kind = "script"
+
+[[files]]
+path = "test/hard1.do"
+size = 1249
+sha256 = "b361f6d61df0d8cc52f214a517a6fb79e55f0bdcf18e77e3593cac682cb8523e"
+kind = "script"
+
+[[files]]
+path = "test/hard2.do"
+size = 2598
+sha256 = "2d1a3d6b9e98b745887b30f738376219c38b0d2caf2dbe69ed3a85e66db0de5d"
+kind = "script"
+
+[[files]]
+path = "test/hard3.do"
+size = 1558
+sha256 = "f4accb0896d7348fed576d4df6f65255f08583f4dac4ccffa97f1e61cd6bce9c"
+kind = "script"
+
+[[files]]
+path = "test/hard4.do"
+size = 1497
+sha256 = "12ade5624fa70a0a9661869c38836702384ae368e5e9ee34a6dd9021de4b9e85"
+kind = "script"
+
+[[files]]
+path = "test/hard5.do"
+size = 1442
+sha256 = "a819289210ee3e98e34b9c23c3350813a378f87c0da365937e5e30b4b49471d0"
+kind = "script"
+
+[[files]]
+path = "test/ill_conditioned.do"
+size = 606
+sha256 = "a77a9429216d1dfd413aef10e396251861f5684db036b708b588cdf504cdc017"
+kind = "script"
+
+[[files]]
+path = "test/jittered_problem1.do"
+size = 586
+sha256 = "f586a9e53d632424040b8a29c60f954755a46a9cc911246832ffe287031c57bc"
+kind = "script"
+
+[[files]]
+path = "test/large_y.do"
+size = 842
+sha256 = "d66070912ead1806fcf23bb5040524e36f6df180fd43a25267ac40e2bdca2e61"
+kind = "script"
+
+[[files]]
+path = "test/margins.do"
+size = 2791
+sha256 = "b852fd0c21cd4b4ea1f70575609f58ea24b1640e20f9352dca9764b8cab48084"
+kind = "script"
+
+[[files]]
+path = "test/minimal_tagsep.do"
+size = 317
+sha256 = "eba77630699f15ea9e6911c7310f60696d8d4f62c98eca1c74c612591f6f7aeb"
+kind = "script"
+
+[[files]]
+path = "test/minimal_test.do"
+size = 930
+sha256 = "4a4b6a21079a050c392ae1817d8b18d33ed82b5654f9c76f477e33338d421223"
+kind = "script"
+
+[[files]]
+path = "test/misc/chaos_monkey.do"
+size = 2387
+sha256 = "034214bfdf46e7c5b72b91787a15573383c313612511391e741c19044efb3db3"
+kind = "script"
+
+[[files]]
+path = "test/misc/standardize_dataset.do"
+size = 481
+sha256 = "8696d0bf9c10e06b56eb4bb04c0e6f0f995fb4bcd1ec878ebefd38f7fec34f3f"
+kind = "script"
+
+[[files]]
+path = "test/no_regressors.do"
+size = 773
+sha256 = "c36026ec911608ffd9ddfbb8c245073fe130fca7d5cf6fc14bb3d2925c31bdb8"
+kind = "script"
+
+[[files]]
+path = "test/notrim.ado"
+size = 334
+sha256 = "cddc9554d4f3c02795a9b5df79cfdb719a19a14549db0152b601d5a2871b2391"
+kind = "file"
+
+[[files]]
+path = "test/offset.do"
+size = 4781
+sha256 = "d7a7166abaea84c420541ef59414914ad2a1cdffd89dc7d3221644c3fb295850"
+kind = "script"
+
+[[files]]
+path = "test/predict.do"
+size = 4756
+sha256 = "e92eb87eb51195aaf938c14b18ae01e654ec71856e91eac1c76333eabece37e0"
+kind = "script"
+
+[[files]]
+path = "test/predict_sample_bug.do"
+size = 1169
+sha256 = "430369631ee50946b25fce78e36816bbcb1fa7d1e7bcb348cd1b250dd5756d6b"
+kind = "script"
+
+[[files]]
+path = "test/problem1.do"
+size = 2137
+sha256 = "c47498cb28f4586b24d80671a9ea1163617d003b093a4033f28255bd556e6ce5"
+kind = "script"
+
+[[files]]
+path = "test/problem2.do"
+size = 1666
+sha256 = "2b1b5b160c1e2776b4f9e11f73d40b2447d279171ba68243b45fbd75b219312f"
+kind = "script"
+
+[[files]]
+path = "test/problem3.do"
+size = 1183
+sha256 = "8e3812de61c169c60c9e47365433e6f23b3b70f9520061237e820f6e31ede871"
+kind = "script"
+
+[[files]]
+path = "test/problem4.do"
+size = 1705
+sha256 = "bda58ccf459a940f9c31aacb296eda705dd29ec32f0ece968c8309b51da6e45e"
+kind = "script"
+
+[[files]]
+path = "test/problem5.do"
+size = 1350
+sha256 = "b849ad8db92d43fecc63075288092fa987c2944ba8459aa2af180a7cddc75374"
+kind = "script"
+
+[[files]]
+path = "test/problem6.do"
+size = 1814
+sha256 = "9250449d948ac9dbd8f4ca578fead018507286e8997cfc880eff5a40aeeff7ef"
+kind = "script"
+
+[[files]]
+path = "test/problem_mus18_1.do"
+size = 367
+sha256 = "dbb0d33dca1cabb185423ba2006c7fe0b08cee8eb7725bbf6171a0ec0c66bdaa"
+kind = "script"
+
+[[files]]
+path = "test/problem_mus18_2.do"
+size = 372
+sha256 = "5c8860f8607fb82e275add65f406b0aa8bc7365e7ccab2ad57bcdf966b210100"
+kind = "script"
+
+[[files]]
+path = "test/pweight.do"
+size = 1989
+sha256 = "1e2389dfae6c3a030ccf1d17590c44df880d519eed502dfdb19c61f5599f51fb"
+kind = "script"
+
+[[files]]
+path = "test/quick.do"
+size = 2547
+sha256 = "1bf19ca4a9d8a2465a5d326a272e69b7a749bdeaf82ce23dce69587b3d08fac0"
+kind = "script"
+
+[[files]]
+path = "test/quick_checks.do"
+size = 845
+sha256 = "2204e12bba1e1367ec3b1f307e3313b67e41a3d67d9ce536ff238dd17033ba34"
+kind = "script"
+
+[[files]]
+path = "test/relu_extra.do"
+size = 1069
+sha256 = "065275fe3fd0a0aa7719ce86c21544f4fd409a12bbc740aa41bf0a5919eba5cc"
+kind = "script"
+
+[[files]]
+path = "test/savefe.do"
+size = 755
+sha256 = "f16572ec27a47e1b396242e6cb90728119432f799a4774511de605cc0de2baee"
+kind = "script"
+
+[[files]]
+path = "test/savefe_advanced.do"
+size = 1416
+sha256 = "a89f5fa2167de17d83486e8934d2130f27f7f808f70c8d2af28b6b6074268ea8"
+kind = "script"
+
+[[files]]
+path = "test/setup.do"
+size = 2821
+sha256 = "2739c2924037ab7f6a3a7023bf6d2210f7db7b9a9c55bb565439c2e22b893177"
+kind = "script"
+
+[[files]]
+path = "test/simple.do"
+size = 3105
+sha256 = "e544f64b7bdc3afb11746bac2ce0f17c4ad896db304152c1aa96459c9554463a"
+kind = "script"
+
+[[files]]
+path = "test/simplex_internal.do"
+size = 1570
+sha256 = "7b2f6db460802283174f616dd6566d373e791984d125187257591b161cb3893a"
+kind = "script"
+
+[[files]]
+path = "test/sketch.do"
+size = 1727
+sha256 = "20921aaf9da24c7d771226376785e96977c3e8b26f1c9e97c8e5e52e8cea391d"
+kind = "script"
+
+[[files]]
+path = "test/skew.do"
+size = 287
+sha256 = "49abdec8f79f738d79b086d7ee2499839cc3a6799046a5d65c0829e02459da2c"
+kind = "script"
+
+[[files]]
+path = "test/slopes1.do"
+size = 1690
+sha256 = "c35a0be823a56803455e872aa93a39ba0421ac95615e311f8b33bf45d18f7655"
+kind = "script"
+
+[[files]]
+path = "test/slopes2.do"
+size = 1882
+sha256 = "bd0d710a27df2a4e9cbc0fb3b1373093baffdb64bba7935b3186c6a5078a2f58"
+kind = "script"
+
+[[files]]
+path = "test/slopes3.do"
+size = 1888
+sha256 = "0682396ffae4244711b34188fe997a4f89dc022121ae834d149293cd9610c92e"
+kind = "script"
+
+[[files]]
+path = "test/slopes4.do"
+size = 2292
+sha256 = "bbabf32be13056502c92f800c5228d32dd3f8b0990f3e2230c0f82c1ae67e899"
+kind = "script"
+
+[[files]]
+path = "test/stats.do"
+size = 2183
+sha256 = "26efb1b8e857fdc34226f4631bb952e45d8bb24e31915d6384266cf59f624efb"
+kind = "script"
+
+[[files]]
+path = "test/testall.do"
+size = 3295
+sha256 = "5401cac907f1278c674bf63055f897a0edf28f7ac6483c76c1377cf090bb8842"
+kind = "script"
+
+[[files]]
+path = "test/trim_cons.ado"
+size = 497
+sha256 = "4d72252d373ba8ab45af6f7a8374ee1299e08667015588c966afc26607d00d9f"
+kind = "file"
+
+[[files]]
+path = "test/two_way.do"
+size = 2106
+sha256 = "ef927aed87c7f880fbac8b850e7fcaba5d2f9f0d4d47d6e6338cdc4eaa96ac20"
+kind = "script"
+
+[[files]]
+path = "test/utility.do"
+size = 98
+sha256 = "1667314b17c44774244c593fd407e6a96f4a2b2ce9c4175203ab5ecc7a416c28"
+kind = "script"
+
+[[files]]
+path = "test/validate_tagsep.do"
+size = 2363
+sha256 = "336fcb85fbb3f684f6d430a10f9edaf0b2d50958a4eace8b6b4426053ee04e3b"
+kind = "script"
+
+[[datasets]]
+path = "examples/EXAMPLE_TRADE_FTA_DATA.dta"
+sha256 = "bf0a9dc9aebe75f57232f7d864b5e7871259aeaf28dfa3af3eec04c3632cbc84"
+size = 1075041
+release = "115"
+observations = 17850
+dataset_label = "Example gravity data for ppml_panel_sg (35 countries, 1988-2004, every 4 yrs)"
+
+[[datasets.variables]]
+name = "isoexp"
+type = "str3"
+format = "%9s"
+
+[[datasets.variables]]
+name = "isoimp"
+type = "str3"
+format = "%9s"
+
+[[datasets.variables]]
+name = "category"
+type = "str16"
+format = "%16s"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+label = "Year"
+
+[[datasets.variables]]
+name = "trade"
+type = "double"
+format = "%9.0g"
+label = "(sum) trade"
+
+[[datasets.variables]]
+name = "fta"
+type = "float"
+format = "%9.0g"
+label = "(p 50) fta"
+
+[[datasets.variables]]
+name = "ln_distw"
+type = "double"
+format = "%9.0g"
+label = "Bilateral Distance"
+
+[[datasets.variables]]
+name = "contig"
+type = "float"
+format = "%8.0g"
+label = "Common Border"
+
+[[datasets.variables]]
+name = "colony"
+type = "float"
+format = "%9.0g"
+label = "Ever in a Colonial Relationship"
+
+[[datasets.variables]]
+name = "comlang_off"
+type = "float"
+format = "%8.0g"
+label = "Common Language"
+
+[[datasets.variables]]
+name = "comleg"
+type = "float"
+format = "%9.0g"
+label = "(p 50) comleg"
+
+[[datasets]]
+path = "examples/citations_example.dta"
+sha256 = "bf9035a0300dd9ba7859e97f445b2a2262a4e71101585137288d785bc24fa8c9"
+size = 18435903
+release = "118"
+observations = 1083701
+
+[[datasets.variables]]
+name = "an"
+type = "long"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "cit"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "nbaut"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pubyear"
+type = "int"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "issn"
+type = "int"
+format = "%9.0g"
+value_label = "issnid"
+
+[[datasets.variables]]
+name = "jel1"
+type = "byte"
+format = "%8.0g"
+value_label = "jelid1"
+
+[[datasets.variables]]
+name = "jel2"
+type = "int"
+format = "%8.0g"
+value_label = "jelid2"
+
+[[datasets.variables]]
+name = "type"
+type = "byte"
+format = "%8.0g"
+value_label = "typeid"
+
+[[datasets]]
+path = "guides/input/alligators.dta"
+sha256 = "76e1e1a2c9e056a038838a4f18d7eba79840596565ce368bfc407f55c55b7f88"
+size = 6492
+release = "118"
+observations = 80
+
+[[datasets.variables]]
+name = "foodchoice"
+type = "long"
+format = "%12.0g"
+value_label = "foodchoice"
+
+[[datasets.variables]]
+name = "lake"
+type = "long"
+format = "%12.0g"
+value_label = "lake"
+
+[[datasets.variables]]
+name = "gender"
+type = "long"
+format = "%12.0g"
+value_label = "gender"
+
+[[datasets.variables]]
+name = "size"
+type = "long"
+format = "%12.0g"
+value_label = "size"
+
+[[datasets.variables]]
+name = "freq"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "guides/input/mock-sst2011-tobit.dta"
+sha256 = "79a16bc812fa1849c8699fcfacf6cc65e7c9d532600446ad4e2e08159aad552f"
+size = 3111
+release = "114"
+observations = 100
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "z"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "w"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "v"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/datasets/collinear.dta"
+sha256 = "4e1354d94166e6bcbd5461ace704d36272a13f7ee66747bef1b31942a286400c"
+size = 6025
+release = "117"
+observations = 100
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "z"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "w"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "v"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "im"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "ex"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "year"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/datasets/lf_bug.dta"
+sha256 = "d90a735f8856c8ec0aa2a399eae812d694749b20e1d060f37465a456e88480ac"
+size = 9938
+release = "117"
+observations = 672
+
+[[datasets.variables]]
+name = "y"
+type = "double"
+format = "%14.2fc"
+
+[[datasets.variables]]
+name = "id1"
+type = "int"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "id2"
+type = "byte"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "separated"
+type = "byte"
+format = "%1.0f"
+label = "[ppmlhdfe: ReLU] Obs. is separated"
+
+[[datasets]]
+path = "test/datasets/mus18data.dta"
+sha256 = "09129d59c6723c6e57a3cc6427ab987bb89bdf07a4388869030827aa6aa24717"
+size = 285719
+release = "118"
+observations = 20186
+
+[[datasets.variables]]
+name = "y"
+type = "byte"
+format = "%9.0g"
+label = "number face-to-fact md visits"
+
+[[datasets.variables]]
+name = "x"
+type = "double"
+format = "%9.0g"
+label = "medical exp excl outpatient men"
+
+[[datasets.variables]]
+name = "id"
+type = "long"
+format = "%9.0g"
+label = "person id, leading digit is sit"
+
+[[datasets.variables]]
+name = "year"
+type = "byte"
+format = "%9.0g"
+label = "study year"
+
+[[datasets]]
+path = "test/datasets/problem6.dta"
+sha256 = "95ddf4aa22659355db8a86c1da225be29e208fc8538f5a63b2e3267d0ba62ac4"
+size = 5057
+release = "118"
+observations = 358
+
+[[datasets.variables]]
+name = "y"
+type = "byte"
+format = "%9.0g"
+label = "number face-to-fact md visits"
+
+[[datasets.variables]]
+name = "x"
+type = "double"
+format = "%10.0g"
+label = "[FE] 1.id"
+
+[[datasets]]
+path = "test/datasets/tagsep_issue.dta"
+sha256 = "6a30b5c8cc4b9a32cd96e5c1cc0d63e6bd262e66320750b7b5b2cc8cc88f02d6"
+size = 29350
+release = "117"
+observations = 1088
+
+[[datasets.variables]]
+name = "y"
+type = "byte"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x1"
+type = "byte"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x2"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x3"
+type = "byte"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x4"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "id1"
+type = "int"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "id2"
+type = "int"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "id3"
+type = "int"
+format = "%12.0g"
+
+[[scripts]]
+path = "examples/algorithm.do"
+kind = "script"
+sha256 = "024dac7e3ea7ec25b7e6e21357c4b662bc007fc1c0234096fd993b3d3264c37a"
+inputs = ["TOTAL"]
+
+[[scripts]]
+path = "examples/examples.do"
+kind = "script"
+sha256 = "448b6002c5629466ef906f647bd072e1208e26f66985c2c3a02e102cae480f2b"
+inputs = [
+    "TOTAL",
+    "citations_example",
+]
+
+[[scripts]]
+path = "guides/code/1-agresti-eight-points.do"
+kind = "script"
+sha256 = "e2978e281e0da135b577991b76aa5d404a7fa7e3ae807fcb303710d2fa5e1813"
+outputs = ["../figures/agresti-eight.png"]
+script_refs = ["common.do"]
+
+[[scripts]]
+path = "guides/code/2-agresti-ten-points.do"
+kind = "script"
+sha256 = "6e1aa82a9509f59b22a6b085f4935693ba5f78a890cb1e48fd96a967cab61845"
+outputs = ["../figures/agresti-ten.png"]
+script_refs = ["common.do"]
+
+[[scripts]]
+path = "guides/code/3-endometrial.do"
+kind = "script"
+sha256 = "117bbb43da5ea6f8ab04936a4df7038e3f48ca360744e34d1fe1be28ba9b6faf"
+script_refs = ["common.do"]
+
+[[scripts]]
+path = "guides/code/4-alligators.do"
+kind = "script"
+sha256 = "f4b6d0bbe3e0b66b231f6104ebdd8730fc0b5c6cce83dc01b68703cc5909dde1"
+inputs = ["../input/alligators.dta"]
+
+[[scripts]]
+path = "guides/code/5-geyer-contingency.do"
+kind = "script"
+sha256 = "e6500d9a4f17ed5a73e5d43d1ec0f157e1c73feda96b4e85ab8f12741f0ce26f"
+inputs = ["../input/catrec.txt"]
+script_refs = ["common.do"]
+
+[[scripts]]
+path = "guides/code/6-cgz-poisson-benchmarks.do"
+kind = "script"
+sha256 = "1df59841b7a22cf10867aae8bbe596ed8cb077925afb60b8c616fdca583d7adf"
+
+[[scripts]]
+path = "guides/code/7-example-tobit.do"
+kind = "script"
+sha256 = "f88f8738744f849477351479cc9b161591b79cee73f86b1aabd6b85d6882c2e4"
+
+[[scripts]]
+path = "guides/code/common.do"
+kind = "script"
+sha256 = "a4e97eed298044789e1709619c589b33b53a06da8ad416bf9c5eca39006a58ed"
+packages = ["require"]
+
+[[scripts]]
+path = "test/allzero.do"
+kind = "script"
+sha256 = "cfa3b161086632031f31409bc89f72729baae2cbb094007b9914ae2aa23ef3ff"
+
+[[scripts]]
+path = "test/alternative_estimators.do"
+kind = "script"
+sha256 = "211365d0613fb48c306fc39a6bf942653de82f9489dbdab9cbf606471e260392"
+
+[[scripts]]
+path = "test/collinear1.do"
+kind = "script"
+sha256 = "28d96a9d9c046861361e3706aa80b8b5d64df611c4568ff3fdb4949a5b154862"
+inputs = ["datasets/collinear"]
+
+[[scripts]]
+path = "test/collinear2.do"
+kind = "script"
+sha256 = "f6d327aa10201e811efe0183e9e0c077f864fe4668bb1842bcb05f5e3a72caaa"
+
+[[scripts]]
+path = "test/collinear3.do"
+kind = "script"
+sha256 = "999c256b0f393cfc3adf56e8c0bad4ecdcb3b130b1ee7a652cd348eb7cf23bda"
+
+[[scripts]]
+path = "test/collinear4.do"
+kind = "script"
+sha256 = "4091cb4be104fcfce54a7ddbe2816eb0df5acee10870300bf4237b44f33db266"
+
+[[scripts]]
+path = "test/collinear5.do"
+kind = "script"
+sha256 = "518d7d501ff0d12b091f0303a98779f84b68acde05c87905ef9dec05050e9ef4"
+
+[[scripts]]
+path = "test/collinear6.do"
+kind = "script"
+sha256 = "55e160e60d6182b502f6e12c1d773784b829ac9735687ac180920f7bad1218d3"
+
+[[scripts]]
+path = "test/collinear7.do"
+kind = "script"
+sha256 = "7cfbd0f65fef00f3019c8da842e6647dc4fbf6bfa896d9de5c3fee339314d121"
+
+[[scripts]]
+path = "test/exposure.do"
+kind = "script"
+sha256 = "1a9fa77d745b4574bfaeccee56282ec8887454bc0d0b4d8e193fa5748bfe96c1"
+
+[[scripts]]
+path = "test/factor_and_time.do"
+kind = "script"
+sha256 = "b3bc7200d649526a29f3676889de27b174b71ebc2c6d3155fef3e5548822fcf0"
+
+[[scripts]]
+path = "test/fweight.do"
+kind = "script"
+sha256 = "c2f6259f43d46745045f93b88947c398cfa1c89bd22058ecfea3a96a5b110b28"
+
+[[scripts]]
+path = "test/glm2_r_example.do"
+kind = "script"
+sha256 = "8750c94eccf81970e454dc7814ecac9cc6396e87d406ba50cbbab1686528c5bb"
+
+[[scripts]]
+path = "test/hard.do"
+kind = "script"
+sha256 = "4040c1a01b89f23e1530d84f42bb068ba57440fef4829a0f7a5d485cf6ccd758"
+
+[[scripts]]
+path = "test/hard1.do"
+kind = "script"
+sha256 = "b361f6d61df0d8cc52f214a517a6fb79e55f0bdcf18e77e3593cac682cb8523e"
+
+[[scripts]]
+path = "test/hard2.do"
+kind = "script"
+sha256 = "2d1a3d6b9e98b745887b30f738376219c38b0d2caf2dbe69ed3a85e66db0de5d"
+
+[[scripts]]
+path = "test/hard3.do"
+kind = "script"
+sha256 = "f4accb0896d7348fed576d4df6f65255f08583f4dac4ccffa97f1e61cd6bce9c"
+
+[[scripts]]
+path = "test/hard4.do"
+kind = "script"
+sha256 = "12ade5624fa70a0a9661869c38836702384ae368e5e9ee34a6dd9021de4b9e85"
+
+[[scripts]]
+path = "test/hard5.do"
+kind = "script"
+sha256 = "a819289210ee3e98e34b9c23c3350813a378f87c0da365937e5e30b4b49471d0"
+
+[[scripts]]
+path = "test/ill_conditioned.do"
+kind = "script"
+sha256 = "a77a9429216d1dfd413aef10e396251861f5684db036b708b588cdf504cdc017"
+packages = ["ppmlhdfe"]
+
+[[scripts]]
+path = "test/jittered_problem1.do"
+kind = "script"
+sha256 = "f586a9e53d632424040b8a29c60f954755a46a9cc911246832ffe287031c57bc"
+
+[[scripts]]
+path = "test/large_y.do"
+kind = "script"
+sha256 = "d66070912ead1806fcf23bb5040524e36f6df180fd43a25267ac40e2bdca2e61"
+
+[[scripts]]
+path = "test/margins.do"
+kind = "script"
+sha256 = "b852fd0c21cd4b4ea1f70575609f58ea24b1640e20f9352dca9764b8cab48084"
+
+[[scripts]]
+path = "test/minimal_tagsep.do"
+kind = "script"
+sha256 = "eba77630699f15ea9e6911c7310f60696d8d4f62c98eca1c74c612591f6f7aeb"
+packages = ["ppmlhdfe"]
+
+[[scripts]]
+path = "test/minimal_test.do"
+kind = "script"
+sha256 = "4a4b6a21079a050c392ae1817d8b18d33ed82b5654f9c76f477e33338d421223"
+packages = ["ppmlhdfe"]
+
+[[scripts]]
+path = "test/misc/chaos_monkey.do"
+kind = "script"
+sha256 = "034214bfdf46e7c5b72b91787a15573383c313612511391e741c19044efb3db3"
+
+[[scripts]]
+path = "test/misc/standardize_dataset.do"
+kind = "script"
+sha256 = "8696d0bf9c10e06b56eb4bb04c0e6f0f995fb4bcd1ec878ebefd38f7fec34f3f"
+outputs = ["slopes3"]
+
+[[scripts]]
+path = "test/no_regressors.do"
+kind = "script"
+sha256 = "c36026ec911608ffd9ddfbb8c245073fe130fca7d5cf6fc14bb3d2925c31bdb8"
+
+[[scripts]]
+path = "test/offset.do"
+kind = "script"
+sha256 = "d7a7166abaea84c420541ef59414914ad2a1cdffd89dc7d3221644c3fb295850"
+
+[[scripts]]
+path = "test/predict.do"
+kind = "script"
+sha256 = "e92eb87eb51195aaf938c14b18ae01e654ec71856e91eac1c76333eabece37e0"
+
+[[scripts]]
+path = "test/predict_sample_bug.do"
+kind = "script"
+sha256 = "430369631ee50946b25fce78e36816bbcb1fa7d1e7bcb348cd1b250dd5756d6b"
+
+[[scripts]]
+path = "test/problem1.do"
+kind = "script"
+sha256 = "c47498cb28f4586b24d80671a9ea1163617d003b093a4033f28255bd556e6ce5"
+
+[[scripts]]
+path = "test/problem2.do"
+kind = "script"
+sha256 = "2b1b5b160c1e2776b4f9e11f73d40b2447d279171ba68243b45fbd75b219312f"
+
+[[scripts]]
+path = "test/problem3.do"
+kind = "script"
+sha256 = "8e3812de61c169c60c9e47365433e6f23b3b70f9520061237e820f6e31ede871"
+
+[[scripts]]
+path = "test/problem4.do"
+kind = "script"
+sha256 = "bda58ccf459a940f9c31aacb296eda705dd29ec32f0ece968c8309b51da6e45e"
+
+[[scripts]]
+path = "test/problem5.do"
+kind = "script"
+sha256 = "b849ad8db92d43fecc63075288092fa987c2944ba8459aa2af180a7cddc75374"
+
+[[scripts]]
+path = "test/problem6.do"
+kind = "script"
+sha256 = "9250449d948ac9dbd8f4ca578fead018507286e8997cfc880eff5a40aeeff7ef"
+inputs = ["./datasets/problem6.dta"]
+
+[[scripts]]
+path = "test/problem_mus18_1.do"
+kind = "script"
+sha256 = "dbb0d33dca1cabb185423ba2006c7fe0b08cee8eb7725bbf6171a0ec0c66bdaa"
+
+[[scripts]]
+path = "test/problem_mus18_2.do"
+kind = "script"
+sha256 = "5c8860f8607fb82e275add65f406b0aa8bc7365e7ccab2ad57bcdf966b210100"
+
+[[scripts]]
+path = "test/pweight.do"
+kind = "script"
+sha256 = "1e2389dfae6c3a030ccf1d17590c44df880d519eed502dfdb19c61f5599f51fb"
+
+[[scripts]]
+path = "test/quick.do"
+kind = "script"
+sha256 = "1bf19ca4a9d8a2465a5d326a272e69b7a749bdeaf82ce23dce69587b3d08fac0"
+packages = ["ppmlhdfe"]
+
+[[scripts]]
+path = "test/quick_checks.do"
+kind = "script"
+sha256 = "2204e12bba1e1367ec3b1f307e3313b67e41a3d67d9ce536ff238dd17033ba34"
+
+[[scripts]]
+path = "test/relu_extra.do"
+kind = "script"
+sha256 = "065275fe3fd0a0aa7719ce86c21544f4fd409a12bbc740aa41bf0a5919eba5cc"
+inputs = ["datasets/lf_bug.dta"]
+
+[[scripts]]
+path = "test/savefe.do"
+kind = "script"
+sha256 = "f16572ec27a47e1b396242e6cb90728119432f799a4774511de605cc0de2baee"
+
+[[scripts]]
+path = "test/savefe_advanced.do"
+kind = "script"
+sha256 = "a89f5fa2167de17d83486e8934d2130f27f7f808f70c8d2af28b6b6074268ea8"
+inputs = ["./datasets/mus18data.dta"]
+
+[[scripts]]
+path = "test/setup.do"
+kind = "script"
+sha256 = "2739c2924037ab7f6a3a7023bf6d2210f7db7b9a9c55bb565439c2e22b893177"
+packages = ["ppmlhdfe"]
+
+[[scripts]]
+path = "test/simple.do"
+kind = "script"
+sha256 = "e544f64b7bdc3afb11746bac2ce0f17c4ad896db304152c1aa96459c9554463a"
+
+[[scripts]]
+path = "test/simplex_internal.do"
+kind = "script"
+sha256 = "7b2f6db460802283174f616dd6566d373e791984d125187257591b161cb3893a"
+
+[[scripts]]
+path = "test/sketch.do"
+kind = "script"
+sha256 = "20921aaf9da24c7d771226376785e96977c3e8b26f1c9e97c8e5e52e8cea391d"
+packages = ["ppmlhdfe"]
+
+[[scripts]]
+path = "test/skew.do"
+kind = "script"
+sha256 = "49abdec8f79f738d79b086d7ee2499839cc3a6799046a5d65c0829e02459da2c"
+
+[[scripts]]
+path = "test/slopes1.do"
+kind = "script"
+sha256 = "c35a0be823a56803455e872aa93a39ba0421ac95615e311f8b33bf45d18f7655"
+
+[[scripts]]
+path = "test/slopes2.do"
+kind = "script"
+sha256 = "bd0d710a27df2a4e9cbc0fb3b1373093baffdb64bba7935b3186c6a5078a2f58"
+
+[[scripts]]
+path = "test/slopes3.do"
+kind = "script"
+sha256 = "0682396ffae4244711b34188fe997a4f89dc022121ae834d149293cd9610c92e"
+
+[[scripts]]
+path = "test/slopes4.do"
+kind = "script"
+sha256 = "bbabf32be13056502c92f800c5228d32dd3f8b0990f3e2230c0f82c1ae67e899"
+
+[[scripts]]
+path = "test/stats.do"
+kind = "script"
+sha256 = "26efb1b8e857fdc34226f4631bb952e45d8bb24e31915d6384266cf59f624efb"
+
+[[scripts]]
+path = "test/testall.do"
+kind = "script"
+sha256 = "5401cac907f1278c674bf63055f897a0edf28f7ac6483c76c1377cf090bb8842"
+script_refs = [
+    "ppmlhdfe.ado",
+    "utility",
+    "simple",
+    "offset",
+    "exposure",
+    "stats",
+    "fweight",
+    "pweight",
+    "no_regressors",
+    "factor_and_time",
+    "savefe",
+    "savefe_advanced",
+    "problem1",
+    "problem2",
+    "problem3",
+    "problem4",
+    "problem5",
+    "problem6",
+    "collinear1",
+    "collinear2",
+    "collinear3",
+    "collinear4",
+    "collinear5",
+    "collinear7",
+    "large_y",
+    "hard1",
+    "hard2",
+    "hard3",
+    "hard4",
+    "hard5",
+    "problem_mus18_1",
+    "allzero",
+    "slopes1",
+    "slopes2",
+    "slopes3",
+    "slopes4",
+    "skew",
+    "validate_tagsep",
+    "relu_extra",
+    "simplex_internal",
+    "predict",
+    "predict_sample_bug",
+    "margins",
+]
+packages = ["ppmlhdfe"]
+
+[[scripts]]
+path = "test/two_way.do"
+kind = "script"
+sha256 = "ef927aed87c7f880fbac8b850e7fcaba5d2f9f0d4d47d6e6338cdc4eaa96ac20"
+
+[[scripts]]
+path = "test/utility.do"
+kind = "script"
+sha256 = "1667314b17c44774244c593fd407e6a96f4a2b2ce9c4175203ab5ecc7a416c28"
+
+[[scripts]]
+path = "test/validate_tagsep.do"
+kind = "script"
+sha256 = "336fcb85fbb3f684f6d430a10f9edaf0b2d50958a4eace8b6b4426053ee04e3b"
