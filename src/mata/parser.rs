@@ -86,6 +86,7 @@ pub struct TypeSpec {
     pub eltype: String,
     pub org: String,
     pub class_name: Option<String>,
+    pub is_external: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -120,6 +121,7 @@ pub struct FuncDef {
 #[derive(Debug, Default)]
 pub struct ClassDef {
     pub name: String,
+    pub parent: Option<String>,
     pub fields: Vec<(String, TypeSpec)>,
     pub method_names: Vec<String>,
     pub methods: std::collections::HashMap<String, Rc<FuncDef>>,
@@ -220,6 +222,9 @@ impl Parser {
             && matches!(self.peek_at(1), Tok::Ident(_))
         {
             let mut k = 2;
+            if self.ident_is(k, "extends") && matches!(self.peek_at(k + 1), Tok::Ident(_)) {
+                k += 2;
+            }
             while matches!(self.peek_at(k), Tok::Newline) {
                 k += 1;
             }
@@ -286,8 +291,19 @@ impl Parser {
     fn parse_type_spec(&mut self) -> TypeSpec {
         let mut spec = TypeSpec::default();
         loop {
+            // Stop if this word is actually the variable/parameter name itself
+            // (e.g., `real scalar final, ...` where `final` is a parameter name).
+            if matches!(
+                self.peek_at(1),
+                Tok::Op(",") | Tok::Op(")") | Tok::Op("=") | Tok::Op("}") | Tok::Semi | Tok::Newline | Tok::Eof
+            ) {
+                break;
+            }
             match self.peek().clone() {
                 Tok::Ident(w) if MODIFIERS.contains(&w.as_str()) => {
+                    if w == "external" {
+                        spec.is_external = true;
+                    }
                     self.pos += 1;
                 }
                 Tok::Ident(w) if TYPE_WORDS.contains(&w.as_str()) => {
@@ -337,9 +353,18 @@ impl Parser {
             Tok::Ident(s) => s,
             t => return Err(format!("Mata: bad class name {t:?}")),
         };
+        let parent = if self.ident_is(0, "extends") {
+            self.pos += 1;
+            match self.bump() {
+                Tok::Ident(p) => Some(p),
+                t => return Err(format!("Mata: bad parent class name {t:?}")),
+            }
+        } else {
+            None
+        };
         self.skip_newlines();
         self.expect_op("{")?;
-        let mut def = ClassDef { name, ..Default::default() };
+        let mut def = ClassDef { name, parent, ..Default::default() };
         loop {
             self.skip_term();
             if self.eat_op("}") {
@@ -566,8 +591,13 @@ impl Parser {
                     self.end_stmt()?;
                     Ok(Stmt::Continue)
                 }
-                _ if TYPE_WORDS.contains(&w.as_str())
-                    && (w == "pointer" || !matches!(self.peek_at(1), Tok::Op("("))) => {
+                _ if (TYPE_WORDS.contains(&w.as_str())
+                    && (w == "pointer" || !matches!(self.peek_at(1), Tok::Op("("))))
+                    || (MODIFIERS.contains(&w.as_str())
+                        && matches!(self.peek_at(1), Tok::Ident(_)))
+                    || (ORG_WORDS.contains(&w.as_str())
+                        && matches!(self.peek_at(1), Tok::Ident(_))) =>
+                {
                     let spec = self.parse_type_spec();
                     let mut names = Vec::new();
                     loop {
@@ -654,11 +684,11 @@ impl Parser {
         if self.is_op("?") {
             self.pos += 1;
             self.skip_newlines();
-            let a = self.parse_ternary()?;
+            let a = self.parse_assign(true)?;
             self.skip_newlines();
             self.expect_op(":")?;
             self.skip_newlines();
-            let b = self.parse_ternary()?;
+            let b = self.parse_join(false)?;
             return Ok(Expr::Cond(Box::new(cond), Box::new(a), Box::new(b)));
         }
         Ok(cond)
@@ -667,7 +697,7 @@ impl Parser {
     fn parse_or(&mut self) -> PResult<Expr> {
         let mut lhs = self.parse_and()?;
         loop {
-            let op = if self.is_op("|") {
+            let op = if self.is_op("|") || self.is_op("||") {
                 BinOp::Or
             } else if self.is_op(":|") {
                 BinOp::COr
@@ -685,7 +715,7 @@ impl Parser {
     fn parse_and(&mut self) -> PResult<Expr> {
         let mut lhs = self.parse_cmp()?;
         loop {
-            let op = if self.is_op("&") {
+            let op = if self.is_op("&") || self.is_op("&&") {
                 BinOp::And
             } else if self.is_op(":&") {
                 BinOp::CAnd

@@ -1485,6 +1485,14 @@ impl Interpreter {
     }
 
     pub(super) fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
+        if let Some(Cell::String(pred_prog)) = self.e_results.get("predict").cloned() {
+            let pred_prog = pred_prog.trim().to_string();
+            if !pred_prog.is_empty() {
+                let cmd = format!("{pred_prog} {rest}");
+                self.exec_command_line(&cmd, self.options.quiet)?;
+                return Ok(());
+            }
+        }
         if let Some(Cell::String(cmd)) = self.e_results.get("cmd") {
             if cmd == "factor" {
                 return self.exec_predict_factor(rest);

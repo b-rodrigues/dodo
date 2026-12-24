@@ -12,3 +12,9 @@
 
 # Local downloaded community packages (synced on demand via `dodo pkg sync`)
 /.dodo/
+
+# Bulk local-only corpus imports and their batch tests (tracked curated projects
+# under corpus/projects/ are unaffected by this pattern)
+/corpus/projects/*
+/tests/r/testthat/test-stata-enriched-batch[5-9].R
+/tests/r/testthat/test-stata-enriched-batch[12][0-9].R

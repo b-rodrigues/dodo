@@ -385,6 +385,7 @@ impl Interpreter {
             compute_grouping(dataset, &key_columns, false)
         };
         self.active_groups = Some(grouping);
+        let mut group_labels: Option<Vec<(i32, String)>> = None;
         let values_result = (|| -> Result<Vec<Cell>, String> {
             let dataset = self.dataset.as_ref().unwrap();
             let row_count = dataset.row_count();
@@ -514,6 +515,7 @@ impl Interpreter {
                     });
                     let mut group_num = 0usize;
                     let mut prev_row: Option<usize> = None;
+                    let mut labels_vec: Vec<(i32, String)> = Vec::new();
                     for row in eligible_rows {
                         let same = prev_row.is_some_and(|p| {
                             keys.iter().all(|&c| {
@@ -523,9 +525,52 @@ impl Interpreter {
                         });
                         if !same {
                             group_num += 1;
+                            if opts.label {
+                                let mut parts = Vec::with_capacity(keys.len());
+                                for &c in &keys {
+                                    let cell = &dataset.rows[row][c];
+                                    let mut piece = match cell {
+                                        Cell::String(s) => s.clone(),
+                                        Cell::Number(v) => {
+                                            let lname = &dataset.variables[c].value_label;
+                                            if !lname.is_empty() {
+                                                if let Some(lbl) = dataset
+                                                    .value_labels
+                                                    .iter()
+                                                    .find(|s| s.name() == lname)
+                                                    .and_then(|s| {
+                                                        s.entries()
+                                                            .iter()
+                                                            .find(|e| e.value() == *v as i32)
+                                                            .map(|e| e.label().to_string())
+                                                    })
+                                                {
+                                                    lbl
+                                                } else {
+                                                    format_stata_number(*v)
+                                                }
+                                            } else {
+                                                format_stata_number(*v)
+                                            }
+                                        }
+                                        Cell::Missing => ".".to_string(),
+                                        Cell::ExtendedMissing(m) => m.to_string(),
+                                    };
+                                    if let Some(t) = opts.truncate {
+                                        if piece.chars().count() > t {
+                                            piece = piece.chars().take(t).collect();
+                                        }
+                                    }
+                                    parts.push(piece);
+                                }
+                                labels_vec.push((group_num as i32, parts.join(" ")));
+                            }
                         }
                         values[row] = Cell::Number(group_num as f64);
                         prev_row = Some(row);
+                    }
+                    if opts.label {
+                        group_labels = Some(labels_vec);
                     }
                 }
                 "pc" => {
@@ -736,10 +781,14 @@ impl Interpreter {
         })();
         self.active_groups = previous_groups;
         let values = values_result?;
-        self.dataset
-            .as_mut()
-            .unwrap()
-            .add_variable(name.to_string(), storage_type, values)
+        let ds = self.dataset.as_mut().unwrap();
+        ds.add_variable(name.to_string(), storage_type, values)?;
+        if let Some(labels) = group_labels {
+            let lbl_name = opts.lname.unwrap_or_else(|| name.to_string());
+            ds.define_value_label(&lbl_name, &labels, false);
+            ds.set_value_label_name(name, &lbl_name)?;
+        }
+        Ok(())
     }
 
     pub(super) fn exec_drawnorm(&mut self, rest: &str) -> Result<(), String> {

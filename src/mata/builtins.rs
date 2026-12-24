@@ -264,19 +264,14 @@ pub fn qrd_decomp(a: &Mat) -> R<(Mat, Mat)> {
             }
         }
     }
-    let mut qt = vec![0.0; m * p];
-    for i in 0..m {
-        for j in 0..p {
-            qt[i * p + j] = q[i * m + j];
-        }
-    }
-    let mut rt = vec![0.0; p * n];
+    // Stata [M-5] qrd() returns full Q (m x m orthogonal) and R (m x n upper triangular).
+    let mut r_clean = vec![0.0; m * n];
     for i in 0..p {
         for j in i..n {
-            rt[i * n + j] = r[i * n + j];
+            r_clean[i * n + j] = r[i * n + j];
         }
     }
-    Ok((Mat { r: m, c: p, d: qt }, Mat { r: p, c: n, d: rt }))
+    Ok((Mat { r: m, c: m, d: q }, Mat { r: m, c: n, d: r_clean }))
 }
 
 /// Cyclic Jacobi symmetric eigendecomposition sorted descending by eigenvalue.
@@ -368,6 +363,89 @@ pub fn symeigen_decomp(a: &Mat) -> R<(Mat, Mat)> {
 }
 
 /// Thin SVD via symmetric eigendecomposition: `A = U * diag(s) * Vt`, `s` descending colvector.
+fn complete_orthonormal_cols(mut cols: Vec<Vec<f64>>, dim: usize) -> Vec<Vec<f64>> {
+    // Re-orthogonalize existing valid columns and extend to a full orthonormal basis of R^dim.
+    let mut basis: Vec<Vec<f64>> = Vec::with_capacity(dim);
+    for mut col in cols.drain(..) {
+        for b in &basis {
+            let dot: f64 = col.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+            for (x, y) in col.iter_mut().zip(b.iter()) {
+                *x -= dot * y;
+            }
+        }
+        let nrm = col.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if nrm > 1e-12 {
+            for x in &mut col {
+                *x /= nrm;
+            }
+            basis.push(col);
+        }
+    }
+    for e_idx in 0..dim {
+        if basis.len() >= dim {
+            break;
+        }
+        let mut cand = vec![0.0; dim];
+        cand[e_idx] = 1.0;
+        for _ in 0..2 {
+            for b in &basis {
+                let dot: f64 = cand.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+                for (x, y) in cand.iter_mut().zip(b.iter()) {
+                    *x -= dot * y;
+                }
+            }
+        }
+        let nrm = cand.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if nrm > 1e-12 {
+            for x in &mut cand {
+                *x /= nrm;
+            }
+            basis.push(cand);
+        }
+    }
+    basis
+}
+
+pub fn fullsvd_decomp(a: &Mat) -> R<(Mat, Mat, Mat)> {
+    let (m, n) = (a.r, a.c);
+    if m == 0 || n == 0 {
+        let u = Mat { r: m, c: m, d: (0..m * m).map(|idx| if idx / m == idx % m { 1.0 } else { 0.0 }).collect() };
+        let vt = Mat { r: n, c: n, d: (0..n * n).map(|idx| if idx / n == idx % n { 1.0 } else { 0.0 }).collect() };
+        return Ok((u, Mat::col(vec![]), vt));
+    }
+    if m >= n {
+        let ata = cross_mats(a, false, None, a, false)?;
+        let (v_mat, evals) = symeigen_decomp(&ata)?;
+        let s: Vec<f64> = evals.d.iter().map(|&l| l.max(0.0).sqrt()).collect();
+        let mut valid_u_cols: Vec<Vec<f64>> = Vec::with_capacity(n);
+        for j in 0..n {
+            if s[j] > 1e-13 {
+                let mut col = vec![0.0; m];
+                for i in 0..m {
+                    let mut acc = 0.0;
+                    for k in 0..n {
+                        acc += a.at(i, k) * v_mat.at(k, j);
+                    }
+                    col[i] = acc / s[j];
+                }
+                valid_u_cols.push(col);
+            }
+        }
+        let u_cols = complete_orthonormal_cols(valid_u_cols, m);
+        let mut u_d = vec![0.0; m * m];
+        for (j, col) in u_cols.iter().enumerate().take(m) {
+            for i in 0..m {
+                u_d[i * m + j] = col[i];
+            }
+        }
+        Ok((Mat { r: m, c: m, d: u_d }, Mat::col(s), v_mat.t()))
+    } else {
+        let at = a.t();
+        let (v_full, s, ut_full) = fullsvd_decomp(&at)?;
+        Ok((ut_full.t(), s, v_full.t()))
+    }
+}
+
 pub fn svd_decomp(a: &Mat) -> R<(Mat, Mat, Mat)> {
     let (m, n) = (a.r, a.c);
     if m == 0 || n == 0 {
@@ -739,44 +817,59 @@ pub fn c_sprintf(fmt: &str, args: &[Value]) -> R<String> {
         k += 1;
         let body = match conv {
             's' => arg.text().or_else(|_| arg.num().map(super::interp::fmt_num))?,
-            'd' | 'i' => format!("{}", arg.num()?.round() as i64),
+            'd' | 'i' => {
+                let x = arg.num()?;
+                if super::value::is_miss(x) { ".".to_string() } else { format!("{}", x.round() as i64) }
+            }
             // Mata's %f without a precision prints the shortest exact representation (so
             // sprintf("g%f", 2004) is "g2004"), unlike C's six fixed decimals.
             'f' if prec.is_none() => {
                 let x = arg.num()?;
                 if super::value::is_miss(x) { ".".to_string() } else { format!("{x}") }
             }
-            'f' => format!("{:.*}", prec.unwrap_or(6), arg.num()?),
+            'f' => {
+                let x = arg.num()?;
+                if super::value::is_miss(x) { ".".to_string() } else { format!("{:.*}", prec.unwrap_or(6), x) }
+            }
             'e' | 'E' => {
-                let s = format!("{:.*e}", prec.unwrap_or(6), arg.num()?);
-                // Rust prints 1.5e2; C prints 1.5e+02
-                if let Some(pos) = s.find('e') {
-                    let (m, e) = s.split_at(pos);
-                    let exp: i32 = e[1..].parse().unwrap_or(0);
-                    format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+                let x = arg.num()?;
+                if super::value::is_miss(x) {
+                    ".".to_string()
                 } else {
-                    s
+                    let s = format!("{:.*e}", prec.unwrap_or(6), x);
+                    // Rust prints 1.5e2; C prints 1.5e+02
+                    if let Some(pos) = s.find('e') {
+                        let (m, e) = s.split_at(pos);
+                        let exp: i32 = e[1..].parse().unwrap_or(0);
+                        format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+                    } else {
+                        s
+                    }
                 }
             }
             'g' | 'G' => {
                 let x = arg.num()?;
-                let p = prec.unwrap_or(6).max(1);
-                if x == 0.0 {
-                    "0".to_string()
+                if super::value::is_miss(x) {
+                    ".".to_string()
                 } else {
-                    let e = x.abs().log10().floor() as i32;
-                    if e < -5 || e >= p as i32 {
-                        let s = format!("{:.*e}", p - 1, x);
-                        let (m, ex) = s.split_at(s.find('e').unwrap());
-                        let m = if m.contains('.') { m.trim_end_matches('0').trim_end_matches('.') } else { m };
-                        let exp: i32 = ex[1..].parse().unwrap_or(0);
-                        format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+                    let p = prec.unwrap_or(6).max(1);
+                    if x == 0.0 {
+                        "0".to_string()
                     } else {
-                        let s = format!("{:.*}", (p as i32 - 1 - e).max(0) as usize, x);
-                        if s.contains('.') {
-                            s.trim_end_matches('0').trim_end_matches('.').to_string()
+                        let e = x.abs().log10().floor() as i32;
+                        if e < -5 || e >= p as i32 {
+                            let s = format!("{:.*e}", p - 1, x);
+                            let (m, ex) = s.split_at(s.find('e').unwrap());
+                            let m = if m.contains('.') { m.trim_end_matches('0').trim_end_matches('.') } else { m };
+                            let exp: i32 = ex[1..].parse().unwrap_or(0);
+                            format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
                         } else {
-                            s
+                            let s = format!("{:.*}", (p as i32 - 1 - e).max(0) as usize, x);
+                            if s.contains('.') {
+                                s.trim_end_matches('0').trim_end_matches('.').to_string()
+                            } else {
+                                s
+                            }
                         }
                     }
                 }
@@ -853,6 +946,19 @@ impl Mata {
                             }
                         }
                         Ok(Value::Str(SMat { r: rr, c: cc, d }))
+                    }
+                    Value::Complex(m) if m.d.len() == 1 => {
+                        Ok(Value::Complex(super::value::CMat { r, c, d: vec![m.d[0]; r * c] }))
+                    }
+                    Value::Complex(m) => {
+                        let (rr, cc) = (r * m.r, c * m.c);
+                        let mut d = Vec::with_capacity(rr * cc);
+                        for i in 0..rr {
+                            for j in 0..cc {
+                                d.push(m.d[(i % m.r) * m.c + (j % m.c)]);
+                            }
+                        }
+                        Ok(Value::Complex(super::value::CMat { r: rr, c: cc, d }))
                     }
                     Value::Ptr(_) | Value::Func(_) => {
                         Ok(Value::PMat(super::value::PMat {
@@ -1008,7 +1114,9 @@ impl Mata {
                 let sel = v[1].mat()?;
                 let (rows, cols) = match &v[0] {
                     Value::Real(m) => (m.r, m.c),
+                    Value::Complex(m) => (m.r, m.c),
                     Value::Str(m) => (m.r, m.c),
+                    Value::PMat(m) => (m.r, m.c),
                     _ => return Err(rc_err(3250, "select(): type mismatch")),
                 };
                 let (ri, ci) = if sel.c == 1 && sel.r == rows {
@@ -1026,7 +1134,9 @@ impl Mata {
                 };
                 match &v[0] {
                     Value::Real(m) => Ok(Value::Real(ops::index_real(m, &ri, &ci))),
+                    Value::Complex(m) => Ok(Value::Complex(ops::index_complex(m, &ri, &ci))),
                     Value::Str(m) => Ok(Value::Str(ops::index_str(m, &ri, &ci))),
+                    Value::PMat(m) => Ok(ops::index_ptr(m, &ri, &ci)),
                     _ => unreachable!(),
                 }
             }
@@ -1094,12 +1204,58 @@ impl Mata {
                 }))
             }
             // ---------------------------------------------------------- reductions
-            "sum" => {
-                let m = real(name, v, 0)?;
-                Ok(Value::scalar(sum_nm(&m.d)))
-            }
-            "colsum" | "quadcolsum" => Ok(Value::Real(colwise(real(name, v, 0)?, |c| sum_nm(&c)))),
-            "rowsum" | "quadrowsum" => Ok(Value::Real(rowwise(real(name, v, 0)?, sum_nm))),
+            "sum" => match &v[0] {
+                Value::Complex(m) => {
+                    let (mut sr, mut si) = (0.0, 0.0);
+                    for &(a, b) in &m.d {
+                        if !is_miss(a) && !is_miss(b) {
+                            sr += a;
+                            si += b;
+                        }
+                    }
+                    Ok(Value::Complex(super::value::CMat::scalar(sr, si)))
+                }
+                _ => {
+                    let m = real(name, v, 0)?;
+                    Ok(Value::scalar(sum_nm(&m.d)))
+                }
+            },
+            "colsum" | "quadcolsum" => match &v[0] {
+                Value::Complex(m) => {
+                    let mut d = Vec::with_capacity(m.c);
+                    for j in 0..m.c {
+                        let (mut sr, mut si) = (0.0, 0.0);
+                        for i in 0..m.r {
+                            let (a, b) = m.d[i * m.c + j];
+                            if !is_miss(a) && !is_miss(b) {
+                                sr += a;
+                                si += b;
+                            }
+                        }
+                        d.push((sr, si));
+                    }
+                    Ok(Value::Complex(super::value::CMat { r: 1, c: m.c, d }))
+                }
+                _ => Ok(Value::Real(colwise(real(name, v, 0)?, |c| sum_nm(&c)))),
+            },
+            "rowsum" | "quadrowsum" => match &v[0] {
+                Value::Complex(m) => {
+                    let mut d = Vec::with_capacity(m.r);
+                    for i in 0..m.r {
+                        let (mut sr, mut si) = (0.0, 0.0);
+                        for j in 0..m.c {
+                            let (a, b) = m.d[i * m.c + j];
+                            if !is_miss(a) && !is_miss(b) {
+                                sr += a;
+                                si += b;
+                            }
+                        }
+                        d.push((sr, si));
+                    }
+                    Ok(Value::Complex(super::value::CMat { r: m.r, c: 1, d }))
+                }
+                _ => Ok(Value::Real(rowwise(real(name, v, 0)?, sum_nm))),
+            },
             "min" => Ok(Value::scalar(min_nm(&real(name, v, 0)?.d))),
             "max" => Ok(Value::scalar(max_nm(&real(name, v, 0)?.d))),
             "colmin" => Ok(Value::Real(colwise(real(name, v, 0)?, |c| min_nm(&c)))),
@@ -1303,13 +1459,58 @@ impl Mata {
                     Ok(Value::Complex(super::value::CMat::from_real(re)))
                 } else {
                     let im = real(name, v, 1)?;
-                    if re.r != im.r || re.c != im.c {
+                    let r = re.r.max(im.r);
+                    let c = re.c.max(im.c);
+                    let ok = (re.r == 1 || re.r == r)
+                        && (re.c == 1 || re.c == c)
+                        && (im.r == 1 || im.r == r)
+                        && (im.c == 1 || im.c == c);
+                    if !ok {
                         return Err(rc_err(3200, "C(): matrices not conformable"));
                     }
-                    let d = re.d.iter().zip(im.d.iter()).map(|(&a, &b)| (a, b)).collect();
-                    Ok(Value::Complex(super::value::CMat { r: re.r, c: re.c, d }))
+                    let mut d = Vec::with_capacity(r * c);
+                    for i in 0..r {
+                        for j in 0..c {
+                            let a = re.at(if re.r == 1 { 0 } else { i }, if re.c == 1 { 0 } else { j });
+                            let b = im.at(if im.r == 1 { 0 } else { i }, if im.c == 1 { 0 } else { j });
+                            d.push((a, b));
+                        }
+                    }
+                    Ok(Value::Complex(super::value::CMat { r, c, d }))
                 }
             }
+            "arg" => {
+                nargs(name, v, 1, 1)?;
+                match &v[0] {
+                    Value::Complex(m) => Ok(Value::Real(Mat {
+                        r: m.r,
+                        c: m.c,
+                        d: m.d
+                            .iter()
+                            .map(|&(re, im)| {
+                                if is_miss(re) || is_miss(im) {
+                                    MISSING
+                                } else {
+                                    im.atan2(re)
+                                }
+                            })
+                            .collect(),
+                    })),
+                    Value::Real(m) => Ok(Value::Real(map_real(m, |x| {
+                        if x < 0.0 { std::f64::consts::PI } else { 0.0 }
+                    }))),
+                    _ => Err(rc_err(3250, "arg(): numeric expected")),
+                }
+            }
+            "gamma" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
+                if x <= 0.0 && x.fract() == 0.0 {
+                    MISSING
+                } else if x > 0.0 {
+                    crate::regression::ln_gamma(x).exp()
+                } else {
+                    std::f64::consts::PI / ((std::f64::consts::PI * x).sin() * crate::regression::ln_gamma(1.0 - x).exp())
+                }
+            }))),
             "fft" | "invfft" => {
                 nargs(name, v, 1, 1)?;
                 let cmat = match &v[0] {
@@ -1640,17 +1841,51 @@ impl Mata {
                 })),
                 _ => Err(rc_err(3250, "strlen(): string expected")),
             },
-            "strlower" | "strupper" | "strtrim" | "strltrim" | "strrtrim" | "stritrim" => {
+            "strlower" | "strupper" | "strtrim" | "strltrim" | "strrtrim" | "stritrim"
+            | "ustrlower" | "ustrupper" | "ustrtrim" | "ustrltrim" | "ustrrtrim" => {
                 let m = v[0].smat()?;
                 let f: fn(&str) -> String = match name {
-                    "strlower" => |s| s.to_lowercase(),
-                    "strupper" => |s| s.to_uppercase(),
-                    "strtrim" => |s| s.trim().to_string(),
-                    "strltrim" => |s| s.trim_start().to_string(),
-                    "strrtrim" => |s| s.trim_end().to_string(),
+                    "strlower" | "ustrlower" => |s| s.to_lowercase(),
+                    "strupper" | "ustrupper" => |s| s.to_uppercase(),
+                    "strtrim" | "ustrtrim" => |s| s.trim().to_string(),
+                    "strltrim" | "ustrltrim" => |s| s.trim_start().to_string(),
+                    "strrtrim" | "ustrrtrim" => |s| s.trim_end().to_string(),
                     _ => |s| s.split_whitespace().collect::<Vec<_>>().join(" "),
                 };
                 Ok(Value::Str(SMat { r: m.r, c: m.c, d: m.d.iter().map(|s| f(s)).collect() }))
+            }
+            "char" | "uchar" => {
+                nargs(name, v, 1, 1)?;
+                let m = v[0].mat()?;
+                let d = m
+                    .d
+                    .iter()
+                    .map(|&x| {
+                        if is_miss(x) || x < 0.0 {
+                            String::new()
+                        } else {
+                            let code = x.trunc() as u32;
+                            if name == "char" && code > 255 {
+                                String::new()
+                            } else if let Some(ch) = char::from_u32(code) {
+                                ch.to_string()
+                            } else {
+                                String::new()
+                            }
+                        }
+                    })
+                    .collect();
+                Ok(Value::Str(SMat { r: m.r, c: m.c, d }))
+            }
+            "ascii" => {
+                nargs(name, v, 1, 1)?;
+                let m = v[0].smat()?;
+                let d = m
+                    .d
+                    .iter()
+                    .map(|s| s.bytes().next().map_or(MISSING, |b| b as f64))
+                    .collect();
+                Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
             }
             "substr" => {
                 nargs(name, v, 3, 3)?;
@@ -1852,6 +2087,26 @@ impl Mata {
                 nargs(name, v, 1, 1)?;
                 Ok(Value::string(v[0].type_name()))
             }
+            "orgtype" => {
+                nargs(name, v, 1, 1)?;
+                let (r, c) = match &v[0] {
+                    Value::Real(m) => (m.r, m.c),
+                    Value::Complex(m) => (m.r, m.c),
+                    Value::Str(m) => (m.r, m.c),
+                    Value::PMat(m) => (m.r, m.c),
+                    _ => (1, 1),
+                };
+                let org = if r == 1 && c == 1 {
+                    "scalar"
+                } else if r == 1 {
+                    "rowvector"
+                } else if c == 1 {
+                    "colvector"
+                } else {
+                    "matrix"
+                };
+                Ok(Value::string(org))
+            }
             "classname" => {
                 nargs(name, v, 1, 1)?;
                 let cname = match &v[0] {
@@ -1979,6 +2234,68 @@ impl Mata {
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
                 Ok(Value::string(parent))
+            }
+            "norm" => {
+                nargs(name, v, 1, 2)?;
+                let m = real(name, v, 0)?;
+                if m.r == 0 || m.c == 0 {
+                    return Ok(Value::scalar(0.0));
+                }
+                if m.d.iter().any(|&x| is_miss(x)) {
+                    return Ok(Value::scalar(MISSING));
+                }
+                let p = if v.len() == 2 { real(name, v, 1)?.at(0, 0) } else { 2.0 };
+                let is_vec = m.r == 1 || m.c == 1;
+                let res = if is_vec {
+                    if is_miss(p) {
+                        m.d.iter().map(|x| x.abs()).fold(0.0_f64, f64::max)
+                    } else if p == 0.0 || p == 2.0 {
+                        m.d.iter().map(|x| x * x).sum::<f64>().sqrt()
+                    } else if p == 1.0 {
+                        m.d.iter().map(|x| x.abs()).sum::<f64>()
+                    } else if p > 0.0 {
+                        m.d.iter().map(|x| x.abs().powf(p)).sum::<f64>().powf(1.0 / p)
+                    } else {
+                        MISSING
+                    }
+                } else if p == 0.0 {
+                    // Frobenius norm
+                    m.d.iter().map(|x| x * x).sum::<f64>().sqrt()
+                } else if p == 1.0 {
+                    // max column sum of abs
+                    let mut best = 0.0_f64;
+                    for j in 0..m.c {
+                        let s: f64 = (0..m.r).map(|i| m.at(i, j).abs()).sum();
+                        best = best.max(s);
+                    }
+                    best
+                } else if is_miss(p) {
+                    // inf norm: max row sum of abs
+                    let mut best = 0.0_f64;
+                    for i in 0..m.r {
+                        let s: f64 = (0..m.c).map(|j| m.at(i, j).abs()).sum();
+                        best = best.max(s);
+                    }
+                    best
+                } else if p == 2.0 {
+                    let (_, s, _) = svd_decomp(m)?;
+                    s.d.iter().copied().fold(0.0_f64, f64::max)
+                } else {
+                    MISSING
+                };
+                Ok(Value::scalar(res))
+            }
+            "maxdouble" => {
+                nargs(name, v, 0, 0)?;
+                Ok(Value::scalar(8.988465674311579e307))
+            }
+            "mindouble" => {
+                nargs(name, v, 0, 0)?;
+                Ok(Value::scalar(-8.988465674311579e307))
+            }
+            "smallestdouble" => {
+                nargs(name, v, 0, 0)?;
+                Ok(Value::scalar(f64::MIN_POSITIVE))
             }
             "epsilon" => {
                 nargs(name, v, 1, 1)?;

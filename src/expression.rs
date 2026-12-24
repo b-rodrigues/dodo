@@ -814,12 +814,31 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "level" => Ok(Cell::Number(95.0)),
                 "SE" | "se" => Ok(Cell::Number(1.0)),
                 "MP" | "mp" => Ok(Cell::Number(0.0)),
+                "flavor" => Ok(Cell::String("SE".to_string())),
+                "maxvar" => Ok(Cell::Number(5000.0)),
+                "bit" => Ok(Cell::Number(64.0)),
+                "rc" => Ok(Cell::Number(env.last_rc as f64)),
+                "current_date" => Ok(Cell::String("24 Dec 2026".to_string())),
+                "current_time" => Ok(Cell::String("12:00:00".to_string())),
+                "changed" => Ok(Cell::Number(0.0)),
+                "filename" | "filedate" | "adopath" | "sysdir_plus" | "sysdir_personal"
+                | "sysdir_base" | "sysdir_stata" | "sysdir_site" => Ok(Cell::String(String::new())),
                 "linesize" => Ok(Cell::Number(80.0)),
                 "dp" => Ok(Cell::String("period".to_string())),
                 "dirsep" => Ok(Cell::String("/".to_string())),
                 "max_macrolen" => Ok(Cell::Number(165200.0)),
                 "epsdouble" => Ok(Cell::Number(f64::EPSILON)),
                 "epsfloat" => Ok(Cell::Number(f32::EPSILON as f64)),
+                "maxdouble" => Ok(Cell::Number(8.988465674311579e307)),
+                "mindouble" => Ok(Cell::Number(-8.988465674311579e307)),
+                "maxfloat" => Ok(Cell::Number(1.7014117331926443e38)),
+                "minfloat" => Ok(Cell::Number(-1.7014117331926443e38)),
+                "maxlong" => Ok(Cell::Number(2147483620.0)),
+                "minlong" => Ok(Cell::Number(-2147483647.0)),
+                "maxint" => Ok(Cell::Number(32740.0)),
+                "minint" => Ok(Cell::Number(-32767.0)),
+                "maxbyte" => Ok(Cell::Number(100.0)),
+                "minbyte" => Ok(Cell::Number(-127.0)),
                 "n" => Ok(Cell::Number(env.dataset.map_or(0, |d| d.row_count()) as f64)),
                 "k" => Ok(Cell::Number(env.dataset.map_or(0, |d| d.variables.len()) as f64)),
                 other => Err(format!("characteristic c({other}) is not supported")),
@@ -1112,6 +1131,24 @@ fn eval_comparison(op: &str, left: &Cell, right: &Cell) -> Result<Cell, String> 
 fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, String> {
     let lower = name.to_ascii_lowercase();
 
+    if lower == "scalar" {
+        if args.len() != 1 {
+            return Err("scalar() expects 1 argument".to_string());
+        }
+        let sname = match &args[0] {
+            Expr::Variable(n) => n.clone(),
+            other => match eval_expr(other, env)? {
+                Cell::String(s) => s,
+                _ => return Err("scalar() expects a scalar name".to_string()),
+            },
+        };
+        return Ok(env
+            .scalars
+            .and_then(|map| map.get(&sname))
+            .cloned()
+            .unwrap_or(Cell::Missing));
+    }
+
     if lower == "cond" {
         if args.len() != 3 {
             return Err("cond() expects 3 arguments".to_string());
@@ -1126,7 +1163,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
 
     if matches!(
         lower.as_str(),
-        "colsof" | "rowsof" | "diag0cnt" | "matmissing" | "rownumb" | "colnumb" | "el"
+        "colsof" | "rowsof" | "diag0cnt" | "matmissing" | "rownumb" | "colnumb" | "el" | "mreldif"
     ) {
         let empty_map = HashMap::new();
         let resolve_arg_matrix = |arg: &Expr| -> Result<StataMatrix, String> {
@@ -1154,6 +1191,24 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 }
                 let mat = resolve_arg_matrix(&args[0])?;
                 return Ok(Cell::Number(mat.cols as f64));
+            }
+            "mreldif" => {
+                if args.len() != 2 {
+                    return Err("mreldif() expects 2 arguments".to_string());
+                }
+                let a = resolve_arg_matrix(&args[0])?;
+                let b = resolve_arg_matrix(&args[1])?;
+                if a.rows != b.rows || a.cols != b.cols {
+                    return Err("mreldif(): conformability error".to_string());
+                }
+                let mut best = 0.0_f64;
+                for (x, y) in a.data.iter().zip(b.data.iter()) {
+                    let d = (x - y).abs() / (y.abs() + 1.0);
+                    if d > best {
+                        best = d;
+                    }
+                }
+                return Ok(Cell::Number(best));
             }
             "rowsof" => {
                 if args.len() != 1 {
@@ -1304,6 +1359,82 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         "exp" => match numeric_arg(&values, 0)? {
             None => Ok(Cell::Missing),
             Some(value) => Ok(Cell::Number(value.exp())),
+        },
+        "invlogit" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(x) => {
+                let v = if x >= 0.0 {
+                    1.0 / (1.0 + (-x).exp())
+                } else {
+                    let e = x.exp();
+                    e / (1.0 + e)
+                };
+                Ok(Cell::Number(v))
+            }
+        },
+        "logit" => match numeric_arg(&values, 0)? {
+            Some(p) if p > 0.0 && p < 1.0 => Ok(Cell::Number((p / (1.0 - p)).ln())),
+            _ => Ok(Cell::Missing),
+        },
+        "cloglog" => match numeric_arg(&values, 0)? {
+            Some(p) if p > 0.0 && p < 1.0 => Ok(Cell::Number((-(1.0 - p).ln()).ln())),
+            _ => Ok(Cell::Missing),
+        },
+        "invcloglog" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(x) => Ok(Cell::Number(1.0 - (-x.exp()).exp())),
+        },
+        "sin" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(x) => Ok(Cell::Number(x.sin())),
+        },
+        "cos" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(x) => Ok(Cell::Number(x.cos())),
+        },
+        "tan" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(x) => Ok(Cell::Number(x.tan())),
+        },
+        "asin" => match numeric_arg(&values, 0)? {
+            Some(x) if (-1.0..=1.0).contains(&x) => Ok(Cell::Number(x.asin())),
+            _ => Ok(Cell::Missing),
+        },
+        "acos" => match numeric_arg(&values, 0)? {
+            Some(x) if (-1.0..=1.0).contains(&x) => Ok(Cell::Number(x.acos())),
+            _ => Ok(Cell::Missing),
+        },
+        "atan" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(x) => Ok(Cell::Number(x.atan())),
+        },
+        "atan2" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+            (Some(y), Some(x)) => Ok(Cell::Number(y.atan2(x))),
+            _ => Ok(Cell::Missing),
+        },
+        "sinh" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(x) => Ok(Cell::Number(x.sinh())),
+        },
+        "cosh" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(x) => Ok(Cell::Number(x.cosh())),
+        },
+        "tanh" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(x) => Ok(Cell::Number(x.tanh())),
+        },
+        "asinh" => match numeric_arg(&values, 0)? {
+            None => Ok(Cell::Missing),
+            Some(x) => Ok(Cell::Number(x.asinh())),
+        },
+        "acosh" => match numeric_arg(&values, 0)? {
+            Some(x) if x >= 1.0 => Ok(Cell::Number(x.acosh())),
+            _ => Ok(Cell::Missing),
+        },
+        "atanh" => match numeric_arg(&values, 0)? {
+            Some(x) if x > -1.0 && x < 1.0 => Ok(Cell::Number(x.atanh())),
+            _ => Ok(Cell::Missing),
         },
         "sqrt" => match numeric_arg(&values, 0)? {
             None => Ok(Cell::Missing),
@@ -1607,7 +1738,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let s = string_arg(&values, 0)?;
             Ok(Cell::Number(s.split_whitespace().count() as f64))
         }
-        "proper" => {
+        "proper" | "strproper" | "ustrtitle" => {
             let s = string_arg(&values, 0)?;
             let mut out = String::with_capacity(s.len());
             let mut start_of_word = true;
@@ -1626,15 +1757,40 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             Ok(Cell::String(out))
         }
-        "strlower" | "lower" => Ok(Cell::String(string_arg(&values, 0)?.to_lowercase())),
-        "strupper" | "upper" => Ok(Cell::String(string_arg(&values, 0)?.to_uppercase())),
-        "strtrim" | "trim" => Ok(Cell::String(string_arg(&values, 0)?.trim().to_string())),
-        "strltrim" | "ltrim" => Ok(Cell::String(string_arg(&values, 0)?.trim_start().to_string())),
-        "strrtrim" | "rtrim" => Ok(Cell::String(string_arg(&values, 0)?.trim_end().to_string())),
-        "stritrim" | "itrim" => {
+        "strlower" | "lower" | "ustrlower" => Ok(Cell::String(string_arg(&values, 0)?.to_lowercase())),
+        "strupper" | "upper" | "ustrupper" => Ok(Cell::String(string_arg(&values, 0)?.to_uppercase())),
+        "strtrim" | "trim" | "ustrtrim" => Ok(Cell::String(string_arg(&values, 0)?.trim().to_string())),
+        "strltrim" | "ltrim" | "ustrltrim" => Ok(Cell::String(string_arg(&values, 0)?.trim_start().to_string())),
+        "strrtrim" | "rtrim" | "ustrrtrim" => Ok(Cell::String(string_arg(&values, 0)?.trim_end().to_string())),
+        "stritrim" | "itrim" | "ustritrim" => {
             let s = string_arg(&values, 0)?;
             let collapsed = s.split_whitespace().collect::<Vec<_>>().join(" ");
             Ok(Cell::String(collapsed))
+        }
+        "char" | "uchar" => {
+            let Some(code_f) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::String(String::new()));
+            };
+            let code = code_f.trunc() as i64;
+            if code <= 0 {
+                return Ok(Cell::String(String::new()));
+            }
+            let ch = if name.eq_ignore_ascii_case("char") {
+                if code <= 255 {
+                    Some((code as u8) as char)
+                } else {
+                    None
+                }
+            } else {
+                u32::try_from(code).ok().and_then(char::from_u32)
+            };
+            Ok(Cell::String(ch.map(|c| c.to_string()).unwrap_or_default()))
+        }
+        "fileexists" => {
+            let raw = string_arg(&values, 0)?;
+            let p = Path::new(raw);
+            let resolved = if p.is_absolute() { p.to_path_buf() } else { env.cwd.join(p) };
+            Ok(Cell::Number(if resolved.is_file() { 1.0 } else { 0.0 }))
         }
         "substr" | "usubstr" | "udsubstr" => {
             let s = string_arg(&values, 0)?;
@@ -1752,7 +1908,10 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             let s = string_arg(&values, 0)?;
             let pat = string_arg(&values, 1)?;
-            let re = regex::Regex::new(pat)
+            let noc = values.get(2).and_then(|c| c.as_number()).is_some_and(|n| n != 0.0);
+            let re = regex::RegexBuilder::new(pat)
+                .case_insensitive(noc)
+                .build()
                 .map_err(|e| format!("{name}(): invalid regular expression '{pat}': {e}"))?;
             if let Some(caps) = re.captures(s) {
                 let captured: Vec<String> = (0..caps.len())
@@ -1777,7 +1936,10 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let s = string_arg(&values, 0)?;
             let pat = string_arg(&values, 1)?;
             let rep = string_arg(&values, 2)?;
-            let re = regex::Regex::new(pat)
+            let noc = values.get(3).and_then(|c| c.as_number()).is_some_and(|n| n != 0.0);
+            let re = regex::RegexBuilder::new(pat)
+                .case_insensitive(noc)
+                .build()
                 .map_err(|e| format!("{name}(): invalid regular expression '{pat}': {e}"))?;
             Ok(Cell::String(re.replace(s, rep).into_owned()))
         }
@@ -1788,7 +1950,10 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let s = string_arg(&values, 0)?;
             let pat = string_arg(&values, 1)?;
             let rep = string_arg(&values, 2)?;
-            let re = regex::Regex::new(pat)
+            let noc = values.get(3).and_then(|c| c.as_number()).is_some_and(|n| n != 0.0);
+            let re = regex::RegexBuilder::new(pat)
+                .case_insensitive(noc)
+                .build()
                 .map_err(|e| format!("ustrregexra(): invalid regular expression '{pat}': {e}"))?;
             Ok(Cell::String(re.replace_all(s, rep).into_owned()))
         }
@@ -2128,6 +2293,46 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
     let f = fmt.trim();
     let body = f.strip_prefix('%').unwrap_or(f);
     let body = body.strip_prefix('-').unwrap_or(body);
+    let body_low = body.to_ascii_lowercase();
+    if body_low.starts_with("td") || body_low == "d" {
+        if !val.is_finite() {
+            return ".".to_string();
+        }
+        // Stata daily date: 0 = 01jan1960; civil_from_days(z) uses 1970-01-01 = 0, so shift by -3653.
+        let z = (val.floor() as i64) - 3653 + 719468;
+        let era = if z >= 0 { z } else { z - 146096 } / 146097;
+        let doe = (z - era * 146097) as u64;
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        let y = (yoe as i64) + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = y + if m <= 2 { 1 } else { 0 };
+        const MONTHS: [&str; 12] = [
+            "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+        ];
+        let mon = MONTHS[(m as usize).saturating_sub(1).min(11)];
+        return format!("{d:02}{mon}{year:04}");
+    }
+    if body_low.starts_with("tm") {
+        if !val.is_finite() {
+            return ".".to_string();
+        }
+        let m_total = val.floor() as i64;
+        let year = 1960 + m_total.div_euclid(12);
+        let month = m_total.rem_euclid(12) + 1;
+        return format!("{year:04}m{month}");
+    }
+    if body_low.starts_with("tq") {
+        if !val.is_finite() {
+            return ".".to_string();
+        }
+        let q_total = val.floor() as i64;
+        let year = 1960 + q_total.div_euclid(4);
+        let q = q_total.rem_euclid(4) + 1;
+        return format!("{year:04}q{q}");
+    }
     let body = body.strip_prefix('0').unwrap_or(body);
     let commas = body.ends_with('c') || body.ends_with('C');
     let body = if commas { &body[..body.len() - 1] } else { body };

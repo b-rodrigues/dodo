@@ -1496,3 +1496,126 @@ fn issue7_etable_showstars_matches_stata_18_two_level_default() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn corpus_parity_stata_and_mata_features() {
+    let dir = temp_dir("corpus_parity");
+    let csv_path = dir.join("multiline.csv");
+    fs::write(
+        &csv_path,
+        "id,note,val\n1,\"hello\nworld\",10\n2,\"quoted \"\"x\"\"\",20\n",
+    )
+    .unwrap();
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(&format!(
+            r#"
+import delimited "{}", clear
+assert _N == 2
+assert val[1] == 10 & val[2] == 20
+
+* ds, discard, egen group(..., label), string(%td), invlogit/logit/scalar
+ds val
+assert "`r(varlist)'" == "val"
+capture ds nope*
+assert _rc == 111
+egen g = group(id), label
+assert g[1] == 1 & g[2] == 2
+gen double d = td(05apr2026)
+assert string(d[1], "%td") == "05apr2026"
+scalar my_s = 7.5
+assert scalar(my_s) == 7.5
+assert abs(logit(invlogit(1.25)) - 1.25) < 1e-12
+
+* local outer-quote stripping with inner quotes & global = expr
+local a "foo"
+local sep "_"
+local expr "`a' + "`sep'" + `a'"
+assert `"`expr'"' == `"foo + "_" + foo"'
+global GVAL = 2 + 3
+assert $GVAL == 5
+assert c(rc) == 111
+cap
+assert c(rc) == 0
+
+* if( without space, _assert, exit _rc propagation, syntax newvarname & anything(name=)
+if(1 == 1){{
+    local ok_if = 1
+}}
+assert `ok_if' == 1
+_assert 1 == 1, msg("ok")
+
+program define test_exit_rc
+    cap confirm new variable id
+    if _rc {{
+        exit _rc
+    }}
+end
+capture test_exit_rc
+assert _rc == 110
+
+program define test_syn
+    syntax anything(name=myreq), [OPT(string)]
+    c_local got_req "`myreq'"
+end
+test_syn hello world
+assert "`got_req'" == "hello world"
+
+program define test_newvar
+    syntax newvarname
+    gen `typlist' `varlist' = 42
+end
+test_newvar double mynew
+assert mynew[1] == 42
+
+* file write validates syntax
+tempfile wf
+tempname fh
+file open `fh' using "`wf'", write replace
+capture file write `fh' =
+assert _rc == 198
+file write `fh' `"ok"' _n
+file close `fh'
+
+* Mata: %21x hex floats, external globals, fullsvd, full qrd, norm, string repeat, extends, ustrregexm
+mata:
+    ext_val = 0
+    void set_ext(real scalar v) {{
+        external real scalar ext_val
+        ext_val = v
+    }}
+    set_ext(99)
+    assert(ext_val == 99)
+    assert(abs(-1.205966f2b4f12X+005 - ln(epsilon(1))) < 1e-12)
+    A = (1, 2, 3 \ 4, 5, 6)
+    fullsvd(A, U, s, Vt)
+    assert(rows(U) == 2 & cols(U) == 2 & rows(Vt) == 3 & cols(Vt) == 3)
+    B = (1, 2 \ 3, 4 \ 5, 6)
+    qrd(B, Q, R)
+    assert(rows(Q) == 3 & cols(Q) == 3 & rows(R) == 3 & cols(R) == 2)
+    assert(mreldif(Q * R, B) < 1e-12)
+    assert(mreldif(Q' * Q, I(3)) < 1e-12)
+    assert(abs(norm((3, 4)) - 5) < 1e-12)
+    assert(3 * "ab" == "ababab")
+    assert(ustrregexm("Hello123", "hello([0-9]+)", 1) == 1)
+    assert(ustrregexs(1) == "123")
+    class BaseCls {{
+        real scalar x
+        real scalar getx()
+    }}
+    real scalar BaseCls::getx() return(this.x)
+    class SubCls extends BaseCls {{
+        real scalar y
+    }}
+    sub = SubCls()
+    sub.x = 17
+    assert(sub.getx() == 17)
+end
+"#,
+            csv_path.display()
+        ))
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}

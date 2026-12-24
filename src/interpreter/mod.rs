@@ -128,6 +128,10 @@ enum Stmt {
         data_lines: Vec<String>,
     },
     MataBlock(Vec<String>),
+    FrameBlock {
+        frame_name: String,
+        body: Vec<Stmt>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -334,7 +338,7 @@ impl Interpreter {
         self.locals.clear();
         match self.exec_block(&statements)? {
             Flow::Normal | Flow::Exit(0) => Ok(()),
-            Flow::Exit(code) => Err(format!("do-file exited with status {code}")),
+            Flow::Exit(code) => Err(rc_err(code, format!("do-file exited with status {code}"))),
             Flow::Break => Err("break is only allowed inside a loop".to_string()),
             Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
         }
@@ -506,6 +510,22 @@ impl Interpreter {
                         }
                     }
                 }
+                Stmt::FrameBlock { frame_name, body } => {
+                    let expanded = self.expand_macros(frame_name);
+                    let target = expanded.trim().to_string();
+                    let prev_frame = self.current_frame.clone();
+                    if target != prev_frame {
+                        self.exec_frame_change(&target)?;
+                    }
+                    let res = self.exec_block(body);
+                    if target != prev_frame {
+                        let _ = self.exec_frame_change(&prev_frame);
+                    }
+                    let flow = res?;
+                    if !matches!(flow, Flow::Normal) {
+                        return Ok(flow);
+                    }
+                }
             }
         }
         Ok(Flow::Normal)
@@ -547,17 +567,17 @@ impl Interpreter {
             "of" => {
                 let (list_kind, list_arg) = split_word(rest.trim_start());
                 match list_kind.to_ascii_lowercase().as_str() {
-                    "local" => {
+                    "loc" | "loca" | "local" => {
                         let name = list_arg.trim();
                         let value = self.locals.get(name).cloned().unwrap_or_default();
                         parse_foreach_list(&value)?
                     }
-                    "global" => {
+                    "glo" | "glob" | "globa" | "global" => {
                         let name = list_arg.trim();
                         let value = self.globals.get(name).cloned().unwrap_or_default();
                         parse_foreach_list(&value)?
                     }
-                    "varlist" => {
+                    "var" | "varl" | "varli" | "varlis" | "varlist" => {
                         let dataset = self
                             .dataset
                             .as_ref()
@@ -581,7 +601,8 @@ impl Interpreter {
                         }
                         values
                     }
-                    "numlist" => parse_numlist(list_arg.trim())?,
+                    "num" | "numl" | "numli" | "numlis" | "numlist" => parse_numlist(list_arg.trim())?,
+                    "new" | "newl" | "newli" | "newlis" | "newlist" => split_names(list_arg.trim()),
                     other => return Err(format!("foreach of {other} is not implemented")),
                 }
             }
@@ -805,9 +826,42 @@ impl Interpreter {
                 self.exec_rename(rest)?;
                 Ok(Flow::Normal)
             }
-            "assert" => {
+            "assert" | "_assert" => {
                 self.exec_assert(rest)?;
                 Ok(Flow::Normal)
+            }
+            "cap" | "capt" | "captu" | "captur" | "capture" => {
+                if rest.trim().is_empty() {
+                    self.last_rc = 0;
+                    Ok(Flow::Normal)
+                } else {
+                    match self.exec_command_line(rest, true) {
+                        Ok(Flow::Normal) | Ok(Flow::Continue) | Ok(Flow::Break) => {
+                            self.last_rc = 0;
+                        }
+                        Ok(Flow::Exit(code)) => {
+                            self.last_rc = code;
+                        }
+                        Err(msg) => {
+                            self.last_rc = error_to_rc(&msg);
+                        }
+                    }
+                    Ok(Flow::Normal)
+                }
+            }
+            "qui" | "quie" | "quiet" | "quietl" | "quietly" => {
+                if rest.trim().is_empty() {
+                    Ok(Flow::Normal)
+                } else {
+                    self.exec_command_line(rest, true)
+                }
+            }
+            "noi" | "nois" | "noisi" | "noisil" | "noisily" => {
+                if rest.trim().is_empty() {
+                    Ok(Flow::Normal)
+                } else {
+                    self.exec_command_line(rest, false)
+                }
             }
             "preserve" => {
                 if !rest.trim().is_empty() {
@@ -851,6 +905,87 @@ impl Interpreter {
             }
             "clear" => {
                 self.dataset = None;
+                Ok(Flow::Normal)
+            }
+            "discard" => {
+                self.programs.clear();
+                self.mixed_case_programs.clear();
+                self.r_results.clear();
+                self.r_matrices.clear();
+                self.e_results.clear();
+                self.e_matrices.clear();
+                self.s_results.clear();
+                self.last_regression = None;
+                Ok(Flow::Normal)
+            }
+            "ds" => {
+                let (main, options) = split_comma(rest);
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| rc_err(2000, "no dataset in memory"))?;
+                let mut invert = false;
+                let mut alpha = false;
+                let mut has_type: Option<String> = None;
+                for opt in split_option_tokens(options) {
+                    let low = opt.to_ascii_lowercase();
+                    if low == "not" {
+                        invert = true;
+                    } else if low == "alpha" {
+                        alpha = true;
+                    } else if let Some(inner) = parse_paren_option(&opt, &["has"]) {
+                        let inner_low = inner.trim().to_ascii_lowercase();
+                        if let Some(after_t) = inner_low.strip_prefix("type") {
+                            has_type = Some(after_t.trim().to_string());
+                        }
+                    }
+                }
+                let all_names: Vec<String> = ds.variables.iter().map(|v| v.name.clone()).collect();
+                let base_list: Vec<String> = if main.trim().is_empty() {
+                    all_names.clone()
+                } else {
+                    let cols = expand_varlist_columns(ds, main.trim())?;
+                    if cols.is_empty() {
+                        return Err(rc_err(111, format!("variable {} not found", main.trim())));
+                    }
+                    cols.into_iter()
+                        .map(|idx| ds.variables[idx].name.clone())
+                        .collect()
+                };
+                let mut selected: Vec<String> = if invert {
+                    let excluded: std::collections::HashSet<String> =
+                        base_list.iter().map(|s| s.to_ascii_lowercase()).collect();
+                    all_names
+                        .into_iter()
+                        .filter(|n| !excluded.contains(&n.to_ascii_lowercase()))
+                        .collect()
+                } else {
+                    base_list
+                };
+                if let Some(ref ht) = has_type {
+                    selected.retain(|name| {
+                        let Some(idx) = ds.variable_index(name) else {
+                            return false;
+                        };
+                        let is_str = matches!(
+                            ds.variables[idx].storage_type,
+                            VariableType::FixedString(_) | VariableType::LongString
+                        );
+                        match ht.as_str() {
+                            "numeric" => !is_str,
+                            "string" => is_str,
+                            _ => true,
+                        }
+                    });
+                }
+                if alpha {
+                    selected.sort_by_key(|s| s.to_ascii_lowercase());
+                }
+                let joined = selected.join(" ");
+                self.r_results.insert("varlist".to_string(), Cell::String(joined.clone()));
+                if !quiet && !joined.is_empty() {
+                    println!("{joined}");
+                }
                 Ok(Flow::Normal)
             }
             "cd" => {
@@ -1746,15 +1881,46 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "global" | "glo" => {
-                let (name, value) = split_word(rest);
-                if name.is_empty() {
+                let (raw_name, raw_value) = split_word(rest);
+                if raw_name.is_empty() {
                     return Err("global requires a name".to_string());
                 }
-                let val = strip_quotes(value.trim());
+                let owned_value: String;
+                let (name, colon_attached, value) = if let Some(stripped) = raw_name.strip_suffix(':') {
+                    (stripped, true, raw_value)
+                } else if let Some(eq_pos) = raw_name.find('=') {
+                    let after_eq_in_word = &raw_name[eq_pos + 1..];
+                    owned_value = if after_eq_in_word.is_empty() {
+                        format!("= {}", raw_value.trim())
+                    } else if raw_value.trim().is_empty() {
+                        format!("= {after_eq_in_word}")
+                    } else {
+                        format!("= {after_eq_in_word} {}", raw_value.trim())
+                    };
+                    (&raw_name[..eq_pos], false, owned_value.as_str())
+                } else {
+                    (raw_name, false, raw_value)
+                };
+                let value = value.trim();
+                let val = if colon_attached {
+                    self.eval_extended_macro_fn(value)?
+                } else if let Some(after_eq) = value.strip_prefix('=') {
+                    let env = self.scalar_env();
+                    match evaluate(after_eq.trim(), &env)? {
+                        Cell::Number(number) => format_stata_number(number),
+                        Cell::String(text) => text,
+                        Cell::Missing => ".".to_string(),
+                        Cell::ExtendedMissing(value) => value.to_string(),
+                    }
+                } else if let Some(after_colon) = value.strip_prefix(':') {
+                    self.eval_extended_macro_fn(after_colon.trim())?
+                } else {
+                    strip_macro_quotes(value).to_string()
+                };
                 if val.is_empty() {
                     self.globals.remove(name);
                 } else {
-                    self.globals.insert(name.to_string(), val.to_string());
+                    self.globals.insert(name.to_string(), val);
                 }
                 Ok(Flow::Normal)
             }
@@ -1811,7 +1977,7 @@ impl Interpreter {
                 } else if let Some(after_colon) = value.strip_prefix(':') {
                     self.eval_extended_macro_fn(after_colon.trim())?
                 } else {
-                    strip_quotes(value).to_string()
+                    strip_macro_quotes(value).to_string()
                 };
                 self.locals.insert(name.to_string(), value);
                 Ok(Flow::Normal)
@@ -1888,11 +2054,22 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "exit" => {
-                let code = rest
-                    .split_whitespace()
-                    .next()
-                    .and_then(|value| value.trim_matches(',').parse::<i32>().ok())
-                    .unwrap_or(0);
+                let (main, opts) = split_comma(rest);
+                if opts.split_whitespace().any(|w| w.eq_ignore_ascii_case("clear")) {
+                    self.dataset = None;
+                }
+                let expr = main.trim();
+                let code = if expr.is_empty() {
+                    0
+                } else if let Ok(n) = expr.parse::<i32>() {
+                    n
+                } else {
+                    let env = self.scalar_env();
+                    match evaluate(expr, &env)? {
+                        Cell::Number(n) => n as i32,
+                        _ => 0,
+                    }
+                };
                 Ok(Flow::Exit(code))
             }
             "sort" => {
@@ -2120,7 +2297,7 @@ impl Interpreter {
             }
             match outcome? {
                 Flow::Normal | Flow::Exit(0) => Ok(()),
-                Flow::Exit(code) => Err(format!("do-file {} exited with status {code}", path.display())),
+                Flow::Exit(code) => Err(rc_err(code, format!("do-file {} exited with status {code}", path.display()))),
                 Flow::Break => Err("break is only allowed inside a loop".to_string()),
                 Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
             }

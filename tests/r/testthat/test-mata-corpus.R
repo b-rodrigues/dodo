@@ -217,7 +217,7 @@ test_that("mata: pointer matrices, asarray, implicit e'e, and linalg match R LAP
     "M = (1, 2 \\ 3, 4 \\ 5, 6)",
     "qrd(M, Q=., R=.)",
     'printf("QRD_ERR=%g\\n", max(abs(Q * R - M)))',
-    'printf("QTQ_ERR=%g\\n", max(abs(Q\' * Q - I(2))))',
+    'printf("QTQ_ERR=%g\\n", max(abs(Q\' * Q - I(3))))',
     "symeigensystem(S, X=., lam=.)",
     'printf("EIG_ERR=%g\\n", max(abs(S * X - X * diag(lam))))',
     'printf("EIG_ORTH=%g\\n", max(abs(X\' * X - I(3))))',

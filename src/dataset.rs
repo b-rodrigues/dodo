@@ -238,7 +238,12 @@ impl Dataset {
             }
             let mut values = Vec::with_capacity(row.len());
             for (variable, cell) in self.variables.iter().zip(row) {
-                let cell = coerce_cell(cell.clone(), variable.storage_type);
+                let cell = match (cell, variable.storage_type) {
+                    (Cell::String(value), VariableType::FixedString(width)) => {
+                        Cell::String(truncate_fixed_string(value, width, self.release))
+                    }
+                    _ => coerce_cell(cell.clone(), variable.storage_type),
+                };
                 values.push(cell_to_value(&cell, variable.storage_type)?);
             }
             record_writer
@@ -263,7 +268,12 @@ impl Dataset {
     pub fn variable_index(&self, name: &str) -> Option<usize> {
         self.variables
             .iter()
-            .position(|variable| variable.name.eq_ignore_ascii_case(name))
+            .position(|variable| variable.name == name)
+            .or_else(|| {
+                self.variables
+                    .iter()
+                    .position(|variable| variable.name.eq_ignore_ascii_case(name))
+            })
     }
 
     pub fn column_index(&self, name: &str) -> Result<usize, String> {
@@ -587,6 +597,28 @@ pub fn compare_cells(left: &Cell, right: &Cell) -> std::cmp::Ordering {
     }
 }
 
+/// Truncates a string to fit a fixed-string variable's storage width.
+///
+/// Formats >= 118 store UTF-8, so the width is a byte count and truncation
+/// must land on a UTF-8 character boundary. Older formats use Windows-1252
+/// (one byte per representable character), where the width counts characters
+/// rather than UTF-8 bytes.
+fn truncate_fixed_string(value: &str, width: u16, release: Release) -> String {
+    let width = usize::from(width);
+    if release >= Release::V118 {
+        if value.len() <= width {
+            return value.to_string();
+        }
+        let mut end = width;
+        while end > 0 && !value.is_char_boundary(end) {
+            end -= 1;
+        }
+        value[..end].to_string()
+    } else {
+        value.chars().take(width).collect()
+    }
+}
+
 pub fn coerce_cell(cell: Cell, storage_type: VariableType) -> Cell {
     match storage_type {
         VariableType::Byte => coerce_integer(cell, -128.0, 100.0),
@@ -741,21 +773,10 @@ fn cell_to_value(cell: &Cell, storage_type: VariableType) -> Result<Value<'stati
             Cell::String(_) => Err("cannot write string to double variable".to_string()),
             Cell::Number(value) => Ok(Value::Double(StataDouble::Present(*value))),
         },
-        VariableType::FixedString(width) => match cell {
+        VariableType::FixedString(_) => match cell {
             Cell::Missing | Cell::ExtendedMissing(_) => Ok(Value::String(Cow::Owned(String::new()))),
             Cell::Number(value) => Ok(Value::String(Cow::Owned(format!("{value}")))),
-            Cell::String(value) => {
-                let mut truncated = value.clone();
-                let width = usize::from(width);
-                if truncated.len() > width {
-                    while truncated.len() > width {
-                        if truncated.pop().is_none() {
-                            break;
-                        }
-                    }
-                }
-                Ok(Value::String(Cow::Owned(truncated)))
-            }
+            Cell::String(value) => Ok(Value::String(Cow::Owned(value.clone()))),
         },
         VariableType::LongString => Err("writing strL variables is not supported yet".to_string()),
     }

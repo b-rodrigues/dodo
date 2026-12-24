@@ -296,6 +296,10 @@ impl Interpreter {
                 .map(|(k, _)| k.clone())
                 .collect::<Vec<_>>()
                 .join(" ")),
+            "environment" => {
+                let var = strip_quotes(rest.trim());
+                Ok(std::env::var(var).unwrap_or_default())
+            }
             other => Err(format!("extended macro function '{other}' is not implemented")),
         }
     }
@@ -466,7 +470,16 @@ impl Interpreter {
     }
 
     pub(super) fn exec_underscore_parse(&mut self, rest: &str) -> Result<(), String> {
-        let (sub, after) = split_word(rest.trim());
+        let (raw_sub, raw_after) = split_word(rest.trim());
+        let (sub, after_owned);
+        let after = if let Some(s) = raw_sub.strip_suffix(',') {
+            sub = s;
+            after_owned = format!(", {raw_after}");
+            after_owned.as_str()
+        } else {
+            sub = raw_sub;
+            raw_after
+        };
         match sub.to_ascii_lowercase().as_str() {
             "comma" => {
                 let Some(colon) = after.find(':') else {
@@ -686,7 +699,16 @@ impl Interpreter {
     }
 
     pub(super) fn exec_macro_cmd(&mut self, rest: &str) -> Result<(), String> {
-        let (sub, after) = split_word(rest.trim());
+        let (raw_sub, raw_after) = split_word(rest.trim());
+        let (sub, after_owned);
+        let after = if let Some(s) = raw_sub.strip_suffix(',') {
+            sub = s;
+            after_owned = format!(", {raw_after}");
+            after_owned.as_str()
+        } else {
+            sub = raw_sub;
+            raw_after
+        };
         match sub.to_ascii_lowercase().as_str() {
             "shift" => {
                 let n: usize = after.trim().parse().unwrap_or(1);
@@ -723,7 +745,16 @@ impl Interpreter {
 
     pub(super) fn exec_file(&mut self, rest: &str) -> Result<(), String> {
         use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
-        let (sub, after) = split_word(rest.trim());
+        let (raw_sub, raw_after) = split_word(rest.trim());
+        let (sub, after_owned);
+        let after = if let Some(s) = raw_sub.strip_suffix(',') {
+            sub = s;
+            after_owned = format!(", {raw_after}");
+            after_owned.as_str()
+        } else {
+            sub = raw_sub;
+            raw_after
+        };
         match sub.to_ascii_lowercase().as_str() {
             "open" => {
                 let (main, options) = split_comma(after);
@@ -818,7 +849,7 @@ impl Interpreter {
             }
             "write" => {
                 let (handle, items_str) = split_word(after.trim());
-                let formatted = self.format_file_write_items(items_str.trim());
+                let formatted = self.format_file_write_items(items_str.trim())?;
                 let file = self
                     .open_files
                     .get_mut(handle)
@@ -860,28 +891,233 @@ impl Interpreter {
         }
     }
 
-    pub(super) fn format_file_write_items(&self, items: &str) -> String {
+    pub(super) fn format_file_write_items(&self, items: &str) -> Result<String, String> {
+        let chars: Vec<char> = items.chars().collect();
+        let len = chars.len();
+        let mut i = 0usize;
         let mut out = String::new();
-        for tok in split_quoted_tokens(items) {
-            if tok == "_n" || tok == "_newline" {
+        while i < len {
+            while i < len && chars[i].is_whitespace() {
+                i += 1;
+            }
+            if i >= len {
+                break;
+            }
+            // Compound double-quoted string: `"..."'
+            if chars[i] == '`' && chars.get(i + 1) == Some(&'"') {
+                i += 2;
+                let mut depth = 1usize;
+                let mut buf = String::new();
+                while i < len && depth > 0 {
+                    if chars[i] == '`' && chars.get(i + 1) == Some(&'"') {
+                        depth += 1;
+                        buf.push('`');
+                        buf.push('"');
+                        i += 2;
+                    } else if chars[i] == '"' && chars.get(i + 1) == Some(&'\'') {
+                        depth -= 1;
+                        if depth > 0 {
+                            buf.push('"');
+                            buf.push('\'');
+                        }
+                        i += 2;
+                    } else {
+                        buf.push(chars[i]);
+                        i += 1;
+                    }
+                }
+                if depth > 0 {
+                    return Err(rc_err(198, "unmatched compound quote in file write"));
+                }
+                out.push_str(&buf);
+                continue;
+            }
+            // Regular double-quoted string: "..."
+            if chars[i] == '"' {
+                i += 1;
+                let mut closed = false;
+                let mut buf = String::new();
+                while i < len {
+                    if chars[i] == '"' {
+                        closed = true;
+                        i += 1;
+                        break;
+                    }
+                    buf.push(chars[i]);
+                    i += 1;
+                }
+                if !closed {
+                    return Err(rc_err(198, "unmatched quote in file write"));
+                }
+                out.push_str(&buf);
+                continue;
+            }
+            // Optional display format %fmt followed by (expr) or quoted string
+            let mut fmt_spec: Option<String> = None;
+            if chars[i] == '%' {
+                let start = i;
+                while i < len && !chars[i].is_whitespace() {
+                    i += 1;
+                }
+                fmt_spec = Some(chars[start..i].iter().collect());
+                while i < len && chars[i].is_whitespace() {
+                    i += 1;
+                }
+                if i >= len {
+                    return Err(rc_err(198, "format specification without expression in file write"));
+                }
+            }
+            // Parenthesized expression: (expr)
+            if chars[i] == '(' {
+                i += 1;
+                let mut depth = 1usize;
+                let mut in_q = false;
+                let mut comp_depth = 0usize;
+                let mut expr_buf = String::new();
+                while i < len && depth > 0 {
+                    if comp_depth > 0 {
+                        if chars[i] == '`' && chars.get(i + 1) == Some(&'"') {
+                            comp_depth += 1;
+                            expr_buf.push('`');
+                            expr_buf.push('"');
+                            i += 2;
+                        } else if chars[i] == '"' && chars.get(i + 1) == Some(&'\'') {
+                            comp_depth -= 1;
+                            expr_buf.push('"');
+                            expr_buf.push('\'');
+                            i += 2;
+                        } else {
+                            expr_buf.push(chars[i]);
+                            i += 1;
+                        }
+                    } else if in_q {
+                        if chars[i] == '"' {
+                            in_q = false;
+                        }
+                        expr_buf.push(chars[i]);
+                        i += 1;
+                    } else if chars[i] == '`' && chars.get(i + 1) == Some(&'"') {
+                        comp_depth = 1;
+                        expr_buf.push('`');
+                        expr_buf.push('"');
+                        i += 2;
+                    } else if chars[i] == '"' {
+                        in_q = true;
+                        expr_buf.push('"');
+                        i += 1;
+                    } else if chars[i] == '(' {
+                        depth += 1;
+                        expr_buf.push('(');
+                        i += 1;
+                    } else if chars[i] == ')' {
+                        depth -= 1;
+                        if depth > 0 {
+                            expr_buf.push(')');
+                        }
+                        i += 1;
+                    } else {
+                        expr_buf.push(chars[i]);
+                        i += 1;
+                    }
+                }
+                if depth > 0 {
+                    return Err(rc_err(198, "unmatched '(' in file write"));
+                }
+                let env = self.scalar_env();
+                let val = evaluate(expr_buf.trim(), &env)?;
+                if let Some(fmt) = fmt_spec {
+                    out.push_str(&format_cell_with_stata_fmt(&val, &fmt));
+                } else {
+                    match val {
+                        Cell::Number(n) => out.push_str(&format_stata_number(n)),
+                        Cell::String(s) => out.push_str(&s),
+                        Cell::Missing => out.push('.'),
+                        Cell::ExtendedMissing(m) => out.push_str(&m.to_string()),
+                    }
+                }
+                continue;
+            }
+            if fmt_spec.is_some() {
+                return Err(rc_err(198, "invalid item after format specification in file write"));
+            }
+            // Directives: _n, _newline, _n(#), _tab, _tab(#), _skip(#), _col(#), _column(#), _page
+            let start = i;
+            while i < len && !chars[i].is_whitespace() {
+                i += 1;
+            }
+            let tok: String = chars[start..i].iter().collect();
+            let low = tok.to_ascii_lowercase();
+            if low == "_n" || low == "_newline" {
                 out.push('\n');
-            } else if tok == "_tab" {
+            } else if low == "_tab" {
                 out.push('\t');
-            } else if tok.starts_with("_n(") && tok.ends_with(')') {
-                let n: usize = tok[3..tok.len() - 1].trim().parse().unwrap_or(1);
+            } else if low == "_page" {
+                out.push('\x0c');
+            } else if let Some(arg) = low
+                .strip_prefix("_n(")
+                .or_else(|| low.strip_prefix("_newline("))
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                let n: usize = arg
+                    .trim()
+                    .parse()
+                    .map_err(|_| rc_err(198, format!("invalid file write directive: {tok}")))?;
                 for _ in 0..n {
                     out.push('\n');
                 }
-            } else if tok.starts_with("_skip(") && tok.ends_with(')') {
-                let n: usize = tok[6..tok.len() - 1].trim().parse().unwrap_or(0);
+            } else if let Some(arg) = low
+                .strip_prefix("_tab(")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                let n: usize = arg
+                    .trim()
+                    .parse()
+                    .map_err(|_| rc_err(198, format!("invalid file write directive: {tok}")))?;
+                for _ in 0..n {
+                    out.push('\t');
+                }
+            } else if let Some(arg) = low
+                .strip_prefix("_skip(")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                let n: usize = arg
+                    .trim()
+                    .parse()
+                    .map_err(|_| rc_err(198, format!("invalid file write directive: {tok}")))?;
                 for _ in 0..n {
                     out.push(' ');
                 }
+            } else if let Some(arg) = low
+                .strip_prefix("_col(")
+                .or_else(|| low.strip_prefix("_column("))
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                let target: usize = arg
+                    .trim()
+                    .parse()
+                    .map_err(|_| rc_err(198, format!("invalid file write directive: {tok}")))?;
+                let cur_col = out.rsplit('\n').next().map_or(0, |s| s.chars().count()) + 1;
+                if target > cur_col {
+                    for _ in 0..(target - cur_col) {
+                        out.push(' ');
+                    }
+                }
+            } else if let Some(arg) = low
+                .strip_prefix("_page(")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                let n: usize = arg
+                    .trim()
+                    .parse()
+                    .map_err(|_| rc_err(198, format!("invalid file write directive: {tok}")))?;
+                for _ in 0..n {
+                    out.push('\x0c');
+                }
             } else {
-                out.push_str(&tok);
+                return Err(rc_err(198, format!("invalid file write item: {tok}")));
             }
         }
-        out
+        Ok(out)
     }
 
     pub(super) fn exec_matrix(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
@@ -1399,7 +1635,16 @@ impl Interpreter {
     }
 
     pub(super) fn exec_program_cmd(&mut self, rest: &str) -> Result<(), String> {
-        let (sub, after) = split_word(rest.trim());
+        let (raw_sub, raw_after) = split_word(rest.trim());
+        let (sub, after_owned);
+        let after = if let Some(s) = raw_sub.strip_suffix(',') {
+            sub = s;
+            after_owned = format!(", {raw_after}");
+            after_owned.as_str()
+        } else {
+            sub = raw_sub;
+            raw_after
+        };
         match sub.to_ascii_lowercase().as_str() {
             "drop" => {
                 let target = after.trim();
@@ -1498,7 +1743,16 @@ impl Interpreter {
     }
 
     pub(super) fn exec_ereturn(&mut self, rest: &str) -> Result<(), String> {
-        let (sub, after) = split_word(rest.trim());
+        let (raw_sub, raw_after) = split_word(rest.trim());
+        let (sub, after_owned);
+        let after = if let Some(s) = raw_sub.strip_suffix(',') {
+            sub = s;
+            after_owned = format!(", {raw_after}");
+            after_owned.as_str()
+        } else {
+            sub = raw_sub;
+            raw_after
+        };
         match sub.to_ascii_lowercase().as_str() {
             "post" => self.exec_ereturn_post(after),
             "matrix" | "mat" => self.exec_ereturn_matrix(after),
@@ -1543,7 +1797,16 @@ impl Interpreter {
     }
 
     pub(super) fn exec_sreturn(&mut self, rest: &str) -> Result<(), String> {
-        let (sub, after) = split_word(rest.trim());
+        let (raw_sub, raw_after) = split_word(rest.trim());
+        let (sub, after_owned);
+        let after = if let Some(s) = raw_sub.strip_suffix(',') {
+            sub = s;
+            after_owned = format!(", {raw_after}");
+            after_owned.as_str()
+        } else {
+            sub = raw_sub;
+            raw_after
+        };
         match sub.to_ascii_lowercase().as_str() {
             "clear" => {
                 if let Some(staged) = self.staged_sreturn.as_mut() {
@@ -1586,6 +1849,30 @@ impl Interpreter {
         let mut using_no_keyword = false;
         let mut require_using = false;
         let mut main_kind: Option<(&str, bool, bool)> = None; // (kind, optional, default_none)
+        let mut main_local_name: Option<String> = None;
+        let mut main_min: Option<usize> = None;
+        let mut main_max: Option<usize> = None;
+        let parse_main_parens = |spec_str: &str| -> (Option<usize>, Option<usize>, Option<String>) {
+            let mut mn = None;
+            let mut mx = None;
+            let mut lname = None;
+            if let (Some(l), Some(r)) = (spec_str.find('('), spec_str.rfind(')')) {
+                for tok in spec_str[l + 1..r].split_whitespace() {
+                    let low = tok.to_ascii_lowercase();
+                    if let Some(v) = low.strip_prefix("min=") {
+                        mn = v.parse::<usize>().ok();
+                    } else if let Some(v) = low.strip_prefix("max=") {
+                        mx = v.parse::<usize>().ok();
+                    } else if low.starts_with("name=") {
+                        let raw_n = &tok[5..];
+                        if !raw_n.is_empty() {
+                            lname = Some(raw_n.to_string());
+                        }
+                    }
+                }
+            }
+            (mn, mx, lname)
+        };
         let mut weight_types: Vec<String> = Vec::new();
         let mut weight_slash = false;
         for tok in split_syntax_tokens(spec_main) {
@@ -1617,16 +1904,40 @@ impl Interpreter {
                     };
                     weight_types.push(canon.to_string());
                 }
+            } else if lower.starts_with("newvarlist") {
+                let (mn, mx, lname) = parse_main_parens(inner);
+                main_min = mn;
+                main_max = mx;
+                main_local_name = lname;
+                main_kind = Some(("newvarlist", opt, true));
+            } else if lower.starts_with("newvarname") {
+                let (_, _, lname) = parse_main_parens(inner);
+                main_local_name = lname;
+                main_kind = Some(("newvarname", opt, true));
             } else if lower.starts_with("varlist") {
                 let default_none = lower.contains("default=none");
+                let (mn, mx, lname) = parse_main_parens(inner);
+                main_min = mn;
+                main_max = mx;
+                main_local_name = lname;
                 main_kind = Some(("varlist", opt, default_none));
             } else if lower.starts_with("varname") {
+                let (_, _, lname) = parse_main_parens(inner);
+                main_local_name = lname;
                 main_kind = Some(("varname", opt, true));
             } else if lower.starts_with("namelist") {
+                let (mn, mx, lname) = parse_main_parens(inner);
+                main_min = mn;
+                main_max = mx;
+                main_local_name = lname;
                 main_kind = Some(("namelist", opt, true));
             } else if lower == "name" || lower.starts_with("name(") {
+                let (_, _, lname) = parse_main_parens(inner);
+                main_local_name = lname;
                 main_kind = Some(("name", opt, true));
             } else if lower.starts_with("anything") {
+                let (_, _, lname) = parse_main_parens(inner);
+                main_local_name = lname;
                 main_kind = Some(("anything", opt, true));
             }
         }
@@ -1739,6 +2050,53 @@ impl Interpreter {
         if let Some((kind, optional, default_none)) = main_kind {
             let body = arg_body.trim();
             match kind {
+                "newvarlist" | "newvarname" => {
+                    if body.is_empty() {
+                        if !optional {
+                            return Err(rc_err(100, format!("{kind} required")));
+                        }
+                        self.locals.insert("varlist".to_string(), String::new());
+                        self.locals.insert("typlist".to_string(), String::new());
+                    } else {
+                        let toks = split_names(body);
+                        let mut types = Vec::new();
+                        let mut vars = Vec::new();
+                        let mut cur_type = "float".to_string();
+                        for tok in toks {
+                            let low = tok.to_ascii_lowercase();
+                            let is_type = matches!(
+                                low.as_str(),
+                                "byte" | "int" | "long" | "float" | "double" | "strl"
+                            ) || (low.starts_with("str")
+                                && low.len() > 3
+                                && low[3..].chars().all(|c| c.is_ascii_digit()));
+                            if is_type {
+                                cur_type = tok;
+                            } else {
+                                types.push(cur_type.clone());
+                                vars.push(tok);
+                            }
+                        }
+                        if vars.is_empty() && !optional {
+                            return Err(rc_err(100, format!("{kind} required")));
+                        }
+                        if kind == "newvarname" && vars.len() > 1 {
+                            return Err(rc_err(103, "too many variables specified for newvarname"));
+                        }
+                        if let Some(mn) = main_min {
+                            if vars.len() < mn {
+                                return Err(rc_err(102, "too few variables specified"));
+                            }
+                        }
+                        if let Some(mx) = main_max {
+                            if vars.len() > mx {
+                                return Err(rc_err(103, "too many variables specified"));
+                            }
+                        }
+                        self.locals.insert("varlist".to_string(), vars.join(" "));
+                        self.locals.insert("typlist".to_string(), types.join(" "));
+                    }
+                }
                 "varlist" | "varname" => {
                     let dataset = self
                         .dataset
@@ -1759,25 +2117,51 @@ impl Interpreter {
                             .collect()
                     };
                     if kind == "varname" && vars.len() > 1 {
-                        return Err("too many variables specified for varname".to_string());
+                        return Err(rc_err(103, "too many variables specified for varname"));
+                    }
+                    if !vars.is_empty() || !optional {
+                        if let Some(mn) = main_min {
+                            if vars.len() < mn {
+                                return Err(rc_err(102, "too few variables specified"));
+                            }
+                        }
+                    }
+                    if let Some(mx) = main_max {
+                        if vars.len() > mx {
+                            return Err(rc_err(103, "too many variables specified"));
+                        }
                     }
                     self.locals.insert("varlist".to_string(), vars.join(" "));
                 }
                 "namelist" | "name" => {
                     if body.is_empty() && !optional {
-                        return Err(format!("{kind} required"));
+                        return Err(rc_err(100, format!("{kind} required")));
                     }
                     let names = split_names(body);
                     if kind == "name" && names.len() > 1 {
-                        return Err("too many names specified for name".to_string());
+                        return Err(rc_err(103, "too many names specified for name"));
                     }
-                    self.locals.insert("namelist".to_string(), names.join(" "));
+                    if !names.is_empty() || !optional {
+                        if let Some(mn) = main_min {
+                            if names.len() < mn {
+                                return Err(rc_err(102, "too few names specified"));
+                            }
+                        }
+                    }
+                    if let Some(mx) = main_max {
+                        if names.len() > mx {
+                            return Err(rc_err(103, "too many names specified"));
+                        }
+                    }
+                    let lname = main_local_name.unwrap_or_else(|| "namelist".to_string());
+                    self.locals.insert(lname, names.join(" "));
                 }
                 "anything" => {
                     if body.is_empty() && !optional {
                         return Err("argument required".to_string());
                     }
-                    self.locals.insert("anything".to_string(), body.to_string());
+                    let lname = main_local_name.unwrap_or_else(|| "anything".to_string());
+                    self.locals.insert(lname, body.to_string());
                 }
                 _ => {}
             }
@@ -1973,7 +2357,7 @@ impl Interpreter {
         }
         match exec_res? {
             Flow::Normal | Flow::Exit(0) => Ok(Flow::Normal),
-            Flow::Exit(code) => Err(format!("program exited with status {code}")),
+            Flow::Exit(code) => Err(rc_err(code, format!("program exited with status {code}"))),
             other => Ok(other),
         }
     }
@@ -2321,13 +2705,26 @@ impl Interpreter {
             let line = expanded.trim();
             let mut body = line;
             let mut was_prefixed = false;
-            while let Some(rest) = body
-                .strip_prefix("mata ")
-                .or_else(|| body.strip_prefix("MATA "))
-                .or_else(|| body.strip_prefix("mata:"))
-            {
-                body = rest.trim_start();
-                was_prefixed = true;
+            loop {
+                if let Some(rest) = body.strip_prefix("mata:").or_else(|| body.strip_prefix("MATA:")) {
+                    body = rest.trim_start();
+                    was_prefixed = true;
+                    continue;
+                }
+                if let Some(rest) = body.strip_prefix("mata ").or_else(|| body.strip_prefix("MATA ")) {
+                    let trimmed_rest = rest.trim_start();
+                    let (next_w, _) = split_word(trimmed_rest);
+                    let next_l = next_w.to_ascii_lowercase();
+                    if matches!(
+                        next_l.as_str(),
+                        "clear" | "drop" | "mlib" | "set" | "describe" | "query" | "which" | "memory"
+                    ) {
+                        body = trimmed_rest;
+                        was_prefixed = true;
+                        continue;
+                    }
+                }
+                break;
             }
             let lower = body.to_ascii_lowercase();
             if lower.starts_with("pragma ") {
@@ -2602,11 +2999,21 @@ impl Interpreter {
         if vname.is_empty() {
             return Err("mark requires a variable name".to_string());
         }
+        if self.dataset.is_none() {
+            self.dataset = Some(Dataset {
+                release: Release::V118,
+                byte_order: ByteOrder::LittleEndian,
+                dataset_label: String::new(),
+                timestamp: None,
+                variables: Vec::new(),
+                rows: Vec::new(),
+                value_labels: Vec::new(),
+                characteristics: Vec::new(),
+                sort_order: Vec::new(),
+            });
+        }
         let (mask, w_vals) = {
-            let ds = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
+            let ds = self.dataset.as_ref().unwrap();
             let mask = self.selected_mask(ds, &qualifiers)?;
             let wv: Option<Vec<Option<f64>>> = match weight_raw {
                 Some((_, ref wvar)) => {
@@ -2617,10 +3024,7 @@ impl Interpreter {
             };
             (mask, wv)
         };
-        let ds = self
-            .dataset
-            .as_mut()
-            .ok_or_else(|| "no data in memory".to_string())?;
+        let ds = self.dataset.as_mut().unwrap();
         let existing_col = ds.variable_index(vname);
         let col_idx = match existing_col {
             Some(c) => c,
@@ -2670,10 +3074,12 @@ impl Interpreter {
         let Some((markvar, varlist)) = tokens.split_first() else {
             return Err("markout requires a mark variable name".to_string());
         };
-        let ds = self
-            .dataset
-            .as_mut()
-            .ok_or_else(|| "no data in memory".to_string())?;
+        let Some(ds) = self.dataset.as_mut() else {
+            return Ok(());
+        };
+        if ds.row_count() == 0 {
+            return Ok(());
+        }
         let mcol = ds.column_index(markvar)?;
         let check_cols = if varlist.is_empty() {
             Vec::new()
@@ -2796,7 +3202,19 @@ impl Interpreter {
     }
 
     pub(super) fn exec_assert(&mut self, rest: &str) -> Result<(), String> {
-        let trimmed = rest.trim();
+        let (main_part, opts_part) = split_comma(rest);
+        let mut custom_rc: i32 = 9;
+        let mut custom_msg: Option<String> = None;
+        for opt in split_option_tokens(opts_part) {
+            if let Some(inner) = parse_paren_option(&opt, &["rc"]) {
+                if let Ok(code) = inner.trim().parse::<i32>() {
+                    custom_rc = code;
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["msg", "message"]) {
+                custom_msg = Some(strip_quotes(inner.trim()).to_string());
+            }
+        }
+        let trimmed = main_part.trim();
         if trimmed.is_empty() {
             return Err("assert requires an expression".to_string());
         }
@@ -2806,6 +3224,17 @@ impl Interpreter {
             return Err("assert requires an expression".to_string());
         }
         if let Some(dataset) = self.dataset.as_ref() {
+            if dataset.row_count() == 0
+                && qualifiers.condition.is_none()
+                && qualifiers.in_range.is_none()
+            {
+                let env = self.scalar_env();
+                if evaluate(condition, &env)?.truthy() {
+                    return Ok(());
+                }
+                let msg = custom_msg.unwrap_or_else(|| "assertion is false".to_string());
+                return Err(rc_err(custom_rc, msg));
+            }
             let mask = self.selected_mask(dataset, &qualifiers)?;
             let mut checked = 0usize;
             let mut failures = 0usize;
@@ -2820,10 +3249,10 @@ impl Interpreter {
                 }
             }
             if failures > 0 {
-                return Err(rc_err(
-                    9,
-                    format!("assertion is false; {failures} of {checked} observations failed"),
-                ));
+                let msg = custom_msg.unwrap_or_else(|| {
+                    format!("assertion is false; {failures} of {checked} observations failed")
+                });
+                return Err(rc_err(custom_rc, msg));
             }
             Ok(())
         } else {
@@ -2831,7 +3260,8 @@ impl Interpreter {
             if evaluate(condition, &env)?.truthy() {
                 Ok(())
             } else {
-                Err(rc_err(9, "assertion is false"))
+                let msg = custom_msg.unwrap_or_else(|| "assertion is false".to_string());
+                Err(rc_err(custom_rc, msg))
             }
         }
     }

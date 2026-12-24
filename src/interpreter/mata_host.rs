@@ -237,8 +237,14 @@ impl<'a> crate::mata::Host for MataHost<'a> {
         }
         Ok(SMat { r: list.len(), c: cols.len(), d })
     }
-    fn st_store(&mut self, rows: Option<&[usize]>, vars: &[String], m: &Mat) -> Result<(), String> {
-        let list = self.row_list(rows, None)?;
+    fn st_store(
+        &mut self,
+        rows: Option<&[usize]>,
+        vars: &[String],
+        select: Option<&str>,
+        m: &Mat,
+    ) -> Result<(), String> {
+        let list = self.row_list(rows, select)?;
         if m.r != list.len() && !(m.r == 1 && m.c == 1) {
             return Err(crate::errors::rc_err(3200, "st_store(): matrix rows do not match observations"));
         }
@@ -256,8 +262,14 @@ impl<'a> crate::mata::Host for MataHost<'a> {
         }
         Ok(())
     }
-    fn st_sstore(&mut self, rows: Option<&[usize]>, vars: &[String], m: &SMat) -> Result<(), String> {
-        let list = self.row_list(rows, None)?;
+    fn st_sstore(
+        &mut self,
+        rows: Option<&[usize]>,
+        vars: &[String],
+        select: Option<&str>,
+        m: &SMat,
+    ) -> Result<(), String> {
+        let list = self.row_list(rows, select)?;
         if m.r != list.len() && m.d.len() != 1 {
             return Err(crate::errors::rc_err(3200, "st_sstore(): rows do not match observations"));
         }

@@ -24,9 +24,9 @@ pub struct Lexed {
 
 const OPS: &[&str] = &[
     ":==", ":!=", ":~=", ":<=", ":>=", "[|", "|]", ":<", ":>", ":&", ":|", ":*", ":/", ":+",
-    ":-", ":^", "::", "..", "==", "!=", "~=", "<=", ">=", "++", "--", "->", "(", ")", "[", "]", "{",
-    "}", ",", "\\", "=", "<", ">", "+", "-", "*", "/", "^", "&", "|", "!", "~", "'", "?", ":",
-    "#", "@",
+    ":-", ":^", "::", "..", "==", "!=", "~=", "<=", ">=", "++", "--", "->", "&&", "||", "(", ")",
+    "[", "]", "{", "}", ",", "\\", "=", "<", ">", "+", "-", "*", "/", "^", "&", "|", "!", "~",
+    "'", "?", ":", "#", "@",
 ];
 
 pub fn lex(src: &str) -> Result<Lexed, String> {
@@ -128,8 +128,18 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
             i = j + 1;
             continue;
         }
-        // numbers
+        // numbers (including Stata `%21x` hex floats like `1.205966f2b4f12X+005`)
         if c.is_ascii_digit() || (c == '.' && i + 1 < n && ch[i + 1].is_ascii_digit()) {
+            if let Some((val, next_i)) = try_lex_stata_hex_float(&ch, i) {
+                i = next_i;
+                if i < n && ch[i] == 'i' && !(i + 1 < n && (ch[i + 1].is_alphanumeric() || ch[i + 1] == '_')) {
+                    i += 1;
+                    push!(Tok::Imag(val));
+                } else {
+                    push!(Tok::Num(val));
+                }
+                continue;
+            }
             let start = i;
             while i < n && ch[i].is_ascii_digit() {
                 i += 1;
@@ -239,4 +249,71 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
     push!(Tok::Newline);
     push!(Tok::Eof);
     Ok(Lexed { toks, lines })
+}
+
+/// Parses a Stata `%21x` hexadecimal floating-point literal such as
+/// `1.205966f2b4f12X+005` or `0x1.8X-001` (base-16 mantissa * 2^(signed hex exponent)).
+fn try_lex_stata_hex_float(ch: &[char], start: usize) -> Option<(f64, usize)> {
+    let n = ch.len();
+    let mut i = start;
+    // Optional 0x / 0X prefix
+    if i + 1 < n && ch[i] == '0' && (ch[i + 1] == 'x' || ch[i + 1] == 'X') {
+        i += 2;
+    }
+    let int_start = i;
+    while i < n && ch[i].is_ascii_hexdigit() {
+        i += 1;
+    }
+    let int_end = i;
+    let mut frac_start = i;
+    let mut frac_end = i;
+    if i < n && ch[i] == '.' && !(i + 1 < n && ch[i + 1] == '.') {
+        i += 1;
+        frac_start = i;
+        while i < n && ch[i].is_ascii_hexdigit() {
+            i += 1;
+        }
+        frac_end = i;
+    }
+    if int_start == int_end && frac_start == frac_end {
+        return None;
+    }
+    // Must have `X+` / `X-` / `x+` / `x-` followed by hex digits
+    if i + 2 >= n || (ch[i] != 'X' && ch[i] != 'x') {
+        return None;
+    }
+    i += 1;
+    let exp_sign: i32 = if ch[i] == '+' {
+        i += 1;
+        1
+    } else if ch[i] == '-' {
+        i += 1;
+        -1
+    } else {
+        return None;
+    };
+    let exp_start = i;
+    while i < n && ch[i].is_ascii_hexdigit() {
+        i += 1;
+    }
+    if i == exp_start {
+        return None;
+    }
+    // Don't match if immediately followed by identifier chars (other than imaginary `i`)
+    if i < n && (ch[i].is_alphanumeric() || ch[i] == '_') && ch[i] != 'i' {
+        return None;
+    }
+    let mut mant = 0.0_f64;
+    for &d in &ch[int_start..int_end] {
+        mant = mant * 16.0 + d.to_digit(16)? as f64;
+    }
+    let mut scale = 1.0 / 16.0;
+    for &d in &ch[frac_start..frac_end] {
+        mant += d.to_digit(16)? as f64 * scale;
+        scale /= 16.0;
+    }
+    let exp_str: String = ch[exp_start..i].iter().collect();
+    let exp_mag = i32::from_str_radix(&exp_str, 16).ok()?;
+    let val = mant * (2.0_f64).powi(exp_sign * exp_mag);
+    Some((val, i))
 }

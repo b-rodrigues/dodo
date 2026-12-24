@@ -150,7 +150,7 @@ fn command_and_args(line: &str) -> Option<(String, &str)> {
 }
 
 fn strip_word_prefix<'a>(text: &'a str, word: &str) -> Option<&'a str> {
-    if text.len() <= word.len() {
+    if text.len() <= word.len() || !text.is_char_boundary(word.len()) {
         return None;
     }
     if !text[..word.len()].eq_ignore_ascii_case(word) {
@@ -325,5 +325,11 @@ merge m:1 id using "data/clean/other.dta"
     fn detects_packages() {
         let analysis = analyze_text("capture which esttab\nif _rc ssc install estout\n");
         assert_eq!(analysis.packages, vec!["estout"]);
+    }
+
+    #[test]
+    fn non_ascii_prefix_does_not_panic() {
+        let text = "capturζ rest";
+        assert_eq!(strip_word_prefix(text, "capture"), None);
     }
 }

@@ -250,6 +250,62 @@ pub(super) fn parse_statements(
             });
             continue;
         }
+        // Handle `frame <name>: { ... }` or `frame <name>: foreach/forvalues/if/while ... {`
+        if line.ends_with('{') && line.starts_with("frame ") {
+            if let Some(colon) = line.find(':') {
+                let frame_name = line["frame ".len()..colon].trim().to_string();
+                let after_colon = line[colon + 1..].trim();
+                if !frame_name.is_empty() && !frame_name.contains(char::is_whitespace) {
+                    if after_colon == "{" {
+                        *index += 1;
+                        let body = parse_statements(lines, index, true, depth + 1)?;
+                        statements.push(Stmt::FrameBlock { frame_name, body });
+                        continue;
+                    }
+                    let saved_idx = *index + 1;
+                    let mut inner_stmt_opt = None;
+                    if after_colon.starts_with("if ") || after_colon.starts_with("if(") {
+                        *index = saved_idx;
+                        inner_stmt_opt = Some(parse_if_block(after_colon, lines, index, depth + 1)?);
+                    } else if after_colon.starts_with("foreach ")
+                        || after_colon.starts_with("forvalues ")
+                        || after_colon.starts_with("forval ")
+                        || after_colon.starts_with("forv ")
+                    {
+                        let is_forvalues = after_colon.starts_with("forvalues ")
+                            || after_colon.starts_with("forval ")
+                            || after_colon.starts_with("forv ");
+                        let open = after_colon.rfind('{').unwrap();
+                        let header = after_colon[..open].trim().to_string();
+                        *index = saved_idx;
+                        let body = parse_statements(lines, index, true, depth + 1)?;
+                        inner_stmt_opt = Some(if is_forvalues {
+                            Stmt::ForValues { header, body }
+                        } else {
+                            Stmt::ForEach { header, body }
+                        });
+                    } else if after_colon.starts_with("while ") {
+                        let open = after_colon.rfind('{').unwrap();
+                        let condition = after_colon[..open]
+                            .trim()
+                            .strip_prefix("while ")
+                            .unwrap()
+                            .trim()
+                            .to_string();
+                        *index = saved_idx;
+                        let body = parse_statements(lines, index, true, depth + 1)?;
+                        inner_stmt_opt = Some(Stmt::While { condition, body });
+                    }
+                    if let Some(inner_stmt) = inner_stmt_opt {
+                        statements.push(Stmt::FrameBlock {
+                            frame_name,
+                            body: vec![inner_stmt],
+                        });
+                        continue;
+                    }
+                }
+            }
+        }
         // Handle prefixed compound block openers like `quietly if ... {`, `qui foreach ... {`, `cap forvalues ... {`
         if line.ends_with('{') {
             if let Some((capture, quiet, inner_line)) = strip_prefix_before_block(&line) {
@@ -258,7 +314,7 @@ pub(super) fn parse_statements(
                 // Re-parse inner opener + remaining lines
                 let mut inner_stmt_opt = None;
                 let il = &tmp_lines[0];
-                if il.starts_with("if ") {
+                if il.starts_with("if ") || il.starts_with("if(") {
                     *index = saved_idx;
                     inner_stmt_opt = Some(parse_if_block(il, lines, index, depth + 1)?);
                 } else if il.starts_with("foreach ")
@@ -296,13 +352,42 @@ pub(super) fn parse_statements(
                 }
             }
         }
-        if line.starts_with("if ") && line.ends_with('{') {
+        if (line.starts_with("if ") || line.starts_with("if(")) && line.ends_with('{') {
+            // Handle `if <cond> foreach/forvalues/while ... {` (single-line if guarding a loop block).
+            if let Some((cond, cmd)) = split_single_line_if(&line) {
+                let ct = cmd.trim();
+                if ct.starts_with("foreach ")
+                    || ct.starts_with("forvalues ")
+                    || ct.starts_with("forval ")
+                    || ct.starts_with("forv ")
+                {
+                    let is_forvalues = ct.starts_with("forvalues ")
+                        || ct.starts_with("forval ")
+                        || ct.starts_with("forv ");
+                    let open = ct.rfind('{').unwrap();
+                    let header = ct[..open].trim().to_string();
+                    *index += 1;
+                    let loop_body = parse_statements(lines, index, true, depth + 1)?;
+                    let else_body = parse_else_chain(lines, index, depth + 1)?;
+                    let loop_stmt = if is_forvalues {
+                        Stmt::ForValues { header, body: loop_body }
+                    } else {
+                        Stmt::ForEach { header, body: loop_body }
+                    };
+                    statements.push(Stmt::If {
+                        condition: cond,
+                        then_body: vec![loop_stmt],
+                        else_body,
+                    });
+                    continue;
+                }
+            }
             *index += 1;
             let statement = parse_if_block(&line, lines, index, depth + 1)?;
             statements.push(statement);
             continue;
         }
-        if line.starts_with("if ") {
+        if line.starts_with("if ") || line.starts_with("if(") {
             if let Some((cond, cmd)) = split_single_line_if(&line) {
                 *index += 1;
                 let else_body = parse_else_chain(lines, index, depth + 1)?;
@@ -314,26 +399,25 @@ pub(super) fn parse_statements(
                 continue;
             }
         }
-        if line.starts_with("else if ") && line.ends_with('{') {
-            let nested_line = line
-                .strip_prefix("else ")
-                .ok_or_else(|| "invalid else if".to_string())?
-                .to_string();
-            *index += 1;
-            let statement = parse_if_block(&nested_line, lines, index, depth + 1)?;
-            statements.push(statement);
-            continue;
-        }
-        if line.starts_with("else if ") {
-            if let Some((cond, cmd)) = split_single_line_if(&line[5..]) {
+        if let Some(after_else) = line.strip_prefix("else").filter(|r| r.starts_with(char::is_whitespace)).map(str::trim_start) {
+            if (after_else.starts_with("if ") || after_else.starts_with("if(")) && line.ends_with('{') {
+                let nested_line = after_else.to_string();
                 *index += 1;
-                let else_body = parse_else_chain(lines, index, depth + 1)?;
-                statements.push(Stmt::If {
-                    condition: cond,
-                    then_body: vec![Stmt::Command(cmd)],
-                    else_body,
-                });
+                let statement = parse_if_block(&nested_line, lines, index, depth + 1)?;
+                statements.push(statement);
                 continue;
+            }
+            if after_else.starts_with("if ") || after_else.starts_with("if(") {
+                if let Some((cond, cmd)) = split_single_line_if(after_else) {
+                    *index += 1;
+                    let else_body = parse_else_chain(lines, index, depth + 1)?;
+                    statements.push(Stmt::If {
+                        condition: cond,
+                        then_body: vec![Stmt::Command(cmd)],
+                        else_body,
+                    });
+                    continue;
+                }
             }
         }
         if line.starts_with("else") && (line.starts_with("else ") || line == "else") {
@@ -368,27 +452,31 @@ pub(super) fn parse_else_chain(
         return Ok(Vec::new());
     }
     let next = lines[scan].trim().to_string();
-    if next.starts_with("else if ") && next.ends_with('{') {
-        let nested_line = next
-            .strip_prefix("else ")
-            .ok_or_else(|| "invalid else if".to_string())?
-            .to_string();
-        *index = scan + 1;
-        let nested = parse_if_block(&nested_line, lines, index, depth + 1)?;
-        Ok(vec![nested])
-    } else if next.starts_with("else if ") {
-        if let Some((econd, ecmd)) = split_single_line_if(&next[5..]) {
+    let after_else_opt = next
+        .strip_prefix("else")
+        .filter(|r| r.starts_with(char::is_whitespace))
+        .map(str::trim_start);
+    if let Some(after_else) = after_else_opt {
+        if (after_else.starts_with("if ") || after_else.starts_with("if(")) && next.ends_with('{') {
+            let nested_line = after_else.to_string();
             *index = scan + 1;
-            let rest_else = parse_else_chain(lines, index, depth + 1)?;
-            Ok(vec![Stmt::If {
-                condition: econd,
-                then_body: vec![Stmt::Command(ecmd)],
-                else_body: rest_else,
-            }])
-        } else {
-            Ok(Vec::new())
+            let nested = parse_if_block(&nested_line, lines, index, depth + 1)?;
+            return Ok(vec![nested]);
         }
-    } else if next.starts_with("else") && next.ends_with('{') && (next == "else{" || next.starts_with("else ")) {
+        if after_else.starts_with("if ") || after_else.starts_with("if(") {
+            if let Some((econd, ecmd)) = split_single_line_if(after_else) {
+                *index = scan + 1;
+                let rest_else = parse_else_chain(lines, index, depth + 1)?;
+                return Ok(vec![Stmt::If {
+                    condition: econd,
+                    then_body: vec![Stmt::Command(ecmd)],
+                    else_body: rest_else,
+                }]);
+            }
+            return Ok(Vec::new());
+        }
+    }
+    if next.starts_with("else") && next.ends_with('{') && (next == "else{" || next.starts_with("else ")) {
         *index = scan + 1;
         parse_statements(lines, index, true, depth + 1)
     } else if let Some(after_else) = next.strip_prefix("else ") {
@@ -424,11 +512,14 @@ pub(super) fn condition_from_if_line(line: &str) -> Result<String, String> {
     if !line[open + 1..].trim().is_empty() {
         return Err(format!("unexpected text after '{{': {line}"));
     }
-    let condition = line[..open]
-        .trim()
-        .strip_prefix("if ")
-        .ok_or_else(|| format!("invalid if line: {line}"))?
-        .trim();
+    let before = line[..open].trim();
+    let condition = if let Some(s) = before.strip_prefix("if ") {
+        s.trim()
+    } else if before.starts_with("if(") {
+        before[2..].trim()
+    } else {
+        return Err(format!("invalid if line: {line}"));
+    };
     if condition.is_empty() {
         return Err(format!("empty if condition: {line}"));
     }
@@ -965,6 +1056,9 @@ pub(super) struct EgenOptions {
     pub(super) field: bool,
     pub(super) track: bool,
     pub(super) unique: bool,
+    pub(super) label: bool,
+    pub(super) lname: Option<String>,
+    pub(super) truncate: Option<usize>,
 }
 
 pub(super) fn parse_egen_options(text: &str) -> Result<EgenOptions, String> {
@@ -982,6 +1076,13 @@ pub(super) fn parse_egen_options(text: &str) -> Result<EgenOptions, String> {
             opts.track = true;
         } else if tok.eq_ignore_ascii_case("unique") {
             opts.unique = true;
+        } else if tok.eq_ignore_ascii_case("label") || tok.eq_ignore_ascii_case("l") {
+            opts.label = true;
+        } else if let Some(inner) = parse_paren_option(&tok, &["lname"]) {
+            opts.label = true;
+            opts.lname = Some(inner.trim().to_string());
+        } else if let Some(inner) = parse_paren_option(&tok, &["truncate", "t"]) {
+            opts.truncate = inner.trim().parse::<usize>().ok();
         } else if let Some(inner) = parse_paren_option(&tok, &["by"]) {
             if inner.trim().is_empty() {
                 return Err("egen by() requires variables".to_string());
@@ -1372,6 +1473,21 @@ pub(super) fn split_comma(text: &str) -> (&str, &str) {
         }
     }
     (text, "")
+}
+
+pub(super) fn strip_macro_quotes(text: &str) -> &str {
+    let trimmed = text.trim();
+    if trimmed.len() >= 4
+        && trimmed.starts_with("`\"")
+        && trimmed.ends_with("\"'")
+        && skip_compound_quote(trimmed.as_bytes(), 0) == Some(trimmed.len())
+    {
+        return &trimmed[2..trimmed.len() - 2];
+    }
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        return &trimmed[1..trimmed.len() - 1];
+    }
+    trimmed
 }
 
 pub(super) fn strip_quotes(text: &str) -> &str {
@@ -2136,7 +2252,14 @@ pub(super) fn is_program_define_line(line: &str) -> bool {
 }
 
 pub(super) fn split_single_line_if(line: &str) -> Option<(String, String)> {
-    let rest = line.trim().strip_prefix("if ")?.trim();
+    let trimmed = line.trim();
+    let rest = if let Some(s) = trimmed.strip_prefix("if ") {
+        s.trim()
+    } else if trimmed.starts_with("if(") {
+        trimmed[2..].trim()
+    } else {
+        return None;
+    };
     let bytes = rest.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
@@ -2798,43 +2921,52 @@ pub(super) fn stata_percentile(sorted: &[f64], p: f64) -> f64 {
 }
 
 pub(super) fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<String>> {
-    let mut rows = Vec::new();
-    for line in content.lines() {
-        let line = line.trim_end_matches('\r');
-        if line.is_empty() {
-            continue;
-        }
-        let mut fields = Vec::new();
-        let mut current = String::new();
-        let mut in_quotes = false;
-        let chars: Vec<char> = line.chars().collect();
-        let mut i = 0usize;
-        while i < chars.len() {
-            let ch = chars[i];
-            if in_quotes {
-                if ch == '"' {
-                    if chars.get(i + 1) == Some(&'"') {
-                        current.push('"');
-                        i += 2;
-                    } else {
-                        in_quotes = false;
-                        i += 1;
-                    }
+    // RFC-4180 stream parser: supports quoted fields containing embedded newlines and `""` escapes.
+    let chars: Vec<char> = content.chars().collect();
+    let n = chars.len();
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut fields: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut i = 0usize;
+
+    while i < n {
+        let ch = chars[i];
+        if in_quotes {
+            if ch == '"' {
+                if chars.get(i + 1) == Some(&'"') {
+                    current.push('"');
+                    i += 2;
                 } else {
-                    current.push(ch);
+                    in_quotes = false;
                     i += 1;
                 }
-            } else if ch == '"' && current.is_empty() {
-                in_quotes = true;
-                i += 1;
-            } else if ch == sep {
-                fields.push(std::mem::take(&mut current));
-                i += 1;
             } else {
                 current.push(ch);
                 i += 1;
             }
+        } else if ch == '"' && current.is_empty() {
+            in_quotes = true;
+            i += 1;
+        } else if ch == sep {
+            fields.push(std::mem::take(&mut current));
+            i += 1;
+        } else if ch == '\r' || ch == '\n' {
+            if ch == '\r' && chars.get(i + 1) == Some(&'\n') {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            if !fields.is_empty() || !current.is_empty() {
+                fields.push(std::mem::take(&mut current));
+                rows.push(std::mem::take(&mut fields));
+            }
+        } else {
+            current.push(ch);
+            i += 1;
         }
+    }
+    if !fields.is_empty() || !current.is_empty() {
         fields.push(current);
         rows.push(fields);
     }

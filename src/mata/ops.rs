@@ -240,6 +240,42 @@ pub fn binary(op: &BinOp, a: &Value, b: &Value) -> Result<Value, String> {
         return str_op(op, x, y);
     }
     if matches!(a, Value::Str(_)) || matches!(b, Value::Str(_)) {
+        // Stata/Mata string duplication: n * s, s * n, n :* s, s :* n
+        if matches!(op, BinOp::Mul | BinOp::CMul) {
+            let (sm, nm) = match (a, b) {
+                (Value::Str(s), Value::Real(n)) => (s, n),
+                (Value::Real(n), Value::Str(s)) => (s, n),
+                _ => return Err(rc_err(3250, "type mismatch")),
+            };
+            let r = if sm.r == nm.r {
+                sm.r
+            } else if sm.r == 1 {
+                nm.r
+            } else if nm.r == 1 {
+                sm.r
+            } else {
+                return Err(conform_err((sm.r, sm.c), (nm.r, nm.c)));
+            };
+            let c = if sm.c == nm.c {
+                sm.c
+            } else if sm.c == 1 {
+                nm.c
+            } else if nm.c == 1 {
+                sm.c
+            } else {
+                return Err(conform_err((sm.r, sm.c), (nm.r, nm.c)));
+            };
+            let mut d = Vec::with_capacity(r * c);
+            for i in 0..r {
+                for j in 0..c {
+                    let s = &sm.d[(if sm.r == 1 { 0 } else { i }) * sm.c + if sm.c == 1 { 0 } else { j }];
+                    let n = nm.d[(if nm.r == 1 { 0 } else { i }) * nm.c + if nm.c == 1 { 0 } else { j }];
+                    let rep = if is_miss(n) || n <= 0.0 { 0 } else { n.trunc() as usize };
+                    d.push(s.repeat(rep));
+                }
+            }
+            return Ok(Value::Str(SMat { r, c, d }));
+        }
         // comparisons of string with real are always unequal
         if matches!(op, BinOp::Eq | BinOp::CEq) {
             return Ok(Value::bool(false));
@@ -573,6 +609,35 @@ fn complex_binary(op: &BinOp, a: &super::value::CMat, b: &super::value::CMat) ->
                 Err(rc_err(3200, "conformability error: divisor must be scalar"))
             }
         }
+        BinOp::CPow | BinOp::Pow => {
+            let cpow = |z: (f64, f64), w: (f64, f64)| -> (f64, f64) {
+                if is_miss(z.0) || is_miss(z.1) || is_miss(w.0) || is_miss(w.1) {
+                    return (MISSING, MISSING);
+                }
+                if z.0 == 0.0 && z.1 == 0.0 {
+                    return if w.0 == 0.0 && w.1 == 0.0 {
+                        (1.0, 0.0)
+                    } else if w.0 > 0.0 {
+                        (0.0, 0.0)
+                    } else {
+                        (MISSING, MISSING)
+                    };
+                }
+                let r = z.0.hypot(z.1);
+                let theta = z.1.atan2(z.0);
+                // w * ln(z) = (w.0 + i w.1) * (ln(r) + i theta)
+                let lr = r.ln();
+                let a = w.0 * lr - w.1 * theta;
+                let b = w.0 * theta + w.1 * lr;
+                let ea = a.exp();
+                (fix(ea * b.cos()), fix(ea * b.sin()))
+            };
+            if matches!(op, BinOp::Pow) && !(a.d.len() == 1 && b.d.len() == 1) {
+                Err(rc_err(3200, "conformability error: ^ requires scalars"))
+            } else {
+                elem(cpow)
+            }
+        }
         BinOp::Eq => Ok(Value::bool(a.r == b.r && a.c == b.c && a.d == b.d)),
         BinOp::Ne => Ok(Value::bool(!(a.r == b.r && a.c == b.c && a.d == b.d))),
         _ => Err(rc_err(3250, "operator not implemented for complex matrices")),
@@ -601,6 +666,32 @@ pub fn assign_real(m: &mut Mat, rows: &Idx, cols: &Idx, src: &Mat) -> Result<(),
         if !(src.d.len() == ri.len() * ci.len() && (ri.len() == 1 || ci.len() == 1)) {
             return Err(conform_err((ri.len(), ci.len()), (src.r, src.c)));
         }
+    }
+    let mut k = 0;
+    for &i in &ri {
+        for &j in &ci {
+            let v = if scalar { src.d[0] } else { src.d[k] };
+            m.d[i * m.c + j] = v;
+            k += 1;
+        }
+    }
+    Ok(())
+}
+
+pub fn assign_complex(
+    m: &mut super::value::CMat,
+    rows: &Idx,
+    cols: &Idx,
+    src: &super::value::CMat,
+) -> Result<(), String> {
+    let ri = rows.resolve(m.r);
+    let ci = cols.resolve(m.c);
+    let scalar = src.d.len() == 1;
+    if !scalar
+        && (src.r != ri.len() || src.c != ci.len())
+        && !(src.d.len() == ri.len() * ci.len() && (ri.len() == 1 || ci.len() == 1))
+    {
+        return Err(conform_err((ri.len(), ci.len()), (src.r, src.c)));
     }
     let mut k = 0;
     for &i in &ri {

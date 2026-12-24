@@ -113,8 +113,8 @@ fn parse_delimit_directive(trimmed: &str) -> Option<Delimiter> {
         .strip_prefix("#delimit")
         .or_else(|| trimmed.strip_prefix("#d"))
         .or_else(|| trimmed.strip_prefix("#DELIMIT"))?;
-    // Ensure "#d" is followed by whitespace or nothing (not "#define").
-    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+    // Ensure "#d" is followed by whitespace, ";", or nothing (not "#define").
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) && !rest.starts_with(';') {
         return None;
     }
     let arg = rest.split_whitespace().next()?;

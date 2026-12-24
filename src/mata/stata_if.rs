@@ -96,15 +96,20 @@ pub(super) fn call(_m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host
             }
         }
         "st_store" | "st_sstore" => {
-            if v.len() != 3 {
-                return Err(rc_err(3001, format!("{name}(): 3 arguments expected")));
+            if v.len() != 3 && v.len() != 4 {
+                return Err(rc_err(3001, format!("{name}(): 3 or 4 arguments expected")));
             }
             let rows = rows_arg(&v[0])?;
             let vars = vars_arg(h, &v[1])?;
-            if name == "st_store" {
-                h.st_store(rows.as_deref(), &vars, v[2].mat()?)?;
+            let (select, data_arg) = if v.len() == 4 {
+                (select_arg(Some(&v[2]))?, &v[3])
             } else {
-                h.st_sstore(rows.as_deref(), &vars, v[2].smat()?)?;
+                (None, &v[2])
+            };
+            if name == "st_store" {
+                h.st_store(rows.as_deref(), &vars, select.as_deref(), data_arg.mat()?)?;
+            } else {
+                h.st_sstore(rows.as_deref(), &vars, select.as_deref(), data_arg.smat()?)?;
             }
             Ok(Value::Void)
         }
@@ -237,9 +242,16 @@ pub(super) fn call(_m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host
             let k = v[0].num()? as usize;
             Ok(Value::string(h.var_name(k).unwrap_or_default()))
         }
-        "st_varindex" => {
-            let names = vars_arg(h, &v[0])?;
-            let mut out = Vec::new();
+        "st_varindex" | "_st_varindex" => {
+            let names: Vec<String> = match &v[0] {
+                Value::Str(s) => s
+                    .d
+                    .iter()
+                    .flat_map(|x| x.split_whitespace().map(str::to_string).collect::<Vec<_>>())
+                    .collect(),
+                _ => vars_arg(h, &v[0])?,
+            };
+            let mut out = Vec::with_capacity(names.len());
             for n in names {
                 let idx = (0..h.nvars())
                     .find(|&i| h.var_name(i + 1).as_deref() == Some(n.as_str()))
@@ -247,7 +259,7 @@ pub(super) fn call(_m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host
                     .unwrap_or(MISSING);
                 out.push(idx);
             }
-            Ok(Value::Real(Mat::col(out)))
+            Ok(Value::Real(Mat::row(out)))
         }
         "st_isnumvar" | "st_isstrvar" => {
             let names = vars_arg(h, &v[0])?;

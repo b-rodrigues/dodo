@@ -57,8 +57,20 @@ pub trait Host {
         vars: &[String],
         select: Option<&str>,
     ) -> Result<SMat, String>;
-    fn st_store(&mut self, rows: Option<&[usize]>, vars: &[String], m: &Mat) -> Result<(), String>;
-    fn st_sstore(&mut self, rows: Option<&[usize]>, vars: &[String], m: &SMat) -> Result<(), String>;
+    fn st_store(
+        &mut self,
+        rows: Option<&[usize]>,
+        vars: &[String],
+        select: Option<&str>,
+        m: &Mat,
+    ) -> Result<(), String>;
+    fn st_sstore(
+        &mut self,
+        rows: Option<&[usize]>,
+        vars: &[String],
+        select: Option<&str>,
+        m: &SMat,
+    ) -> Result<(), String>;
     fn add_var(&mut self, ty: &str, name: &str) -> Result<usize, String>;
     fn nobs(&self) -> usize;
     fn nvars(&self) -> usize;
@@ -81,11 +93,12 @@ pub(super) struct Frame {
     pub this: Option<super::value::ObjRef>,
     pub class: Option<String>,
     pub argc: usize,
+    pub is_top_level: bool,
 }
 
 impl Frame {
     fn new() -> Self {
-        Frame { locals: HashMap::new(), this: None, class: None, argc: 0 }
+        Frame { locals: HashMap::new(), this: None, class: None, argc: 0, is_top_level: false }
     }
 }
 
@@ -243,7 +256,7 @@ impl Mata {
     pub fn run_source(&mut self, src: &str, host: &mut dyn Host) -> Result<(), String> {
         let items = parse_program(src)?;
         let mut frame = Frame::new();
-        frame.locals = std::mem::take(&mut self.globals);
+        frame.is_top_level = true;
         let mut result = Ok(());
         for item in items {
             match item {
@@ -256,6 +269,26 @@ impl Mata {
                     if let Some(p) = prev {
                         def.methods = p.methods;
                     }
+                    // inherit fields and methods from parent class chain
+                    if let Some(parent_name) = def.parent.clone() {
+                        if let Some(parent_def) = self.classes.get(&parent_name) {
+                            let existing_fields: std::collections::HashSet<String> =
+                                def.fields.iter().map(|(n, _)| n.clone()).collect();
+                            let mut inherited_fields: Vec<(String, TypeSpec)> = parent_def
+                                .fields
+                                .iter()
+                                .filter(|(n, _)| !existing_fields.contains(n))
+                                .cloned()
+                                .collect();
+                            inherited_fields.extend(def.fields);
+                            def.fields = inherited_fields;
+                            for (mname, mdef) in &parent_def.methods {
+                                if mname != "new" {
+                                    def.methods.entry(mname.clone()).or_insert_with(|| mdef.clone());
+                                }
+                            }
+                        }
+                    }
                     self.classes.insert(name, def);
                 }
                 TopItem::Stmt(s) => match self.exec_stmt(&s, &mut frame, host) {
@@ -267,7 +300,6 @@ impl Mata {
                 },
             }
         }
-        self.globals = std::mem::take(&mut frame.locals);
         result
     }
 
@@ -309,6 +341,32 @@ impl Mata {
             }
             Stmt::Decl(spec, names) => {
                 for (n, init) in names {
+                    if spec.is_external || f.is_top_level {
+                        let slot = if let Some(g) = self.globals.get(n) {
+                            Rc::clone(g)
+                        } else {
+                            let v = if let Some(cn) = &spec.class_name {
+                                if spec.eltype == "class" {
+                                    self.instantiate(cn, h)?
+                                } else {
+                                    default_value(spec)
+                                }
+                            } else {
+                                default_value(spec)
+                            };
+                            let s = Rc::new(RefCell::new(v));
+                            self.globals.insert(n.clone(), Rc::clone(&s));
+                            s
+                        };
+                        if !f.is_top_level {
+                            f.locals.insert(n.clone(), slot);
+                        }
+                        if let Some(e) = init {
+                            let v = self.eval(e, f, h)?;
+                            self.write_var(n, v, f);
+                        }
+                        continue;
+                    }
                     if let Some(e) = init {
                         let v = self.eval(e, f, h)?;
                         self.write_var(n, v, f);
@@ -438,7 +496,8 @@ impl Mata {
     }
 
     fn read_var(&self, name: &str, f: &Frame) -> Result<Value, String> {
-        if let Some(slot) = f.locals.get(name) {
+        let map = if f.is_top_level { &self.globals } else { &f.locals };
+        if let Some(slot) = map.get(name) {
             return Ok(slot.borrow().clone());
         }
         if let Some(obj) = &f.this {
@@ -456,6 +515,14 @@ impl Mata {
     }
 
     fn write_var(&mut self, name: &str, v: Value, f: &mut Frame) {
+        if f.is_top_level {
+            if let Some(slot) = self.globals.get(name) {
+                *slot.borrow_mut() = v;
+                return;
+            }
+            self.globals.insert(name.to_string(), Rc::new(RefCell::new(v)));
+            return;
+        }
         if let Some(slot) = f.locals.get(name) {
             *slot.borrow_mut() = v;
             return;
@@ -538,6 +605,15 @@ impl Mata {
                 }
                 ops::assign_real(&mut m, ri, ci, &src)?;
                 Ok(Value::Real(m))
+            }
+            (Value::Complex(mut m), Value::Complex(src)) => {
+                ops::assign_complex(&mut m, ri, ci, &src)?;
+                Ok(Value::Complex(m))
+            }
+            (Value::Complex(mut m), Value::Real(src)) => {
+                let csrc = super::value::CMat::from_real(&src);
+                ops::assign_complex(&mut m, ri, ci, &csrc)?;
+                Ok(Value::Complex(m))
             }
             (Value::Str(mut m), Value::Str(src)) => {
                 ops::assign_str(&mut m, ri, ci, &src)?;
@@ -748,7 +824,12 @@ impl Mata {
             Expr::AddrOf(n) => Ok(Value::Func(n.clone())),
             Expr::Addr(inner) => match inner.as_ref() {
                 Expr::Var(name) => {
-                    if let Some(slot) = f.locals.get(name) {
+                    let existing = if f.is_top_level {
+                        self.globals.get(name)
+                    } else {
+                        f.locals.get(name)
+                    };
+                    if let Some(slot) = existing {
                         Ok(Value::Ptr(Some(Rc::clone(slot))))
                     } else if name == "NULL" {
                         Ok(Value::Ptr(None))
@@ -759,12 +840,20 @@ impl Mata {
                             Ok(Value::Ptr(Some(Rc::new(RefCell::new(v)))))
                         } else {
                             let slot = Rc::new(RefCell::new(Value::Real(Mat::empty())));
-                            f.locals.insert(name.clone(), Rc::clone(&slot));
+                            if f.is_top_level {
+                                self.globals.insert(name.clone(), Rc::clone(&slot));
+                            } else {
+                                f.locals.insert(name.clone(), Rc::clone(&slot));
+                            }
                             Ok(Value::Ptr(Some(slot)))
                         }
                     } else {
                         let slot = Rc::new(RefCell::new(Value::Real(Mat::empty())));
-                        f.locals.insert(name.clone(), Rc::clone(&slot));
+                        if f.is_top_level {
+                            self.globals.insert(name.clone(), Rc::clone(&slot));
+                        } else {
+                            f.locals.insert(name.clone(), Rc::clone(&slot));
+                        }
                         Ok(Value::Ptr(Some(slot)))
                     }
                 }
@@ -1111,15 +1200,19 @@ impl Mata {
                 }
                 return Ok(Value::Void);
             }
-            "svd" => {
+            "svd" | "fullsvd" => {
                 if args.len() < 4 {
-                    return Err(rc_err(3001, "svd() requires 4 arguments"));
+                    return Err(rc_err(3001, format!("{name}() requires 4 arguments")));
                 }
                 let a_v = match &args[0] {
                     Sub::E(e) => self.eval(e, f, h)?,
-                    Sub::All => return Err(rc_err(3001, "svd(): invalid matrix")),
+                    Sub::All => return Err(rc_err(3001, format!("{name}(): invalid matrix"))),
                 };
-                let (u, s, vt) = super::builtins::svd_decomp(a_v.mat()?)?;
+                let (u, s, vt) = if name == "fullsvd" {
+                    super::builtins::fullsvd_decomp(a_v.mat()?)?
+                } else {
+                    super::builtins::svd_decomp(a_v.mat()?)?
+                };
                 for (arg, mat) in [(args.get(1), u), (args.get(2), s), (args.get(3), vt)] {
                     if let Some(Sub::E(e)) = arg {
                         if let Some(t) = Self::lvalue_of(e) {
@@ -1130,7 +1223,9 @@ impl Mata {
                 }
                 return Ok(Value::Void);
             }
-            "fopen" | "fclose" | "fget" | "fput" | "fseek" | "regexm" | "regexs" | "regexr"
+            "fopen" | "fclose" | "fget" | "fput" | "fseek"
+            | "regexm" | "regexs" | "regexr"
+            | "ustrregexm" | "ustrregexs" | "ustrregexrf" | "ustrregexra"
             | "tokeninit" | "tokenset" | "tokenget" | "tokenrest" | "tokengetall" | "tokenpchars" | "tokenwchars"
             | "findexternal" | "crexternal" | "rmexternal" => {
                 let vals = self.eval_args(args, f, h)?;
@@ -1349,10 +1444,14 @@ impl Mata {
                 file.seek(pos).map_err(|e| rc_err(692, format!("fseek(): {e}")))?;
                 Ok(Value::Void)
             }
-            "regexm" => {
-                let s = v.first().ok_or_else(|| rc_err(3001, "regexm(): missing string"))?.text()?;
-                let pat = v.get(1).ok_or_else(|| rc_err(3001, "regexm(): missing pattern"))?.text()?;
-                let re = regex::Regex::new(&pat).map_err(|e| rc_err(198, format!("regexm(): {e}")))?;
+            "regexm" | "ustrregexm" => {
+                let s = v.first().ok_or_else(|| rc_err(3001, format!("{name}(): missing string")))?.text()?;
+                let pat = v.get(1).ok_or_else(|| rc_err(3001, format!("{name}(): missing pattern")))?.text()?;
+                let noc = v.get(2).and_then(|x| x.num().ok()).is_some_and(|n| n != 0.0);
+                let re = regex::RegexBuilder::new(&pat)
+                    .case_insensitive(noc)
+                    .build()
+                    .map_err(|e| rc_err(198, format!("{name}(): {e}")))?;
                 if let Some(caps) = re.captures(&s) {
                     self.regex_caps = (0..caps.len())
                         .map(|i| caps.get(i).map(|m| m.as_str().to_string()).unwrap_or_default())
@@ -1363,16 +1462,25 @@ impl Mata {
                     Ok(Value::scalar(0.0))
                 }
             }
-            "regexs" => {
-                let i = v.first().ok_or_else(|| rc_err(3001, "regexs(): missing index"))?.num()? as usize;
+            "regexs" | "ustrregexs" => {
+                let i = v.first().ok_or_else(|| rc_err(3001, format!("{name}(): missing index")))?.num()? as usize;
                 Ok(Value::string(self.regex_caps.get(i).cloned().unwrap_or_default()))
             }
-            "regexr" => {
-                let s = v.first().ok_or_else(|| rc_err(3001, "regexr(): missing string"))?.text()?;
-                let pat = v.get(1).ok_or_else(|| rc_err(3001, "regexr(): missing pattern"))?.text()?;
-                let rep = v.get(2).ok_or_else(|| rc_err(3001, "regexr(): missing replacement"))?.text()?;
-                let re = regex::Regex::new(&pat).map_err(|e| rc_err(198, format!("regexr(): {e}")))?;
-                Ok(Value::string(re.replace(&s, rep.as_str()).into_owned()))
+            "regexr" | "ustrregexrf" | "ustrregexra" => {
+                let s = v.first().ok_or_else(|| rc_err(3001, format!("{name}(): missing string")))?.text()?;
+                let pat = v.get(1).ok_or_else(|| rc_err(3001, format!("{name}(): missing pattern")))?.text()?;
+                let rep = v.get(2).ok_or_else(|| rc_err(3001, format!("{name}(): missing replacement")))?.text()?;
+                let noc = v.get(3).and_then(|x| x.num().ok()).is_some_and(|n| n != 0.0);
+                let re = regex::RegexBuilder::new(&pat)
+                    .case_insensitive(noc)
+                    .build()
+                    .map_err(|e| rc_err(198, format!("{name}(): {e}")))?;
+                let out = if name == "ustrregexra" {
+                    re.replace_all(&s, rep.as_str()).into_owned()
+                } else {
+                    re.replace(&s, rep.as_str()).into_owned()
+                };
+                Ok(Value::string(out))
             }
             "tokeninit" => {
                 let mut st = TokenState::new();
