@@ -260,11 +260,14 @@ after the correctness, safety, and initial language/command passes.
   `betaden()`, trig builtins, `stataversion()`, `hasmissing()`, `iscomplex()`,
   `ispointer()`, `st_tempname()`, `quadcolsum()`/`quadrowsum()`/`quadrunningsum()`,
   and `token*()` handle API.
-- Expanded corpus to **32 open-licensed Stata projects** (517 `.do` files,
-  66 `.dta` datasets, 103 `.mata` files) — including `ftools/test/` and
+- Expanded corpus to **33 open-licensed Stata projects** (520 `.do` files,
+  66 `.dta` datasets, 106 `.mata` files) — including `ftools/test/`,
   `colrspace-benjann` (MIT, 5,629-line `colrspace_source.sthlp` +
-  `colrspace_cscript.do` + 5 `.sthlp` libraries, no `.mlib`) — verified across
-  **64 R/`testthat` oracle suites** + **89 Rust tests** (81 `dodo`,
+  `colrspace_cscript.do` + 5 `.sthlp` libraries, no `.mlib`), and
+  `csdid3-friosavila` (MIT, `drdid.mata` loads cleanly + `ddd_csdid.ipynb` real Stata
+  outputs verified digit-for-digit via `csdid2`; upstream `csdid3`'s own
+  `csdid.mata`/`csdid_stats.mata` are an unfinished WIP sparse-RIF draft) — verified
+  across **64 R/`testthat` oracle suites** + **89 Rust tests** (81 `dodo`,
   7 `stata-corpus`, 1 `corpus_manifest`).
 - Fixed GitHub Issues **#2, #3, #4, #6, and #7** (verified against Stata 18 MP outputs):
   `vce(hc2)`/`vce(hc3)` on `regress`/`areg`, `date()`/`mofd()`/`dofm()`/`qofd()`/`dofq()`/`yofd()`

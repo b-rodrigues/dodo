@@ -466,3 +466,73 @@ test_that("csdid2 estat simple, group, and calendar match R `did::aggte`", {
     expect_equal(got[2], ag_c$se.egt[j], tolerance = 1e-5)
   }
 })
+
+test_that("csdid3: drdid.mata loads cleanly and ddd_csdid.ipynb outputs match digit for digit via csdid2", {
+  dir2 <- proj_dir()
+  dir3 <- file.path(repo_root(), "corpus", "projects", "csdid3-friosavila", "files")
+  skip_if_not(dir.exists(dir2) && dir.exists(dir3), "csdid2/csdid3 corpus projects not present")
+
+  # 1. Verify csdid3's drdid.mata loads cleanly on its own (csdid.mata/csdid_stats.mata in
+  #    upstream csdid3 are an unfinished WIP draft with syntax errors).
+  tf_dr <- tempfile(fileext = ".do")
+  wd <- tempfile("csdid3_chk_")
+  dir.create(wd)
+  on.exit({ unlink(tf_dr); unlink(wd, recursive = TRUE) }, add = TRUE)
+  writeLines(sprintf('run "%s"', file.path(dir3, "drdid.mata")), tf_dr)
+  res_dr <- run_dodo(tf_dr, wd, quiet = FALSE)
+  expect_equal(res_dr$status, 0L, info = res_dr$output)
+
+  # 2. Parse the real Stata output tables straight from csdid3/ddd_csdid.ipynb
+  nb <- jsonlite::fromJSON(file.path(dir3, "ddd_csdid.ipynb"), simplifyVector = FALSE)
+  parse_nb_lines <- function(cell) {
+    txt <- paste(unlist(lapply(cell$outputs, function(o) unlist(o$text))), collapse = "\n")
+    strsplit(txt, "\n", fixed = TRUE)[[1]]
+  }
+  parse_attgt <- function(lines) {
+    rows <- grep("^\\s*t_\\d{4}_\\d{4}\\s+\\|", lines, value = TRUE)
+    lapply(rows, function(r) {
+      parts <- strsplit(trimws(r), "\\s*\\|\\s*")[[1]]
+      strsplit(trimws(parts[2]), "\\s+")[[1]]
+    })
+  }
+  parse_att <- function(lines) {
+    rows <- grep("^\\s*(ATT|SimpleATT)\\s+\\|", lines, value = TRUE)
+    lapply(rows, function(r) {
+      parts <- strsplit(trimws(r), "\\s*\\|\\s*")[[1]]
+      strsplit(trimws(parts[2]), "\\s+")[[1]]
+    })
+  }
+  exp_attgt <- parse_attgt(parse_nb_lines(nb$cells[[2]]))
+  exp_simple <- parse_att(parse_nb_lines(nb$cells[[4]]))
+  expect_equal(length(exp_attgt), 24L)
+  expect_equal(length(exp_simple), 2L)
+
+  tf <- tempfile(fileext = ".do")
+  on.exit(unlink(tf), add = TRUE)
+  writeLines(c(
+    preamble(dir2),
+    "gen g1 = lpop > 3.3",
+    "csdid2 lemp if g1==0, ivar(countyreal) tvar(year) gvar(first_treat) short method(reg)",
+    "estat attgt",
+    "estat simple",
+    "csdid2 lemp if g1==1, ivar(countyreal) tvar(year) gvar(first_treat) short method(reg)",
+    "estat attgt",
+    "estat simple"
+  ), tf)
+  res <- run_dodo(tf, wd, quiet = FALSE)
+  expect_equal(res$status, 0L, info = res$output)
+
+  got_attgt <- lapply(grep("^\\s*t\\d{4}_\\d{4}\\s+\\|", res$lines, value = TRUE), function(r) {
+    parts <- strsplit(trimws(r), "\\s*\\|\\s*")[[1]]
+    strsplit(trimws(parts[2]), "\\s+")[[1]]
+  })
+  got_simple <- parse_att(res$lines)
+  expect_equal(length(got_attgt), 24L)
+  expect_equal(length(got_simple), 2L)
+  for (k in seq_along(exp_attgt)) {
+    expect_equal(got_attgt[[k]], exp_attgt[[k]], info = paste("ddd_csdid attgt row", k))
+  }
+  for (k in seq_along(exp_simple)) {
+    expect_equal(got_simple[[k]], exp_simple[[k]], info = paste("ddd_csdid SimpleATT", k))
+  }
+})

@@ -1,0 +1,128 @@
+datasets = []
+
+[project]
+id = "csdid3-friosavila"
+source = "github"
+repository = "https://github.com/friosavila/stpackages/tree/main/csdid3"
+commit = "738defceb5413face7051754b259c82798c67e52"
+license = "MIT"
+
+[summary]
+file_count = 15
+total_bytes = 140939
+do_files = 3
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 843
+sha256 = "cf86a653a5f7f7562754058a8ae06a2d5468e4b1904a5c2bf447330fd8c834a2"
+kind = "file"
+
+[[files]]
+path = "INFREG2_eff.do"
+size = 5207
+sha256 = "a8e51b342575f8a69bccc2dd1aa3de306762b6efc7d34b7d0418edff94aee6ed"
+kind = "script"
+
+[[files]]
+path = "LICENSE"
+size = 1076
+sha256 = "4d873d8aabbf24c198994b736604333001983fe8b47a25a5bf6d21ee99ca1f4a"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 4010
+sha256 = "30c21e6e60de4aec9b894b78c2014f211eb35fde0ab94562cec5c5d9bfea67ae"
+kind = "file"
+
+[[files]]
+path = "compiler.do"
+size = 147
+sha256 = "58e0abba93f49d9bcf82cd7c84f16b742131f0966d447dd8b98bc6293bdb1a07"
+kind = "script"
+
+[[files]]
+path = "csdid.mata"
+size = 18330
+sha256 = "e58b7aead4d71edd40e4c3e7772ffb0ad8e72bd5e4bcee42c92ec3bbd38f7df1"
+kind = "file"
+
+[[files]]
+path = "csdid2.ado"
+size = 10454
+sha256 = "ad9d873bd3605aeea36dbadeba59787b89cefcb706bf6e57f0c2047c54dab9da"
+kind = "file"
+
+[[files]]
+path = "csdid2_clean.ado"
+size = 612
+sha256 = "d34dc9be0080d0fc2ccacfacc34b4cf9bae269421a485e6f73ba1bb0621668f4"
+kind = "file"
+
+[[files]]
+path = "csdid2_estat.ado"
+size = 9688
+sha256 = "970d07130c2ed8b241718170fd7945ababa65648ab3a9ca55eca7268deaeeed4"
+kind = "file"
+
+[[files]]
+path = "csdid2_plot.ado"
+size = 9098
+sha256 = "2ad9d696132f478db15fb7c8cafc2d79d5886387ad44649bc571fa286bd801c9"
+kind = "file"
+
+[[files]]
+path = "csdid2_setup.ado"
+size = 386
+sha256 = "beb7a5fccdfc241e33695efc3897f0edf95e2bd9271ade07f4897ef7954bf721"
+kind = "file"
+
+[[files]]
+path = "csdid_stats.mata"
+size = 23360
+sha256 = "9ff5550810e0be6d3e6e3308ba2aa9ff23017dc87b2ff301acd665a4e08ef88f"
+kind = "file"
+
+[[files]]
+path = "ddd_csdid.ipynb"
+size = 14864
+sha256 = "a9562970a3a29edb7717384ebc62287d6f8435795091066430e374065a3eacb0"
+kind = "file"
+
+[[files]]
+path = "drdid.mata"
+size = 39707
+sha256 = "82ca90f9de54b6f14a13574c5e0b6e2b9e50e6ac3ce599f2fbd636062ad95311"
+kind = "file"
+
+[[files]]
+path = "spcsdid.do"
+size = 3157
+sha256 = "f7d66e7e6e14c752f0d90d4184a3ce5826ecfe440bb7078f8a24946ad0ce54d6"
+kind = "script"
+
+[[scripts]]
+path = "INFREG2_eff.do"
+kind = "script"
+sha256 = "a8e51b342575f8a69bccc2dd1aa3de306762b6efc7d34b7d0418edff94aee6ed"
+
+[[scripts]]
+path = "compiler.do"
+kind = "script"
+sha256 = "58e0abba93f49d9bcf82cd7c84f16b742131f0966d447dd8b98bc6293bdb1a07"
+script_refs = [
+    "drdid.mata",
+    "csdid.mata",
+    "csdid_stats.mata",
+]
+
+[[scripts]]
+path = "spcsdid.do"
+kind = "script"
+sha256 = "f7d66e7e6e14c752f0d90d4184a3ce5826ecfe440bb7078f8a24946ad0ce54d6"
