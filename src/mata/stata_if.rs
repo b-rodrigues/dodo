@@ -79,7 +79,7 @@ fn eq_label(s: &str) -> String {
     }
 }
 
-pub(super) fn call(_m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host) -> R<Value> {
+pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host) -> R<Value> {
     let v = &vals;
     match name {
         "st_data" | "st_sdata" | "st_sview" => {
@@ -132,16 +132,20 @@ pub(super) fn call(_m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host
             }
             Ok(Value::Real(Mat::col(idxs)))
         }
-        "st_matrix" => {
+        "st_matrix" | "st_replacematrix" => {
             if v.len() == 1 {
                 let n = v[0].text()?;
-                let m = h
-                    .matrix(&n)
-                    .ok_or_else(|| rc_err(3499, format!("st_matrix(): matrix {n} not found")))?;
-                Ok(Value::Real(matrix_to_mat(&m)))
+                match h.matrix(&n) {
+                    Some(mat) => Ok(Value::Real(matrix_to_mat(&mat))),
+                    None => Ok(Value::Real(Mat::empty())),
+                }
             } else {
                 let n = v[0].text()?;
                 let src = v[1].mat()?;
+                if src.r == 0 || src.c == 0 {
+                    h.remove_matrix(&n);
+                    return Ok(Value::Void);
+                }
                 let mut sm = StataMatrix::new(
                     src.r,
                     src.c,
@@ -315,9 +319,29 @@ pub(super) fn call(_m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host
             let s = v[0].text()?;
             Ok(Value::string(h.macro_expand(&s)))
         }
+        "c" => {
+            let n = v[0].text()?;
+            h.c_value(&n)
+        }
+        "rseed" => {
+            if v.is_empty() {
+                Ok(Value::string(h.rng_seed_get()))
+            } else {
+                let s = match &v[0] {
+                    Value::Str(sm) => sm.d.first().cloned().unwrap_or_default(),
+                    Value::Real(rm) => {
+                        let x = rm.d.first().copied().unwrap_or(123456789.0);
+                        format!("{}", x.trunc() as i64)
+                    }
+                    _ => return Err(rc_err(3250, "rseed(): string or real scalar expected")),
+                };
+                h.rng_seed_set(&s)?;
+                Ok(Value::Void)
+            }
+        }
         "stata" | "_stata" => {
             let cmd = v[0].text()?;
-            match h.run_stata(&cmd) {
+            match h.run_stata(&cmd, m) {
                 Ok(()) => Ok(if name == "_stata" { Value::scalar(0.0) } else { Value::Void }),
                 Err(e) => {
                     if name == "_stata" {
@@ -328,7 +352,19 @@ pub(super) fn call(_m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host
                 }
             }
         }
-        "st_updata" | "st_rclear" | "st_eclear" | "st_sclear" => Ok(Value::Void),
+        "st_rclear" => {
+            h.clear_results('r');
+            Ok(Value::Void)
+        }
+        "st_eclear" => {
+            h.clear_results('e');
+            Ok(Value::Void)
+        }
+        "st_sclear" => {
+            h.clear_results('s');
+            Ok(Value::Void)
+        }
+        "st_updata" => Ok(Value::Void),
         _ => Err(rc_err(3499, format!("{name}(): function not found"))),
     }
 }

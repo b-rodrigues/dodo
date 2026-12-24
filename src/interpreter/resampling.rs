@@ -225,6 +225,8 @@ impl Interpreter {
             self.e_results.insert("N_clust".to_string(), Cell::Number(g.len() as f64));
         }
 
+        self.e_matrices.clear();
+        self.e_sample = None;
         self.e_matrices
             .insert("b".to_string(), vec_to_row_matrix(&obs_vals, &names));
         self.e_matrices

@@ -2468,6 +2468,10 @@ pub(super) fn split_weight_clause(main: &str) -> Result<(String, Option<(WeightK
         if let Some(rel_close) = main[open..].find(']') {
             let close = open + rel_close;
             let inside = main[open + 1..close].trim();
+            if inside.is_empty() {
+                let rest = format!("{} {}", main[..open].trim(), main[close + 1..].trim());
+                return Ok((rest.trim().to_string(), None));
+            }
             if let Some(eq) = inside.find('=') {
                 let wtype = inside[..eq].trim().to_ascii_lowercase();
                 let wvar = inside[eq + 1..].trim();
@@ -3825,6 +3829,9 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "tostring"
             | "tsset"
             | "ttest"
+            | "ttesti"
+            | "mean"
+            | "mkf"
             | "twoway"
             | "use"
             | "vers"

@@ -235,7 +235,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -1126,6 +1126,9 @@ impl Interpreter {
         for row in &sigma_ml {
             sig_flat.extend_from_slice(row);
         }
+        self.e_matrices.clear();
+        self.e_sample = None;
+        self.last_regression = None;
         self.e_matrices
             .insert("Sigma".to_string(), StataMatrix::new(k_vars, k_vars, sig_flat));
         self.b_coefs = Some(bmap);

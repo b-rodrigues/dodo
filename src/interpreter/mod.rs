@@ -140,6 +140,7 @@ struct UserProgram {
     eclass: bool,
     sclass: bool,
     body: Vec<Stmt>,
+    ado_namespace: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,6 +166,16 @@ struct Qualifiers {
 }
 
 const MAX_NESTING_DEPTH: usize = 32;
+
+#[derive(Debug, Clone)]
+pub(super) struct StoredEclass {
+    pub(super) e_results: HashMap<String, Cell>,
+    pub(super) e_matrices: HashMap<String, StataMatrix>,
+    pub(super) b_coefs: Option<HashMap<String, f64>>,
+    pub(super) se_coefs: Option<HashMap<String, f64>>,
+    pub(super) regression: Option<FittedRegression>,
+    pub(super) e_sample: Option<Vec<bool>>,
+}
 
 #[derive(Debug, Clone)]
 struct PostFileHandle {
@@ -203,6 +214,8 @@ pub struct Interpreter {
     r_matrices: HashMap<String, StataMatrix>,
     e_matrices: HashMap<String, StataMatrix>,
     programs: HashMap<String, UserProgram>,
+    ado_subroutines: HashMap<String, HashMap<String, UserProgram>>,
+    active_ado_ns: Vec<Option<String>>,
     staged_return: Option<HashMap<String, Cell>>,
     staged_r_matrices: Option<HashMap<String, StataMatrix>>,
     staged_ereturn: Option<HashMap<String, Cell>>,
@@ -215,17 +228,21 @@ pub struct Interpreter {
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
+    e_sample: Option<Vec<bool>>,
     last_factor: Option<FactorModel>,
     svy_design: Option<SvyDesign>,
     last_graph_svg: Option<String>,
     stored_estimates: HashMap<String, FittedRegression>,
     held_estimates: HashMap<String, Option<FittedRegression>>,
+    stored_eclass: HashMap<String, StoredEclass>,
+    held_eclass: HashMap<String, Option<StoredEclass>>,
     postfiles: HashMap<String, PostFileHandle>,
     panel_var: Option<String>,
     time_var: Option<String>,
     default_type: VariableType,
     temp_counter: usize,
     temp_files: Vec<PathBuf>,
+    program_tempvars: Vec<Vec<String>>,
     last_rc: i32,
     /// Confidence level (percent) in effect for the current command: `level(#)` option or `set level`
     level: f64,
@@ -235,7 +252,7 @@ pub struct Interpreter {
     caller_locals_stack: Vec<HashMap<String, String>>,
     held_returns: HashMap<String, HashMap<String, Cell>>,
     depth: usize,
-    loading_ado: bool,
+    loading_ado: Option<String>,
     /// A progress-dots line (`_dots`) is open and must be terminated before other output.
     dots_open: bool,
     /// Programs defined with uppercase letters (e.g. `Display`): Stata command names are
@@ -280,6 +297,8 @@ impl Interpreter {
             r_matrices: HashMap::new(),
             e_matrices: HashMap::new(),
             programs: HashMap::new(),
+            ado_subroutines: HashMap::new(),
+            active_ado_ns: Vec::new(),
             staged_return: None,
             staged_r_matrices: None,
             staged_ereturn: None,
@@ -292,17 +311,21 @@ impl Interpreter {
             b_coefs: None,
             se_coefs: None,
             last_regression: None,
+            e_sample: None,
             last_factor: None,
             svy_design: None,
             last_graph_svg: None,
             stored_estimates: HashMap::new(),
             held_estimates: HashMap::new(),
+            stored_eclass: HashMap::new(),
+            held_eclass: HashMap::new(),
             postfiles: HashMap::new(),
             panel_var: None,
             time_var: None,
             default_type: VariableType::Float,
             temp_counter: 0,
             temp_files: Vec::new(),
+            program_tempvars: Vec::new(),
             last_rc: 0,
             level: 95.0,
             default_level: 95.0,
@@ -311,7 +334,7 @@ impl Interpreter {
             caller_locals_stack: Vec::new(),
             held_returns: HashMap::new(),
             depth: 0,
-            loading_ado: false,
+            loading_ado: None,
             dots_open: false,
             mixed_case_programs: std::collections::HashSet::new(),
             active_groups: None,
@@ -462,18 +485,28 @@ impl Interpreter {
                     if key != *name {
                         self.mixed_case_programs.insert(name.clone());
                     }
-                    if self.programs.contains_key(&key) && !self.loading_ado {
+                    if self.programs.contains_key(&key) && self.loading_ado.is_none() {
                         return Err(format!("program '{name}' already defined"));
                     }
-                    self.programs.insert(
-                        key,
-                        UserProgram {
-                            rclass: *rclass,
-                            eclass: *eclass,
-                            sclass: *sclass,
-                            body: body.clone(),
-                        },
-                    );
+                    let prog = UserProgram {
+                        rclass: *rclass,
+                        eclass: *eclass,
+                        sclass: *sclass,
+                        body: body.clone(),
+                        ado_namespace: self.loading_ado.clone(),
+                    };
+                    if let Some(ref ado_ns) = self.loading_ado {
+                        if key == *ado_ns {
+                            self.programs.insert(key, prog);
+                        } else {
+                            self.ado_subroutines
+                                .entry(ado_ns.clone())
+                                .or_default()
+                                .insert(key, prog);
+                        }
+                    } else {
+                        self.programs.insert(key, prog);
+                    }
                 }
                 Stmt::Input { header, data_lines } => {
                     self.exec_input(header, data_lines)?;
@@ -764,7 +797,7 @@ impl Interpreter {
         let command = command.to_ascii_lowercase();
         let rest = rest.trim_start();
         if self.mixed_case_programs.contains(&raw_command) {
-            if let Some(prog) = self.programs.get(&command).cloned() {
+            if let Some(prog) = self.lookup_user_program(&command) {
                 return self.call_user_program(&prog, rest, quiet);
             }
         }
@@ -909,11 +942,13 @@ impl Interpreter {
             }
             "discard" => {
                 self.programs.clear();
+                self.ado_subroutines.clear();
                 self.mixed_case_programs.clear();
                 self.r_results.clear();
                 self.r_matrices.clear();
                 self.e_results.clear();
                 self.e_matrices.clear();
+                self.e_sample = None;
                 self.s_results.clear();
                 self.last_regression = None;
                 Ok(Flow::Normal)
@@ -995,7 +1030,7 @@ impl Interpreter {
                 let raw = strip_quotes(rest.trim());
                 let target = self.resolve_path(raw)?;
                 if target.is_dir() {
-                    self.cwd = target;
+                    self.cwd = std::fs::canonicalize(&target).unwrap_or(target);
                     Ok(Flow::Normal)
                 } else {
                     Err(format!("directory not found: {}", target.display()))
@@ -1319,6 +1354,10 @@ impl Interpreter {
             }
             "frame" | "frames" => {
                 self.exec_frame(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mkf" => {
+                self.exec_frame(&format!("create {rest}"), quiet)?;
                 Ok(Flow::Normal)
             }
             "cwf" => {
@@ -1719,6 +1758,14 @@ impl Interpreter {
                 self.exec_ttest(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "ttesti" => {
+                self.exec_ttesti(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mean" => {
+                self.exec_mean(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "loneway" => {
                 self.exec_loneway(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -2007,7 +2054,18 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "tempvar" | "tempname" => {
+            "tempvar" => {
+                for name in split_names(rest) {
+                    self.temp_counter += 1;
+                    let generated = format!("__00{:04}", self.temp_counter);
+                    if let Some(frame) = self.program_tempvars.last_mut() {
+                        frame.push(generated.clone());
+                    }
+                    self.locals.insert(name, generated);
+                }
+                Ok(Flow::Normal)
+            }
+            "tempname" => {
                 for name in split_names(rest) {
                     self.temp_counter += 1;
                     self.locals
@@ -2226,7 +2284,7 @@ impl Interpreter {
                     eff_cmd = command.clone();
                     rest
                 };
-                if let Some(prog) = self.programs.get(&eff_cmd).cloned() {
+                if let Some(prog) = self.lookup_user_program(&eff_cmd) {
                     self.call_user_program(&prog, eff_rest, quiet)
                 } else if self.try_load_ado(&eff_cmd)? {
                     let prog = self.programs.get(&eff_cmd).cloned().ok_or_else(|| {
@@ -2261,12 +2319,20 @@ impl Interpreter {
         let Some(ado_path) = found else {
             return Ok(false);
         };
-        let saved_loading_ado = self.loading_ado;
-        self.loading_ado = true;
+        let saved_loading_ado = self.loading_ado.replace(command.to_string());
         let run_res = self.run_nested(&ado_path, true, false);
         self.loading_ado = saved_loading_ado;
         run_res?;
         Ok(self.programs.contains_key(command))
+    }
+
+    fn lookup_user_program(&self, name: &str) -> Option<UserProgram> {
+        if let Some(Some(ns)) = self.active_ado_ns.last() {
+            if let Some(prog) = self.ado_subroutines.get(ns).and_then(|m| m.get(name)) {
+                return Some(prog.clone());
+            }
+        }
+        self.programs.get(name).cloned()
     }
 
     fn run_nested(&mut self, path: &Path, quiet: bool, share_locals: bool) -> Result<(), String> {
@@ -2306,6 +2372,12 @@ impl Interpreter {
         result
     }
 
+    pub(super) fn store_fitted_regression(&mut self, fitted: FittedRegression) {
+        self.e_matrices.clear();
+        self.e_sample = None;
+        self.last_regression = Some(fitted);
+    }
+
     fn scalar_env(&self) -> EvalEnv<'_> {
         let mut env = EvalEnv::scalar(&self.options.username, &self.cwd);
         env.dataset = self.dataset.as_ref();
@@ -2313,7 +2385,9 @@ impl Interpreter {
             .with_r_results(&self.r_results)
             .with_e_results(
                 &self.e_results,
-                self.last_regression.as_ref().map(|r| r.sample_mask.as_slice()),
+                self.e_sample
+                    .as_deref()
+                    .or_else(|| self.last_regression.as_ref().map(|r| r.sample_mask.as_slice())),
             )
             .with_s_results(&self.s_results)
             .with_scalars(&self.scalars)
@@ -2333,6 +2407,7 @@ impl Interpreter {
             .get("0")
             .map(|a| a.trim().is_empty() || a.trim_start().starts_with(','))
             .unwrap_or(true);
+        env.in_by = self.active_by_rows.is_some() || self.active_groups.is_some();
         env
     }
 
@@ -2403,7 +2478,9 @@ impl Interpreter {
             .with_r_results(&self.r_results)
             .with_e_results(
                 &self.e_results,
-                self.last_regression.as_ref().map(|r| r.sample_mask.as_slice()),
+                self.e_sample
+                    .as_deref()
+                    .or_else(|| self.last_regression.as_ref().map(|r| r.sample_mask.as_slice())),
             )
             .with_s_results(&self.s_results)
             .with_scalars(&self.scalars)
@@ -2418,6 +2495,12 @@ impl Interpreter {
         env.last_regression = self.last_regression.as_ref();
         env.panel_var = self.panel_var.as_deref();
         env.time_var = self.time_var.as_deref();
+        env.replay = self
+            .locals
+            .get("0")
+            .map(|a| a.trim().is_empty() || a.trim_start().starts_with(','))
+            .unwrap_or(true);
+        env.in_by = self.active_by_rows.is_some() || self.active_groups.is_some();
         env
     }
 

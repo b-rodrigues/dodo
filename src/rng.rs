@@ -59,6 +59,46 @@ impl Mt64 {
         x ^= x >> 43;
         x
     }
+
+    /// Serialize full MT19937-64 state for `rseed()` / `c(rngstate)`.
+    pub fn to_state_string(&self) -> String {
+        let mut s = format!("XMT64:{}:", self.idx);
+        for word in &self.mt {
+            use std::fmt::Write;
+            let _ = write!(&mut s, "{word:016x}");
+        }
+        s
+    }
+
+    /// Restore full MT19937-64 state from a state string or integer seed.
+    pub fn set_from_str(&mut self, raw: &str) -> Result<(), String> {
+        let trimmed = raw.trim();
+        if let Some(rest) = trimmed.strip_prefix("XMT64:") {
+            if let Some((idx_str, hex)) = rest.split_once(':') {
+                if let Ok(idx) = idx_str.parse::<usize>() {
+                    if idx <= NN && hex.len() == NN * 16 {
+                        let mut mt = [0u64; NN];
+                        for (i, slot) in mt.iter_mut().enumerate() {
+                            let chunk = &hex[i * 16..(i + 1) * 16];
+                            *slot = u64::from_str_radix(chunk, 16)
+                                .map_err(|_| "invalid rng state string".to_string())?;
+                        }
+                        self.mt = mt;
+                        self.idx = idx;
+                        return Ok(());
+                    }
+                }
+            }
+            return Err("invalid rng state string".to_string());
+        }
+        let seed: u64 = trimmed
+            .parse::<i64>()
+            .map(|v| v as u64)
+            .or_else(|_| trimmed.parse::<u64>())
+            .map_err(|_| format!("invalid seed '{trimmed}'"))?;
+        self.reseed(seed);
+        Ok(())
+    }
 }
 
 impl Default for Mt64 {
@@ -109,5 +149,19 @@ mod tests {
             assert_eq!(x, y);
             assert!((0.0..1.0).contains(&x));
         }
+    }
+
+    #[test]
+    fn state_string_roundtrips_exactly() {
+        let mut r = Mt64::new(123456);
+        for _ in 0..400 {
+            let _ = r.next_u64();
+        }
+        let saved = r.to_state_string();
+        let expected: Vec<u64> = (0..10).map(|_| r.next_u64()).collect();
+        let mut restored = Mt64::new(1);
+        restored.set_from_str(&saved).unwrap();
+        let got: Vec<u64> = (0..10).map(|_| restored.next_u64()).collect();
+        assert_eq!(got, expected);
     }
 }

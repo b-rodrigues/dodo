@@ -1619,3 +1619,238 @@ end
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn unlocked_corpus_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo-unlocked-parity-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    // Two ado files both defining a private subroutine `_helper` (must not collide).
+    fs::write(
+        dir.join("ado_alpha.ado"),
+        r#"program define ado_alpha, rclass
+    _helper
+    return scalar v = r(v)
+end
+program define _helper, rclass
+    return scalar v = 111
+end
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("ado_beta.ado"),
+        r#"program define ado_beta, rclass
+    _helper
+    return scalar v = r(v)
+end
+program define _helper, rclass
+    return scalar v = 222
+end
+"#,
+    )
+    .unwrap();
+
+    let ster_path = dir.join("saved.ster");
+    let cat_path = dir.join("sample.txt");
+    fs::write(&cat_path, "alpha\nbeta\n").unwrap();
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(&format!(
+            r#"
+clear
+set obs 10
+gen x = _n
+gen y = 2 * x + mod(_n, 3)
+gen g = cond(_n <= 5, 0, 1)
+gen w = _n
+gen cid = ceil(_n / 2)
+
+* 1. Program-scoped tempvar / marksample auto-drop
+program define mk_temp_and_exit
+    syntax [if] [in]
+    marksample touse
+    tempvar extra
+    gen `extra' = 99
+    assert c(k) == 7
+end
+mk_temp_and_exit
+assert c(k) == 5
+
+* 2. Ado-file-private subroutines
+adopath ++ "{ado_dir}"
+ado_alpha
+assert r(v) == 111
+ado_beta
+assert r(v) == 222
+ado_alpha
+assert r(v) == 111
+
+* 3. Empty weight clause []
+quietly regress y x []
+assert e(N) == 10
+
+* 4. Matrix equation slices
+matrix M = (1, 2, 3, 4)
+matrix colnames M = eq1:a eq1:b eq2:c eq2:d
+matrix S1 = M[1, "eq1:"]
+assert colsof(S1) == 2 & S1[1,1] == 1 & S1[1,2] == 2
+matrix S2 = M[1, "eq2:"]
+assert colsof(S2) == 2 & S2[1,1] == 3 & S2[1,2] == 4
+
+* 5. replay() and _by() with non-empty dataset
+program define chk_env, rclass
+    return scalar is_rep = replay()
+    return scalar is_by = _by()
+end
+chk_env
+assert r(is_rep) == 1 & r(is_by) == 0
+chk_env 123
+assert r(is_rep) == 0 & r(is_by) == 0
+bysort g: gen byte in_by_flag = _by()
+assert in_by_flag[1] == 1 & in_by_flag[10] == 1
+drop in_by_flag
+
+* 6. ereturn local = expr, ereturn post esample(), ereturn repost, estimates save/use,
+*    and clearing stale e_matrices on subsequent regress
+program define my_est, eclass
+    matrix b = (10, 20)
+    matrix colnames b = a b
+    matrix V = (1, 0 \ 0, 4)
+    matrix colnames V = a b
+    matrix rownames V = a b
+    tempvar es
+    gen byte `es' = _n <= 6
+    ereturn post b V, esample(`es')
+    ereturn local cmd = "my_est"
+    ereturn local tag = "val_" + string(2 + 3)
+    ereturn scalar N = 6
+end
+my_est
+assert e(cmd) == "my_est" & e(tag) == "val_5"
+count if e(sample)
+assert r(N) == 6
+estimates store m1
+estimates save "{ster}", replace
+matrix b2 = (30, 40)
+matrix colnames b2 = a b
+ereturn repost b = b2
+matrix bc = e(b)
+assert bc[1,1] == 30 & bc[1,2] == 40
+estimates save "{ster}", append
+ereturn clear
+capture confirm matrix e(b)
+assert _rc != 0
+estimates restore m1
+matrix br = e(b)
+assert br[1,1] == 10 & br[1,2] == 20
+estimates use "{ster}", number(2)
+matrix bu = e(b)
+assert bu[1,1] == 30 & bu[1,2] == 40
+* Subsequent built-in regress must overwrite e(b)/e(sample) cleanly
+quietly regress y x
+matrix breg = e(b)
+assert colsof(breg) == 2 & abs(breg[1,1] - _b[x]) < 1e-12
+count if e(sample)
+assert r(N) == 10
+
+* 7. [R] mean (unweighted, over(), fweight, vce(cluster)) and ttesti
+quietly mean x y
+assert e(N) == 10 & e(df_r) == 9
+matrix mb = e(b)
+assert abs(mb[1,1] - 5.5) < 1e-12
+quietly mean x y, over(g)
+assert e(N_over) == 2
+matrix mb_o = e(b)
+assert colsof(mb_o) == 4 & abs(mb_o[1,1] - 3) < 1e-12 & abs(mb_o[1,2] - 8) < 1e-12
+quietly mean x, vce(cluster cid)
+assert e(N_clust) == 5 & e(df_r) == 4
+quietly ttesti 10 5.5 2.0 5.0
+assert abs(r(t) - (5.5 - 5.0) / (2.0 / sqrt(10))) < 1e-10
+quietly ttesti 10 5.0 1.0 12 6.0 1.5, unequal
+assert r(t) < 0 & r(df_t) > 10 & r(df_t) < 20
+
+* 8. mkf and svmat e(...)
+mkf extra_frame
+frame extra_frame: assert c(N) == 0
+frame drop extra_frame
+quietly regress y x
+svmat double e(b), names(bcol)
+assert abs(bcol1[1] - _b[x]) < 1e-12
+
+* 9. Mata parity: re-entrant stata(), rc preservation, ClassName(n), asarray_*,
+*    blockdiag, editvalue, cat, rseed, runiformint, c(), mata drop fn(),
+*    range-safe Jacobi SVD & scaled qrd/norm
+mata:
+    real scalar my_fn(real scalar a) return(a + 1)
+    assert(my_fn(4) == 5)
+    assert(_stata("mata: my_fn(1, 2)") == 3001)
+    assert(_stata("capture mata: my_fn(1, 2)") == 0)
+    assert(c("rc") == 3001)
+
+    class Box {{
+        real scalar v
+    }}
+    boxes = Box(3)
+    assert(rows(boxes) == 1 & cols(boxes) == 3)
+    boxes[1, 2].v = 77
+    assert(boxes[1, 2].v == 77)
+
+    A = asarray_create("string", 1)
+    asarray(A, "k1", 10)
+    asarray(A, "k2", 20)
+    loc = asarray_first(A)
+    tot = 0
+    while (loc != NULL) {{
+        tot = tot + asarray_contents(A, loc)
+        loc = asarray_next(A, loc)
+    }}
+    assert(tot == 30)
+    assert(eltype(A) == "struct")
+    assert(isrealvalues((1, 2, 3)))
+    assert(!isrealvalues(("a", "b")))
+
+    BD = blockdiag((1, 2 \ 3, 4), (5))
+    assert(rows(BD) == 3 & cols(BD) == 3 & BD[3,3] == 5 & BD[1,3] == 0)
+    EV = editvalue((1, 2, 1), 1, 9)
+    assert(EV == (9, 2, 9))
+    lines = cat("{cat_file}")
+    assert(rows(lines) == 2 & lines[1] == "alpha" & lines[2] == "beta")
+    assert(strlen(c("tmpdir")) > 0)
+
+    s0 = rseed()
+    r1 = runiformint(1, 5, 1, 100)
+    rseed(s0)
+    r2 = runiformint(1, 5, 1, 100)
+    assert(r1 == r2)
+    assert(all(r1 :>= 1) & all(r1 :<= 100))
+
+    // Range-safe SVD & QR on tiny (1e-170) and huge (1e155) matrices
+    T = 1e-170 * (3, 1 \ 1, 3)
+    svd(T, Ut, st, Vtt)
+    assert(mreldif(st, 1e-170 * (4 \ 2)) < 1e-12)
+    H = 1e155 * (3, 1 \ 1, 3)
+    fullsvd(H, Uh, sh, Vth)
+    assert(mreldif(sh, 1e155 * (4 \ 2)) < 1e-12)
+    qrd(T, Qt, Rt)
+    assert(mreldif(Qt * Rt, T) < 1e-12)
+    assert(abs(norm(1e-170 * (3, 4)) - 5e-170) < 1e-182)
+end
+mata drop my_fn()
+capture mata: my_fn(1)
+assert _rc == 3499
+"#,
+            ado_dir = dir.display(),
+            ster = ster_path.display(),
+            cat_file = cat_path.display()
+        ))
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+

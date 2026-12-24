@@ -42,6 +42,8 @@ pub struct EvalEnv<'a> {
     /// `replay()` inside an ado program: true when the program was called with no
     /// arguments or only options (`'0'` is empty or starts with a comma).
     pub replay: bool,
+    /// `_by()` inside a `byable` program: true when invoked under a `by:` prefix.
+    pub in_by: bool,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -73,6 +75,7 @@ impl<'a> EvalEnv<'a> {
             panel_var: None,
             time_var: None,
             replay: false,
+            in_by: false,
         }
     }
 
@@ -104,6 +107,7 @@ impl<'a> EvalEnv<'a> {
             panel_var: None,
             time_var: None,
             replay: false,
+            in_by: false,
         }
     }
 
@@ -143,6 +147,7 @@ impl<'a> EvalEnv<'a> {
             panel_var: None,
             time_var: None,
             replay: false,
+            in_by: false,
         }
     }
 
@@ -1958,6 +1963,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             Ok(Cell::String(re.replace_all(s, rep).into_owned()))
         }
         "replay" => Ok(Cell::Number(if env.replay { 1.0 } else { 0.0 })),
+        "_by" => Ok(Cell::Number(if env.in_by { 1.0 } else { 0.0 })),
         "runiform" | "uniform" => {
             let u = next_uniform(env.rng_state);
             if values.is_empty() {

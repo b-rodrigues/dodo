@@ -113,7 +113,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -155,7 +155,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -198,7 +198,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -244,7 +244,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -312,7 +312,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -372,7 +372,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -463,7 +463,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -535,7 +535,7 @@ impl Interpreter {
             );
             print_coef_table(&fitted, &fitted.depvar_name, None, None, self.level);
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -627,7 +627,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -737,7 +737,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -821,7 +821,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -896,7 +896,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -970,7 +970,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -1054,7 +1054,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -1170,7 +1170,7 @@ impl Interpreter {
             );
             print_coef_table(&fitted, &fitted.depvar_name, None, None, self.level);
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -1249,7 +1249,7 @@ impl Interpreter {
             );
             print_coef_table(&fitted, &fitted.depvar_name, None, None, self.level);
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -1349,7 +1349,7 @@ impl Interpreter {
                 println!("{name:>14} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
             }
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -1417,7 +1417,7 @@ impl Interpreter {
             );
             print_coef_table(&fitted, &fitted.depvar_name, None, None, self.level);
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -1529,7 +1529,7 @@ impl Interpreter {
                         self.level,
                     );
                 }
-                self.last_regression = Some(fitted);
+                self.store_fitted_regression(fitted);
                 Ok(())
             }
             (f, l) => Err(format!("glm family({f}) link({l}) is not implemented")),
@@ -1605,7 +1605,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -1698,7 +1698,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -1799,7 +1799,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -1872,7 +1872,7 @@ impl Interpreter {
                 println!("{name:>14} | {:>11.6} {:>10.6}", fitted.coefs[idx], fitted.ses[idx]);
             }
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -2022,7 +2022,6 @@ impl Interpreter {
         };
 
         self.e_results = fitted.to_e_results();
-        self.e_matrices.insert("Sigma".to_string(), sigma_mat);
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
         self.r_matrices
@@ -2037,7 +2036,8 @@ impl Interpreter {
                 println!("Breusch-Pagan test of independence: chi2({df_bp}) = {chi2_bp:.3}, Pr = {p_bp:.4}");
             }
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
+        self.e_matrices.insert("Sigma".to_string(), sigma_mat);
         Ok(())
     }
 
@@ -2144,7 +2144,7 @@ impl Interpreter {
                 self.level,
             );
         }
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -2225,7 +2225,7 @@ impl Interpreter {
             .insert("cmd".to_string(), Cell::String("melogit".to_string()));
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -2324,7 +2324,7 @@ impl Interpreter {
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 
@@ -2401,7 +2401,7 @@ impl Interpreter {
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 }

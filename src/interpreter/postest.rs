@@ -1680,42 +1680,53 @@ impl Interpreter {
                 if name.is_empty() {
                     return Err("estimates store requires a name".to_string());
                 }
-                let reg = self
-                    .last_regression
-                    .clone()
-                    .ok_or_else(|| "last estimates not found".to_string())?;
-                // Store _est_<name> byte indicator variable in dataset (matching Stata's estimates store).
-                if let Some(ds) = self.dataset.as_mut() {
-                    let est_var = format!("_est_{name}");
-                    let cells: Vec<Cell> = (0..ds.row_count())
-                        .map(|r| {
-                            let v = if reg.sample_mask.get(r).copied().unwrap_or(false) {
-                                1.0
-                            } else {
-                                0.0
-                            };
-                            Cell::Number(v)
-                        })
-                        .collect();
-                    if let Some(col) = ds.variable_index(&est_var) {
-                        for (r, cell) in cells.into_iter().enumerate() {
-                            ds.rows[r][col] = cell;
-                        }
-                    } else {
-                        ds.add_variable(est_var, VariableType::Byte, cells)?;
-                    }
+                let has_any = self.last_regression.is_some()
+                    || !self.e_results.is_empty()
+                    || !self.e_matrices.is_empty();
+                if !has_any {
+                    return Err(rc_err(301, "last estimates not found"));
                 }
-                self.stored_estimates.insert(name.to_string(), reg);
+                let snap = self.snapshot_eclass();
+                if let Some(reg) = &snap.regression {
+                    // Store _est_<name> byte indicator variable in dataset (matching Stata's estimates store).
+                    if let Some(ds) = self.dataset.as_mut() {
+                        let est_var = format!("_est_{name}");
+                        let cells: Vec<Cell> = (0..ds.row_count())
+                            .map(|r| {
+                                let v = if reg.sample_mask.get(r).copied().unwrap_or(false) {
+                                    1.0
+                                } else {
+                                    0.0
+                                };
+                                Cell::Number(v)
+                            })
+                            .collect();
+                        if let Some(col) = ds.variable_index(&est_var) {
+                            for (r, cell) in cells.into_iter().enumerate() {
+                                ds.rows[r][col] = cell;
+                            }
+                        } else {
+                            ds.add_variable(est_var, VariableType::Byte, cells)?;
+                        }
+                    }
+                    self.stored_estimates.insert(name.to_string(), reg.clone());
+                }
+                self.stored_eclass.insert(name.to_string(), snap);
                 Ok(())
             }
             "restore" | "res" => {
                 let name = after.trim();
+                if let Some(snap) = self.stored_eclass.get(name).cloned() {
+                    self.restore_eclass(snap);
+                    return Ok(());
+                }
                 let reg = self
                     .stored_estimates
                     .get(name)
                     .cloned()
-                    .ok_or_else(|| format!("estimation result '{name}' not found"))?;
+                    .ok_or_else(|| rc_err(111, format!("estimation result '{name}' not found")))?;
                 self.e_results = reg.to_e_results();
+                self.e_matrices.clear();
                 self.b_coefs = Some(reg.coef_map());
                 self.se_coefs = Some(reg.se_map());
                 self.last_regression = Some(reg);
@@ -1726,6 +1737,7 @@ impl Interpreter {
                 if target == "_all" {
                     let keys: Vec<String> = self.stored_estimates.keys().cloned().collect();
                     self.stored_estimates.clear();
+                    self.stored_eclass.clear();
                     if let Some(ds) = self.dataset.as_mut() {
                         for k in keys {
                             let _ = ds.drop_variable(&format!("_est_{k}"));
@@ -1734,6 +1746,7 @@ impl Interpreter {
                 } else {
                     for name in split_names(target) {
                         self.stored_estimates.remove(&name);
+                        self.stored_eclass.remove(&name);
                         if let Some(ds) = self.dataset.as_mut() {
                             let _ = ds.drop_variable(&format!("_est_{name}"));
                         }
@@ -1743,8 +1756,10 @@ impl Interpreter {
             }
             "clear" => {
                 self.stored_estimates.clear();
+                self.stored_eclass.clear();
                 self.last_regression = None;
                 self.e_results.clear();
+                self.e_matrices.clear();
                 self.b_coefs = None;
                 self.se_coefs = None;
                 Ok(())
@@ -1798,24 +1813,82 @@ impl Interpreter {
                 Ok(())
             }
             "save" => {
-                let (main, _options) = split_comma(after.trim());
+                let (main, options) = split_comma(after.trim());
                 let raw = strip_quotes(main.trim());
-                if !raw.is_empty() {
-                    let path = self.resolve_path(raw)?;
-                    if let Some(reg) = &self.last_regression {
-                        let summary = format!(
-                            "cmd={}\ndepvar={}\nN={}\n",
-                            reg.to_e_results()
-                                .get("cmd")
-                                .map(format_cell_for_display)
-                                .unwrap_or_default(),
-                            reg.depvar_name,
-                            reg.n_obs
-                        );
-                        fs::write(&path, summary)
-                            .map_err(|err| format!("{}: {err}", path.display()))?;
+                if raw.is_empty() {
+                    return Err(rc_err(198, "estimates save requires a filename"));
+                }
+                let opts = split_option_tokens(options);
+                let replace = opts.iter().any(|o| o.eq_ignore_ascii_case("replace"));
+                let append = opts.iter().any(|o| o.eq_ignore_ascii_case("append"));
+                let mut path = self.resolve_path(raw)?;
+                if path.extension().is_none() {
+                    path.set_extension("ster");
+                }
+                let has_any = self.last_regression.is_some()
+                    || !self.e_results.is_empty()
+                    || !self.e_matrices.is_empty();
+                if !has_any {
+                    return Err(rc_err(301, "last estimates not found"));
+                }
+                let entry = SterEntry::from_snapshot(&self.snapshot_eclass());
+                let mut file = if append && path.exists() {
+                    let txt = fs::read_to_string(&path)
+                        .map_err(|err| rc_err(601, format!("{}: {err}", path.display())))?;
+                    toml::from_str::<SterFile>(&txt)
+                        .unwrap_or_else(|_| SterFile { entries: Vec::new() })
+                } else {
+                    if path.exists() && !replace && !append {
+                        return Err(rc_err(
+                            602,
+                            format!("file {} already exists", path.display()),
+                        ));
+                    }
+                    SterFile { entries: Vec::new() }
+                };
+                file.entries.push(entry);
+                let encoded = toml::to_string(&file)
+                    .map_err(|err| format!("estimates save: serialization error: {err}"))?;
+                fs::write(&path, encoded)
+                    .map_err(|err| format!("{}: {err}", path.display()))?;
+                Ok(())
+            }
+            "use" => {
+                let (main, options) = split_comma(after.trim());
+                let raw = strip_quotes(main.trim());
+                if raw.is_empty() {
+                    return Err(rc_err(198, "estimates use requires a filename"));
+                }
+                let mut number: usize = 1;
+                for opt in split_option_tokens(options) {
+                    if let Some(inner) = parse_paren_option(&opt, &["number", "num", "n"]) {
+                        let env = self.scalar_env();
+                        let val = evaluate(inner.trim(), &env)?
+                            .as_number()
+                            .ok_or_else(|| rc_err(198, format!("invalid number({inner})")))?;
+                        if val < 1.0 {
+                            return Err(rc_err(198, format!("invalid number({inner})")));
+                        }
+                        number = val.trunc() as usize;
                     }
                 }
+                let mut path = self.resolve_path(raw)?;
+                if path.extension().is_none() {
+                    path.set_extension("ster");
+                }
+                let txt = fs::read_to_string(&path)
+                    .map_err(|err| rc_err(601, format!("file {} not found: {err}", path.display())))?;
+                let file: SterFile = toml::from_str(&txt)
+                    .map_err(|err| rc_err(610, format!("invalid .ster file: {err}")))?;
+                let entry = file
+                    .entries
+                    .get(number - 1)
+                    .ok_or_else(|| rc_err(111, format!("estimation set {number} not found in {}", path.display())))?;
+                let snap = entry.to_snapshot();
+                // Per Stata [R] estimates use: e(sample) is cleared when restoring from disk.
+                self.restore_eclass(snap);
+                self.last_regression = None;
+                self.e_sample = None;
                 Ok(())
             }
             "hold" => {
@@ -1827,20 +1900,29 @@ impl Interpreter {
                 let as_stored = opts
                     .iter()
                     .any(|o| o.eq_ignore_ascii_case("estimates") || o.eq_ignore_ascii_case("est"));
-                if self.last_regression.is_none() && !nullok {
-                    return Err("last estimates not found".to_string());
+                let has_any = self.last_regression.is_some()
+                    || !self.e_results.is_empty()
+                    || !self.e_matrices.is_empty();
+                if !has_any && !nullok {
+                    return Err(rc_err(301, "last estimates not found"));
                 }
+                let snap = if has_any { Some(self.snapshot_eclass()) } else { None };
                 let saved = self.last_regression.clone();
                 if as_stored {
                     if let Some(reg) = saved {
                         self.stored_estimates.insert(name.to_string(), reg);
                     }
+                    if let Some(s) = snap {
+                        self.stored_eclass.insert(name.to_string(), s);
+                    }
                 } else {
                     self.held_estimates.insert(name.to_string(), saved);
+                    self.held_eclass.insert(name.to_string(), snap);
                 }
                 if !copy {
                     self.last_regression = None;
                     self.e_results.clear();
+                    self.e_matrices.clear();
                     self.b_coefs = None;
                     self.se_coefs = None;
                 }
@@ -1852,6 +1934,24 @@ impl Interpreter {
                 let copy = split_option_tokens(options)
                     .iter()
                     .any(|o| o.eq_ignore_ascii_case("copy"));
+                if let Some(snap_opt) = self.held_eclass.remove(name) {
+                    if copy {
+                        self.held_eclass.insert(name.to_string(), snap_opt.clone());
+                    }
+                    if !copy {
+                        self.held_estimates.remove(name);
+                    }
+                    if let Some(snap) = snap_opt {
+                        self.restore_eclass(snap);
+                    } else {
+                        self.last_regression = None;
+                        self.e_results.clear();
+                        self.e_matrices.clear();
+                        self.b_coefs = None;
+                        self.se_coefs = None;
+                    }
+                    return Ok(());
+                }
                 let saved = if let Some(v) = self.held_estimates.remove(name) {
                     if copy {
                         self.held_estimates.insert(name.to_string(), v.clone());
@@ -1863,16 +1963,18 @@ impl Interpreter {
                     }
                     Some(reg)
                 } else {
-                    return Err(format!("held estimation '{name}' not found"));
+                    return Err(rc_err(111, format!("held estimation '{name}' not found")));
                 };
                 if let Some(reg) = saved {
                     self.e_results = reg.to_e_results();
+                    self.e_matrices.clear();
                     self.b_coefs = Some(reg.coef_map());
                     self.se_coefs = Some(reg.se_map());
                     self.last_regression = Some(reg);
                 } else {
                     self.last_regression = None;
                     self.e_results.clear();
+                    self.e_matrices.clear();
                     self.b_coefs = None;
                     self.se_coefs = None;
                 }
@@ -1921,5 +2023,134 @@ impl Interpreter {
         self.r_results
             .insert("names".to_string(), Cell::String(expanded.join(" ")));
         Ok(())
+    }
+
+    fn snapshot_eclass(&self) -> StoredEclass {
+        StoredEclass {
+            e_results: self.e_results.clone(),
+            e_matrices: self.e_matrices.clone(),
+            b_coefs: self.b_coefs.clone(),
+            se_coefs: self.se_coefs.clone(),
+            regression: self.last_regression.clone(),
+            e_sample: self.e_sample.clone(),
+        }
+    }
+
+    fn restore_eclass(&mut self, snap: StoredEclass) {
+        self.e_results = snap.e_results;
+        self.e_matrices = snap.e_matrices;
+        self.b_coefs = snap.b_coefs;
+        self.se_coefs = snap.se_coefs;
+        self.last_regression = snap.regression;
+        self.e_sample = snap.e_sample;
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SterFile {
+    entries: Vec<SterEntry>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SterEntry {
+    scalars: Vec<(String, String)>,
+    strings: Vec<(String, String)>,
+    matrices: Vec<SterMatrix>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SterMatrix {
+    name: String,
+    rows: usize,
+    cols: usize,
+    data_hex: Vec<String>,
+    row_names: Vec<String>,
+    row_eqs: Vec<String>,
+    col_names: Vec<String>,
+    col_eqs: Vec<String>,
+}
+
+impl SterEntry {
+    fn from_snapshot(snap: &StoredEclass) -> Self {
+        let mut scalars = Vec::new();
+        let mut strings = Vec::new();
+        for (k, v) in &snap.e_results {
+            match v {
+                Cell::Number(x) => scalars.push((k.clone(), format!("{:016x}", x.to_bits()))),
+                Cell::Missing | Cell::ExtendedMissing(_) => {
+                    scalars.push((k.clone(), "missing".to_string()));
+                }
+                Cell::String(s) => strings.push((k.clone(), s.clone())),
+            }
+        }
+        let mut matrices = Vec::new();
+        for (name, m) in &snap.e_matrices {
+            let data_hex = m
+                .data
+                .iter()
+                .map(|x| {
+                    if x.is_nan() {
+                        "missing".to_string()
+                    } else {
+                        format!("{:016x}", x.to_bits())
+                    }
+                })
+                .collect();
+            matrices.push(SterMatrix {
+                name: name.clone(),
+                rows: m.rows,
+                cols: m.cols,
+                data_hex,
+                row_names: m.row_names.clone(),
+                row_eqs: m.row_eqs.clone(),
+                col_names: m.col_names.clone(),
+                col_eqs: m.col_eqs.clone(),
+            });
+        }
+        Self { scalars, strings, matrices }
+    }
+
+    fn to_snapshot(&self) -> StoredEclass {
+        let mut e_results = HashMap::new();
+        for (k, v) in &self.scalars {
+            if v == "missing" {
+                e_results.insert(k.clone(), Cell::Missing);
+            } else if let Ok(bits) = u64::from_str_radix(v, 16) {
+                e_results.insert(k.clone(), Cell::Number(f64::from_bits(bits)));
+            }
+        }
+        for (k, v) in &self.strings {
+            e_results.insert(k.clone(), Cell::String(v.clone()));
+        }
+        let mut e_matrices = HashMap::new();
+        for sm in &self.matrices {
+            let data = sm
+                .data_hex
+                .iter()
+                .map(|h| {
+                    if h == "missing" {
+                        f64::NAN
+                    } else {
+                        u64::from_str_radix(h, 16)
+                            .map(f64::from_bits)
+                            .unwrap_or(f64::NAN)
+                    }
+                })
+                .collect();
+            let mut m = StataMatrix::new(sm.rows, sm.cols, data);
+            m.row_names = sm.row_names.clone();
+            m.row_eqs = sm.row_eqs.clone();
+            m.col_names = sm.col_names.clone();
+            m.col_eqs = sm.col_eqs.clone();
+            e_matrices.insert(sm.name.clone(), m);
+        }
+        StoredEclass {
+            e_results,
+            e_matrices,
+            b_coefs: None,
+            se_coefs: None,
+            regression: None,
+            e_sample: None,
+        }
     }
 }

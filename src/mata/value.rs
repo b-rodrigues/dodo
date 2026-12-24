@@ -190,6 +190,21 @@ pub fn assoc_key(v: &Value) -> Result<String, String> {
                 .collect();
             Ok(format!("r:{}x{}:{}", m.r, m.c, parts.join("|")))
         }
+        Value::Complex(m) => {
+            let parts: Vec<String> = m
+                .d
+                .iter()
+                .map(|&(re, im)| {
+                    let rx = if re == 0.0 { 0.0 } else { re };
+                    let ix = if im == 0.0 { 0.0 } else { im };
+                    format!("{:016x},{:016x}", rx.to_bits(), ix.to_bits())
+                })
+                .collect();
+            Ok(format!("c:{}x{}:{}", m.r, m.c, parts.join("|")))
+        }
+        Value::Ptr(None) => Ok("p:null".to_string()),
+        Value::Ptr(Some(r)) => Ok(format!("p:{:p}", Rc::as_ptr(r))),
+        Value::Func(n) => Ok(format!("f:{n}")),
         other => Err(crate::errors::rc_err(
             3250,
             format!("asarray(): unsupported key type {}", other.type_name()),
@@ -249,8 +264,9 @@ impl Value {
             Value::Real(_) => "real",
             Value::Complex(_) => "complex",
             Value::Str(_) => "string",
-            Value::Func(_) | Value::Ptr(_) | Value::PMat(_) => "pointer",
-            Value::Assoc(_) => "transmorphic",
+            Value::Func(_) | Value::Ptr(_) => "pointer",
+            Value::PMat(m) => m.d.first().map(Value::type_name).unwrap_or("pointer"),
+            Value::Assoc(_) => "struct",
             Value::Obj(_) => "class",
             Value::Opt(_) => "transmorphic",
             Value::Void => "void",

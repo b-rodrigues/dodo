@@ -223,20 +223,25 @@ pub fn qrd_decomp(a: &Mat) -> R<(Mat, Mat)> {
         q[i * m + i] = 1.0;
     }
     for k in 0..p {
-        let mut norm_sq = 0.0;
+        let mut scale = 0.0_f64;
         for i in k..m {
-            let x = r[i * n + k];
-            norm_sq += x * x;
+            let ax = r[i * n + k].abs();
+            if ax > scale {
+                scale = ax;
+            }
         }
-        let norm = norm_sq.sqrt();
-        if norm == 0.0 {
+        if scale == 0.0 {
             continue;
         }
-        let sign = if r[k * n + k] >= 0.0 { 1.0 } else { -1.0 };
         let mut v = vec![0.0; m - k];
+        let mut norm_sq = 0.0;
         for i in k..m {
-            v[i - k] = r[i * n + k];
+            let s = r[i * n + k] / scale;
+            v[i - k] = s;
+            norm_sq += s * s;
         }
+        let norm = norm_sq.sqrt();
+        let sign = if v[0] >= 0.0 { 1.0 } else { -1.0 };
         v[0] += sign * norm;
         let vnorm_sq: f64 = v.iter().map(|x| x * x).sum();
         if vnorm_sq == 0.0 {
@@ -406,6 +411,132 @@ fn complete_orthonormal_cols(mut cols: Vec<Vec<f64>>, dim: usize) -> Vec<Vec<f64
     basis
 }
 
+/// Range-safe One-Sided Jacobi SVD for `m >= n` without forming `A'A`.
+/// Preserves singular values down to `1e-300` and up to `1e+300` without squaring
+/// the condition number.
+fn jacobi_svd_tall(a: &Mat, full_u: bool) -> R<(Mat, Mat, Mat)> {
+    let (m, n) = (a.r, a.c);
+    let mut scale = 0.0_f64;
+    for &x in &a.d {
+        if is_miss(x) || !x.is_finite() {
+            return Err(rc_err(3351, "svd(): missing or non-finite value"));
+        }
+        let ax = x.abs();
+        if ax > scale {
+            scale = ax;
+        }
+    }
+    if scale == 0.0 {
+        let u_cols = if full_u { m } else { n };
+        let mut u_d = vec![0.0; m * u_cols];
+        for i in 0..m.min(u_cols) {
+            u_d[i * u_cols + i] = 1.0;
+        }
+        let mut vt_d = vec![0.0; n * n];
+        for i in 0..n {
+            vt_d[i * n + i] = 1.0;
+        }
+        return Ok((
+            Mat { r: m, c: u_cols, d: u_d },
+            Mat::col(vec![0.0; n]),
+            Mat { r: n, c: n, d: vt_d },
+        ));
+    }
+
+    // Store scaled columns of B = A / scale and V = I_n in column-major layout for fast rotations.
+    let mut b_cols: Vec<Vec<f64>> = (0..n)
+        .map(|j| (0..m).map(|i| a.at(i, j) / scale).collect())
+        .collect();
+    let mut v_cols: Vec<Vec<f64>> = (0..n)
+        .map(|j| {
+            let mut col = vec![0.0; n];
+            col[j] = 1.0;
+            col
+        })
+        .collect();
+
+    for _sweep in 0..60 {
+        let mut converged = true;
+        for p in 0..n {
+            for q in (p + 1)..n {
+                let mut alpha = 0.0_f64;
+                let mut beta = 0.0_f64;
+                let mut gamma = 0.0_f64;
+                for i in 0..m {
+                    let bp = b_cols[p][i];
+                    let bq = b_cols[q][i];
+                    alpha += bp * bp;
+                    beta += bq * bq;
+                    gamma += bp * bq;
+                }
+                if gamma.abs() <= 1e-15 * (alpha * beta).sqrt() {
+                    continue;
+                }
+                converged = false;
+                let zeta = (beta - alpha) / (2.0 * gamma);
+                let t = if zeta >= 0.0 {
+                    1.0 / (zeta + (1.0 + zeta * zeta).sqrt())
+                } else {
+                    -1.0 / (-zeta + (1.0 + zeta * zeta).sqrt())
+                };
+                let c = 1.0 / (1.0 + t * t).sqrt();
+                let s = c * t;
+                for i in 0..m {
+                    let bp = b_cols[p][i];
+                    let bq = b_cols[q][i];
+                    b_cols[p][i] = c * bp - s * bq;
+                    b_cols[q][i] = s * bp + c * bq;
+                }
+                for i in 0..n {
+                    let vp = v_cols[p][i];
+                    let vq = v_cols[q][i];
+                    v_cols[p][i] = c * vp - s * vq;
+                    v_cols[q][i] = s * vp + c * vq;
+                }
+            }
+        }
+        if converged {
+            break;
+        }
+    }
+
+    let mut norms: Vec<(usize, f64)> = (0..n)
+        .map(|j| {
+            let nrm = b_cols[j].iter().map(|&x| x * x).sum::<f64>().sqrt();
+            (j, nrm)
+        })
+        .collect();
+    norms.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+
+    let mut s_vals = Vec::with_capacity(n);
+    let mut valid_u: Vec<Vec<f64>> = Vec::with_capacity(n);
+    let mut vt_d = vec![0.0; n * n];
+    for (rank_idx, &(orig_j, nrm)) in norms.iter().enumerate() {
+        s_vals.push(scale * nrm);
+        for i in 0..n {
+            vt_d[rank_idx * n + i] = v_cols[orig_j][i];
+        }
+        if nrm > 0.0 {
+            let u_col: Vec<f64> = b_cols[orig_j].iter().map(|&x| x / nrm).collect();
+            valid_u.push(u_col);
+        }
+    }
+
+    let target_u_cols = if full_u { m } else { n };
+    let u_cols = complete_orthonormal_cols(valid_u, m);
+    let mut u_d = vec![0.0; m * target_u_cols];
+    for (j, col) in u_cols.iter().enumerate().take(target_u_cols) {
+        for i in 0..m {
+            u_d[i * target_u_cols + j] = col[i];
+        }
+    }
+    Ok((
+        Mat { r: m, c: target_u_cols, d: u_d },
+        Mat::col(s_vals),
+        Mat { r: n, c: n, d: vt_d },
+    ))
+}
+
 pub fn fullsvd_decomp(a: &Mat) -> R<(Mat, Mat, Mat)> {
     let (m, n) = (a.r, a.c);
     if m == 0 || n == 0 {
@@ -414,34 +545,10 @@ pub fn fullsvd_decomp(a: &Mat) -> R<(Mat, Mat, Mat)> {
         return Ok((u, Mat::col(vec![]), vt));
     }
     if m >= n {
-        let ata = cross_mats(a, false, None, a, false)?;
-        let (v_mat, evals) = symeigen_decomp(&ata)?;
-        let s: Vec<f64> = evals.d.iter().map(|&l| l.max(0.0).sqrt()).collect();
-        let mut valid_u_cols: Vec<Vec<f64>> = Vec::with_capacity(n);
-        for j in 0..n {
-            if s[j] > 1e-13 {
-                let mut col = vec![0.0; m];
-                for i in 0..m {
-                    let mut acc = 0.0;
-                    for k in 0..n {
-                        acc += a.at(i, k) * v_mat.at(k, j);
-                    }
-                    col[i] = acc / s[j];
-                }
-                valid_u_cols.push(col);
-            }
-        }
-        let u_cols = complete_orthonormal_cols(valid_u_cols, m);
-        let mut u_d = vec![0.0; m * m];
-        for (j, col) in u_cols.iter().enumerate().take(m) {
-            for i in 0..m {
-                u_d[i * m + j] = col[i];
-            }
-        }
-        Ok((Mat { r: m, c: m, d: u_d }, Mat::col(s), v_mat.t()))
+        jacobi_svd_tall(a, true)
     } else {
         let at = a.t();
-        let (v_full, s, ut_full) = fullsvd_decomp(&at)?;
+        let (v_full, s, ut_full) = jacobi_svd_tall(&at, true)?;
         Ok((ut_full.t(), s, v_full.t()))
     }
 }
@@ -452,25 +559,10 @@ pub fn svd_decomp(a: &Mat) -> R<(Mat, Mat, Mat)> {
         return Ok((Mat::empty(), Mat::col(vec![]), Mat::empty()));
     }
     if m >= n {
-        let ata = cross_mats(a, false, None, a, false)?;
-        let (v_mat, evals) = symeigen_decomp(&ata)?;
-        let s: Vec<f64> = evals.d.iter().map(|&l| l.max(0.0).sqrt()).collect();
-        let mut u = vec![0.0; m * n];
-        for j in 0..n {
-            if s[j] > 1e-14 {
-                for i in 0..m {
-                    let mut acc = 0.0;
-                    for k in 0..n {
-                        acc += a.at(i, k) * v_mat.at(k, j);
-                    }
-                    u[i * n + j] = acc / s[j];
-                }
-            }
-        }
-        Ok((Mat { r: m, c: n, d: u }, Mat::col(s), v_mat.t()))
+        jacobi_svd_tall(a, false)
     } else {
         let at = a.t();
-        let (vt_t, s, ut) = svd_decomp(&at)?;
+        let (vt_t, s, ut) = jacobi_svd_tall(&at, false)?;
         Ok((ut.t(), s, vt_t.t()))
     }
 }
@@ -896,7 +988,14 @@ impl Mata {
         if name.starts_with("moptimize") {
             return self.moptimize_dispatch(name, vals, h);
         }
-        if name.starts_with("st_") || name.starts_with("_st_") || name == "stata" || name == "_stata" || name == "findfile" {
+        if name.starts_with("st_")
+            || name.starts_with("_st_")
+            || name == "stata"
+            || name == "_stata"
+            || name == "findfile"
+            || name == "c"
+            || name == "rseed"
+        {
             return super::stata_if::call(self, name, vals, h);
         }
         let v = &vals;
@@ -1202,6 +1301,42 @@ impl Mata {
                     c: m.c,
                     d: m.d.iter().map(|&x| if is_miss(x) { to } else { x }).collect(),
                 }))
+            }
+            "editvalue" => {
+                nargs(name, v, 3, 3)?;
+                match &v[0] {
+                    Value::Real(m) => {
+                        let old = num(name, v, 1)?;
+                        let to = num(name, v, 2)?;
+                        let old_miss = is_miss(old);
+                        Ok(Value::Real(Mat {
+                            r: m.r,
+                            c: m.c,
+                            d: m
+                                .d
+                                .iter()
+                                .map(|&x| {
+                                    let hit = if old_miss { is_miss(x) } else { x == old };
+                                    if hit { to } else { x }
+                                })
+                                .collect(),
+                        }))
+                    }
+                    Value::Str(m) => {
+                        let old = text(name, v, 1)?;
+                        let to = text(name, v, 2)?;
+                        Ok(Value::Str(SMat {
+                            r: m.r,
+                            c: m.c,
+                            d: m
+                                .d
+                                .iter()
+                                .map(|s| if *s == old { to.clone() } else { s.clone() })
+                                .collect(),
+                        }))
+                    }
+                    _ => Err(rc_err(3250, "editvalue(): real or string matrix expected")),
+                }
             }
             // ---------------------------------------------------------- reductions
             "sum" => match &v[0] {
@@ -1791,6 +1926,24 @@ impl Mata {
                 let d: Vec<f64> = (0..r * c).map(|_| a + (b - a) * h.uniform()).collect();
                 Ok(Value::Real(Mat { r, c, d }))
             }
+            "runiformint" => {
+                nargs(name, v, 4, 4)?;
+                let r = dim(name, num(name, v, 0)?)?;
+                let c = dim(name, num(name, v, 1)?)?;
+                let a = num(name, v, 2)?.ceil();
+                let b = num(name, v, 3)?.floor();
+                let span = b - a + 1.0;
+                let d: Vec<f64> = (0..r * c)
+                    .map(|_| {
+                        if is_miss(a) || is_miss(b) || span < 1.0 {
+                            MISSING
+                        } else {
+                            a + (h.uniform() * span).floor().min(span - 1.0)
+                        }
+                    })
+                    .collect();
+                Ok(Value::Real(Mat { r, c, d }))
+            }
             "unorder" => {
                 nargs(name, v, 1, 1)?;
                 let n = dim(name, num(name, v, 0)?)?;
@@ -1985,9 +2138,8 @@ impl Mata {
             "printf" => {
                 let fmt = text(name, v, 0)?;
                 let s = c_sprintf(&fmt, &vals[1..])?;
-                if !h.quiet() {
-                    print!("{s}");
-                }
+                let rendered = crate::interpreter::render_smcl_pub(&s);
+                h.write_output(&rendered);
                 Ok(Value::Void)
             }
             "tokens" => {
@@ -2008,13 +2160,16 @@ impl Mata {
                 Ok(Value::string(m.d.join(&sep)))
             }
             "display" => {
-                if !h.quiet() {
-                    if let Some(val) = v.first() {
-                        match val {
-                            Value::Str(m) if m.d.len() == 1 => {
-                                println!("{}", crate::interpreter::render_smcl_pub(&m.d[0]));
+                if let Some(val) = v.first() {
+                    match val {
+                        Value::Str(m) if m.d.len() == 1 => {
+                            let rendered = crate::interpreter::render_smcl_pub(&m.d[0]);
+                            h.write_output(&format!("{rendered}\n"));
+                        }
+                        other => {
+                            if !h.quiet() {
+                                super::interp::print_value(other);
                             }
-                            other => super::interp::print_value(other),
                         }
                     }
                 }
@@ -2250,17 +2405,32 @@ impl Mata {
                     if is_miss(p) {
                         m.d.iter().map(|x| x.abs()).fold(0.0_f64, f64::max)
                     } else if p == 0.0 || p == 2.0 {
-                        m.d.iter().map(|x| x * x).sum::<f64>().sqrt()
+                        let sc = m.d.iter().map(|x| x.abs()).fold(0.0_f64, f64::max);
+                        if sc == 0.0 {
+                            0.0
+                        } else {
+                            sc * m.d.iter().map(|x| (x / sc).powi(2)).sum::<f64>().sqrt()
+                        }
                     } else if p == 1.0 {
                         m.d.iter().map(|x| x.abs()).sum::<f64>()
                     } else if p > 0.0 {
-                        m.d.iter().map(|x| x.abs().powf(p)).sum::<f64>().powf(1.0 / p)
+                        let sc = m.d.iter().map(|x| x.abs()).fold(0.0_f64, f64::max);
+                        if sc == 0.0 {
+                            0.0
+                        } else {
+                            sc * m.d.iter().map(|x| (x.abs() / sc).powf(p)).sum::<f64>().powf(1.0 / p)
+                        }
                     } else {
                         MISSING
                     }
                 } else if p == 0.0 {
-                    // Frobenius norm
-                    m.d.iter().map(|x| x * x).sum::<f64>().sqrt()
+                    // Frobenius norm (range-safe)
+                    let sc = m.d.iter().map(|x| x.abs()).fold(0.0_f64, f64::max);
+                    if sc == 0.0 {
+                        0.0
+                    } else {
+                        sc * m.d.iter().map(|x| (x / sc).powi(2)).sum::<f64>().sqrt()
+                    }
                 } else if p == 1.0 {
                     // max column sum of abs
                     let mut best = 0.0_f64;
@@ -2345,8 +2515,20 @@ impl Mata {
                 Ok(Value::Void)
             }
             "isreal" => Ok(Value::bool(matches!(v[0], Value::Real(_)))),
+            "isrealvalues" => Ok(Value::bool(match &v[0] {
+                Value::Real(_) => true,
+                Value::Complex(m) => m.d.iter().all(|&(_, im)| im == 0.0),
+                _ => false,
+            })),
             "iscomplex" => Ok(Value::bool(matches!(v[0], Value::Complex(_)))),
-            "ispointer" => Ok(Value::bool(matches!(v[0], Value::Ptr(_) | Value::Func(_) | Value::PMat(_)))),
+            "ispointer" => Ok(Value::bool(match &v[0] {
+                Value::Ptr(_) | Value::Func(_) => true,
+                Value::PMat(m) => m
+                    .d
+                    .first()
+                    .is_none_or(|x| matches!(x, Value::Ptr(_) | Value::Func(_))),
+                _ => false,
+            })),
             "isstring" => Ok(Value::bool(matches!(v[0], Value::Str(_)))),
             "exit" | "_exit" => {
                 let rc = if v.is_empty() { 0 } else { num(name, v, 0)? as i32 };
@@ -2653,8 +2835,115 @@ impl Mata {
                         }
                         Ok(Value::Real(Mat { r: pairs.len(), c, d }))
                     }
+                    Value::Complex(first) => {
+                        let c = first.c;
+                        let mut d = Vec::new();
+                        for (_, kv) in &pairs {
+                            if let Value::Complex(m) = kv {
+                                d.extend_from_slice(&m.d);
+                            }
+                        }
+                        Ok(Value::Complex(super::value::CMat { r: pairs.len(), c, d }))
+                    }
+                    Value::Ptr(_) | Value::Func(_) => {
+                        let d: Vec<Value> = pairs.iter().map(|(_, kv)| (*kv).clone()).collect();
+                        Ok(Value::PMat(super::value::PMat { r: pairs.len(), c: 1, d }))
+                    }
                     _ => Err(rc_err(3250, "asarray_keys(): unsupported key type")),
                 }
+            }
+            "cat" => {
+                nargs(name, v, 1, 1)?;
+                let raw = v[0].text()?;
+                let path = h.resolve_path(&raw)?;
+                let content = std::fs::read_to_string(&path)
+                    .map_err(|e| rc_err(601, format!("cat(): {}: {e}", path.display())))?;
+                let lines: Vec<String> = content
+                    .lines()
+                    .map(|l| l.trim_end_matches('\r').to_string())
+                    .collect();
+                let r = lines.len();
+                Ok(Value::Str(SMat { r, c: if r == 0 { 0 } else { 1 }, d: lines }))
+            }
+            "blockdiag" => {
+                nargs(name, v, 2, 2)?;
+                let a = v[0].mat()?;
+                let b = v[1].mat()?;
+                let r = a.r + b.r;
+                let c = a.c + b.c;
+                let mut d = vec![0.0_f64; r * c];
+                for i in 0..a.r {
+                    for j in 0..a.c {
+                        d[i * c + j] = a.at(i, j);
+                    }
+                }
+                for i in 0..b.r {
+                    for j in 0..b.c {
+                        d[(a.r + i) * c + (a.c + j)] = b.at(i, j);
+                    }
+                }
+                Ok(Value::Real(Mat { r, c, d }))
+            }
+            "asarray_first" => {
+                nargs(name, v, 1, 1)?;
+                let Value::Assoc(a) = &v[0] else {
+                    return Err(rc_err(3250, "asarray_first(): associative array expected"));
+                };
+                let b = a.borrow();
+                let mut keys: Vec<&String> = b.keys.keys().collect();
+                keys.sort();
+                match keys.first() {
+                    Some(k) => Ok(Value::Ptr(Some(std::rc::Rc::new(std::cell::RefCell::new(
+                        Value::string((*k).clone()),
+                    ))))),
+                    None => Ok(Value::Ptr(None)),
+                }
+            }
+            "asarray_next" => {
+                nargs(name, v, 2, 2)?;
+                let Value::Assoc(a) = &v[0] else {
+                    return Err(rc_err(3250, "asarray_next(): associative array expected"));
+                };
+                let Value::Ptr(Some(loc)) = &v[1] else {
+                    return Ok(Value::Ptr(None));
+                };
+                let cur = loc.borrow().text()?;
+                let b = a.borrow();
+                let mut keys: Vec<&String> = b.keys.keys().collect();
+                keys.sort();
+                let next = keys.iter().find(|&&k| k.as_str() > cur.as_str()).copied();
+                match next {
+                    Some(k) => Ok(Value::Ptr(Some(std::rc::Rc::new(std::cell::RefCell::new(
+                        Value::string(k.clone()),
+                    ))))),
+                    None => Ok(Value::Ptr(None)),
+                }
+            }
+            "asarray_key" => {
+                nargs(name, v, 2, 2)?;
+                let Value::Assoc(a) = &v[0] else {
+                    return Err(rc_err(3250, "asarray_key(): associative array expected"));
+                };
+                let Value::Ptr(Some(loc)) = &v[1] else {
+                    return Err(rc_err(3300, "asarray_key(): invalid location"));
+                };
+                let cur = loc.borrow().text()?;
+                a.borrow()
+                    .keys
+                    .get(&cur)
+                    .cloned()
+                    .ok_or_else(|| rc_err(3300, "asarray_key(): key not found"))
+            }
+            "asarray_contents" => {
+                nargs(name, v, 2, 2)?;
+                let Value::Assoc(a) = &v[0] else {
+                    return Err(rc_err(3250, "asarray_contents(): associative array expected"));
+                };
+                let Value::Ptr(Some(loc)) = &v[1] else {
+                    return Err(rc_err(3300, "asarray_contents(): invalid location"));
+                };
+                let cur = loc.borrow().text()?;
+                Ok(a.borrow().map.get(&cur).cloned().unwrap_or_else(|| a.borrow().notfound.clone()))
             }
             _ => Err(rc_err(3499, format!("{name}(): function not found"))),
         }

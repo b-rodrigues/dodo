@@ -72,6 +72,17 @@ impl<'a> crate::mata::Host for MataHost<'a> {
     fn quiet(&self) -> bool {
         self.quiet
     }
+    fn write_output(&mut self, text: &str) {
+        if !self.quiet {
+            print!("{text}");
+            for path in self.interp.open_logs.values() {
+                if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
+                    use std::io::Write;
+                    let _ = f.write_all(text.as_bytes());
+                }
+            }
+        }
+    }
     fn matrix(&self, name: &str) -> Option<StataMatrix> {
         resolve_matrix(
             name,
@@ -88,6 +99,57 @@ impl<'a> crate::mata::Host for MataHost<'a> {
             self.interp.r_matrices.insert(inner.to_string(), m);
         } else {
             self.interp.matrices.insert(name.to_string(), m);
+        }
+    }
+    fn remove_matrix(&mut self, name: &str) {
+        if let Some(inner) = name.strip_prefix("e(").and_then(|s| s.strip_suffix(')')) {
+            self.interp.e_matrices.remove(inner);
+        } else if let Some(inner) = name.strip_prefix("r(").and_then(|s| s.strip_suffix(')')) {
+            self.interp.r_matrices.remove(inner);
+        } else {
+            self.interp.matrices.remove(name);
+        }
+    }
+    fn clear_results(&mut self, class: char) {
+        match class {
+            'r' => {
+                if let Some(staged) = self.interp.staged_return.as_mut() {
+                    staged.clear();
+                }
+                if let Some(staged_m) = self.interp.staged_r_matrices.as_mut() {
+                    staged_m.clear();
+                }
+                self.interp.r_results.clear();
+                self.interp.r_matrices.clear();
+            }
+            'e' => {
+                if let Some(staged) = self.interp.staged_ereturn.as_mut() {
+                    staged.clear();
+                }
+                if let Some(staged_m) = self.interp.staged_e_matrices.as_mut() {
+                    staged_m.clear();
+                }
+                self.interp.e_results.clear();
+                self.interp.e_matrices.clear();
+                self.interp.last_regression = None;
+            }
+            's' => {
+                if let Some(staged) = self.interp.staged_sreturn.as_mut() {
+                    staged.clear();
+                }
+                self.interp.s_results.clear();
+            }
+            _ => {}
+        }
+    }
+    fn c_value(&self, name: &str) -> Result<crate::mata::Value, String> {
+        let env = self.interp.scalar_env();
+        let expr = format!("c({name})");
+        match evaluate(&expr, &env)? {
+            Cell::String(s) => Ok(crate::mata::Value::string(s)),
+            Cell::Number(x) => Ok(crate::mata::Value::scalar(x)),
+            Cell::Missing => Ok(crate::mata::Value::scalar(MISSING)),
+            Cell::ExtendedMissing(mv) => Ok(crate::mata::Value::scalar(ext_missing(mv.code()))),
         }
     }
     fn scalar(&self, name: &str) -> Option<f64> {
@@ -186,12 +248,27 @@ impl<'a> crate::mata::Host for MataHost<'a> {
         }
         None
     }
-    fn run_stata(&mut self, cmd: &str) -> Result<(), String> {
-        self.interp.exec_snippet(cmd).map(|_| ())
+    fn run_stata(&mut self, cmd: &str, engine: &mut crate::mata::Mata) -> Result<(), String> {
+        // Put the live Mata engine back into the interpreter so nested
+        // `stata("... mata: ...")` calls share globals, classes, and functions.
+        let taken = std::mem::replace(engine, crate::mata::Mata::new());
+        let prev = self.interp.mata.replace(taken);
+        let res = self.interp.exec_snippet(cmd).map(|_| ());
+        if let Some(updated) = self.interp.mata.take() {
+            *engine = updated;
+        }
+        self.interp.mata = prev;
+        res
     }
     fn uniform(&mut self) -> f64 {
         let bits = self.interp.rng_state.borrow_mut().next_u64();
         (bits >> 11) as f64 / ((1u64 << 53) as f64)
+    }
+    fn rng_seed_get(&self) -> String {
+        self.interp.rng_state.borrow().to_state_string()
+    }
+    fn rng_seed_set(&mut self, seed: &str) -> Result<(), String> {
+        self.interp.rng_state.borrow_mut().set_from_str(seed)
     }
     fn varlist(&self, spec: &str) -> Result<Vec<String>, String> {
         let ds = self.ds()?;

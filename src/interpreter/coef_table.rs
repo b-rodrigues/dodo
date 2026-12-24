@@ -66,6 +66,7 @@ impl Interpreter {
         self.e_results.clear();
         self.e_matrices.clear();
         self.last_regression = None;
+        self.e_sample = None;
         self.b_coefs = None;
         self.se_coefs = None;
         if let Some(staged) = self.staged_ereturn.as_mut() {
@@ -133,14 +134,75 @@ impl Interpreter {
                 self.set_e_value("depvar", Cell::String(strip_quotes(inner.trim()).to_string()));
             } else if let Some(inner) = parse_paren_option(&opt, &["properties"]) {
                 self.set_e_value("properties", Cell::String(strip_quotes(inner.trim()).to_string()));
-            } else if parse_paren_option(&opt, &["esample", "buildfvinfo"]).is_some()
+            } else if let Some(inner) = parse_paren_option(&opt, &["esample"]) {
+                let vname = inner.trim();
+                if let Some(ds) = self.dataset.as_ref() {
+                    if let Ok(col) = ds.column_index(vname) {
+                        let mask: Vec<bool> = (0..ds.row_count())
+                            .map(|r| ds.rows[r][col].as_number().is_some_and(|x| x != 0.0))
+                            .collect();
+                        self.e_sample = Some(mask);
+                    }
+                }
+            } else if parse_paren_option(&opt, &["buildfvinfo"]).is_some()
                 || opt.eq_ignore_ascii_case("findomitted")
                 || opt.eq_ignore_ascii_case("buildfvinfo")
                 || opt.eq_ignore_ascii_case("noclear")
             {
-                // accepted: sample marking and property bookkeeping are not modelled
+                // accepted: property bookkeeping
             } else {
                 return Err(rc_err(198, format!("ereturn post option is not implemented: {opt}")));
+            }
+        }
+        Ok(())
+    }
+
+    /// `ereturn repost [b = bmat] [V = Vmat] [, esample(varname) rename ...]`
+    pub(super) fn exec_ereturn_repost(&mut self, rest: &str) -> Result<(), String> {
+        let (main, opts) = split_comma(rest.trim());
+        // Parse `b=bmat` / `b = bmat` and `V=Vmat` / `V = Vmat` pairs.
+        let mut rest_main = main.trim();
+        while !rest_main.is_empty() {
+            if let Some(eq_pos) = rest_main.find('=') {
+                let lhs = rest_main[..eq_pos].trim();
+                let after_eq = rest_main[eq_pos + 1..].trim_start();
+                let (mname, tail) = split_word(after_eq);
+                let key = lhs.split_whitespace().last().unwrap_or("");
+                if (key.eq_ignore_ascii_case("b") || key.eq_ignore_ascii_case("V"))
+                    && !mname.is_empty()
+                {
+                    let target = if key.eq_ignore_ascii_case("b") { "b" } else { "V" };
+                    let mat = self
+                        .matrices
+                        .get(mname)
+                        .cloned()
+                        .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
+                    self.set_e_matrix(target, mat);
+                }
+                rest_main = tail.trim_start();
+            } else {
+                break;
+            }
+        }
+        for opt in split_option_tokens(opts) {
+            if let Some(inner) = parse_paren_option(&opt, &["esample"]) {
+                let vname = inner.trim();
+                if let Some(ds) = self.dataset.as_ref() {
+                    if let Ok(col) = ds.column_index(vname) {
+                        let mask: Vec<bool> = (0..ds.row_count())
+                            .map(|r| ds.rows[r][col].as_number().is_some_and(|x| x != 0.0))
+                            .collect();
+                        self.e_sample = Some(mask);
+                    }
+                }
+            } else if opt.eq_ignore_ascii_case("rename")
+                || opt.eq_ignore_ascii_case("findomitted")
+                || opt.eq_ignore_ascii_case("buildfvinfo")
+                || parse_paren_option(&opt, &["buildfvinfo"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(rc_err(198, format!("ereturn repost option is not implemented: {opt}")));
             }
         }
         Ok(())

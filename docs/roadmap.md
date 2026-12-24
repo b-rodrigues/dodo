@@ -337,11 +337,11 @@ after the correctness, safety, and initial language/command passes.
   rasterization.
 - **Control-flow completeness:** support remaining `exit` variants and
   advanced `#delimit` / program control-flow edge cases.
-- **Mata completeness:** non-symmetric `eigensystem()`, `.mlib` binaries, class
-  inheritance/`virtual` methods (`jrfiedler/mata_testcase`), general `optimize()`,
-  `uniformseed()` (legacy KISS RNG), case-sensitive Stata dataset variable names,
-  remaining `moremata` functions (`mm_ebalance`, `mm_density`, `mm_aqreg`), and
-  multi-equation / `d0`/`d1`/`lf`/`gf` evaluators in `moptimize()`.
+- **Mata completeness:** non-symmetric `eigensystem()`, `.mlib` binaries,
+  general `optimize()`, `uniformseed()` (legacy KISS RNG), case-sensitive Stata
+  dataset variable names, remaining `moremata` functions (`mm_ebalance`,
+  `mm_density`, `mm_aqreg`), and multi-equation / `d0`/`d1`/`lf`/`gf`
+  evaluators in `moptimize()`.
 
 ### 4. Safety and deployment
 
@@ -406,10 +406,12 @@ Items to implement against the newly added corpus:
   `gamma()`, `arg()`, `ustrregex*`). Remaining: `xtabond2.mata` (`pragma unset`
   / function-pointer type syntax), `cmp.mata` (multi-equation `moptimize`),
   `reghdfe` (`current-code/*.mata`), and `ppmlhdfe` (`src/*.mata`).
-- **Mata class inheritance and virtual methods:** `extends` and `virtual`/`final`
-  syntax now parse and inherit fields/methods; full `testcase_test.mata`
-  self-test remains blocked on function-pointer matrix semantics and capture
-  error handling inside `testcase`.
+- **Mata class inheritance and virtual methods:** **Completed (2026-12-24):**
+  `extends`, `virtual`/`final`, function-pointer/object/struct matrices,
+  `asarray_first`/`next`/`key`/`contents`, re-entrant `stata()` preserving Mata
+  return codes (`_rc`), and `mata drop fn()` are implemented; the full 761-line
+  `jrfiedler/mata_testcase` self-test (`testcase_test.mata`) passes 100% in
+  `tests/r/testthat/test-mata-enriched.R`.
 - **Mata string/path builtins required by markstat helpers:** `orgtype()`,
   `ustrtrim()`/`ustrlower()`/`ustrupper()`, `char()`/`uchar()`/`ascii()`, and
   `ustrregex*()` (with `noc`) are now implemented (`mata_testcase` now passes
@@ -665,16 +667,18 @@ New tests in `tests/r/testthat/test-stata-enriched-batch4.R` run and pass for:
 Items to implement against the newly added corpus (skipped tests record the
 exact blockers):
 
-- **`stata-clspl2` Mata class/ado parser:** **Completed (2026-12-24):**
-  `mata_clspl2.mata` (3,948 lines) and `clspl2.ado` now load and execute;
-  all 3 `pyclsp 5.1.0` reference models (`ap_zd`, `ap_bounded`, `general_signed`)
-  match to `< 1e-12` (15-16 digits) via `CLSPL2()` and Models 1 & 2 pass through
-  unmodified `clspl2.ado` in `tests/r/testthat/test-stata-enriched-batch4.R`.
-- **`stata-lppinvl2` / `stata-tmpinvl2` Mata class solver support:**
-  `lppinvl2.ado` and `tmpinvl2.ado` exit with status 3499 under Dodo
-  (macro-generated Mata type aliases/class syntax). Their certification scripts
-  provide pylppinv/pytmpinv reference vectors/matrices, bounds, sweep/status
-  values, `estat corr`, log-capture checks, and error assertions.
+- **`stata-clspl2` / `stata-lppinvl2` / `stata-tmpinvl2` Mata class solver
+  certification:** **Completed (2026-12-24):** implemented ado-file-private
+  subroutines, full `eclass` `estimates store`/`restore`/`save`/`use` (`.ster`),
+  `ereturn post, esample()`/`repost`/`local = expr`, `replay()`/`_by()` on
+  non-empty datasets, `mkf`, `svmat e(...)`, `ttesti`, Mata `ClassName(n)`
+  (`1 x n`), `c()`, `cat()`, `rseed()`, `runiformint()`, `editvalue()`, Mata
+  log capture, and range-safe One-Sided Jacobi `svd()`/`fullsvd()` + scaled
+  `qrd()`/`norm()`. All three full certification suites — `clspl2_certification.do`
+  (338/338 lines, `pyclsp 5.1.0`), `lppinvl2_certification.do` (116/116 lines,
+  `pylppinv 5.1.0`), and `tmpinvl2_certification.do` (362/362 lines,
+  `pytmpinv 5.1.0`) — now pass 100% in
+  `tests/r/testthat/test-stata-enriched-batch4.R`.
 - **`stata-cconv` JSON/Unicode command support:** `cconv.ado` invokes
   `ssc install libjson` unless `libjson.mlib` is present; the certification
   needs JSON reading, Unicode normalization/case-insensitive regex builtins
@@ -784,9 +788,9 @@ New tests in `tests/r/testthat/test-stata-enriched-batch5.R` run and pass for:
 Items to implement against the newly added corpus (skipped tests record the
 exact blockers):
 
-- **`summarizeby`:** `summarizeby.ado` needs `ds`, `sysuse auto`, and
-  certification checks of all-variable summaries, `by()`, weights, `saving()`,
-  `r()` values, and option errors.
+- **`summarizeby`:** **Completed (2026-12-24):** program-scoped `tempvar`/
+  `marksample` auto-drop unlocked all 17/17 assertions in
+  `summarizeby_certification.do` (`tests/r/testthat/test-stata-enriched-unlocked.R`).
 - **`igras` / `igras_balance`:** certification needs stock `tmpinvi`/`tmpinv`/
   `tmpinvl2`, matrix operations, and the package's balancing/error checks.
 - **`xtrevu`:** certification needs bundled `grunfeld` data (or `webuse`),
@@ -814,8 +818,17 @@ exact blockers):
 - **`recovering-nuts3-hlfs`:** end-to-end execution needs the active HLFS
   microdata (`subregion`, `weight`, `rural`, `year`) not bundled; the province
   population lookup fixture is included and round-trips.
-- **`coefplot` / `oaxaca` / `kmatch` / `ebalfit`:** need full ado/Mata package
-  runtime beyond import; `oaxaca.dta` and package help/sources are bundled.
+- **`oaxaca`:** **Completed for 3-fold & 2-fold (`weight(1)`/`weight(0)`)
+  decompositions (2026-12-24):** implemented `[R] mean` (`docs/specs/mean.md`),
+  matrix equation slices (`"eq:"`), empty weight clauses `[]`, Mata
+  `blockdiag()`, and clearing stale `e_matrices`/`e_sample` across built-in
+  estimators. Unmodified `benjann/oaxaca.ado` matches exact R OLS + Delta-method
+  SEs to 10 digits (`tests/r/testthat/test-stata-enriched-unlocked.R`);
+  `pooled`/`omega` still need `suest`. `stata-ethiodate-guturago` (1,501-year
+  round-trip suite + historical dates) and `here-korenmiklos` are also verified
+  in `tests/r/testthat/test-stata-enriched-unlocked.R`.
+- **`coefplot` / `kmatch` / `ebalfit`:** need full ado/Mata package runtime
+  beyond import.
 - **`interflex`:** estimation/graph scripts need full `interflex` ado/Mata
   runtime; four bundled sample `.dta` fixtures round-trip.
 

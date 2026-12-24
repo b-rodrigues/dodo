@@ -207,19 +207,16 @@ fn str_op(op: &BinOp, a: &SMat, b: &SMat) -> Result<Value, String> {
 }
 
 pub fn binary(op: &BinOp, a: &Value, b: &Value) -> Result<Value, String> {
-    // pointer / function-pointer equality (including NULL)
-    if matches!(a, Value::Ptr(_) | Value::Func(_)) || matches!(b, Value::Ptr(_) | Value::Func(_)) {
+    // pointer / function-pointer / struct / class / PMat equality (including NULL)
+    if matches!(a, Value::Ptr(_) | Value::Func(_) | Value::Assoc(_) | Value::Obj(_) | Value::PMat(_))
+        || matches!(b, Value::Ptr(_) | Value::Func(_) | Value::Assoc(_) | Value::Obj(_) | Value::PMat(_))
+    {
         if matches!(op, BinOp::Eq | BinOp::CEq | BinOp::Ne | BinOp::CNe) {
-            let same = match (a, b) {
-                (Value::Ptr(None), Value::Ptr(None)) => true,
-                (Value::Ptr(Some(p)), Value::Ptr(Some(q))) => std::rc::Rc::ptr_eq(p, q),
-                (Value::Func(f), Value::Func(g)) => f == g,
-                _ => false,
-            };
+            let same = values_equal(a, b);
             let t = if matches!(op, BinOp::Eq | BinOp::CEq) { same } else { !same };
             return Ok(Value::bool(t));
         }
-        return Err(rc_err(3250, "type mismatch: operator not defined for pointers"));
+        return Err(rc_err(3250, "type mismatch: operator not defined for this type"));
     }
     // complex arithmetic (promoting real <-> complex)
     if matches!(a, Value::Complex(_)) || matches!(b, Value::Complex(_)) {
@@ -408,6 +405,9 @@ pub fn hjoin(a: Value, b: Value) -> Result<Value, String> {
         (Value::Real(x), Value::Complex(y)) => hjoin_c(super::value::CMat::from_real(&x), y),
         (Value::Real(x), Value::Str(y)) if x.r == 0 && x.c == 0 => Ok(Value::Str(y)),
         (Value::Str(x), Value::Real(y)) if y.r == 0 && y.c == 0 => Ok(Value::Str(x)),
+        (a, b) if is_pmat_like(&a) && is_pmat_like(&b) => hjoin_p(to_pmat(a), to_pmat(b)),
+        (Value::Real(x), b) if x.r == 0 && x.c == 0 && is_pmat_like(&b) => Ok(Value::PMat(to_pmat(b))),
+        (a, Value::Real(y)) if y.r == 0 && y.c == 0 && is_pmat_like(&a) => Ok(Value::PMat(to_pmat(a))),
         _ => Err(rc_err(3250, "type mismatch in column join")),
     }
 }
@@ -447,6 +447,9 @@ pub fn vjoin(a: Value, b: Value) -> Result<Value, String> {
         (Value::Real(x), Value::Complex(y)) => vjoin_c(super::value::CMat::from_real(&x), y),
         (Value::Real(x), Value::Str(y)) if x.r == 0 && x.c == 0 => Ok(Value::Str(y)),
         (Value::Str(x), Value::Real(y)) if y.r == 0 && y.c == 0 => Ok(Value::Str(x)),
+        (a, b) if is_pmat_like(&a) && is_pmat_like(&b) => vjoin_p(to_pmat(a), to_pmat(b)),
+        (Value::Real(x), b) if x.r == 0 && x.c == 0 && is_pmat_like(&b) => Ok(Value::PMat(to_pmat(b))),
+        (a, Value::Real(y)) if y.r == 0 && y.c == 0 && is_pmat_like(&a) => Ok(Value::PMat(to_pmat(a))),
         _ => Err(rc_err(3250, "type mismatch in row join")),
     }
 }
@@ -737,7 +740,7 @@ pub fn assign_ptr(m: &mut super::value::PMat, rows: &Idx, cols: &Idx, src: &Valu
             }
             Ok(())
         }
-        Value::Ptr(_) | Value::Func(_) => {
+        Value::Ptr(_) | Value::Func(_) | Value::Obj(_) | Value::Assoc(_) => {
             for &i in &ri {
                 for &j in &ci {
                     m.d[i * m.c + j] = src.clone();
@@ -767,4 +770,80 @@ pub fn assign_str(m: &mut SMat, rows: &Idx, cols: &Idx, src: &SMat) -> Result<()
         }
     }
     Ok(())
+}
+
+fn values_equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Real(x), Value::Real(y)) => x.r == y.r && x.c == y.c && x.d == y.d,
+        (Value::Complex(x), Value::Complex(y)) => x.r == y.r && x.c == y.c && x.d == y.d,
+        (Value::Str(x), Value::Str(y)) => x.r == y.r && x.c == y.c && x.d == y.d,
+        (Value::Ptr(None), Value::Ptr(None)) => true,
+        (Value::Ptr(Some(p)), Value::Ptr(Some(q))) => std::rc::Rc::ptr_eq(p, q),
+        (Value::Func(f), Value::Func(g)) => f == g,
+        (Value::Obj(p), Value::Obj(q)) => std::rc::Rc::ptr_eq(p, q),
+        (Value::Assoc(p), Value::Assoc(q)) => {
+            if std::rc::Rc::ptr_eq(p, q) {
+                return true;
+            }
+            let pb = p.borrow();
+            let qb = q.borrow();
+            if pb.map.len() != qb.map.len() {
+                return false;
+            }
+            pb.map
+                .iter()
+                .all(|(k, v)| qb.map.get(k).is_some_and(|qv| values_equal(v, qv)))
+        }
+        (Value::PMat(x), Value::PMat(y)) => {
+            x.r == y.r
+                && x.c == y.c
+                && x.d.iter().zip(&y.d).all(|(u, v)| values_equal(u, v))
+        }
+        _ => false,
+    }
+}
+
+fn is_pmat_like(v: &Value) -> bool {
+    matches!(v, Value::PMat(_) | Value::Ptr(_) | Value::Func(_) | Value::Obj(_) | Value::Assoc(_))
+}
+
+fn to_pmat(v: Value) -> super::value::PMat {
+    match v {
+        Value::PMat(m) => m,
+        other => super::value::PMat { r: 1, c: 1, d: vec![other] },
+    }
+}
+
+fn hjoin_p(x: super::value::PMat, y: super::value::PMat) -> Result<Value, String> {
+    if x.r == 0 && x.c == 0 {
+        return Ok(Value::PMat(y));
+    }
+    if y.r == 0 && y.c == 0 {
+        return Ok(Value::PMat(x));
+    }
+    if x.r != y.r {
+        return Err(conform_err((x.r, x.c), (y.r, y.c)));
+    }
+    let c = x.c + y.c;
+    let mut d = Vec::with_capacity(x.r * c);
+    for i in 0..x.r {
+        d.extend_from_slice(&x.d[i * x.c..(i + 1) * x.c]);
+        d.extend_from_slice(&y.d[i * y.c..(i + 1) * y.c]);
+    }
+    Ok(Value::PMat(super::value::PMat { r: x.r, c, d }))
+}
+
+fn vjoin_p(x: super::value::PMat, y: super::value::PMat) -> Result<Value, String> {
+    if x.r == 0 && x.c == 0 {
+        return Ok(Value::PMat(y));
+    }
+    if y.r == 0 && y.c == 0 {
+        return Ok(Value::PMat(x));
+    }
+    if x.c != y.c {
+        return Err(conform_err((x.r, x.c), (y.r, y.c)));
+    }
+    let mut d = x.d;
+    d.extend(y.d);
+    Ok(Value::PMat(super::value::PMat { r: x.r + y.r, c: x.c, d }))
 }

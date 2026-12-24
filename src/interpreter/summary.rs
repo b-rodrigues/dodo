@@ -3984,4 +3984,620 @@ impl Interpreter {
         }
         Ok(())
     }
+
+    /// Estimate means and their covariance matrix (`[R] mean`), supporting
+    /// `[if] [in] [weight]`, `over(varlist)`, `vce(analytic | cluster clustvar)`,
+    /// `cluster(clustvar)`, `level(#)`, and `noheader`.
+    pub(super) fn exec_mean(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main_raw, options) = split_comma(rest);
+        let (main_no_wt, weight_spec) = split_weight_clause(main_raw.trim())?;
+        let (varlist_raw, qualifiers) = split_qualifiers(&main_no_wt)?;
+
+        let mut over_vars: Vec<String> = Vec::new();
+        let mut cluster_var: Option<String> = None;
+        let mut vce_kind = "analytic".to_string();
+        let mut noheader = false;
+        let mut level = self.default_level;
+
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["over"]) {
+                over_vars = inner.split_whitespace().map(str::to_string).collect();
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let mut parts = inner.split_whitespace();
+                let kind = parts.next().unwrap_or("").to_ascii_lowercase();
+                match kind.as_str() {
+                    "analytic" | "anal" => {
+                        vce_kind = "analytic".to_string();
+                    }
+                    "cluster" | "cl" | "clu" | "clus" | "clust" => {
+                        let cv = parts
+                            .next()
+                            .ok_or_else(|| "vce(cluster) requires a cluster variable".to_string())?;
+                        vce_kind = "cluster".to_string();
+                        cluster_var = Some(cv.to_string());
+                    }
+                    other => {
+                        return Err(crate::errors::rc_err(
+                            198,
+                            format!("mean: vce({other}) is not supported"),
+                        ));
+                    }
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                vce_kind = "cluster".to_string();
+                cluster_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level = inner
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid level({inner})")))?;
+            } else if opt.eq_ignore_ascii_case("noheader") || opt.eq_ignore_ascii_case("nohead") {
+                noheader = true;
+            } else if opt.eq_ignore_ascii_case("nolabel") || opt.eq_ignore_ascii_case("coeflegend") {
+                // accepted display modifiers
+            } else {
+                return Err(crate::errors::rc_err(
+                    198,
+                    format!("option {opt} not allowed"),
+                ));
+            }
+        }
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let base_mask = self.selected_mask(ds, &qualifiers)?;
+        let cols = expand_varlist_columns(ds, varlist_raw.trim())?;
+        if cols.is_empty() {
+            return Err(crate::errors::rc_err(100, "varlist required"));
+        }
+        let var_names: Vec<String> = cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
+        let over_cols: Vec<usize> = over_vars
+            .iter()
+            .map(|v| ds.column_index(v))
+            .collect::<Result<_, _>>()?;
+        let wt_col = match &weight_spec {
+            Some((_, wv)) => Some(ds.column_index(wv)?),
+            None => None,
+        };
+        let cl_col = match &cluster_var {
+            Some(cv) => Some(ds.column_index(cv)?),
+            None => None,
+        };
+
+        // Complete-case sample mask across varlist, over(), weight, and cluster variables.
+        let n_all = ds.row_count();
+        let mut sample_mask = vec![false; n_all];
+        let mut valid_rows: Vec<usize> = Vec::new();
+        for (r, &sel) in base_mask.iter().enumerate() {
+            if !sel {
+                continue;
+            }
+            if cols.iter().any(|&c| ds.rows[r][c].as_number().is_none()) {
+                continue;
+            }
+            if over_cols.iter().any(|&c| ds.rows[r][c].is_missing()) {
+                continue;
+            }
+            if let Some(wc) = wt_col {
+                match ds.rows[r][wc].as_number() {
+                    Some(w) if w > 0.0 => {}
+                    _ => continue,
+                }
+            }
+            if let Some(cc) = cl_col {
+                if ds.rows[r][cc].is_missing() {
+                    continue;
+                }
+            }
+            sample_mask[r] = true;
+            valid_rows.push(r);
+        }
+        if valid_rows.is_empty() {
+            return Err(crate::errors::rc_err(2000, "no observations"));
+        }
+
+        // Partition valid rows into sorted over() subpopulations (or single group).
+        type OverSortKey = Vec<(bool, i64, String)>;
+        let mut group_order: Vec<(String, Vec<usize>)> = Vec::new();
+        if over_cols.is_empty() {
+            group_order.push(("_".to_string(), valid_rows.clone()));
+        } else {
+            let mut by_key: std::collections::BTreeMap<OverSortKey, (String, Vec<usize>)> =
+                std::collections::BTreeMap::new();
+            for &r in &valid_rows {
+                let mut sort_key = Vec::with_capacity(over_cols.len());
+                let mut labels = Vec::with_capacity(over_cols.len());
+                for &oc in &over_cols {
+                    match &ds.rows[r][oc] {
+                        Cell::Number(x) => {
+                            let xv = *x;
+                            sort_key.push((false, (xv * 1e6).round() as i64, String::new()));
+                            labels.push(if xv.fract() == 0.0 {
+                                format!("{}", xv as i64)
+                            } else {
+                                format_stata_number(xv)
+                            });
+                        }
+                        other => {
+                            let s = format_cell_for_display(other);
+                            sort_key.push((true, 0, s.clone()));
+                            labels.push(s);
+                        }
+                    }
+                }
+                let lbl = labels.join(" ");
+                by_key
+                    .entry(sort_key)
+                    .or_insert_with(|| (lbl, Vec::new()))
+                    .1
+                    .push(r);
+            }
+            for (_k, (lbl, rows)) in by_key {
+                group_order.push((lbl, rows));
+            }
+        }
+
+        let k = cols.len();
+        let g_count = group_order.len();
+        let p = k * g_count;
+        let wkind = weight_spec.as_ref().map(|(k, _)| *k);
+
+        // Extract per-row weights on the valid sample.
+        let mut row_weights: HashMap<usize, f64> = HashMap::with_capacity(valid_rows.len());
+        let mut total_w = 0.0_f64;
+        for &r in &valid_rows {
+            let w = wt_col
+                .and_then(|wc| ds.rows[r][wc].as_number())
+                .unwrap_or(1.0);
+            row_weights.insert(r, w);
+            total_w += w;
+        }
+        // Normalize aweights to sum to n (Stata [R] mean).
+        if matches!(wkind, Some(WeightKind::AWeight)) && total_w > 0.0 {
+            let scale = valid_rows.len() as f64 / total_w;
+            for w in row_weights.values_mut() {
+                *w *= scale;
+            }
+            total_w = valid_rows.len() as f64;
+        }
+        let n_eff: f64 = if matches!(wkind, Some(WeightKind::FWeight)) {
+            total_w
+        } else {
+            valid_rows.len() as f64
+        };
+
+        // Compute group means, group weights, group counts, and per-variable SDs.
+        // Parameter layout (Stata `mean, over()`): variable-major, group-minor:
+        // index = v * g_count + g, col_eq = var_name (or "_" if no over), col_name = group_label (or var_name).
+        let mut b_vec = vec![0.0_f64; p];
+        let mut sd_vec = vec![0.0_f64; p];
+        let mut n_vec = vec![0.0_f64; p];
+        let mut col_eqs = Vec::with_capacity(p);
+        let mut col_names = Vec::with_capacity(p);
+        let mut group_w = vec![0.0_f64; g_count];
+
+        for (g, (_, grows)) in group_order.iter().enumerate() {
+            let wg: f64 = grows.iter().map(|r| row_weights[r]).sum();
+            group_w[g] = wg;
+            for (v, &c) in cols.iter().enumerate() {
+                let idx = v * g_count + g;
+                let mean_vg: f64 = grows
+                    .iter()
+                    .map(|&r| row_weights[&r] * ds.rows[r][c].as_number().unwrap())
+                    .sum::<f64>()
+                    / wg;
+                b_vec[idx] = mean_vg;
+                n_vec[idx] = if matches!(wkind, Some(WeightKind::FWeight)) {
+                    wg
+                } else {
+                    grows.len() as f64
+                };
+                let ss: f64 = grows
+                    .iter()
+                    .map(|&r| {
+                        let d = ds.rows[r][c].as_number().unwrap() - mean_vg;
+                        row_weights[&r] * d * d
+                    })
+                    .sum();
+                let denom = if matches!(wkind, Some(WeightKind::FWeight)) {
+                    wg - 1.0
+                } else if matches!(wkind, Some(WeightKind::AWeight)) {
+                    wg * (1.0 - 1.0 / (grows.len() as f64))
+                } else {
+                    (grows.len() as f64) - 1.0
+                };
+                sd_vec[idx] = if denom > 0.0 { (ss / denom).sqrt() } else { f64::NAN };
+            }
+        }
+        for (v, vname) in var_names.iter().enumerate() {
+            for (g, (glbl, _)) in group_order.iter().enumerate() {
+                let _ = (v, g);
+                if over_cols.is_empty() {
+                    col_eqs.push("_".to_string());
+                    col_names.push(vname.clone());
+                } else {
+                    col_eqs.push(vname.clone());
+                    col_names.push(glbl.clone());
+                }
+            }
+        }
+
+        // Covariance matrix e(V) of size p x p.
+        let mut v_mat = vec![0.0_f64; p * p];
+        let mut n_clust_opt: Option<usize> = None;
+        let use_linearized =
+            cluster_var.is_some() || matches!(wkind, Some(WeightKind::PWeight));
+
+        if use_linearized {
+            // Score vectors z_i in R^p: for obs i in group g, z_{i, v*G + g} = w_i * (x_{iv} - xbar_{gv}) / W_g.
+            let mut row_to_group: HashMap<usize, usize> = HashMap::with_capacity(valid_rows.len());
+            for (g, (_, grows)) in group_order.iter().enumerate() {
+                for &r in grows {
+                    row_to_group.insert(r, g);
+                }
+            }
+            let mut cluster_scores: std::collections::BTreeMap<String, Vec<f64>> =
+                std::collections::BTreeMap::new();
+            for &r in &valid_rows {
+                let g = row_to_group[&r];
+                let w = row_weights[&r];
+                let wg = group_w[g];
+                let ckey = match cl_col {
+                    Some(cc) => format_cell_for_display(&ds.rows[r][cc]),
+                    None => r.to_string(),
+                };
+                let sc = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; p]);
+                for (v, &c) in cols.iter().enumerate() {
+                    let idx = v * g_count + g;
+                    let x = ds.rows[r][c].as_number().unwrap();
+                    sc[idx] += w * (x - b_vec[idx]) / wg;
+                }
+            }
+            let m_cl = cluster_scores.len();
+            if cluster_var.is_some() {
+                n_clust_opt = Some(m_cl);
+            }
+            let factor = if m_cl > 1 {
+                (m_cl as f64) / ((m_cl - 1) as f64)
+            } else {
+                0.0
+            };
+            for sc in cluster_scores.values() {
+                for a in 0..p {
+                    let sa = sc[a];
+                    if sa == 0.0 {
+                        continue;
+                    }
+                    for b in 0..p {
+                        v_mat[a * p + b] += factor * sa * sc[b];
+                    }
+                }
+            }
+        } else {
+            // Analytic covariance ([R] mean): block-diagonal across over() groups.
+            for (g, (_, grows)) in group_order.iter().enumerate() {
+                let wg = group_w[g];
+                let denom = if matches!(wkind, Some(WeightKind::FWeight)) {
+                    wg * (wg - 1.0)
+                } else {
+                    let ng = grows.len() as f64;
+                    if matches!(wkind, Some(WeightKind::AWeight)) {
+                        // aweights normalized within group: sum w_j (x-m)(y-m) / (W_g * (W_g * (ng-1)/ng))
+                        wg * wg * (ng - 1.0) / ng
+                    } else {
+                        ng * (ng - 1.0)
+                    }
+                };
+                if denom <= 0.0 {
+                    continue;
+                }
+                for (a, &ca) in cols.iter().enumerate() {
+                    let ia = a * g_count + g;
+                    let ma = b_vec[ia];
+                    for (b, &cb) in cols.iter().enumerate().skip(a) {
+                        let ib = b * g_count + g;
+                        let mb = b_vec[ib];
+                        let cov: f64 = grows
+                            .iter()
+                            .map(|&r| {
+                                let xa = ds.rows[r][ca].as_number().unwrap() - ma;
+                                let xb = ds.rows[r][cb].as_number().unwrap() - mb;
+                                row_weights[&r] * xa * xb
+                            })
+                            .sum::<f64>()
+                            / denom;
+                        v_mat[ia * p + ib] = cov;
+                        v_mat[ib * p + ia] = cov;
+                    }
+                }
+            }
+        }
+
+        let df_r = match n_clust_opt {
+            Some(nc) => nc.saturating_sub(1) as f64,
+            None => (n_eff - 1.0).max(0.0),
+        };
+        let mut b_mat = StataMatrix::new(1, p, b_vec.clone());
+        b_mat.row_names = vec!["y1".to_string()];
+        b_mat.row_eqs = vec!["_".to_string()];
+        b_mat.col_names = col_names.clone();
+        b_mat.col_eqs = col_eqs.clone();
+
+        let mut v_smat = StataMatrix::new(p, p, v_mat.clone());
+        v_smat.row_names = col_names.clone();
+        v_smat.row_eqs = col_eqs.clone();
+        v_smat.col_names = col_names.clone();
+        v_smat.col_eqs = col_eqs.clone();
+
+        let mut sd_mat = StataMatrix::new(1, p, sd_vec);
+        sd_mat.row_names = vec!["r1".to_string()];
+        sd_mat.row_eqs = vec!["_".to_string()];
+        sd_mat.col_names = col_names.clone();
+        sd_mat.col_eqs = col_eqs.clone();
+
+        let mut n_mat = StataMatrix::new(1, p, n_vec);
+        n_mat.row_names = vec!["r1".to_string()];
+        n_mat.row_eqs = vec!["_".to_string()];
+        n_mat.col_names = col_names.clone();
+        n_mat.col_eqs = col_eqs.clone();
+
+        // Store e() results per [R] mean.
+        self.e_results.clear();
+        self.e_matrices.clear();
+        self.e_sample = None;
+        self.e_results.insert("N".to_string(), Cell::Number(n_eff));
+        self.e_results.insert("df_r".to_string(), Cell::Number(df_r));
+        self.e_results.insert("rank".to_string(), Cell::Number(p as f64));
+        self.e_results.insert(
+            "k_eq".to_string(),
+            Cell::Number((if over_cols.is_empty() { 1 } else { k }) as f64),
+        );
+        if !over_cols.is_empty() {
+            self.e_results
+                .insert("N_over".to_string(), Cell::Number(g_count as f64));
+            self.e_results
+                .insert("over".to_string(), Cell::String(over_vars.join(" ")));
+        }
+        if let Some(nc) = n_clust_opt {
+            self.e_results
+                .insert("N_clust".to_string(), Cell::Number(nc as f64));
+        }
+        if let Some(cv) = &cluster_var {
+            self.e_results
+                .insert("clustvar".to_string(), Cell::String(cv.clone()));
+            self.e_results
+                .insert("vcetype".to_string(), Cell::String("Robust".to_string()));
+        }
+        self.e_results
+            .insert("vce".to_string(), Cell::String(vce_kind.clone()));
+        self.e_results
+            .insert("cmd".to_string(), Cell::String("mean".to_string()));
+        self.e_results
+            .insert("cmdline".to_string(), Cell::String(format!("mean {rest}")));
+        self.e_results
+            .insert("varlist".to_string(), Cell::String(var_names.join(" ")));
+        self.e_results
+            .insert("title".to_string(), Cell::String("Mean estimation".to_string()));
+        self.e_results
+            .insert("properties".to_string(), Cell::String("b V".to_string()));
+        if let Some((wk, wv)) = &weight_spec {
+            let wt_str = match wk {
+                WeightKind::AWeight => "aweight",
+                WeightKind::FWeight => "fweight",
+                WeightKind::PWeight => "pweight",
+                WeightKind::IWeight => "iweight",
+            };
+            self.e_results
+                .insert("wtype".to_string(), Cell::String(wt_str.to_string()));
+            self.e_results
+                .insert("wexp".to_string(), Cell::String(format!("= {wv}")));
+        }
+        self.e_matrices.insert("b".to_string(), b_mat);
+        self.e_matrices.insert("V".to_string(), v_smat);
+        self.e_matrices.insert("sd".to_string(), sd_mat);
+        self.e_matrices.insert("_N".to_string(), n_mat);
+
+        // Preserve e(sample) via last_regression with matching b/V.
+        let ses: Vec<f64> = (0..p).map(|i| v_mat[i * p + i].max(0.0).sqrt()).collect();
+        let vcov: Vec<Vec<f64>> = (0..p)
+            .map(|i| v_mat[i * p..(i + 1) * p].to_vec())
+            .collect();
+        let vce_mode = match &cluster_var {
+            Some(cv) => VceMode::Cluster(cv.clone()),
+            None => VceMode::Ols,
+        };
+        self.last_regression = Some(FittedRegression {
+            kind: ModelKind::Ols,
+            depvar_col: cols[0],
+            depvar_name: var_names[0].clone(),
+            term_names: col_names.clone(),
+            terms: Vec::new(),
+            coefs: b_vec.clone(),
+            ses: ses.clone(),
+            vcov,
+            noconstant: true,
+            sample_mask,
+            n_obs: valid_rows.len(),
+            df_m: 0,
+            df_r: df_r as usize,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: 0.0,
+            r2_a: 0.0,
+            rmse: 0.0,
+            f_stat: None,
+            ll: None,
+            ll_0: None,
+            chi2: None,
+            r2_p: None,
+            rank: p,
+            vce: vce_mode,
+            n_clust: n_clust_opt,
+            offset_col: None,
+            offset_is_log: false,
+            categories: Vec::new(),
+            base_outcome: None,
+            extra_e: HashMap::new(),
+        });
+
+        if !quiet {
+            if !noheader {
+                println!("Mean estimation                  Number of obs = {:>10}", valid_rows.len());
+            }
+            let t_crit = if df_r >= 1.0 {
+                let alpha = (1.0 - level / 100.0) / 2.0;
+                evaluate(&format!("invttail({df_r}, {alpha})"), &self.scalar_env())
+                    .ok()
+                    .and_then(|c| c.as_number())
+                    .unwrap_or(1.959963984540054)
+            } else {
+                1.959963984540054
+            };
+            println!("{:>12} |       Mean   Std. err.     [{:.0}% conf. interval]", "", level);
+            println!("-------------+------------------------------------------------");
+            for i in 0..p {
+                let lbl = if over_cols.is_empty() {
+                    col_names[i].clone()
+                } else {
+                    format!("{}:{}", col_eqs[i], col_names[i])
+                };
+                let m = b_vec[i];
+                let se = ses[i];
+                let lo = m - t_crit * se;
+                let hi = m + t_crit * se;
+                println!("{lbl:>12} | {m:10.6} {se:10.6}  {lo:10.6}  {hi:10.6}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Immediate t-test (`[R] ttest` — `ttesti #obs #mean #sd #val` or
+    /// `ttesti #obs1 #mean1 #sd1 #obs2 #mean2 #sd2 [, unequal welch level(#)]`).
+    pub(super) fn exec_ttesti(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut level = self.default_level;
+        let mut unequal = false;
+        let mut welch = false;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level = inner
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid level({inner})")))?;
+            } else if opt.eq_ignore_ascii_case("unequal") || opt.eq_ignore_ascii_case("uneq") {
+                unequal = true;
+            } else if opt.eq_ignore_ascii_case("welch") {
+                welch = true;
+                unequal = true;
+            } else {
+                return Err(crate::errors::rc_err(198, format!("option {opt} not allowed")));
+            }
+        }
+        let nums: Vec<f64> = main
+            .split_whitespace()
+            .map(|t| {
+                let env = self.scalar_env();
+                evaluate(t, &env)?
+                    .as_number()
+                    .ok_or_else(|| crate::errors::rc_err(198, format!("ttesti: invalid number '{t}'")))
+            })
+            .collect::<Result<_, _>>()?;
+        self.r_results.clear();
+        self.r_results.insert("level".to_string(), Cell::Number(level));
+        if nums.len() == 4 {
+            let (n, mean, sd, val) = (nums[0], nums[1], nums[2], nums[3]);
+            if n < 2.0 || sd < 0.0 {
+                return Err(crate::errors::rc_err(198, "ttesti: invalid observations or sd"));
+            }
+            let df = n - 1.0;
+            let se = sd / n.sqrt();
+            let t = if se > 0.0 { (mean - val) / se } else { f64::NAN };
+            let p_u = if t.is_nan() {
+                f64::NAN
+            } else {
+                evaluate(&format!("ttail({df}, {t})"), &self.scalar_env())
+                    .ok()
+                    .and_then(|c| c.as_number())
+                    .unwrap_or(f64::NAN)
+            };
+            let p_l = if p_u.is_nan() { f64::NAN } else { 1.0 - p_u };
+            let p = if t.is_nan() {
+                f64::NAN
+            } else {
+                2.0 * p_u.min(p_l)
+            };
+            self.r_results.insert("N_1".to_string(), Cell::Number(n));
+            self.r_results.insert("mu_1".to_string(), Cell::Number(mean));
+            self.r_results.insert("sd_1".to_string(), Cell::Number(sd));
+            self.r_results.insert("se".to_string(), Cell::Number(se));
+            self.r_results.insert("t".to_string(), Cell::Number(t));
+            self.r_results.insert("df_t".to_string(), Cell::Number(df));
+            self.r_results.insert("p".to_string(), Cell::Number(p));
+            self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+            self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+            if !quiet {
+                println!(
+                    "One-sample t test: N = {:.0}, mean = {:.6}, sd = {:.6}, t({:.0}) = {:.4}, p = {:.4}",
+                    n, mean, sd, df, t, p
+                );
+            }
+            Ok(())
+        } else if nums.len() == 6 {
+            let (n1, m1, sd1, n2, m2, sd2) = (nums[0], nums[1], nums[2], nums[3], nums[4], nums[5]);
+            if n1 < 2.0 || n2 < 2.0 || sd1 < 0.0 || sd2 < 0.0 {
+                return Err(crate::errors::rc_err(198, "ttesti: invalid observations or sd"));
+            }
+            let (se, df) = if unequal {
+                let v1 = sd1 * sd1 / n1;
+                let v2 = sd2 * sd2 / n2;
+                let se = (v1 + v2).sqrt();
+                let df = if welch {
+                    (v1 + v2).powi(2) / (v1 * v1 / (n1 + 1.0) + v2 * v2 / (n2 + 1.0)) - 2.0
+                } else {
+                    (v1 + v2).powi(2) / (v1 * v1 / (n1 - 1.0) + v2 * v2 / (n2 - 1.0))
+                };
+                (se, df)
+            } else {
+                let df = n1 + n2 - 2.0;
+                let sp2 = ((n1 - 1.0) * sd1 * sd1 + (n2 - 1.0) * sd2 * sd2) / df;
+                ((sp2 * (1.0 / n1 + 1.0 / n2)).sqrt(), df)
+            };
+            let t = if se > 0.0 { (m1 - m2) / se } else { f64::NAN };
+            let p_u = if t.is_nan() {
+                f64::NAN
+            } else {
+                evaluate(&format!("ttail({df}, {t})"), &self.scalar_env())
+                    .ok()
+                    .and_then(|c| c.as_number())
+                    .unwrap_or(f64::NAN)
+            };
+            let p_l = if p_u.is_nan() { f64::NAN } else { 1.0 - p_u };
+            let p = if t.is_nan() { f64::NAN } else { 2.0 * p_u.min(p_l) };
+            self.r_results.insert("N_1".to_string(), Cell::Number(n1));
+            self.r_results.insert("N_2".to_string(), Cell::Number(n2));
+            self.r_results.insert("mu_1".to_string(), Cell::Number(m1));
+            self.r_results.insert("mu_2".to_string(), Cell::Number(m2));
+            self.r_results.insert("sd_1".to_string(), Cell::Number(sd1));
+            self.r_results.insert("sd_2".to_string(), Cell::Number(sd2));
+            self.r_results.insert("se".to_string(), Cell::Number(se));
+            self.r_results.insert("t".to_string(), Cell::Number(t));
+            self.r_results.insert("df_t".to_string(), Cell::Number(df));
+            self.r_results.insert("p".to_string(), Cell::Number(p));
+            self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+            self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+            if !quiet {
+                println!(
+                    "Two-sample t test: N1 = {:.0}, N2 = {:.0}, diff = {:.6}, t({:.2}) = {:.4}, p = {:.4}",
+                    n1, n2, m1 - m2, df, t, p
+                );
+            }
+            Ok(())
+        } else {
+            Err(crate::errors::rc_err(198, "ttesti requires 4 or 6 numeric arguments"))
+        }
+    }
 }

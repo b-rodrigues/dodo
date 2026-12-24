@@ -750,6 +750,7 @@ impl Interpreter {
         let re_mat = vec_to_row_matrix(&rubin.re_mi, &rubin.param_names);
 
         self.e_matrices.clear();
+        self.e_sample = None;
         self.e_matrices.insert("b_mi".to_string(), b_mat.clone());
         self.e_matrices.insert("V_mi".to_string(), v_mat.clone());
         self.e_matrices.insert("W_mi".to_string(), w_mat);

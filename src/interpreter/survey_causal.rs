@@ -56,11 +56,14 @@ impl Interpreter {
                 return Err(format!("svmat option is not implemented: {opt}"));
             }
         }
-        let mat = self
-            .matrices
-            .get(mat_name)
-            .cloned()
-            .ok_or_else(|| format!("matrix {mat_name} not found"))?;
+        let mat = resolve_matrix(
+            mat_name,
+            &self.matrices,
+            &self.r_matrices,
+            &self.e_matrices,
+            self.last_regression.as_ref(),
+        )
+        .ok_or_else(|| format!("matrix {mat_name} not found"))?;
         let ds = self.dataset.get_or_insert_with(|| Dataset {
             release: Release::V118,
             byte_order: ByteOrder::LittleEndian,
@@ -257,7 +260,7 @@ impl Interpreter {
                 .insert("prefix".to_string(), Cell::String("svy".to_string()));
             self.b_coefs = Some(fitted.coef_map());
             self.se_coefs = Some(fitted.se_map());
-            self.last_regression = Some(fitted);
+            self.store_fitted_regression(fitted);
             Ok(())
         } else if matches!(
             low.as_str(),
@@ -335,7 +338,7 @@ impl Interpreter {
             }
             self.b_coefs = Some(fitted.coef_map());
             self.se_coefs = Some(fitted.se_map());
-            self.last_regression = Some(fitted);
+            self.store_fitted_regression(fitted);
             Ok(())
         } else if low == "mean" || low == "total" || low == "proportion" || low == "prop" {
             let (main, _opts) = split_comma(subrest);
@@ -802,7 +805,7 @@ impl Interpreter {
             .insert("N_ctrl".to_string(), Cell::Number(n_ctrl as f64));
         self.e_results
             .insert("N_trt".to_string(), Cell::Number(n_trt as f64));
-        self.last_regression = Some(fitted);
+        self.store_fitted_regression(fitted);
         Ok(())
     }
 }

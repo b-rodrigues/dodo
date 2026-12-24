@@ -1440,6 +1440,21 @@ impl Interpreter {
         if s == "." || s == "..." {
             return Ok((0, dim.saturating_sub(1)));
         }
+        // Equation slice: `"eq:"` selects all contiguous rows/columns belonging to `eq`.
+        let unq = strip_quotes(s).trim();
+        if let Some(eq_raw) = unq.strip_suffix(':') {
+            let want = if eq_raw.is_empty() { "_" } else { eq_raw };
+            let eqs = if is_row { &mat.row_eqs } else { &mat.col_eqs };
+            let matches_eq = |e: &str| {
+                let norm = if e.is_empty() { "_" } else { e };
+                norm == want
+            };
+            if let Some(first) = eqs.iter().position(|e| matches_eq(e)) {
+                let last = eqs.iter().rposition(|e| matches_eq(e)).unwrap_or(first);
+                return Ok((first, last));
+            }
+            return Err(format!("matrix equation '{want}:' not found"));
+        }
         if let Some(pos) = s.find("..") {
             let left = s[..pos].trim();
             let right = s[pos + 2..].trim().trim_start_matches('.');
@@ -1650,6 +1665,7 @@ impl Interpreter {
                 let target = after.trim();
                 if target == "_all" {
                     self.programs.clear();
+                    self.ado_subroutines.clear();
                 } else {
                     for name in split_names(target) {
                         let key = name.to_ascii_lowercase();
@@ -1701,7 +1717,17 @@ impl Interpreter {
             }
             "local" | "loc" => {
                 let (name, val_part) = split_word(after.trim());
-                let val = Cell::String(strip_quotes(val_part.trim()).to_string());
+                let trimmed_val = val_part.trim();
+                let s = if let Some(expr) = trimmed_val.strip_prefix('=') {
+                    let env = self.scalar_env();
+                    match evaluate(expr.trim(), &env)? {
+                        Cell::String(s) => s,
+                        other => format_cell_for_display(&other),
+                    }
+                } else {
+                    strip_quotes(trimmed_val).to_string()
+                };
+                let val = Cell::String(s);
                 if let Some(staged) = self.staged_return.as_mut() {
                     staged.insert(name.to_string(), val);
                 } else {
@@ -1755,16 +1781,21 @@ impl Interpreter {
         };
         match sub.to_ascii_lowercase().as_str() {
             "post" => self.exec_ereturn_post(after),
+            "repost" => self.exec_ereturn_repost(after),
             "matrix" | "mat" => self.exec_ereturn_matrix(after),
             "clear" => {
                 if let Some(staged) = self.staged_ereturn.as_mut() {
                     staged.clear();
-                } else {
-                    self.e_results.clear();
-                    self.e_matrices.clear();
-                    self.b_coefs = None;
-                    self.se_coefs = None;
                 }
+                if let Some(staged_m) = self.staged_e_matrices.as_mut() {
+                    staged_m.clear();
+                }
+                self.e_results.clear();
+                self.e_matrices.clear();
+                self.b_coefs = None;
+                self.se_coefs = None;
+                self.last_regression = None;
+                self.e_sample = None;
                 Ok(())
             }
             "scalar" | "sca" => {
@@ -1785,7 +1816,17 @@ impl Interpreter {
             }
             "local" | "loc" => {
                 let (name, val_part) = split_word(after.trim());
-                let val = Cell::String(strip_quotes(val_part.trim()).to_string());
+                let trimmed_val = val_part.trim();
+                let s = if let Some(expr) = trimmed_val.strip_prefix('=') {
+                    let env = self.scalar_env();
+                    match evaluate(expr.trim(), &env)? {
+                        Cell::String(s) => s,
+                        other => format_cell_for_display(&other),
+                    }
+                } else {
+                    strip_quotes(trimmed_val).to_string()
+                };
+                let val = Cell::String(s);
                 self.e_results.insert(name.to_string(), val.clone());
                 if let Some(staged) = self.staged_ereturn.as_mut() {
                     staged.insert(name.to_string(), val);
@@ -1818,7 +1859,17 @@ impl Interpreter {
             }
             "local" | "loc" => {
                 let (name, val_part) = split_word(after.trim());
-                let val = Cell::String(strip_quotes(val_part.trim()).to_string());
+                let trimmed_val = val_part.trim();
+                let s = if let Some(expr) = trimmed_val.strip_prefix('=') {
+                    let env = self.scalar_env();
+                    match evaluate(expr.trim(), &env)? {
+                        Cell::String(s) => s,
+                        other => format_cell_for_display(&other),
+                    }
+                } else {
+                    strip_quotes(trimmed_val).to_string()
+                };
+                let val = Cell::String(s);
                 if let Some(staged) = self.staged_sreturn.as_mut() {
                     staged.insert(name.to_string(), val);
                 } else {
@@ -2284,6 +2335,8 @@ impl Interpreter {
         let saved_staged_s = self.staged_sreturn.take();
         let saved_raw_args = self.program_raw_args.replace(arg_str.trim().to_string());
         let preserve_depth = self.preserves.len();
+        self.program_tempvars.push(Vec::new());
+        self.active_ado_ns.push(prog.ado_namespace.clone());
         self.options.quiet = quiet || self.options.quiet;
         if prog.rclass {
             self.staged_return = Some(HashMap::new());
@@ -2311,6 +2364,16 @@ impl Interpreter {
             }
         }
 
+        // Stata automatically drops tempvars created by a program when it exits.
+        if let Some(tvs) = self.program_tempvars.pop() {
+            if let Some(ds) = self.dataset.as_mut() {
+                for tv in tvs {
+                    let _ = ds.drop_variable(&tv);
+                }
+            }
+        }
+
+        self.active_ado_ns.pop();
         self.options.quiet = saved_quiet;
         self.active_version = saved_active_version;
         self.caller_version = saved_caller_version;
@@ -2736,7 +2799,7 @@ impl Interpreter {
                 sub.as_str(),
                 "clear" | "drop" | "mlib" | "set" | "describe" | "query" | "which" | "memory"
             ) && (was_prefixed || buf.is_empty() && lines.len() == 1)
-                && (!body.contains('(') || sub == "mlib");
+                && (!body.contains('(') || sub == "mlib" || sub == "drop");
             if is_stata_level {
                 if !buf.is_empty() {
                     let src = buf.join("\n");
@@ -3141,6 +3204,9 @@ impl Interpreter {
         }
         self.temp_counter += 1;
         let temp_name = format!("__00{:04}", self.temp_counter);
+        if let Some(frame) = self.program_tempvars.last_mut() {
+            frame.push(temp_name.clone());
+        }
         self.locals.insert(vname.to_string(), temp_name.clone());
         let if_cl = self.locals.get("if").cloned().unwrap_or_default();
         let in_cl = self.locals.get("in").cloned().unwrap_or_default();

@@ -13,8 +13,18 @@ use crate::matrix::StataMatrix;
 /// Bridge from the Mata engine to the surrounding Stata interpreter.
 pub trait Host {
     fn quiet(&self) -> bool;
+    fn write_output(&mut self, text: &str) {
+        if !self.quiet() {
+            print!("{text}");
+        }
+    }
     fn matrix(&self, name: &str) -> Option<StataMatrix>;
     fn set_matrix(&mut self, name: &str, m: StataMatrix);
+    fn remove_matrix(&mut self, _name: &str) {}
+    fn clear_results(&mut self, _class: char) {}
+    fn c_value(&self, name: &str) -> Result<Value, String> {
+        Err(rc_err(3499, format!("c({name}): not supported")))
+    }
     fn scalar(&self, name: &str) -> Option<f64>;
     fn set_scalar(&mut self, name: &str, v: f64);
     fn local(&self, name: &str) -> Option<String>;
@@ -41,8 +51,14 @@ pub trait Host {
             None
         }
     }
-    fn run_stata(&mut self, cmd: &str) -> Result<(), String>;
+    fn run_stata(&mut self, cmd: &str, engine: &mut Mata) -> Result<(), String>;
     fn uniform(&mut self) -> f64;
+    fn rng_seed_get(&self) -> String {
+        "123456789".to_string()
+    }
+    fn rng_seed_set(&mut self, _seed: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// Expand a Stata varlist (abbreviations, wildcards) into variable names.
     fn varlist(&self, spec: &str) -> Result<Vec<String>, String>;
     fn st_data(
@@ -245,7 +261,8 @@ impl Mata {
     }
 
     pub fn drop_names(&mut self, names: &[String]) {
-        for n in names {
+        for raw in names {
+            let n = raw.strip_suffix("()").unwrap_or(raw);
             self.globals.remove(n);
             self.funcs.remove(n);
             self.classes.remove(n);
@@ -641,6 +658,7 @@ impl Mata {
             Value::Complex(m) => (m.r, m.c),
             Value::Str(m) => (m.r, m.c),
             Value::PMat(m) => (m.r, m.c),
+            Value::Assoc(_) | Value::Obj(_) | Value::Ptr(_) | Value::Func(_) => (1, 1),
             _ => return Err(rc_err(3250, "subscripts require a matrix")),
         };
         let scal = |me: &mut Mata, subs: &[Sub], f: &mut Frame, h: &mut dyn Host| -> Result<Vec<f64>, String> {
@@ -719,6 +737,7 @@ impl Mata {
             Value::Complex(m) => (m.r, m.c),
             Value::Str(m) => (m.r, m.c),
             Value::PMat(m) => (m.r, m.c),
+            Value::Assoc(_) | Value::Obj(_) | Value::Ptr(_) | Value::Func(_) => (1, 1),
             _ => return Err(rc_err(3250, "subscripts require a matrix")),
         };
         let mut idxs: Vec<Idx> = Vec::new();
@@ -900,6 +919,10 @@ impl Mata {
                     Value::Complex(m) => Ok(Value::Complex(ops::index_complex(&m, &ri, &ci))),
                     Value::Str(m) => Ok(Value::Str(ops::index_str(&m, &ri, &ci))),
                     Value::PMat(m) => Ok(ops::index_ptr(&m, &ri, &ci)),
+                    other @ (Value::Assoc(_) | Value::Obj(_) | Value::Ptr(_) | Value::Func(_)) => {
+                        let pm = super::value::PMat { r: 1, c: 1, d: vec![other] };
+                        Ok(ops::index_ptr(&pm, &ri, &ci))
+                    }
                     _ => Err(rc_err(3250, "subscripts require a matrix")),
                 }
             }
@@ -911,6 +934,10 @@ impl Mata {
                     Value::Complex(m) => Ok(Value::Complex(ops::index_complex(&m, &ri, &ci))),
                     Value::Str(m) => Ok(Value::Str(ops::index_str(&m, &ri, &ci))),
                     Value::PMat(m) => Ok(ops::index_ptr(&m, &ri, &ci)),
+                    other @ (Value::Assoc(_) | Value::Obj(_) | Value::Ptr(_) | Value::Func(_)) => {
+                        let pm = super::value::PMat { r: 1, c: 1, d: vec![other] };
+                        Ok(ops::index_ptr(&pm, &ri, &ci))
+                    }
                     _ => Err(rc_err(3250, "subscripts require a matrix")),
                 }
             }
@@ -1247,9 +1274,35 @@ impl Mata {
         if let Some(def) = self.funcs.get(name).cloned() {
             return self.call_with_args(&def, args, None, f, h);
         }
-        // class constructor
+        // class constructor: `C()`, `C(n)`, or `C(r, c)`
         if name == "AssociativeArray" || self.classes.contains_key(name) {
-            return self.instantiate(name, h);
+            if args.is_empty() {
+                return self.instantiate(name, h);
+            }
+            let vals = self.eval_args(args, f, h)?;
+            let (r, c) = match vals.len() {
+                1 => {
+                    let n = vals[0].num()?;
+                    if n < 0.0 || super::value::is_miss(n) {
+                        return Err(rc_err(3300, format!("{name}(): invalid matrix dimension")));
+                    }
+                    (1usize, n.trunc() as usize)
+                }
+                2 => {
+                    let rv = vals[0].num()?;
+                    let cv = vals[1].num()?;
+                    if rv < 0.0 || cv < 0.0 || super::value::is_miss(rv) || super::value::is_miss(cv) {
+                        return Err(rc_err(3300, format!("{name}(): invalid matrix dimension")));
+                    }
+                    (rv.trunc() as usize, cv.trunc() as usize)
+                }
+                _ => return Err(rc_err(3001, format!("{name}(): expected 0, 1, or 2 arguments"))),
+            };
+            let mut d = Vec::with_capacity(r * c);
+            for _ in 0..(r * c) {
+                d.push(self.instantiate(name, h)?);
+            }
+            return Ok(Value::PMat(super::value::PMat { r, c, d }));
         }
         let vals = self.eval_args(args, f, h)?;
         self.call_builtin(name, vals, h)
@@ -1607,10 +1660,15 @@ impl Mata {
 }
 
 fn annotate(err: String, line: usize) -> String {
-    if err.contains("[mata line") {
+    let (msg, code) = crate::errors::split_rc(&err);
+    if msg.contains("[mata line") {
         err
     } else {
-        format!("{err} [mata line {line}]")
+        let tagged = format!("{msg} [mata line {line}]");
+        match code {
+            Some(c) => crate::errors::rc_err(c, tagged),
+            None => tagged,
+        }
     }
 }
 
