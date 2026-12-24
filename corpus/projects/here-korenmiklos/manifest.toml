@@ -1,0 +1,61 @@
+datasets = []
+scripts = []
+
+[project]
+id = "here-korenmiklos"
+source = "github"
+repository = "https://github.com/korenmiklos/here.git"
+commit = "1018ac1e41d362d0a82c43e6d351fc083892c206"
+license = "MIT"
+
+[summary]
+file_count = 7
+total_bytes = 6685
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 291
+sha256 = "561ae784833f30e4bbd614f71021a366b3febd33cb7c67cc7fe882effa80d9f8"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "c46df3407af59014857b92adbdb2f081cb89fdb4c48530016e52d4612d49ff5e"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1837
+sha256 = "1767606ea4992f69b41484b8b4ba635c717ace232751c2d46e38d03979f1dab4"
+kind = "file"
+
+[[files]]
+path = "here.ado"
+size = 1117
+sha256 = "e82e67dfb01838017140df5078fb23c53b2a24234d053ad142755fdaeb02e5c5"
+kind = "file"
+
+[[files]]
+path = "here.hlp"
+size = 1930
+sha256 = "0e021387d7956e3781fedeb057df0fc281eed2d8660854dc232835cb910c6437"
+kind = "file"
+
+[[files]]
+path = "here.pkg"
+size = 303
+sha256 = "f16581187dd6a141a5c72815a3ecaf842c76b774a9a5b8ab5541d94ad52586e4"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 137
+sha256 = "1559515a1795050801ad26deab558e7fa5b43bd4498cb4e397c25aa02adccb4a"
+kind = "file"

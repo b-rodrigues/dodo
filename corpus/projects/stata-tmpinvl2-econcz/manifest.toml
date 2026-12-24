@@ -1,0 +1,53 @@
+datasets = []
+
+[project]
+id = "stata-tmpinvl2-econcz"
+source = "github"
+repository = "https://github.com/econcz/stata-tmpinvl2.git"
+commit = "d3a3d91ee398eeb45f6c2fb4c672cdd20a47ef2a"
+license = "MIT"
+
+[summary]
+file_count = 5
+total_bytes = 121466
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 377
+sha256 = "c34ce5583288b367a27362db2a95611d7c90f034a1f9836956543853c7f6f3d2"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "6ab2d319e4b9c6d3d46bf572d659d02c8da03ebdac4d42f4eac888ae69ebf070"
+kind = "file"
+
+[[files]]
+path = "tmpinvl2.ado"
+size = 43112
+sha256 = "04ba5c18670ac5f5a4d0b70ac5e466a5b25eb89dae4df7228976339d84477695"
+kind = "file"
+
+[[files]]
+path = "tmpinvl2.sthlp"
+size = 58394
+sha256 = "b3f75b4a0a9e37e3b21a9c6d675b8df4d32414fd2e12fe79fdfb36e261c2e3a6"
+kind = "file"
+
+[[files]]
+path = "tmpinvl2_certification.do"
+size = 18513
+sha256 = "a04f72cde9f14e35a22c244c1c1f02233a9011a6008364c7ec75a4317b722ab5"
+kind = "script"
+
+[[scripts]]
+path = "tmpinvl2_certification.do"
+kind = "script"
+sha256 = "a04f72cde9f14e35a22c244c1c1f02233a9011a6008364c7ec75a4317b722ab5"

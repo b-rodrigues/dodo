@@ -1,0 +1,53 @@
+datasets = []
+
+[project]
+id = "stata-lppinvl2-econcz"
+source = "github"
+repository = "https://github.com/econcz/stata-lppinvl2.git"
+commit = "7f10b941bc4405c530c49075e73d33ec3adfcd82"
+license = "MIT"
+
+[summary]
+file_count = 5
+total_bytes = 61384
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 369
+sha256 = "7094d71d559d247abc64bcff53fc9b2e19a58d28d14691af44c20ecc343b148d"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "6ab2d319e4b9c6d3d46bf572d659d02c8da03ebdac4d42f4eac888ae69ebf070"
+kind = "file"
+
+[[files]]
+path = "lppinvl2.ado"
+size = 15448
+sha256 = "39277432b176c350a183febc42a45a1a5cf77464f3e41dd6d1286874c3c33bfc"
+kind = "file"
+
+[[files]]
+path = "lppinvl2.sthlp"
+size = 39776
+sha256 = "72858d53511b969f9dbd2b73fa8e39160b386ff3eba5a5cd75906a7db4efa90d"
+kind = "file"
+
+[[files]]
+path = "lppinvl2_certification.do"
+size = 4721
+sha256 = "5fd439f8bf6e91ad768ebf847e31f461d0dbd7f08093df11fb44408877faffff"
+kind = "script"
+
+[[scripts]]
+path = "lppinvl2_certification.do"
+kind = "script"
+sha256 = "5fd439f8bf6e91ad768ebf847e31f461d0dbd7f08093df11fb44408877faffff"

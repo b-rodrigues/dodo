@@ -1,0 +1,164 @@
+scripts = []
+
+[project]
+id = "oaxaca-benjann"
+source = "github"
+repository = "https://github.com/benjann/oaxaca.git"
+commit = "764cfc4b35e04a4e2ff3f5695403c151abc73dfa"
+license = "MIT"
+
+[summary]
+file_count = 8
+total_bytes = 153880
+do_files = 0
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 283
+sha256 = "783e8750a57998011a226e7b8d45a5ced1222ddb865e4cca068b236f401c92a3"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "6b1bc7697dbe103517091f1d5c550a6cb276237e86e28ef75921bb22204ea47e"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2940
+sha256 = "d41a35b7ae7e725202a5341dc17476257a7c69993645c0c068b81c0219140783"
+kind = "file"
+
+[[files]]
+path = "oaxaca.ado"
+size = 66385
+sha256 = "7f29e74d226930a17753d910978961667577f242dd2dc15673d18f32008aab07"
+kind = "file"
+
+[[files]]
+path = "oaxaca.dta"
+size = 60191
+sha256 = "da203e0fb706ca4044ea81254312fbde1b7c49b6a3a950fa2b50d61c186e8b9e"
+kind = "dataset"
+
+[[files]]
+path = "oaxaca.hlp"
+size = 22743
+sha256 = "7cbd952ccf3fab3093a246b8377af1dd96000a4cd78caa108839a775f38b83b1"
+kind = "file"
+
+[[files]]
+path = "oaxaca.pkg"
+size = 203
+sha256 = "e2cfa74c26baa1e7513ad9b556b1cd5a2876861311a488602bb6497875684a22"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 70
+sha256 = "c91067d17c71889a02573a9789453e25d92248975190b9bfa6cfa51b8c8b573d"
+kind = "file"
+
+[[datasets]]
+path = "oaxaca.dta"
+sha256 = "da203e0fb706ca4044ea81254312fbde1b7c49b6a3a950fa2b50d61c186e8b9e"
+size = 60191
+release = "113"
+observations = 1647
+dataset_label = "Excerpt from the Swiss Labor Market Survey 1998"
+
+[[datasets.variables]]
+name = "lnwage"
+type = "float"
+format = "%9.0g"
+label = "log hourly wages"
+
+[[datasets.variables]]
+name = "educ"
+type = "float"
+format = "%9.0g"
+label = "years of education"
+
+[[datasets.variables]]
+name = "exper"
+type = "float"
+format = "%9.0g"
+label = "years of work experience"
+
+[[datasets.variables]]
+name = "tenure"
+type = "float"
+format = "%9.0g"
+label = "years of job tenure"
+
+[[datasets.variables]]
+name = "isco"
+type = "byte"
+format = "%9.0g"
+label = "occupation (ISCO)"
+
+[[datasets.variables]]
+name = "female"
+type = "byte"
+format = "%9.0g"
+label = "sex of respondent (1=female)"
+
+[[datasets.variables]]
+name = "lfp"
+type = "byte"
+format = "%9.0g"
+label = "labor force participation"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%9.0g"
+label = "age of respondent"
+
+[[datasets.variables]]
+name = "agesq"
+type = "int"
+format = "%10.0g"
+label = "age squared"
+
+[[datasets.variables]]
+name = "single"
+type = "byte"
+format = "%9.0g"
+label = "single"
+
+[[datasets.variables]]
+name = "married"
+type = "byte"
+format = "%9.0g"
+label = "married"
+
+[[datasets.variables]]
+name = "divorced"
+type = "byte"
+format = "%9.0g"
+label = "divorced"
+
+[[datasets.variables]]
+name = "kids6"
+type = "byte"
+format = "%9.0g"
+label = "number of childern ages 6 and younger"
+
+[[datasets.variables]]
+name = "kids714"
+type = "byte"
+format = "%9.0g"
+label = "number of children ages 7 to 14"
+
+[[datasets.variables]]
+name = "wt"
+type = "double"
+format = "%10.0g"
+label = "sampling weights"

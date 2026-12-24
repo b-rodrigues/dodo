@@ -1,0 +1,95 @@
+datasets = []
+
+[project]
+id = "stata-ethiodate-guturago"
+source = "github"
+repository = "https://github.com/GutUrago/stata-ethiodate.git"
+commit = "c9d690b99f5d08e62fdb792700b551acb88f2f2c"
+license = "GPL-3.0"
+
+[summary]
+file_count = 12
+total_bytes = 55642
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 318
+sha256 = "6dfda3dbd1789c8e5e6a4e75e1724efeb068c784b54e814f2575e728870ae89a"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35129
+sha256 = "605e9047a563c5c8396ffb18232aa4304ec56586aee537c45064c6fb425e44ad"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2545
+sha256 = "8cb723d07a168611f8649e978402c4995538f48fa804da7abaa2fdf56a1de14d"
+kind = "file"
+
+[[files]]
+path = "ado/to_ethiopian.ado"
+size = 4307
+sha256 = "551c1cb807d75dd5d068fbdd07e0aad99a325eeee5ec6c89f9cd3bdd95b6c888"
+kind = "file"
+
+[[files]]
+path = "ado/to_gregorian.ado"
+size = 4372
+sha256 = "316ad6536fef958b093e2c76f19569742d545069fe29c5b4b3775d3f4f00e29b"
+kind = "file"
+
+[[files]]
+path = "ethiodate.pkg"
+size = 314
+sha256 = "fb1baa1a62d1a99546481e23aa5bcb038df152fba4a95db5e5bfd72d01c90822"
+kind = "file"
+
+[[files]]
+path = "help/ethiodate.sthlp"
+size = 2651
+sha256 = "d1a141d347f49f09cb82f6f47d5474ab5b6a168bcaa8b6786cd606e5eea93bf3"
+kind = "file"
+
+[[files]]
+path = "help/to_ethiopian.sthlp"
+size = 2039
+sha256 = "9574b3bebdaac37fbb49c1d8512565abb2e308cf6de00ca64fb025adec2ddaad"
+kind = "file"
+
+[[files]]
+path = "help/to_gregorian.sthlp"
+size = 1598
+sha256 = "7eb6e862f8e0cf3f7684bbcc276331f594de1325c882fceaf590e3e3bbc7d054"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 101
+sha256 = "e3b928be75889437130ec5af8110511fdf551d619956f4403559577e6bc5b839"
+kind = "file"
+
+[[files]]
+path = "test/test-ethiodate.do"
+size = 2202
+sha256 = "66613d37e0c4fb5c6c9f1c866967ec77e09b146ff303f760661802739dd68317"
+kind = "script"
+
+[[scripts]]
+path = "test/test-ethiodate.do"
+kind = "script"
+sha256 = "66613d37e0c4fb5c6c9f1c866967ec77e09b146ff303f760661802739dd68317"

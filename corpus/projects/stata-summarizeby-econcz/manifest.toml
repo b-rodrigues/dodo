@@ -1,0 +1,59 @@
+datasets = []
+
+[project]
+id = "stata-summarizeby-econcz"
+source = "github"
+repository = "https://github.com/econcz/stata-summarizeby.git"
+commit = "4d6475bda51e92bc7294ec62bf0ac6d5d4ae3542"
+license = "MIT"
+
+[summary]
+file_count = 6
+total_bytes = 13365
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 10
+sha256 = "cf237c7aff44efbe6e502e645c3e06da03a69d7bdeb43392108ef3348143417e"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 368
+sha256 = "5f1182f15861ed75e734ced6bd9645ac65014c433cfa032f6aa665b6e2d105f2"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "6dbcca6af3bbf554c9847427fd18b86d41b53e3d1b89a7d0cdfdc692c2250e1b"
+kind = "file"
+
+[[files]]
+path = "summarizeby.ado"
+size = 2606
+sha256 = "1751a22898a56e638169d11706c574dabbc2db25c413d71aa3d0f3d93704e880"
+kind = "file"
+
+[[files]]
+path = "summarizeby.sthlp"
+size = 6678
+sha256 = "e9f0f5e7d5cd7bf6197da52db8fcc765f8bc52290a7bb5dfd32327f95ed444a7"
+kind = "file"
+
+[[files]]
+path = "summarizeby_certification.do"
+size = 2633
+sha256 = "cc1f612129971caeef08d170fd22b06916dd9590ddf75a384a5fdcf9eaaec2ba"
+kind = "script"
+
+[[scripts]]
+path = "summarizeby_certification.do"
+kind = "script"
+sha256 = "cc1f612129971caeef08d170fd22b06916dd9590ddf75a384a5fdcf9eaaec2ba"

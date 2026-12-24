@@ -275,7 +275,7 @@ test_that("corpus: reghdfe Stata-generated toy patent .dta outputs match haven",
   }
 })
 
-test_that("corpus: mata_testcase upstream self-test (blocked on inheritance/virtual)", {
+test_that("corpus: mata_testcase upstream self-test passes 100% (761 lines)", {
   tc <- file.path(
     repo_root(), "corpus", "projects", "mata_testcase-jrfiedler", "files",
     "testcase.mata"
@@ -283,23 +283,20 @@ test_that("corpus: mata_testcase upstream self-test (blocked on inheritance/virt
   test_file <- file.path(dirname(tc), "testcase_test.mata")
   skip_if_not(file.exists(tc) && file.exists(test_file),
               "mata_testcase corpus project not present")
-  skip(paste(
-    "blocked on Mata class inheritance (`extends`), virtual/final methods,",
-    "and function-pointer matrix semantics; see docs/roadmap.md"
-  ))
 
   tf <- tempfile(fileext = ".do")
   wd <- tempfile("dodo-mata-testcase-self-")
   dir.create(wd)
   on.exit({ unlink(tf); unlink(wd, recursive = TRUE) }, add = TRUE)
   writeLines(c(
-    sprintf('run "%s"', tc),
-    sprintf('run "%s"', test_file),
+    sprintf('run "%s"', normalizePath(tc, winslash = "/")),
+    sprintf('run "%s"', normalizePath(test_file, winslash = "/")),
     'display "TESTCASE_SELF_TEST_DONE"'
   ), tf)
   res <- run_dodo(tf, workdir = wd, quiet = FALSE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_true(any(grepl("TESTCASE_SELF_TEST_DONE", res$lines)))
+  expect_true(any(grepl("TESTCASE_SELF_TEST_DONE", res$lines, fixed = TRUE)),
+              info = res$output)
 })
 
 test_that("corpus: Mittag-Leffler mlf() matches analytical ground-truth identities", {
