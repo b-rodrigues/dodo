@@ -44,6 +44,10 @@ pub struct EvalEnv<'a> {
     pub replay: bool,
     /// `_by()` inside a `byable` program: true when invoked under a `by:` prefix.
     pub in_by: bool,
+    /// Current active Stata frame name (`c(frame)`).
+    pub current_frame: &'a str,
+    /// Whether output is currently unquiet (`c(noisily)`).
+    pub noisily: bool,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -76,6 +80,8 @@ impl<'a> EvalEnv<'a> {
             time_var: None,
             replay: false,
             in_by: false,
+            current_frame: "default",
+            noisily: true,
         }
     }
 
@@ -108,6 +114,8 @@ impl<'a> EvalEnv<'a> {
             time_var: None,
             replay: false,
             in_by: false,
+            current_frame: "default",
+            noisily: true,
         }
     }
 
@@ -148,6 +156,8 @@ impl<'a> EvalEnv<'a> {
             time_var: None,
             replay: false,
             in_by: false,
+            current_frame: "default",
+            noisily: true,
         }
     }
 
@@ -812,6 +822,8 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
             match lower.as_str() {
                 "username" => Ok(Cell::String(env.username.to_string())),
                 "pwd" => Ok(Cell::String(env.cwd.display().to_string())),
+                "frame" => Ok(Cell::String(env.current_frame.to_string())),
+                "noisily" => Ok(Cell::Number(if env.noisily { 1.0 } else { 0.0 })),
                 "tmpdir" => Ok(Cell::String(std::env::temp_dir().display().to_string())),
                 "rngstate" => Ok(Cell::String(
                     env.rng_state
@@ -902,6 +914,9 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
             }
         }
         Expr::Variable(name) => {
+            if name == "_pi" {
+                return Ok(Cell::Number(std::f64::consts::PI));
+            }
             if name == "_rc" {
                 return Ok(Cell::Number(f64::from(env.last_rc)));
             }
@@ -1724,9 +1739,46 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             Some(v) => Ok(Cell::Number(f64::from(v as f32))),
             None => Ok(Cell::Missing),
         },
+        "chi2" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+            (Some(df), Some(x)) if df > 0.0 => {
+                if x <= 0.0 {
+                    Ok(Cell::Number(0.0))
+                } else {
+                    Ok(Cell::Number(1.0 - crate::regression::chi2_sf(x, df)))
+                }
+            }
+            _ => Ok(Cell::Missing),
+        },
         "chi2tail" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
             (Some(df), Some(x)) if df > 0.0 => {
                 Ok(Cell::Number(crate::regression::chi2_sf(x.max(0.0), df)))
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "invchi2" | "invchi2tail" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+            (Some(df), Some(p)) if df > 0.0 && (0.0..=1.0).contains(&p) => {
+                let cdf_target = if name == "invchi2tail" { 1.0 - p } else { p };
+                if cdf_target <= 0.0 {
+                    Ok(Cell::Number(0.0))
+                } else if cdf_target >= 1.0 {
+                    Ok(Cell::Missing)
+                } else {
+                    let a = 0.5 * df;
+                    let mut lo = 0.0_f64;
+                    let mut hi = (a + 10.0 * a.sqrt()).max(10.0);
+                    while reg_lower_gamma(a, hi) < cdf_target && hi < 1e150 {
+                        hi *= 2.0;
+                    }
+                    for _ in 0..100 {
+                        let mid = 0.5 * (lo + hi);
+                        if reg_lower_gamma(a, mid) < cdf_target {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    Ok(Cell::Number(lo + hi))
+                }
             }
             _ => Ok(Cell::Missing),
         },
@@ -1869,6 +1921,19 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             } else {
                 haystack
                     .find(needle)
+                    .map(|byte_idx| haystack[..byte_idx].chars().count() + 1)
+                    .unwrap_or(0)
+            };
+            Ok(Cell::Number(pos as f64))
+        }
+        "strrpos" | "ustrrpos" => {
+            let haystack = string_arg(&values, 0)?;
+            let needle = string_arg(&values, 1)?;
+            let pos = if needle.is_empty() {
+                0
+            } else {
+                haystack
+                    .rfind(needle)
                     .map(|byte_idx| haystack[..byte_idx].chars().count() + 1)
                     .unwrap_or(0)
             };
@@ -2060,6 +2125,89 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                         Ok(Cell::Number(1.0))
                     } else {
                         Ok(Cell::Number(crate::regression::reg_incomplete_beta(x, a, b)))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "binomial" => {
+            if values.len() != 3 {
+                return Err("binomial() expects 3 arguments".to_string());
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+            ) {
+                (Some(n), Some(k), Some(p)) if n >= 0.0 && (0.0..=1.0).contains(&p) => {
+                    let nf = n.floor();
+                    let kf = k.floor();
+                    if kf < 0.0 || (p == 1.0 && kf < nf) {
+                        Ok(Cell::Number(0.0))
+                    } else if kf >= nf || p == 0.0 {
+                        Ok(Cell::Number(1.0))
+                    } else {
+                        Ok(Cell::Number(crate::regression::reg_incomplete_beta(
+                            1.0 - p,
+                            nf - kf,
+                            kf + 1.0,
+                        )))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "binomialtail" => {
+            if values.len() != 3 {
+                return Err("binomialtail() expects 3 arguments".to_string());
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+            ) {
+                (Some(n), Some(k), Some(p)) if n >= 0.0 && (0.0..=1.0).contains(&p) => {
+                    let nf = n.floor();
+                    let kf = k.floor();
+                    if kf <= 0.0 || (p == 1.0 && kf <= nf) {
+                        Ok(Cell::Number(1.0))
+                    } else if kf > nf || p == 0.0 {
+                        Ok(Cell::Number(0.0))
+                    } else {
+                        Ok(Cell::Number(crate::regression::reg_incomplete_beta(
+                            p,
+                            kf,
+                            nf - kf + 1.0,
+                        )))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "binomialp" => {
+            if values.len() != 3 {
+                return Err("binomialp() expects 3 arguments".to_string());
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+            ) {
+                (Some(n), Some(k), Some(p)) if n >= 0.0 && (0.0..=1.0).contains(&p) => {
+                    let nf = n.floor();
+                    let kf = k.floor();
+                    if kf < 0.0 || kf > nf {
+                        Ok(Cell::Number(0.0))
+                    } else if p == 0.0 {
+                        Ok(Cell::Number(if kf == 0.0 { 1.0 } else { 0.0 }))
+                    } else if p == 1.0 {
+                        Ok(Cell::Number(if kf == nf { 1.0 } else { 0.0 }))
+                    } else {
+                        let lg = crate::regression::ln_gamma;
+                        let lp = lg(nf + 1.0) - lg(kf + 1.0) - lg(nf - kf + 1.0)
+                            + kf * p.ln()
+                            + (nf - kf) * (1.0 - p).ln();
+                        Ok(Cell::Number(lp.exp()))
                     }
                 }
                 _ => Ok(Cell::Missing),
@@ -2589,7 +2737,9 @@ fn canonicalize_est_term(term: &str) -> Vec<String> {
 
 pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
     let f = fmt.trim();
-    let body = f.strip_prefix('%').unwrap_or(f);
+    let Some(body) = f.strip_prefix('%') else {
+        return String::new();
+    };
     let body = body.strip_prefix('-').unwrap_or(body);
     let body_low = body.to_ascii_lowercase();
     if body_low.starts_with("td") || body_low == "d" {
@@ -2634,24 +2784,57 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
     let body = body.strip_prefix('0').unwrap_or(body);
     let commas = body.ends_with('c') || body.ends_with('C');
     let body = if commas { &body[..body.len() - 1] } else { body };
-    let spec = body.chars().last().unwrap_or('g').to_ascii_lowercase();
-    let num_part = if !body.is_empty() && body.chars().last().unwrap().is_ascii_alphabetic() {
-        &body[..body.len() - 1]
-    } else {
-        body
+    let Some(last_ch) = body.chars().last() else {
+        return String::new();
     };
-    let decimals: usize = num_part
-        .split_once('.')
-        .and_then(|(_, d)| d.parse::<usize>().ok())
-        .unwrap_or(0);
+    let spec = last_ch.to_ascii_lowercase();
+    if !matches!(spec, 'f' | 'g' | 'e' | 'x') {
+        return String::new();
+    }
+    let num_part = &body[..body.len() - 1];
+    if num_part.is_empty() || !num_part.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return String::new();
+    }
+    let (width, decimals) = match num_part.split_once('.') {
+        Some((w, d)) => (
+            w.parse::<usize>().unwrap_or(9),
+            d.parse::<usize>().unwrap_or(0),
+        ),
+        None => (num_part.parse::<usize>().unwrap_or(9), 0),
+    };
 
     let raw = match spec {
         'f' => format!("{val:.decimals$}"),
         'e' => format!("{val:.decimals$e}"),
         _ => {
-            // 'g': format with up to `decimals` significant/fractional digits cleanly
+            // 'g': Stata `%w.0g` prints as many significant digits as fit cleanly (up to width);
+            // `%w.dg` (d > 0) formats with up to `d` decimals trimming trailing zeros.
             if decimals == 0 {
-                format!("{:.0}", val.round())
+                if val == 0.0 {
+                    "0".to_string()
+                } else {
+                    let sig = width.saturating_sub(2).clamp(6, 15);
+                    let e = val.abs().log10().floor() as i32;
+                    if e < -5 || e >= sig as i32 {
+                        let s = format!("{val:.*e}", sig - 1);
+                        let (m, ex) = s.split_at(s.find('e').unwrap());
+                        let m = if m.contains('.') {
+                            m.trim_end_matches('0').trim_end_matches('.')
+                        } else {
+                            m
+                        };
+                        let exp: i32 = ex[1..].parse().unwrap_or(0);
+                        format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+                    } else {
+                        let dp = (sig as i32 - 1 - e).max(0) as usize;
+                        let s = format!("{val:.dp$}");
+                        if s.contains('.') {
+                            s.trim_end_matches('0').trim_end_matches('.').to_string()
+                        } else {
+                            s
+                        }
+                    }
+                }
             } else {
                 let s = format!("{val:.decimals$}");
                 if s.contains('.') {

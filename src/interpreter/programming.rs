@@ -98,14 +98,24 @@ impl Interpreter {
                 }
             }
             "label" => {
-                let (lblname, val_str) = split_word(rest.trim());
-                let lblname = lblname.trim_matches(|c| c == '(' || c == ')');
+                let (raw_lbl, val_str) = split_word(rest.trim());
+                let is_var_lookup = raw_lbl.starts_with('(') && raw_lbl.ends_with(')');
+                let inner_name = raw_lbl.trim_matches(|c| c == '(' || c == ')');
                 let val_str = val_str.trim();
                 if let Ok(code) = val_str.parse::<i32>() {
                     if let Some(ds) = &self.dataset {
-                        if let Some(set) = ds.value_labels.iter().find(|s| s.name() == lblname) {
-                            if let Some(entry) = set.entries().iter().find(|e| e.value() == code) {
-                                return Ok(entry.label().to_string());
+                        let resolved_lbl: Option<&str> = if is_var_lookup {
+                            ds.variable_index(inner_name)
+                                .map(|idx| ds.variables[idx].value_label.as_str())
+                                .filter(|s| !s.is_empty())
+                        } else {
+                            Some(inner_name)
+                        };
+                        if let Some(lblname) = resolved_lbl {
+                            if let Some(set) = ds.value_labels.iter().find(|s| s.name() == lblname) {
+                                if let Some(entry) = set.entries().iter().find(|e| e.value() == code) {
+                                    return Ok(entry.label().to_string());
+                                }
                             }
                         }
                     }
@@ -334,6 +344,21 @@ impl Interpreter {
     }
 
     pub(super) fn eval_macro_list_fn(&self, rest: &str) -> Result<String, String> {
+        let join_list = |items: &[String]| -> String {
+            items
+                .iter()
+                .map(|item| {
+                    if item.contains('"') {
+                        format!("`\"{item}\"'")
+                    } else if item.is_empty() || item.chars().any(char::is_whitespace) {
+                        format!("\"{item}\"")
+                    } else {
+                        item.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
         let lookup_list = |name: &str| -> Vec<String> {
             let trimmed = name.trim();
             if let Some(g) = trimmed.strip_prefix("global(").and_then(|s| s.strip_suffix(')')) {
@@ -365,11 +390,11 @@ impl Interpreter {
                         seen.push(item);
                     }
                 }
-                Ok(seen.join(" "))
+                Ok(join_list(&seen))
             }
             "retok" | "retokenize" | "clean" => {
                 let target = tokens.get(1).map(String::as_str).unwrap_or("");
-                Ok(lookup_list(target).join(" "))
+                Ok(join_list(&lookup_list(target)))
             }
             "dups" => {
                 let target = tokens.get(1).map(String::as_str).unwrap_or("");
@@ -382,13 +407,13 @@ impl Interpreter {
                         seen.push(item);
                     }
                 }
-                Ok(dupes.join(" "))
+                Ok(join_list(&dupes))
             }
             "sort" => {
                 let target = tokens.get(1).map(String::as_str).unwrap_or("");
                 let mut items = lookup_list(target);
                 items.sort();
-                Ok(items.join(" "))
+                Ok(join_list(&items))
             }
             "posof" => {
                 // posof "elem" in macname
@@ -416,14 +441,14 @@ impl Interpreter {
                                 .into_iter()
                                 .filter(|item| rhs.contains(item))
                                 .collect();
-                            Ok(res.join(" "))
+                            Ok(join_list(&res))
                         }
                         "-" => {
                             let res: Vec<String> = lhs
                                 .into_iter()
                                 .filter(|item| !rhs.contains(item))
                                 .collect();
-                            Ok(res.join(" "))
+                            Ok(join_list(&res))
                         }
                         "|" => {
                             let mut res = lhs;
@@ -432,7 +457,7 @@ impl Interpreter {
                                     res.push(item);
                                 }
                             }
-                            Ok(res.join(" "))
+                            Ok(join_list(&res))
                         }
                         "in" => {
                             let all_in = lhs.iter().all(|item| rhs.contains(item));
@@ -1152,6 +1177,11 @@ impl Interpreter {
     pub(super) fn exec_matrix(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let trimmed = rest.trim();
         let (first, after) = split_word(trimmed);
+        // `matrix L = r(loo)` or `matrix M[1,1] = 5` is always matrix assignment,
+        // never `matrix list` even when the matrix name matches an abbreviation like `L`.
+        if first.contains('=') || after.trim_start().starts_with('=') {
+            return self.exec_matrix_define(trimmed);
+        }
         let first_lower = first.to_ascii_lowercase();
         match first_lower.as_str() {
             "rename" | "ren" => {
@@ -1356,10 +1386,12 @@ impl Interpreter {
             let m = self.eval_matrix_expr(rest)?;
             return Ok(m.scale(-1.0));
         }
-        // 6. Postfix transpose `'`
+        // 6. Postfix transpose `'` (not a closing compound double quote `"'`)
         if let Some(base) = trimmed.strip_suffix('\'') {
-            let m = self.eval_matrix_expr(base)?;
-            return Ok(m.transpose());
+            if !trimmed.ends_with("\"'") {
+                let m = self.eval_matrix_expr(base)?;
+                return Ok(m.transpose());
+            }
         }
         // 7. Postfix submatrix slice `base[rspec, cspec]`
         if trimmed.ends_with(']') {
@@ -1433,7 +1465,7 @@ impl Interpreter {
                         let m = self.eval_matrix_expr(args_str)?;
                         return m.vecdiag();
                     }
-                    "syminv" => {
+                    "syminv" | "invsym" | "inv" => {
                         let m = self.eval_matrix_expr(args_str)?;
                         return m.syminv();
                     }
@@ -1745,9 +1777,26 @@ impl Interpreter {
                 Ok(())
             }
             "local" | "loc" => {
-                let (name, val_part) = split_word(after.trim());
+                let (raw_name, val_part) = split_word(after.trim());
+                let (name, colon_attached, eq_attached) = if let Some(s) = raw_name.strip_suffix(':') {
+                    (s, true, false)
+                } else if let Some(s) = raw_name.strip_suffix('=') {
+                    (s, false, true)
+                } else {
+                    (raw_name, false, false)
+                };
                 let trimmed_val = val_part.trim();
-                let s = if let Some(expr) = trimmed_val.strip_prefix('=') {
+                let s = if colon_attached {
+                    self.eval_extended_macro_fn(trimmed_val)?
+                } else if eq_attached {
+                    let env = self.scalar_env();
+                    match evaluate(trimmed_val, &env)? {
+                        Cell::String(s) => s,
+                        other => format_cell_for_display(&other),
+                    }
+                } else if let Some(ext) = trimmed_val.strip_prefix(':') {
+                    self.eval_extended_macro_fn(ext.trim())?
+                } else if let Some(expr) = trimmed_val.strip_prefix('=') {
                     let env = self.scalar_env();
                     match evaluate(expr.trim(), &env)? {
                         Cell::String(s) => s,
@@ -1844,9 +1893,26 @@ impl Interpreter {
                 Ok(())
             }
             "local" | "loc" => {
-                let (name, val_part) = split_word(after.trim());
+                let (raw_name, val_part) = split_word(after.trim());
+                let (name, colon_attached, eq_attached) = if let Some(s) = raw_name.strip_suffix(':') {
+                    (s, true, false)
+                } else if let Some(s) = raw_name.strip_suffix('=') {
+                    (s, false, true)
+                } else {
+                    (raw_name, false, false)
+                };
                 let trimmed_val = val_part.trim();
-                let s = if let Some(expr) = trimmed_val.strip_prefix('=') {
+                let s = if colon_attached {
+                    self.eval_extended_macro_fn(trimmed_val)?
+                } else if eq_attached {
+                    let env = self.scalar_env();
+                    match evaluate(trimmed_val, &env)? {
+                        Cell::String(s) => s,
+                        other => format_cell_for_display(&other),
+                    }
+                } else if let Some(ext) = trimmed_val.strip_prefix(':') {
+                    self.eval_extended_macro_fn(ext.trim())?
+                } else if let Some(expr) = trimmed_val.strip_prefix('=') {
                     let env = self.scalar_env();
                     match evaluate(expr.trim(), &env)? {
                         Cell::String(s) => s,
@@ -1859,6 +1925,50 @@ impl Interpreter {
                 self.e_results.insert(name.to_string(), val.clone());
                 if let Some(staged) = self.staged_ereturn.as_mut() {
                     staged.insert(name.to_string(), val);
+                }
+                Ok(())
+            }
+            "list" | "li" | "lis" | "l" => {
+                if !self.options.quiet {
+                    let mut scalars: Vec<(&String, f64)> = self
+                        .e_results
+                        .iter()
+                        .filter_map(|(k, v)| v.as_number().map(|n| (k, n)))
+                        .collect();
+                    scalars.sort_by_key(|(k, _)| k.as_str());
+                    if !scalars.is_empty() {
+                        println!("\nscalars:");
+                        for (k, v) in scalars {
+                            println!("  e({k}) = {}", format_stata_number(v));
+                        }
+                    }
+                    let mut macros: Vec<(&String, &String)> = self
+                        .e_results
+                        .iter()
+                        .filter_map(|(k, v)| match v {
+                            Cell::String(s) => Some((k, s)),
+                            _ => None,
+                        })
+                        .collect();
+                    macros.sort_by_key(|(k, _)| k.as_str());
+                    if !macros.is_empty() {
+                        println!("\nmacros:");
+                        for (k, v) in macros {
+                            println!("  e({k}) : \"{v}\"");
+                        }
+                    }
+                    let mut mats: Vec<(&String, usize, usize)> = self
+                        .e_matrices
+                        .iter()
+                        .map(|(k, m)| (k, m.rows, m.cols))
+                        .collect();
+                    mats.sort_by_key(|(k, _, _)| k.as_str());
+                    if !mats.is_empty() {
+                        println!("\nmatrices:");
+                        for (k, r, c) in mats {
+                            println!("  e({k}) :  {r} x {c}");
+                        }
+                    }
                 }
                 Ok(())
             }
@@ -1879,17 +1989,33 @@ impl Interpreter {
         };
         match sub.to_ascii_lowercase().as_str() {
             "clear" => {
+                self.s_results.clear();
                 if let Some(staged) = self.staged_sreturn.as_mut() {
                     staged.clear();
-                } else {
-                    self.s_results.clear();
                 }
                 Ok(())
             }
             "local" | "loc" => {
-                let (name, val_part) = split_word(after.trim());
+                let (raw_name, val_part) = split_word(after.trim());
+                let (name, colon_attached, eq_attached) = if let Some(s) = raw_name.strip_suffix(':') {
+                    (s, true, false)
+                } else if let Some(s) = raw_name.strip_suffix('=') {
+                    (s, false, true)
+                } else {
+                    (raw_name, false, false)
+                };
                 let trimmed_val = val_part.trim();
-                let s = if let Some(expr) = trimmed_val.strip_prefix('=') {
+                let s = if colon_attached {
+                    self.eval_extended_macro_fn(trimmed_val)?
+                } else if eq_attached {
+                    let env = self.scalar_env();
+                    match evaluate(trimmed_val, &env)? {
+                        Cell::String(s) => s,
+                        other => format_cell_for_display(&other),
+                    }
+                } else if let Some(ext) = trimmed_val.strip_prefix(':') {
+                    self.eval_extended_macro_fn(ext.trim())?
+                } else if let Some(expr) = trimmed_val.strip_prefix('=') {
                     let env = self.scalar_env();
                     match evaluate(expr.trim(), &env)? {
                         Cell::String(s) => s,
@@ -1899,11 +2025,7 @@ impl Interpreter {
                     strip_quotes(trimmed_val).to_string()
                 };
                 let val = Cell::String(s);
-                if let Some(staged) = self.staged_sreturn.as_mut() {
-                    staged.insert(name.to_string(), val);
-                } else {
-                    self.s_results.insert(name.to_string(), val);
-                }
+                self.s_results.insert(name.to_string(), val);
                 Ok(())
             }
             other => Err(format!("sreturn subcommand '{other}' is not implemented")),
@@ -2443,7 +2565,9 @@ impl Interpreter {
             }
             if prog.sclass {
                 if let Some(map) = finished_s {
-                    self.s_results = map;
+                    if !map.is_empty() {
+                        self.s_results.extend(map);
+                    }
                 }
             }
         }
@@ -2666,6 +2790,11 @@ impl Interpreter {
             }
             "integer" | "int" => {
                 let (second, after_second) = split_word(after_first);
+                if first_lower == "int"
+                    && matches!(second.to_ascii_lowercase().as_str(), "variable" | "var" | "v")
+                {
+                    return self.confirm_storage_type(after_second.trim(), VariableType::Int);
+                }
                 let raw = if second.eq_ignore_ascii_case("number")
                     || second.eq_ignore_ascii_case("num")
                 {
@@ -2703,6 +2832,17 @@ impl Interpreter {
                     Err(format!("scalar {name} not found"))
                 }
             }
+            "frame" | "fra" => {
+                let name = strip_quotes(after_first);
+                if name.is_empty() {
+                    return Err("confirm frame requires a frame name".to_string());
+                }
+                if name == self.current_frame || self.frames.contains_key(name) {
+                    Ok(())
+                } else {
+                    Err(crate::errors::rc_err(111, format!("frame {name} not found")))
+                }
+            }
             "file" => {
                 let raw = strip_quotes(after_first);
                 if raw.is_empty() {
@@ -2722,6 +2862,21 @@ impl Interpreter {
                     let path = self.resolve_path(raw)?;
                     if path.exists() {
                         Err(format!("file already exists: {}", path.display()))
+                    } else {
+                        Ok(())
+                    }
+                } else if second.eq_ignore_ascii_case("frame") || second.eq_ignore_ascii_case("fra") {
+                    let name = strip_quotes(after_second.trim());
+                    let valid = name
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                    if !valid {
+                        return Err(format!("{name} invalid name"));
+                    }
+                    if name == self.current_frame || self.frames.contains_key(name) {
+                        Err(crate::errors::rc_err(110, format!("frame {name} already defined")))
                     } else {
                         Ok(())
                     }
@@ -2771,8 +2926,50 @@ impl Interpreter {
                     Err(format!("confirm string {second} is not implemented"))
                 }
             }
+            "byte" | "long" | "float" | "double" | "strl" => {
+                let (second, after_second) = split_word(after_first);
+                if matches!(second.to_ascii_lowercase().as_str(), "variable" | "var" | "v") {
+                    let expected = storage_type_from_name(Some(&first_lower))?;
+                    self.confirm_storage_type(after_second.trim(), expected)
+                } else {
+                    Err(format!("confirm {first_lower} {second} is not implemented"))
+                }
+            }
+            other if other.starts_with("str") && other[3..].parse::<u16>().is_ok() => {
+                let (second, after_second) = split_word(after_first);
+                if matches!(second.to_ascii_lowercase().as_str(), "variable" | "var" | "v") {
+                    let expected = storage_type_from_name(Some(other))?;
+                    self.confirm_storage_type(after_second.trim(), expected)
+                } else {
+                    Err(format!("confirm {other} {second} is not implemented"))
+                }
+            }
             other => Err(format!("confirm subcommand '{other}' is not implemented")),
         }
+    }
+
+    fn confirm_storage_type(&self, varlist: &str, expected: VariableType) -> Result<(), String> {
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let (main, _opts) = split_comma(varlist);
+        let cols = expand_varlist_columns(dataset, main.trim())?;
+        if cols.is_empty() {
+            return Err("confirm requires a variable name".to_string());
+        }
+        for col in cols {
+            if dataset.variables[col].storage_type != expected {
+                return Err(rc_err(
+                    7,
+                    format!(
+                        "{} is {:?}, expected {:?}",
+                        dataset.variables[col].name, dataset.variables[col].storage_type, expected
+                    ),
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn confirm_variables(&self, varlist: &str, expect_numeric: Option<bool>) -> Result<(), String> {

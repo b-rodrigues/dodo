@@ -152,6 +152,9 @@ impl<'a> crate::mata::Host for MataHost<'a> {
             Cell::ExtendedMissing(mv) => Ok(crate::mata::Value::scalar(ext_missing(mv.code()))),
         }
     }
+    fn frame_exists(&self, name: &str) -> bool {
+        name == self.interp.current_frame || self.interp.frames.contains_key(name)
+    }
     fn scalar(&self, name: &str) -> Option<f64> {
         if let Some(inner) = name.strip_prefix("r(").and_then(|s| s.strip_suffix(')')) {
             return self.interp.r_results.get(inner).and_then(Cell::as_number);

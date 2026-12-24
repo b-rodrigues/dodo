@@ -25,6 +25,9 @@ pub trait Host {
     fn c_value(&self, name: &str) -> Result<Value, String> {
         Err(rc_err(3499, format!("c({name}): not supported")))
     }
+    fn frame_exists(&self, name: &str) -> bool {
+        name == "default"
+    }
     fn scalar(&self, name: &str) -> Option<f64>;
     fn set_scalar(&mut self, name: &str, v: f64);
     fn local(&self, name: &str) -> Option<String>;
@@ -1099,7 +1102,8 @@ impl Mata {
     ) -> Result<Value, String> {
         // out-parameter builtins: the first argument is assigned to
         match name {
-            "st_view" => return self.st_view_call(args, f, h),
+            "st_view" => return self.st_view_call(args, f, h, false),
+            "st_sview" => return self.st_view_call(args, f, h, true),
             "_editmissing" => {
                 let Some(Sub::E(t)) = args.first() else {
                     return Err(rc_err(3001, "_editmissing(): invalid arguments"));
@@ -1250,7 +1254,7 @@ impl Mata {
                 }
                 return Ok(Value::Void);
             }
-            "fopen" | "fclose" | "fget" | "fput" | "fseek"
+            "fopen" | "_fopen" | "fclose" | "_fclose" | "fget" | "fput" | "_fput" | "fseek"
             | "regexm" | "regexs" | "regexr"
             | "ustrregexm" | "ustrregexs" | "ustrregexrf" | "ustrregexra"
             | "tokeninit" | "tokenset" | "tokenget" | "tokenrest" | "tokengetall" | "tokenpchars" | "tokenwchars"
@@ -1427,28 +1431,53 @@ impl Mata {
     ) -> Result<Value, String> {
         use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
         match name {
-            "fopen" => {
-                let raw = v.first().ok_or_else(|| rc_err(3001, "fopen(): missing path"))?.text()?;
-                let mode = v.get(1).ok_or_else(|| rc_err(3001, "fopen(): missing mode"))?.text()?;
-                let path = h.resolve_path(&raw)?;
+            "fopen" | "_fopen" => {
+                let raw = v.first().ok_or_else(|| rc_err(3001, format!("{name}(): missing path")))?.text()?;
+                let mode = v.get(1).ok_or_else(|| rc_err(3001, format!("{name}(): missing mode")))?.text()?;
+                let path = match h.resolve_path(&raw) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        if name == "_fopen" {
+                            return Ok(Value::scalar(-601.0));
+                        }
+                        return Err(e);
+                    }
+                };
                 let mut opts = std::fs::OpenOptions::new();
                 match mode.trim() {
                     "r" => { opts.read(true); }
                     "w" => { opts.write(true).create(true).truncate(true); }
                     "a" => { opts.write(true).create(true).append(true); }
                     "rw" | "wr" => { opts.read(true).write(true).create(true); }
-                    other => return Err(rc_err(601, format!("fopen(): unsupported mode '{other}'"))),
+                    other => {
+                        if name == "_fopen" {
+                            return Ok(Value::scalar(-601.0));
+                        }
+                        return Err(rc_err(601, format!("{name}(): unsupported mode '{other}'")));
+                    }
                 }
-                let file = opts.open(&path).map_err(|e| rc_err(601, format!("fopen({raw}): {e}")))?;
+                let file = match opts.open(&path) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        if name == "_fopen" {
+                            return Ok(Value::scalar(-601.0));
+                        }
+                        return Err(rc_err(601, format!("{name}({raw}): {e}")));
+                    }
+                };
                 let fh = self.next_fh;
                 self.next_fh += 1;
                 self.open_files.insert(fh, file);
                 Ok(Value::scalar(fh as f64))
             }
-            "fclose" => {
-                let fh = v.first().ok_or_else(|| rc_err(3001, "fclose(): missing handle"))?.num()? as i64;
-                self.open_files.remove(&fh);
-                Ok(Value::Void)
+            "fclose" | "_fclose" => {
+                let fh = v.first().ok_or_else(|| rc_err(3001, format!("{name}(): missing handle")))?.num()? as i64;
+                let removed = self.open_files.remove(&fh).is_some();
+                if name == "_fclose" {
+                    Ok(Value::scalar(if removed { 0.0 } else { -601.0 }))
+                } else {
+                    Ok(Value::Void)
+                }
             }
             "fget" => {
                 let fh = v.first().ok_or_else(|| rc_err(3001, "fget(): missing handle"))?.num()? as i64;
@@ -1470,15 +1499,31 @@ impl Mata {
                 }
                 Ok(Value::string(line))
             }
-            "fput" => {
-                let fh = v.first().ok_or_else(|| rc_err(3001, "fput(): missing handle"))?.num()? as i64;
-                let s = v.get(1).ok_or_else(|| rc_err(3001, "fput(): missing text"))?.text()?;
-                let file = self
-                    .open_files
-                    .get_mut(&fh)
-                    .ok_or_else(|| rc_err(601, "fput(): file handle not open"))?;
-                writeln!(file, "{s}").map_err(|e| rc_err(693, format!("fput(): {e}")))?;
-                Ok(Value::Void)
+            "fput" | "_fput" => {
+                let fh = v.first().ok_or_else(|| rc_err(3001, format!("{name}(): missing handle")))?.num()? as i64;
+                let s = v.get(1).ok_or_else(|| rc_err(3001, format!("{name}(): missing text")))?.text()?;
+                let Some(file) = self.open_files.get_mut(&fh) else {
+                    if name == "_fput" {
+                        return Ok(Value::scalar(-601.0));
+                    }
+                    return Err(rc_err(601, "fput(): file handle not open"));
+                };
+                match writeln!(file, "{s}") {
+                    Ok(()) => {
+                        if name == "_fput" {
+                            Ok(Value::scalar(0.0))
+                        } else {
+                            Ok(Value::Void)
+                        }
+                    }
+                    Err(e) => {
+                        if name == "_fput" {
+                            Ok(Value::scalar(-693.0))
+                        } else {
+                            Err(rc_err(693, format!("fput(): {e}")))
+                        }
+                    }
+                }
             }
             "fseek" => {
                 let fh = v.first().ok_or_else(|| rc_err(3001, "fseek(): missing handle"))?.num()? as i64;
@@ -1643,18 +1688,29 @@ impl Mata {
         }
     }
 
-    fn st_view_call(&mut self, args: &[Sub], f: &mut Frame, h: &mut dyn Host) -> Result<Value, String> {
+    fn st_view_call(
+        &mut self,
+        args: &[Sub],
+        f: &mut Frame,
+        h: &mut dyn Host,
+        is_str: bool,
+    ) -> Result<Value, String> {
+        let fn_name = if is_str { "st_sview" } else { "st_view" };
         let Some(Sub::E(target)) = args.first() else {
-            return Err(rc_err(3001, "st_view(): invalid arguments"));
+            return Err(rc_err(3001, format!("{fn_name}(): invalid arguments")));
         };
         let target = Self::lvalue_of(target).unwrap_or(target).clone();
         let target = &target;
         let rest = self.eval_args(&args[1..], f, h)?;
         if rest.len() < 2 {
-            return Err(rc_err(3001, "st_view(): too few arguments"));
+            return Err(rc_err(3001, format!("{fn_name}(): too few arguments")));
         }
-        let m = super::stata_if::st_data_args(h, &rest[0], &rest[1], rest.get(2))?;
-        self.assign_to(target, Value::Real(m), f, h)?;
+        let val = if is_str {
+            Value::Str(super::stata_if::st_sdata_args(h, &rest[0], &rest[1], rest.get(2))?)
+        } else {
+            Value::Real(super::stata_if::st_data_args(h, &rest[0], &rest[1], rest.get(2))?)
+        };
+        self.assign_to(target, val, f, h)?;
         Ok(Value::Void)
     }
 }
@@ -1674,7 +1730,7 @@ fn annotate(err: String, line: usize) -> String {
 
 pub fn fmt_num(x: f64) -> String {
     if super::value::is_miss(x) {
-        return ".".to_string();
+        return super::value::miss_str(x);
     }
     if x == 0.0 {
         return "0".to_string();

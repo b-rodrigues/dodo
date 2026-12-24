@@ -1610,6 +1610,14 @@ impl Interpreter {
                 || opt.eq_ignore_ascii_case("r")
             {
                 mode = Some("residuals");
+            } else if opt.eq_ignore_ascii_case("e") {
+                mode = Some("e");
+            } else if opt.eq_ignore_ascii_case("u") {
+                mode = Some("u");
+            } else if opt.eq_ignore_ascii_case("ue") {
+                mode = Some("ue");
+            } else if opt.eq_ignore_ascii_case("xbu") {
+                mode = Some("xbu");
             } else {
                 return Err(format!("predict option is not implemented: {opt}"));
             }
@@ -1719,29 +1727,84 @@ impl Interpreter {
                 .ok_or_else(|| "no data in memory".to_string())?;
             let mask = self.selected_mask(dataset, &qualifiers)?;
             let mut vals = Vec::with_capacity(dataset.row_count());
-            for (row_idx, &selected) in mask.iter().enumerate() {
-                if !selected {
-                    vals.push(Cell::Missing);
-                    continue;
-                }
-                let pred = match effective_mode {
-                    "residuals" => fitted.predict_residual(dataset, row_idx),
-                    "pr" => {
-                        if let Some(oc) = outcome_opt {
-                            match fitted.kind {
-                                ModelKind::Ologit | ModelKind::Oprobit => {
-                                    fitted.predict_ologit_prob(dataset, row_idx, oc)
-                                }
-                                ModelKind::Mlogit => fitted.predict_mlogit_prob(dataset, row_idx, oc),
-                                _ => fitted.predict_pr(dataset, row_idx),
-                            }
-                        } else {
-                            fitted.predict_pr(dataset, row_idx)
+            if matches!(effective_mode, "e" | "u" | "ue" | "xbu") {
+                // Panel fixed/random effects decomposition: y = xb + u_i + e_it
+                let panel_col = self
+                    .e_results
+                    .get("ivar")
+                    .and_then(|c| match c {
+                        Cell::String(s) if !s.is_empty() => Some(s.as_str()),
+                        _ => None,
+                    })
+                    .or(self.panel_var.as_deref())
+                    .and_then(|pname| dataset.column_index(pname).ok());
+                // Estimate u_i = mean_i(y - xb) over estimation sample
+                let mut u_sum: HashMap<KeyVal, (f64, usize)> = HashMap::new();
+                if let Some(pcol) = panel_col {
+                    for r in 0..dataset.row_count() {
+                        let in_est = fitted.sample_mask.get(r).copied().unwrap_or(true);
+                        if !in_est {
+                            continue;
+                        }
+                        if let Some(res) = fitted.predict_residual(dataset, r) {
+                            let key = KeyVal::from_cell(&dataset.rows[r][pcol]);
+                            let entry = u_sum.entry(key).or_insert((0.0, 0));
+                            entry.0 += res;
+                            entry.1 += 1;
                         }
                     }
-                    _ => fitted.predict_xb(dataset, row_idx),
-                };
-                vals.push(pred.map(Cell::Number).unwrap_or(Cell::Missing));
+                }
+                for (row_idx, &selected) in mask.iter().enumerate() {
+                    if !selected {
+                        vals.push(Cell::Missing);
+                        continue;
+                    }
+                    let u_i = panel_col
+                        .and_then(|pcol| {
+                            let key = KeyVal::from_cell(&dataset.rows[row_idx][pcol]);
+                            u_sum.get(&key).map(|&(s, n)| s / n as f64)
+                        })
+                        .unwrap_or(0.0);
+                    let pred = match effective_mode {
+                        "u" => {
+                            if panel_col.is_some() {
+                                Some(u_i)
+                            } else {
+                                Some(0.0)
+                            }
+                        }
+                        "ue" => fitted.predict_residual(dataset, row_idx),
+                        "e" => fitted.predict_residual(dataset, row_idx).map(|ue| ue - u_i),
+                        "xbu" => fitted.predict_xb(dataset, row_idx).map(|xb| xb + u_i),
+                        _ => None,
+                    };
+                    vals.push(pred.map(Cell::Number).unwrap_or(Cell::Missing));
+                }
+            } else {
+                for (row_idx, &selected) in mask.iter().enumerate() {
+                    if !selected {
+                        vals.push(Cell::Missing);
+                        continue;
+                    }
+                    let pred = match effective_mode {
+                        "residuals" => fitted.predict_residual(dataset, row_idx),
+                        "pr" => {
+                            if let Some(oc) = outcome_opt {
+                                match fitted.kind {
+                                    ModelKind::Ologit | ModelKind::Oprobit => {
+                                        fitted.predict_ologit_prob(dataset, row_idx, oc)
+                                    }
+                                    ModelKind::Mlogit => fitted.predict_mlogit_prob(dataset, row_idx, oc),
+                                    _ => fitted.predict_pr(dataset, row_idx),
+                                }
+                            } else {
+                                fitted.predict_pr(dataset, row_idx)
+                            }
+                        }
+                        _ => fitted.predict_xb(dataset, row_idx),
+                    };
+                    vals.push(pred.map(Cell::Number).unwrap_or(Cell::Missing));
+                }
             }
             vals
         };

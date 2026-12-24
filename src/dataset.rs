@@ -477,12 +477,32 @@ impl Dataset {
     }
 
     pub fn sort_rows(&mut self, keys: &[(usize, bool)]) {
+        self.sort_rows_with_missing(keys, false);
+    }
+
+    /// Sort rows by `(column, ascending)`.
+    /// Matches Stata `[D] sort` and `[D] gsort`:
+    /// - Ascending: missing values sort LAST (`.`, `.a`, ..., `.z`).
+    /// - Descending: missing values STILL sort LAST unless `missing_first_desc` (`gsort ..., mfirst`) is true.
+    pub fn sort_rows_with_missing(&mut self, keys: &[(usize, bool)], missing_first_desc: bool) {
         let mut order: Vec<usize> = (0..self.rows.len()).collect();
         order.sort_by(|&left, &right| {
             for &(column, ascending) in keys {
-                let ordering = compare_cells(&self.rows[left][column], &self.rows[right][column]);
+                let a = &self.rows[left][column];
+                let b = &self.rows[right][column];
+                let ordering = if ascending || missing_first_desc {
+                    let ord = compare_cells(a, b);
+                    if ascending { ord } else { ord.reverse() }
+                } else {
+                    match (a.is_missing(), b.is_missing()) {
+                        (false, true) => std::cmp::Ordering::Less,
+                        (true, false) => std::cmp::Ordering::Greater,
+                        (true, true) => compare_cells(a, b),
+                        (false, false) => compare_cells(a, b).reverse(),
+                    }
+                };
                 if ordering != std::cmp::Ordering::Equal {
-                    return if ascending { ordering } else { ordering.reverse() };
+                    return ordering;
                 }
             }
             std::cmp::Ordering::Equal

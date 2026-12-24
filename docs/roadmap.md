@@ -299,6 +299,28 @@ after the correctness, safety, and initial language/command passes.
   unconsumed options with rc 198, migrated 23 estimation commands plus `estat hettest`
   onto it, rejected conflicting `xtreg, fe re`, and fixed `prais` silently falling
   through to OLS on `cluster()`.
+- Completed corpus-unlocking Waves 1–3, adding **20 verified open-licensed packages**
+  to the tracked corpus (`mata_testcase`, `clspl2`, `lppinvl2`, `tmpinvl2`,
+  `summarizeby`, `oaxaca`, `ethiodate`, `here`, `phdid`, `summclust`, `rateshrink`,
+  `simultaneous-confidence-bands`, `conformalpred`, `twopartlog`, `writeinput`,
+  `undummy`, `nearmrg`, `stata-jtools` (`jcollapse`/`jmerge`/`jjoinby`), `peerpick`,
+  and `xtutest`) with end-to-end R oracle & upstream certification suites. Key Wave 3
+  Stata/Mata parity additions: colon-less `frame <name> { ... }`, `c(frame)`,
+  `c(noisily)`, `confirm [new] frame`, `confirm <storage_type> variable`, compound
+  double quotes in `label define` and `input`, `%21x` hex float parsing in `input`,
+  `use [varlist] [if] [in] using filename [, clear nolabel]`, `append using` after
+  `clear`, weighted `collapse` (`[aw=]`/`[fw=]`/`[pw=]`/`[iw=]`, `p1`–`p99`, `iqr`,
+  `cw`), `[D] cf`, `[P] rcof`, `[MV] cluster kmeans`/`cluster drop`, `gsort`
+  missing-last descending semantics (`mfirst`), `forvalues a/b` zero-iteration when
+  `a > b`, `xtset` no-arg query & `xtset, clear`, `predict e|u|ue|xbu`, `correlate,
+  covariance` (`r(C)`), `matrix invsym()`/`inv()`, `matrix L = ...` precedence,
+  `ereturn list`, `return/ereturn/sreturn local : extfn`, direct `sclass` `sreturn`,
+  quote-preserving `: list` functions, `: label (varname) #`, `tabulate, gen()`
+  variable labels, `gen str`/`strL`, `_datasignature ..., nonames`, `_pi`, `strrpos()`,
+  `format_with_stata_fmt` `%w.0g`, and Mata `binomial*()`, `invchi2*()`, `qrsolve()`/
+  `svsolve()`, `st_sview()`, `st_frameexists()`, `_fopen()`/`_fput()`/`_fclose()`/
+  `_unlink()`, `floatround()`, row-concatenating `char()`, numeric-index `st_var*()`,
+  extended-missing `strofreal()`, and inline `mata: ...; mata: ...`.
 
 ## What comes next (remaining fixes)
 

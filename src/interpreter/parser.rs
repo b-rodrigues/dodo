@@ -250,7 +250,7 @@ pub(super) fn parse_statements(
             });
             continue;
         }
-        // Handle `frame <name>: { ... }` or `frame <name>: foreach/forvalues/if/while ... {`
+        // Handle `frame <name>: { ... }`, `frame <name> { ... }`, or `frame <name>: foreach/forvalues/if/while ... {`
         if line.ends_with('{') && line.starts_with("frame ") {
             if let Some(colon) = line.find(':') {
                 let frame_name = line["frame ".len()..colon].trim().to_string();
@@ -304,9 +304,18 @@ pub(super) fn parse_statements(
                         continue;
                     }
                 }
+            } else {
+                // Stata 18+ colon-less syntax: `frame <name> { ... }`
+                let frame_name = line["frame ".len()..line.len() - 1].trim().to_string();
+                if !frame_name.is_empty() && !frame_name.contains(char::is_whitespace) {
+                    *index += 1;
+                    let body = parse_statements(lines, index, true, depth + 1)?;
+                    statements.push(Stmt::FrameBlock { frame_name, body });
+                    continue;
+                }
             }
         }
-        // Handle prefixed compound block openers like `quietly if ... {`, `qui foreach ... {`, `cap forvalues ... {`
+        // Handle prefixed compound block openers like `quietly if ... {`, `qui foreach ... {`, `cap forvalues ... {`, `qui frame <name> {`
         if line.ends_with('{') {
             if let Some((capture, quiet, inner_line)) = strip_prefix_before_block(&line) {
                 let mut tmp_lines = vec![inner_line];
@@ -317,6 +326,21 @@ pub(super) fn parse_statements(
                 if il.starts_with("if ") || il.starts_with("if(") {
                     *index = saved_idx;
                     inner_stmt_opt = Some(parse_if_block(il, lines, index, depth + 1)?);
+                } else if il.starts_with("frame ") {
+                    let frame_name = if let Some(colon) = il.find(':') {
+                        if il[colon + 1..].trim() == "{" {
+                            il["frame ".len()..colon].trim().to_string()
+                        } else {
+                            String::new()
+                        }
+                    } else {
+                        il["frame ".len()..il.len() - 1].trim().to_string()
+                    };
+                    if !frame_name.is_empty() && !frame_name.contains(char::is_whitespace) {
+                        *index = saved_idx;
+                        let body = parse_statements(lines, index, true, depth + 1)?;
+                        inner_stmt_opt = Some(Stmt::FrameBlock { frame_name, body });
+                    }
                 } else if il.starts_with("foreach ")
                     || il.starts_with("forvalues ")
                     || il.starts_with("forval ")
@@ -1276,6 +1300,14 @@ pub(super) fn eval_numlist_value(expr: &str) -> Result<i64, String> {
 }
 
 pub(super) fn parse_numlist(text: &str) -> Result<Vec<String>, String> {
+    parse_numlist_mode(text, true)
+}
+
+pub(super) fn parse_forvalues_range(text: &str) -> Result<Vec<String>, String> {
+    parse_numlist_mode(text, false)
+}
+
+fn parse_numlist_mode(text: &str, allow_reverse_slash: bool) -> Result<Vec<String>, String> {
     // Collapse whitespace around `/` so `1 / 4`, `1 /4`, `1/ 4` parse as `1/4`.
     let mut norm = String::with_capacity(text.len());
     let chars: Vec<char> = text.chars().collect();
@@ -1304,6 +1336,9 @@ pub(super) fn parse_numlist(text: &str) -> Result<Vec<String>, String> {
         if let Some((left, right)) = split_top_level_slash(token) {
             let start = eval_numlist_value(left)?;
             let end = eval_numlist_value(right)?;
+            if !allow_reverse_slash && start > end {
+                continue;
+            }
             let step = if start <= end { 1 } else { -1 };
             let mut current = start;
             loop {
@@ -2048,7 +2083,11 @@ pub(super) fn parse_label_pairs(text: &str) -> Result<Vec<(i32, String)>, String
             break;
         }
         let value_start = index;
-        while index < chars.len() && !chars[index].is_whitespace() && chars[index] != '"' {
+        while index < chars.len()
+            && !chars[index].is_whitespace()
+            && chars[index] != '"'
+            && !(chars[index] == '`' && index + 1 < chars.len() && chars[index + 1] == '"')
+        {
             index += 1;
         }
         let raw_value: String = chars[value_start..index].iter().collect();
@@ -2058,25 +2097,50 @@ pub(super) fn parse_label_pairs(text: &str) -> Result<Vec<(i32, String)>, String
         while index < chars.len() && chars[index].is_whitespace() {
             index += 1;
         }
-        if index >= chars.len() || chars[index] != '"' {
-            return Err(format!("label define value {value} requires a quoted label"));
-        }
-        index += 1;
         let mut label = String::new();
         let mut closed = false;
-        while index < chars.len() {
-        if chars[index] == '"' {
-                if index + 1 < chars.len() && chars[index + 1] == '"' {
+        if index + 1 < chars.len() && chars[index] == '`' && chars[index + 1] == '"' {
+            // Compound double-quoted label: `"..."' (supports nesting)
+            index += 2;
+            let mut depth = 1usize;
+            while index < chars.len() {
+                if index + 1 < chars.len() && chars[index] == '`' && chars[index + 1] == '"' {
+                    depth += 1;
+                    label.push('`');
                     label.push('"');
                     index += 2;
-                    continue;
+                } else if index + 1 < chars.len() && chars[index] == '"' && chars[index + 1] == '\'' {
+                    depth -= 1;
+                    index += 2;
+                    if depth == 0 {
+                        closed = true;
+                        break;
+                    }
+                    label.push('"');
+                    label.push('\'');
+                } else {
+                    label.push(chars[index]);
+                    index += 1;
                 }
-                index += 1;
-                closed = true;
-                break;
             }
-            label.push(chars[index]);
+        } else if index < chars.len() && chars[index] == '"' {
             index += 1;
+            while index < chars.len() {
+                if chars[index] == '"' {
+                    if index + 1 < chars.len() && chars[index + 1] == '"' {
+                        label.push('"');
+                        index += 2;
+                        continue;
+                    }
+                    index += 1;
+                    closed = true;
+                    break;
+                }
+                label.push(chars[index]);
+                index += 1;
+            }
+        } else {
+            return Err(format!("label define value {value} requires a quoted label"));
         }
         if !closed {
             return Err("unterminated string in label define".to_string());
@@ -2106,6 +2170,62 @@ pub(super) fn is_type_name(name: &str) -> bool {
     ) || (lower.starts_with("str") && lower[3..].chars().all(|ch| ch.is_ascii_digit()))
 }
 
+/// Parse Stata's `%21x` hexadecimal floating-point literal (e.g. `+1.921fb54442d18X+001`).
+pub(super) fn parse_stata_hex_float(raw: &str) -> Option<f64> {
+    let s = raw.trim();
+    let (neg, rest) = if let Some(r) = s.strip_prefix('-') {
+        (true, r)
+    } else if let Some(r) = s.strip_prefix('+') {
+        (false, r)
+    } else {
+        (false, s)
+    };
+    let x_pos = rest.find('X').or_else(|| rest.find('x'))?;
+    let mant = &rest[..x_pos];
+    let exp_part = &rest[x_pos + 1..];
+    let (int_part, frac_part) = mant.split_once('.')?;
+    if int_part.len() != 1 || !(int_part == "0" || int_part == "1") {
+        return None;
+    }
+    if frac_part.is_empty() || frac_part.len() > 13 || !frac_part.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let (exp_neg, exp_digits) = if let Some(r) = exp_part.strip_prefix('-') {
+        (true, r)
+    } else if let Some(r) = exp_part.strip_prefix('+') {
+        (false, r)
+    } else {
+        (false, exp_part)
+    };
+    if exp_digits.is_empty() || !exp_digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let exp_mag = i32::from_str_radix(exp_digits, 16).ok()?;
+    let exp = if exp_neg { -exp_mag } else { exp_mag };
+    // Pad right with zeros to 13 hex digits (52 fraction bits)
+    let mut padded = String::with_capacity(13);
+    padded.push_str(frac_part);
+    while padded.len() < 13 {
+        padded.push('0');
+    }
+    let frac = u64::from_str_radix(&padded, 16).ok()?;
+    let sign_bit = if neg { 1u64 << 63 } else { 0u64 };
+    if int_part == "0" {
+        if frac == 0 {
+            return Some(f64::from_bits(sign_bit));
+        }
+        // Subnormal
+        return Some(f64::from_bits(sign_bit | (frac & 0x000f_ffff_ffff_ffff)));
+    }
+    let biased = exp + 1023;
+    if !(1..=2046).contains(&biased) {
+        return None;
+    }
+    Some(f64::from_bits(
+        sign_bit | ((biased as u64) << 52) | (frac & 0x000f_ffff_ffff_ffff),
+    ))
+}
+
 pub(super) fn storage_type_from_name(name: Option<&str>) -> Result<VariableType, String> {
     match name.map(|value| value.to_ascii_lowercase()) {
         None => Ok(VariableType::Float),
@@ -2115,6 +2235,8 @@ pub(super) fn storage_type_from_name(name: Option<&str>) -> Result<VariableType,
             "long" => Ok(VariableType::Long),
             "float" => Ok(VariableType::Float),
             "double" => Ok(VariableType::Double),
+            "str" => Ok(VariableType::FixedString(1)),
+            "strl" => Ok(VariableType::LongString),
             other if other.starts_with("str") => {
                 let width = other[3..]
                     .parse::<u16>()
@@ -2934,7 +3056,7 @@ pub(super) fn parse_test_equation(eq: &str, param_names: &[String]) -> Result<(V
 
 pub(super) fn compute_tabstat_value(stat: &str, cells: &[&Cell]) -> Result<Cell, String> {
     match stat {
-        "n" | "count" => compute_collapse_stat("count", cells),
+        "n" | "count" => compute_collapse_stat("count", cells, None),
         "v" | "variance" => {
             let nums: Vec<f64> = cells.iter().filter_map(|c| c.as_number()).collect();
             if nums.len() <= 1 {
@@ -2955,7 +3077,7 @@ pub(super) fn compute_tabstat_value(stat: &str, cells: &[&Cell]) -> Result<Cell,
                 Ok(Cell::Number(stata_percentile(&nums, p)))
             }
         }
-        other => compute_collapse_stat(other, cells),
+        other => compute_collapse_stat(other, cells, None),
     }
 }
 
@@ -3453,71 +3575,236 @@ pub(super) fn parse_collapse_clist(clist: &str) -> Result<Vec<(String, String, S
     Ok(specs)
 }
 
-pub(super) fn compute_collapse_stat(stat: &str, cells: &[&Cell]) -> Result<Cell, String> {
+pub(super) fn compute_collapse_stat(
+    stat: &str,
+    cells: &[&Cell],
+    weights: Option<(&[f64], WeightKind)>,
+) -> Result<Cell, String> {
+    let weighted_percentile = |pairs: &mut Vec<(f64, f64)>, p: f64| -> Cell {
+        if pairs.is_empty() {
+            return Cell::Missing;
+        }
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let total_w: f64 = pairs.iter().map(|(_, w)| *w).sum();
+        if total_w <= 0.0 || !total_w.is_finite() {
+            return Cell::Missing;
+        }
+        let target = (p / 100.0) * total_w;
+        let tol = 1e-12 * total_w;
+        let mut cum = 0.0;
+        for i in 0..pairs.len() {
+            cum += pairs[i].1;
+            if cum + tol >= target {
+                if (cum - target).abs() <= tol && i + 1 < pairs.len() {
+                    return Cell::Number(0.5 * (pairs[i].0 + pairs[i + 1].0));
+                }
+                return Cell::Number(pairs[i].0);
+            }
+        }
+        Cell::Number(pairs.last().unwrap().0)
+    };
+
+    if let Some((wvals, wkind)) = weights {
+        match (wkind, stat) {
+            (WeightKind::PWeight, "sd" | "semean" | "sebinomial" | "sepoisson") => {
+                return Err(format!("pweights not allowed with {stat} in collapse"));
+            }
+            (WeightKind::IWeight, "semean" | "sebinomial" | "sepoisson") => {
+                return Err(format!("iweights not allowed with {stat} in collapse"));
+            }
+            (WeightKind::AWeight, "sebinomial" | "sepoisson") => {
+                return Err(format!("aweights not allowed with {stat} in collapse"));
+            }
+            _ => {}
+        }
+        let _ = wvals;
+    }
+
+    // Filter observations: when weighted, exclude rows with missing or nonpositive weight.
+    let active_indices: Vec<usize> = match weights {
+        Some((wvals, _)) => (0..cells.len())
+            .filter(|&i| wvals[i].is_finite() && wvals[i] > 0.0)
+            .collect(),
+        None => (0..cells.len()).collect(),
+    };
+
     match stat {
-        "first" => Ok(cells.first().map(|c| (*c).clone()).unwrap_or(Cell::Missing)),
-        "last" => Ok(cells.last().map(|c| (*c).clone()).unwrap_or(Cell::Missing)),
-        "firstnm" => Ok(cells
-            .iter()
-            .find(|c| !c.is_missing())
-            .map(|c| (*c).clone())
+        "first" => Ok(active_indices
+            .first()
+            .map(|&i| cells[i].clone())
             .unwrap_or(Cell::Missing)),
-        "lastnm" => Ok(cells
+        "last" => Ok(active_indices
+            .last()
+            .map(|&i| cells[i].clone())
+            .unwrap_or(Cell::Missing)),
+        "firstnm" => Ok(active_indices
+            .iter()
+            .find(|&&i| !cells[i].is_missing())
+            .map(|&i| cells[i].clone())
+            .unwrap_or(Cell::Missing)),
+        "lastnm" => Ok(active_indices
             .iter()
             .rev()
-            .find(|c| !c.is_missing())
-            .map(|c| (*c).clone())
+            .find(|&&i| !cells[i].is_missing())
+            .map(|&i| cells[i].clone())
             .unwrap_or(Cell::Missing)),
-        "count" => {
-            let n = cells.iter().filter(|c| !c.is_missing()).count();
-            Ok(Cell::Number(n as f64))
-        }
+        "count" => match weights {
+            None | Some((_, WeightKind::AWeight)) => {
+                let n = active_indices.iter().filter(|&&i| !cells[i].is_missing()).count();
+                Ok(Cell::Number(n as f64))
+            }
+            Some((wvals, WeightKind::FWeight | WeightKind::IWeight | WeightKind::PWeight)) => {
+                let wsum: f64 = active_indices
+                    .iter()
+                    .filter(|&&i| !cells[i].is_missing())
+                    .map(|&i| wvals[i])
+                    .sum();
+                Ok(Cell::Number(wsum))
+            }
+        },
         _ => {
-            let mut nums: Vec<f64> = cells.iter().filter_map(|c| c.as_number()).collect();
+            let mut pairs: Vec<(f64, f64)> = active_indices
+                .iter()
+                .filter_map(|&i| {
+                    let x = cells[i].as_number()?;
+                    let w = weights.map(|(wvals, _)| wvals[i]).unwrap_or(1.0);
+                    Some((x, w))
+                })
+                .collect();
+            let n = pairs.len();
+            let wsum: f64 = pairs.iter().map(|(_, w)| *w).sum();
+
             match stat {
-                "sum" | "rawsum" => Ok(Cell::Number(nums.iter().sum())),
+                "rawsum" => Ok(Cell::Number(pairs.iter().map(|(x, _)| *x).sum())),
+                "sum" => match weights {
+                    None => Ok(Cell::Number(pairs.iter().map(|(x, _)| *x).sum())),
+                    Some((_, WeightKind::AWeight)) => {
+                        if n == 0 || wsum <= 0.0 {
+                            Ok(Cell::Number(0.0))
+                        } else {
+                            // [D] collapse: aweight sum uses weights normalized to sum to N_i
+                            let scale = (n as f64) / wsum;
+                            Ok(Cell::Number(
+                                pairs.iter().map(|(x, w)| (*w * scale) * *x).sum(),
+                            ))
+                        }
+                    }
+                    Some((_, WeightKind::FWeight | WeightKind::IWeight | WeightKind::PWeight)) => {
+                        Ok(Cell::Number(pairs.iter().map(|(x, w)| *w * *x).sum()))
+                    }
+                },
                 "mean" => {
-                    if nums.is_empty() {
+                    if n == 0 || wsum <= 0.0 {
                         Ok(Cell::Missing)
                     } else {
-                        Ok(Cell::Number(nums.iter().sum::<f64>() / nums.len() as f64))
+                        Ok(Cell::Number(
+                            pairs.iter().map(|(x, w)| *w * *x).sum::<f64>() / wsum,
+                        ))
                     }
                 }
-                "sd" => {
-                    if nums.len() <= 1 {
+                "sd" | "semean" => {
+                    let eff_n = match weights {
+                        None | Some((_, WeightKind::AWeight)) => n as f64,
+                        Some((_, WeightKind::FWeight | WeightKind::IWeight | WeightKind::PWeight)) => wsum,
+                    };
+                    if eff_n <= 1.0 || wsum <= 0.0 {
                         Ok(Cell::Missing)
                     } else {
-                        let mean = nums.iter().sum::<f64>() / nums.len() as f64;
-                        let var = nums.iter().map(|v| (v - mean).powi(2)).sum::<f64>()
-                            / ((nums.len() - 1) as f64);
-                        Ok(Cell::Number(var.sqrt()))
+                        let mean = pairs.iter().map(|(x, w)| *w * *x).sum::<f64>() / wsum;
+                        let var = match weights {
+                            None => {
+                                pairs.iter().map(|(x, _)| (*x - mean).powi(2)).sum::<f64>()
+                                    / ((n - 1) as f64)
+                            }
+                            Some((_, WeightKind::AWeight)) => {
+                                let scale = (n as f64) / wsum;
+                                pairs
+                                    .iter()
+                                    .map(|(x, w)| (*w * scale) * (*x - mean).powi(2))
+                                    .sum::<f64>()
+                                    / ((n - 1) as f64)
+                            }
+                            Some((_, WeightKind::FWeight | WeightKind::IWeight | WeightKind::PWeight)) => {
+                                pairs
+                                    .iter()
+                                    .map(|(x, w)| *w * (*x - mean).powi(2))
+                                    .sum::<f64>()
+                                    / (wsum - 1.0)
+                            }
+                        };
+                        let sd = var.max(0.0).sqrt();
+                        if stat == "semean" {
+                            Ok(Cell::Number(sd / eff_n.sqrt()))
+                        } else {
+                            Ok(Cell::Number(sd))
+                        }
                     }
                 }
-                "min" => Ok(nums
-                    .into_iter()
+                "sebinomial" => {
+                    let eff_n = match weights {
+                        None => n as f64,
+                        Some((_, WeightKind::FWeight)) => wsum,
+                        _ => return Err("sebinomial only allowed unweighted or with fweights".to_string()),
+                    };
+                    if eff_n <= 0.0 {
+                        Ok(Cell::Missing)
+                    } else {
+                        let p = pairs.iter().map(|(x, w)| *w * *x).sum::<f64>() / wsum;
+                        if (0.0..=1.0).contains(&p) {
+                            Ok(Cell::Number((p * (1.0 - p) / eff_n).sqrt()))
+                        } else {
+                            Ok(Cell::Missing)
+                        }
+                    }
+                }
+                "sepoisson" => {
+                    let eff_n = match weights {
+                        None => n as f64,
+                        Some((_, WeightKind::FWeight)) => wsum,
+                        _ => return Err("sepoisson only allowed unweighted or with fweights".to_string()),
+                    };
+                    if eff_n <= 0.0 {
+                        Ok(Cell::Missing)
+                    } else {
+                        let mean = pairs.iter().map(|(x, w)| *w * *x).sum::<f64>() / wsum;
+                        if mean >= 0.0 {
+                            Ok(Cell::Number((mean / eff_n).sqrt()))
+                        } else {
+                            Ok(Cell::Missing)
+                        }
+                    }
+                }
+                "min" => Ok(pairs
+                    .iter()
+                    .map(|(x, _)| *x)
                     .reduce(f64::min)
                     .map(Cell::Number)
                     .unwrap_or(Cell::Missing)),
-                "max" => Ok(nums
-                    .into_iter()
+                "max" => Ok(pairs
+                    .iter()
+                    .map(|(x, _)| *x)
                     .reduce(f64::max)
                     .map(Cell::Number)
                     .unwrap_or(Cell::Missing)),
-                "median" | "p50" => {
-                    if nums.is_empty() {
-                        Ok(Cell::Missing)
-                    } else {
-                        nums.sort_by(|a, b| a.total_cmp(b));
-                        let mid = nums.len() / 2;
-                        let med = if nums.len() % 2 == 1 {
-                            nums[mid]
-                        } else {
-                            (nums[mid - 1] + nums[mid]) / 2.0
-                        };
-                        Ok(Cell::Number(med))
+                "median" | "p50" => Ok(weighted_percentile(&mut pairs, 50.0)),
+                "iqr" => {
+                    let q75 = weighted_percentile(&mut pairs, 75.0);
+                    let q25 = weighted_percentile(&mut pairs, 25.0);
+                    match (q75, q25) {
+                        (Cell::Number(hi), Cell::Number(lo)) => Ok(Cell::Number(hi - lo)),
+                        _ => Ok(Cell::Missing),
                     }
                 }
-                other => Err(format!("collapse statistic '{other}' is not supported")),
+                other => {
+                    if let Some(pstr) = other.strip_prefix('p') {
+                        if let Ok(p) = pstr.parse::<u32>() {
+                            if (1..=99).contains(&p) {
+                                return Ok(weighted_percentile(&mut pairs, p as f64));
+                            }
+                        }
+                    }
+                    Err(format!("collapse statistic '{other}' is not supported"))
+                }
             }
         }
     }

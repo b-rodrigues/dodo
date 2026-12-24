@@ -580,7 +580,7 @@ impl Interpreter {
             return Err("forvalues requires a loop variable".to_string());
         }
         let range = rest[eq_pos + 1..].trim();
-        let items = parse_numlist(range)?;
+        let items = parse_forvalues_range(range)?;
         Ok((variable.to_string(), items))
     }
 
@@ -703,7 +703,12 @@ impl Interpreter {
             self.last_rc = match &result {
                 Ok(Flow::Normal) | Ok(Flow::Continue) | Ok(Flow::Break) => 0,
                 Ok(Flow::Exit(code)) => *code,
-                Err(msg) => error_to_rc(msg),
+                Err(msg) => {
+                    if !quiet {
+                        eprintln!("{}", crate::errors::strip_rc(msg));
+                    }
+                    error_to_rc(msg)
+                }
             };
             Ok(Flow::Normal)
         } else {
@@ -757,8 +762,11 @@ impl Interpreter {
             None
         };
         let saved = self.level;
+        let saved_quiet = self.options.quiet;
         self.level = level.unwrap_or(self.default_level);
+        self.options.quiet = quiet;
         let result = self.exec_command_inner(line, quiet);
+        self.options.quiet = saved_quiet;
         self.level = saved;
         result
     }
@@ -1048,15 +1056,36 @@ impl Interpreter {
             }
             "use" => {
                 let (main, options) = split_comma(rest);
-                let (path_part, qualifiers) = split_qualifiers(main)?;
-                let raw_path = strip_quotes(path_part.trim());
+                // Support both `use filename [if] [in] [, clear nolabel]`
+                // and `use [varlist] [if] [in] using filename [, clear nolabel]`.
+                let (keep_varlist, raw_path, qualifiers) =
+                    if let Ok((before_using, after_using)) = split_using_clause(main) {
+                        let (varlist_part, q_before) = split_qualifiers(&before_using)?;
+                        let (path_part, q_after) = split_qualifiers(&after_using)?;
+                        let qualifiers = Qualifiers {
+                            condition: q_before.condition.or(q_after.condition),
+                            in_range: q_before.in_range.or(q_after.in_range),
+                        };
+                        let varlist = varlist_part.trim().to_string();
+                        (
+                            if varlist.is_empty() { None } else { Some(varlist) },
+                            strip_quotes(path_part.trim()).to_string(),
+                            qualifiers,
+                        )
+                    } else {
+                        let (path_part, qualifiers) = split_qualifiers(main)?;
+                        (None, strip_quotes(path_part.trim()).to_string(), qualifiers)
+                    };
                 if raw_path.is_empty() {
                     return Err("use requires a filename".to_string());
                 }
                 let mut clear = false;
-                for option in options.split(',').map(str::trim).filter(|value| !value.is_empty()) {
+                let mut nolabel = false;
+                for option in split_option_tokens(options) {
                     if option.eq_ignore_ascii_case("clear") {
                         clear = true;
+                    } else if option.eq_ignore_ascii_case("nolabel") {
+                        nolabel = true;
                     } else {
                         return Err(format!("use option is not implemented: {option}"));
                     }
@@ -1064,7 +1093,7 @@ impl Interpreter {
                 if self.dataset.is_some() && !clear {
                     return Err("data already in memory; specify , clear".to_string());
                 }
-                let mut path = self.resolve_path(raw_path)?;
+                let mut path = self.resolve_path(&raw_path)?;
                 if path.extension().is_none() {
                     path.set_extension("dta");
                 }
@@ -1078,6 +1107,16 @@ impl Interpreter {
                         .filter_map(|(i, r)| if mask[i] { Some(r) } else { None })
                         .collect();
                     dataset.rows = filtered;
+                }
+                if let Some(ref vlist) = keep_varlist {
+                    let cols = expand_varlist_columns(&dataset, vlist)?;
+                    dataset.retain_variables(&cols)?;
+                }
+                if nolabel {
+                    dataset.value_labels.clear();
+                    for v in &mut dataset.variables {
+                        v.value_label.clear();
+                    }
                 }
                 if !quiet {
                     println!("({} observations, {} variables)", dataset.row_count(), dataset.variables.len());
@@ -1579,8 +1618,79 @@ impl Interpreter {
                 self.exec_getmata(rest)?;
                 Ok(Flow::Normal)
             }
-            "datasignature" | "datasig" => {
+            "datasignature" | "datasig" | "_datasignature" => {
                 self.exec_datasignature(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cf" => {
+                self.exec_cf(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cluster" | "clust" | "clus" => {
+                self.exec_cluster(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rcof" => {
+                let trimmed = rest.trim();
+                let (cmd_str, cmp_rest) = if let Some(after_cq) = trimmed.strip_prefix("`\"") {
+                    let end = skip_compound_quote(trimmed.as_bytes(), 0)
+                        .ok_or_else(|| "rcof: unterminated compound quote".to_string())?;
+                    let inner = &trimmed[2..end - 2];
+                    let _ = after_cq;
+                    (inner.to_string(), trimmed[end..].trim())
+                } else if let Some(after_q) = trimmed.strip_prefix('"') {
+                    let close = after_q
+                        .find('"')
+                        .ok_or_else(|| "rcof: unterminated string".to_string())?;
+                    (after_q[..close].to_string(), after_q[close + 1..].trim())
+                } else {
+                    return Err("rcof requires a quoted command string".to_string());
+                };
+                let (op, num_str) = if let Some(r) = cmp_rest.strip_prefix("==") {
+                    ("==", r.trim())
+                } else if let Some(r) = cmp_rest.strip_prefix("!=") {
+                    ("!=", r.trim())
+                } else if let Some(r) = cmp_rest.strip_prefix("~=") {
+                    ("!=", r.trim())
+                } else if let Some(r) = cmp_rest.strip_prefix("<=") {
+                    ("<=", r.trim())
+                } else if let Some(r) = cmp_rest.strip_prefix(">=") {
+                    (">=", r.trim())
+                } else if let Some(r) = cmp_rest.strip_prefix('<') {
+                    ("<", r.trim())
+                } else if let Some(r) = cmp_rest.strip_prefix('>') {
+                    (">", r.trim())
+                } else if let Some(r) = cmp_rest.strip_prefix('=') {
+                    ("==", r.trim())
+                } else {
+                    return Err(format!("rcof: expected comparison operator in '{rest}'"));
+                };
+                let expected: i32 = num_str
+                    .split_whitespace()
+                    .next()
+                    .and_then(|s| s.parse::<i32>().ok())
+                    .ok_or_else(|| format!("rcof: expected integer return code in '{rest}'"))?;
+                let actual = match self.exec_command_line(&cmd_str, true) {
+                    Ok(Flow::Normal) | Ok(Flow::Continue) | Ok(Flow::Break) => 0,
+                    Ok(Flow::Exit(c)) => c,
+                    Err(msg) => error_to_rc(&msg),
+                };
+                self.last_rc = actual;
+                let ok = match op {
+                    "==" => actual == expected,
+                    "!=" => actual != expected,
+                    "<=" => actual <= expected,
+                    ">=" => actual >= expected,
+                    "<" => actual < expected,
+                    ">" => actual > expected,
+                    _ => false,
+                };
+                if !ok {
+                    return Err(rc_err(
+                        9,
+                        format!("rcof: command returned {actual}, expected {op} {expected}"),
+                    ));
+                }
                 Ok(Flow::Normal)
             }
             "unab" => {
@@ -2463,6 +2573,8 @@ impl Interpreter {
             .map(|a| a.trim().is_empty() || a.trim_start().starts_with(','))
             .unwrap_or(true);
         env.in_by = self.active_by_rows.is_some() || self.active_groups.is_some();
+        env.current_frame = self.current_frame.as_str();
+        env.noisily = !self.options.quiet;
         env
     }
 
@@ -2556,6 +2668,8 @@ impl Interpreter {
             .map(|a| a.trim().is_empty() || a.trim_start().starts_with(','))
             .unwrap_or(true);
         env.in_by = self.active_by_rows.is_some() || self.active_groups.is_some();
+        env.current_frame = self.current_frame.as_str();
+        env.noisily = !self.options.quiet;
         env
     }
 

@@ -9,7 +9,9 @@ test_that("extended missing values (., .a, .b, .z) preserve exact tags and Stata
       "sort x",
       'qui save "sorted_asc.dta", replace',
       "gsort -x",
-      'qui save "sorted_desc.dta", replace'
+      'qui save "sorted_desc.dta", replace',
+      "gsort -x, mfirst",
+      'qui save "sorted_desc_mfirst.dta", replace'
     ),
     input_df = df
   )
@@ -19,11 +21,16 @@ test_that("extended missing values (., .a, .b, .z) preserve exact tags and Stata
   expected_asc <- data.frame(
     x = c(-5, 0, 10, NA_real_, haven::tagged_na("a"), haven::tagged_na("b"), haven::tagged_na("z"))
   )
+  # [D] gsort: descending sort places missing values LAST unless `mfirst` is specified.
   expected_desc <- data.frame(
+    x = c(10, 0, -5, NA_real_, haven::tagged_na("a"), haven::tagged_na("b"), haven::tagged_na("z"))
+  )
+  expected_desc_mfirst <- data.frame(
     x = rev(expected_asc$x)
   )
   expect_dta_matches_df(file.path(res$workdir, "sorted_asc.dta"), expected_asc)
   expect_dta_matches_df(file.path(res$workdir, "sorted_desc.dta"), expected_desc)
+  expect_dta_matches_df(file.path(res$workdir, "sorted_desc_mfirst.dta"), expected_desc_mfirst)
 })
 
 test_that("empty datasets (N == 0) and zero-matching if qualifiers behave cleanly across commands", {

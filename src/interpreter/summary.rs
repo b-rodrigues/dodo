@@ -176,6 +176,7 @@ impl Interpreter {
         }
         Ok(())
     }
+
     pub(super) fn exec_tabulate(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let (main, weight_opt) = split_weight_clause(main)?;
@@ -425,9 +426,40 @@ impl Interpreter {
                 uniq.sort_by(crate::dataset::compare_cells);
                 uniq
             };
-            let n_rows = self.dataset.as_ref().unwrap().row_count();
+            let (n_rows, orig_name, orig_vlabel_name) = {
+                let ds = self.dataset.as_ref().unwrap();
+                (
+                    ds.row_count(),
+                    ds.variables[index].name.clone(),
+                    ds.variables[index].value_label.clone(),
+                )
+            };
             for (k, lvl) in levels.iter().enumerate() {
                 let new_name = format!("{stub}{}", k + 1);
+                let lvl_display = {
+                    let ds = self.dataset.as_ref().unwrap();
+                    match lvl {
+                        Cell::Number(v) => {
+                            let mut found = None;
+                            if !orig_vlabel_name.is_empty() && v.fract() == 0.0 {
+                                let code = *v as i32;
+                                if let Some(set) =
+                                    ds.value_labels.iter().find(|s| s.name() == orig_vlabel_name)
+                                {
+                                    if let Some(entry) =
+                                        set.entries().iter().find(|e| e.value() == code)
+                                    {
+                                        found = Some(entry.label().to_string());
+                                    }
+                                }
+                            }
+                            found.unwrap_or_else(|| format_stata_number(*v))
+                        }
+                        Cell::String(s) => s.clone(),
+                        Cell::Missing => ".".to_string(),
+                        Cell::ExtendedMissing(m) => m.to_string(),
+                    }
+                };
                 let vals: Vec<Cell> = {
                     let ds = self.dataset.as_ref().unwrap();
                     (0..n_rows)
@@ -449,10 +481,11 @@ impl Interpreter {
                         })
                         .collect()
                 };
-                self.dataset
-                    .as_mut()
-                    .unwrap()
-                    .add_variable(new_name, VariableType::Byte, vals)?;
+                let ds = self.dataset.as_mut().unwrap();
+                ds.add_variable(new_name, VariableType::Byte, vals)?;
+                if let Some(meta) = ds.variables.last_mut() {
+                    meta.label = format!("{orig_name}=={lvl_display}");
+                }
             }
         }
 
@@ -460,6 +493,170 @@ impl Interpreter {
             self.r_results = r_map;
         }
         Ok(())
+    }
+
+    /// `[MV] cluster kmeans` and `cluster drop` — Lloyd's k-means clustering.
+    pub(super) fn exec_cluster(&mut self, rest: &str, _quiet: bool) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "drop" => Ok(()),
+            "kmeans" | "kmean" => {
+                let (main, options) = split_comma(after.trim());
+                let (varlist_str, qualifiers) = split_qualifiers(main)?;
+                let mut k_opt: Option<usize> = None;
+                let mut gen_name: Option<String> = None;
+                let mut cl_name: Option<String> = None;
+                let mut seed_opt: Option<u64> = None;
+                let mut max_iter: usize = 10_000;
+                let mut use_l1 = false;
+                for opt in split_option_tokens(options) {
+                    if let Some(inner) = parse_paren_option(&opt, &["k"]) {
+                        let kv: usize = inner
+                            .trim()
+                            .parse()
+                            .map_err(|_| crate::errors::rc_err(198, format!("invalid k({inner})")))?;
+                        if kv == 0 {
+                            return Err(crate::errors::rc_err(198, "k() must be positive"));
+                        }
+                        k_opt = Some(kv);
+                    } else if let Some(inner) = parse_paren_option(
+                        &opt,
+                        &["generate", "generat", "genera", "gener", "gene", "gen", "ge", "g"],
+                    ) {
+                        gen_name = Some(inner.trim().to_string());
+                    } else if let Some(inner) = parse_paren_option(&opt, &["name"]) {
+                        cl_name = Some(inner.trim().to_string());
+                    } else if let Some(inner) = parse_paren_option(&opt, &["start"]) {
+                        let low = inner.trim().to_ascii_lowercase();
+                        if let Some(s) = low
+                            .strip_prefix("krandom(")
+                            .and_then(|r| r.strip_suffix(')'))
+                        {
+                            seed_opt = s.trim().parse::<u64>().ok();
+                        }
+                    } else if let Some(inner) = parse_paren_option(&opt, &["iterate", "iter"]) {
+                        max_iter = inner.trim().parse::<usize>().unwrap_or(10_000);
+                    } else if let Some(inner) = parse_paren_option(&opt, &["measure", "meas"]) {
+                        let m = inner.trim().to_ascii_lowercase();
+                        if m == "l1" || m == "abs" || m == "absolute" {
+                            use_l1 = true;
+                        }
+                    } else if opt.eq_ignore_ascii_case("keepcenters") {
+                        // accepted
+                    } else {
+                        return Err(format!("cluster kmeans option is not implemented: {opt}"));
+                    }
+                }
+                let k = k_opt.ok_or_else(|| crate::errors::rc_err(198, "option k() required"))?;
+                let target_var = gen_name
+                    .or(cl_name)
+                    .unwrap_or_else(|| "_clus_1".to_string());
+                let (n_rows, obs_indices, x_rows, p) = {
+                    let ds = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| crate::errors::rc_err(2000, "no data in memory"))?;
+                    let cols = expand_varlist_columns(ds, varlist_str.trim())?;
+                    if cols.is_empty() {
+                        return Err(crate::errors::rc_err(100, "cluster kmeans requires varlist"));
+                    }
+                    let mask = self.selected_mask(ds, &qualifiers)?;
+                    let mut obs = Vec::new();
+                    let mut data = Vec::new();
+                    for (r, &selected) in mask.iter().enumerate().take(ds.row_count()) {
+                        if !selected {
+                            continue;
+                        }
+                        let mut row_v = Vec::with_capacity(cols.len());
+                        let mut ok = true;
+                        for &c in &cols {
+                            if let Some(v) = ds.rows[r][c].as_number() {
+                                row_v.push(v);
+                            } else {
+                                ok = false;
+                                break;
+                            }
+                        }
+                        if ok {
+                            obs.push(r);
+                            data.push(row_v);
+                        }
+                    }
+                    (ds.row_count(), obs, data, cols.len())
+                };
+                let n = obs_indices.len();
+                if n < k {
+                    return Err(crate::errors::rc_err(
+                        2001,
+                        format!("insufficient observations ({n}) for k({k})"),
+                    ));
+                }
+                if let Some(seed) = seed_opt {
+                    self.rng_state.borrow_mut().reseed(seed);
+                }
+                // Pick k distinct initial observations using the active MT64 RNG.
+                let mut pool: Vec<usize> = (0..n).collect();
+                let mut centroids: Vec<Vec<f64>> = Vec::with_capacity(k);
+                for c in 0..k {
+                    let rem = n - c;
+                    let pick = c + (self.rng_state.borrow_mut().next_u64() as usize) % rem;
+                    pool.swap(c, pick);
+                    centroids.push(x_rows[pool[c]].clone());
+                }
+                let mut assign = vec![0usize; n];
+                for _iter in 0..max_iter {
+                    let mut changed = false;
+                    for i in 0..n {
+                        let mut best_c = 0usize;
+                        let mut best_d = f64::INFINITY;
+                        for (c, cent) in centroids.iter().enumerate() {
+                            let d: f64 = if use_l1 {
+                                x_rows[i].iter().zip(cent).map(|(a, b)| (a - b).abs()).sum()
+                            } else {
+                                x_rows[i].iter().zip(cent).map(|(a, b)| (a - b).powi(2)).sum()
+                            };
+                            if d < best_d {
+                                best_d = d;
+                                best_c = c;
+                            }
+                        }
+                        if assign[i] != best_c {
+                            assign[i] = best_c;
+                            changed = true;
+                        }
+                    }
+                    if !changed {
+                        break;
+                    }
+                    let mut sums = vec![vec![0.0; p]; k];
+                    let mut counts = vec![0usize; k];
+                    for i in 0..n {
+                        let c = assign[i];
+                        counts[c] += 1;
+                        for j in 0..p {
+                            sums[c][j] += x_rows[i][j];
+                        }
+                    }
+                    for c in 0..k {
+                        if counts[c] > 0 {
+                            for j in 0..p {
+                                centroids[c][j] = sums[c][j] / counts[c] as f64;
+                            }
+                        }
+                    }
+                }
+                let mut vals = vec![Cell::Missing; n_rows];
+                for (idx, &row_i) in obs_indices.iter().enumerate() {
+                    vals[row_i] = Cell::Number((assign[idx] + 1) as f64);
+                }
+                self.dataset
+                    .as_mut()
+                    .unwrap()
+                    .add_variable(target_var, VariableType::Long, vals)?;
+                Ok(())
+            }
+            other => Err(format!("cluster subcommand '{other}' is not implemented")),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -684,9 +881,31 @@ impl Interpreter {
 
     pub(super) fn exec_correlate(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        if let Some(opt) = split_option_tokens(options).into_iter().next() {
-            return Err(format!("correlate option is not implemented: {opt}"));
+        let mut covariance = false;
+        let mut show_means = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "covariance"
+                || low == "covarianc"
+                || low == "covarian"
+                || low == "covaria"
+                || low == "covari"
+                || low == "covar"
+                || low == "cova"
+                || low == "cov"
+                || low == "co"
+                || low == "c"
+            {
+                covariance = true;
+            } else if low == "means" || low == "mean" || low == "m" {
+                show_means = true;
+            } else if low == "noformat" || low == "wrap" {
+                // accepted display options
+            } else {
+                return Err(format!("correlate option is not implemented: {opt}"));
+            }
         }
+        let _ = show_means;
         let (main, qualifiers) = split_qualifiers(main)?;
         let names = split_names(&main);
         let (indices, var_names, complete_rows) = {
@@ -703,11 +922,7 @@ impl Interpreter {
                     .map(|(i, _)| i)
                     .collect()
             } else {
-                let mut out = Vec::new();
-                for name in &names {
-                    out.push(dataset.column_index(name)?);
-                }
-                out
+                expand_varlist_columns(dataset, &main)?
             };
             let mask = self.selected_mask(dataset, &qualifiers)?;
             let mut complete_rows: Vec<Vec<f64>> = Vec::new();
@@ -754,37 +969,70 @@ impl Interpreter {
             }
         }
 
-        let mut corr = vec![vec![f64::NAN; k]; k];
+        let mut mat = vec![vec![f64::NAN; k]; k];
         if n >= 2 {
-            let mut sds = vec![0.0; k];
+            let mut ss = vec![0.0; k];
             for row in &complete_rows {
                 for j in 0..k {
                     let d = row[j] - means[j];
-                    sds[j] += d * d;
+                    ss[j] += d * d;
                 }
             }
-            for s in &mut sds {
-                *s = s.sqrt();
-            }
             for i in 0..k {
-                corr[i][i] = 1.0;
+                if covariance {
+                    mat[i][i] = ss[i] / ((n - 1) as f64);
+                } else {
+                    mat[i][i] = 1.0;
+                }
                 for j in 0..i {
-                    let mut cov = 0.0;
+                    let mut cp = 0.0;
                     for row in &complete_rows {
-                        cov += (row[i] - means[i]) * (row[j] - means[j]);
+                        cp += (row[i] - means[i]) * (row[j] - means[j]);
                     }
-                    let denom = sds[i] * sds[j];
-                    let val = if denom > 0.0 { cov / denom } else { f64::NAN };
-                    corr[i][j] = val;
-                    corr[j][i] = val;
+                    let val = if covariance {
+                        cp / ((n - 1) as f64)
+                    } else {
+                        let denom = (ss[i] * ss[j]).sqrt();
+                        if denom > 0.0 { cp / denom } else { f64::NAN }
+                    };
+                    mat[i][j] = val;
+                    mat[j][i] = val;
                 }
             }
         }
 
-        if k >= 2 && corr[0][1].is_finite() {
-            r_map.insert("rho".to_string(), Cell::Number(corr[0][1]));
+        if covariance {
+            if k >= 1 && mat[0][0].is_finite() {
+                r_map.insert("Var_1".to_string(), Cell::Number(mat[0][0]));
+            }
+            if k >= 2 && mat[1][1].is_finite() {
+                r_map.insert("Var_2".to_string(), Cell::Number(mat[1][1]));
+            }
+            if k >= 2 && mat[0][1].is_finite() {
+                r_map.insert("cov_12".to_string(), Cell::Number(mat[0][1]));
+            }
+        } else if k >= 2 && mat[0][1].is_finite() {
+            r_map.insert("rho".to_string(), Cell::Number(mat[0][1]));
+        }
+        let mut flat = Vec::with_capacity(k * k);
+        for row_v in &mat {
+            flat.extend_from_slice(row_v);
         }
         self.r_results = r_map;
+        self.r_matrices.clear();
+        self.r_matrices.insert(
+            "C".to_string(),
+            StataMatrix {
+                rows: k,
+                cols: k,
+                data: flat,
+                row_names: var_names.clone(),
+                col_names: var_names.clone(),
+                row_eqs: Vec::new(),
+                col_eqs: Vec::new(),
+            },
+        );
+        let corr = mat;
 
         if !quiet {
             println!("(obs={n})");

@@ -56,11 +56,33 @@ fn select_arg(sel: Option<&Value>) -> R<Option<String>> {
     }
 }
 
+fn single_var_name(h: &dyn Host, val: &Value) -> R<String> {
+    match val {
+        Value::Str(_) => val.text(),
+        Value::Real(_) => {
+            let idx = val.num()?;
+            if is_miss(idx) || idx < 1.0 {
+                return Err(rc_err(111, "variable index out of range"));
+            }
+            h.var_name(idx as usize)
+                .ok_or_else(|| rc_err(111, format!("variable index {} not found", idx as usize)))
+        }
+        _ => Err(rc_err(3250, "variable name or index expected")),
+    }
+}
+
 pub fn st_data_args(h: &dyn Host, i: &Value, j: &Value, sel: Option<&Value>) -> R<Mat> {
     let rows = rows_arg(i)?;
     let vars = vars_arg(h, j)?;
     let select = select_arg(sel)?;
     h.st_data(rows.as_deref(), &vars, select.as_deref())
+}
+
+pub fn st_sdata_args(h: &dyn Host, i: &Value, j: &Value, sel: Option<&Value>) -> R<SMat> {
+    let rows = rows_arg(i)?;
+    let vars = vars_arg(h, j)?;
+    let select = select_arg(sel)?;
+    h.st_sdata(rows.as_deref(), &vars, select.as_deref())
 }
 
 fn matrix_to_mat(m: &StataMatrix) -> Mat {
@@ -82,7 +104,7 @@ fn eq_label(s: &str) -> String {
 pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host) -> R<Value> {
     let v = &vals;
     match name {
-        "st_data" | "st_sdata" | "st_sview" => {
+        "st_data" | "st_sdata" => {
             if v.len() < 2 {
                 return Err(rc_err(3001, format!("{name}(): too few arguments")));
             }
@@ -242,6 +264,10 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
         }
         "st_nobs" => Ok(Value::scalar(h.nobs() as f64)),
         "st_nvar" => Ok(Value::scalar(h.nvars() as f64)),
+        "st_frameexists" => {
+            let fname = v.first().ok_or_else(|| rc_err(3001, "st_frameexists(): missing argument"))?.text()?;
+            Ok(Value::bool(h.frame_exists(fname.trim())))
+        }
         "st_varname" => {
             let k = v[0].num()? as usize;
             Ok(Value::string(h.var_name(k).unwrap_or_default()))
@@ -276,11 +302,11 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             Ok(Value::Real(Mat::col(out)))
         }
         "st_vartype" => {
-            let n = v[0].text()?;
+            let n = single_var_name(h, &v[0])?;
             Ok(Value::string(h.var_type(&n).unwrap_or_default()))
         }
         "st_varformat" => {
-            let n = v[0].text()?;
+            let n = single_var_name(h, &v[0])?;
             if v.len() == 1 {
                 Ok(Value::string(h.var_format(&n).unwrap_or_default()))
             } else {
@@ -289,7 +315,7 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             }
         }
         "st_varlabel" => {
-            let n = v[0].text()?;
+            let n = single_var_name(h, &v[0])?;
             if v.len() == 1 {
                 Ok(Value::string(h.var_label(&n).unwrap_or_default()))
             } else {
@@ -298,7 +324,7 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             }
         }
         "st_varvaluelabel" => {
-            let n = v[0].text()?;
+            let n = single_var_name(h, &v[0])?;
             if v.len() == 1 {
                 Ok(Value::string(h.var_value_label(&n).unwrap_or_default()))
             } else {

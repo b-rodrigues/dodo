@@ -2034,3 +2034,215 @@ end
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave3_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!("dodo-wave3-{}", std::process::id()));
+    let _ = fs::create_dir_all(&dir);
+    let data_dta = dir.join("base.dta");
+    let diff_dta = dir.join("diff.dta");
+    let mut interp = classroom_interpreter(dir.clone());
+
+    interp
+        .exec_snippet(&format!(
+            r#"
+* 1. Colon-less frame block (Stata 18+), c(frame), confirm [new] frame, Mata st_frameexists()
+clear
+set obs 3
+gen double x = _n
+assert c(frame) == "default"
+confirm frame default
+confirm new frame work
+frame create work
+confirm frame work
+mata: assert(st_frameexists("work") == 1 & st_frameexists("nope") == 0)
+frame work {{
+    assert c(frame) == "work"
+    set obs 2
+    gen y = _n * 10
+}}
+assert c(frame) == "default" & _N == 3
+frame work: assert _N == 2 & y[2] == 20
+frame drop work
+
+* 2. c(noisily) reflects quiet/noisily context (classroom_interpreter starts quiet)
+assert c(noisily) == 0
+noisily assert c(noisily) == 1
+noisily {{
+    assert c(noisily) == 1
+    quietly assert c(noisily) == 0
+}}
+
+* 3. label define with compound double quotes & space-separated options; : label (varname) #
+clear
+set obs 2
+gen byte g = _n
+gen double x = _n
+label define gl 1 `"First "quoted""' 2 `"Second"', modify nofix
+label values g gl
+assert `"`:label (g) 1'"' == `"First "quoted""'
+assert `"`:label (g) 2'"' == "Second"
+assert `"`:label gl 2'"' == "Second"
+
+* 4. tabulate, gen() attaches variable labels; gen str auto-sizes; confirm <storage_type> variable
+tab g, gen(gd)
+assert `"`:variable label gd1'"' == `"g==First "quoted""'
+assert `"`:variable label gd2'"' == "g==Second"
+gen str s = "hello world"
+assert s[1] == "hello world"
+confirm double variable x
+capture confirm double variable g
+assert _rc == 7
+confirm byte variable g
+
+* 5. use varlist [in] using file, clear; append using after clear; cf; rcof
+clear
+set obs 5
+gen id = _n
+gen a = _n * 2
+gen b = _n * 3
+save "{base}", replace
+use id a in 2/4 using "{base}", clear
+assert _N == 3 & id[1] == 2 & id[3] == 4 & a[2] == 6
+capture confirm variable b
+assert _rc == 111
+clear
+append using "{base}"
+assert _N == 5 & b[5] == 15
+cf _all using "{base}"
+replace b = 999 in 1
+save "{diff}", replace
+rcof `"cf _all using "{base}""' == 9
+rcof `"use "{base}""' == 4
+
+* 6. Weighted collapse ([aw=w] & [fw=w]) matching official Stata [D] collapse formulas
+clear
+input g x w
+1 10 1
+1 20 3
+1 30 0
+2 40 2
+2 . 5
+end
+preserve
+collapse (mean) mx=x (sum) sx=x (rawsum) rsx=x (count) nx=x (p50) medx=x (iqr) iqrx=x [aw=w], by(g)
+assert abs(mx[1] - 17.5) < 1e-12
+assert abs(sx[1] - 35.0) < 1e-12
+assert abs(rsx[1] - 30.0) < 1e-12
+assert nx[1] == 2
+assert abs(medx[1] - 20.0) < 1e-12
+assert abs(mx[2] - 40.0) < 1e-12 & nx[2] == 1
+restore
+collapse (mean) mx=x (sum) sx=x (count) nx=x [fw=w], by(g)
+assert abs(mx[1] - 17.5) < 1e-12 & abs(sx[1] - 70.0) < 1e-12 & nx[1] == 4
+
+* 7. gsort missing-last semantics (even descending) vs , mfirst; forvalues a/b zero iterations when a > b
+clear
+input x
+2
+.
+1
+.a
+end
+gsort -x
+assert x[1] == 2 & x[2] == 1 & x[3] == . & x[4] == .a
+gsort -x, mfirst
+assert x[1] == .a & x[2] == . & x[3] == 2 & x[4] == 1
+local cnt = 0
+forvalues i = 2/1 {{
+    local ++cnt
+}}
+assert `cnt' == 0
+
+* 8. xtset no-arg query & xtset, clear; predict e/u/ue/xbu
+clear
+input id t y x
+1 1 2 1
+1 2 4 2
+2 1 5 1
+2 2 7 2
+end
+xtset id t
+summarize y, meanonly
+xtset
+assert "`r(panelvar)'" == "id" & "`r(timevar)'" == "t"
+quietly xtreg y x, fe
+predict double ehat, e
+predict double uhat, u
+assert abs(ehat[1]) < 1e-10 & abs(uhat[2] - uhat[1]) < 1e-10
+xtset, clear
+rcof "xtset" == 459
+
+* 9. correlate, covariance & r(C); matrix invsym(); matrix L = ... precedence; compound quotes in matrix expr
+clear
+input x y
+1 2
+2 4
+3 7
+4 8
+end
+quietly correlate x y, covariance
+matrix C = r(C)
+assert abs(C[1,1] - (5.0 / 3.0)) < 1e-12
+matrix Ci = invsym(C)
+matrix I2 = C * Ci
+assert abs(I2[1,1] - 1.0) < 1e-10 & abs(I2[1,2]) < 1e-10
+matrix L = (1, (`"abc"' == `"abc"'))
+assert L[1,1] == 1 & L[1,2] == 1
+
+* 10. input compound quotes, hex floats, extended missings; _pi; strrpos; %12.0g format; return local : extfn; sclass nesting
+clear
+input str12 s double d byte a
+`"hi there"' +1.921fb54442d18X+001 .a
+`"ok"' 1.5 .z
+end
+assert s[1] == "hi there" & abs(d[1] - _pi) < 1e-15 & a[1] == .a & a[2] == .z
+assert strrpos("a/b/c", "/") == 4
+assert string(0.5684520591, "%12.0g") == "0.5684520591"
+assert string(1, "banana") == ""
+
+program define _ret_w3, rclass
+    local xs `"a "b c" d"'
+    return local w2 : word 2 of `xs'
+end
+_ret_w3
+assert "`r(w2)'" == "b c"
+
+program define _sc_inner, sclass
+    sreturn local payload "kept"
+end
+program define _sc_outer, sclass
+    sreturn clear
+    _sc_inner
+end
+_sc_outer
+assert "`s(payload)'" == "kept"
+
+* 11. Mata binomial/invchi2/qrsolve/st_sview/char/floatround/ext-missing strofreal/inline mata:
+mata: a = 1; mata: b = 2
+mata:
+    assert(a == 1 & b == 2)
+    assert(abs(binomial(10, 3, 0.5) - 0.171875) < 1e-12)
+    assert(abs(binomialtail(10, 3, 0.5) - (1 - 0.0546875)) < 1e-12)
+    assert(abs(binomialp(10, 3, 0.5) - (120 / 1024)) < 1e-12)
+    assert(abs(invchi2tail(1, 0.05) - 3.841458820694124) < 1e-6)
+    assert(abs(invchi2(2, 1 - exp(-2)) - 4) < 1e-8)
+    X = (1, 1 \ 1, 2 \ 1, 3)
+    y = (3 \ 5 \ 7)
+    beta = qrsolve(X, y)
+    assert(abs(beta[1] - 1) < 1e-12 & abs(beta[2] - 2) < 1e-12)
+    assert(char((96, 96, 96)) == "```")
+    assert(floatround(1/3) == floatround(1/3))
+    st_sview(SV, ., "s")
+    assert(rows(SV) == 2 & SV[1,1] == "hi there")
+    assert(st_vartype(1) == "str12")
+    assert(strofreal(.a) == ".a" & strofreal(.z, "%21x") == ".z")
+end
+"#,
+            base = data_dta.display(),
+            diff = diff_dta.display()
+        ))
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+

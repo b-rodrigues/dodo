@@ -911,22 +911,22 @@ pub fn c_sprintf(fmt: &str, args: &[Value]) -> R<String> {
             's' => arg.text().or_else(|_| arg.num().map(super::interp::fmt_num))?,
             'd' | 'i' => {
                 let x = arg.num()?;
-                if super::value::is_miss(x) { ".".to_string() } else { format!("{}", x.round() as i64) }
+                if super::value::is_miss(x) { super::value::miss_str(x) } else { format!("{}", x.round() as i64) }
             }
             // Mata's %f without a precision prints the shortest exact representation (so
             // sprintf("g%f", 2004) is "g2004"), unlike C's six fixed decimals.
             'f' if prec.is_none() => {
                 let x = arg.num()?;
-                if super::value::is_miss(x) { ".".to_string() } else { format!("{x}") }
+                if super::value::is_miss(x) { super::value::miss_str(x) } else { format!("{x}") }
             }
             'f' => {
                 let x = arg.num()?;
-                if super::value::is_miss(x) { ".".to_string() } else { format!("{:.*}", prec.unwrap_or(6), x) }
+                if super::value::is_miss(x) { super::value::miss_str(x) } else { format!("{:.*}", prec.unwrap_or(6), x) }
             }
             'e' | 'E' => {
                 let x = arg.num()?;
                 if super::value::is_miss(x) {
-                    ".".to_string()
+                    super::value::miss_str(x)
                 } else {
                     let s = format!("{:.*e}", prec.unwrap_or(6), x);
                     // Rust prints 1.5e2; C prints 1.5e+02
@@ -942,14 +942,17 @@ pub fn c_sprintf(fmt: &str, args: &[Value]) -> R<String> {
             'g' | 'G' => {
                 let x = arg.num()?;
                 if super::value::is_miss(x) {
-                    ".".to_string()
+                    super::value::miss_str(x)
+                } else if prec == Some(0) && width.parse::<usize>().unwrap_or(0) >= 17 {
+                    // Stata `%21.0g` / `%17.0g` round-trip exact double representation
+                    format!("{x}")
                 } else {
-                    // Stata `%w.0g` uses as many significant digits as fit in width `w` (up to 16).
+                    // Stata `%w.0g` uses as many significant digits as fit in width `w`.
                     let p = match prec {
                         Some(0) => width
                             .parse::<usize>()
                             .ok()
-                            .map(|w| w.saturating_sub(5).clamp(8, 16))
+                            .map(|w| w.saturating_sub(5).clamp(8, 17))
                             .unwrap_or(15),
                         Some(n) => n.max(1),
                         None => 6,
@@ -978,7 +981,7 @@ pub fn c_sprintf(fmt: &str, args: &[Value]) -> R<String> {
             'x' | 'X' => {
                 let x = arg.num()?;
                 if super::value::is_miss(x) {
-                    ".".to_string()
+                    super::value::miss_str(x)
                 } else if x == 0.0 {
                     "+0.0000000000000X+000".to_string()
                 } else {
@@ -1705,6 +1708,16 @@ impl Mata {
                 })?))
             }
             "floor" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::floor))),
+            "floatround" => {
+                nargs(name, v, 1, 1)?;
+                Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
+                    if is_miss(x) {
+                        x
+                    } else {
+                        (x as f32) as f64
+                    }
+                })))
+            }
             "ceil" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::ceil))),
             "round" => {
                 nargs(name, v, 1, 2)?;
@@ -1875,6 +1888,69 @@ impl Mata {
                 }
                 Ok(Value::Real(Mat { r, c, d }))
             }
+            "binomial" | "binomialtail" | "binomialp" => {
+                nargs(name, v, 3, 3)?;
+                let n = real(name, v, 0)?;
+                let k = real(name, v, 1)?;
+                let p = real(name, v, 2)?;
+                let nk = ops::broadcast(n, k, |ni, ki| {
+                    if is_miss(ni) || is_miss(ki) { MISSING } else { ni }
+                })?;
+                let shape = ops::broadcast(&nk, p, |_, _| 0.0)?;
+                let (r, c) = (shape.r, shape.c);
+                let pick = |m: &Mat, i: usize, j: usize| m.at(if m.r == 1 { 0 } else { i }, if m.c == 1 { 0 } else { j });
+                let lg = crate::regression::ln_gamma;
+                let mut d = Vec::with_capacity(r * c);
+                for i in 0..r {
+                    for j in 0..c {
+                        let ni = pick(n, i, j);
+                        let ki = pick(k, i, j);
+                        let pi = pick(p, i, j);
+                        if is_miss(ni) || is_miss(ki) || is_miss(pi) || ni < 0.0 || !(0.0..=1.0).contains(&pi) {
+                            d.push(MISSING);
+                            continue;
+                        }
+                        let nf = ni.floor();
+                        let kf = ki.floor();
+                        let val = match name {
+                            "binomial" => {
+                                if kf < 0.0 || (pi == 1.0 && kf < nf) {
+                                    0.0
+                                } else if kf >= nf || pi == 0.0 {
+                                    1.0
+                                } else {
+                                    crate::regression::reg_incomplete_beta(1.0 - pi, nf - kf, kf + 1.0)
+                                }
+                            }
+                            "binomialtail" => {
+                                if kf <= 0.0 || (pi == 1.0 && kf <= nf) {
+                                    1.0
+                                } else if kf > nf || pi == 0.0 {
+                                    0.0
+                                } else {
+                                    crate::regression::reg_incomplete_beta(pi, kf, nf - kf + 1.0)
+                                }
+                            }
+                            _ => {
+                                if kf < 0.0 || kf > nf {
+                                    0.0
+                                } else if pi == 0.0 {
+                                    if kf == 0.0 { 1.0 } else { 0.0 }
+                                } else if pi == 1.0 {
+                                    if kf == nf { 1.0 } else { 0.0 }
+                                } else {
+                                    (lg(nf + 1.0) - lg(kf + 1.0) - lg(nf - kf + 1.0)
+                                        + kf * pi.ln()
+                                        + (nf - kf) * (1.0 - pi).ln())
+                                    .exp()
+                                }
+                            }
+                        };
+                        d.push(fix(val));
+                    }
+                }
+                Ok(Value::Real(Mat { r, c, d }))
+            }
             "betaden" => {
                 nargs(name, v, 3, 3)?;
                 let a = real(name, v, 0)?;
@@ -1959,10 +2035,52 @@ impl Mata {
             "logit" => Ok(Value::Real(map_real(real(name, v, 0)?, |p| {
                 if p <= 0.0 || p >= 1.0 { MISSING } else { (p / (1.0 - p)).ln() }
             }))),
+            "chi2" => {
+                nargs(name, v, 2, 2)?;
+                Ok(Value::Real(ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |df, x| {
+                    if is_miss(df) || is_miss(x) || df <= 0.0 {
+                        MISSING
+                    } else if x <= 0.0 {
+                        0.0
+                    } else {
+                        1.0 - chi2_sf(x, df)
+                    }
+                })?))
+            }
             "chi2tail" => {
                 nargs(name, v, 2, 2)?;
                 Ok(Value::Real(ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |df, x| {
-                    if is_miss(df) || is_miss(x) { MISSING } else { chi2_sf(x, df) }
+                    if is_miss(df) || is_miss(x) || df <= 0.0 { MISSING } else { chi2_sf(x.max(0.0), df) }
+                })?))
+            }
+            "invchi2" | "invchi2tail" => {
+                nargs(name, v, 2, 2)?;
+                let is_tail = name == "invchi2tail";
+                Ok(Value::Real(ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |df, p| {
+                    if is_miss(df) || is_miss(p) || df <= 0.0 || !(0.0..=1.0).contains(&p) {
+                        return MISSING;
+                    }
+                    let target_sf = if is_tail { p } else { 1.0 - p };
+                    if target_sf >= 1.0 {
+                        return 0.0;
+                    }
+                    if target_sf <= 0.0 {
+                        return MISSING;
+                    }
+                    let mut lo = 0.0_f64;
+                    let mut hi = (df + 10.0 * df.sqrt()).max(20.0);
+                    while chi2_sf(hi, df) > target_sf && hi < 1e150 {
+                        hi *= 2.0;
+                    }
+                    for _ in 0..100 {
+                        let mid = 0.5 * (lo + hi);
+                        if chi2_sf(mid, df) > target_sf {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    fix(0.5 * (lo + hi))
                 })?))
             }
             "ttail" => {
@@ -2079,25 +2197,43 @@ impl Mata {
             "char" | "uchar" => {
                 nargs(name, v, 1, 1)?;
                 let m = v[0].mat()?;
-                let d = m
-                    .d
-                    .iter()
-                    .map(|&x| {
-                        if is_miss(x) || x < 0.0 {
-                            String::new()
-                        } else {
-                            let code = x.trunc() as u32;
-                            if name == "char" && code > 255 {
+                if name == "char" {
+                    // [M-5] ascii(): char(real matrix) maps each row of ASCII codes to a string,
+                    // so a 1 x k rowvector produces a 1 x 1 string scalar of length k.
+                    let mut d = Vec::with_capacity(m.r);
+                    for r in 0..m.r {
+                        let mut s = String::with_capacity(m.c);
+                        for c in 0..m.c {
+                            let x = m.at(r, c);
+                            if !is_miss(x) && x >= 0.0 {
+                                let code = x.trunc() as u32;
+                                if code <= 255 {
+                                    if let Some(ch) = char::from_u32(code) {
+                                        s.push(ch);
+                                    }
+                                }
+                            }
+                        }
+                        d.push(s);
+                    }
+                    let out_c = if m.r == 0 { 0 } else { 1 };
+                    Ok(Value::Str(SMat { r: m.r, c: out_c, d }))
+                } else {
+                    let d = m
+                        .d
+                        .iter()
+                        .map(|&x| {
+                            if is_miss(x) || x < 0.0 {
                                 String::new()
-                            } else if let Some(ch) = char::from_u32(code) {
+                            } else if let Some(ch) = char::from_u32(x.trunc() as u32) {
                                 ch.to_string()
                             } else {
                                 String::new()
                             }
-                        }
-                    })
-                    .collect();
-                Ok(Value::Str(SMat { r: m.r, c: m.c, d }))
+                        })
+                        .collect();
+                    Ok(Value::Str(SMat { r: m.r, c: m.c, d }))
+                }
             }
             "ascii" => {
                 nargs(name, v, 1, 1)?;
@@ -2444,6 +2580,17 @@ impl Mata {
                 let raw = text(name, v, 0)?;
                 let ok = h.resolve_path(&raw).map(|p| p.is_dir()).unwrap_or(false);
                 Ok(Value::bool(ok))
+            }
+            "_unlink" => {
+                let raw = text(name, v, 0)?;
+                let code = match h.resolve_path(&raw) {
+                    Ok(p) => match std::fs::remove_file(&p) {
+                        Ok(()) => 0.0,
+                        Err(_) => -601.0,
+                    },
+                    Err(_) => -601.0,
+                };
+                Ok(Value::scalar(code))
             }
             "pathjoin" => {
                 nargs(name, v, 2, 2)?;
@@ -2819,6 +2966,54 @@ impl Mata {
                     }
                 }
                 Ok(Value::Real(Mat { r: n, c: b.c, d: x }))
+            }
+            "qrsolve" | "svsolve" => {
+                nargs(name, v, 2, 3)?;
+                let a = real(name, v, 0)?;
+                let b = real(name, v, 1)?;
+                if a.r != b.r {
+                    return Err(rc_err(3200, format!("{name}(): not conformable")));
+                }
+                if a.r == 0 || a.c == 0 || b.c == 0 {
+                    return Ok(Value::Real(Mat::filled(a.c, b.c, 0.0)));
+                }
+                let (u, s, vt) = svd_decomp(a)?;
+                let k = s.d.len();
+                let smax = s.d.iter().copied().fold(0.0_f64, f64::max);
+                let tol = if v.len() >= 3 {
+                    let t = num(name, v, 2)?;
+                    if is_miss(t) || t <= 0.0 {
+                        (a.r.max(a.c) as f64) * f64::EPSILON * smax
+                    } else {
+                        t * smax
+                    }
+                } else {
+                    (a.r.max(a.c) as f64) * f64::EPSILON * smax
+                };
+                // X = V * diag(1/s_i) * U' * B
+                // First compute utb = U' * B (k x b.c)
+                let mut utb = vec![0.0; k * b.c];
+                for i in 0..k {
+                    for col in 0..b.c {
+                        let mut acc = 0.0;
+                        for r in 0..a.r {
+                            acc += u.at(r, i) * b.at(r, col);
+                        }
+                        utb[i * b.c + col] = if s.d[i] > tol { acc / s.d[i] } else { 0.0 };
+                    }
+                }
+                // Then X = V * utb = Vt' * utb (a.c x b.c)
+                let mut x = vec![0.0; a.c * b.c];
+                for row in 0..a.c {
+                    for col in 0..b.c {
+                        let mut acc = 0.0;
+                        for i in 0..k {
+                            acc += vt.at(i, row) * utb[i * b.c + col];
+                        }
+                        x[row * b.c + col] = fix(acc);
+                    }
+                }
+                Ok(Value::Real(Mat { r: a.c, c: b.c, d: x }))
             }
             "cholesky" => Ok(Value::Real(cholesky_decomp(real(name, v, 0)?)?)),
             "det" => Ok(Value::scalar(det_lu(real(name, v, 0)?)?)),

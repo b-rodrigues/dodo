@@ -703,8 +703,8 @@ impl Interpreter {
         let mut opts = ParsedOptions::parse(cmd_name, options);
         let noconstant = opts.flag(&["noconstant", "nocons"]);
         let or_display = opts.flag(&["or"]);
-        opts.accept_value(&["level", "l"]);
-        opts.accept_flag(&["nolog"]);
+        opts.accept_value(&["level", "l", "iterate", "iter"]);
+        opts.accept_flag(&["nolog", "asis", "difficult"]);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
         opts.finish()?;
         let (main_no_w, weight_raw) = split_weight_clause(main)?;

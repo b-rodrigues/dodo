@@ -217,6 +217,10 @@ impl Parser {
     // ---------- top level ----------
 
     fn parse_top(&mut self) -> PResult<TopItem> {
+        // Handle inline `mata: stmt1; mata: stmt2` where a second `mata:` appears after `;`
+        if self.ident_is(0, "mata") && matches!(self.peek_at(1), Tok::Op(":")) {
+            self.pos += 2;
+        }
         // class or struct definition: class|struct Name { ... } (newline allowed before '{')
         if (self.ident_is(0, "class") || self.ident_is(0, "struct"))
             && matches!(self.peek_at(1), Tok::Ident(_))

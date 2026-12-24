@@ -60,7 +60,12 @@ impl Interpreter {
                 }
             }
         }
-        if type_name.is_none() && values.iter().any(|c| matches!(c, Cell::String(_))) {
+        if (type_name.is_none()
+            || type_name
+                .as_deref()
+                .is_some_and(|t| t.eq_ignore_ascii_case("str")))
+            && values.iter().any(|c| matches!(c, Cell::String(_)))
+        {
             let max_len = values
                 .iter()
                 .filter_map(|c| match c {
@@ -1278,10 +1283,35 @@ impl Interpreter {
             using_paths.push(p);
         }
 
-        let master = self
-            .dataset
-            .as_mut()
-            .ok_or_else(|| "no data in memory".to_string())?;
+        let mut start_file_idx = 0usize;
+        let mut source_ids: Vec<i32>;
+        if let Some(existing) = self.dataset.as_ref() {
+            source_ids = vec![0; existing.row_count()];
+        } else {
+            let mut first_ds = Dataset::from_dta(&using_paths[0])?;
+            if let Some(ref keep) = keep_vars {
+                let mut keep_indices = Vec::new();
+                for name in keep {
+                    if let Some(idx) = first_ds.variable_index(name) {
+                        if !keep_indices.contains(&idx) {
+                            keep_indices.push(idx);
+                        }
+                    }
+                }
+                first_ds.retain_variables(&keep_indices)?;
+            }
+            if nolabel {
+                first_ds.value_labels.clear();
+                for v in &mut first_ds.variables {
+                    v.value_label.clear();
+                }
+            }
+            source_ids = vec![1; first_ds.row_count()];
+            self.dataset = Some(first_ds);
+            start_file_idx = 1;
+        }
+
+        let master = self.dataset.as_mut().unwrap();
 
         if let Some(ref gname) = gen_var {
             if master.variable_index(gname).is_some() {
@@ -1289,10 +1319,7 @@ impl Interpreter {
             }
         }
 
-        let orig_master_rows = master.row_count();
-        let mut source_ids: Vec<i32> = vec![0; orig_master_rows];
-
-        for (file_idx, path) in using_paths.iter().enumerate() {
+        for (file_idx, path) in using_paths.iter().enumerate().skip(start_file_idx) {
             let mut using_ds = Dataset::from_dta(path)?;
             if let Some(ref keep) = keep_vars {
                 let mut keep_indices = Vec::new();
@@ -1376,17 +1403,21 @@ impl Interpreter {
     pub(super) fn exec_collapse(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut by_vars: Vec<String> = Vec::new();
+        let mut casewise = false;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["by"]) {
                 by_vars = split_names(&inner);
             } else if opt.eq_ignore_ascii_case("fast") {
                 // no-op optimization hint
+            } else if opt.eq_ignore_ascii_case("cw") {
+                casewise = true;
             } else {
                 return Err(format!("collapse option is not implemented: {opt}"));
             }
         }
 
-        let (clist_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_weight, weight_clause) = split_weight_clause(main)?;
+        let (clist_str, qualifiers) = split_qualifiers(&main_no_weight)?;
         let specs = parse_collapse_clist(&clist_str)?;
         if specs.is_empty() {
             return Err("collapse requires at least one variable specification".to_string());
@@ -1396,7 +1427,7 @@ impl Interpreter {
             .dataset
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
-        let mask = self.selected_mask(dataset, &qualifiers)?;
+        let mut mask = self.selected_mask(dataset, &qualifiers)?;
 
         let mut by_indices: Vec<usize> = Vec::with_capacity(by_vars.len());
         for name in &by_vars {
@@ -1413,6 +1444,58 @@ impl Interpreter {
                 return Err(format!("variable '{target}' already defined in collapse"));
             }
             resolved_specs.push((stat, target, src_idx));
+        }
+
+        let row_weights: Option<(Vec<f64>, WeightKind)> = if let Some((wkind, wexpr)) = weight_clause {
+            let mut vals = vec![f64::NAN; dataset.row_count()];
+            for (r, slot) in vals.iter_mut().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                let env = self.row_env(dataset, r);
+                match evaluate(&wexpr, &env)? {
+                    Cell::Number(w) if w.is_finite() => {
+                        if w < 0.0 && wkind != WeightKind::IWeight {
+                            return Err(crate::errors::rc_err(402, "negative weights encountered"));
+                        }
+                        if wkind == WeightKind::FWeight && (w - w.round()).abs() > 1e-9 {
+                            return Err(crate::errors::rc_err(
+                                401,
+                                "may not use noninteger frequency weights",
+                            ));
+                        }
+                        if w <= 0.0 {
+                            mask[r] = false;
+                        } else {
+                            *slot = w;
+                        }
+                    }
+                    Cell::Missing | Cell::ExtendedMissing(_) => {
+                        mask[r] = false;
+                    }
+                    Cell::String(_) => {
+                        return Err(crate::errors::rc_err(109, "type mismatch"));
+                    }
+                    _ => {
+                        mask[r] = false;
+                    }
+                }
+            }
+            Some((vals, wkind))
+        } else {
+            None
+        };
+
+        if casewise {
+            for (r, included) in mask.iter_mut().enumerate() {
+                if *included
+                    && resolved_specs
+                        .iter()
+                        .any(|(_, _, src_idx)| dataset.rows[r][*src_idx].is_missing())
+                {
+                    *included = false;
+                }
+            }
         }
 
         // Group selected rows by `by` keys.
@@ -1476,9 +1559,13 @@ impl Interpreter {
             for &col in &by_indices {
                 row.push(dataset.rows[first_row][col].clone());
             }
+            let group_w: Option<(Vec<f64>, WeightKind)> = row_weights
+                .as_ref()
+                .map(|(wvals, wkind)| (group.iter().map(|&r| wvals[r]).collect(), *wkind));
             for (stat, _, src_idx) in &resolved_specs {
                 let cells: Vec<&Cell> = group.iter().map(|&r| &dataset.rows[r][*src_idx]).collect();
-                row.push(compute_collapse_stat(stat, &cells)?);
+                let w_arg = group_w.as_ref().map(|(v, k)| (v.as_slice(), *k));
+                row.push(compute_collapse_stat(stat, &cells, w_arg)?);
             }
             new_rows.push(row);
         }
@@ -1615,9 +1702,12 @@ impl Interpreter {
                     .map(|&c| KeyVal::from_cell(&row[c]))
                     .collect();
                 if !seen_master.insert(key) {
-                    return Err(format!(
-                        "variables {} do not uniquely identify observations in the master data",
-                        key_names.join(" ")
+                    return Err(crate::errors::rc_err(
+                        459,
+                        format!(
+                            "variables {} do not uniquely identify observations in the master data",
+                            key_names.join(" ")
+                        ),
                     ));
                 }
             }
@@ -1632,9 +1722,12 @@ impl Interpreter {
                 .collect();
             let entry = using_index.entry(key).or_default();
             if (merge_type == "1:1" || merge_type == "m:1") && !entry.is_empty() {
-                return Err(format!(
-                    "variables {} do not uniquely identify observations in the using data",
-                    key_names.join(" ")
+                return Err(crate::errors::rc_err(
+                    459,
+                    format!(
+                        "variables {} do not uniquely identify observations in the using data",
+                        key_names.join(" ")
+                    ),
                 ));
             }
             entry.push(row_idx);
@@ -2334,7 +2427,31 @@ impl Interpreter {
                 if i >= chars.len() {
                     break;
                 }
-                if chars[i] == '"' {
+                if i + 1 < chars.len() && chars[i] == '`' && chars[i + 1] == '"' {
+                    i += 2;
+                    let mut depth = 1usize;
+                    let mut buf = String::new();
+                    while i < chars.len() {
+                        if i + 1 < chars.len() && chars[i] == '`' && chars[i + 1] == '"' {
+                            depth += 1;
+                            buf.push('`');
+                            buf.push('"');
+                            i += 2;
+                        } else if i + 1 < chars.len() && chars[i] == '"' && chars[i + 1] == '\'' {
+                            depth -= 1;
+                            i += 2;
+                            if depth == 0 {
+                                break;
+                            }
+                            buf.push('"');
+                            buf.push('\'');
+                        } else {
+                            buf.push(chars[i]);
+                            i += 1;
+                        }
+                    }
+                    toks.push(buf);
+                } else if chars[i] == '"' {
                     i += 1;
                     let start = i;
                     while i < chars.len() && chars[i] != '"' {
@@ -2363,8 +2480,12 @@ impl Interpreter {
                         Cell::String(if raw == "." { String::new() } else { raw.to_string() })
                     }
                     _ => {
-                        let env = self.scalar_env();
-                        evaluate(raw, &env).unwrap_or(Cell::Missing)
+                        if let Some(hex_val) = parse_stata_hex_float(raw) {
+                            Cell::Number(hex_val)
+                        } else {
+                            let env = self.scalar_env();
+                            evaluate(raw, &env).unwrap_or(Cell::Missing)
+                        }
                     }
                 };
                 row.push(crate::dataset::coerce_cell(cell, vmeta.storage_type));
@@ -3972,9 +4093,96 @@ impl Interpreter {
     }
 
     pub(super) fn exec_xtset(&mut self, rest: &str, quiet: bool, is_xtset: bool) -> Result<(), String> {
-        let (main, _options) = split_comma(rest);
+        let (main, options) = split_comma(rest);
+        let clear_opt = split_option_tokens(options)
+            .iter()
+            .any(|o| o.eq_ignore_ascii_case("clear"));
+        if clear_opt {
+            self.panel_var = None;
+            self.time_var = None;
+            if let Some(ds) = self.dataset.as_mut() {
+                ds.characteristics.retain(|c| {
+                    !(matches!(
+                        c.target(),
+                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                    ) && (c.name() == "_TSpanel" || c.name() == "_TStvar"))
+                });
+            }
+            return Ok(());
+        }
         let names = split_names(main.trim());
         if names.is_empty() {
+            let panel_name = self.panel_var.clone().or_else(|| {
+                self.dataset.as_ref().and_then(|ds| {
+                    ds.characteristics
+                        .iter()
+                        .find(|c| {
+                            matches!(
+                                c.target(),
+                                dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                            ) && c.name() == "_TSpanel"
+                        })
+                        .map(|c| c.value().trim().to_string())
+                        .filter(|s| !s.is_empty())
+                })
+            });
+            let time_name = self.time_var.clone().or_else(|| {
+                self.dataset.as_ref().and_then(|ds| {
+                    ds.characteristics
+                        .iter()
+                        .find(|c| {
+                            matches!(
+                                c.target(),
+                                dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                            ) && c.name() == "_TStvar"
+                        })
+                        .map(|c| c.value().trim().to_string())
+                        .filter(|s| !s.is_empty())
+                })
+            });
+            if is_xtset && panel_name.is_none() {
+                return Err(crate::errors::rc_err(459, "panel variable not set"));
+            }
+            if !is_xtset && time_name.is_none() {
+                return Err(crate::errors::rc_err(459, "time variable not set"));
+            }
+            self.r_results.clear();
+            if let Some(ref pv) = panel_name {
+                self.r_results
+                    .insert("panelvar".to_string(), Cell::String(pv.clone()));
+            }
+            if let Some(ref tv) = time_name {
+                self.r_results
+                    .insert("timevar".to_string(), Cell::String(tv.clone()));
+                if let Some(ds) = &self.dataset {
+                    if let Ok(tcol) = ds.column_index(tv) {
+                        let mut tmin = f64::INFINITY;
+                        let mut tmax = f64::NEG_INFINITY;
+                        for row in &ds.rows {
+                            if let Some(v) = row[tcol].as_number() {
+                                if v < tmin {
+                                    tmin = v;
+                                }
+                                if v > tmax {
+                                    tmax = v;
+                                }
+                            }
+                        }
+                        if tmin.is_finite() {
+                            self.r_results.insert("tmin".to_string(), Cell::Number(tmin));
+                            self.r_results.insert("tmax".to_string(), Cell::Number(tmax));
+                        }
+                    }
+                }
+            }
+            if !quiet {
+                match (&panel_name, &time_name) {
+                    (Some(pv), Some(tv)) => println!("Panel variable: {pv}, Time variable: {tv}"),
+                    (Some(pv), None) => println!("Panel variable: {pv}"),
+                    (None, Some(tv)) => println!("Time variable: {tv}"),
+                    (None, None) => {}
+                }
+            }
             return Ok(());
         }
         let (panel_name, time_name, tmin, tmax) = {
@@ -4296,7 +4504,7 @@ impl Interpreter {
                     return Err("label define requires a label name".to_string());
                 }
                 let mut add = false;
-                for option in options.split(',').map(str::trim).filter(|value| !value.is_empty()) {
+                for option in split_option_tokens(options) {
                     if option.eq_ignore_ascii_case("add") || option.eq_ignore_ascii_case("modify") {
                         add = true;
                     } else if option.eq_ignore_ascii_case("replace") {
@@ -4397,8 +4605,23 @@ impl Interpreter {
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?;
         let (main, options) = split_comma(rest);
+        let mut mfirst = false;
+        let mut gen_var: Option<String> = None;
         for opt in split_option_tokens(options) {
-            if !opt.eq_ignore_ascii_case("stable") {
+            if opt.eq_ignore_ascii_case("stable") {
+                // Rust slice::sort_by is always stable
+            } else if gsort && opt.eq_ignore_ascii_case("mfirst") {
+                mfirst = true;
+            } else if gsort {
+                if let Some(inner) = parse_paren_option(
+                    &opt,
+                    &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
+                ) {
+                    gen_var = Some(inner);
+                } else {
+                    return Err(format!("gsort options are not implemented: {opt}"));
+                }
+            } else {
                 return Err(format!("sort options are not implemented: {opt}"));
             }
         }
@@ -4422,8 +4645,127 @@ impl Interpreter {
             let column = dataset.column_index(name)?;
             keys.push((column, ascending));
         }
-        dataset.sort_rows(&keys);
+        dataset.sort_rows_with_missing(&keys, mfirst);
+        if let Some(gname) = gen_var {
+            let mut vals = Vec::with_capacity(dataset.row_count());
+            let mut grp = 0i32;
+            for r in 0..dataset.row_count() {
+                let same_as_prev = r > 0
+                    && keys.iter().all(|&(c, _)| {
+                        compare_cells(&dataset.rows[r][c], &dataset.rows[r - 1][c])
+                            == std::cmp::Ordering::Equal
+                    });
+                if !same_as_prev {
+                    grp += 1;
+                }
+                vals.push(Cell::Number(grp as f64));
+            }
+            dataset.add_variable(gname, VariableType::Long, vals)?;
+        }
         Ok(())
+    }
+
+    /// `[D] cf` — compare variables in the dataset in memory against a `.dta` file.
+    pub(super) fn exec_cf(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut verbose = false;
+        let mut all = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "verbose" || low == "verb" || low == "v" {
+                verbose = true;
+            } else if low == "all" {
+                all = true;
+            } else {
+                return Err(format!("cf option is not implemented: {opt}"));
+            }
+        }
+        let (varlist_str, using_raw) = split_using_clause(main.trim())
+            .map_err(|_| "cf requires 'using filename'".to_string())?;
+        let raw_path = strip_quotes(using_raw.trim());
+        if raw_path.is_empty() {
+            return Err("cf requires a filename after 'using'".to_string());
+        }
+        let mut using_path = self.resolve_path(raw_path)?;
+        if using_path.extension().is_none() {
+            using_path.set_extension("dta");
+        }
+        let using_ds = Dataset::from_dta(&using_path)?;
+        let master = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        if master.row_count() != using_ds.row_count() {
+            let msg = format!(
+                "master has {} obs., using has {} obs.",
+                master.row_count(),
+                using_ds.row_count()
+            );
+            if !quiet {
+                println!("{msg}");
+            }
+            return Err(crate::errors::rc_err(9, msg));
+        }
+        let cols = if varlist_str.trim().is_empty() {
+            (0..master.variables.len()).collect()
+        } else {
+            expand_varlist_columns(master, varlist_str.trim())?
+        };
+        let mut any_diff = false;
+        for col in cols {
+            let vname = &master.variables[col].name;
+            let Some(ucol) = using_ds.variable_index(vname) else {
+                if !quiet {
+                    println!("{vname:>16}:  does not exist in using");
+                }
+                any_diff = true;
+                continue;
+            };
+            let m_is_str = matches!(
+                master.variables[col].storage_type,
+                VariableType::FixedString(_) | VariableType::LongString
+            );
+            let u_is_str = matches!(
+                using_ds.variables[ucol].storage_type,
+                VariableType::FixedString(_) | VariableType::LongString
+            );
+            if m_is_str != u_is_str {
+                if !quiet {
+                    println!("{vname:>16}:  type mismatch");
+                }
+                any_diff = true;
+                continue;
+            }
+            let mut mismatches = 0usize;
+            for r in 0..master.row_count() {
+                if compare_cells(&master.rows[r][col], &using_ds.rows[r][ucol])
+                    != std::cmp::Ordering::Equal
+                {
+                    mismatches += 1;
+                    if verbose && !quiet {
+                        println!(
+                            "obs {}: {} != {}",
+                            r + 1,
+                            format_cell_for_display(&master.rows[r][col]),
+                            format_cell_for_display(&using_ds.rows[r][ucol])
+                        );
+                    }
+                }
+            }
+            if mismatches > 0 {
+                if !quiet {
+                    println!("{vname:>16}:  {mismatches} mismatches");
+                }
+                any_diff = true;
+            } else if (all || verbose) && !quiet {
+                println!("{vname:>16}:  match");
+            }
+        }
+        if any_diff {
+            Err(crate::errors::rc_err(9, "datasets differ"))
+        } else {
+            Ok(())
+        }
     }
 
     pub(super) fn exec_order(&mut self, rest: &str) -> Result<(), String> {
@@ -4565,9 +4907,15 @@ impl Interpreter {
         Ok(())
     }
 
-    /// `[D] datasignature` — deterministic signature of dataset dimensions, schema, and values.
+    /// `[D] datasignature` / `_datasignature` — deterministic signature of dataset dimensions, schema, and values.
     pub(super) fn exec_datasignature(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, _opts) = split_comma(rest.trim());
+        let (main, opts) = split_comma(rest.trim());
+        let mut nonames = false;
+        for opt in split_option_tokens(opts) {
+            if opt.eq_ignore_ascii_case("nonames") || opt.eq_ignore_ascii_case("noname") {
+                nonames = true;
+            }
+        }
         let ds = self
             .dataset
             .as_ref()
@@ -4588,8 +4936,10 @@ impl Interpreter {
         let mut h_data: u64 = 0xcbf2_9ce4_8422_2325;
         for &c in &cols {
             let v = &ds.variables[c];
-            h_names = fnv_mix(h_names, v.name.as_bytes());
-            h_names = fnv_mix(h_names, &[0xff]);
+            if !nonames {
+                h_names = fnv_mix(h_names, v.name.as_bytes());
+                h_names = fnv_mix(h_names, &[0xff]);
+            }
             let ttag = format!("{:?}", v.storage_type);
             h_data = fnv_mix(h_data, ttag.as_bytes());
             for row in &ds.rows {

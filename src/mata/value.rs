@@ -17,6 +17,17 @@ pub fn ext_missing(code: u8) -> f64 {
     f64::from_bits(0x7fe0_0000_0000_0000u64 + ((code as u64) << 40))
 }
 
+/// Format a Stata missing value (`.` or `.a`..`.z`) from its IEEE-754 bit pattern.
+pub fn miss_str(x: f64) -> String {
+    if !x.is_nan() && x >= MISSING {
+        let code = ((x.to_bits().wrapping_sub(0x7fe0_0000_0000_0000)) >> 40) as u8;
+        if (1..=26).contains(&code) {
+            return format!(".{}", (b'a' + code - 1) as char);
+        }
+    }
+    ".".to_string()
+}
+
 /// Normalise an arithmetic result: NaN/inf/overflow become `.`.
 #[inline]
 pub fn fix(x: f64) -> f64 {
