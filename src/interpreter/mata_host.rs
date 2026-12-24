@@ -271,6 +271,71 @@ impl<'a> crate::mata::Host for MataHost<'a> {
         let c = ds.variable_index(name)?;
         Some(is_string_type(ds.variables[c].storage_type))
     }
+    fn var_type(&self, name: &str) -> Option<String> {
+        let ds = self.interp.dataset.as_ref()?;
+        let c = ds.variable_index(name)?;
+        Some(match ds.variables[c].storage_type {
+            VariableType::Byte => "byte".to_string(),
+            VariableType::Int => "int".to_string(),
+            VariableType::Long => "long".to_string(),
+            VariableType::Float => "float".to_string(),
+            VariableType::Double => "double".to_string(),
+            VariableType::FixedString(n) => format!("str{n}"),
+            VariableType::LongString => "strL".to_string(),
+        })
+    }
+    fn var_format(&self, name: &str) -> Option<String> {
+        let ds = self.interp.dataset.as_ref()?;
+        let c = ds.variable_index(name)?;
+        Some(ds.variables[c].format.clone())
+    }
+    fn set_var_format(&mut self, name: &str, fmt: &str) {
+        if let Some(ds) = self.interp.dataset.as_mut() {
+            if let Some(c) = ds.variable_index(name) {
+                ds.variables[c].format = fmt.to_string();
+            }
+        }
+    }
+    fn var_label(&self, name: &str) -> Option<String> {
+        let ds = self.interp.dataset.as_ref()?;
+        let c = ds.variable_index(name)?;
+        Some(ds.variables[c].label.clone())
+    }
+    fn set_var_label(&mut self, name: &str, lbl: &str) {
+        if let Some(ds) = self.interp.dataset.as_mut() {
+            if let Some(c) = ds.variable_index(name) {
+                ds.variables[c].label = lbl.to_string();
+            }
+        }
+    }
+    fn var_value_label(&self, name: &str) -> Option<String> {
+        let ds = self.interp.dataset.as_ref()?;
+        let c = ds.variable_index(name)?;
+        Some(ds.variables[c].value_label.clone())
+    }
+    fn set_var_value_label(&mut self, name: &str, lbl: &str) {
+        if let Some(ds) = self.interp.dataset.as_mut() {
+            if let Some(c) = ds.variable_index(name) {
+                ds.variables[c].value_label = lbl.to_string();
+            }
+        }
+    }
+    fn vl_exists(&self, name: &str) -> bool {
+        self.interp
+            .dataset
+            .as_ref()
+            .is_some_and(|ds| ds.value_labels.iter().any(|vl| vl.name() == name))
+    }
+    fn add_obs(&mut self, n: usize) -> Result<(), String> {
+        if n == 0 {
+            return Ok(());
+        }
+        let cur = self.nobs();
+        self.interp.exec_set(&format!("obs {}", cur + n))
+    }
+    fn macro_expand(&mut self, s: &str) -> String {
+        self.interp.expand_macros(s)
+    }
 }
 
 impl Interpreter {

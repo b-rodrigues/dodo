@@ -254,6 +254,50 @@ pub(super) fn call(_m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host
             }
             Ok(Value::Real(Mat::col(out)))
         }
+        "st_vartype" => {
+            let n = v[0].text()?;
+            Ok(Value::string(h.var_type(&n).unwrap_or_default()))
+        }
+        "st_varformat" => {
+            let n = v[0].text()?;
+            if v.len() == 1 {
+                Ok(Value::string(h.var_format(&n).unwrap_or_default()))
+            } else {
+                h.set_var_format(&n, &v[1].text()?);
+                Ok(Value::Void)
+            }
+        }
+        "st_varlabel" => {
+            let n = v[0].text()?;
+            if v.len() == 1 {
+                Ok(Value::string(h.var_label(&n).unwrap_or_default()))
+            } else {
+                h.set_var_label(&n, &v[1].text()?);
+                Ok(Value::Void)
+            }
+        }
+        "st_varvaluelabel" => {
+            let n = v[0].text()?;
+            if v.len() == 1 {
+                Ok(Value::string(h.var_value_label(&n).unwrap_or_default()))
+            } else {
+                h.set_var_value_label(&n, &v[1].text()?);
+                Ok(Value::Void)
+            }
+        }
+        "st_vlexists" => {
+            let n = v[0].text()?;
+            Ok(Value::bool(h.vl_exists(&n)))
+        }
+        "st_addobs" => {
+            let n = v[0].num()? as usize;
+            h.add_obs(n)?;
+            Ok(Value::Void)
+        }
+        "st_macroexpand" => {
+            let s = v[0].text()?;
+            Ok(Value::string(h.macro_expand(&s)))
+        }
         "stata" | "_stata" => {
             let cmd = v[0].text()?;
             match h.run_stata(&cmd) {

@@ -1,0 +1,91 @@
+datasets = []
+scripts = []
+
+[project]
+id = "ftools-sergiocorreia"
+source = "https://github.com/sergiocorreia/ftools"
+repository = "/tmp/ftools_stage"
+commit = "unknown"
+license = "MIT"
+
+[summary]
+file_count = 12
+total_bytes = 73092
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 333
+sha256 = "2d67ae9a9e3fd57cd2caa14affb8ffb2fc35681012950b7e03fea53b2bb7d98c"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1071
+sha256 = "a7948e049b3f6ddcdadeaedc67de60d02de468245faaa5414f6415094753d5ce"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 12246
+sha256 = "64dff5c372c1c3233658ada8b059103f59f9a77af5aac6deee7a024eefddcb6b"
+kind = "file"
+
+[[files]]
+path = "src/fcollapse_functions.mata"
+size = 8443
+sha256 = "eb282f461a357497508d40a3d2c374e94d5ae4242b99c3b2596f736212614bd5"
+kind = "file"
+
+[[files]]
+path = "src/fcollapse_main.mata"
+size = 8377
+sha256 = "375eea05d3e412a0fa2f7406c606f0176f993109bf6e0bfcc7ef2975ba74ea11"
+kind = "file"
+
+[[files]]
+path = "src/ftools.mata"
+size = 1984
+sha256 = "4af859bca19614684d3dd45566e13e17c6cf44df951ecca538bda5a44ebd1744"
+kind = "file"
+
+[[files]]
+path = "src/ftools_common.mata"
+size = 5263
+sha256 = "ce73eae9f933f0c670e1d58f7200234414c68f5a19419357622d1e0b3887bcab"
+kind = "file"
+
+[[files]]
+path = "src/ftools_experimental.mata"
+size = 1079
+sha256 = "a087387a4e44847f1c86f965839743150c494975c51bdd03a7896a755d3abfb2"
+kind = "file"
+
+[[files]]
+path = "src/ftools_hash1.mata"
+size = 3306
+sha256 = "a31bcd5cb93be191bf235cdf1e81f794be0f51cec9a9fb747d615e5c9ee8af0c"
+kind = "file"
+
+[[files]]
+path = "src/ftools_main.mata"
+size = 26731
+sha256 = "b836c7e21872691d6b9c9da84f8407b82365852911d244561ce4bdb1a26e85af"
+kind = "file"
+
+[[files]]
+path = "src/ftools_plugin.mata"
+size = 2036
+sha256 = "897146c21a1fc6e899ef19ed01a3251d19e35c7deb5158ddf3c3f0caf6450125"
+kind = "file"
+
+[[files]]
+path = "src/ftools_type_aliases.mata"
+size = 2223
+sha256 = "27338dcf0d0b5f24795b46aa7fdeab79309bf18c35bacdee2313fce5ef739885"
+kind = "file"

@@ -438,6 +438,43 @@ pub fn minmax_index(vec_v: &Value, k_raw: f64, is_max: bool) -> R<(Mat, Mat)> {
     Ok((Mat::col(idx), Mat { r: nr, c: 2, d: w }))
 }
 
+pub fn collate_value(v: &Value, p: &Mat) -> R<Value> {
+    let idx: Vec<usize> = p
+        .d
+        .iter()
+        .map(|&x| (x.round() as usize).saturating_sub(1))
+        .collect();
+    match v {
+        Value::Real(m) => {
+            if idx.len() != m.r {
+                return Err(rc_err(3200, "_collate(): permutation length mismatch"));
+            }
+            let mut d = Vec::with_capacity(m.d.len());
+            for &r in &idx {
+                if r >= m.r {
+                    return Err(rc_err(3300, "_collate(): index out of range"));
+                }
+                d.extend_from_slice(&m.d[r * m.c..(r + 1) * m.c]);
+            }
+            Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
+        }
+        Value::Str(m) => {
+            if idx.len() != m.r {
+                return Err(rc_err(3200, "_collate(): permutation length mismatch"));
+            }
+            let mut d = Vec::with_capacity(m.d.len());
+            for &r in &idx {
+                if r >= m.r {
+                    return Err(rc_err(3300, "_collate(): index out of range"));
+                }
+                d.extend_from_slice(&m.d[r * m.c..(r + 1) * m.c]);
+            }
+            Ok(Value::Str(SMat { r: m.r, c: m.c, d }))
+        }
+        _ => Err(rc_err(3250, "_collate(): matrix expected")),
+    }
+}
+
 pub fn sort_value(v: &Value, spec: Option<&Value>) -> R<Value> {
     match v {
         Value::Real(m) => {
@@ -1379,6 +1416,29 @@ impl Mata {
                 let d: Vec<f64> = (0..n).map(|i| if i == n - 1 { b } else { a + i as f64 * step }).collect();
                 Ok(Value::Real(Mat::col(d)))
             }
+            "colminmax" => {
+                nargs(name, v, 1, 1)?;
+                let m = real(name, v, 0)?;
+                let mut mins = vec![MISSING; m.c];
+                let mut maxs = vec![MISSING; m.c];
+                for j in 0..m.c {
+                    let mut lo = f64::INFINITY;
+                    let mut hi = f64::NEG_INFINITY;
+                    for i in 0..m.r {
+                        let x = m.at(i, j);
+                        if !is_miss(x) {
+                            if x < lo { lo = x; }
+                            if x > hi { hi = x; }
+                        }
+                    }
+                    if lo.is_finite() {
+                        mins[j] = lo;
+                        maxs[j] = hi;
+                    }
+                }
+                mins.extend(maxs);
+                Ok(Value::Real(Mat { r: 2, c: m.c, d: mins }))
+            }
             "minmax" => {
                 let m = real(name, v, 0)?;
                 let mut lo = f64::INFINITY;
@@ -1523,6 +1583,42 @@ impl Mata {
                     _ => (3000, String::new()),
                 };
                 Err(rc_err(rc, msg))
+            }
+            "hash1" => {
+                nargs(name, v, 1, 2)?;
+                let n: u64 = if v.len() >= 2 {
+                    let nv = num(name, v, 1)?;
+                    if nv < 1.0 || is_miss(nv) {
+                        return Err(rc_err(3300, "hash1(): n must be >= 1"));
+                    }
+                    nv.round() as u64
+                } else {
+                    2_147_483_647
+                };
+                // FNV-1a 64-bit hash mapped deterministically into 1..=n (matching Stata [M-5] hash1).
+                let hash_bytes = |h: &mut u64, bytes: &[u8]| {
+                    for &b in bytes {
+                        *h ^= b as u64;
+                        *h = h.wrapping_mul(0x100_0000_01b3);
+                    }
+                };
+                let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+                match &v[0] {
+                    Value::Real(m) => {
+                        for &x in &m.d {
+                            let y = if x == 0.0 { 0.0 } else { x };
+                            hash_bytes(&mut h, &y.to_bits().to_le_bytes());
+                        }
+                    }
+                    Value::Str(m) => {
+                        for s in &m.d {
+                            hash_bytes(&mut h, s.as_bytes());
+                            hash_bytes(&mut h, &[0xff]);
+                        }
+                    }
+                    _ => return Err(rc_err(3250, "hash1(): real or string expected")),
+                }
+                Ok(Value::scalar(((h % n) + 1) as f64))
             }
             "cholesky" => Ok(Value::Real(cholesky_decomp(real(name, v, 0)?)?)),
             "det" => Ok(Value::scalar(det_lu(real(name, v, 0)?)?)),

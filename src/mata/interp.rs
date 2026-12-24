@@ -53,6 +53,16 @@ pub trait Host {
     fn nvars(&self) -> usize;
     fn var_name(&self, idx: usize) -> Option<String>;
     fn var_is_string(&self, name: &str) -> Option<bool>;
+    fn var_type(&self, _name: &str) -> Option<String> { None }
+    fn var_format(&self, _name: &str) -> Option<String> { None }
+    fn set_var_format(&mut self, _name: &str, _fmt: &str) {}
+    fn var_label(&self, _name: &str) -> Option<String> { None }
+    fn set_var_label(&mut self, _name: &str, _lbl: &str) {}
+    fn var_value_label(&self, _name: &str) -> Option<String> { None }
+    fn set_var_value_label(&mut self, _name: &str, _lbl: &str) {}
+    fn vl_exists(&self, _name: &str) -> bool { false }
+    fn add_obs(&mut self, _n: usize) -> Result<(), String> { Ok(()) }
+    fn macro_expand(&mut self, s: &str) -> String { s.to_string() }
 }
 
 pub(super) struct Frame {
@@ -830,6 +840,23 @@ impl Mata {
                 self.assign_to(t, sorted, f, h)?;
                 return Ok(Value::Void);
             }
+            "_collate" => {
+                if args.len() < 2 {
+                    return Err(rc_err(3001, "_collate() requires 2 arguments"));
+                }
+                let Sub::E(t) = &args[0] else {
+                    return Err(rc_err(3001, "_collate(): invalid target"));
+                };
+                let t = Self::lvalue_of(t).unwrap_or(t).clone();
+                let p_v = match &args[1] {
+                    Sub::E(e) => self.eval(e, f, h)?,
+                    Sub::All => return Err(rc_err(3001, "_collate(): invalid permutation")),
+                };
+                let cur = self.eval(&t, f, h)?;
+                let collated = super::builtins::collate_value(&cur, p_v.mat()?)?;
+                self.assign_to(&t, collated, f, h)?;
+                return Ok(Value::Void);
+            }
             "swap" => {
                 if let (Some(Sub::E(a)), Some(Sub::E(b))) = (args.first(), args.get(1)) {
                     let va = self.eval(a, f, h)?;
@@ -1029,7 +1056,7 @@ impl Mata {
             let v = if i < n_in {
                 vals[i].clone()
             } else {
-                Value::Real(Mat::empty())
+                default_value(&p.spec)
             };
             frame.locals.insert(p.name.clone(), Rc::new(RefCell::new(v)));
         }

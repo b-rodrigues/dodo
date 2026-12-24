@@ -222,3 +222,72 @@ test_that("mata: pointer matrices, asarray, implicit e'e, and linalg match R LAP
     tolerance = 1e-11
   )
 })
+
+test_that("corpus: ftools-sergiocorreia factor() (hash0, hash1, string, multi-var, sort, panelsum)", {
+  src_dir <- file.path(repo_root(), "corpus", "projects", "ftools-sergiocorreia", "files", "src")
+  skip_if_not(dir.exists(src_dir), "ftools-sergiocorreia corpus project not present")
+
+  tf <- tempfile(fileext = ".do")
+  wd <- tempfile("dodo-ftools-")
+  dir.create(wd)
+  on.exit({ unlink(tf); unlink(wd, recursive = TRUE) }, add = TRUE)
+
+  writeLines(c(
+    sprintf('include "%s"', file.path(src_dir, "ftools_type_aliases.mata")),
+    sprintf('include "%s"', file.path(src_dir, "ftools_common.mata")),
+    sprintf('include "%s"', file.path(src_dir, "ftools_main.mata")),
+    'loc is_vector 1',
+    sprintf('include "%s"', file.path(src_dir, "ftools_hash1.mata")),
+    'loc is_vector 0',
+    sprintf('include "%s"', file.path(src_dir, "ftools_hash1.mata")),
+    'clear',
+    'set obs 8',
+    'gen g = cond(_n <= 3, 2, cond(_n <= 6, 1, 3))',
+    'gen g2 = mod(_n, 2)',
+    'gen s = cond(_n <= 2, "b", cond(_n <= 5, "a", "c"))',
+    'gen x = _n * 10',
+    'mata:',
+    'F0 = factor("g", ., 0, "hash0")',
+    'printf("HASH0_L=%s\\n", invtokens(strofreal(F0.levels\')))',
+    'printf("HASH0_C=%s\\n", invtokens(strofreal(F0.counts\')))',
+    'printf("HASH0_K=%s\\n", invtokens(strofreal(F0.keys\')))',
+    'F1 = factor("g", ., 0, "hash1")',
+    'printf("HASH1_L=%s\\n", invtokens(strofreal(F1.levels\')))',
+    'printf("HASH1_C=%s\\n", invtokens(strofreal(F1.counts\')))',
+    'printf("HASH1_K=%s\\n", invtokens(strofreal(F1.keys\')))',
+    'Fs = factor("s", ., 0, "hash1")',
+    'printf("STR_L=%s\\n", invtokens(strofreal(Fs.levels\')))',
+    'printf("STR_K=%s\\n", invtokens(Fs.keys\'))',
+    'printf("STR_C=%s\\n", invtokens(strofreal(Fs.counts\')))',
+    'Fm = factor("g g2", ., 0, "hash1")',
+    'printf("MULTI=%g %g\\n", Fm.num_levels, sum(Fm.counts))',
+    'x = st_data(., "x")',
+    'xs = F0.sort(x)',
+    'xback = F0.invsort(xs)',
+    'F0.panelsetup()',
+    'ps = panelsum(xs, F0.info)',
+    'printf("RT_ERR=%g\\n", max(abs(xback - x)))',
+    'printf("PS=%s\\n", invtokens(strofreal(ps\')))',
+    'end'
+  ), tf)
+
+  res <- run_dodo(tf, workdir = wd, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+
+  line_val <- function(key) {
+    ln <- grep(sprintf("^%s=", key), res$lines, value = TRUE)[1]
+    sub(sprintf("^%s=", key), "", ln)
+  }
+  expect_equal(line_val("HASH0_L"), "2 2 2 1 1 1 3 3")
+  expect_equal(line_val("HASH0_C"), "3 3 2")
+  expect_equal(line_val("HASH0_K"), "1 2 3")
+  expect_equal(line_val("HASH1_L"), "2 2 2 1 1 1 3 3")
+  expect_equal(line_val("HASH1_C"), "3 3 2")
+  expect_equal(line_val("HASH1_K"), "1 2 3")
+  expect_equal(line_val("STR_L"), "2 2 1 1 1 3 3 3")
+  expect_equal(line_val("STR_K"), "a b c")
+  expect_equal(line_val("STR_C"), "3 2 3")
+  expect_equal(line_val("MULTI"), "6 8")
+  expect_equal(as.numeric(line_val("RT_ERR")), 0)
+  expect_equal(line_val("PS"), "150 60 150")
+})

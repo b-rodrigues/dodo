@@ -220,8 +220,15 @@ after the correctness, safety, and initial language/command passes.
   `qrd()`/`symeigensystem()`/`svd()` match R LAPACK to `< 1e-11`).
   Also fixed `src/lexer.rs` so lines starting with `*` inside `mata:` blocks are
   kept as pointer dereferences instead of stripped as Stata comments.
-- Expanded corpus to **30 open-licensed Stata projects** (513 `.do` files,
-  66 `.dta` datasets, 94 `.mata` files) verified across **64 R/`testthat` oracle suites**
+- Imported `ftools-sergiocorreia` (MIT, `src/*.mata`), added `findfile`,
+  `set matadebug`/`matalnum`/`mataoptimize`/`matafavor`/`matastrict`,
+  type-defaulted omitted optional Mata params, `_collate()`, `colminmax()`, `hash1()`,
+  and `st_vartype()`/`st_varformat()`/`st_varlabel()`/`st_varvaluelabel()`/`st_vlexists()`/
+  `st_addobs()`/`st_macroexpand()`. Verified unmodified `class Factor`, `hash0`,
+  `hash1`, string keys, multi-variable keys, `F.sort()`/`F.invsort()` (roundtrip error 0),
+  and `panelsum()` in `tests/r/testthat/test-mata-corpus.R`.
+- Expanded corpus to **31 open-licensed Stata projects** (513 `.do` files,
+  66 `.dta` datasets, 103 `.mata` files) verified across **64 R/`testthat` oracle suites**
   + **89 Rust tests** (81 `dodo`, 7 `stata-corpus`, 1 `corpus_manifest`).
 - Fixed GitHub Issues **#2, #3, #4, #6, and #7** (verified against Stata 18 MP outputs):
   `vce(hc2)`/`vce(hc3)` on `regress`/`areg`, `date()`/`mofd()`/`dofm()`/`qofd()`/`dofq()`/`yofd()`
@@ -292,8 +299,8 @@ after the correctness, safety, and initial language/command passes.
 - **Control-flow completeness:** support remaining `exit` variants and
   advanced `#delimit` / program control-flow edge cases.
 - **Mata completeness:** complex matrices (`1i`, `fft()`/`invfft()`), non-symmetric
-  `eigensystem()`, `.mlib` binaries, class inheritance, general `optimize()`, `ftools`
-  compatibility, and multi-equation / `d0`/`d1`/`lf`/`gf` evaluators in `moptimize()`.
+  `eigensystem()`, `.mlib` binaries, class inheritance, general `optimize()`, and
+  multi-equation / `d0`/`d1`/`lf`/`gf` evaluators in `moptimize()`.
 
 ### 4. Safety and deployment
 

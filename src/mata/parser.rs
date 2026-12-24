@@ -105,6 +105,7 @@ pub enum Stmt {
 pub struct Param {
     pub name: String,
     pub optional: bool,
+    pub spec: TypeSpec,
 }
 
 #[derive(Debug)]
@@ -422,7 +423,7 @@ impl Parser {
             if self.eat_op(",") {
                 continue;
             }
-            let _spec = self.parse_type_spec();
+            let spec = self.parse_type_spec();
             self.skip_newlines();
             let pname = match self.bump() {
                 Tok::Ident(s) => s,
@@ -433,7 +434,7 @@ impl Parser {
                     ))
                 }
             };
-            params.push(Param { name: pname, optional });
+            params.push(Param { name: pname, optional, spec });
         }
         // body: `{ ... }` possibly on the next line, or a single statement
         let save = self.pos;

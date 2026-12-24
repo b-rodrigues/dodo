@@ -1690,6 +1690,37 @@ impl Interpreter {
                 self.exec_which(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "findfile" => {
+                let (main, _) = split_comma(rest);
+                let fname = strip_quotes(main.trim());
+                if fname.is_empty() {
+                    return Err(rc_err(198, "findfile requires a filename"));
+                }
+                let mut found: Option<PathBuf> = None;
+                let direct = self.cwd.join(fname);
+                if direct.is_file() {
+                    found = Some(direct);
+                } else {
+                    for dir in &self.options.adopath {
+                        let cand = dir.join(fname);
+                        if cand.is_file() {
+                            found = Some(cand);
+                            break;
+                        }
+                    }
+                }
+                match found {
+                    Some(p) => {
+                        let s = p.display().to_string();
+                        if !quiet {
+                            println!("{s}");
+                        }
+                        self.r_results.insert("fn".to_string(), Cell::String(s));
+                        Ok(Flow::Normal)
+                    }
+                    None => Err(rc_err(601, format!("file {fname} not found"))),
+                }
+            }
             "adopath" => {
                 self.exec_adopath(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -2334,6 +2365,8 @@ impl Interpreter {
         let setting = setting.to_ascii_lowercase();
         let value = strip_quotes(value.trim());
         match setting.as_str() {
+            "matadebug" | "matalnum" | "mataoptimize" | "matafavor" | "matastrict"
+            | "mataaccel" | "matacache" | "matalibs" | "matamofirst" => Ok(()),
             "seed" => {
                 let seed: u64 = value
                     .parse::<u64>()
