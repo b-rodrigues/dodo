@@ -431,6 +431,10 @@ impl Mata {
                 ops::assign_str(&mut m, ri, ci, &src)?;
                 Ok(Value::Str(m))
             }
+            (Value::PMat(mut m), src) => {
+                ops::assign_ptr(&mut m, ri, ci, &src)?;
+                Ok(Value::PMat(m))
+            }
             _ => Err(rc_err(3250, "type mismatch in subscript assignment")),
         }
     }
@@ -447,6 +451,7 @@ impl Mata {
         let (rows, cols) = match base {
             Value::Real(m) => (m.r, m.c),
             Value::Str(m) => (m.r, m.c),
+            Value::PMat(m) => (m.r, m.c),
             _ => return Err(rc_err(3250, "subscripts require a matrix")),
         };
         let scal = |me: &mut Mata, subs: &[Sub], f: &mut Frame, h: &mut dyn Host| -> Result<Vec<f64>, String> {
@@ -523,6 +528,7 @@ impl Mata {
         let (rows, cols) = match base {
             Value::Real(m) => (m.r, m.c),
             Value::Str(m) => (m.r, m.c),
+            Value::PMat(m) => (m.r, m.c),
             _ => return Err(rc_err(3250, "subscripts require a matrix")),
         };
         let mut idxs: Vec<Idx> = Vec::new();
@@ -661,7 +667,7 @@ impl Mata {
                     },
                     other => return Err(rc_err(3250, format!("function pointer expected, found {}", other.type_name()))),
                 };
-                self.eval_call(&fname, args, f, h)
+                self.eval_call(&fname, args, f, h, true)
             }
             Expr::Member(o, name) => {
                 let ov = self.eval(o, f, h)?;
@@ -681,6 +687,7 @@ impl Mata {
                 match b {
                     Value::Real(m) => Ok(Value::Real(ops::index_real(&m, &ri, &ci))),
                     Value::Str(m) => Ok(Value::Str(ops::index_str(&m, &ri, &ci))),
+                    Value::PMat(m) => Ok(ops::index_ptr(&m, &ri, &ci)),
                     _ => Err(rc_err(3250, "subscripts require a matrix")),
                 }
             }
@@ -690,10 +697,12 @@ impl Mata {
                 match bv {
                     Value::Real(m) => Ok(Value::Real(ops::index_real(&m, &ri, &ci))),
                     Value::Str(m) => Ok(Value::Str(ops::index_str(&m, &ri, &ci))),
+                    Value::PMat(m) => Ok(ops::index_ptr(&m, &ri, &ci)),
                     _ => Err(rc_err(3250, "subscripts require a matrix")),
                 }
             }
-            Expr::Call(name, args) => self.eval_call(name, args, f, h),
+            Expr::Call(name, args) => self.eval_call(name, args, f, h, true),
+            Expr::GlobalCall(name, args) => self.eval_call(name, args, f, h, false),
             Expr::MethodCall(o, name, args) => {
                 let ov = self.eval(o, f, h)?;
                 let Value::Obj(obj) = ov else {
@@ -789,6 +798,7 @@ impl Mata {
         args: &[Sub],
         f: &mut Frame,
         h: &mut dyn Host,
+        allow_method: bool,
     ) -> Result<Value, String> {
         // out-parameter builtins: the first argument is assigned to
         match name {
@@ -857,6 +867,71 @@ impl Mata {
                 }
                 return Ok(Value::Void);
             }
+            "qrd" => {
+                if args.len() < 3 {
+                    return Err(rc_err(3001, "qrd() requires 3 arguments"));
+                }
+                let a_v = match &args[0] {
+                    Sub::E(e) => self.eval(e, f, h)?,
+                    Sub::All => return Err(rc_err(3001, "qrd(): invalid matrix")),
+                };
+                let (q, r) = super::builtins::qrd_decomp(a_v.mat()?)?;
+                if let Sub::E(qe) = &args[1] {
+                    if let Some(t) = Self::lvalue_of(qe) {
+                        let t = t.clone();
+                        self.assign_to(&t, Value::Real(q), f, h)?;
+                    }
+                }
+                if let Sub::E(re) = &args[2] {
+                    if let Some(t) = Self::lvalue_of(re) {
+                        let t = t.clone();
+                        self.assign_to(&t, Value::Real(r), f, h)?;
+                    }
+                }
+                return Ok(Value::Void);
+            }
+            "symeigensystem" => {
+                if args.len() < 3 {
+                    return Err(rc_err(3001, "symeigensystem() requires 3 arguments"));
+                }
+                let a_v = match &args[0] {
+                    Sub::E(e) => self.eval(e, f, h)?,
+                    Sub::All => return Err(rc_err(3001, "symeigensystem(): invalid matrix")),
+                };
+                let (vecs, vals) = super::builtins::symeigen_decomp(a_v.mat()?)?;
+                if let Sub::E(xe) = &args[1] {
+                    if let Some(t) = Self::lvalue_of(xe) {
+                        let t = t.clone();
+                        self.assign_to(&t, Value::Real(vecs), f, h)?;
+                    }
+                }
+                if let Sub::E(le) = &args[2] {
+                    if let Some(t) = Self::lvalue_of(le) {
+                        let t = t.clone();
+                        self.assign_to(&t, Value::Real(vals), f, h)?;
+                    }
+                }
+                return Ok(Value::Void);
+            }
+            "svd" => {
+                if args.len() < 4 {
+                    return Err(rc_err(3001, "svd() requires 4 arguments"));
+                }
+                let a_v = match &args[0] {
+                    Sub::E(e) => self.eval(e, f, h)?,
+                    Sub::All => return Err(rc_err(3001, "svd(): invalid matrix")),
+                };
+                let (u, s, vt) = super::builtins::svd_decomp(a_v.mat()?)?;
+                for (arg, mat) in [(args.get(1), u), (args.get(2), s), (args.get(3), vt)] {
+                    if let Some(Sub::E(e)) = arg {
+                        if let Some(t) = Self::lvalue_of(e) {
+                            let t = t.clone();
+                            self.assign_to(&t, Value::Real(mat), f, h)?;
+                        }
+                    }
+                }
+                return Ok(Value::Void);
+            }
             "fopen" | "fclose" | "fget" | "fput" | "fseek" | "regexm" | "regexs" | "regexr" => {
                 let vals = self.eval_args(args, f, h)?;
                 return self.call_stateful_builtin(name, vals, h);
@@ -864,11 +939,13 @@ impl Mata {
             _ => {}
         }
         // method of the current class
-        if let Some(cn) = f.class.clone() {
-            let def = self.classes.get(&cn).and_then(|c| c.methods.get(name)).cloned();
-            if let Some(def) = def {
-                let this = f.this.clone();
-                return self.call_with_args(&def, args, this, f, h);
+        if allow_method {
+            if let Some(cn) = f.class.clone() {
+                let def = self.classes.get(&cn).and_then(|c| c.methods.get(name)).cloned();
+                if let Some(def) = def {
+                    let this = f.this.clone();
+                    return self.call_with_args(&def, args, this, f, h);
+                }
             }
         }
         // user-defined function
@@ -1165,6 +1242,8 @@ pub fn print_value(v: &Value) {
         Value::Func(n) => println!("  &{n}()"),
         Value::Ptr(None) => println!("  NULL"),
         Value::Ptr(Some(_)) => println!("  <pointer>"),
+        Value::PMat(m) => println!("  <pointer matrix {}x{}>", m.r, m.c),
+        Value::Assoc(a) => println!("  <asarray {} entries>", a.borrow().map.len()),
         Value::Obj(o) => println!("  <class {}>", o.borrow().class),
         Value::Opt(_) => println!("  <moptimize object>"),
     }

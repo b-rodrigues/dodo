@@ -62,6 +62,8 @@ pub enum Expr {
     /// `x[| r1,c1 \ r2,c2 |]`
     RangeIndex(Box<Expr>, Vec<Sub>, Vec<Sub>),
     Call(String, Vec<Sub>),
+    /// `::name(args)` global/builtin call (bypasses class method lookup)
+    GlobalCall(String, Vec<Sub>),
     Member(Box<Expr>, String),
     MethodCall(Box<Expr>, String, Vec<Sub>),
     Assign(Box<Expr>, Box<Expr>),
@@ -894,6 +896,19 @@ impl Parser {
                 Tok::Op("'") => {
                     self.pos += 1;
                     e = Expr::Transpose(Box::new(e));
+                    // Mata allows implicit multiplication after transpose: `X'X`, `G'G`, `e'e`.
+                    let is_implicit_mul = match self.peek() {
+                        Tok::Op("(") => true,
+                        Tok::Ident(w) => !matches!(
+                            w.as_str(),
+                            "if" | "else" | "for" | "while" | "do" | "return" | "break" | "continue"
+                        ),
+                        _ => false,
+                    };
+                    if is_implicit_mul {
+                        let rhs = self.parse_pow()?;
+                        e = Expr::Bin(BinOp::Mul, Box::new(e), Box::new(rhs));
+                    }
                 }
                 Tok::Op("(") if matches!(e, Expr::Deref(_) | Expr::AddrOf(_) | Expr::Index(..) | Expr::Member(..)) => {
                     self.pos += 1;
@@ -983,6 +998,15 @@ impl Parser {
         match self.bump() {
             Tok::Num(v) => Ok(Expr::Num(v)),
             Tok::Str(s) => Ok(Expr::Str(s)),
+            Tok::Op("::") => {
+                let name = match self.bump() {
+                    Tok::Ident(s) => s,
+                    t => return Err(format!("Mata: expected function name after '::' on line {line}, found {t:?}")),
+                };
+                self.expect_op("(")?;
+                let args = self.parse_args(")")?;
+                Ok(Expr::GlobalCall(name, args))
+            }
             Tok::Ident(name) => {
                 if self.is_op("(") {
                     self.pos += 1;
@@ -993,6 +1017,11 @@ impl Parser {
                 }
             }
             Tok::Op("(") => {
+                // C/Mata `(void) expr` discard cast
+                if self.ident_is(0, "void") && matches!(self.peek_at(1), Tok::Op(")")) {
+                    self.pos += 2;
+                    return self.parse_unary();
+                }
                 let e = self.parse_expr(true)?;
                 self.expect_op(")")?;
                 Ok(e)

@@ -137,6 +137,266 @@ fn sort_cols(spec: Option<&Value>, ncols: usize) -> R<Vec<isize>> {
     }
 }
 
+pub fn cholesky_decomp(a: &Mat) -> R<Mat> {
+    if a.r != a.c {
+        return Err(rc_err(3205, "cholesky(): square matrix required"));
+    }
+    let n = a.r;
+    let mut l = vec![0.0; n * n];
+    for i in 0..n {
+        for j in 0..=i {
+            let mut sum = 0.5 * (a.at(i, j) + a.at(j, i));
+            if is_miss(sum) {
+                return Ok(Mat::filled(n, n, MISSING));
+            }
+            for k in 0..j {
+                sum -= l[i * n + k] * l[j * n + k];
+            }
+            if i == j {
+                if sum <= 0.0 {
+                    // Match Stata: cholesky() returns matrix of missings if not positive definite.
+                    return Ok(Mat::filled(n, n, MISSING));
+                }
+                l[i * n + j] = sum.sqrt();
+            } else {
+                l[i * n + j] = sum / l[j * n + j];
+            }
+        }
+    }
+    Ok(Mat { r: n, c: n, d: l })
+}
+
+pub fn det_lu(a: &Mat) -> R<f64> {
+    if a.r != a.c {
+        return Err(rc_err(3205, "det(): square matrix required"));
+    }
+    let n = a.r;
+    if n == 0 {
+        return Ok(1.0);
+    }
+    if a.d.iter().any(|&x| is_miss(x)) {
+        return Ok(MISSING);
+    }
+    let mut m = a.d.clone();
+    let mut sign = 1.0;
+    for k in 0..n {
+        let mut piv = k;
+        let mut max_v = m[k * n + k].abs();
+        for i in (k + 1)..n {
+            let v = m[i * n + k].abs();
+            if v > max_v {
+                max_v = v;
+                piv = i;
+            }
+        }
+        if max_v == 0.0 {
+            return Ok(0.0);
+        }
+        if piv != k {
+            for j in 0..n {
+                m.swap(k * n + j, piv * n + j);
+            }
+            sign = -sign;
+        }
+        let diag = m[k * n + k];
+        for i in (k + 1)..n {
+            let factor = m[i * n + k] / diag;
+            for j in (k + 1)..n {
+                m[i * n + j] -= factor * m[k * n + j];
+            }
+        }
+    }
+    let prod: f64 = (0..n).map(|i| m[i * n + i]).product();
+    Ok(fix(sign * prod))
+}
+
+/// Householder QR decomposition: `A = Q * R` (reduced/thin `m x p` and `p x n`).
+pub fn qrd_decomp(a: &Mat) -> R<(Mat, Mat)> {
+    let (m, n) = (a.r, a.c);
+    if m == 0 || n == 0 {
+        return Ok((Mat::empty(), Mat::empty()));
+    }
+    let p = m.min(n);
+    let mut r = a.d.clone();
+    let mut q = vec![0.0; m * m];
+    for i in 0..m {
+        q[i * m + i] = 1.0;
+    }
+    for k in 0..p {
+        let mut norm_sq = 0.0;
+        for i in k..m {
+            let x = r[i * n + k];
+            norm_sq += x * x;
+        }
+        let norm = norm_sq.sqrt();
+        if norm == 0.0 {
+            continue;
+        }
+        let sign = if r[k * n + k] >= 0.0 { 1.0 } else { -1.0 };
+        let mut v = vec![0.0; m - k];
+        for i in k..m {
+            v[i - k] = r[i * n + k];
+        }
+        v[0] += sign * norm;
+        let vnorm_sq: f64 = v.iter().map(|x| x * x).sum();
+        if vnorm_sq == 0.0 {
+            continue;
+        }
+        let beta = 2.0 / vnorm_sq;
+        for j in k..n {
+            let mut dot = 0.0;
+            for i in k..m {
+                dot += v[i - k] * r[i * n + j];
+            }
+            let s = beta * dot;
+            for i in k..m {
+                r[i * n + j] -= s * v[i - k];
+            }
+        }
+        for i in 0..m {
+            let mut dot = 0.0;
+            for j in k..m {
+                dot += q[i * m + j] * v[j - k];
+            }
+            let s = beta * dot;
+            for j in k..m {
+                q[i * m + j] -= s * v[j - k];
+            }
+        }
+    }
+    let mut qt = vec![0.0; m * p];
+    for i in 0..m {
+        for j in 0..p {
+            qt[i * p + j] = q[i * m + j];
+        }
+    }
+    let mut rt = vec![0.0; p * n];
+    for i in 0..p {
+        for j in i..n {
+            rt[i * n + j] = r[i * n + j];
+        }
+    }
+    Ok((Mat { r: m, c: p, d: qt }, Mat { r: p, c: n, d: rt }))
+}
+
+/// Cyclic Jacobi symmetric eigendecomposition sorted descending by eigenvalue.
+/// Returns `(eigenvectors_as_columns, eigenvalues_row_vector)` matching Stata's `symeigensystem()`.
+pub fn symeigen_decomp(a: &Mat) -> R<(Mat, Mat)> {
+    if a.r != a.c {
+        return Err(rc_err(3205, "symeigensystem(): square matrix required"));
+    }
+    let n = a.r;
+    if n == 0 {
+        return Ok((Mat::empty(), Mat::row(vec![])));
+    }
+    let mut m = vec![0.0; n * n];
+    for i in 0..n {
+        for j in 0..n {
+            let val = 0.5 * (a.at(i, j) + a.at(j, i));
+            if is_miss(val) {
+                return Ok((Mat::filled(n, n, MISSING), Mat::filled(1, n, MISSING)));
+            }
+            m[i * n + j] = val;
+        }
+    }
+    let mut v = vec![0.0; n * n];
+    for i in 0..n {
+        v[i * n + i] = 1.0;
+    }
+    let scale = m.iter().map(|x| x.abs()).fold(0.0f64, f64::max).max(1.0);
+    for _sweep in 0..100 {
+        let mut max_off = 0.0f64;
+        for p in 0..n {
+            for q in (p + 1)..n {
+                max_off = max_off.max(m[p * n + q].abs());
+            }
+        }
+        if max_off <= 1e-15 * scale {
+            break;
+        }
+        for p in 0..n {
+            for q in (p + 1)..n {
+                let apq = m[p * n + q];
+                if apq.abs() <= 1e-16 * scale {
+                    continue;
+                }
+                let app = m[p * n + p];
+                let aqq = m[q * n + q];
+                let tau = (aqq - app) / (2.0 * apq);
+                let t = if tau >= 0.0 {
+                    1.0 / (tau + (1.0 + tau * tau).sqrt())
+                } else {
+                    -1.0 / (-tau + (1.0 + tau * tau).sqrt())
+                };
+                let c = 1.0 / (1.0 + t * t).sqrt();
+                let s = t * c;
+                m[p * n + p] = app - t * apq;
+                m[q * n + q] = aqq + t * apq;
+                m[p * n + q] = 0.0;
+                m[q * n + p] = 0.0;
+                for i in 0..n {
+                    if i != p && i != q {
+                        let ip = m[i * n + p];
+                        let iq = m[i * n + q];
+                        m[i * n + p] = c * ip - s * iq;
+                        m[p * n + i] = m[i * n + p];
+                        m[i * n + q] = s * ip + c * iq;
+                        m[q * n + i] = m[i * n + q];
+                    }
+                }
+                for i in 0..n {
+                    let ip = v[i * n + p];
+                    let iq = v[i * n + q];
+                    v[i * n + p] = c * ip - s * iq;
+                    v[i * n + q] = s * ip + c * iq;
+                }
+            }
+        }
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&i, &j| {
+        m[j * n + j].partial_cmp(&m[i * n + i]).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let evals: Vec<f64> = order.iter().map(|&j| m[j * n + j]).collect();
+    let mut vecs = vec![0.0; n * n];
+    for i in 0..n {
+        for (col, &orig_col) in order.iter().enumerate() {
+            vecs[i * n + col] = v[i * n + orig_col];
+        }
+    }
+    Ok((Mat { r: n, c: n, d: vecs }, Mat::row(evals)))
+}
+
+/// Thin SVD via symmetric eigendecomposition: `A = U * diag(s) * Vt`, `s` descending colvector.
+pub fn svd_decomp(a: &Mat) -> R<(Mat, Mat, Mat)> {
+    let (m, n) = (a.r, a.c);
+    if m == 0 || n == 0 {
+        return Ok((Mat::empty(), Mat::col(vec![]), Mat::empty()));
+    }
+    if m >= n {
+        let ata = cross_mats(a, false, None, a, false)?;
+        let (v_mat, evals) = symeigen_decomp(&ata)?;
+        let s: Vec<f64> = evals.d.iter().map(|&l| l.max(0.0).sqrt()).collect();
+        let mut u = vec![0.0; m * n];
+        for j in 0..n {
+            if s[j] > 1e-14 {
+                for i in 0..m {
+                    let mut acc = 0.0;
+                    for k in 0..n {
+                        acc += a.at(i, k) * v_mat.at(k, j);
+                    }
+                    u[i * n + j] = acc / s[j];
+                }
+            }
+        }
+        Ok((Mat { r: m, c: n, d: u }, Mat::col(s), v_mat.t()))
+    } else {
+        let at = a.t();
+        let (vt_t, s, ut) = svd_decomp(&at)?;
+        Ok((ut.t(), s, vt_t.t()))
+    }
+}
+
 pub fn minmax_index(vec_v: &Value, k_raw: f64, is_max: bool) -> R<(Mat, Mat)> {
     let m = vec_v.mat()?;
     let mut pairs: Vec<(usize, f64)> = m
@@ -443,6 +703,7 @@ impl Mata {
                 let (r, c) = match &v[0] {
                     Value::Real(m) => (m.r, m.c),
                     Value::Str(m) => (m.r, m.c),
+                    Value::PMat(m) => (m.r, m.c),
                     _ => (1, 1),
                 };
                 Ok(Value::scalar(match name {
@@ -480,6 +741,13 @@ impl Mata {
                             }
                         }
                         Ok(Value::Str(SMat { r: rr, c: cc, d }))
+                    }
+                    Value::Ptr(_) | Value::Func(_) => {
+                        Ok(Value::PMat(super::value::PMat {
+                            r,
+                            c,
+                            d: vec![v[2].clone(); r * c],
+                        }))
                     }
                     _ => Err(rc_err(3250, "J(): third argument must be real or string")),
                 }
@@ -1256,7 +1524,102 @@ impl Mata {
                 };
                 Err(rc_err(rc, msg))
             }
-            "asarray_create" | "asarray" => Err(rc_err(3499, "asarray() is not implemented")),
+            "cholesky" => Ok(Value::Real(cholesky_decomp(real(name, v, 0)?)?)),
+            "det" => Ok(Value::scalar(det_lu(real(name, v, 0)?)?)),
+            "symeigenvalues" => Ok(Value::Real(symeigen_decomp(real(name, v, 0)?)?.1)),
+            "svdsv" => Ok(Value::Real(svd_decomp(real(name, v, 0)?)?.1)),
+            "asarray_create" => Ok(Value::Assoc(std::rc::Rc::new(std::cell::RefCell::new(
+                super::value::AssocMap::new(),
+            )))),
+            "asarray" => {
+                nargs(name, v, 2, 3)?;
+                let Value::Assoc(a) = &v[0] else {
+                    return Err(rc_err(3250, "asarray(): associative array expected"));
+                };
+                let key = super::value::assoc_key(&v[1])?;
+                if v.len() == 2 {
+                    let b = a.borrow();
+                    Ok(b.map.get(&key).cloned().unwrap_or_else(|| b.notfound.clone()))
+                } else {
+                    let mut b = a.borrow_mut();
+                    b.keys.insert(key.clone(), v[1].clone());
+                    b.map.insert(key, v[2].clone());
+                    Ok(Value::Void)
+                }
+            }
+            "asarray_contains" => {
+                nargs(name, v, 2, 2)?;
+                let Value::Assoc(a) = &v[0] else {
+                    return Err(rc_err(3250, "asarray_contains(): associative array expected"));
+                };
+                let key = super::value::assoc_key(&v[1])?;
+                Ok(Value::bool(a.borrow().map.contains_key(&key)))
+            }
+            "asarray_elements" => {
+                nargs(name, v, 1, 1)?;
+                let Value::Assoc(a) = &v[0] else {
+                    return Err(rc_err(3250, "asarray_elements(): associative array expected"));
+                };
+                Ok(Value::scalar(a.borrow().map.len() as f64))
+            }
+            "asarray_remove" => {
+                nargs(name, v, 2, 2)?;
+                let Value::Assoc(a) = &v[0] else {
+                    return Err(rc_err(3250, "asarray_remove(): associative array expected"));
+                };
+                let key = super::value::assoc_key(&v[1])?;
+                let mut b = a.borrow_mut();
+                b.map.remove(&key);
+                b.keys.remove(&key);
+                Ok(Value::Void)
+            }
+            "asarray_notfound" => {
+                nargs(name, v, 1, 2)?;
+                let Value::Assoc(a) = &v[0] else {
+                    return Err(rc_err(3250, "asarray_notfound(): associative array expected"));
+                };
+                if v.len() == 1 {
+                    Ok(a.borrow().notfound.clone())
+                } else {
+                    a.borrow_mut().notfound = v[1].clone();
+                    Ok(Value::Void)
+                }
+            }
+            "asarray_keys" => {
+                nargs(name, v, 1, 1)?;
+                let Value::Assoc(a) = &v[0] else {
+                    return Err(rc_err(3250, "asarray_keys(): associative array expected"));
+                };
+                let b = a.borrow();
+                if b.keys.is_empty() {
+                    return Ok(Value::Real(Mat::empty()));
+                }
+                let mut pairs: Vec<(&String, &Value)> = b.keys.iter().collect();
+                pairs.sort_by_key(|(k, _)| *k);
+                match pairs[0].1 {
+                    Value::Str(first) => {
+                        let c = first.c;
+                        let mut d = Vec::new();
+                        for (_, kv) in &pairs {
+                            if let Value::Str(m) = kv {
+                                d.extend_from_slice(&m.d);
+                            }
+                        }
+                        Ok(Value::Str(SMat { r: pairs.len(), c, d }))
+                    }
+                    Value::Real(first) => {
+                        let c = first.c;
+                        let mut d = Vec::new();
+                        for (_, kv) in &pairs {
+                            if let Value::Real(m) = kv {
+                                d.extend_from_slice(&m.d);
+                            }
+                        }
+                        Ok(Value::Real(Mat { r: pairs.len(), c, d }))
+                    }
+                    _ => Err(rc_err(3250, "asarray_keys(): unsupported key type")),
+                }
+            }
             _ => Err(rc_err(3499, format!("{name}(): function not found"))),
         }
     }

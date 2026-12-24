@@ -22,6 +22,7 @@ pub fn prepare_lines(text: &str) -> Vec<String> {
     let mut block_comment_depth = 0usize;
     let mut star_comment_continuation = false;
     let mut delimiter = Delimiter::Cr;
+    let mut in_mata = false;
 
     for raw_line in text.lines() {
         let raw_line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
@@ -46,7 +47,7 @@ pub fn prepare_lines(text: &str) -> Vec<String> {
             current.clear();
             continue;
         }
-        if current.trim().is_empty() && cleaned.trim_start().starts_with('*') {
+        if !in_mata && current.trim().is_empty() && cleaned.trim_start().starts_with('*') {
             current.clear();
             star_comment_continuation = continuation;
             continue;
@@ -68,6 +69,11 @@ pub fn prepare_lines(text: &str) -> Vec<String> {
                 }
                 let line = current.trim().to_string();
                 if !line.is_empty() {
+                    if !in_mata && (line.eq_ignore_ascii_case("mata:") || line.eq_ignore_ascii_case("mata")) {
+                        in_mata = true;
+                    } else if in_mata && line.eq_ignore_ascii_case("end") {
+                        in_mata = false;
+                    }
                     statements.push(line);
                 }
                 current.clear();

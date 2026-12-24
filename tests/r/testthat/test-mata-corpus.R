@@ -108,3 +108,117 @@ test_that("corpus: moremata-benjann core functions produce exact expected values
   expect_equal(line_val("MM_QUANT"), "1 3 5 7 9")
   expect_equal(as.numeric(line_val("MM_GINI")), 4 / 15, tolerance = 1e-10)
 })
+
+test_that("corpus: 88/90 moremata .mata files load cleanly (all non-complex sources)", {
+  src_dir <- file.path(repo_root(), "corpus", "projects", "moremata-benjann", "files", "source")
+  skip_if_not(dir.exists(src_dir), "moremata-benjann corpus project not present")
+
+  files <- sort(list.files(src_dir, pattern = "\\.mata$", full.names = TRUE))
+  # mm_ddens.mata and mm_density.mata use complex literals (1i) and fft()/invfft()
+  complex_only <- c("mm_ddens.mata", "mm_density.mata")
+  non_complex <- files[!basename(files) %in% complex_only]
+  expect_equal(length(non_complex), 88L)
+
+  tf <- tempfile(fileext = ".do")
+  wd <- tempfile("dodo-mm-load-")
+  dir.create(wd)
+  on.exit({ unlink(tf); unlink(wd, recursive = TRUE) }, add = TRUE)
+  writeLines(sprintf('run "%s"', non_complex), tf)
+  res <- run_dodo(tf, workdir = wd, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+})
+
+test_that("mata: pointer matrices, asarray, implicit e'e, and linalg match R LAPACK", {
+  tf <- tempfile(fileext = ".do")
+  wd <- tempfile("dodo-mata-adv-")
+  dir.create(wd)
+  on.exit({ unlink(tf); unlink(wd, recursive = TRUE) }, add = TRUE)
+
+  writeLines(c(
+    "mata:",
+    "// pointer matrices (bootfast.ado pattern)",
+    "P = J(1, 3, NULL)",
+    "a = (1, 2 \\ 3, 4)",
+    "b = (5, 6 \\ 7, 8)",
+    "P[1] = &a",
+    "P[2] = &b",
+    'printf("PMAT=%g %g %g\\n", (*P[1])[2,2], (*P[2])[1,1], P[3] == NULL)',
+    "// implicit multiplication after transpose",
+    "ev = (1 \\ 2 \\ 3)",
+    'printf("ETE=%g\\n", ev\'ev)',
+    "// asarray*",
+    "A = asarray_create()",
+    'asarray(A, "alpha", 10)',
+    'asarray(A, "beta", (1, 2, 3))',
+    "asarray_notfound(A, -1)",
+    'printf("ASSOC=%g %g %g %g %g\\n", asarray_elements(A), asarray_contains(A, "alpha"), asarray(A, "alpha"), asarray(A, "missing"), sum(asarray(A, "beta")))',
+    'asarray_remove(A, "alpha")',
+    'printf("ASSOC_RM=%g %g %g\\n", asarray_elements(A), asarray_contains(A, "alpha"), rows(asarray_keys(A)))',
+    "// cholesky (PD and non-PD), det, qrd, symeigensystem, svd",
+    "S = (4, 2, 1 \\ 2, 5, 2 \\ 1, 2, 6)",
+    "L = cholesky(S)",
+    'printf("CHOL_ERR=%g\\n", max(abs(L * L\' - S)))',
+    "Lbad = cholesky((1, 2 \\ 2, 1))",
+    'printf("CHOL_BAD_MISS=%g\\n", missing(Lbad))',
+    'printf("DET_S=%.12f\\n", det(S))',
+    "M = (1, 2 \\ 3, 4 \\ 5, 6)",
+    "qrd(M, Q=., R=.)",
+    'printf("QRD_ERR=%g\\n", max(abs(Q * R - M)))',
+    'printf("QTQ_ERR=%g\\n", max(abs(Q\' * Q - I(2))))',
+    "symeigensystem(S, X=., lam=.)",
+    'printf("EIG_ERR=%g\\n", max(abs(S * X - X * diag(lam))))',
+    'printf("EIG_ORTH=%g\\n", max(abs(X\' * X - I(3))))',
+    'printf("LAM=%.12f %.12f %.12f\\n", lam[1], lam[2], lam[3])',
+    "svd(M, U=., sv=., Vt=.)",
+    'printf("SVD_ERR=%g\\n", max(abs(U * diag(sv) * Vt - M)))',
+    'printf("SVD_UTU=%g\\n", max(abs(U\' * U - I(2))))',
+    'printf("SVD_VTV=%g\\n", max(abs(Vt * Vt\' - I(2))))',
+    'printf("SV=%.12f %.12f\\n", sv[1], sv[2])',
+    "svd(M\', Uw=., svw=., Vtw=.)",
+    'printf("SVDW_ERR=%g\\n", max(abs(Uw * diag(svw) * Vtw - M\')))',
+    'printf("SVW=%.12f %.12f\\n", svw[1], svw[2])',
+    "end"
+  ), tf)
+
+  res <- run_dodo(tf, workdir = wd, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+
+  line_val <- function(key) {
+    ln <- grep(sprintf("^%s=", key), res$lines, value = TRUE)[1]
+    sub(sprintf("^%s=", key), "", ln)
+  }
+  expect_equal(line_val("PMAT"), "4 5 1")
+  expect_equal(as.numeric(line_val("ETE")), 14)
+  expect_equal(line_val("ASSOC"), "2 1 10 -1 6")
+  expect_equal(line_val("ASSOC_RM"), "1 0 1")
+  expect_lt(as.numeric(line_val("CHOL_ERR")), 1e-13)
+  expect_equal(as.numeric(line_val("CHOL_BAD_MISS")), 4)
+  expect_lt(as.numeric(line_val("QRD_ERR")), 1e-13)
+  expect_lt(as.numeric(line_val("QTQ_ERR")), 1e-13)
+  expect_lt(as.numeric(line_val("EIG_ERR")), 1e-13)
+  expect_lt(as.numeric(line_val("EIG_ORTH")), 1e-13)
+  expect_lt(as.numeric(line_val("SVD_ERR")), 1e-13)
+  expect_lt(as.numeric(line_val("SVD_UTU")), 1e-13)
+  expect_lt(as.numeric(line_val("SVD_VTV")), 1e-13)
+  expect_lt(as.numeric(line_val("SVDW_ERR")), 1e-13)
+
+  # Cross-check det, eigenvalues, and singular values directly against R LAPACK
+  S <- matrix(c(4, 2, 1, 2, 5, 2, 1, 2, 6), nrow = 3, byrow = TRUE)
+  M <- matrix(c(1, 2, 3, 4, 5, 6), nrow = 3, byrow = TRUE)
+  expect_equal(as.numeric(line_val("DET_S")), det(S), tolerance = 1e-11)
+  expect_equal(
+    as.numeric(strsplit(line_val("LAM"), " ")[[1]]),
+    eigen(S, symmetric = TRUE, only.values = TRUE)$values,
+    tolerance = 1e-11
+  )
+  expect_equal(
+    as.numeric(strsplit(line_val("SV"), " ")[[1]]),
+    svd(M)$d,
+    tolerance = 1e-11
+  )
+  expect_equal(
+    as.numeric(strsplit(line_val("SVW"), " ")[[1]]),
+    svd(t(M))$d,
+    tolerance = 1e-11
+  )
+})

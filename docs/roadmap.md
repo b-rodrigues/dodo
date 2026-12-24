@@ -213,8 +213,13 @@ after the correctness, safety, and initial language/command passes.
   `isfleeting()`, and `any`/`all`/`anyof`/`allof`/`invtokens`/`rangen`/`minmax`/
   `quadsum`/`panelsubmatrix`/`eltype`/`missingof`. Verified in
   `tests/r/testthat/test-mata-corpus.R` (all 7 `pip` tests pass, `knearest` `find_nn`
-  & 10k `find_knn` match brute force, 85/90 `moremata` files load, and `mm_root`/
-  `mm_cond`/`mm_quantile`/`mm_gini` match exact values).
+  & 10k `find_knn` match brute force, **88/90** `moremata` files load (all non-complex
+  sources), `mm_root`/`mm_cond`/`mm_quantile`/`mm_gini` match exact values, and pointer
+  matrices (`J(r,c,NULL)`), `asarray*()`, `(void)` casts, `::name()` global calls,
+  implicit transpose multiplication (`X'X`, `e'e`), and pure-Rust `cholesky()`/`det()`/
+  `qrd()`/`symeigensystem()`/`svd()` match R LAPACK to `< 1e-11`).
+  Also fixed `src/lexer.rs` so lines starting with `*` inside `mata:` blocks are
+  kept as pointer dereferences instead of stripped as Stata comments.
 - Expanded corpus to **30 open-licensed Stata projects** (513 `.do` files,
   66 `.dta` datasets, 94 `.mata` files) verified across **64 R/`testthat` oracle suites**
   + **89 Rust tests** (81 `dodo`, 7 `stata-corpus`, 1 `corpus_manifest`).
@@ -286,10 +291,9 @@ after the correctness, safety, and initial language/command passes.
   rasterization.
 - **Control-flow completeness:** support remaining `exit` variants and
   advanced `#delimit` / program control-flow edge cases.
-- **Mata completeness:** `asarray()`, pointer matrices (`J(r,c,NULL)`), `.mlib`
-  binaries, class inheritance, `svd()`/`qrd()`/`eigensystem()`/`cholesky()`, general
-  `optimize()`, `ftools` compatibility, and multi-equation / `d0`/`d1`/`lf`/`gf`
-  evaluators in `moptimize()`.
+- **Mata completeness:** complex matrices (`1i`, `fft()`/`invfft()`), non-symmetric
+  `eigensystem()`, `.mlib` binaries, class inheritance, general `optimize()`, `ftools`
+  compatibility, and multi-equation / `d0`/`d1`/`lf`/`gf` evaluators in `moptimize()`.
 
 ### 4. Safety and deployment
 

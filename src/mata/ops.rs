@@ -482,6 +482,54 @@ pub fn assign_real(m: &mut Mat, rows: &Idx, cols: &Idx, src: &Mat) -> Result<(),
     Ok(())
 }
 
+pub fn index_ptr(m: &super::value::PMat, rows: &Idx, cols: &Idx) -> Value {
+    let ri = rows.resolve(m.r);
+    let ci = cols.resolve(m.c);
+    let mut d = Vec::with_capacity(ri.len() * ci.len());
+    for &i in &ri {
+        for &j in &ci {
+            d.push(m.d[i * m.c + j].clone());
+        }
+    }
+    if d.len() == 1 {
+        d.pop().unwrap()
+    } else {
+        Value::PMat(super::value::PMat { r: ri.len(), c: ci.len(), d })
+    }
+}
+
+pub fn assign_ptr(m: &mut super::value::PMat, rows: &Idx, cols: &Idx, src: &Value) -> Result<(), String> {
+    let ri = rows.resolve(m.r);
+    let ci = cols.resolve(m.c);
+    match src {
+        Value::PMat(s) => {
+            if s.d.len() != ri.len() * ci.len() {
+                return Err(conform_err((ri.len(), ci.len()), (s.r, s.c)));
+            }
+            let mut k = 0;
+            for &i in &ri {
+                for &j in &ci {
+                    m.d[i * m.c + j] = s.d[k].clone();
+                    k += 1;
+                }
+            }
+            Ok(())
+        }
+        Value::Ptr(_) | Value::Func(_) => {
+            for &i in &ri {
+                for &j in &ci {
+                    m.d[i * m.c + j] = src.clone();
+                }
+            }
+            Ok(())
+        }
+        other => Err(rc_err(
+            3250,
+            format!("type mismatch: pointer expected, found {}", other.type_name()),
+        )),
+    }
+}
+
 pub fn assign_str(m: &mut SMat, rows: &Idx, cols: &Idx, src: &SMat) -> Result<(), String> {
     let ri = rows.resolve(m.r);
     let ci = cols.resolve(m.c);

@@ -116,6 +116,60 @@ pub struct Object {
     pub fields: HashMap<String, Value>,
 }
 
+#[derive(Debug, Clone)]
+pub struct PMat {
+    pub r: usize,
+    pub c: usize,
+    pub d: Vec<Value>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AssocMap {
+    pub map: HashMap<String, Value>,
+    pub keys: HashMap<String, Value>,
+    pub notfound: Value,
+}
+
+impl AssocMap {
+    pub fn new() -> Self {
+        Self {
+            map: HashMap::new(),
+            keys: HashMap::new(),
+            notfound: Value::Real(Mat::empty()),
+        }
+    }
+}
+
+impl Default for AssocMap {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub fn assoc_key(v: &Value) -> Result<String, String> {
+    match v {
+        Value::Str(m) => {
+            let parts: Vec<String> = m.d.iter().map(|s| format!("{}:{}", s.len(), s)).collect();
+            Ok(format!("s:{}x{}:{}", m.r, m.c, parts.join("|")))
+        }
+        Value::Real(m) => {
+            let parts: Vec<String> = m
+                .d
+                .iter()
+                .map(|&x| {
+                    let y = if x == 0.0 { 0.0 } else { x };
+                    format!("{:016x}", y.to_bits())
+                })
+                .collect();
+            Ok(format!("r:{}x{}:{}", m.r, m.c, parts.join("|")))
+        }
+        other => Err(crate::errors::rc_err(
+            3250,
+            format!("asarray(): unsupported key type {}", other.type_name()),
+        )),
+    }
+}
+
 #[derive(Clone)]
 pub enum Value {
     Real(Mat),
@@ -124,6 +178,10 @@ pub enum Value {
     Func(String),
     /// General pointer (`&var`, `&expr`, or `NULL` when `None`).
     Ptr(Option<Rc<RefCell<Value>>>),
+    /// Pointer matrix (`J(r, c, NULL)`).
+    PMat(PMat),
+    /// Associative array (`asarray_create()`).
+    Assoc(Rc<RefCell<AssocMap>>),
     Obj(ObjRef),
     /// `moptimize_init()` handle.
     Opt(Rc<RefCell<super::moptimize::MoptState>>),
@@ -138,6 +196,8 @@ impl std::fmt::Debug for Value {
             Value::Func(n) => write!(f, "Func({n})"),
             Value::Ptr(None) => write!(f, "NULL"),
             Value::Ptr(Some(r)) => write!(f, "Ptr({:?})", r.borrow()),
+            Value::PMat(m) => write!(f, "PMat({}x{})", m.r, m.c),
+            Value::Assoc(a) => write!(f, "Assoc({})", a.borrow().map.len()),
             Value::Obj(o) => write!(f, "Obj({})", o.borrow().class),
             Value::Opt(_) => write!(f, "Opt"),
             Value::Void => write!(f, "Void"),
@@ -159,7 +219,8 @@ impl Value {
         match self {
             Value::Real(_) => "real",
             Value::Str(_) => "string",
-            Value::Func(_) | Value::Ptr(_) => "pointer",
+            Value::Func(_) | Value::Ptr(_) | Value::PMat(_) => "pointer",
+            Value::Assoc(_) => "transmorphic",
             Value::Obj(_) => "class",
             Value::Opt(_) => "transmorphic",
             Value::Void => "void",
