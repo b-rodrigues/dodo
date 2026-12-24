@@ -260,9 +260,12 @@ after the correctness, safety, and initial language/command passes.
   `betaden()`, trig builtins, `stataversion()`, `hasmissing()`, `iscomplex()`,
   `ispointer()`, `st_tempname()`, `quadcolsum()`/`quadrowsum()`/`quadrunningsum()`,
   and `token*()` handle API.
-- Expanded corpus to **31 open-licensed Stata projects** (513 `.do` files,
-  66 `.dta` datasets, 103 `.mata` files) verified across **64 R/`testthat` oracle suites**
-  + **89 Rust tests** (81 `dodo`, 7 `stata-corpus`, 1 `corpus_manifest`).
+- Expanded corpus to **32 open-licensed Stata projects** (517 `.do` files,
+  66 `.dta` datasets, 103 `.mata` files) — including `ftools/test/` and
+  `colrspace-benjann` (MIT, 5,629-line `colrspace_source.sthlp` +
+  `colrspace_cscript.do` + 5 `.sthlp` libraries, no `.mlib`) — verified across
+  **64 R/`testthat` oracle suites** + **89 Rust tests** (81 `dodo`,
+  7 `stata-corpus`, 1 `corpus_manifest`).
 - Fixed GitHub Issues **#2, #3, #4, #6, and #7** (verified against Stata 18 MP outputs):
   `vce(hc2)`/`vce(hc3)` on `regress`/`areg`, `date()`/`mofd()`/`dofm()`/`qofd()`/`dofq()`/`yofd()`
   with paren-aware `display`, `.xlsx` (`rust_xlsxwriter`) and OpenXML `.docx` export

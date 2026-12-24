@@ -1,27 +1,26 @@
 datasets = []
-scripts = []
 
 [project]
 id = "ftools-sergiocorreia"
-source = "https://github.com/sergiocorreia/ftools"
-repository = "/tmp/ftools_stage"
-commit = "unknown"
+source = "github"
+repository = "https://github.com/sergiocorreia/ftools"
+commit = "7b3663e49ea5c5b81638c55be29edf416e68e8b7"
 license = "MIT"
 
 [summary]
-file_count = 12
-total_bytes = 73092
-do_files = 0
+file_count = 15
+total_bytes = 77704
+do_files = 3
 dta_files = 0
 smcl_files = 0
-markup_do_files = 0
-executable_scripts = 0
+markup_do_files = 1
+executable_scripts = 2
 input_output_scripts = 0
 
 [[files]]
 path = "DODO_PROVENANCE.md"
-size = 333
-sha256 = "2d67ae9a9e3fd57cd2caa14affb8ffb2fc35681012950b7e03fea53b2bb7d98c"
+size = 435
+sha256 = "9bbe1f73aeced67567badee909fcec3bd19398ee00ef1dd86b2ecb9afd478d77"
 kind = "file"
 
 [[files]]
@@ -89,3 +88,38 @@ path = "src/ftools_type_aliases.mata"
 size = 2223
 sha256 = "27338dcf0d0b5f24795b46aa7fdeab79309bf18c35bacdee2313fce5ef739885"
 kind = "file"
+
+[[files]]
+path = "test/test_mata.do"
+size = 935
+sha256 = "0eeda5263e5393b684befb3e60daeda6660638d9e51e244333bb7d45ee9bb4d0"
+kind = "script"
+
+[[files]]
+path = "test/test_mata_nested_within.do"
+size = 791
+sha256 = "c1e7a73b19a4f50f2256837c392929dd007bf2e55265afb806cf3df6ec55e18f"
+kind = "script"
+
+[[files]]
+path = "test/test_utils.do"
+size = 2784
+sha256 = "f2918faa9b58b17a32ce6ff17f770fa5842347dfb365603408e6a2457de118e2"
+kind = "smcl_template"
+
+[[scripts]]
+path = "test/test_mata.do"
+kind = "script"
+sha256 = "0eeda5263e5393b684befb3e60daeda6660638d9e51e244333bb7d45ee9bb4d0"
+script_refs = ["test_utils.do"]
+
+[[scripts]]
+path = "test/test_mata_nested_within.do"
+kind = "script"
+sha256 = "c1e7a73b19a4f50f2256837c392929dd007bf2e55265afb806cf3df6ec55e18f"
+packages = ["ftools"]
+
+[[scripts]]
+path = "test/test_utils.do"
+kind = "smcl_template"
+sha256 = "f2918faa9b58b17a32ce6ff17f770fa5842347dfb365603408e6a2457de118e2"

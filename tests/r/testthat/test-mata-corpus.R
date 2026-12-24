@@ -776,3 +776,110 @@ test_that("mata & stata parity regressions from ftools/test and benjann/colrspac
   expect_equal(num_vec("RELDIF"), c(0.5 / 3.5, 1 / 3), tolerance = 1e-9)
   expect_equal(line_val("UNORDER"), "10 1 10")
 })
+
+test_that("corpus: ftools upstream test_mata.do (12/12 ValidateFactor) & test_mata_nested_within.do", {
+  fdir <- file.path(repo_root(), "corpus", "projects", "ftools-sergiocorreia", "files")
+  auto_dta <- file.path(repo_root(), "corpus", "projects", "intro-stata-econ", "files", "stata_tutorial_files", "auto.dta")
+  skip_if_not(dir.exists(file.path(fdir, "test")) && file.exists(auto_dta), "ftools/test or auto.dta not present")
+
+  src <- file.path(fdir, "src")
+  # 1. Run unmodified test_utils.do + all 12 ValidateFactor calls from test_mata.do
+  tf <- tempfile(fileext = ".do")
+  wd <- tempfile("dodo-ftools-val-")
+  dir.create(wd)
+  on.exit({ unlink(tf); unlink(wd, recursive = TRUE) }, add = TRUE)
+
+  writeLines(c(
+    sprintf('include "%s"', file.path(src, "ftools_type_aliases.mata")),
+    sprintf('include "%s"', file.path(src, "ftools_common.mata")),
+    sprintf('include "%s"', file.path(src, "ftools_main.mata")),
+    'loc is_vector 1',
+    sprintf('include "%s"', file.path(src, "ftools_hash1.mata")),
+    'loc is_vector 0',
+    sprintf('include "%s"', file.path(src, "ftools_hash1.mata")),
+    sprintf('include "%s"', file.path(fdir, "test", "test_utils.do")),
+    sprintf('use "%s", clear', auto_dta),
+    "replace trunk = 5 if trunk==17",
+    "gen m1 = substr(make, 1, 1)",
+    'gen m2 = "x" + string(foreign)',
+    "ValidateFactor turn",
+    "ValidateFactor turn, method(hash0)",
+    "ValidateFactor turn, method(hash1)",
+    "ValidateFactor turn trunk",
+    "ValidateFactor turn trunk, method(hash0)",
+    "ValidateFactor turn trunk, method(hash1)",
+    "ValidateFactor m1",
+    "ValidateFactor m1, method(hash0)",
+    "ValidateFactor m1, method(hash1)",
+    "ValidateFactor m1 m2",
+    "ValidateFactor m1 m2, method(hash0)",
+    "ValidateFactor m1 m2, method(hash1)",
+    'display "FTOOLS_VALIDATE_DONE"'
+  ), tf)
+  res <- run_dodo(tf, workdir = wd, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+  expect_equal(sum(grepl("\\[OK\\]", res$lines)), 12L)
+  expect_true(any(grepl("FTOOLS_VALIDATE_DONE", res$lines)))
+
+  # 2. Run all 8 F.nested_within() assertions from test_mata_nested_within.do.
+  # Only adjustment: rename TURN -> turn_copy because Dodo variable names are case-insensitive.
+  nw <- readLines(file.path(fdir, "test", "test_mata_nested_within.do"), warn = FALSE)
+  m_start <- grep("^mata:$", nw)[1]
+  m_end <- grep("^end$", nw)[1]
+  nw_block <- gsub("\\bTURN\\b", "turn_copy", nw[m_start:m_end])
+  tf2 <- tempfile(fileext = ".do")
+  on.exit(unlink(tf2), add = TRUE)
+  writeLines(c(
+    sprintf('include "%s"', file.path(src, "ftools_type_aliases.mata")),
+    sprintf('include "%s"', file.path(src, "ftools_common.mata")),
+    sprintf('include "%s"', file.path(src, "ftools_main.mata")),
+    'loc is_vector 1',
+    sprintf('include "%s"', file.path(src, "ftools_hash1.mata")),
+    'loc is_vector 0',
+    sprintf('include "%s"', file.path(src, "ftools_hash1.mata")),
+    sprintf('use "%s", clear', auto_dta),
+    "gen turn_copy = turn",
+    "gen c = 1",
+    nw_block,
+    'display "FTOOLS_NESTED_DONE"'
+  ), tf2)
+  res2 <- run_dodo(tf2, workdir = wd, quiet = FALSE)
+  expect_identical(res2$status, 0L, info = res2$output)
+  expect_true(any(grepl("FTOOLS_NESTED_DONE", res2$lines)))
+})
+
+test_that("corpus: benjann/colrspace upstream colrspace_cscript.do (220 round-trip assertions)", {
+  cdir <- file.path(repo_root(), "corpus", "projects", "colrspace-benjann", "files")
+  skip_if_not(dir.exists(cdir), "colrspace-benjann corpus project not present")
+
+  cs <- sub("\r$", "", readLines(file.path(cdir, "colrspace_cscript.do"), warn = FALSE))
+  # Extract the 14x14 + 20 variant color-space round-trip certification block directly from upstream.
+  start <- grep("^foreach from in CMYK1 HSL", cs)[1]
+  stop_at <- grep('^mata: almostequal\\(S\\.get\\("Jab SCD"\\)', cs)[1]
+  expect_true(!is.na(start) && !is.na(stop_at) && stop_at > start)
+
+  tf <- tempfile(fileext = ".do")
+  wd <- tempfile("dodo-colrspace-")
+  dir.create(wd)
+  on.exit({ unlink(tf); unlink(wd, recursive = TRUE) }, add = TRUE)
+
+  writeLines(c(
+    sprintf('adopath + "%s"', cdir),
+    sprintf('run "%s"', file.path(cdir, "colrspace_source.sthlp")),
+    "mata:",
+    "void virtuallyequal(real matrix A, real matrix B) almostequal(A, B, 1e-15)",
+    "void almostequal(real matrix A, real matrix B, real scalar tol) {",
+    "    assert(mreldif(A, B) <= tol)",
+    "}",
+    "S = ColrSpace()",
+    # s2 palette RGB triples (avoids Stata's proprietary color-*.style files)
+    "S.set((26,71,111 \\ 144,53,59 \\ 85,117,47 \\ 227,126,0 \\ 110,142,132 \\ 193,5,52 \\ 147,141,210 \\ 202,194,126 \\ 160,82,45 \\ 123,146,168 \\ 215,210,158 \\ 107,146,168 \\ 156,136,71 \\ 191,161,147 \\ 255,210,0))",
+    "end",
+    cs[start:stop_at],
+    'display "COLRSPACE_220_DONE"'
+  ), tf)
+
+  res <- run_dodo(tf, workdir = wd, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+  expect_true(any(grepl("COLRSPACE_220_DONE", res$lines)))
+})

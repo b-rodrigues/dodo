@@ -1,0 +1,83 @@
+datasets = []
+
+[project]
+id = "colrspace-benjann"
+source = "github"
+repository = "https://github.com/benjann/colrspace"
+commit = "910a58dada3c4be28752c45225b333f4d6a28147"
+license = "MIT"
+
+[summary]
+file_count = 10
+total_bytes = 1017065
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 368
+sha256 = "f611aa9e58b3f260b276ff7ec90298913e24a0133804c80e21c38d145f1f373b"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1064
+sha256 = "e628a99c83dbca34a76729c0356b14804099099cd29f0fb96ae090abd98bdff0"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 10793
+sha256 = "c6ac0132b94d9b430a4f95378b49e402f72df02ee97935637a03805311515ec4"
+kind = "file"
+
+[[files]]
+path = "colrspace_cscript.do"
+size = 55849
+sha256 = "1b9578271153124e4e5261cb5f561346502b4806a0917f501c76a51210a0fa5b"
+kind = "script"
+
+[[files]]
+path = "colrspace_library_generators.sthlp"
+size = 7516
+sha256 = "e8b0fce54052441ad83cfa4fc91ce1d8d07bfef1cad875aec2e93ee59bc98953"
+kind = "file"
+
+[[files]]
+path = "colrspace_library_lsmaps.sthlp"
+size = 6340
+sha256 = "d456faadce5bf0f741d06186f357518104a335bff5b0c0a9ea7c493ca583b6cc"
+kind = "file"
+
+[[files]]
+path = "colrspace_library_namedcolors.sthlp"
+size = 15997
+sha256 = "a4a37fba4fb2acd7e445ab63d7124af2b6e5ff237818470d35e6e8cc6635d271"
+kind = "file"
+
+[[files]]
+path = "colrspace_library_palettes.sthlp"
+size = 146709
+sha256 = "e32893087947f8af44889a5361af8fc9fe34d66402932e5fddb4a11f9abd3cad"
+kind = "file"
+
+[[files]]
+path = "colrspace_library_rgbmaps.sthlp"
+size = 605760
+sha256 = "dddef3974eb1103cdde801a200a15ff98209560af133439200ba7b9500b07fa2"
+kind = "file"
+
+[[files]]
+path = "colrspace_source.sthlp"
+size = 166669
+sha256 = "0acdc717d60ae716fb4e812506b58eae2a8e1ed5ff554374c0ca4e15e3a30d42"
+kind = "file"
+
+[[scripts]]
+path = "colrspace_cscript.do"
+kind = "script"
+sha256 = "1b9578271153124e4e5261cb5f561346502b4806a0917f501c76a51210a0fa5b"
