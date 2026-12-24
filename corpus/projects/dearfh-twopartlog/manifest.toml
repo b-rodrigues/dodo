@@ -1,0 +1,77 @@
+datasets = []
+
+[project]
+id = "dearfh-twopartlog"
+source = "github"
+repository = "https://github.com/dearfh/twopartlog"
+commit = "e3ecca24d400ec7c1de09d4e8cf9ed5b5019925f"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 18318
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 318
+sha256 = "cfd8a9f6f7697610d986bc1aad0b5c8625f3e09d86168296d9cd885695905c10"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1066
+sha256 = "b0687a285cf11f7c9ab90d48132d62bd555d997a4e68e7dbaa88ddbb6fcc0dd3"
+kind = "file"
+
+[[files]]
+path = "LICENSE.txt"
+size = 1082
+sha256 = "64cfcf6e65e18faa412b4c972f4cc0a1421c03de8e0816562bbc1755ec26763f"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 4450
+sha256 = "5d0b6d6a32891c3eacf65c0e999c987f5104f282303842946bb7538977dac4c2"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 136
+sha256 = "1c5989e89f1e81d800d5d5ec743f5670811391841ac3bf9e10c67aa9a24b73d7"
+kind = "file"
+
+[[files]]
+path = "test_example_do.do"
+size = 1694
+sha256 = "fd75feb849705b99ccecd07d638a0b06ee825243fbf3f2b66cb0839ad345f1ca"
+kind = "script"
+
+[[files]]
+path = "twopartlog.ado"
+size = 5520
+sha256 = "63b1c2a04b6a55110593df37a03eb8b2be24806d35290d67851331ceba901844"
+kind = "file"
+
+[[files]]
+path = "twopartlog.pkg"
+size = 291
+sha256 = "8fa1aba408fd529a7614f5785027623a7af9058284b125cfb3b0e4ab21442bf1"
+kind = "file"
+
+[[files]]
+path = "twopartlog.sthlp"
+size = 3761
+sha256 = "7a07bb81c588f033f4bef446076ca010f3b6fa5aa5b5c99bc25e41272193b0c5"
+kind = "file"
+
+[[scripts]]
+path = "test_example_do.do"
+kind = "script"
+sha256 = "fd75feb849705b99ccecd07d638a0b06ee825243fbf3f2b66cb0839ad345f1ca"

@@ -1,0 +1,7 @@
+*.log
+*.smcl
+*.png
+*.gph
+.DS_Store
+*.mlib
+dist/

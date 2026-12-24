@@ -1,0 +1,268 @@
+datasets = []
+
+[project]
+id = "ronwag2005-phdid-stata"
+source = "github"
+repository = "https://github.com/ronwag2005/phdid-stata"
+commit = "c6329a90559c14b435481cb633bc95cef6cd2265"
+license = "MIT"
+
+[summary]
+file_count = 40
+total_bytes = 250554
+do_files = 2
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 2
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 48
+sha256 = "8852f373dfd225b0eaad3c383038a5fff579e8876cea2417661d92d4c739d092"
+kind = "file"
+
+[[files]]
+path = "CHANGELOG.md"
+size = 8258
+sha256 = "cb355d5d498c4a3b852f7b146f82d17c09c12e54046c53684fe4d809a40d5d1f"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 329
+sha256 = "569b09e47714e536452c682786e61af4b1757a7a40267fd986c062e04af2518a"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1085
+sha256 = "534b50fdc93c58da502dda26350c38678690caa853d2b1e154e5553fc4b3819b"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 9798
+sha256 = "81f6062e690f045d911f7047bc5c8618b374e245e55758010f8980d45e1bb66c"
+kind = "file"
+
+[[files]]
+path = "ado/phdid.ado"
+size = 1821
+sha256 = "7a9cd84d19befaa3ac627876b87fa578f50a5f18ba75197f452433eb1257bd5f"
+kind = "file"
+
+[[files]]
+path = "ado/phdid_agg.ado"
+size = 3555
+sha256 = "05f8e7deb3814cb12412188f3b37faad3ce05d500ef7ffaa614ca9dbf9bce58d"
+kind = "file"
+
+[[files]]
+path = "ado/phdid_bayes.ado"
+size = 4555
+sha256 = "9e9b8281613ffc3bfc02ee0a598623532a86fed57d892a88df2b73f85ce6b54a"
+kind = "file"
+
+[[files]]
+path = "ado/phdid_cov.ado"
+size = 2888
+sha256 = "450f2af62687390c65281f5c5a0cb9e8ee6be7f5db74948c59c1cea74cd0d876"
+kind = "file"
+
+[[files]]
+path = "ado/phdid_desc.ado"
+size = 1678
+sha256 = "a13da0330973c7ceac14f4e9f1a2b738a2fd457b2ea62f6cf43856a108078375"
+kind = "file"
+
+[[files]]
+path = "ado/phdid_enum.ado"
+size = 1897
+sha256 = "82e7b604858ccabd49152a085db6483d793aea73c166a375bc81706bedfad2f9"
+kind = "file"
+
+[[files]]
+path = "ado/phdid_fit.ado"
+size = 2722
+sha256 = "58952c5325edcd6eced1b086bae044920d78cfa3b155d92bf390f53c4d69bbff"
+kind = "file"
+
+[[files]]
+path = "ado/phdid_graph.ado"
+size = 8613
+sha256 = "8e8f000e8efa3a3bb0f965ff6be84767b77110f2ae6121df3f53a35da863d505"
+kind = "file"
+
+[[files]]
+path = "ado/phdid_l0.ado"
+size = 3843
+sha256 = "b17b8b3dd1badec455fac1825c18b3a8890e20a1bdacee0e4cf2a326d0b35ca1"
+kind = "file"
+
+[[files]]
+path = "ado/phdid_mata.ado"
+size = 1655
+sha256 = "19c5b54529740ebee69972344355d7abb3e8ed5486ce36437c464bb96561e235"
+kind = "file"
+
+[[files]]
+path = "ado/phdid_parsecells.ado"
+size = 4596
+sha256 = "67f2d895354eae56edeac73c7a88b1ba77ba0d0946eb41c32d02fb018676a4da"
+kind = "file"
+
+[[files]]
+path = "ado/phdid_point.ado"
+size = 3126
+sha256 = "be73994db83158f53cb121e0a4fecc0d92ae0fd4d7a4d718180bf66f281e3a00"
+kind = "file"
+
+[[files]]
+path = "ado/phdid_rhat.ado"
+size = 2070
+sha256 = "0761e5edf7430e204f43f7cfe548979cd38ad75c3f520f7d8c75ae2a174f9530"
+kind = "file"
+
+[[files]]
+path = "ado/phdid_sens.ado"
+size = 8413
+sha256 = "54e04ae32daada695cb9dc03b54f0b3138a10ad1c27263e1998586abab5831e3"
+kind = "file"
+
+[[files]]
+path = "ado/phdid_setup.ado"
+size = 6826
+sha256 = "dfe40895c7e731ffdb2c55528f28fcbf456e9a179d3d05fe3338a959efa4a634"
+kind = "file"
+
+[[files]]
+path = "ado/phdid_test.ado"
+size = 4466
+sha256 = "55d217b4838dcc24297944d95bbc1e0af4180f8f1fa9c0d8f8d06102515673f5"
+kind = "file"
+
+[[files]]
+path = "cert/fixtures/mpdta_expected.csv"
+size = 4169
+sha256 = "e245b8fa8c3b36a3dcd51bbf584bc57a3960e43a912fede53f8c80ef14651987"
+kind = "file"
+
+[[files]]
+path = "cert/fixtures/mpdta_sigma.csv"
+size = 1317
+sha256 = "2eea3051a92c1ad9a5057bb16dbab02a7fe8e689b996a982415f7628d6860327"
+kind = "file"
+
+[[files]]
+path = "cert/fixtures/mpdta_tau.csv"
+size = 451
+sha256 = "bc22e34a4b950a202cd4660233a579c2485404192076bc448fbb8692c531835b"
+kind = "file"
+
+[[files]]
+path = "cert/phdid_cert.do"
+size = 18046
+sha256 = "cdfe42c0e07b3e0782ff1c6b341cd752ebd2a067668b9344143fa81c50a0822e"
+kind = "script"
+
+[[files]]
+path = "doc/phdid.sthlp"
+size = 15402
+sha256 = "365b2377572a6dc7030324c750d4661ffd2ab0f1817f6b89a72b2989e7df8a75"
+kind = "file"
+
+[[files]]
+path = "doc/phdid_bayes.sthlp"
+size = 8525
+sha256 = "68c8ae5eace9f72eb99bf43709abfbf4c62a992c40aa824de55a1e5ba73fbefa"
+kind = "file"
+
+[[files]]
+path = "doc/phdid_l0.sthlp"
+size = 6846
+sha256 = "7525eeb0b067b4697af75652f9f0514027f9b3349f1c9a9d5e52411f5b9d5808"
+kind = "file"
+
+[[files]]
+path = "doc/phdid_postestimation.sthlp"
+size = 14691
+sha256 = "16fdfc3c27e83ebd842fc49e1fc359c54d7d34864d4857eace8dd67bf648b479"
+kind = "file"
+
+[[files]]
+path = "doc/phdid_setup.sthlp"
+size = 7093
+sha256 = "a67aa807a9dcdc9f95c32a9a9b1592edeececfa29852ec02c36ee85484809f89"
+kind = "file"
+
+[[files]]
+path = "doc/phdid_test.sthlp"
+size = 5705
+sha256 = "8e703b2652d51a62f573fe9b0b1a9b1fabcc6195a7933ab4d07fd706b2ffaccc"
+kind = "file"
+
+[[files]]
+path = "examples/mpdta.do"
+size = 3284
+sha256 = "9f921004f9aca66877768f67b3a3566feeb960e69a5cf441cae1fd64487dc0fb"
+kind = "script"
+
+[[files]]
+path = "phdid.pkg"
+size = 1462
+sha256 = "89a2fc85b12f1059b726239bb7a6de48c043817490e4d06872fec04f21ec2c37"
+kind = "file"
+
+[[files]]
+path = "sj/README.md"
+size = 1022
+sha256 = "c5b1a5d5030110c465e8fbedddbaa3674a80af4868ca559f0fcf3df9b25a998b"
+kind = "file"
+
+[[files]]
+path = "sj/phdid_sj.tex"
+size = 15986
+sha256 = "f0074a4ef7ab023e90f4109ed4e92fb673b0a3c19f01fb9fcfa50552405c7314"
+kind = "file"
+
+[[files]]
+path = "src/phdid_bayes.mata"
+size = 17265
+sha256 = "c2db80e2e849f0f90ac44083c0167efb8877efc6e59dab21bd64b6e16d93f014"
+kind = "file"
+
+[[files]]
+path = "src/phdid_core.mata"
+size = 9612
+sha256 = "27b8ed7af7218b1e5685be84d42a9fcd4961c5f4315a89c37183cad35c1afeb1"
+kind = "file"
+
+[[files]]
+path = "src/phdid_drivers.mata"
+size = 14581
+sha256 = "3f50eeb391dcb9b1a8c3d3022dedc1f075807538d86927d2d70d1b4f72d86601"
+kind = "file"
+
+[[files]]
+path = "src/phdid_post.mata"
+size = 22635
+sha256 = "811e574ef4922ac4e0c09bd1ab6d814bea8c579fdb7b51b9333c50cc481ba247"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 220
+sha256 = "3ade1dea4a9a66587073f8e38b4528f4148b2840d79f18b38550ed5714e39f45"
+kind = "file"
+
+[[scripts]]
+path = "cert/phdid_cert.do"
+kind = "script"
+sha256 = "cdfe42c0e07b3e0782ff1c6b341cd752ebd2a067668b9344143fa81c50a0822e"
+
+[[scripts]]
+path = "examples/mpdta.do"
+kind = "script"
+sha256 = "9f921004f9aca66877768f67b3a3566feeb960e69a5cf441cae1fd64487dc0fb"

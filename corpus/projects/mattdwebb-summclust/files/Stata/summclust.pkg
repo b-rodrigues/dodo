@@ -1,0 +1,10 @@
+v 3
+d summclust: Native one- and two-way cluster diagnostics and jackknife inference
+d
+d Version 5.1.1, 23 September 2026
+d Authors: James G. MacKinnon, Morten O. Nielsen, and Matthew D. Webb
+d Requires: Stata 13 or newer
+f summclust.ado
+f summclust.sthlp
+f twowayjack.ado
+f twowayjack.sthlp

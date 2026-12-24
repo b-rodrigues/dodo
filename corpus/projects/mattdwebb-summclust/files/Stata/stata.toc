@@ -1,0 +1,5 @@
+v 3
+
+d summclust: Native one- and two-way cluster diagnostics and jackknife inference
+
+p summclust Cluster diagnostics and one-/two-way cluster-jackknife inference

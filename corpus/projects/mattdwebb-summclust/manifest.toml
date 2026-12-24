@@ -1,0 +1,538 @@
+datasets = []
+
+[project]
+id = "mattdwebb-summclust"
+source = "github"
+repository = "https://github.com/mattdwebb/summclust"
+commit = "ed4fd9311783333dc1702c5ffba0da8f665d9b58"
+license = "MIT"
+
+[summary]
+file_count = 69
+total_bytes = 693459
+do_files = 13
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 13
+input_output_scripts = 1
+
+[[files]]
+path = ".gitattributes"
+size = 207
+sha256 = "22d82cab7e22d360292d9832a3e90a3bc8632787f18cb01d2c18920a0fcd309e"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 97
+sha256 = "e22038f27faa24de1250e7e916eb9bd03a05f8e58fcd62d22d4c695d8f708eb3"
+kind = "file"
+
+[[files]]
+path = "CHANGELOG.md"
+size = 6833
+sha256 = "e0e82de9fc710a3e0d1870e1cc7de57ddb1e2af157cc494759fddf32a1ad2c5b"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 323
+sha256 = "920214ef72c879de3a3d7ecd3f30b85d00e25953b9901e859633ecd13df2ec1f"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1072
+sha256 = "fb5de2f982666f57b4be2f9e569cdd2dba563aa856d7dd13f9ef5e9c207c1c59"
+kind = "file"
+
+[[files]]
+path = "R/README.md"
+size = 7065
+sha256 = "6d60ee2249a6c5de853a6281eaae17d5b2d9bd73de9ff2ab50854ab7e5890299"
+kind = "file"
+
+[[files]]
+path = "R/REFERENCE.md"
+size = 11293
+sha256 = "cc3e1243a1e8678d6bdd71191bdb30ed022e94c399381e7f66c837bd632dce31"
+kind = "file"
+
+[[files]]
+path = "R/certify.R"
+size = 1054
+sha256 = "ea8a136a66543b3127d4288153818f3be851599d144cd41dd9d524fd538d7f24"
+kind = "file"
+
+[[files]]
+path = "R/run_mixed_fixtures.R"
+size = 2141
+sha256 = "63b8bed0bdb30ada4e7a767972f9d6c7cac431c82149dd123acd50dbd92e893e"
+kind = "file"
+
+[[files]]
+path = "R/summclust.R"
+size = 28795
+sha256 = "4c8002fda673fdea596c11e6ba07112ab1810afaf376e7557fbeac5a3b00a926"
+kind = "file"
+
+[[files]]
+path = "R/test_default_parity.R"
+size = 1824
+sha256 = "a9773981f61ff0f65a96666f7ef6f1cabf0b5fd239d14c13e3656c9582428e7b"
+kind = "file"
+
+[[files]]
+path = "R/test_mixed.R"
+size = 5347
+sha256 = "d15997bd4d0d1eab1b3a90227b76a288369eee2bba1f63934dc2a863205e2315"
+kind = "file"
+
+[[files]]
+path = "R/test_string_fixed_effects.R"
+size = 6280
+sha256 = "f976bc8d7db490f26bed117ac3c23365e64fe59c60958acace7326171a9d8655"
+kind = "file"
+
+[[files]]
+path = "R/test_summclust.R"
+size = 7108
+sha256 = "579cefa8e62265b3e0a37760aea665753e8ec77e51f0b1510acd495f4f782d2d"
+kind = "file"
+
+[[files]]
+path = "README.Rmd"
+size = 5535
+sha256 = "f5bc74bf2f5a00b7720c930a4ce0b4bc87c3adf821609a02034aca79f1f69b00"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 5554
+sha256 = "194e45b4527129b6d371b1bfe8173714666f6aa8d1a17add359e69a06de083a1"
+kind = "file"
+
+[[files]]
+path = "Stata/README.md"
+size = 8714
+sha256 = "8c6e3dfee07fa35d6c374a42954495f831b6b1ad260a356901ab2b84abaf0d8d"
+kind = "file"
+
+[[files]]
+path = "Stata/stata.toc"
+size = 164
+sha256 = "cf88087fe4c47c8eb552b834235d4dc411e14bcb3040dee1341740af2535c3a5"
+kind = "file"
+
+[[files]]
+path = "Stata/summclust.ado"
+size = 74540
+sha256 = "d279005a1b8f5002c99cc64f446759c927ecd0eb98bee9a35bc2bc491d589a96"
+kind = "file"
+
+[[files]]
+path = "Stata/summclust.pkg"
+size = 292
+sha256 = "c027f892ed5168bf8c213eb03c6f2d1891fdfa0064417aeb37f218e6e8ba9176"
+kind = "file"
+
+[[files]]
+path = "Stata/summclust.sthlp"
+size = 25843
+sha256 = "4f2c9308c52933c22c66d93860ef30cad59663b60c3378d5dfa5f78d1c6220b4"
+kind = "file"
+
+[[files]]
+path = "Stata/twowayjack.ado"
+size = 1204
+sha256 = "5936b0ed57e0091fc9c209db4a7b03d2a5e0be0f8798eeee6b95c99fd95265d7"
+kind = "file"
+
+[[files]]
+path = "Stata/twowayjack.sthlp"
+size = 3343
+sha256 = "c7cfb902dd72a9470aa13d051fcf4e8befae5989d92073bc0c2e5ea702c1d6e3"
+kind = "file"
+
+[[files]]
+path = "docs/AUDIT_2026-09-23.md"
+size = 5097
+sha256 = "900cedbb3fbc70ac1a8d7a099b948c6ed23c2f1350610e9ccd2c783f5a0bee84"
+kind = "file"
+
+[[files]]
+path = "docs/AUDIT_HELP_OUTPUT_2026-11-04.md"
+size = 3987
+sha256 = "8748fbdec53638999f5eaf5c050e835ca66fc480d931d670bbe0033b46b43dcb"
+kind = "file"
+
+[[files]]
+path = "docs/AUDIT_OUTPUT_2026-09-30.md"
+size = 15225
+sha256 = "88c00a7c15349654f6bcd8ecbe31ba2b07172648d53398c2d31ae409018d9c55"
+kind = "file"
+
+[[files]]
+path = "docs/AUDIT_STRING_FIXED_EFFECTS_2026-11-04.md"
+size = 3226
+sha256 = "281d9079ca778408baa3ece8b50e732693f73cfb0fa996d52479a106981849ad"
+kind = "file"
+
+[[files]]
+path = "docs/MIXED_CV31.md"
+size = 3718
+sha256 = "ffb27a567cead7351dc346c7a579164b34c84c38bba967c6a7f0c7c77551dc4f"
+kind = "file"
+
+[[files]]
+path = "examples/README.md"
+size = 2067
+sha256 = "daeca26917de81d83502f50976de8653f938e3d2f85c5c7b39271b19ec299001"
+kind = "file"
+
+[[files]]
+path = "examples/school_program.R"
+size = 926
+sha256 = "a26aad4736d2ee0cb787f2d3dee00c98e5ea622658b975a9108c6d4cbb8888d9"
+kind = "file"
+
+[[files]]
+path = "examples/school_program.csv"
+size = 49269
+sha256 = "0ef707f12e84e329ed45eecad9b91db6235d45d09046738ea46bddba113306b3"
+kind = "file"
+
+[[files]]
+path = "examples/school_program.do"
+size = 651
+sha256 = "2d78913dcb7392a53839e557748a39f888c5456c39a9c23b1338597bec684156"
+kind = "script"
+
+[[files]]
+path = "examples/school_program.png"
+size = 119763
+sha256 = "ca2346502a3f7829fe6ca2b01fe1d723bccc300bf4e206f757cdfbc318e6c1f9"
+kind = "file"
+
+[[files]]
+path = "examples/school_program.py"
+size = 995
+sha256 = "337b280ea47ed5fab24c929070aa811e7fe2a9d1c940f42f963dc9170835fa74"
+kind = "file"
+
+[[files]]
+path = "python/README.md"
+size = 7274
+sha256 = "7d45aabe3082e268bb86e0d7a2083de0e2264327e0e531dff844ca8be5813892"
+kind = "file"
+
+[[files]]
+path = "python/REFERENCE.md"
+size = 11308
+sha256 = "67ae4931b68a176d2f67b43bdb9befc8e0de1bd5fa783efd4b483f8b54b5c11c"
+kind = "file"
+
+[[files]]
+path = "python/requirements.txt"
+size = 12
+sha256 = "d148dc97158d31ff8b82e85753bfb4d0e86002c9271d08263cae6a139a536627"
+kind = "file"
+
+[[files]]
+path = "python/summclust.py"
+size = 39884
+sha256 = "f70aaf49ac0d01171b130996a6ec0a18c06fd5b10ccecc8ac91c26ef06ad3188"
+kind = "file"
+
+[[files]]
+path = "python/test_mixed.py"
+size = 6198
+sha256 = "e6e3c52d7c2e4ccfbbbe801b5eeed0bb1f8ead5121f0f2f885504f766808a02a"
+kind = "file"
+
+[[files]]
+path = "python/test_string_fixed_effects.py"
+size = 9040
+sha256 = "45b79420ec09c76746b52acbef4009dab39a92c8f1105b5cb20595e1cdcdbf73"
+kind = "file"
+
+[[files]]
+path = "python/test_summclust.py"
+size = 10381
+sha256 = "80b07ce42cd8bccf881c74c2cf6ccef1b71bef9f397668285110e6bf4e8265bc"
+kind = "file"
+
+[[files]]
+path = "tests/baseline/R/summclust.R"
+size = 26498
+sha256 = "99661889d38fa692b0726d02ba9464fa0cb50834d48c98684d869ca0a9f7c41c"
+kind = "file"
+
+[[files]]
+path = "tests/baseline/README.md"
+size = 713
+sha256 = "f7987e58f3dfd0f51a08f566e24dd6072d1a65b91fedf0f2fda0a0a57e8ccceb"
+kind = "file"
+
+[[files]]
+path = "tests/baseline/python/summclust.py"
+size = 36320
+sha256 = "bf6f5a111a573ffbad01e9ff5fce1f184adf87d702a9d547b49088ae2e011e5f"
+kind = "file"
+
+[[files]]
+path = "tests/certify_integration.do"
+size = 4603
+sha256 = "3ef3e96d72ba230e63e3cdace2f2673535dbcd395c3ac15979fdf1034a21e8ed"
+kind = "script"
+
+[[files]]
+path = "tests/certify_output_format.do"
+size = 4099
+sha256 = "1ef453bc23d616e7fe2978a6e9c1bd01f2fa95a96738d28fb5bdba4670e24b4c"
+kind = "script"
+
+[[files]]
+path = "tests/certify_output_numerics.do"
+size = 2051
+sha256 = "a27f53039de05f79d7d20dd6346bde2d6bd5222b3ee33323abd424a854f3086c"
+kind = "script"
+
+[[files]]
+path = "tests/certify_string_fixed_effects.do"
+size = 6103
+sha256 = "ff9bbf91fcfb8ff126e8e68c5967b114a116035f99851a33fece9fc9adec98f1"
+kind = "script"
+
+[[files]]
+path = "tests/certify_summclust.do"
+size = 7676
+sha256 = "c17774bee7e44115456cc7f834b387a3c2c7caa3b74b00355a944a61d5664539"
+kind = "script"
+
+[[files]]
+path = "tests/certify_summclust_twoway.do"
+size = 9128
+sha256 = "1d85badf1cdfae036fa8c7c3a6c918db2776df18541093a6dec6eb5098f6d8c0"
+kind = "script"
+
+[[files]]
+path = "tests/certify_summclust_twoway_api.do"
+size = 5212
+sha256 = "7c300f7b1e5e2890de2a6a45ca04d46d60ae7e11f60dc37c804ef4d581cfc1bb"
+kind = "script"
+
+[[files]]
+path = "tests/certify_twowayjack_delegate.do"
+size = 1180
+sha256 = "7bd053719844a8451220c06b59e7485bdd57988aba797298b6b57685f7b56792"
+kind = "script"
+
+[[files]]
+path = "tests/check_output_format.ps1"
+size = 9281
+sha256 = "a0dd950127a14c6a335cbd475a7fc7a544b8c08b598c02437259341e3f9706eb"
+kind = "file"
+
+[[files]]
+path = "tests/export_string_fixed_effects.do"
+size = 3680
+sha256 = "b8af3591ab9d508b02bc80fa4de355f3b4f099eb808e941eff630c583fbf398c"
+kind = "script"
+
+[[files]]
+path = "tests/output_audit_helpers.do"
+size = 5407
+sha256 = "95b0920dc205740589da922296e360b46f8d9c8f7be96ddbda04b677be2bb0b0"
+kind = "script"
+
+[[files]]
+path = "tests/run_mixed_tests.ps1"
+size = 3451
+sha256 = "c7146d28c5889b438c1cee971819227289dcae9714dd7c7e12ebb067151d794f"
+kind = "file"
+
+[[files]]
+path = "tests/run_tests.ps1"
+size = 2214
+sha256 = "03c1a21b5ee47d4199e2c5bbb4ff4eed24180084855ddd1bdab20059ce83014a"
+kind = "file"
+
+[[files]]
+path = "tests/test_stata_mixed.do"
+size = 6122
+sha256 = "1816d9dd972cce3958be92127b0a32f9f04d0141234a217f1b7bec043445686c"
+kind = "script"
+
+[[files]]
+path = "tests/verify_net_install_twoway.do"
+size = 905
+sha256 = "c628d3f6de40b56e0753e5beaae8523e2478efbc6336ed174c4ecfa4aa75e213"
+kind = "script"
+
+[[files]]
+path = "validation/README.md"
+size = 2719
+sha256 = "64e043ab980af15dc797c06281869e7bb529b100ea87efe8ff7c75628302d3c4"
+kind = "file"
+
+[[files]]
+path = "validation/compare_helpers.py"
+size = 3361
+sha256 = "0ee25731d833d26ccc3c3b8b98f412a4edd5904c778b02acb38268af42794150"
+kind = "file"
+
+[[files]]
+path = "validation/compare_mixed.py"
+size = 2294
+sha256 = "354394e3e30f3292e45a6b8513cf1172b9b9e961ad40a7238ece4e0d4833ad94"
+kind = "file"
+
+[[files]]
+path = "validation/fixtures/cases.csv"
+size = 1333
+sha256 = "185401e886313aa4b272ee781fb6b1821f15104cfdbf82561e71fde947359e55"
+kind = "file"
+
+[[files]]
+path = "validation/fixtures/negative.csv"
+size = 4022
+sha256 = "28e8460486d6cc749e84b1d2865e92efb107278ff2668d1fea9e48eae1c48af5"
+kind = "file"
+
+[[files]]
+path = "validation/fixtures/synthetic.csv"
+size = 40539
+sha256 = "bb20c45f66f8517567f868cf62d62ac4664182a4156780f6bf372e094063dfbc"
+kind = "file"
+
+[[files]]
+path = "validation/python_certification.py"
+size = 2057
+sha256 = "faf1ed8c6e3107bc4c7afe7ffe0b9dfbfc0ecbf8796b5adc2914e17e5b723795"
+kind = "file"
+
+[[files]]
+path = "validation/run_mixed.py"
+size = 2017
+sha256 = "1079375dc0042434ea82d1ea38005ce315dc7e72804646a831171c880229a97f"
+kind = "file"
+
+[[files]]
+path = "validation/run_string_fixed_effects.R"
+size = 1976
+sha256 = "55fd95f053d8496879028237b560b5cae14bf6e4aa9eeb84673dd48afc911f76"
+kind = "file"
+
+[[files]]
+path = "validation/run_string_fixed_effects.py"
+size = 4849
+sha256 = "b7f2960a5e319fcb4368b05f0a85cf90bc3f16f749171df4f48b0d42a625d037"
+kind = "file"
+
+[[scripts]]
+path = "examples/school_program.do"
+kind = "script"
+sha256 = "2d78913dcb7392a53839e557748a39f888c5456c39a9c23b1338597bec684156"
+inputs = ["examples/school_program.csv"]
+outputs = [
+    "output/school_program_stata.log",
+    "output/school_program.png",
+]
+
+[[scripts]]
+path = "tests/certify_integration.do"
+kind = "script"
+sha256 = "3ef3e96d72ba230e63e3cdace2f2673535dbcd395c3ac15979fdf1034a21e8ed"
+outputs = ["certify_integration_results.log"]
+script_refs = ["summclust.ado"]
+
+[[scripts]]
+path = "tests/certify_output_format.do"
+kind = "script"
+sha256 = "1ef453bc23d616e7fe2978a6e9c1bd01f2fa95a96738d28fb5bdba4670e24b4c"
+outputs = ["certify_output_format_results.log"]
+script_refs = ["summclust.ado"]
+
+[[scripts]]
+path = "tests/certify_output_numerics.do"
+kind = "script"
+sha256 = "a27f53039de05f79d7d20dd6346bde2d6bd5222b3ee33323abd424a854f3086c"
+outputs = ["certify_output_numerics_results.log"]
+script_refs = [
+    "summclust.ado",
+    "output_audit_helpers.do",
+]
+
+[[scripts]]
+path = "tests/certify_string_fixed_effects.do"
+kind = "script"
+sha256 = "ff9bbf91fcfb8ff126e8e68c5967b114a116035f99851a33fece9fc9adec98f1"
+outputs = ["certify_string_fixed_effects_results.log"]
+script_refs = ["summclust.ado"]
+
+[[scripts]]
+path = "tests/certify_summclust.do"
+kind = "script"
+sha256 = "c17774bee7e44115456cc7f834b387a3c2c7caa3b74b00355a944a61d5664539"
+outputs = ["certify_summclust_results.log"]
+script_refs = ["summclust.ado"]
+
+[[scripts]]
+path = "tests/certify_summclust_twoway.do"
+kind = "script"
+sha256 = "1d85badf1cdfae036fa8c7c3a6c918db2776df18541093a6dec6eb5098f6d8c0"
+outputs = ["certify_summclust_twoway_results.log"]
+script_refs = ["summclust.ado"]
+
+[[scripts]]
+path = "tests/certify_summclust_twoway_api.do"
+kind = "script"
+sha256 = "7c300f7b1e5e2890de2a6a45ca04d46d60ae7e11f60dc37c804ef4d581cfc1bb"
+outputs = ["certify_summclust_twoway_api_results.log"]
+script_refs = [
+    "summclust.ado",
+    "twowayjack.ado",
+]
+
+[[scripts]]
+path = "tests/certify_twowayjack_delegate.do"
+kind = "script"
+sha256 = "7bd053719844a8451220c06b59e7485bdd57988aba797298b6b57685f7b56792"
+outputs = ["certify_twowayjack_delegate_results.log"]
+script_refs = [
+    "summclust.ado",
+    "twowayjack.ado",
+]
+
+[[scripts]]
+path = "tests/export_string_fixed_effects.do"
+kind = "script"
+sha256 = "b8af3591ab9d508b02bc80fa4de355f3b4f099eb808e941eff630c583fbf398c"
+inputs = ["delimited"]
+outputs = ["output/stata_string_fe_exports.log"]
+script_refs = ["Stata/summclust.ado"]
+
+[[scripts]]
+path = "tests/output_audit_helpers.do"
+kind = "script"
+sha256 = "95b0920dc205740589da922296e360b46f8d9c8f7be96ddbda04b677be2bb0b0"
+
+[[scripts]]
+path = "tests/test_stata_mixed.do"
+kind = "script"
+sha256 = "1816d9dd972cce3958be92127b0a32f9f04d0141234a217f1b7bec043445686c"
+inputs = ["delimited"]
+outputs = ["output/stata_mixed_tests.log"]
+script_refs = ["Stata/summclust.ado"]
+
+[[scripts]]
+path = "tests/verify_net_install_twoway.do"
+kind = "script"
+sha256 = "c628d3f6de40b56e0753e5beaae8523e2478efbc6336ed174c4ecfa4aa75e213"
+outputs = ["verify_net_install_twoway_results.log"]
+packages = [
+    "summclust",
+    "TWO-WAY",
+]

@@ -195,3 +195,251 @@ test_that("corpus: korenmiklos/here discovers project root via .here and returns
   expect_identical(sub("^HERE_RES=", "", here_ln), expected_root)
   expect_identical(sub("^PWD_AFTER=", "", pwd_ln), expected_nested)
 })
+
+test_that("corpus: ronwag2005/phdid-stata passes all 231 CRAN-R phdid 0.1.0 certification checks", {
+  proj <- file.path(repo_root(), "corpus", "projects", "ronwag2005-phdid-stata", "files")
+  cert <- file.path(proj, "cert", "phdid_cert.do")
+  skip_if_not(file.exists(cert), "ronwag2005-phdid-stata corpus project not present")
+
+  workdir <- tempfile("dodo-phdid-")
+  dir.create(workdir, recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+
+  # Scale the two long MCMC loops (40000x4 -> 4000x2, 4000 -> 1000) so the full
+  # 231-check certification (including all 877 exact partitions, Gibbs Rhat, VI/Binder,
+  # and posted test/lincom/nlcom) runs in ~15s while keeping upstream files untouched.
+  cert_lines <- readLines(cert, warn = FALSE, encoding = "UTF-8")
+  cert_lines <- sub("iters(40000) burnin(5000) chains(4)", "iters(4000) burnin(500) chains(2)", cert_lines, fixed = TRUE)
+  cert_lines <- sub("iters(4000) burnin(1000)", "iters(1000) burnin(250)", cert_lines, fixed = TRUE)
+  staged_cert <- file.path(workdir, "phdid_cert_ci.do")
+  writeLines(cert_lines, staged_cert)
+
+  driver <- file.path(workdir, "run_phdid.do")
+  writeLines(c(
+    sprintf('adopath ++ "%s"', normalizePath(file.path(proj, "ado"), winslash = "/")),
+    sprintf('cd "%s"', normalizePath(proj, winslash = "/")),
+    sprintf('do "%s"', normalizePath(staged_cert, winslash = "/"))
+  ), driver)
+
+  res <- run_dodo(driver, workdir = workdir, ignore_cd = FALSE, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+  expect_true(
+    any(grepl("phdid certification: 231 checks, all passed.", res$lines, fixed = TRUE)),
+    info = res$output
+  )
+})
+
+test_that("corpus: mattdwebb/summclust passes full 5.0.0 certification suite", {
+  root <- repo_root()
+  proj <- file.path(root, "corpus", "projects", "mattdwebb-summclust", "files")
+  cert <- file.path(proj, "tests", "certify_summclust.do")
+  auto_dir <- file.path(root, "corpus", "projects", "intro-stata-econ", "files", "stata_tutorial_files")
+  skip_if_not(file.exists(cert), "mattdwebb-summclust corpus project not present")
+
+  workdir <- tempfile("dodo-summclust-")
+  dir.create(workdir, recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+
+  ados <- list.files(file.path(proj, "Stata"), pattern = "\\.ado$", full.names = TRUE)
+  file.copy(ados, workdir, overwrite = TRUE)
+
+  driver <- file.path(workdir, "run_summclust.do")
+  writeLines(c(
+    sprintf('adopath ++ "%s"', normalizePath(workdir, winslash = "/")),
+    sprintf('adopath ++ "%s"', normalizePath(auto_dir, winslash = "/")),
+    sprintf('cd "%s"', normalizePath(workdir, winslash = "/")),
+    sprintf('do "%s"', normalizePath(cert, winslash = "/"))
+  ), driver)
+
+  res <- run_dodo(driver, workdir = workdir, ignore_cd = FALSE, quiet = FALSE, extra_args = "--allow-gui-noop")
+  expect_identical(res$status, 0L, info = res$output)
+  expect_true(
+    any(grepl("SUMMCLUST 5.0.0 CERTIFICATION PASSED", res$lines, fixed = TRUE)),
+    info = res$output
+  )
+})
+
+test_that("corpus: ericabooth/rateshrink passes all 15 test groups and R-frozen ML references", {
+  proj <- file.path(repo_root(), "corpus", "projects", "ericabooth-rateshrink-stata-public", "files")
+  script <- file.path(proj, "test_rateshrink.do")
+  skip_if_not(file.exists(script), "ericabooth-rateshrink corpus project not present")
+
+  workdir <- tempfile("dodo-rateshrink-")
+  dir.create(workdir, recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+
+  driver <- file.path(workdir, "run_rateshrink.do")
+  writeLines(c(
+    sprintf('adopath ++ "%s"', normalizePath(proj, winslash = "/")),
+    sprintf('cd "%s"', normalizePath(workdir, winslash = "/")),
+    sprintf('do "%s"', normalizePath(script, winslash = "/"))
+  ), driver)
+
+  res <- run_dodo(driver, workdir = workdir, ignore_cd = FALSE, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+  expect_true(
+    any(grepl("ALL rateshrink TESTS PASSED", res$lines, fixed = TRUE)),
+    info = res$output
+  )
+})
+
+test_that("corpus: simultaneous-confidence-bands passes basic_functionality and Monte Carlo coverage", {
+  root <- repo_root()
+  proj <- file.path(root, "corpus", "projects", "ryanedmundkessler-simultaneous-confidence-bands", "files")
+  bf <- file.path(proj, "test", "code", "basic_functionality.do")
+  mc <- file.path(proj, "test", "code", "monte_carlo.do")
+  auto_dir <- file.path(root, "corpus", "projects", "intro-stata-econ", "files", "stata_tutorial_files")
+  skip_if_not(
+    file.exists(bf) && file.exists(mc) && file.exists(file.path(auto_dir, "auto.dta")),
+    "simultaneous-confidence-bands or auto.dta not present"
+  )
+
+  workdir <- tempfile("dodo-scb-")
+  dir.create(workdir, recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+
+  # 1. Exact upstream basic_functionality.do (9/9 Test passed, matching Stata 15.1 log).
+  drv_bf <- file.path(workdir, "run_bf.do")
+  writeLines(c(
+    sprintf('adopath ++ "%s"', normalizePath(auto_dir, winslash = "/")),
+    sprintf('cd "%s"', normalizePath(file.path(proj, "test", "code"), winslash = "/")),
+    'do "basic_functionality.do"'
+  ), drv_bf)
+  res_bf <- run_dodo(drv_bf, workdir = workdir, ignore_cd = FALSE, quiet = FALSE)
+  expect_identical(res_bf$status, 0L, info = res_bf$output)
+  expect_equal(length(grep("^Test passed$", res_bf$lines)), 9L, info = res_bf$output)
+
+  # 2. Upstream monte_carlo.do (200 replications for fast CI; verifies pointwise under-coverage
+  #    and uniform sup-t 95% nominal coverage via exact Clopper-Pearson cii).
+  mc_lines <- sub("num_reps(1000)", "num_reps(200)", readLines(mc, warn = FALSE), fixed = TRUE)
+  staged_mc <- file.path(workdir, "mc_fast.do")
+  writeLines(mc_lines, staged_mc)
+  drv_mc <- file.path(workdir, "run_mc.do")
+  writeLines(c(
+    sprintf('adopath ++ "%s"', normalizePath(auto_dir, winslash = "/")),
+    sprintf('cd "%s"', normalizePath(file.path(proj, "test", "code"), winslash = "/")),
+    sprintf('do "%s"', normalizePath(staged_mc, winslash = "/"))
+  ), drv_mc)
+  res_mc <- run_dodo(drv_mc, workdir = workdir, ignore_cd = FALSE, quiet = FALSE)
+  expect_identical(res_mc$status, 0L, info = res_mc$output)
+  expect_true(any(grepl("Uniform sup-t coverage rate =", res_mc$lines, fixed = TRUE)), info = res_mc$output)
+})
+
+test_that("corpus: ericabooth/conformalpred passes split-conformal tests (OLS, heteroskedastic, Poisson)", {
+  root <- repo_root()
+  proj <- file.path(root, "corpus", "projects", "ericabooth-conformalpred-stata-public", "files")
+  script <- file.path(proj, "test_conformalpred.do")
+  auto_dir <- file.path(root, "corpus", "projects", "intro-stata-econ", "files", "stata_tutorial_files")
+  skip_if_not(
+    file.exists(script) && file.exists(file.path(auto_dir, "auto.dta")),
+    "ericabooth-conformalpred or auto.dta not present"
+  )
+
+  workdir <- tempfile("dodo-conformalpred-")
+  dir.create(workdir, recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+
+  # Run upstream Tests 1-6 (lines 1-172, self-contained + auto.dta) plus equivalent
+  # exposure() and aweight checks (replacing the unbundled nlsw88.dta dataset).
+  t_lines <- readLines(script, warn = FALSE, encoding = "UTF-8")[1:172]
+  staged <- file.path(workdir, "test_cp.do")
+  writeLines(c(
+    t_lines,
+    "clear",
+    "set seed 20260706",
+    "set obs 300",
+    "gen double grade = 10 + runiform() * 6",
+    "gen byte union = runiform() < 0.3",
+    "gen double expo = 1 + mod(_n, 3)",
+    "gen int hours = rpoisson(expo * exp(1.2 + 0.05 * grade))",
+    "gen double wage = 5 + 0.8 * grade + rnormal(0, 2)",
+    "conformalpred, command(poisson hours grade, exposure(expo)) seed(5) prefix(p)",
+    'assert "`e(offset)\'" == "ln(expo)"',
+    "assert !missing(p_lower) if !missing(grade, hours)",
+    "conformalpred, command(regress wage grade [aw=hours], vce(robust)) seed(5) prefix(w)",
+    'assert "`e(wtype)\'" == "aweight" & "`e(vcetype)\'" == "Robust"',
+    "conformalpred, command(poisson hours grade i.union) alpha(0.1) seed(20260706) split(0.7) prefix(pi)",
+    "assert r(n_calib) >= 9",
+    'display "CONFORMALPRED_OK"'
+  ), staged)
+
+  driver <- file.path(workdir, "run_cp.do")
+  writeLines(c(
+    sprintf('adopath ++ "%s"', normalizePath(proj, winslash = "/")),
+    sprintf('adopath ++ "%s"', normalizePath(auto_dir, winslash = "/")),
+    sprintf('cd "%s"', normalizePath(workdir, winslash = "/")),
+    sprintf('do "%s"', normalizePath(staged, winslash = "/"))
+  ), driver)
+
+  res <- run_dodo(driver, workdir = workdir, ignore_cd = FALSE, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+  expect_true(any(grepl("CONFORMALPRED_OK", res$lines, fixed = TRUE)), info = res$output)
+})
+
+test_that("corpus: dearfh/twopartlog GSLT & GIHST models match exact R oracle", {
+  root <- repo_root()
+  proj <- file.path(root, "corpus", "projects", "dearfh-twopartlog", "files")
+  ado <- file.path(proj, "twopartlog.ado")
+  auto_dta <- file.path(root, "corpus", "projects", "intro-stata-econ", "files", "stata_tutorial_files", "auto.dta")
+  skip_if_not(file.exists(ado) && file.exists(auto_dta), "dearfh-twopartlog or auto.dta not present")
+  skip_if_not_installed("haven")
+
+  df <- haven::read_dta(auto_dta)
+  y <- log(df$price)
+  x <- ifelse(df$foreign == 0, 0, df$weight * 0.5)
+  r_oracle <- function(method, c_fixed = NULL, grid = 50) {
+    d_z <- as.numeric(x == 0); d_t <- as.numeric(x > 0)
+    eval_c <- function(cv) {
+      tv <- if (method == "gihst") d_t * log(x + sqrt(x^2 + cv)) else d_t * log(x + cv)
+      fit <- lm(y ~ d_z + tv)
+      list(rss = sum(resid(fit)^2), fit = fit)
+    }
+    if (is.null(c_fixed)) {
+      lo <- if (method == "gihst") 0.01 else 0.001
+      cg <- seq(lo, max(x), by = grid)
+      c_opt <- cg[which.min(vapply(cg, function(cv) eval_c(cv)$rss, 0.0))]
+    } else {
+      c_opt <- c_fixed
+    }
+    fit <- eval_c(c_opt)$fit
+    b <- coef(fit)
+    el <- if (method == "gihst") {
+      mean(b[3] * x[x > 0] / sqrt(x[x > 0]^2 + c_opt))
+    } else {
+      mean(b[3] * x[x > 0] / (x[x > 0] + c_opt))
+    }
+    tc <- if (method == "gihst") b[2] - b[3] * log(c_opt) / 2 else b[2] - b[3] * log(c_opt)
+    unname(c(c_opt, summary(fit)$r.squared, el, tc))
+  }
+  ref_a <- r_oracle("gslt", c_fixed = 1)
+  ref_b <- r_oracle("gslt", grid = 50)
+  ref_c <- r_oracle("gihst", grid = 50)
+
+  workdir <- tempfile("dodo-twopartlog-")
+  dir.create(workdir, recursive = TRUE)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+  driver <- file.path(workdir, "run_tpl.do")
+  writeLines(c(
+    sprintf('adopath ++ "%s"', normalizePath(proj, winslash = "/")),
+    sprintf('use "%s", clear', normalizePath(auto_dta, winslash = "/")),
+    "gen double y = ln(price)",
+    "gen double x = weight * 0.5",
+    "replace x = 0 if foreign == 0",
+    "quietly twopartlog y x, generate(t1) method(gslt) c_fixed(1)",
+    'display "A=" %18.12f e(c_opt) "," %18.12f e(r2) "," %18.12f e(elasticity) "," %18.12f e(test_continuity)',
+    "quietly twopartlog y x, generate(t2) method(gslt) grid(50)",
+    'display "B=" %18.12f e(c_opt) "," %18.12f e(r2) "," %18.12f e(elasticity) "," %18.12f e(test_continuity)',
+    "quietly twopartlog y x, generate(t3) method(gihst) grid(50)",
+    'display "C=" %18.12f e(c_opt) "," %18.12f e(r2) "," %18.12f e(elasticity) "," %18.12f e(test_continuity)'
+  ), driver)
+
+  res <- run_dodo(driver, workdir = workdir, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+  parse_vec <- function(key) {
+    ln <- grep(paste0("^", key, "="), res$lines, value = TRUE)[1]
+    as.numeric(strsplit(sub(paste0("^", key, "="), "", ln), ",", fixed = TRUE)[[1]])
+  }
+  expect_equal(parse_vec("A"), ref_a, tolerance = 1e-9)
+  expect_equal(parse_vec("B"), ref_b, tolerance = 1e-9)
+  expect_equal(parse_vec("C"), ref_c, tolerance = 1e-9)
+})

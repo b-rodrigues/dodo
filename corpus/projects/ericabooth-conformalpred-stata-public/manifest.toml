@@ -1,0 +1,77 @@
+datasets = []
+
+[project]
+id = "ericabooth-conformalpred-stata-public"
+source = "github"
+repository = "https://github.com/ericabooth/conformalpred-stata-public"
+commit = "19b157f8374c338b6f3c63d74f57e6cd5a0c36d5"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 28730
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 38
+sha256 = "cbdc3899b4318c5c36fe96f169f7951827ab14c29fc0aa5d7299f51a2bbac9cd"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 358
+sha256 = "0c5becbf275d68210f356ec4d5af4728a3420099bb901c6057f3fae271877a30"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "b2cb8f7d188c13dd2f774bd63255e4ed8050dd1f8edb00f67bbe669949e05934"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 3624
+sha256 = "4d5617a420691ced15bcc0cdb7e1e37129a2f338a5b405514ee1d06a487c520d"
+kind = "file"
+
+[[files]]
+path = "conformalpred.ado"
+size = 6558
+sha256 = "885fca31fa446a8a2a05fb27350c98dc3ace1b9a3562bc8bf9affafa8c0301bf"
+kind = "file"
+
+[[files]]
+path = "conformalpred.pkg"
+size = 690
+sha256 = "16ac8327d326d283fd513bfa6bc85956fb4543866426abbaddb0337f3560e2a4"
+kind = "file"
+
+[[files]]
+path = "conformalpred.sthlp"
+size = 9502
+sha256 = "5cd1df6ee46e97e086f70869ed993e128964b4e65f1c06f2996015a4677c247f"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 84
+sha256 = "b6225df9f2f655ec20a131a4cad035296f3ed425b17c355a99f3d05f9dbfa35e"
+kind = "file"
+
+[[files]]
+path = "test_conformalpred.do"
+size = 6806
+sha256 = "def0a779e770c563ea206ce339de769cf04fbbe7b88768109e1c03bda6049506"
+kind = "script"
+
+[[scripts]]
+path = "test_conformalpred.do"
+kind = "script"
+sha256 = "def0a779e770c563ea206ce339de769cf04fbbe7b88768109e1c03bda6049506"

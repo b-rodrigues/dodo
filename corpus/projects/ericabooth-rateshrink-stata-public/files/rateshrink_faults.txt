@@ -1,0 +1,87 @@
+* rateshrink_faults.txt: faults for tripcheck to plant in rateshrink.ado,
+* one at a time. Each is a mistake a careful reviewer could miss. Run:
+*   tripcheck code using rateshrink.ado, tests(test_rateshrink.do) ///
+*       faults(rateshrink_faults.txt)
+* Faults 1 to 5 are in the shrinkage formulas and the sample rules, 6 to 8 in
+* the options, 9 to 12 in the limits and the unit labels (Test 14), and 13 to
+* 20 in method(ml), prior(), and the stored results (Test 15).
+
+fault  sampling variance loses n
+change `pbar'*(1 - `pbar')/`denominator' if
+to     `pbar'*(1 - `pbar') if
+
+fault  reliability leaves out beta
+change `denominator'/(`denominator' + `a' + `b')
+to     `denominator'/(`denominator' + `a')
+
+fault  missing values are kept
+change markout `touse' `success' `denominator'
+to     markout `touse'
+
+fault  upper bound uses lower tail
+change `denominator' - `success' + `b', `phi')
+to     `denominator' - `success' + `b', `plo')
+
+fault  zero denominator accepted
+change `denominator' > 0 if
+to     `denominator' >= 0 if
+
+fault  Adams error term uses the grand mean
+change `praw'*(1 - `praw')/`denominator') if
+to     `priormean'*(1 - `priormean')/`denominator') if
+
+fault  pbelow uses the prior instead of the posterior
+change ibeta(`success' + `a', ///
+to     ibeta(`a', ///
+
+fault  minimum caseload rounds down
+change ceil(`priorn'*`minrel'/(1 - `minrel') - 1e-9)
+to     floor(`priorn'*`minrel'/(1 - `minrel'))
+
+fault  all-zero counts slip past the check
+change if `pbar' <= 0 {
+to     if `pbar' < 0 {
+
+fault  variance floor is absolute (rare rates)
+change local tau2min = 1e-6*`pbar'*(1 - `pbar')
+to     local tau2min = 1e-6
+
+fault  ebgamma floor depends on exposure units
+change local tau2min = 1e-6*`rbar'^2
+to     local tau2min = 1e-6
+
+fault  whole-number id in scientific notation
+change local unitlab = strtrim(strofreal(`id'[`mobs'], "%20.0f"))
+to     local unitlab = strofreal(`id'[`mobs'])
+
+fault  beta-binomial gradient leaves out digamma(alpha + beta)
+change da = sum(digamma(y :+ a) - digamma(n :+ (a + b))) +
+to     da = sum(digamma(y :+ a)) +
+
+fault  negative binomial gradient for beta leaves out alpha
+change db = N*a/b - sum((y :+ a) :/ (n :+ b))
+to     db = N*a/b - sum(y :/ (n :+ b))
+
+fault  ML floor has the wrong size
+change local a = 999999*`ml_pooled'
+to     local a = 99999*`ml_pooled'
+
+fault  ML profile search reads the wrong end of the size grid as the floor
+change if (!hasmissing(prof[K, 1]) & prof[K, 1] >= rbest[1] - tol) {
+to     if (!hasmissing(prof[1, 1]) & prof[1, 1] >= rbest[1] - tol) {
+
+fault  prior() swaps alpha and beta
+change local a = `pa'
+to     local a = `pb'
+
+fault  prior() accepts zero
+change if !(``j'' > 0 & ``j'' < .) {
+to     if !(``j'' >= 0 & ``j'' < .) {
+
+fault  r(M) under ebgamma is alpha
+change local priorn  = `b'
+to     local priorn  = `a'
+
+fault  few-units note at 10 instead of 20
+change if "`method'" != "prior" & `N' < 20 {
+to     if "`method'" != "prior" & `N' < 10 {

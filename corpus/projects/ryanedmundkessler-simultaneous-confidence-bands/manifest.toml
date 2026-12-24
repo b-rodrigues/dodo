@@ -1,0 +1,153 @@
+datasets = []
+
+[project]
+id = "ryanedmundkessler-simultaneous-confidence-bands"
+source = "github"
+repository = "https://github.com/ryanedmundkessler/simultaneous_confidence_bands"
+commit = "bd6db8dcf59a9258facc5534f58d934870562370"
+license = "MIT"
+
+[summary]
+file_count = 20
+total_bytes = 53350
+do_files = 3
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 3434
+sha256 = "8944f0b3545fc2a147bf1769e73b13622a161d28ae2d1fbdfd8c98d5f5447630"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 378
+sha256 = "51454363322710acf42f85a00a6880abddab04946446f7cf7e1b8fa817210981"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1074
+sha256 = "f19affa64b44a5082041ea47c16989ffda1d6aded4042364ed041cac004682a5"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1746
+sha256 = "06f61fadddd055717d091f858178f61cb81e3c970464b8d51dd8e27050e50f9d"
+kind = "file"
+
+[[files]]
+path = "ado/estimate_supt_critical_value.ado"
+size = 1630
+sha256 = "6f991fbd5f1d58c43bb1cadf940a7deeeea5f0fafe3fa7dd345d3c8939f4d89b"
+kind = "file"
+
+[[files]]
+path = "ado/estimate_supt_critical_value.pkg"
+size = 355
+sha256 = "aa0abe5c02e87bb579de7df6bc6df61c9d112cbca90049754dad1b0862e2a35a"
+kind = "file"
+
+[[files]]
+path = "ado/estimate_supt_critical_value.sthlp"
+size = 1598
+sha256 = "811b2193a44378b5b85cf90a9ae10749b1ec8e2b2c44b193c104a0450c6fcc32"
+kind = "file"
+
+[[files]]
+path = "ado/stata.toc"
+size = 174
+sha256 = "79e664b5f88adf373ddf1ff05f772de398d46dc3b8c706b6b07fd9e79ebede5f"
+kind = "file"
+
+[[files]]
+path = "example/code/example.do"
+size = 3518
+sha256 = "4392dd136a6caf13408bc160b62e09a972a85e73767c4282b94fa4c2379736c7"
+kind = "script"
+
+[[files]]
+path = "example/code/make_example.py"
+size = 252
+sha256 = "98b1336481936f58341a1e780666055850845c59cd260a33286ce90547560241"
+kind = "file"
+
+[[files]]
+path = "example/output/event_study_pw_un_conf_bands.pdf"
+size = 6343
+sha256 = "ec4049eed76dd67ad689286b2ca061a0c08ee821d93b633eb443c12e6fa61e53"
+kind = "file"
+
+[[files]]
+path = "example/output/example.log"
+size = 15299
+sha256 = "b3b6b2f7d8f93bb3cc3c3283315ce4acad9c1afccf71769bd767ae6ab07d76b4"
+kind = "file"
+
+[[files]]
+path = "lib/python/__init__.py"
+size = 0
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+kind = "file"
+
+[[files]]
+path = "lib/python/make_utils.py"
+size = 654
+sha256 = "eea3e58f7cde8c969c59b8626f2fc5cee59f417fac47af9a726e744c85d10422"
+kind = "file"
+
+[[files]]
+path = "make.py"
+size = 430
+sha256 = "c2dea069b332ca21bf826fa3381717a83e0331f2117cd8d21827a7f112648577"
+kind = "file"
+
+[[files]]
+path = "test/code/basic_functionality.do"
+size = 1983
+sha256 = "275da466e5b2b8746c17dfcdd05a0aef14f8451adddfef6d9929347b46803ab2"
+kind = "script"
+
+[[files]]
+path = "test/code/make_test.py"
+size = 302
+sha256 = "0e5fb5fc733fc37eb1ab6bf4acc3a201a2c392fc961efdf4decb062fd9d87c79"
+kind = "file"
+
+[[files]]
+path = "test/code/monte_carlo.do"
+size = 3071
+sha256 = "c715685a6a41ff5939d1634911ef88e0670d2506e37003533cb62395d0432617"
+kind = "script"
+
+[[files]]
+path = "test/output/basic_functionality.log"
+size = 3736
+sha256 = "8f4e89c7c2cecd2321371b713fd14dc18fa5bbb6b71c38cb159b3757a769ec15"
+kind = "file"
+
+[[files]]
+path = "test/output/monte_carlo.log"
+size = 7373
+sha256 = "03428f0e3cde3984c666376535a529785470fe3666e8b9ae77368428dbb79bb7"
+kind = "file"
+
+[[scripts]]
+path = "example/code/example.do"
+kind = "script"
+sha256 = "4392dd136a6caf13408bc160b62e09a972a85e73767c4282b94fa4c2379736c7"
+
+[[scripts]]
+path = "test/code/basic_functionality.do"
+kind = "script"
+sha256 = "275da466e5b2b8746c17dfcdd05a0aef14f8451adddfef6d9929347b46803ab2"
+
+[[scripts]]
+path = "test/code/monte_carlo.do"
+kind = "script"
+sha256 = "c715685a6a41ff5939d1634911ef88e0670d2506e37003533cb62395d0432617"

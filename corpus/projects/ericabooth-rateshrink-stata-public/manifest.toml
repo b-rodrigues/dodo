@@ -1,0 +1,100 @@
+datasets = []
+
+[project]
+id = "ericabooth-rateshrink-stata-public"
+source = "github"
+repository = "https://github.com/ericabooth/rateshrink-stata-public"
+commit = "737cae5e8fe39b3d1f04994bad510da5e4b39f04"
+license = "MIT"
+
+[summary]
+file_count = 12
+total_bytes = 144896
+do_files = 2
+dta_files = 0
+smcl_files = 0
+markup_do_files = 1
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 38
+sha256 = "cbdc3899b4318c5c36fe96f169f7951827ab14c29fc0aa5d7299f51a2bbac9cd"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 352
+sha256 = "ea6412e3db02007aaf8b30594901ce7287c2f2cf96cffa2e379786b9b4e79dc5"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "b2cb8f7d188c13dd2f774bd63255e4ed8050dd1f8edb00f67bbe669949e05934"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 14252
+sha256 = "27e2e3b74a0afcd8c7052988f9236e8bc3ffed4b3603aaff01c65d6f98ccfe0f"
+kind = "file"
+
+[[files]]
+path = "rateshrink.ado"
+size = 33938
+sha256 = "d4b7e1cf1517213893679348641394fb107a0aa429dd451e1db6b90a8fda112f"
+kind = "file"
+
+[[files]]
+path = "rateshrink.pkg"
+size = 1502
+sha256 = "d9ed7f1db2588babaedb7d6ab6638794eb6d0c032d5faf08438a2686afaed439"
+kind = "file"
+
+[[files]]
+path = "rateshrink.sthlp"
+size = 24123
+sha256 = "c68e9471ed44d22ae86f6354b261cba156016c0f09c3a6825c40ca6d90e313ae"
+kind = "file"
+
+[[files]]
+path = "rateshrink_faults.txt"
+size = 2946
+sha256 = "bef15187ff042a7e708b3e614aca3026ece8ff3d8162e0a5e261679457d01826"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 136
+sha256 = "b542e5cfbd57af7316423e06cb1edc709ec68d8db662d1e2573bc16c5bd505db"
+kind = "file"
+
+[[files]]
+path = "test_rateshrink.do"
+size = 29875
+sha256 = "a03fd1faa9c040968119c55d4b10e59258cc8721c788e3c08bdf7803ffd05399"
+kind = "script"
+
+[[files]]
+path = "verify_rateshrink.do"
+size = 30529
+sha256 = "ecd022e9f735ede89f22fd3d4e1b03eea5ea65eb5b0b6f8ff259161d601896d9"
+kind = "smcl_template"
+
+[[files]]
+path = "verify_rateshrink_reference.R"
+size = 6135
+sha256 = "07f60a0c05a3007b56ba5606001c8e570630a4771b42feec835112e14ceab0fa"
+kind = "file"
+
+[[scripts]]
+path = "test_rateshrink.do"
+kind = "script"
+sha256 = "a03fd1faa9c040968119c55d4b10e59258cc8721c788e3c08bdf7803ffd05399"
+
+[[scripts]]
+path = "verify_rateshrink.do"
+kind = "smcl_template"
+sha256 = "ecd022e9f735ede89f22fd3d4e1b03eea5ea65eb5b0b6f8ff259161d601896d9"

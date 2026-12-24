@@ -1,0 +1,32 @@
+v 3
+d rateshrink v0.3.0. Empirical-Bayes shrinkage for noisy small-denominator rates.
+d
+d Rates computed on small denominators are noisy by construction: one
+d event at a five-person site can move it to the bottom of a ranking.
+d rateshrink pulls each unit's raw rate toward the overall mean in
+d proportion to how little data supports it, producing rates stable
+d enough for dashboards, rankings, and benchmarking. Supports
+d Beta-binomial shrinkage for proportions and Poisson-gamma shrinkage
+d for event rates with exposure denominators, with optional posterior
+d intervals, a prior fit by the method of moments or by maximum
+d likelihood (method(ml)) or supplied with prior(), per-unit
+d Beta-binomial reliability via rel(), the Adams
+d (2009) reliability for comparison via adams(), the posterior
+d probability of a true rate below a benchmark via threshold() and
+d pbelow(), and the caseload for a target reliability via minrel().
+d
+d Companion methods paper: Field, Malone, Dong, Booth, and Hastings
+d (2026), "Rethinking 'signal-to-noise': a coherent beta-binomial
+d reliability formulation for assessing quality measures," Health
+d Services and Outcomes Research Methodology,
+d https://doi.org/10.1007/s10742-026-00403-x. Replication materials:
+d https://github.com/ericabooth/BetaBinomialPaperMaterials
+d
+d Requires: Stata 16.0 or newer
+d
+d Author: Eric A. Booth, Sr Researcher, Texas 2036
+d Support: eric.a.booth@gmail.com
+d
+d Distribution-Date: 20261224
+f rateshrink.ado
+f rateshrink.sthlp
