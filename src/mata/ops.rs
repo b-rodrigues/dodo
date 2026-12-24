@@ -220,6 +220,20 @@ pub fn binary(op: &BinOp, a: &Value, b: &Value) -> Result<Value, String> {
         }
         return Err(rc_err(3250, "type mismatch: operator not defined for pointers"));
     }
+    // complex arithmetic (promoting real <-> complex)
+    if matches!(a, Value::Complex(_)) || matches!(b, Value::Complex(_)) {
+        let ca = match a {
+            Value::Complex(m) => m.clone(),
+            Value::Real(m) => super::value::CMat::from_real(m),
+            _ => return Err(rc_err(3250, "type mismatch: complex/real expected")),
+        };
+        let cb = match b {
+            Value::Complex(m) => m.clone(),
+            Value::Real(m) => super::value::CMat::from_real(m),
+            _ => return Err(rc_err(3250, "type mismatch: complex/real expected")),
+        };
+        return complex_binary(op, &ca, &cb);
+    }
     // strings
     if let (Value::Str(x), Value::Str(y)) = (a, b) {
         return str_op(op, x, y);
@@ -351,6 +365,9 @@ pub fn hjoin(a: Value, b: Value) -> Result<Value, String> {
             }
             Ok(Value::Str(SMat { r: x.r, c, d }))
         }
+        (Value::Complex(x), Value::Complex(y)) => hjoin_c(x, y),
+        (Value::Complex(x), Value::Real(y)) => hjoin_c(x, super::value::CMat::from_real(&y)),
+        (Value::Real(x), Value::Complex(y)) => hjoin_c(super::value::CMat::from_real(&x), y),
         (Value::Real(x), Value::Str(y)) if x.r == 0 && x.c == 0 => Ok(Value::Str(y)),
         (Value::Str(x), Value::Real(y)) if y.r == 0 && y.c == 0 => Ok(Value::Str(x)),
         _ => Err(rc_err(3250, "type mismatch in column join")),
@@ -387,6 +404,9 @@ pub fn vjoin(a: Value, b: Value) -> Result<Value, String> {
             d.extend(y.d);
             Ok(Value::Str(SMat { r: x.r + y.r, c: x.c, d }))
         }
+        (Value::Complex(x), Value::Complex(y)) => vjoin_c(x, y),
+        (Value::Complex(x), Value::Real(y)) => vjoin_c(x, super::value::CMat::from_real(&y)),
+        (Value::Real(x), Value::Complex(y)) => vjoin_c(super::value::CMat::from_real(&x), y),
         (Value::Real(x), Value::Str(y)) if x.r == 0 && x.c == 0 => Ok(Value::Str(y)),
         (Value::Str(x), Value::Real(y)) if y.r == 0 && y.c == 0 => Ok(Value::Str(x)),
         _ => Err(rc_err(3250, "type mismatch in row join")),
@@ -446,6 +466,115 @@ pub fn index_real(m: &Mat, rows: &Idx, cols: &Idx) -> Mat {
         }
     }
     Mat { r: ri.len(), c: ci.len(), d }
+}
+
+pub fn index_complex(m: &super::value::CMat, rows: &Idx, cols: &Idx) -> super::value::CMat {
+    let ri = rows.resolve(m.r);
+    let ci = cols.resolve(m.c);
+    let mut d = Vec::with_capacity(ri.len() * ci.len());
+    for &i in &ri {
+        for &j in &ci {
+            d.push(m.d[i * m.c + j]);
+        }
+    }
+    super::value::CMat { r: ri.len(), c: ci.len(), d }
+}
+
+fn hjoin_c(x: super::value::CMat, y: super::value::CMat) -> Result<Value, String> {
+    if x.r == 0 && x.c == 0 {
+        return Ok(Value::Complex(y));
+    }
+    if y.r == 0 && y.c == 0 {
+        return Ok(Value::Complex(x));
+    }
+    if x.r != y.r {
+        return Err(conform_err((x.r, x.c), (y.r, y.c)));
+    }
+    let c = x.c + y.c;
+    let mut d = Vec::with_capacity(x.r * c);
+    for i in 0..x.r {
+        d.extend_from_slice(&x.d[i * x.c..(i + 1) * x.c]);
+        d.extend_from_slice(&y.d[i * y.c..(i + 1) * y.c]);
+    }
+    Ok(Value::Complex(super::value::CMat { r: x.r, c, d }))
+}
+
+fn vjoin_c(x: super::value::CMat, y: super::value::CMat) -> Result<Value, String> {
+    if x.r == 0 && x.c == 0 {
+        return Ok(Value::Complex(y));
+    }
+    if y.r == 0 && y.c == 0 {
+        return Ok(Value::Complex(x));
+    }
+    if x.c != y.c {
+        return Err(conform_err((x.r, x.c), (y.r, y.c)));
+    }
+    let mut d = x.d;
+    d.extend_from_slice(&y.d);
+    Ok(Value::Complex(super::value::CMat { r: x.r + y.r, c: x.c, d }))
+}
+
+fn complex_binary(op: &BinOp, a: &super::value::CMat, b: &super::value::CMat) -> Result<Value, String> {
+    type C = (f64, f64);
+    let elem = |f: fn(C, C) -> C| -> Result<Value, String> {
+        let (r, c) = bshape((a.r, a.c), (b.r, b.c))?;
+        let mut d = Vec::with_capacity(r * c);
+        for i in 0..r {
+            let ia = if a.r == 1 { 0 } else { i };
+            let ib = if b.r == 1 { 0 } else { i };
+            for j in 0..c {
+                let ja = if a.c == 1 { 0 } else { j };
+                let jb = if b.c == 1 { 0 } else { j };
+                d.push(f(a.d[ia * a.c + ja], b.d[ib * b.c + jb]));
+            }
+        }
+        Ok(Value::Complex(super::value::CMat { r, c, d }))
+    };
+    let cmul = |x: (f64, f64), y: (f64, f64)| (x.0 * y.0 - x.1 * y.1, x.0 * y.1 + x.1 * y.0);
+    let cdiv = |x: (f64, f64), y: (f64, f64)| {
+        let den = y.0 * y.0 + y.1 * y.1;
+        if den == 0.0 {
+            (MISSING, MISSING)
+        } else {
+            ((x.0 * y.0 + x.1 * y.1) / den, (x.1 * y.0 - x.0 * y.1) / den)
+        }
+    };
+    match op {
+        BinOp::Add | BinOp::CAdd => elem(|x, y| (x.0 + y.0, x.1 + y.1)),
+        BinOp::Sub | BinOp::CSub => elem(|x, y| (x.0 - y.0, x.1 - y.1)),
+        BinOp::CMul => elem(cmul),
+        BinOp::CDiv => elem(cdiv),
+        BinOp::Mul => {
+            if a.d.len() == 1 || b.d.len() == 1 {
+                elem(cmul)
+            } else if a.c != b.r {
+                Err(conform_err((a.r, a.c), (b.r, b.c)))
+            } else {
+                let mut d = vec![(0.0, 0.0); a.r * b.c];
+                for i in 0..a.r {
+                    for k in 0..a.c {
+                        let aik = a.d[i * a.c + k];
+                        for j in 0..b.c {
+                            let p = cmul(aik, b.d[k * b.c + j]);
+                            d[i * b.c + j].0 += p.0;
+                            d[i * b.c + j].1 += p.1;
+                        }
+                    }
+                }
+                Ok(Value::Complex(super::value::CMat { r: a.r, c: b.c, d }))
+            }
+        }
+        BinOp::Div => {
+            if b.d.len() == 1 {
+                elem(cdiv)
+            } else {
+                Err(rc_err(3200, "conformability error: divisor must be scalar"))
+            }
+        }
+        BinOp::Eq => Ok(Value::bool(a.r == b.r && a.c == b.c && a.d == b.d)),
+        BinOp::Ne => Ok(Value::bool(!(a.r == b.r && a.c == b.c && a.d == b.d))),
+        _ => Err(rc_err(3250, "operator not implemented for complex matrices")),
+    }
 }
 
 pub fn index_str(m: &SMat, rows: &Idx, cols: &Idx) -> SMat {

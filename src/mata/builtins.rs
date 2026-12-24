@@ -438,6 +438,80 @@ pub fn minmax_index(vec_v: &Value, k_raw: f64, is_max: bool) -> R<(Mat, Mat)> {
     Ok((Mat::col(idx), Mat { r: nr, c: 2, d: w }))
 }
 
+fn fft_radix2(buf: &mut [(f64, f64)], inverse: bool) {
+    let n = buf.len();
+    if n <= 1 {
+        return;
+    }
+    if n.is_power_of_two() {
+        // bit-reversal permutation
+        let mut j = 0usize;
+        for i in 1..n {
+            let mut bit = n >> 1;
+            while j & bit != 0 {
+                j ^= bit;
+                bit >>= 1;
+            }
+            j ^= bit;
+            if i < j {
+                buf.swap(i, j);
+            }
+        }
+        let sign = if inverse { 1.0 } else { -1.0 };
+        let mut len = 2usize;
+        while len <= n {
+            let ang = sign * 2.0 * std::f64::consts::PI / (len as f64);
+            let (wlen_s, wlen_c) = ang.sin_cos();
+            let half = len / 2;
+            let mut i = 0usize;
+            while i < n {
+                let (mut wr, mut wi) = (1.0, 0.0);
+                for k in 0..half {
+                    let u = buf[i + k];
+                    let t = buf[i + k + half];
+                    let vr = wr * t.0 - wi * t.1;
+                    let vi = wr * t.1 + wi * t.0;
+                    buf[i + k] = (u.0 + vr, u.1 + vi);
+                    buf[i + k + half] = (u.0 - vr, u.1 - vi);
+                    let nwr = wr * wlen_c - wi * wlen_s;
+                    wi = wr * wlen_s + wi * wlen_c;
+                    wr = nwr;
+                }
+                i += len;
+            }
+            len <<= 1;
+        }
+    } else {
+        let sign = if inverse { 1.0 } else { -1.0 };
+        let mut out = vec![(0.0, 0.0); n];
+        for (k, slot) in out.iter_mut().enumerate() {
+            let mut sr = 0.0;
+            let mut si = 0.0;
+            for (j, &(xr, xi)) in buf.iter().enumerate() {
+                let ang = sign * 2.0 * std::f64::consts::PI * ((j * k) as f64) / (n as f64);
+                let (s, c) = ang.sin_cos();
+                sr += xr * c - xi * s;
+                si += xr * s + xi * c;
+            }
+            *slot = (sr, si);
+        }
+        buf.copy_from_slice(&out);
+    }
+    if inverse {
+        let inv_n = 1.0 / (n as f64);
+        for z in buf.iter_mut() {
+            z.0 *= inv_n;
+            z.1 *= inv_n;
+        }
+    }
+}
+
+fn fft_cmat(m: &super::value::CMat, inverse: bool) -> super::value::CMat {
+    let mut d = m.d.clone();
+    fft_radix2(&mut d, inverse);
+    super::value::CMat { r: m.r, c: m.c, d }
+}
+
 pub fn collate_value(v: &Value, p: &Mat) -> R<Value> {
     let idx: Vec<usize> = p
         .d
@@ -739,6 +813,7 @@ impl Mata {
                 nargs(name, v, 1, 1)?;
                 let (r, c) = match &v[0] {
                     Value::Real(m) => (m.r, m.c),
+                    Value::Complex(m) => (m.r, m.c),
                     Value::Str(m) => (m.r, m.c),
                     Value::PMat(m) => (m.r, m.c),
                     _ => (1, 1),
@@ -1122,9 +1197,76 @@ impl Mata {
                 Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
             }
             // ---------------------------------------------------------- math
-            "abs" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::abs))),
+            "abs" => match &v[0] {
+                Value::Complex(m) => Ok(Value::Real(Mat {
+                    r: m.r,
+                    c: m.c,
+                    d: m.d.iter().map(|&(re, im)| re.hypot(im)).collect(),
+                })),
+                _ => Ok(Value::Real(map_real(real(name, v, 0)?, f64::abs))),
+            },
+            "exp" => match &v[0] {
+                Value::Complex(m) => Ok(Value::Complex(super::value::CMat {
+                    r: m.r,
+                    c: m.c,
+                    d: m.d.iter().map(|&(re, im)| {
+                        let e = re.exp();
+                        (e * im.cos(), e * im.sin())
+                    }).collect(),
+                })),
+                _ => Ok(Value::Real(map_real(real(name, v, 0)?, |x| fix(x.exp())))),
+            },
+            "Re" => match &v[0] {
+                Value::Complex(m) => Ok(Value::Real(Mat {
+                    r: m.r,
+                    c: m.c,
+                    d: m.d.iter().map(|&(re, _)| re).collect(),
+                })),
+                Value::Real(m) => Ok(Value::Real(m.clone())),
+                _ => Err(rc_err(3250, "Re(): numeric matrix expected")),
+            },
+            "Im" => match &v[0] {
+                Value::Complex(m) => Ok(Value::Real(Mat {
+                    r: m.r,
+                    c: m.c,
+                    d: m.d.iter().map(|&(_, im)| im).collect(),
+                })),
+                Value::Real(m) => Ok(Value::Real(Mat::filled(m.r, m.c, 0.0))),
+                _ => Err(rc_err(3250, "Im(): numeric matrix expected")),
+            },
+            "Conj" => match &v[0] {
+                Value::Complex(m) => Ok(Value::Complex(super::value::CMat {
+                    r: m.r,
+                    c: m.c,
+                    d: m.d.iter().map(|&(re, im)| (re, -im)).collect(),
+                })),
+                Value::Real(m) => Ok(Value::Real(m.clone())),
+                _ => Err(rc_err(3250, "Conj(): numeric matrix expected")),
+            },
+            "C" => {
+                nargs(name, v, 1, 2)?;
+                let re = real(name, v, 0)?;
+                if v.len() == 1 {
+                    Ok(Value::Complex(super::value::CMat::from_real(re)))
+                } else {
+                    let im = real(name, v, 1)?;
+                    if re.r != im.r || re.c != im.c {
+                        return Err(rc_err(3200, "C(): matrices not conformable"));
+                    }
+                    let d = re.d.iter().zip(im.d.iter()).map(|(&a, &b)| (a, b)).collect();
+                    Ok(Value::Complex(super::value::CMat { r: re.r, c: re.c, d }))
+                }
+            }
+            "fft" | "invfft" => {
+                nargs(name, v, 1, 1)?;
+                let cmat = match &v[0] {
+                    Value::Complex(m) => m.clone(),
+                    Value::Real(m) => super::value::CMat::from_real(m),
+                    _ => return Err(rc_err(3250, format!("{name}(): numeric vector expected"))),
+                };
+                Ok(Value::Complex(fft_cmat(&cmat, name == "invfft")))
+            }
             "sqrt" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| if x < 0.0 { MISSING } else { x.sqrt() }))),
-            "exp" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::exp))),
             "ln" | "log" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| if x <= 0.0 { MISSING } else { x.ln() }))),
             "log10" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| if x <= 0.0 { MISSING } else { x.log10() }))),
             "sign" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
@@ -1132,7 +1274,24 @@ impl Mata {
             }))),
             "floor" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::floor))),
             "ceil" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::ceil))),
-            "round" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| (x + 0.5).floor()))),
+            "round" => {
+                nargs(name, v, 1, 2)?;
+                let x = real(name, v, 0)?;
+                if v.len() == 1 {
+                    Ok(Value::Real(map_real(x, |a| (a + 0.5).floor())))
+                } else {
+                    let u = real(name, v, 1)?;
+                    Ok(Value::Real(ops::broadcast(x, u, |a, b| {
+                        if is_miss(a) || is_miss(b) {
+                            MISSING
+                        } else if b == 0.0 {
+                            a
+                        } else {
+                            ((a / b) + 0.5).floor() * b
+                        }
+                    })?))
+                }
+            }
             "int" | "trunc" => Ok(Value::Real(map_real(real(name, v, 0)?, f64::trunc))),
             "mod" => {
                 nargs(name, v, 2, 2)?;
@@ -1619,6 +1778,159 @@ impl Mata {
                     _ => return Err(rc_err(3250, "hash1(): real or string expected")),
                 }
                 Ok(Value::scalar(((h % n) + 1) as f64))
+            }
+            "vec" => {
+                nargs(name, v, 1, 1)?;
+                let m = real(name, v, 0)?;
+                // Stata vec() stacks columns top-to-bottom, left-to-right.
+                let mut d = Vec::with_capacity(m.d.len());
+                for j in 0..m.c {
+                    for i in 0..m.r {
+                        d.push(m.at(i, j));
+                    }
+                }
+                Ok(Value::Real(Mat::col(d)))
+            }
+            "rowshape" => {
+                nargs(name, v, 2, 2)?;
+                let m = real(name, v, 0)?;
+                let r = dim(name, num(name, v, 1)?)?;
+                if r == 0 || m.d.len() % r != 0 {
+                    return Err(rc_err(3200, "rowshape(): not conformable"));
+                }
+                let c = m.d.len() / r;
+                Ok(Value::Real(Mat { r, c, d: m.d.clone() }))
+            }
+            "colshape" => {
+                nargs(name, v, 2, 2)?;
+                let m = real(name, v, 0)?;
+                let c = dim(name, num(name, v, 1)?)?;
+                if c == 0 || m.d.len() % c != 0 {
+                    return Err(rc_err(3200, "colshape(): not conformable"));
+                }
+                // Stata [M-5] colshape(x, c) fills row-major into `c` columns.
+                let r = m.d.len() / c;
+                Ok(Value::Real(Mat { r, c, d: m.d.clone() }))
+            }
+            "lowertriangle" | "uppertriangle" => {
+                nargs(name, v, 1, 2)?;
+                let m = real(name, v, 0)?;
+                let diag_override = if v.len() >= 2 { Some(num(name, v, 1)?) } else { None };
+                let lower = name == "lowertriangle";
+                let mut d = vec![0.0; m.r * m.c];
+                for i in 0..m.r {
+                    for j in 0..m.c {
+                        d[i * m.c + j] = if i == j {
+                            diag_override.unwrap_or_else(|| m.at(i, j))
+                        } else if (lower && i > j) || (!lower && i < j) {
+                            m.at(i, j)
+                        } else {
+                            0.0
+                        };
+                    }
+                }
+                Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
+            }
+            "e" => {
+                nargs(name, v, 2, 2)?;
+                let i = dim(name, num(name, v, 0)?)?;
+                let n = dim(name, num(name, v, 1)?)?;
+                if i == 0 || i > n {
+                    return Err(rc_err(3300, "e(): index out of range"));
+                }
+                let mut d = vec![0.0; n];
+                d[i - 1] = 1.0;
+                Ok(Value::Real(Mat::row(d)))
+            }
+            "cholsolve" => {
+                nargs(name, v, 2, 2)?;
+                let a = real(name, v, 0)?;
+                let b = real(name, v, 1)?;
+                if a.r != a.c || a.r != b.r {
+                    return Err(rc_err(3200, "cholsolve(): not conformable"));
+                }
+                let l = cholesky_decomp(a)?;
+                if l.d.iter().any(|&x| is_miss(x)) {
+                    return Ok(Value::Real(Mat::filled(b.r, b.c, MISSING)));
+                }
+                let n = a.r;
+                let mut x = vec![0.0; n * b.c];
+                for col in 0..b.c {
+                    // Forward solve L y = b
+                    let mut y = vec![0.0; n];
+                    for i in 0..n {
+                        let mut s = b.at(i, col);
+                        for k in 0..i {
+                            s -= l.at(i, k) * y[k];
+                        }
+                        y[i] = s / l.at(i, i);
+                    }
+                    // Back solve L^T x = y
+                    for i in (0..n).rev() {
+                        let mut s = y[i];
+                        for k in (i + 1)..n {
+                            s -= l.at(k, i) * x[k * b.c + col];
+                        }
+                        x[i * b.c + col] = s / l.at(i, i);
+                    }
+                }
+                Ok(Value::Real(Mat { r: n, c: b.c, d: x }))
+            }
+            "lusolve" => {
+                nargs(name, v, 2, 2)?;
+                let a = real(name, v, 0)?;
+                let b = real(name, v, 1)?;
+                if a.r != a.c || a.r != b.r {
+                    return Err(rc_err(3200, "lusolve(): not conformable"));
+                }
+                let n = a.r;
+                let mut aug = vec![0.0; n * (n + b.c)];
+                for i in 0..n {
+                    for j in 0..n {
+                        aug[i * (n + b.c) + j] = a.at(i, j);
+                    }
+                    for j in 0..b.c {
+                        aug[i * (n + b.c) + n + j] = b.at(i, j);
+                    }
+                }
+                let w = n + b.c;
+                for k in 0..n {
+                    let mut piv = k;
+                    let mut max_v = aug[k * w + k].abs();
+                    for i in (k + 1)..n {
+                        let vv = aug[i * w + k].abs();
+                        if vv > max_v {
+                            max_v = vv;
+                            piv = i;
+                        }
+                    }
+                    if max_v == 0.0 {
+                        return Ok(Value::Real(Mat::filled(n, b.c, MISSING)));
+                    }
+                    if piv != k {
+                        for j in k..w {
+                            aug.swap(k * w + j, piv * w + j);
+                        }
+                    }
+                    let d = aug[k * w + k];
+                    for i in (k + 1)..n {
+                        let f = aug[i * w + k] / d;
+                        for j in k..w {
+                            aug[i * w + j] -= f * aug[k * w + j];
+                        }
+                    }
+                }
+                let mut x = vec![0.0; n * b.c];
+                for col in 0..b.c {
+                    for i in (0..n).rev() {
+                        let mut s = aug[i * w + n + col];
+                        for j in (i + 1)..n {
+                            s -= aug[i * w + j] * x[j * b.c + col];
+                        }
+                        x[i * b.c + col] = s / aug[i * w + i];
+                    }
+                }
+                Ok(Value::Real(Mat { r: n, c: b.c, d: x }))
             }
             "cholesky" => Ok(Value::Real(cholesky_decomp(real(name, v, 0)?)?)),
             "det" => Ok(Value::scalar(det_lu(real(name, v, 0)?)?)),

@@ -6,6 +6,7 @@ use super::value::{ext_missing, MISSING};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tok {
     Num(f64),
+    Imag(f64),
     Str(String),
     Ident(String),
     /// Operators and punctuation.
@@ -159,7 +160,13 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
             let v: f64 = text
                 .parse()
                 .map_err(|_| format!("Mata: invalid number {text}"))?;
-            push!(Tok::Num(v));
+            // Imaginary literal: `1i`, `2.5i`, `1e-3i`
+            if i < n && ch[i] == 'i' && !(i + 1 < n && (ch[i + 1].is_alphanumeric() || ch[i + 1] == '_')) {
+                i += 1;
+                push!(Tok::Imag(v));
+            } else {
+                push!(Tok::Num(v));
+            }
             continue;
         }
         // identifiers

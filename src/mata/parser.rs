@@ -52,6 +52,7 @@ pub enum Sub {
 #[derive(Debug, Clone)]
 pub enum Expr {
     Num(f64),
+    Imag(f64),
     Str(String),
     Var(String),
     Neg(Box<Expr>),
@@ -998,6 +999,7 @@ impl Parser {
         let line = self.line();
         match self.bump() {
             Tok::Num(v) => Ok(Expr::Num(v)),
+            Tok::Imag(v) => Ok(Expr::Imag(v)),
             Tok::Str(s) => Ok(Expr::Str(s)),
             Tok::Op("::") => {
                 let name = match self.bump() {

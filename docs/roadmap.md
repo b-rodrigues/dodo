@@ -227,6 +227,15 @@ after the correctness, safety, and initial language/command passes.
   `st_addobs()`/`st_macroexpand()`. Verified unmodified `class Factor`, `hash0`,
   `hash1`, string keys, multi-variable keys, `F.sort()`/`F.invsort()` (roundtrip error 0),
   and `panelsum()` in `tests/r/testthat/test-mata-corpus.R`.
+- Added complex matrices (`CMat`, `1i` literals, `C()`, `Re()`, `Im()`, `Conj()`,
+  conjugate transpose `'`, complex `abs()`/`exp()`, radix-2 Cooley–Tukey
+  `fft()`/`invfft()` with DFT fallback), reaching **90/90 `benjann/moremata` `.mata`
+  sources loading cleanly**; fixed `round(x, unit)` ignoring its 2nd argument; added
+  `vec()`, `rowshape()`, `colshape()` (row-major by columns, matching Stata),
+  `lowertriangle()`, `uppertriangle()`, `e(i, n)`, `cholsolve()`, and `lusolve()`.
+  Verified against R `stats::fft()` (`< 1e-11`) and printed Stata outputs from Kurt
+  Schmidheiny's *Coding with Mata in Stata* (`tests/r/testthat/test-mata-corpus.R`,
+  105 assertions).
 - Expanded corpus to **31 open-licensed Stata projects** (513 `.do` files,
   66 `.dta` datasets, 103 `.mata` files) verified across **64 R/`testthat` oracle suites**
   + **89 Rust tests** (81 `dodo`, 7 `stata-corpus`, 1 `corpus_manifest`).
@@ -298,8 +307,9 @@ after the correctness, safety, and initial language/command passes.
   rasterization.
 - **Control-flow completeness:** support remaining `exit` variants and
   advanced `#delimit` / program control-flow edge cases.
-- **Mata completeness:** complex matrices (`1i`, `fft()`/`invfft()`), non-symmetric
-  `eigensystem()`, `.mlib` binaries, class inheritance, general `optimize()`, and
+- **Mata completeness:** non-symmetric `eigensystem()`, `.mlib` binaries, class
+  inheritance, general `optimize()`, numerical verification of remaining `moremata`
+  functions (`mm_qr`, `mm_ebalance`, `mm_ddens`, `mm_density`, `mm_aqreg`), and
   multi-equation / `d0`/`d1`/`lf`/`gf` evaluators in `moptimize()`.
 
 ### 4. Safety and deployment

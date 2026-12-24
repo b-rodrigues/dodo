@@ -81,6 +81,33 @@ impl Mat {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct CMat {
+    pub r: usize,
+    pub c: usize,
+    /// Row-major `(re, im)` pairs.
+    pub d: Vec<(f64, f64)>,
+}
+
+impl CMat {
+    pub fn scalar(re: f64, im: f64) -> Self {
+        Self { r: 1, c: 1, d: vec![(re, im)] }
+    }
+    pub fn from_real(m: &Mat) -> Self {
+        Self { r: m.r, c: m.c, d: m.d.iter().map(|&x| (x, 0.0)).collect() }
+    }
+    pub fn t_conj(&self) -> CMat {
+        let mut out = vec![(0.0, 0.0); self.d.len()];
+        for i in 0..self.r {
+            for j in 0..self.c {
+                let (re, im) = self.d[i * self.c + j];
+                out[j * self.r + i] = (re, -im);
+            }
+        }
+        CMat { r: self.c, c: self.r, d: out }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct SMat {
     pub r: usize,
     pub c: usize,
@@ -173,6 +200,7 @@ pub fn assoc_key(v: &Value) -> Result<String, String> {
 #[derive(Clone)]
 pub enum Value {
     Real(Mat),
+    Complex(CMat),
     Str(SMat),
     /// `&name()` function pointer.
     Func(String),
@@ -192,6 +220,7 @@ impl std::fmt::Debug for Value {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Value::Real(m) => write!(f, "Real({}x{})", m.r, m.c),
+            Value::Complex(m) => write!(f, "Complex({}x{})", m.r, m.c),
             Value::Str(m) => write!(f, "Str({}x{})", m.r, m.c),
             Value::Func(n) => write!(f, "Func({n})"),
             Value::Ptr(None) => write!(f, "NULL"),
@@ -218,6 +247,7 @@ impl Value {
     pub fn type_name(&self) -> &'static str {
         match self {
             Value::Real(_) => "real",
+            Value::Complex(_) => "complex",
             Value::Str(_) => "string",
             Value::Func(_) | Value::Ptr(_) | Value::PMat(_) => "pointer",
             Value::Assoc(_) => "transmorphic",

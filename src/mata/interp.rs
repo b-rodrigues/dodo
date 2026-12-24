@@ -460,6 +460,7 @@ impl Mata {
     ) -> Result<(Idx, Idx), String> {
         let (rows, cols) = match base {
             Value::Real(m) => (m.r, m.c),
+            Value::Complex(m) => (m.r, m.c),
             Value::Str(m) => (m.r, m.c),
             Value::PMat(m) => (m.r, m.c),
             _ => return Err(rc_err(3250, "subscripts require a matrix")),
@@ -537,6 +538,7 @@ impl Mata {
     ) -> Result<(Idx, Idx), String> {
         let (rows, cols) = match base {
             Value::Real(m) => (m.r, m.c),
+            Value::Complex(m) => (m.r, m.c),
             Value::Str(m) => (m.r, m.c),
             Value::PMat(m) => (m.r, m.c),
             _ => return Err(rc_err(3250, "subscripts require a matrix")),
@@ -582,6 +584,7 @@ impl Mata {
     pub(super) fn eval(&mut self, e: &Expr, f: &mut Frame, h: &mut dyn Host) -> Result<Value, String> {
         match e {
             Expr::Num(v) => Ok(Value::scalar(*v)),
+            Expr::Imag(v) => Ok(Value::Complex(super::value::CMat::scalar(0.0, *v))),
             Expr::Str(s) => Ok(Value::string(s.clone())),
             Expr::Var(n) => {
                 if n == "this" {
@@ -591,15 +594,21 @@ impl Mata {
                 }
                 self.read_var(n, f)
             }
-            Expr::Neg(x) => {
-                let v = self.eval(x, f, h)?;
-                let m = v.mat()?;
-                Ok(Value::Real(Mat {
+            Expr::Neg(x) => match self.eval(x, f, h)? {
+                Value::Complex(m) => Ok(Value::Complex(super::value::CMat {
                     r: m.r,
                     c: m.c,
-                    d: m.d.iter().map(|&a| if super::value::is_miss(a) { MISSING } else { -a }).collect(),
-                }))
-            }
+                    d: m.d.iter().map(|&(re, im)| (-re, -im)).collect(),
+                })),
+                v => {
+                    let m = v.mat()?;
+                    Ok(Value::Real(Mat {
+                        r: m.r,
+                        c: m.c,
+                        d: m.d.iter().map(|&a| if super::value::is_miss(a) { MISSING } else { -a }).collect(),
+                    }))
+                }
+            },
             Expr::Not(x) => {
                 let v = self.eval(x, f, h)?;
                 let m = v.mat()?;
@@ -611,6 +620,7 @@ impl Mata {
             }
             Expr::Transpose(x) => match self.eval(x, f, h)? {
                 Value::Real(m) => Ok(Value::Real(m.t())),
+                Value::Complex(m) => Ok(Value::Complex(m.t_conj())),
                 Value::Str(m) => Ok(Value::Str(m.t())),
                 other => Ok(other),
             },
@@ -696,6 +706,7 @@ impl Mata {
                 let (ri, ci) = self.resolve_subs(&b, subs, f, h)?;
                 match b {
                     Value::Real(m) => Ok(Value::Real(ops::index_real(&m, &ri, &ci))),
+                    Value::Complex(m) => Ok(Value::Complex(ops::index_complex(&m, &ri, &ci))),
                     Value::Str(m) => Ok(Value::Str(ops::index_str(&m, &ri, &ci))),
                     Value::PMat(m) => Ok(ops::index_ptr(&m, &ri, &ci)),
                     _ => Err(rc_err(3250, "subscripts require a matrix")),
@@ -706,6 +717,7 @@ impl Mata {
                 let (ri, ci) = self.resolve_range(&bv, a, b, f, h)?;
                 match bv {
                     Value::Real(m) => Ok(Value::Real(ops::index_real(&m, &ri, &ci))),
+                    Value::Complex(m) => Ok(Value::Complex(ops::index_complex(&m, &ri, &ci))),
                     Value::Str(m) => Ok(Value::Str(ops::index_str(&m, &ri, &ci))),
                     Value::PMat(m) => Ok(ops::index_ptr(&m, &ri, &ci)),
                     _ => Err(rc_err(3250, "subscripts require a matrix")),
@@ -1264,6 +1276,13 @@ pub fn print_value(v: &Value) {
                     let row: Vec<String> = (0..m.c).map(|j| format!("{:>10}", fmt_num(m.at(i, j)))).collect();
                     println!("  {}", row.join(" "));
                 }
+            }
+        }
+        Value::Complex(m) => {
+            let fc = |(re, im): (f64, f64)| format!("{}{}{}i", fmt_num(re), if im < 0.0 { "-" } else { "+" }, fmt_num(im.abs()));
+            for i in 0..m.r {
+                let row: Vec<String> = (0..m.c).map(|j| fc(m.d[i * m.c + j])).collect();
+                println!("  {}", row.join("  "));
             }
         }
         Value::Func(n) => println!("  &{n}()"),

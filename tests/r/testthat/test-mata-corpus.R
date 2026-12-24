@@ -109,23 +109,74 @@ test_that("corpus: moremata-benjann core functions produce exact expected values
   expect_equal(as.numeric(line_val("MM_GINI")), 4 / 15, tolerance = 1e-10)
 })
 
-test_that("corpus: 88/90 moremata .mata files load cleanly (all non-complex sources)", {
+test_that("corpus: all 90/90 moremata .mata files load cleanly", {
   src_dir <- file.path(repo_root(), "corpus", "projects", "moremata-benjann", "files", "source")
   skip_if_not(dir.exists(src_dir), "moremata-benjann corpus project not present")
 
   files <- sort(list.files(src_dir, pattern = "\\.mata$", full.names = TRUE))
-  # mm_ddens.mata and mm_density.mata use complex literals (1i) and fft()/invfft()
-  complex_only <- c("mm_ddens.mata", "mm_density.mata")
-  non_complex <- files[!basename(files) %in% complex_only]
-  expect_equal(length(non_complex), 88L)
+  expect_equal(length(files), 90L)
 
   tf <- tempfile(fileext = ".do")
   wd <- tempfile("dodo-mm-load-")
   dir.create(wd)
   on.exit({ unlink(tf); unlink(wd, recursive = TRUE) }, add = TRUE)
-  writeLines(sprintf('run "%s"', non_complex), tf)
+  writeLines(sprintf('run "%s"', files), tf)
   res <- run_dodo(tf, workdir = wd, quiet = FALSE)
   expect_identical(res$status, 0L, info = res$output)
+})
+
+test_that("mata: complex arithmetic, Euler's identity, and fft/invfft match R", {
+  tf <- tempfile(fileext = ".do")
+  wd <- tempfile("dodo-mata-cplx-")
+  dir.create(wd)
+  on.exit({ unlink(tf); unlink(wd, recursive = TRUE) }, add = TRUE)
+
+  writeLines(c(
+    "mata:",
+    "e = exp(1i * pi())",
+    'printf("EULER=%.15f %.15f\\n", Re(e), Im(e))',
+    "z = C((1, 2), (3, -4))",
+    'printf("ABS=%.12f %.12f\\n", abs(z)[1], abs(z)[2])',
+    'printf("CONJ=%.1f %.1f\\n", Im(Conj(z))[1], Im(z\')[2])',
+    "x8 = (1 \\ 2 \\ 3 \\ 4 \\ 5 \\ 6 \\ 7 \\ 8)",
+    "f8 = fft(x8)",
+    "r8 = invfft(f8)",
+    'for (j=1;j<=rows(f8);j++) printf("FFT8_%f=%.12f %.12f\\n", j, Re(f8)[j], Im(f8)[j])',
+    'printf("IFFT8_ERR=%g\\n", max(abs(Re(r8) - x8)))',
+    "x5 = (1 \\ 0 \\ -1 \\ 2 \\ 3)",
+    "f5 = fft(x5)",
+    "r5 = invfft(f5)",
+    'for (j=1;j<=rows(f5);j++) printf("FFT5_%f=%.12f %.12f\\n", j, Re(f5)[j], Im(f5)[j])',
+    'printf("IFFT5_ERR=%g\\n", max(abs(Re(r5) - x5)))',
+    'printf("ROUND_UNIT=%.4f %.4f\\n", round(1.23456, 0.01), round(-2.5, 1))',
+    "end"
+  ), tf)
+
+  res <- run_dodo(tf, workdir = wd, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+
+  line_val <- function(key) {
+    ln <- grep(sprintf("^%s=", key), res$lines, value = TRUE)[1]
+    sub(sprintf("^%s=", key), "", ln)
+  }
+  expect_equal(as.numeric(strsplit(line_val("EULER"), " ")[[1]]), c(-1, 0), tolerance = 1e-14)
+  expect_equal(as.numeric(strsplit(line_val("ABS"), " ")[[1]]), c(sqrt(10), sqrt(20)), tolerance = 1e-11)
+  expect_equal(as.numeric(strsplit(line_val("CONJ"), " ")[[1]]), c(-3, 4), tolerance = 1e-12)
+
+  f8_r <- fft(1:8)
+  for (j in seq_along(f8_r)) {
+    pair <- as.numeric(strsplit(line_val(sprintf("FFT8_%d", j)), " ")[[1]])
+    expect_equal(pair, c(Re(f8_r[j]), Im(f8_r[j])), tolerance = 1e-11)
+  }
+  expect_lt(as.numeric(line_val("IFFT8_ERR")), 1e-12)
+
+  f5_r <- fft(c(1, 0, -1, 2, 3))
+  for (j in seq_along(f5_r)) {
+    pair <- as.numeric(strsplit(line_val(sprintf("FFT5_%d", j)), " ")[[1]])
+    expect_equal(pair, c(Re(f5_r[j]), Im(f5_r[j])), tolerance = 1e-11)
+  }
+  expect_lt(as.numeric(line_val("IFFT5_ERR")), 1e-12)
+  expect_equal(as.numeric(strsplit(line_val("ROUND_UNIT"), " ")[[1]]), c(1.23, -2))
 })
 
 test_that("mata: pointer matrices, asarray, implicit e'e, and linalg match R LAPACK", {
@@ -290,4 +341,85 @@ test_that("corpus: ftools-sergiocorreia factor() (hash0, hash1, string, multi-va
   expect_equal(line_val("MULTI"), "6 8")
   expect_equal(as.numeric(line_val("RT_ERR")), 0)
   expect_equal(line_val("PS"), "150 60 150")
+})
+
+test_that("mata: matches printed Stata outputs from Schmidheiny 'Coding with Mata in Stata'", {
+  # Ground truth: Kurt Schmidheiny (2008), https://www.schmidheiny.name/teaching/statamata.pdf
+  # Sections 4.1.2, 4.1.4, 4.4.2, 4.4.3, 4.4.5, 4.4.6, 4.6.2, 4.7.3, 4.8.
+  tf <- tempfile(fileext = ".do")
+  wd <- tempfile("dodo-schmidheiny-")
+  dir.create(wd)
+  on.exit({ unlink(tf); unlink(wd, recursive = TRUE) }, add = TRUE)
+
+  writeLines(c(
+    "mata:",
+    "A = (1, 2 \\ 3, 4)",
+    "B = (5, 6, 7 \\ 8, 9, 10)",
+    "C = (3, 4 \\ 5, 6)",
+    "D = (1, 2, 3 \\ 4, 5, 6)",
+    "E = A, B \\ C, D",
+    'printf("E=%g %g %g %g %g\\n", E[1,1], E[1,5], E[2,5], E[4,1], E[4,5])',
+    'printf("COL=%s\\n", invtokens(strofreal((3::5)\')))',
+    'printf("ROW=%s\\n", invtokens(strofreal((3..5))))',
+    "sub1 = E[|2,2 \\ 3,4|]",
+    'printf("SUB1=%g %g %g %g %g %g\\n", sub1[1,1], sub1[1,2], sub1[1,3], sub1[2,1], sub1[2,2], sub1[2,3])',
+    "sub2 = E[(1\\4), (3,5,2)]",
+    'printf("SUB2=%g %g %g %g %g %g\\n", sub2[1,1], sub2[1,2], sub2[1,3], sub2[2,1], sub2[2,2], sub2[2,3])',
+    "Bm = (5, 6, 7 \\ 8, 9, 10)",
+    "bv = vec(Bm)",
+    'printf("VEC=%s\\n", invtokens(strofreal(bv\')))',
+    "rs = rowshape(bv, 3)'",
+    "cs = colshape(bv, 2)'",
+    'printf("ROWSHAPE=%g %g %g | %g %g %g\\n", rs[1,1], rs[1,2], rs[1,3], rs[2,1], rs[2,2], rs[2,3])',
+    'printf("COLSHAPE=%g %g %g | %g %g %g\\n", cs[1,1], cs[1,2], cs[1,3], cs[2,1], cs[2,2], cs[2,3])',
+    "Am = (1,2,3 \\ 4,5,6 \\ 7,8,9)",
+    'printf("LOW=%g %g %g\\n", lowertriangle(Am)[1,2], lowertriangle(Am)[2,1], lowertriangle(Am)[3,3])',
+    'printf("UP=%g %g %g\\n", uppertriangle(Am)[2,1], uppertriangle(Am)[1,2], uppertriangle(Am)[3,3])',
+    "Xm = (2,3,1 \\ 2,2,2 \\ 1,1,3)",
+    "S1 = sort(Xm, 1)",
+    "S12 = sort(Xm, (1,2))",
+    'printf("SORT1=%g %g %g\\n", S1[1,1], S1[2,2], S1[3,2])',
+    'printf("SORT12=%g %g %g\\n", S12[1,1], S12[2,2], S12[3,2])',
+    "G = (1, 2 \\ 3, 4)",
+    "H = (1, 5 \\ 6, 4)",
+    'printf("REL=%g %g %g %g %g %g\\n", G == H, G == 1, G != 1, G < H, G <= H, (G <= H) & (5 > 0))',
+    "Ceq = G :== (1\\4)",
+    "Cand = H :>= 0 :& H :<= 4",
+    'printf("CREL=%g %g %g %g\\n", Ceq[1,1], Ceq[1,2], Ceq[2,1], Ceq[2,2])',
+    'printf("CAND=%g %g %g %g\\n", Cand[1,1], Cand[1,2], Cand[2,1], Cand[2,2])',
+    'printf("EVEC=%s\\n", invtokens(strofreal(e(2, 5))))',
+    "Mpd = (4, 2 \\ 2, 3)",
+    "rhs = (1 \\ 2)",
+    "bc = cholsolve(Mpd, rhs)",
+    "bl = lusolve(Mpd, rhs)",
+    'printf("CHOLSOLVE=%.10f %.10f\\n", bc[1], bc[2])',
+    'printf("LUSOLVE=%.10f %.10f\\n", bl[1], bl[2])',
+    "end"
+  ), tf)
+
+  res <- run_dodo(tf, workdir = wd, quiet = FALSE)
+  expect_identical(res$status, 0L, info = res$output)
+
+  line_val <- function(key) {
+    ln <- grep(sprintf("^%s=", key), res$lines, value = TRUE)[1]
+    sub(sprintf("^%s=", key), "", ln)
+  }
+  expect_equal(line_val("E"), "1 7 10 5 6")
+  expect_equal(line_val("COL"), "3 4 5")
+  expect_equal(line_val("ROW"), "3 4 5")
+  expect_equal(line_val("SUB1"), "4 8 9 4 1 2")
+  expect_equal(line_val("SUB2"), "5 7 2 4 6 6")
+  expect_equal(line_val("VEC"), "5 8 6 9 7 10")
+  expect_equal(line_val("ROWSHAPE"), "5 6 7 | 8 9 10")
+  expect_equal(line_val("COLSHAPE"), "5 6 7 | 8 9 10")
+  expect_equal(line_val("LOW"), "0 4 9")
+  expect_equal(line_val("UP"), "0 2 9")
+  expect_equal(line_val("SORT1"), "1 3 2")
+  expect_equal(line_val("SORT12"), "1 2 3")
+  expect_equal(line_val("REL"), "0 0 1 0 1 1")
+  expect_equal(line_val("CREL"), "1 0 0 1")
+  expect_equal(line_val("CAND"), "1 0 0 1")
+  expect_equal(line_val("EVEC"), "0 1 0 0 0")
+  expect_equal(as.numeric(strsplit(line_val("CHOLSOLVE"), " ")[[1]]), c(-0.125, 0.75), tolerance = 1e-9)
+  expect_equal(as.numeric(strsplit(line_val("LUSOLVE"), " ")[[1]]), c(-0.125, 0.75), tolerance = 1e-9)
 })
