@@ -346,6 +346,7 @@ impl FittedRegression {
         map.insert("df_m".to_string(), Cell::Number(self.df_m as f64));
         map.insert("rank".to_string(), Cell::Number(self.rank as f64));
         map.insert("depvar".to_string(), Cell::String(self.depvar_name.clone()));
+        map.insert("properties".to_string(), Cell::String("b V".to_string()));
 
         match self.kind {
             ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg | ModelKind::Qreg => {

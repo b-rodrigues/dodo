@@ -519,6 +519,60 @@ pub(super) fn fmt_level(level: f64) -> String {
 impl Interpreter {
     /// `_get_diopts diopts rest, options`: split display options (`level()`, `cformat()`,
     /// `noci`, ...) from the remaining options, storing both in the caller's locals.
+    /// `[P] _get_gropts`: partitions graph/twoway options into `s(graphopts)`, `s(twowayopts)`, `s(options)`.
+    pub(super) fn exec_get_gropts(&mut self, rest: &str) -> Result<(), String> {
+        let (_main, opts) = split_comma(rest.trim());
+        let mut graphopts_raw = String::new();
+        let mut get_twoway = false;
+        let mut extra_opts = Vec::new();
+        for tok in split_option_tokens(opts) {
+            if let Some(inner) = parse_paren_option(&tok, &["graphopts", "graphopt"]) {
+                graphopts_raw = inner;
+            } else if tok.eq_ignore_ascii_case("gettwoway") {
+                get_twoway = true;
+            } else if parse_paren_option(&tok, &["getallowed", "getcombine", "getby", "noby", "obsolete"]).is_some()
+                || matches!(
+                    tok.to_ascii_lowercase().as_str(),
+                    "getcombine" | "getby" | "noby" | "obsolete" | "missing" | "all"
+                )
+            {
+                // accepted
+            } else {
+                extra_opts.push(tok);
+            }
+        }
+        let mut twoway = Vec::new();
+        let mut graph = Vec::new();
+        for tok in split_option_tokens(&graphopts_raw) {
+            let name = tok.split('(').next().unwrap_or("").trim().to_ascii_lowercase();
+            let is_twoway = matches!(
+                name.as_str(),
+                "title" | "subtitle" | "note" | "caption" | "legend"
+                    | "xtitle" | "ytitle" | "xlabel" | "ylabel" | "xscale" | "yscale"
+                    | "xline" | "yline" | "xsize" | "ysize" | "name" | "saving"
+                    | "scheme" | "graphregion" | "plotregion" | "aspect" | "by"
+                    | "nodraw" | "play" | "scale"
+            );
+            if get_twoway && is_twoway {
+                twoway.push(tok);
+            } else {
+                graph.push(tok);
+            }
+        }
+        self.s_results.clear();
+        self.s_results
+            .insert("graphopts".to_string(), Cell::String(graph.join(" ")));
+        if get_twoway {
+            self.s_results
+                .insert("twowayopts".to_string(), Cell::String(twoway.join(" ")));
+        }
+        if !extra_opts.is_empty() {
+            self.s_results
+                .insert("options".to_string(), Cell::String(extra_opts.join(" ")));
+        }
+        Ok(())
+    }
+
     pub(super) fn exec_get_diopts(&mut self, rest: &str) -> Result<(), String> {
         let (main, opts) = split_comma(rest.trim());
         let names: Vec<&str> = main.split_whitespace().collect();

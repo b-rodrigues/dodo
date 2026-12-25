@@ -828,8 +828,346 @@ impl Interpreter {
                 self.locals.insert(lhs_names[1].to_string(), rhs);
                 Ok(())
             }
+            "expand" | "exp" | "expa" | "expan" => {
+                // Stata [P] _parse expand lcstub lgstub : macro [, gweight common(...)]
+                let (spec, opt_str) = split_comma(after.trim());
+                let (lhs, rhs) = spec
+                    .split_once(':')
+                    .ok_or_else(|| rc_err(198, "_parse expand requires 'lcstub lgstub : macro'"))?;
+                let lhs_names: Vec<&str> = lhs.split_whitespace().collect();
+                if lhs_names.len() < 2 {
+                    return Err(rc_err(198, "_parse expand requires two stub names"));
+                }
+                let lc = lhs_names[0];
+                let lg = lhs_names[1];
+                let src_macro = rhs.trim();
+                let raw_cmd = self.locals.get(src_macro).cloned().unwrap_or_default();
+                let _ = opt_str;
+                let (main_cmd, cmd_opts) = split_comma(&raw_cmd);
+                let (body_no_q, quals) = split_qualifiers(main_cmd.trim())?;
+                // Split equations on top-level `||`.
+                let mut eqs: Vec<String> = Vec::new();
+                let mut cur = String::new();
+                let mut pdepth = 0usize;
+                let bytes = body_no_q.as_bytes();
+                let mut i = 0usize;
+                while i < bytes.len() {
+                    let ch = bytes[i] as char;
+                    if ch == '(' {
+                        pdepth += 1;
+                    } else if ch == ')' && pdepth > 0 {
+                        pdepth -= 1;
+                    }
+                    if pdepth == 0 && i + 1 < bytes.len() && bytes[i] == b'|' && bytes[i + 1] == b'|' {
+                        let s = cur.trim().to_string();
+                        if !s.is_empty() {
+                            eqs.push(s);
+                        }
+                        cur.clear();
+                        i += 2;
+                        continue;
+                    }
+                    cur.push(ch);
+                    i += 1;
+                }
+                let tail = cur.trim().to_string();
+                if !tail.is_empty() || eqs.is_empty() {
+                    eqs.push(tail);
+                }
+                // Extract trailing `[wt=exp]` if present on the first/last equation.
+                let mut wt_str = String::new();
+                if let Some(first_eq) = eqs.first_mut() {
+                    if let (Some(lb), Some(rb)) = (first_eq.rfind('['), first_eq.rfind(']')) {
+                        if rb > lb && first_eq[lb + 1..rb].contains('=') {
+                            wt_str = first_eq[lb..=rb].trim().to_string();
+                            let before_w = first_eq[..lb].trim().to_string();
+                            let after_w = first_eq[rb + 1..].trim().to_string();
+                            *first_eq = if after_w.is_empty() {
+                                before_w
+                            } else {
+                                format!("{before_w} {after_w}")
+                            };
+                        }
+                    }
+                }
+                let n_eq = eqs.len();
+                self.locals.insert(format!("{lc}_n"), n_eq.to_string());
+                for (idx, eq) in eqs.into_iter().enumerate() {
+                    self.locals.insert(format!("{lc}_{}", idx + 1), eq);
+                }
+                self.locals.insert(format!("{lg}_op"), cmd_opts.trim().to_string());
+                self.locals.insert(
+                    format!("{lg}_if"),
+                    quals
+                        .condition
+                        .as_deref()
+                        .map(|s| format!("if {s}"))
+                        .unwrap_or_default(),
+                );
+                self.locals.insert(
+                    format!("{lg}_in"),
+                    quals
+                        .in_range
+                        .as_deref()
+                        .map(|s| format!("in {s}"))
+                        .unwrap_or_default(),
+                );
+                self.locals.insert(format!("{lg}_wt"), wt_str);
+                Ok(())
+            }
             other => Err(format!("_parse subcommand '{other}' is not implemented")),
         }
+    }
+
+    /// `[P] _prefix_explist`: parses an `exp_list` into `s(k_eexp)`, `s(k_exp)`, `s(exp#)`, `s(eexp#)`.
+    pub(super) fn exec_prefix_explist(&mut self, rest: &str) -> Result<(), String> {
+        let (main, opts) = split_comma(rest.trim());
+        let edefault = split_option_tokens(opts)
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case("edefault"));
+        let trimmed = main.trim();
+        self.s_results.clear();
+        if trimmed.is_empty() {
+            if edefault {
+                self.s_results.insert("k_eexp".to_string(), Cell::String("1".to_string()));
+                self.s_results.insert("k_exp".to_string(), Cell::String("0".to_string()));
+                self.s_results.insert("eexp1".to_string(), Cell::String("_b".to_string()));
+                self.s_results.insert("eexplist".to_string(), Cell::String("_b".to_string()));
+                self.s_results.insert("explist".to_string(), Cell::String(String::new()));
+                return Ok(());
+            }
+            return Err(rc_err(100, "exp_list required"));
+        }
+        // Extract parenthesized or whitespace-separated expressions.
+        let mut exps: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        let mut pdepth = 0usize;
+        for ch in trimmed.chars() {
+            if ch == '(' {
+                pdepth += 1;
+                cur.push(ch);
+            } else if ch == ')' && pdepth > 0 {
+                pdepth -= 1;
+                cur.push(ch);
+                if pdepth == 0 {
+                    let s = cur.trim().to_string();
+                    if !s.is_empty() {
+                        exps.push(s);
+                    }
+                    cur.clear();
+                }
+            } else if pdepth == 0 && ch.is_whitespace() {
+                let s = cur.trim().to_string();
+                if !s.is_empty() {
+                    exps.push(s);
+                }
+                cur.clear();
+            } else {
+                cur.push(ch);
+            }
+        }
+        let tail = cur.trim().to_string();
+        if !tail.is_empty() {
+            exps.push(tail);
+        }
+        let mut k_exp = 0usize;
+        let mut k_eexp = 0usize;
+        let mut explist = Vec::new();
+        let mut eexplist = Vec::new();
+        for expr in exps {
+            let unp = expr
+                .strip_prefix('(')
+                .and_then(|s| s.strip_suffix(')'))
+                .map(str::trim)
+                .unwrap_or(expr.as_str());
+            if unp == "_b" || unp == "_se" {
+                k_eexp += 1;
+                self.s_results
+                    .insert(format!("eexp{k_eexp}"), Cell::String(unp.to_string()));
+                eexplist.push(unp.to_string());
+            } else {
+                k_exp += 1;
+                self.s_results
+                    .insert(format!("exp{k_exp}"), Cell::String(unp.to_string()));
+                explist.push(format!("({unp})"));
+            }
+        }
+        self.s_results
+            .insert("k_eexp".to_string(), Cell::String(k_eexp.to_string()));
+        self.s_results
+            .insert("k_exp".to_string(), Cell::String(k_exp.to_string()));
+        self.s_results
+            .insert("explist".to_string(), Cell::String(explist.join(" ")));
+        self.s_results
+            .insert("eexplist".to_string(), Cell::String(eexplist.join(" ")));
+        Ok(())
+    }
+
+    /// `[P] _prefix_expand`: expands `eexp(_b)` and explicit expressions against `e(b)` into `s()`.
+    pub(super) fn exec_prefix_expand(&mut self, rest: &str) -> Result<(), String> {
+        let (main, opts) = split_comma(rest.trim());
+        let (_matname, exprs_raw) = split_word(main.trim());
+        let mut eexp_raw = String::new();
+        for tok in split_option_tokens(opts) {
+            if let Some(inner) = parse_paren_option(&tok, &["eexp"]) {
+                eexp_raw = inner;
+            }
+        }
+        self.s_results.clear();
+        let mut k_eexp = 0usize;
+        let mut k_exp = 0usize;
+        let mut ecolna = Vec::new();
+        let mut ecoleq = Vec::new();
+        if !eexp_raw.trim().is_empty() {
+            if let Some(eb) = resolve_matrix(
+                "e(b)",
+                &self.matrices,
+                &self.r_matrices,
+                &self.e_matrices,
+                self.last_regression.as_ref(),
+            ) {
+                for (j, cname) in eb.col_names.iter().enumerate() {
+                    let eq = eb.col_eqs.get(j).map(String::as_str).filter(|s| !s.is_empty()).unwrap_or("_");
+                    k_eexp += 1;
+                    let b_ref = if eq == "_" {
+                        format!("_b[{cname}]")
+                    } else {
+                        format!("_b[{eq}:{cname}]")
+                    };
+                    self.s_results
+                        .insert(format!("exp{k_eexp}"), Cell::String(b_ref));
+                    ecolna.push(cname.clone());
+                    ecoleq.push(eq.to_string());
+                }
+            }
+        }
+        // Append any explicit parenthesized expressions.
+        let mut cur = String::new();
+        let mut pdepth = 0usize;
+        for ch in exprs_raw.trim().chars() {
+            if ch == '(' {
+                pdepth += 1;
+                cur.push(ch);
+            } else if ch == ')' && pdepth > 0 {
+                pdepth -= 1;
+                cur.push(ch);
+                if pdepth == 0 {
+                    let s = cur.trim();
+                    let unp = s.strip_prefix('(').and_then(|x| x.strip_suffix(')')).unwrap_or(s).trim();
+                    if !unp.is_empty() {
+                        k_exp += 1;
+                        let idx = k_eexp + k_exp;
+                        self.s_results.insert(format!("exp{idx}"), Cell::String(unp.to_string()));
+                    }
+                    cur.clear();
+                }
+            } else if pdepth == 0 && ch.is_whitespace() {
+                cur.clear();
+            } else {
+                cur.push(ch);
+            }
+        }
+        self.s_results
+            .insert("k_eexp".to_string(), Cell::String(k_eexp.to_string()));
+        self.s_results
+            .insert("k_exp".to_string(), Cell::String(k_exp.to_string()));
+        if !ecolna.is_empty() {
+            self.s_results
+                .insert("ecolna".to_string(), Cell::String(ecolna.join(" ")));
+            self.s_results
+                .insert("ecoleq".to_string(), Cell::String(ecoleq.join(" ")));
+        }
+        Ok(())
+    }
+
+    /// `[P] _prefix_clear`: clears stored `e()`, `r()`, and/or `s()` results.
+    pub(super) fn exec_prefix_clear(&mut self, rest: &str) -> Result<(), String> {
+        let (_main, opts) = split_comma(rest.trim());
+        let toks = split_option_tokens(opts);
+        let clear_all = toks.is_empty();
+        let clear_e = clear_all || toks.iter().any(|t| t.eq_ignore_ascii_case("e") || t.eq_ignore_ascii_case("eclass"));
+        let clear_r = clear_all || toks.iter().any(|t| t.eq_ignore_ascii_case("r") || t.eq_ignore_ascii_case("rclass"));
+        let clear_s = clear_all || toks.iter().any(|t| t.eq_ignore_ascii_case("s") || t.eq_ignore_ascii_case("sclass"));
+        if clear_e {
+            self.last_regression = None;
+            self.e_results.clear();
+            self.e_matrices.clear();
+            self.b_coefs = None;
+            self.se_coefs = None;
+        }
+        if clear_r {
+            self.r_results.clear();
+            self.r_matrices.clear();
+        }
+        if clear_s {
+            self.s_results.clear();
+        }
+        Ok(())
+    }
+
+    /// `[P] _prefix_command`: parses `<caller> [, prefix_opts] : <cmd> [args] [if] [in] [wt] [, opts]`
+    /// into `s()` results (`cmdname`, `anything`, `if`, `in`, `wtype`, `wexp`, `options`, `level`, `eform`, `efopt`).
+    pub(super) fn exec_prefix_command(&mut self, rest: &str) -> Result<(), String> {
+        let (before, after) = rest
+            .split_once(':')
+            .ok_or_else(|| rc_err(198, "_prefix_command requires ':'"))?;
+        let (_caller, prefix_opts) = split_comma(before.trim());
+        let mut level: Option<String> = None;
+        for opt in split_option_tokens(prefix_opts) {
+            if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level = Some(inner.trim().to_string());
+            }
+        }
+        let (main_cmd, cmd_opts) = split_comma(after.trim());
+        let (body_no_q, quals) = split_qualifiers(main_cmd.trim())?;
+        let (cmdname, cmd_args) = split_word(body_no_q.trim());
+        let mut eform = String::new();
+        for opt in split_option_tokens(cmd_opts) {
+            let low = opt.to_ascii_lowercase();
+            if matches!(low.as_str(), "or" | "hr" | "shr" | "irr" | "rrr" | "eform") {
+                eform = low;
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level = Some(inner.trim().to_string());
+            }
+        }
+        self.s_results.clear();
+        self.s_results
+            .insert("cmdname".to_string(), Cell::String(cmdname.to_string()));
+        self.s_results
+            .insert("anything".to_string(), Cell::String(cmd_args.trim().to_string()));
+        self.s_results
+            .insert("command".to_string(), Cell::String(after.trim().to_string()));
+        self.s_results.insert(
+            "if".to_string(),
+            Cell::String(
+                quals
+                    .condition
+                    .as_deref()
+                    .map(|s| format!("if {s}"))
+                    .unwrap_or_default(),
+            ),
+        );
+        self.s_results.insert(
+            "in".to_string(),
+            Cell::String(
+                quals
+                    .in_range
+                    .as_deref()
+                    .map(|s| format!("in {s}"))
+                    .unwrap_or_default(),
+            ),
+        );
+        self.s_results
+            .insert("options".to_string(), Cell::String(cmd_opts.trim().to_string()));
+        if !eform.is_empty() {
+            self.s_results
+                .insert("eform".to_string(), Cell::String(eform.clone()));
+            self.s_results.insert("efopt".to_string(), Cell::String(eform));
+        }
+        if let Some(lv) = level {
+            self.s_results.insert("level".to_string(), Cell::String(lv));
+        }
+        Ok(())
     }
 
     pub(super) fn exec_c_local(&mut self, rest: &str) -> Result<(), String> {
@@ -3485,15 +3823,31 @@ impl Interpreter {
         self.staged_e_matrices = saved_staged_em;
         self.staged_sreturn = saved_staged_s;
 
-        if exec_res.is_ok() {
-            if prog.rclass {
+        if prog.rclass {
+            if exec_res.is_ok() {
                 if let Some(map) = finished_r {
                     self.r_results = map;
                 }
                 if let Some(map) = finished_rm {
                     self.r_matrices = map;
                 }
+            } else {
+                // In Stata, `r()` items already stored via `return local/scalar`
+                // before an error exit (e.g., `cap metan` checking `r(metan_version)`)
+                // remain available to the caller.
+                if let Some(map) = finished_r {
+                    if !map.is_empty() {
+                        self.r_results.extend(map);
+                    }
+                }
+                if let Some(map) = finished_rm {
+                    if !map.is_empty() {
+                        self.r_matrices.extend(map);
+                    }
+                }
             }
+        }
+        if exec_res.is_ok() {
             if prog.eclass {
                 if let Some(map) = finished_e {
                     if !map.is_empty() {

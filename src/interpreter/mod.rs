@@ -1907,6 +1907,26 @@ impl Interpreter {
                 self.exec_get_diopts(rest)?;
                 Ok(Flow::Normal)
             }
+            "_get_gropts" => {
+                self.exec_get_gropts(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_prefix_command" => {
+                self.exec_prefix_command(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_prefix_clear" => {
+                self.exec_prefix_clear(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_prefix_explist" => {
+                self.exec_prefix_explist(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_prefix_expand" => {
+                self.exec_prefix_expand(rest)?;
+                Ok(Flow::Normal)
+            }
             "_get_eformopts" => {
                 self.exec_get_eformopts(rest)?;
                 Ok(Flow::Normal)

@@ -5885,6 +5885,36 @@ impl Interpreter {
                 }
                 Ok(())
             }
+            "copy" | "cop" => {
+                let (main, options) = split_comma(rest);
+                let names = split_names(main.trim());
+                if names.len() != 2 {
+                    return Err(rc_err(198, "label copy requires two label names"));
+                }
+                let replace = split_option_tokens(options)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("replace"));
+                let ds = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let src = ds
+                    .value_labels
+                    .iter()
+                    .find(|vl| vl.name() == names[0])
+                    .cloned()
+                    .ok_or_else(|| rc_err(111, format!("value label {} not found", names[0])))?;
+                if ds.value_labels.iter().any(|vl| vl.name() == names[1]) && !replace {
+                    return Err(rc_err(110, format!("value label {} already defined", names[1])));
+                }
+                let entries: Vec<(i32, String)> = src
+                    .entries()
+                    .iter()
+                    .map(|e| (e.value(), e.label().to_string()))
+                    .collect();
+                ds.define_value_label(&names[1], &entries, replace);
+                Ok(())
+            }
             other => Err(format!("label subcommand '{other}' is not implemented")),
         }
     }
