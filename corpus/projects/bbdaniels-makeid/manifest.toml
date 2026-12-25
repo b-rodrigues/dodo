@@ -1,0 +1,49 @@
+datasets = []
+scripts = []
+
+[project]
+id = "bbdaniels-makeid"
+source = "github"
+repository = "https://github.com/bbdaniels/makeid"
+commit = "fa808ec1fbdd01b8f48f33a2992ed2509e032484"
+license = "MIT"
+
+[summary]
+file_count = 5
+total_bytes = 4781
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 316
+sha256 = "c2f4f9c923f3bcd32cb10c4bb39a0946cdadf2367549de1cc8f840cde90d49c6"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1073
+sha256 = "7e703c693d40aa4fb9b38383d0796a7e93e4d61054a576d81634ff7c20d900df"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 177
+sha256 = "670043f3d285f962bf498b87ee37b9ce4bfdb07f468c1aa57e3ff1b428a48011"
+kind = "file"
+
+[[files]]
+path = "makeid.ado"
+size = 1306
+sha256 = "fa683eca707068f75fa736c1681a4253cb4f37aa49d516c00148dbaba761faca"
+kind = "file"
+
+[[files]]
+path = "makeid.sthlp"
+size = 1909
+sha256 = "c9977b65dbc6257f30c846087ab1eff8c92dacb277146a2d2f73941c4b09788d"
+kind = "file"

@@ -1,0 +1,211 @@
+datasets = []
+scripts = []
+
+[project]
+id = "cid-harvard-ecomplexity"
+source = "github"
+repository = "https://github.com/cid-harvard/ecomplexity"
+commit = "8229f7a875da98f3b0a74e5f5e6b01d4f8fbf9ac"
+license = "MIT"
+
+[summary]
+file_count = 32
+total_bytes = 97588
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 4
+sha256 = "d9bd32ef626538f731fb852b8312e7f70afc140b9871c599562c612f064e8959"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 331
+sha256 = "46011e5055637de44de2fb26ea278326180fe508c479f676d468a6ac47466e90"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1125
+sha256 = "705b5fec48313007ca6710ebcac4e3ddcd3ef48a06bf79cd3f3e9fa81ce153f8"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 597
+sha256 = "fd5d0ece42e87ec89cad57c81904feb232bae2abed962933f677269102c03219"
+kind = "file"
+
+[[files]]
+path = "calculate_coherence.ado"
+size = 1574
+sha256 = "0fd1f0dab7179499ee2a507fcb9f74c681fd6c1fba95682459a0b44edb7afad6"
+kind = "file"
+
+[[files]]
+path = "calculate_country_density.ado"
+size = 2429
+sha256 = "cb68ee0fe2268fd7035a4a09317242c97309b6c922c069b9b0e0af16a2ec7fa9"
+kind = "file"
+
+[[files]]
+path = "calculate_density.ado"
+size = 4637
+sha256 = "c5ece8fa3d100d1316e4f95b8b2a0051da362596d966580d2504f855ee98acce"
+kind = "file"
+
+[[files]]
+path = "calculate_mcp.ado"
+size = 4698
+sha256 = "7dbf91dc77f3d349f86c3c053005a168cb4ddd73b5ed79dabc30ed32c023c7dd"
+kind = "file"
+
+[[files]]
+path = "calculate_proximity.ado"
+size = 2659
+sha256 = "c8e501a866b42d0cec2cb2c685d574652563b02e25bada42e810682262c12996"
+kind = "file"
+
+[[files]]
+path = "calculate_scale_mcp.ado"
+size = 5927
+sha256 = "2fe37a841bc3f4979e431fc299ec4a621247b362a1a3a6b19f82b74dea5c5a74"
+kind = "file"
+
+[[files]]
+path = "coicog.ado"
+size = 563
+sha256 = "7d55a852e2c1f2ffedb9e856693a61825896f410bab48f828fa4a7e97b01ce55"
+kind = "file"
+
+[[files]]
+path = "complexity_rca.ado"
+size = 223
+sha256 = "fdaf77f9d0e93827e4129bbd919e660728527b0d10c8db0c886f73c34f18208b"
+kind = "file"
+
+[[files]]
+path = "complexity_rpop.ado"
+size = 181
+sha256 = "f07df92307d12893119ee15c89b2eeee9430c711e7c3db352328799f5a1cc5e6"
+kind = "file"
+
+[[files]]
+path = "ecipci.ado"
+size = 649
+sha256 = "cad713a9ade49c873e51433ebbb04cbc1d195aac589851234294d52a31b11331"
+kind = "file"
+
+[[files]]
+path = "ecomplexity.ado"
+size = 12164
+sha256 = "373c6ade1c7b066edbe98b2ddac6a07d31325d373fe414790c3e03887e6f0a1f"
+kind = "file"
+
+[[files]]
+path = "ecomplexity.pkg"
+size = 427
+sha256 = "aa334eff38b411cbf3d98c837d403e5364ab32268ff1d62cde3ca1f14be5db4a"
+kind = "file"
+
+[[files]]
+path = "ecomplexity.sthlp"
+size = 8318
+sha256 = "f685557f1bade8806900330c395b378346ad04725061e31f02c00d7cf3698b12"
+kind = "file"
+
+[[files]]
+path = "ecomplexity_ex.ado"
+size = 8235
+sha256 = "09e61a001ea31013efbd7bc764f30f829fb20a2128bbbc07ae29116f8693c76d"
+kind = "file"
+
+[[files]]
+path = "ecomplexity_ex.pkg"
+size = 439
+sha256 = "5584fd8b2424a9778ba6a58301a62cc1b1b57e3fb3ad921fa96f2166f7ca2bbd"
+kind = "file"
+
+[[files]]
+path = "ecomplexity_no_normalization.ado"
+size = 12139
+sha256 = "ec015eb258c4da2e0982dc887220994ae6bceb8401f1e4adfb9b4fe7edc86369"
+kind = "file"
+
+[[files]]
+path = "edensity.ado"
+size = 6432
+sha256 = "a23d87117f997e38a5e22a30f077e140f19a6e71c2d9f7126179b35170f32692"
+kind = "file"
+
+[[files]]
+path = "genproximity.ado"
+size = 7231
+sha256 = "dfcb690a3ea11746315d93a4dd6eb142cbed58f3aa3c9f6b3801dff1d5f5f817"
+kind = "file"
+
+[[files]]
+path = "genproximity.pkg"
+size = 424
+sha256 = "c4cc779304930fad5de8e75b9764a2754d8027c8c181f521b7122474e43b1ec1"
+kind = "file"
+
+[[files]]
+path = "genproximity.sthlp"
+size = 5442
+sha256 = "d1177951a04de922df3f21629b8741234530cbcd040b307c42b7f3453182f41a"
+kind = "file"
+
+[[files]]
+path = "load_export_mata.ado"
+size = 878
+sha256 = "ea13175a903aae689f7bcade19a76cce086f0dade4f1a1991f951c3acf7c5036"
+kind = "file"
+
+[[files]]
+path = "load_population_mata.ado"
+size = 465
+sha256 = "09cc2ba365b00b4e384129425d6684a7023692b26c27d57da6964299b7cc7585"
+kind = "file"
+
+[[files]]
+path = "pdensity.ado"
+size = 6056
+sha256 = "e547fe01784b16e6c6422435a3eca617e17d8f762dfde1d8fd8329637ff58f3c"
+kind = "file"
+
+[[files]]
+path = "pietronero.ado"
+size = 869
+sha256 = "7ae3edc36569415321a0ec5ce04dcac48f8bec18487bba282bf65835caca1afc"
+kind = "file"
+
+[[files]]
+path = "proxcontbootstrap.ado"
+size = 515
+sha256 = "12daa2b3f356316f5b4c3b63d63a5f988473291e1d7b4a995b75ece556260f97"
+kind = "file"
+
+[[files]]
+path = "proxcontinous.ado"
+size = 436
+sha256 = "da95c9bf254a800802d6582196f03db5437906846bc8a7244c9bfe2b22d00d55"
+kind = "file"
+
+[[files]]
+path = "proxdiscrete.ado"
+size = 1356
+sha256 = "4ed2feebcd1717c587d59fc1fc3e0bd8eafe82f6b739c9f66f9687c93755bbe0"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 165
+sha256 = "28c64aed5c239b717b96c02a69eae93273c4aa12ff564e088d12327e853a7033"
+kind = "file"

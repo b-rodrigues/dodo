@@ -1,0 +1,3 @@
+v 3.5.1
+d Christian Ganser, LMU Munich
+p h_index simulation of collaborating scientists

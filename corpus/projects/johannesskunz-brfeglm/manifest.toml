@@ -1,0 +1,91 @@
+datasets = []
+scripts = []
+
+[project]
+id = "johannesskunz-brfeglm"
+source = "github"
+repository = "https://github.com/JohannesSKunz/brfeglm"
+commit = "0a5bd3a2a6e29d0c978c792df2813186a315375d"
+license = "MIT"
+
+[summary]
+file_count = 12
+total_bytes = 47725
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = ".Rhistory"
+size = 0
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+kind = "file"
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 11
+sha256 = "ac244209df6370a954b10db85f1630454dd22ca7e616f351cad19d49e8aa6ce1"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 326
+sha256 = "12a035ae284ca92e41f84f6b2dd2d6e920862b524d57f49454f6698ceba0fe8a"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1124
+sha256 = "e6570ce76c8a8ee96255e969fe5b6cd5f8c9e55bea99806158794d77e4fed6a1"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 4751
+sha256 = "2fd2fbaeeae9d894f672ea40578d5534f13f54f372e93e77337618de2bbb1107"
+kind = "file"
+
+[[files]]
+path = "brfeglm.pkg"
+size = 243
+sha256 = "4c1a654b1ad80b5d7a01c493a41739a9028f65abbb62159390d763046e9f3daf"
+kind = "file"
+
+[[files]]
+path = "src/brfeglm.ado"
+size = 17362
+sha256 = "5cddfad3d10729cc318657c10dadd9e54cfe74b47d0457cfa0cb00a342b688e2"
+kind = "file"
+
+[[files]]
+path = "src/brfeglm.sthlp"
+size = 10503
+sha256 = "e7e94aad093845100a1412290001ead89a3220b7f608e3f5798d16816aef9f95"
+kind = "file"
+
+[[files]]
+path = "src/brfeglm_p.ado"
+size = 8603
+sha256 = "b604bd83ed57512f8ff603ff84397b3963c7faa333e486ca2ad22e896587cb23"
+kind = "file"
+
+[[files]]
+path = "src/brfeglm_postestimation.sthlp"
+size = 4591
+sha256 = "fef2d84fab8493e8be5ee99a846036014ba310d167ed447aa408abde982bea74"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 145
+sha256 = "dd73f191c8fe0a7e32bb0514a1301e92d53fb825c5dad27af5801a82d2db51d8"
+kind = "file"

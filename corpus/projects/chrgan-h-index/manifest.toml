@@ -1,0 +1,61 @@
+datasets = []
+scripts = []
+
+[project]
+id = "chrgan-h-index"
+source = "github"
+repository = "https://github.com/chrgan/h_index"
+commit = "2c214a490cc539cbe098704c32db3131b737fd3c"
+license = "MIT"
+
+[summary]
+file_count = 7
+total_bytes = 42331
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 312
+sha256 = "771375baf355e254212e97513c719d9dd8e32d7537fca3563e7e4ef26ac9799e"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1073
+sha256 = "abc1f600b5dcd5f5a002ba9af9680e1b0109dcf239fb51e8873ff1a868c0109e"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 527
+sha256 = "6563a5098dcae39b1a658dde0896160c0dc5f0217f8a7d3c80e7bd904b2b6428"
+kind = "file"
+
+[[files]]
+path = "h_index.ado"
+size = 21965
+sha256 = "55aa3713b7852224859e134acff26ff34e2c0883ef1152774ae7dc21f382a74f"
+kind = "file"
+
+[[files]]
+path = "h_index.pkg"
+size = 146
+sha256 = "c87430b39b57d5e28f38e489e129aec6bdec3df8a64c3b12ddca694e0c053948"
+kind = "file"
+
+[[files]]
+path = "h_index.sthlp"
+size = 18219
+sha256 = "4bb6dae35a4b0cf8866a07a20aaa052608fc14267a9c43c86d9c4ab7f1992202"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 89
+sha256 = "90bcac2bb815f26197a90cc999e37f52525bb0bf378d028e42b8013365d8b6c0"
+kind = "file"

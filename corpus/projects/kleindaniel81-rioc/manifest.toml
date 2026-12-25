@@ -1,0 +1,73 @@
+datasets = []
+scripts = []
+
+[project]
+id = "kleindaniel81-rioc"
+source = "github"
+repository = "https://github.com/kleindaniel81/rioc"
+commit = "eb58cd340e8f35b0dcb11bd85fa4d5390fdd55cb"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 32053
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 320
+sha256 = "917b92c37f09fb9a44ec52d1002dda7e010ea70fdfb50c28a131a92512edda53"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1069
+sha256 = "a400a4447f94d2939da2b17409848559bf72eb46a2babecb6af414979f36b07b"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 194
+sha256 = "24e4e1d146e5da623dee0bb24ba5aa2cbd7604ee767387ea6d552c1a6be07c1a"
+kind = "file"
+
+[[files]]
+path = "rioc.ado"
+size = 17192
+sha256 = "5b64ef3615edb4b12b929852466d138363b9b1cf1f813398d506bce3f2f23f0c"
+kind = "file"
+
+[[files]]
+path = "rioc.pkg"
+size = 453
+sha256 = "ba61ab4c969d7b31319648981b4b9f8ab1e80619f238ba9c2c08e4b064e80965"
+kind = "file"
+
+[[files]]
+path = "rioc.sthlp"
+size = 11288
+sha256 = "fcd381eb3e53809bd11f9fcb3148be6dcfb6056fd87c9a124f118cbcb9dc01cf"
+kind = "file"
+
+[[files]]
+path = "rioci.ado"
+size = 1455
+sha256 = "827e6b7af170e8f0488a9b03fab7384427625ee4f37b8371489d5d9b5c2bd36b"
+kind = "file"
+
+[[files]]
+path = "rioci.sthlp"
+size = 7
+sha256 = "0550cef4308cb7e2fd7ad52481f53e1ef435059e745a382813cf9ea476a794d8"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 75
+sha256 = "e04285d37af4c654d3a337a33a22aa96820e7fe67204689c8ea42b9d1359b63b"
+kind = "file"

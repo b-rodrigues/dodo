@@ -1,0 +1,49 @@
+datasets = []
+scripts = []
+
+[project]
+id = "bbdaniels-sumstats"
+source = "github"
+repository = "https://github.com/bbdaniels/sumstats"
+commit = "a1665d8953fff2e85fd962e6d236d232878fc523"
+license = "MIT"
+
+[summary]
+file_count = 5
+total_bytes = 6458
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 320
+sha256 = "868d7600f3b94851dfe0edebf1d75c5f01b0b314166ba68f49a6d08179b1e417"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1073
+sha256 = "7e703c693d40aa4fb9b38383d0796a7e93e4d61054a576d81634ff7c20d900df"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 205
+sha256 = "9c15a50950e5e97007b35bdbde4752022751016f3ac9f593d5844a5c536eeac8"
+kind = "file"
+
+[[files]]
+path = "sumstats.ado"
+size = 3132
+sha256 = "8728e58900ac3f711348b7f9d7e5401782a249bb34d3d4d11c6fb482574d96a2"
+kind = "file"
+
+[[files]]
+path = "sumstats.sthlp"
+size = 1728
+sha256 = "3b819a2a25157802d2f61b760e778cf9d7a6ac8d3d96d33819a072846b53da62"
+kind = "file"

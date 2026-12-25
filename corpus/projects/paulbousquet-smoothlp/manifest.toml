@@ -1,0 +1,55 @@
+datasets = []
+scripts = []
+
+[project]
+id = "paulbousquet-smoothlp"
+source = "github"
+repository = "https://github.com/paulbousquet/SmoothLP"
+commit = "3da1a2bf03adab5e832c1be5f58419fb6dd6b9d9"
+license = "MIT"
+
+[summary]
+file_count = 6
+total_bytes = 62796
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 326
+sha256 = "ff275bb5c984d5fd731a2aa410445984f628cd8aa775adc88f3950abad2a2902"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "78e3e50f9a93ecf460f5cd17a5cfdb5b6daf0473450298dcbc9b92ceb2fb34d0"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 12505
+sha256 = "33d8f3f6bf148dfb6bd46f27af6fb75ff21a2658d64fe534e801ec4965404731"
+kind = "file"
+
+[[files]]
+path = "archive/ogslp_irf.ado"
+size = 10706
+sha256 = "a314d035ad45ee1e08126ffa5bcc55ff8b64effdf1ffb1c5bf84c181e28ac162"
+kind = "file"
+
+[[files]]
+path = "data.csv"
+size = 6050
+sha256 = "cf684b5498b8b78559a705d68b8e23ef8215b705d56a304404f19305d5011a4b"
+kind = "file"
+
+[[files]]
+path = "slp_irf.ado"
+size = 32139
+sha256 = "87c72bcf7cefdbc24b1456833708759bf87c9365a1c634d1936003140d6ada91"
+kind = "file"

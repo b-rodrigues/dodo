@@ -1,0 +1,49 @@
+datasets = []
+scripts = []
+
+[project]
+id = "bbdaniels-crossfold"
+source = "github"
+repository = "https://github.com/bbdaniels/crossfold"
+commit = "3e4be1342aafed77ea9cd3ee1a33d6dbed16ff8f"
+license = "MIT"
+
+[summary]
+file_count = 5
+total_bytes = 8222
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 322
+sha256 = "2b9a10c75e599424381040a262b758b9dfd37e4b1a58f313438c340edd8926b3"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1073
+sha256 = "7e703c693d40aa4fb9b38383d0796a7e93e4d61054a576d81634ff7c20d900df"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 191
+sha256 = "86588f3e29ef7af4509ce68fff0abeeac8f78cca1a6e902dc2f8adc2cdabb29e"
+kind = "file"
+
+[[files]]
+path = "crossfold.ado"
+size = 2509
+sha256 = "99283b7ca2232fe5ef7e87e50b2e943fee2f3b1d129dcbda7bfe1ea7bca1c6d0"
+kind = "file"
+
+[[files]]
+path = "crossfold.sthlp"
+size = 4127
+sha256 = "d09a8d8d056cd57b3578b9507b713921922b9114f79179f17570b86d732a3be3"
+kind = "file"

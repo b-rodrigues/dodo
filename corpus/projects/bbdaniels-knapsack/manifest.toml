@@ -1,0 +1,49 @@
+datasets = []
+scripts = []
+
+[project]
+id = "bbdaniels-knapsack"
+source = "github"
+repository = "https://github.com/bbdaniels/knapsack"
+commit = "e4fdc6161d4056094fdb96129897328ff1de09a1"
+license = "MIT"
+
+[summary]
+file_count = 5
+total_bytes = 4596
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 320
+sha256 = "38d758cab4c185b4bc1e690cb6b0de3bf480a47376f80b8f556894588721c8a7"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1073
+sha256 = "7e703c693d40aa4fb9b38383d0796a7e93e4d61054a576d81634ff7c20d900df"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 209
+sha256 = "e7ba811f4521f5cd4e13225724c825bc22c6215233400e1af4f4daff38577872"
+kind = "file"
+
+[[files]]
+path = "knapsack.ado"
+size = 1816
+sha256 = "788aff49c316b1dd6328465118b8bc130ef52d74b4014779a58d31fe7b83c0da"
+kind = "file"
+
+[[files]]
+path = "knapsack.sthlp"
+size = 1178
+sha256 = "80248b78d7f06608688429caaf91e6161d0176dc6ceb0aa786300ee7485aaedc"
+kind = "file"
