@@ -1809,14 +1809,14 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "save" => {
-                let st = self
-                    .putexcel_state
-                    .take()
-                    .ok_or_else(|| rc_err(198, "putexcel file not set"))?;
-                save_xlsx_sheets(&st.path, &st.sheets)?;
-                if !quiet {
-                    println!("file {} saved", st.path.display());
+            "save" | "close" => {
+                if let Some(st) = self.putexcel_state.take() {
+                    save_xlsx_sheets(&st.path, &st.sheets)?;
+                    if !quiet {
+                        println!("file {} saved", st.path.display());
+                    }
+                } else if first_tok.eq_ignore_ascii_case("save") {
+                    return Err(rc_err(198, "putexcel file not set"));
                 }
                 Ok(())
             }
@@ -1890,6 +1890,29 @@ impl Interpreter {
                     let (cell_r, cell_c) = parse_excel_cell_ref(&lhs)
                         .ok_or_else(|| rc_err(198, format!("invalid Excel cell reference: {lhs}")))?;
                     let rhs_t = rhs.trim();
+                    if let Some(mat_inner) = parse_paren_option(rhs_t, &["matrix", "mat"]) {
+                        let mat_name = strip_quotes(mat_inner.trim());
+                        let mat = resolve_matrix(
+                            mat_name,
+                            &self.matrices,
+                            &self.r_matrices,
+                            &self.e_matrices,
+                            self.last_regression.as_ref(),
+                        )
+                        .ok_or_else(|| rc_err(111, format!("matrix '{mat_name}' not found")))?;
+                        for mr in 0..mat.rows {
+                            for mc in 0..mat.cols {
+                                let v = mat.data[mr * mat.cols + mc];
+                                let ev = if v.is_finite() {
+                                    ExcelVal::Num(v)
+                                } else {
+                                    ExcelVal::Str(String::new())
+                                };
+                                parsed_cells.push((cell_r + mr as u32, cell_c + mc as u16, ev));
+                            }
+                        }
+                        continue;
+                    }
                     let cell_val = if (rhs_t.starts_with("`\"") && rhs_t.ends_with("\"'"))
                         || (rhs_t.starts_with('"') && rhs_t.ends_with('"'))
                     {

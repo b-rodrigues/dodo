@@ -144,6 +144,36 @@ pub(super) fn parse_statements(
             statements.push(Stmt::MataBlock(mata_lines));
             continue;
         }
+        // Inline `m { ... }` or `mata { ... }` compound Mata block inside Stata programs.
+        if line == "m {"
+            || line == "m{"
+            || line.eq_ignore_ascii_case("mata {")
+            || line.eq_ignore_ascii_case("mata{")
+        {
+            *index += 1;
+            let mut mata_lines = Vec::new();
+            let mut bdepth: i32 = 1;
+            while *index < lines.len() && bdepth > 0 {
+                let current = lines[*index].trim();
+                *index += 1;
+                if current.is_empty() {
+                    continue;
+                }
+                let d = brace_delta_mata(current);
+                bdepth += d;
+                if bdepth <= 0 {
+                    // Strip the closing `}` of the `m { ... }` wrapper if anything precedes it
+                    let before_close = current.rsplit_once('}').map(|(l, _)| l.trim()).unwrap_or("");
+                    if !before_close.is_empty() {
+                        mata_lines.push(before_close.to_string());
+                    }
+                    break;
+                }
+                mata_lines.push(current.to_string());
+            }
+            statements.push(Stmt::MataBlock(mata_lines));
+            continue;
+        }
         // Colon-less `mata <func_header> { ... }` (used inside Stata loops, terminated by `}` instead of `end`).
         if let Some(header) = line
             .get(..5)

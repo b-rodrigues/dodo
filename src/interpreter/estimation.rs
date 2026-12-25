@@ -146,7 +146,7 @@ impl Interpreter {
         opts.accept_value(&["level", "l"]);
         opts.finish()?;
         let absvar = absorb_var.ok_or_else(|| "areg requires absorb(varname)".to_string())?;
-        let (main_no_weight, _weight_clause) = split_weight_clause(main)?;
+        let (main_no_weight, weight_clause) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_weight)?;
         let tokens = split_names(&varlist_str);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
@@ -158,9 +158,28 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let mask = self.selected_mask(dataset, &qualifiers)?;
-            fit_areg(dataset, depvar, rhs_tokens, &absvar, &mask, vce)?
+            let weights = match &weight_clause {
+                Some((wk, wvar)) => Some(WeightSpec {
+                    kind: *wk,
+                    col: dataset.column_index(wvar)?,
+                }),
+                None => None,
+            };
+            fit_areg(dataset, depvar, rhs_tokens, &absvar, &mask, vce, weights)?
         };
         self.e_results = fitted.to_e_results();
+        if let Some((wk, wvar)) = weight_clause {
+            let wt_str = match wk {
+                WeightKind::AWeight => "aweight",
+                WeightKind::FWeight => "fweight",
+                WeightKind::PWeight => "pweight",
+                WeightKind::IWeight => "iweight",
+            };
+            self.e_results
+                .insert("wtype".to_string(), Cell::String(wt_str.to_string()));
+            self.e_results
+                .insert("wexp".to_string(), Cell::String(format!("= {wvar}")));
+        }
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));

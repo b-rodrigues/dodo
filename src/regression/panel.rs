@@ -13,7 +13,7 @@ pub fn fit_xtreg_fe(
         VceMode::Robust => VceMode::Cluster(panel_var.to_string()),
         other => other,
     };
-    fit_areg_inner(dataset, depvar, rhs_tokens, panel_var, mask, eff_vce, true)
+    fit_areg_inner(dataset, depvar, rhs_tokens, panel_var, mask, eff_vce, true, None)
 }
 
 /// Random-effects GLS panel regression (`xtreg ..., re`) following Stata's default

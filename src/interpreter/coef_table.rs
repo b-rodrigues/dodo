@@ -269,6 +269,7 @@ impl Interpreter {
                 || opt.eq_ignore_ascii_case("findomitted")
                 || opt.eq_ignore_ascii_case("buildfvinfo")
                 || opt.eq_ignore_ascii_case("noclear")
+                || opt.eq_ignore_ascii_case("addcons")
             {
                 // accepted: property bookkeeping
             } else {

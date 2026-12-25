@@ -3349,4 +3349,93 @@ assert w12_out[1] == 42 & w12_out[6] == 42
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave13_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_wave13_parity_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let xlsx_file = dir.join("w13.xlsx");
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(&format!(
+            r#"
+clear
+set obs 12
+gen x = _n
+gen g = (_n > 6)
+gen y = mod(_n, 2)
+gen z = 2 * x + 5 * g
+
+* 1. xtile n() alias, 2-way tabulate matcell/matrow/matcol + chi2 r(p), scalar-context var[1]
+xtile q4 = x, n(4)
+assert q4[1] == 1 & q4[12] == 4
+tabulate g y, matcell(C) matrow(R) matcol(K) chi2
+assert C[1,1] == 3 & C[1,2] == 3 & C[2,1] == 3 & C[2,2] == 3
+assert R[1,1] == 0 & R[2,1] == 1 & K[1,1] == 0 & K[1,2] == 1
+assert abs(r(chi2)) < 1e-10 & abs(r(p) - 1) < 1e-10
+local first_x = x
+assert `first_x' == 1
+
+* 2. predict xbd & d on areg, tabstat with empty [], putexcel close, ereturn post addcons, collapse wildcard
+areg z x, absorb(g)
+predict double zhat, xbd
+predict double fe_hat, d
+assert abs(zhat[1] - z[1]) < 1e-8 & abs(zhat[12] - z[12]) < 1e-8
+assert abs((fe_hat[12] - fe_hat[1]) - 5) < 1e-8
+tabstat x [] if g == 1, stats(mean) save
+assert abs(r(StatTotal)[1,1] - 9.5) < 1e-10
+putexcel set "{}", replace
+putexcel A1 = "ok"
+putexcel close
+program define _w13_ep, eclass
+    matrix b0 = (1, 2)
+    matrix colnames b0 = x _cons
+    ereturn post b0, addcons
+end
+_w13_ep
+assert _b[x] == 1
+
+* 3. Inline `m {{ ... }}` Mata block, open-ended range subscript `1...`, general `eigensystem()`, `rpoisson()`, vector `st_varname()`
+m {{
+    A = (4, 1 \ 2, 3)
+    eigensystem(A, V=., L=.)
+    // Eigenvalues of [[4,1],[2,3]] are 5 and 2
+    assert(abs(L[1,1] - 5) < 1e-10 & abs(L[1,2] - 2) < 1e-10)
+    // Verify A * V[,1] == 5 * V[,1] and A * V[,2] == 2 * V[,2]
+    assert(max(abs(A * V[.,1] - 5 * V[.,1])) < 1e-10)
+    assert(max(abs(A * V[.,2] - 2 * V[.,2])) < 1e-10)
+    M = (1, 2, 3 \ 4, 5, 6 \ 7, 8, 9)
+    sub = M[2..., 2..3]
+    assert(rows(sub) == 2 & cols(sub) == 2 & sub[1,1] == 5 & sub[2,2] == 9)
+    rp = rpoisson(20, 1, 5)
+    assert(rows(rp) == 20 & min(rp) >= 0)
+    vn = st_varname((1..3))
+    assert(cols(vn) == 3 & vn[1,1] == "x" & vn[1,2] == "g")
+}}
+
+* 4. collapse with wildcard `h_*` + st_addvar on empty workspace after `clear`
+gen h_0 = _n
+gen h_1 = _n * 2
+collapse h_*, by(g)
+assert _N == 2 & abs(h_0[1] - 3.5) < 1e-10 & abs(h_1[2] - 19) < 1e-10
+clear
+mata:
+    st_addvar("double", ("a", "b"))
+    st_addobs(3)
+    st_store(., ("a", "b"), (1, 2 \ 3, 4 \ 5, 6))
+end
+assert _N == 3 & a[3] == 5 & b[3] == 6
+"#,
+            xlsx_file.display()
+        ))
+        .unwrap();
+
+    assert!(xlsx_file.exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
 

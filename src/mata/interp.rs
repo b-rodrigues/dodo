@@ -887,6 +887,14 @@ impl Mata {
             let ext = *extents.get(k).ok_or_else(|| rc_err(3200, "too many subscripts"))?;
             match s {
                 Sub::All => idxs.push(Idx::All),
+                Sub::E(Expr::Bin(op @ (BinOp::RangeRow | BinOp::RangeCol), a, b)) => {
+                    let av = self.eval(a, f, h)?.num()?;
+                    let bv = self.eval(b, f, h)?.num()?;
+                    let start = if super::value::is_miss(av) { 1.0 } else { av };
+                    let end = if super::value::is_miss(bv) { ext as f64 } else { bv };
+                    let v = Value::Real(ops::range(start, end, matches!(op, BinOp::RangeCol))?);
+                    idxs.push(ops::make_idx(&v, ext)?);
+                }
                 Sub::E(e) => {
                     let v = self.eval(e, f, h)?;
                     idxs.push(ops::make_idx(&v, ext)?);
@@ -1505,15 +1513,19 @@ impl Mata {
                 }
                 return Ok(Value::Void);
             }
-            "symeigensystem" => {
+            "symeigensystem" | "eigensystem" => {
                 if args.len() < 3 {
-                    return Err(rc_err(3001, "symeigensystem() requires 3 arguments"));
+                    return Err(rc_err(3001, format!("{name}() requires 3 arguments")));
                 }
                 let a_v = match &args[0] {
                     Sub::E(e) => self.eval(e, f, h)?,
-                    Sub::All => return Err(rc_err(3001, "symeigensystem(): invalid matrix")),
+                    Sub::All => return Err(rc_err(3001, format!("{name}(): invalid matrix"))),
                 };
-                let (vecs, vals) = super::builtins::symeigen_decomp(a_v.mat()?)?;
+                let (vecs, vals) = if name == "symeigensystem" {
+                    super::builtins::symeigen_decomp(a_v.mat()?)?
+                } else {
+                    super::builtins::eigen_decomp(a_v.mat()?)?
+                };
                 if let Sub::E(xe) = &args[1] {
                     if let Some(t) = Self::lvalue_of(xe) {
                         let t = t.clone();

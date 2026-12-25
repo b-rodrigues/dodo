@@ -723,6 +723,7 @@ pub fn fit_didregress(
         mask,
         VceMode::Cluster(group_var.to_string()),
         false,
+        None,
     )?;
     Ok((fitted, ctrl_groups.len(), trt_groups.len()))
 }

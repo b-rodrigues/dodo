@@ -546,7 +546,18 @@ impl<'a> crate::mata::Host for MataHost<'a> {
     }
     fn add_var(&mut self, ty: &str, name: &str) -> Result<usize, String> {
         let vt = storage_type_from_name(Some(ty))?;
-        let ds = self.interp.dataset.as_mut().ok_or("no data in memory")?;
+        let ds = self.interp.dataset.get_or_insert_with(|| Dataset {
+            release: Release::V118,
+            byte_order: ByteOrder::LittleEndian,
+            dataset_label: String::new(),
+            timestamp: None,
+            variables: Vec::new(),
+            rows: Vec::new(),
+            value_labels: Vec::new(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
+        });
         let fill = if matches!(vt, VariableType::FixedString(_)) { Cell::String(String::new()) } else { Cell::Missing };
         let n = ds.row_count();
         ds.add_variable(name.to_string(), vt, vec![fill; n])?;

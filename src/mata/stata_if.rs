@@ -328,8 +328,19 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             Ok(Value::bool(h.frame_exists(fname.trim())))
         }
         "st_varname" => {
-            let k = v[0].num()? as usize;
-            Ok(Value::string(h.var_name(k).unwrap_or_default()))
+            let m = v[0].mat()?;
+            let d: Vec<String> = m
+                .d
+                .iter()
+                .map(|&x| {
+                    if is_miss(x) || x < 1.0 {
+                        String::new()
+                    } else {
+                        h.var_name(x.trunc() as usize).unwrap_or_default()
+                    }
+                })
+                .collect();
+            Ok(Value::Str(SMat { r: m.r, c: m.c, d }))
         }
         "st_varindex" | "_st_varindex" => {
             if let Value::Str(s) = &v[0] {

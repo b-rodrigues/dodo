@@ -367,6 +367,346 @@ pub fn symeigen_decomp(a: &Mat) -> R<(Mat, Mat)> {
     Ok((Mat { r: n, c: n, d: vecs }, Mat::row(evals)))
 }
 
+/// General square-matrix eigendecomposition (`[M-5] eigensystem()`), sorted descending by `|lambda|`.
+/// Uses Householder reduction to upper Hessenberg form followed by Francis double-shift QR iteration
+/// to real Schur form and back-substitution for eigenvectors.
+pub fn eigen_decomp(a: &Mat) -> R<(Mat, Mat)> {
+    if a.r != a.c {
+        return Err(rc_err(3205, "eigensystem(): square matrix required"));
+    }
+    let n = a.r;
+    if n == 0 {
+        return Ok((Mat::empty(), Mat::row(vec![])));
+    }
+    if a.d.iter().any(|&x| is_miss(x)) {
+        return Ok((Mat::filled(n, n, MISSING), Mat::filled(1, n, MISSING)));
+    }
+    if n == 1 {
+        return Ok((Mat::scalar(1.0), Mat::scalar(a.d[0])));
+    }
+    let scale = a.d.iter().map(|x| x.abs()).fold(0.0f64, f64::max).max(1.0);
+    let mut sym = true;
+    'sym_chk: for i in 0..n {
+        for j in (i + 1)..n {
+            if (a.at(i, j) - a.at(j, i)).abs() > 1e-12 * scale {
+                sym = false;
+                break 'sym_chk;
+            }
+        }
+    }
+    if sym {
+        let (vecs, vals) = symeigen_decomp(a)?;
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|&i, &j| {
+            vals.d[j]
+                .abs()
+                .total_cmp(&vals.d[i].abs())
+                .then_with(|| vals.d[j].total_cmp(&vals.d[i]))
+        });
+        let evals: Vec<f64> = order.iter().map(|&j| vals.d[j]).collect();
+        let mut evecs = vec![0.0; n * n];
+        for (col, &j) in order.iter().enumerate() {
+            for i in 0..n {
+                evecs[i * n + col] = vecs.at(i, j);
+            }
+        }
+        return Ok((Mat { r: n, c: n, d: evecs }, Mat::row(evals)));
+    }
+
+    // 1. Householder reduction to upper Hessenberg form: H = Q^T A Q
+    let mut h = a.d.clone();
+    let mut q = vec![0.0; n * n];
+    for i in 0..n {
+        q[i * n + i] = 1.0;
+    }
+    for k in 0..n.saturating_sub(2) {
+        let mut norm_sq = 0.0;
+        for i in (k + 1)..n {
+            norm_sq += h[i * n + k] * h[i * n + k];
+        }
+        let norm = norm_sq.sqrt();
+        if norm <= 1e-15 * scale {
+            continue;
+        }
+        let alpha = if h[(k + 1) * n + k] >= 0.0 { -norm } else { norm };
+        let r_len = n - (k + 1);
+        let mut u = vec![0.0; r_len];
+        u[0] = h[(k + 1) * n + k] - alpha;
+        for i in 1..r_len {
+            u[i] = h[(k + 1 + i) * n + k];
+        }
+        let u_norm_sq: f64 = u.iter().map(|x| x * x).sum();
+        if u_norm_sq <= 1e-30 {
+            continue;
+        }
+        let beta = 2.0 / u_norm_sq;
+        for j in k..n {
+            let mut dot = 0.0;
+            for i in 0..r_len {
+                dot += u[i] * h[(k + 1 + i) * n + j];
+            }
+            let f = beta * dot;
+            for i in 0..r_len {
+                h[(k + 1 + i) * n + j] -= f * u[i];
+            }
+        }
+        for i in 0..n {
+            let mut dot = 0.0;
+            for j in 0..r_len {
+                dot += h[i * n + (k + 1 + j)] * u[j];
+            }
+            let f = beta * dot;
+            for j in 0..r_len {
+                h[i * n + (k + 1 + j)] -= f * u[j];
+            }
+        }
+        for i in 0..n {
+            let mut dot = 0.0;
+            for j in 0..r_len {
+                dot += q[i * n + (k + 1 + j)] * u[j];
+            }
+            let f = beta * dot;
+            for j in 0..r_len {
+                q[i * n + (k + 1 + j)] -= f * u[j];
+            }
+        }
+        for i in (k + 2)..n {
+            h[i * n + k] = 0.0;
+        }
+    }
+
+    // 2. Francis double-shift QR iteration to upper quasi-triangular real Schur form
+    let eps = 1e-14;
+    let mut hi = n - 1;
+    let mut iter_count = 0usize;
+    let mut total_iters = 0usize;
+    let max_total = 60 * n + 200;
+    while hi > 0 && total_iters < max_total {
+        total_iters += 1;
+        let mut l = hi;
+        while l > 0 {
+            let s = h[(l - 1) * n + (l - 1)].abs() + h[l * n + l].abs();
+            let thresh = eps * if s > 0.0 { s } else { scale };
+            if h[l * n + (l - 1)].abs() <= thresh {
+                h[l * n + (l - 1)] = 0.0;
+                break;
+            }
+            l -= 1;
+        }
+        if l == hi {
+            hi = hi.saturating_sub(1);
+            iter_count = 0;
+            continue;
+        }
+        if l + 1 == hi {
+            let a11 = h[l * n + l];
+            let a12 = h[l * n + hi];
+            let a21 = h[hi * n + l];
+            let a22 = h[hi * n + hi];
+            let tr = a11 + a22;
+            let det = a11 * a22 - a12 * a21;
+            let disc = tr * tr - 4.0 * det;
+            if disc >= 0.0 {
+                let sd = disc.sqrt();
+                let lam = if tr >= 0.0 { 0.5 * (tr + sd) } else { 0.5 * (tr - sd) };
+                let x = a11 - lam;
+                let y = a21;
+                let r = x.hypot(y);
+                if r > 0.0 {
+                    let c = x / r;
+                    let s = y / r;
+                    for j in l..n {
+                        let t1 = h[l * n + j];
+                        let t2 = h[hi * n + j];
+                        h[l * n + j] = c * t1 + s * t2;
+                        h[hi * n + j] = -s * t1 + c * t2;
+                    }
+                    for i in 0..=hi {
+                        let t1 = h[i * n + l];
+                        let t2 = h[i * n + hi];
+                        h[i * n + l] = c * t1 + s * t2;
+                        h[i * n + hi] = -s * t1 + c * t2;
+                    }
+                    for i in 0..n {
+                        let t1 = q[i * n + l];
+                        let t2 = q[i * n + hi];
+                        q[i * n + l] = c * t1 + s * t2;
+                        q[i * n + hi] = -s * t1 + c * t2;
+                    }
+                    h[hi * n + l] = 0.0;
+                }
+            }
+            if hi <= 1 {
+                break;
+            }
+            hi -= 2;
+            iter_count = 0;
+            continue;
+        }
+        iter_count += 1;
+        let (s, t) = if iter_count.is_multiple_of(10) {
+            let ex = h[hi * n + (hi - 1)].abs() + h[(hi - 1) * n + (hi - 2)].abs();
+            (1.5 * ex, ex * ex)
+        } else {
+            let a11 = h[(hi - 1) * n + (hi - 1)];
+            let a12 = h[(hi - 1) * n + hi];
+            let a21 = h[hi * n + (hi - 1)];
+            let a22 = h[hi * n + hi];
+            (a11 + a22, a11 * a22 - a12 * a21)
+        };
+        let h00 = h[l * n + l];
+        let h01 = h[l * n + (l + 1)];
+        let h10 = h[(l + 1) * n + l];
+        let h11 = h[(l + 1) * n + (l + 1)];
+        let h21 = h[(l + 2) * n + (l + 1)];
+        let mut x = h00 * h00 + h01 * h10 - s * h00 + t;
+        let mut y = h10 * (h00 + h11 - s);
+        let mut z = h10 * h21;
+        for k in l..hi {
+            let last = k + 2 > hi;
+            let len = if last { 2 } else { 3 };
+            let mut v = if last { vec![x, y] } else { vec![x, y, z] };
+            let vnorm: f64 = v.iter().map(|e| e * e).sum::<f64>().sqrt();
+            if vnorm > 0.0 {
+                let sign = if v[0] >= 0.0 { 1.0 } else { -1.0 };
+                v[0] += sign * vnorm;
+                let v2: f64 = v.iter().map(|e| e * e).sum();
+                if v2 > 0.0 {
+                    let beta = 2.0 / v2;
+                    let col_start = k.saturating_sub(1).max(l);
+                    for j in col_start..n {
+                        let mut dot = 0.0;
+                        for r in 0..len {
+                            dot += v[r] * h[(k + r) * n + j];
+                        }
+                        let f = beta * dot;
+                        for r in 0..len {
+                            h[(k + r) * n + j] -= f * v[r];
+                        }
+                    }
+                    let row_end = (k + len).min(hi);
+                    for i in 0..=row_end {
+                        let mut dot = 0.0;
+                        for r in 0..len {
+                            dot += h[i * n + (k + r)] * v[r];
+                        }
+                        let f = beta * dot;
+                        for r in 0..len {
+                            h[i * n + (k + r)] -= f * v[r];
+                        }
+                    }
+                    for i in 0..n {
+                        let mut dot = 0.0;
+                        for r in 0..len {
+                            dot += q[i * n + (k + r)] * v[r];
+                        }
+                        let f = beta * dot;
+                        for r in 0..len {
+                            q[i * n + (k + r)] -= f * v[r];
+                        }
+                    }
+                }
+            }
+            if k + 1 < hi {
+                x = h[(k + 1) * n + k];
+                y = h[(k + 2) * n + k];
+                z = if k + 3 <= hi { h[(k + 3) * n + k] } else { 0.0 };
+            }
+        }
+    }
+
+    // 3. Extract eigenvalues and eigenvectors from real Schur form T = h, Q = q
+    let mut eigs: Vec<(f64, f64, Vec<f64>)> = Vec::with_capacity(n);
+    let mut p = 0usize;
+    while p < n {
+        if p + 1 < n && h[(p + 1) * n + p].abs() > 1e-12 * scale {
+            let a11 = h[p * n + p];
+            let a12 = h[p * n + (p + 1)];
+            let a21 = h[(p + 1) * n + p];
+            let a22 = h[(p + 1) * n + (p + 1)];
+            let re = 0.5 * (a11 + a22);
+            let disc = ((a11 - a22) * (a11 - a22) + 4.0 * a12 * a21).min(0.0);
+            let im = 0.5 * (-disc).sqrt();
+            let mut v1 = vec![0.0; n];
+            let mut v2 = vec![0.0; n];
+            for i in 0..n {
+                v1[i] = q[i * n + p];
+                v2[i] = q[i * n + (p + 1)];
+            }
+            eigs.push((re, im, v1));
+            eigs.push((re, -im, v2));
+            p += 2;
+        } else {
+            let lam = h[p * n + p];
+            let mut y = vec![0.0; n];
+            y[p] = 1.0;
+            let mut i = p;
+            while i > 0 {
+                i -= 1;
+                if i > 0 && h[i * n + (i - 1)].abs() > 1e-12 * scale {
+                    let mut r1 = 0.0;
+                    let mut r2 = 0.0;
+                    for j in (i + 1)..=p {
+                        r1 += h[(i - 1) * n + j] * y[j];
+                        r2 += h[i * n + j] * y[j];
+                    }
+                    let m11 = h[(i - 1) * n + (i - 1)] - lam;
+                    let m12 = h[(i - 1) * n + i];
+                    let m21 = h[i * n + (i - 1)];
+                    let m22 = h[i * n + i] - lam;
+                    let det = m11 * m22 - m12 * m21;
+                    if det.abs() > 1e-30 {
+                        y[i - 1] = (-m22 * r1 + m12 * r2) / det;
+                        y[i] = (m21 * r1 - m11 * r2) / det;
+                    }
+                    i -= 1;
+                } else {
+                    let mut rhs = 0.0;
+                    for j in (i + 1)..=p {
+                        rhs += h[i * n + j] * y[j];
+                    }
+                    let diag = h[i * n + i] - lam;
+                    if diag.abs() > 1e-15 * scale {
+                        y[i] = -rhs / diag;
+                    } else {
+                        y[i] = 0.0;
+                    }
+                }
+            }
+            let mut ev = vec![0.0; n];
+            for r in 0..n {
+                let mut sum = 0.0;
+                for c in 0..=p {
+                    sum += q[r * n + c] * y[c];
+                }
+                ev[r] = sum;
+            }
+            let norm: f64 = ev.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if norm > 0.0 {
+                for x in &mut ev {
+                    *x /= norm;
+                }
+            }
+            eigs.push((lam, 0.0, ev));
+            p += 1;
+        }
+    }
+
+    eigs.sort_by(|a, b| {
+        let ma = a.0.hypot(a.1);
+        let mb = b.0.hypot(b.1);
+        mb.total_cmp(&ma).then_with(|| b.0.total_cmp(&a.0))
+    });
+    let evals: Vec<f64> = eigs.iter().map(|e| e.0).collect();
+    let mut evecs = vec![0.0; n * n];
+    for (col, e) in eigs.iter().enumerate() {
+        for i in 0..n {
+            evecs[i * n + col] = e.2[i];
+        }
+    }
+    Ok((Mat { r: n, c: n, d: evecs }, Mat::row(evals)))
+}
+
 /// Thin SVD via symmetric eigendecomposition: `A = U * diag(s) * Vt`, `s` descending colvector.
 fn complete_orthonormal_cols(mut cols: Vec<Vec<f64>>, dim: usize) -> Vec<Vec<f64>> {
     // Re-orthogonalize existing valid columns and extend to a full orthonormal basis of R^dim.
@@ -2464,6 +2804,58 @@ impl Mata {
                     d.push(s);
                 }
                 Ok(Value::Real(Mat { r, c, d }))
+            }
+            "rpoisson" => {
+                nargs(name, v, 3, 3)?;
+                let r = dim(name, num(name, v, 0)?)?;
+                let c = dim(name, num(name, v, 1)?)?;
+                let m = real(name, v, 2)?;
+                let mut d = Vec::with_capacity(r * c);
+                for k in 0..r * c {
+                    let lam = if m.d.len() == 1 { m.d[0] } else { m.d[k % m.d.len()] };
+                    if is_miss(lam) || lam <= 0.0 {
+                        d.push(MISSING);
+                    } else if lam < 30.0 {
+                        let limit = (-lam).exp();
+                        let mut prod = 1.0;
+                        let mut cnt = 0usize;
+                        loop {
+                            prod *= h.uniform().max(1e-300);
+                            if prod <= limit {
+                                break;
+                            }
+                            cnt += 1;
+                        }
+                        d.push(cnt as f64);
+                    } else {
+                        let c_val = 0.767 - 3.36 / lam;
+                        let beta = std::f64::consts::PI / (3.0 * lam).sqrt();
+                        let alpha = beta * lam;
+                        let k_val = c_val.ln() - lam - beta.ln();
+                        let sample = loop {
+                            let u = h.uniform().clamp(1e-15, 1.0 - 1e-15);
+                            let x = (alpha - ((1.0 - u) / u).ln()) / beta;
+                            let n_i = (x + 0.5).floor();
+                            if n_i < 0.0 {
+                                continue;
+                            }
+                            let v_u = h.uniform().max(1e-300);
+                            let y = alpha - beta * x;
+                            let lhs = y + (v_u / (1.0 + y.exp()).powi(2)).ln();
+                            let rhs = k_val + n_i * lam.ln() - crate::regression::ln_gamma(n_i + 1.0);
+                            if lhs <= rhs {
+                                break n_i;
+                            }
+                        };
+                        d.push(sample);
+                    }
+                }
+                Ok(Value::Real(Mat { r, c, d }))
+            }
+            "eigenvalues" => {
+                nargs(name, v, 1, 1)?;
+                let (_, vals) = eigen_decomp(real(name, v, 0)?)?;
+                Ok(Value::Real(vals))
             }
             // ---------------------------------------------------------- strings
             "strlen" => match &v[0] {

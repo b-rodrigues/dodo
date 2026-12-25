@@ -341,10 +341,12 @@ pub fn fit_areg(
     absorb_var: &str,
     mask: &[bool],
     vce: VceMode,
+    weights: Option<WeightSpec>,
 ) -> Result<FittedRegression, String> {
-    fit_areg_inner(dataset, depvar, rhs_tokens, absorb_var, mask, vce, false)
+    fit_areg_inner(dataset, depvar, rhs_tokens, absorb_var, mask, vce, false, weights)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn fit_areg_inner(
     dataset: &Dataset,
     depvar: &str,
@@ -353,6 +355,7 @@ pub(super) fn fit_areg_inner(
     mask: &[bool],
     vce: VceMode,
     is_xtreg: bool,
+    weights: Option<WeightSpec>,
 ) -> Result<FittedRegression, String> {
     let depvar_col = dataset.column_index(depvar)?;
     let depvar_name = dataset.variables[depvar_col].name.clone();
@@ -362,6 +365,8 @@ pub(super) fn fit_areg_inner(
         VceMode::Cluster(cvar) => Some(dataset.column_index(cvar)?),
         _ => None,
     };
+    let wt_col = weights.map(|w| w.col);
+    let wt_kind = weights.map(|w| w.kind);
 
     let referenced_cols = collect_referenced_columns(dataset, rhs_tokens)?;
     let mut est_rows = Vec::new();
@@ -383,6 +388,12 @@ pub(super) fn fit_areg_inner(
             .any(|&col| row[col].as_number().is_none())
         {
             continue;
+        }
+        if let Some(wc) = wt_col {
+            match row[wc].as_number() {
+                Some(w) if w.is_finite() && w > 0.0 => {}
+                _ => continue,
+            }
         }
         est_rows.push(row_idx);
         sample_mask[row_idx] = true;
@@ -420,37 +431,59 @@ pub(super) fn fit_areg_inner(
 
     let mut x_raw = vec![vec![0.0_f64; k]; n];
     let mut y_raw = vec![0.0_f64; n];
+    let mut wt_raw = vec![1.0_f64; n];
     for (i, &row_idx) in est_rows.iter().enumerate() {
         let row = &dataset.rows[row_idx];
         y_raw[i] = row[depvar_col].as_number().unwrap();
         for (j, term) in terms.iter().enumerate() {
             x_raw[i][j] = term.eval(row).unwrap();
         }
+        if let Some(wc) = wt_col {
+            wt_raw[i] = row[wc].as_number().unwrap();
+        }
     }
+    let wt_sum_raw: f64 = wt_raw.iter().sum();
+    // Normalize aweights to sum to N (Stata `[R] areg` convention); keep raw weights otherwise.
+    let wt: Vec<f64> = match wt_kind {
+        Some(WeightKind::AWeight) if wt_sum_raw > 0.0 => {
+            let sc = (n as f64) / wt_sum_raw;
+            wt_raw.iter().map(|&w| w * sc).collect()
+        }
+        _ => wt_raw,
+    };
+    let wt_tot: f64 = wt.iter().sum();
 
-    // Within-group demeaning.
+    // Within-group weighted demeaning.
     let mut x_dm = x_raw.clone();
     let mut y_dm = y_raw.clone();
     for members in abs_groups.values() {
-        let m = members.len() as f64;
-        let ym: f64 = members.iter().map(|&i| y_raw[i]).sum::<f64>() / m;
+        let wg: f64 = members.iter().map(|&i| wt[i]).sum();
+        let ym: f64 = members.iter().map(|&i| wt[i] * y_raw[i]).sum::<f64>() / wg;
         for &i in members {
             y_dm[i] -= ym;
         }
         for j in 0..k {
-            let xm: f64 = members.iter().map(|&i| x_raw[i][j]).sum::<f64>() / m;
+            let xm: f64 = members.iter().map(|&i| wt[i] * x_raw[i][j]).sum::<f64>() / wg;
             for &i in members {
                 x_dm[i][j] -= xm;
             }
         }
     }
 
-    let (beta_slopes, r_mat, rank_slopes) = solve_ols_qr(x_dm.clone(), y_dm.clone());
+    // Solve weighted least squares on demeaned variables: min sum_i w_i (y_dm_i - x_dm_i b)^2.
+    let x_w: Vec<Vec<f64>> = (0..n)
+        .map(|i| {
+            let sw = wt[i].sqrt();
+            x_dm[i].iter().map(|&v| v * sw).collect()
+        })
+        .collect();
+    let y_w: Vec<f64> = (0..n).map(|i| y_dm[i] * wt[i].sqrt()).collect();
+    let (beta_slopes, r_mat, rank_slopes) = solve_ols_qr(x_w, y_w);
 
-    let y_grand = y_raw.iter().sum::<f64>() / (n as f64);
+    let y_grand = (0..n).map(|i| wt[i] * y_raw[i]).sum::<f64>() / wt_tot;
     let mut x_grand = vec![0.0_f64; k];
     for j in 0..k {
-        x_grand[j] = x_raw.iter().map(|row| row[j]).sum::<f64>() / (n as f64);
+        x_grand[j] = (0..n).map(|i| wt[i] * x_raw[i][j]).sum::<f64>() / wt_tot;
     }
     let mut cons = y_grand;
     for j in 0..k {
@@ -467,16 +500,16 @@ pub(super) fn fit_areg_inner(
         }
         let e = y_dm[i] - xb;
         resids.push(e);
-        rss += e * e;
+        rss += wt[i] * e * e;
         let dy = y_raw[i] - y_grand;
-        tss += dy * dy;
+        tss += wt[i] * dy * dy;
     }
 
     let df_r_ols = n.saturating_sub(rank_slopes + df_a + 1);
     if df_r_ols == 0 {
         return Err("insufficient degrees of freedom for areg".to_string());
     }
-    let tss_within: f64 = y_dm.iter().map(|v| v * v).sum();
+    let tss_within: f64 = (0..n).map(|i| wt[i] * y_dm[i] * y_dm[i]).sum();
     let r2_within = if tss_within > 0.0 {
         (1.0 - rss / tss_within).max(0.0)
     } else {
@@ -503,7 +536,8 @@ pub(super) fn fit_areg_inner(
             let scale = (n as f64) / (df_r_ols as f64);
             let mut meat = vec![vec![0.0; k]; k];
             for i in 0..n {
-                let e2 = resids[i] * resids[i];
+                let we = wt[i] * resids[i];
+                let e2 = we * we;
                 for j in 0..k {
                     for l in 0..k {
                         meat[j][l] += e2 * x_dm[i][j] * x_dm[i][l];
@@ -519,8 +553,9 @@ pub(super) fn fit_areg_inner(
             for (i, &row_idx) in est_rows.iter().enumerate() {
                 let ckey = cell_key_string(&dataset.rows[row_idx][ccol]);
                 let score = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; k]);
+                let we = wt[i] * resids[i];
                 for j in 0..k {
-                    score[j] += resids[i] * x_dm[i][j];
+                    score[j] += we * x_dm[i][j];
                 }
             }
             let g = cluster_scores.len();

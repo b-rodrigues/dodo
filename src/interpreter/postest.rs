@@ -1711,8 +1711,10 @@ impl Interpreter {
                 mode = Some("u");
             } else if opt.eq_ignore_ascii_case("ue") {
                 mode = Some("ue");
-            } else if opt.eq_ignore_ascii_case("xbu") {
+            } else if opt.eq_ignore_ascii_case("xbu") || opt.eq_ignore_ascii_case("xbd") {
                 mode = Some("xbu");
+            } else if opt.eq_ignore_ascii_case("d") {
+                mode = Some("u");
             } else if opt.eq_ignore_ascii_case("stdp") {
                 mode = Some("stdp");
             } else if opt.eq_ignore_ascii_case("score") || opt.eq_ignore_ascii_case("scores") {
@@ -1831,14 +1833,26 @@ impl Interpreter {
                 let panel_col = self
                     .e_results
                     .get("ivar")
+                    .or_else(|| self.e_results.get("absvar"))
                     .and_then(|c| match c {
                         Cell::String(s) if !s.is_empty() => Some(s.as_str()),
                         _ => None,
                     })
+                    .or(fitted.absvar.as_deref())
                     .or(self.panel_var.as_deref())
                     .and_then(|pname| dataset.column_index(pname).ok());
-                // Estimate u_i = mean_i(y - xb) over estimation sample
-                let mut u_sum: HashMap<KeyVal, (f64, usize)> = HashMap::new();
+                // Estimate u_i = weighted_mean_i(y - xb) over estimation sample
+                let w_col = self
+                    .e_results
+                    .get("wexp")
+                    .and_then(|c| match c {
+                        Cell::String(s) => {
+                            let wv = s.trim().strip_prefix('=').unwrap_or(s).trim();
+                            dataset.column_index(wv).ok()
+                        }
+                        _ => None,
+                    });
+                let mut u_sum: HashMap<KeyVal, (f64, f64)> = HashMap::new();
                 if let Some(pcol) = panel_col {
                     for r in 0..dataset.row_count() {
                         let in_est = fitted.sample_mask.get(r).copied().unwrap_or(true);
@@ -1846,10 +1860,16 @@ impl Interpreter {
                             continue;
                         }
                         if let Some(res) = fitted.predict_residual(dataset, r) {
+                            let w = w_col
+                                .and_then(|wc| dataset.rows[r][wc].as_number())
+                                .unwrap_or(1.0);
+                            if w <= 0.0 || !w.is_finite() {
+                                continue;
+                            }
                             let key = KeyVal::from_cell(&dataset.rows[r][pcol]);
-                            let entry = u_sum.entry(key).or_insert((0.0, 0));
-                            entry.0 += res;
-                            entry.1 += 1;
+                            let entry = u_sum.entry(key).or_insert((0.0, 0.0));
+                            entry.0 += w * res;
+                            entry.1 += w;
                         }
                     }
                 }
@@ -1861,7 +1881,10 @@ impl Interpreter {
                     let u_i = panel_col
                         .and_then(|pcol| {
                             let key = KeyVal::from_cell(&dataset.rows[row_idx][pcol]);
-                            u_sum.get(&key).map(|&(s, n)| s / n as f64)
+                            u_sum
+                                .get(&key)
+                                .filter(|&&(_, wsum)| wsum > 0.0)
+                                .map(|&(s, wsum)| s / wsum)
                         })
                         .unwrap_or(0.0);
                     let pred = match effective_mode {

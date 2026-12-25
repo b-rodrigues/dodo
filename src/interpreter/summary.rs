@@ -236,6 +236,7 @@ impl Interpreter {
         let mut sort_freq = false;
         let mut matcell_name: Option<String> = None;
         let mut matrow_name: Option<String> = None;
+        let mut matcol_name: Option<String> = None;
         let mut summarize_var: Option<String> = None;
         let mut generate_stub: Option<String> = None;
         for option_owned in split_option_tokens(options) {
@@ -250,8 +251,8 @@ impl Interpreter {
                 matcell_name = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(option, &["matrow"]) {
                 matrow_name = Some(inner.trim().to_string());
-            } else if parse_paren_option(option, &["matcol"]).is_some() {
-                // accepted for two-way
+            } else if let Some(inner) = parse_paren_option(option, &["matcol"]) {
+                matcol_name = Some(inner.trim().to_string());
             } else if !is_twoway
                 && parse_paren_option(
                     option,
@@ -305,6 +306,9 @@ impl Interpreter {
                 fweight_var.as_deref(),
                 include_missing,
                 compute_chi2,
+                matcell_name.as_deref(),
+                matrow_name.as_deref(),
+                matcol_name.as_deref(),
                 quiet,
             );
         }
@@ -767,6 +771,7 @@ impl Interpreter {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_tabulate_twoway(
         &mut self,
         row_var: &str,
@@ -775,9 +780,12 @@ impl Interpreter {
         fweight_var: Option<&str>,
         include_missing: bool,
         compute_chi2: bool,
+        matcell_name: Option<&str>,
+        matrow_name: Option<&str>,
+        matcol_name: Option<&str>,
         quiet: bool,
     ) -> Result<(), String> {
-        let (row_keys, col_keys, table, total_obs) = {
+        let (row_cells, col_cells, row_keys, col_keys, table, total_obs) = {
             let dataset = self
                 .dataset
                 .as_ref()
@@ -790,8 +798,8 @@ impl Interpreter {
             };
             let mask = self.selected_mask(dataset, qualifiers)?;
 
-            let mut row_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-            let mut col_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+            let mut row_vals: Vec<Cell> = Vec::new();
+            let mut col_vals: Vec<Cell> = Vec::new();
             let mut counts: HashMap<(String, String), usize> = HashMap::new();
             let mut total = 0usize;
 
@@ -811,35 +819,76 @@ impl Interpreter {
                 if w == 0 {
                     continue;
                 }
+                if !row_vals
+                    .iter()
+                    .any(|x| crate::dataset::compare_cells(x, rc) == std::cmp::Ordering::Equal)
+                {
+                    row_vals.push(rc.clone());
+                }
+                if !col_vals
+                    .iter()
+                    .any(|x| crate::dataset::compare_cells(x, cc) == std::cmp::Ordering::Equal)
+                {
+                    col_vals.push(cc.clone());
+                }
                 let rk = format_cell_for_display(rc);
                 let ck = format_cell_for_display(cc);
-                row_set.insert(rk.clone());
-                col_set.insert(ck.clone());
                 *counts.entry((rk, ck)).or_insert(0) += w;
                 total += w;
             }
-            let rkeys: Vec<String> = row_set.into_iter().collect();
-            let ckeys: Vec<String> = col_set.into_iter().collect();
+            row_vals.sort_by(crate::dataset::compare_cells);
+            col_vals.sort_by(crate::dataset::compare_cells);
+            let rkeys: Vec<String> = row_vals.iter().map(format_cell_for_display).collect();
+            let ckeys: Vec<String> = col_vals.iter().map(format_cell_for_display).collect();
             let mut tbl = vec![vec![0usize; ckeys.len()]; rkeys.len()];
             for (ri, rk) in rkeys.iter().enumerate() {
                 for (ci, ck) in ckeys.iter().enumerate() {
                     tbl[ri][ci] = counts.get(&(rk.clone(), ck.clone())).copied().unwrap_or(0);
                 }
             }
-            (rkeys, ckeys, tbl, total)
+            (row_vals, col_vals, rkeys, ckeys, tbl, total)
         };
+
+        let nr = row_keys.len();
+        let nc = col_keys.len();
+        if let Some(mc) = matcell_name {
+            let mut data = Vec::with_capacity(nr * nc);
+            for row in &table {
+                for &v in row {
+                    data.push(v as f64);
+                }
+            }
+            self.matrices
+                .insert(mc.to_string(), StataMatrix::new(nr, nc, data));
+        }
+        if let Some(mr) = matrow_name {
+            let data: Vec<f64> = row_cells
+                .iter()
+                .map(|c| c.as_number().unwrap_or(f64::NAN))
+                .collect();
+            self.matrices
+                .insert(mr.to_string(), StataMatrix::new(nr, 1, data));
+        }
+        if let Some(mcol) = matcol_name {
+            let data: Vec<f64> = col_cells
+                .iter()
+                .map(|c| c.as_number().unwrap_or(f64::NAN))
+                .collect();
+            self.matrices
+                .insert(mcol.to_string(), StataMatrix::new(1, nc, data));
+        }
 
         let mut r_map = HashMap::new();
         r_map.insert("N".to_string(), Cell::Number(total_obs as f64));
-        r_map.insert("r".to_string(), Cell::Number(row_keys.len() as f64));
-        r_map.insert("c".to_string(), Cell::Number(col_keys.len() as f64));
+        r_map.insert("r".to_string(), Cell::Number(nr as f64));
+        r_map.insert("c".to_string(), Cell::Number(nc as f64));
 
-        if compute_chi2 && total_obs > 0 && !row_keys.is_empty() && !col_keys.is_empty() {
+        if compute_chi2 && total_obs > 0 && nr > 0 && nc > 0 {
             let row_totals: Vec<f64> = table
                 .iter()
                 .map(|row| row.iter().sum::<usize>() as f64)
                 .collect();
-            let col_totals: Vec<f64> = (0..col_keys.len())
+            let col_totals: Vec<f64> = (0..nc)
                 .map(|ci| table.iter().map(|row| row[ci]).sum::<usize>() as f64)
                 .collect();
             let n_f = total_obs as f64;
@@ -854,6 +903,13 @@ impl Interpreter {
                 }
             }
             r_map.insert("chi2".to_string(), Cell::Number(chi2));
+            if nr > 1 && nc > 1 {
+                let df = ((nr - 1) * (nc - 1)) as f64;
+                r_map.insert(
+                    "p".to_string(),
+                    Cell::Number(crate::regression::chi2_sf(chi2, df)),
+                );
+            }
         }
 
         self.r_results = r_map;
@@ -4299,7 +4355,8 @@ impl Interpreter {
             }
         }
         let _ = save_mats;
-        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (main_nw, _weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_nw)?;
         let (cols, col_names, groups, all_rows) = {
             let dataset = self
                 .dataset

@@ -1473,12 +1473,23 @@ impl Interpreter {
         let mut seen_targets: std::collections::HashSet<String> =
             by_vars.iter().map(|s| s.to_ascii_lowercase()).collect();
         for (stat, target, source) in specs {
-            let src_idx = dataset.column_index(&source)?;
-            let target_lower = target.to_ascii_lowercase();
-            if !seen_targets.insert(target_lower) {
-                return Err(format!("variable '{target}' already defined in collapse"));
+            if target == source && (source.contains('*') || source.contains('?') || source.contains('-')) {
+                for src_idx in expand_varlist_columns(dataset, &source)? {
+                    let vname = dataset.variables[src_idx].name.clone();
+                    let target_lower = vname.to_ascii_lowercase();
+                    if !seen_targets.insert(target_lower) {
+                        return Err(format!("variable '{vname}' already defined in collapse"));
+                    }
+                    resolved_specs.push((stat.clone(), vname, src_idx));
+                }
+            } else {
+                let src_idx = dataset.column_index(&source)?;
+                let target_lower = target.to_ascii_lowercase();
+                if !seen_targets.insert(target_lower) {
+                    return Err(format!("variable '{target}' already defined in collapse"));
+                }
+                resolved_specs.push((stat, target, src_idx));
             }
-            resolved_specs.push((stat, target, src_idx));
         }
 
         let row_weights: Option<(Vec<f64>, WeightKind)> = if let Some((wkind, wexpr)) = weight_clause {
@@ -4056,7 +4067,7 @@ impl Interpreter {
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(
                 &opt,
-                &["nq", "nquantiles", "nquantile", "nquant", "nquan", "nqu"],
+                &["nq", "nquantiles", "nquantile", "nquant", "nquan", "nqu", "n"],
             ) {
                 nq = inner
                     .parse::<usize>()

@@ -1115,11 +1115,11 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
             let dataset = env
                 .dataset
                 .ok_or_else(|| format!("variable '{name}' used without data in memory"))?;
-            let row = env
-                .row
-                .ok_or_else(|| format!("variable '{name}' used outside a data row"))?;
             // unique abbreviation of a variable name
             let column = dataset.column_index(name)?;
+            // In Stata `[U] 13.7`, referencing a dataset variable in a scalar context
+            // (e.g. `local x = missing(v)` or `display v`) evaluates `v[1]`.
+            let row = env.row.unwrap_or(0);
             Ok(dataset.get_value(row, column).cloned().unwrap_or(Cell::Missing))
         }
         Expr::MatrixIndex { name, row, col } => {
