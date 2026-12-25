@@ -2383,7 +2383,7 @@ with unit test `wave8_stata_and_mata_parity_features` in
 - `ste-example-povertyaction` (MIT): Innovations for Poverty Action Stata
   Template Engine (`randomdo.do` + 3 `.ado` builders) verified end-to-end.
 
-## Waves 9–17 unlocked & verified open-licensed corpus packages (168 tracked corpus projects, 84 R oracle test suites, 100 Rust unit tests)
+## Waves 9–18 unlocked & verified open-licensed corpus packages (173 tracked corpus projects, 85 R oracle test suites, 101 Rust unit tests)
 
 - **Wave 9 (`tests/r/testthat/test-stata-enriched-wave9.R`, 8 MIT packages, 59 assertions):**
   `robstat-benjann`, `reldist-benjann`, `dstat-benjann`, `mindex-benjann`,
@@ -2435,3 +2435,23 @@ with unit test `wave8_stata_and_mata_parity_features` in
   `fahad-mirza-tag-observations-same-value-stata` (unlocked via `[D] xpose`,
   `[R] anova`, `clock()` `#` skip masks, `dofc()`/`cofd()`/`hh()`/`mm()`/`ss()`,
   `datasignature set saving()/confirm using`, and `generate ..., after()/before()`).
+- **Wave 18 (`tests/r/testthat/test-stata-enriched-wave18.R`, 5 MIT packages & empirical replications, 77 assertions):**
+  `pengzhenli-tfsc2019-replication` (reproduces bundled Stata `output/table2.txt`
+  and `output/results.log` across all 4 FE/RE/Hausman models and US$ threshold),
+  `atacankck-turkiye-macro-econometrics` (both Cobb–Douglas and Phillips curve
+  pipelines verified against R `lm()` / Breusch–Godfrey `nomiss0` / Prais–Winsten),
+  `msantos8-repeated-measures` (full 375-line HLM + OLS + `margins` + `lincom` +
+  `contrast` + `table` + `estat icc` replication),
+  `mattmasten-regsensitivity` (DMP bounds, breakdown frontier, and Oster cubic
+  polynomial bounds matching every published number in official Stata
+  `vignette/vignette.pdf`), and
+  `cfout-povertyaction` (matches Stata `cscript` `r(N) == 15000`, `r(discrep) == 44`,
+  and exact 44-row CSV + `.dta` discrepancy tables verified cell-by-cell against
+  R `haven::read_dta`). Unlocked via `[R] table`, `[R] contrast`, `mixed, vce(robust)`,
+  `estat icc` after `mixed`, `estat bgodfrey, nomiss0` + `r()` matrices, multivariate
+  `hausman ., sigmamore/sigmaless`, Excel DateTime import, `tin()` date literals,
+  Mata polynomial family (`polyadd`/`polymult`/`polyderiv`/`polyinteg`/`polyeval` +
+  conjugate-symmetrized `polyroots`), `st_dropvar()`, true call-by-reference Mata
+  slot aliasing across variables & dereferenced pointers, Stata matrix & scalar
+  extended missings (`.a`–`.z`) round-trips, and staged `return()`/`ereturn()`/`sreturn()`
+  in expressions and macro expansion.
