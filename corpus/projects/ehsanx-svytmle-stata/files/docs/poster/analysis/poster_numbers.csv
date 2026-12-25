@@ -1,0 +1,66 @@
+key,value,note
+e1_prev_A,.3322159322073827,weighted prevalence of short sleep in the domain
+e1_prev_Y,.3746423497543284,weighted prevalence of obesity in the domain
+e1_ate,.0435656791125321,"TMLE ATE (risk difference), seed(20260607)"
+e1_se,.0080033243042672,TMLE linearized SE
+e1_lb,.0276748910935488,95% CI lower (t on design df)
+e1_ub,.0594564671315153,95% CI upper (t on design df)
+e1_po1,.4044400790628834,"PO mean, all short sleepers"
+e1_po0,.3608743999503498,"PO mean, all 7-9 h sleepers"
+e1_rr,1.12072255366002,risk ratio
+e1_rr_lb,1.075608372421366,RR 95% CI lower
+e1_rr_ub,1.167728956455347,RR 95% CI upper
+e1_or,1.202704294590648,odds ratio
+e1_or_lb,1.124726220261136,OR 95% CI lower
+e1_or_ub,1.286088644657847,OR 95% CI upper
+e1_df,94,design df
+e1_N,57414,observations in the design
+e1_Nsub,30983,observations in the domain
+e1_Nstrata,90,strata
+e1_Npsu,184,PSUs
+e1_Npop,212636714.4536903,domain population size
+e1_folds,2,folds used
+e1_n_uneven,4,strata whose PSUs do not split evenly
+e1_ps_min,.1455556476634468,min out-of-fold propensity (after bound)
+e1_ps_max,.7836342583411439,max out-of-fold propensity (after bound)
+e1_secs,1.366,"svytmle run time, seconds (this machine)"
+e1_aipw_ate,.0434925276160554,"AIPW ATE, same folds"
+e1_aipw_se,.007990568613591,AIPW SE
+psu_codes,3,distinct values of the raw PSU code SDMVPSU
+se_full,.0080033243042672,"SE, full design (strata + nested PSUs)"
+se_full_vs_tmle,0,|svy mean(eif) SE - svytmle SE|: 0 up to rounding
+se_nostrata,.0086933794015209,"SE, strata ignored (cluster on unique PSU id)"
+df_nostrata,183,"df, strata ignored"
+se_nopsu,.0083594507824448,"SE, PSUs ignored (strata + weights)"
+se_wtonly,.0083614239221677,"SE, weights only"
+se_psucode,.0045266473983178,"SE, raw PSU code as the cluster variable"
+n_psucode,3,clusters when the raw PSU code is the cluster
+rc_svy_teffects,322,svy: teffects -> return code
+rc_teffects_aipw_pw,101,teffects aipw with pweights -> return code
+te_ipwra_ate,.0439559546547887,"teffects ipwra [pw], vce(cluster PSU): ATE"
+te_ipwra_se,.0088557142516573,"teffects ipwra [pw], vce(cluster PSU): SE (z)"
+te_ipwra_secs,28.223,"teffects ipwra run time, seconds (this machine)"
+gcomp_secs,2.288,"svy: logit + margins run time, seconds (this machine)"
+gcomp_ate,.0421239769173176,svy: logit + margins r.A (g-computation): ATE
+gcomp_se,.0075885967785177,svy: logit + margins r.A: SE (not doubly robust)
+c10_df,15,"design df, 2017-2018 cycle only"
+c10_Nsub,4556,"domain n, 2017-2018 cycle"
+c10_tcrit,2.131449545559774,t critical value on that df
+c10_wider,.087494240900535,"t-based CI width relative to z, minus 1"
+c10_Npsu,30,"PSUs counted for the df, 2017-2018 cycle"
+c10_Nstrata,15,"strata counted for the df, 2017-2018 cycle"
+seeds_sd_ate,.000697081740661,SD of the ATE over seeds 1-20
+seeds_min_ate,.0429437682032585,min ATE over seeds 1-20
+seeds_max_ate,.0456169247627258,max ATE over seeds 1-20
+seeds_sd_in_se,.0878193428024896,"SD of the ATE over seeds, in units of its SE"
+cert_checks,909,certification checks
+cert_passed,909,certification checks passed
+cert_numeric,627,numeric Stata-vs-R comparisons
+cert_max,2.49387976936e-09,largest |Stata - R| over numeric comparisons
+cert_median,6.66133814775e-16,median |Stata - R|
+cert_le_1e12,567,numeric comparisons with |Stata - R| <= 1e-12
+cert_cases_checks,874,checks inside the 19 R-comparison cases
+cert_r_checks,855,checks that compare Stata with R (19 cases)
+nh2_ate,.0007338769479375,nhanes2: ATE of rural on high BP
+nh2_se,.024584325670835,nhanes2: SE
+nh2_df,31,nhanes2: design df

@@ -49,6 +49,23 @@ impl VcePolicy {
     };
 }
 
+pub(super) const NOCONSTANT_ALIASES: &[&str] = &[
+    "noconstant",
+    "noconstan",
+    "noconsta",
+    "noconst",
+    "nocons",
+    "nocon",
+    "noco",
+    "noc",
+];
+
+pub(super) fn is_noconstant_opt(tok: &str) -> bool {
+    NOCONSTANT_ALIASES
+        .iter()
+        .any(|a| tok.eq_ignore_ascii_case(a))
+}
+
 /// Shared Stata option parser that tracks which tokens have been consumed and
 /// rejects any unconsumed option loudly via [`ParsedOptions::finish`] (rc 198).
 ///

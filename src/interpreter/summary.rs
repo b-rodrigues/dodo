@@ -4353,19 +4353,21 @@ impl Interpreter {
         Ok(())
     }
 
-    /// `[XT] xtdescribe [if] [in] [, patterns(#) width(#)]`: describe participation pattern of panel data.
+    /// `[XT] xtdescribe [if] [in] [, patterns(#) width(#) i(varname) t(varname)]`: describe participation pattern of panel data.
     pub(super) fn exec_xtdescribe(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest.trim());
+        let mut pvar_opt: Option<String> = None;
         for opt in split_option_tokens(options) {
-            if parse_paren_option(&opt, &["patterns", "p", "width", "w"]).is_some() {
-                // accepted display layout options
+            if let Some(inner) = parse_paren_option(&opt, &["i"]) {
+                pvar_opt = Some(inner.trim().to_string());
+            } else if parse_paren_option(&opt, &["patterns", "p", "width", "w", "t"]).is_some() {
+                // accepted display / time-var options
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let pvar = self
-            .panel_var
-            .clone()
+        let pvar = pvar_opt
+            .or_else(|| self.panel_var.clone())
             .ok_or_else(|| rc_err(459, "panel variable not set; use xtset varname"))?;
         let (_, qualifiers) = split_qualifiers(main)?;
         let ds = self
@@ -4384,9 +4386,12 @@ impl Interpreter {
         let mut t_lens: Vec<f64> = counts.values().map(|&c| c as f64).collect();
         t_lens.sort_by(|a, b| a.total_cmp(b));
         let n_panels = t_lens.len();
+        let total_obs: f64 = t_lens.iter().sum();
         self.r_results.clear();
         self.r_results
             .insert("N".to_string(), Cell::Number(n_panels as f64));
+        self.r_results
+            .insert("sum".to_string(), Cell::Number(total_obs));
         if !t_lens.is_empty() {
             let stats = summary_stats(&t_lens, None, None);
             self.r_results.insert("min".to_string(), Cell::Number(stats.min));

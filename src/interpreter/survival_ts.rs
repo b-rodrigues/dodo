@@ -1461,7 +1461,7 @@ impl Interpreter {
                 trend = true;
             } else if low == "drift" {
                 drift = true;
-            } else if low == "noconstant" || low == "nocons" {
+            } else if is_noconstant_opt(&low) {
                 noconstant = true;
             } else if low == "regress" || low == "reg" {
                 show_reg = true;
@@ -1605,7 +1605,7 @@ impl Interpreter {
                 );
             } else if low == "trend" {
                 trend = true;
-            } else if low == "noconstant" || low == "nocons" {
+            } else if is_noconstant_opt(&low) {
                 noconstant = true;
             } else if low == "regress" || low == "reg" {
                 show_reg = true;
@@ -1726,7 +1726,7 @@ impl Interpreter {
                 if !parsed.is_empty() {
                     lags = parsed;
                 }
-            } else if low == "noconstant" || low == "nocons" {
+            } else if is_noconstant_opt(&low) {
                 noconstant = true;
             } else if low == "lutstats" || low == "lut" {
                 lutstats = true;

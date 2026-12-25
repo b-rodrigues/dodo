@@ -689,9 +689,12 @@ impl Interpreter {
                 self.dataset = saved_dataset;
                 return Err(err);
             }
-            let Some(reg) = self.last_regression.clone() else {
-                self.dataset = saved_dataset;
-                return Err("mi estimate: command did not produce estimation results".to_string());
+            let reg = match self.active_regression_or_eclass() {
+                Ok(r) => r,
+                Err(_) => {
+                    self.dataset = saved_dataset;
+                    return Err("mi estimate: command did not produce estimation results".to_string());
+                }
             };
             if param_names.is_empty() {
                 param_names = reg.param_names();

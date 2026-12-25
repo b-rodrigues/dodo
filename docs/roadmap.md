@@ -2493,3 +2493,26 @@ with unit test `wave8_stata_and_mata_parity_features` in
   `rowsof(M')` transpose, Mata virtual method dispatch on `this`, `st_rclear()` preserving
   staged `return()`, `_diag()`, `logisticden()`, Genz 20-pt `binormal()`, `rngstate()`,
   `st_frame*`, `st_dropobsin()`, and `st_keepvar()`.
+- **Wave 21 (`tests/r/testthat/test-stata-enriched-wave21.R`, 5 open-licensed packages & empirical replications):**
+  `ehsanx-svytmle-stata` (full 679/679 survey-weighted cross-fitted TMLE & AIPW certification suite
+  `cert/run_cert.do` passing with 0 failures and max `|Dodo - R| = 2.49e-9`, including `mi estimate: svytmle`
+  and zero-weight PSU `svy: mean` cross-checks),
+  `binsreg-nppackages` (`binsregselect` matching official R `binsreg` to all 10 decimal places on
+  `nbinsrot_poly=18`, `nbinsdpi=21`, and all four IMSE constants; `binsreg, dots(0 0) ci(3 3) savedata()`
+  matching R across all 21 bins to `6.66e-16`; and `binstest, testmodelpoly(1)`),
+  `prodest-gabrielerovigatti` (Olley–Pakes `poly(4)`, Levinsohn–Petrin `opt(dfp)`, and Ackerberg–Caves–Frazer
+  production function estimation on `prodest.dta` verified against an independent R `foplp` oracle),
+  `lemykhuyen-statamaterials` (`liner_regression_analysis_1.do`, `statistical_inference_4.do`, and `tabstat`
+  matching bundled Stata `log/20230901.log` across OLS, `margins`, `predict, stdf`, 95% PIs, `sdtest`, JB tests,
+  and ANOVA), and
+  `persuasio-junlee-jpe` (Jun & Lee JPE `table1.do` all 6 studies `calc4persuasio` exact bounds + `tableH1.do`
+  matching independent R weighted probit & influence-function `svy: mean` oracle to 6 digits).
+  Unlocked via dynamic positional `` `*' `` macro expansion, `ibn.`/`bn.`/`ib(first|last|freq|none).` factor
+  bases, `_pctile` weight clauses (`[pw/aw/fw/iw]`), `svy: mean`/`total`/`proportion` `e(b)`/`e(V)` storage,
+  `svyset` query mode + `r()` results + `preserve`/`restore` persistence + zero-weight PSU inclusion,
+  `mi estimate:` user `eclass` support, `fvrevar` tempvar materialization, `predict, stdf`, `t(df, x)` CDF,
+  `irecode()`/`recode()`, `c(macrolen)`/`c(rng_current)`, `forv`..`forvalues` and `noc`..`noconstant`
+  abbreviations, `confirm integer n` & empty `confirm var` rc 100, `collapse (skewness|kurtosis|range)`,
+  `xtdescribe, i() t()` + `r(sum)`, `_xt`, `_getcovcorr`, `set graphics`, dash-range varlists (`v1-v2`),
+  `ereturn post` option abbreviations, Mata fast Householder `qrsolve()`, `jumble()`, `st_tsrevar()`, and
+  in-block Mata directive skipping.

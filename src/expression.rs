@@ -1045,7 +1045,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                         .map(|r| r.borrow().to_state_string())
                         .unwrap_or_default(),
                 )),
-                "rng" => Ok(Cell::String("mt64".to_string())),
+                "rng" | "rng_current" => Ok(Cell::String("mt64".to_string())),
                 "stata_version" => Ok(Cell::Number(env.stata_version)),
                 "version" => Ok(Cell::Number(env.active_version)),
                 "os" => Ok(Cell::String("Unix".to_string())),
@@ -1055,6 +1055,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "flavor" => Ok(Cell::String("SE".to_string())),
                 "maxvar" => Ok(Cell::Number(5000.0)),
                 "max_k_theory" => Ok(Cell::Number(120000.0)),
+                "macrolen" => Ok(Cell::Number(1081511.0)),
                 "matsize" => Ok(Cell::Number(400.0)),
                 "max_matsize" => Ok(Cell::Number(11000.0)),
                 "maxiter" => Ok(Cell::Number(300.0)),
@@ -1696,6 +1697,14 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             _ => Ok(Cell::Missing),
         },
+        "t" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+            (Some(df), Some(t)) if df > 0.0 => {
+                let p_two = crate::regression::t_two_sided_p(t.abs(), df);
+                let cdf = if t >= 0.0 { 1.0 - 0.5 * p_two } else { 0.5 * p_two };
+                Ok(Cell::Number(cdf))
+            }
+            _ => Ok(Cell::Missing),
+        },
         "tprob" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
             (Some(df), Some(t)) if df > 0.0 => Ok(Cell::Number(crate::regression::t_two_sided_p(t.abs(), df))),
             _ => Ok(Cell::Missing),
@@ -1975,6 +1984,44 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 .iter()
                 .any(|cand| compare_cells(target, cand) == Ordering::Equal);
             Ok(Cell::Number(if matched { 1.0 } else { 0.0 }))
+        }
+        "irecode" => {
+            if values.len() < 2 {
+                return Err("irecode() requires at least 2 arguments".to_string());
+            }
+            let Some(x) = values[0].as_number() else {
+                return Ok(Cell::Missing);
+            };
+            let mut idx = 0usize;
+            for cut_cell in &values[1..] {
+                let Some(cut) = cut_cell.as_number() else {
+                    return Ok(Cell::Missing);
+                };
+                if x <= cut {
+                    return Ok(Cell::Number(idx as f64));
+                }
+                idx += 1;
+            }
+            Ok(Cell::Number(idx as f64))
+        }
+        "recode" => {
+            if values.len() < 2 {
+                return Err("recode() requires at least 2 arguments".to_string());
+            }
+            let Some(x) = values[0].as_number() else {
+                return Ok(Cell::Missing);
+            };
+            let mut last = f64::NAN;
+            for cut_cell in &values[1..] {
+                let Some(cut) = cut_cell.as_number() else {
+                    return Ok(Cell::Missing);
+                };
+                last = cut;
+                if x <= cut {
+                    return Ok(Cell::Number(cut));
+                }
+            }
+            Ok(if last.is_finite() { Cell::Number(last) } else { Cell::Missing })
         }
         "inrange" => {
             if values.len() != 3 {

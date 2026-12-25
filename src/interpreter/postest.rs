@@ -963,7 +963,7 @@ impl Interpreter {
 
     /// Return the active `FittedRegression`, or synthesize one from `e(b)` and `e(V)`
     /// posted by an `eclass` command (`ereturn post`).
-    fn active_regression_or_eclass(&self) -> Result<FittedRegression, String> {
+    pub(super) fn active_regression_or_eclass(&self) -> Result<FittedRegression, String> {
         if let Some(reg) = self.last_regression.as_ref() {
             return Ok(reg.clone());
         }
@@ -2081,6 +2081,8 @@ impl Interpreter {
                 mode = Some("u");
             } else if opt.eq_ignore_ascii_case("stdp") {
                 mode = Some("stdp");
+            } else if opt.eq_ignore_ascii_case("stdf") {
+                mode = Some("stdf");
             } else if opt.eq_ignore_ascii_case("score") || opt.eq_ignore_ascii_case("scores") {
                 mode = Some("score");
             } else {
@@ -2322,6 +2324,9 @@ impl Interpreter {
                     let pred = match effective_mode {
                         "residuals" => fitted.predict_residual(dataset, row_idx),
                         "stdp" => fitted.predict_stdp(dataset, row_idx),
+                        "stdf" => fitted
+                            .predict_stdp(dataset, row_idx)
+                            .map(|sp| (fitted.rmse * fitted.rmse + sp * sp).sqrt()),
                         "score" => {
                             let y_raw = dataset.rows[row_idx][fitted.depvar_col].as_number();
                             let xb = fitted.predict_xb(dataset, row_idx);

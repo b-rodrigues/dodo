@@ -1,0 +1,849 @@
+[project]
+id = "lemykhuyen-statamaterials"
+source = "github"
+repository = "https://github.com/LeMyKhuyen/statamaterials"
+commit = "11a4b482bea4c6025e4610816de921a03aac0d86"
+license = "MIT"
+
+[summary]
+file_count = 58
+total_bytes = 1256143
+do_files = 19
+dta_files = 20
+smcl_files = 0
+markup_do_files = 1
+executable_scripts = 18
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 18
+sha256 = "6efbc5d4af8bcd959a649e82a84bc3d32bd31ce1eac8b04a8ddad88bfe6a326d"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 337
+sha256 = "c2ead2e65f0aeff5961bfba8b324e7f4a028f565693f0cd936839d7ca5a64ebf"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1067
+sha256 = "7a203f2cf3e424283e4c4f59608a93c52eb08f7134e94a5c75129f8e1f49cf22"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2072
+sha256 = "b7b1ec5ed8354cc8f5157d88675428611e92f96a40104764b725c99b5842622c"
+kind = "file"
+
+[[files]]
+path = "code/format_output.do"
+size = 4978
+sha256 = "4ab254def5c710e21a02cc4ef92260ba559af86d8c59f18414908ef27f6dda43"
+kind = "script"
+
+[[files]]
+path = "code/introduction.do"
+size = 4335
+sha256 = "8ae7f8b11720fdfd0332cfd2d32ebbc0d796c0b5b0f8c390463bb4a9da20b30f"
+kind = "script"
+
+[[files]]
+path = "code/liner_regression_analysis_1.do"
+size = 5972
+sha256 = "7dcf8394fe994526e0451f1dc765ccb51878bc6f17f61305670e37bd08fe00a0"
+kind = "script"
+
+[[files]]
+path = "code/liner_regression_analysis_2.do"
+size = 2718
+sha256 = "5e2bc0215df020425d5d1a026f990f5f45be24a84129d62be9195870fb390713"
+kind = "script"
+
+[[files]]
+path = "code/liner_regression_analysis_3.do"
+size = 4611
+sha256 = "5dc86c6f51834d795433b841f01ea3ac567e01a80e23e97a701a66495c13f31a"
+kind = "script"
+
+[[files]]
+path = "code/mingzegao-website"
+size = 37
+sha256 = "e00f7810d4ff8c6576eba005263f35ecd40ab43a5d0241f2dba22a3bd6536e7d"
+kind = "file"
+
+[[files]]
+path = "code/statistical_inference_1.do"
+size = 2312
+sha256 = "947bf6c954dfddbf5a99d2ca3a5012af6ccc85c02be3cd7fbc4cfa09510743b4"
+kind = "script"
+
+[[files]]
+path = "code/statistical_inference_2.do"
+size = 2072
+sha256 = "3506a5c0e2ebabd90fdcea3981e6acbb1e6059066e484fbe21dc21275824b6e3"
+kind = "script"
+
+[[files]]
+path = "code/statistical_inference_3.do"
+size = 4160
+sha256 = "e22ffe8c5cfe2db00b89549fe61df630825d638861ddaca8810eb41c723a9e0c"
+kind = "script"
+
+[[files]]
+path = "code/statistical_inference_4.do"
+size = 3462
+sha256 = "bd9e3057c9b095f42f41b9636529df3eecab178453ddec86eeb92f5430f7852e"
+kind = "script"
+
+[[files]]
+path = "code/statistical_inference_advertising.do"
+size = 853
+sha256 = "b733cc9371f0e396f1ebcfa3fc6a0b341ef777fc310b71ae67d82793bfc46e84"
+kind = "script"
+
+[[files]]
+path = "code/statistical_inference_assembly.do"
+size = 1560
+sha256 = "60060bcf96c8e5f32d4dda042ef3cbd6f20786f46eb0538e0f0df8b6eb666c2d"
+kind = "script"
+
+[[files]]
+path = "code/statistical_inference_distance.do"
+size = 754
+sha256 = "bfc5702cab8b3c45e8b4d9bee3cff06a3f302bc4c87b54db6aab52f89b4d90c2"
+kind = "script"
+
+[[files]]
+path = "code/statistical_inference_garlic.do"
+size = 844
+sha256 = "ccda3c93cbeafc0166d137f76f7d9e385b82d9e81f41c01e8a469e3a9abe5979"
+kind = "script"
+
+[[files]]
+path = "code/statistical_inference_insurance.do"
+size = 298
+sha256 = "00e45fb578a46a7b6eb301b6c2adbc73023cab5da69324ed82850fdd51ade4cc"
+kind = "script"
+
+[[files]]
+path = "code/statistical_inference_magicbox.do"
+size = 1325
+sha256 = "2a562d4668940b562ffaed56eb43d39a7c109d3eb61fc798cccbabf1e26085c6"
+kind = "smcl_template"
+
+[[files]]
+path = "code/statistical_inference_product.do"
+size = 721
+sha256 = "4a23aa168d89fbb077c2bce23e5f743028d0d0fe35ecce29e345076bc1130559"
+kind = "script"
+
+[[files]]
+path = "code/statistical_inference_production.do"
+size = 778
+sha256 = "90d5d114de832302f3a731b5332fc4fa9afef9a6bd6f3b07b8f17cc593b62bce"
+kind = "script"
+
+[[files]]
+path = "code/statistical_inference_survey.do"
+size = 721
+sha256 = "2afab747d86457070691ffff568b1770861dc80879703890d429b20e537b1e28"
+kind = "script"
+
+[[files]]
+path = "data/4machines.dta"
+size = 3243
+sha256 = "cd26d3880d18b01436a54e6cba560ef0707840d29b59899f513e1671b4f37e99"
+kind = "dataset"
+
+[[files]]
+path = "data/assembly2.dta"
+size = 1495
+sha256 = "b6b9e9f205d1b4d8e5b8ee677bf55e4895e4310ddcd31b81628c65ef3d317c0a"
+kind = "dataset"
+
+[[files]]
+path = "data/cereals.dta"
+size = 1915
+sha256 = "bf9e6b2d8bf708b4ab594c13a0a070574a34d044138eef48a247587c0f1aa17a"
+kind = "dataset"
+
+[[files]]
+path = "data/design2.dta"
+size = 3235
+sha256 = "3a27c02cf71394be8e4787e54ce468b3ac45a504aa4e61f256b1eac11d1d0c01"
+kind = "dataset"
+
+[[files]]
+path = "data/desk.dta"
+size = 2035
+sha256 = "57c4145f49126135cdbe73ae634a876c5c4337a84a052c1459127d8834506374"
+kind = "dataset"
+
+[[files]]
+path = "data/exam.dta"
+size = 11603
+sha256 = "bef7efe33e1ff14ca5d43add1dcd5c72c7342c51cb9690f64d3f59a8a7c10635"
+kind = "dataset"
+
+[[files]]
+path = "data/galton.dta"
+size = 10459
+sha256 = "861e15e1f4580eb7d78ac22d873acb27071dedd73c48f4976ce07c4a7ebd7c4b"
+kind = "dataset"
+
+[[files]]
+path = "data/motel.dta"
+size = 7335
+sha256 = "3705ac2b635249de8ed70cc62b00807a8ae932d9c701122e114652573401f618"
+kind = "dataset"
+
+[[files]]
+path = "data/real_estate.dta"
+size = 2636
+sha256 = "174a658e7380bb5bf8c5d67486f4ed4536d0c7fa5e3098e92a729f8a1ea1dc63"
+kind = "dataset"
+
+[[files]]
+path = "data/salary.dta"
+size = 3355
+sha256 = "abf9ccf4419219be9a40a9652ca7f00578416cca63f76b294693b8e6397700f8"
+kind = "dataset"
+
+[[files]]
+path = "data/store.dta"
+size = 2635
+sha256 = "d9c93e02925593e6fc1d23dba4a077c97bfe2bc8712070a3b48c7cd8a9089732"
+kind = "dataset"
+
+[[files]]
+path = "input/spreadsheets/BUSS7902 Chapter 4A Lecture (Data).xlsx"
+size = 33033
+sha256 = "91b062c21e043ccfe4f91228673da6db245f1773efe3d7421c8bf640661bcecc"
+kind = "file"
+
+[[files]]
+path = "input/spreadsheets/BUSS7902 Chapter 4A Lecture (Solution).xlsx"
+size = 36531
+sha256 = "95de2118e47af570a9eae2176ab9287157355bc91513dca2a5c82d0d07c01bd8"
+kind = "file"
+
+[[files]]
+path = "input/spreadsheets/BUSS7902 Chapter 4B Lecture (Data).xlsx"
+size = 31768
+sha256 = "39227c04f69eb464c60e5f3132cb7649c162850e2c56a81e2890b57d04b32c68"
+kind = "file"
+
+[[files]]
+path = "input/spreadsheets/BUSS7902 Chapter 4B Lecture (Solution).xlsx"
+size = 25957
+sha256 = "c2ee60df3a176600e3020a299b1413d31a61eab73a0f77751d0d65e56fc6c8b2"
+kind = "file"
+
+[[files]]
+path = "input/spreadsheets/BUSS7902 Chapter 7 Lecture (Data).xlsx"
+size = 139207
+sha256 = "6dae50884ed2d0fd23d43f1b7844822b716dbed6d7b5996b7b37bd1500a53cfa"
+kind = "file"
+
+[[files]]
+path = "input/spreadsheets/BUSS7902 Chapter 7 Lecture (Solution).xlsx"
+size = 437717
+sha256 = "b08f5fb4e147f0562eee5edddb892dbfad5a3a452a99986f11960fbff2cc6f54"
+kind = "file"
+
+[[files]]
+path = "input/spreadsheets/BUSS7902 Chapter 9 Lecture (Data).xlsx"
+size = 112969
+sha256 = "c562c6190252e8ad7189fc770f1be0c2040faac0f3bb23ac1c3fd476c5f09aeb"
+kind = "file"
+
+[[files]]
+path = "input/spreadsheets/BUSS7902 Chapter 9 Lecture (Solution).xlsx"
+size = 137312
+sha256 = "dfbd3259a847973db2198e4ac2d3394a94eab4512d927954d1c2a62826965d27"
+kind = "file"
+
+[[files]]
+path = "input/spreadsheets/BUSS7902 Lecture 6B (Solution).xlsx"
+size = 42089
+sha256 = "ec04e84bfbc66fa02a5e4093dbc5f26dfe27cd781a3b569dae8b737c3825e852"
+kind = "file"
+
+[[files]]
+path = "input/spreadsheets/BUSS7902 Lecture 7 (Solution).xlsx"
+size = 36014
+sha256 = "f3c240407076142f237e23d06906086b9a1d064bf2b502a87529d0a3a152b19b"
+kind = "file"
+
+[[files]]
+path = "input/spreadsheets/~$BUSS7902 Lecture 6B (Solution).xlsx"
+size = 165
+sha256 = "324794e3531477c1acb27baab4030b963f0122b321b4f0a628d18c24e4620163"
+kind = "file"
+
+[[files]]
+path = "input/spreadsheets/~$BUSS7902 Lecture 7 (Solution).xlsx"
+size = 165
+sha256 = "324794e3531477c1acb27baab4030b963f0122b321b4f0a628d18c24e4620163"
+kind = "file"
+
+[[files]]
+path = "log/20230901.log"
+size = 108999
+sha256 = "c4f01294b796920a9904671da0b291ec7f2d08fd2c59137833849ebf2d8796e8"
+kind = "file"
+
+[[files]]
+path = "main.do"
+size = 3685
+sha256 = "cf16104f1011f1c9776b5f857f6b42f1c36d7ac64da389acb9015f3bfc18e873"
+kind = "script"
+
+[[files]]
+path = "temp/advertising.dta"
+size = 1395
+sha256 = "232357b97d77aa74f4df0c2a083d14bc13a03f94dc45075d0d6a8e8e77b72e3e"
+kind = "dataset"
+
+[[files]]
+path = "temp/assembly.dta"
+size = 1795
+sha256 = "bb8f1957d2b711f40b33f38875b7658c275c5b5121cdeb5c3bbe5b336e083d6d"
+kind = "dataset"
+
+[[files]]
+path = "temp/distance.dta"
+size = 1523
+sha256 = "0c924ee3cb4164eb51743aa9fdd1d97e26abc7c47a754503d59bd6d52aada38d"
+kind = "dataset"
+
+[[files]]
+path = "temp/garlic.dta"
+size = 1395
+sha256 = "4494ee7fac103c377ae10d451bcdaa74b48d9d5022f609bd0f4917b063c9b8dd"
+kind = "dataset"
+
+[[files]]
+path = "temp/insurance.dta"
+size = 2695
+sha256 = "394388ffdbba037ab534d7f043456d03c3f6bbfcaebe7e88c6755f773b7e713d"
+kind = "dataset"
+
+[[files]]
+path = "temp/magicbox.dta"
+size = 1295
+sha256 = "3e9ce14a13eebf1cbb1471eea14d662fec5feab0b4943835b983ffdaa4183143"
+kind = "dataset"
+
+[[files]]
+path = "temp/product.dta"
+size = 1595
+sha256 = "9d8a9143935b5dbb29d5f6f38c8440e624efef5f19a88462c61c4d945745d622"
+kind = "dataset"
+
+[[files]]
+path = "temp/production.dta"
+size = 1227
+sha256 = "af0db91424a293af512a57f2f340bd2cc0e21e1a6f1e1ba4f644b9eb174a77c1"
+kind = "dataset"
+
+[[files]]
+path = "temp/survey.dta"
+size = 1595
+sha256 = "bcdf8822cea53427baa769600bcb9877d5f0182822d8c3c32b8b9cbaa50bb43c"
+kind = "dataset"
+
+[[datasets]]
+path = "data/4machines.dta"
+sha256 = "cd26d3880d18b01436a54e6cba560ef0707840d29b59899f513e1671b4f37e99"
+size = 3243
+release = "118"
+observations = 8
+
+[[datasets.variables]]
+name = "machine1"
+type = "float"
+format = "%8.0g"
+label = "Machine 1"
+
+[[datasets.variables]]
+name = "machine2"
+type = "float"
+format = "%8.0g"
+label = "Machine 2"
+
+[[datasets.variables]]
+name = "machine3"
+type = "float"
+format = "%8.0g"
+label = "Machine 3"
+
+[[datasets.variables]]
+name = "machine4"
+type = "float"
+format = "%8.0g"
+label = "Machine 4 "
+
+[[datasets]]
+path = "data/assembly2.dta"
+sha256 = "b6b9e9f205d1b4d8e5b8ee677bf55e4895e4310ddcd31b81628c65ef3d317c0a"
+size = 1495
+release = "118"
+observations = 75
+
+[[datasets.variables]]
+name = "time"
+type = "float"
+format = "%8.0g"
+label = "Time"
+
+[[datasets]]
+path = "data/cereals.dta"
+sha256 = "bf9e6b2d8bf708b4ab594c13a0a070574a34d044138eef48a247587c0f1aa17a"
+size = 1915
+release = "118"
+observations = 20
+
+[[datasets.variables]]
+name = "consumers"
+type = "int"
+format = "%8.0g"
+label = "Consumers"
+
+[[datasets.variables]]
+name = "nonconsumers"
+type = "int"
+format = "%8.0g"
+label = "Non-consumers"
+
+[[datasets]]
+path = "data/design2.dta"
+sha256 = "3a27c02cf71394be8e4787e54ce468b3ac45a504aa4e61f256b1eac11d1d0c01"
+size = 3235
+release = "118"
+observations = 20
+
+[[datasets.variables]]
+name = "car"
+type = "byte"
+format = "%8.0g"
+label = "Car"
+
+[[datasets.variables]]
+name = "newdesign"
+type = "int"
+format = "%8.0g"
+label = "New-Design"
+
+[[datasets.variables]]
+name = "existingdesign"
+type = "int"
+format = "%8.0g"
+label = "Existing-Design"
+
+[[datasets.variables]]
+name = "xd"
+type = "byte"
+format = "%8.0g"
+label = "XD"
+
+[[datasets]]
+path = "data/desk.dta"
+sha256 = "57c4145f49126135cdbe73ae634a876c5c4337a84a052c1459127d8834506374"
+size = 2035
+release = "118"
+observations = 25
+
+[[datasets.variables]]
+name = "designa"
+type = "float"
+format = "%8.0g"
+label = "Design-A"
+
+[[datasets.variables]]
+name = "designb"
+type = "float"
+format = "%8.0g"
+label = "Design-B"
+
+[[datasets]]
+path = "data/exam.dta"
+sha256 = "bef7efe33e1ff14ca5d43add1dcd5c72c7342c51cb9690f64d3f59a8a7c10635"
+size = 11603
+release = "118"
+observations = 1221
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%8.0g"
+label = "mid-semester mark"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%8.0g"
+label = "final mark"
+
+[[datasets]]
+path = "data/galton.dta"
+sha256 = "861e15e1f4580eb7d78ac22d873acb27071dedd73c48f4976ce07c4a7ebd7c4b"
+size = 10459
+release = "118"
+observations = 1078
+
+[[datasets.variables]]
+name = "father"
+type = "float"
+format = "%8.0g"
+label = "Father"
+
+[[datasets.variables]]
+name = "son"
+type = "float"
+format = "%8.0g"
+label = "Son"
+
+[[datasets]]
+path = "data/motel.dta"
+sha256 = "3705ac2b635249de8ed70cc62b00807a8ae932d9c701122e114652573401f618"
+size = 7335
+release = "118"
+observations = 100
+
+[[datasets.variables]]
+name = "margin"
+type = "float"
+format = "%8.0g"
+label = "Margin (y)"
+
+[[datasets.variables]]
+name = "number"
+type = "int"
+format = "%8.0g"
+label = "Number (x1)"
+
+[[datasets.variables]]
+name = "nearest"
+type = "float"
+format = "%8.0g"
+label = "Nearest (x2)"
+
+[[datasets.variables]]
+name = "office"
+type = "float"
+format = "%8.0g"
+label = "Office  (x3)"
+
+[[datasets.variables]]
+name = "enrolment"
+type = "float"
+format = "%8.0g"
+label = "Enrolment (x4)"
+
+[[datasets.variables]]
+name = "income"
+type = "byte"
+format = "%8.0g"
+label = "Income (x5)"
+
+[[datasets.variables]]
+name = "distance"
+type = "float"
+format = "%8.0g"
+label = "Distance (x6)"
+
+[[datasets]]
+path = "data/real_estate.dta"
+sha256 = "174a658e7380bb5bf8c5d67486f4ed4536d0c7fa5e3098e92a729f8a1ea1dc63"
+size = 2636
+release = "118"
+observations = 23
+
+[[datasets.variables]]
+name = "y"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "x1"
+type = "float"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "x2"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "data/salary.dta"
+sha256 = "abf9ccf4419219be9a40a9652ca7f00578416cca63f76b294693b8e6397700f8"
+size = 3355
+release = "118"
+observations = 30
+
+[[datasets.variables]]
+name = "group1"
+type = "int"
+format = "%8.0g"
+label = "Group 1"
+
+[[datasets.variables]]
+name = "group2"
+type = "int"
+format = "%8.0g"
+label = "Group 2"
+
+[[datasets.variables]]
+name = "group3"
+type = "int"
+format = "%8.0g"
+label = "Group 3"
+
+[[datasets.variables]]
+name = "group4"
+type = "int"
+format = "%8.0g"
+label = "Group 4"
+
+[[datasets]]
+path = "data/store.dta"
+sha256 = "d9c93e02925593e6fc1d23dba4a077c97bfe2bc8712070a3b48c7cd8a9089732"
+size = 2635
+release = "118"
+observations = 100
+
+[[datasets.variables]]
+name = "logancity"
+type = "long"
+format = "%8.0g"
+label = "Logan City"
+
+[[datasets.variables]]
+name = "ipswich"
+type = "long"
+format = "%8.0g"
+label = "Ipswich"
+
+[[datasets]]
+path = "temp/advertising.dta"
+sha256 = "232357b97d77aa74f4df0c2a083d14bc13a03f94dc45075d0d6a8e8e77b72e3e"
+size = 1395
+release = "118"
+observations = 25
+
+[[datasets.variables]]
+name = "x"
+type = "double"
+format = "%14.2f"
+label = "x"
+
+[[datasets]]
+path = "temp/assembly.dta"
+sha256 = "bb8f1957d2b711f40b33f38875b7658c275c5b5121cdeb5c3bbe5b336e083d6d"
+size = 1795
+release = "118"
+observations = 75
+
+[[datasets.variables]]
+name = "time"
+type = "double"
+format = "%10.0g"
+label = "Time"
+
+[[datasets]]
+path = "temp/distance.dta"
+sha256 = "0c924ee3cb4164eb51743aa9fdd1d97e26abc7c47a754503d59bd6d52aada38d"
+size = 1523
+release = "118"
+observations = 41
+
+[[datasets.variables]]
+name = "kms"
+type = "double"
+format = "%10.0g"
+label = "Kms"
+
+[[datasets]]
+path = "temp/garlic.dta"
+sha256 = "4494ee7fac103c377ae10d451bcdaa74b48d9d5022f609bd0f4917b063c9b8dd"
+size = 1395
+release = "118"
+observations = 100
+
+[[datasets.variables]]
+name = "x"
+type = "int"
+format = "%10.0g"
+label = "x"
+
+[[datasets]]
+path = "temp/insurance.dta"
+sha256 = "394388ffdbba037ab534d7f043456d03c3f6bbfcaebe7e88c6755f773b7e713d"
+size = 2695
+release = "118"
+observations = 1500
+
+[[datasets.variables]]
+name = "affected"
+type = "byte"
+format = "%10.0g"
+label = "Affected"
+
+[[datasets]]
+path = "temp/magicbox.dta"
+sha256 = "3e9ce14a13eebf1cbb1471eea14d662fec5feab0b4943835b983ffdaa4183143"
+size = 1295
+release = "118"
+observations = 100
+
+[[datasets.variables]]
+name = "x"
+type = "byte"
+format = "%10.0g"
+label = "x"
+
+[[datasets]]
+path = "temp/product.dta"
+sha256 = "9d8a9143935b5dbb29d5f6f38c8440e624efef5f19a88462c61c4d945745d622"
+size = 1595
+release = "118"
+observations = 400
+
+[[datasets.variables]]
+name = "x"
+type = "byte"
+format = "%10.0g"
+label = "x"
+
+[[datasets]]
+path = "temp/production.dta"
+sha256 = "af0db91424a293af512a57f2f340bd2cc0e21e1a6f1e1ba4f644b9eb174a77c1"
+size = 1227
+release = "118"
+observations = 16
+
+[[datasets.variables]]
+name = "x"
+type = "int"
+format = "%10.0g"
+label = "x"
+
+[[datasets]]
+path = "temp/survey.dta"
+sha256 = "bcdf8822cea53427baa769600bcb9877d5f0182822d8c3c32b8b9cbaa50bb43c"
+size = 1595
+release = "118"
+observations = 400
+
+[[datasets.variables]]
+name = "x"
+type = "byte"
+format = "%10.0g"
+label = "x"
+
+[[scripts]]
+path = "code/format_output.do"
+kind = "script"
+sha256 = "4ab254def5c710e21a02cc4ef92260ba559af86d8c59f18414908ef27f6dda43"
+
+[[scripts]]
+path = "code/introduction.do"
+kind = "script"
+sha256 = "8ae7f8b11720fdfd0332cfd2d32ebbc0d796c0b5b0f8c390463bb4a9da20b30f"
+
+[[scripts]]
+path = "code/liner_regression_analysis_1.do"
+kind = "script"
+sha256 = "7dcf8394fe994526e0451f1dc765ccb51878bc6f17f61305670e37bd08fe00a0"
+
+[[scripts]]
+path = "code/liner_regression_analysis_2.do"
+kind = "script"
+sha256 = "5e2bc0215df020425d5d1a026f990f5f45be24a84129d62be9195870fb390713"
+
+[[scripts]]
+path = "code/liner_regression_analysis_3.do"
+kind = "script"
+sha256 = "5dc86c6f51834d795433b841f01ea3ac567e01a80e23e97a701a66495c13f31a"
+
+[[scripts]]
+path = "code/statistical_inference_1.do"
+kind = "script"
+sha256 = "947bf6c954dfddbf5a99d2ca3a5012af6ccc85c02be3cd7fbc4cfa09510743b4"
+
+[[scripts]]
+path = "code/statistical_inference_2.do"
+kind = "script"
+sha256 = "3506a5c0e2ebabd90fdcea3981e6acbb1e6059066e484fbe21dc21275824b6e3"
+
+[[scripts]]
+path = "code/statistical_inference_3.do"
+kind = "script"
+sha256 = "e22ffe8c5cfe2db00b89549fe61df630825d638861ddaca8810eb41c723a9e0c"
+
+[[scripts]]
+path = "code/statistical_inference_4.do"
+kind = "script"
+sha256 = "bd9e3057c9b095f42f41b9636529df3eecab178453ddec86eeb92f5430f7852e"
+
+[[scripts]]
+path = "code/statistical_inference_advertising.do"
+kind = "script"
+sha256 = "b733cc9371f0e396f1ebcfa3fc6a0b341ef777fc310b71ae67d82793bfc46e84"
+
+[[scripts]]
+path = "code/statistical_inference_assembly.do"
+kind = "script"
+sha256 = "60060bcf96c8e5f32d4dda042ef3cbd6f20786f46eb0538e0f0df8b6eb666c2d"
+
+[[scripts]]
+path = "code/statistical_inference_distance.do"
+kind = "script"
+sha256 = "bfc5702cab8b3c45e8b4d9bee3cff06a3f302bc4c87b54db6aab52f89b4d90c2"
+
+[[scripts]]
+path = "code/statistical_inference_garlic.do"
+kind = "script"
+sha256 = "ccda3c93cbeafc0166d137f76f7d9e385b82d9e81f41c01e8a469e3a9abe5979"
+
+[[scripts]]
+path = "code/statistical_inference_insurance.do"
+kind = "script"
+sha256 = "00e45fb578a46a7b6eb301b6c2adbc73023cab5da69324ed82850fdd51ade4cc"
+
+[[scripts]]
+path = "code/statistical_inference_magicbox.do"
+kind = "smcl_template"
+sha256 = "2a562d4668940b562ffaed56eb43d39a7c109d3eb61fc798cccbabf1e26085c6"
+
+[[scripts]]
+path = "code/statistical_inference_product.do"
+kind = "script"
+sha256 = "4a23aa168d89fbb077c2bce23e5f743028d0d0fe35ecce29e345076bc1130559"
+
+[[scripts]]
+path = "code/statistical_inference_production.do"
+kind = "script"
+sha256 = "90d5d114de832302f3a731b5332fc4fa9afef9a6bd6f3b07b8f17cc593b62bce"
+
+[[scripts]]
+path = "code/statistical_inference_survey.do"
+kind = "script"
+sha256 = "2afab747d86457070691ffff568b1770861dc80879703890d429b20e537b1e28"
+
+[[scripts]]
+path = "main.do"
+kind = "script"
+sha256 = "cf16104f1011f1c9776b5f857f6b42f1c36d7ac64da389acb9015f3bfc18e873"
+packages = ["setroot"]

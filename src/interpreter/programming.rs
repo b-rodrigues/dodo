@@ -227,7 +227,7 @@ impl Interpreter {
                 }
             }
             "list" => self.eval_macro_list_fn(rest.trim()),
-            "length" => {
+            "length" | "strlen" => {
                 let (scope, after) = split_word(rest.trim());
                 let scope_low = scope.to_ascii_lowercase();
                 let text = if matches!(scope_low.as_str(), "local" | "loca" | "loc") {
@@ -3280,8 +3280,9 @@ impl Interpreter {
 
         // Stata auto-restores any preserve created inside a program unless cancelled by `restore, not`.
         while self.preserves.len() > preserve_depth {
-            if let Some(dataset) = self.preserves.pop() {
+            if let Some((dataset, svy_design)) = self.preserves.pop() {
                 self.dataset = dataset;
+                self.svy_design = svy_design;
             }
         }
 
@@ -3779,9 +3780,10 @@ impl Interpreter {
                 {
                     return self.confirm_storage_type(after_second.trim(), VariableType::Int);
                 }
-                let raw = if second.eq_ignore_ascii_case("number")
-                    || second.eq_ignore_ascii_case("num")
-                {
+                let raw = if matches!(
+                    second.to_ascii_lowercase().as_str(),
+                    "n" | "nu" | "num" | "numb" | "numbe" | "number"
+                ) {
                     strip_quotes(after_second.trim())
                 } else {
                     strip_quotes(after_first)
@@ -3985,7 +3987,7 @@ impl Interpreter {
         }
         let names = split_names(main.trim());
         if names.is_empty() {
-            return Ok(());
+            return Err(rc_err(100, "varlist required"));
         }
         for name in names {
             let idx = if exact {
@@ -4303,32 +4305,91 @@ impl Interpreter {
 
     /// `[P] fvrevar varlist [if] [in] [, list stub(stub)]`:
     /// resolves factor/time-series/varlist terms to concrete variable names in `r(varlist)`.
+    /// Without `, list`, factor/interaction terms are materialized as temporary variables.
     pub(super) fn exec_fvrevar(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let list_only = split_option_tokens(options)
             .iter()
             .any(|o| o.eq_ignore_ascii_case("list"));
-        let (var_part, _qualifiers) = split_qualifiers(main.trim())?;
-        let ds = self
-            .dataset
-            .as_ref()
-            .ok_or_else(|| "no data in memory".to_string())?;
+        let (var_part, qualifiers) = split_qualifiers(main.trim())?;
+        let mask = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            self.selected_mask(ds, &qualifiers)?
+        };
+        let row_indices: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &m)| m.then_some(i))
+            .collect();
         let mut out = Vec::new();
         for tok in var_part.split_whitespace() {
-            // Strip simple `c.` / `o.` prefixes; for `list` mode strip operator prefixes.
             let stripped = tok
                 .strip_prefix("c.")
                 .or_else(|| tok.strip_prefix("C."))
                 .unwrap_or(tok);
-            if list_only && stripped.contains('.') {
-                let base = stripped.rsplit('.').next().unwrap_or(stripped);
-                if let Ok(cols) = expand_varlist_columns(ds, base) {
-                    for c in cols {
-                        out.push(ds.variables[c].name.clone());
+            if list_only {
+                if stripped.contains('#') || stripped.contains('.') {
+                    let ds = self.dataset.as_ref().unwrap();
+                    for piece in stripped.split('#').filter(|p| !p.is_empty()) {
+                        let base = piece.rsplit('.').next().unwrap_or(piece);
+                        if let Ok(cols) = expand_varlist_columns(ds, base) {
+                            for c in cols {
+                                let nm = ds.variables[c].name.clone();
+                                if !out.contains(&nm) {
+                                    out.push(nm);
+                                }
+                            }
+                        }
                     }
                     continue;
                 }
+                let ds = self.dataset.as_ref().unwrap();
+                let cols = expand_varlist_columns(ds, stripped)?;
+                for c in cols {
+                    let nm = ds.variables[c].name.clone();
+                    if !out.contains(&nm) {
+                        out.push(nm);
+                    }
+                }
+                continue;
             }
+            if stripped.contains('#') || stripped.contains('.') {
+                let terms = {
+                    let ds = self.dataset.as_ref().unwrap();
+                    let (_names, terms) =
+                        expand_rhs_design(ds, &[tok.to_string()], &row_indices)?;
+                    terms
+                };
+                for term in terms {
+                    self.temp_counter += 1;
+                    let tname = format!("__00{:04}", self.temp_counter);
+                    let vals: Vec<Cell> = {
+                        let ds = self.dataset.as_ref().unwrap();
+                        (0..ds.row_count())
+                            .map(|r| {
+                                if !mask[r] {
+                                    Cell::Missing
+                                } else {
+                                    term.eval(&ds.rows[r])
+                                        .map(Cell::Number)
+                                        .unwrap_or(Cell::Missing)
+                                }
+                            })
+                            .collect()
+                    };
+                    let ds = self.dataset.as_mut().unwrap();
+                    ds.add_variable(tname.clone(), VariableType::Double, vals)?;
+                    if let Some(frame) = self.program_tempvars.last_mut() {
+                        frame.push(tname.clone());
+                    }
+                    out.push(tname);
+                }
+                continue;
+            }
+            let ds = self.dataset.as_ref().unwrap();
             let cols = expand_varlist_columns(ds, stripped)?;
             for c in cols {
                 out.push(ds.variables[c].name.clone());

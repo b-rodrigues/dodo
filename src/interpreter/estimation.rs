@@ -52,7 +52,7 @@ impl Interpreter {
     pub(super) fn exec_regress(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut opts = ParsedOptions::parse("regress", options);
-        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
         opts.accept_value(&["level", "l"]);
         let depname_opt = opts.value(&["depname", "dep"]);
         let (vce_opt, boot_vce_opts) = opts.parse_vce_ex(VcePolicy::OLS_HC_BOOT)?;
@@ -345,7 +345,7 @@ impl Interpreter {
         }
         let (main, options) = split_comma(after_est.trim());
         let mut opts = ParsedOptions::parse("ivregress", options);
-        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
         let small = opts.flag(&["small"]);
         let vce = opts.parse_vce(VcePolicy::OLS)?.unwrap_or(VceMode::Ols);
         opts.accept_value(&["level", "l"]);
@@ -545,7 +545,7 @@ impl Interpreter {
             .unwrap_or_else(|| "independent".to_string())
             .to_ascii_lowercase();
         let igls = opts.flag(&["igls"]);
-        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
         let panel_override = opts.value(&["i"]).map(|s| s.trim().to_string());
         opts.accept_flag(&["force", "nmk", "nolog"]);
         opts.accept_value(&["rhotype", "iterate", "tolerance", "level", "l"]);
@@ -613,7 +613,7 @@ impl Interpreter {
         let mut opts = ParsedOptions::parse("zip", options);
         let infl_spec = opts.value(&["inflate", "inf"]);
         let use_probit = opts.flag(&["probit"]);
-        let count_nocons = opts.flag(&["noconstant", "nocons"]);
+        let count_nocons = opts.flag(NOCONSTANT_ALIASES);
         let show_irr = opts.flag(&["irr"]);
         let offset_var = opts
             .value(&["exposure", "exp"])
@@ -627,7 +627,7 @@ impl Interpreter {
         let (infl_vars_str, infl_opts) = split_comma(&infl_raw);
         let infl_nocons = split_option_tokens(infl_opts)
             .iter()
-            .any(|o| o.eq_ignore_ascii_case("noconstant") || o.eq_ignore_ascii_case("nocons"));
+            .any(|o| is_noconstant_opt(o));
         let infl_tokens: Vec<String> = if infl_vars_str.trim().eq_ignore_ascii_case("_cons") {
             Vec::new()
         } else {
@@ -717,7 +717,7 @@ impl Interpreter {
             }
             None => None,
         };
-        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
         opts.accept_flag(&["nolog"]);
         opts.accept_value(&["level", "l"]);
@@ -778,7 +778,7 @@ impl Interpreter {
         let mut opts = ParsedOptions::parse("zinb", options);
         let infl_spec = opts.value(&["inflate", "inf"]);
         let use_probit = opts.flag(&["probit"]);
-        let count_nocons = opts.flag(&["noconstant", "nocons"]);
+        let count_nocons = opts.flag(NOCONSTANT_ALIASES);
         let show_irr = opts.flag(&["irr"]);
         let offset_var = opts
             .value(&["exposure", "exp"])
@@ -793,7 +793,7 @@ impl Interpreter {
         let (infl_vars_str, infl_opts) = split_comma(&infl_raw);
         let infl_nocons = split_option_tokens(infl_opts)
             .iter()
-            .any(|o| o.eq_ignore_ascii_case("noconstant") || o.eq_ignore_ascii_case("nocons"));
+            .any(|o| is_noconstant_opt(o));
         let infl_tokens: Vec<String> = if infl_vars_str.trim().eq_ignore_ascii_case("_cons") {
             Vec::new()
         } else {
@@ -877,7 +877,7 @@ impl Interpreter {
         let mut noconstant = false;
         let mut corr = false;
         for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+            if is_noconstant_opt(&opt) {
                 noconstant = true;
             } else if opt.eq_ignore_ascii_case("corr") {
                 corr = true;
@@ -940,7 +940,7 @@ impl Interpreter {
             }
         };
         let mut opts = ParsedOptions::parse(cmd_name, options);
-        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
         let or_flag = opts.flag(&["or"]);
         let coef_flag = opts.flag(&["coef"]);
         let or_display = if is_logistic { !coef_flag } else { or_flag };
@@ -1025,7 +1025,7 @@ impl Interpreter {
         };
         let (main, options) = split_comma(after_model);
         let mut opts = ParsedOptions::parse("fracreg", options);
-        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
         let noheader = opts.flag(&["noheader", "nohead"]);
         let notable = opts.flag(&["notable", "notab"]);
         opts.accept_value(&[
@@ -1097,7 +1097,7 @@ impl Interpreter {
     pub(super) fn exec_poisson(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut opts = ParsedOptions::parse("poisson", options);
-        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
         let irr = opts.flag(&["irr"]);
         opts.accept_value(&["level", "l"]);
         opts.accept_flag(&["nolog", "coef"]);
@@ -1279,7 +1279,7 @@ impl Interpreter {
     pub(super) fn exec_mlogit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut opts = ParsedOptions::parse("mlogit", options);
-        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
         let rrr = opts.flag(&["rrr"]);
         opts.accept_flag(&["nolog", "coef"]);
         let base_outcome_opt = opts.value_f64(&["baseoutcome", "base", "b", "basecategory"])?;
@@ -1353,7 +1353,7 @@ impl Interpreter {
     pub(super) fn exec_nbreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut opts = ParsedOptions::parse("nbreg", options);
-        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
         let irr = opts.flag(&["irr"]);
         opts.accept_flag(&["nolog", "coef"]);
         let (offset_var, offset_is_log) = if let Some(inner) = opts.value(&["exposure", "exp"]) {
@@ -1460,7 +1460,7 @@ impl Interpreter {
     pub(super) fn exec_tobit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut opts = ParsedOptions::parse("tobit", options);
-        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
         let ll_limit = if let Some(inner) = opts.value(&["ll"]) {
             let v = if inner.trim().is_empty() {
                 None
@@ -1576,7 +1576,7 @@ impl Interpreter {
     pub(super) fn exec_heckman(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut opts = ParsedOptions::parse("heckman", options);
-        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
         let twostep = opts.flag(&["twostep", "two"]);
         opts.accept_flag(&["mle", "nolog", "first", "noskip"]);
         let select_spec = opts.value(&["select", "sel"]);
@@ -1686,7 +1686,7 @@ impl Interpreter {
                 || parse_paren_option(&opt, &["cov", "covariance", "level"]).is_some()
             {
                 // accepted
-            } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+            } else if is_noconstant_opt(&opt) {
                 re_noconstant = true;
             } else {
                 return Err(format!("mixed option is not implemented: {opt}"));
@@ -1694,7 +1694,7 @@ impl Interpreter {
         }
         let (fe_main, fe_opts) = split_comma(fe_part);
         for opt in split_option_tokens(fe_opts) {
-            if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
+            if is_noconstant_opt(&opt) {
                 noconstant = true;
             }
         }
@@ -1845,7 +1845,7 @@ impl Interpreter {
         let link = opts
             .value(&["link", "l"])
             .map(|s| s.trim().to_ascii_lowercase());
-        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
         let eform = opts.flag(&["eform"]);
         opts.accept_flag(&["nolog", "ml"]);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
@@ -1953,7 +1953,7 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let mut opts = ParsedOptions::parse("newey", options);
         let lag_opt = opts.value_usize(&["lag", "lags"])?;
-        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
         opts.accept_flag(&["force"]);
         opts.accept_value(&["level", "l"]);
         opts.finish()?;
@@ -2121,7 +2121,7 @@ impl Interpreter {
         let is_fe = opts.flag(&["fe"]);
         opts.accept_flag(&["re", "nolog"]);
         let show_irr = opts.flag(&["irr"]);
-        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
         let ivar_opt = opts.value(&["i", "group"]).map(|s| s.trim().to_string());
         let offset_var = opts
             .value(&["exposure", "exp"])
@@ -2222,7 +2222,7 @@ impl Interpreter {
         let mut opts = ParsedOptions::parse("prais", options);
         let corc = opts.flag(&["corc"]);
         let twostep = opts.flag(&["twostep"]);
-        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
         let rhotype = opts
             .value(&["rhotype"])
             .map(|s| s.trim().to_ascii_lowercase())
@@ -2377,7 +2377,7 @@ impl Interpreter {
                 let (eq_body, eq_opts) = split_comma(raw);
                 let eq_nocons = split_option_tokens(eq_opts)
                     .iter()
-                    .any(|o| o.eq_ignore_ascii_case("noconstant") || o.eq_ignore_ascii_case("nocons"));
+                    .any(|o| is_noconstant_opt(o));
                 let (explicit_name, vars_part) = if let Some(cpos) = eq_body.find(':') {
                     (Some(eq_body[..cpos].trim().to_string()), eq_body[cpos + 1..].trim())
                 } else {

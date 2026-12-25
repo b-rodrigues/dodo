@@ -1,0 +1,13 @@
+# certification data: the 14 simulated cases (C*) ship with the repository; the
+# NHANES fixtures (N*) are rebuilt locally with cert/make_fixtures.R
+cert/fixtures/*.dta
+!cert/fixtures/C*.dta
+cert/cert_results_partial.csv
+cert/*.log
+dev/_scratch/
+*.log
+
+# local files (not part of the package)
+HANDOFF.md
+CLAUDE.md
+NEXT_SESSION_PROMPT.md

@@ -11,6 +11,23 @@ pub(super) fn expand_wildcard_tokens(dataset: &Dataset, tokens: &[String]) -> Re
                     out.push(v.name.clone());
                 }
             }
+        } else if let Some((a, b)) = tok.split_once('-') {
+            if !a.is_empty()
+                && !b.is_empty()
+                && !tok.contains('#')
+                && !tok.contains('.')
+                && dataset.variable_index(a).is_some()
+                && dataset.variable_index(b).is_some()
+            {
+                let i1 = dataset.variable_index(a).unwrap();
+                let i2 = dataset.variable_index(b).unwrap();
+                let (lo, hi) = if i1 <= i2 { (i1, i2) } else { (i2, i1) };
+                for v in &dataset.variables[lo..=hi] {
+                    out.push(v.name.clone());
+                }
+                continue;
+            }
+            out.push(tok.clone());
         } else {
             out.push(tok.clone());
         }
@@ -36,11 +53,27 @@ pub(super) fn collect_referenced_columns(
     Ok(cols)
 }
 
-pub(super) fn strip_factor_prefix(part: &str) -> (bool, Option<f64>, &str) {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum FactorBase {
+    DefaultFirst,
+    None,
+    Last,
+    Freq,
+    Specific(f64),
+}
+
+pub(super) fn strip_factor_prefix(part: &str) -> (bool, FactorBase, &str) {
     if let Some(rest) = part.strip_prefix("i.").or_else(|| part.strip_prefix("I.")) {
-        (true, None, rest)
+        (true, FactorBase::DefaultFirst, rest)
     } else if let Some(rest) = part.strip_prefix("c.").or_else(|| part.strip_prefix("C.")) {
-        (false, None, rest)
+        (false, FactorBase::DefaultFirst, rest)
+    } else if let Some(rest) = part
+        .strip_prefix("bn.")
+        .or_else(|| part.strip_prefix("BN."))
+        .or_else(|| part.strip_prefix("Bn."))
+        .or_else(|| part.strip_prefix("bN."))
+    {
+        (true, FactorBase::None, rest)
     } else if let Some(rest) = part
         .strip_prefix("ib")
         .or_else(|| part.strip_prefix("IB"))
@@ -48,10 +81,26 @@ pub(super) fn strip_factor_prefix(part: &str) -> (bool, Option<f64>, &str) {
         .or_else(|| part.strip_prefix("Ib"))
     {
         if let Some(dot) = rest.find('.') {
-            let base = rest[..dot].parse::<f64>().ok();
+            let spec = rest[..dot].trim();
+            let spec_unwrapped = spec
+                .strip_prefix('(')
+                .and_then(|s| s.strip_suffix(')'))
+                .unwrap_or(spec)
+                .trim()
+                .to_ascii_lowercase();
+            let base = match spec_unwrapped.as_str() {
+                "n" | "none" => FactorBase::None,
+                "first" | "" => FactorBase::DefaultFirst,
+                "last" => FactorBase::Last,
+                "freq" => FactorBase::Freq,
+                other => match other.parse::<f64>() {
+                    Ok(v) => FactorBase::Specific(v),
+                    Err(_) => FactorBase::DefaultFirst,
+                },
+            };
             return (true, base, &rest[dot + 1..]);
         }
-        (false, None, part)
+        (false, FactorBase::DefaultFirst, part)
     } else if let Some((prefix, rest)) = part.split_once('.') {
         if !prefix.is_empty() && !rest.is_empty() && !rest.contains('.') {
             let pl = prefix.to_ascii_lowercase();
@@ -60,12 +109,12 @@ pub(super) fn strip_factor_prefix(part: &str) -> (bool, Option<f64>, &str) {
                 .trim_end_matches('b')
                 .trim_end_matches('o');
             if pl == "o" || stripped.parse::<f64>().is_ok() {
-                return (true, None, rest);
+                return (true, FactorBase::DefaultFirst, rest);
             }
         }
-        (false, None, part)
+        (false, FactorBase::DefaultFirst, part)
     } else {
-        (false, None, part)
+        (false, FactorBase::DefaultFirst, part)
     }
 }
 
@@ -96,24 +145,38 @@ pub(super) fn expand_single_factor(
             }
         }
     }
-    let (is_factor, base_opt, var_name) = strip_factor_prefix(part);
+    let (is_factor, base_spec, var_name) = strip_factor_prefix(part);
     let col = dataset.column_index(var_name)?;
     let canon = dataset.variables[col].name.clone();
     if !is_factor {
         return Ok(vec![(canon, DesignTerm::Continuous(col))]);
     }
-    let mut level_bits: BTreeSet<u64> = BTreeSet::new();
-    let mut levels: Vec<f64> = Vec::new();
+    let mut level_counts: BTreeMap<u64, (f64, usize)> = BTreeMap::new();
     for &row_idx in est_rows {
         if let Some(val) = dataset.rows[row_idx][col].as_number() {
             let norm = if val == 0.0 { 0.0 } else { val };
-            if level_bits.insert(norm.to_bits()) {
-                levels.push(norm);
-            }
+            level_counts
+                .entry(norm.to_bits())
+                .and_modify(|e| e.1 += 1)
+                .or_insert((norm, 1));
         }
     }
+    let mut levels: Vec<f64> = level_counts.values().map(|(v, _)| *v).collect();
     levels.sort_by(|a, b| a.total_cmp(b));
-    let omit_level = base_opt.or_else(|| levels.first().copied());
+    let omit_level = match base_spec {
+        FactorBase::None => None,
+        FactorBase::DefaultFirst => levels.first().copied(),
+        FactorBase::Last => levels.last().copied(),
+        FactorBase::Specific(v) => Some(v),
+        FactorBase::Freq => levels
+            .iter()
+            .copied()
+            .max_by(|a, b| {
+                let ca = level_counts.get(&a.to_bits()).map_or(0, |e| e.1);
+                let cb = level_counts.get(&b.to_bits()).map_or(0, |e| e.1);
+                ca.cmp(&cb).then_with(|| b.total_cmp(a))
+            }),
+    };
     let mut out = Vec::new();
     for level in levels {
         if omit_level.is_some_and(|b| (level - b).abs() == 0.0) {
@@ -134,12 +197,15 @@ pub(super) fn expand_rhs_token(
     token: &str,
     est_rows: &[usize],
 ) -> Result<Vec<(String, DesignTerm)>, String> {
-    if token.contains('*') && !token.contains('#') && !token.contains('.') {
-        let mut out = Vec::new();
-        for name in expand_wildcard_tokens(dataset, &[token.to_string()])? {
-            out.extend(expand_single_factor(dataset, &name, est_rows)?);
+    if (token.contains('*') || token.contains('-')) && !token.contains('#') && !token.contains('.') {
+        let expanded = expand_wildcard_tokens(dataset, &[token.to_string()])?;
+        if expanded.len() > 1 || (expanded.len() == 1 && expanded[0] != token) {
+            let mut out = Vec::new();
+            for name in expanded {
+                out.extend(expand_single_factor(dataset, &name, est_rows)?);
+            }
+            return Ok(out);
         }
-        return Ok(out);
     }
     // In Stata [U] 11.4.3, unprefixed variables in # / ## interactions default to i. (factor).
     let as_interaction_part = |part: &str| -> String {

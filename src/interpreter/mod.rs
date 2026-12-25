@@ -197,6 +197,11 @@ struct SvyDesign {
     psu: Option<String>,
     strata: Option<String>,
     pweight: Option<String>,
+    wtype: Option<String>,
+    fpc: Option<String>,
+    vce: Option<String>,
+    singleunit: Option<String>,
+    dof: Option<f64>,
 }
 
 #[derive(Clone)]
@@ -271,7 +276,7 @@ pub struct Interpreter {
     mixed_case_programs: std::collections::HashSet<String>,
     active_groups: Option<Grouping>,
     active_by_rows: Option<Vec<bool>>,
-    preserves: Vec<Option<Dataset>>,
+    preserves: Vec<(Option<Dataset>, Option<SvyDesign>)>,
     mi: MiState,
     frames: HashMap<String, Option<Dataset>>,
     current_frame: String,
@@ -627,10 +632,7 @@ impl Interpreter {
 
     fn forvalues_items(&self, header: &str) -> Result<(String, Vec<String>), String> {
         let header = header.trim();
-        let rest = header
-            .strip_prefix("forvalues ")
-            .or_else(|| header.strip_prefix("forval "))
-            .or_else(|| header.strip_prefix("forv "))
+        let rest = strip_forvalues_prefix(header)
             .ok_or_else(|| format!("invalid forvalues: {header}"))?
             .trim();
         let eq_pos = rest
@@ -1099,7 +1101,8 @@ impl Interpreter {
                 if !rest.trim().is_empty() {
                     return Err(format!("preserve arguments are not implemented: {}", rest.trim()));
                 }
-                self.preserves.push(self.dataset.clone());
+                self.preserves
+                    .push((self.dataset.clone(), self.svy_design.clone()));
                 Ok(Flow::Normal)
             }
             "restore" => {
@@ -1115,14 +1118,15 @@ impl Interpreter {
                         return Err(format!("restore options are not implemented: {opt}"));
                     }
                 }
-                let Some(dataset) = self.preserves.pop() else {
+                let Some((dataset, svy_design)) = self.preserves.pop() else {
                     return Err("no preserved dataset to restore".to_string());
                 };
                 if !cancel_not {
                     if re_preserve {
-                        self.preserves.push(dataset.clone());
+                        self.preserves.push((dataset.clone(), svy_design.clone()));
                     }
                     self.dataset = dataset;
+                    self.svy_design = svy_design;
                 }
                 Ok(Flow::Normal)
             }
@@ -2393,6 +2397,74 @@ impl Interpreter {
                 let mname = mname.trim();
                 if !mname.is_empty() && !quiet {
                     let _ = self.exec_matrix(&format!("list {mname}"), quiet);
+                }
+                Ok(Flow::Normal)
+            }
+            "_xt" => {
+                let (_main, options) = split_comma(rest.trim());
+                let trequired = split_option_tokens(options)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("trequired") || o.eq_ignore_ascii_case("treq"));
+                let ivar = self
+                    .panel_var
+                    .clone()
+                    .ok_or_else(|| rc_err(459, "panel variable not set; use xtset varname"))?;
+                if trequired && self.time_var.is_none() {
+                    return Err(rc_err(459, "time variable not set; use xtset panelvar timevar"));
+                }
+                self.r_results.clear();
+                self.r_results.insert("ivar".to_string(), Cell::String(ivar));
+                if let Some(ref tv) = self.time_var {
+                    self.r_results.insert("tvar".to_string(), Cell::String(tv.clone()));
+                }
+                Ok(Flow::Normal)
+            }
+            "_getcovcorr" => {
+                let (main, options) = split_comma(rest.trim());
+                let mname = main.trim();
+                let mut check_mode = "psd".to_string();
+                let mut tol = 1e-8_f64;
+                for opt in split_option_tokens(options) {
+                    if let Some(inner) = parse_paren_option(&opt, &["check"]) {
+                        check_mode = inner.trim().to_ascii_lowercase();
+                    } else if let Some(inner) = parse_paren_option(&opt, &["tol", "tolerance"]) {
+                        if let Ok(v) = inner.trim().parse::<f64>() {
+                            tol = v;
+                        }
+                    }
+                }
+                let mat = resolve_matrix(
+                    mname,
+                    &self.matrices,
+                    &self.r_matrices,
+                    &self.e_matrices,
+                    self.last_regression.as_ref(),
+                )
+                .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
+                if mat.rows != mat.cols {
+                    return Err(rc_err(505, "matrix not symmetric"));
+                }
+                let n = mat.rows;
+                let mut sym = vec![vec![0.0; n]; n];
+                for (i, row) in sym.iter_mut().enumerate() {
+                    for (j, cell) in row.iter_mut().enumerate() {
+                        let a = mat.data[i * n + j];
+                        let b = mat.data[j * n + i];
+                        if !a.is_finite() || !b.is_finite() {
+                            return Err(rc_err(504, "matrix has missing values"));
+                        }
+                        *cell = 0.5 * (a + b);
+                    }
+                }
+                let (eigs, _) = crate::regression::jacobi_eigen_symmetric(&sym);
+                let min_eig = eigs.into_iter().fold(f64::INFINITY, f64::min);
+                let ok = if check_mode == "pd" {
+                    min_eig > tol
+                } else {
+                    min_eig >= -tol
+                };
+                if !ok {
+                    return Err(rc_err(506, "matrix not positive definite"));
                 }
                 Ok(Flow::Normal)
             }
@@ -3726,7 +3798,7 @@ impl Interpreter {
             }
             "more" | "linesize" | "trace" | "mem" | "memory" | "logtype"
             | "rmsg" | "segmentsize" | "emptycells" | "sortseed" | "scheme"
-            | "processors" | "processor" => {
+            | "processors" | "processor" | "graphics" | "gr" => {
                 Ok(())
             }
             "varabbrev" => {
@@ -4065,6 +4137,27 @@ impl Interpreter {
                         }
                     }
                     if inner.is_empty() {
+                        index = close + 1;
+                        continue;
+                    }
+                    if inner == "*" {
+                        let mut numbered: Vec<(usize, &str)> = self
+                            .locals
+                            .iter()
+                            .filter_map(|(k, v)| {
+                                k.parse::<usize>()
+                                    .ok()
+                                    .filter(|&n| n >= 1)
+                                    .map(|n| (n, v.as_str()))
+                            })
+                            .collect();
+                        numbered.sort_by_key(|(n, _)| *n);
+                        let joined = numbered
+                            .into_iter()
+                            .map(|(_, v)| v)
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        output.push_str(&joined);
                         index = close + 1;
                         continue;
                     }

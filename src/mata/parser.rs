@@ -221,6 +221,18 @@ impl Parser {
         if self.ident_is(0, "mata") && matches!(self.peek_at(1), Tok::Op(":")) {
             self.pos += 2;
         }
+        // Skip Mata library/environment directives (`mata mosave ...`, `mata mlib ...`, `mata set ...`, `mata clear`, `mata drop ...`)
+        if self.ident_is(0, "mata")
+            && matches!(
+                self.peek_at(1),
+                Tok::Ident(w) if matches!(w.as_str(), "mosave" | "mlib" | "set" | "clear" | "drop" | "describe" | "memory" | "query")
+            )
+        {
+            while !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Eof) {
+                self.pos += 1;
+            }
+            return Ok(TopItem::Stmt(Stmt::Block(Vec::new())));
+        }
         // class or struct definition: class|struct Name { ... } (newline allowed before '{')
         if (self.ident_is(0, "class") || self.ident_is(0, "struct"))
             && matches!(self.peek_at(1), Tok::Ident(_))

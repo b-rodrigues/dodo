@@ -4,22 +4,137 @@ impl Interpreter {
 
     pub(super) fn exec_svyset(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let trimmed = rest.trim();
-        if trimmed.eq_ignore_ascii_case("clear") {
+        let (main, options) = split_comma(trimmed);
+        let clear_opt = trimmed.eq_ignore_ascii_case("clear")
+            || split_option_tokens(options)
+                .iter()
+                .any(|o| o.eq_ignore_ascii_case("clear"));
+        if clear_opt {
             self.svy_design = None;
+            self.r_results.clear();
+            self.r_results
+                .insert("settings".to_string(), Cell::String(", clear".to_string()));
             return Ok(());
         }
-        let (main, options) = split_comma(trimmed);
+        // Query mode: `svyset` with no arguments reports current settings and populates `r()`.
+        if trimmed.is_empty() {
+            self.r_results.clear();
+            if let Some(ref d) = self.svy_design {
+                let su1 = d.psu.as_deref().unwrap_or("_n");
+                let mut settings = su1.to_string();
+                if let (Some(wt), Some(wv)) = (d.wtype.as_deref(), d.pweight.as_deref()) {
+                    settings.push_str(&format!(" [{wt}={wv}]"));
+                }
+                let mut opt_parts = Vec::new();
+                if let Some(ref st) = d.strata {
+                    opt_parts.push(format!("strata({st})"));
+                }
+                if let Some(ref fpc) = d.fpc {
+                    opt_parts.push(format!("fpc({fpc})"));
+                }
+                if let Some(ref vce) = d.vce {
+                    opt_parts.push(format!("vce({vce})"));
+                }
+                if let Some(ref su) = d.singleunit {
+                    opt_parts.push(format!("singleunit({su})"));
+                }
+                if !opt_parts.is_empty() {
+                    settings.push_str(", ");
+                    settings.push_str(&opt_parts.join(" "));
+                }
+                self.r_results
+                    .insert("settings".to_string(), Cell::String(settings));
+                self.r_results
+                    .insert("su1".to_string(), Cell::String(su1.to_string()));
+                self.r_results.insert("stages".to_string(), Cell::Number(1.0));
+                self.r_results.insert(
+                    "vce".to_string(),
+                    Cell::String(d.vce.clone().unwrap_or_else(|| "linearized".to_string())),
+                );
+                self.r_results.insert(
+                    "singleunit".to_string(),
+                    Cell::String(d.singleunit.clone().unwrap_or_else(|| "missing".to_string())),
+                );
+                if let Some(ref wt) = d.wtype {
+                    self.r_results.insert("wtype".to_string(), Cell::String(wt.clone()));
+                }
+                if let Some(ref wv) = d.pweight {
+                    self.r_results.insert("wvar".to_string(), Cell::String(wv.clone()));
+                }
+                if let Some(ref st) = d.strata {
+                    self.r_results.insert("strata1".to_string(), Cell::String(st.clone()));
+                }
+                if let Some(ref fpc) = d.fpc {
+                    self.r_results.insert("fpc1".to_string(), Cell::String(fpc.clone()));
+                }
+                if let Some(dof) = d.dof {
+                    self.r_results.insert("dof".to_string(), Cell::Number(dof));
+                }
+                if !quiet {
+                    println!(
+                        "Survey design: psu = {}, strata = {}, {} = {}",
+                        su1,
+                        d.strata.as_deref().unwrap_or("<one>"),
+                        d.wtype.as_deref().unwrap_or("weight"),
+                        d.pweight.as_deref().unwrap_or("<none>")
+                    );
+                }
+            } else {
+                self.r_results
+                    .insert("settings".to_string(), Cell::String(", clear".to_string()));
+                if !quiet {
+                    println!("no survey characteristics set");
+                }
+            }
+            return Ok(());
+        }
+
         let (main_no_w, weight_spec) = split_weight_clause(main)?;
         let psu = split_names(&main_no_w)
             .into_iter()
             .next()
             .filter(|s| !s.is_empty());
-        let pweight = weight_spec.map(|(_, w)| w);
+        let (wtype, pweight) = match weight_spec {
+            Some((wk, w)) => {
+                let wt = match wk {
+                    WeightKind::PWeight => "pweight",
+                    WeightKind::FWeight => "fweight",
+                    WeightKind::AWeight => "aweight",
+                    WeightKind::IWeight => "iweight",
+                };
+                (Some(wt.to_string()), Some(w))
+            }
+            None => (None, None),
+        };
         let mut strata: Option<String> = None;
+        let mut fpc: Option<String> = None;
+        let mut vce: Option<String> = None;
+        let mut singleunit: Option<String> = None;
+        let mut dof: Option<f64> = None;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["strata", "strat", "str"]) {
-                strata = Some(inner.trim().to_string());
-            } else if parse_paren_option(&opt, &["singleunit", "fpc", "vce", "poststrata", "postweight"]).is_some() {
+                let s = inner.trim();
+                if !s.is_empty() {
+                    strata = Some(s.to_string());
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["fpc"]) {
+                let s = inner.trim();
+                if !s.is_empty() {
+                    fpc = Some(s.to_string());
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let s = inner.trim().to_ascii_lowercase();
+                if !s.is_empty() {
+                    vce = Some(s);
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["singleunit", "single"]) {
+                let s = inner.trim().to_ascii_lowercase();
+                if !s.is_empty() {
+                    singleunit = Some(s);
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["dof"]) {
+                dof = inner.trim().parse::<f64>().ok();
+            } else if parse_paren_option(&opt, &["poststrata", "postweight"]).is_some() {
                 // accepted
             } else {
                 return Err(format!("svyset option is not implemented: {opt}"));
@@ -33,8 +148,18 @@ impl Interpreter {
                 pweight.as_deref().unwrap_or("<none>")
             );
         }
-        self.svy_design = Some(SvyDesign { psu, strata, pweight });
-        Ok(())
+        self.svy_design = Some(SvyDesign {
+            psu,
+            strata,
+            pweight,
+            wtype,
+            fpc,
+            vce,
+            singleunit,
+            dof,
+        });
+        // Populate r() to match Stata svyset
+        self.exec_svyset("", true)
     }
 
     pub(super) fn exec_svmat(&mut self, rest: &str) -> Result<(), String> {
@@ -902,7 +1027,7 @@ impl Interpreter {
                     }
                     let w = if let Some(wc) = pw_col {
                         match ds.rows[r][wc].as_number() {
-                            Some(x) if x > 0.0 => x,
+                            Some(x) if x >= 0.0 => x,
                             _ => continue,
                         }
                     } else {
@@ -1070,12 +1195,25 @@ impl Interpreter {
             }
             let mut bmap = HashMap::new();
             let mut semap = HashMap::new();
-            for i in 0..var_names.len() {
+            let k = var_names.len();
+            let mut v_data = vec![0.0; k * k];
+            for i in 0..k {
                 bmap.insert(var_names[i].clone(), ests[i]);
                 semap.insert(var_names[i].clone(), ses[i]);
+                v_data[i * k + i] = ses[i] * ses[i];
             }
             self.b_coefs = Some(bmap);
             self.se_coefs = Some(semap);
+            self.last_regression = None;
+            let mut b_mat = StataMatrix::new(1, k, ests.clone());
+            b_mat.row_names = vec!["y1".to_string()];
+            b_mat.col_names = var_names.clone();
+            let mut v_mat = StataMatrix::new(k, k, v_data);
+            v_mat.row_names = var_names.clone();
+            v_mat.col_names = var_names.clone();
+            self.e_matrices.clear();
+            self.e_matrices.insert("b".to_string(), b_mat);
+            self.e_matrices.insert("V".to_string(), v_mat);
             let mut e_map = HashMap::new();
             e_map.insert(
                 "cmd".to_string(),

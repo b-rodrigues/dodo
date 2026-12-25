@@ -1,0 +1,5 @@
+v 3
+d svytmle: survey-weighted cross-fitted TMLE (Stata port of the R package svytmle)
+d M. Ehsan Karim, University of British Columbia
+d https://github.com/ehsanx/svytmle-stata
+p svytmle Survey-weighted cross-fitted TMLE with design-based variance

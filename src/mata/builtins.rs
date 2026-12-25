@@ -2832,6 +2832,22 @@ impl Mata {
                 }
                 Ok(Value::Real(Mat::col(d)))
             }
+            "jumble" => {
+                nargs(name, v, 1, 1)?;
+                let nrows = match &v[0] {
+                    Value::Real(m) => m.r,
+                    Value::Str(m) => m.r,
+                    Value::Complex(m) => m.r,
+                    Value::PMat(m) => m.r,
+                    _ => return Err(rc_err(3250, "jumble(): matrix expected")),
+                };
+                let mut perm: Vec<f64> = (1..=nrows).map(|i| i as f64).collect();
+                for i in (1..nrows).rev() {
+                    let j = (h.uniform() * (i + 1) as f64).floor() as usize;
+                    perm.swap(i, j.min(i));
+                }
+                collate_value(&v[0], &Mat::col(perm))
+            }
             "rnormal" => {
                 nargs(name, v, 2, 4)?;
                 let r = dim(name, num(name, v, 0)?)?;
@@ -4727,6 +4743,79 @@ impl Mata {
                 }
                 if a.r == 0 || a.c == 0 || b.c == 0 {
                     return Ok(Value::Real(Mat::filled(a.c, b.c, 0.0)));
+                }
+                // Fast O(m*n^2) Householder QR least-squares path for tall/square qrsolve()
+                if name == "qrsolve" && a.r >= a.c {
+                    let m = a.r;
+                    let n = a.c;
+                    let nb = b.c;
+                    let mut r_mat = a.d.clone();
+                    let mut qt_b = b.d.clone();
+                    let mut max_diag = 0.0_f64;
+                    let mut diag_ok = true;
+                    for j in 0..n {
+                        let mut norm2 = 0.0_f64;
+                        for i in j..m {
+                            let val = r_mat[i * n + j];
+                            norm2 += val * val;
+                        }
+                        let norm = norm2.sqrt();
+                        if !norm.is_finite() || norm == 0.0 {
+                            diag_ok = false;
+                            break;
+                        }
+                        max_diag = max_diag.max(norm);
+                        let x0 = r_mat[j * n + j];
+                        let alpha = if x0 >= 0.0 { -norm } else { norm };
+                        let v0 = x0 - alpha;
+                        let mut v_norm2 = v0 * v0;
+                        for i in (j + 1)..m {
+                            let val = r_mat[i * n + j];
+                            v_norm2 += val * val;
+                        }
+                        if v_norm2 > 0.0 {
+                            let beta = 2.0 / v_norm2;
+                            // Apply reflector to remaining columns of R
+                            for col in (j + 1)..n {
+                                let mut dot = v0 * r_mat[j * n + col];
+                                for i in (j + 1)..m {
+                                    dot += r_mat[i * n + j] * r_mat[i * n + col];
+                                }
+                                let scale = beta * dot;
+                                r_mat[j * n + col] -= scale * v0;
+                                for i in (j + 1)..m {
+                                    r_mat[i * n + col] -= scale * r_mat[i * n + j];
+                                }
+                            }
+                            // Apply reflector to B
+                            for col in 0..nb {
+                                let mut dot = v0 * qt_b[j * nb + col];
+                                for i in (j + 1)..m {
+                                    dot += r_mat[i * n + j] * qt_b[i * nb + col];
+                                }
+                                let scale = beta * dot;
+                                qt_b[j * nb + col] -= scale * v0;
+                                for i in (j + 1)..m {
+                                    qt_b[i * nb + col] -= scale * r_mat[i * n + j];
+                                }
+                            }
+                        }
+                        r_mat[j * n + j] = alpha;
+                    }
+                    let qr_tol = (m.max(n) as f64) * f64::EPSILON * max_diag * 100.0;
+                    if diag_ok && (0..n).all(|j| r_mat[j * n + j].abs() > qr_tol) {
+                        let mut x = vec![0.0_f64; n * nb];
+                        for col in 0..nb {
+                            for j in (0..n).rev() {
+                                let mut rhs = qt_b[j * nb + col];
+                                for k in (j + 1)..n {
+                                    rhs -= r_mat[j * n + k] * x[k * nb + col];
+                                }
+                                x[j * nb + col] = fix(rhs / r_mat[j * n + j]);
+                            }
+                        }
+                        return Ok(Value::Real(Mat { r: n, c: nb, d: x }));
+                    }
                 }
                 let (u, s, vt) = svd_decomp(a)?;
                 let k = s.d.len();

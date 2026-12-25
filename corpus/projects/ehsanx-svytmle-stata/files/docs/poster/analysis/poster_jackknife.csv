@@ -1,0 +1,6 @@
+key,value,note
+jk_ate,.0439559546547887,svy jackknife _b: teffects ipwra -- ATE
+jk_se,.0081153168778479,svy jackknife _b: teffects ipwra -- jackknife SE
+jk_df,94,design df
+jk_reps,184,replicates (teffects refits)
+jk_secs,5300.884,"run time, seconds (this machine)"

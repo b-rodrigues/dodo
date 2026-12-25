@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 575" font-family="'Source Sans Pro', 'Segoe UI', Arial, sans-serif">
+<title>Cross-fitting folds: row-level versus whole PSUs within strata</title>
+<text x="0" y="40" font-size="40" font-weight="700" fill="#b42318">✗ Row-level folds</text>
+<text x="0" y="84" font-size="30" fill="#4a4d55">one PSU's rows end up in both folds</text>
+<text x="0" y="187" font-size="30" fill="#15171c">Stratum 1</text>
+<rect x="150" y="124" width="245" height="106" rx="16" fill="#ffffff" stroke="#9aa0a8" stroke-width="3"/>
+<circle cx="183.0" cy="156.0" r="14" fill="#2a78d6"/>
+<rect x="215.0" y="143.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="273.0" cy="156.0" r="14" fill="#2a78d6"/>
+<circle cx="318.0" cy="156.0" r="14" fill="#2a78d6"/>
+<rect x="350.0" y="143.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="183.0" cy="198.0" r="14" fill="#2a78d6"/>
+<rect x="215.0" y="185.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="273.0" cy="198.0" r="14" fill="#2a78d6"/>
+<circle cx="318.0" cy="198.0" r="14" fill="#2a78d6"/>
+<rect x="350.0" y="185.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="415" y="124" width="245" height="106" rx="16" fill="#ffffff" stroke="#9aa0a8" stroke-width="3"/>
+<rect x="435.0" y="143.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="493.0" cy="156.0" r="14" fill="#2a78d6"/>
+<rect x="525.0" y="143.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="583.0" cy="156.0" r="14" fill="#2a78d6"/>
+<circle cx="628.0" cy="156.0" r="14" fill="#2a78d6"/>
+<rect x="435.0" y="185.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="493.0" cy="198.0" r="14" fill="#2a78d6"/>
+<rect x="525.0" y="185.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="570.0" y="185.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="628.0" cy="198.0" r="14" fill="#2a78d6"/>
+<text x="0" y="317" font-size="30" fill="#15171c">Stratum 2</text>
+<rect x="150" y="254" width="245" height="106" rx="16" fill="#ffffff" stroke="#9aa0a8" stroke-width="3"/>
+<circle cx="183.0" cy="286.0" r="14" fill="#2a78d6"/>
+<circle cx="228.0" cy="286.0" r="14" fill="#2a78d6"/>
+<rect x="260.0" y="273.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="305.0" y="273.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="363.0" cy="286.0" r="14" fill="#2a78d6"/>
+<rect x="170.0" y="315.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="228.0" cy="328.0" r="14" fill="#2a78d6"/>
+<rect x="260.0" y="315.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="318.0" cy="328.0" r="14" fill="#2a78d6"/>
+<rect x="350.0" y="315.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="415" y="254" width="245" height="106" rx="16" fill="#ffffff" stroke="#9aa0a8" stroke-width="3"/>
+<rect x="435.0" y="273.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="493.0" cy="286.0" r="14" fill="#2a78d6"/>
+<circle cx="538.0" cy="286.0" r="14" fill="#2a78d6"/>
+<rect x="570.0" y="273.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="615.0" y="273.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="448.0" cy="328.0" r="14" fill="#2a78d6"/>
+<rect x="480.0" y="315.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="538.0" cy="328.0" r="14" fill="#2a78d6"/>
+<rect x="570.0" y="315.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="628.0" cy="328.0" r="14" fill="#2a78d6"/>
+<text x="0" y="447" font-size="30" fill="#15171c">Stratum 3</text>
+<rect x="150" y="384" width="245" height="106" rx="16" fill="#ffffff" stroke="#9aa0a8" stroke-width="3"/>
+<circle cx="183.0" cy="416.0" r="14" fill="#2a78d6"/>
+<rect x="215.0" y="403.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="273.0" cy="416.0" r="14" fill="#2a78d6"/>
+<rect x="305.0" y="403.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="350.0" y="403.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="183.0" cy="458.0" r="14" fill="#2a78d6"/>
+<circle cx="228.0" cy="458.0" r="14" fill="#2a78d6"/>
+<rect x="260.0" y="445.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="318.0" cy="458.0" r="14" fill="#2a78d6"/>
+<rect x="350.0" y="445.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="415" y="384" width="245" height="106" rx="16" fill="#ffffff" stroke="#9aa0a8" stroke-width="3"/>
+<rect x="435.0" y="403.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="480.0" y="403.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="538.0" cy="416.0" r="14" fill="#2a78d6"/>
+<circle cx="583.0" cy="416.0" r="14" fill="#2a78d6"/>
+<rect x="615.0" y="403.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="448.0" cy="458.0" r="14" fill="#2a78d6"/>
+<rect x="480.0" y="445.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="538.0" cy="458.0" r="14" fill="#2a78d6"/>
+<rect x="570.0" y="445.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="628.0" cy="458.0" r="14" fill="#2a78d6"/>
+<line x1="700" y1="14" x2="700" y2="500" stroke="#d9dbe0" stroke-width="3"/>
+<text x="740" y="40" font-size="40" font-weight="700" fill="#1a7f37">✓ svytmle: whole PSUs</text>
+<text x="740" y="84" font-size="30" fill="#4a4d55">each PSU in one fold, balanced per stratum</text>
+<text x="740" y="187" font-size="30" fill="#15171c">Stratum 1</text>
+<rect x="890" y="124" width="245" height="106" rx="16" fill="#ffffff" stroke="#9aa0a8" stroke-width="3"/>
+<circle cx="923.0" cy="156.0" r="14" fill="#2a78d6"/>
+<circle cx="968.0" cy="156.0" r="14" fill="#2a78d6"/>
+<circle cx="1013.0" cy="156.0" r="14" fill="#2a78d6"/>
+<circle cx="1058.0" cy="156.0" r="14" fill="#2a78d6"/>
+<circle cx="1103.0" cy="156.0" r="14" fill="#2a78d6"/>
+<circle cx="923.0" cy="198.0" r="14" fill="#2a78d6"/>
+<circle cx="968.0" cy="198.0" r="14" fill="#2a78d6"/>
+<circle cx="1013.0" cy="198.0" r="14" fill="#2a78d6"/>
+<circle cx="1058.0" cy="198.0" r="14" fill="#2a78d6"/>
+<circle cx="1103.0" cy="198.0" r="14" fill="#2a78d6"/>
+<rect x="1155" y="124" width="245" height="106" rx="16" fill="#ffffff" stroke="#9aa0a8" stroke-width="3"/>
+<rect x="1175.0" y="143.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1220.0" y="143.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1265.0" y="143.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1310.0" y="143.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1355.0" y="143.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1175.0" y="185.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1220.0" y="185.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1265.0" y="185.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1310.0" y="185.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1355.0" y="185.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<text x="740" y="317" font-size="30" fill="#15171c">Stratum 2</text>
+<rect x="890" y="254" width="245" height="106" rx="16" fill="#ffffff" stroke="#9aa0a8" stroke-width="3"/>
+<rect x="910.0" y="273.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="955.0" y="273.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1000.0" y="273.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1045.0" y="273.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1090.0" y="273.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="910.0" y="315.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="955.0" y="315.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1000.0" y="315.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1045.0" y="315.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1090.0" y="315.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1155" y="254" width="245" height="106" rx="16" fill="#ffffff" stroke="#9aa0a8" stroke-width="3"/>
+<circle cx="1188.0" cy="286.0" r="14" fill="#2a78d6"/>
+<circle cx="1233.0" cy="286.0" r="14" fill="#2a78d6"/>
+<circle cx="1278.0" cy="286.0" r="14" fill="#2a78d6"/>
+<circle cx="1323.0" cy="286.0" r="14" fill="#2a78d6"/>
+<circle cx="1368.0" cy="286.0" r="14" fill="#2a78d6"/>
+<circle cx="1188.0" cy="328.0" r="14" fill="#2a78d6"/>
+<circle cx="1233.0" cy="328.0" r="14" fill="#2a78d6"/>
+<circle cx="1278.0" cy="328.0" r="14" fill="#2a78d6"/>
+<circle cx="1323.0" cy="328.0" r="14" fill="#2a78d6"/>
+<circle cx="1368.0" cy="328.0" r="14" fill="#2a78d6"/>
+<text x="740" y="447" font-size="30" fill="#15171c">Stratum 3</text>
+<rect x="890" y="384" width="245" height="106" rx="16" fill="#ffffff" stroke="#9aa0a8" stroke-width="3"/>
+<circle cx="923.0" cy="416.0" r="14" fill="#2a78d6"/>
+<circle cx="968.0" cy="416.0" r="14" fill="#2a78d6"/>
+<circle cx="1013.0" cy="416.0" r="14" fill="#2a78d6"/>
+<circle cx="1058.0" cy="416.0" r="14" fill="#2a78d6"/>
+<circle cx="1103.0" cy="416.0" r="14" fill="#2a78d6"/>
+<circle cx="923.0" cy="458.0" r="14" fill="#2a78d6"/>
+<circle cx="968.0" cy="458.0" r="14" fill="#2a78d6"/>
+<circle cx="1013.0" cy="458.0" r="14" fill="#2a78d6"/>
+<circle cx="1058.0" cy="458.0" r="14" fill="#2a78d6"/>
+<circle cx="1103.0" cy="458.0" r="14" fill="#2a78d6"/>
+<rect x="1155" y="384" width="245" height="106" rx="16" fill="#ffffff" stroke="#9aa0a8" stroke-width="3"/>
+<rect x="1175.0" y="403.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1220.0" y="403.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1265.0" y="403.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1310.0" y="403.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1355.0" y="403.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1175.0" y="445.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1220.0" y="445.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1265.0" y="445.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1310.0" y="445.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<rect x="1355.0" y="445.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<circle cx="170.0" cy="546.0" r="14" fill="#2a78d6"/>
+<text x="195" y="556" font-size="30" fill="#15171c">fold 1</text>
+<rect x="317.0" y="533.0" width="26" height="26" rx="4" fill="#1baf7a"/>
+<text x="355" y="556" font-size="30" fill="#15171c">fold 2</text>
+<rect x="490" y="524" width="64" height="40" rx="10" fill="#fff" stroke="#9aa0a8" stroke-width="3"/>
+<text x="566" y="556" font-size="30" fill="#15171c">PSU: its rows are correlated, so it is never split</text>
+</svg>

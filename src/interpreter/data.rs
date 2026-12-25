@@ -2620,10 +2620,28 @@ impl Interpreter {
                 pcts.push(100.0 * (k as f64) / (nq as f64));
             }
         }
-        let (main_no_w, _) = split_weight_clause(main)?;
+        let (main_no_w, weight_clause) = split_weight_clause(main)?;
         let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let varname = var_str.trim();
-        let mut vals: Vec<f64> = {
+        let w_vec: Option<Vec<Option<f64>>> = if let Some((_, w_raw)) = weight_clause {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let w_expr = w_raw.trim();
+            let mut ws = Vec::with_capacity(ds.row_count());
+            for r in 0..ds.row_count() {
+                let mut env = self.scalar_env();
+                env.dataset = Some(ds);
+                env.row = Some(r);
+                let cell = evaluate(w_expr, &env)?;
+                ws.push(cell.as_number().filter(|&w| w > 0.0));
+            }
+            Some(ws)
+        } else {
+            None
+        };
+        let mut pairs: Vec<(f64, f64)> = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -2634,23 +2652,56 @@ impl Interpreter {
                 .iter()
                 .enumerate()
                 .filter_map(|(r, row)| {
-                    if mask[r] {
-                        row[col].as_number()
-                    } else {
-                        None
+                    if !mask[r] {
+                        return None;
                     }
+                    let x = row[col].as_number()?;
+                    let w = match &w_vec {
+                        Some(ws) => ws[r]?,
+                        None => 1.0,
+                    };
+                    Some((x, w))
                 })
                 .collect()
         };
-        vals.sort_by(|a, b| a.total_cmp(b));
         self.r_results.clear();
-        for (idx, p) in pcts.iter().enumerate() {
-            let v = if vals.is_empty() {
-                Cell::Missing
-            } else {
-                Cell::Number(stata_percentile(&vals, *p))
-            };
-            self.r_results.insert(format!("r{}", idx + 1), v);
+        if w_vec.is_some() {
+            pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let total_w: f64 = pairs.iter().map(|(_, w)| *w).sum();
+            let tol = 1e-12 * total_w;
+            for (idx, p) in pcts.iter().enumerate() {
+                let v = if pairs.is_empty() || total_w <= 0.0 || !total_w.is_finite() {
+                    Cell::Missing
+                } else {
+                    let target = (*p / 100.0) * total_w;
+                    let mut cum = 0.0;
+                    let mut chosen = pairs.last().unwrap().0;
+                    for i in 0..pairs.len() {
+                        cum += pairs[i].1;
+                        if cum + tol >= target {
+                            chosen = if (cum - target).abs() <= tol && i + 1 < pairs.len() {
+                                0.5 * (pairs[i].0 + pairs[i + 1].0)
+                            } else {
+                                pairs[i].0
+                            };
+                            break;
+                        }
+                    }
+                    Cell::Number(chosen)
+                };
+                self.r_results.insert(format!("r{}", idx + 1), v);
+            }
+        } else {
+            let mut vals: Vec<f64> = pairs.into_iter().map(|(x, _)| x).collect();
+            vals.sort_by(|a, b| a.total_cmp(b));
+            for (idx, p) in pcts.iter().enumerate() {
+                let v = if vals.is_empty() {
+                    Cell::Missing
+                } else {
+                    Cell::Number(stata_percentile(&vals, *p))
+                };
+                self.r_results.insert(format!("r{}", idx + 1), v);
+            }
         }
         Ok(())
     }

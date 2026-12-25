@@ -1,0 +1,792 @@
+[project]
+id = "prodest-gabrielerovigatti"
+source = "github"
+repository = "https://github.com/GabrieleRovigatti/prodest.git"
+commit = "9e5364c5a011425abe8adc67bead088616a8467c"
+license = "GPL-3.0"
+
+[summary]
+file_count = 50
+total_bytes = 5170037
+do_files = 6
+dta_files = 4
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 6
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 315
+sha256 = "75e7fcc9a16c5fae671533475f288f40ee2fcadda46fcfaeece0d882ee2b8b86"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35141
+sha256 = "589ed823e9a84c56feb95ac58e7cf384626b9cbf4fda2a907bc36e103de1bad2"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1699
+sha256 = "747f6229f5004ce0d6500d841fc484f81507d0b551417224cccdae957854ab9c"
+kind = "file"
+
+[[files]]
+path = "contr_guidelines.md"
+size = 2506
+sha256 = "e1091d195f55b37ab935b3607b0d221d623c6348c0df399a5a89fd72bf138938"
+kind = "file"
+
+[[files]]
+path = "markupest/README.md"
+size = 1123
+sha256 = "95fdc4fc1775f9dbe8895aa28ba37b5f778f7156c240f83ddd8ad910731ec232"
+kind = "file"
+
+[[files]]
+path = "markupest/adofiles/markupest.ado"
+size = 17434
+sha256 = "85a2849d1483b4d84b6c2631089c6db6a0eb92558e2c8fd312ce3a624d69dd58"
+kind = "file"
+
+[[files]]
+path = "markupest/adofiles/markupest.sthlp"
+size = 15885
+sha256 = "d5f39de75dd5b09fce486a1e801ebab80b8704cf7baa444b48bb873545d2d911"
+kind = "file"
+
+[[files]]
+path = "markupest/adofiles/prodest_m.ado"
+size = 26107
+sha256 = "0941f4d3b787d297b41e0105b673b8809761516f03d035451d015677743a4d41"
+kind = "file"
+
+[[files]]
+path = "markupest/adofiles/prodest_p_m.ado"
+size = 4856
+sha256 = "f0b3c06b0fecdeca1f465bfc970c27aaac946d1a332dc2b0273258cbf225c291"
+kind = "file"
+
+[[files]]
+path = "markupest/data/bls_data.dta"
+size = 496789
+sha256 = "a28e6da1d60969cb111ed1b1aa1458874e608accd2bfaece623189fea6261d2b"
+kind = "dataset"
+
+[[files]]
+path = "markupest/data/data_hall18.dta"
+size = 485233
+sha256 = "26c6db4830a58e5acfc7421caf5e5533b2f2d48e409d81a034e225d935786e8e"
+kind = "dataset"
+
+[[files]]
+path = "markupest/data/f_DGP3_replica.dta"
+size = 1553287
+sha256 = "434d51ea412bfc511fc41e7afe485323191abd3eab66d6081c4174fbfb3f26e7"
+kind = "dataset"
+
+[[files]]
+path = "markupest/data/klemscombinedbymeasure.csv"
+size = 1620657
+sha256 = "1a2aa76a145eb3b52313aa89e02be85de009ad054dee08b1cd6f4483b92ff233"
+kind = "file"
+
+[[files]]
+path = "markupest/dofile/dlw_simu.do"
+size = 820
+sha256 = "6a188e94f37e2ad1845d2762961a2276161a8cb33cb9026b0388d8892bc38835"
+kind = "script"
+
+[[files]]
+path = "markupest/dofile/hall_roeger.do"
+size = 3068
+sha256 = "a5433d8e8634e660ff0d20076665ea17bdfaf6d58ef84e94f037419ae1b9d15f"
+kind = "script"
+
+[[files]]
+path = "markupest/replication_files/figure1.do"
+size = 1599
+sha256 = "00103afd88814507b373175027cbd706ea73bbd3abc76a6bfe86a17668cf598f"
+kind = "script"
+
+[[files]]
+path = "markupest/replication_files/figure2_3.do"
+size = 3643
+sha256 = "b0c84e32147f63873ae35dcbee885893b90b6b1bca7e9623c4fe9ebfc42578a1"
+kind = "script"
+
+[[files]]
+path = "markupest/replication_files/figure4.do"
+size = 1059
+sha256 = "6759fb8957a0611d1eaf36bdbd3d9efb683cf3f117fc8c99d5be1a0c5cb4cff2"
+kind = "script"
+
+[[files]]
+path = "markupest/replication_files/table1.do"
+size = 3150
+sha256 = "ed1ce83e20a2bca9251a92e90c122877fa4b5277fdfcd454fbeeb55a27ad5a21"
+kind = "script"
+
+[[files]]
+path = "prodest/DESCRIPTION"
+size = 456
+sha256 = "ff9b5d092e2f80406ed23bec5af6c69406a93953738892d7d68b1ffa83374981"
+kind = "file"
+
+[[files]]
+path = "prodest/NAMESPACE"
+size = 343
+sha256 = "23acde894d0b8afd393889a1843ccd8a4f2f7a390662df97b1849e1e5bffd305"
+kind = "file"
+
+[[files]]
+path = "prodest/R/ClassMethods.R"
+size = 4126
+sha256 = "294e87f35311a101aa0fccc94380873aeca2cb1268ade312dcab107641ae3633"
+kind = "file"
+
+[[files]]
+path = "prodest/R/auxFun.R"
+size = 4986
+sha256 = "093e18c39d1a440aa9f482a7c9cee81ebeb53a5b5f2c4c5b4fe4dc3c8f123b55"
+kind = "file"
+
+[[files]]
+path = "prodest/R/panelSim.R"
+size = 6260
+sha256 = "66ba44db4ae22cbe114087b3aad79adf4bd014f819749aca5f2eba6b82b23a6a"
+kind = "file"
+
+[[files]]
+path = "prodest/R/prodestACF.R"
+size = 9519
+sha256 = "5e3e1b04073f8f43c8b684f68cf85e6f42fde5f74e45da11abd81034f2876c0a"
+kind = "file"
+
+[[files]]
+path = "prodest/R/prodestOPLP.R"
+size = 12972
+sha256 = "9981e2e53617c4887b26a79618a22d66b6be4a2133a3385fae76721f7cfb3947"
+kind = "file"
+
+[[files]]
+path = "prodest/R/prodestWRDG.R"
+size = 7602
+sha256 = "454637b1a0afd0bb668a7ffbe419c005f10a355c8fa7d65635420644e037eb67"
+kind = "file"
+
+[[files]]
+path = "prodest/R/prodestWRDG_GMM.R"
+size = 3742
+sha256 = "c55f2077af6e108612bf4b66fd7f64dda535a80f0e316797219ffd6564ba5770"
+kind = "file"
+
+[[files]]
+path = "prodest/README.md"
+size = 1881
+sha256 = "0a23de6dc69197ed90eb0494faa775e4332bddaa3c9e06933870b0e9cdeb59ac"
+kind = "file"
+
+[[files]]
+path = "prodest/data/chilean.rda"
+size = 65604
+sha256 = "74b440a3a3675ccfe2e38d723dbe427aade9f21028b0bedd2bdd8d157a8983f4"
+kind = "file"
+
+[[files]]
+path = "prodest/inst/CITATION"
+size = 782
+sha256 = "6a16056bd86220b326b10946ec44888238743ad4456e02714c02ecdb9a846557"
+kind = "file"
+
+[[files]]
+path = "prodest/inst/doc/prodest_vignette_0.1.1.pdf"
+size = 449165
+sha256 = "883420f2df426f2c2a82021ee489a1d27e9b86b82921d87ed771da47531033ee"
+kind = "file"
+
+[[files]]
+path = "prodest/man/chilean.Rd"
+size = 1036
+sha256 = "9f81b28c1bad324f8b1b07e6225cfb426a9a35b460ea04772d48fac44585f8d0"
+kind = "file"
+
+[[files]]
+path = "prodest/man/panelSim.Rd"
+size = 3606
+sha256 = "b8e4151c658afba228356e67d4ba644c8e77c13faea517ced6ce1f00553f0b5b"
+kind = "file"
+
+[[files]]
+path = "prodest/man/printProd.Rd"
+size = 1872
+sha256 = "6e69ab7f4468e1cebe95b3fe9860b09fa8a9d548c6a9544612a49ef3c48f6a0b"
+kind = "file"
+
+[[files]]
+path = "prodest/man/prod-class.Rd"
+size = 2764
+sha256 = "937d0b1be5c4b1a8ec66761eab7bfcd6deb79f1fa9d7718b244ab0a7c6cf1183"
+kind = "file"
+
+[[files]]
+path = "prodest/man/prodestACF.Rd"
+size = 9815
+sha256 = "629f65c9b915240c8f95172801310bc26b3259546e7e716b2d8b040cb49f909a"
+kind = "file"
+
+[[files]]
+path = "prodest/man/prodestLP.Rd"
+size = 8531
+sha256 = "6f31a16f93226366398f26d2fe2299d6c5f9ea867381cd5a0759b7f4e635149c"
+kind = "file"
+
+[[files]]
+path = "prodest/man/prodestOP.Rd"
+size = 8195
+sha256 = "2526688e3218ef418998d75856a21da504d24b7e013418f5cf7b81c3a1408498"
+kind = "file"
+
+[[files]]
+path = "prodest/man/prodestWRDG.Rd"
+size = 7729
+sha256 = "21bbb1f3d25ca8fa0be5bebcee9c31b98cb691c4ade4bd7e3be0ae3e6c77c33b"
+kind = "file"
+
+[[files]]
+path = "prodest/man/prodestWRDG_GMM.Rd"
+size = 7272
+sha256 = "5523e8d36e6e02d1b218019e43661e34b6efd08963aa0da4fc752bfd872ce4ec"
+kind = "file"
+
+[[files]]
+path = "prodest/paper/paper.bib"
+size = 1946
+sha256 = "5c77e6c504d4e6053ed516ef4b4329bab02c3625b3a2896d407dc53edb84c759"
+kind = "file"
+
+[[files]]
+path = "prodest/paper/paper.md"
+size = 1966
+sha256 = "63d5296a6c444cb23a61c837bdffa526733faadc6a85bd3b3bf92fd6a03f519f"
+kind = "file"
+
+[[files]]
+path = "stata/README.md"
+size = 396
+sha256 = "6ed84f15fedef58bf0dc466da3b0431cc0c0054e220230754004d3d553840adc"
+kind = "file"
+
+[[files]]
+path = "stata/data/prodest.csv"
+size = 156907
+sha256 = "553b344afe282fc4e52d73c059e4b3706c34f2b300b7b6417794e6201c367bf8"
+kind = "file"
+
+[[files]]
+path = "stata/data/prodest.dta"
+size = 55404
+sha256 = "489dd58d28db0ae8f9ef46f8ff58b8b9c01690e78925dd45edec5842db58ac8d"
+kind = "dataset"
+
+[[files]]
+path = "stata/dofile/prodest.ado"
+size = 26115
+sha256 = "555ecc087a6e92e5d0ab1bff147d5e06b3470f600fa548a67859003c7d6ceb51"
+kind = "file"
+
+[[files]]
+path = "stata/dofile/prodest.sthlp"
+size = 25818
+sha256 = "019c85f0dedd0b854ad89fb0d8a0bc07e9df92309bdeccd58093c44d7cc7ea99"
+kind = "file"
+
+[[files]]
+path = "stata/dofile/prodest_p.ado"
+size = 4330
+sha256 = "d5ef627f8f08781eb0a1043a223f10909b6bc1c943f5fefb9092637da55aca5d"
+kind = "file"
+
+[[files]]
+path = "stata/dofile/prodest_p.sthlp"
+size = 4526
+sha256 = "94d554adaf8dc9d5f3d1d34b1a79277bef890485c770abb1cb003ee2d9d53084"
+kind = "file"
+
+[[datasets]]
+path = "markupest/data/bls_data.dta"
+sha256 = "a28e6da1d60969cb111ed1b1aa1458874e608accd2bfaece623189fea6261d2b"
+size = 496789
+release = "117"
+observations = 1860
+
+[[datasets.variables]]
+name = "naics"
+type = "str19"
+format = "%19s"
+label = "NAICS"
+
+[[datasets.variables]]
+name = "naicstitle"
+type = "str68"
+format = "%68s"
+label = "NAICS Title"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "E"
+type = "float"
+format = "%9.0g"
+label = "E value"
+
+[[datasets.variables]]
+name = "I"
+type = "float"
+format = "%9.0g"
+label = "I value"
+
+[[datasets.variables]]
+name = "K"
+type = "float"
+format = "%9.0g"
+label = "K value"
+
+[[datasets.variables]]
+name = "L"
+type = "float"
+format = "%9.0g"
+label = "L value"
+
+[[datasets.variables]]
+name = "M"
+type = "float"
+format = "%9.0g"
+label = "M value"
+
+[[datasets.variables]]
+name = "S"
+type = "float"
+format = "%9.0g"
+label = "S value"
+
+[[datasets.variables]]
+name = "Y"
+type = "float"
+format = "%9.0g"
+label = "Y value"
+
+[[datasets.variables]]
+name = "deltaE"
+type = "float"
+format = "%9.0g"
+label = "deltaE value"
+
+[[datasets.variables]]
+name = "deltaI"
+type = "float"
+format = "%9.0g"
+label = "deltaI value"
+
+[[datasets.variables]]
+name = "deltaK"
+type = "float"
+format = "%9.0g"
+label = "deltaK value"
+
+[[datasets.variables]]
+name = "deltaL"
+type = "float"
+format = "%9.0g"
+label = "deltaL value"
+
+[[datasets.variables]]
+name = "deltaM"
+type = "float"
+format = "%9.0g"
+label = "deltaM value"
+
+[[datasets.variables]]
+name = "deltaS"
+type = "float"
+format = "%9.0g"
+label = "deltaS value"
+
+[[datasets.variables]]
+name = "deltaY"
+type = "float"
+format = "%9.0g"
+label = "deltaY value"
+
+[[datasets.variables]]
+name = "deltapE"
+type = "float"
+format = "%9.0g"
+label = "pE value"
+
+[[datasets.variables]]
+name = "deltapK"
+type = "float"
+format = "%9.0g"
+label = "pK value"
+
+[[datasets.variables]]
+name = "deltapL"
+type = "float"
+format = "%9.0g"
+label = "pL value"
+
+[[datasets.variables]]
+name = "deltapM"
+type = "float"
+format = "%9.0g"
+label = "pM value"
+
+[[datasets.variables]]
+name = "deltapY"
+type = "float"
+format = "%9.0g"
+label = "pY value"
+
+[[datasets.variables]]
+name = "deltainstEq"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "deltainstRD"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "deltainstSh"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "deltainstSo"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "deltainstOP"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "sector"
+type = "str72"
+format = "%72s"
+
+[[datasets.variables]]
+name = "nnaics"
+type = "float"
+format = "%9.0g"
+label = "group(naics)"
+
+[[datasets.variables]]
+name = "naics_2d"
+type = "str2"
+format = "%9s"
+
+[[datasets]]
+path = "markupest/data/data_hall18.dta"
+sha256 = "26c6db4830a58e5acfc7421caf5e5533b2f2d48e409d81a034e225d935786e8e"
+size = 485233
+release = "117"
+observations = 1860
+
+[[datasets.variables]]
+name = "naics"
+type = "str19"
+format = "%19s"
+label = "NAICS"
+
+[[datasets.variables]]
+name = "naicstitle"
+type = "str68"
+format = "%68s"
+label = "NAICS Title"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "E"
+type = "float"
+format = "%9.0g"
+label = "E value"
+
+[[datasets.variables]]
+name = "I"
+type = "float"
+format = "%9.0g"
+label = "I value"
+
+[[datasets.variables]]
+name = "K"
+type = "float"
+format = "%9.0g"
+label = "K value"
+
+[[datasets.variables]]
+name = "L"
+type = "float"
+format = "%9.0g"
+label = "L value"
+
+[[datasets.variables]]
+name = "M"
+type = "float"
+format = "%9.0g"
+label = "M value"
+
+[[datasets.variables]]
+name = "S"
+type = "float"
+format = "%9.0g"
+label = "S value"
+
+[[datasets.variables]]
+name = "Y"
+type = "float"
+format = "%9.0g"
+label = "Y value"
+
+[[datasets.variables]]
+name = "deltaE"
+type = "float"
+format = "%9.0g"
+label = "deltaE value"
+
+[[datasets.variables]]
+name = "deltaI"
+type = "float"
+format = "%9.0g"
+label = "deltaI value"
+
+[[datasets.variables]]
+name = "deltaK"
+type = "float"
+format = "%9.0g"
+label = "deltaK value"
+
+[[datasets.variables]]
+name = "deltaL"
+type = "float"
+format = "%9.0g"
+label = "deltaL value"
+
+[[datasets.variables]]
+name = "deltaM"
+type = "float"
+format = "%9.0g"
+label = "deltaM value"
+
+[[datasets.variables]]
+name = "deltaS"
+type = "float"
+format = "%9.0g"
+label = "deltaS value"
+
+[[datasets.variables]]
+name = "deltaY"
+type = "float"
+format = "%9.0g"
+label = "deltaY value"
+
+[[datasets.variables]]
+name = "deltapE"
+type = "float"
+format = "%9.0g"
+label = "pE value"
+
+[[datasets.variables]]
+name = "deltapK"
+type = "float"
+format = "%9.0g"
+label = "pK value"
+
+[[datasets.variables]]
+name = "deltapL"
+type = "float"
+format = "%9.0g"
+label = "pL value"
+
+[[datasets.variables]]
+name = "deltapM"
+type = "float"
+format = "%9.0g"
+label = "pM value"
+
+[[datasets.variables]]
+name = "deltapY"
+type = "float"
+format = "%9.0g"
+label = "pY value"
+
+[[datasets.variables]]
+name = "deltainstEq"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "deltainstRD"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "deltainstSh"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "deltainstSo"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "deltainstOP"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "sector"
+type = "str72"
+format = "%72s"
+
+[[datasets]]
+path = "markupest/data/f_DGP3_replica.dta"
+sha256 = "434d51ea412bfc511fc41e7afe485323191abd3eab66d6081c4174fbfb3f26e7"
+size = 1553287
+release = "117"
+observations = 50000
+
+[[datasets.variables]]
+name = "firm"
+type = "int"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "period"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnk"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnl"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnm1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnm2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnm3"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnm4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lny"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "stata/data/prodest.dta"
+sha256 = "489dd58d28db0ae8f9ef46f8ff58b8b9c01690e78925dd45edec5842db58ac8d"
+size = 55404
+release = "117"
+observations = 1758
+
+[[datasets.variables]]
+name = "id"
+type = "long"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "log_y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "log_k"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "log_lab1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "log_lab2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "log_materials"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "log_investment"
+type = "float"
+format = "%9.0g"
+
+[[scripts]]
+path = "markupest/dofile/dlw_simu.do"
+kind = "script"
+sha256 = "6a188e94f37e2ad1845d2762961a2276161a8cb33cb9026b0388d8892bc38835"
+
+[[scripts]]
+path = "markupest/dofile/hall_roeger.do"
+kind = "script"
+sha256 = "a5433d8e8634e660ff0d20076665ea17bdfaf6d58ef84e94f037419ae1b9d15f"
+
+[[scripts]]
+path = "markupest/replication_files/figure1.do"
+kind = "script"
+sha256 = "00103afd88814507b373175027cbd706ea73bbd3abc76a6bfe86a17668cf598f"
+
+[[scripts]]
+path = "markupest/replication_files/figure2_3.do"
+kind = "script"
+sha256 = "b0c84e32147f63873ae35dcbee885893b90b6b1bca7e9623c4fe9ebfc42578a1"
+
+[[scripts]]
+path = "markupest/replication_files/figure4.do"
+kind = "script"
+sha256 = "6759fb8957a0611d1eaf36bdbd3d9efb683cf3f117fc8c99d5be1a0c5cb4cff2"
+
+[[scripts]]
+path = "markupest/replication_files/table1.do"
+kind = "script"
+sha256 = "ed1ce83e20a2bca9251a92e90c122877fa4b5277fdfcd454fbeeb55a27ad5a21"

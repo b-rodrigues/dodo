@@ -238,7 +238,7 @@ impl Interpreter {
             self.set_e_matrix("V", v);
         }
         for opt in split_option_tokens(opts) {
-            if let Some(inner) = parse_paren_option(&opt, &["obs"]) {
+            if let Some(inner) = parse_paren_option(&opt, &["obs", "o"]) {
                 let env = self.scalar_env();
                 let v = evaluate(inner.trim(), &env)?;
                 self.set_e_value("N", v);
@@ -246,16 +246,20 @@ impl Interpreter {
                 let env = self.scalar_env();
                 let v = evaluate(inner.trim(), &env)?;
                 self.set_e_value("df_r", v);
-            } else if let Some(inner) = parse_paren_option(&opt, &["depname"]) {
+            } else if let Some(inner) = parse_paren_option(&opt, &["depname", "depn", "dep"]) {
                 self.set_e_value("depvar", Cell::String(strip_quotes(inner.trim()).to_string()));
             } else if opt.eq_ignore_ascii_case("depname()")
                 || opt.eq_ignore_ascii_case("properties()")
                 || opt.eq_ignore_ascii_case("esample()")
+                || opt.eq_ignore_ascii_case("e()")
             {
                 // Empty optional argument in `ereturn post`: accepted as no-op
-            } else if let Some(inner) = parse_paren_option(&opt, &["properties"]) {
+            } else if let Some(inner) = parse_paren_option(&opt, &["properties", "prop"]) {
                 self.set_e_value("properties", Cell::String(strip_quotes(inner.trim()).to_string()));
-            } else if let Some(inner) = parse_paren_option(&opt, &["esample"]) {
+            } else if let Some(inner) = parse_paren_option(
+                &opt,
+                &["esample", "esampl", "esamp", "esam", "esa", "es", "e"],
+            ) {
                 let vname = inner.trim();
                 if let Some(ds) = self.dataset.as_ref() {
                     if let Ok(col) = ds.column_index(vname) {

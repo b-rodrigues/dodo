@@ -65,6 +65,19 @@ fn brace_delta_mata(line: &str) -> i32 {
     depth
 }
 
+pub(super) fn strip_forvalues_prefix(s: &str) -> Option<&str> {
+    let (word, rest) = split_word(s.trim_start());
+    if matches!(
+        word,
+        "forv" | "forva" | "forval" | "forvalu" | "forvalue" | "forvalues"
+    ) && !rest.is_empty()
+    {
+        Some(rest.trim_start())
+    } else {
+        None
+    }
+}
+
 pub(super) fn parse_statements(
     lines: &[String],
     index: &mut usize,
@@ -94,14 +107,8 @@ pub(super) fn parse_statements(
                 "syntax error: Stata requires '}}' alone on a line and 'else' on the next line: {line}"
             ));
         }
-        if line.starts_with("foreach ")
-            || line.starts_with("forvalues ")
-            || line.starts_with("forval ")
-            || line.starts_with("forv ")
-        {
-            let is_forvalues = line.starts_with("forvalues ")
-                || line.starts_with("forval ")
-                || line.starts_with("forv ");
+        if line.starts_with("foreach ") || strip_forvalues_prefix(&line).is_some() {
+            let is_forvalues = strip_forvalues_prefix(&line).is_some();
             let open = line
                 .rfind('{')
                 .ok_or_else(|| format!("foreach/forvalues requires '{{' on the same line: {line}"))?;
@@ -340,13 +347,9 @@ pub(super) fn parse_statements(
                         *index = saved_idx;
                         inner_stmt_opt = Some(parse_if_block(after_colon, lines, index, depth + 1)?);
                     } else if after_colon.starts_with("foreach ")
-                        || after_colon.starts_with("forvalues ")
-                        || after_colon.starts_with("forval ")
-                        || after_colon.starts_with("forv ")
+                        || strip_forvalues_prefix(after_colon).is_some()
                     {
-                        let is_forvalues = after_colon.starts_with("forvalues ")
-                            || after_colon.starts_with("forval ")
-                            || after_colon.starts_with("forv ");
+                        let is_forvalues = strip_forvalues_prefix(after_colon).is_some();
                         let open = after_colon.rfind('{').unwrap();
                         let header = after_colon[..open].trim().to_string();
                         *index = saved_idx;
@@ -413,14 +416,8 @@ pub(super) fn parse_statements(
                         let body = parse_statements(lines, index, true, depth + 1)?;
                         inner_stmt_opt = Some(Stmt::FrameBlock { frame_name, body });
                     }
-                } else if il.starts_with("foreach ")
-                    || il.starts_with("forvalues ")
-                    || il.starts_with("forval ")
-                    || il.starts_with("forv ")
-                {
-                    let is_forvalues = il.starts_with("forvalues ")
-                        || il.starts_with("forval ")
-                        || il.starts_with("forv ");
+                } else if il.starts_with("foreach ") || strip_forvalues_prefix(il).is_some() {
+                    let is_forvalues = strip_forvalues_prefix(il).is_some();
                     let open = il.rfind('{').unwrap();
                     let header = il[..open].trim().to_string();
                     *index = saved_idx;
@@ -464,14 +461,8 @@ pub(super) fn parse_statements(
                 } else if il.starts_with("if ") || il.starts_with("if(") {
                     *index = saved_idx;
                     inner_stmt_opt = Some(parse_if_block(il, lines, index, depth + 1)?);
-                } else if il.starts_with("foreach ")
-                    || il.starts_with("forvalues ")
-                    || il.starts_with("forval ")
-                    || il.starts_with("forv ")
-                {
-                    let is_forvalues = il.starts_with("forvalues ")
-                        || il.starts_with("forval ")
-                        || il.starts_with("forv ");
+                } else if il.starts_with("foreach ") || strip_forvalues_prefix(il).is_some() {
+                    let is_forvalues = strip_forvalues_prefix(il).is_some();
                     let open = il.rfind('{').unwrap();
                     let header = il[..open].trim().to_string();
                     *index = saved_idx;
@@ -521,14 +512,8 @@ pub(super) fn parse_statements(
             // Handle `if <cond> foreach/forvalues/while ... {` (single-line if guarding a loop block).
             if let Some((cond, cmd)) = split_single_line_if(&line) {
                 let ct = cmd.trim();
-                if ct.starts_with("foreach ")
-                    || ct.starts_with("forvalues ")
-                    || ct.starts_with("forval ")
-                    || ct.starts_with("forv ")
-                {
-                    let is_forvalues = ct.starts_with("forvalues ")
-                        || ct.starts_with("forval ")
-                        || ct.starts_with("forv ");
+                if ct.starts_with("foreach ") || strip_forvalues_prefix(ct).is_some() {
+                    let is_forvalues = strip_forvalues_prefix(ct).is_some();
                     let open = ct.rfind('{').unwrap();
                     let header = ct[..open].trim().to_string();
                     *index += 1;
@@ -2918,9 +2903,7 @@ pub(super) fn strip_macro_prefix_before_block(line: &str) -> Option<(String, Str
     }
     let is_block = cur == "{"
         || cur.starts_with("foreach ")
-        || cur.starts_with("forvalues ")
-        || cur.starts_with("forval ")
-        || cur.starts_with("forv ")
+        || strip_forvalues_prefix(cur).is_some()
         || cur.starts_with("while ")
         || cur.starts_with("if ")
         || cur.starts_with("if(")
@@ -3255,9 +3238,7 @@ pub(super) fn strip_prefix_before_block(line: &str) -> Option<(bool, Option<bool
     if saw_prefix
         && (rest.starts_with("if ")
             || rest.starts_with("foreach ")
-            || rest.starts_with("forvalues ")
-            || rest.starts_with("forval ")
-            || rest.starts_with("forv ")
+            || strip_forvalues_prefix(rest).is_some()
             || rest.starts_with("while "))
     {
         Some((capture, quiet, rest.to_string()))
@@ -4297,6 +4278,14 @@ pub(super) fn compute_collapse_stat(
                     .reduce(f64::max)
                     .map(Cell::Number)
                     .unwrap_or(Cell::Missing)),
+                "range" => {
+                    let lo = pairs.iter().map(|(x, _)| *x).reduce(f64::min);
+                    let hi = pairs.iter().map(|(x, _)| *x).reduce(f64::max);
+                    match (lo, hi) {
+                        (Some(a), Some(b)) => Ok(Cell::Number(b - a)),
+                        _ => Ok(Cell::Missing),
+                    }
+                }
                 "median" | "p50" => Ok(weighted_percentile(&mut pairs, 50.0)),
                 "iqr" => {
                     let q75 = weighted_percentile(&mut pairs, 75.0);
@@ -4304,6 +4293,50 @@ pub(super) fn compute_collapse_stat(
                     match (q75, q25) {
                         (Cell::Number(hi), Cell::Number(lo)) => Ok(Cell::Number(hi - lo)),
                         _ => Ok(Cell::Missing),
+                    }
+                }
+                "skewness" => {
+                    if n == 0 || wsum <= 0.0 {
+                        Ok(Cell::Missing)
+                    } else {
+                        let mean = pairs.iter().map(|(x, w)| *w * *x).sum::<f64>() / wsum;
+                        let m2 = pairs
+                            .iter()
+                            .map(|(x, w)| *w * (*x - mean).powi(2))
+                            .sum::<f64>()
+                            / wsum;
+                        if m2 <= 0.0 {
+                            Ok(Cell::Missing)
+                        } else {
+                            let m3 = pairs
+                                .iter()
+                                .map(|(x, w)| *w * (*x - mean).powi(3))
+                                .sum::<f64>()
+                                / wsum;
+                            Ok(Cell::Number(m3 / m2.powf(1.5)))
+                        }
+                    }
+                }
+                "kurtosis" => {
+                    if n == 0 || wsum <= 0.0 {
+                        Ok(Cell::Missing)
+                    } else {
+                        let mean = pairs.iter().map(|(x, w)| *w * *x).sum::<f64>() / wsum;
+                        let m2 = pairs
+                            .iter()
+                            .map(|(x, w)| *w * (*x - mean).powi(2))
+                            .sum::<f64>()
+                            / wsum;
+                        if m2 <= 0.0 {
+                            Ok(Cell::Missing)
+                        } else {
+                            let m4 = pairs
+                                .iter()
+                                .map(|(x, w)| *w * (*x - mean).powi(4))
+                                .sum::<f64>()
+                                / wsum;
+                            Ok(Cell::Number(m4 / (m2 * m2)))
+                        }
                     }
                 }
                 other => {

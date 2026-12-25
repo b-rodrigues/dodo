@@ -4149,4 +4149,121 @@ end
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave21_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_wave21_parity_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+clear
+set graphics off
+set obs 12
+gen id = ceil(_n / 3)
+gen yr = mod(_n - 1, 3) + 1
+gen g = mod(_n - 1, 3) + 1
+gen x1 = _n
+gen x2 = _n * _n
+gen x3 = mod(_n, 4)
+gen w = cond(_n <= 10, _n, 0)
+gen y = 2 + 3 * g + 0.5 * x1 + 0.1 * x3
+
+* 1. Positional `*` macro after tokenize & macro shift + confirm integer n
+tokenize "a b c d"
+assert "`*'" == "a b c d"
+macro shift 2
+assert "`*'" == "c d"
+macro shift 2
+assert "`*'" == ""
+confirm integer n 42
+capture confirm var
+assert _rc == 100
+
+* 2. ibn. / bn. / ib(last). factor specs, noc..noconstant, dash-range varlists, predict stdf, t(df,x), irecode(), recode()
+regress y ibn.g x1-x3, nocon
+assert colsof(e(b)) == 6
+predict double se_f, stdf
+assert se_f[1] > e(rmse)
+assert abs(t(10, 0) - 0.5) < 1e-12
+assert irecode(5, 1, 3, 5, 10) == 2
+assert recode(5, 1, 3, 5, 10) == 5
+assert c(macrolen) > 100000 & "`c(rng_current)'" == "mt64"
+
+* 3. forvalue / forva abbreviations, collapse (skewness/kurtosis/range), _pctile [pweight=]
+local s = 0
+forvalue k = 1/4 {
+    local s = `s' + `k'
+}
+assert `s' == 10
+preserve
+collapse (skewness) sk=x1 (kurtosis) ku=x1 (range) rg=x1
+assert abs(sk[1]) < 1e-10 & rg[1] == 11 & ku[1] > 1.5 & ku[1] < 2.0
+restore
+_pctile x1 [pweight=w], p(50)
+assert r(r1) == 7
+
+* 4. svyset query + r(), preserve/restore svy_design, zero-weight PSU inclusion, svy: mean e(b)/e(V)
+svyset id [pweight=w], strata(yr)
+svyset
+assert "`r(su1)'" == "id" & "`r(strata1)'" == "yr" & "`r(wvar)'" == "w" & "`r(wtype)'" == "pweight"
+preserve
+svyset, clear
+svyset
+assert "`r(su1)'" == ""
+restore
+svyset
+assert "`r(su1)'" == "id"
+svy: mean x1
+assert abs(e(b)[1,1] - 7) < 1e-10 & e(V)[1,1] > 0
+
+* 5. xtdescribe i() t() r(sum), _xt, _getcovcorr, fvrevar tempvars, ereturn post e()/o()/dep()/prop()
+xtset id yr
+_xt, trequired
+xtdescribe, i(id) t(yr)
+assert r(sum) == 12
+matrix C = (2, 0.5 \ 0.5, 2)
+_getcovcorr C, check(pd)
+capture program drop _w21_post
+program define _w21_post, eclass
+    fvrevar 2.g
+    assert "`r(varlist)'" != ""
+    matrix b = (1.5, 2.5)
+    matrix colnames b = x1 _cons
+    matrix V = (0.04, 0 \ 0, 0.09)
+    matrix colnames V = x1 _cons
+    matrix rownames V = x1 _cons
+    tempvar es
+    gen byte `es' = 1
+    ereturn post b V, e(`es') o(12) dep(y) prop(b V)
+end
+_w21_post
+assert e(N) == 12 & "`e(depvar)'" == "y" & abs(_b[x1] - 1.5) < 1e-12
+
+* 6. Mata fast Householder qrsolve, jumble, st_tsrevar, and mata mosave/mlib/set skipping
+mata:
+    A = (1, 1 \ 1, 2 \ 1, 3 \ 1, 4 \ 1, 5)
+    b = (3 \ 5 \ 7 \ 9 \ 11)
+    sol = qrsolve(A, b)
+    assert(abs(sol[1] - 1) < 1e-12 & abs(sol[2] - 2) < 1e-12)
+    v = (1 \ 2 \ 3 \ 4 \ 5)
+    j = jumble(v)
+    assert(rows(j) == 5 & sum(j) == 15)
+    ts = st_tsrevar(("x1", "L.x1"))
+    assert(cols(ts) == 2 & ts[1] > 0 & ts[2] > 0)
+    mata set matastrict off
+end
+"#,
+        )
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+
 

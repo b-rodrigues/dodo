@@ -1,0 +1,7 @@
+v 3
+d BINSREG: Partition selection, regression including GLMs, pointwise and uniform inference, and graphical procedures using binscatter methods.
+d          https://nppackages.github.io/
+d
+
+p binsreg
+
