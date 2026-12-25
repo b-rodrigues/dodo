@@ -4,6 +4,9 @@ impl Interpreter {
 
     pub(super) fn exec_generate(&mut self, rest: &str) -> Result<(), String> {
         let (type_name, name, expression, qualifiers) = parse_assignment(rest)?;
+        if !is_valid_stata_varname(&name) {
+            return Err(rc_err(198, format!("{name} invalid name")));
+        }
         let mut storage_type = match type_name.as_deref() {
             None => self.default_type,
             Some(t) => storage_type_from_name(Some(t))?,
@@ -6098,5 +6101,256 @@ fn stata_time_unit_from_fmt(fmt: &str) -> &'static str {
         "c"
     } else {
         "."
+    }
+}
+
+fn is_valid_stata_varname(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first == '_' || first.is_alphabetic()) {
+        return false;
+    }
+    chars.all(|c| c == '_' || c.is_alphanumeric())
+}
+
+impl Interpreter {
+    /// `[R] xi [, prefix(stub) noomit] [terms] [: command]`
+    pub(super) fn exec_xi(&mut self, rest: &str, has_colon_cmd: bool, quiet: bool) -> Result<Flow, String> {
+        let (xi_part, prefix_cmd) = if has_colon_cmd {
+            ("", Some(rest.trim()))
+        } else if let Some(pos) = find_top_level_char(rest, ':') {
+            (rest[..pos].trim(), Some(rest[pos + 1..].trim()))
+        } else {
+            (rest.trim(), None)
+        };
+        let (terms_part, opts_part) = split_comma(xi_part);
+        let mut prefix = "_I".to_string();
+        let mut noomit = false;
+        if !opts_part.is_empty() {
+            for tok in split_option_tokens(opts_part) {
+                let t = tok.trim();
+                let tl = t.to_ascii_lowercase();
+                if tl == "noomit" {
+                    noomit = true;
+                } else if let Some(open) = t.find('(') {
+                    if t.ends_with(')') {
+                        let oname = t[..open].trim().to_ascii_lowercase();
+                        let oval = t[open + 1..t.len() - 1].trim();
+                        if oname.len() >= 4 && "prefix".starts_with(&oname) {
+                            prefix = strip_quotes(oval).to_string();
+                        } else {
+                            return Err(rc_err(198, format!("option {oname} not allowed")));
+                        }
+                    }
+                } else if !t.is_empty() {
+                    return Err(rc_err(198, format!("option {t} not allowed")));
+                }
+            }
+        }
+
+        // Helper to expand a single `i.varname` token into generated indicator variable names.
+        let expand_i_var = |ds: &mut Dataset, raw_var: &str| -> Result<Vec<String>, String> {
+            let col = ds.column_index(raw_var)?;
+            let var_name = ds.variables[col].name.clone();
+            let is_str = matches!(
+                ds.variables[col].storage_type,
+                VariableType::FixedString(_) | VariableType::LongString
+            );
+            let n = ds.row_count();
+
+            // Check `char varname[omit]` (and `_dta[omit]`).
+            let char_omit = ds
+                .characteristics
+                .iter()
+                .rev()
+                .find(|c| {
+                    c.name().eq_ignore_ascii_case("omit")
+                        && matches!(
+                            c.target(),
+                            dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
+                                if v == &var_name
+                        )
+                })
+                .map(|c| c.value().trim().to_string());
+
+            let stub: String = var_name.chars().take(12).collect();
+            let drop_prefix = format!("{prefix}{stub}_");
+            // Drop any existing indicator variables with the same prefix+stub_
+            let existing: Vec<String> = ds
+                .variables
+                .iter()
+                .filter(|v| v.name.starts_with(&drop_prefix))
+                .map(|v| v.name.clone())
+                .collect();
+            for ex in &existing {
+                let _ = ds.drop_variable(ex);
+            }
+            let col = ds.column_index(&var_name)?;
+
+            let mut created = Vec::new();
+            if is_str {
+                let mut uniq: Vec<String> = Vec::new();
+                for r in 0..n {
+                    if let Cell::String(s) = &ds.rows[r][col] {
+                        if !s.is_empty() && !uniq.contains(s) {
+                            uniq.push(s.clone());
+                        }
+                    }
+                }
+                uniq.sort();
+                let omit_idx = if noomit {
+                    None
+                } else if let Some(ref ov) = char_omit {
+                    uniq.iter().position(|s| s == ov).or(Some(0))
+                } else {
+                    Some(0)
+                };
+                for (i, level) in uniq.iter().enumerate() {
+                    if omit_idx == Some(i) {
+                        continue;
+                    }
+                    let new_name = format!("{prefix}{stub}_{}", i + 1);
+                    let mut vals = Vec::with_capacity(n);
+                    for r in 0..n {
+                        match &ds.rows[r][col] {
+                            Cell::String(s) if !s.is_empty() => {
+                                vals.push(Cell::Number(if s == level { 1.0 } else { 0.0 }));
+                            }
+                            _ => vals.push(Cell::Missing),
+                        }
+                    }
+                    ds.add_variable(new_name.clone(), VariableType::Byte, vals)?;
+                    if let Ok(nc) = ds.column_index(&new_name) {
+                        ds.variables[nc].label = format!("{var_name}=={level}");
+                    }
+                    created.push(new_name);
+                }
+            } else {
+                let mut uniq: Vec<f64> = Vec::new();
+                for r in 0..n {
+                    if let Some(v) = ds.rows[r][col].as_number() {
+                        if !uniq.contains(&v) {
+                            uniq.push(v);
+                        }
+                    }
+                }
+                uniq.sort_by(|a, b| a.total_cmp(b));
+                let use_values = !uniq.is_empty()
+                    && uniq.iter().all(|&v| v >= 0.0 && v.fract() == 0.0 && v <= 999_999.0);
+                let omit_val = char_omit.as_deref().and_then(|s| s.parse::<f64>().ok());
+                let omit_idx = if noomit {
+                    None
+                } else if let Some(ov) = omit_val {
+                    uniq.iter().position(|&v| (v - ov).abs() < 1e-12).or(Some(0))
+                } else {
+                    Some(0)
+                };
+                for (i, &level) in uniq.iter().enumerate() {
+                    if omit_idx == Some(i) {
+                        continue;
+                    }
+                    let suffix = if use_values {
+                        format!("{}", level as i64)
+                    } else {
+                        format!("{}", i + 1)
+                    };
+                    let new_name = format!("{prefix}{stub}_{suffix}");
+                    let mut vals = Vec::with_capacity(n);
+                    for r in 0..n {
+                        match ds.rows[r][col].as_number() {
+                            Some(v) => {
+                                vals.push(Cell::Number(if (v - level).abs() < 1e-12 {
+                                    1.0
+                                } else {
+                                    0.0
+                                }));
+                            }
+                            None => vals.push(Cell::Missing),
+                        }
+                    }
+                    ds.add_variable(new_name.clone(), VariableType::Byte, vals)?;
+                    if let Ok(nc) = ds.column_index(&new_name) {
+                        ds.variables[nc].label = format!("{var_name}=={}", format_stata_number(level));
+                    }
+                    created.push(new_name);
+                }
+            }
+            Ok(created)
+        };
+
+        if let Some(cmd_str) = prefix_cmd {
+            // Expand `i.var` tokens in `cmd_str` before executing it.
+            let mut out_tokens = Vec::new();
+            for tok in cmd_str.split_whitespace() {
+                let lower = tok.to_ascii_lowercase();
+                if lower.starts_with("i.") && !tok.contains('*') && !tok.contains('|') {
+                    let vname = &tok[2..];
+                    let ds = self
+                        .dataset
+                        .as_mut()
+                        .ok_or_else(|| "no data in memory".to_string())?;
+                    let created = expand_i_var(ds, vname)?;
+                    out_tokens.extend(created);
+                } else {
+                    out_tokens.push(tok.to_string());
+                }
+            }
+            let expanded = out_tokens.join(" ");
+            return self.exec_command_line(&expanded, quiet);
+        }
+
+        for tok in terms_part.split_whitespace() {
+            let lower = tok.to_ascii_lowercase();
+            if lower.starts_with("i.") && !tok.contains('*') && !tok.contains('|') {
+                let vname = &tok[2..];
+                let ds = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let _ = expand_i_var(ds, vname)?;
+            } else if tok.contains('*') {
+                // Support basic `i.v1*i.v2` or `i.v1*v2`
+                let parts: Vec<&str> = tok.split('*').collect();
+                if parts.len() == 2 {
+                    let p0 = parts[0];
+                    let p1 = parts[1];
+                    let ds = self
+                        .dataset
+                        .as_mut()
+                        .ok_or_else(|| "no data in memory".to_string())?;
+                    let vars0 = if p0.to_ascii_lowercase().starts_with("i.") {
+                        expand_i_var(ds, &p0[2..])?
+                    } else {
+                        vec![p0.to_string()]
+                    };
+                    let vars1 = if p1.to_ascii_lowercase().starts_with("i.") {
+                        expand_i_var(ds, &p1[2..])?
+                    } else {
+                        vec![p1.to_string()]
+                    };
+                    let n = ds.row_count();
+                    for v0 in &vars0 {
+                        for v1 in &vars1 {
+                            let c0 = ds.column_index(v0)?;
+                            let c1 = ds.column_index(v1)?;
+                            let inter_name = format!("{prefix}X{v0}_{v1}");
+                            let inter_name: String = inter_name.chars().take(32).collect();
+                            let mut vals = Vec::with_capacity(n);
+                            for r in 0..n {
+                                match (ds.rows[r][c0].as_number(), ds.rows[r][c1].as_number()) {
+                                    (Some(a), Some(b)) => vals.push(Cell::Number(a * b)),
+                                    _ => vals.push(Cell::Missing),
+                                }
+                            }
+                            let _ = ds.drop_variable(&inter_name);
+                            ds.add_variable(inter_name, VariableType::Double, vals)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Flow::Normal)
     }
 }

@@ -3082,14 +3082,24 @@ impl Interpreter {
                             }
                         }
                         "varname" => {
-                            let ds = self
-                                .dataset
-                                .as_ref()
-                                .ok_or_else(|| "no data in memory".to_string())?;
-                            let col = ds.column_index(raw)?;
-                            ds.variables[col].name.clone()
+                            if raw.trim().is_empty() && !spec_entry.required {
+                                String::new()
+                            } else {
+                                let ds = self
+                                    .dataset
+                                    .as_ref()
+                                    .ok_or_else(|| "no data in memory".to_string())?;
+                                let col = ds.column_index(raw)?;
+                                ds.variables[col].name.clone()
+                            }
                         }
-                        "passthru" => format!("{}({raw})", spec_entry.local_name),
+                        "passthru" => {
+                            if raw.trim().is_empty() && !spec_entry.required {
+                                String::new()
+                            } else {
+                                format!("{}({raw})", spec_entry.local_name)
+                            }
+                        }
                         "string_asis" => raw.to_string(),
                         _ => strip_quotes(raw).to_string(),
                     };
@@ -3139,6 +3149,7 @@ impl Interpreter {
             None
         };
         self.program_tempvars.push(Vec::new());
+        self.held_restore_stack.push(Vec::new());
         if prog.sortpreserve {
             if let Some(n) = self.dataset.as_ref().map(|ds| ds.row_count()) {
                 self.temp_counter += 1;
@@ -3178,6 +3189,24 @@ impl Interpreter {
         while self.preserves.len() > preserve_depth {
             if let Some(dataset) = self.preserves.pop() {
                 self.dataset = dataset;
+            }
+        }
+
+        // Stata automatically unholds `_estimates hold ..., restore` when the program exits.
+        if let Some(held_names) = self.held_restore_stack.pop() {
+            for hname in held_names.into_iter().rev() {
+                if let Some(snap_opt) = self.held_eclass.remove(&hname) {
+                    self.held_estimates.remove(&hname);
+                    if let Some(snap) = snap_opt {
+                        self.restore_eclass(snap);
+                    } else {
+                        self.last_regression = None;
+                        self.e_results.clear();
+                        self.e_matrices.clear();
+                        self.b_coefs = None;
+                        self.se_coefs = None;
+                    }
+                }
             }
         }
 

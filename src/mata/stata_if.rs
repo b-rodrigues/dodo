@@ -7,11 +7,51 @@ use crate::matrix::StataMatrix;
 
 type R<T> = Result<T, String>;
 
-fn rows_arg(i: &Value) -> R<Option<Vec<usize>>> {
+fn rows_arg(h: &dyn Host, i: &Value) -> R<Option<Vec<usize>>> {
     match i {
         Value::Real(m) => {
+            if m.d.is_empty() {
+                if m.r == 0 && m.c == 0 {
+                    return Ok(None);
+                }
+                return Ok(Some(Vec::new()));
+            }
             if m.d.len() == 1 && is_miss(m.d[0]) {
                 return Ok(None);
+            }
+            // In Mata `[M-5] st_data()`/`st_store()`/`st_view()`, a `k x 2` matrix
+            // (including a `1 x 2` row vector `(start, end)`) specifies inclusive
+            // observation ranges; `.` in col 1 means 1 and `.` in col 2 means N.
+            if m.c == 2 && m.r >= 1 {
+                let nobs = h.nobs();
+                let mut out = Vec::new();
+                for r in 0..m.r {
+                    let raw_a = m.at(r, 0);
+                    let raw_b = m.at(r, 1);
+                    let a = if is_miss(raw_a) {
+                        1usize
+                    } else if raw_a < 1.0 {
+                        return Err(rc_err(3300, "st_data(): observation number out of range"));
+                    } else {
+                        raw_a.trunc() as usize
+                    };
+                    let b = if is_miss(raw_b) {
+                        nobs
+                    } else if raw_b < 0.0 {
+                        return Err(rc_err(3300, "st_data(): observation number out of range"));
+                    } else {
+                        raw_b.trunc() as usize
+                    };
+                    if a <= b && b > 0 {
+                        if b > nobs {
+                            return Err(rc_err(3300, "st_data(): observation number out of range"));
+                        }
+                        for idx in a..=b {
+                            out.push(idx - 1);
+                        }
+                    }
+                }
+                return Ok(Some(out));
             }
             let mut out = Vec::with_capacity(m.d.len());
             for &x in &m.d {
@@ -96,7 +136,7 @@ pub fn view_binding_args(
     j: &Value,
     sel: Option<&Value>,
 ) -> R<ViewArgs> {
-    let rows = rows_arg(i)?;
+    let rows = rows_arg(h, i)?;
     let vars = vars_arg(h, j)?;
     let select = select_arg(h, sel)?;
     Ok((rows, vars, select))
@@ -125,7 +165,7 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             if v.len() < 2 {
                 return Err(rc_err(3001, format!("{name}(): too few arguments")));
             }
-            let rows = rows_arg(&v[0])?;
+            let rows = rows_arg(h, &v[0])?;
             let vars = vars_arg(h, &v[1])?;
             let select = select_arg(h, v.get(2))?;
             if name == "st_data" {
@@ -138,7 +178,7 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             if v.len() != 3 && v.len() != 4 {
                 return Err(rc_err(3001, format!("{name}(): 3 or 4 arguments expected")));
             }
-            let rows = rows_arg(&v[0])?;
+            let rows = rows_arg(h, &v[0])?;
             let vars = vars_arg(h, &v[1])?;
             let (select, data_arg) = if v.len() == 4 {
                 (select_arg(h, Some(&v[2]))?, &v[3])

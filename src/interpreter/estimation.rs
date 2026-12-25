@@ -210,7 +210,8 @@ impl Interpreter {
         opts.accept_value(&["vce", "level", "wlsiter"]);
         opts.accept_flag(&["nolog"]);
         opts.finish()?;
-        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         if tokens.len() < 2 {
             return Err("qreg requires a dependent variable and at least one regressor".to_string());
@@ -252,7 +253,8 @@ impl Interpreter {
         opts.accept_flag(&["nolog"]);
         opts.accept_value(&["level", "l"]);
         opts.finish()?;
-        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err("rreg requires a dependent variable".to_string());
@@ -372,7 +374,8 @@ impl Interpreter {
         let panel_var = panel_override
             .or_else(|| self.panel_var.clone())
             .ok_or_else(|| "must xtset data before xtreg".to_string())?;
-        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err("xtreg requires a dependent variable".to_string());
@@ -433,7 +436,8 @@ impl Interpreter {
             .time_var
             .clone()
             .ok_or_else(|| rc_err(459, "must xtset panelvar timevar before xtregar"))?;
-        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err(rc_err(198, "xtregar requires a dependent variable"));
@@ -510,7 +514,8 @@ impl Interpreter {
             .or_else(|| self.panel_var.clone())
             .ok_or_else(|| rc_err(459, "must xtset data before xtgls"))?;
         let time_var = self.time_var.clone();
-        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err(rc_err(198, "xtgls requires a dependent variable"));
@@ -574,7 +579,8 @@ impl Interpreter {
             split_names(infl_vars_str)
         };
 
-        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         if tokens.is_empty() {
             return Err("zip requires a dependent variable".to_string());
@@ -661,7 +667,8 @@ impl Interpreter {
         opts.accept_flag(&["nolog"]);
         opts.accept_value(&["level", "l"]);
         opts.finish()?;
-        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         if tokens.is_empty() {
             return Err("truncreg requires a dependent variable".to_string());
@@ -738,7 +745,8 @@ impl Interpreter {
             split_names(infl_vars_str)
         };
 
-        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         if tokens.is_empty() {
             return Err("zinb requires a dependent variable".to_string());
@@ -913,6 +921,92 @@ impl Interpreter {
                     if or_display && kind == ModelKind::Logit { Some("Odds ratio") } else { None },
                     self.level,
                 );
+            }
+        }
+        self.store_fitted_regression(fitted);
+        Ok(())
+    }
+
+    pub(super) fn exec_fracreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (model_word, after_model) = split_word(rest.trim());
+        let model_lower = model_word.to_ascii_lowercase();
+        let kind = match model_lower.as_str() {
+            "logit" => ModelKind::Logit,
+            "probit" => ModelKind::Probit,
+            _ => {
+                return Err(rc_err(
+                    198,
+                    format!(
+                        "fracreg model '{model_word}' is not supported (expected logit or probit)"
+                    ),
+                ));
+            }
+        };
+        let (main, options) = split_comma(after_model);
+        let mut opts = ParsedOptions::parse("fracreg", options);
+        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let noheader = opts.flag(&["noheader", "nohead"]);
+        let notable = opts.flag(&["notable", "notab"]);
+        opts.accept_value(&[
+            "level",
+            "l",
+            "iterate",
+            "iter",
+            "tolerance",
+            "ltolerance",
+            "nrtolerance",
+        ]);
+        opts.accept_flag(&["nolog", "difficult", "nonrtolerance"]);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Robust);
+        opts.finish()?;
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err(rc_err(100, "fracreg requires a dependent variable"));
+        };
+        if matches!(weight_raw, Some((WeightKind::AWeight, _))) {
+            return Err(rc_err(101, "aweights not allowed"));
+        }
+        let fitted = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let weights = match &weight_raw {
+                Some((wk, wvar)) => Some(WeightSpec {
+                    kind: *wk,
+                    col: dataset.column_index(wvar)?,
+                }),
+                None => None,
+            };
+            fit_fractional_mle(dataset, depvar, rhs_tokens, &mask, noconstant, vce, kind, weights)?
+        };
+        self.e_results = fitted.to_e_results();
+        self.e_results
+            .insert("cmd".to_string(), Cell::String("fracreg".to_string()));
+        self.e_results
+            .insert("model".to_string(), Cell::String(model_lower));
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
+        if !quiet {
+            if !noheader {
+                let label = if kind == ModelKind::Logit {
+                    "Fractional logistic"
+                } else {
+                    "Fractional probit"
+                };
+                println!(
+                    "{label} regression (N = {}, Log pseudolikelihood = {:.6}, Pseudo R2 = {:.4})",
+                    fitted.n_obs,
+                    fitted.ll.unwrap_or(0.0),
+                    fitted.r2_p.unwrap_or(0.0)
+                );
+            }
+            if !notable {
+                print_coef_table(&fitted, &fitted.depvar_name, None, None, self.level);
             }
         }
         self.store_fitted_regression(fitted);
@@ -1417,7 +1511,8 @@ impl Interpreter {
         };
         let z_tokens = split_names(sel_rhs_str);
 
-        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err("heckman requires a dependent variable".to_string());
@@ -1944,7 +2039,8 @@ impl Interpreter {
         let ivar = ivar_opt
             .or_else(|| self.panel_var.clone())
             .ok_or_else(|| "must xtset data or specify i(varname) before xtpoisson".to_string())?;
-        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         if tokens.is_empty() {
             return Err("xtpoisson requires a dependent variable".to_string());
@@ -2045,7 +2141,8 @@ impl Interpreter {
             .time_var
             .clone()
             .ok_or_else(|| "time variable not set (run tsset before prais)".to_string())?;
-        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err("prais requires a dependent variable".to_string());

@@ -1447,11 +1447,19 @@ pub(super) fn split_top_level_slash(text: &str) -> Option<(&str, &str)> {
     None
 }
 
-pub(super) fn eval_numlist_value(expr: &str) -> Result<i64, String> {
+fn eval_numlist_real(expr: &str) -> Result<f64, String> {
     let env = EvalEnv::scalar("", Path::new("."));
     match evaluate(expr.trim(), &env)? {
-        Cell::Number(value) if value.fract() == 0.0 && value.is_finite() => Ok(value as i64),
-        _ => Err(format!("numlist value is not an integer: {expr}")),
+        Cell::Number(value) if value.is_finite() => Ok(value),
+        _ => Err(format!("invalid numlist value: {expr}")),
+    }
+}
+
+fn format_numlist_elem(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        (v as i64).to_string()
+    } else {
+        format_stata_number(v)
     }
 }
 
@@ -1490,19 +1498,24 @@ fn parse_numlist_mode(text: &str, allow_reverse_slash: bool) -> Result<Vec<Strin
             continue;
         }
         if let Some((left, right)) = split_top_level_slash(token) {
-            let start = eval_numlist_value(left)?;
-            let end = eval_numlist_value(right)?;
+            let start = eval_numlist_real(left)?;
+            let end = eval_numlist_real(right)?;
             if !allow_reverse_slash && start > end {
                 continue;
             }
-            let step = if start <= end { 1 } else { -1 };
-            let mut current = start;
+            let step = if start <= end { 1.0 } else { -1.0 };
+            let eps = 1e-12;
+            let mut k = 0usize;
             loop {
-                values.push(current.to_string());
-                if current == end {
+                let current = start + (k as f64) * step;
+                if (step > 0.0 && current > end + eps) || (step < 0.0 && current < end - eps) {
                     break;
                 }
-                current += step;
+                values.push(format_numlist_elem(current));
+                k += 1;
+                if k > 1_000_000 {
+                    break;
+                }
             }
             continue;
         }
@@ -1511,23 +1524,33 @@ fn parse_numlist_mode(text: &str, allow_reverse_slash: bool) -> Result<Vec<Strin
             if open > 0 {
                 if let Some(close) = token.rfind(')') {
                     if close > open && close + 1 < token.len() {
-                        let start = eval_numlist_value(&token[..open])?;
-                        let step = eval_numlist_value(&token[open + 1..close])?;
-                        let end = eval_numlist_value(&token[close + 1..])?;
-                        if step == 0 {
+                        let start = eval_numlist_real(&token[..open])?;
+                        let step = eval_numlist_real(&token[open + 1..close])?;
+                        let end = eval_numlist_real(&token[close + 1..])?;
+                        if step == 0.0 {
                             return Err("numlist step cannot be zero".to_string());
                         }
-                        let mut current = start;
-                        while (step > 0 && current <= end) || (step < 0 && current >= end) {
-                            values.push(current.to_string());
-                            current += step;
+                        let eps = step.abs() * 1e-10;
+                        let mut k = 0usize;
+                        loop {
+                            let current = start + (k as f64) * step;
+                            if (step > 0.0 && current > end + eps)
+                                || (step < 0.0 && current < end - eps)
+                            {
+                                break;
+                            }
+                            values.push(format_numlist_elem(current));
+                            k += 1;
+                            if k > 1_000_000 {
+                                break;
+                            }
                         }
                         continue;
                     }
                 }
             }
         }
-        values.push(eval_numlist_value(token)?.to_string());
+        values.push(format_numlist_elem(eval_numlist_real(token)?));
     }
     Ok(values)
 }
@@ -3254,15 +3277,20 @@ pub(super) fn parse_syntax_option_specs(
             (tok.as_str(), None, None)
         };
         let full_lower = name_raw.to_ascii_lowercase();
-        let (local_name, min_abbrev) = if name_raw.starts_with("no")
+        let (local_name, min_abbrev) = if arg_kind.is_none()
+            && name_raw.starts_with("no")
             && name_raw.len() > 2
-            && name_raw.as_bytes()[2].is_ascii_uppercase()
         {
             let upper_after = name_raw[2..]
                 .chars()
                 .take_while(|c| c.is_ascii_uppercase())
                 .count();
-            (full_lower[2..].to_string(), 2 + upper_after)
+            let min_a = if upper_after > 0 {
+                2 + upper_after
+            } else {
+                full_lower.len()
+            };
+            (full_lower[2..].to_string(), min_a)
         } else {
             let upper_prefix = name_raw
                 .chars()

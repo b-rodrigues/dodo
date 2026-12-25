@@ -1661,6 +1661,180 @@ impl Interpreter {
         Ok(())
     }
 
+    /// Low-level `[P] _predict [type] newvar [if] [in] [, xb stdp nolabel equation(eq)]`:
+    /// computes linear prediction `xb` or standard error `stdp` directly from `e(b)` / `e(V)`
+    /// without delegating to `e(predict)`.
+    pub(super) fn exec_low_level_predict(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut mode = "xb";
+        let mut eq_opt: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            let low = opt.trim().to_ascii_lowercase();
+            if low == "xb" {
+                mode = "xb";
+            } else if low == "stdp" {
+                mode = "stdp";
+            } else if low == "nolabel" || low == "nooffset" || low == "offset" {
+                // accepted
+            } else if let Some(inner) = parse_paren_option(&opt, &["equation", "eq"]) {
+                eq_opt = Some(strip_quotes(inner.trim()).to_string());
+            } else if !low.is_empty() {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
+            }
+        }
+        let (spec_str, qualifiers) = split_qualifiers(main)?;
+        let trimmed = spec_str.trim();
+        let (first, after_first) = split_word(trimmed);
+        let (storage_type, newvar) = if is_type_name(first) {
+            let st = storage_type_from_name(Some(first))?;
+            let (name, _) = split_word(after_first.trim());
+            (st, name.to_string())
+        } else {
+            (VariableType::Float, first.to_string())
+        };
+        if newvar.is_empty() {
+            return Err(rc_err(100, "_predict requires a new variable name"));
+        }
+
+        let b_mat = resolve_matrix(
+            "e(b)",
+            &self.matrices,
+            &self.r_matrices,
+            &self.e_matrices,
+            self.last_regression.as_ref(),
+        )
+        .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let v_mat = if mode == "stdp" {
+            resolve_matrix(
+                "e(V)",
+                &self.matrices,
+                &self.r_matrices,
+                &self.e_matrices,
+                self.last_regression.as_ref(),
+            )
+        } else {
+            None
+        };
+
+        // Determine which columns belong to the selected equation (default: first equation).
+        let target_eq: String = if let Some(ref eq) = eq_opt {
+            if let Some(num_str) = eq.strip_prefix('#') {
+                let eq_idx: usize = num_str.parse().unwrap_or(1);
+                let mut seen: Vec<String> = Vec::new();
+                for e in &b_mat.col_eqs {
+                    if !seen.contains(e) {
+                        seen.push(e.clone());
+                    }
+                }
+                seen.get(eq_idx.saturating_sub(1)).cloned().unwrap_or_default()
+            } else {
+                eq.clone()
+            }
+        } else {
+            b_mat.col_eqs.first().cloned().unwrap_or_default()
+        };
+
+        let col_indices: Vec<usize> = (0..b_mat.cols)
+            .filter(|&j| b_mat.col_eqs.get(j).map(String::as_str).unwrap_or("") == target_eq)
+            .collect();
+
+        let values = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let n = ds.row_count();
+
+            // Helper to evaluate one matrix-stripe column term at row `r`.
+            let eval_stripe_term = |term: &str, r: usize| -> Option<f64> {
+                if term == "_cons" {
+                    return Some(1.0);
+                }
+                let mut prod = 1.0_f64;
+                for part in term.split('#') {
+                    let p = part.trim();
+                    if let Some((op, vname)) = p.rsplit_once('.') {
+                        let ol = op.to_ascii_lowercase();
+                        if ol == "o" || ol.ends_with('o') || ol.ends_with('b') {
+                            return Some(0.0);
+                        }
+                        let col = ds.column_index(vname).ok()?;
+                        let val = ds.rows[r][col].as_number()?;
+                        if ol == "c" || ol == "co" {
+                            prod *= val;
+                        } else {
+                            let lvl_str = ol.trim_end_matches(|c: char| !c.is_ascii_digit() && c != '.' && c != '-');
+                            if let Ok(lvl) = lvl_str.parse::<f64>() {
+                                prod *= if (val - lvl).abs() < 1e-12 { 1.0 } else { 0.0 };
+                            } else {
+                                prod *= val;
+                            }
+                        }
+                    } else {
+                        let col = ds.column_index(p).ok()?;
+                        let val = ds.rows[r][col].as_number()?;
+                        prod *= val;
+                    }
+                }
+                Some(prod)
+            };
+
+            let mut out = vec![Cell::Missing; n];
+            for (r, slot) in out.iter_mut().enumerate().take(n) {
+                if !mask[r] {
+                    continue;
+                }
+                let mut x_vec: Vec<(usize, f64)> = Vec::with_capacity(col_indices.len());
+                let mut missing = false;
+                for &j in &col_indices {
+                    let cn = b_mat.col_names.get(j).map(String::as_str).unwrap_or("");
+                    let bj = b_mat.get(0, j);
+                    if bj == 0.0 && (cn.contains("b.") || cn.contains("o.")) {
+                        x_vec.push((j, 0.0));
+                        continue;
+                    }
+                    match eval_stripe_term(cn, r) {
+                        Some(xv) => x_vec.push((j, xv)),
+                        None => {
+                            missing = true;
+                            break;
+                        }
+                    }
+                }
+                if missing {
+                    continue;
+                }
+                if mode == "xb" {
+                    let xb: f64 = x_vec.iter().map(|&(j, xv)| b_mat.get(0, j) * xv).sum();
+                    *slot = Cell::Number(xb);
+                } else if let Some(ref vm) = v_mat {
+                    let mut var = 0.0_f64;
+                    for &(i, xi) in &x_vec {
+                        for &(j, xj) in &x_vec {
+                            if i < vm.rows && j < vm.cols {
+                                var += xi * vm.get(i, j) * xj;
+                            }
+                        }
+                    }
+                    *slot = if var >= 0.0 {
+                        Cell::Number(var.sqrt())
+                    } else {
+                        Cell::Missing
+                    };
+                }
+            }
+            out
+        };
+
+        let ds = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        ds.add_variable(newvar, storage_type, values)?;
+        Ok(())
+    }
+
     pub(super) fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
         if let Some(Cell::String(pred_prog)) = self.e_results.get("predict").cloned() {
             let pred_prog = pred_prog.trim().to_string();
@@ -1742,6 +1916,53 @@ impl Interpreter {
             .last_regression
             .clone()
             .ok_or_else(|| "last estimates not found".to_string())?;
+        // Re-resolve predictor and depvar column indices by name against the current
+        // dataset so `predict` sees updated columns after `rename`/`drop`/`gen`
+        // (Stata looks up variables by name at predict time, not stale column indices).
+        {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            if crate::dataset::parse_ts_op(&fitted.depvar_name).is_none() {
+                if let Ok(cidx) = ds.column_index(&fitted.depvar_name) {
+                    fitted.depvar_col = cidx;
+                }
+            }
+            fn resolve_term_by_name(ds: &Dataset, name: &str) -> Option<crate::regression::DesignTerm> {
+                if name.contains('#') {
+                    let mut parts = Vec::new();
+                    for p in name.split('#') {
+                        parts.push(resolve_term_by_name(ds, p.trim())?);
+                    }
+                    return Some(crate::regression::DesignTerm::Product(parts));
+                }
+                if let Some((op, vname)) = name.rsplit_once('.') {
+                    if crate::dataset::parse_ts_op(name).is_some() {
+                        return None;
+                    }
+                    let cidx = ds.column_index(vname).ok()?;
+                    let ol = op.to_ascii_lowercase();
+                    if ol == "c" || ol == "co" {
+                        return Some(crate::regression::DesignTerm::Continuous(cidx));
+                    }
+                    let lvl_str = ol.trim_end_matches(|c: char| !c.is_ascii_digit() && c != '.' && c != '-');
+                    if let Ok(level) = lvl_str.parse::<f64>() {
+                        return Some(crate::regression::DesignTerm::Indicator { col: cidx, level });
+                    }
+                    return None;
+                }
+                let cidx = ds.column_index(name).ok()?;
+                Some(crate::regression::DesignTerm::Continuous(cidx))
+            }
+            for (idx, tname) in fitted.term_names.iter().enumerate() {
+                if idx < fitted.terms.len() && crate::dataset::parse_ts_op(tname).is_none() {
+                    if let Some(resolved) = resolve_term_by_name(ds, tname) {
+                        fitted.terms[idx] = resolved;
+                    }
+                }
+            }
+        }
         // Materialize any time-series operators (L., F., D., S.) in depvar or regressor names
         let mut pred_ts_temps: Vec<String> = Vec::new();
         {
@@ -2189,6 +2410,7 @@ impl Interpreter {
                 let opts = split_option_tokens(options);
                 let nullok = opts.iter().any(|o| o.eq_ignore_ascii_case("nullok"));
                 let copy = opts.iter().any(|o| o.eq_ignore_ascii_case("copy"));
+                let restore = opts.iter().any(|o| o.eq_ignore_ascii_case("restore"));
                 let as_stored = opts
                     .iter()
                     .any(|o| o.eq_ignore_ascii_case("estimates") || o.eq_ignore_ascii_case("est"));
@@ -2210,6 +2432,11 @@ impl Interpreter {
                 } else {
                     self.held_estimates.insert(name.to_string(), saved);
                     self.held_eclass.insert(name.to_string(), snap);
+                    if restore {
+                        if let Some(frame) = self.held_restore_stack.last_mut() {
+                            frame.push(name.to_string());
+                        }
+                    }
                 }
                 if !copy {
                     self.last_regression = None;
@@ -2223,9 +2450,23 @@ impl Interpreter {
             "unhold" => {
                 let (main, options) = split_comma(after.trim());
                 let name = main.trim();
-                let copy = split_option_tokens(options)
-                    .iter()
-                    .any(|o| o.eq_ignore_ascii_case("copy"));
+                let opts = split_option_tokens(options);
+                let copy = opts.iter().any(|o| o.eq_ignore_ascii_case("copy"));
+                let not_restore = opts.iter().any(|o| o.eq_ignore_ascii_case("not"));
+                if not_restore {
+                    // `_estimates unhold name, not`: cancel auto-restore and discard held estimates.
+                    self.held_eclass.remove(name);
+                    self.held_estimates.remove(name);
+                    for frame in &mut self.held_restore_stack {
+                        frame.retain(|n| n != name);
+                    }
+                    return Ok(());
+                }
+                if !copy {
+                    for frame in &mut self.held_restore_stack {
+                        frame.retain(|n| n != name);
+                    }
+                }
                 if let Some(snap_opt) = self.held_eclass.remove(name) {
                     if copy {
                         self.held_eclass.insert(name.to_string(), snap_opt.clone());
@@ -2328,7 +2569,7 @@ impl Interpreter {
         }
     }
 
-    fn restore_eclass(&mut self, snap: StoredEclass) {
+    pub(super) fn restore_eclass(&mut self, snap: StoredEclass) {
         self.e_results = snap.e_results;
         self.e_matrices = snap.e_matrices;
         self.b_coefs = snap.b_coefs;

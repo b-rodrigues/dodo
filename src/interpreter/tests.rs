@@ -3513,4 +3513,117 @@ end
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave15_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_wave15_parity_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+clear
+set obs 12
+gen id = ceil(_n / 4)
+gen t = mod(_n - 1, 4) - 1
+gen x = _n / 4
+gen y = 2 * x + 1 + mod(_n, 3) * 0.2
+
+* 1. comb(), factorial(), lnfactorial(), lngamma()
+assert comb(5, 2) == 10
+assert comb(10, 0) == 1 & comb(10, 10) == 1
+assert missing(comb(5, 6)) & missing(comb(-1, 2))
+assert factorial(5) == 120
+assert abs(lnfactorial(5) - ln(120)) < 1e-10
+assert abs(lngamma(6) - ln(120)) < 1e-10
+
+* 2. generate rejects invalid variable names with '-' (rc 198)
+capture gen Bias-corrected = .
+assert _rc == 198
+
+* 3. syntax allows empty optional varname opt()
+program define _w15_opt
+    syntax varlist [, keepbal(varname)]
+    assert "`keepbal'" == ""
+end
+_w15_opt x, keepbal()
+
+* 4. [R] xi with char var[omit] and prefix()
+char t[omit] -1
+xi i.t, pref(_lf)
+assert _lft_2[2] == 1 & _lft_2[1] == 0
+assert _lft_3[3] == 1 & _lft_4[4] == 1
+capture confirm variable _lft_1
+assert _rc != 0
+
+* 5. r(level) returned after regress and xtreg, empty [] weight stripped on xtreg
+regress y x
+assert r(level) == 95
+xtset id t
+xtreg y x [] , fe
+assert r(level) == 95
+
+* 6. _ms_lf_info & _predict on posted e(b)
+program define _w15_post, eclass
+    matrix b0 = (2.0, 1.0)
+    matrix colnames b0 = x _cons
+    matrix V0 = (0.04, 0 \ 0, 0.01)
+    matrix colnames V0 = x _cons
+    matrix rownames V0 = x _cons
+    ereturn post b0 V0
+end
+_w15_post
+_ms_lf_info
+assert r(k_lf) == 1 & r(k1) == 2 & r(cons1) == 1 & "`r(varlist1)'" == "x"
+_predict double xb_hat, xb nolabel
+_predict double se_hat, stdp nolabel
+assert abs(xb_hat[4] - (2 * x[4] + 1)) < 1e-10
+assert abs(se_hat[4] - sqrt(0.04 * x[4]^2 + 0.01)) < 1e-10
+
+* 7. _estimates hold ..., restore auto-unholds on program exit
+program define _w15_hold
+    tempname h
+    _estimates hold `h', restore
+    regress y x
+end
+_w15_post
+_w15_hold
+assert abs(_b[x] - 2.0) < 1e-10 & abs(_b[_cons] - 1.0) < 1e-10
+
+* 8. fracreg logit + name-based predict re-resolution after rename/gen
+gen p = 1 / (1 + exp(-(0.5 + 0.8 * x)))
+fracreg logit p x
+assert "`e(cmd)'" == "fracreg" & abs(_b[x] - 0.8) < 1e-5 & abs(_b[_cons] - 0.5) < 1e-5
+rename x x_orig
+gen double x = 0
+predict double p0
+assert abs(p0[1] - (1 / (1 + exp(-0.5)))) < 1e-5
+drop x
+rename x_orig x
+
+* 9. Mata st_store((1, k), ...) and st_data((a, b), ...) 1x2 range vectors + real numlist
+gen double z1 = .
+gen double z2 = .
+mata:
+    st_store((1, 4), ("z1", "z2"), (10, 20 \ 30, 40 \ 50, 60 \ 70, 80))
+    M = st_data((2, 4), ("z1", "z2"))
+    assert(rows(M) == 3 & cols(M) == 2 & M[1,1] == 30 & M[3,2] == 80)
+end
+assert z1[1] == 10 & z2[4] == 80 & missing(z1[5])
+local rsum = 0
+foreach rv of numlist 0.5(0.5)1.5 2.4 {
+    local rsum = `rsum' + `rv'
+}
+assert abs(`rsum' - 5.4) < 1e-10
+"#,
+        )
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 

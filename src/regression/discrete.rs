@@ -12,6 +12,35 @@ pub fn fit_binary_mle(
     kind: ModelKind,
     weights: Option<WeightSpec>,
 ) -> Result<FittedRegression, String> {
+    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn fit_fractional_mle(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    mask: &[bool],
+    noconstant: bool,
+    vce: VceMode,
+    kind: ModelKind,
+    weights: Option<WeightSpec>,
+) -> Result<FittedRegression, String> {
+    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fit_binary_mle_impl(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    mask: &[bool],
+    noconstant: bool,
+    vce: VceMode,
+    kind: ModelKind,
+    weights: Option<WeightSpec>,
+    fractional: bool,
+) -> Result<FittedRegression, String> {
     let depvar_col = dataset.column_index(depvar)?;
     let depvar_name = dataset.variables[depvar_col].name.clone();
     let cluster_col = match &vce {
@@ -89,7 +118,19 @@ pub fn fit_binary_mle(
     for (i, &row_idx) in est_rows.iter().enumerate() {
         let row = &dataset.rows[row_idx];
         let yv = row[depvar_col].as_number().unwrap();
-        if yv != 0.0 {
+        if fractional {
+            if !(0.0..=1.0).contains(&yv) {
+                return Err(crate::errors::rc_err(
+                    459,
+                    "dependent variable must be between 0 and 1",
+                ));
+            }
+            y[i] = yv;
+            if yv > 0.0 {
+                n_pos += 1;
+            }
+            n_pos_w += wt[i] * yv;
+        } else if yv != 0.0 {
             y[i] = 1.0;
             n_pos += 1;
             n_pos_w += wt[i];
@@ -101,7 +142,11 @@ pub fn fit_binary_mle(
             x[i][p - 1] = 1.0;
         }
     }
-    if n_pos == 0 || n_pos == n {
+    if fractional {
+        if n_pos_w <= 0.0 || n_pos_w >= n_w {
+            return Err("outcome does not vary".to_string());
+        }
+    } else if n_pos == 0 || n_pos == n {
         return Err("outcome does not vary; remember: 0 = negative outcome, all other nonmissing values = positive outcome".to_string());
     }
 

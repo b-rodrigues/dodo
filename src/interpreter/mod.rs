@@ -21,6 +21,7 @@ use crate::mi::{
 };
 use crate::regression::{
     chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, f_sf, fit_areg, fit_binary_mle,
+    fit_fractional_mle,
     fit_clogit, fit_glm_gamma_log, fit_heckman, fit_ivregress_2sls, fit_mixed, fit_mlogit_mle,
     fit_nbreg_mle, fit_newey, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_prais,
     fit_qreg, fit_rreg, fit_stcox, fit_sureg, fit_tobit_mle, fit_truncreg_mle, fit_xtpoisson_fe,
@@ -244,6 +245,7 @@ pub struct Interpreter {
     held_estimates: HashMap<String, Option<FittedRegression>>,
     stored_eclass: HashMap<String, StoredEclass>,
     held_eclass: HashMap<String, Option<StoredEclass>>,
+    held_restore_stack: Vec<Vec<String>>,
     postfiles: HashMap<String, PostFileHandle>,
     timers: HashMap<usize, (f64, u64, Option<std::time::Instant>)>,
     panel_var: Option<String>,
@@ -333,6 +335,7 @@ impl Interpreter {
             held_estimates: HashMap::new(),
             stored_eclass: HashMap::new(),
             held_eclass: HashMap::new(),
+            held_restore_stack: Vec::new(),
             postfiles: HashMap::new(),
             timers: HashMap::new(),
             panel_var: None,
@@ -2204,6 +2207,75 @@ impl Interpreter {
                 // `[P] _ms_build_info matrix [weight] [if] [in]`: attaches metadata to a matrix stripe.
                 Ok(Flow::Normal)
             }
+            "_ms_lf_info" => {
+                let (_main, opts) = split_comma(rest.trim());
+                let mut target = "e(b)".to_string();
+                if !opts.is_empty() {
+                    for tok in split_option_tokens(opts) {
+                        let t = tok.trim();
+                        if let Some(open) = t.find('(') {
+                            if t.ends_with(')') {
+                                let oname = t[..open].trim().to_ascii_lowercase();
+                                let oval = t[open + 1..t.len() - 1].trim();
+                                if oname.len() >= 3 && "matrix".starts_with(&oname) {
+                                    target = strip_quotes(oval).to_string();
+                                }
+                            }
+                        }
+                    }
+                }
+                self.r_results.clear();
+                self.r_matrices.clear();
+                if let Some(mat) = resolve_matrix(
+                    &target,
+                    &self.matrices,
+                    &self.r_matrices,
+                    &self.e_matrices,
+                    self.last_regression.as_ref(),
+                ) {
+                    let mut eq_groups: Vec<(String, Vec<String>, bool)> = Vec::new();
+                    for j in 0..mat.cols {
+                        let eq = mat.col_eqs.get(j).cloned().unwrap_or_default();
+                        let cn = mat
+                            .col_names
+                            .get(j)
+                            .cloned()
+                            .unwrap_or_else(|| format!("c{}", j + 1));
+                        let need_new = eq_groups.last().map(|(e, _, _)| e != &eq).unwrap_or(true);
+                        if need_new {
+                            eq_groups.push((eq, Vec::new(), false));
+                        }
+                        let grp = eq_groups.last_mut().unwrap();
+                        if cn == "_cons" {
+                            grp.2 = true;
+                        } else {
+                            grp.1.push(cn);
+                        }
+                    }
+                    self.r_results
+                        .insert("k_lf".to_string(), Cell::Number(eq_groups.len() as f64));
+                    for (idx, (eq, vars, has_cons)) in eq_groups.into_iter().enumerate() {
+                        let k_idx = idx + 1;
+                        let total_k = vars.len() + usize::from(has_cons);
+                        self.r_results
+                            .insert(format!("eq{k_idx}"), Cell::String(eq));
+                        self.r_results.insert(
+                            format!("k{k_idx}"),
+                            Cell::Number(total_k as f64),
+                        );
+                        self.r_results.insert(
+                            format!("cons{k_idx}"),
+                            Cell::Number(if has_cons { 1.0 } else { 0.0 }),
+                        );
+                        self.r_results.insert(
+                            format!("varlist{k_idx}"),
+                            Cell::String(vars.join(" ")),
+                        );
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+            "xi" | "xi:" => self.exec_xi(rest, command == "xi:", quiet),
             "tabdisp" => {
                 self.exec_tabdisp(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -2273,6 +2345,10 @@ impl Interpreter {
             }
             "logit" | "logit_10" => {
                 self.exec_binary_mle(rest, quiet, ModelKind::Logit)?;
+                Ok(Flow::Normal)
+            }
+            "fracreg" => {
+                self.exec_fracreg(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "probit" | "probit_10" => {
@@ -2409,6 +2485,10 @@ impl Interpreter {
             }
             "predict" => {
                 self.exec_predict(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_predict" => {
+                self.exec_low_level_predict(rest)?;
                 Ok(Flow::Normal)
             }
             "ttest" => {
@@ -3126,6 +3206,8 @@ impl Interpreter {
     pub(super) fn store_fitted_regression(&mut self, fitted: FittedRegression) {
         self.e_matrices.clear();
         self.e_sample = None;
+        self.r_results
+            .insert("level".to_string(), Cell::Number(self.level));
         self.last_regression = Some(fitted);
     }
 

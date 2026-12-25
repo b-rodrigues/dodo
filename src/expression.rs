@@ -1731,6 +1731,37 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             None => Ok(Cell::Missing),
             Some(value) => Ok(Cell::Number(value.trunc())),
         },
+        "lngamma" => match numeric_arg(&values, 0)? {
+            Some(x) if x > 0.0 => Ok(Cell::Number(ln_gamma_scalar(x))),
+            _ => Ok(Cell::Missing),
+        },
+        "lnfactorial" => match numeric_arg(&values, 0)? {
+            Some(x) if x >= 0.0 && x.fract() == 0.0 => Ok(Cell::Number(ln_gamma_scalar(x + 1.0))),
+            _ => Ok(Cell::Missing),
+        },
+        "factorial" => match numeric_arg(&values, 0)? {
+            Some(x) if x >= 0.0 && x.fract() == 0.0 && x <= 170.0 => {
+                if x <= 20.0 {
+                    let mut p = 1.0_f64;
+                    for k in 2..=(x as u64) {
+                        p *= k as f64;
+                    }
+                    Ok(Cell::Number(p))
+                } else {
+                    Ok(Cell::Number(ln_gamma_scalar(x + 1.0).exp()))
+                }
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "comb" => {
+            let Some(n) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let Some(k) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::Missing);
+            };
+            Ok(comb_fn(n, k).map(Cell::Number).unwrap_or(Cell::Missing))
+        }
         "ustrcompare" | "ustrcompareex" => {
             let s1 = string_arg(&values, 0)?;
             let s2 = string_arg(&values, 1)?;
@@ -2767,6 +2798,29 @@ fn sample_poisson(rng_state: Option<&RefCell<crate::rng::Mt64>>, lambda: f64) ->
 
 fn ln_gamma_scalar(z: f64) -> f64 {
     crate::regression::ln_gamma(z)
+}
+
+pub(crate) fn comb_fn(n: f64, k: f64) -> Option<f64> {
+    if !n.is_finite() || !k.is_finite() || n < 0.0 || k < 0.0 || k > n {
+        return None;
+    }
+    if n.fract() != 0.0 || k.fract() != 0.0 {
+        return None;
+    }
+    let kk = k.min(n - k);
+    if kk == 0.0 {
+        return Some(1.0);
+    }
+    let val = (ln_gamma_scalar(n + 1.0) - ln_gamma_scalar(kk + 1.0) - ln_gamma_scalar(n - kk + 1.0))
+        .exp();
+    if !val.is_finite() {
+        return None;
+    }
+    if val < 1e15 {
+        Some(val.round())
+    } else {
+        Some(val)
+    }
 }
 
 /// Regularized lower incomplete gamma P(a, x) (series for x < a+1, Lentz CF otherwise).
