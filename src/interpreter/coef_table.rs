@@ -3,6 +3,174 @@
 
 use super::*;
 
+/// Format a non-negative integer with thousands commas (e.g., `28494` -> `"28,494"`).
+pub(super) fn fmt_int_commas(x: usize) -> String {
+    let s = x.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (idx, b) in s.bytes().enumerate() {
+        if idx > 0 && (s.len() - idx) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(b as char);
+    }
+    out
+}
+
+/// Look up a value label entry for an integer code attached to `var_name`.
+pub(super) fn lookup_value_label(dataset: Option<&Dataset>, var_name: &str, code_str: &str) -> Option<String> {
+    let ds = dataset?;
+    let code: i32 = code_str.trim().parse().ok()?;
+    let col = ds.column_index(var_name).ok()?;
+    let lname = ds.variables[col].value_label.as_str();
+    if lname.is_empty() {
+        return None;
+    }
+    ds.value_labels
+        .iter()
+        .find(|s| s.name() == lname)
+        .and_then(|s| s.entries().iter().find(|e| e.value() == code))
+        .map(|e| e.label().to_string())
+}
+
+/// Print a Stata-style regression coefficient table using `%9.0g` formatting,
+/// value labels for factor variables / multi-equation headers, and `(omitted)`
+/// annotations for terms in `omitted_names`.
+pub(super) fn print_stata_coef_table(
+    fitted: &crate::regression::FittedRegression,
+    dataset: Option<&Dataset>,
+    depvar: &str,
+    t_df: Option<f64>,
+    eform: Option<&str>,
+    level: f64,
+    omitted_names: &[String],
+) {
+    print_stata_coef_table_opts(fitted, dataset, depvar, t_df, eform, false, level, omitted_names);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn print_stata_coef_table_opts(
+    fitted: &crate::regression::FittedRegression,
+    dataset: Option<&Dataset>,
+    depvar: &str,
+    t_df: Option<f64>,
+    eform: Option<&str>,
+    eform_cons: bool,
+    level: f64,
+    omitted_names: &[String],
+) {
+    let names = fitted.param_names();
+    let n = names.len().min(fitted.coefs.len()).min(fitted.ses.len());
+    let stat = if t_df.is_some() { "t" } else { "z" };
+    let first = eform.unwrap_or("Coefficient");
+    let level_txt = fmt_level(level);
+    let alpha = 1.0 - level / 100.0;
+    let crit = match t_df {
+        Some(df) => crate::regression::t_inv_two_sided(alpha, df),
+        None => crate::regression::normal_inv_cdf(1.0 - alpha / 2.0),
+    };
+    let pcol = format!("P>|{stat}|");
+    let ci_head = format!("[{level_txt}% conf. interval]");
+    println!("{}", "-".repeat(78));
+    println!(
+        "{depvar:>12}   {first:>11} {:>10} {stat:>7} {:>8}     {ci_head}",
+        "Std. err.", pcol
+    );
+    println!("{}", "-".repeat(78));
+
+    let mut last_eq = String::new();
+    let mut last_factor_var = String::new();
+    for (i, raw_name) in names.iter().enumerate().take(n) {
+        let (eq_raw, term_name) = match raw_name.split_once(':') {
+            Some((eq, nm)) => (Some(eq), nm),
+            None => (None, raw_name.as_str()),
+        };
+        if let Some(eq) = eq_raw {
+            let eq_label = lookup_value_label(dataset, depvar, eq)
+                .unwrap_or_else(|| eq.to_string());
+            if eq_label != last_eq {
+                println!("{eq_label:<12}");
+                last_eq = eq_label;
+                last_factor_var.clear();
+            }
+        }
+
+        // Handle simple factor terms like `2.race` -> header `race` + label `Black`
+        let is_simple_factor = term_name.contains('.') && !term_name.contains('#') && !term_name.contains('(');
+        let display_name = if is_simple_factor {
+            if let Some((lvl_part, vname)) = term_name.split_once('.') {
+                let code_part = lvl_part.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o');
+                if vname != last_factor_var {
+                    println!("{vname:>12}");
+                    last_factor_var = vname.to_string();
+                }
+                lookup_value_label(dataset, vname, code_part)
+                    .unwrap_or_else(|| code_part.to_string())
+            } else {
+                last_factor_var.clear();
+                term_name.to_string()
+            }
+        } else {
+            last_factor_var.clear();
+            term_name.to_string()
+        };
+
+        let is_omitted = omitted_names.iter().any(|o| o == term_name || o == raw_name)
+            || (fitted.coefs[i] == 0.0
+                && fitted.ses[i] == 0.0
+                && !term_name.starts_with("0b.")
+                && !term_name.contains("b."));
+        if is_omitted {
+            println!("{display_name:>12}            0  (omitted)");
+            continue;
+        }
+
+        let b = fitted.coefs[i];
+        let se = fitted.ses[i];
+        let s = if se > 0.0 && se.is_finite() { b / se } else { f64::NAN };
+        let p = if s.is_finite() {
+            match t_df {
+                Some(df) => crate::regression::t_two_sided_p(s.abs(), df),
+                None => 2.0 * (1.0 - crate::regression::normal_cdf(s.abs())),
+            }
+        } else {
+            f64::NAN
+        };
+        let (lo, hi) = (b - crit * se, b + crit * se);
+        let apply_eform = eform.is_some()
+            && !term_name.starts_with('/')
+            && !raw_name.starts_with("inflate:")
+            && (eform_cons || term_name != "_cons");
+        let (c, e, l, h) = if apply_eform {
+            let eb = b.exp();
+            (eb, eb * se, lo.exp(), hi.exp())
+        } else {
+            (b, se, lo, hi)
+        };
+        let s_str = if !s.is_finite() {
+            ".".to_string()
+        } else if s.abs() >= 10000.0 {
+            let raw = format!("{s:.1e}");
+            if let Some((m, e)) = raw.split_once('e') {
+                let exp: i32 = e.parse().unwrap_or(0);
+                format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+            } else {
+                raw
+            }
+        } else {
+            format!("{s:.2}")
+        };
+        let p_str = if p.is_finite() { format!("{p:.3}") } else { ".".to_string() };
+        println!(
+            "{display_name:>12}   {:>11} {:>10} {s_str:>7} {p_str:>8} {:>11} {:>11}",
+            fmt_g(c, 9),
+            fmt_g(e, 9),
+            fmt_g(l, 9),
+            fmt_g(h, 9)
+        );
+    }
+    println!("{}", "-".repeat(78));
+}
+
 /// Stata `%9.0g`-style number: as many significant digits as fit in `width`, trailing
 /// zeros removed, no leading zero for |x| < 1.
 pub(super) fn fmt_g(x: f64, width: usize) -> String {
@@ -14,12 +182,11 @@ pub(super) fn fmt_g(x: f64, width: usize) -> String {
     }
     let ax = x.abs();
     let max_fixed = 10f64.powi(width as i32 - 2);
-    let use_exp = !(1e-4..max_fixed).contains(&ax);
+    let use_exp = !(1e-5..max_fixed).contains(&ax);
     let body = if use_exp {
-        let digits = width.saturating_sub(6).max(1);
+        let digits = width.saturating_sub(7).max(1);
         let s = format!("{:.*e}", digits, ax);
         let (m, e) = s.split_once('e').unwrap_or((&s, "0"));
-        let m = if m.contains('.') { m.trim_end_matches('0').trim_end_matches('.') } else { m };
         let exp: i32 = e.parse().unwrap_or(0);
         format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
     } else {

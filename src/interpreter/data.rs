@@ -131,10 +131,18 @@ impl Interpreter {
             };
         }
 
+        let n_miss = values.iter().filter(|c| c.is_missing()).count();
         self.dataset
             .as_mut()
             .unwrap()
             .add_variable(name.clone(), storage_type, values)?;
+        if !self.options.quiet && n_miss > 0 {
+            if n_miss == 1 {
+                println!("(1 missing value generated)");
+            } else {
+                println!("({n_miss} missing values generated)");
+            }
+        }
         if let Some(ref target) = after_var {
             self.exec_order(&format!("{name}, after({target})"))?;
         } else if let Some(ref target) = before_var {
@@ -233,6 +241,7 @@ impl Interpreter {
                 }
                 return Ok(());
             }
+            let mut n_changes = 0usize;
             for (row, &should_replace) in mask.iter().enumerate() {
                 if should_replace {
                     let env = self.row_env(&dataset, row);
@@ -249,9 +258,32 @@ impl Interpreter {
                             };
                             dataset.variables[column].storage_type = storage_type;
                         }
+                    } else if let Cell::Number(v) = value {
+                        if v.is_finite() {
+                            let need_promote = match storage_type {
+                                VariableType::Byte => v.fract() != 0.0 || !(-128.0..=100.0).contains(&v),
+                                VariableType::Int => v.fract() != 0.0 || !(-32768.0..=32740.0).contains(&v),
+                                VariableType::Long => v.fract() != 0.0 || !(-2_147_483_648.0..=2_147_483_620.0).contains(&v),
+                                _ => false,
+                            };
+                            if need_promote {
+                                storage_type = VariableType::Double;
+                                dataset.variables[column].storage_type = storage_type;
+                            }
+                        }
                     }
-                    dataset.rows[row][column] =
-                        crate::dataset::coerce_cell(value, storage_type);
+                    let coerced = crate::dataset::coerce_cell(value, storage_type);
+                    if dataset.rows[row][column] != coerced {
+                        n_changes += 1;
+                    }
+                    dataset.rows[row][column] = coerced;
+                }
+            }
+            if !self.options.quiet {
+                if n_changes == 1 {
+                    println!("(1 real change made)");
+                } else {
+                    println!("({n_changes} real changes made)");
                 }
             }
             Ok(())
@@ -263,10 +295,19 @@ impl Interpreter {
     pub(super) fn exec_by(&mut self, rest: &str, sort: bool, quiet: bool) -> Result<(), String> {
         let colon = find_top_level_char(rest, ':')
             .ok_or_else(|| "by/bysort requires ':' before the command".to_string())?;
-        let prefix = rest[..colon].trim();
+        let prefix_raw = rest[..colon].trim();
         let command = rest[colon + 1..].trim();
-        if prefix.is_empty() || command.is_empty() {
+        if prefix_raw.is_empty() || command.is_empty() {
             return Err("by/bysort requires variables and a command".to_string());
+        }
+        let (prefix, by_opts) = split_comma(prefix_raw);
+        let prefix = prefix.trim();
+        let mut sort = sort;
+        for opt in split_option_tokens(by_opts) {
+            let low = opt.to_ascii_lowercase();
+            if matches!(low.as_str(), "s" | "so" | "sor" | "sort") {
+                sort = true;
+            }
         }
         let (group_part, within_part) = if let Some(open) = find_top_level_char(prefix, '(') {
             let close = prefix
@@ -357,6 +398,14 @@ impl Interpreter {
                 | "reg"
                 | "tabstat"
                 | "ttest"
+                | "esize"
+                | "ci"
+                | "esiz"
+                | "ameans"
+                | "bitest"
+                | "brier"
+                | "centile"
+                | "icc"
         );
         if !direct_group_aware && !iter_group_aware {
             return Err(format!(
@@ -370,6 +419,37 @@ impl Interpreter {
             let row_count = self.dataset.as_ref().unwrap().row_count();
             let mut outcome = Ok(());
             for group in &grouping.groups {
+                if !quiet && !group.is_empty() {
+                    let ds = self.dataset.as_ref().unwrap();
+                    let row0 = group[0];
+                    let parts: Vec<String> = group_columns
+                        .iter()
+                        .map(|&c| {
+                            let vname = &ds.variables[c].name;
+                            let val_str = match &ds.rows[row0][c] {
+                                Cell::String(s) => s.clone(),
+                                Cell::Number(v) => {
+                                    let lname = ds.variables[c].value_label.as_str();
+                                    if !lname.is_empty() && v.is_finite() && v.fract() == 0.0 {
+                                        let code = *v as i32;
+                                        ds.value_labels
+                                            .iter()
+                                            .find(|s| s.name() == lname)
+                                            .and_then(|s| s.entries().iter().find(|e| e.value() == code))
+                                            .map(|e| e.label().to_string())
+                                            .unwrap_or_else(|| coef_table::fmt_g(*v, 10))
+                                    } else {
+                                        coef_table::fmt_g(*v, 10)
+                                    }
+                                }
+                                Cell::Missing => ".".to_string(),
+                                Cell::ExtendedMissing(c) => c.to_string(),
+                            };
+                            format!("{vname} = {val_str}")
+                        })
+                        .collect();
+                    println!("\n-> {}", parts.join(", "));
+                }
                 let mut mask = vec![false; row_count];
                 for &r in group {
                     mask[r] = true;
@@ -3266,17 +3346,18 @@ impl Interpreter {
     pub(super) fn exec_list(&self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut noobs = false;
+        let mut nolabel = false;
         for opt in split_option_tokens(options) {
             if matches!(
                 opt.to_ascii_lowercase().as_str(),
                 "noo" | "noob" | "noobs"
             ) {
                 noobs = true;
+            } else if matches!(opt.to_ascii_lowercase().as_str(), "nolabel" | "nol") {
+                nolabel = true;
             } else if matches!(
                 opt.to_ascii_lowercase().as_str(),
                 "clean"
-                    | "nolabel"
-                    | "nol"
                     | "table"
                     | "subvarname"
                     | "subvar"
@@ -3326,7 +3407,47 @@ impl Interpreter {
                 print!("{:>5}. ", row_idx + 1);
             }
             for &col in &indices {
-                let s = format_cell_for_display(&dataset.rows[row_idx][col]);
+                let cell = &dataset.rows[row_idx][col];
+                let fmt_cell = |c: &Cell| -> String {
+                    if let Cell::Number(num) = c {
+                        let vfmt = dataset.variables[col].format.as_str();
+                        if vfmt.ends_with('c') && num.is_finite() && num.fract() == 0.0 && *num >= 0.0 {
+                            return coef_table::fmt_int_commas(num.round() as usize);
+                        }
+                        if vfmt == "%9.0g" && num.is_finite() {
+                            return coef_table::fmt_g(*num, 9);
+                        }
+                        if vfmt.starts_with('%') && (vfmt.ends_with('f') || vfmt.ends_with('e')) && num.is_finite() {
+                            return format_cell_with_stata_fmt(c, vfmt);
+                        }
+                    }
+                    format_cell_for_display(c)
+                };
+                let s = if !nolabel {
+                    let lname = dataset.variables[col].value_label.as_str();
+                    if !lname.is_empty() {
+                        if let Some(num) = cell.as_number() {
+                            if num.fract() == 0.0 {
+                                let code = num as i32;
+                                dataset
+                                    .value_labels
+                                    .iter()
+                                    .find(|sl| sl.name() == lname)
+                                    .and_then(|sl| sl.entries().iter().find(|e| e.value() == code))
+                                    .map(|e| e.label().to_string())
+                                    .unwrap_or_else(|| fmt_cell(cell))
+                            } else {
+                                fmt_cell(cell)
+                            }
+                        } else {
+                            fmt_cell(cell)
+                        }
+                    } else {
+                        fmt_cell(cell)
+                    }
+                } else {
+                    fmt_cell(cell)
+                };
                 print!("{s:>12} ");
             }
             println!();
@@ -3920,7 +4041,7 @@ impl Interpreter {
         Ok(())
     }
 
-    pub(super) fn exec_reshape(&mut self, rest: &str) -> Result<(), String> {
+    pub(super) fn exec_reshape(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (subcmd, after_sub) = split_word(rest.trim());
         let sub_lower = subcmd.to_ascii_lowercase();
         let (main, options) = split_comma(after_sub.trim());
@@ -3951,7 +4072,7 @@ impl Interpreter {
 
         match sub_lower.as_str() {
             "wide" => self.exec_reshape_wide(&stubs, &i_vars, &j_name),
-            "long" => self.exec_reshape_long(&stubs, &i_vars, &j_name, j_string),
+            "long" => self.exec_reshape_long(&stubs, &i_vars, &j_name, j_string, quiet),
             other => Err(format!("reshape subcommand '{other}' is not implemented")),
         }
     }
@@ -4119,6 +4240,7 @@ impl Interpreter {
         i_vars: &[String],
         j_name: &str,
         j_string: bool,
+        quiet: bool,
     ) -> Result<(), String> {
         let dataset = self
             .dataset
@@ -4276,6 +4398,22 @@ impl Interpreter {
             }
         }
 
+        let old_obs = dataset.row_count();
+        let old_vars = dataset.variables.len();
+        let new_obs = new_rows.len();
+        let new_vars = new_variables.len();
+        let n_j = j_suffixes.len();
+        let j_vals_str: Vec<String> = j_suffixes.iter().map(|(s, _)| s.clone()).collect();
+        let xij_names: Vec<String> = stubs
+            .iter()
+            .enumerate()
+            .flat_map(|(s_idx, stub)| {
+                j_suffixes
+                    .iter()
+                    .filter_map(|(suf, _)| stub_j_col.contains_key(&(s_idx, suf.clone())).then(|| format!("{stub}{suf}")))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
         let sort_order: Vec<u32> = (0..=i_cols.len()).map(|idx| idx as u32).collect();
         self.dataset = Some(Dataset {
             release: dataset.release,
@@ -4289,6 +4427,17 @@ impl Interpreter {
             sort_order,
             sort_preserve_tags: Vec::new(),
         });
+        if !quiet {
+            println!("(j = {})", j_vals_str.join(" "));
+            println!("Data                               Wide   ->   Long");
+            println!("{}", "-".repeat(60));
+            println!("Number of observations       {old_obs:>10}   ->   {new_obs:<10}");
+            println!("Number of variables          {old_vars:>10}   ->   {new_vars:<10}");
+            println!("j variable ({n_j} values)                    ->   {j_name}");
+            println!("xij variables:");
+            println!("                  {}   ->   {}", xij_names.join(" "), stubs.join(" "));
+            println!("{}", "-".repeat(60));
+        }
         Ok(())
     }
 

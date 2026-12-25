@@ -996,7 +996,21 @@ pub(super) fn print_group_header(dataset: &Dataset, key_columns: &[usize], rows:
         let value = match &dataset.rows[first_row][column] {
             Cell::Missing => ".".to_string(),
             Cell::ExtendedMissing(value) => value.to_string(),
-            Cell::Number(value) => format_stata_number(*value),
+            Cell::Number(value) => {
+                let lname = dataset.variables[column].value_label.as_str();
+                if !lname.is_empty() && value.is_finite() && value.fract() == 0.0 {
+                    let code = *value as i32;
+                    dataset
+                        .value_labels
+                        .iter()
+                        .find(|s| s.name() == lname)
+                        .and_then(|s| s.entries().iter().find(|e| e.value() == code))
+                        .map(|e| e.label().to_string())
+                        .unwrap_or_else(|| format_stata_number(*value))
+                } else {
+                    format_stata_number(*value)
+                }
+            }
             Cell::String(value) => value.clone(),
         };
         parts.push(format!("{} = {value}", dataset.variables[column].name));
@@ -2276,22 +2290,63 @@ pub(super) fn split_parenthesized_exprs(s: &str) -> Result<Vec<String>, String> 
 }
 
 pub(super) fn split_names(text: &str) -> Vec<String> {
-    let mut names = Vec::new();
+    let mut raw = Vec::new();
     let mut current = String::new();
     let mut in_string = false;
+    let mut paren_depth = 0usize;
     for ch in text.chars() {
         if ch == '"' {
             in_string = !in_string;
-        } else if !in_string && (ch.is_whitespace() || ch == ',') {
+        } else if !in_string && ch == '(' {
+            paren_depth += 1;
+            current.push(ch);
+        } else if !in_string && ch == ')' {
+            paren_depth = paren_depth.saturating_sub(1);
+            current.push(ch);
+        } else if !in_string && paren_depth == 0 && (ch.is_whitespace() || ch == ',') {
             if !current.is_empty() {
-                names.push(std::mem::take(&mut current));
+                raw.push(std::mem::take(&mut current));
             }
         } else {
             current.push(ch);
         }
     }
     if !current.is_empty() {
-        names.push(current);
+        raw.push(current);
+    }
+    // Expand Stata grouped factor interactions: `A##(b c)` -> `A b c A#b A#c`, `A#(b c)` -> `A#b A#c`
+    let mut names = Vec::with_capacity(raw.len());
+    for tok in raw {
+        if let Some(pos) = tok.find("##(") {
+            if let Some(end) = tok.rfind(')') {
+                let lhs = tok[..pos].trim();
+                let inner = tok[pos + 3..end].trim();
+                let rhs = split_names(inner);
+                if !lhs.is_empty() && !rhs.is_empty() {
+                    names.push(lhs.to_string());
+                    for r in &rhs {
+                        names.push(r.clone());
+                    }
+                    for r in &rhs {
+                        names.push(format!("{lhs}#{r}"));
+                    }
+                    continue;
+                }
+            }
+        } else if let Some(pos) = tok.find("#(") {
+            if let Some(end) = tok.rfind(')') {
+                let lhs = tok[..pos].trim();
+                let inner = tok[pos + 2..end].trim();
+                let rhs = split_names(inner);
+                if !lhs.is_empty() && !rhs.is_empty() {
+                    for r in &rhs {
+                        names.push(format!("{lhs}#{r}"));
+                    }
+                    continue;
+                }
+            }
+        }
+        names.push(tok);
     }
     names
 }
@@ -3211,7 +3266,7 @@ pub(super) fn split_weight_clause(main: &str) -> Result<(String, Option<(WeightK
             let wtype = inside[..eq].trim().to_ascii_lowercase();
             let wvar = inside[eq + 1..].trim();
             let kind = match wtype.as_str() {
-                "aw" | "aweight" => Some(WeightKind::AWeight),
+                "aw" | "aweight" | "w" | "weight" => Some(WeightKind::AWeight),
                 "fw" | "fweight" => Some(WeightKind::FWeight),
                 "pw" | "pweight" => Some(WeightKind::PWeight),
                 "iw" | "iweight" => Some(WeightKind::IWeight),
@@ -3514,10 +3569,53 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         None
     };
     let target = normalized.as_deref().unwrap_or(cleaned);
-    param_names
+    let canon_factor = |s: &str| -> String {
+        s.split('#')
+            .map(|part| {
+                if let Some((op, v)) = part.split_once('.') {
+                    let ol = op.to_ascii_lowercase();
+                    if let Some(num) = ol.strip_suffix("bn").or_else(|| ol.strip_suffix('b')).or_else(|| ol.strip_suffix('o')) {
+                        if !num.is_empty() && num.parse::<f64>().is_ok() {
+                            return format!("{num}.{}", v.to_ascii_lowercase());
+                        }
+                    }
+                }
+                part.to_ascii_lowercase()
+            })
+            .collect::<Vec<_>>()
+            .join("#")
+    };
+    let target_canon = canon_factor(target);
+    if let Some(pos) = param_names
         .iter()
-        .position(|p| p.eq_ignore_ascii_case(target))
-        .ok_or_else(|| format!("parameter '{target}' not found in active estimation"))
+        .position(|p| p.eq_ignore_ascii_case(target) || canon_factor(p) == target_canon)
+    {
+        return Ok(pos);
+    }
+    // Fall back to unambiguous variable-name abbreviation (e.g. `educ` -> `education`)
+    if !target.contains(':') && !target.contains('.') && !target.contains('#') {
+        let tl = target.to_ascii_lowercase();
+        let matches: Vec<usize> = param_names
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, p)| {
+                let bare = p.split_once(':').map(|(_, b)| b).unwrap_or(p.as_str());
+                if !bare.starts_with('/')
+                    && !bare.contains('.')
+                    && !bare.contains('#')
+                    && bare.to_ascii_lowercase().starts_with(&tl)
+                {
+                    Some(idx)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if matches.len() == 1 {
+            return Ok(matches[0]);
+        }
+    }
+    Err(format!("parameter '{target}' not found in active estimation"))
 }
 
 fn split_top_level_mul_div(expr: &str) -> Vec<(char, String)> {
@@ -3691,7 +3789,8 @@ pub(super) fn parse_linear_combination(
 }
 
 pub(super) fn parse_test_equation(eq: &str, param_names: &[String]) -> Result<(Vec<f64>, f64), String> {
-    let parts: Vec<&str> = eq.split('=').collect();
+    let normalized = eq.replace("==", "=");
+    let parts: Vec<&str> = normalized.split('=').collect();
     if parts.len() != 2 {
         return Err(format!("test constraint must have one '=': {eq}"));
     }

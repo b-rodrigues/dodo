@@ -928,7 +928,7 @@ fn review_error_codes_are_hidden_from_user_visible_messages() {
     let err = interp.exec_snippet("foobar").unwrap_err();
     assert_eq!(crate::errors::error_to_rc(&err), 199);
     let shown = crate::errors::strip_rc(&err);
-    assert!(shown.contains("command 'foobar' is not implemented"), "{shown}");
+    assert!(shown.contains("command foobar is unrecognized"), "{shown}");
     assert!(!shown.contains('\u{1}'), "control character leaked into message");
     // a message tagged inside a program call still carries its code to capture
     interp
@@ -4373,6 +4373,58 @@ end
 "#,
         )
         .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn snapshot_dta_preserves_dirty_flag_and_state() {
+    let dir = std::env::temp_dir().join(format!("dodo_snapshot_test_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let mut interp = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: false,
+        username: "dodo".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: false,
+        max_obs: 1000,
+        max_loop_iters: 1000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+
+    let snap = dir.join("snap.dta");
+    let snap_str = snap.to_str().unwrap();
+
+    // No dataset loaded -> Ok(false) and no file created.
+    assert!(!interp.snapshot_dta(snap_str).unwrap());
+    assert!(!snap.exists());
+
+    // Load data, save a reference copy, then mutate data and call snapshot_dta.
+    let ref_dta = dir.join("ref.dta");
+    interp
+        .exec_snippet(&format!(
+            "clear\nset obs 3\ngen x = _n\nsave \"{}\", replace\nreplace x = x * 10\nsummarize x",
+            ref_dta.to_str().unwrap()
+        ))
+        .unwrap();
+    let s_fn_before = interp.globals.get("S_FN").cloned();
+    assert!(interp.data_changed);
+
+    assert!(interp.snapshot_dta(snap_str).unwrap());
+    assert!(snap.exists());
+    assert!(interp.data_changed, "snapshot_dta must not clear data_changed");
+    assert_eq!(interp.globals.get("S_FN").cloned(), s_fn_before);
+
+    // Dirty flag must still guard `use` without `, clear`.
+    let err = interp
+        .exec_snippet(&format!("use \"{}\"", ref_dta.to_str().unwrap()))
+        .unwrap_err();
+    assert!(err.contains("data already in memory"), "unexpected error: {err}");
 
     let _ = fs::remove_dir_all(&dir);
 }

@@ -50,9 +50,9 @@ test_that("corpus: covid-job-loss-econometrics reproduces FinalProj.log and Fina
 
   # Provenance: author_published — FinalProj.log (Stata log, 30 Apr 2021)
   # Model B joint F-test: F(3, 50) = 69.88
-  expect_true(grepl("F\\(3, 50\\) = 69\\.8[78]", res$output))
+  expect_true(grepl("F\\(\\s*3,\\s*50\\)\\s*=\\s*69\\.8[78]", res$output))
   # Model D joint F-test: F(2, 50) = 40.38
-  expect_true(grepl("F\\(2, 50\\) = 40\\.3[89]", res$output))
+  expect_true(grepl("F\\(\\s*2,\\s*50\\)\\s*=\\s*40\\.3[89]", res$output))
   # Model D exact coefficients, panel-clustered SEs, N, R2, Adj R2 from FinalProj.log
   expect_equal(get_tagged_num(res$output, "M4_N"), 37473)
   expect_equal(get_tagged_num(res$output, "M4_R2"), 0.0500, tolerance = 1e-4)
@@ -237,7 +237,7 @@ test_that("corpus: stata-projects-wasonga reproduces all 4 included Stata logs",
   expect_equal(get_tagged_num(res$output, "G_GOF_CHI2"), 27.26, tolerance = 1e-2)
   expect_equal(get_tagged_num(res$output, "G_GOF_DF"), 28)
   expect_equal(get_tagged_num(res$output, "G_GOF_P"), 0.5043, tolerance = 1e-3)
-  expect_true(grepl("psi\\s*\\|\\s*0\\.305178\\s+0\\.09237", res$output))
+  expect_true(grepl("psi\\s+0?\\.3051777\\s+0?\\.0923794", res$output))
 
   # B. US Production (2_model.txt)
   expect_equal(get_tagged_num(res$output, "U_N"), 39)
@@ -270,10 +270,10 @@ test_that("corpus: stata-projects-wasonga reproduces all 4 included Stata logs",
   expect_equal(get_tagged_num(res$output, "H_GOF_DEV"), 5811.532, tolerance = 0.05)
   expect_equal(get_tagged_num(res$output, "H_GOF_PEAR"), 5247.69, tolerance = 0.05)
   expect_equal(get_tagged_num(res$output, "H_GOF_PP"), 0.2130, tolerance = 1e-3)
-  expect_true(grepl("1\\.SEX\\s*\\|\\s*0\\.085088\\s+0\\.032297", res$output))
-  expect_true(grepl("1\\.HSCORE\\s*\\|\\s*0\\.487355\\s+0\\.045237", res$output))
-  expect_true(grepl("12\\.HSCORE\\s*\\|\\s*0\\.919991\\s+0\\.287412", res$output))
-  expect_true(grepl("1\\.CHCOND1\\s*\\|\\s*0\\.815702\\s+0\\.040914", res$output))
+  expect_true(grepl("1\\.SEX\\s+0?\\.085088\\d*\\s+0?\\.032297\\d*", res$output))
+  expect_true(grepl("1\\.HSCORE\\s+0?\\.4873545\\s+0?\\.0452373", res$output))
+  expect_true(grepl("12\\.HSCORE\\s+0?\\.919991\\d*\\s+0?\\.287412\\d*", res$output))
+  expect_true(grepl("1\\.CHCOND1\\s+0?\\.8157025\\s+0?\\.0409137", res$output))
 
   # D. Avocado Price (2_Modelling.log)
   expect_equal(get_tagged_num(res$output, "A_N"), 18249)
@@ -487,7 +487,7 @@ test_that("corpus: stata-omnibus-packt Card & Krueger 1994 DiD runs end-to-end",
   expect_equal(get_tagged_num(res$output, "CK_N"), 780)
   expect_equal(get_tagged_num(res$output, "CK_R2"), 0.0083, tolerance = 1e-4)
   expect_equal(get_tagged_num(res$output, "CK2_R2"), 0.1908, tolerance = 1e-4)
-  expect_true(grepl("1\\.nj#1\\.t\\s*\\|\\s*2\\.939176", res$output))
+  expect_true(grepl("1\\.nj#1\\.t\\s+2\\.939176", res$output))
   expect_equal(get_tagged_num(res$output, "CK2_KFC"), -10.180914, tolerance = 1e-5)
 })
 

@@ -31,7 +31,16 @@ pub struct GraphOptions {
     pub xtitle: Option<String>,
     pub ytitle: Option<String>,
     pub bins: Option<usize>,
+    pub discrete: bool,
     pub hist_mode: HistMode,
+}
+
+#[derive(Debug, Clone)]
+pub struct HistogramMeta {
+    pub bins: usize,
+    pub start: f64,
+    pub width: f64,
+    pub discrete: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -111,7 +120,7 @@ pub fn render_histogram_svg(
     var: &str,
     mask: &[bool],
     opts: &GraphOptions,
-) -> Result<String, String> {
+) -> Result<(String, HistogramMeta), String> {
     let col = dataset.column_index(var)?;
     let vname = &dataset.variables[col].name;
     let mut vals: Vec<f64> = Vec::new();
@@ -131,16 +140,37 @@ pub fn render_histogram_svg(
     let n = vals.len();
     let min_v = vals.iter().copied().fold(f64::INFINITY, f64::min);
     let max_v = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let n_bins = opts
-        .bins
-        .unwrap_or_else(|| ((n as f64).sqrt().min(10.0 * (n as f64).log10())).round().clamp(5.0, 50.0) as usize)
-        .max(1);
-    let span = if (max_v - min_v).abs() < 1e-12 {
-        1.0
+    let (n_bins, width) = if opts.discrete {
+        let mut sorted = vals.clone();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        sorted.dedup();
+        let mut min_gap = f64::INFINITY;
+        for w in sorted.windows(2) {
+            let g = w[1] - w[0];
+            if g > 1e-12 && g < min_gap {
+                min_gap = g;
+            }
+        }
+        let w = if min_gap.is_finite() { min_gap } else { 1.0 };
+        let b = (((max_v - min_v) / w).round() as usize).saturating_add(1).max(1);
+        (b, w)
     } else {
-        max_v - min_v
+        let b = opts
+            .bins
+            .unwrap_or_else(|| {
+                ((n as f64).sqrt().min(10.0 * (n as f64).log10()))
+                    .floor()
+                    .clamp(1.0, 1000.0) as usize
+            })
+            .max(1);
+        let span = if (max_v - min_v).abs() < 1e-12 {
+            1.0
+        } else {
+            max_v - min_v
+        };
+        (b, span / (b as f64))
     };
-    let width = span / (n_bins as f64);
+    let span = (n_bins as f64) * width;
     let mut counts = vec![0usize; n_bins];
     for &v in &vals {
         let mut idx = ((v - min_v) / width).floor() as usize;
@@ -271,7 +301,15 @@ pub fn render_histogram_svg(
     ));
 
     svg.push_str("</svg>\n");
-    Ok(svg)
+    Ok((
+        svg,
+        HistogramMeta {
+            bins: n_bins,
+            start: min_v,
+            width,
+            discrete: opts.discrete,
+        },
+    ))
 }
 
 pub fn render_twoway_svg(

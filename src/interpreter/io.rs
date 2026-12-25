@@ -1062,6 +1062,115 @@ impl Interpreter {
         Ok(())
     }
 
+    /// Stata `[D] webuse`: load a dataset from the configured web source
+    /// (default: the Stata Press Stata 19 documentation datasets).
+    pub(super) fn exec_webuse(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let main = main.trim();
+        if main.is_empty() {
+            return Err("webuse requires a dataset name, query, or set".to_string());
+        }
+        let (cmd_word, after_cmd) = split_word(main);
+        if cmd_word.eq_ignore_ascii_case("query") && after_cmd.trim().is_empty() {
+            if !quiet {
+                println!("{}", self.webuse_url);
+            }
+            return Ok(());
+        }
+        if cmd_word.eq_ignore_ascii_case("set") {
+            let raw = strip_quotes(after_cmd.trim());
+            if raw.is_empty() {
+                self.webuse_url = DEFAULT_WEBUSE_URL.to_string();
+            } else {
+                let mut url = raw.to_string();
+                if !url.starts_with("http://")
+                    && !url.starts_with("https://")
+                    && !url.starts_with("file://")
+                {
+                    url = format!("https://{url}");
+                }
+                if !url.ends_with('/') {
+                    url.push('/');
+                }
+                self.webuse_url = url;
+            }
+            return Ok(());
+        }
+
+        let mut clear = false;
+        for option in options
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            if option.eq_ignore_ascii_case("clear") {
+                clear = true;
+            } else {
+                return Err(format!("webuse option is not implemented: {option}"));
+            }
+        }
+        if self.dataset.is_some() && self.data_changed && !clear {
+            return Err("data already in memory; specify , clear".to_string());
+        }
+
+        let raw_name = strip_quotes(main);
+        let is_url = raw_name.starts_with("http://")
+            || raw_name.starts_with("https://")
+            || raw_name.starts_with("file://");
+        let file_name = if raw_name.ends_with(".dta") {
+            raw_name.to_string()
+        } else {
+            format!("{raw_name}.dta")
+        };
+
+        let url = if is_url {
+            file_name.clone()
+        } else {
+            format!("{}{}", self.webuse_url, file_name)
+        };
+        let tmp_path = std::env::temp_dir().join(format!(
+            "dodo-webuse-{}-{}.dta",
+            std::process::id(),
+            self.temp_counter
+        ));
+        self.temp_counter += 1;
+        let output = std::process::Command::new("curl")
+            .args(["-fsSL", "-o"])
+            .arg(&tmp_path)
+            .arg(&url)
+            .output()
+            .map_err(|err| format!("webuse: failed to run curl for {url}: {err}"))?;
+        if !output.status.success() {
+            let _ = fs::remove_file(&tmp_path);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "webuse: failed to download {url} (exit {:?}): {}",
+                output.status.code(),
+                stderr.trim()
+            ));
+        }
+        let dataset = match Dataset::from_dta(&tmp_path) {
+            Ok(ds) => {
+                let _ = fs::remove_file(&tmp_path);
+                ds
+            }
+            Err(err) => {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(err);
+            }
+        };
+        if !quiet {
+            println!(
+                "({} observations, {} variables)",
+                dataset.row_count(),
+                dataset.variables.len()
+            );
+        }
+        self.hydrate_svy_from_characteristics(&dataset);
+        self.dataset = Some(dataset);
+        Ok(())
+    }
+
     pub(super) fn exec_sysuse(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let raw_name = strip_quotes(main.trim());
@@ -1105,8 +1214,46 @@ impl Interpreter {
                 dataset.variables.len()
             );
         }
+        self.hydrate_svy_from_characteristics(&dataset);
         self.dataset = Some(dataset);
         Ok(())
+    }
+
+    pub(super) fn hydrate_svy_from_characteristics(&mut self, ds: &Dataset) {
+        let get = |name: &str| -> Option<String> {
+            let alt = name.strip_prefix('_').unwrap_or(name);
+            ds.characteristics
+                .iter()
+                .find(|c| {
+                    matches!(
+                        c.target(),
+                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                    ) && (c.name() == name || c.name() == alt)
+                })
+                .map(|c| c.value().trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
+        let psu = get("_svy_su1");
+        let strata = get("_svy_strata1");
+        let pweight = get("_svy_wvar");
+        let wtype = get("_svy_wtype");
+        let fpc = get("_svy_fpc1");
+        let vce = get("_svy_vce").unwrap_or_else(|| "linearized".to_string());
+        let singleunit = get("_svy_singleunit");
+        if psu.is_some() || strata.is_some() || pweight.is_some() {
+            self.svy_design = Some(SvyDesign {
+                psu,
+                strata,
+                pweight,
+                wtype,
+                fpc,
+                vce: Some(vce),
+                singleunit,
+                dof: None,
+            });
+        } else {
+            self.svy_design = None;
+        }
     }
 
     pub(super) fn exec_import_excel(&mut self, rest: &str, quiet: bool) -> Result<(), String> {

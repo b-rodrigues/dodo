@@ -1814,6 +1814,70 @@ impl Interpreter {
         }
         let first_lower = first.to_ascii_lowercase();
         match first_lower.as_str() {
+            "score" => {
+                let (lhs, rhs) = after
+                    .split_once('=')
+                    .ok_or_else(|| rc_err(198, "matrix score requires 'newvar = matrix'"))?;
+                let lhs_toks = split_names(lhs.trim());
+                let (vtype, newvar) = match lhs_toks.as_slice() {
+                    [t, nv] if matches!(t.to_ascii_lowercase().as_str(), "double" | "float" | "long" | "int" | "byte") => {
+                        let vt = match t.to_ascii_lowercase().as_str() {
+                            "double" => VariableType::Double,
+                            "long" => VariableType::Long,
+                            "int" => VariableType::Int,
+                            "byte" => VariableType::Byte,
+                            _ => VariableType::Float,
+                        };
+                        (vt, nv.clone())
+                    }
+                    [nv] => (VariableType::Float, nv.clone()),
+                    _ => return Err(rc_err(198, format!("invalid matrix score target: {lhs}"))),
+                };
+                let mname = rhs.trim();
+                let mat = self
+                    .matrices
+                    .get(mname)
+                    .or_else(|| self.e_matrices.get(mname))
+                    .cloned()
+                    .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
+                let vals = {
+                    let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+                    let mut col_map: Vec<(Option<usize>, f64)> = Vec::with_capacity(mat.cols);
+                    for j in 0..mat.cols {
+                        let cn = mat.col_names.get(j).map(String::as_str).unwrap_or("");
+                        let b = mat.data.get(j).copied().unwrap_or(0.0);
+                        if cn == "_cons" {
+                            col_map.push((None, b));
+                        } else if let Ok(c) = ds.column_index(cn) {
+                            col_map.push((Some(c), b));
+                        }
+                    }
+                    let mut out = Vec::with_capacity(ds.row_count());
+                    for row in &ds.rows {
+                        let mut s = 0.0;
+                        let mut ok = true;
+                        for &(co, b) in &col_map {
+                            match co {
+                                None => s += b,
+                                Some(c) => {
+                                    if let Some(v) = row[c].as_number() { s += b * v; }
+                                    else { ok = false; break; }
+                                }
+                            }
+                        }
+                        out.push(if ok { Cell::Number(s) } else { Cell::Missing });
+                    }
+                    out
+                };
+                let ds = self.dataset.as_mut().ok_or_else(|| "no data in memory".to_string())?;
+                if let Ok(c) = ds.column_index(&newvar) {
+                    ds.variables[c].storage_type = vtype;
+                    for (r, v) in vals.into_iter().enumerate() { ds.rows[r][c] = v; }
+                } else {
+                    ds.add_variable(newvar, vtype, vals)?;
+                }
+                Ok(())
+            }
             "symeigen" | "symeig" | "symei" => {
                 let (lhs, rhs) = after
                     .split_once('=')
@@ -1905,6 +1969,8 @@ impl Interpreter {
                             let v = mat.get(r, c);
                             if crate::matrix::is_mat_missing(v) {
                                 print!("{:>12}", crate::mata::miss_str(v));
+                            } else if v.fract().abs() < 1e-12 && v.abs() < 1e12 {
+                                print!("{:>12}", v.round() as i64);
                             } else {
                                 print!("{v:>12.4}");
                             }
@@ -3988,6 +4054,7 @@ impl Interpreter {
             || first_low.starts_with("_d(");
         if !starts_with_directive {
             match evaluate(trimmed, &env) {
+                Ok(Cell::Number(n)) => return Ok(coef_table::fmt_g(n, 10)),
                 Ok(cell) => return Ok(format_cell_for_display(&cell)),
                 Err(msg) if msg.contains("is not supported") => return Err(msg),
                 Err(_) => {}
@@ -4877,9 +4944,9 @@ impl Interpreter {
     /// Without `, list`, factor/interaction terms are materialized as temporary variables.
     pub(super) fn exec_fvrevar(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let list_only = split_option_tokens(options)
-            .iter()
-            .any(|o| o.eq_ignore_ascii_case("list"));
+        let opts = split_option_tokens(options);
+        let list_only = opts.iter().any(|o| o.eq_ignore_ascii_case("list"));
+        let tsonly = opts.iter().any(|o| o.eq_ignore_ascii_case("tsonly"));
         let (var_part, qualifiers) = split_qualifiers(main.trim())?;
         let mask = {
             let ds = self
@@ -4925,13 +4992,61 @@ impl Interpreter {
                 }
                 continue;
             }
-            if stripped.contains('#') || stripped.contains('.') {
-                let terms = {
+            if let Some((op, order, base_var)) = crate::dataset::parse_ts_op(tok) {
+                let panel_var = self.panel_var.clone();
+                let time_var = self.time_var.clone();
+                let vals: Vec<Cell> = {
                     let ds = self.dataset.as_ref().unwrap();
-                    let (_names, terms) =
-                        expand_rhs_design(ds, &[tok.to_string()], &row_indices)?;
-                    terms
+                    let vcol = ds.column_index(base_var)?;
+                    (0..ds.row_count())
+                        .map(|r| {
+                            if !mask[r] {
+                                Cell::Missing
+                            } else {
+                                crate::dataset::eval_ts_op(
+                                    ds,
+                                    r,
+                                    panel_var.as_deref(),
+                                    time_var.as_deref(),
+                                    vcol,
+                                    op,
+                                    order,
+                                )
+                                .unwrap_or(Cell::Missing)
+                            }
+                        })
+                        .collect()
                 };
+                self.temp_counter += 1;
+                let tname = format!("__00{:04}", self.temp_counter);
+                let ds = self.dataset.as_mut().unwrap();
+                ds.add_variable(tname.clone(), VariableType::Double, vals)?;
+                if let Some(frame) = self.program_tempvars.last_mut() {
+                    frame.push(tname.clone());
+                }
+                out.push(tname);
+                continue;
+            }
+            if stripped.contains('#') || stripped.contains('.') {
+                let eff_tok = if !stripped.contains('#') {
+                    if let Some(rest_v) = stripped.strip_prefix("i.").or_else(|| stripped.strip_prefix("I.")) {
+                        format!("ibn.{rest_v}")
+                    } else {
+                        tok.to_string()
+                    }
+                } else {
+                    tok.to_string()
+                };
+                let (names, terms) = {
+                    let ds = self.dataset.as_ref().unwrap();
+                    expand_rhs_design(ds, &[eff_tok], &row_indices)?
+                };
+                if tsonly {
+                    for nm in names {
+                        out.push(nm);
+                    }
+                    continue;
+                }
                 for term in terms {
                     self.temp_counter += 1;
                     let tname = format!("__00{:04}", self.temp_counter);

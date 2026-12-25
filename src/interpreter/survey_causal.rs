@@ -793,8 +793,9 @@ impl Interpreter {
             None => ("", rest.trim()),
         };
 
-        // Parse optional svy prefix options, e.g. subpop(varname [if exp]) or subpop(if exp)
+        // Parse optional svy prefix options, e.g. subpop(varname [if exp]) or or/eform
         let mut subpop_expr: Option<String> = None;
+        let mut prefix_or = false;
         if !prefix_part.is_empty() {
             let p_opts = prefix_part
                 .split_once(',')
@@ -803,6 +804,8 @@ impl Interpreter {
             for opt in split_option_tokens(p_opts) {
                 if let Some(inner) = parse_paren_option(&opt, &["subpop", "sub"]) {
                     subpop_expr = Some(inner.trim().to_string());
+                } else if opt.eq_ignore_ascii_case("or") {
+                    prefix_or = true;
                 }
             }
         }
@@ -915,13 +918,16 @@ impl Interpreter {
             low.as_str(),
             "logit" | "logistic" | "probit" | "poisson" | "pois" | "poiss" | "poisso"
         ) {
-            let (main, _opts) = split_comma(subrest);
+            let (main, sub_opts) = split_comma(subrest);
+            let sub_or = split_option_tokens(sub_opts)
+                .iter()
+                .any(|o| o.eq_ignore_ascii_case("or"));
             let (varlist_str, qualifiers) = split_qualifiers(main)?;
             let tokens = split_names(&varlist_str);
             let Some((depvar, rhs_tokens)) = tokens.split_first() else {
                 return Err(format!("svy: {subcmd} requires a dependent variable"));
             };
-            let is_logistic = low == "logistic";
+            let is_logistic = low == "logistic" || (low == "logit" && (prefix_or || sub_or));
             let kind = match low.as_str() {
                 "logit" | "logistic" => crate::regression::ModelKind::Logit,
                 "probit" => crate::regression::ModelKind::Probit,
@@ -960,21 +966,49 @@ impl Interpreter {
                 if subpop_expr.is_some() {
                     println!("  Subpop obs = {n_sub}, Subpop size = {n_subpop:.0}");
                 }
-                for (i, name) in fitted.term_names.iter().enumerate() {
-                    if is_logistic {
-                        let or = fitted.coefs[i].exp();
-                        let se_or = or * fitted.ses[i];
-                        println!("  {:14} | {:11.7}  {:10.7}", name, or, se_or);
+                if is_logistic {
+                    let df = n_psu.saturating_sub(n_strata).max(1) as f64;
+                    let alpha = 1.0 - self.level / 100.0;
+                    let t_crit = crate::regression::t_inv_two_sided(alpha, df);
+                    let lvl_txt = if (self.level - self.level.round()).abs() < 1e-9 {
+                        format!("{}", self.level.round() as i64)
                     } else {
+                        format!("{}", self.level)
+                    };
+                    println!(
+                        "{:>12}   {:>10} {:>10} {:>6} {:>7}    [{lvl_txt}% conf. interval]",
+                        depvar, "Odds ratio", "Std. err.", "t", "P>|t|"
+                    );
+                    let pnames = fitted.param_names();
+                    for (i, name) in pnames.iter().enumerate() {
+                        let b = fitted.coefs[i];
+                        let se_b = fitted.ses[i];
+                        let or = b.exp();
+                        let se_or = or * se_b;
+                        let t_val = if se_b > 0.0 { b / se_b } else { f64::NAN };
+                        let p_val = if t_val.is_finite() {
+                            crate::regression::t_two_sided_p(t_val.abs(), df)
+                        } else {
+                            f64::NAN
+                        };
+                        let lo = (b - t_crit * se_b).exp();
+                        let hi = (b + t_crit * se_b).exp();
+                        println!(
+                            "{name:>12}   {:>10} {:>10} {:>6.2} {:>7.3} {:>11} {:>11}",
+                            coef_table::fmt_g(or, 9),
+                            coef_table::fmt_g(se_or, 9),
+                            t_val,
+                            p_val,
+                            coef_table::fmt_g(lo, 9),
+                            coef_table::fmt_g(hi, 9),
+                        );
+                    }
+                    println!("Note: _cons estimates baseline odds.");
+                } else {
+                    for (i, name) in fitted.term_names.iter().enumerate() {
                         println!("  {:14} | {:11.7}  {:10.7}", name, fitted.coefs[i], fitted.ses[i]);
                     }
-                }
-                let ci = fitted.coefs.len() - 1;
-                if is_logistic {
-                    let or = fitted.coefs[ci].exp();
-                    let se_or = or * fitted.ses[ci];
-                    println!("  {:14} | {:11.7}  {:10.7}", "_cons", or, se_or);
-                } else {
+                    let ci = fitted.coefs.len() - 1;
                     println!("  {:14} | {:11.7}  {:10.7}", "_cons", fitted.coefs[ci], fitted.ses[ci]);
                 }
             }

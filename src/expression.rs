@@ -55,6 +55,8 @@ pub struct EvalEnv<'a> {
     pub data_changed: bool,
     /// Active `adopath` directories (`c(adopath)`).
     pub adopath: &'a [std::path::PathBuf],
+    /// Currently loaded dataset filename (`c(filename)`).
+    pub filename: &'a str,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -94,6 +96,7 @@ impl<'a> EvalEnv<'a> {
             noisily: true,
             data_changed: false,
             adopath: &[],
+            filename: "",
         }
     }
 
@@ -133,6 +136,7 @@ impl<'a> EvalEnv<'a> {
             noisily: true,
             data_changed: false,
             adopath: &[],
+            filename: "",
         }
     }
 
@@ -180,6 +184,7 @@ impl<'a> EvalEnv<'a> {
             noisily: true,
             data_changed: false,
             adopath: &[],
+            filename: "",
         }
     }
 
@@ -1136,7 +1141,8 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                         .join(";");
                     Ok(Cell::String(s))
                 }
-                "filename" | "filedate" | "sysdir_plus" | "sysdir_personal"
+                "filename" => Ok(Cell::String(env.filename.to_string())),
+                "filedate" | "sysdir_plus" | "sysdir_personal"
                 | "sysdir_base" | "sysdir_stata" | "sysdir_site" => Ok(Cell::String(String::new())),
                 "linesize" => Ok(Cell::Number(80.0)),
                 "processors" | "processors_max" | "processors_lic" | "processors_mach" => {

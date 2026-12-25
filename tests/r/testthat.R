@@ -2,6 +2,7 @@
 
 suppressPackageStartupMessages({
   library(testthat)
+  library(rhea)
 })
 
 args <- commandArgs(trailingOnly = FALSE)

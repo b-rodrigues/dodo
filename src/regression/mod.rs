@@ -135,18 +135,20 @@ pub struct FittedRegression {
 
 impl FittedRegression {
     pub fn param_names(&self) -> Vec<String> {
-        if matches!(
-            self.kind,
-            ModelKind::Mlogit
-                | ModelKind::Ologit
-                | ModelKind::Oprobit
-                | ModelKind::Nbreg
-                | ModelKind::Tobit
-                | ModelKind::Heckman
-                | ModelKind::Stcox
-                | ModelKind::Mixed
-                | ModelKind::Clogit
-        ) {
+        if self.term_names.len() == self.coefs.len()
+            || matches!(
+                self.kind,
+                ModelKind::Mlogit
+                    | ModelKind::Ologit
+                    | ModelKind::Oprobit
+                    | ModelKind::Nbreg
+                    | ModelKind::Tobit
+                    | ModelKind::Heckman
+                    | ModelKind::Stcox
+                    | ModelKind::Mixed
+                    | ModelKind::Clogit
+            )
+        {
             return self.term_names.clone();
         }
         let mut names = self.term_names.clone();
@@ -177,7 +179,7 @@ impl FittedRegression {
                     | ModelKind::Clogit
             )
         {
-            pred += *self.coefs.last().unwrap_or(&0.0);
+            pred += *self.coefs.get(self.terms.len()).unwrap_or(&0.0);
         } else if !self.noconstant
             && matches!(
                 self.kind,

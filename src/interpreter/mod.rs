@@ -42,6 +42,7 @@ mod survival_ts;
 mod resampling;
 mod graphics_cmd;
 mod coef_table;
+mod base_cmds;
 mod ml;
 mod mata_host;
 mod tab_object;
@@ -79,6 +80,8 @@ impl StataVersion {
         }
     }
 }
+
+const DEFAULT_WEBUSE_URL: &str = "https://www.stata-press.com/data/r19/";
 
 pub struct RunOptions {
     pub workdir: PathBuf,
@@ -214,6 +217,75 @@ struct FactorModel {
     n_factors: usize,
 }
 
+#[derive(Debug, Clone)]
+struct FpState {
+    terms: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct IvqrState {
+    estimator: String,
+    depvar: String,
+    endog_name: String,
+    endog_label: String,
+    n_obs: usize,
+    quantiles: Vec<f64>,
+    // Per-quantile results: (coef_vec, vcov, dual_lo, dual_hi)
+    q_coefs: Vec<Vec<f64>>,
+    q_ses: Vec<Vec<f64>>,
+    q_dual_ci: Vec<(f64, f64)>,
+    // Data snapshot for multiplier bootstrap in `estat endogeffects`
+    y: Vec<f64>,
+    w_mat: Vec<Vec<f64>>,
+    #[allow(dead_code)]
+    psi_mat: Vec<Vec<f64>>,
+}
+
+#[derive(Debug, Clone)]
+struct DemandsysState {
+    #[allow(dead_code)]
+    model: String,
+    price_vars: Vec<String>,
+    exp_var: String,
+    demo_vars: Vec<String>,
+    labels: Vec<String>,
+    alpha0: f64,
+    params: Vec<f64>,
+    vcov: Vec<Vec<f64>>,
+    g: usize,
+    d: usize,
+}
+
+#[derive(Debug, Clone)]
+struct ExactModelState {
+    #[allow(dead_code)]
+    cmd: String,
+    depvar: String,
+    exposure: Option<String>,
+    term_names: Vec<String>,
+    pmfs: Vec<Vec<(f64, f64)>>, // per term: (t_val, ln_weight)
+    t_obs: Vec<f64>,
+    is_mue: Vec<bool>,
+    midp: bool,
+    irr: bool,
+    n_obs: usize,
+    // Saved for `exlogistic` postestimation (`estat predict`):
+    exl_cells: Vec<(Vec<i64>, usize)>,
+    exl_y_tot: usize,
+    exl_t_obs_all: Vec<i64>,
+    exl_default_x0: Vec<i64>,
+}
+
+#[derive(Debug, Clone)]
+struct BoxCoxState {
+    depvar: String,
+    th: f64,
+    sample_mask: Vec<bool>,
+    xb: Vec<Option<f64>>,
+    res: Vec<f64>,
+    y_vals: Vec<Option<f64>>,
+}
+
 pub struct Interpreter {
     dataset: Option<Dataset>,
     cwd: PathBuf,
@@ -243,6 +315,11 @@ pub struct Interpreter {
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
+    last_boxcox: Option<BoxCoxState>,
+    last_fp: Option<FpState>,
+    last_exact: Option<ExactModelState>,
+    last_demandsys: Option<DemandsysState>,
+    last_ivqr: Option<IvqrState>,
     e_sample: Option<Vec<bool>>,
     last_factor: Option<FactorModel>,
     svy_design: Option<SvyDesign>,
@@ -289,6 +366,7 @@ pub struct Interpreter {
     ml_state: Option<ml::MlModelState>,
     constraints: HashMap<usize, String>,
     data_changed: bool,
+    webuse_url: String,
 }
 
 impl Drop for Interpreter {
@@ -335,6 +413,11 @@ impl Interpreter {
             b_coefs: None,
             se_coefs: None,
             last_regression: None,
+            last_boxcox: None,
+            last_fp: None,
+            last_exact: None,
+            last_demandsys: None,
+            last_ivqr: None,
             e_sample: None,
             last_factor: None,
             svy_design: None,
@@ -377,6 +460,7 @@ impl Interpreter {
             ml_state: None,
             constraints: HashMap::new(),
             data_changed: false,
+            webuse_url: DEFAULT_WEBUSE_URL.to_string(),
         }
     }
 
@@ -411,6 +495,34 @@ impl Interpreter {
             Flow::Break => Err("break is only allowed inside a loop".to_string()),
             Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
         }
+    }
+
+    /// Atomically write the current in-memory dataset to a `.dta` file without
+    /// modifying `data_changed`, `S_FN`, stored results, or open log files.
+    /// Returns `Ok(false)` when no dataset is loaded in memory.
+    pub fn snapshot_dta(&self, raw_path: &str) -> Result<bool, String> {
+        let Some(dataset) = self.dataset.as_ref() else {
+            return Ok(false);
+        };
+        let path = self.resolve_path(raw_path)?;
+        if let Some(parent) = path.parent() {
+            if !parent.exists() {
+                return Err(format!("directory not found: {}", parent.display()));
+            }
+        }
+        let temp_path = temp_save_path(&path);
+        if let Err(error) = dataset.to_dta(&temp_path) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(error);
+        }
+        if let Ok(file) = fs::File::open(&temp_path) {
+            let _ = file.sync_all();
+        }
+        if let Err(error) = fs::rename(&temp_path, &path) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(format!("{}: {error}", path.display()));
+        }
+        Ok(true)
     }
 
     fn exec_block(&mut self, statements: &[Stmt]) -> Result<Flow, String> {
@@ -811,10 +923,12 @@ impl Interpreter {
                 Ok(Flow::Normal) | Ok(Flow::Continue) | Ok(Flow::Break) => 0,
                 Ok(Flow::Exit(code)) => *code,
                 Err(msg) => {
+                    let code = error_to_rc(msg);
                     if !quiet {
                         eprintln!("{}", crate::errors::strip_rc(msg));
+                        eprintln!("r({code});");
                     }
-                    error_to_rc(msg)
+                    code
                 }
             };
             Ok(Flow::Normal)
@@ -866,6 +980,13 @@ impl Interpreter {
                 | "zinb"
                 | "glm"
                 | "heckman"
+                | "intreg"
+                | "hetregress"
+                | "heckprobit"
+                | "hetprobit"
+                | "cpoisson"
+                | "hetoprobit"
+                | "heckoprobit"
         ) && !self.programs.contains_key(&first)
         {
             parse_level_option(line)?
@@ -1407,8 +1528,12 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "sysuse" | "webuse" => {
+            "sysuse" => {
                 self.exec_sysuse(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "webuse" => {
+                self.exec_webuse(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "lmbuild" => Ok(Flow::Normal),
@@ -1479,6 +1604,8 @@ impl Interpreter {
                 if !quiet {
                     println!("({} observations, {} variables)", dataset.row_count(), dataset.variables.len());
                 }
+                self.globals
+                    .insert("S_FN".to_string(), path.display().to_string());
                 self.time_var = dataset
                     .characteristics
                     .iter()
@@ -1493,6 +1620,7 @@ impl Interpreter {
                     .filter(|s| !s.is_empty());
                 self.globals
                     .insert("S_FN".to_string(), path.display().to_string());
+                self.hydrate_svy_from_characteristics(&dataset);
                 self.dataset = Some(dataset);
                 Ok(Flow::Normal)
             }
@@ -1643,7 +1771,7 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "reshape" => {
-                self.exec_reshape(rest)?;
+                self.exec_reshape(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xpose" => {
@@ -1846,6 +1974,14 @@ impl Interpreter {
                 self.exec_bootstrap(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "bstat" => {
+                self.exec_bstat(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bayesboot" => {
+                self.exec_bayesboot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "bootstrap:" | "bs:" => {
                 self.exec_bootstrap(&format!(": {rest}"), quiet)?;
                 Ok(Flow::Normal)
@@ -1932,6 +2068,71 @@ impl Interpreter {
             }
             "cumul" => {
                 self.exec_cumul(rest)?;
+                Ok(Flow::Normal)
+            }
+            "ameans" | "amean" | "amea" | "ame" | "gmeans" | "gmean" | "gmea" | "hmeans"
+            | "hmean" | "hmea" => {
+                self.exec_ameans(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "iri" => {
+                self.exec_iri(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ir" => {
+                self.exec_ir(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "csi" => {
+                self.exec_csi(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cs" => {
+                self.exec_cs(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cci" => {
+                self.exec_cci(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cc" => {
+                self.exec_cc(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bitest" | "bites" | "bite" | "bit" => {
+                self.exec_bitest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bitesti" => {
+                self.exec_bitesti(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "brier" | "brie" | "bri" => {
+                self.exec_brier(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "centile" | "centil" | "centi" | "cent" | "cen" => {
+                self.exec_centile(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cusum" | "cusu" => {
+                self.exec_cusum(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dotplot" | "dotplo" | "dotpl" | "dotp" => {
+                self.exec_dotplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dstdize" | "dstdiz" | "dstdi" => {
+                self.exec_dstdize(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "esize" | "esiz" => {
+                self.exec_esize(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "esizei" => {
+                self.exec_esizei(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "parse" => {
@@ -2675,6 +2876,110 @@ impl Interpreter {
                 self.exec_heckman(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "intreg" => {
+                self.exec_intreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "hetregress" => {
+                self.exec_hetregress(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "heckprobit" => {
+                self.exec_heckprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "hetprobit" => {
+                self.exec_hetprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cpoisson" => {
+                self.exec_cpoisson(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "hetoprobit" => {
+                self.exec_hetoprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "heckoprobit" => {
+                self.exec_heckoprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "biprobit" => {
+                self.exec_biprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "betareg" => {
+                self.exec_betareg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "binreg" => {
+                self.exec_binreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "heckpoisson" => {
+                self.exec_heckpoisson(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "churdle" => {
+                self.exec_churdle(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "frontier" => {
+                self.exec_frontier(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "boxcox" => {
+                self.exec_boxcox(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ivprobit" => {
+                self.exec_ivprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ivfprobit" => {
+                self.exec_ivfprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ivpoisson" => {
+                self.exec_ivpoisson(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "gmm" => {
+                self.exec_gmm(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fp" => {
+                self.exec_fp(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cfregress" => {
+                self.exec_cfregress(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cfprobit" => {
+                self.exec_cfprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "demandsys" => {
+                self.exec_demandsys(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ivqregress" => {
+                self.exec_ivqregress(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "reg3" => {
+                self.exec_reg3(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "expoisson" => {
+                self.exec_expoisson(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "exlogistic" => {
+                self.exec_exlogistic(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "stset" => {
                 self.exec_stset(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -2767,6 +3072,10 @@ impl Interpreter {
                 self.exec_test(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "testparm" => {
+                self.exec_testparm(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "predict" => {
                 self.exec_predict(rest)?;
                 Ok(Flow::Normal)
@@ -2785,6 +3094,34 @@ impl Interpreter {
             }
             "ci" => {
                 self.exec_ci(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "icc" => {
+                self.exec_icc(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fvset" => {
+                self.exec_fvset(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cnsreg" => {
+                self.exec_cnsreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "eivreg" => {
+                self.exec_eivreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dydx" => {
+                self.exec_dydx_integ(rest, false, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "integ" => {
+                self.exec_dydx_integ(rest, true, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "range" => {
+                self.exec_range(rest)?;
                 Ok(Flow::Normal)
             }
             "ztest" => {
@@ -3240,10 +3577,31 @@ impl Interpreter {
             }
             "exit" | "exi" | "ex" => {
                 let (main, opts) = split_comma(rest);
-                if opts.split_whitespace().any(|w| w.eq_ignore_ascii_case("clear")) {
-                    self.dataset = None;
-                }
+                let clear = opts
+                    .split_whitespace()
+                    .any(|w| w.eq_ignore_ascii_case("clear"));
+                let force_stata = opts
+                    .split_whitespace()
+                    .any(|w| w.eq_ignore_ascii_case("stata"));
                 let expr = main.trim();
+                // Per Stata [R] exit / [P] exit, `exit` without `, clear` only refuses
+                // to discard unsaved changes when leaving Stata itself (interactive or `, STATA`);
+                // inside a do-file or program without `, STATA`, bare `exit` terminates cleanly.
+                if expr.is_empty()
+                    && force_stata
+                    && !clear
+                    && self.dataset.is_some()
+                    && self.data_changed
+                {
+                    return Err(rc_err(
+                        4,
+                        "no; dataset in memory has changed since last saved",
+                    ));
+                }
+                if clear {
+                    self.dataset = None;
+                    self.data_changed = false;
+                }
                 let code = if expr.is_empty() {
                     0
                 } else if let Ok(n) = expr.parse::<i32>() {
@@ -3399,7 +3757,7 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "browse" | "br" | "edit" | "ed" | "kdensity"
-            | "avplots" | "rvfplot" | "marginsplot" => {
+            | "avplots" | "rvfplot" | "rvpplot" | "marginsplot" => {
                 if self.options.allow_gui_noop {
                     if !quiet {
                         println!("[dodo] skipping GUI/graph command: {command}");
@@ -3441,7 +3799,7 @@ impl Interpreter {
                         })?;
                     self.call_user_program(&prog, eff_rest, quiet)
                 } else {
-                    Err(rc_err(199, format!("command '{command}' is not implemented")))
+                    Err(rc_err(199, format!("command {command} is unrecognized")))
                 }
             }
         }
@@ -3587,6 +3945,7 @@ impl Interpreter {
         env.current_frame = self.current_frame.as_str();
         env.noisily = !self.options.quiet;
         env.data_changed = self.data_changed;
+        env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
         env
     }
 
@@ -3686,6 +4045,7 @@ impl Interpreter {
         env.current_frame = self.current_frame.as_str();
         env.noisily = !self.options.quiet;
         env.data_changed = self.data_changed;
+        env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
         env
     }
 
