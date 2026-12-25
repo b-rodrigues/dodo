@@ -1,0 +1,1563 @@
+[project]
+id = "ehsanx-svytmle-stata"
+source = "github"
+repository = "https://github.com/ehsanx/svytmle-stata"
+commit = "7a587f3a155ceff1bbe6f6e244e01def301dd2bb"
+license = "GPL-3.0"
+
+[summary]
+file_count = 55
+total_bytes = 3793752
+do_files = 3
+dta_files = 14
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 145
+sha256 = "8aa0051c75c99c94d221f999a79a8937db42fb86436018cb679b8fbc1af901f6"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 337
+sha256 = "ed958e2a5d7f5235761141a8fb8435fa1c9a63a1d31a322fcd9cc230797a2b8e"
+kind = "file"
+
+[[files]]
+path = "CITATION.cff"
+size = 1629
+sha256 = "0e87987a53a6732632ab645f16e6489a5204c374849c1999a27f2c344f4f5af9"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 329
+sha256 = "69e870f0b0816c48d4b75149319606382ca9164b9fd536b0aa0f5059fde761ae"
+kind = "file"
+
+[[files]]
+path = "LICENSE.md"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "NEWS.md"
+size = 2337
+sha256 = "7392016d2323d0d54e9bb853f03ec6a2daa62742eff47407bb215613ca6d0fa1"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 11581
+sha256 = "67448fc3bbc914f1eebcf59edfe7047eafcb044d0d88f459a3e8283b4aec8bd7"
+kind = "file"
+
+[[files]]
+path = "R_VS_STATA.md"
+size = 13347
+sha256 = "de76116037b03e4286bcc641288dd2973b2dc1498f1db1396b3b6c055b8927be"
+kind = "file"
+
+[[files]]
+path = "cert/cert_results.csv"
+size = 67428
+sha256 = "e2f14aeebf2175c90760afa5a3824a0abd100e229694992a2a74ac62c9b4b046"
+kind = "file"
+
+[[files]]
+path = "cert/fixtures/C10_offset_cov.dta"
+size = 113835
+sha256 = "9e4b26915c10b589dcd3897d153a6667597ac0675fd7fd1ff18829e444a35425"
+kind = "dataset"
+
+[[files]]
+path = "cert/fixtures/C11_zero_wt.dta"
+size = 101813
+sha256 = "92883446c0cf8e6499d13aa4a9e2da9b72c8072c9f6f089a4cda4591a41be40a"
+kind = "dataset"
+
+[[files]]
+path = "cert/fixtures/C12_sep_Q.dta"
+size = 30635
+sha256 = "47822355db95d89d2d1cac885d8c40721ce236f45a287117b1f7a49f9de8095a"
+kind = "dataset"
+
+[[files]]
+path = "cert/fixtures/C13_sep_g.dta"
+size = 30635
+sha256 = "c2ba5a9d549d53c126e4c7160d902a109c084d1295cbf3fd6abe8521c6be9eff"
+kind = "dataset"
+
+[[files]]
+path = "cert/fixtures/C1_sim.dta"
+size = 168667
+sha256 = "d25cc6071fb01737e83f2f9185dae374e195425aa515483b1c5737cc2d9e1aaf"
+kind = "dataset"
+
+[[files]]
+path = "cert/fixtures/C2_nested_dom.dta"
+size = 191813
+sha256 = "76865013f1a3e662fb46cd32d95d08272cc24da161c4dfd20e36ea1a526adf3c"
+kind = "dataset"
+
+[[files]]
+path = "cert/fixtures/C3_nested_svy.dta"
+size = 191813
+sha256 = "9b2c85cb7e5b0e7ba973cc4b65c2be2ec0594b638086a8b66667e7ef3307486f"
+kind = "dataset"
+
+[[files]]
+path = "cert/fixtures/C3b_nested_whole.dta"
+size = 183973
+sha256 = "b7d4e59ad659e25fb661ea1b879321097a8e4b566b53bdcef2b6a9ed33c426f0"
+kind = "dataset"
+
+[[files]]
+path = "cert/fixtures/C4_small_n.dta"
+size = 16555
+sha256 = "ef5b65e119266f3f6adfdad0be8c8ebbb341985c61c8b5497d5f588163708f43"
+kind = "dataset"
+
+[[files]]
+path = "cert/fixtures/C5_two_psu.dta"
+size = 126373
+sha256 = "9495e24c13acd16c78572c4b6268fbb8e8bc187387e33fa62e3a6d6f06842906"
+kind = "dataset"
+
+[[files]]
+path = "cert/fixtures/C6_unstrat_svy.dta"
+size = 76773
+sha256 = "264590c1ba7417124905e7bdaa0845a6081fb4207c12ac173770ab27314e19fe"
+kind = "dataset"
+
+[[files]]
+path = "cert/fixtures/C7_obs_level.dta"
+size = 62693
+sha256 = "7d4547aaa9c53605b42b957fa6f86a4e7c729e3ffa15ad764855a3e219da2489"
+kind = "dataset"
+
+[[files]]
+path = "cert/fixtures/C8_dom_stratum1.dta"
+size = 103138
+sha256 = "4fc0dc50de2c39813b0711cbac77375395a636bfea026497234736d7e347832e"
+kind = "dataset"
+
+[[files]]
+path = "cert/fixtures/C9_base_one_psu.dta"
+size = 83950
+sha256 = "aa897f102a70f9fd985d7723ed374fe823729822dd6c43e34a8e523f2af64265"
+kind = "dataset"
+
+[[files]]
+path = "cert/fixtures/R_sessionInfo.txt"
+size = 1376
+sha256 = "4c371926830573f71ec08a7f97d85f2771f866db5a9f7a17ba1fbd4c02292d9d"
+kind = "file"
+
+[[files]]
+path = "cert/fixtures/expected.csv"
+size = 29713
+sha256 = "f2485d5bd834e5fd00d9c4f2e21a54c9529294216f27114ad0278718d2b707f5"
+kind = "file"
+
+[[files]]
+path = "cert/fixtures/manifest.csv"
+size = 3397
+sha256 = "95480b2c8d7c190abdfb556b3e66be5099fdec1527b2a31301925d9dab78ff79"
+kind = "file"
+
+[[files]]
+path = "cert/make_fixtures.R"
+size = 20528
+sha256 = "82519df98bb41a60383fa52f05670217c8dd2d55f6625a794291c05fb0f0564a"
+kind = "file"
+
+[[files]]
+path = "cert/run_cert.do"
+size = 21293
+sha256 = "f5cf09271b51da7422b12e2c24cbd2fe999c8709117783d8b7c3dda3ee02a027"
+kind = "script"
+
+[[files]]
+path = "dev/DESIGN.md"
+size = 5626
+sha256 = "0dfa102b1bc52aa9d1df90a34f96716719a14f8beddd43609b312d1d26985112"
+kind = "file"
+
+[[files]]
+path = "dev/SPEC.md"
+size = 21664
+sha256 = "67607c4b1942e57a75be7145b42fa21d7936a7d9962793c8556cef1cb37bb6bb"
+kind = "file"
+
+[[files]]
+path = "dev/check_ref_vs_svytmle.R"
+size = 18573
+sha256 = "177239c46be5520a116ad388de65cb8adea4df337b534d3f0508185b6924aec9"
+kind = "file"
+
+[[files]]
+path = "dev/edge_probes.R"
+size = 4230
+sha256 = "699457805b9fea12e8fa3565beb5184fdc6330ed000795e8355c3e2ba15f084c"
+kind = "file"
+
+[[files]]
+path = "dev/ref_cf.R"
+size = 19767
+sha256 = "6ad829227efb8f381eed7e1f28f33c13cc132c25f82c5ea84b080da6945c1ffb"
+kind = "file"
+
+[[files]]
+path = "docs/poster/README.md"
+size = 5189
+sha256 = "17cfd6ee6465e85dcb40a38ff4bccfb1aeec63d442496bb05f01488414669b8b"
+kind = "file"
+
+[[files]]
+path = "docs/poster/analysis/poster_analysis.do"
+size = 16233
+sha256 = "9c102a5f065bc4827d3725ef499fcb87999936317d004dab080d27969a39e993"
+kind = "script"
+
+[[files]]
+path = "docs/poster/analysis/poster_jackknife.csv"
+size = 265
+sha256 = "d873da54efe7d37a2ca0c1a4f78647c875ffeb2f50387209891a2a8a11c17348"
+kind = "file"
+
+[[files]]
+path = "docs/poster/analysis/poster_jackknife.do"
+size = 1605
+sha256 = "5c0a6a68d01eee5f715b6e82608a29d132312bf19ba81701ebf45d05964a568e"
+kind = "script"
+
+[[files]]
+path = "docs/poster/analysis/poster_numbers.csv"
+size = 3531
+sha256 = "e440c1a69948bb03002329fab3fd52cdc9fb8181d7970b02852e2e79ae524cc9"
+kind = "file"
+
+[[files]]
+path = "docs/poster/assets/fig_folds.svg"
+size = 10478
+sha256 = "a834f2b2316dacb54254d7ecb83b16211f1b00695fa00c6ac3289083ae751162"
+kind = "file"
+
+[[files]]
+path = "docs/poster/assets/qr-repo.svg"
+size = 1589
+sha256 = "ac677b496f3a7be349013f469f6060855be231d6df04ee118715ecf7aff1c33a"
+kind = "file"
+
+[[files]]
+path = "docs/poster/build.sh"
+size = 2529
+sha256 = "01a54e7b0084c2109353e18963bfd354845ce69ebc0497efd97ff4464483ce72"
+kind = "file"
+
+[[files]]
+path = "docs/poster/figures/fig_cert.png"
+size = 260119
+sha256 = "5426db415b141485a198bc184c3cc716652dd2c3ddb8091d5f54c1fa6229c6cd"
+kind = "file"
+
+[[files]]
+path = "docs/poster/figures/fig_cert.svg"
+size = 133842
+sha256 = "42f0b824f4df870779640f560cf33ea41ba6641d6b19e9b7e4dfee6ea69ce153"
+kind = "file"
+
+[[files]]
+path = "docs/poster/figures/fig_design_se.png"
+size = 82180
+sha256 = "e5ce062b8f6d8bc5874ad028faf6e29635ed62d518f95c120ef907888d823b38"
+kind = "file"
+
+[[files]]
+path = "docs/poster/figures/fig_design_se.svg"
+size = 5316
+sha256 = "3ab3dd1adf3dcbc02ad1eafa47d132015eb0fdc690f17ab73ab3e37458d5bc5b"
+kind = "file"
+
+[[files]]
+path = "docs/poster/poster-preview.png"
+size = 746808
+sha256 = "b7b84908c5ec9497883f04345a69f157c05f6b3b676ea96e59293041715e90b9"
+kind = "file"
+
+[[files]]
+path = "docs/poster/poster.css"
+size = 8247
+sha256 = "b6ddd9243cbb82111d398d74f97419d1ac703ba3f65aae1778f9e9064e8f6970"
+kind = "file"
+
+[[files]]
+path = "docs/poster/poster.html"
+size = 13249
+sha256 = "91942d4ece004944aab3409af21ffd9f0d0eae64fe07de042592d778e01c6cb8"
+kind = "file"
+
+[[files]]
+path = "docs/poster/poster.pdf"
+size = 664225
+sha256 = "956fd9f5b7ee0dfde20c71e751439f153d1583b65702a8de3b67e63a5e31f11d"
+kind = "file"
+
+[[files]]
+path = "docs/poster/tools/make_diagram.py"
+size = 3661
+sha256 = "3f8a56daff34edc31d1d69c9dfab16999a3cdc562a1f8dd8d6af593e24e59622"
+kind = "file"
+
+[[files]]
+path = "docs/poster/tools/make_qr.py"
+size = 549
+sha256 = "11dbea5b2d13a25ecd2589651196d1d615612b77b156614a6f7dbbbd65ab9439"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 249
+sha256 = "7ded47ab3ddeafdfcb15a4d30342d91862aca0acdccbbe0f4b18b297e7b49684"
+kind = "file"
+
+[[files]]
+path = "svytmle.ado"
+size = 42318
+sha256 = "7889bbfe9af740d2cdab0b0a0391bf397278c5be3e8ac9c3a0f9175232d56c4f"
+kind = "file"
+
+[[files]]
+path = "svytmle.pkg"
+size = 1130
+sha256 = "974bcb1d02c5565af76684605fa947ecd756885002151ffc958b8683a4c250ec"
+kind = "file"
+
+[[files]]
+path = "svytmle.sthlp"
+size = 29325
+sha256 = "3fb3b1edf19106a798ade7548ea7dbfb1a504435cfde8c40f34d0804869394fe"
+kind = "file"
+
+[[datasets]]
+path = "cert/fixtures/C10_offset_cov.dta"
+sha256 = "9e4b26915c10b589dcd3897d153a6667597ac0675fd7fd1ff18829e444a35425"
+size = 113835
+release = "118"
+observations = 1080
+
+[[datasets.variables]]
+name = "psu"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "stratum"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "wt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "A"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "inc"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "yr"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_g"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif0"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold_aipw"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_ag"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_aeif"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "cert/fixtures/C11_zero_wt.dta"
+sha256 = "92883446c0cf8e6499d13aa4a9e2da9b72c8072c9f6f089a4cda4591a41be40a"
+size = 101813
+release = "118"
+observations = 900
+
+[[datasets.variables]]
+name = "psu"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "stratum"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "wt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "A"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sex"
+type = "long"
+format = "%12.0g"
+value_label = "sex"
+
+[[datasets.variables]]
+name = "race"
+type = "long"
+format = "%12.0g"
+value_label = "race"
+
+[[datasets.variables]]
+name = "inc"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "dom"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "fold"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_g"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif0"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold_aipw"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_ag"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_aeif"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "cert/fixtures/C12_sep_Q.dta"
+sha256 = "47822355db95d89d2d1cac885d8c40721ce236f45a287117b1f7a49f9de8095a"
+size = 30635
+release = "118"
+observations = 240
+
+[[datasets.variables]]
+name = "psu"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "stratum"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "wt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "A"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "inc"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_g"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif0"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold_aipw"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_ag"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_aeif"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "cert/fixtures/C13_sep_g.dta"
+sha256 = "c2ba5a9d549d53c126e4c7160d902a109c084d1295cbf3fd6abe8521c6be9eff"
+size = 30635
+release = "118"
+observations = 240
+
+[[datasets.variables]]
+name = "psu"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "stratum"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "wt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "A"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "inc"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_g"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif0"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold_aipw"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_ag"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_aeif"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "cert/fixtures/C1_sim.dta"
+sha256 = "d25cc6071fb01737e83f2f9185dae374e195425aa515483b1c5737cc2d9e1aaf"
+size = 168667
+release = "118"
+observations = 1518
+
+[[datasets.variables]]
+name = "cluster"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "strata"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "weight"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "A"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "L1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "L2"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "L3"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "L4"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_g"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif0"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold_aipw"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_ag"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_aeif"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "cert/fixtures/C2_nested_dom.dta"
+sha256 = "76865013f1a3e662fb46cd32d95d08272cc24da161c4dfd20e36ea1a526adf3c"
+size = 191813
+release = "118"
+observations = 1800
+
+[[datasets.variables]]
+name = "psu"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "stratum"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "wt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "A"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sex"
+type = "long"
+format = "%12.0g"
+value_label = "sex"
+
+[[datasets.variables]]
+name = "race"
+type = "long"
+format = "%12.0g"
+value_label = "race"
+
+[[datasets.variables]]
+name = "inc"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "dom"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "fold"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_g"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif0"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold_aipw"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_ag"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_aeif"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "cert/fixtures/C3_nested_svy.dta"
+sha256 = "9b2c85cb7e5b0e7ba973cc4b65c2be2ec0594b638086a8b66667e7ef3307486f"
+size = 191813
+release = "118"
+observations = 1800
+
+[[datasets.variables]]
+name = "psu"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "stratum"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "wt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "A"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sex"
+type = "long"
+format = "%12.0g"
+value_label = "sex"
+
+[[datasets.variables]]
+name = "race"
+type = "long"
+format = "%12.0g"
+value_label = "race"
+
+[[datasets.variables]]
+name = "inc"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "dom"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "fold"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_g"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif0"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold_aipw"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_ag"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_aeif"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "cert/fixtures/C3b_nested_whole.dta"
+sha256 = "b7d4e59ad659e25fb661ea1b879321097a8e4b566b53bdcef2b6a9ed33c426f0"
+size = 183973
+release = "118"
+observations = 1800
+
+[[datasets.variables]]
+name = "psu"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "stratum"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "wt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "A"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sex"
+type = "long"
+format = "%12.0g"
+value_label = "sex"
+
+[[datasets.variables]]
+name = "race"
+type = "long"
+format = "%12.0g"
+value_label = "race"
+
+[[datasets.variables]]
+name = "inc"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_g"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif0"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold_aipw"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_ag"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_aeif"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "cert/fixtures/C4_small_n.dta"
+sha256 = "ef5b65e119266f3f6adfdad0be8c8ebbb341985c61c8b5497d5f588163708f43"
+size = 16555
+release = "118"
+observations = 80
+
+[[datasets.variables]]
+name = "psu"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "stratum"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "wt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "A"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "inc"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_g"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif0"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold_aipw"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_ag"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_aeif"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "cert/fixtures/C5_two_psu.dta"
+sha256 = "9495e24c13acd16c78572c4b6268fbb8e8bc187387e33fa62e3a6d6f06842906"
+size = 126373
+release = "118"
+observations = 1200
+
+[[datasets.variables]]
+name = "psu"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "stratum"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "wt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "A"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sex"
+type = "long"
+format = "%12.0g"
+value_label = "sex"
+
+[[datasets.variables]]
+name = "race"
+type = "long"
+format = "%12.0g"
+value_label = "race"
+
+[[datasets.variables]]
+name = "inc"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_g"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif0"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold_aipw"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_ag"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_aeif"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "cert/fixtures/C6_unstrat_svy.dta"
+sha256 = "264590c1ba7417124905e7bdaa0845a6081fb4207c12ac173770ab27314e19fe"
+size = 76773
+release = "118"
+observations = 720
+
+[[datasets.variables]]
+name = "psu"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "wt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "A"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sex"
+type = "long"
+format = "%12.0g"
+value_label = "sex"
+
+[[datasets.variables]]
+name = "race"
+type = "long"
+format = "%12.0g"
+value_label = "race"
+
+[[datasets.variables]]
+name = "inc"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_g"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif0"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold_aipw"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_ag"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_aeif"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "cert/fixtures/C7_obs_level.dta"
+sha256 = "7d4547aaa9c53605b42b957fa6f86a4e7c729e3ffa15ad764855a3e219da2489"
+size = 62693
+release = "118"
+observations = 600
+
+[[datasets.variables]]
+name = "wt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "A"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sex"
+type = "long"
+format = "%12.0g"
+value_label = "sex"
+
+[[datasets.variables]]
+name = "race"
+type = "long"
+format = "%12.0g"
+value_label = "race"
+
+[[datasets.variables]]
+name = "inc"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_g"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif0"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold_aipw"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_ag"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_aeif"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "cert/fixtures/C8_dom_stratum1.dta"
+sha256 = "4fc0dc50de2c39813b0711cbac77375395a636bfea026497234736d7e347832e"
+size = 103138
+release = "118"
+observations = 960
+
+[[datasets.variables]]
+name = "psu"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "stratum"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "wt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "A"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sex"
+type = "long"
+format = "%12.0g"
+value_label = "sex"
+
+[[datasets.variables]]
+name = "inc"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "dom"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "fold"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_g"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif0"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold_aipw"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_ag"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_aeif"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "cert/fixtures/C9_base_one_psu.dta"
+sha256 = "aa897f102a70f9fd985d7723ed374fe823729822dd6c43e34a8e523f2af64265"
+size = 83950
+release = "118"
+observations = 800
+
+[[datasets.variables]]
+name = "psu"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "stratum"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "wt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "A"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "race"
+type = "long"
+format = "%12.0g"
+value_label = "race"
+
+[[datasets.variables]]
+name = "inc"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_g"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_eif0"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "fold_aipw"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "r_ag"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "r_aeif"
+type = "double"
+format = "%10.0g"
+
+[[scripts]]
+path = "cert/run_cert.do"
+kind = "script"
+sha256 = "f5cf09271b51da7422b12e2c24cbd2fe999c8709117783d8b7c3dda3ee02a027"
+
+[[scripts]]
+path = "docs/poster/analysis/poster_analysis.do"
+kind = "script"
+sha256 = "9c102a5f065bc4827d3725ef499fcb87999936317d004dab080d27969a39e993"
+outputs = [
+    "../figures/fig_design_se.svg",
+    "../figures/fig_design_se.png",
+    "../figures/fig_cert.svg",
+    "../figures/fig_cert.png",
+    "poster_numbers.csv",
+]
+
+[[scripts]]
+path = "docs/poster/analysis/poster_jackknife.do"
+kind = "script"
+sha256 = "5c0a6a68d01eee5f715b6e82608a29d132312bf19ba81701ebf45d05964a568e"
+outputs = ["poster_jackknife.csv"]

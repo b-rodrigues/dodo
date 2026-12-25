@@ -1,0 +1,10 @@
+{
+    "generated_utc": "2026-11-25 00:05:00 UTC",
+    "r_version": "R version 4.6.0 (2026-04-24 ucrt)",
+    "platform": "x86_64-w64-mingw32",
+    "seeds": "none (deterministic given rescov_long.csv)",
+    "files": {
+      "fixtures/expected/lavaan_rescov_standardized.csv": "f045aff12471f1108f8dd70e21ced8aa"
+    },
+    "packages": ["lavaan 0.7.2 (asserted == 0.7.2 at run time)", "generator: fixtures/generate/gen_rescov_std.R (gen_rescov.R is hashed in prereg-p9.md and unchanged)", "se type: robust.sem", "standardizedSolution(type = 'std.all'), rows =~ ~~ |; se by lavaan's forward-difference Jacobian (complex step fails), ~1.5e-8 relative vs analytic on Case E", "lavaan call: gen_rescov.R fit_cell() verbatim; P4 std.lv TRUE, P5 std.lv FALSE", "data md5 (committed input): rescov_long.csv e63fef32c2b2c902dd6b2773c7c5e3f7", "stop-the-line: refit reproduces lavaan_rescov_parameters.csv 1e-10 rel; rescov rows = theta_jk/sqrt(theta_jj theta_kk) 1e-12; P4 vs P5 est_std 1e-6, se 1e-5", "R version 4.6.0 (2026-04-24 ucrt)"]
+  }

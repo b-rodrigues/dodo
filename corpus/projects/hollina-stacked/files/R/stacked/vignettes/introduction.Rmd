@@ -1,0 +1,624 @@
+---
+title: "Introduction to Stacked Difference-in-Differences"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Introduction to Stacked Difference-in-Differences}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.width = 7,
+  fig.height = 5
+)
+```
+
+## Overview
+
+The `stacked` package implements the stacked difference-in-differences (DID)
+method for causal inference with staggered treatment adoption. This approach
+is particularly useful when:
+
+- Different units adopt treatment at different times
+- You want to avoid the biases that can arise with two-way fixed effects (TWFE)
+- You want transparent, interpretable event study estimates
+
+This vignette walks through the core workflow using the included `medicaid`
+dataset, which contains state-level uninsurance rates and ACA Medicaid
+expansion adoption dates.
+
+## The Problem with Staggered Adoption
+
+When treatment is adopted at different times across units, standard TWFE
+regressions can produce biased estimates. This happens because TWFE implicitly
+uses already-treated units as controls for later-treated units, which can
+lead to negative weights and misleading conclusions.
+
+The stacked DID approach solves this by:
+
+1. Creating separate "sub-experiments" for each adoption cohort
+2. Using only clean controls (never-treated or not-yet-treated units)
+3. Aligning observations by event time rather than calendar time
+4. Applying corrective weights to ensure proper aggregation
+
+## Getting Started
+
+```{r setup}
+library(stacked)
+library(data.table)
+
+# Load the example dataset
+data(medicaid)
+head(medicaid)
+```
+
+The `medicaid` dataset contains:
+
+- `state`: Two-letter state abbreviation
+- `statefip`: State FIPS code
+- `year`: Calendar year (2008-2021)
+- `adopt_year`: Year of Medicaid expansion adoption (NA if not adopted)
+- `uninsured`: Fraction of adults ages 18-60 without health insurance
+
+## Step 1: Explore Kappa Trade-offs
+
+Before building the stacked dataset, it's helpful to understand how different
+choices of `kappa_pre` (pre-treatment periods) and `kappa_post` (post-treatment
+periods) affect your analysis.
+
+```{r kappa-tradeoffs}
+# Explore different kappa combinations
+tradeoffs <- kappa_trade_offs(
+  data = medicaid,
+  time_var = "year",
+  unit_var = "state",
+  adopt_var = "adopt_year",
+  kappa_pre_range = 1:4,
+  kappa_post_range = 1:4
+)
+
+# View a subset of the results
+tradeoffs[kappa_pre <= 3 & kappa_post <= 3]
+```
+
+Key columns in the output:
+
+- **n_sub_exp**: Number of adoption cohorts (sub-experiments) included
+- **n_event_times**: Number of event-time periods (kappa_pre + kappa_post + 1)
+- **n_obs**: Total observations in the stacked dataset
+- **total_treated_obs / total_control_obs**: Total treated and control observations
+- **avg_treated_per_period / avg_control_per_period**: Average counts per event-time
+- **adoption_times_str**: Which adoption cohorts are included
+
+These statistics match exactly what `build_stack()` produces. You can verify:
+`n_obs = total_treated_obs + total_control_obs`.
+
+Larger kappa values give you longer event windows but exclude cohorts near
+the data boundaries. Choose values that balance your research needs.
+
+## Step 2: Build the Stacked Dataset
+
+Once you've chosen your kappa values, use `build_stack()` to create the
+stacked dataset:
+
+```{r build-stack}
+# Build stacked dataset with kappa_pre=3, kappa_post=2
+stack <- build_stack(
+  data = medicaid,
+  time_var = "year",
+  unit_var = "state",
+  adopt_var = "adopt_year",
+  kappa_pre = 3,
+  kappa_post = 2
+)
+
+# View structure
+str(stack)
+
+# Key new columns
+head(stack[, .(state, year, adopt_year, sub_exp, event_time, treat, q_weight)])
+```
+
+The function adds several columns:
+
+- **sub_exp**: Sub-experiment identifier (equals the adoption year)
+- **event_time**: Time relative to treatment (-3, -2, -1, 0, 1, 2)
+- **treat**: Treatment indicator (1 for treated units in this sub-experiment)
+- **post**: Post-treatment indicator
+- **q_weight**: The corrective weight for proper aggregation
+
+## Understanding Q-Weights
+
+### The Target Aggregate Parameter
+
+With staggered adoption, we identify separate group-time average treatment
+effects (ATTs) for each adoption cohort at each event time. In practice, we
+usually want to combine these into a summary measure. But how should we
+combine them?
+
+The stacked DID approach takes a *forward-engineering* perspective: we first
+define a target aggregate parameter that combines the underlying group-time
+ATTs in a sensible way. The default target is the **trimmed aggregate ATT**:
+
+$$\theta_{\kappa}^{e} = \sum_{a \in \Omega_{\kappa}} ATT(a,a+e) \times \frac{N_{a}^{D}}{N_{\Omega_{\kappa}}^{D}}$$
+
+This weights each group-time ATT by its share of the treated units in the
+trimmed set. For example, if one adoption cohort contains 60% of the treated
+units and another contains 40%, the aggregate weights their effects
+accordingly. The composition remains constant across event times, so changes
+in the aggregate over time reflect dynamics rather than composition.
+
+### Why Stacking Alone Isn't Enough
+
+Building a stacked dataset with compositionally balanced sub-experiments
+solves many problems with staggered adoption designs. In particular, it
+avoids using already-treated units as controls for later-treated units,
+which is the source of the "negative weights" problem with two-way fixed
+effects.
+
+However, stacking alone does not guarantee that an ordinary least squares
+regression on the stacked data recovers the target aggregate parameter.
+The issue is subtle: when the ratio of treated to control units differs
+across sub-experiments, an unweighted regression implicitly averages
+treatment-group trends and control-group trends using different weights.
+Even if the parallel trends assumption holds within each sub-experiment,
+these differential weights can cause bias.
+
+### How Q-Weights Correct for This
+
+The Q-weights correct for sample size imbalances across sub-experiments
+so that the weighted least squares regression targets the parameter we
+set out to estimate. For treated observations, the Q-weight is simply 1.
+For control observations in sub-experiment $a$, the weight is:
+
+$$Q_{a} = \frac{N_a^D / N_{\Omega}^D}{N_a^C / N_{\Omega}^C}$$
+
+This rescales each control observation so that, effectively, the same
+weighting scheme is applied to both treatment and control group trends.
+The differential weighting problem cancels out, and the regression
+coefficients identify the target aggregate.
+
+```{r q-weights}
+# Q-weights for treated units are always 1
+stack[treat == 1, summary(q_weight)]
+
+# Q-weights for control units vary by sub-experiment composition
+stack[treat == 0, .(mean_weight = mean(q_weight)), by = sub_exp]
+```
+
+### Different Weights for Different Targets
+
+The `weight_type` parameter in `build_stack()` lets you target different
+aggregate parameters:
+
+- **`"unit_weights"`** (default): Each group-time ATT is weighted by its share of
+  treated units. Adoption cohorts with more treated units contribute more.
+
+- **`"population_between"`**: Each group-time ATT is weighted by its share
+  of the treated population (requires a population variable). Useful when
+  units represent geographic areas of different sizes.
+
+- **`"pop_constant"`**: Full population weighting (between AND within
+  sub-experiments) for constant populations. Weights effects by people
+  rather than administrative units.
+
+- **`"pop_total_periods"`**: Full population weighting for time-varying
+  populations. Uses total population-periods as the within-sub-experiment
+  weight, producing time-invariant Q-weights.
+
+- **`"pop_period_specific"`**: Full population weighting for time-varying
+  populations. Uses period-specific population directly, so Q-weights vary
+  across event times.
+
+- **`"sample_share"`**: Each group-time ATT is weighted by its share of
+  the full stacked sample (treated + control). Sub-experiments with larger
+  overall samples contribute more.
+
+All of these are valid aggregation schemes that define different estimands.
+Which is appropriate depends on the research question.
+
+### Practical Considerations
+
+In many applications, the Q-weights make only modest differences to the
+point estimates. This happens when the treated-to-control ratio is similar
+across sub-experiments, or when group-time ATTs don't vary much. Still,
+using the Q-weights is the principled approach because it ensures your
+estimates correspond to a well-defined target parameter---and the weights
+can matter substantially when sub-experiments differ in composition.
+
+## Step 3: Fit the Event Study Regression
+
+With the stacked dataset ready, you can fit the weighted event study regression:
+
+```{r stackreg, eval = requireNamespace("fixest", quietly = TRUE)}
+# Fit the regression (requires fixest package)
+model <- stackreg(
+  stack_data = stack,
+  outcome_var = "uninsured",
+  cluster_var = "state",
+  ref_period = -1  # Reference period (immediately before treatment)
+)
+
+# View results
+summary(model)
+```
+
+The coefficients on the `treat:event_time` interactions are your event study
+estimates. They represent the effect of Medicaid expansion on uninsurance
+at each event time, relative to the period just before treatment.
+
+## Step 4: Visualize Results
+
+Create an event study plot to visualize the treatment effects:
+
+```{r stack-plot, eval = requireNamespace("fixest", quietly = TRUE) && requireNamespace("ggplot2", quietly = TRUE)}
+# Create the event study plot
+p <- stack_plot(
+  model,
+  title = "Effect of Medicaid Expansion on Uninsurance",
+  ylab = "Change in Uninsured Rate"
+)
+print(p)
+```
+
+**Interpreting the plot:**
+
+- Pre-treatment coefficients (event_time < 0) should be near zero if the
+  parallel trends assumption holds
+- Post-treatment coefficients (event_time >= 0) show the dynamic treatment
+  effects
+- The vertical dashed line marks the treatment date
+
+## Step 5: Visualize Outcome Levels
+
+The event study coefficients show treatment effects relative to the reference
+period. Sometimes it is also useful to plot the Q-weighted mean of the
+outcome itself for treatment and control groups over the event window. This
+shows the raw level of the outcome, which can help readers understand the
+magnitude of the effect in context.
+
+```{r level-plot, eval = requireNamespace("ggplot2", quietly = TRUE)}
+# Plot Q-weighted mean outcome levels
+p_levels <- stack_plot_levels(
+  stack, "uninsured",
+  ylab = "Uninsured Rate"
+)
+print(p_levels)
+```
+
+The function uses the Q-weights from `build_stack()` when computing means,
+so the treatment and control averages reflect the same target estimand as
+the regression. If you built your stack with different `weight_type` options
+(e.g., population weights), the level plot will reflect that weighting.
+
+You can also extract the underlying means as a data.table using
+`stack_levels()`:
+
+```{r stack-levels}
+levels_dt <- stack_levels(stack, "uninsured")
+print(levels_dt)
+```
+
+The column names include the outcome variable (e.g., `treat_mean_uninsured`,
+`control_mean_uninsured`), so you can merge results from multiple outcomes
+without column name conflicts:
+
+```{r merge-levels, eval = FALSE}
+# Merge level means from two outcomes
+levels1 <- stack_levels(stack, "outcome1")
+levels2 <- stack_levels(stack, "outcome2")
+merged <- merge(levels1, levels2, by = "event_time")
+```
+
+## Using Your Own Regression
+
+One advantage of `stacked` is that you can use the stacked data with any
+regression package. The key is to use the `q_weight` column as weights and
+to set the reference period to `event_time = -1` (the period just before
+treatment).
+
+### Using base R lm()
+
+```{r own-regression-lm}
+# Create event_time factor with -1 as reference level
+stack[, event_time_f := relevel(factor(event_time), ref = "-1")]
+
+# Fit weighted regression
+model_lm <- lm(
+  uninsured ~ treat * event_time_f,
+  data = stack,
+  weights = q_weight
+)
+
+# Extract event study coefficients
+coefs <- coef(model_lm)
+event_coefs <- coefs[grep("treat:event_time_f", names(coefs))]
+print(event_coefs)
+```
+
+### Using fixest::feols()
+
+The `fixest` package offers faster estimation and convenient syntax for
+event studies:
+
+```{r own-regression-feols, eval = requireNamespace("fixest", quietly = TRUE)}
+library(fixest)
+
+# feols with i() automatically handles factor creation and reference period
+model_feols <- feols(
+  uninsured ~ treat * i(event_time, ref = -1),
+  data = stack,
+  weights = ~q_weight,
+  cluster = ~state
+)
+
+# View coefficients
+coeftable(model_feols)[grep("treat:event_time", rownames(coeftable(model_feols))), ]
+```
+
+## Control Type Options
+
+By default, `build_stack()` uses both never-treated and not-yet-treated
+units as controls. You can change this:
+
+```{r control-types}
+# Never-treated only
+stack_never <- build_stack(
+  medicaid, "year", "state", "adopt_year",
+  kappa_pre = 3, kappa_post = 2,
+  control_type = "never_treated"
+)
+
+# Not-yet-treated only
+stack_notyet <- build_stack(
+  medicaid, "year", "state", "adopt_year",
+  kappa_pre = 3, kappa_post = 2,
+  control_type = "not_yet_treated"
+)
+
+# Compare sample sizes
+cat("Both controls:", nrow(stack), "obs\n")
+cat("Never-treated only:", nrow(stack_never), "obs\n")
+cat("Not-yet-treated only:", nrow(stack_notyet), "obs\n")
+```
+
+### Restricting Not-Yet-Treated Controls with `nyt_horizon`
+
+By default, any unit that adopts treatment after the sub-experiment
+observation window qualifies as a not-yet-treated control. The `nyt_horizon`
+parameter lets you restrict this pool to units adopting within a specified
+number of periods after the window.
+
+For a sub-experiment with focal adoption time `a` and post-window
+`kappa_post`, setting `nyt_horizon = m` restricts not-yet-treated controls
+to those with `adopt_var > a + kappa_post` and
+`adopt_var <= a + kappa_post + m`.
+
+```{r nyt-horizon}
+# Only controls adopting within 3 periods after the window
+stack_h3 <- build_stack(
+  medicaid, "year", "state", "adopt_year",
+  kappa_pre = 3, kappa_post = 2,
+  control_type = "not_yet_treated",
+  nyt_horizon = 3
+)
+
+# Compare: unrestricted vs. restricted not-yet-treated
+cat("Unrestricted NYT:", nrow(stack_notyet), "obs\n")
+cat("NYT horizon = 3:", nrow(stack_h3), "obs\n")
+
+# nyt_horizon also works with control_type = "both"
+stack_both_h3 <- build_stack(
+  medicaid, "year", "state", "adopt_year",
+  kappa_pre = 3, kappa_post = 2,
+  control_type = "both",
+  nyt_horizon = 3
+)
+cat("Both with horizon = 3:", nrow(stack_both_h3), "obs\n")
+```
+
+## Weight Type Options
+
+The `weight_type` parameter controls what estimand the Q-weights target. There
+are six options:
+
+- **`"unit_weights"`** (default): Weights sub-experiments by the number of
+  treated units, so cohorts with more treated units contribute more to the
+  overall estimate.
+
+- **`"population_between"`**: Weights sub-experiments by the population of
+  treated units, but units within each sub-experiment receive equal weight.
+  Requires specifying `pop_var` with a variable containing population counts.
+
+- **`"pop_constant"`**: Full population weighting -- weights both between
+  sub-experiments (by treated population share) AND within sub-experiments
+  (by unit population). Assumes constant population within units (Appendix 0,
+  Constant Population Size case). Use this when the research question concerns
+  effects on people rather than administrative units. Requires `pop_var`.
+
+- **`"pop_total_periods"`**: Like `"pop_constant"` but for time-varying
+  populations. Uses total population-periods (`pe_sa = sum_e p_sae`) within
+  each sub-experiment as the within-sub-experiment weight. Q-weights are
+  constant across event times for a given unit within a sub-experiment
+  (Appendix 0, Time Varying Population Weights case). Requires `pop_var`.
+
+- **`"pop_period_specific"`**: Like `"pop_constant"` but for time-varying
+  populations. Uses the period-specific population `p_sae` directly as the
+  within-sub-experiment weight. Unlike `"pop_total_periods"`, Q-weights vary
+  across event times, reflecting the actual population present in each period.
+  Requires `pop_var`.
+
+- **`"sample_share"`**: Equal-weighted across sub-experiments. Each adoption
+  cohort contributes equally to the overall estimate, regardless of the number
+  of treated units.
+
+The deprecated names `"att"` and `"pop_time_varying"` are silently accepted
+as aliases for `"unit_weights"` and `"pop_total_periods"`, respectively.
+
+```{r weight-types}
+# Default unit weights (by treated unit counts)
+stack_unit <- build_stack(
+  medicaid, "year", "state", "adopt_year",
+  kappa_pre = 3, kappa_post = 2,
+  weight_type = "unit_weights"
+)
+
+# Sample share weights (equal weight per cohort)
+stack_ss <- build_stack(
+  medicaid, "year", "state", "adopt_year",
+  kappa_pre = 3, kappa_post = 2,
+  weight_type = "sample_share"
+)
+
+# Compare Q-weights for controls across sub-experiments
+stack_unit[treat == 0, .(unit_weight = mean(q_weight)), by = sub_exp]
+stack_ss[treat == 0, .(ss_weight = mean(q_weight)), by = sub_exp]
+```
+
+For population-weighted estimates (useful when states or units have very
+different sizes), you need to provide a population variable:
+
+```{r weight-type-population, eval = FALSE}
+# Example with population weights (requires population variable)
+stack_pop <- build_stack(
+  data = state_data,
+  time_var = "year",
+  unit_var = "state",
+  adopt_var = "adopt_year",
+  kappa_pre = 3,
+  kappa_post = 2,
+  weight_type = "population_between",
+  pop_var = "state_population"
+)
+```
+
+**When to use each weight type:**
+
+- Use `"unit_weights"` (default) when you want each treated unit to contribute
+  equally
+- Use `"population_between"` when sub-experiments with larger treated populations
+  should count more, but units within each sub-experiment receive equal weight
+- Use `"pop_constant"` when you want full population weighting (between AND
+  within sub-experiments) and population is constant within units
+- Use `"pop_total_periods"` when you want full population weighting with
+  time-varying populations and prefer time-invariant Q-weights within each
+  unit-sub-experiment pair
+- Use `"pop_period_specific"` when you want full population weighting with
+  time-varying populations and want the weight to reflect the actual population
+  present in each specific period
+- Use `"sample_share"` when you want each adoption cohort to contribute equally,
+  regardless of size
+
+## Working with Micro Data
+
+For repeated cross-sectional data with survey weights (like individual-level
+ACS data), pass the weight variable to `build_stack()`:
+
+```{r micro-data, eval = FALSE}
+# Example with micro data (not run - requires micro dataset)
+stack_micro <- build_stack(
+  data = micro_data,
+  time_var = "year",
+  unit_var = "state",
+  adopt_var = "adopt_year",
+  kappa_pre = 3,
+  kappa_post = 2,
+  weight_var = "perwt"  # Survey weight variable
+)
+```
+
+When `weight_var` is specified, the Q-weights are computed using
+survey-weighted counts, and the final `q_weight` column is the product
+of the survey weight and the corrective weight.
+
+## Decomposing by timing group
+
+Every pooled estimate above is a weighted average across adoption cohorts,
+with weights equal to each cohort's share of treated Q-weight. Setting
+`by_group = TRUE` estimates the same model separately within each
+sub-experiment and returns the per-cohort estimates together with those
+weights, so you can see exactly which cohorts drive the pooled number:
+
+```{r by-group, eval = requireNamespace("fixest", quietly = TRUE)}
+groups <- stackreg(stack, "uninsured", cluster_var = "state",
+                   by_group = TRUE)
+groups
+```
+
+The printed table reports each cohort's ATT, its weight, and verifies the
+aggregation identity (pooled = sum of weight x cohort ATT). Pass the object
+to `stack_plot()` for an overlaid event study (point size = cohort weight,
+pooled estimate in black), or `stack_plot(groups, combine = "facet")` for one
+panel per cohort. If the cohorts were fit with
+`stackreg(..., model = "att", by_group = TRUE)`, `stack_plot()` instead renders
+a cohort coefficient plot with the pooled ATT as a dashed reference line.
+`stack_levels(stack,
+"uninsured", by_group = TRUE)` gives the per-cohort weighted means. One
+caveat: cohorts sharing control units are not independent experiments, so
+comparing per-cohort confidence intervals across cohorts is informal.
+
+### One-call decomposition with `stack_summary()`
+
+`stack_summary()` assembles the whole decomposition in a single call: the
+per-cohort ATTs, each cohort's *precision* weight (what an unweighted stacked
+TWFE implicitly uses) and *corrective* Q-weight (what the design targets), and
+the design divergence `D = sum |precision - corrective|`. Here we render its
+table in the house style:
+
+```{r stack-summary, eval = requireNamespace("fixest", quietly = TRUE)}
+sm <- stack_summary(stack, "uninsured", cluster_var = "state", model = "att")
+
+tab <- as.data.frame(sm$table)
+knitr::kable(
+  data.frame(
+    Cohort          = ifelse(is.na(tab$sub_exp), "Total", format(tab$sub_exp)),
+    `N obs`         = tab$n_obs,
+    `Treated units` = tab$n_treated_units,
+    `Precision wt`  = round(tab$w_precision, 3),
+    `Corrective wt` = round(tab$w_corrective, 3),
+    ATT             = round(tab$att, 4),
+    SE              = round(tab$se, 4),
+    check.names = FALSE
+  ),
+  caption = "Timing-group decomposition of the stacked ATT"
+)
+```
+
+The two aggregation identities fall straight out of the same object: the
+precision-weighted average of the cohort ATTs equals the unweighted stacked
+TWFE, and the corrective-weighted average equals the Q-weighted stacked TWFE
+(the target ATT).
+
+```{r stack-summary-reconcile, eval = requireNamespace("fixest", quietly = TRUE)}
+knitr::kable(
+  data.frame(
+    Quantity = c("Unweighted stacked TWFE (precision weights)",
+                 "Q-weighted stacked TWFE (corrective weights)",
+                 "Design divergence D"),
+    Value = round(c(sm$precision$twfe, sm$corrective$twfe, sm$D), 4),
+    check.names = FALSE
+  ),
+  caption = "Aggregation identities and design divergence"
+)
+```
+
+## Summary
+
+The typical `stacked` workflow is:
+
+1. **Explore**: Use `kappa_trade_offs()` to understand parameter choices
+2. **Build**: Use `build_stack()` to create the stacked dataset with Q-weights
+3. **Estimate**: Use `stackreg()` or your preferred regression package
+4. **Visualize**: Use `stack_plot()` to create event study coefficient plots
+5. **Level plots**: Use `stack_plot_levels()` to show Q-weighted mean outcomes
+   for treatment and control groups across the event window
+6. **Decompose**: Use `stack_summary()` for the per-cohort timing-group
+   decomposition and the precision-vs-corrective reconciliation
+
+For more details on the methodology, see:
+
+> Wing, C., Hollingsworth, A., & Freedman, S. (2024). Stacked
+> Difference-in-Differences. Working Paper.

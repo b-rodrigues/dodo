@@ -118,9 +118,10 @@ pub struct FuncDef {
     pub body: Stmt,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ClassDef {
     pub name: String,
+    pub is_struct: bool,
     pub parent: Option<String>,
     pub fields: Vec<(String, TypeSpec)>,
     pub method_names: Vec<String>,
@@ -220,6 +221,18 @@ impl Parser {
         // Handle inline `mata: stmt1; mata: stmt2` where a second `mata:` appears after `;`
         if self.ident_is(0, "mata") && matches!(self.peek_at(1), Tok::Op(":")) {
             self.pos += 2;
+        }
+        // Skip Mata library/environment directives (`mata mosave ...`, `mata mlib ...`, `mata set ...`, `mata clear`, `mata drop ...`)
+        if self.ident_is(0, "mata")
+            && matches!(
+                self.peek_at(1),
+                Tok::Ident(w) if matches!(w.as_str(), "mosave" | "mlib" | "set" | "clear" | "drop" | "describe" | "memory" | "query")
+            )
+        {
+            while !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Eof) {
+                self.pos += 1;
+            }
+            return Ok(TopItem::Stmt(Stmt::Block(Vec::new())));
         }
         // class or struct definition: class|struct Name { ... } (newline allowed before '{')
         if (self.ident_is(0, "class") || self.ident_is(0, "struct"))
@@ -352,7 +365,8 @@ impl Parser {
     }
 
     fn parse_class(&mut self) -> PResult<ClassDef> {
-        self.pos += 1; // class
+        let is_struct = self.ident_is(0, "struct");
+        self.pos += 1; // class or struct
         let name = match self.bump() {
             Tok::Ident(s) => s,
             t => return Err(format!("Mata: bad class name {t:?}")),
@@ -368,7 +382,7 @@ impl Parser {
         };
         self.skip_newlines();
         self.expect_op("{")?;
-        let mut def = ClassDef { name, parent, ..Default::default() };
+        let mut def = ClassDef { name, is_struct, parent, ..Default::default() };
         loop {
             self.skip_term();
             if self.eat_op("}") {
@@ -515,6 +529,14 @@ impl Parser {
                 Ok(Stmt::Block(stmts))
             }
             Tok::Ident(w) => match w.as_str() {
+                "pragma" => {
+                    self.pos += 1;
+                    while !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Op("}") | Tok::Eof) {
+                        self.pos += 1;
+                    }
+                    self.skip_term();
+                    Ok(Stmt::Block(Vec::new()))
+                }
                 "if" if matches!(self.peek_at(1), Tok::Op("(")) => {
                     self.pos += 1;
                     self.expect_op("(")?;

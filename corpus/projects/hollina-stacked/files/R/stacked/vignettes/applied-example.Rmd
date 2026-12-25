@@ -1,0 +1,412 @@
+---
+title: "An Applied Example"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{An Applied Example}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.width = 7,
+  fig.height = 5
+)
+```
+
+## Overview
+
+This vignette works a real-world application end to end using the
+`stacked` package for estimation, figures, and summary tables. The goal is to
+show the workflow you would actually use: build a stack, fit it with
+`stackreg()`, and read the results off the package's own event study plots
+(`stack_plot()`), level plots (`stack_plot_levels()`), and timing-group
+decomposition (`stack_summary()`). Every stack exhibit follows the package's
+house figure style; only the two raw-data exploration plots at the start are
+drawn by hand.
+
+We use the built-in `smoke` dataset --- county-level PM2.5 concentrations and
+the timing of first significant wildfire-smoke exposure --- to:
+
+1. Explore the raw data and treatment timing
+2. Use `kappa_trade_offs()` to understand parameter choices
+3. Build stacked datasets with different control types
+4. Estimate the pooled event study with `stackreg()` + `stack_plot()`
+5. Read cohort heterogeneity off `stack_plot()` (by group) and `stack_summary()`
+6. Compare never-treated vs. not-yet-treated control groups
+
+## Setup
+
+```{r setup}
+library(stacked)
+library(data.table)
+
+# Load the smoke dataset
+data(smoke)
+
+# View the data structure
+head(smoke)
+```
+
+`ggplot2` and `fixest` are optional (`Suggests`), so the figure and
+summary-table chunks below are guarded with `requireNamespace()` and skipped
+gracefully when a package is unavailable.
+
+The `smoke` dataset contains:
+
+- `fips`: County FIPS code
+- `date`: Calendar date
+- `dietal_pm25`: PM2.5 concentration
+- `first_smoke_day`: Date of first significant smoke exposure (NA if never exposed)
+
+```{r summary-helper, include = FALSE}
+# Presentation helper: render a stack_summary() table as a house-style HTML
+# table. The smoke sub-experiment id is a numeric date, so map it back to a
+# readable calendar date for the cohort column.
+fmt_summary <- function(s) {
+  tab <- as.data.frame(s$table)
+  data.frame(
+    Cohort           = ifelse(is.na(tab$sub_exp), "Total",
+                              as.character(as.Date(tab$sub_exp,
+                                                   origin = "1970-01-01"))),
+    `N obs`          = tab$n_obs,
+    `Treated units`  = tab$n_treated_units,
+    `Precision wt`   = round(tab$w_precision, 3),
+    `Corrective wt`  = round(tab$w_corrective, 3),
+    ATT              = round(tab$att, 3),
+    SE               = round(tab$se, 3),
+    check.names = FALSE
+  )
+}
+
+# The two aggregation identities stack_summary() reconciles.
+fmt_reconcile <- function(s) {
+  data.frame(
+    Quantity = c("Unweighted stacked TWFE (precision weights)",
+                 "Q-weighted stacked TWFE (corrective weights)",
+                 "Design divergence D"),
+    Value = round(c(s$precision$twfe, s$corrective$twfe, s$D), 3),
+    check.names = FALSE
+  )
+}
+```
+
+## Exploring Treatment Timing
+
+Let's first examine the unique treatment timing groups in the data:
+
+```{r treatment-timing}
+# Unique timing groups
+unique(smoke$first_smoke_day)
+```
+
+We have two main treatment cohorts plus a never-treated group. Before building a
+stack, here is the raw PM2.5 series around each smoke event.
+
+### Treatment Group 1: January 20, 2016
+
+```{r raw-data-tg1, eval = requireNamespace("ggplot2", quietly = TRUE)}
+library(ggplot2)
+
+# County-average PM2.5 for the first treatment group
+tg1_date <- as.Date("2016-01-20")
+avg_tg_1 <- smoke[first_smoke_day == tg1_date,
+                  .(avg_pm = mean(dietal_pm25)),
+                  by = "date"]
+
+ggplot(avg_tg_1[date > tg1_date - 2 & date < tg1_date + 5],
+       aes(x = date, y = avg_pm)) +
+  geom_line(color = "#E64173", linewidth = 1) +
+  geom_point(shape = 21, fill = "#E64173", color = "black", size = 2.5) +
+  geom_vline(xintercept = tg1_date + 0.5,
+             linetype = "dashed", color = "grey60") +
+  theme_classic() +
+  labs(title = "PM2.5 around first smoke event: cohort 1",
+       subtitle = "County-average PM2.5", x = "Date", y = NULL)
+```
+
+### Treatment Group 2: February 19, 2016
+
+```{r raw-data-tg2, eval = requireNamespace("ggplot2", quietly = TRUE)}
+library(ggplot2)
+
+tg2_date <- as.Date("2016-02-19")
+avg_tg_2 <- smoke[first_smoke_day == tg2_date,
+                  .(avg_pm = mean(dietal_pm25)),
+                  by = "date"]
+
+ggplot(avg_tg_2[date > tg2_date - 2 & date < tg2_date + 5],
+       aes(x = date, y = avg_pm)) +
+  geom_line(color = "#E64173", linewidth = 1) +
+  geom_point(shape = 21, fill = "#E64173", color = "black", size = 2.5) +
+  geom_vline(xintercept = tg2_date + 0.5,
+             linetype = "dashed", color = "grey60") +
+  theme_classic() +
+  labs(title = "PM2.5 around first smoke event: cohort 2",
+       subtitle = "County-average PM2.5", x = "Date", y = NULL)
+```
+
+Both plots show clear spikes in PM2.5 at the treatment date, suggesting
+substantial smoke exposure effects.
+
+## Analysis with Never-Treated Controls
+
+### Step 1: Explore Kappa Trade-offs
+
+```{r kappa-never}
+to_never <- kappa_trade_offs(
+  data = smoke,
+  time_var = "date",
+  unit_var = "fips",
+  adopt_var = "first_smoke_day",
+  kappa_pre_range = seq(2, 4, by = 1),
+  kappa_post_range = seq(0, 4, by = 1),
+  control_type = "never_treated"
+)
+
+# View the trade-offs
+head(to_never)
+```
+
+This table shows how different kappa choices affect sample size, number of
+cohorts included, and the balance between treated and control observations.
+
+### Step 2: Build the Stack
+
+```{r build-stack-never}
+stackdt_never <- build_stack(
+  data = smoke,
+  time_var = "date",
+  unit_var = "fips",
+  adopt_var = "first_smoke_day",
+  kappa_pre = 2,
+  kappa_post = 4,
+  control_type = "never_treated"
+)
+
+# View the stacked data structure
+head(stackdt_never[, .(fips, date, first_smoke_day,
+                       sub_exp, event_time, treat, post, q_weight)])
+```
+
+### Step 3: Pooled Event Study
+
+`stackreg()` fits the stacked regression (Q-weighted by default), and
+`stack_plot()` draws the event study in the house style: the corrective
+estimate in the highlight color, an open circle at the reference period, and the
+average post-period ATT as a dashed reference line.
+
+```{r event-study-never, eval = requireNamespace("ggplot2", quietly = TRUE)}
+model_never <- stackreg(
+  stack_data = stackdt_never,
+  outcome_var = "dietal_pm25",
+  cluster_var = "fips",
+  ref_period = -1
+)
+
+stack_plot(
+  model_never,
+  title = "PM2.5 from wildfire smoke (never-treated controls)",
+  ylab = "Change in PM2.5"
+)
+```
+
+### Step 4: Cohort-Specific Event Studies
+
+`stackreg(by_group = TRUE)` fits each adoption cohort separately.
+`stack_plot(combine = "overlay")` overlays the cohorts --- point area is
+proportional to each cohort's aggregation weight --- with the pooled estimate as
+the solid black reference series. (The two smoke cohorts are the January 20 and
+February 19, 2016 events.)
+
+```{r event-study-cohorts-never, eval = requireNamespace("ggplot2", quietly = TRUE)}
+groups_never <- stackreg(
+  stack_data = stackdt_never,
+  outcome_var = "dietal_pm25",
+  cluster_var = "fips",
+  ref_period = -1,
+  by_group = TRUE
+)
+
+stack_plot(
+  groups_never,
+  combine = "overlay",
+  title = "Event study by smoke cohort (never-treated controls)",
+  ylab = "Change in PM2.5"
+)
+```
+
+### Step 5: Q-Weighted Outcome Levels
+
+`stack_plot_levels()` shows the Q-weighted mean outcome for treated and control
+units at each event time --- the levels behind the coefficients above. With
+`by_group = TRUE` the cohorts are overlaid.
+
+```{r trends-never, eval = requireNamespace("ggplot2", quietly = TRUE)}
+stack_plot_levels(
+  stackdt_never,
+  outcome_var = "dietal_pm25",
+  by_group = TRUE,
+  combine = "overlay",
+  title = "Q-weighted mean PM2.5 by cohort (never-treated controls)"
+)
+```
+
+### Step 6: Timing-Group Decomposition
+
+`stack_summary()` assembles the per-cohort static ATTs, each cohort's precision
+and corrective weights, and the two aggregation identities in one place. The
+precision-weighted aggregate equals the *unweighted* stacked TWFE; the
+corrective-weighted aggregate equals the *Q-weighted* stacked TWFE (the target
+ATT). Their gap is summarized by the design divergence `D`.
+
+```{r summary-never, eval = requireNamespace("fixest", quietly = TRUE)}
+sm_never <- stack_summary(
+  stackdt_never,
+  outcome_var = "dietal_pm25",
+  cluster_var = "fips",
+  model = "att"
+)
+
+knitr::kable(
+  fmt_summary(sm_never),
+  caption = "Static ATT by smoke cohort (never-treated controls)"
+)
+
+knitr::kable(
+  fmt_reconcile(sm_never),
+  caption = "Aggregation identities and design divergence"
+)
+```
+
+## Analysis with Both Control Types
+
+Now repeat the workflow using both never-treated and not-yet-treated units as
+controls.
+
+### Step 1: Build the Stack
+
+```{r build-stack-both}
+stackdt_both <- build_stack(
+  data = smoke,
+  time_var = "date",
+  unit_var = "fips",
+  adopt_var = "first_smoke_day",
+  kappa_pre = 2,
+  kappa_post = 4,
+  control_type = "both"
+)
+
+# Compare sample sizes
+cat("Never-treated only:", nrow(stackdt_never), "observations\n")
+cat("Both control types:", nrow(stackdt_both), "observations\n")
+```
+
+Including not-yet-treated controls increases the number of control observations:
+here the second cohort serves as a not-yet-treated control for the first cohort's
+sub-experiment.
+
+### Step 2: Pooled Event Study
+
+```{r event-study-both, eval = requireNamespace("ggplot2", quietly = TRUE)}
+model_both <- stackreg(
+  stack_data = stackdt_both,
+  outcome_var = "dietal_pm25",
+  cluster_var = "fips",
+  ref_period = -1
+)
+
+stack_plot(
+  model_both,
+  title = "PM2.5 from wildfire smoke (both control types)",
+  ylab = "Change in PM2.5"
+)
+```
+
+### Step 3: Cohort-Specific Event Studies and Levels
+
+```{r event-study-cohorts-both, eval = requireNamespace("ggplot2", quietly = TRUE)}
+groups_both <- stackreg(
+  stack_data = stackdt_both,
+  outcome_var = "dietal_pm25",
+  cluster_var = "fips",
+  ref_period = -1,
+  by_group = TRUE
+)
+
+stack_plot(
+  groups_both,
+  combine = "overlay",
+  title = "Event study by smoke cohort (both control types)",
+  ylab = "Change in PM2.5"
+)
+```
+
+```{r trends-both, eval = requireNamespace("ggplot2", quietly = TRUE)}
+stack_plot_levels(
+  stackdt_both,
+  outcome_var = "dietal_pm25",
+  by_group = TRUE,
+  combine = "overlay",
+  title = "Q-weighted mean PM2.5 by cohort (both control types)"
+)
+```
+
+### Step 4: Timing-Group Decomposition
+
+```{r summary-both, eval = requireNamespace("fixest", quietly = TRUE)}
+sm_both <- stack_summary(
+  stackdt_both,
+  outcome_var = "dietal_pm25",
+  cluster_var = "fips",
+  model = "att"
+)
+
+knitr::kable(
+  fmt_summary(sm_both),
+  caption = "Static ATT by smoke cohort (both control types)"
+)
+
+knitr::kable(
+  fmt_reconcile(sm_both),
+  caption = "Aggregation identities and design divergence"
+)
+```
+
+## Comparing Control Type Choices
+
+The pooled Q-weighted ATT (with clustered standard errors) is stable across the
+two control-group choices:
+
+```{r compare-controls, eval = requireNamespace("fixest", quietly = TRUE)}
+knitr::kable(
+  data.frame(
+    `Control group` = c("Never-treated only", "Both control types"),
+    `Pooled ATT` = round(c(sm_never$pooled$estimate, sm_both$pooled$estimate), 3),
+    SE = round(c(sm_never$pooled$se, sm_both$pooled$se), 3),
+    check.names = FALSE
+  ),
+  caption = "Pooled Q-weighted ATT by control-group choice"
+)
+```
+
+## Summary
+
+This applied example ran the full workflow through the package API:
+
+1. **Data exploration**: raw treatment timing and outcomes
+2. **Kappa trade-offs**: `kappa_trade_offs()` for parameter choices
+3. **Stack construction**: `build_stack()` with different control types
+4. **Estimation and event studies**: `stackreg()` + `stack_plot()`
+5. **Cohort heterogeneity**: `stackreg(by_group = TRUE)` + `stack_plot()` overlay,
+   `stack_plot_levels()`, and the `stack_summary()` decomposition
+6. **Reconciliation**: `stack_summary()` confirms that the precision- and
+   corrective-weighted aggregates match the unweighted and Q-weighted stacked
+   TWFE coefficients
+
+The smoke exposure example shows clear treatment effects on PM2.5, with both
+control-type choices yielding similar conclusions. The choice between control
+types depends on your research design and the plausibility of parallel trends
+for each control group.

@@ -1,0 +1,30 @@
+cell D1: lavaan warnings 0, messages 0
+cell D1: 6 admissible candidates; 6 with an lavTestScore value; 0 skipped by lavTestScore
+    tier-1 inadmissible candidates for which lavaan returns a finite value: 0 (recorded, not compared)
+    admissible candidates modindices does not list once with a finite mi: 0
+cell E0: lavaan warnings 0, messages 0
+cell E0: 18 admissible candidates; 17 with an lavTestScore value; 1 skipped by lavTestScore
+    skipped: psi_2_1 [lavTestScore: no finite X2.scaled]
+    tier-1 inadmissible candidates for which lavaan returns a finite value: 0 (recorded, not compared)
+    admissible candidates modindices does not list once with a finite mi: 2
+cell E1: lavaan warnings 0, messages 0
+cell E1: 21 admissible candidates; 21 with an lavTestScore value; 0 skipped by lavTestScore
+    tier-1 inadmissible candidates for which lavaan returns a finite value: 0 (recorded, not compared)
+    admissible candidates modindices does not list once with a finite mi: 0
+cell E2: lavaan warnings 0, messages 0
+cell E2: 21 admissible candidates; 21 with an lavTestScore value; 0 skipped by lavTestScore
+    tier-1 inadmissible candidates for which lavaan returns a finite value: 0 (recorded, not compared)
+    admissible candidates modindices does not list once with a finite mi: 0
+cell I1: lavaan warnings 0, messages 0
+cell I1: 57 admissible candidates; 57 with an lavTestScore value; 0 skipped by lavTestScore
+    tier-1 inadmissible candidates for which lavaan returns a finite value: 0 (recorded, not compared)
+    admissible candidates modindices does not list once with a finite mi: 0
+cell R4: lavaan warnings 0, messages 0
+cell R4: 19 admissible candidates; 19 with an lavTestScore value; 0 skipped by lavTestScore
+    tier-1 inadmissible candidates for which lavaan returns a finite value: 0 (recorded, not compared)
+    admissible candidates modindices does not list once with a finite mi: 0
+cell X1: lavaan warnings 0, messages 0
+cell X1: 3 admissible candidates; 3 with an lavTestScore value; 0 skipped by lavTestScore
+    tier-1 inadmissible candidates for which lavaan returns a finite value: 0 (recorded, not compared)
+    admissible candidates modindices does not list once with a finite mi: 0
+committed lavaan_case_E_gamma.csv vs this run's NACOV (lavaan 0.7.3): max abs gap 4.885e-15, max relative to max|Gamma| 2.596e-15; matches to 1e-10

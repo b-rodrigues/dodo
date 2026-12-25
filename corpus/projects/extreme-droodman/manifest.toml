@@ -1,0 +1,329 @@
+[project]
+id = "extreme-droodman"
+source = "github"
+repository = "https://github.com/droodman/extreme.git"
+commit = "bd315f174071072fde2c3423de8a157671dcd86d"
+license = "GPL-3.0"
+
+[summary]
+file_count = 21
+total_bytes = 475971
+do_files = 1
+dta_files = 7
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 291
+sha256 = "06274ec03fc6ad4f0e461aa325aef433e0388d6273f9ed6fa404b26bef420de1"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35129
+sha256 = "605e9047a563c5c8396ffb18232aa4304ec56586aee537c45064c6fb425e44ad"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1204
+sha256 = "9e8ffe9ada058be06b40f87bab4522b220d422a957ceaa2795d1c0a84c682feb"
+kind = "file"
+
+[[files]]
+path = "dowjones.dta"
+size = 16162
+sha256 = "4db89d79f0f596fb19388a3dd833db932a0eff09f129721d73ca46475b7a1bb3"
+kind = "dataset"
+
+[[files]]
+path = "extreme examples.do"
+size = 4697
+sha256 = "915291e0d22fb91a9f601a3515e8833d24d221fd29def73e51d43957b35b5fae"
+kind = "script"
+
+[[files]]
+path = "extreme.ado"
+size = 29141
+sha256 = "d6caee47138a910fa64531eae9a924958664fb4761093f5d983a1475035771c4"
+kind = "file"
+
+[[files]]
+path = "extreme.mata"
+size = 48214
+sha256 = "d9ef8a7674b234ff0f9075f1d8e7c4df9ae5c3a550ed5b4117805a9902a8c410"
+kind = "file"
+
+[[files]]
+path = "extreme.pkg"
+size = 1472
+sha256 = "7495e38d926380b5df2ad8ec89b8fe5d83de12088f2b592dbc8d737250059dde"
+kind = "file"
+
+[[files]]
+path = "extreme.sthlp"
+size = 35175
+sha256 = "fdec246fc794a1fd49649a3cdf60683850e0ebf239ce8e82463fe1adc1f1c201"
+kind = "file"
+
+[[files]]
+path = "extreme_estimate.ado"
+size = 1247
+sha256 = "9a0f7664db256ae82fce5038eaec0a8fbcecdc48bbb855d173c1697388cb3c04"
+kind = "file"
+
+[[files]]
+path = "extreme_p.ado"
+size = 4608
+sha256 = "0f1968ed72c6f81f2bb6c0f4e7660c478cdbb74bdf84ceba5c2cf280fa0d045d"
+kind = "file"
+
+[[files]]
+path = "extreme_small.ado"
+size = 1476
+sha256 = "c64fef7bd250a2e0f31b2c02a5d680eba5af073b4334a31b150432e994b03571"
+kind = "file"
+
+[[files]]
+path = "fremantle.dta"
+size = 2261
+sha256 = "ac457bd56a9fd15bda6ee6d42876cbe55c3785a27734e3b643d2eb5859a37f7e"
+kind = "dataset"
+
+[[files]]
+path = "glass.dta"
+size = 567
+sha256 = "96dd09fc794a3053f3959b7691648df8b69b485887312a080c4e624a09ea213b"
+kind = "dataset"
+
+[[files]]
+path = "lextreme.mlib"
+size = 213392
+sha256 = "6e10cc28512a7a4034c531e22c9c763485ec97db924853d75abfae5458766d26"
+kind = "file"
+
+[[files]]
+path = "portpirie.dta"
+size = 904
+sha256 = "07238ba87ee61bf3f3520938b51ec5f69cd76505624e45e452738e83cff35006"
+kind = "dataset"
+
+[[files]]
+path = "rain.dta"
+size = 70439
+sha256 = "e8a6dcb13999a833187bd5d0c762c019b083cf992b67b269b88b058451e59212"
+kind = "dataset"
+
+[[files]]
+path = "stata.toc"
+size = 107
+sha256 = "8839ff312a57061409962e6a6e8f65c744acf5b66c887780c5e5da07b1487fd7"
+kind = "file"
+
+[[files]]
+path = "venice.dta"
+size = 3427
+sha256 = "2339120769fd1b4b4d2174bb99cbb071c608a8ae0785e81febf5072f707cb815"
+kind = "dataset"
+
+[[files]]
+path = "wooster.dta"
+size = 5992
+sha256 = "60b179fdf4198af4c06fc9e57ee0ccf4238325c6086acc5fff998d647e0605b5"
+kind = "dataset"
+
+[[datasets]]
+path = "dowjones.dta"
+sha256 = "4db89d79f0f596fb19388a3dd833db932a0eff09f129721d73ca46475b7a1bb3"
+size = 16162
+release = "115"
+observations = 1304
+dataset_label = "Daily Closing Prices of The Dow Jones Index. Via ismev package for R."
+
+[[datasets.variables]]
+name = "Date"
+type = "double"
+format = "%tc"
+
+[[datasets.variables]]
+name = "Index"
+type = "float"
+format = "%8.0g"
+
+[[datasets]]
+path = "fremantle.dta"
+sha256 = "ac457bd56a9fd15bda6ee6d42876cbe55c3785a27734e3b643d2eb5859a37f7e"
+size = 2261
+release = "114"
+observations = 86
+dataset_label = "Annual Maximum Sea Levels at Fremantle. Via ismev package for R."
+
+[[datasets.variables]]
+name = "Year"
+type = "int"
+format = "%9.0g"
+label = "Year"
+
+[[datasets.variables]]
+name = "SeaLevel"
+type = "double"
+format = "%9.0g"
+label = "SeaLevel"
+
+[[datasets.variables]]
+name = "SOI"
+type = "double"
+format = "%9.0g"
+label = "SOI"
+
+[[datasets]]
+path = "glass.dta"
+sha256 = "96dd09fc794a3053f3959b7691648df8b69b485887312a080c4e624a09ea213b"
+size = 567
+release = "115"
+observations = 63
+dataset_label = "Breaking Strengths of Glass Fibres. Via ismev package for R."
+
+[[datasets.variables]]
+name = "BreakingStrength"
+type = "float"
+format = "%8.0g"
+
+[[datasets]]
+path = "portpirie.dta"
+sha256 = "07238ba87ee61bf3f3520938b51ec5f69cd76505624e45e452738e83cff35006"
+size = 904
+release = "115"
+observations = 65
+dataset_label = "Annual Maximum Sea Levels at Port Pirie. Via ismev package for R."
+
+[[datasets.variables]]
+name = "Year"
+type = "int"
+format = "%8.0g"
+label = "Year"
+
+[[datasets.variables]]
+name = "SeaLevel"
+type = "float"
+format = "%9.0g"
+label = "SeaLevel"
+
+[[datasets]]
+path = "rain.dta"
+sha256 = "e8a6dcb13999a833187bd5d0c762c019b083cf992b67b269b88b058451e59212"
+size = 70439
+release = "115"
+observations = 17531
+dataset_label = "Daily Rainfall Accumulations in South-West England. Via ismev package for R."
+
+[[datasets.variables]]
+name = "Rainfall"
+type = "float"
+format = "%8.0g"
+
+[[datasets]]
+path = "venice.dta"
+sha256 = "2339120769fd1b4b4d2174bb99cbb071c608a8ae0785e81febf5072f707cb815"
+size = 3427
+release = "115"
+observations = 51
+dataset_label = "Venice Sea Levels; top 10 by year. Via ismev package for R."
+
+[[datasets.variables]]
+name = "Year"
+type = "int"
+format = "%8.0g"
+label = "Year"
+
+[[datasets.variables]]
+name = "SeaLevel1"
+type = "int"
+format = "%8.0g"
+label = "SeaLevel1"
+
+[[datasets.variables]]
+name = "SeaLevel2"
+type = "int"
+format = "%8.0g"
+label = "SeaLevel2"
+
+[[datasets.variables]]
+name = "SeaLevel3"
+type = "int"
+format = "%8.0g"
+label = "SeaLevel3"
+
+[[datasets.variables]]
+name = "SeaLevel4"
+type = "int"
+format = "%8.0g"
+label = "SeaLevel4"
+
+[[datasets.variables]]
+name = "SeaLevel5"
+type = "int"
+format = "%8.0g"
+label = "SeaLevel5"
+
+[[datasets.variables]]
+name = "SeaLevel6"
+type = "int"
+format = "%8.0g"
+label = "SeaLevel6"
+
+[[datasets.variables]]
+name = "SeaLevel7"
+type = "int"
+format = "%8.0g"
+label = "SeaLevel7"
+
+[[datasets.variables]]
+name = "SeaLevel8"
+type = "int"
+format = "%8.0g"
+label = "SeaLevel8"
+
+[[datasets.variables]]
+name = "SeaLevel9"
+type = "int"
+format = "%8.0g"
+label = "SeaLevel9"
+
+[[datasets.variables]]
+name = "SeaLevel10"
+type = "int"
+format = "%8.0g"
+label = "SeaLevel10"
+
+[[datasets]]
+path = "wooster.dta"
+sha256 = "60b179fdf4198af4c06fc9e57ee0ccf4238325c6086acc5fff998d647e0605b5"
+size = 5992
+release = "114"
+observations = 1826
+dataset_label = "Minimum Temperatures at Wooster, Ohio. Via ismev package for R."
+
+[[datasets.variables]]
+name = "Day"
+type = "int"
+format = "%td"
+
+[[datasets.variables]]
+name = "Temperature"
+type = "byte"
+format = "%8.0g"
+
+[[scripts]]
+path = "extreme examples.do"
+kind = "script"
+sha256 = "915291e0d22fb91a9f601a3515e8833d24d221fd29def73e51d43957b35b5fae"

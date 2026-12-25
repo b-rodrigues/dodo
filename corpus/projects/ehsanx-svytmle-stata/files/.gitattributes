@@ -1,0 +1,6 @@
+# Normalise text files to LF in the repository (Stata reads LF on every OS).
+* text=auto
+*.sh text eol=lf
+*.dta binary
+*.pdf binary
+*.png binary

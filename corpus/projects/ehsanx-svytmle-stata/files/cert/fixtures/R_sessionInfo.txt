@@ -1,0 +1,34 @@
+R version 4.5.1 (2025-06-13 ucrt)
+Platform: x86_64-w64-mingw32/x64
+Running under: Windows 11 x64 (build 26300)
+
+Matrix products: default
+  LAPACK version 3.12.1
+
+locale:
+[1] LC_COLLATE=English_Canada.utf8  LC_CTYPE=English_Canada.utf8   
+[3] LC_MONETARY=English_Canada.utf8 LC_NUMERIC=C                   
+[5] LC_TIME=English_Canada.utf8    
+
+time zone: America/Vancouver
+tzcode source: internal
+
+attached base packages:
+[1] grid      splines   stats     graphics  grDevices utils     datasets 
+[8] methods   base     
+
+other attached packages:
+[1] haven_2.5.5         survey_4.4-8        survival_3.8-9     
+[4] Matrix_1.7-3        svytmle_0.1.2       SuperLearner_2.0-29
+[7] gam_1.22-6          foreach_1.5.2       nnls_1.6           
+
+loaded via a namespace (and not attached):
+ [1] vctrs_0.7.3           cli_3.6.6             rlang_1.2.0          
+ [4] forcats_1.0.1         DBI_1.2.3             mitools_2.4          
+ [7] tmle_2.1.1            generics_0.1.4        glue_1.8.0           
+[10] dbarts_0.9-32         glmnet_4.1-10         hms_1.1.4            
+[13] WeightedROC_2020.1.31 tibble_3.3.0          lifecycle_1.0.5      
+[16] compiler_4.5.1        codetools_0.2-20      pkgconfig_2.0.3      
+[19] Rcpp_1.1.0            lattice_0.22-7        parallel_4.5.1       
+[22] pillar_1.11.1         shape_1.4.6.1         magrittr_2.0.4       
+[25] iterators_1.0.14     

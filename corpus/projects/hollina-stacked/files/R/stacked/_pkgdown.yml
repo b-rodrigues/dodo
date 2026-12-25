@@ -1,0 +1,88 @@
+url: https://coadywing.github.io/stacked_did_package/
+
+template:
+  bootstrap: 5
+  math-rendering: mathjax
+  bslib:
+    pkgdown-nav-height: 100px
+
+home:
+  sidebar:
+    structure: [links, license, community, citation, authors, dev, toc]
+
+figures:
+  fig.ext: png
+  fig.width: 8
+  fig.height: 5.75
+  fig.retina: 2
+
+development:
+  mode: auto
+
+navbar:
+  structure:
+    left: [intro, reference, articles]
+    right: [search]
+
+reference:
+- title: Build Stacked Data
+  desc: Create the stacked dataset with Q-weights
+  contents:
+  - build_stack
+  - add_pscore_weights
+  - kappa_trade_offs
+
+- title: Estimation and Visualization
+  desc: Fit regressions and create plots
+  contents:
+  - stackreg
+  - stack_plot
+  - stack_plot_levels
+  - stack_plot_compare
+  - stack_coefs
+  - stack_levels
+  - stack_summary
+
+- title: Interactive
+  desc: Interactive exploration
+  contents:
+  - runInteractiveExample
+
+- title: Larger-than-Memory (DuckDB)
+  desc: Work with data that does not fit in RAM via duck = TRUE
+  contents:
+  - duck_src
+  - duck_collect
+  - duck_write_parquet
+  - duck_disconnect
+
+- title: Data
+  desc: Example datasets
+  contents:
+  - medicaid
+  - smoke
+  - acs_micro
+  - signflip
+  - unparallel
+
+- title: Package
+  desc: Package overview
+  contents:
+  - stacked-package
+
+articles:
+- title: Getting Started
+  contents:
+  - introduction
+  - kappa-trade-offs
+
+- title: Advanced Topics
+  contents:
+  - repeated-cross-sections
+  - propensity-score-weights
+  - applied-example
+  - larger-than-memory
+
+authors:
+  Coady Wing:
+    href: https://oneill.indiana.edu/faculty-research/directory/profiles/faculty/full-time/wing-coady.html

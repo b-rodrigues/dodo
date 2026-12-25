@@ -2493,3 +2493,47 @@ with unit test `wave8_stata_and_mata_parity_features` in
   `rowsof(M')` transpose, Mata virtual method dispatch on `this`, `st_rclear()` preserving
   staged `return()`, `_diag()`, `logisticden()`, Genz 20-pt `binormal()`, `rngstate()`,
   `st_frame*`, `st_dropobsin()`, and `st_keepvar()`.
+- **Wave 21 (`tests/r/testthat/test-stata-enriched-wave21.R`, 5 open-licensed packages & empirical replications):**
+  `ehsanx-svytmle-stata` (full 679/679 survey-weighted cross-fitted TMLE & AIPW certification suite
+  `cert/run_cert.do` passing with 0 failures and max `|Dodo - R| = 2.49e-9`, including `mi estimate: svytmle`
+  and zero-weight PSU `svy: mean` cross-checks),
+  `binsreg-nppackages` (`binsregselect` matching official R `binsreg` to all 10 decimal places on
+  `nbinsrot_poly=18`, `nbinsdpi=21`, and all four IMSE constants; `binsreg, dots(0 0) ci(3 3) savedata()`
+  matching R across all 21 bins to `6.66e-16`; and `binstest, testmodelpoly(1)`),
+  `prodest-gabrielerovigatti` (Olley–Pakes `poly(4)`, Levinsohn–Petrin `opt(dfp)`, and Ackerberg–Caves–Frazer
+  production function estimation on `prodest.dta` verified against an independent R `foplp` oracle),
+  `lemykhuyen-statamaterials` (`liner_regression_analysis_1.do`, `statistical_inference_4.do`, and `tabstat`
+  matching bundled Stata `log/20230901.log` across OLS, `margins`, `predict, stdf`, 95% PIs, `sdtest`, JB tests,
+  and ANOVA), and
+  `persuasio-junlee-jpe` (Jun & Lee JPE `table1.do` all 6 studies `calc4persuasio` exact bounds + `tableH1.do`
+  matching independent R weighted probit & influence-function `svy: mean` oracle to 6 digits).
+  Unlocked via dynamic positional `` `*' `` macro expansion, `ibn.`/`bn.`/`ib(first|last|freq|none).` factor
+  bases, `_pctile` weight clauses (`[pw/aw/fw/iw]`), `svy: mean`/`total`/`proportion` `e(b)`/`e(V)` storage,
+  `svyset` query mode + `r()` results + `preserve`/`restore` persistence + zero-weight PSU inclusion,
+  `mi estimate:` user `eclass` support, `fvrevar` tempvar materialization, `predict, stdf`, `t(df, x)` CDF,
+  `irecode()`/`recode()`, `c(macrolen)`/`c(rng_current)`, `forv`..`forvalues` and `noc`..`noconstant`
+  abbreviations, `confirm integer n` & empty `confirm var` rc 100, `collapse (skewness|kurtosis|range)`,
+  `xtdescribe, i() t()` + `r(sum)`, `_xt`, `_getcovcorr`, `set graphics`, dash-range varlists (`v1-v2`),
+  `ereturn post` option abbreviations, Mata fast Householder `qrsolve()`, `jumble()`, `st_tsrevar()`, and
+  in-block Mata directive skipping.
+- **Wave 22 (`tests/r/testthat/test-stata-enriched-wave22.R`, 5 open-licensed packages & empirical replications):**
+  `dreddiemahembe-structural-gravity-ppml` (full 11-model Yotov et al. WTO/UNCTAD structural gravity
+  replication `gravity_replication.do` across 99,981 obs with `regress`, `reghdfe`, 7 `ppmlhdfe` HDFE
+  models, `lincom`, `eststo`, and `esttab` CSV exports matching bundled real Stata 16.1
+  `gravity_replication_stata.log` across every model, coefficient, SE, deviance, log-likelihood, and star),
+  `hollina-stacked` (full 14-section Wing–Freedman–Hollingsworth stacked DiD certification suite
+  `test/cert_stacked.do` passing 100% against R `fixest` golden assertions),
+  `aahrens1-ddml` (Double/Debiased Machine Learning `lddml.do` + `ddml init partial` + `crossfit` +
+  `estimate, robust` matching independent R Frisch–Waugh–Lovell HC1 cross-fitting oracle to 10 decimal places),
+  `interflex_stata-xuyiqing` (Hainmueller–Mummolo–Xu multiplicative interaction binning diagnostics on
+  `sample1.dta` and `sample2.dta` matching independent R `lm()` and Wald test p-values), and
+  `peter1098-stata-logit` (`Ejercicio 1 que se hizo en excel.dta` matching bundled real Stata 17
+  `Mis amores.smcl` verbatim).
+  Unlocked via `normalden()`, tab-delimited `if\t` parsing, exact Stata mixed-case option local naming
+  (`minT0`) and `numlist [sort]` expansion in `syntax`, parenthesized/scaled `lincom` expressions
+  (`(a + b + c)/3`), `egen cut(..., group())` `0..g-1` coding, `estimates store`/`dir`/`est_expand` for
+  `ereturn post` `eclass` models, Mata `struct` vs `class` typing (`eltype()`/`structname()`), ado-private
+  Mata class namespaces (`ado_classes` + per-object `ado_ns`, isolating `reghdfe` v6 vs `ppmlhdfe` v5
+  `FixedEffects`), and LAPACK Householder QR + triangular solvers (`_hqrdp`/`hqrdp`/`_hqrd`/`hqrd`/
+  `hqrdmultq1t`/`hqrdmultq`/`hqrdq`/`hqrdq1`/`_solveupper`/`solveupper`/`_solvelower`/`solvelower`,
+  unlocking unmodified `ppmlhdfe`).

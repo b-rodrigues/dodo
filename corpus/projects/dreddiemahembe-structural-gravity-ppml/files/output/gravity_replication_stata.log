@@ -1,0 +1,933 @@
+----------------------------------------------------------------------------------
+      name:  <unnamed>
+       log:  output/gravity_replication_stata.log
+  log type:  text
+ opened on:   1 Dec 2026, 18:34:04
+
+. 
+. *------------------------------------------------------------------------------
+. * 1. Data preparation (common to both exercises)
+. *------------------------------------------------------------------------------
+. use "data/gravity_ch1_yotov2016.dta", clear
+(Yotov et al. (2016) Chapter 1 gravity panel, 1986-2006)
+
+. describe, short                         // check: 99,981 obs, 17 vars
+
+Contains data from data/gravity_ch1_yotov2016.dta
+  obs:        99,981                          Yotov et al. (2016) Chapter 1
+                                                gravity panel, 1986-2006
+ vars:            17                          01 Dec 2026 16:12
+Sorted by: 
+
+. 
+. * 4-year intervals, as in the guide (Cheng and Wall, 2005)
+. keep if inlist(year, 1986, 1990, 1994, 1998, 2002, 2006)
+(71,415 observations deleted)
+
+.                                         // check: 28,566 obs remain
+. 
+. gen ln_trade = ln(trade)                // missing when trade == 0 (2,463 flows)
+(2,463 missing values generated)
+
+. gen ln_dist  = ln(dist)
+
+. gen byte domestic = (exporter == importer)
+
+. 
+. * Exporter-year and importer-year identifiers for the fixed effects
+. egen exp_year = group(exporter year)
+
+. egen imp_year = group(importer year)
+
+. 
+. count if domestic == 1                  // check: 414
+  414
+
+. summarize exp_year imp_year             // check: both run from 1 to 414
+
+    Variable |        Obs        Mean    Std. Dev.       Min        Max
+-------------+---------------------------------------------------------
+    exp_year |     28,566       207.5    119.5132          1        414
+    imp_year |     28,566       207.5    119.5132          1        414
+
+. 
+. save "output/gravity_prepared.dta", replace
+file output/gravity_prepared.dta saved
+
+. 
+. *==============================================================================
+. * EXERCISE 1: TRADITIONAL GRAVITY
+. *==============================================================================
+. use "output/gravity_prepared.dta", clear
+(Yotov et al. (2016) Chapter 1 gravity panel, 1986-2006)
+
+. 
+. * Output Y_it and expenditure E_jt (both include domestic sales)
+. bysort exporter year: egen y = total(trade)
+
+. bysort importer year: egen e = total(trade)
+
+. gen ln_y = ln(y)
+
+. gen ln_e = ln(e)
+
+. 
+. * Remoteness indexes
+. bysort year: egen world = total(trade)  // world output = world expenditure
+
+. gen rem_exp_part = dist / (e / world)
+
+. gen rem_imp_part = dist / (y / world)
+
+. bysort exporter year: egen rem_exp = total(rem_exp_part)
+
+. bysort importer year: egen rem_imp = total(rem_imp_part)
+
+. gen ln_rem_exp = ln(rem_exp)
+
+. gen ln_rem_imp = ln(rem_imp)
+
+. 
+. summarize ln_y ln_e ln_rem_exp ln_rem_imp
+
+    Variable |        Obs        Mean    Std. Dev.       Min        Max
+-------------+---------------------------------------------------------
+        ln_y |     28,566    10.46646    2.115182   5.309132   15.42893
+        ln_e |     28,566    10.59355    2.010073   5.640964   15.53166
+  ln_rem_exp |     28,566    20.69955    .3122452    20.0031   21.52553
+  ln_rem_imp |     28,566    21.00163    .3309513   20.33431   21.86256
+
+. 
+. eststo clear
+
+. 
+. * (1) OLS, ignoring multilateral resistance
+. eststo m1: regress ln_trade ln_dist cntg lang clny ln_y ln_e ///
+>     if domestic == 0 & trade > 0, vce(cluster pair_id)
+
+Linear regression                               Number of obs     =     25,689
+                                                F(6, 2338)        =    3626.27
+                                                Prob > F          =     0.0000
+                                                R-squared         =     0.7585
+                                                Root MSE          =      1.743
+
+                            (Std. Err. adjusted for 2,339 clusters in pair_id)
+------------------------------------------------------------------------------
+             |               Robust
+    ln_trade |      Coef.   Std. Err.      t    P>|t|     [95% Conf. Interval]
+-------------+----------------------------------------------------------------
+     ln_dist |  -1.001607     .02734   -36.64   0.000    -1.055221   -.9479943
+        cntg |   .5738051   .1847098     3.11   0.002      .211593    .9360173
+        lang |   .8015481   .0821017     9.76   0.000     .6405483    .9625479
+        clny |   .7348535   .1441929     5.10   0.000     .4520942    1.017613
+        ln_y |   1.190236    .009456   125.87   0.000     1.171693    1.208779
+        ln_e |   .9075884   .0099098    91.58   0.000     .8881554    .9270213
+       _cons |  -11.28308   .2958274   -38.14   0.000    -11.86319   -10.70297
+------------------------------------------------------------------------------
+
+. 
+. * (2) OLS with remoteness indexes
+. eststo m2: regress ln_trade ln_dist cntg lang clny ln_y ln_e ln_rem_exp ln_rem_i
+> mp ///
+>     if domestic == 0 & trade > 0, vce(cluster pair_id)
+
+Linear regression                               Number of obs     =     25,689
+                                                F(8, 2338)        =    2705.16
+                                                Prob > F          =     0.0000
+                                                R-squared         =     0.7650
+                                                Root MSE          =     1.7194
+
+                            (Std. Err. adjusted for 2,339 clusters in pair_id)
+------------------------------------------------------------------------------
+             |               Robust
+    ln_trade |      Coef.   Std. Err.      t    P>|t|     [95% Conf. Interval]
+-------------+----------------------------------------------------------------
+     ln_dist |  -1.184812   .0312683   -37.89   0.000    -1.246128   -1.123495
+        cntg |    .246585   .1769254     1.39   0.164     -.100362     .593532
+        lang |   .7393638   .0784147     9.43   0.000     .5855942    .8931335
+        clny |   .8424972   .1502508     5.61   0.000     .5478584    1.137136
+        ln_y |   1.164259   .0094795   122.82   0.000      1.14567    1.182848
+        ln_e |   .9026382    .009908    91.10   0.000     .8832088    .9220676
+  ln_rem_exp |   .9717722    .068192    14.25   0.000     .8380491    1.105495
+  ln_rem_imp |   .2736933   .0597821     4.58   0.000      .156462    .3909247
+       _cons |  -35.21854   1.986234   -17.73   0.000    -39.11351   -31.32358
+------------------------------------------------------------------------------
+
+. 
+. * (3) OLS with exporter-year and importer-year fixed effects
+. eststo m3: reghdfe ln_trade ln_dist cntg lang clny ///
+>     if domestic == 0 & trade > 0, absorb(exp_year imp_year) vce(cluster pair_id)
+(MWFE estimator converged in 6 iterations)
+
+HDFE Linear regression                            Number of obs   =     25,689
+Absorbing 2 HDFE groups                           F(   4,   2338) =     364.13
+Statistics robust to heteroskedasticity           Prob > F        =     0.0000
+                                                  R-squared       =     0.8432
+                                                  Adj R-squared   =     0.8380
+                                                  Within R-sq.    =     0.2916
+Number of clusters (pair_id) =      2,339         Root MSE        =     1.4273
+
+                            (Std. Err. adjusted for 2,339 clusters in pair_id)
+------------------------------------------------------------------------------
+             |               Robust
+    ln_trade |      Coef.   Std. Err.      t    P>|t|     [95% Conf. Interval]
+-------------+----------------------------------------------------------------
+     ln_dist |  -1.215573   .0381721   -31.84   0.000    -1.290428   -1.140718
+        cntg |   .2231586   .2027687     1.10   0.271    -.1744666    .6207837
+        lang |   .6609121   .0820656     8.05   0.000     .4999832    .8218409
+        clny |   .6704512   .1494025     4.49   0.000      .377476    .9634265
+       _cons |   13.08231   .3365621    38.87   0.000     12.42231     13.7423
+------------------------------------------------------------------------------
+
+Absorbed degrees of freedom:
+-----------------------------------------------------+
+ Absorbed FE | Categories  - Redundant  = Num. Coefs |
+-------------+---------------------------------------|
+    exp_year |       414           0         414     |
+    imp_year |       414           6         408     |
+-----------------------------------------------------+
+
+. 
+. * (4) PPML with exporter-year and importer-year fixed effects (zeros kept)
+. eststo m4: ppmlhdfe trade ln_dist cntg lang clny ///
+>     if domestic == 0, absorb(exp_year imp_year) vce(cluster pair_id)
+warning: dependent variable takes very low values after standardizing (1.7344e-09)
+Iteration 1:   deviance = 1.4823e+07  eps = .         iters = 5    tol = 1.0e-04  
+> min(eta) =  -4.98  P   
+Iteration 2:   deviance = 6.9889e+06  eps = 1.12e+00  iters = 4    tol = 1.0e-04  
+> min(eta) =  -6.82      
+Iteration 3:   deviance = 4.8853e+06  eps = 4.31e-01  iters = 4    tol = 1.0e-04  
+> min(eta) =  -8.72      
+Iteration 4:   deviance = 4.3728e+06  eps = 1.17e-01  iters = 4    tol = 1.0e-04  
+> min(eta) = -10.26      
+Iteration 5:   deviance = 4.2780e+06  eps = 2.22e-02  iters = 3    tol = 1.0e-04  
+> min(eta) = -11.39      
+Iteration 6:   deviance = 4.2662e+06  eps = 2.77e-03  iters = 3    tol = 1.0e-04  
+> min(eta) = -12.45      
+Iteration 7:   deviance = 4.2653e+06  eps = 2.17e-04  iters = 2    tol = 1.0e-04  
+> min(eta) = -13.06      
+Iteration 8:   deviance = 4.2652e+06  eps = 1.02e-05  iters = 2    tol = 1.0e-04  
+> min(eta) = -13.38      
+Iteration 9:   deviance = 4.2652e+06  eps = 1.69e-07  iters = 2    tol = 1.0e-05  
+> min(eta) = -13.43   S  
+Iteration 10:  deviance = 4.2652e+06  eps = 2.09e-10  iters = 2    tol = 1.0e-06  
+> min(eta) = -13.43   S  
+Iteration 11:  deviance = 4.2652e+06  eps = 8.30e-16  iters = 2    tol = 1.0e-08  
+> min(eta) = -13.43   S  
+Iteration 12:  deviance = 4.2652e+06  eps = 1.38e-16  iters = 1    tol = 1.0e-09  
+> min(eta) = -13.43   S O
+----------------------------------------------------------------------------------
+> --------------------------
+(legend: p: exact partial-out   s: exact solver   h: step-halving   o: epsilon bel
+> ow tolerance)
+Converged in 12 iterations and 34 HDFE sub-iterations (tol = 1.0e-08)
+
+HDFE PPML regression                              No. of obs      =     28,152
+Absorbing 2 HDFE groups                           Residual df     =      2,345
+Statistics robust to heteroskedasticity           Wald chi2(4)    =    1755.71
+Deviance             =  4265228.313               Prob > chi2     =     0.0000
+Log pseudolikelihood =  -2194536.84               Pseudo R2       =     0.9634
+
+Number of clusters (pair_id)=      2,346
+                            (Std. Err. adjusted for 2,346 clusters in pair_id)
+------------------------------------------------------------------------------
+             |               Robust
+       trade |      Coef.   Std. Err.      z    P>|z|     [95% Conf. Interval]
+-------------+----------------------------------------------------------------
+     ln_dist |  -.8409273   .0316575   -26.56   0.000    -.9029749   -.7788797
+        cntg |   .4374432   .0831598     5.26   0.000     .2744529    .6004335
+        lang |   .2474766   .0765388     3.23   0.001     .0974634    .3974898
+        clny |    -.22249   .1162441    -1.91   0.056    -.4503243    .0053444
+       _cons |   15.71033   .2666181    58.92   0.000     15.18777    16.23289
+------------------------------------------------------------------------------
+
+Absorbed degrees of freedom:
+-----------------------------------------------------+
+ Absorbed FE | Categories  - Redundant  = Num. Coefs |
+-------------+---------------------------------------|
+    exp_year |       414           0         414     |
+    imp_year |       414           6         408     |
+-----------------------------------------------------+
+
+. 
+. esttab m1 m2 m3 m4, b(3) se(3) star(+ 0.10 * 0.05 ** 0.01) ///
+>     keep(ln_dist cntg lang clny ln_y ln_e ln_rem_exp ln_rem_imp) ///
+>     mtitles("OLS" "Remoteness" "OLS FE" "PPML FE") stats(N, fmt(%9.0fc))
+
+------------------------------------------------------------------------
+                      (1)            (2)            (3)            (4)  
+                      OLS     Remoteness         OLS FE        PPML FE  
+------------------------------------------------------------------------
+ln_dist            -1.002**       -1.185**       -1.216**       -0.841**
+                  (0.027)        (0.031)        (0.038)        (0.032)  
+
+cntg                0.574**        0.247          0.223          0.437**
+                  (0.185)        (0.177)        (0.203)        (0.083)  
+
+lang                0.802**        0.739**        0.661**        0.247**
+                  (0.082)        (0.078)        (0.082)        (0.077)  
+
+clny                0.735**        0.842**        0.670**       -0.222+ 
+                  (0.144)        (0.150)        (0.149)        (0.116)  
+
+ln_y                1.190**        1.164**                              
+                  (0.009)        (0.009)                                
+
+ln_e                0.908**        0.903**                              
+                  (0.010)        (0.010)                                
+
+ln_rem_exp                         0.972**                              
+                                 (0.068)                                
+
+ln_rem_imp                         0.274**                              
+                                 (0.060)                                
+------------------------------------------------------------------------
+N                  25,689         25,689         25,689         28,152  
+------------------------------------------------------------------------
+Standard errors in parentheses
++ p<0.10, * p<0.05, ** p<0.01
+
+. esttab m1 m2 m3 m4 using "output/stata_ex1_traditional_gravity.csv", replace ///
+>     b(3) se(3) star(+ 0.10 * 0.05 ** 0.01) ///
+>     keep(ln_dist cntg lang clny ln_y ln_e ln_rem_exp ln_rem_imp) ///
+>     mtitles("OLS" "Remoteness" "OLS FE" "PPML FE") stats(N, fmt(%9.0f))
+(output written to output/stata_ex1_traditional_gravity.csv)
+
+. 
+. *==============================================================================
+. * EXERCISE 2: EFFECTS OF REGIONAL TRADE AGREEMENTS
+. *==============================================================================
+. use "output/gravity_prepared.dta", clear
+(Yotov et al. (2016) Chapter 1 gravity panel, 1986-2006)
+
+. 
+. * Pair fixed effect: all domestic pairs share one category (0), so the pair FE
+. * also absorbs the average international border effect. pair_id starts at 1.
+. gen pair_fe = cond(domestic == 1, 0, pair_id)
+
+. 
+. * Home-sales fixed effect for model (3): one category per country's domestic
+. * sales, one shared category (0) for all international flows
+. egen home_id = group(exporter) if domestic == 1
+(28,152 missing values generated)
+
+. replace home_id = 0 if domestic == 0
+(28,152 real changes made)
+
+. 
+. * International-border-by-year dummies for model (7); 2006 is the reference
+. forvalues yy = 1986(4)2002 {
+  2.     gen byte brdr_`yy' = (domestic == 0 & year == `yy')
+  3. }
+
+. 
+. * Pairs that never trade in any year carry no information under pair FE
+. bysort pair_id: egen pair_total = total(trade)
+
+. 
+. eststo clear
+
+. 
+. * (1) OLS, international trade only
+. eststo r1: reghdfe ln_trade ln_dist cntg lang clny rta ///
+>     if domestic == 0 & trade > 0, absorb(exp_year imp_year) vce(cluster pair_id)
+(MWFE estimator converged in 6 iterations)
+
+HDFE Linear regression                            Number of obs   =     25,689
+Absorbing 2 HDFE groups                           F(   5,   2338) =     296.76
+Statistics robust to heteroskedasticity           Prob > F        =     0.0000
+                                                  R-squared       =     0.8432
+                                                  Adj R-squared   =     0.8380
+                                                  Within R-sq.    =     0.2916
+Number of clusters (pair_id) =      2,339         Root MSE        =     1.4273
+
+                            (Std. Err. adjusted for 2,339 clusters in pair_id)
+------------------------------------------------------------------------------
+             |               Robust
+    ln_trade |      Coef.   Std. Err.      t    P>|t|     [95% Conf. Interval]
+-------------+----------------------------------------------------------------
+     ln_dist |  -1.215906   .0389919   -31.18   0.000    -1.292369   -1.139444
+        cntg |   .2230017   .2028701     1.10   0.272    -.1748223    .6208257
+        lang |   .6607154   .0821182     8.05   0.000     .4996834    .8217474
+        clny |   .6704643   .1494079     4.49   0.000     .3774785    .9634501
+         rta |  -.0043896   .0539841    -0.08   0.935    -.1102512     .101472
+       _cons |   13.08577   .3454726    37.88   0.000      12.4083    13.76323
+------------------------------------------------------------------------------
+
+Absorbed degrees of freedom:
+-----------------------------------------------------+
+ Absorbed FE | Categories  - Redundant  = Num. Coefs |
+-------------+---------------------------------------|
+    exp_year |       414           0         414     |
+    imp_year |       414           6         408     |
+-----------------------------------------------------+
+
+. 
+. * (2) PPML, international trade only
+. eststo r2: ppmlhdfe trade ln_dist cntg lang clny rta ///
+>     if domestic == 0, absorb(exp_year imp_year) vce(cluster pair_id)
+warning: dependent variable takes very low values after standardizing (1.7344e-09)
+Iteration 1:   deviance = 1.4683e+07  eps = .         iters = 5    tol = 1.0e-04  
+> min(eta) =  -5.00  P   
+Iteration 2:   deviance = 6.9231e+06  eps = 1.12e+00  iters = 4    tol = 1.0e-04  
+> min(eta) =  -6.75      
+Iteration 3:   deviance = 4.8416e+06  eps = 4.30e-01  iters = 4    tol = 1.0e-04  
+> min(eta) =  -8.63      
+Iteration 4:   deviance = 4.3349e+06  eps = 1.17e-01  iters = 4    tol = 1.0e-04  
+> min(eta) = -10.17      
+Iteration 5:   deviance = 4.2414e+06  eps = 2.20e-02  iters = 3    tol = 1.0e-04  
+> min(eta) = -11.34      
+Iteration 6:   deviance = 4.2297e+06  eps = 2.75e-03  iters = 3    tol = 1.0e-04  
+> min(eta) = -12.42      
+Iteration 7:   deviance = 4.2288e+06  eps = 2.16e-04  iters = 2    tol = 1.0e-04  
+> min(eta) = -13.06      
+Iteration 8:   deviance = 4.2288e+06  eps = 1.03e-05  iters = 2    tol = 1.0e-04  
+> min(eta) = -13.39      
+Iteration 9:   deviance = 4.2288e+06  eps = 1.70e-07  iters = 2    tol = 1.0e-05  
+> min(eta) = -13.44   S  
+Iteration 10:  deviance = 4.2288e+06  eps = 2.07e-10  iters = 2    tol = 1.0e-06  
+> min(eta) = -13.44   S  
+Iteration 11:  deviance = 4.2288e+06  eps = 8.37e-16  iters = 2    tol = 1.0e-08  
+> min(eta) = -13.44   S  
+Iteration 12:  deviance = 4.2288e+06  eps = 1.40e-16  iters = 1    tol = 1.0e-09  
+> min(eta) = -13.44   S O
+----------------------------------------------------------------------------------
+> --------------------------
+(legend: p: exact partial-out   s: exact solver   h: step-halving   o: epsilon bel
+> ow tolerance)
+Converged in 12 iterations and 34 HDFE sub-iterations (tol = 1.0e-08)
+
+HDFE PPML regression                              No. of obs      =     28,152
+Absorbing 2 HDFE groups                           Residual df     =      2,345
+Statistics robust to heteroskedasticity           Wald chi2(5)    =    1864.93
+Deviance             =  4228782.961               Prob > chi2     =     0.0000
+Log pseudolikelihood = -2176314.164               Pseudo R2       =     0.9637
+
+Number of clusters (pair_id)=      2,346
+                            (Std. Err. adjusted for 2,346 clusters in pair_id)
+------------------------------------------------------------------------------
+             |               Robust
+       trade |      Coef.   Std. Err.      z    P>|z|     [95% Conf. Interval]
+-------------+----------------------------------------------------------------
+     ln_dist |  -.8215699   .0309805   -26.52   0.000    -.8822906   -.7608492
+        cntg |   .4155277   .0827931     5.02   0.000     .2532562    .5777993
+        lang |   .2498666   .0766666     3.26   0.001     .0996027    .4001305
+        clny |  -.2054378   .1143121    -1.80   0.072    -.4294853    .0186097
+         rta |   .1907176   .0657968     2.90   0.004     .0617583    .3196768
+       _cons |   15.52932   .2626755    59.12   0.000     15.01448    16.04415
+------------------------------------------------------------------------------
+
+Absorbed degrees of freedom:
+-----------------------------------------------------+
+ Absorbed FE | Categories  - Redundant  = Num. Coefs |
+-------------+---------------------------------------|
+    exp_year |       414           0         414     |
+    imp_year |       414           6         408     |
+-----------------------------------------------------+
+
+. 
+. * (3) PPML with domestic trade flows
+. eststo r3: ppmlhdfe trade ln_dist cntg lang clny rta, ///
+>     absorb(exp_year imp_year home_id) vce(cluster pair_id)
+warning: dependent variable takes very low values after standardizing (1.4555e-10)
+Iteration 1:   deviance = 4.8822e+07  eps = .         iters = 15   tol = 1.0e-04  
+> min(eta) =  -5.46  P   
+Iteration 2:   deviance = 1.7184e+07  eps = 1.84e+00  iters = 18   tol = 1.0e-04  
+> min(eta) =  -7.29      
+Iteration 3:   deviance = 8.7393e+06  eps = 9.66e-01  iters = 16   tol = 1.0e-04  
+> min(eta) =  -9.17      
+Iteration 4:   deviance = 6.2722e+06  eps = 3.93e-01  iters = 16   tol = 1.0e-04  
+> min(eta) = -11.22      
+Iteration 5:   deviance = 5.6675e+06  eps = 1.07e-01  iters = 17   tol = 1.0e-04  
+> min(eta) = -13.12      
+Iteration 6:   deviance = 5.5584e+06  eps = 1.96e-02  iters = 17   tol = 1.0e-04  
+> min(eta) = -14.81      
+Iteration 7:   deviance = 5.5451e+06  eps = 2.40e-03  iters = 12   tol = 1.0e-04  
+> min(eta) = -16.08      
+Iteration 8:   deviance = 5.5442e+06  eps = 1.67e-04  iters = 9    tol = 1.0e-04  
+> min(eta) = -16.45      
+Iteration 9:   deviance = 5.5442e+06  eps = 4.49e-06  iters = 4    tol = 1.0e-04  
+> min(eta) = -16.50      
+Iteration 10:  deviance = 5.5442e+06  eps = 1.25e-06  iters = 10   tol = 1.0e-05  
+> min(eta) = -16.53   S  
+Iteration 11:  deviance = 5.5442e+06  eps = 2.07e-08  iters = 23   tol = 1.0e-07  
+> min(eta) = -16.53   S  
+Iteration 12:  deviance = 5.5442e+06  eps = 1.79e-12  iters = 20   tol = 1.0e-08  
+> min(eta) = -16.53   S  
+Iteration 13:  deviance = 5.5442e+06  eps = 1.27e-15  iters = 10   tol = 1.0e-09  
+> min(eta) = -16.53   S O
+----------------------------------------------------------------------------------
+> --------------------------
+(legend: p: exact partial-out   s: exact solver   h: step-halving   o: epsilon bel
+> ow tolerance)
+Converged in 13 iterations and 187 HDFE sub-iterations (tol = 1.0e-08)
+
+HDFE PPML regression                              No. of obs      =     28,566
+Absorbing 3 HDFE groups                           Residual df     =      2,414
+Statistics robust to heteroskedasticity           Wald chi2(5)    =    1879.81
+Deviance             =  5544180.827               Prob > chi2     =     0.0000
+Log pseudolikelihood =  -2836489.58               Pseudo R2       =     0.9932
+
+Number of clusters (pair_id)=      2,415
+                            (Std. Err. adjusted for 2,415 clusters in pair_id)
+------------------------------------------------------------------------------
+             |               Robust
+       trade |      Coef.   Std. Err.      z    P>|z|     [95% Conf. Interval]
+-------------+----------------------------------------------------------------
+     ln_dist |  -.8003039   .0302634   -26.44   0.000    -.8596191   -.7409888
+        cntg |   .3931603   .0788641     4.99   0.000     .2385896     .547731
+        lang |   .2436939   .0770808     3.16   0.002     .0926183    .3947695
+        clny |  -.1821578   .1134192    -1.61   0.108    -.4044553    .0401397
+         rta |   .4085219   .0688266     5.94   0.000     .2736242    .5434196
+       _cons |   17.82746   .2063592    86.39   0.000       17.423    18.23191
+------------------------------------------------------------------------------
+
+Absorbed degrees of freedom:
+-----------------------------------------------------+
+ Absorbed FE | Categories  - Redundant  = Num. Coefs |
+-------------+---------------------------------------|
+    exp_year |       414           0         414     |
+    imp_year |       414           6         408     |
+     home_id |        70           1          69    ?|
+-----------------------------------------------------+
+? = number of redundant parameters may be higher
+
+. 
+. * (4) PPML with pair fixed effects: the three sets of fixed effects
+. eststo r4: ppmlhdfe trade rta if pair_total > 0, ///
+>     absorb(exp_year imp_year pair_fe) vce(cluster pair_id)
+warning: dependent variable takes very low values after standardizing (1.4533e-10)
+Iteration 1:   deviance = 3.6488e+07  eps = .         iters = 20   tol = 1.0e-04  
+> min(eta) =  -5.14  P   
+Iteration 2:   deviance = 1.1058e+07  eps = 2.30e+00  iters = 21   tol = 1.0e-04  
+> min(eta) =  -6.64      
+Iteration 3:   deviance = 5.1347e+06  eps = 1.15e+00  iters = 18   tol = 1.0e-04  
+> min(eta) =  -8.46      
+Iteration 4:   deviance = 3.3526e+06  eps = 5.32e-01  iters = 13   tol = 1.0e-04  
+> min(eta) = -10.30      
+Iteration 5:   deviance = 2.8260e+06  eps = 1.86e-01  iters = 11   tol = 1.0e-04  
+> min(eta) = -11.87      
+Iteration 6:   deviance = 2.6801e+06  eps = 5.44e-02  iters = 11   tol = 1.0e-04  
+> min(eta) = -12.90      
+Iteration 7:   deviance = 2.6427e+06  eps = 1.42e-02  iters = 10   tol = 1.0e-04  
+> min(eta) = -13.83      
+Iteration 8:   deviance = 2.6334e+06  eps = 3.51e-03  iters = 7    tol = 1.0e-04  
+> min(eta) = -14.89      
+Iteration 9:   deviance = 2.6312e+06  eps = 8.56e-04  iters = 5    tol = 1.0e-04  
+> min(eta) = -15.89      
+Iteration 10:  deviance = 2.6306e+06  eps = 2.06e-04  iters = 3    tol = 1.0e-04  
+> min(eta) = -16.87      
+Iteration 11:  deviance = 2.6305e+06  eps = 4.81e-05  iters = 2    tol = 1.0e-04  
+> min(eta) = -17.83      
+Iteration 12:  deviance = 2.6305e+06  eps = 1.08e-05  iters = 4    tol = 1.0e-05  
+> min(eta) = -18.73      
+Iteration 13:  deviance = 2.6305e+06  eps = 2.35e-06  iters = 2    tol = 1.0e-05  
+> min(eta) = -19.48   S  
+Iteration 14:  deviance = 2.6305e+06  eps = 5.09e-07  iters = 5    tol = 1.0e-06  
+> min(eta) = -19.95   S  
+Iteration 15:  deviance = 2.6305e+06  eps = 1.10e-07  iters = 5    tol = 1.0e-07  
+> min(eta) = -20.84   S  
+Iteration 16:  deviance = 2.6305e+06  eps = 2.46e-08  iters = 3    tol = 1.0e-07  
+> min(eta) = -21.55   S  
+Iteration 17:  deviance = 2.6305e+06  eps = 5.30e-09  iters = 5    tol = 1.0e-08  
+> min(eta) = -21.98   S  
+Iteration 18:  deviance = 2.6305e+06  eps = 8.58e-10  iters = 3    tol = 1.0e-09  
+> min(eta) = -22.58   S O
+----------------------------------------------------------------------------------
+> --------------------------
+(legend: p: exact partial-out   s: exact solver   h: step-halving   o: epsilon bel
+> ow tolerance)
+Converged in 18 iterations and 148 HDFE sub-iterations (tol = 1.0e-08)
+
+HDFE PPML regression                              No. of obs      =     28,482
+Absorbing 3 HDFE groups                           Residual df     =      2,407
+Statistics robust to heteroskedasticity           Wald chi2(1)    =      29.70
+Deviance             =  2630486.722               Prob > chi2     =     0.0000
+Log pseudolikelihood = -1379642.527               Pseudo R2       =     0.9967
+
+Number of clusters (pair_id)=      2,408
+                            (Std. Err. adjusted for 2,408 clusters in pair_id)
+------------------------------------------------------------------------------
+             |               Robust
+       trade |      Coef.   Std. Err.      z    P>|z|     [95% Conf. Interval]
+-------------+----------------------------------------------------------------
+         rta |   .5571853   .1022353     5.45   0.000     .3568078    .7575629
+       _cons |   12.51866    .004363  2869.25   0.000     12.51011    12.52721
+------------------------------------------------------------------------------
+
+Absorbed degrees of freedom:
+-----------------------------------------------------+
+ Absorbed FE | Categories  - Redundant  = Num. Coefs |
+-------------+---------------------------------------|
+    exp_year |       414           0         414     |
+    imp_year |       414           6         408     |
+     pair_fe |      2340           1        2339    ?|
+-----------------------------------------------------+
+? = number of redundant parameters may be higher
+
+. 
+. * (5) Reverse causality test: 4-year lead of RTA
+. eststo r5: ppmlhdfe trade rta rta_lead4 if pair_total > 0, ///
+>     absorb(exp_year imp_year pair_fe) vce(cluster pair_id)
+warning: dependent variable takes very low values after standardizing (1.4533e-10)
+Iteration 1:   deviance = 3.6487e+07  eps = .         iters = 20   tol = 1.0e-04  
+> min(eta) =  -5.14  P   
+Iteration 2:   deviance = 1.1058e+07  eps = 2.30e+00  iters = 21   tol = 1.0e-04  
+> min(eta) =  -6.64      
+Iteration 3:   deviance = 5.1344e+06  eps = 1.15e+00  iters = 18   tol = 1.0e-04  
+> min(eta) =  -8.45      
+Iteration 4:   deviance = 3.3515e+06  eps = 5.32e-01  iters = 13   tol = 1.0e-04  
+> min(eta) = -10.33      
+Iteration 5:   deviance = 2.8245e+06  eps = 1.87e-01  iters = 11   tol = 1.0e-04  
+> min(eta) = -11.91      
+Iteration 6:   deviance = 2.6786e+06  eps = 5.45e-02  iters = 11   tol = 1.0e-04  
+> min(eta) = -12.86      
+Iteration 7:   deviance = 2.6412e+06  eps = 1.42e-02  iters = 10   tol = 1.0e-04  
+> min(eta) = -13.78      
+Iteration 8:   deviance = 2.6319e+06  eps = 3.51e-03  iters = 7    tol = 1.0e-04  
+> min(eta) = -14.85      
+Iteration 9:   deviance = 2.6297e+06  eps = 8.57e-04  iters = 5    tol = 1.0e-04  
+> min(eta) = -15.84      
+Iteration 10:  deviance = 2.6291e+06  eps = 2.06e-04  iters = 3    tol = 1.0e-04  
+> min(eta) = -16.83      
+Iteration 11:  deviance = 2.6290e+06  eps = 4.81e-05  iters = 2    tol = 1.0e-04  
+> min(eta) = -17.79      
+Iteration 12:  deviance = 2.6290e+06  eps = 1.08e-05  iters = 4    tol = 1.0e-05  
+> min(eta) = -18.69      
+Iteration 13:  deviance = 2.6290e+06  eps = 2.35e-06  iters = 2    tol = 1.0e-05  
+> min(eta) = -19.44   S  
+Iteration 14:  deviance = 2.6290e+06  eps = 5.10e-07  iters = 5    tol = 1.0e-06  
+> min(eta) = -20.01   S  
+Iteration 15:  deviance = 2.6290e+06  eps = 1.10e-07  iters = 5    tol = 1.0e-07  
+> min(eta) = -20.90   S  
+Iteration 16:  deviance = 2.6290e+06  eps = 2.47e-08  iters = 3    tol = 1.0e-07  
+> min(eta) = -21.61   S  
+Iteration 17:  deviance = 2.6290e+06  eps = 5.30e-09  iters = 5    tol = 1.0e-08  
+> min(eta) = -22.02   S  
+Iteration 18:  deviance = 2.6290e+06  eps = 8.59e-10  iters = 3    tol = 1.0e-09  
+> min(eta) = -22.57   S O
+----------------------------------------------------------------------------------
+> --------------------------
+(legend: p: exact partial-out   s: exact solver   h: step-halving   o: epsilon bel
+> ow tolerance)
+Converged in 18 iterations and 148 HDFE sub-iterations (tol = 1.0e-08)
+
+HDFE PPML regression                              No. of obs      =     28,482
+Absorbing 3 HDFE groups                           Residual df     =      2,407
+Statistics robust to heteroskedasticity           Wald chi2(2)    =      36.82
+Deviance             =   2628967.95               Prob > chi2     =     0.0000
+Log pseudolikelihood = -1378883.141               Pseudo R2       =     0.9967
+
+Number of clusters (pair_id)=      2,408
+                            (Std. Err. adjusted for 2,408 clusters in pair_id)
+------------------------------------------------------------------------------
+             |               Robust
+       trade |      Coef.   Std. Err.      z    P>|z|     [95% Conf. Interval]
+-------------+----------------------------------------------------------------
+         rta |   .5200482    .085883     6.06   0.000     .3517206    .6883759
+   rta_lead4 |   .0774423   .0921348     0.84   0.401    -.1031386    .2580232
+       _cons |   12.51808   .0048959  2556.84   0.000     12.50848    12.52767
+------------------------------------------------------------------------------
+
+Absorbed degrees of freedom:
+-----------------------------------------------------+
+ Absorbed FE | Categories  - Redundant  = Num. Coefs |
+-------------+---------------------------------------|
+    exp_year |       414           0         414     |
+    imp_year |       414           6         408     |
+     pair_fe |      2340           1        2339    ?|
+-----------------------------------------------------+
+? = number of redundant parameters may be higher
+
+. 
+. * (6) Phasing-in effects: 4-, 8- and 12-year lags
+. eststo r6: ppmlhdfe trade rta rta_lag4 rta_lag8 rta_lag12 if pair_total > 0, ///
+>     absorb(exp_year imp_year pair_fe) vce(cluster pair_id)
+warning: dependent variable takes very low values after standardizing (1.4533e-10)
+Iteration 1:   deviance = 3.6468e+07  eps = .         iters = 20   tol = 1.0e-04  
+> min(eta) =  -5.14  P   
+Iteration 2:   deviance = 1.0967e+07  eps = 2.33e+00  iters = 21   tol = 1.0e-04  
+> min(eta) =  -6.73      
+Iteration 3:   deviance = 4.9919e+06  eps = 1.20e+00  iters = 18   tol = 1.0e-04  
+> min(eta) =  -8.68      
+Iteration 4:   deviance = 3.1910e+06  eps = 5.64e-01  iters = 13   tol = 1.0e-04  
+> min(eta) = -10.50      
+Iteration 5:   deviance = 2.6601e+06  eps = 2.00e-01  iters = 11   tol = 1.0e-04  
+> min(eta) = -12.11      
+Iteration 6:   deviance = 2.5132e+06  eps = 5.84e-02  iters = 10   tol = 1.0e-04  
+> min(eta) = -13.25      
+Iteration 7:   deviance = 2.4755e+06  eps = 1.52e-02  iters = 10   tol = 1.0e-04  
+> min(eta) = -14.16      
+Iteration 8:   deviance = 2.4662e+06  eps = 3.77e-03  iters = 7    tol = 1.0e-04  
+> min(eta) = -15.06      
+Iteration 9:   deviance = 2.4640e+06  eps = 9.20e-04  iters = 5    tol = 1.0e-04  
+> min(eta) = -16.06      
+Iteration 10:  deviance = 2.4634e+06  eps = 2.21e-04  iters = 3    tol = 1.0e-04  
+> min(eta) = -17.05      
+Iteration 11:  deviance = 2.4633e+06  eps = 5.17e-05  iters = 2    tol = 1.0e-04  
+> min(eta) = -18.01      
+Iteration 12:  deviance = 2.4633e+06  eps = 1.16e-05  iters = 5    tol = 1.0e-05  
+> min(eta) = -18.91      
+Iteration 13:  deviance = 2.4633e+06  eps = 2.53e-06  iters = 2    tol = 1.0e-05  
+> min(eta) = -19.66   S  
+Iteration 14:  deviance = 2.4633e+06  eps = 5.48e-07  iters = 3    tol = 1.0e-06  
+> min(eta) = -20.14   S  
+Iteration 15:  deviance = 2.4633e+06  eps = 1.19e-07  iters = 7    tol = 1.0e-07  
+> min(eta) = -20.98   S  
+Iteration 16:  deviance = 2.4633e+06  eps = 2.65e-08  iters = 3    tol = 1.0e-07  
+> min(eta) = -21.70   S  
+Iteration 17:  deviance = 2.4633e+06  eps = 5.69e-09  iters = 4    tol = 1.0e-08  
+> min(eta) = -22.13   S  
+Iteration 18:  deviance = 2.4633e+06  eps = 9.21e-10  iters = 4    tol = 1.0e-09  
+> min(eta) = -22.62   S O
+----------------------------------------------------------------------------------
+> --------------------------
+(legend: p: exact partial-out   s: exact solver   h: step-halving   o: epsilon bel
+> ow tolerance)
+Converged in 18 iterations and 148 HDFE sub-iterations (tol = 1.0e-08)
+
+HDFE PPML regression                              No. of obs      =     28,482
+Absorbing 3 HDFE groups                           Residual df     =      2,407
+Statistics robust to heteroskedasticity           Wald chi2(4)    =     224.36
+Deviance             =  2463253.022               Prob > chi2     =     0.0000
+Log pseudolikelihood = -1296025.677               Pseudo R2       =     0.9969
+
+Number of clusters (pair_id)=      2,408
+                            (Std. Err. adjusted for 2,408 clusters in pair_id)
+------------------------------------------------------------------------------
+             |               Robust
+       trade |      Coef.   Std. Err.      z    P>|z|     [95% Conf. Interval]
+-------------+----------------------------------------------------------------
+         rta |   .2914449   .0891814     3.27   0.001     .1166526    .4662372
+    rta_lag4 |   .4135495   .0672461     6.15   0.000     .2817495    .5453494
+    rta_lag8 |   .1687308    .043135     3.91   0.000     .0841878    .2532739
+   rta_lag12 |   .1188937   .0300601     3.96   0.000     .0599769    .1778105
+       _cons |   12.50924   .0037024  3378.71   0.000     12.50199     12.5165
+------------------------------------------------------------------------------
+
+Absorbed degrees of freedom:
+-----------------------------------------------------+
+ Absorbed FE | Categories  - Redundant  = Num. Coefs |
+-------------+---------------------------------------|
+    exp_year |       414           0         414     |
+    imp_year |       414           6         408     |
+     pair_fe |      2340           1        2339    ?|
+-----------------------------------------------------+
+? = number of redundant parameters may be higher
+
+. lincom rta + rta_lag4 + rta_lag8 + rta_lag12
+
+ ( 1)  rta + rta_lag4 + rta_lag8 + rta_lag12 = 0
+
+------------------------------------------------------------------------------
+       trade |      Coef.   Std. Err.      z    P>|z|     [95% Conf. Interval]
+-------------+----------------------------------------------------------------
+         (1) |   .9926189   .0942526    10.53   0.000     .8078871    1.177351
+------------------------------------------------------------------------------
+
+. display "Total RTA effect (6): " %6.3f r(estimate) " (s.e. " %5.3f r(se) ///
+>     "), trade change = " %5.1f 100*(exp(r(estimate)) - 1) "%"
+Total RTA effect (6):  0.993 (s.e. 0.094), trade change = 169.8%
+
+. 
+. * (7) Globalisation: international-border-by-year dummies
+. eststo r7: ppmlhdfe trade rta rta_lag4 rta_lag8 rta_lag12 ///
+>     brdr_1986 brdr_1990 brdr_1994 brdr_1998 brdr_2002 if pair_total > 0, ///
+>     absorb(exp_year imp_year pair_fe) vce(cluster pair_id)
+warning: dependent variable takes very low values after standardizing (1.4533e-10)
+Iteration 1:   deviance = 3.6409e+07  eps = .         iters = 20   tol = 1.0e-04  
+> min(eta) =  -5.13  P   
+Iteration 2:   deviance = 1.0665e+07  eps = 2.41e+00  iters = 21   tol = 1.0e-04  
+> min(eta) =  -6.72      
+Iteration 3:   deviance = 4.5517e+06  eps = 1.34e+00  iters = 18   tol = 1.0e-04  
+> min(eta) =  -8.66      
+Iteration 4:   deviance = 2.6883e+06  eps = 6.93e-01  iters = 14   tol = 1.0e-04  
+> min(eta) = -10.70      
+Iteration 5:   deviance = 2.1355e+06  eps = 2.59e-01  iters = 11   tol = 1.0e-04  
+> min(eta) = -12.50      
+Iteration 6:   deviance = 1.9834e+06  eps = 7.67e-02  iters = 10   tol = 1.0e-04  
+> min(eta) = -13.70      
+Iteration 7:   deviance = 1.9446e+06  eps = 1.99e-02  iters = 10   tol = 1.0e-04  
+> min(eta) = -14.62      
+Iteration 8:   deviance = 1.9351e+06  eps = 4.93e-03  iters = 7    tol = 1.0e-04  
+> min(eta) = -15.53      
+Iteration 9:   deviance = 1.9328e+06  eps = 1.20e-03  iters = 5    tol = 1.0e-04  
+> min(eta) = -16.52      
+Iteration 10:  deviance = 1.9322e+06  eps = 2.89e-04  iters = 3    tol = 1.0e-04  
+> min(eta) = -17.49      
+Iteration 11:  deviance = 1.9321e+06  eps = 6.79e-05  iters = 2    tol = 1.0e-04  
+> min(eta) = -18.40      
+Iteration 12:  deviance = 1.9321e+06  eps = 1.53e-05  iters = 5    tol = 1.0e-05  
+> min(eta) = -19.18      
+Iteration 13:  deviance = 1.9320e+06  eps = 3.33e-06  iters = 2    tol = 1.0e-05  
+> min(eta) = -19.71   S  
+Iteration 14:  deviance = 1.9320e+06  eps = 7.23e-07  iters = 3    tol = 1.0e-06  
+> min(eta) = -20.14   S  
+Iteration 15:  deviance = 1.9320e+06  eps = 1.57e-07  iters = 7    tol = 1.0e-07  
+> min(eta) = -21.01   S  
+Iteration 16:  deviance = 1.9320e+06  eps = 3.49e-08  iters = 3    tol = 1.0e-07  
+> min(eta) = -21.76   S  
+Iteration 17:  deviance = 1.9320e+06  eps = 7.53e-09  iters = 6    tol = 1.0e-08  
+> min(eta) = -22.57   S  
+Iteration 18:  deviance = 1.9320e+06  eps = 1.24e-09  iters = 4    tol = 1.0e-09  
+> min(eta) = -23.15   S O
+----------------------------------------------------------------------------------
+> --------------------------
+(legend: p: exact partial-out   s: exact solver   h: step-halving   o: epsilon bel
+> ow tolerance)
+Converged in 18 iterations and 151 HDFE sub-iterations (tol = 1.0e-08)
+
+HDFE PPML regression                              No. of obs      =     28,482
+Absorbing 3 HDFE groups                           Residual df     =      2,407
+Statistics robust to heteroskedasticity           Wald chi2(9)    =     380.65
+Deviance             =  1932044.868               Prob > chi2     =     0.0000
+Log pseudolikelihood =   -1030421.6               Pseudo R2       =     0.9975
+
+Number of clusters (pair_id)=      2,408
+                            (Std. Err. adjusted for 2,408 clusters in pair_id)
+------------------------------------------------------------------------------
+             |               Robust
+       trade |      Coef.   Std. Err.      z    P>|z|     [95% Conf. Interval]
+-------------+----------------------------------------------------------------
+         rta |   .1156802   .0867069     1.33   0.182    -.0542623    .2856227
+    rta_lag4 |    .287716   .0616545     4.67   0.000     .1668754    .4085567
+    rta_lag8 |   .0692669   .0481612     1.44   0.150    -.0251273     .163661
+   rta_lag12 |   .0023554   .0291112     0.08   0.936    -.0547016    .0594123
+   brdr_1986 |  -.7056099   .0477919   -14.76   0.000    -.7992803   -.6119395
+   brdr_1990 |  -.4802583   .0429454   -11.18   0.000    -.5644298   -.3960867
+   brdr_1994 |  -.3665091   .0334558   -10.96   0.000    -.4320813    -.300937
+   brdr_1998 |   -.158065   .0232618    -6.80   0.000    -.2036574   -.1124726
+   brdr_2002 |  -.1408931   .0168829    -8.35   0.000     -.173983   -.1078033
+       _cons |    12.5754   .0063757  1972.38   0.000      12.5629    12.58789
+------------------------------------------------------------------------------
+
+Absorbed degrees of freedom:
+-----------------------------------------------------+
+ Absorbed FE | Categories  - Redundant  = Num. Coefs |
+-------------+---------------------------------------|
+    exp_year |       414           0         414     |
+    imp_year |       414           6         408     |
+     pair_fe |      2340           1        2339    ?|
+-----------------------------------------------------+
+? = number of redundant parameters may be higher
+
+. lincom rta + rta_lag4 + rta_lag8 + rta_lag12
+
+ ( 1)  rta + rta_lag4 + rta_lag8 + rta_lag12 = 0
+
+------------------------------------------------------------------------------
+       trade |      Coef.   Std. Err.      z    P>|z|     [95% Conf. Interval]
+-------------+----------------------------------------------------------------
+         (1) |   .4750185   .1094833     4.34   0.000     .2604352    .6896018
+------------------------------------------------------------------------------
+
+. display "Total RTA effect (7): " %6.3f r(estimate) " (s.e. " %5.3f r(se) ///
+>     "), trade change = " %5.1f 100*(exp(r(estimate)) - 1) "%"
+Total RTA effect (7):  0.475 (s.e. 0.109), trade change =  60.8%
+
+. 
+. esttab r1 r2 r3 r4 r5 r6 r7, b(3) se(3) star(+ 0.10 * 0.05 ** 0.01) ///
+>     drop(_cons, relax) ///
+>     mtitles("OLS" "PPML" "INTRA" "ENDG" "LEAD" "PHSNG" "GLBZN") stats(N, fmt(%9.
+> 0fc))
+
+----------------------------------------------------------------------------------
+> -----------------------------------
+                      (1)            (2)            (3)            (4)            
+> (5)            (6)            (7)  
+                      OLS           PPML          INTRA           ENDG           L
+> EAD          PHSNG          GLBZN  
+----------------------------------------------------------------------------------
+> -----------------------------------
+ln_dist            -1.216**       -0.822**       -0.800**                         
+>                                    
+                  (0.039)        (0.031)        (0.030)                           
+>                                    
+
+cntg                0.223          0.416**        0.393**                         
+>                                    
+                  (0.203)        (0.083)        (0.079)                           
+>                                    
+
+lang                0.661**        0.250**        0.244**                         
+>                                    
+                  (0.082)        (0.077)        (0.077)                           
+>                                    
+
+clny                0.670**       -0.205+        -0.182                           
+>                                    
+                  (0.149)        (0.114)        (0.113)                           
+>                                    
+
+rta                -0.004          0.191**        0.409**        0.557**        0.
+> 520**        0.291**        0.116  
+                  (0.054)        (0.066)        (0.069)        (0.102)        (0.0
+> 86)        (0.089)        (0.087)  
+
+rta_lead4                                                                       0.
+> 077                                
+                                                                              (0.0
+> 92)                                
+
+rta_lag4                                                                          
+>              0.414**        0.288**
+                                                                                  
+>            (0.067)        (0.062)  
+
+rta_lag8                                                                          
+>              0.169**        0.069  
+                                                                                  
+>            (0.043)        (0.048)  
+
+rta_lag12                                                                         
+>              0.119**        0.002  
+                                                                                  
+>            (0.030)        (0.029)  
+
+brdr_1986                                                                         
+>                            -0.706**
+                                                                                  
+>                           (0.048)  
+
+brdr_1990                                                                         
+>                            -0.480**
+                                                                                  
+>                           (0.043)  
+
+brdr_1994                                                                         
+>                            -0.367**
+                                                                                  
+>                           (0.033)  
+
+brdr_1998                                                                         
+>                            -0.158**
+                                                                                  
+>                           (0.023)  
+
+brdr_2002                                                                         
+>                            -0.141**
+                                                                                  
+>                           (0.017)  
+----------------------------------------------------------------------------------
+> -----------------------------------
+N                  25,689         28,152         28,566         28,482         28,
+> 482         28,482         28,482  
+----------------------------------------------------------------------------------
+> -----------------------------------
+Standard errors in parentheses
++ p<0.10, * p<0.05, ** p<0.01
+
+. esttab r1 r2 r3 r4 r5 r6 r7 using "output/stata_ex2_rta_effects.csv", replace //
+> /
+>     b(3) se(3) star(+ 0.10 * 0.05 ** 0.01) drop(_cons, relax) ///
+>     mtitles("OLS" "PPML" "INTRA" "ENDG" "LEAD" "PHSNG" "GLBZN") stats(N, fmt(%9.
+> 0f))
+(output written to output/stata_ex2_rta_effects.csv)
+
+. 
+. log close
+      name:  <unnamed>
+       log:  output/gravity_replication_stata.log
+  log type:  text
+ closed on:   1 Dec 2026, 18:35:08
+----------------------------------------------------------------------------------

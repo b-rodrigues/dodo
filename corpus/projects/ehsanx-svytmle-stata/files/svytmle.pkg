@@ -1,0 +1,30 @@
+v 3
+d svytmle: survey-weighted cross-fitted TMLE with design-based variance
+d
+d Estimates the population average treatment effect (risk difference) of a
+d binary treatment on a binary outcome from complex survey data with a
+d targeted maximum likelihood estimator (or the cross-fitted AIPW / DML
+d estimator) whose nuisance models are cross-fitted at the first-stage
+d sampling unit (PSU) level, and a design-based (Taylor linearization)
+d variance with design degrees of freedom. Reads the design from svyset;
+d supports subpopulations, NHANES-style nested PSUs, risk and odds ratios,
+d fold-balance diagnostics. Stata implementation of the R package svytmle
+d (Karim 2026, arXiv:2606.30918), certified against it.
+d
+d KW: survey
+d KW: causal inference
+d KW: TMLE
+d KW: AIPW
+d KW: cross-fitting
+d KW: NHANES
+d
+d Requires: Stata version 15 (tested on Stata 15.1)
+d
+d Distribution-Date: 20261016
+d Author: M. Ehsan Karim, University of British Columbia
+d Support: email ehsan.karim@ubc.ca
+d Source, certification suite and issues: https://github.com/ehsanx/svytmle-stata
+d License: GPL-3.0-or-later
+d
+f svytmle.ado
+f svytmle.sthlp

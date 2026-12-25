@@ -1,0 +1,6344 @@
+[project]
+id = "bbachilles-dwlsmv"
+source = "github"
+repository = "https://github.com/bbachilles/dwlsmv"
+commit = "38296f8552a4a72776ab8b0ca8a716fe5adb6be6"
+license = "GPL-3.0"
+
+[summary]
+file_count = 760
+total_bytes = 28122965
+do_files = 202
+dta_files = 5
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 202
+input_output_scripts = 1
+
+[[files]]
+path = ".gitattributes"
+size = 437
+sha256 = "8033ca85f29f5ca555812447e176a7705216da473b6dee88cf9d60e6730aa6d2"
+kind = "file"
+
+[[files]]
+path = ".github/ISSUE_TEMPLATE/bug_report.yml"
+size = 1707
+sha256 = "fb6c9184f223feb142dbd98d5a09b195f69884668cbc5a277ac705cb577dbf0e"
+kind = "file"
+
+[[files]]
+path = ".github/ISSUE_TEMPLATE/config.yml"
+size = 106
+sha256 = "670fb923c9cedd9d62c45df5a7c11b6f36e722d11397ffc70dbe59ac37d1924a"
+kind = "file"
+
+[[files]]
+path = ".github/ISSUE_TEMPLATE/feature_request.yml"
+size = 770
+sha256 = "eb7da59e24949f3905c29189d4c681669f29992710fc3b3ccfa854ed3485446b"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 545
+sha256 = "27b5abdc213481a6d0e1335bac412a9e3c826c18278a878ec7c50bec6aea8da0"
+kind = "file"
+
+[[files]]
+path = "CITATION.cff"
+size = 2776
+sha256 = "46484d690c2524159175c1b7451bd4618c730046710ee3456e67ccadf500cd6a"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 328
+sha256 = "6603b38e6cc40ef4805d8db79f450888e1280ac22b3db7abae89919c8fe1493e"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "LICENSES/CC-BY-4.0.txt"
+size = 18657
+sha256 = "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411"
+kind = "file"
+
+[[files]]
+path = "LICENSES/CC0-1.0.txt"
+size = 7048
+sha256 = "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+kind = "file"
+
+[[files]]
+path = "LICENSES/GPL-3.0-or-later.txt"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 10091
+sha256 = "a484eb8c591cc593d557a4b2b78a6b7fec9409e68d243ea60104f4c2e929f55f"
+kind = "file"
+
+[[files]]
+path = "REUSE.toml"
+size = 1236
+sha256 = "ce054926f782bd054e0febc118adc7d2f85563e691ed87ce96748416eeb16c53"
+kind = "file"
+
+[[files]]
+path = "dist/BUILD.txt"
+size = 1286
+sha256 = "9998d30e4501bc5d0ba17dd706514ca0629b678438db8e13d7c0d7cd54b82857"
+kind = "file"
+
+[[files]]
+path = "dist/_dwlsmv_translate.ado"
+size = 8691
+sha256 = "49254df2bbd9f9e26286ff76f9c186b145c0b0b0e0652831327c61e99021d234"
+kind = "file"
+
+[[files]]
+path = "dist/difftest.ado"
+size = 7162
+sha256 = "1e25dbfcd4238c9d1d66e161ff3bead2be6258f3b47bd9cbd3e8515b5efe62fe"
+kind = "file"
+
+[[files]]
+path = "dist/difftest.sthlp"
+size = 7346
+sha256 = "23439977def383545ff9c296d2e24e778bf3872fdd7a71fa61d07e1d2a3438ad"
+kind = "file"
+
+[[files]]
+path = "dist/dwlsmv.ado"
+size = 67656
+sha256 = "d4ccc88b36e097f7d148ba66712d9478b63a0f78b30dc21b1438930e06e4bf9c"
+kind = "file"
+
+[[files]]
+path = "dist/dwlsmv.pkg"
+size = 740
+sha256 = "da6400865bfc6460c9011296d20cb66acf850d8b81f3ed7bac0344a6975cd54f"
+kind = "file"
+
+[[files]]
+path = "dist/dwlsmv.sthlp"
+size = 120137
+sha256 = "556a212dedecf22cbd94e4860e958ce3498aedb50bc23a3601d23d4765ba8875"
+kind = "file"
+
+[[files]]
+path = "dist/dwlsmv_example.dta"
+size = 38782
+sha256 = "a3c5933de70e90df44aa52a6b7084fd643e80e0962b6561769cf3f38e1a52a48"
+kind = "dataset"
+
+[[files]]
+path = "dist/dwlsmv_example_mg.dta"
+size = 29257
+sha256 = "69857da8b189f3ca47fd7e074e00fad7ee6847f1aceacd57101d53329688986c"
+kind = "dataset"
+
+[[files]]
+path = "dist/dwlsmv_example_so.dta"
+size = 30414
+sha256 = "9bf4f8e1e5dcbe29291597f3deaf794ce93e94dc7cf4fb79d963e221247fe44b"
+kind = "dataset"
+
+[[files]]
+path = "dist/efacompare.ado"
+size = 17265
+sha256 = "3a52d016b0ef78d887a787582c3fc3eaf7a9f5a80f7bef9dfedf46921a0ed8af"
+kind = "file"
+
+[[files]]
+path = "dist/efacompare.sthlp"
+size = 15379
+sha256 = "eaeef5314a2df1df6df881c161818c54cecdb6ad42450eff6dd05d9336fcb1ac"
+kind = "file"
+
+[[files]]
+path = "dist/ldwlsmv.mlib"
+size = 1623256
+sha256 = "32ed23a19a76098dc78acf4ddc96aeeb2bb15dd1df067b9df472ea6eca102dc4"
+kind = "file"
+
+[[files]]
+path = "dist/stata.toc"
+size = 116
+sha256 = "a17df6c3dd567db9ea0d97832745f6858250b24ae88fc430e49996e921fa2087"
+kind = "file"
+
+[[files]]
+path = "docs/notes/condx-stage1/cap-screen/cases.txt"
+size = 15579
+sha256 = "3eaaba16bd7f74e6e216022d9b11d7d50df6f1e4a5105a4a349e81a5b0edc562"
+kind = "file"
+
+[[files]]
+path = "docs/notes/condx-stage1/cap-screen/mech/trace_cap1000.log"
+size = 111399
+sha256 = "ffe76e2dbeabd63919e33c9ce35ced71c2ef4d3cf3afcb3b9bf3b6c5924b8ff7"
+kind = "file"
+
+[[files]]
+path = "docs/notes/tg-sens/in_metric_bigeps.csv"
+size = 1255179
+sha256 = "5a0ed95abcf1a12a000a456f92c81809b70bee5e266c955f509bf2a55dffec80"
+kind = "file"
+
+[[files]]
+path = "docs/notes/tg-sens/in_metric_full.csv"
+size = 1255179
+sha256 = "7251d314a2109187c4f1e073686adbf718e9caced0566cc67b7c3c9c6f50b4b9"
+kind = "file"
+
+[[files]]
+path = "docs/notes/tg-sens/in_metric_none.csv"
+size = 1255179
+sha256 = "8b38db7d46da76dee34d77b03154c67bc89e68b57272dc47a28c359090967acd"
+kind = "file"
+
+[[files]]
+path = "docs/notes/tg-sens/in_scalar_full.csv"
+size = 956551
+sha256 = "256f63e89b05d5a9e61e02522894885675866c9ec6179346498c9d6b802084fd"
+kind = "file"
+
+[[files]]
+path = "docs/prereg-template.md"
+size = 5668
+sha256 = "e5ef3f4ba2efd6d81d2672f6d4004bfda76cd0a99af4d0a977b202956a39b4ed"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST.json"
+size = 1528
+sha256 = "fd880beacaa52c2451c20466d786e4dee5c15e66f03e52a3b583126a9fefbb76"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_condx_link3.json"
+size = 2829
+sha256 = "c5d9cd5741b1e5ea9a3fe9356ec2897d7b68c7e3c3ad3537969619c7b6eeeb27"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_condx_ref.json"
+size = 2862
+sha256 = "9f769560e5b94d368e05d187cf1675b97212d15e5c6b729e13514b1d4ffcb4f8"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_condx_ref_U.json"
+size = 2470
+sha256 = "d41aaa0c1ea50a1d546f21f1948f866a1034190eab0dc1db8aa0a769b284995b"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_dta.json"
+size = 541
+sha256 = "e30ceaff59f6ae740bfc7eaa95b43e13427f010682fbc044916b4778bcd8e5b0"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_efa_data.json"
+size = 853
+sha256 = "97a25def1a30fc013d5c9ad84e580197a3ae9e78d4ba05232bf184e31db716c7"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_efa_tie_data.json"
+size = 931
+sha256 = "88699bfe96695947725e654d9f36825464c5bb99d4fb1f4f01da77f4ad753b8c"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_esem_data.json"
+size = 11152
+sha256 = "702046eb4722d7f84949c85f39c91548c1ee194ad136a385049d973b8a002564"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan.json"
+size = 2225
+sha256 = "429d72fdd4fa3b41d842eaded2349b0c5cc3be15d3a7ed7c06c2df121eb64cc7"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_condx.json"
+size = 684
+sha256 = "4411221845d7babafdc10f0b8e71c25154f2dfc365cb7aa6e46a5b7963a31be1"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_condx_fit.json"
+size = 664
+sha256 = "8fe2b7d76a5aba3670f338c60d083cd28eabbb29cfe3b2e9cc8cc5143de7663a"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_difftest.json"
+size = 946
+sha256 = "46f20b08bcd04ebde54b83c2a6a669e92aab36beceec2143e8d481b2ed5a0429"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_efa.json"
+size = 639
+sha256 = "6b55d9721502ba7cc17bd216c08d6cdf3b2160cbf3de0cca946a9dbc5e79527a"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_efa_geomin.json"
+size = 757
+sha256 = "4ecba0fc4dcb572ec4c33cf508aead8dd0df26fc515602855643135170008448"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_efa_se.json"
+size = 1684
+sha256 = "0914281e76ed49dc55173990bfd5d7654f9cf3f77752b4b0f604eb35e1e41d2b"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_efa_tie.json"
+size = 2090
+sha256 = "4169cf06c551efb0f280db7967f55a5e976ce4265b14271519bddc0f244e5b64"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_emptycell.json"
+size = 962
+sha256 = "d51619fa2b9c73d2b886cd959d2d709abd2a24c30786eb23f71b5c02035c6b52"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_esem.json"
+size = 6227
+sha256 = "e010c923e1cd0a34809267209af89117fb54a6d62ccab1230100509abfeabfa7"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_esem_std.json"
+size = 5388
+sha256 = "fea48b163bf713fd0b711244b6a55a0866059512a7d6c14d6ce601bc56847c67"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_fitindices.json"
+size = 557
+sha256 = "778cc6b871c7863d0c5b0b2ef48fd66294a6b296f591ee0e5e7249b2830aa2a4"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_marker_trap.json"
+size = 986
+sha256 = "7694aea539484fed22de1c4fd4695b6493e356778e2ec38c0fd30b663276b3c1"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_mg_beta.json"
+size = 1034
+sha256 = "9da1ad1614bf4a74ee6ecfe8fb425a55e6d709d0662ed44282ae41ebd8f048ac"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_mg_betafix.json"
+size = 943
+sha256 = "e1e357658bbca393622e03be0571563d2777d92b4e486284063c0bd1d189cd91"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_mg_betag1.json"
+size = 957
+sha256 = "0539b8fef371fc2a0207dabd30de30f8f84fa937d431b8695ba1b8896694af22"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_mg_betag2.json"
+size = 957
+sha256 = "51acae98eb243f4e8d41c112079af97efb5b02897763348ee893cfe1f63d8385"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_mg_difftest.json"
+size = 1231
+sha256 = "ba669a5e219f481ef4292a5c8caa9e0aedd67c1adb1c0788d2ead1aa41e5a9cd"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_mg_fitidx.json"
+size = 950
+sha256 = "75e793a85ba2b00abe328193b76d0094bcb70d12fb90e9ed8c420ea91086fb35"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_mg_std.json"
+size = 753
+sha256 = "b92bff10866e5214e8faa184cb19b2f68ac4accd4ecc7ea73f9eee759a163c21"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_multigroup.json"
+size = 943
+sha256 = "68fa661e79d649aaf0c45a388a3b1ffed7c897d40cb751b6c0aedca08bca982d"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_so.json"
+size = 789
+sha256 = "ba788068fb60a844a9299b966b3b846993602915c75941ed6b18bded74382059"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_srmr.json"
+size = 2437
+sha256 = "a26fc1ff90ec1f1ced1479b58f3d43ef4a021b99ec261781f594bd53e9bb5092"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_lavaan_std.json"
+size = 1044
+sha256 = "5ffde2deb228f16e6d0fccd06cda390679f263f657e19ff7dcb9c5ff11ac84a9"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_marker_trap.json"
+size = 479
+sha256 = "d8258adeee579481e96fe18ebe5d4ddd9f7622d857851765db7faa5f2bb9a49d"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_mc.json"
+size = 739
+sha256 = "ba6ed200849fb8a849d74318669e6894937f119d7f2dfa34211e0d70d00da0f3"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_mi.json"
+size = 2387
+sha256 = "b4eb49d168e69267baed567a0d7af47731d6b14d6589ac3e36b708f2489255f9"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_mplus.json"
+size = 673
+sha256 = "2334132cca2e9137444bd98ee474757d01c62063c59525dfdd2ede98851e5b2d"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_mplus_esem.json"
+size = 6852
+sha256 = "d7d0ce26ba9886862e8b68ef396e6f8a781c60cda81617b1ec696e2c88d314f7"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_phi2_corners.json"
+size = 1158
+sha256 = "de6ae69cbfa07b39192b320de08d5d04584373c69ce1a5a40384479fc4aeeb27"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_phi2_flush.json"
+size = 1995
+sha256 = "7043e9de34fd497fb71554ea1fbf13b576148ca4a546838cf927a66abf77e140"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_rescov.json"
+size = 2531
+sha256 = "93da07c65eb8d4838feaae21c0fab730511bac544ea74903576bb2afd0b75107"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_rescov_fitidx.json"
+size = 1473
+sha256 = "88b1ecc2227e039a36566287d7645a04ae0280cef618e6b257a5ded0c6960f6b"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_rescov_std.json"
+size = 1032
+sha256 = "5df5d6abd8d09be312d6def1c6dac61a7d7b40b22ee6262553ca1452736648dd"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_rotse_tier1.json"
+size = 1910
+sha256 = "9f4f350e0388e35a52157429efce902d2ac9f56759f17019d02147ba173402d8"
+kind = "file"
+
+[[files]]
+path = "fixtures/MANIFEST_so_data.json"
+size = 1443
+sha256 = "c31c729fe718fa6f51b4b081cd0e82eb46884677fb061d6a79a08bbc87935572"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/case_A.csv"
+size = 20006
+sha256 = "58fae2251235ea40852977d3067940cc10d5b680939931c1c3a4b7eb09b1842a"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/case_B.csv"
+size = 30009
+sha256 = "9c36dcffbda0503579d468b754d09bdd6f54ebc7871b685d6640cabc5a10ca92"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/case_C.csv"
+size = 20006
+sha256 = "8189a3e3e206533d077403e0339e9f89530ddb01ab6d813cec432d4d829347b6"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/case_D.csv"
+size = 40012
+sha256 = "2347ef15c8ec7e8fbaa35b6ed42d18755d2e5bd2ea09ecdcc34e1657e4376e0f"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/case_D.dta"
+size = 83115
+sha256 = "a62eed35bdb1a4c987478b7627c7d7487bd3a2782fe667e9c625ae743a96a036"
+kind = "dataset"
+
+[[files]]
+path = "fixtures/data/case_E.csv"
+size = 60018
+sha256 = "e61b9334c34ce30699bdbdfc42bf2a79f42ee69a7c9a9ec35947c90bdd417681"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/case_F.csv"
+size = 90027
+sha256 = "3b898375af849226eb71e627b747527dd724373c1b69b695a05abf5a4831820e"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/case_G.csv"
+size = 60018
+sha256 = "2bc45c73d46c287c09a9521fb88d0b3d7b3b50cf9fad44e960dd6fc13cbd0b59"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/case_H.csv"
+size = 26043
+sha256 = "3ac35c061a09aa59e2b6b6d7f203e3bf1a5c6d367ff5893ec1dd38931bd41dd9"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/case_I.csv"
+size = 18027
+sha256 = "93eb2c54a110ff3013ee47e67e10633e992269afa562e76dd434dc801af8ccd8"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/case_J.csv"
+size = 36063
+sha256 = "f571de19ff5e7982a6f01da94070a3a31bd6369d3e5e07a32d9a9138af00ffba"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/condx_A.csv"
+size = 12011
+sha256 = "6cf45b2e97f631df606c9601c3ea9929e9ca0e74474e6d01fbede888d80e6d45"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/condx_D.csv"
+size = 12011
+sha256 = "5eaf5f29a9a04e8c4d92022444f41e0871736d568773c459f1f7118d2d86e08f"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/condx_U.csv"
+size = 8420
+sha256 = "c4dfb4d0cd4967331030cf0e6c469cb09378cf06fc55fb5433904144bafbc0fc"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/condx_link3.csv"
+size = 1639020
+sha256 = "c1c2f8853574d1c65d663df9b446e426f0439edaf4ef4f4f76b10294dedbf266"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/efatie_B.csv"
+size = 80024
+sha256 = "dfbea04808ae3354b24e36d98ea299767c5bc06810273e6295190f8f6b5a7363"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/efatie_T.csv"
+size = 80024
+sha256 = "086943904f27ee56444b30efbbe8e19523b94f37b628f58bb5f8bbc328a1d069"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/emptycell.csv"
+size = 3212
+sha256 = "efa0d058b1e8a3a9574348c523b74078c5f77d43c21aef573a2a34cec589c62c"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/esem_i.csv"
+size = 90027
+sha256 = "05bde69cbe7520682a587ae0f1b4d8bdc149007c3951ac81a90b3b953b2a073d"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/esem_ii.csv"
+size = 150051
+sha256 = "d71d9c1d8d7885319d857735961f884070313750f749777710018c8c2c5f154a"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/esem_iii.csv"
+size = 90027
+sha256 = "1e6a4cb7fd79fe962cc4e1e792b57a87dea12094197bf263c9cf5e8ad2c9a72d"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/esem_iv.csv"
+size = 90027
+sha256 = "ce9bde5fc4b45f1915c8e3915abf0c7bdc4b75c0c87856d235d704d3b2227e8e"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/esem_rc.csv"
+size = 90027
+sha256 = "7f62cb1dc4a7c7b46a01559a342d9876ed9f6a0c2cb2edcec4b963690487eeca"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/esem_sh.csv"
+size = 90027
+sha256 = "72be0edb91c6a75d33f0e15e01d0f4329dd42f8aba41b9c02bb00d591a364212"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/marker_trap.csv"
+size = 13049
+sha256 = "6670e1bc5d48cd516f304d737d5d4df6f4dbda7274bbb52e3ee7971400ed6cbb"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/mg_B.csv"
+size = 48017
+sha256 = "42aefe64cabba996bc269467d0849b9f54014ba1610fb3b2a41b4129431e5341"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/mg_D.csv"
+size = 48017
+sha256 = "2e38704663c9c9aa94396cacbb12c13dbaeb018fc47a53449ccbfc90b912b710"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/mg_E.csv"
+size = 48017
+sha256 = "da8ccb703d87ae35badb766133372e659731be593eb740c535dd40f5e137c8f2"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/mg_N.csv"
+size = 48017
+sha256 = "a8c6c03a53bfbf9c2d861293b0c766f00e46b429659af172bfbfb1e2d4fc6a96"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/mg_P.csv"
+size = 48017
+sha256 = "2c88ad805a97fa212f069df451a5738487772a04b309d9166368cceb37cd4980"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/mg_beta.csv"
+size = 56020
+sha256 = "4b34737026d821d57eaf380d2eddaaa7ed05744b0cc28a15298ac098bdb8aff2"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/rescov_long.csv"
+size = 12018
+sha256 = "95ccd29d60b20d2b7c31b34bab8f3859e26cfea6ee10d35f3ed6af458dafec8f"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/rescov_p9.csv"
+size = 4012
+sha256 = "7228acf0c300165a2d4c16ff2fe7ee4d20a9289ad6f390a6a92ec7e6b5cbbbdf"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/roundtrip_probe.csv"
+size = 350
+sha256 = "d00bda29b1a255af90dc9fc639c472ab36fd517bd9d14af6abb1d52223ff732d"
+kind = "file"
+
+[[files]]
+path = "fixtures/data/roundtrip_probe.dta"
+size = 3275
+sha256 = "968dac1ac36b80c500bf66eacd347aabbd0d1892cf7377ff065a9a65fcc863ac"
+kind = "dataset"
+
+[[files]]
+path = "fixtures/expected/case_A_gamma_tau.csv"
+size = 100
+sha256 = "5714faa37ce0fac6e4b6908ad3f483540103823985990b54e2b3e222c0e1eb6f"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/case_A_thresholds.csv"
+size = 70
+sha256 = "ecb1ac871ef3b56215897061aa1920218390fc593b9438c7caffd460eaf36242"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/case_B_gamma_tau.csv"
+size = 201
+sha256 = "9e6410b1b5966e7515d1eaca0cac30847b334d63e523d7984c3bcbd68431ce3e"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/case_B_thresholds.csv"
+size = 99
+sha256 = "55bb221b6ed92326f138a59b2231cbdd3a90d7d59ab2b4931e6d371402808d38"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/case_C_gamma_tau.csv"
+size = 332
+sha256 = "14104b175c6b43fdef19261d1e3098b0075d4bc8d4b4c580ba612c7dfcf8f2d9"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/case_C_thresholds.csv"
+size = 124
+sha256 = "5203df7f5d7c9d2e6b16cf3f3144e93e1b4437619302d5633603515ad65bf3e4"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/case_D_gamma_tau.csv"
+size = 1892
+sha256 = "2d00e69ad50977c6c353837f83c86ec2ddfeeb853a8a7dc3fdb1d8b064d79b21"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/case_D_thresholds.csv"
+size = 262
+sha256 = "fe6f0389c959564b8b5e1d1ed8bdde14214350eee6683bc7cbc14f95c813d506"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/case_E_gamma_tau.csv"
+size = 2694
+sha256 = "44f37e7170d0e4852c74966807bcdddc8ce2dd0a50328abda9a08b6366ff7880"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/case_E_thresholds.csv"
+size = 348
+sha256 = "ad3ef169f6e38bd555e6a897db1960faf4b569b12c5be81ca47d41d0e3d9f925"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/condx_ref_A_blocks.csv"
+size = 1740
+sha256 = "48f6eaa13ece97dc98b3622c12ef8c2921cabddeeed9b7bf91f315dccbc01566"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/condx_ref_A_gamma.csv"
+size = 2125
+sha256 = "0eb100b8a009a5c3c602bcd931d5a8ed49589faac1c2c99dc8bf5bbdf087342c"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/condx_ref_A_s.csv"
+size = 299
+sha256 = "9531e49665754625951d6839fbdbbfd66f9812ab9b18980d6051acd1bb6e075d"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/condx_ref_A_scalars.csv"
+size = 432
+sha256 = "fbf897c6949af50f85b5a7781912d4efd9497c690b4246b469ed776d26857504"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/condx_ref_A_theta.csv"
+size = 434
+sha256 = "aeebc765687d9fd3b55327ee49b31694e1be69756d668fc6f27086644134cb08"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/condx_ref_D_blocks.csv"
+size = 1741
+sha256 = "0d2e05f9b37d46ff89507c38dd907456d8f4dd46f60e2ff9678c15e70890277b"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/condx_ref_D_gamma.csv"
+size = 2124
+sha256 = "4ee80904b9314d3a42cc9097b34356ba6f17a039dceb89c0889d8c8379deb120"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/condx_ref_D_s.csv"
+size = 301
+sha256 = "8c91102088a8eba676316a16531be7e0fa44a10523d63e2cde8a1dc50a3988e7"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/condx_ref_D_scalars.csv"
+size = 428
+sha256 = "95acdd9c1d265cdac4433c506ae02b0a2d45ac7d71f83f0103dce6865e2b3e9e"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/condx_ref_D_theta.csv"
+size = 432
+sha256 = "a7e1c4fd79958156e4e84b8a85889598425665235381fedc4130fdce9bdbbe56"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/condx_ref_U_gamma.csv"
+size = 17454
+sha256 = "6e4598c8255cf95982f9202505fbcc4cc7b6411aec9319f235091cb06c8512cc"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/condx_ref_U_s.csv"
+size = 862
+sha256 = "9f55ff418f28878eb0837bbd339491896c316d0bf8c49a505eaf75e1c90638db"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/condx_ref_U_scalars.csv"
+size = 453
+sha256 = "0fea64840e4ae780c42885b58d351142d0a45b063c81e703d67105935a265b5a"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/condx_ref_U_theta.csv"
+size = 1005
+sha256 = "c07ede1530aeb2dc0c113a208122bc85978d62a24e1bf7baca386e8752be08dd"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/highrho_polychoric.csv"
+size = 556
+sha256 = "03c22c39c61966fbb78fadd1ccdec6872a780c29d729adbea69796f33d6c4121"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_acov_delta.csv"
+size = 64547
+sha256 = "834dd6783378dfa6168af56e278397abbd25e94185e0560114cc72580db55dc2"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_acov_vcov.csv"
+size = 75386
+sha256 = "2a287dcd816f09979c9ca8ba3767f1281298c60b323e9b1b4dcf4e6935953ec8"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_D_gamma.csv"
+size = 4922
+sha256 = "b5252b13c546f3df8eb2e83c251648259905c8c4b6d1b2143fbb7f8a752103c1"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_D_parameters.csv"
+size = 1485
+sha256 = "4cea38c9809e69dbc5d0ac0bbd23a54160081455903af8fb0b7876f91a34f8e3"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_D_sampstat.csv"
+size = 253
+sha256 = "de7ceba947124fcd86c7a35337743975f10b334b947b2f7ef09ef50a88e9f4cd"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_D_test.csv"
+size = 91
+sha256 = "d42a8eba873fdfd57423a9e7761e9ea1535d198bba8f214e2e17679cf51cbd64"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_D_th.csv"
+size = 268
+sha256 = "c23ded2511f67eaaa3e47fd46bedfb487419202514467e02fe0e5d710190dba5"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_D_wls_est.csv"
+size = 423
+sha256 = "79887979f24c936c696bef343cfae87f8d006b08aedbd283c4de36605d4e5b9f"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_D_wls_obs.csv"
+size = 421
+sha256 = "bd0d8947fb137eaf1408e124936912bf1202b65418e97c766d16d68d0c53cdfe"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_E_difftest.csv"
+size = 1193
+sha256 = "5da5561ef707724bd4b1650cee895a140c2869ec8a506f8554c0d05a4a8a3fa0"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_E_difftest_fits.csv"
+size = 541
+sha256 = "3a6081a6c4893a752441d0d4655f9ded2b65dbeb0ad81e9e4f2b04cbfd2ecb9b"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_E_difftest_matrices.csv"
+size = 154913
+sha256 = "c287d7df2161cb0900e933f2ce64d12c180b39c49642f605f72079961439f086"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_E_equivalence.csv"
+size = 341
+sha256 = "268830ea5fabb80b61767cf1386c01363b472af2488cc6f071be32a00a279dd8"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_E_gamma.csv"
+size = 14001
+sha256 = "949ca8db5f3816c5644e9a40f150294144e94e84f13f377628ceb7ab7f6628c7"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_E_metric.csv"
+size = 1067
+sha256 = "5acbd8b339caa4f052c41cf637067a66073fab2985b8bb8921965a5361889d45"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_E_parameters.csv"
+size = 10083
+sha256 = "0474b36297f7621509b4105f9980fec87c19114269c5d18ed6f059a1623453c8"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_E_sampstat.csv"
+size = 599
+sha256 = "155e2871aeb205266e3958753f49a4aebd0f550d5cb4be2887d4c7d0e38d7dbb"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_E_standardized.csv"
+size = 6712
+sha256 = "db1353ab2ffdf264ea8c7fe8b5222534ea8af9b66f4f8906594eceb3bc3355a6"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_case_I_standardized.csv"
+size = 12728
+sha256 = "b3f6d9676bcbc04bbc66235977f7bb429404fc54c49be60328a6ad8eb6f1139d"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_condx_fit_est.csv"
+size = 751
+sha256 = "2f763fd79e66364109e1ce2e78a65728ab848eadf1e12cd611e37deda771f0d4"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_condx_fit_test.csv"
+size = 197
+sha256 = "c49a7d0bbac84f0ecc06606d2805784e47b4a378300a8f018a7ec2b1e8c98e0f"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_condx_gamma.csv"
+size = 3912
+sha256 = "c0919842e239267fd0d9045ba7e58a614efb28f7af06d949da1f7770c6a92e2b"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_condx_s.csv"
+size = 299
+sha256 = "958c357556622996c4ae5e896cbb8baf3d6c182732543d5466c958c024b9359b"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_efa_case_E.csv"
+size = 1467
+sha256 = "01243ad866b4cceaf58f625b3ab7bc687712fecc071152ffdf627f1f88a95b57"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_efa_geomin.csv"
+size = 2507
+sha256 = "818f7eb752850e3015987d1a9ed78781ce55a31f1d7b0e691c54e677c7f3017c"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_efa_se.csv"
+size = 7442
+sha256 = "62d1ddd33e42a6a4566cff8a5662eeb333d71670a9baff07c422e47bb9ffba68"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_efa_se_vcov.csv"
+size = 78819
+sha256 = "46e39517f682dedfd08bb3b0885bc27493a98e235604a490820d9f75a1147718"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_efa_tie.csv"
+size = 5934
+sha256 = "3b2020632b5de3a2efd8758165285302b6ae2e3e6e374813d91a0c1b7b75bb7e"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_efa_tie_vcov.csv"
+size = 62083
+sha256 = "6fc309c6b4ce8f2c82f20f89591d2ac57b61c46076e0ffe6b219cbf4f84799b3"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_emptycell_gamma.csv"
+size = 1980
+sha256 = "b6c11c0ddfc14041118c216805e42ca0f17ddb64bd1d4d250692e64c9ae5bce4"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_emptycell_parameters.csv"
+size = 558
+sha256 = "768b89307a5030fbbad40d67efe1be040c86440b4118e241a2a795c069cc96e7"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_emptycell_sampstat.csv"
+size = 259
+sha256 = "5d862937a33814c2548d5850ddb8c66dcbdd751ad70f9407cdc50fedfbbfa6f3"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_emptycell_test.csv"
+size = 87
+sha256 = "948f2280fd1be9472ab6b95714f2b717d0ca63a0e53ce64014a84d9f6a9a3041"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_esem.csv"
+size = 42862
+sha256 = "d783eac85a457c86af83024ec3ade766586b43a7af76bac443823042a5a9b7dc"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_esem_std.csv"
+size = 30105
+sha256 = "0a9a60f8366b9e88f69fbee73a8515c6f1a725ab95ba5aa77a991a0bbce22f28"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_esem_std_vcov.csv"
+size = 510619
+sha256 = "9b7d963428a0eab22469ba717b6ff4bf189b0e76566b7b094f8024f07a33c26b"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_esem_vcov.csv"
+size = 335768
+sha256 = "7d48ccbee9549cd9ede5e9e7e922670f5ac35ed7ab4a786e3434546b736a2abb"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_fitindices.csv"
+size = 858
+sha256 = "80a7bc605b263de22c00c8a16dd223756f032d7f587d5ad35ecd128813f073f9"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_marker_trap_marker.csv"
+size = 1989
+sha256 = "9b287cbdb57f123c461cac6a156942f7af35e81c45ea6fb4b7cbdd9e96c934bc"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_marker_trap_ref.csv"
+size = 1200
+sha256 = "d6a19616c162a78a6b1fbefd4c0a18b5cacb87a1bae275a462aba4410ce39bcd"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_marker_trap_sampstat.csv"
+size = 2853
+sha256 = "798a0c7136ef6515d0d65e2ed3addbb74bb80e40a58afc2383032ae8c1c72178"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_marker_trap_test.csv"
+size = 272
+sha256 = "642bb132da64c432303168bfd1f1a063b27c8b8428d716844178702e324837ca"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_marker_trap_uv.csv"
+size = 1998
+sha256 = "719521cce70a16dee6a58450418f2565409d59cb8ac949b33812efd46fd1adae"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mc_condition_stats.csv"
+size = 19146
+sha256 = "49b054fc79de0948172c89c5926f327b12daa0b2376c95213a94b00ae35c1ad7"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mc_conditions.csv"
+size = 28257
+sha256 = "1068593429d110018e4a2124250a9ee82f6131e48cbe3cfce2e07469d92825a9"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mc_summary.csv"
+size = 423031
+sha256 = "72d3bb4819f33b08d0d689b3aad97fda604dab2823338978de0a6de668cd8aeb"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_E_fits.csv"
+size = 760
+sha256 = "d57fe2318d80a17979f9b5b923e566cea9e24777925291b5dc6f78e5d18b94e5"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_E_parameters.csv"
+size = 5631
+sha256 = "2d7ac2da4d1c439cbf8ee1f2ddce076b0359d65a89621db77088921e95ec8db0"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_E_sampstat.csv"
+size = 1136
+sha256 = "1101ad1bfa3451ec782d4d0fcd3aa63ba6f77c0e56aeaa4912f502a11bc3c6a7"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_E_vcov.csv"
+size = 275143
+sha256 = "3aaeb4666e8401be823a795dc84309c0b64a2d7096a1ad6467dd1ae6f5dc49bf"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_beta_fits.csv"
+size = 749
+sha256 = "606ea4aca6d8103761be6e6fe13b4d820a40c7c445866b58533295d12414a6dd"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_beta_parameters.csv"
+size = 6467
+sha256 = "56b7be1c81c29cb8554e1cd16961d95d2fb7ce746f448bde0e25cb5094dc7bf7"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_beta_sampstat.csv"
+size = 1458
+sha256 = "fa524bc156d2dffd014ff6b835481aab2f9c478547739047a7bd15e50191b8e6"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_beta_vcov.csv"
+size = 383211
+sha256 = "a0f8b7d7b1612b4a5f48973815413305edbd1d8f46926c6107fa98200a3dfa03"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_betafix_fits.csv"
+size = 744
+sha256 = "bcd7f3c630b51a3986c92f88b869983913b40759a5ca90e616b50d95cb3e3f6b"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_betafix_parameters.csv"
+size = 6196
+sha256 = "ef64efde580105a36d2658e7ab64d8b2d616f879befcc9198b8a6c70809b4772"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_betafix_vcov.csv"
+size = 351348
+sha256 = "ebc389e23af8693cc90f6c7f9f136dc1401df2fbb068980ec583e720801ba638"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_betag1_fits.csv"
+size = 738
+sha256 = "6d92556c6763dec85112949507da4cb84fea8f8e4c9f324b3d39099b4543bf07"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_betag1_parameters.csv"
+size = 6322
+sha256 = "af20decf33cbda7a0069a698d62a39f03508fb260ce591ddc1e5f7fddbcf35d9"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_betag1_vcov.csv"
+size = 367048
+sha256 = "965213590c71a3f55bbd33ab4556644837f6dbdfd93046594e85d8ac0eee1cb8"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_betag2_fits.csv"
+size = 741
+sha256 = "e49c8953b101b8b16a8179ec7b4a5c3d9d31ede7862c531a8d80310ac0d4f07a"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_betag2_parameters.csv"
+size = 6330
+sha256 = "4dd1511496739bb018293ebe135516b0f3bc7afeae43c4984890ff6f51355dd2"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_betag2_vcov.csv"
+size = 367199
+sha256 = "d4eaa040b0cfb61049de0170f6a90a93eafdaf1e1ca223f2214a9be668e1fe3c"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_difftest.csv"
+size = 5820
+sha256 = "5e6afba08a38aafac1d59d77616f92301735325fab4e3200429cc66a5c84ec5f"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_difftest_fits.csv"
+size = 1959
+sha256 = "e8378812c7f1a8f6d42b469f9522bcbaa928ebcd08707a1b7790d9d705a5e0b8"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_difftest_parameters.csv"
+size = 15607
+sha256 = "66f81312ad9bd1f1b7a87bdfe6a456ec6e608ea7d2df9272eca8d5afb5b0adaf"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_fitidx_fits.csv"
+size = 4540
+sha256 = "553c23713534d6ab28383d755828a50d7ba91e65aa67b8fb6cd49ce3321fd9cf"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_fitidx_steps.csv"
+size = 714
+sha256 = "caaa16e9f76b209b28b2fdcf0520245c1d9ed97c530ca80c26653aeef92e0b6c"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_std.csv"
+size = 48204
+sha256 = "36d6df5876a44db1f12a6fa66078549193b012f8852c099480b57b4238d86733"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_std_theta.csv"
+size = 22718
+sha256 = "93da839ba97bd4c5945a062177b4077a4d65007f3c92d227a207c68c099abb48"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mg_std_vcov.csv"
+size = 1049248
+sha256 = "f22ed88f9a047206977d9058eb75f2a666b03553583b61cba75d68ed103e012a"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mi.csv"
+size = 84912
+sha256 = "1305843133674fc62f5680e1d6455da30e9d32378016f91da5041f095953d7df"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_mi_outcomes.txt"
+size = 2371
+sha256 = "997ce9e2fe0352af5a78982e3191b024542e94ac0cee04069651e4be11c914e9"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_modelimplied_input.csv"
+size = 4539
+sha256 = "9b5635795938f49ba9ee369c22707970e804f5aa72e087b9282b33de64c496e2"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_modelimplied_jacobian.csv"
+size = 52766
+sha256 = "b208f6e54da5dc7e6dd1160cdaceb33de020fbf2addab9d2d0f615323860dc6f"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_modelimplied_nullvec.csv"
+size = 699
+sha256 = "7d703f4fe38e460d4f443cf1730bef55e45fa69194942549b1a145aade08ecfa"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_modelimplied_rank.csv"
+size = 901
+sha256 = "f7b824887d76497df90b999d03fb65283594a75e7e78d1a5ad7fed34ae6628aa"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_modelimplied_sigma.csv"
+size = 2483
+sha256 = "dfd3f09606cf6c6f7dea3f6b8a7069b1234ed7847a84c101f4fe3de1fae84280"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_modelimplied_svals.csv"
+size = 1728
+sha256 = "9cf43a1a932e6b7cd26eaccf8882f5bdc24d8ac7a7e91618b0aaae6a5ee5c520"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_rescov_cells.csv"
+size = 1179
+sha256 = "1aec4df4d76bdb3690fc01ed94778ab2d27e6e7491f0ed188966fed68134dba3"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_rescov_fit.csv"
+size = 1551
+sha256 = "a0f8c164cd0304f4dfb41d17140d514f932bf20afc36b8e79558664a43f72c6f"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_rescov_fitidx.csv"
+size = 18260
+sha256 = "a377df81a6424edf39e7eac2fdb85871301701c922eeb88820d6c5da27144394"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_rescov_outcomes.txt"
+size = 1680
+sha256 = "cccf5818eda3298da35dcc1f17d443f8aacb6cf704f08d58f639566d7c262625"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_rescov_parameters.csv"
+size = 16261
+sha256 = "86c11345ff2d6d2b8190133389ce900752b227aa203765b892bb5288ff1d73b5"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_rescov_standardized.csv"
+size = 3471
+sha256 = "5c2ce6bd9b02afd211cee96e433662e33017f96de52ded761c9c79e7508e1142"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_so_fits.csv"
+size = 749
+sha256 = "042a8bf33bdc08c86f699375bdc9c61413f136e6e7528b45b7d11def5f94f0a3"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_so_parameters.csv"
+size = 63469
+sha256 = "46fbf4cc6e76f1710f356a1582860b6bc53aaec296d6086d410540299c9708dc"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_so_standardized.csv"
+size = 42724
+sha256 = "5ce7faf6fa76244206799ed440c4305dac024c21a98fbdf77d9845b2091a4d1d"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_so_t3.csv"
+size = 1784
+sha256 = "e21f3ac73aa044fc8ff87ce94ce9a128522da9e3de144093cf503159b89595d3"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_srmr.csv"
+size = 138643
+sha256 = "45f9ae24ff2a15b1746047306e67841019e6a05e0a18b26d2559e7d6f498c171"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_srmr_fits.csv"
+size = 820
+sha256 = "38a21e24a595341cbfbc90156ac03a3d16e81ac8e2716bb66d660c75d66c231d"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/lavaan_t3.csv"
+size = 1072
+sha256 = "701e378033367a20a148f425f5abf2900725c6c2344dae0c05721783919a1054"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/marker_trap_population.csv"
+size = 1252
+sha256 = "ea22705f96b7155917ede85dfe30e21012aaf5ab4e5e334aae2b857227ace599"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/mi_fits.csv"
+size = 421
+sha256 = "39114e106577911ec65f37e0010fb0fd51c947fc593abf9eab97d6baa38ed598"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/mi_gamma.csv"
+size = 267032
+sha256 = "d27f2d992adb42f7c529a928380ba92146b90638da3253fe32d255040d302ad0"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/mi_s.csv"
+size = 5896
+sha256 = "83921393cf4faa17ae6bc6103f0b45a6158d06c077847818b5375c1274a0a6c4"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/mi_theta.csv"
+size = 6073
+sha256 = "a422fc88c4e49bba83b2216ad4589b2a53b199aa19e898a6b01730eaf54a684a"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/mi_tier1.csv"
+size = 34622
+sha256 = "55b3e95b57933ea2dbd167e1eebaada7eb7a070e8363f134d1c2c2e715f742ec"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/mplus_case_D_correlations.csv"
+size = 101
+sha256 = "c15226e904d23e4eb450a69877e9c3c2fe236b9204cd4d4a8e17641ee45d10a0"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/mplus_case_D_parameters.csv"
+size = 585
+sha256 = "7abcdda0385d098996dbeb2868a7daeaf93025ae078efa3334001d1ea59e8644"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/mplus_case_D_results_raw.csv"
+size = 593
+sha256 = "8fd0b6b8de622ccf3f620ce8c04b79f48f109bc94fbb2b790b6af458ff805795"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/mplus_case_D_test.csv"
+size = 62
+sha256 = "9cbb18c943e48292568ca33282ca514d09b94d50141af3a0bd8b914fd2e211f6"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/mplus_esem.csv"
+size = 27441
+sha256 = "304f2416dcdc10f2d9ab2627d3d16fa3ec2de174b9a4c626291e3ef8f48388ef"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/mplus_esem_vcov.csv"
+size = 318590
+sha256 = "724f43ae8c16fa792ffb9b44074704900e12bb13c15ec7e7ec19dc2253e1d131"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/phi2_corners.csv"
+size = 262414
+sha256 = "22147a9a2b9eec61709aafca46b950aa5fb83cbc8afdedff8ac4a2b9ec5e0f40"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/phi2_flush_corners.csv"
+size = 9982
+sha256 = "de88b7f4971ad83ca157f547800ab5c1562067126f712ee34d16d43b156b9720"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/phi2_flush_events.csv"
+size = 4047
+sha256 = "fe230d2f376d2ccb57cf72f546285cf41c5d4a571406e5bf14a41e64f4312724"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/rescov_tier1_delta.csv"
+size = 36700
+sha256 = "71716a85f0038e2185d4940ca64f05905dc0f52185af1860990b02c0675846c4"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/rescov_tier1_sigma.csv"
+size = 2185
+sha256 = "6e8b34c7824caca50171555140ffc019525c0463dcb25e7f9cdc2cd1e1062786"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/rescov_tier1_theta.csv"
+size = 2742
+sha256 = "530c43a371ce7bf7581a93fe8b8a611d28b72a300d0dd476aa044e76330ba90a"
+kind = "file"
+
+[[files]]
+path = "fixtures/expected/rotse_tier1_jacobians.csv"
+size = 65614
+sha256 = "6cfe0f7c3b9dac958149db38a9b548c105f545266a08e2a5cc05cffd6e498484"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/00_common.R"
+size = 5685
+sha256 = "8cd25310b836fba52347632f4c337cd1a0029265caf28d7f93e1042cb37dc496"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/10_fixtures.R"
+size = 12990
+sha256 = "eab8ec8fdc3a3dd4b3ec3546dda38cbd277efd5caca1b19814f30ec2720a1e45"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/20_lavaan_reference.R"
+size = 23053
+sha256 = "5e809ba484dd9ca30204e2dabe224d1a65566675f1cd2a8af59fad37ad2b65f4"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/30_mplus_reference.R"
+size = 7461
+sha256 = "fbafdc458722867f2a739976727c36ab04a7df43bce2bccab52173ad4f208a28"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/40_dta_roundtrip.R"
+size = 6865
+sha256 = "55b5c272adb345942f2f9e9f84c2210c70ccc14e0059746c41743aceed9a9139"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/50_replicates.R"
+size = 17361
+sha256 = "cbac8f7a7588411efb99bea932c86faddf1aa8fe403e2b245ef09ff1cddc7f77"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/60_lavaan_modelimplied.R"
+size = 27477
+sha256 = "1bd4540b8d31ffbc227d230c9214b632e204544743dc397a487ecf3eaa707694"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/70_lavaan_mc_reference.R"
+size = 24242
+sha256 = "c751eadf52b090a4be6086b9ec175c46ac1f68f2850dd4bf8d0deb588be6fb9f"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/80_lavaan_standardized.R"
+size = 13429
+sha256 = "4bcf420cecc368ddde5a8d60f8bef5be3513d0e0559ebc710b3a2603a2047462"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/90_lavaan_emptycell.R"
+size = 7168
+sha256 = "15883a8c02ea5b0c598ef5f4a480653222c2cb6f835734e5aaa658333926859f"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/91_efa_data.R"
+size = 4424
+sha256 = "232f217ceab78638b20ee32578c431a20f22f5a304c218d2624ec8349d04448f"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/92_efa_tie_data.R"
+size = 5453
+sha256 = "b627ac234bedb0439e91a658551e9a029a489ca552aa9a4b5e4238ed8d9e057f"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/93_so_data.R"
+size = 6683
+sha256 = "72dfc6893af15ae941471a9ff79ff7fce5973ab60fc091601477bc34cc4f5fab"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/95_marker_trap.R"
+size = 6618
+sha256 = "d66ed81b950c0f273539637446b50ed255d898cd42a34255f5fd9da504bbac4d"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/96_lavaan_marker_trap.R"
+size = 6167
+sha256 = "46e9c8ce0e756dce960ff9e8c2ba556456cd1e2d64e876537b7de59db5a2fb56"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/97_lavaan_difftest.R"
+size = 10356
+sha256 = "f306a81420cd416db669edfb92a7476618a33d7ae2cbb46e56d0e6a99d5de767"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/98_lavaan_multigroup.R"
+size = 11576
+sha256 = "ef8921abf1f3abfafdfa84e9fe9919995249f0b1c91a499cb1ce3e05ed61c500"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99_lavaan_mg_beta.R"
+size = 11400
+sha256 = "4b292eec53b7abd14a2d7ad55b2d30c0aa2c8e270be324369f562f11d8b4f76e"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99b_lavaan_mg_betafix.R"
+size = 10357
+sha256 = "a4cec5137d0772f131338d3304d19a2d8ecca4e0e1944cce0914e1d8a755ef70"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99c_lavaan_mg_betag2.R"
+size = 10454
+sha256 = "1ed4dc774b31fb1f40723a8c6eaaa907c630467952be4122594d6b5e90513d00"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99d_lavaan_mg_betag1.R"
+size = 10454
+sha256 = "9819a5a79ab9adaa191ca45ba33c2dd0616946ff48007469d179122e572a9031"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99e_lavaan_mg_difftest.R"
+size = 18368
+sha256 = "6679c9985623ea421fac56e1a81e187cc87141887a6785329c58cad96bc71766"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99f_lavaan_fitindices.R"
+size = 6635
+sha256 = "4f0fba554c6c7cce70b15d867fc73ca289300b4b8a5fb5adf1e1bc2d891a0f2a"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99g_lavaan_efa.R"
+size = 5238
+sha256 = "3e44e0c0f0c6235897256ce508b3b249c317d1cc4e42fc7555112d67b38d6f1e"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99h_lavaan_condx.R"
+size = 4536
+sha256 = "a1f489f7163ce7c00372c730533eec30058c0553494b41f258d4102540197148"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99h_lavaan_efa_geomin.R"
+size = 6087
+sha256 = "c2a0253a7e72f6932c9a3fa299eec365f984297f315e0b7dad260ed1d52553ad"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99i_lavaan_condx_fit.R"
+size = 3591
+sha256 = "b8c5071c119f15381f6aa2e8d260459540cbdbf2272859948c6c0325550fc2fa"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99j_lavaan_mg_fitidx.R"
+size = 12489
+sha256 = "5657ec2ec569ab7f402e6927e21c52e500b9f9ba046b2dd40c40c6eebec68a47"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99j_phi2_corners.R"
+size = 11435
+sha256 = "21f7ffa9fc6434a047762d1d91df22f01e33019b068a45b346611534c22a5c7c"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99k_lavaan_mg_standardized.R"
+size = 7501
+sha256 = "c823623a7357b3bd2a769c123a05cbf417eeb7974c2a5910fe01632d948df1b9"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99l_phi2_flush_events.R"
+size = 9358
+sha256 = "f380ef4fbff031c20ae1246f428c0f64b412c483da69121b9cc1fbadfd88ac4e"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99m_condx_link3.R"
+size = 14243
+sha256 = "c9258c207bc4cf1eb8b0cf45b8e0d21f5e8244e1cd03dfd9f593260e1f283c37"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99n_condx_ref.R"
+size = 16141
+sha256 = "8d2128b6e19b200bb9e4d36a32ff43307ccef546dee1a4035a198d8ad4826dcd"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99o_condx_ref_nonexact.R"
+size = 17232
+sha256 = "55b65a50226b4b2834e34fa2b3a469ddc6db98eb301bcd4ac6f78c8b47bfc630"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99p_lavaan_efa_se.R"
+size = 16265
+sha256 = "8c0dc462574cab1a876900d23397c6fe000c4297d6b0ef71bc151318c27b4cd9"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99q_tier1_rot_jacobians.R"
+size = 14917
+sha256 = "7bd418f4ddb79218257c3c36e0db0ec001169fc803a0c6992af87609d13beb85"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99r_lavaan_efa_tie.R"
+size = 13801
+sha256 = "1a0c76518ae22d9b25370d244f8ce09e5bbbf565fbd446eca3d803160784f2aa"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99s_lavaan_second_order.R"
+size = 14445
+sha256 = "1237dd31da1bef7d3f7b70f8eef0c81e4aa02122f812650c190bc961a3e5f4d0"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/99t_lavaan_srmr.R"
+size = 31232
+sha256 = "e3877daec01f8f6724aa4b09d8245c10c23d9e4429c7d16d3fb7c44f70a58cd8"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/esem_common.R"
+size = 4738
+sha256 = "0ccde2da6c7857e047221ca9558998760b96ef027aaa9f4844dc1ae6097b8ddc"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/gen_esem_data.R"
+size = 14468
+sha256 = "86967b33efc40999d3ccadffec68bb55e592877686adeb9bc55ab3af9a67035d"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/gen_esem_lavaan.R"
+size = 60258
+sha256 = "7cc5143172fb41f81e8374d280750c1b2ccfebbecdcb03477a1309966037940b"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/gen_esem_mplus.R"
+size = 49671
+sha256 = "d1ce785e2e310fe6c60c9ebdae747d1a5966e1f014ac54b94f3dfe26c2a5eeb4"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/gen_esem_std_lavaan.R"
+size = 27537
+sha256 = "00c206bc44b45637a38297bff4f6a48f8f6e204dd9f80f8add5331a1d665dd26"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/gen_mi.R"
+size = 51318
+sha256 = "4007e0e9311719e95c96e255619db22fb9309497f539821700f145b33efed95d"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/gen_rescov.R"
+size = 39035
+sha256 = "0deced7320c21c36bcab329836bacb5949fc12b546b44ef274b03cba285ca5dc"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/gen_rescov_fitidx.R"
+size = 17683
+sha256 = "0f19c6f737b2ebec5f9f22b033550d4bf9e81b99a724ab00b280db9f395d7468"
+kind = "file"
+
+[[files]]
+path = "fixtures/generate/gen_rescov_std.R"
+size = 8362
+sha256 = "8bf543a2bd32ae241ee3250d1d108cd04c23a45c01723082d1da85686050a403"
+kind = "file"
+
+[[files]]
+path = "fixtures/verify.R"
+size = 19507
+sha256 = "f3d50385e9efd7907d3c3bdcbcd65f52457743e847a262176e089a586dbbc5ec"
+kind = "file"
+
+[[files]]
+path = "spec/derivations/dwlsmv-derivations.qmd"
+size = 2806575
+sha256 = "b96abc5316629a83110554fa811329f12d6fa8e857fd6564bcced59e58ee9f59"
+kind = "file"
+
+[[files]]
+path = "spec/stata-dwls-wlsmv-spec.md"
+size = 513718
+sha256 = "c8277bc22c25fec8533ddd0975a7c9559b3575d01a0d9205307486a40471a4fa"
+kind = "file"
+
+[[files]]
+path = "src/ado/_dwlsmv_translate.ado"
+size = 8691
+sha256 = "49254df2bbd9f9e26286ff76f9c186b145c0b0b0e0652831327c61e99021d234"
+kind = "file"
+
+[[files]]
+path = "src/ado/difftest.ado"
+size = 7162
+sha256 = "1e25dbfcd4238c9d1d66e161ff3bead2be6258f3b47bd9cbd3e8515b5efe62fe"
+kind = "file"
+
+[[files]]
+path = "src/ado/difftest.sthlp"
+size = 7346
+sha256 = "23439977def383545ff9c296d2e24e778bf3872fdd7a71fa61d07e1d2a3438ad"
+kind = "file"
+
+[[files]]
+path = "src/ado/dwlsmv.ado"
+size = 67656
+sha256 = "d4ccc88b36e097f7d148ba66712d9478b63a0f78b30dc21b1438930e06e4bf9c"
+kind = "file"
+
+[[files]]
+path = "src/ado/dwlsmv.sthlp"
+size = 120137
+sha256 = "556a212dedecf22cbd94e4860e958ce3498aedb50bc23a3601d23d4765ba8875"
+kind = "file"
+
+[[files]]
+path = "src/ado/efacompare.ado"
+size = 17265
+sha256 = "3a52d016b0ef78d887a787582c3fc3eaf7a9f5a80f7bef9dfedf46921a0ed8af"
+kind = "file"
+
+[[files]]
+path = "src/ado/efacompare.sthlp"
+size = 15379
+sha256 = "eaeef5314a2df1df6df881c161818c54cecdb6ad42450eff6dd05d9336fcb1ac"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwls_delta.mata"
+size = 5088
+sha256 = "b13c97025b0134bf7a900b20b24fcbbacf6c82485bf5e2fa3ca16bd5712c5d9d"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwls_fit.mata"
+size = 17232
+sha256 = "6946b7734dfb72e47720d3844ec58e3690e499fceb704a29c88152636d4ac9bd"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwls_gamma.mata"
+size = 3651
+sha256 = "ecaa75fc8cddcd957567bafbc7df254278532b3efbd6600d021360ed254892cf"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwls_gamma_cx.mata"
+size = 1782
+sha256 = "276654054a2fbb73783bd5859866c62e766803043899217dacf644cb1e33c5a6"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwls_identify.mata"
+size = 19590
+sha256 = "1032e7f13486364d347eaf810df5c00600aa7cfe7f8ca5cbadc1cbc49af79f11"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwls_inference.mata"
+size = 6108
+sha256 = "84c1bb369f6393af89c80937085cd5c94a34fbf2ac1a9babcf8ae7e648b97b38"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwls_model.mata"
+size = 5762
+sha256 = "e847cf9694b1e33f4c7cff715d039246b92eb78b232d4daafe25ae6dd0cbd34b"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwls_polychoric.mata"
+size = 17255
+sha256 = "dc396f0325684cea6bc4eb17ab6238f232eb701a7fff296ce9f3a337ad322869"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwls_sample_stats.mata"
+size = 14225
+sha256 = "67b1692929dfacc1e7a934d9e741c60f872a9c85cf7a8d9430a92231dd45b6b9"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwls_sample_stats_cx.mata"
+size = 7437
+sha256 = "66af69265f79e4c4a4a7bb868f566c684a2a17d0da7c1eaa0cde6eae30d2487c"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_acov.mata"
+size = 7551
+sha256 = "23e520e689661dffe9a06aeb985343fda357057e470307c8557115b55bba63a2"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_admissadvice.mata"
+size = 5746
+sha256 = "056562433984a9f819d6d9432a483e922546a37fb0008746bdf2db11fdf2d96a"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_admissible.mata"
+size = 9448
+sha256 = "52dcd1b921fd3d859ead2d03a2d94238e5e9e1b2bdc11c0f91b83b2c1860dcc1"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_asym.mata"
+size = 3800
+sha256 = "0c2b44480de025a196fc3c9ee8da9a173bcf977bcdd3e91a2400f6c16df2b7e1"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_benign.mata"
+size = 1071
+sha256 = "cde706d9aa27ab26c3c2344a1ab2a80e1a9b64d9ffebe9532d9aef5ff154ca77"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_breaddiag.mata"
+size = 4642
+sha256 = "f8c4d6dac80df37bdd6517b504e302e270238fb50205f695de356390e9a9529c"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_canon_find.mata"
+size = 1530
+sha256 = "0551b998408db349ef4a4aa9dacec7af6c3ad77f4bb5c6aefb49a1a210c2fccf"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_canon_lines.mata"
+size = 3280
+sha256 = "064425d079e50d550cdf71825a98c14dc6e93e05286a6705201a23220a0228cd"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_canon_status.mata"
+size = 3734
+sha256 = "faba29c2da32ee0b13805375059e3b9470bb32a6d8d82c5272e1fa782380a4bd"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_catcounts.mata"
+size = 4333
+sha256 = "a35107391154b871d4afe1f825d3614b5ab758d502b7a30ba4bc14bc9c843957"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_catdegen.mata"
+size = 2598
+sha256 = "f91eb2b497bd386c99218fe5ab547985524b361559a2e8ab9a4dbf1773ef71c6"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_cellprob.mata"
+size = 5267
+sha256 = "618401c9e1878282c4c78221e386c6816468387fb2824080681e32c567e2be75"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_cellsparse.mata"
+size = 3307
+sha256 = "6b848c8bbdc00c6f80e9c006665144f498031afa16a8046d0d56f912d0c5e72c"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_corrvec.mata"
+size = 2857
+sha256 = "402856dcb0ee88242b0a804ee09ac81d67dbe7e4f53e8afc2e0a0edc690f7429"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_countcells.mata"
+size = 4011
+sha256 = "418266979e3006e5e38bcd05a63c8550f4a02c82f299918b111553425d006305"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_countdiag.mata"
+size = 3840
+sha256 = "bf48501774723b9434f04fba0467bf5ee573f3d18346c1968e78cd2b3c3c8688"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_crosstab.mata"
+size = 5623
+sha256 = "ea7f488b8403a1c948212fdb6273bd5a0a8050de4b3b9cc578a70326124105e0"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_cumprop.mata"
+size = 2100
+sha256 = "3922c76aa1f2637f6a9a2d80dd53b518ccb12c396c7337ec3348acb4f51e065b"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_cx1_check.mata"
+size = 5703
+sha256 = "38b7bd3e75731043a87c50b2bb9d468113c35a495fa4de7fefbc72405993bf4b"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_cx1_fit_check.mata"
+size = 2715
+sha256 = "6fce90c2739fa6c2c2c18bf14b750e5df9978d2b1920e07a4f2601cf8105c8fd"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_cx_admissnote.mata"
+size = 3436
+sha256 = "6606dc47fb38682abaf628e350c8dfdc84cd739b4d002444aba9b05563641748"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_cx_check.mata"
+size = 6960
+sha256 = "fa89cb329a0c8f4e86890969613ed0e0ddd76e895863887d631213df730a5bed"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_cx_item_fit.mata"
+size = 12360
+sha256 = "9c8babca5f7c05f149dd9a4d7f5c1c4d20ead58fbfb0adc043deb282f4241f69"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_cx_pair_fit.mata"
+size = 15759
+sha256 = "590db6505fa140c91610ab01e3aa318ecf0d8b6331cd8d7c444aa1f2c467eaac"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_cx_psi_matrix.mata"
+size = 6996
+sha256 = "22e2b624cf7d71125ff64ad6fc015389e0496ef2f71832c3b22f521eb625b100"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_cx_psibar.mata"
+size = 1077
+sha256 = "fcfb2d3e53c31d25fd943c073d34f50e8b5ae38f2bc9b27b3a452e4a5f35e93a"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_dalias.mata"
+size = 3738
+sha256 = "289283d7018f8ac45e5fb6ecbb8c98e1c4e9e3bb29fc4dea211bd2eb30279f0a"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_dcellprob_rho.mata"
+size = 3233
+sha256 = "79287ee220b75bd44aa6caf6af45bb3e21bd188e5bf4837865e6c883f7d35618"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_delta_cols.mata"
+size = 5597
+sha256 = "3fd6730f17c07ca1c2cbf74fbdd6785949e3e7da236a3c6c441fb8af8c101c30"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_diagadvice.mata"
+size = 15584
+sha256 = "1cd254cfef033a1ab860c26ab8b4a6bfaf5eacc2d87ef6998cc4fcc2a992d3ba"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_difftest.mata"
+size = 4573
+sha256 = "718d726ebe007b7ba3068dc2b0d064d6aadaf70e1e8713dedf585300ed7e3e3a"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_dt_check6.mata"
+size = 1761
+sha256 = "10f988724ec8b00a8669d0b399b9bc8f31ce1ba0ce58569c1bc8992b57653ae9"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_dt_reftol.mata"
+size = 1340
+sha256 = "052eb0e2cd8cb5402218f49276560fe1bea72f35c6909a376446aefbe5af7780"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_dtband.mata"
+size = 7269
+sha256 = "803d4377e67e238d2314533fc6bd2075b3b8546b7cf377f0438c5fe97c505a93"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_dtboundary.mata"
+size = 16195
+sha256 = "72fa0222b0bd33fff0ab1f31201fe832a8142aa84bc655a6710509697fc7ef34"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_dtchain.mata"
+size = 5792
+sha256 = "3f04b4e97df7c57f627daf1de31fc4229ce0493e8f01977b748ac920127f7b12"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_dtfront.mata"
+size = 15661
+sha256 = "f8f40ae216e99964453bab04dcf16b36e0b86121baddd4ab393fabf83fd27546"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_dtgenerated.mata"
+size = 4641
+sha256 = "3998dc23b67e4b09a879c4e2e684ec2c8ac08048a304a5707c8758c529278a26"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_dtnest.mata"
+size = 18052
+sha256 = "95e6ec5d4ba4d9fed7f173a61c3ec2b8c6ddde35cdb573df36e1c6a0e750cb12"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_dtpair.mata"
+size = 3409
+sha256 = "9a09db47722fb0ee73b5224b20cb00e1f0d060fdaf309ee443af40b5a83b5f94"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_dtrefit.mata"
+size = 5308
+sha256 = "e67f36ec3e29c185e1fe48b249814bc1a56c661c6e3109a3b2d0a7a6086f211c"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_dtstep.mata"
+size = 7886
+sha256 = "a95279709b2cddb5fd924e34cb2d6e6cb4434aab4c2d92f8192d23578492e3d2"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_efacompare_top.mata"
+size = 1992
+sha256 = "ba645d9ad81297f6290ac25b954d6f3a0e5f23190764a016f9f3b691b378eef7"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_emptycell1.mata"
+size = 900
+sha256 = "feddc5a7314115b16aea04c85358bdb05327393c293999e70ee94f880f47ce73"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_emptycell_pairs.mata"
+size = 2516
+sha256 = "f1dd8f1f7a09dda5acdd8be5bfc774d3a45bc6702f8ef7e96c48dff16b76dd72"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_emptycell_repair.mata"
+size = 1083
+sha256 = "9bb41c2c06ae6d1c8a08e3481911e131ecbd49e9afca52fc35285c6a56d4a44e"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_ev.mata"
+size = 2512
+sha256 = "c2d283acc7a608ccb93ed535554d102b3ac28756616f42bcc770471f47015a08"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_fdwls.mata"
+size = 5110
+sha256 = "c746073f6e27b1bd14c95319c031dbcc0000ab1622533f16f8b8c93b19be0f85"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_fitidx.mata"
+size = 2607
+sha256 = "a806d3deb6e4278d0614ee8022293e0df7db840e95f778a20daf90c49688e7c8"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_fitidx_base.mata"
+size = 2457
+sha256 = "4e652337e9545e14cc0fd795144eec576a85f87003c51d7e832eb0f635b0e997"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_fitidx_delta.mata"
+size = 1917
+sha256 = "8d998436c48bd7adf6a255cf34decec163404cbe535152aa0e1e4f3f378755e2"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_gammadiag.mata"
+size = 10967
+sha256 = "26994bbe8151ae53ce4bb820b9ccd5a89a9c11e38928b497560e43bdba5a18cf"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_geomin.mata"
+size = 21822
+sha256 = "49796c9560efd71812a7daee34db86b2d307e8f86f4e4c7ffc110a78c5245a8f"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_hof_start.mata"
+size = 3449
+sha256 = "e3cbe89efb73778a6f28efd27043d062bdf794473d94d5c85fc57e36412a2128"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_id_cx.mata"
+size = 14869
+sha256 = "10f71c160c5fec5ee9990bb1b87aec6269adc958aa28760f84e8a842087cb034"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_id_groups.mata"
+size = 23434
+sha256 = "ad4abd3e61e0efa00d638c924580f12c0aa8cbeb01dd6220af155790a8fe94cb"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_id_opname.mata"
+size = 1819
+sha256 = "efd64945a9ea87df31255f4934c4a705ef64cd8482c28320bd732130357fab0b"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_id_parse.mata"
+size = 26913
+sha256 = "82683a0e4448dc8bc600d2b72c5a243c507153bb4be71574649ef38f77be3af2"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_id_rank.mata"
+size = 10189
+sha256 = "a6af5b6af42e1fea8d72de89cc58a625a394735e044b1c37d4abc1b527d0c59a"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_id_tie.mata"
+size = 4102
+sha256 = "51595bdc4fdc36d9ba608aad22733215576fadbd75232e62814439358130fc63"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_inject.mata"
+size = 2536
+sha256 = "97b842ac060a4d6c46a3da126153b8669b887b8aa5d6140ea47befc3765294eb"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_inject_efa.mata"
+size = 3359
+sha256 = "457a51743e6da1bccc80172299828831a04095d683177f378c410888af2bc9e1"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_inject_g.mata"
+size = 1745
+sha256 = "58dc768169ce259bfaac34754ac4a0dfc17ea0f9da747ccf0f278c0c743412df"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_koff.mata"
+size = 1671
+sha256 = "0f1893f0f854dba358cf927a85d69c539e2249936c811f9ef81663ca868da701"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_levelgen.mata"
+size = 13577
+sha256 = "72eb927c2fdd55b3f35823c06a50dd51cba6dfb918d457b5a21f58cb7f7072e6"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_listwise.mata"
+size = 3378
+sha256 = "3af5bcef261f4e6d26e58e461abc609ceeda1ca2f5d1b3b750c51efb4785c8df"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_bread.mata"
+size = 1661
+sha256 = "51a0f171f72d453e380155b14eb4dc2ac71fd07c520629208ea458f0d696bff7"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_clear.mata"
+size = 874
+sha256 = "59263026d2c373406330da096490b4c2d2965e0db5eb84fc501fb3bc1c890a74"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_ctab.mata"
+size = 28220
+sha256 = "cf39a5cb95dae160169f31446ae1936634e13ffb8a51ed4e1a0d4657f217a4ed"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_dispsub.mata"
+size = 1820
+sha256 = "0320ed007cc52e997e54536c65235588bc3fddbd78006f42797bce1089912877"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_efa_canon.mata"
+size = 12043
+sha256 = "4e3355d25da665c259247e23b4e16fb08fd78a2a130ce3236d3b8ea4c522a1bb"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_efa_ev.mata"
+size = 1685
+sha256 = "2c56217a6b7cffbcf57856ef095d14e9adb4fcbbe250b6109830399565cd9ffa"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_efa_rotate.mata"
+size = 13802
+sha256 = "6b3b9514919ed92c6df51d6afe043f1634f2752bc7871118d73f1c2be7365fbd"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_efa_se.mata"
+size = 26430
+sha256 = "f6c54fd1f1f00181e7312f9fd48bc9d2e3191a3c64e456e887d2abc424c67008"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_efa_semat.mata"
+size = 2459
+sha256 = "483d3af68a0b77f149cb4df1ade9def52077410e6e79a2c040f932d4c0996b13"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_estimate.mata"
+size = 4012
+sha256 = "535f351f2aef86d10a01e42409614e51c71c64ed3112addca734513aecfe4964"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_fit.mata"
+size = 14349
+sha256 = "ea30552f9d8d21168a96d2ae8ddd4c12d00ed1d6ab8dcf84890c15df29b66ca7"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_fit_g.mata"
+size = 7758
+sha256 = "aea15359f9b1d9f537253ce383143f9bd06510110aa1e177dcc1d8fad7a91794"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_fitidx.mata"
+size = 1170
+sha256 = "38a2cb014297c30f7ec58f5252da7645ac2b4483dad0c31f300a6fdeac6c2d60"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_gcheck.mata"
+size = 5815
+sha256 = "35d30c82ee859e83878fda41ff34de9f3ecbe96f0ef43242c22e90984630450e"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_gnotes.mata"
+size = 5599
+sha256 = "a736bfe963f34b92c94c8a757966a4895a3158e99e833fead6e314e7083801a9"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_gsupport.mata"
+size = 2616
+sha256 = "7ae0c8fc36472f223c9873b219652825d437f37d27feada9b7d335a6b3dc582f"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_legend.mata"
+size = 1647
+sha256 = "9b793d14ed2c4846b905ac490868fb3ba12e0fa4dbcc2f30f79572261c823258"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_mi.mata"
+size = 6262
+sha256 = "071dafbe91a7b855a9e98671da98e32a77af02627972f3b051211032c060063a"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_mitab.mata"
+size = 6025
+sha256 = "fae15c71dcc177d2afcde835afd8cf52586e76356d6f9241267c9f0ced816efc"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_notes.mata"
+size = 742
+sha256 = "f21870388e94521c719a16619ec9093e992b538c1e6cb7e7b5b38ac5f5bdd480"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_post_g.mata"
+size = 10644
+sha256 = "4f217d4b4721e9f0b55d3dd33bc0abb59f538edf815a9ad4d2ff16ffdc84764c"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_post_g_e.mata"
+size = 1034
+sha256 = "73bcc7fd6ba22846af25c2b99a66172bb3c5d61f8a33b35a6566a7928a096062"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_receligible.mata"
+size = 8162
+sha256 = "e42ab7bf5c062884675c13bcb3bdf73854a524a6ac074eae6fea6db691017468"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_recover.mata"
+size = 11288
+sha256 = "9a7c413d05a24aed9031098882d5fe6220104f2df4599d7c0e0633767a88541f"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_recrun.mata"
+size = 6470
+sha256 = "17afb6da3f7745f60bc3716e1326465b66a2606934450cfb698a942adfeb814a"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_recstarts.mata"
+size = 6650
+sha256 = "09ca4c06d124210005ee5f8d6db6caf7600cb097c2c7ce69974b803b515f2008"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_rectransform.mata"
+size = 7224
+sha256 = "392eedb1d8a73051baa58bedc93b441cb80941ebf5a07a61a88753325b16f71c"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_rectrigger.mata"
+size = 2761
+sha256 = "7ff9fbd7b54a1a8f188ad2829287a5ed1ec9ca61591e03777ddee13ec193da6f"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_recuvtext.mata"
+size = 3028
+sha256 = "655c6ff2055c7c1a146cc8885ebd80fdbc6d03065c4663728c4aec132bcdf4c6"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_resid.mata"
+size = 3027
+sha256 = "d265d8ed17896be31fc65fa9eaa8f7897d406b9637c5147c9b42d83c5c5a0ba2"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_slab.mata"
+size = 1335
+sha256 = "aea45b745242c86107c192b12a4c57648f1584dedc69231dd3c9f7608d129ec5"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_stage1.mata"
+size = 2107
+sha256 = "f5dbf93e9c663342eb9a017fc04eb184a9022c3b79926401d011781a7925b5b3"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_stage1_g.mata"
+size = 1160
+sha256 = "07c5b7b06bca442a86e51c57c7f243aad83801186ecc9485a40facaf26ad8c32"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_std.mata"
+size = 12185
+sha256 = "298f8d5e8b5e4ab149c13fdf02b890c287e53a59ef809612fc42261a48e15f59"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_std_g.mata"
+size = 18260
+sha256 = "98f45dba693b5c380929085281cb6118a358007166803350f085a677909deb9d"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_stripe.mata"
+size = 3022
+sha256 = "b2772457f18abcb541cea5cf14fe044014ec26111107e0cc4b328467afc139e6"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_m11_unanchored.mata"
+size = 1816
+sha256 = "fa415847db9bf6b57cab2082fa15701ec89dbb11a24ad8677b98a915af9a5efc"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_matrices.mata"
+size = 2761
+sha256 = "67b1e2dd20cd23a20565848475de34580f4e69dd94300e6be6ca51030906444a"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_mg_admissible.mata"
+size = 4896
+sha256 = "344539705fab198b0e1007e2f81b97d64402eccaa15eef25d12379cf197eb208"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_mg_check.mata"
+size = 2411
+sha256 = "639da88212c13d78525a1db6da018789cb475f0ca551dbeeb14414727b23283b"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_mg_dcols.mata"
+size = 4499
+sha256 = "247c5cde5a192f4dcf3abf506ff719cf1ea891707bdc2388ebaf2ab82a5d79f6"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_mg_parts.mata"
+size = 1861
+sha256 = "283b2b1468bb9f8f374d829db3de5b8692a5da68e3f807283549c4aa68459011"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_mg_sigma.mata"
+size = 2223
+sha256 = "ad92084517080dfb0aaeeb56cf81b8b2ab838dc6f1740bd6b2b0555eb189ded1"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_mg_sub.mata"
+size = 1619
+sha256 = "4e69abc2b922e82914bf7c50e4c8fe401c4582a66b324f4b407fd40dbd826146"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_mi.mata"
+size = 4999
+sha256 = "a854450e26b597c81fb51229c4f7549fcdc34dd9a54a64f23da2d63f1670f919"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_mi_table.mata"
+size = 8864
+sha256 = "dc34557a36aa22132c5b5b3b68a5371ae4b765b089ef6f2573813f68046aae86"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_minimize.mata"
+size = 6276
+sha256 = "3f680d98bdb63d695d06977a98587c0271c3007de9a32ce5067df77b964edf35"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_nfac.mata"
+size = 2502
+sha256 = "fd80ce771bd36c33d28e0d3f5f692aae2951deb2f1bde4cfa2898ef4096b42e8"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_npatterns.mata"
+size = 3448
+sha256 = "f5d2b30f6041883d6e6a90954f0d7f8e5a0c2f6e35acd375b2af746909f48997"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_numrank.mata"
+size = 2969
+sha256 = "28f424794a31e42fc7a3691c791c67a1baffb1495bcf258379e48cda12fc9219"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_pairinfo.mata"
+size = 7766
+sha256 = "48dd59875ebb879e9193110f5be0ccf61822d8c2fb658e453aa371dd3df8d3d5"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_parvals.mata"
+size = 1789
+sha256 = "6f99f5762f5044f626af2e7a4488e960a0896b8b58813b8ff70f160d6cf4def9"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_pos_inv.mata"
+size = 2182
+sha256 = "657ce582fa3cd9ec673b6dd4f568bf70f957c0eeba7d5eee2e43806d017a29e4"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_pos_rho.mata"
+size = 1289
+sha256 = "d733cd1f80fc332ccc692bb18a25b98b61c6b42d05b2e56969049efb2c9b5144"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_pos_slope.mata"
+size = 1136
+sha256 = "72011db322b1c7eeeef02040a46bc560e424e85a18e9b788f20c5be3e7ee1f96"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_pos_tau.mata"
+size = 891
+sha256 = "31129702c7df61134b08e272883de33a35bcc00a3f1081d0377a6d9b3bc65c61"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_psi_check.mata"
+size = 18812
+sha256 = "e18c028f610cfc0baf693b4458a659526cb694417ecdeebee60f520680894aa1"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_psi_matrix.mata"
+size = 6394
+sha256 = "959e35c3c8b239aa8f580cb7a5513fa3acb5aa6c890dcbd8313c35449bf4865b"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_psi_rho_table.mata"
+size = 3850
+sha256 = "7392106c9938e47389e172a64e4c45be4a53cb8560375a9a9de35996b0db871d"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_psi_tau_stack.mata"
+size = 4448
+sha256 = "9a5bee1a804fc767f45526d7ce19965759e32784306611da8f4f6d3615a83400"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_psi_tau_table.mata"
+size = 3020
+sha256 = "c860cf911b12314e34b9d7f99fc37f12ad9dc8d135579fecb58cff700161ff72"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_psibar.mata"
+size = 4746
+sha256 = "154c9531dd5472490d11d8d28e8fabddc303f2333a912539c226afaa4f665117"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_resid.mata"
+size = 7250
+sha256 = "5fbcfaeafc435e9e58ac28763e4b0e008721465761a227428c715df81989ba3e"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_resid_rank.mata"
+size = 2474
+sha256 = "3a0baccd809a87ce0c91a344a742864685641b1ca08da77f9733323bf4af4027"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_rotse.mata"
+size = 13402
+sha256 = "a352fa56332315d92971d0420829f289137495da22611e6b7088baa981ec83b8"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_rystar.mata"
+size = 4795
+sha256 = "e523c179058036bdb90c5c0d680131f3c02192e7acce70979cb08a2c6d66dc6a"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_s2_guard.mata"
+size = 4353
+sha256 = "bcec0cd74cd531c5e0792529401799d0c93ae9e6c4d6932071d829b024ba72ed"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_scaleshift.mata"
+size = 2463
+sha256 = "2b8c38a5394c221d5ca77f048674b08f625d2514cf09611918d1424790060d54"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_semnames.mata"
+size = 1311
+sha256 = "e04bddc91c41b44c91edf8b191f3efe0a9afb25f1289ee90ed81cf629ed9b45e"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_sens.mata"
+size = 7830
+sha256 = "14181bdca5523333fd86c21598b41beaee3641810fe7b0ac52eca0b3f2a277a9"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_sens_ddelta.mata"
+size = 1690
+sha256 = "99da3acd3074e3ca40b9ddacabd441d08fa00051c33c4340703c2c253130a02c"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_sens_ddelta_x.mata"
+size = 1317
+sha256 = "cf7a5940beb1735f558381939c96bcf195e5f26f9aa9162e02bcd628a20e850f"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_sens_ebar.mata"
+size = 2320
+sha256 = "3cd71b53572c91d175027d473ea8ef3ea606e6bbf781688bbe323e5d8c23b0e7"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_sens_hess.mata"
+size = 7317
+sha256 = "ed65e252f6322aa160dfbf0e27667587b73dc7ac3d2ae305d01b65ba752d7291"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_sens_jmat.mata"
+size = 1740
+sha256 = "dde40c222912afd6fbff8408a8c1fa9acec905a17ee618cd7d651c4737fcf62a"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_sens_jmat_x.mata"
+size = 1734
+sha256 = "f5c6412cc5ddbb1bc0a20e118383fc152844536386b65ffe71ef70b70011ae72"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_sens_t3.mata"
+size = 12570
+sha256 = "8956948a977ce513d77a812aa7f00c9208f7b878d04936d006562e1bc4dafcf0"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_sens_t3_x.mata"
+size = 2095
+sha256 = "ce1d058b0b1917ebe9ee0faa0bf39d4199dc1295bd2a0bfc809f596f11f4289f"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_sens_x.mata"
+size = 5083
+sha256 = "45ca3b09fc413c98736fab0c5d63cf651970db10fdfccf20dbdac4ffa0a8671a"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_signcanon.mata"
+size = 12011
+sha256 = "fe80ec3e2c6085e66c484a8f6d412ea37fe1c223c184fd82eb93a895e8c6fb9d"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_statmap_build.mata"
+size = 5020
+sha256 = "515b091e96dba919b167a2a0e50a4329c89f646b90400392934ed78eb9453948"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_statmap_q.mata"
+size = 902
+sha256 = "e15e4e87664f26d332e3f427329f4c0209e9f5e6c1360b046c67687f15c47c56"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_thralias.mata"
+size = 3629
+sha256 = "ce7e7334506c6633604dddf8cef88935190c44b333e849e6c174f4e02955d984"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_thresholds.mata"
+size = 5072
+sha256 = "f5cc95a87caaae5e2cc235ae290a80c4488215f38b48e94b03cb71637a8da2f1"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_tr_cxterm.mata"
+size = 1937
+sha256 = "5caa2b7fdce343c094992afc0cf43322fbd317ee0487b1bf0ed7ccc71ace860e"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_tr_efatie.mata"
+size = 3147
+sha256 = "b968e2a72a3fdf9a3f0272156caddce2666391238dc93f028dcc629b671e097e"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_tr_gcheck.mata"
+size = 6051
+sha256 = "0706b36e955a56e427e20df85ca0177fa0bf26fd9ffa403a584b69b5524cb687"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_traces.mata"
+size = 5848
+sha256 = "8eeb423b9ee3af504eddc301e34e1d4199ff35137c33105142897900416f2bb9"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_translate.mata"
+size = 20260
+sha256 = "d55c843831500582be402a80b86276e527115d9edfa9618c6d90da3fd19d743e"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_translate_g.mata"
+size = 7816
+sha256 = "f445a24f028ca8e7c93d162957f70d2cd2fb2a025fa0deeee51f36f7251b18fa"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_types.mata"
+size = 11657
+sha256 = "476a1e5da5f15723682ef9b768a475b330c172da58e341083ce7df0c3e77e22c"
+kind = "file"
+
+[[files]]
+path = "src/mata/dwlsmv_wmat.mata"
+size = 3263
+sha256 = "f5518c89ac85df3ac6ea25ea5d48c6455851162210aec6c1684599200ca37213"
+kind = "file"
+
+[[files]]
+path = "tests/dwlsmv_assert.mata"
+size = 3117
+sha256 = "4dda719e08d209fd08b2893ec5a6a7d9e25c67c673c30427076bcda2fab85bd3"
+kind = "file"
+
+[[files]]
+path = "tests/dwlsmv_scan.mata"
+size = 4982
+sha256 = "875bb196426a613113c59ccc14cb37bcf87df89bc3b68e267f1c67b92e1e002e"
+kind = "file"
+
+[[files]]
+path = "tests/mata_allowlist.txt"
+size = 26606
+sha256 = "451f9eb81f1a356b0ad56d8188de838170d5c7de9080e5bf79fe6035f11ee208"
+kind = "file"
+
+[[files]]
+path = "tests/run_all.do"
+size = 5213
+sha256 = "f0ae0ccffb5cae4aae7603db5802e77b451b90a76a92366c1e5954357f11d4a7"
+kind = "script"
+
+[[files]]
+path = "tests/unit/mg_model_ref.mata"
+size = 55866
+sha256 = "efb07893e91d3c0ab243af66645248bd811a1487e8e8244f2cee22e4aeca1999"
+kind = "file"
+
+[[files]]
+path = "tests/unit/rootfind_embed.mata"
+size = 106575
+sha256 = "49146adce1acf8cf6a9837f77849f6faece06d4eea6f56d4d092830fab94d95e"
+kind = "file"
+
+[[files]]
+path = "tests/unit/sens_hess_ref.mata"
+size = 65793
+sha256 = "4f3f987c4149b70f8caefc9e18e76fdecb0e4552c6fedafe6a990364fe3aaa36"
+kind = "file"
+
+[[files]]
+path = "tests/unit/sens_t3_fdref_s16_p1.mata"
+size = 4596
+sha256 = "f569a5e8d1d2cab8d83a5d46b064030d989d1563de407bbb6ad51a51b5d8b6cd"
+kind = "file"
+
+[[files]]
+path = "tests/unit/sens_t3_fdref_s16_p2.mata"
+size = 4597
+sha256 = "0ac00432445d618cfc0fe8333367a1dc8a7f431e5d590dcf4fa798416d8493ef"
+kind = "file"
+
+[[files]]
+path = "tests/unit/sens_t3_fdref_s16_p4.mata"
+size = 4590
+sha256 = "8841fe6db91dfc112f6ae207d775c3a5dcf96308930874b9b528014c809ca3b6"
+kind = "file"
+
+[[files]]
+path = "tests/unit/sens_t3_fdref_s18_p4.mata"
+size = 4522
+sha256 = "3c64eaae9ebb72711b6446348e3b36ca53fc340e1f96a9d9a5c6642912b8626b"
+kind = "file"
+
+[[files]]
+path = "tests/unit/sens_t3_fdref_s18_p6.mata"
+size = 4529
+sha256 = "3f49fcc06a7a2c67cfbddfd0efe4b1a158bd11fa8fdec9db4e6539a862733cc0"
+kind = "file"
+
+[[files]]
+path = "tests/unit/sens_t3_ref.mata"
+size = 4445
+sha256 = "bdad32b8b647c1aa2457038a5b542dc5b679556300d5309dcba5f9fd8528ee7b"
+kind = "file"
+
+[[files]]
+path = "tests/unit/sens_t3_ref_s16_p1.mata"
+size = 4605
+sha256 = "244e4623155de466df9805f20b62d6807bbe3e2ce8a4e6f7303911f421e70130"
+kind = "file"
+
+[[files]]
+path = "tests/unit/sens_t3_ref_s16_p2.mata"
+size = 4614
+sha256 = "ccbbff174c790bce668d895c42c94d6ea5d5f6b0c8777ba7e077f4467b9bc37a"
+kind = "file"
+
+[[files]]
+path = "tests/unit/sens_t3_ref_s16_p4.mata"
+size = 4612
+sha256 = "73aaa71489277a375f837ee5ddb472e7d2eed30d34b5bc0d63dab9923faf912d"
+kind = "file"
+
+[[files]]
+path = "tests/unit/sens_t3_ref_s18_p4.mata"
+size = 4527
+sha256 = "389c2ecc358dc95b1b5f3d70b1bd5a7edda0355d445a94f85eba52659b6634f4"
+kind = "file"
+
+[[files]]
+path = "tests/unit/sens_t3_ref_s18_p6.mata"
+size = 4523
+sha256 = "a926e18ca6fa5db9898eea843759daf90f3845093cffa2f08abf68b0878d43d7"
+kind = "file"
+
+[[files]]
+path = "tests/unit/sens_t3_setup.mata"
+size = 5051
+sha256 = "040dcea9351660d6d5aec831eeb90d4b1104b02316af11c585e9aeda6c45a1f1"
+kind = "file"
+
+[[files]]
+path = "tests/unit/sens_unpolished.mata"
+size = 2502
+sha256 = "1c2cc162ec488780156f4ff4d1fdc4431118d47076ef3855ee1339dbd808d801"
+kind = "file"
+
+[[files]]
+path = "tests/unit/test_acov.do"
+size = 32353
+sha256 = "d79fba0a68e9b720567cd98f5fe4efef3d1d855450736d53bfc03b13cf668723"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_admissible_rescov.do"
+size = 26335
+sha256 = "937813bd9b75d80dd8b6780c871bc91ef6a2aab6d909f068acddc3217f06a9f4"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_asym.do"
+size = 11963
+sha256 = "44b6b95cd28d312abcb18c9aba861cfe7853fbc3901fddab3c91d121cf581e07"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_bread_missing.do"
+size = 8949
+sha256 = "afa9f45f3f6eada289db607e27ac4c6a80c546a7f710c44112d35e84a7729ca7"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_breaddiag.do"
+size = 13169
+sha256 = "b9ad171dd230d83b83ef0c909ff2d2ab59d73f9f6a4d1e514fca5640a2ee85bf"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_condx_admissible.do"
+size = 19640
+sha256 = "75010ca696cf86d0cf403143b560b8930c4228d8b4dc90a6e7d24e4a451c9ef0"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_condx_diag.do"
+size = 44555
+sha256 = "f92dc4fc5b077e0c50c836859ba552fdd41780ee3c876eb8b03d25d61da7cba9"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_condx_fit.do"
+size = 27163
+sha256 = "3c12c3ea27669b2ba72c4b2e2a1870a611173ec3e163ac80a6b4e006e237017b"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_condx_fit_ref.do"
+size = 19749
+sha256 = "9817bf44d247c7ed54e64f805d80218b4f91487811d0ab20c6ffb1da00662889"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_condx_fixed.do"
+size = 20611
+sha256 = "bde6b8eac20235a4ae75edf66bb8f83afefb2b4dcff979f9fbea3370d16da3e9"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_condx_identify.do"
+size = 33137
+sha256 = "7b34f0224e4ba1a3e3f3bb4e469de176ff79345b1b5c60f9f72f72d741bcf2db"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_condx_input.do"
+size = 11411
+sha256 = "69d27a5ac1c1a9718a71ae594a1c9335349e34b6ac9631e6bea244b4b29ff058"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_condx_marker.do"
+size = 45957
+sha256 = "a750de6f1a06495fb382f93bdc603acae479178df1d4679959f73ae56795faea"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_condx_model_delta.do"
+size = 20425
+sha256 = "f9430dea716247939e53428ff6023b9144dfff458556d3ba8619eaf5fc0a0f84"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_condx_output.do"
+size = 11807
+sha256 = "69fac1315e7d3ec578a2a882d414a7e72e6838312ff3e2098a6b2e850b3edbb4"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_condx_recovery.do"
+size = 51173
+sha256 = "dc6dd8ccab6a961141ad2242881f19d4f16cf3c9e511664216691943d04660a3"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_condx_refusals.do"
+size = 3638
+sha256 = "6a8844684b653c4abc7fdec0987ef52211a227cb0e4b194b6b6254848fc213e5"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_condx_rootcap.do"
+size = 30253
+sha256 = "3fad1521d03bf7e4b0f4fab0f7905b345360a9c267672bdd7a979696b0ccd146"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_condx_stage1.do"
+size = 52656
+sha256 = "76c253a387b360271ee9ff1f12bfaf2d8edff14d9ccb49bd82eb70a13b2146bd"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_countdiag.do"
+size = 6972
+sha256 = "20de6e7e73e686b1987037460857e1dd12e4b39e4ce6bcc280178d91b61c6c36"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_ctab.do"
+size = 48980
+sha256 = "3fb736ffea811ee7452919394b0160f7fc9f733e2dd04b981855038227a968ff"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_decrement.do"
+size = 5617
+sha256 = "f1e66751b9b4beda1a57efe848d6697d2003ad786b7ab05492bd499224cfc3ec"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_delta.do"
+size = 32007
+sha256 = "bc99b67b6a8544c12936d0437ec638abe4279938de44dd708b6e2a35dd3daffb"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_diagadvice.do"
+size = 12928
+sha256 = "ab92c7acd34b915b2e02465e71ca4a8b28bf86eac2677c2d647901a8a8e9aa09"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_diagnostics.do"
+size = 8644
+sha256 = "bd7869b794065b0ef297091e0ae89c65bbad37e1f90250fe7bdc2ca794ca53a3"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_difftest.do"
+size = 8813
+sha256 = "47b2296d3bc52830c62293671a550cb3f6fa47cb99de758b7532b954c4e5b79c"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_difftest_front.do"
+size = 25032
+sha256 = "fa5cf4de1f8b5538e8ec8ce56d1473120cacf27969fbc77916e109dd33b434ff"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dta_roundtrip.do"
+size = 4736
+sha256 = "467bb79022c68da6c66495e743db535b8b7c365f68fbd052c1affc50e5154af3"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dtband.do"
+size = 7588
+sha256 = "f66e4691216557120177aeafa2ad9b727d758dc5efbdfac6d8fc4d676dc14869"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dtboundary.do"
+size = 19135
+sha256 = "b8f7084d3d5e2737f979df4d64d3256dd8a2c70e111fce883e9229e89c99e376"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dtboundary_groups.do"
+size = 11357
+sha256 = "cf36dbc459f96fd8b856dc616bfe1e53d57163ce3ed718a1d552c4c41d3bffa0"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dtfront_k.do"
+size = 2219
+sha256 = "c399851455bfd3e58f603dcc3033d0227f83365d2e1efc06b9ac4350d83a47fe"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dtg_fixedrow.do"
+size = 4142
+sha256 = "82793840a43634784fb2963d5af50f69174a969cc5415ea7ff1afc5037c1f2f7"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dtgenerated.do"
+size = 15630
+sha256 = "7780b906f3230b9d9cd77051712220a38d9443b7d3d0097e3af2dbb9f32cc5ab"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dtnest.do"
+size = 23124
+sha256 = "54524090fcb92f5b8c40d6bcc87a65c922972075aab94d21604748b170682839"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dtnest_groups.do"
+size = 6856
+sha256 = "fce534c9e3c1d18f58ad4c0ef7a0cfaceb96a6c0463a4dd744b0181e9ca67cef"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dtnest_mgbeta.do"
+size = 5934
+sha256 = "035f6f9b83a5dbcd2dd1e4022145b497fef0d550943d0eecb828c8199ccf5cb0"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dtnest_rescov.do"
+size = 15340
+sha256 = "7122e51cd0dfff5f5053127b1d284ba1a7f91be9f9d53139bb70a69f317545fc"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dtnest_so.do"
+size = 6219
+sha256 = "539b1eb80c1573021511009c50614664ff3c6714f80afd8b4a70a5f192e366b3"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dtpair.do"
+size = 7544
+sha256 = "91f20e09580b23ee71a66721d5efc46716bed039ed837f3de8e1146379d224c2"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dtrefit.do"
+size = 9642
+sha256 = "b7c5ec58f6d0bd8d4e7072e9eb64eabd75d45ac50cbe4e644dd52a4c22b1788e"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dtstep.do"
+size = 15484
+sha256 = "6c3ab246d4a7fea6e7b51ed13bd7573738fe66e7a34680200b44539926ffa3b7"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dwlsmv.do"
+size = 14996
+sha256 = "2c76a03589db92ebe757e44914b8725e75607c08d32d203fd53d9972ad884f8c"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_dwlsmv_gaps.do"
+size = 23815
+sha256 = "58df38b11d53d093f5a41d4d5a90134abca2b4749579c424abb00c6b9b1d35a6"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_efa_display.do"
+size = 21015
+sha256 = "b0cd3112d4ac8e257ac15b17ebc158f2a6fae0b28deeecfedb3cfef6f08468dd"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_efa_surface.do"
+size = 13656
+sha256 = "b5d0bb1d0ce25be8d4a701b4275d2bc0b8d1cf50f89a9123debf0d0dce0a2deb"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_efa_unrotated.do"
+size = 12271
+sha256 = "b5fd2c43e29cb5558f13e511605c402ba628babd095c250c811e38fa2db60cde"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_efacompare.do"
+size = 35525
+sha256 = "487e2df34f9b3f699a17987a2e9d08950c96bce9189871df9a3b7d4eb21f254d"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_emptycell.do"
+size = 10669
+sha256 = "62d69efaa3ec57ef2888f2b9310c96cb127c8a695fd24f0541990b38b35d8376"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_esem_canon.do"
+size = 45471
+sha256 = "bd2025492a158857de0d270d586faffbcea671ac74329cbd849f36e5ba022d40"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_esem_pathcov.do"
+size = 12576
+sha256 = "d4039071829d91edc7563051918f17b7d216b089d774544b3b6e7fb8ae33fe41"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_esem_post.do"
+size = 31614
+sha256 = "d7079912a71dafe78a775a86de5ae6da2a6e429e07c9e4bc02396d8815dc830e"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_esem_rotate.do"
+size = 54399
+sha256 = "6e12cbb11ffd2a367aaf490910533a578d21a631ddaae48ec143617b279b2ca1"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_esem_se.do"
+size = 58928
+sha256 = "b86f6b030dcb5396bd76c797a3400105a29e2291e6cb45c324ce1865f4be02f0"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_esem_standardized.do"
+size = 53267
+sha256 = "8996e70875115ed45e2b9a4c65db29d89dc6f67e750b64124ac75afeedb486f6"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_fit.do"
+size = 50899
+sha256 = "78e2fddbc06dc4730ef601953684931a5eab46dfbec06b42d8e6170f0b092020"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_fit_groups.do"
+size = 25490
+sha256 = "957a83e38e717a4bf0226f90f1032c2f471293c46231e6e569678a67b668f53a"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_fit_groups_beta.do"
+size = 23497
+sha256 = "f30d394a47bad5ecf5a5f0b5460114c164579718e1c4242d98a1caf21093b842"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_fit_groups_betafix.do"
+size = 24068
+sha256 = "c4eb75d41d234f4322cd8e6e98c5604d51cb94a586ee70c99476c5700ebf0446"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_fit_groups_betag1.do"
+size = 31626
+sha256 = "e9003d74ecbef9f818580b7ca25a6729172a4b0a5c3f009f6441c5a21d3a9b8a"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_fit_groups_betag2.do"
+size = 24490
+sha256 = "0a0262f3852386beb678729fdc45b35fc2c25cddd326b61d142a2259cc910f54"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_fit_hof_start.do"
+size = 16780
+sha256 = "65fc85c1139eb6695d032ebd97559d5e822a0a75cca691ffec2840f41028616f"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_fit_retry.do"
+size = 11040
+sha256 = "4b086b5c2317712806a9b60fd8bbdc1374a9bdb7246ed4980ce5deab625c9c9e"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_fitidx.do"
+size = 15785
+sha256 = "48e31e87d18b3f5b49a708a5ad349ee18639ae0d9d3814ac03ba1b6100d3bf3d"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_fitidx_rescov.do"
+size = 18028
+sha256 = "fa0805c044e8c25199b0e968bc34f86465586443e6ad30d235ce1f13452d920d"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_gamma.do"
+size = 26757
+sha256 = "e7ed13998352d5ac7ade780cf27a50f86846469c4224753a0a309fe58dd6df40"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_gamma_expansion.do"
+size = 12166
+sha256 = "181ca097124318c93d324cae1602a4e7a9e8981931acc6419f9dbcec9687e4b8"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_gamma_tau.do"
+size = 13366
+sha256 = "ece421e3cc44c227c6899114b88353ba09aadd010bdb4dac73b64c6ec591ea6b"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_gammadiag.do"
+size = 18056
+sha256 = "9ed70bef2ba02630994249fa3613c30096e30f261786ac4a75325f7a0ff1f644"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_geomin.do"
+size = 22496
+sha256 = "8155b32161cc56228aee4221b1f879b931c52a936b23b5cdacc4a7ca4290a9ff"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_geomin_order.do"
+size = 3924
+sha256 = "1fcb441635791ab38866d0b59f6cf90ea2e2414c82a274ae9602661af489cbed"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_harness.do"
+size = 3573
+sha256 = "cf48accb45a0ea942f9d954367663028ab8fd390787207aa40bc8680b5370480"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_identify.do"
+size = 40646
+sha256 = "35b0db0cc92ce219c88912b2ed82d6ea5edff616f13ebbb9067088db0c699f92"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_identify_groups.do"
+size = 63617
+sha256 = "503e0598d7046a575774cb7f3bf152e7af176f17b4a62ec7efb11c5318972bc9"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_identify_later_psi.do"
+size = 4948
+sha256 = "bbd904d07994af540c3b42f6ade22399b70e5f324fe6c91e19895ca215d38d07"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_identify_o7_policy.do"
+size = 4147
+sha256 = "5ff8661e931399b5ab5c6d2d796a44b2817b3cb4f7bb567ef5c51f5c51610c73"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_identify_rank_hint.do"
+size = 3668
+sha256 = "2ed1dee381fc9fca3213ebc1aa018d90628f61811de46bd5964a586165e38296"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_identify_rescov.do"
+size = 25046
+sha256 = "d71cb89352213502c738f942ca2f4989c3f8c619ee7b3b4db6499b27ddf656e0"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_identify_second_order.do"
+size = 16266
+sha256 = "fc47d17700ca68b371b241b5e20d76c6fd5eff43b2530c16258ce7dd6954b7e7"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_identify_tau_tie.do"
+size = 7247
+sha256 = "ed9ca8bd90fe9cee50b3518f190e497b50a7dac91d3627715cb1b03b990e001d"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_inference.do"
+size = 37330
+sha256 = "58e8f51b1cd76f5f3f0c30d3046e2530e1dcaae8f6c894ec1486d9c1d5110341"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_inference_rescov.do"
+size = 19019
+sha256 = "98d32276658e734239ffc435f3025767031f24050259b21399feb4bc9cc0f91c"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_invariance_flow.do"
+size = 16461
+sha256 = "35df9cdcb57816c3f6f94aabe876d41e80bf5f93e1196effcb3f1d02e364c1d8"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_invariance_post.do"
+size = 23228
+sha256 = "3e7432e5693221d4df88ea9b36358b1874513604ed5a058491451f5204a67f4d"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_lavaan_emptycell.do"
+size = 10691
+sha256 = "d30de4e9a0c14ffd2cc216c321825c8bc3bcfb9249fbb4b8921f4eda69576773"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_levelgen.do"
+size = 11677
+sha256 = "94c12d59bce34a88728fe161581ef45934d6e43e7af925ad080025229d0857d0"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_listwise.do"
+size = 6238
+sha256 = "246acf9f513eccc3108a9ad5dcc1be71f6a2756b71ccf0bd561f0f3cc3bcb6b9"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_loading.do"
+size = 11416
+sha256 = "31d16f5d5d846eb38a7c241a7808a3520809f61d77ce079f80366293b071c803"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_marker_recovery.do"
+size = 33406
+sha256 = "9d720e8382f7b518e4f8f5ba9533d21ff2e2f3a776ad90316739021123d4be26"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_mg_admissible.do"
+size = 9427
+sha256 = "91e3de7465d6d85267edf5e01a288824ed8d713d1778b1b180438036aa753c16"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_mg_difftest.do"
+size = 12433
+sha256 = "c591eedc935ac26ce4169b2291c7e477214d81becb658dce3e250a34105cbf01"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_mg_fitidx.do"
+size = 8778
+sha256 = "c793791ccb01b3fda0273dd6812aa5c55b17bf9c101dd332e6e5e87d142b63f5"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_mg_model.do"
+size = 10765
+sha256 = "d45c6653de5be12f6346fa7fc181fcadf110d8ab725c95cade63a53b677dde74"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_mi.do"
+size = 42187
+sha256 = "e8eac306baf98196c742876ba4ad3b53c451b6bd334a524bb5a228afd1a6e382"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_mi_post.do"
+size = 90448
+sha256 = "bf4405fa1d075e8421675c5e3627e81ad1a7374662fd58445e2793a35d86b209"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_mi_table.do"
+size = 50286
+sha256 = "f84f41a0655b083344822af116021a5775adab185159db585d410b433fd22d10"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_model.do"
+size = 22560
+sha256 = "7659a9ead16737187cdd2ddc1824dbc8b9a599474c45e7d107ca6d9e1ff8adc9"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_model_rescov.do"
+size = 23077
+sha256 = "7562961d4aab3a088807c3f815ac847be9c33ec5e4609f62398714b211a237c7"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_notes_so.do"
+size = 19615
+sha256 = "964cdfb03251c495ce5eef063fcaca398453d3d4e69ac92c0604f7cf2b8ab951"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_o14.do"
+size = 6597
+sha256 = "38f3f3132a3c05569c1d791992235f0776d248cb64c6142bfb47e45bab019786"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_pairtabs.do"
+size = 13344
+sha256 = "53987a2e550338c43c125c31b9ef42604943cbfd658a6fcce2108abfe1ff90fb"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_phi2_flush_events.do"
+size = 8848
+sha256 = "aee81c186936c567d81c2005bcfda26a36de8a8a6be7dc86b8271372fa407aff"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_polish.do"
+size = 10623
+sha256 = "5a84bd4f0415af5dce7e249741f30f276fcfb302ac8945a8a7130df3069a353f"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_polychoric.do"
+size = 41128
+sha256 = "e0040e70ecd5b48f7aa48c9c61aa7084516bec487dc6ff568542214cea3659e2"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_psi_check.do"
+size = 18213
+sha256 = "f6bac8b3a51c489651b3b0522487b58b27b0c9edd9c380816135ac5eab853c5f"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_pvalue_T3.do"
+size = 18288
+sha256 = "f98be78ac3e2ec77cfe9f9bec30ae8b64d5f9af733b1226566cd6c5557227cac"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_rank_p1p8.do"
+size = 18803
+sha256 = "5541c12b6f94242923e804a798e22f242d9e817a0334710d905f7e86e5c919ae"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_rank_p9.do"
+size = 16512
+sha256 = "58b4e670f31b05ea21e96740a3e412cf32fc2b1541b3caeffcf8c6837d0a9234"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_recovery_so.do"
+size = 21839
+sha256 = "55e115df6e2d40c284308f7596d76c80cc172620ace59fa4e1e66e14e99e8518"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_resid_diag.do"
+size = 31486
+sha256 = "c67370504f93d181a79398081b440d4804faa48352dece77a0d948fe2617be32"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_resid_post.do"
+size = 11955
+sha256 = "a4b9c07a531857c32ce6dd194b5c52bae1994547407cb5fd2b6f201cf1e58fcc"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_rootfind.do"
+size = 19788
+sha256 = "9a2e6ecf1a740ef9af35a6ca8e1a382ec99a230e54694930c7769ae909e671bc"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_rotse.do"
+size = 21151
+sha256 = "aa9dbc588e5b23425703eaf9599a00b21062e357209a8d8216b5e84408fb5557"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_rotse_post.do"
+size = 22014
+sha256 = "1827ca3f20ec491cdf1a87e47834b9572404c153d607f6e214e971043030215d"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_rotse_tie.do"
+size = 17001
+sha256 = "02f10d6779af4ab15f887a8a5fc6f31c069d428a7e3aae33bde3ab374c31f2ef"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_s2_guard.do"
+size = 19938
+sha256 = "4497aa39cda4fcf49b9f19dd425639a9d98ec5c28d01f3008cc88e6cb6269c11"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_sample_stats.do"
+size = 13297
+sha256 = "b3da4f824e650126406e46c37c3c3fe482ed8f8be6435e0c921920bc1446ab51"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_sens.do"
+size = 18864
+sha256 = "7f9bf0883e20a5d661cbdae623f23d731396da7108d08c53cfed077198dcd8b7"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_sens_hess.do"
+size = 16915
+sha256 = "203535fca15ab604ef3a1a4b1d5f89120396ffe0eee897da79e45ad2462575ba"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_sens_t3.do"
+size = 17809
+sha256 = "c6b76084f0d966545ad9366344ec9129982882e4eea01ad84c697918ee6fec6f"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_signcanon_so.do"
+size = 24405
+sha256 = "2251e4de7a5f48dc39c65182efd711fb80d4e4c780b586e3116164341f3262f8"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_standardized.do"
+size = 19371
+sha256 = "cd8fb7b6c765ba7597974a16fd07544becb7f6d4695cf54c6abd6e080361befa"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_standardized_g.do"
+size = 22919
+sha256 = "077146070654482999d78a494916df2f4ea7d00c93dcdbeb18a58e339718183d"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_standardized_so.do"
+size = 18997
+sha256 = "25bb421673dd40a5e7c58dbfec1f769571f47caabf26839135507cade7e77df3"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_statmap.do"
+size = 9412
+sha256 = "4e14e81d8de7b177c6b67f94ee40f847a0f88fe2e69b8735010c76a279a880c7"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_structural.do"
+size = 9194
+sha256 = "1f2eb9ca84fc6d59f90ea6998dfce60cb6bf4b5186d908a2068deab9fad8410a"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_structural_metric.do"
+size = 27120
+sha256 = "f5273ef7aac277251dc51e0a067a2c638098a9c9cd56de535505b9cec02d8d96"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_thresholds.do"
+size = 19244
+sha256 = "1957d43d479ee985cdd744d34e231fec45e5ee2a5698092d8fe4bc07c5774c43"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_translate.do"
+size = 12514
+sha256 = "08caf261cc88fe55ab26d309159d206272e0bb4e4b20ff0bd1ca5135886bd15c"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_translate_cx.do"
+size = 8560
+sha256 = "ff02c49e3a01b2e72a4e63def0ac25797af43518f42cc6b7c4b7918fa5725ed6"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_translate_groups.do"
+size = 12282
+sha256 = "b3fb6d095c5ef58309ebe12f0f4e74ffa875203965443a05c40a6b11bbeeebe9"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_translate_rescov.do"
+size = 36005
+sha256 = "6be599ccac2336d66b26f9ef27027e668944d854bcd3efe548e0a20186cca161"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_translate_second_order.do"
+size = 15575
+sha256 = "66c531e05173a84aca121ba0825579e7578dec31e66a252f9519f9105cebff17"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_unconv_post.do"
+size = 9377
+sha256 = "e239a3721afed47137344819b3a80cbcaa0eb693ab9eab73c9f06ba8d8b26898"
+kind = "script"
+
+[[files]]
+path = "tests/unit/test_version_floor.do"
+size = 4398
+sha256 = "fa9497e65a4b83e33cea7da0d96dc4e5357366fa4fea351c0c29d6185000fac8"
+kind = "script"
+
+[[files]]
+path = "tools/b3b_psi_error.do"
+size = 10581
+sha256 = "ae879c5ab6ebbdc693032f7e6380eb0855e57ed12516800e2bdd880632e6fff4"
+kind = "script"
+
+[[files]]
+path = "tools/build_example.do"
+size = 3924
+sha256 = "8cd99cae4a8150255a3f47ab259decbe9d83496cf54db717d761c6a3929b06c3"
+kind = "script"
+
+[[files]]
+path = "tools/build_mlib.do"
+size = 1984
+sha256 = "7606d3b95ecc049dcf829a9a35c5475ef1cd59f6cb6f4d38387f3ed88aa5ef8b"
+kind = "script"
+
+[[files]]
+path = "tools/compare_polychoric.do"
+size = 12758
+sha256 = "8cbae5d57d0ca74d3fbe2dc63c13e713310d42442ee61e85998b5ed673c470c0"
+kind = "script"
+
+[[files]]
+path = "tools/data/binormal_ref_cells.csv"
+size = 541320
+sha256 = "526740df5dc6502430356b741d804c688bec234c37d1e708dd59c3c2badbc623"
+kind = "file"
+
+[[files]]
+path = "tools/data/binormal_ref_corners.csv"
+size = 1553617
+sha256 = "5c8bd5a78ef41d8e538405562a42fdba7a925e526390678a6dfdd52201ef0592"
+kind = "file"
+
+[[files]]
+path = "tools/diag_esttab.do"
+size = 5391
+sha256 = "7873d81ae0c94ae2c8fc381abb5f76ad92bc85b1c1482a45cba63701fd515782"
+kind = "script"
+
+[[files]]
+path = "tools/diag_esttab_stata18.txt"
+size = 65313
+sha256 = "5c8074e1b5438346c16a301968bb81a0c60454db90540c8188e8372957735369"
+kind = "file"
+
+[[files]]
+path = "tools/diag_polychoric_conv.do"
+size = 13868
+sha256 = "f082505c3a200f4be5af76c19ef136f3834e0228e121d2d58b12f3bfafa0e9e3"
+kind = "script"
+
+[[files]]
+path = "tools/diag_polychoric_conv2.do"
+size = 27571
+sha256 = "2fca8defd682d3b4b3e4f6ca2eb469e632678ea4ddf6ded7e0ab581be381fab8"
+kind = "script"
+
+[[files]]
+path = "tools/diag_sens_lib.do"
+size = 7783
+sha256 = "e25922c889709dcd94f102cbc2e234c035ac4e46b9755d75b1ce167866ae5920"
+kind = "script"
+
+[[files]]
+path = "tools/diag_sens_step1.do"
+size = 7335
+sha256 = "7cdc1acfb8f7ad8b6bf27913c6935631709c06ff9eb5c5e1f502a32d4f34cdd8"
+kind = "script"
+
+[[files]]
+path = "tools/emit_rootfind_embed.R"
+size = 5017
+sha256 = "b38d4e5e6205049b372e2336e882902c710a0a5a53e054db7411f9389f5bcfb1"
+kind = "file"
+
+[[files]]
+path = "tools/esem_multistart.do"
+size = 19474
+sha256 = "4d91e56f41febddaf5db690c6c7f3ac14c892bc3ed6fe900b1350b0bbb877e13"
+kind = "script"
+
+[[files]]
+path = "tools/export_mg2_ref.R"
+size = 4412
+sha256 = "ae8c914092a56a30763505d5fa9275ef8babbcb9f113c9d7ff2ea7fd43437022"
+kind = "file"
+
+[[files]]
+path = "tools/export_sens_hess_ref.R"
+size = 4619
+sha256 = "b1c86ee1315c498d1d229f218cf103ce42bf9879ca090c1a961c72762be44900"
+kind = "file"
+
+[[files]]
+path = "tools/export_sens_t3_in.do"
+size = 4158
+sha256 = "bdf7b8f877655e721c87c3d7c4b99d34b5fa4b236419acb9320097ba55b061c2"
+kind = "script"
+
+[[files]]
+path = "tools/export_sens_t3_ref.R"
+size = 7396
+sha256 = "a7e334ff922ba0c4464aa2480c3105bfaa047c2fc16cbfb9c973c0e1b6e82661"
+kind = "file"
+
+[[files]]
+path = "tools/gamma_rank_study.do"
+size = 7479
+sha256 = "5fb3a6b13f9a1c210ec82265b3cdbcf3ee1081ddac58d7af83455c268a73b8e1"
+kind = "script"
+
+[[files]]
+path = "tools/gamma_rank_study2.do"
+size = 8081
+sha256 = "d1157583234b3c0030e0ee7e104b31b8efda568a4dc0d61c0802fc876190b85a"
+kind = "script"
+
+[[files]]
+path = "tools/make_binormal_ref.R"
+size = 8524
+sha256 = "10c3a3cb29633bad41a4096c6cabd5a5c0eeafe65f47fe9d7f36b72a19fdf460"
+kind = "file"
+
+[[files]]
+path = "tools/make_lnnormal_ref.R"
+size = 7146
+sha256 = "1f51882b54cadffb34fbf1cd86579b1ae906aa77c3820b60cbb5d566ea953e3d"
+kind = "file"
+
+[[files]]
+path = "tools/make_normal_ref_r2.R"
+size = 6008
+sha256 = "55d287109a0c3023a7129d5f5133e00d13898f85139e13bf63db187741d35762"
+kind = "file"
+
+[[files]]
+path = "tools/make_phi2_tail_ref.R"
+size = 20574
+sha256 = "ec9aab10c1113e734b66f4fc09774d2e6cdd99181febde3a1c32b2cb1e8160cf"
+kind = "file"
+
+[[files]]
+path = "tools/make_rootfind_embed.R"
+size = 13217
+sha256 = "b5e0bae5016d6d41730b18fdfbc453160e9d63b4f83176c952d73d7602b47b43"
+kind = "file"
+
+[[files]]
+path = "tools/marker_trap_study.do"
+size = 4754
+sha256 = "14ac71956e760f3e6a3dff5bb101da1009647f44116024cb3dd8d349d150f5d7"
+kind = "script"
+
+[[files]]
+path = "tools/mc_signcount.R"
+size = 17715
+sha256 = "7c2902b437f48ef0cc5d7b6e0087ab27d47d7f0119a1a643d692cdbc6949bfb7"
+kind = "file"
+
+[[files]]
+path = "tools/measure_binormal.do"
+size = 11845
+sha256 = "5d03808564c5c1bb0f7a954e3258a4b3962173421d139504dd5f5189a8da1b26"
+kind = "script"
+
+[[files]]
+path = "tools/measure_lnnormal.do"
+size = 4474
+sha256 = "8e266788fb203afc67ea4ec600135f1a1aae4ffdb7200753f052a36e1afdf420"
+kind = "script"
+
+[[files]]
+path = "tools/measure_normal_r2.do"
+size = 3989
+sha256 = "acb2fa02db11b8f0a7ba18e1edb1f5e2b3593da508fa0da47bbf9243e77adba4"
+kind = "script"
+
+[[files]]
+path = "tools/measure_phi2_tail.do"
+size = 22158
+sha256 = "1c0f2eec5d0b1c30df2e1eca4e9e36afdd4dc33ea0e66b8b163c8351fb35856b"
+kind = "script"
+
+[[files]]
+path = "tools/measure_srmr.do"
+size = 5300
+sha256 = "ade865fa3af560aed0eae260c32640e81118b929ab3bcf4616c4acfc10519f2b"
+kind = "script"
+
+[[files]]
+path = "tools/measure_uls.do"
+size = 13480
+sha256 = "737cd6a759c5438a50a942b6be714aa33c0b272554d37ad6af96844397492440"
+kind = "script"
+
+[[files]]
+path = "tools/module11_checks.do"
+size = 10067
+sha256 = "997ab8f586ba8c37fc7598fc1b2b93706103bd02a9829cfc762260355a4c9026"
+kind = "script"
+
+[[files]]
+path = "tools/near_bound_pairs.do"
+size = 9604
+sha256 = "bdbf533cb30911490efdbdd1290c1e48883ad9aa040a88c7e169c46305cf3402"
+kind = "script"
+
+[[files]]
+path = "tools/near_bound_summary.R"
+size = 3735
+sha256 = "ccb6d74fbc4e6bdd411a6d21bcd08f98031a4f5a64fe23f4d0d25b48296c48bf"
+kind = "file"
+
+[[files]]
+path = "tools/paired_mc.do"
+size = 13283
+sha256 = "f7e68bca3213f75802170521edc2368adf25030947913b060c3c2baa7dcf8345"
+kind = "script"
+
+[[files]]
+path = "tools/paired_mc_summary.R"
+size = 7846
+sha256 = "709d2ce676f75dc7f760688278509c131d79fa52e41ea161c08094a76c18c744"
+kind = "file"
+
+[[files]]
+path = "tools/phase2_binormal.do"
+size = 11168
+sha256 = "68d1b294546b387d600b2766e10b43cc6a39f14d7c82d9c6fa81766932768881"
+kind = "script"
+
+[[files]]
+path = "tools/phase2_binormal_ref.R"
+size = 5672
+sha256 = "6969a9f897e688dc0f845a36caf5a456ce56b0d361ccb3d1d0562eedec8447d5"
+kind = "file"
+
+[[files]]
+path = "tools/phi2_plackett_c.R"
+size = 2786
+sha256 = "f198e23634e62dfe3c7e5cae48425e56b8530e596cb0877ccbd1dee1e4f484ff"
+kind = "file"
+
+[[files]]
+path = "tools/phi2_tail_grid.R"
+size = 1626
+sha256 = "1d71a254f6b645eb6bf795ebe472f5025eb5bedbd16d6d25b3c449a530b9615d"
+kind = "file"
+
+[[files]]
+path = "tools/phi2_tail_refcheck_m4.R"
+size = 5567
+sha256 = "08233b658c65a11da15473d8cbf47d48aaaa6345dd83e55043161f7cac5a72ed"
+kind = "file"
+
+[[files]]
+path = "tools/probe_a2b_delta_route.do"
+size = 17711
+sha256 = "2928298fc62b646b2ed5fd8c8825e66ad945c016566cce1f626dfff17dbbd35e"
+kind = "script"
+
+[[files]]
+path = "tools/probe_a2b_delta_route_stata16.txt"
+size = 1332
+sha256 = "75b85f4a49783cd957db09adca950992f73c7085183420d27be96b70ada55c32"
+kind = "file"
+
+[[files]]
+path = "tools/probe_a2b_delta_route_stata18.txt"
+size = 1330
+sha256 = "7e1d8dbafa359f43933284ee4fb3238b84c74fbcdb0f325d9e441dfdba91e19d"
+kind = "file"
+
+[[files]]
+path = "tools/probe_a2b_sign.do"
+size = 2881
+sha256 = "07e93f56b8f3479c72f361770cfa46bab27228e04fbae6cfaa4b64eca6d7b49f"
+kind = "script"
+
+[[files]]
+path = "tools/probe_a2b_sign_stata18.txt"
+size = 486
+sha256 = "3ab94b2c921bdb2bb658adfdb2d178f848a1e704a263528bd46b1ed845ef4e7b"
+kind = "file"
+
+[[files]]
+path = "tools/probe_a2b_singular_v.do"
+size = 10397
+sha256 = "cd9fb5df1a905b2b98215be4832889af9d6b10dc298f0d239dc7d30e760aa88a"
+kind = "script"
+
+[[files]]
+path = "tools/probe_a2b_singular_v_stata16.txt"
+size = 7988
+sha256 = "ce55f10e8e3cdc9a345f1aa9ee49f4b2e4d8488414249f8590f0ef01fc2cac38"
+kind = "file"
+
+[[files]]
+path = "tools/probe_a2b_singular_v_stata18.txt"
+size = 7782
+sha256 = "96006297bfa3f18d869436eae740b0b06e7cc1da7f23744b6a1e3310368ebb88"
+kind = "file"
+
+[[files]]
+path = "tools/probe_b1_second_order.do"
+size = 7025
+sha256 = "0d55b48a5d33a933cd98c47772f2ff559ef40c9e0397c55ef7b18ce8fdb0bacc"
+kind = "script"
+
+[[files]]
+path = "tools/probe_b1_second_order_stata18.txt"
+size = 7037
+sha256 = "32e8c0f8585286c338880d8b71710f67a4557f80917be05daacf1f8435b7e175"
+kind = "file"
+
+[[files]]
+path = "tools/probe_baseline_stata16.txt"
+size = 13519
+sha256 = "7cf36103c4f44279a2173f1c644bf667521604422ee9b26d327d5e96ef1c0a0d"
+kind = "file"
+
+[[files]]
+path = "tools/probe_binormal.do"
+size = 9114
+sha256 = "52918269b9725aa90f4afd0aa24ed9b4a4773ab476b78e747a8db475e99dd4b3"
+kind = "script"
+
+[[files]]
+path = "tools/probe_binormal_acc.do"
+size = 4410
+sha256 = "96acfb59b1489864fde9d28332ccfc52dd44ff326ea24d64c086fb3282b80695"
+kind = "script"
+
+[[files]]
+path = "tools/probe_binormal_edge.do"
+size = 4845
+sha256 = "eefd228c0a320a3366243b8015924f8a1b101ed675e77e5d9e913eb35e148cfb"
+kind = "script"
+
+[[files]]
+path = "tools/probe_binormal_p1m.do"
+size = 4383
+sha256 = "72077115e4e86c46e3ac4c5ad32196067bbc7b91a5baaacf79fc6944b7a4a6f1"
+kind = "script"
+
+[[files]]
+path = "tools/probe_binormal_p1r.do"
+size = 4368
+sha256 = "0befeb5dfc80edb77ace6c6126a0a46ee6121267ec1cd568efb9f25c03299ed7"
+kind = "script"
+
+[[files]]
+path = "tools/probe_binormal_pilot.do"
+size = 3625
+sha256 = "cb9e99d55793889854bc990c7f650a5aae038cabbb085dd6b2d6d62938759072"
+kind = "script"
+
+[[files]]
+path = "tools/probe_binormal_ref.R"
+size = 5670
+sha256 = "e992f408f953e23ca421d44d6a2b83ed83975b306ec6a9a608e25765ea2e149a"
+kind = "file"
+
+[[files]]
+path = "tools/probe_binormal_res.do"
+size = 4383
+sha256 = "29b858f66b91ce9f9eba08dac3a310f753d1b6d5f8155368ef57f6be779b90a7"
+kind = "script"
+
+[[files]]
+path = "tools/probe_constrained_label.do"
+size = 2609
+sha256 = "48cc2920031264c8d1c18dc2a3e531e52b02a02848d3990427c40b51389fddd1"
+kind = "script"
+
+[[files]]
+path = "tools/probe_constrained_label_stata18.txt"
+size = 10694
+sha256 = "16d2cf2d5b32aa87957bdd74e7631742f506462c1a011f62f615a1b98f2db368"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d1_sem.do"
+size = 16258
+sha256 = "4536299410e1f951ad8a3826caa68cd235ea1db2d103c97157e320eb1f2d5d33"
+kind = "script"
+
+[[files]]
+path = "tools/probe_d1_sem_stata16.txt"
+size = 3280
+sha256 = "fb0db7e3b2b8d106781d3187c95d58222737f3c0b27848e12c350b39f76364f6"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d1_sem_stata18.txt"
+size = 3278
+sha256 = "2e88fa65250d44310bdaf7b3a5b20d98c2828e202388fe808ad99d2a047e8886"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d2_metric.do"
+size = 15981
+sha256 = "776802afb4cd9390362609eb495f01737948b37e75cf1d4f85f6faeed6f61c54"
+kind = "script"
+
+[[files]]
+path = "tools/probe_d2_metric_stata16.txt"
+size = 2580
+sha256 = "dd6294d3c537171b7db8e7f448395b19dee5911b9f42fdfbd5e00189b61b8aa3"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d2_metric_stata18.txt"
+size = 2578
+sha256 = "c329a636ecdeccc2af003df3e40f0f7d8c868a2cbe26b1c7deccbe06242f3e9c"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d5_post.do"
+size = 4776
+sha256 = "e2e09509a929c9e2a60fd617ac785e14a6ad227ca7d17a7e9924bac91a12e981"
+kind = "script"
+
+[[files]]
+path = "tools/probe_d5_post_stata16.txt"
+size = 890
+sha256 = "939ae4aaa288c47945eda8de07f5dd383f3b17d8c124e4596c1e4dde036a22d9"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d5_post_stata18.txt"
+size = 888
+sha256 = "73d5b6c762cb72fb0c395c262b6f81d9fc9d11579249018dc1328a9c947e31ad"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d6_names.do"
+size = 18506
+sha256 = "4f3433e77536c4baad2d4cb1d1bded17e31fc8945d2c6eb7c578129f6ec548cf"
+kind = "script"
+
+[[files]]
+path = "tools/probe_d6_names_stata16.txt"
+size = 2048
+sha256 = "9c1631fd3fcf2075491d98ba8b4a07ac1697b91e1126fcbe2a46ccb1863fb0e9"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d6_names_stata18.txt"
+size = 2046
+sha256 = "dc30139387e49a4047d8aec671885250251ba3cffaf238cb19d103096dfb692d"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d7_stdall.R"
+size = 1785
+sha256 = "9c10420469a94671980f39a067c8961b13aeea9b00db6aba22b614c6ca5b3c4d"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d7_stdall.out"
+size = 346
+sha256 = "5e011d6aa8c373a330e82817eb090fb66f3b94f818e46ccb7480fc424e95ba86"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d8a_catch.do"
+size = 2589
+sha256 = "1d4128baeba811b85cc2962e60c2353851b2a60af295b1bc0ca73903b6485583"
+kind = "script"
+
+[[files]]
+path = "tools/probe_d8a_catch_stata16.txt"
+size = 1116
+sha256 = "13b2c3b5f032e05adaf8be24b73d459c6edc3660d79b16f85b073afeee6a81fb"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d8a_catch_stata18.txt"
+size = 1114
+sha256 = "711e9f364a8466cb56f5f22be4f131ede990a771db96bc8846dbd14557b8effe"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d8d_stripe.do"
+size = 3349
+sha256 = "1212c8a26bfa2fd47a25638c63201793a95e88f365882d4a3214e9852aa44a5e"
+kind = "script"
+
+[[files]]
+path = "tools/probe_d8d_stripe_stata16.txt"
+size = 818
+sha256 = "5f28e2cb2233b9b5e86b18969f0738ddf707f6b297fb810c7ac178887fd40471"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d8d_stripe_stata18.txt"
+size = 816
+sha256 = "341ec84e9ce98b7f53062a06b8ae61588f038725e835d3aaa17269ebf8694229"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d9_oyvars.do"
+size = 1850
+sha256 = "af26d41c0b9fc03b6e03d6e08dd715c936f9662196245d2f664e9a4ad085c0a4"
+kind = "script"
+
+[[files]]
+path = "tools/probe_d9_oyvars_stata16.txt"
+size = 418
+sha256 = "32daf08d7f87e81ed896ef64b878080c2919b5be287803fb06454540dc560aba"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d9_oyvars_stata18.txt"
+size = 416
+sha256 = "050f0e979a761caab23cd491a1779c26b792c773e59e238e3e8a1f0bc30f2db2"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d9_rescov_stripe.do"
+size = 2493
+sha256 = "7999ae426651f86ac9c3a4b367e4120ddbef7830f05ab0fced739dc502dfe711"
+kind = "script"
+
+[[files]]
+path = "tools/probe_d9_rescov_stripe_stata16.txt"
+size = 4135
+sha256 = "abaf6dcf2f57d9fa723fcb7045e800c0ef9122ea7899e8a86df9d5465959dd4f"
+kind = "file"
+
+[[files]]
+path = "tools/probe_d9_rescov_stripe_stata18.txt"
+size = 4135
+sha256 = "abaf6dcf2f57d9fa723fcb7045e800c0ef9122ea7899e8a86df9d5465959dd4f"
+kind = "file"
+
+[[files]]
+path = "tools/probe_eclass_rreturn.do"
+size = 972
+sha256 = "7e9d914557f0183d3dc929b13533708911a0a159973ffda7d4d58b2d3072d54e"
+kind = "script"
+
+[[files]]
+path = "tools/probe_eclass_rreturn_stata18.txt"
+size = 2314
+sha256 = "96248fd52e94225faa96a42c875a62ce40409532e00546bd86c7e3e43e017b3b"
+kind = "file"
+
+[[files]]
+path = "tools/probe_group_names_limits.do"
+size = 1654
+sha256 = "286b33a663bb0909e0ee414125b1feaed50a903f67c14483e630235c3b5dadf2"
+kind = "script"
+
+[[files]]
+path = "tools/probe_group_names_limits_stata18.txt"
+size = 13103
+sha256 = "52fc04beb9a2fab3b5a3cbf961b59f6b061c672d5af5035e63ccac5bdf1678ee"
+kind = "file"
+
+[[files]]
+path = "tools/probe_group_values.do"
+size = 1148
+sha256 = "247abab0f33551eaa7667299beb63edda56d3ea629a203182da0a1afa789cfb5"
+kind = "script"
+
+[[files]]
+path = "tools/probe_group_values_stata18.txt"
+size = 2949
+sha256 = "e8dd9ab47722b5aa3cfc3d57a068d3b01b776b563191dd5c681851eff7b6ccce"
+kind = "file"
+
+[[files]]
+path = "tools/probe_long_elocal.do"
+size = 5634
+sha256 = "b20a08c456c5f841cfc4260c67ded397fff46b668ba1d22f4e4ab1584527451e"
+kind = "script"
+
+[[files]]
+path = "tools/probe_long_elocal_stata16.txt"
+size = 1107
+sha256 = "3e23cf469a2b44fef8d6368ac1d35d3cac23f6b27b500e1804c3f5137125a68f"
+kind = "file"
+
+[[files]]
+path = "tools/probe_long_elocal_stata18.txt"
+size = 1105
+sha256 = "bdabdf7b9b6a920e492c4e148684a9f9ff5bcc986a8628760d35499eb162c223"
+kind = "file"
+
+[[files]]
+path = "tools/probe_lrtest.do"
+size = 694
+sha256 = "de00a538f43fa7904839d5461a9ce42e75e0d43bd8bf22b5fb457775e00e5134"
+kind = "script"
+
+[[files]]
+path = "tools/probe_lrtest_stata18.txt"
+size = 1829
+sha256 = "f465d1b0b89de7315e6e6b2f9f5dc385b0d6bde624650f567cde72ac743c585b"
+kind = "file"
+
+[[files]]
+path = "tools/probe_machine.do"
+size = 13567
+sha256 = "2d1e6a8c323b2636b6ecd23c8b9429cf16bb0206d46281e918c8024587f47c37"
+kind = "script"
+
+[[files]]
+path = "tools/probe_mi_gamma.do"
+size = 1158
+sha256 = "ba0923d8adcfc93224f26d7dd4483380729d1f9aab1f01e035f018af07bebca3"
+kind = "script"
+
+[[files]]
+path = "tools/probe_mi_stripe.do"
+size = 1907
+sha256 = "a04bc09d4c140739a9ce8130a7e7038400823154a78b6e56093ff3f4da5b60c1"
+kind = "script"
+
+[[files]]
+path = "tools/probe_partial_option.do"
+size = 481
+sha256 = "35faf2e4f93bba21e911b306ad8b81dca19a26e8ee6f7a5c14d52e39705b0c07"
+kind = "script"
+
+[[files]]
+path = "tools/probe_partial_option_stata18.txt"
+size = 1556
+sha256 = "ab1ddb92c799ab4e49b1f76c329ed512e41da890de11eebef5bc4bd7cb7ddbbd"
+kind = "file"
+
+[[files]]
+path = "tools/probe_quadprec.do"
+size = 1318
+sha256 = "379fe5ccf3043ac4ff2b9351f6a04105c5dcde768defc91c51506ebd792ce56e"
+kind = "script"
+
+[[files]]
+path = "tools/probe_quadprec_stata18.txt"
+size = 1034
+sha256 = "6c0cf3bc210436c4bdb39548f89949c0a2c58003fee326a039e3c7d05e70cbb3"
+kind = "file"
+
+[[files]]
+path = "tools/probe_rank_starts.do"
+size = 4023
+sha256 = "29e3732b49f91c25357befbcf3644069af572a61e9bdad557920a31812713190"
+kind = "script"
+
+[[files]]
+path = "tools/probe_rank_starts_stata18.txt"
+size = 3492
+sha256 = "fdc5ac41a2666a278c2bf3fc60a7d0ae790fe3c91b5d60959c42f3a63f170123"
+kind = "file"
+
+[[files]]
+path = "tools/probe_scale_name.do"
+size = 905
+sha256 = "ec10e6b41900e7e35850d3f216beb8c97ba55360ebe96876ab9346b25188c889"
+kind = "script"
+
+[[files]]
+path = "tools/probe_scale_name_stata18.txt"
+size = 2915
+sha256 = "b0584d3bedb574e312f654766de518988f1bfb2ad57ba058c5c20c8bf8fad849"
+kind = "file"
+
+[[files]]
+path = "tools/probe_sem_ginvariant_stripe.do"
+size = 1852
+sha256 = "66582a88f7b109b9fa3142d9fb85ff0b449f500ed2f2b09dc6661424cf9bbdd7"
+kind = "script"
+
+[[files]]
+path = "tools/probe_sem_ginvariant_stripe_stata18.txt"
+size = 8970
+sha256 = "fbcf8ee7fd5e5de3065a4cb2ee31e22d9ac4f5a01d8e205e1987f8ac68c982c6"
+kind = "file"
+
+[[files]]
+path = "tools/probe_sem_group_names.do"
+size = 792
+sha256 = "ed86d307f909a02ae321404a046e9d198c61fbf199ec7104816052236fe60cd2"
+kind = "script"
+
+[[files]]
+path = "tools/probe_sem_group_names_stata18.txt"
+size = 9031
+sha256 = "549d8883776e6a75b6bded19566b46a8da588a16bca5b239d0c9cb8cb163e9ba"
+kind = "file"
+
+[[files]]
+path = "tools/probe_sem_group_surface.do"
+size = 2767
+sha256 = "21c1160ece72b8876e579de915cbadb92b928cc0097dfde675f71431faabea6d"
+kind = "script"
+
+[[files]]
+path = "tools/probe_sem_group_surface_stata18.txt"
+size = 111144
+sha256 = "1e87378f32db285881adbbc6a95a6718451bc4c923cd36b078cfdd2a0b843d3b"
+kind = "file"
+
+[[files]]
+path = "tools/probe_sem_std_discov.do"
+size = 1123
+sha256 = "9ff79f6dcb126edc75d6eb8715128e825612722e202c0400402f6a18824b3a64"
+kind = "script"
+
+[[files]]
+path = "tools/smoke_example.do"
+size = 1450
+sha256 = "90eaa8a9ab55b5c1816be68180f23842a099321ca49917e424426ed88441036a"
+kind = "script"
+
+[[files]]
+path = "tools/test_net_install.do"
+size = 3506
+sha256 = "57fa38cada7c34dc9841ee19f60f2a548b15b2d39e96ff96cc7cdb0846716887"
+kind = "script"
+
+[[files]]
+path = "tools/threshold_check.R"
+size = 2084
+sha256 = "96e9b959a90cf6e949a5d64bce4c43884753280f8d8c4169e3d330f32b1fe68d"
+kind = "file"
+
+[[files]]
+path = "tools/time_baseline.do"
+size = 7461
+sha256 = "cbae7640cae1ead15f03b8c8ab2d900a721091bf64c0cdef64d8a07491b0d619"
+kind = "script"
+
+[[files]]
+path = "tools/time_compare.do"
+size = 15984
+sha256 = "8ca0943c515f6d925e46e232a19fb3cae83fb549fec9bf1ffa57613c147636bd"
+kind = "script"
+
+[[files]]
+path = "tools/time_fit.do"
+size = 11418
+sha256 = "dd673b7b53406e40cd77c6f421f01b947885cfd204854250d444b2adab90b8f5"
+kind = "script"
+
+[[files]]
+path = "tools/time_lavaan.R"
+size = 7488
+sha256 = "36696f0a8143beecb1479a5233b5bde703c39a076a58ae25963aa74038bc0736"
+kind = "file"
+
+[[files]]
+path = "tools/time_mg.do"
+size = 12721
+sha256 = "9dabc8c0bfd2ea1a3f0a5a17e881d961d35cca727e25fe24c658f9b70294ee27"
+kind = "script"
+
+[[files]]
+path = "tools/time_mg_lavaan.R"
+size = 4368
+sha256 = "f07bdf5fc62f9874babb301928931105cd5e888415e25680aa729e1a7f495caf"
+kind = "file"
+
+[[files]]
+path = "tools/time_mg_mplus.R"
+size = 6301
+sha256 = "6b429ac339b491bb5a1c0a9cac23a3975b6357021e5f2e2d38b2d6d8ea9c32e8"
+kind = "file"
+
+[[files]]
+path = "tools/time_mplus.R"
+size = 8689
+sha256 = "5d6b430d6bc70fdd941fca08497c45519a908a784dd13b91258228ba1a2a6a30"
+kind = "file"
+
+[[datasets]]
+path = "dist/dwlsmv_example.dta"
+sha256 = "a3c5933de70e90df44aa52a6b7084fd643e80e0962b6561769cf3f38e1a52a48"
+size = 38782
+release = "118"
+observations = 5000
+dataset_label = "dwlsmv example: 6 ordinal items, 2 correlated factors (simulated)"
+
+[[datasets.variables]]
+name = "y1"
+type = "byte"
+format = "%10.0g"
+label = "Item 1 (0, 1, 2)"
+
+[[datasets.variables]]
+name = "y2"
+type = "byte"
+format = "%10.0g"
+label = "Item 2 (0, 1, 2)"
+
+[[datasets.variables]]
+name = "y3"
+type = "byte"
+format = "%10.0g"
+label = "Item 3 (0, 1, 2)"
+
+[[datasets.variables]]
+name = "y4"
+type = "byte"
+format = "%10.0g"
+label = "Item 4 (0, 1, 2)"
+
+[[datasets.variables]]
+name = "y5"
+type = "byte"
+format = "%10.0g"
+label = "Item 5 (0, 1, 2)"
+
+[[datasets.variables]]
+name = "y6"
+type = "byte"
+format = "%10.0g"
+label = "Item 6 (0, 1, 2)"
+
+[[datasets]]
+path = "dist/dwlsmv_example_mg.dta"
+sha256 = "69857da8b189f3ca47fd7e074e00fad7ee6847f1aceacd57101d53329688986c"
+size = 29257
+release = "118"
+observations = 4000
+dataset_label = "dwlsmv invariance example: 5 ordinal items, 1 factor, 2 groups (simulated)"
+
+[[datasets.variables]]
+name = "grp"
+type = "byte"
+format = "%8.0g"
+label = "Group (1 = reference, 2)"
+
+[[datasets.variables]]
+name = "y1"
+type = "byte"
+format = "%8.0g"
+label = "Item 1 (0-3)"
+
+[[datasets.variables]]
+name = "y2"
+type = "byte"
+format = "%8.0g"
+label = "Item 2 (0-3)"
+
+[[datasets.variables]]
+name = "y3"
+type = "byte"
+format = "%8.0g"
+label = "Item 3 (0-3)"
+
+[[datasets.variables]]
+name = "y4"
+type = "byte"
+format = "%8.0g"
+label = "Item 4 (0, 1)"
+
+[[datasets.variables]]
+name = "y5"
+type = "byte"
+format = "%8.0g"
+label = "Item 5 (0, 1)"
+
+[[datasets]]
+path = "dist/dwlsmv_example_so.dta"
+sha256 = "9bf4f8e1e5dcbe29291597f3deaf794ce93e94dc7cf4fb79d963e221247fe44b"
+size = 30414
+release = "118"
+observations = 1000
+dataset_label = "dwlsmv second-order example: 13 ordinal items, 4 factors under 1 (simulated)"
+
+[[datasets.variables]]
+name = "y1"
+type = "byte"
+format = "%10.0g"
+label = "Item 1 (0-3)"
+
+[[datasets.variables]]
+name = "y2"
+type = "byte"
+format = "%10.0g"
+label = "Item 2 (0-3)"
+
+[[datasets.variables]]
+name = "y3"
+type = "byte"
+format = "%10.0g"
+label = "Item 3 (0-3)"
+
+[[datasets.variables]]
+name = "y4"
+type = "byte"
+format = "%10.0g"
+label = "Item 4 (0-3)"
+
+[[datasets.variables]]
+name = "y5"
+type = "byte"
+format = "%10.0g"
+label = "Item 5 (0-3)"
+
+[[datasets.variables]]
+name = "y6"
+type = "byte"
+format = "%10.0g"
+label = "Item 6 (0-3)"
+
+[[datasets.variables]]
+name = "y7"
+type = "byte"
+format = "%10.0g"
+label = "Item 7 (0-3)"
+
+[[datasets.variables]]
+name = "y8"
+type = "byte"
+format = "%10.0g"
+label = "Item 8 (0-3)"
+
+[[datasets.variables]]
+name = "y9"
+type = "byte"
+format = "%10.0g"
+label = "Item 9 (0-3)"
+
+[[datasets.variables]]
+name = "y10"
+type = "byte"
+format = "%10.0g"
+label = "Item 10 (0-3)"
+
+[[datasets.variables]]
+name = "y11"
+type = "byte"
+format = "%10.0g"
+label = "Item 11 (0-3)"
+
+[[datasets.variables]]
+name = "y12"
+type = "byte"
+format = "%10.0g"
+label = "Item 12 (0-3)"
+
+[[datasets.variables]]
+name = "y13"
+type = "byte"
+format = "%10.0g"
+label = "Item 13 (0-3)"
+
+[[datasets]]
+path = "fixtures/data/case_D.dta"
+sha256 = "a62eed35bdb1a4c987478b7627c7d7487bd3a2782fe667e9c625ae743a96a036"
+size = 83115
+release = "118"
+observations = 5000
+
+[[datasets.variables]]
+name = "y1"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "y2"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "y3"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "y4"
+type = "long"
+format = "%12.0g"
+
+[[datasets]]
+path = "fixtures/data/roundtrip_probe.dta"
+sha256 = "968dac1ac36b80c500bf66eacd347aabbd0d1892cf7377ff065a9a65fcc863ac"
+size = 3275
+release = "118"
+observations = 5
+
+[[datasets.variables]]
+name = "v1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "v2"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "v3"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "v4"
+type = "double"
+format = "%10.0g"
+
+[[scripts]]
+path = "tests/run_all.do"
+kind = "script"
+sha256 = "f0ae0ccffb5cae4aae7603db5802e77b451b90a76a92366c1e5954357f11d4a7"
+
+[[scripts]]
+path = "tests/unit/test_acov.do"
+kind = "script"
+sha256 = "d79fba0a68e9b720567cd98f5fe4efef3d1d855450736d53bfc03b13cf668723"
+inputs = [
+    "fixtures/expected/lavaan_acov_delta.csv",
+    "fixtures/expected/lavaan_acov_vcov.csv",
+    "fixtures/expected/lavaan_case_D_parameters.csv",
+    "fixtures/expected/lavaan_case_E_parameters.csv",
+    "fixtures/expected/mplus_case_D_parameters.csv",
+    "fixtures/expected/mplus_case_D_results_raw.csv",
+    "fixtures/data/case_D.csv",
+    "fixtures/data/case_E.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_admissible_rescov.do"
+kind = "script"
+sha256 = "937813bd9b75d80dd8b6780c871bc91ef6a2aab6d909f068acddc3217f06a9f4"
+inputs = [
+    "fixtures/expected/rescov_tier1_theta.csv",
+    "fixtures/expected/rescov_tier1_sigma.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_asym.do"
+kind = "script"
+sha256 = "44b6b95cd28d312abcb18c9aba861cfe7853fbc3901fddab3c91d121cf581e07"
+inputs = [
+    "fixtures/expected/lavaan_case_D_gamma.csv",
+    "fixtures/expected/lavaan_case_E_gamma.csv",
+    "fixtures/data/case_D.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_bread_missing.do"
+kind = "script"
+sha256 = "afa9f45f3f6eada289db607e27ac4c6a80c546a7f710c44112d35e84a7729ca7"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_breaddiag.do"
+kind = "script"
+sha256 = "b9ad171dd230d83b83ef0c909ff2d2ab59d73f9f6a4d1e514fca5640a2ee85bf"
+inputs = ["fixtures/data/case_D.csv"]
+
+[[scripts]]
+path = "tests/unit/test_condx_admissible.do"
+kind = "script"
+sha256 = "75010ca696cf86d0cf403143b560b8930c4228d8b4dc90a6e7d24e4a451c9ef0"
+
+[[scripts]]
+path = "tests/unit/test_condx_diag.do"
+kind = "script"
+sha256 = "f92dc4fc5b077e0c50c836859ba552fdd41780ee3c876eb8b03d25d61da7cba9"
+inputs = [
+    "fixtures/data/case_D.csv",
+    "fixtures/data/condx_A.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_condx_fit.do"
+kind = "script"
+sha256 = "3c12c3ea27669b2ba72c4b2e2a1870a611173ec3e163ac80a6b4e006e237017b"
+
+[[scripts]]
+path = "tests/unit/test_condx_fit_ref.do"
+kind = "script"
+sha256 = "9817bf44d247c7ed54e64f805d80218b4f91487811d0ab20c6ffb1da00662889"
+inputs = [
+    "fixtures/expected/condx_ref_U_s.csv",
+    "fixtures/expected/condx_ref_U_gamma.csv",
+    "fixtures/expected/condx_ref_U_theta.csv",
+    "fixtures/expected/condx_ref_U_scalars.csv",
+    "fixtures/data/condx_U.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_condx_fixed.do"
+kind = "script"
+sha256 = "bde6b8eac20235a4ae75edf66bb8f83afefb2b4dcff979f9fbea3370d16da3e9"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_condx_identify.do"
+kind = "script"
+sha256 = "7b34f0224e4ba1a3e3f3bb4e469de176ff79345b1b5c60f9f72f72d741bcf2db"
+
+[[scripts]]
+path = "tests/unit/test_condx_input.do"
+kind = "script"
+sha256 = "69d27a5ac1c1a9718a71ae594a1c9335349e34b6ac9631e6bea244b4b29ff058"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_condx_marker.do"
+kind = "script"
+sha256 = "a750de6f1a06495fb382f93bdc603acae479178df1d4679959f73ae56795faea"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_condx_model_delta.do"
+kind = "script"
+sha256 = "f9430dea716247939e53428ff6023b9144dfff458556d3ba8619eaf5fc0a0f84"
+
+[[scripts]]
+path = "tests/unit/test_condx_output.do"
+kind = "script"
+sha256 = "69fac1315e7d3ec578a2a882d414a7e72e6838312ff3e2098a6b2e850b3edbb4"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_condx_recovery.do"
+kind = "script"
+sha256 = "dc6dd8ccab6a961141ad2242881f19d4f16cf3c9e511664216691943d04660a3"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_condx_refusals.do"
+kind = "script"
+sha256 = "6a8844684b653c4abc7fdec0987ef52211a227cb0e4b194b6b6254848fc213e5"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_condx_rootcap.do"
+kind = "script"
+sha256 = "3fad1521d03bf7e4b0f4fab0f7905b345360a9c267672bdd7a979696b0ccd146"
+
+[[scripts]]
+path = "tests/unit/test_condx_stage1.do"
+kind = "script"
+sha256 = "76c253a387b360271ee9ff1f12bfaf2d8edff14d9ccb49bd82eb70a13b2146bd"
+inputs = ["fixtures/data/case_D.csv"]
+
+[[scripts]]
+path = "tests/unit/test_countdiag.do"
+kind = "script"
+sha256 = "20de6e7e73e686b1987037460857e1dd12e4b39e4ce6bcc280178d91b61c6c36"
+inputs = ["fixtures/data/case_D.csv"]
+
+[[scripts]]
+path = "tests/unit/test_ctab.do"
+kind = "script"
+sha256 = "3fb736ffea811ee7452919394b0160f7fc9f733e2dd04b981855038227a968ff"
+inputs = [
+    "fixtures/data/case_E.csv",
+    "fixtures/data/mg_E.csv",
+    "fixtures/data/marker_trap.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_decrement.do"
+kind = "script"
+sha256 = "f1e66751b9b4beda1a57efe848d6697d2003ad786b7ab05492bd499224cfc3ec"
+inputs = [
+    "fixtures/data/case_D.csv",
+    "fixtures/data/case_E.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_delta.do"
+kind = "script"
+sha256 = "bc99b67b6a8544c12936d0437ec638abe4279938de44dd708b6e2a35dd3daffb"
+inputs = [
+    "fixtures/expected/lavaan_modelimplied_input.csv",
+    "fixtures/expected/lavaan_modelimplied_jacobian.csv",
+    "fixtures/expected/lavaan_modelimplied_rank.csv",
+    "fixtures/expected/lavaan_modelimplied_nullvec.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_diagadvice.do"
+kind = "script"
+sha256 = "ab92c7acd34b915b2e02465e71ca4a8b28bf86eac2677c2d647901a8a8e9aa09"
+inputs = ["fixtures/data/case_D.csv"]
+
+[[scripts]]
+path = "tests/unit/test_diagnostics.do"
+kind = "script"
+sha256 = "bd7869b794065b0ef297091e0ae89c65bbad37e1f90250fe7bdc2ca794ca53a3"
+
+[[scripts]]
+path = "tests/unit/test_difftest.do"
+kind = "script"
+sha256 = "47b2296d3bc52830c62293671a550cb3f6fa47cb99de758b7532b954c4e5b79c"
+inputs = [
+    "fixtures/expected/lavaan_case_E_difftest_matrices.csv",
+    "fixtures/expected/lavaan_case_E_difftest.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_difftest_front.do"
+kind = "script"
+sha256 = "fa5cf4de1f8b5538e8ec8ce56d1473120cacf27969fbc77916e109dd33b434ff"
+inputs = [
+    "fixtures/expected/lavaan_case_E_difftest.csv",
+    "fixtures/data/case_E.csv",
+    "fixtures/expected/lavaan_mg_difftest.csv",
+    "fixtures/data/mg_E.csv",
+    "fixtures/data/mg_beta.csv",
+]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/dwlsmv_assert.mata",
+]
+
+[[scripts]]
+path = "tests/unit/test_dta_roundtrip.do"
+kind = "script"
+sha256 = "467bb79022c68da6c66495e743db535b8b7c365f68fbd052c1affc50e5154af3"
+
+[[scripts]]
+path = "tests/unit/test_dtband.do"
+kind = "script"
+sha256 = "f66e4691216557120177aeafa2ad9b727d758dc5efbdfac6d8fc4d676dc14869"
+
+[[scripts]]
+path = "tests/unit/test_dtboundary.do"
+kind = "script"
+sha256 = "b8f7084d3d5e2737f979df4d64d3256dd8a2c70e111fce883e9229e89c99e376"
+
+[[scripts]]
+path = "tests/unit/test_dtboundary_groups.do"
+kind = "script"
+sha256 = "cf36dbc459f96fd8b856dc616bfe1e53d57163ce3ed718a1d552c4c41d3bffa0"
+inputs = ["fixtures/data/mg_E.csv"]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_dtfront_k.do"
+kind = "script"
+sha256 = "c399851455bfd3e58f603dcc3033d0227f83365d2e1efc06b9ac4350d83a47fe"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_dtg_fixedrow.do"
+kind = "script"
+sha256 = "82793840a43634784fb2963d5af50f69174a969cc5415ea7ff1afc5037c1f2f7"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_dtgenerated.do"
+kind = "script"
+sha256 = "7780b906f3230b9d9cd77051712220a38d9443b7d3d0097e3af2dbb9f32cc5ab"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_dtnest.do"
+kind = "script"
+sha256 = "54524090fcb92f5b8c40d6bcc87a65c922972075aab94d21604748b170682839"
+
+[[scripts]]
+path = "tests/unit/test_dtnest_groups.do"
+kind = "script"
+sha256 = "fce534c9e3c1d18f58ad4c0ef7a0cfaceb96a6c0463a4dd744b0181e9ca67cef"
+
+[[scripts]]
+path = "tests/unit/test_dtnest_mgbeta.do"
+kind = "script"
+sha256 = "035f6f9b83a5dbcd2dd1e4022145b497fef0d550943d0eecb828c8199ccf5cb0"
+
+[[scripts]]
+path = "tests/unit/test_dtnest_rescov.do"
+kind = "script"
+sha256 = "7122e51cd0dfff5f5053127b1d284ba1a7f91be9f9d53139bb70a69f317545fc"
+inputs = ["fixtures/data/rescov_long.csv"]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/dwlsmv_assert.mata",
+]
+
+[[scripts]]
+path = "tests/unit/test_dtnest_so.do"
+kind = "script"
+sha256 = "539b1eb80c1573021511009c50614664ff3c6714f80afd8b4a70a5f192e366b3"
+
+[[scripts]]
+path = "tests/unit/test_dtpair.do"
+kind = "script"
+sha256 = "91f20e09580b23ee71a66721d5efc46716bed039ed837f3de8e1146379d224c2"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_dtrefit.do"
+kind = "script"
+sha256 = "b7c5ec58f6d0bd8d4e7072e9eb64eabd75d45ac50cbe4e644dd52a4c22b1788e"
+
+[[scripts]]
+path = "tests/unit/test_dtstep.do"
+kind = "script"
+sha256 = "6c3ab246d4a7fea6e7b51ed13bd7573738fe66e7a34680200b44539926ffa3b7"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_dwlsmv.do"
+kind = "script"
+sha256 = "2c76a03589db92ebe757e44914b8725e75607c08d32d203fd53d9972ad884f8c"
+inputs = ["fixtures/data/case_E.csv"]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_dwlsmv_gaps.do"
+kind = "script"
+sha256 = "58df38b11d53d093f5a41d4d5a90134abca2b4749579c424abb00c6b9b1d35a6"
+inputs = [
+    "fixtures/data/case_E.csv",
+    "build/dwlsmv_example.dta",
+    "fixtures/data/case_H.csv",
+    "build/dwlsmv_example_so.dta",
+]
+script_refs = [
+    "tools/build_mlib.do",
+    "tools/build_example.do",
+]
+
+[[scripts]]
+path = "tests/unit/test_efa_display.do"
+kind = "script"
+sha256 = "b0cd3112d4ac8e257ac15b17ebc158f2a6fae0b28deeecfedb3cfef6f08468dd"
+inputs = [
+    "fixtures/data/case_E.csv",
+    "fixtures/expected/lavaan_case_E_sampstat.csv",
+    "fixtures/data/efatie_T.csv",
+]
+script_refs = [
+    "tools/build_mlib.do",
+    "src/ado/dwlsmv.ado",
+]
+
+[[scripts]]
+path = "tests/unit/test_efa_surface.do"
+kind = "script"
+sha256 = "b5d0bb1d0ce25be8d4a701b4275d2bc0b8d1cf50f89a9123debf0d0dce0a2deb"
+inputs = ["fixtures/expected/lavaan_efa_geomin.csv"]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_efa_unrotated.do"
+kind = "script"
+sha256 = "b5fd2c43e29cb5558f13e511605c402ba628babd095c250c811e38fa2db60cde"
+inputs = [
+    "fixtures/expected/lavaan_efa_case_E.csv",
+    "fixtures/data/case_E.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_efacompare.do"
+kind = "script"
+sha256 = "487e2df34f9b3f699a17987a2e9d08950c96bce9189871df9a3b7d4eb21f254d"
+inputs = [
+    "fixtures/data/case_E.csv",
+    "fixtures/data/case_G.csv",
+    "fixtures/data/case_F.csv",
+    "fixtures/data/emptycell.csv",
+]
+script_refs = [
+    "tools/build_mlib.do",
+    "src/ado/efacompare.ado",
+]
+
+[[scripts]]
+path = "tests/unit/test_emptycell.do"
+kind = "script"
+sha256 = "62d69efaa3ec57ef2888f2b9310c96cb127c8a695fd24f0541990b38b35d8376"
+
+[[scripts]]
+path = "tests/unit/test_esem_canon.do"
+kind = "script"
+sha256 = "bd2025492a158857de0d270d586faffbcea671ac74329cbd849f36e5ba022d40"
+inputs = [
+    "fixtures/data/esem_i.csv",
+    "fixtures/expected/lavaan_esem.csv",
+]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/dwlsmv_assert.mata",
+]
+
+[[scripts]]
+path = "tests/unit/test_esem_pathcov.do"
+kind = "script"
+sha256 = "d4039071829d91edc7563051918f17b7d216b089d774544b3b6e7fb8ae33fe41"
+inputs = ["fixtures/data/esem_i.csv"]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_esem_post.do"
+kind = "script"
+sha256 = "d7079912a71dafe78a775a86de5ae6da2a6e429e07c9e4bc02396d8815dc830e"
+inputs = [
+    "fixtures/expected/lavaan_esem.csv",
+    "fixtures/expected/lavaan_esem_vcov.csv",
+    "fixtures/expected/mplus_esem.csv",
+    "fixtures/expected/mplus_esem_vcov.csv",
+    "fixtures/data/esem_i.csv",
+    "fixtures/data/esem_iii.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_esem_rotate.do"
+kind = "script"
+sha256 = "6e12cbb11ffd2a367aaf490910533a578d21a631ddaae48ec143617b279b2ca1"
+inputs = [
+    "fixtures/expected/lavaan_esem.csv",
+    "fixtures/data/esem_i.csv",
+]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/dwlsmv_assert.mata",
+]
+
+[[scripts]]
+path = "tests/unit/test_esem_se.do"
+kind = "script"
+sha256 = "b86f6b030dcb5396bd76c797a3400105a29e2291e6cb45c324ce1865f4be02f0"
+inputs = [
+    "fixtures/expected/lavaan_esem.csv",
+    "fixtures/expected/mplus_esem.csv",
+    "fixtures/expected/lavaan_esem_vcov.csv",
+    "fixtures/expected/mplus_esem_vcov.csv",
+    "fixtures/data/esem_i.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_esem_standardized.do"
+kind = "script"
+sha256 = "8996e70875115ed45e2b9a4c65db29d89dc6f67e750b64124ac75afeedb486f6"
+inputs = [
+    "fixtures/expected/lavaan_esem_std.csv",
+    "fixtures/expected/lavaan_esem_std_vcov.csv",
+    "fixtures/data/esem_i.csv",
+    "fixtures/data/esem_iii.csv",
+    "fixtures/data/case_G.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_fit.do"
+kind = "script"
+sha256 = "78e2fddbc06dc4730ef601953684931a5eab46dfbec06b42d8e6170f0b092020"
+inputs = [
+    "fixtures/expected/lavaan_case_D_parameters.csv",
+    "fixtures/expected/lavaan_case_D_wls_est.csv",
+    "fixtures/expected/lavaan_case_E_parameters.csv",
+    "fixtures/expected/lavaan_case_E_equivalence.csv",
+    "fixtures/data/case_D.csv",
+    "fixtures/data/case_E.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_fit_groups.do"
+kind = "script"
+sha256 = "957a83e38e717a4bf0226f90f1032c2f471293c46231e6e569678a67b668f53a"
+inputs = [
+    "fixtures/expected/lavaan_mg_E_fits.csv",
+    "fixtures/expected/lavaan_mg_E_parameters.csv",
+    "fixtures/expected/lavaan_mg_E_vcov.csv",
+    "fixtures/expected/lavaan_mg_E_sampstat.csv",
+    "fixtures/data/mg_E.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_fit_groups_beta.do"
+kind = "script"
+sha256 = "f30d394a47bad5ecf5a5f0b5460114c164579718e1c4242d98a1caf21093b842"
+inputs = [
+    "fixtures/expected/lavaan_mg_beta_fits.csv",
+    "fixtures/expected/lavaan_mg_beta_parameters.csv",
+    "fixtures/expected/lavaan_mg_beta_vcov.csv",
+    "fixtures/expected/lavaan_mg_beta_sampstat.csv",
+    "fixtures/data/mg_beta.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_fit_groups_betafix.do"
+kind = "script"
+sha256 = "c4eb75d41d234f4322cd8e6e98c5604d51cb94a586ee70c99476c5700ebf0446"
+inputs = [
+    "fixtures/expected/lavaan_mg_betafix_fits.csv",
+    "fixtures/expected/lavaan_mg_betafix_parameters.csv",
+    "fixtures/expected/lavaan_mg_betafix_vcov.csv",
+    "fixtures/expected/lavaan_mg_beta_sampstat.csv",
+    "fixtures/data/mg_beta.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_fit_groups_betag1.do"
+kind = "script"
+sha256 = "e9003d74ecbef9f818580b7ca25a6729172a4b0a5c3f009f6441c5a21d3a9b8a"
+inputs = [
+    "fixtures/expected/lavaan_mg_betag1_fits.csv",
+    "fixtures/expected/lavaan_mg_betag1_parameters.csv",
+    "fixtures/expected/lavaan_mg_betag1_vcov.csv",
+    "fixtures/expected/lavaan_mg_beta_sampstat.csv",
+    "fixtures/data/mg_beta.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_fit_groups_betag2.do"
+kind = "script"
+sha256 = "0a0262f3852386beb678729fdc45b35fc2c25cddd326b61d142a2259cc910f54"
+inputs = [
+    "fixtures/expected/lavaan_mg_betag2_fits.csv",
+    "fixtures/expected/lavaan_mg_betag2_parameters.csv",
+    "fixtures/expected/lavaan_mg_betag2_vcov.csv",
+    "fixtures/expected/lavaan_mg_beta_sampstat.csv",
+    "fixtures/data/mg_beta.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_fit_hof_start.do"
+kind = "script"
+sha256 = "65fc85c1139eb6695d032ebd97559d5e822a0a75cca691ffec2840f41028616f"
+inputs = ["fixtures/data/case_H.csv"]
+
+[[scripts]]
+path = "tests/unit/test_fit_retry.do"
+kind = "script"
+sha256 = "4b086b5c2317712806a9b60fd8bbdc1374a9bdb7246ed4980ce5deab625c9c9e"
+inputs = [
+    "fixtures/data/mg_B.csv",
+    "fixtures/data/marker_trap.csv",
+]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/dwlsmv_assert.mata",
+]
+
+[[scripts]]
+path = "tests/unit/test_fitidx.do"
+kind = "script"
+sha256 = "48e31e87d18b3f5b49a708a5ad349ee18639ae0d9d3814ac03ba1b6100d3bf3d"
+inputs = [
+    "fixtures/expected/lavaan_fitindices.csv",
+    "fixtures/data/mg_E.csv",
+    "fixtures/data/case_E.csv",
+]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/dwlsmv_assert.mata",
+]
+
+[[scripts]]
+path = "tests/unit/test_fitidx_rescov.do"
+kind = "script"
+sha256 = "fa0805c044e8c25199b0e968bc34f86465586443e6ad30d235ce1f13452d920d"
+inputs = [
+    "fixtures/expected/lavaan_rescov_fitidx.csv",
+    "fixtures/data/rescov_long.csv",
+]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/dwlsmv_assert.mata",
+]
+
+[[scripts]]
+path = "tests/unit/test_gamma.do"
+kind = "script"
+sha256 = "e7ed13998352d5ac7ade780cf27a50f86846469c4224753a0a309fe58dd6df40"
+inputs = [
+    "fixtures/expected/lavaan_case_D_gamma.csv",
+    "fixtures/expected/lavaan_case_D_sampstat.csv",
+    "fixtures/data/case_D.csv",
+    "fixtures/data/case_A.csv",
+    "fixtures/expected/lavaan_case_E_gamma.csv",
+    "fixtures/expected/lavaan_case_E_sampstat.csv",
+    "fixtures/data/case_E.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_gamma_expansion.do"
+kind = "script"
+sha256 = "181ca097124318c93d324cae1602a4e7a9e8981931acc6419f9dbcec9687e4b8"
+
+[[scripts]]
+path = "tests/unit/test_gamma_tau.do"
+kind = "script"
+sha256 = "ece421e3cc44c227c6899114b88353ba09aadd010bdb4dac73b64c6ec591ea6b"
+
+[[scripts]]
+path = "tests/unit/test_gammadiag.do"
+kind = "script"
+sha256 = "9ed70bef2ba02630994249fa3613c30096e30f261786ac4a75325f7a0ff1f644"
+inputs = ["fixtures/data/case_D.csv"]
+
+[[scripts]]
+path = "tests/unit/test_geomin.do"
+kind = "script"
+sha256 = "8155b32161cc56228aee4221b1f879b931c52a936b23b5cdacc4a7ca4290a9ff"
+inputs = [
+    "fixtures/expected/lavaan_efa_geomin.csv",
+    "fixtures/data/case_E.csv",
+    "fixtures/data/case_F.csv",
+    "fixtures/data/case_G.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_geomin_order.do"
+kind = "script"
+sha256 = "1fcb441635791ab38866d0b59f6cf90ea2e2414c82a274ae9602661af489cbed"
+script_refs = ["src/mata/dwlsmv_geomin.mata"]
+
+[[scripts]]
+path = "tests/unit/test_harness.do"
+kind = "script"
+sha256 = "cf48accb45a0ea942f9d954367663028ab8fd390787207aa40bc8680b5370480"
+script_refs = ["tests/dwlsmv_assert.mata"]
+
+[[scripts]]
+path = "tests/unit/test_identify.do"
+kind = "script"
+sha256 = "35b0db0cc92ce219c88912b2ed82d6ea5edff616f13ebbb9067088db0c699f92"
+script_refs = ["="]
+
+[[scripts]]
+path = "tests/unit/test_identify_groups.do"
+kind = "script"
+sha256 = "503e0598d7046a575774cb7f3bf152e7af176f17b4a62ec7efb11c5318972bc9"
+
+[[scripts]]
+path = "tests/unit/test_identify_later_psi.do"
+kind = "script"
+sha256 = "bbd904d07994af540c3b42f6ade22399b70e5f324fe6c91e19895ca215d38d07"
+
+[[scripts]]
+path = "tests/unit/test_identify_o7_policy.do"
+kind = "script"
+sha256 = "5ff8661e931399b5ab5c6d2d796a44b2817b3cb4f7bb567ef5c51f5c51610c73"
+
+[[scripts]]
+path = "tests/unit/test_identify_rank_hint.do"
+kind = "script"
+sha256 = "2ed1dee381fc9fca3213ebc1aa018d90628f61811de46bd5964a586165e38296"
+
+[[scripts]]
+path = "tests/unit/test_identify_rescov.do"
+kind = "script"
+sha256 = "d71cb89352213502c738f942ca2f4989c3f8c619ee7b3b4db6499b27ddf656e0"
+
+[[scripts]]
+path = "tests/unit/test_identify_second_order.do"
+kind = "script"
+sha256 = "fc47d17700ca68b371b241b5e20d76c6fd5eff43b2530c16258ce7dd6954b7e7"
+
+[[scripts]]
+path = "tests/unit/test_identify_tau_tie.do"
+kind = "script"
+sha256 = "ed9ca8bd90fe9cee50b3518f190e497b50a7dac91d3627715cb1b03b990e001d"
+
+[[scripts]]
+path = "tests/unit/test_inference.do"
+kind = "script"
+sha256 = "58e8f51b1cd76f5f3f0c30d3046e2530e1dcaae8f6c894ec1486d9c1d5110341"
+inputs = [
+    "fixtures/expected/lavaan_t3.csv",
+    "fixtures/expected/lavaan_acov_delta.csv",
+    "fixtures/expected/mplus_case_D_test.csv",
+    "fixtures/data/case_D.csv",
+    "fixtures/data/case_E.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_inference_rescov.do"
+kind = "script"
+sha256 = "98d32276658e734239ffc435f3025767031f24050259b21399feb4bc9cc0f91c"
+inputs = [
+    "fixtures/expected/lavaan_rescov_fit.csv",
+    "fixtures/data/case_E.csv",
+    "fixtures/data/rescov_long.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_invariance_flow.do"
+kind = "script"
+sha256 = "35df9cdcb57816c3f6f94aabe876d41e80bf5f93e1196effcb3f1d02e364c1d8"
+inputs = ["fixtures/data/mg_E.csv"]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_invariance_post.do"
+kind = "script"
+sha256 = "3e7432e5693221d4df88ea9b36358b1874513604ed5a058491451f5204a67f4d"
+inputs = [
+    "fixtures/expected/lavaan_mg_E_fits.csv",
+    "fixtures/expected/lavaan_mg_E_parameters.csv",
+    "fixtures/expected/lavaan_mg_E_vcov.csv",
+    "fixtures/data/mg_E.csv",
+    "build/dwlsmv_example_mg.dta",
+]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/dwlsmv_assert.mata",
+    "tools/build_example.do",
+]
+
+[[scripts]]
+path = "tests/unit/test_lavaan_emptycell.do"
+kind = "script"
+sha256 = "d30de4e9a0c14ffd2cc216c321825c8bc3bcfb9249fbb4b8921f4eda69576773"
+inputs = [
+    "fixtures/expected/lavaan_emptycell_gamma.csv",
+    "fixtures/expected/lavaan_emptycell_sampstat.csv",
+    "fixtures/expected/lavaan_emptycell_parameters.csv",
+    "fixtures/expected/lavaan_emptycell_test.csv",
+    "fixtures/data/emptycell.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_levelgen.do"
+kind = "script"
+sha256 = "94c12d59bce34a88728fe161581ef45934d6e43e7af925ad080025229d0857d0"
+inputs = ["fixtures/data/mg_E.csv"]
+
+[[scripts]]
+path = "tests/unit/test_listwise.do"
+kind = "script"
+sha256 = "246acf9f513eccc3108a9ad5dcc1be71f6a2756b71ccf0bd561f0f3cc3bcb6b9"
+
+[[scripts]]
+path = "tests/unit/test_loading.do"
+kind = "script"
+sha256 = "31d16f5d5d846eb38a7c241a7808a3520809f61d77ce079f80366293b071c803"
+
+[[scripts]]
+path = "tests/unit/test_marker_recovery.do"
+kind = "script"
+sha256 = "9d720e8382f7b518e4f8f5ba9533d21ff2e2f3a776ad90316739021123d4be26"
+inputs = [
+    "fixtures/expected/lavaan_marker_trap_ref.csv",
+    "fixtures/expected/lavaan_marker_trap_marker.csv",
+    "fixtures/expected/lavaan_marker_trap_uv.csv",
+    "fixtures/expected/lavaan_marker_trap_test.csv",
+    "fixtures/expected/lavaan_case_E_parameters.csv",
+    "fixtures/data/marker_trap.csv",
+    "fixtures/data/case_E.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_mg_admissible.do"
+kind = "script"
+sha256 = "91e3de7465d6d85267edf5e01a288824ed8d713d1778b1b180438036aa753c16"
+
+[[scripts]]
+path = "tests/unit/test_mg_difftest.do"
+kind = "script"
+sha256 = "c591eedc935ac26ce4169b2291c7e477214d81becb658dce3e250a34105cbf01"
+inputs = ["fixtures/expected/lavaan_mg_difftest.csv"]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_mg_fitidx.do"
+kind = "script"
+sha256 = "c793791ccb01b3fda0273dd6812aa5c55b17bf9c101dd332e6e5e87d142b63f5"
+inputs = [
+    "fixtures/expected/lavaan_mg_fitidx_fits.csv",
+    "fixtures/expected/lavaan_mg_fitidx_steps.csv",
+]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/dwlsmv_assert.mata",
+]
+
+[[scripts]]
+path = "tests/unit/test_mg_model.do"
+kind = "script"
+sha256 = "d45c6653de5be12f6346fa7fc181fcadf110d8ab725c95cade63a53b677dde74"
+
+[[scripts]]
+path = "tests/unit/test_mi.do"
+kind = "script"
+sha256 = "e8eac306baf98196c742876ba4ad3b53c451b6bd334a524bb5a228afd1a6e382"
+
+[[scripts]]
+path = "tests/unit/test_mi_post.do"
+kind = "script"
+sha256 = "bf4405fa1d075e8421675c5e3627e81ad1a7374662fd58445e2793a35d86b209"
+inputs = [
+    "fixtures/expected/mi_tier1.csv",
+    "fixtures/data/case_I.csv",
+    "fixtures/data/case_E.csv",
+    "fixtures/data/mg_E.csv",
+    "fixtures/data/case_D.csv",
+    "fixtures/data/emptycell.csv",
+    "fixtures/data/marker_trap.csv",
+    "fixtures/data/condx_A.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_mi_table.do"
+kind = "script"
+sha256 = "f84f41a0655b083344822af116021a5775adab185159db585d410b433fd22d10"
+
+[[scripts]]
+path = "tests/unit/test_model.do"
+kind = "script"
+sha256 = "7659a9ead16737187cdd2ddc1824dbc8b9a599474c45e7d107ca6d9e1ff8adc9"
+inputs = [
+    "fixtures/expected/lavaan_modelimplied_input.csv",
+    "fixtures/expected/lavaan_modelimplied_sigma.csv",
+    "fixtures/expected/lavaan_case_E_parameters.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_model_rescov.do"
+kind = "script"
+sha256 = "7562961d4aab3a088807c3f815ac847be9c33ec5e4609f62398714b211a237c7"
+inputs = [
+    "fixtures/expected/rescov_tier1_theta.csv",
+    "fixtures/expected/rescov_tier1_sigma.csv",
+    "fixtures/expected/rescov_tier1_delta.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_notes_so.do"
+kind = "script"
+sha256 = "964cdfb03251c495ce5eef063fcaca398453d3d4e69ac92c0604f7cf2b8ab951"
+inputs = [
+    "fixtures/data/case_I.csv",
+    "fixtures/data/case_H.csv",
+    "fixtures/data/marker_trap.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_o14.do"
+kind = "script"
+sha256 = "38f3f3132a3c05569c1d791992235f0776d248cb64c6142bfb47e45bab019786"
+
+[[scripts]]
+path = "tests/unit/test_pairtabs.do"
+kind = "script"
+sha256 = "53987a2e550338c43c125c31b9ef42604943cbfd658a6fcce2108abfe1ff90fb"
+
+[[scripts]]
+path = "tests/unit/test_phi2_flush_events.do"
+kind = "script"
+sha256 = "aee81c186936c567d81c2005bcfda26a36de8a8a6be7dc86b8271372fa407aff"
+
+[[scripts]]
+path = "tests/unit/test_polish.do"
+kind = "script"
+sha256 = "5a84bd4f0415af5dce7e249741f30f276fcfb302ac8945a8a7130df3069a353f"
+inputs = ["fixtures/data/mg_E.csv"]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_polychoric.do"
+kind = "script"
+sha256 = "e0040e70ecd5b48f7aa48c9c61aa7084516bec487dc6ff568542214cea3659e2"
+inputs = [
+    "fixtures/expected/lavaan_case_D_wls_obs.csv",
+    "fixtures/expected/mplus_case_D_correlations.csv",
+    "fixtures/data/case_D.csv",
+    "fixtures/data/case_A.csv",
+    "fixtures/expected/highrho_polychoric.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_psi_check.do"
+kind = "script"
+sha256 = "f6bac8b3a51c489651b3b0522487b58b27b0c9edd9c380816135ac5eab853c5f"
+
+[[scripts]]
+path = "tests/unit/test_pvalue_T3.do"
+kind = "script"
+sha256 = "f98be78ac3e2ec77cfe9f9bec30ae8b64d5f9af733b1226566cd6c5557227cac"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_rank_p1p8.do"
+kind = "script"
+sha256 = "5541c12b6f94242923e804a798e22f242d9e817a0334710d905f7e86e5c919ae"
+inputs = ["fixtures/data/case_E.csv"]
+
+[[scripts]]
+path = "tests/unit/test_rank_p9.do"
+kind = "script"
+sha256 = "58b4e670f31b05ea21e96740a3e412cf32fc2b1541b3caeffcf8c6837d0a9234"
+inputs = ["fixtures/data/rescov_p9.csv"]
+
+[[scripts]]
+path = "tests/unit/test_recovery_so.do"
+kind = "script"
+sha256 = "55e115df6e2d40c284308f7596d76c80cc172620ace59fa4e1e66e14e99e8518"
+inputs = [
+    "fixtures/data/case_H.csv",
+    "fixtures/data/case_I.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_resid_diag.do"
+kind = "script"
+sha256 = "c67370504f93d181a79398081b440d4804faa48352dece77a0d948fe2617be32"
+inputs = [
+    "fixtures/expected/lavaan_srmr.csv",
+    "fixtures/expected/lavaan_srmr_fits.csv",
+]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/dwlsmv_assert.mata",
+]
+
+[[scripts]]
+path = "tests/unit/test_resid_post.do"
+kind = "script"
+sha256 = "a4b9c07a531857c32ce6dd194b5c52bae1994547407cb5fd2b6f201cf1e58fcc"
+inputs = [
+    "fixtures/expected/lavaan_srmr.csv",
+    "fixtures/data/case_G.csv",
+    "fixtures/data/emptycell.csv",
+    "fixtures/data/case_E.csv",
+    "fixtures/data/case_F.csv",
+    "fixtures/data/mg_E.csv",
+    "fixtures/data/mg_P.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_rootfind.do"
+kind = "script"
+sha256 = "9a2e6ecf1a740ef9af35a6ca8e1a382ec99a230e54694930c7769ae909e671bc"
+
+[[scripts]]
+path = "tests/unit/test_rotse.do"
+kind = "script"
+sha256 = "aa9dbc588e5b23425703eaf9599a00b21062e357209a8d8216b5e84408fb5557"
+inputs = ["fixtures/expected/rotse_tier1_jacobians.csv"]
+
+[[scripts]]
+path = "tests/unit/test_rotse_post.do"
+kind = "script"
+sha256 = "1827ca3f20ec491cdf1a87e47834b9572404c153d607f6e214e971043030215d"
+inputs = [
+    "fixtures/expected/lavaan_efa_se.csv",
+    "fixtures/expected/lavaan_efa_se_vcov.csv",
+    "fixtures/data/case_E.csv",
+    "fixtures/data/case_G.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_rotse_tie.do"
+kind = "script"
+sha256 = "02f10d6779af4ab15f887a8a5fc6f31c069d428a7e3aae33bde3ab374c31f2ef"
+inputs = [
+    "fixtures/expected/lavaan_efa_tie.csv",
+    "fixtures/expected/lavaan_efa_tie_vcov.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_s2_guard.do"
+kind = "script"
+sha256 = "4497aa39cda4fcf49b9f19dd425639a9d98ec5c28d01f3008cc88e6cb6269c11"
+
+[[scripts]]
+path = "tests/unit/test_sample_stats.do"
+kind = "script"
+sha256 = "b3da4f824e650126406e46c37c3c3fe482ed8f8be6435e0c921920bc1446ab51"
+
+[[scripts]]
+path = "tests/unit/test_sens.do"
+kind = "script"
+sha256 = "7f9bf0883e20a5d661cbdae623f23d731396da7108d08c53cfed077198dcd8b7"
+inputs = ["fixtures/data/mg_E.csv"]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/unit/sens_unpolished.mata",
+]
+
+[[scripts]]
+path = "tests/unit/test_sens_hess.do"
+kind = "script"
+sha256 = "203535fca15ab604ef3a1a4b1d5f89120396ffe0eee897da79e45ad2462575ba"
+inputs = ["fixtures/data/mg_E.csv"]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/unit/sens_unpolished.mata",
+    "tests/unit/sens_t3_setup.mata",
+    "tests/unit/sens_hess_ref.mata",
+]
+
+[[scripts]]
+path = "tests/unit/test_sens_t3.do"
+kind = "script"
+sha256 = "c6b76084f0d966545ad9366344ec9129982882e4eea01ad84c697918ee6fec6f"
+inputs = ["fixtures/data/mg_E.csv"]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/unit/sens_unpolished.mata",
+    "tests/unit/sens_t3_setup.mata",
+]
+
+[[scripts]]
+path = "tests/unit/test_signcanon_so.do"
+kind = "script"
+sha256 = "2251e4de7a5f48dc39c65182efd711fb80d4e4c780b586e3116164341f3262f8"
+
+[[scripts]]
+path = "tests/unit/test_standardized.do"
+kind = "script"
+sha256 = "cd8fb7b6c765ba7597974a16fd07544becb7f6d4695cf54c6abd6e080361befa"
+inputs = [
+    "fixtures/expected/lavaan_case_E_standardized.csv",
+    "fixtures/expected/lavaan_case_I_standardized.csv",
+    "fixtures/data/case_E.csv",
+    "fixtures/data/case_I.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_standardized_g.do"
+kind = "script"
+sha256 = "077146070654482999d78a494916df2f4ea7d00c93dcdbeb18a58e339718183d"
+inputs = ["fixtures/data/mg_E.csv"]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/dwlsmv_assert.mata",
+]
+
+[[scripts]]
+path = "tests/unit/test_standardized_so.do"
+kind = "script"
+sha256 = "25bb421673dd40a5e7c58dbfec1f769571f47caabf26839135507cade7e77df3"
+inputs = [
+    "fixtures/expected/lavaan_so_standardized.csv",
+    "fixtures/data/case_H.csv",
+    "fixtures/data/case_I.csv",
+    "fixtures/data/case_J.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_statmap.do"
+kind = "script"
+sha256 = "4e14e81d8de7b177c6b67f94ee40f847a0f88fe2e69b8735010c76a279a880c7"
+script_refs = ["src/mata/dwlsmv_types.mata"]
+
+[[scripts]]
+path = "tests/unit/test_structural.do"
+kind = "script"
+sha256 = "1f2eb9ca84fc6d59f90ea6998dfce60cb6bf4b5186d908a2068deab9fad8410a"
+inputs = ["fixtures/data/case_D.csv"]
+
+[[scripts]]
+path = "tests/unit/test_structural_metric.do"
+kind = "script"
+sha256 = "f5273ef7aac277251dc51e0a067a2c638098a9c9cd56de535505b9cec02d8d96"
+inputs = [
+    "fixtures/expected/lavaan_case_E_metric.csv",
+    "fixtures/expected/lavaan_case_E_equivalence.csv",
+    "fixtures/expected/case_E_gamma_tau.csv",
+    "fixtures/expected/case_E_thresholds.csv",
+    "fixtures/data/case_E.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_thresholds.do"
+kind = "script"
+sha256 = "1957d43d479ee985cdd744d34e231fec45e5ee2a5698092d8fe4bc07c5774c43"
+inputs = [
+    "fixtures/expected/lavaan_case_D_th.csv",
+    "fixtures/expected/case_D_thresholds.csv",
+    "fixtures/data/case_D.csv",
+]
+
+[[scripts]]
+path = "tests/unit/test_translate.do"
+kind = "script"
+sha256 = "08caf261cc88fe55ab26d309159d206272e0bb4e4b20ff0bd1ca5135886bd15c"
+inputs = ["fixtures/data/case_E.csv"]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_translate_cx.do"
+kind = "script"
+sha256 = "ff02c49e3a01b2e72a4e63def0ac25797af43518f42cc6b7c4b7918fa5725ed6"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_translate_groups.do"
+kind = "script"
+sha256 = "b3fb6d095c5ef58309ebe12f0f4e74ffa875203965443a05c40a6b11bbeeebe9"
+inputs = ["fixtures/data/case_E.csv"]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_translate_rescov.do"
+kind = "script"
+sha256 = "6be599ccac2336d66b26f9ef27027e668944d854bcd3efe548e0a20186cca161"
+inputs = [
+    "fixtures/data/rescov_long.csv",
+    "fixtures/expected/lavaan_rescov_parameters.csv",
+    "fixtures/expected/lavaan_rescov_standardized.csv",
+    "fixtures/data/mg_E.csv",
+    "fixtures/data/esem_i.csv",
+]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/dwlsmv_assert.mata",
+]
+
+[[scripts]]
+path = "tests/unit/test_translate_second_order.do"
+kind = "script"
+sha256 = "66c531e05173a84aca121ba0825579e7578dec31e66a252f9519f9105cebff17"
+inputs = ["fixtures/data/case_H.csv"]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_unconv_post.do"
+kind = "script"
+sha256 = "e239a3721afed47137344819b3a80cbcaa0eb693ab9eab73c9f06ba8d8b26898"
+inputs = [
+    "fixtures/data/marker_trap.csv",
+    "fixtures/data/case_E.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tests/unit/test_version_floor.do"
+kind = "script"
+sha256 = "fa9497e65a4b83e33cea7da0d96dc4e5357366fa4fea351c0c29d6185000fac8"
+script_refs = ["tests/dwlsmv_scan.mata"]
+
+[[scripts]]
+path = "tools/b3b_psi_error.do"
+kind = "script"
+sha256 = "ae879c5ab6ebbdc693032f7e6380eb0855e57ed12516800e2bdd880632e6fff4"
+
+[[scripts]]
+path = "tools/build_example.do"
+kind = "script"
+sha256 = "8cd99cae4a8150255a3f47ab259decbe9d83496cf54db717d761c6a3929b06c3"
+inputs = [
+    "fixtures/data/case_E.csv",
+    "fixtures/data/mg_E.csv",
+    "fixtures/data/case_H.csv",
+]
+outputs = [
+    "build/dwlsmv_example.dta",
+    "build/dwlsmv_example_mg.dta",
+    "build/dwlsmv_example_so.dta",
+]
+
+[[scripts]]
+path = "tools/build_mlib.do"
+kind = "script"
+sha256 = "7606d3b95ecc049dcf829a9a35c5475ef1cd59f6cb6f4d38387f3ed88aa5ef8b"
+script_refs = ["src/mata/dwlsmv_types.mata"]
+
+[[scripts]]
+path = "tools/compare_polychoric.do"
+kind = "script"
+sha256 = "8cbae5d57d0ca74d3fbe2dc63c13e713310d42442ee61e85998b5ed673c470c0"
+inputs = ["fixtures/data/case_D.csv"]
+script_refs = ["src/mata/dwlsmv_types.mata"]
+
+[[scripts]]
+path = "tools/diag_esttab.do"
+kind = "script"
+sha256 = "7873d81ae0c94ae2c8fc381abb5f76ad92bc85b1c1482a45cba63701fd515782"
+inputs = [
+    "fixtures/data/case_E.csv",
+    "fixtures/data/mg_E.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+packages = ["estout);"]
+
+[[scripts]]
+path = "tools/diag_polychoric_conv.do"
+kind = "script"
+sha256 = "f082505c3a200f4be5af76c19ef136f3834e0228e121d2d58b12f3bfafa0e9e3"
+script_refs = ["src/mata/dwlsmv_types.mata"]
+
+[[scripts]]
+path = "tools/diag_polychoric_conv2.do"
+kind = "script"
+sha256 = "2fca8defd682d3b4b3e4f6ca2eb469e632678ea4ddf6ded7e0ab581be381fab8"
+script_refs = ["src/mata/dwlsmv_types.mata"]
+
+[[scripts]]
+path = "tools/diag_sens_lib.do"
+kind = "script"
+sha256 = "e25922c889709dcd94f102cbc2e234c035ac4e46b9755d75b1ce167866ae5920"
+
+[[scripts]]
+path = "tools/diag_sens_step1.do"
+kind = "script"
+sha256 = "7cdc1acfb8f7ad8b6bf27913c6935631709c06ff9eb5c5e1f502a32d4f34cdd8"
+inputs = ["fixtures/data/mg_E.csv"]
+script_refs = [
+    "tools/build_mlib.do",
+    "tools/diag_sens_lib.do",
+]
+
+[[scripts]]
+path = "tools/esem_multistart.do"
+kind = "script"
+sha256 = "4d91e56f41febddaf5db690c6c7f3ac14c892bc3ed6fe900b1350b0bbb877e13"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tools/export_sens_t3_in.do"
+kind = "script"
+sha256 = "bdf7b8f877655e721c87c3d7c4b99d34b5fa4b236419acb9320097ba55b061c2"
+inputs = ["fixtures/data/mg_E.csv"]
+script_refs = [
+    "tools/build_mlib.do",
+    "tests/unit/sens_unpolished.mata",
+    "tests/unit/sens_t3_setup.mata",
+]
+
+[[scripts]]
+path = "tools/gamma_rank_study.do"
+kind = "script"
+sha256 = "5fb3a6b13f9a1c210ec82265b3cdbcf3ee1081ddac58d7af83455c268a73b8e1"
+script_refs = ["src/mata/dwlsmv_types.mata"]
+
+[[scripts]]
+path = "tools/gamma_rank_study2.do"
+kind = "script"
+sha256 = "d1157583234b3c0030e0ee7e104b31b8efda568a4dc0d61c0802fc876190b85a"
+script_refs = ["src/mata/dwlsmv_types.mata"]
+
+[[scripts]]
+path = "tools/marker_trap_study.do"
+kind = "script"
+sha256 = "14ac71956e760f3e6a3dff5bb101da1009647f44116024cb3dd8d349d150f5d7"
+
+[[scripts]]
+path = "tools/measure_binormal.do"
+kind = "script"
+sha256 = "5d03808564c5c1bb0f7a954e3258a4b3962173421d139504dd5f5189a8da1b26"
+script_refs = ["src/mata/dwlsmv_cellprob.mata"]
+
+[[scripts]]
+path = "tools/measure_lnnormal.do"
+kind = "script"
+sha256 = "8e266788fb203afc67ea4ec600135f1a1aae4ffdb7200753f052a36e1afdf420"
+
+[[scripts]]
+path = "tools/measure_normal_r2.do"
+kind = "script"
+sha256 = "acb2fa02db11b8f0a7ba18e1edb1f5e2b3593da508fa0da47bbf9243e77adba4"
+
+[[scripts]]
+path = "tools/measure_phi2_tail.do"
+kind = "script"
+sha256 = "1c0f2eec5d0b1c30df2e1eca4e9e36afdd4dc33ea0e66b8b163c8351fb35856b"
+
+[[scripts]]
+path = "tools/measure_srmr.do"
+kind = "script"
+sha256 = "ade865fa3af560aed0eae260c32640e81118b929ab3bcf4616c4acfc10519f2b"
+inputs = [
+    "build/dwlsmv_example.dta",
+    "fixtures/data/case_F.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tools/measure_uls.do"
+kind = "script"
+sha256 = "737cd6a759c5438a50a942b6be714aa33c0b272554d37ad6af96844397492440"
+inputs = [
+    "fixtures/data/marker_trap.csv",
+    "fixtures/data/case_E.csv",
+]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tools/module11_checks.do"
+kind = "script"
+sha256 = "997ab8f586ba8c37fc7598fc1b2b93706103bd02a9829cfc762260355a4c9026"
+
+[[scripts]]
+path = "tools/near_bound_pairs.do"
+kind = "script"
+sha256 = "bdbf533cb30911490efdbdd1290c1e48883ad9aa040a88c7e169c46305cf3402"
+inputs = ["fixtures/expected/lavaan_mc_conditions.csv"]
+script_refs = ["src/mata/dwlsmv_types.mata"]
+
+[[scripts]]
+path = "tools/paired_mc.do"
+kind = "script"
+sha256 = "f7e68bca3213f75802170521edc2368adf25030947913b060c3c2baa7dcf8345"
+inputs = ["fixtures/expected/lavaan_mc_conditions.csv"]
+script_refs = ["src/mata/dwlsmv_types.mata"]
+
+[[scripts]]
+path = "tools/phase2_binormal.do"
+kind = "script"
+sha256 = "68d1b294546b387d600b2766e10b43cc6a39f14d7c82d9c6fa81766932768881"
+
+[[scripts]]
+path = "tools/probe_a2b_delta_route.do"
+kind = "script"
+sha256 = "2928298fc62b646b2ed5fd8c8825e66ad945c016566cce1f626dfff17dbbd35e"
+inputs = ["fixtures/data/case_E.csv"]
+
+[[scripts]]
+path = "tools/probe_a2b_sign.do"
+kind = "script"
+sha256 = "07e93f56b8f3479c72f361770cfa46bab27228e04fbae6cfaa4b64eca6d7b49f"
+
+[[scripts]]
+path = "tools/probe_a2b_singular_v.do"
+kind = "script"
+sha256 = "cd9fb5df1a905b2b98215be4832889af9d6b10dc298f0d239dc7d30e760aa88a"
+
+[[scripts]]
+path = "tools/probe_b1_second_order.do"
+kind = "script"
+sha256 = "0d55b48a5d33a933cd98c47772f2ff559ef40c9e0397c55ef7b18ce8fdb0bacc"
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tools/probe_binormal.do"
+kind = "script"
+sha256 = "52918269b9725aa90f4afd0aa24ed9b4a4773ab476b78e747a8db475e99dd4b3"
+
+[[scripts]]
+path = "tools/probe_binormal_acc.do"
+kind = "script"
+sha256 = "96acfb59b1489864fde9d28332ccfc52dd44ff326ea24d64c086fb3282b80695"
+
+[[scripts]]
+path = "tools/probe_binormal_edge.do"
+kind = "script"
+sha256 = "eefd228c0a320a3366243b8015924f8a1b101ed675e77e5d9e913eb35e148cfb"
+
+[[scripts]]
+path = "tools/probe_binormal_p1m.do"
+kind = "script"
+sha256 = "72077115e4e86c46e3ac4c5ad32196067bbc7b91a5baaacf79fc6944b7a4a6f1"
+
+[[scripts]]
+path = "tools/probe_binormal_p1r.do"
+kind = "script"
+sha256 = "0befeb5dfc80edb77ace6c6126a0a46ee6121267ec1cd568efb9f25c03299ed7"
+
+[[scripts]]
+path = "tools/probe_binormal_pilot.do"
+kind = "script"
+sha256 = "cb9e99d55793889854bc990c7f650a5aae038cabbb085dd6b2d6d62938759072"
+
+[[scripts]]
+path = "tools/probe_binormal_res.do"
+kind = "script"
+sha256 = "29b858f66b91ce9f9eba08dac3a310f753d1b6d5f8155368ef57f6be779b90a7"
+
+[[scripts]]
+path = "tools/probe_constrained_label.do"
+kind = "script"
+sha256 = "48cc2920031264c8d1c18dc2a3e531e52b02a02848d3990427c40b51389fddd1"
+
+[[scripts]]
+path = "tools/probe_d1_sem.do"
+kind = "script"
+sha256 = "4536299410e1f951ad8a3826caa68cd235ea1db2d103c97157e320eb1f2d5d33"
+inputs = ["fixtures/data/case_E.csv"]
+
+[[scripts]]
+path = "tools/probe_d2_metric.do"
+kind = "script"
+sha256 = "776802afb4cd9390362609eb495f01737948b37e75cf1d4f85f6faeed6f61c54"
+inputs = ["fixtures/data/case_E.csv"]
+
+[[scripts]]
+path = "tools/probe_d5_post.do"
+kind = "script"
+sha256 = "e2e09509a929c9e2a60fd617ac785e14a6ad227ca7d17a7e9924bac91a12e981"
+
+[[scripts]]
+path = "tools/probe_d6_names.do"
+kind = "script"
+sha256 = "4f3433e77536c4baad2d4cb1d1bded17e31fc8945d2c6eb7c578129f6ec548cf"
+inputs = ["fixtures/data/case_E.csv"]
+script_refs = ["src/mata/dwlsmv_types.mata"]
+
+[[scripts]]
+path = "tools/probe_d8a_catch.do"
+kind = "script"
+sha256 = "1d4128baeba811b85cc2962e60c2353851b2a60af295b1bc0ca73903b6485583"
+
+[[scripts]]
+path = "tools/probe_d8d_stripe.do"
+kind = "script"
+sha256 = "1212c8a26bfa2fd47a25638c63201793a95e88f365882d4a3214e9852aa44a5e"
+
+[[scripts]]
+path = "tools/probe_d9_oyvars.do"
+kind = "script"
+sha256 = "af26d41c0b9fc03b6e03d6e08dd715c936f9662196245d2f664e9a4ad085c0a4"
+
+[[scripts]]
+path = "tools/probe_d9_rescov_stripe.do"
+kind = "script"
+sha256 = "7999ae426651f86ac9c3a4b367e4120ddbef7830f05ab0fced739dc502dfe711"
+
+[[scripts]]
+path = "tools/probe_eclass_rreturn.do"
+kind = "script"
+sha256 = "7e9d914557f0183d3dc929b13533708911a0a159973ffda7d4d58b2d3072d54e"
+
+[[scripts]]
+path = "tools/probe_group_names_limits.do"
+kind = "script"
+sha256 = "286b33a663bb0909e0ee414125b1feaed50a903f67c14483e630235c3b5dadf2"
+
+[[scripts]]
+path = "tools/probe_group_values.do"
+kind = "script"
+sha256 = "247abab0f33551eaa7667299beb63edda56d3ea629a203182da0a1afa789cfb5"
+
+[[scripts]]
+path = "tools/probe_long_elocal.do"
+kind = "script"
+sha256 = "b20a08c456c5f841cfc4260c67ded397fff46b668ba1d22f4e4ab1584527451e"
+inputs = ["fixtures/data/mg_E.csv"]
+script_refs = ["tools/build_mlib.do"]
+
+[[scripts]]
+path = "tools/probe_lrtest.do"
+kind = "script"
+sha256 = "de00a538f43fa7904839d5461a9ce42e75e0d43bd8bf22b5fb457775e00e5134"
+
+[[scripts]]
+path = "tools/probe_machine.do"
+kind = "script"
+sha256 = "2d1e6a8c323b2636b6ecd23c8b9429cf16bb0206d46281e918c8024587f47c37"
+inputs = ["fixtures/data/case_D.csv"]
+
+[[scripts]]
+path = "tools/probe_mi_gamma.do"
+kind = "script"
+sha256 = "ba0923d8adcfc93224f26d7dd4483380729d1f9aab1f01e035f018af07bebca3"
+
+[[scripts]]
+path = "tools/probe_mi_stripe.do"
+kind = "script"
+sha256 = "a04bc09d4c140739a9ce8130a7e7038400823154a78b6e56093ff3f4da5b60c1"
+
+[[scripts]]
+path = "tools/probe_partial_option.do"
+kind = "script"
+sha256 = "35faf2e4f93bba21e911b306ad8b81dca19a26e8ee6f7a5c14d52e39705b0c07"
+
+[[scripts]]
+path = "tools/probe_quadprec.do"
+kind = "script"
+sha256 = "379fe5ccf3043ac4ff2b9351f6a04105c5dcde768defc91c51506ebd792ce56e"
+
+[[scripts]]
+path = "tools/probe_rank_starts.do"
+kind = "script"
+sha256 = "29e3732b49f91c25357befbcf3644069af572a61e9bdad557920a31812713190"
+inputs = ["fixtures/data/case_E.csv"]
+script_refs = ["src/mata/dwlsmv_types.mata"]
+
+[[scripts]]
+path = "tools/probe_scale_name.do"
+kind = "script"
+sha256 = "ec10e6b41900e7e35850d3f216beb8c97ba55360ebe96876ab9346b25188c889"
+
+[[scripts]]
+path = "tools/probe_sem_ginvariant_stripe.do"
+kind = "script"
+sha256 = "66582a88f7b109b9fa3142d9fb85ff0b449f500ed2f2b09dc6661424cf9bbdd7"
+inputs = ["fixtures/data/mg_E.csv"]
+
+[[scripts]]
+path = "tools/probe_sem_group_names.do"
+kind = "script"
+sha256 = "ed86d307f909a02ae321404a046e9d198c61fbf199ec7104816052236fe60cd2"
+
+[[scripts]]
+path = "tools/probe_sem_group_surface.do"
+kind = "script"
+sha256 = "21c1160ece72b8876e579de915cbadb92b928cc0097dfde675f71431faabea6d"
+
+[[scripts]]
+path = "tools/probe_sem_std_discov.do"
+kind = "script"
+sha256 = "9ff79f6dcb126edc75d6eb8715128e825612722e202c0400402f6a18824b3a64"
+
+[[scripts]]
+path = "tools/smoke_example.do"
+kind = "script"
+sha256 = "90eaa8a9ab55b5c1816be68180f23842a099321ca49917e424426ed88441036a"
+inputs = ["build/dwlsmv_example.dta"]
+script_refs = [
+    "tools/build_mlib.do",
+    "tools/build_example.do",
+]
+
+[[scripts]]
+path = "tools/test_net_install.do"
+kind = "script"
+sha256 = "57fa38cada7c34dc9841ee19f60f2a548b15b2d39e96ff96cc7cdb0846716887"
+inputs = ["dwlsmv_example.dta"]
+packages = ["dwlsmv"]
+
+[[scripts]]
+path = "tools/time_baseline.do"
+kind = "script"
+sha256 = "cbae7640cae1ead15f03b8c8ab2d900a721091bf64c0cdef64d8a07491b0d619"
+script_refs = ["src/mata/dwlsmv_types.mata"]
+
+[[scripts]]
+path = "tools/time_compare.do"
+kind = "script"
+sha256 = "8ca0943c515f6d925e46e232a19fb3cae83fb549fec9bf1ffa57613c147636bd"
+script_refs = ["src/mata/dwlsmv_types.mata"]
+
+[[scripts]]
+path = "tools/time_fit.do"
+kind = "script"
+sha256 = "dd673b7b53406e40cd77c6f421f01b947885cfd204854250d444b2adab90b8f5"
+inputs = ["fixtures/data/case_E.csv"]
+
+[[scripts]]
+path = "tools/time_mg.do"
+kind = "script"
+sha256 = "9dabc8c0bfd2ea1a3f0a5a17e881d961d35cca727e25fe24c658f9b70294ee27"
+script_refs = ["tools/build_mlib.do"]

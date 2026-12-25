@@ -1,0 +1,11 @@
+{
+    "generated_utc": "2026-12-03 18:32:47 UTC",
+    "r_version": "R version 4.6.0 (2026-04-24 ucrt)",
+    "platform": "x86_64-w64-mingw32",
+    "seeds": "none (deterministic given case_E.csv and case_I.csv)",
+    "files": {
+      "fixtures/expected/lavaan_case_E_standardized.csv": "49a4de5488e370d8e9f7d402e17b4f4a",
+      "fixtures/expected/lavaan_case_I_standardized.csv": "0108c6464ad0b9311727e0d3ad12b770"
+    },
+    "packages": ["lavaan 0.7.3", "se type: robust.sem", "standardizedSolution(type = 'std.all'); se by lavaan's forward-difference Jacobian (complex step fails), ~1.5e-8 relative vs analytic", "zero.keep.margins = TRUE (pinned, as 20_)", "information.bread = expected (pinned; lavaan 0.7-3 default is observed, see generator header)", "case_I: F2 <- F1, F3 <- F1, f2 ~~ f3 and the equivalent correlated model; f2~~f3 is lavaan's default cov.std = TRUE (disturbance correlation)", "data md5 (input): case_E 98c2f66b81d73718d5dcff7e40ec5359 ; case_I 2ac8cdfbc60004f328f7a8103ca29941", "R version 4.6.0 (2026-04-24 ucrt)"]
+  }

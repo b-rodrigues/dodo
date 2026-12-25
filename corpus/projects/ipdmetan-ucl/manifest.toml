@@ -1,0 +1,1206 @@
+scripts = []
+
+[project]
+id = "ipdmetan-ucl"
+source = "github"
+repository = "https://github.com/UCL/ipdmetan.git"
+commit = "7b34e72c43f8b3ab8a88dd8d6f7dd6100b44d7f0"
+license = "GPL-3.0"
+
+[summary]
+file_count = 143
+total_bytes = 7515242
+do_files = 0
+dta_files = 5
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 6
+sha256 = "b68709548f8ddd5e5728e45708d731776b3857a2fc0256dae5aa7cf0e567a85a"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 290
+sha256 = "dd3087400bd008b73440b0dbd07aa1b038514fc8bbc3e5e310c7a3514fcbd547"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "MRCCTU_at_UCL_Logo.png"
+size = 13244
+sha256 = "d89ca13768ac456b7e588b9c0b9b356b30b8daef4b015823493b031ea10587ab"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1613
+sha256 = "defb25171c3a71347c93853731935e4aa7b312c53e156da87e2fddee1600d2ee"
+kind = "file"
+
+[[files]]
+path = "Releases/admetan version 3.3 (25nov2020 - now deprecated)/README.txt"
+size = 162
+sha256 = "34b8276316b36f0eca8df93f8c6f09741f09894fb706ced03128436d6757826e"
+kind = "file"
+
+[[files]]
+path = "Releases/admetan version 3.3 (25nov2020 - now deprecated)/admetan.ado"
+size = 269036
+sha256 = "f426ba5d5a9f7988a339f6cee4f902d385cb38676eeb346d55d0debfc70b65bd"
+kind = "file"
+
+[[files]]
+path = "Releases/admetan version 3.3 (25nov2020 - now deprecated)/admetan.sthlp"
+size = 52479
+sha256 = "b7de718aada7ec6cc178242bde7e1aed23f5cdae22b8623f491c489b920e4d61"
+kind = "file"
+
+[[files]]
+path = "Releases/admetan version 3.3 (25nov2020 - now deprecated)/admetan_hlp_run.ado"
+size = 5948
+sha256 = "a63b727cf62f5f4e489ae29d7857bafc741ba6cf0fc1859c364f6ff3f9c69b52"
+kind = "file"
+
+[[files]]
+path = "Releases/admetan version 3.3 (25nov2020 - now deprecated)/admetani.ado"
+size = 5207
+sha256 = "1122cb78bf943625913e35ab00fac73ed975dcee56ea9a7bde949bc518e275a2"
+kind = "file"
+
+[[files]]
+path = "Releases/admetan version 3.3 (25nov2020 - now deprecated)/admetani.sthlp"
+size = 5006
+sha256 = "3646e26fcb5640db988b9b53772aa6ddf6cdcb7cfff5efeaf50d6729d8c80c83"
+kind = "file"
+
+[[files]]
+path = "Releases/version 0.9 (11sep2013; for UK Stata Users Meeting)/forestplot.ado"
+size = 50925
+sha256 = "0eb51d066f79aa9936d390e405fecbff693e4e22b4f0248b5e831191c678830e"
+kind = "file"
+
+[[files]]
+path = "Releases/version 0.9 (11sep2013; for UK Stata Users Meeting)/forestplot.sthlp"
+size = 10667
+sha256 = "3b3b492b9e8e509fc45aa41f03670422b13a08949a5e84b6bc6d57577d54be79"
+kind = "file"
+
+[[files]]
+path = "Releases/version 0.9 (11sep2013; for UK Stata Users Meeting)/ipdmetan.ado"
+size = 100934
+sha256 = "165343bc540657d2780d2a217acb667d31ff25e9538339f03b7ba2883c76f9f5"
+kind = "file"
+
+[[files]]
+path = "Releases/version 0.9 (11sep2013; for UK Stata Users Meeting)/ipdmetan.sthlp"
+size = 13442
+sha256 = "3dad25dc39c8e2df57602f43f529dee3aac6e5b550460b95aff1cabcd23ddb00"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.0 (31jan2014)/admetan.ado"
+size = 652
+sha256 = "a95d6558ef939ca053f28732278d803ba3479e3188b164871de0e0534121d4e0"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.0 (31jan2014)/admetan.sthlp"
+size = 2710
+sha256 = "831b28ca4281069fcc297e4288ac01a14c8e8d2a6bd1b6b087f3109feed06c4a"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.0 (31jan2014)/forestplot.ado"
+size = 47168
+sha256 = "75382a88e5a5df17a84e2af6b6f263e4f22a5f74f9d43b33829a0e3c41c0b513"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.0 (31jan2014)/forestplot.sthlp"
+size = 13647
+sha256 = "c2657acbaafcae8d85aa5f56ea3aa19edc3ca7165b0f5414926071c7f667549b"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.0 (31jan2014)/ipdmetan.ado"
+size = 113950
+sha256 = "2d704b3a8e9e6dbaf070a8ffc5b60e6fc9bb5b652ad01cb1de1564514425ed60"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.0 (31jan2014)/ipdmetan.sthlp"
+size = 18122
+sha256 = "13af4c3d6ca3e10a165b3424b5ec0c83bbc295c061f17074085ac6f5b51ad167"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.0 (31jan2014)/ipdover.ado"
+size = 2527
+sha256 = "a71c3adbc019e55481003ffe0ca4faaa110ad582ee4505e2ab65c1960b93d2d4"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.0 (31jan2014)/ipdover.sthlp"
+size = 4164
+sha256 = "ddc30173342dcb5d643193dbf80805a52af4ea5a756ae98d77145d040e5cf36f"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.0 (31jan2014)/petometan.ado"
+size = 17826
+sha256 = "797d01fb03e3a15c17a2355bc412a25308d0590b000796689024ec0e86cd458b"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.0 (31jan2014)/petometan.sthlp"
+size = 4067
+sha256 = "9b7677cc0f5accb2dced79fcb9563ca5b58bfb770d84e17a81c4c6f870a730d5"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.01 (07feb2014)/forestplot.ado"
+size = 47058
+sha256 = "45b15c5fb2ca7ddefb3de03cab7ff39b7f252ec5443908bfa28bc627a3d5982c"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.01 (07feb2014)/ipdmetan.ado"
+size = 115631
+sha256 = "556f96f1f15193f570d8e9ea35472f7196456fc472547765299fd035c50ce15f"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.04 (09apr2014)/ipdmetan.ado"
+size = 119696
+sha256 = "2f2ecafb870fd6137336d36aed57e49d2ebf1ecf34841c32a61363d7ff66be2a"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.04 (09apr2014)/ipdmetan.sthlp"
+size = 20007
+sha256 = "142a4d6838c4d8afdde0337fa58c43700eda25a4aa8aeb80f7f9c20eec65f0ee"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.05 (05jun2014; Stata Journal submission)/admetan.ado"
+size = 652
+sha256 = "a95d6558ef939ca053f28732278d803ba3479e3188b164871de0e0534121d4e0"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.05 (05jun2014; Stata Journal submission)/admetan.sthlp"
+size = 2945
+sha256 = "4a129a943f5209011920012e82562dd354540216f6a4b76ad73c8f112ed2ea3e"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.05 (05jun2014; Stata Journal submission)/ipdforest.ado"
+size = 70223
+sha256 = "16a3c30c26af4140fb4da728d87dec3b11578fb6624e379231b74c078922b7e6"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.05 (05jun2014; Stata Journal submission)/ipdforest.sthlp"
+size = 14451
+sha256 = "507bf4ef7e21e3dfb27129fb84994f735a347f8f692d0c3864b9db99ac21674a"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.05 (05jun2014; Stata Journal submission)/ipdmetan.ado"
+size = 126600
+sha256 = "aa2a0d8ce19504a2d378b4453e65e8591108fd699b5596da8bbbd53148472823"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.05 (05jun2014; Stata Journal submission)/ipdmetan.sthlp"
+size = 20576
+sha256 = "34f5b79863e8bbcd5eabff434fbca0e3b5d0d77358f685f21c30c52d43e2aa20"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.05 (05jun2014; Stata Journal submission)/ipdover.ado"
+size = 2528
+sha256 = "b9ecacd8aab2a79f4d72d32b0e03174c8ba682b6d3fb4941efb291e4e20a2f3c"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.05 (05jun2014; Stata Journal submission)/ipdover.sthlp"
+size = 4374
+sha256 = "6579fedb68ae34dc5f1b17013e1c707939483827c02078dba1cc9773bc384357"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.05 (05jun2014; Stata Journal submission)/petometan.ado"
+size = 17826
+sha256 = "797d01fb03e3a15c17a2355bc412a25308d0590b000796689024ec0e86cd458b"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.05 (05jun2014; Stata Journal submission)/petometan.sthlp"
+size = 4067
+sha256 = "9b7677cc0f5accb2dced79fcb9563ca5b58bfb770d84e17a81c4c6f870a730d5"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.05 (23jul2014)/forestplot.ado"
+size = 58997
+sha256 = "98b1c1db7672e9a86fbae5641252cd0bc17d965c31a4eeb0bd15a975ebbe1a91"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.05 (23jul2014)/forestplot.sthlp"
+size = 14491
+sha256 = "63ba1f1c5c1a59d31ea699682939056fc8c69a5a164bc0bb475f4063031dd849"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.05 (23jul2014)/ipdmetan.ado"
+size = 130245
+sha256 = "6097c3635e6d913dc2675a883661686b096e56f10e78d5369d637fb720caf7e9"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.05 (23jul2014)/ipdmetan.sthlp"
+size = 20802
+sha256 = "f0a0acb99a04e5150fbe8db9bc925f34cd2659e25ba7b4031f99179fd03a9144"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.05 (23jul2014)/ipdover.sthlp"
+size = 5611
+sha256 = "a592892806b904d647917f3645a07e2627902d47a664fe7b4659e2fd2de8e8a8"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.06 (24jul2014)/admetan.ado"
+size = 652
+sha256 = "a95d6558ef939ca053f28732278d803ba3479e3188b164871de0e0534121d4e0"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.06 (24jul2014)/admetan.sthlp"
+size = 2945
+sha256 = "4a129a943f5209011920012e82562dd354540216f6a4b76ad73c8f112ed2ea3e"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.06 (24jul2014)/forestplot.ado"
+size = 58997
+sha256 = "98b1c1db7672e9a86fbae5641252cd0bc17d965c31a4eeb0bd15a975ebbe1a91"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.06 (24jul2014)/forestplot.sthlp"
+size = 14491
+sha256 = "63ba1f1c5c1a59d31ea699682939056fc8c69a5a164bc0bb475f4063031dd849"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.06 (24jul2014)/ipdmetan.ado"
+size = 130245
+sha256 = "6097c3635e6d913dc2675a883661686b096e56f10e78d5369d637fb720caf7e9"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.06 (24jul2014)/ipdmetan.sthlp"
+size = 20839
+sha256 = "66d89337d827c6c8a85df6423ce764084894b36f187fce319ad573a71c37918d"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.06 (24jul2014)/ipdover.ado"
+size = 2528
+sha256 = "b9ecacd8aab2a79f4d72d32b0e03174c8ba682b6d3fb4941efb291e4e20a2f3c"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.06 (24jul2014)/ipdover.sthlp"
+size = 5611
+sha256 = "a592892806b904d647917f3645a07e2627902d47a664fe7b4659e2fd2de8e8a8"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.06 (24jul2014)/petometan.ado"
+size = 17826
+sha256 = "797d01fb03e3a15c17a2355bc412a25308d0590b000796689024ec0e86cd458b"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.06 (24jul2014)/petometan.sthlp"
+size = 4067
+sha256 = "9b7677cc0f5accb2dced79fcb9563ca5b58bfb770d84e17a81c4c6f870a730d5"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.07 (29jun2015)/admetan.ado"
+size = 652
+sha256 = "a95d6558ef939ca053f28732278d803ba3479e3188b164871de0e0534121d4e0"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.07 (29jun2015)/admetan.sthlp"
+size = 2945
+sha256 = "4a129a943f5209011920012e82562dd354540216f6a4b76ad73c8f112ed2ea3e"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.07 (29jun2015)/forestplot.ado"
+size = 72348
+sha256 = "f8dcc3ab7f1361607e1f55f4ca6f12b56db286b9260c6229bd0e632d797c691b"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.07 (29jun2015)/forestplot.sthlp"
+size = 16764
+sha256 = "13a69c4f9347060639fcbfb7600f75167c02d0503e5e9b10034c7a07eb4c5231"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.07 (29jun2015)/ipdmetan.ado"
+size = 145487
+sha256 = "8553d1e045e7eb7a0c7cd7be16c7f766611548024409c4624431899f2594dea4"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.07 (29jun2015)/ipdmetan.sthlp"
+size = 23076
+sha256 = "8447cf333ee1fd95d85d240c90502c76aeda86f1e84d8894dc6a52d2280c5252"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.07 (29jun2015)/ipdover.ado"
+size = 2528
+sha256 = "b9ecacd8aab2a79f4d72d32b0e03174c8ba682b6d3fb4941efb291e4e20a2f3c"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.07 (29jun2015)/ipdover.sthlp"
+size = 5748
+sha256 = "83c17312dce176576b8857b4ce209efb2a51400167da72b23b91d819654ac4cf"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.07 (29jun2015)/petometan.ado"
+size = 20656
+sha256 = "2df11452de1958b249121b036b35a82f15c8a75f2f00d29a8a06d7998d9c3e49"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.07 (29jun2015)/petometan.sthlp"
+size = 4067
+sha256 = "9b7677cc0f5accb2dced79fcb9563ca5b58bfb770d84e17a81c4c6f870a730d5"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.07.1 (30jul2015)/forestplot.ado"
+size = 74891
+sha256 = "2145b9ce1289dbaed5dd7e1bd01619655df90877020f9acae09c39f0d0c30271"
+kind = "file"
+
+[[files]]
+path = "Releases/version 1.07.1 (30jul2015)/ipdmetan.ado"
+size = 147130
+sha256 = "9f1f7f7b9bdbea43b7b560f9719b54afc25c2d10d4719dae274cf2767e26d0ba"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.0 (11may2017)/admetan.ado"
+size = 242244
+sha256 = "d1299319e341f5b376c54dad634336ff34dacee25c46790b163f4abc7c8f5dac"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.0 (11may2017)/admetan.sthlp"
+size = 38539
+sha256 = "2dc654183d5ef7d879e7b7e258cbd5c3ccc5815635c1598466c86cfe1fc126ca"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.0 (11may2017)/admetani.ado"
+size = 3578
+sha256 = "fec8d06057e075e0736a336c14eae93cd9093eb0db2f19b2af427492d8847c01"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.0 (11may2017)/admetani.sthlp"
+size = 3646
+sha256 = "7335c2904a2b83f21027fadf4be8d24c0f3ce48cfe550d8409eadf54c4f0aec4"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.0 (11may2017)/forestplot.ado"
+size = 106126
+sha256 = "ce0a5a84477e9b6a22e9b36fd8afd9bc2cd4111c3aefcb157e7466da9ff0f4dd"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.0 (11may2017)/forestplot.sthlp"
+size = 19771
+sha256 = "68c33e782f8a88faaf3b46ab76f30cf475563753eb68849a5189ca0856d9e8cf"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.0 (11may2017)/ipdmetan.ado"
+size = 109483
+sha256 = "763ddd4285b6e8da6e0d4a304d96536dde6d8ec51c6f30bcf979e069374e6b52"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.0 (11may2017)/ipdmetan.sthlp"
+size = 18608
+sha256 = "072bea794b68b36b89cd22ce12aad8577ce45101d28ceaf4c04ad799cdd9eaec"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.0 (11may2017)/ipdover.ado"
+size = 48683
+sha256 = "aed3df2159009a11c1da625e8a5ecae962fb5cb2699e8a85ab18e53a5d05debf"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.0 (11may2017)/ipdover.sthlp"
+size = 7633
+sha256 = "055c438b1bbbcb0aa830d0d10ad241c8ae410e530c5a58188f828c3de3f4d758"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.0 (11may2017)/petometan.sthlp"
+size = 1072
+sha256 = "20011f4fcbeeb5e176f2bb81efae83312b2ea517ec9624f0ca7d7c2945999d53"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.01 (14sep2017)/admetan.ado"
+size = 249564
+sha256 = "72b343071d86291691175befe5e0d470ff9c8b4bdd750ab2982ec105012a8b06"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.01 (14sep2017)/admetan.sthlp"
+size = 40134
+sha256 = "484a1a7924a61be0a0671021770ea228776db69288ea8eb91005a047c213d944"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.01 (14sep2017)/admetani.ado"
+size = 5080
+sha256 = "ac937b07cafc2cc942b81678c16d6e8393524c2e9cc459e7cf48d8701bb7991e"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.01 (14sep2017)/admetani.sthlp"
+size = 4732
+sha256 = "51bd42b33817e8d1a1110a94abcd9085665311f3c2a4f4bb2b622e901607cd93"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.01 (14sep2017)/forestplot.ado"
+size = 116747
+sha256 = "ef9296c8961e67716ed003d9a9dd46d70d25104c68964126b8b3b74318e718bb"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.01 (14sep2017)/forestplot.sthlp"
+size = 21553
+sha256 = "d5ba3860fdf14720c409c157e10e0c87c0e2bc3320a2ad479e3076fa16b79be5"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.01 (14sep2017)/ipdmetan.ado"
+size = 114092
+sha256 = "f2309a8804bfce27a939147389349fb7e508883ecabba589d8bdb08c015e6038"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.01 (14sep2017)/ipdmetan.sthlp"
+size = 19498
+sha256 = "785a2978cf2079c87d92cce0a0487c76248d5a3ab24721a84764fb9d92f65f6f"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.01 (14sep2017)/ipdover.ado"
+size = 49895
+sha256 = "2e7749cd52ae32a3a48685032bc87960fb53ea6a1e83be8cf29487649999136e"
+kind = "file"
+
+[[files]]
+path = "Releases/version 2.01 (14sep2017)/ipdover.sthlp"
+size = 7633
+sha256 = "83f91348557d087602f96eb102d304b0d05773148fefb5cd1833fd6b20a27b45"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.0 (09nov2018)/admetan.ado"
+size = 248337
+sha256 = "808211f6065c127d55a770fead6c1ee8fdb5d99a5ad22d44937551f2fe570720"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.0 (09nov2018)/admetan.sthlp"
+size = 48006
+sha256 = "da9d69edb0f65fda6faa60d51082a2b62502c897e33797addf8abea2d1e631c8"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.0 (09nov2018)/admetan_hlp_run.ado"
+size = 5948
+sha256 = "a63b727cf62f5f4e489ae29d7857bafc741ba6cf0fc1859c364f6ff3f9c69b52"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.0 (09nov2018)/admetani.ado"
+size = 5207
+sha256 = "1122cb78bf943625913e35ab00fac73ed975dcee56ea9a7bde949bc518e275a2"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.0 (09nov2018)/admetani.sthlp"
+size = 4732
+sha256 = "dadde098fb4780983adc403a2307596bb090e865ba37df60bf90b49edddcd477"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.0 (09nov2018)/forestplot.ado"
+size = 154803
+sha256 = "71b7188cce9e86c17afc0a1d7b199a40a754ea8ffe83623d934c3344de103469"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.0 (09nov2018)/forestplot.sthlp"
+size = 30733
+sha256 = "6ca1e29308478a59164347e89732c630e209741ae87428e2403b4b1bcff0327f"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.0 (09nov2018)/ipdmetan.ado"
+size = 169077
+sha256 = "20b271cee8a47b24db6b80ee6d55cfde9b262fa1bb1d24d17af5b0fb8d3da20c"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.0 (09nov2018)/ipdmetan.sthlp"
+size = 21399
+sha256 = "48bc88ef47752b0aed7d29f4340123cb8a4d3db16cabaef27da6a7414bc97489"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.0 (09nov2018)/ipdover.ado"
+size = 59848
+sha256 = "c1be3e2d084cf5b91618633076f897d9da9039f84b0169594178d9f8c4e170f4"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.0 (09nov2018)/ipdover.sthlp"
+size = 9866
+sha256 = "8ea4ebb85ce372b7edba9d2838a81da1c50175e1e2e4ae9908c61edfdb690d6b"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.1 (03dec2018)/admetan.ado"
+size = 251364
+sha256 = "62a545ee0ceaaf07dd4ce28fdd37228a29ce10ef85e85a11738cfcea343240e9"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.1 (03dec2018)/forestplot.ado"
+size = 155522
+sha256 = "ea346bcd8868601431d552a344088e0e20826b26468b852b30d36749ca17e0e0"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.1 (03dec2018)/ipdmetan.ado"
+size = 169429
+sha256 = "9b7e6df8a88ef5c73d371ce7ce3d6ad616e321e274898f8152120c89cdcd116e"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.1 (03dec2018)/ipdover.ado"
+size = 59927
+sha256 = "466f7ff9ab94c2e5506e4c429f9d2dd642694681f328fdf8fac872d120262201"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.2 (28jan2019)/admetan.ado"
+size = 269036
+sha256 = "f426ba5d5a9f7988a339f6cee4f902d385cb38676eeb346d55d0debfc70b65bd"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.2 (28jan2019)/admetan.sthlp"
+size = 52181
+sha256 = "f7365f0918ce93695a90987dd1c08ec705e08f1eae1ba4e090ac37968c39dfd8"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.2 (28jan2019)/forestplot.ado"
+size = 156603
+sha256 = "a5c2d8c231acf2421dfe99e395d0ac4f798b03dede9d8d71808f950c99f7deeb"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.2 (28jan2019)/forestplot.sthlp"
+size = 32007
+sha256 = "00012108c26e1b5e1442734ddbe9a03bfb4a5853666bac5aad4eda36998470d9"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.2 (28jan2019)/ipdmetan.ado"
+size = 170453
+sha256 = "4dc8b60f857083b4d3517e7a59026b727f44a8f693b7b28b066415a6fae3c7ae"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.2 (28jan2019)/ipdmetan.sthlp"
+size = 21357
+sha256 = "27f3159c210134108fa6753e1addbceb0bc67a44d13461341a03a3c3a640c29c"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.2 (28jan2019)/ipdover.ado"
+size = 60071
+sha256 = "01ebf02a04aa188460ef85d22da698277d6ca84b56bc73f753724fb3a72548a4"
+kind = "file"
+
+[[files]]
+path = "Releases/version 3.2 (28jan2019)/ipdover.sthlp"
+size = 9874
+sha256 = "36ea1225adefd303128690f817b8edd81ce7918d325bc8d4cb7f01fc4834ed8d"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.00 (25nov2020)/ipdmetan.ado"
+size = 173500
+sha256 = "a444a3f3ddf7176f63bcac1f41cf41779cf721d3fe2cdc45a00e94c12cc5e1a3"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.00 (25nov2020)/ipdmetan.sthlp"
+size = 21288
+sha256 = "284208244f352dbf7282155cabb6c907191bc77c0d542465e601b829a76d93c9"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.00 (25nov2020)/ipdmetan_example.dta"
+size = 61568
+sha256 = "45b707c5701f73887163516b986afd47bcfdcdb463240c490360d0be18c8de72"
+kind = "dataset"
+
+[[files]]
+path = "Releases/version 4.00 (25nov2020)/ipdover.ado"
+size = 60799
+sha256 = "ad70c87e066d80b2a850f1413778c166273542a36a4ba9f17f0fb03195225bc2"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.00 (25nov2020)/ipdover.sthlp"
+size = 9996
+sha256 = "21bb448ad0822affc8b11569746470651920b4fbabb3fd71bc422bba29da81c7"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.00 (25nov2020)/metan_hlp_run.ado"
+size = 6548
+sha256 = "ccd43d0f72b27e82b4a4e71882902ac12823736c796c0e093f48f330b2b2da80"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.01 (12feb2021)/ipdmetan.ado"
+size = 174336
+sha256 = "52dd9883fe7027be3ab02c10909aacafe5736102529f66f681cb06123b1f5634"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.01 (12feb2021)/ipdmetan.sthlp"
+size = 21289
+sha256 = "1151d9e270fc11171ee6ba2c9fe64b1513e4c20605b450ecc0d1b29b1d9d92e8"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.01 (12feb2021)/ipdmetan_example.dta"
+size = 61568
+sha256 = "45b707c5701f73887163516b986afd47bcfdcdb463240c490360d0be18c8de72"
+kind = "dataset"
+
+[[files]]
+path = "Releases/version 4.01 (12feb2021)/ipdover.ado"
+size = 60900
+sha256 = "19932998260e04d7bd4568eac26a3516a794fa7614ff7087648c91a4aeabbca9"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.01 (12feb2021)/ipdover.sthlp"
+size = 9997
+sha256 = "4cb5e4295ef2afd853f7eac79bd8f2bdbfc5eec2885c957674757ab753b8129a"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.01 (12feb2021)/metan_hlp_run.ado"
+size = 6548
+sha256 = "ccd43d0f72b27e82b4a4e71882902ac12823736c796c0e093f48f330b2b2da80"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.02 (20apr2021)/ipdmetan.ado"
+size = 177391
+sha256 = "8b61df2f1efda98f91f4174aa6f29a3888e1e95646fce0e173353b1e5fcec5f8"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.02 (20apr2021)/ipdmetan.sthlp"
+size = 21950
+sha256 = "ed2f03b88464afa4ba02f23a7810b938de3672e2d0772313502769c624939873"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.02 (20apr2021)/ipdmetan_example.dta"
+size = 61568
+sha256 = "45b707c5701f73887163516b986afd47bcfdcdb463240c490360d0be18c8de72"
+kind = "dataset"
+
+[[files]]
+path = "Releases/version 4.02 (20apr2021)/ipdover.ado"
+size = 61002
+sha256 = "271127f94dae110b082bd51c51edf80e03107f57fc46ca9b7f3dda71be586a1f"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.02 (20apr2021)/ipdover.sthlp"
+size = 9997
+sha256 = "9cb4d72984db295043e8797a2e64c59ce1e0d5872e5157ad3104bd8b4f12be69"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.02 (20apr2021)/metan_hlp_run.ado"
+size = 6548
+sha256 = "ccd43d0f72b27e82b4a4e71882902ac12823736c796c0e093f48f330b2b2da80"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.03 (12oct2022)/ipdmetan.ado"
+size = 187087
+sha256 = "c25b577090f462c61f61cc866121ee59b3d43195b99811bedf2c416ecdbc8f3e"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.03 (12oct2022)/ipdmetan.sthlp"
+size = 22180
+sha256 = "744b99cab7bbb66d11c67612b12402ed13214ff00abc126867de55f7cf6ffbd1"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.03 (12oct2022)/ipdmetan_example.dta"
+size = 61568
+sha256 = "45b707c5701f73887163516b986afd47bcfdcdb463240c490360d0be18c8de72"
+kind = "dataset"
+
+[[files]]
+path = "Releases/version 4.03 (12oct2022)/ipdover.ado"
+size = 63442
+sha256 = "661613587aa27c742915314ddf83c1efec4f3a0954a20518ccabb06e8dfbf393"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.03 (12oct2022)/ipdover.sthlp"
+size = 10114
+sha256 = "cb48d2cea98cca46fb538e67caab456352452dd48d730339d2b625fa79fa7099"
+kind = "file"
+
+[[files]]
+path = "Releases/version 4.03 (12oct2022)/metan_hlp_run.ado"
+size = 6548
+sha256 = "ccd43d0f72b27e82b4a4e71882902ac12823736c796c0e093f48f330b2b2da80"
+kind = "file"
+
+[[files]]
+path = "logo_ukri-mrc-ctu_transparent-background.png"
+size = 51072
+sha256 = "6be6238e6373d856d323e5f600be9658fb12e05f16e3e8d4fb49997f68a4e16e"
+kind = "file"
+
+[[files]]
+path = "src/ipdmetan.ado"
+size = 187087
+sha256 = "c25b577090f462c61f61cc866121ee59b3d43195b99811bedf2c416ecdbc8f3e"
+kind = "file"
+
+[[files]]
+path = "src/ipdmetan.pkg"
+size = 1067
+sha256 = "8da9ecb2ad9ca1c96996ca9f1c12cb8b40577bb896e77f65156a79c824984199"
+kind = "file"
+
+[[files]]
+path = "src/ipdmetan.sthlp"
+size = 22180
+sha256 = "744b99cab7bbb66d11c67612b12402ed13214ff00abc126867de55f7cf6ffbd1"
+kind = "file"
+
+[[files]]
+path = "src/ipdmetan_example.dta"
+size = 61568
+sha256 = "45b707c5701f73887163516b986afd47bcfdcdb463240c490360d0be18c8de72"
+kind = "dataset"
+
+[[files]]
+path = "src/ipdover.ado"
+size = 63442
+sha256 = "661613587aa27c742915314ddf83c1efec4f3a0954a20518ccabb06e8dfbf393"
+kind = "file"
+
+[[files]]
+path = "src/ipdover.sthlp"
+size = 10114
+sha256 = "cb48d2cea98cca46fb538e67caab456352452dd48d730339d2b625fa79fa7099"
+kind = "file"
+
+[[files]]
+path = "src/metan_hlp_run.ado"
+size = 6548
+sha256 = "ccd43d0f72b27e82b4a4e71882902ac12823736c796c0e093f48f330b2b2da80"
+kind = "file"
+
+[[files]]
+path = "src/stata.toc"
+size = 127
+sha256 = "be48a4e945f6ca4a69201964c9b6a0d294b216c4915f5a5db943605737d52600"
+kind = "file"
+
+[[datasets]]
+path = "Releases/version 4.00 (25nov2020)/ipdmetan_example.dta"
+sha256 = "45b707c5701f73887163516b986afd47bcfdcdb463240c490360d0be18c8de72"
+size = 61568
+release = "115"
+observations = 1642
+
+[[datasets.variables]]
+name = "trialid"
+type = "float"
+format = "%19.0g"
+label = "Trial name"
+value_label = "trialid_"
+
+[[datasets.variables]]
+name = "region"
+type = "float"
+format = "%13.0g"
+label = "Region"
+value_label = "region_"
+
+[[datasets.variables]]
+name = "patid"
+type = "float"
+format = "%9.0g"
+label = "Patient ID"
+
+[[datasets.variables]]
+name = "trt"
+type = "float"
+format = "%9.0g"
+label = "Treatment arm"
+value_label = "trt_"
+
+[[datasets.variables]]
+name = "tcens"
+type = "float"
+format = "%9.0g"
+label = "Censored survival time"
+
+[[datasets.variables]]
+name = "fail"
+type = "float"
+format = "%9.0g"
+label = "Failure indicator"
+
+[[datasets.variables]]
+name = "sex"
+type = "float"
+format = "%9.0g"
+label = "Sex of patient"
+value_label = "sex_"
+
+[[datasets.variables]]
+name = "age"
+type = "float"
+format = "%9.0g"
+label = "Age of patient"
+
+[[datasets.variables]]
+name = "stage"
+type = "float"
+format = "%9.0g"
+label = "Disease stage of patient"
+value_label = "stage_"
+
+[[datasets]]
+path = "Releases/version 4.01 (12feb2021)/ipdmetan_example.dta"
+sha256 = "45b707c5701f73887163516b986afd47bcfdcdb463240c490360d0be18c8de72"
+size = 61568
+release = "115"
+observations = 1642
+
+[[datasets.variables]]
+name = "trialid"
+type = "float"
+format = "%19.0g"
+label = "Trial name"
+value_label = "trialid_"
+
+[[datasets.variables]]
+name = "region"
+type = "float"
+format = "%13.0g"
+label = "Region"
+value_label = "region_"
+
+[[datasets.variables]]
+name = "patid"
+type = "float"
+format = "%9.0g"
+label = "Patient ID"
+
+[[datasets.variables]]
+name = "trt"
+type = "float"
+format = "%9.0g"
+label = "Treatment arm"
+value_label = "trt_"
+
+[[datasets.variables]]
+name = "tcens"
+type = "float"
+format = "%9.0g"
+label = "Censored survival time"
+
+[[datasets.variables]]
+name = "fail"
+type = "float"
+format = "%9.0g"
+label = "Failure indicator"
+
+[[datasets.variables]]
+name = "sex"
+type = "float"
+format = "%9.0g"
+label = "Sex of patient"
+value_label = "sex_"
+
+[[datasets.variables]]
+name = "age"
+type = "float"
+format = "%9.0g"
+label = "Age of patient"
+
+[[datasets.variables]]
+name = "stage"
+type = "float"
+format = "%9.0g"
+label = "Disease stage of patient"
+value_label = "stage_"
+
+[[datasets]]
+path = "Releases/version 4.02 (20apr2021)/ipdmetan_example.dta"
+sha256 = "45b707c5701f73887163516b986afd47bcfdcdb463240c490360d0be18c8de72"
+size = 61568
+release = "115"
+observations = 1642
+
+[[datasets.variables]]
+name = "trialid"
+type = "float"
+format = "%19.0g"
+label = "Trial name"
+value_label = "trialid_"
+
+[[datasets.variables]]
+name = "region"
+type = "float"
+format = "%13.0g"
+label = "Region"
+value_label = "region_"
+
+[[datasets.variables]]
+name = "patid"
+type = "float"
+format = "%9.0g"
+label = "Patient ID"
+
+[[datasets.variables]]
+name = "trt"
+type = "float"
+format = "%9.0g"
+label = "Treatment arm"
+value_label = "trt_"
+
+[[datasets.variables]]
+name = "tcens"
+type = "float"
+format = "%9.0g"
+label = "Censored survival time"
+
+[[datasets.variables]]
+name = "fail"
+type = "float"
+format = "%9.0g"
+label = "Failure indicator"
+
+[[datasets.variables]]
+name = "sex"
+type = "float"
+format = "%9.0g"
+label = "Sex of patient"
+value_label = "sex_"
+
+[[datasets.variables]]
+name = "age"
+type = "float"
+format = "%9.0g"
+label = "Age of patient"
+
+[[datasets.variables]]
+name = "stage"
+type = "float"
+format = "%9.0g"
+label = "Disease stage of patient"
+value_label = "stage_"
+
+[[datasets]]
+path = "Releases/version 4.03 (12oct2022)/ipdmetan_example.dta"
+sha256 = "45b707c5701f73887163516b986afd47bcfdcdb463240c490360d0be18c8de72"
+size = 61568
+release = "115"
+observations = 1642
+
+[[datasets.variables]]
+name = "trialid"
+type = "float"
+format = "%19.0g"
+label = "Trial name"
+value_label = "trialid_"
+
+[[datasets.variables]]
+name = "region"
+type = "float"
+format = "%13.0g"
+label = "Region"
+value_label = "region_"
+
+[[datasets.variables]]
+name = "patid"
+type = "float"
+format = "%9.0g"
+label = "Patient ID"
+
+[[datasets.variables]]
+name = "trt"
+type = "float"
+format = "%9.0g"
+label = "Treatment arm"
+value_label = "trt_"
+
+[[datasets.variables]]
+name = "tcens"
+type = "float"
+format = "%9.0g"
+label = "Censored survival time"
+
+[[datasets.variables]]
+name = "fail"
+type = "float"
+format = "%9.0g"
+label = "Failure indicator"
+
+[[datasets.variables]]
+name = "sex"
+type = "float"
+format = "%9.0g"
+label = "Sex of patient"
+value_label = "sex_"
+
+[[datasets.variables]]
+name = "age"
+type = "float"
+format = "%9.0g"
+label = "Age of patient"
+
+[[datasets.variables]]
+name = "stage"
+type = "float"
+format = "%9.0g"
+label = "Disease stage of patient"
+value_label = "stage_"
+
+[[datasets]]
+path = "src/ipdmetan_example.dta"
+sha256 = "45b707c5701f73887163516b986afd47bcfdcdb463240c490360d0be18c8de72"
+size = 61568
+release = "115"
+observations = 1642
+
+[[datasets.variables]]
+name = "trialid"
+type = "float"
+format = "%19.0g"
+label = "Trial name"
+value_label = "trialid_"
+
+[[datasets.variables]]
+name = "region"
+type = "float"
+format = "%13.0g"
+label = "Region"
+value_label = "region_"
+
+[[datasets.variables]]
+name = "patid"
+type = "float"
+format = "%9.0g"
+label = "Patient ID"
+
+[[datasets.variables]]
+name = "trt"
+type = "float"
+format = "%9.0g"
+label = "Treatment arm"
+value_label = "trt_"
+
+[[datasets.variables]]
+name = "tcens"
+type = "float"
+format = "%9.0g"
+label = "Censored survival time"
+
+[[datasets.variables]]
+name = "fail"
+type = "float"
+format = "%9.0g"
+label = "Failure indicator"
+
+[[datasets.variables]]
+name = "sex"
+type = "float"
+format = "%9.0g"
+label = "Sex of patient"
+value_label = "sex_"
+
+[[datasets.variables]]
+name = "age"
+type = "float"
+format = "%9.0g"
+label = "Age of patient"
+
+[[datasets.variables]]
+name = "stage"
+type = "float"
+format = "%9.0g"
+label = "Disease stage of patient"
+value_label = "stage_"

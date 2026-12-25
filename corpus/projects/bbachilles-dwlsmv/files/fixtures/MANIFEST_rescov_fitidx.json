@@ -1,0 +1,10 @@
+{
+    "generated_utc": "2026-12-01 13:54:29 UTC",
+    "r_version": "R version 4.6.0 (2026-04-24 ucrt)",
+    "platform": "x86_64-w64-mingw32",
+    "seeds": "none (deterministic given rescov_long.csv)",
+    "files": {
+      "fixtures/expected/lavaan_rescov_fitidx.csv": "a5120d638b02208e951b3a3d77a95dce"
+    },
+    "packages": ["lavaan 0.7.2 (asserted == 0.7.2 at run time)", "generator: fixtures/generate/gen_rescov_fitidx.R (gen_rescov.R is hashed in prereg-p9.md and unchanged)", "lavaan call: gen_rescov.R fit_cell() verbatim; P4 std.lv TRUE, P5 std.lv FALSE, P4one (one rescov, y1~~y4; added after measuring that P4 and P5 sit at the RMSEA and CFI clamps) std.lv TRUE; measure set of 99f_lavaan_fitindices.R; pair table of 99t_lavaan_srmr.R", "D6: the SRMR convention for freed pairs is recorded (srmr, srmr_hand, srmr_hand_nofreed_*, srmr_conv_gap), not asserted; the dwlsmv definition is all pairs, divisor P + p", "data md5 (committed input): rescov_long.csv e63fef32c2b2c902dd6b2773c7c5e3f7", "stop-the-line: refit reproduces lavaan_rescov_parameters.csv 1e-10 rel; raw e 1e-12; thresholds-drop-out 1e-10; max threshold residual 1e-5; freed |e| of lavaan within the e tier (1e-5 + 1e-4|rho|) + (1e-8 + 1e-8|r|)", "Stata tolerances (all existing tiers): fit indices 1e-8 abs + 1e-5 rel (spec 7.2 test-statistic tier, test_fitidx.do 5); rho 1e-5 abs + 1e-4 rel; r 1e-8 abs + rel; e within e_tol; srmr within srmr_tol (99t_)", "R version 4.6.0 (2026-04-24 ucrt)"]
+  }

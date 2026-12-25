@@ -975,6 +975,68 @@ impl Parser {
                 Ok(expr)
             }
             Token::LBracket => {
+                // Support Stata equation-prefixed coefficient syntax:
+                // `[eq]_b[var]`, `[eq]_se[var]`, and `[eq]_cons`.
+                let save = self.pos;
+                let mut eq_parts = Vec::new();
+                let mut depth = 1usize;
+                let mut closed = false;
+                while let Some(tok) = self.next() {
+                    match tok {
+                        Token::LBracket => depth += 1,
+                        Token::RBracket => {
+                            depth -= 1;
+                            if depth == 0 {
+                                closed = true;
+                                break;
+                            }
+                        }
+                        Token::Ident(s) => eq_parts.push(s.clone()),
+                        Token::Number(n) => eq_parts.push(format!("{n}")),
+                        Token::Dot => eq_parts.push(".".to_string()),
+                        Token::Hash => eq_parts.push("#".to_string()),
+                        Token::Colon => eq_parts.push(":".to_string()),
+                        Token::Minus => eq_parts.push("-".to_string()),
+                        _ => break,
+                    }
+                }
+                if closed && !eq_parts.is_empty() {
+                    let eq_name = eq_parts.join("");
+                    if let Some(Token::Ident(ref next_id)) = self.peek().cloned() {
+                        if (next_id == "_b" || next_id == "_se")
+                            && matches!(self.tokens.get(self.pos + 1), Some(Token::LBracket))
+                        {
+                            let is_se = next_id == "_se";
+                            self.next(); // _b or _se
+                            self.next(); // [
+                            let mut var_parts = Vec::new();
+                            while let Some(t) = self.next() {
+                                match t {
+                                    Token::RBracket => break,
+                                    Token::Ident(s) => var_parts.push(s.clone()),
+                                    Token::Number(n) => var_parts.push(format!("{n}")),
+                                    Token::Dot => var_parts.push(".".to_string()),
+                                    Token::Hash => var_parts.push("#".to_string()),
+                                    Token::Colon => var_parts.push(":".to_string()),
+                                    Token::Minus => var_parts.push("-".to_string()),
+                                    _ => {}
+                                }
+                            }
+                            let var_name = var_parts.join("");
+                            return Ok(Expr::EstCoef {
+                                is_se,
+                                term: format!("{eq_name}:{var_name}"),
+                            });
+                        } else if next_id == "_cons" {
+                            self.next();
+                            return Ok(Expr::EstCoef {
+                                is_se: false,
+                                term: format!("{eq_name}:_cons"),
+                            });
+                        }
+                    }
+                }
+                self.pos = save;
                 let expr = self.parse_expr(0)?;
                 if !matches!(self.next(), Some(Token::RBracket)) {
                     return Err("expected ']'".to_string());
@@ -1045,7 +1107,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                         .map(|r| r.borrow().to_state_string())
                         .unwrap_or_default(),
                 )),
-                "rng" => Ok(Cell::String("mt64".to_string())),
+                "rng" | "rng_current" => Ok(Cell::String("mt64".to_string())),
                 "stata_version" => Ok(Cell::Number(env.stata_version)),
                 "version" => Ok(Cell::Number(env.active_version)),
                 "os" => Ok(Cell::String("Unix".to_string())),
@@ -1055,6 +1117,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "flavor" => Ok(Cell::String("SE".to_string())),
                 "maxvar" => Ok(Cell::Number(5000.0)),
                 "max_k_theory" => Ok(Cell::Number(120000.0)),
+                "macrolen" => Ok(Cell::Number(1081511.0)),
                 "matsize" => Ok(Cell::Number(400.0)),
                 "max_matsize" => Ok(Cell::Number(11000.0)),
                 "maxiter" => Ok(Cell::Number(300.0)),
@@ -1690,9 +1753,45 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             None => Ok(Cell::Missing),
             Some(z) => Ok(Cell::Number(crate::regression::normal_cdf(z))),
         },
+        "normalden" => {
+            let inv_sqrt_2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
+            match values.len() {
+                1 => match numeric_arg(&values, 0)? {
+                    None => Ok(Cell::Missing),
+                    Some(z) => Ok(Cell::Number(inv_sqrt_2pi * (-0.5 * z * z).exp())),
+                },
+                2 => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                    (Some(x), Some(s)) if s > 0.0 => {
+                        let z = x / s;
+                        Ok(Cell::Number((inv_sqrt_2pi / s) * (-0.5 * z * z).exp()))
+                    }
+                    _ => Ok(Cell::Missing),
+                },
+                3 => match (
+                    numeric_arg(&values, 0)?,
+                    numeric_arg(&values, 1)?,
+                    numeric_arg(&values, 2)?,
+                ) {
+                    (Some(x), Some(m), Some(s)) if s > 0.0 => {
+                        let z = (x - m) / s;
+                        Ok(Cell::Number((inv_sqrt_2pi / s) * (-0.5 * z * z).exp()))
+                    }
+                    _ => Ok(Cell::Missing),
+                },
+                _ => Err("normalden() takes 1, 2, or 3 arguments".to_string()),
+            }
+        }
         "invnormal" | "invnorm" => match numeric_arg(&values, 0)? {
             Some(p) if p > 0.0 && p < 1.0 => {
                 Ok(Cell::Number(crate::regression::normal_inv_cdf(p)))
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "t" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+            (Some(df), Some(t)) if df > 0.0 => {
+                let p_two = crate::regression::t_two_sided_p(t.abs(), df);
+                let cdf = if t >= 0.0 { 1.0 - 0.5 * p_two } else { 0.5 * p_two };
+                Ok(Cell::Number(cdf))
             }
             _ => Ok(Cell::Missing),
         },
@@ -1975,6 +2074,44 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 .iter()
                 .any(|cand| compare_cells(target, cand) == Ordering::Equal);
             Ok(Cell::Number(if matched { 1.0 } else { 0.0 }))
+        }
+        "irecode" => {
+            if values.len() < 2 {
+                return Err("irecode() requires at least 2 arguments".to_string());
+            }
+            let Some(x) = values[0].as_number() else {
+                return Ok(Cell::Missing);
+            };
+            let mut idx = 0usize;
+            for cut_cell in &values[1..] {
+                let Some(cut) = cut_cell.as_number() else {
+                    return Ok(Cell::Missing);
+                };
+                if x <= cut {
+                    return Ok(Cell::Number(idx as f64));
+                }
+                idx += 1;
+            }
+            Ok(Cell::Number(idx as f64))
+        }
+        "recode" => {
+            if values.len() < 2 {
+                return Err("recode() requires at least 2 arguments".to_string());
+            }
+            let Some(x) = values[0].as_number() else {
+                return Ok(Cell::Missing);
+            };
+            let mut last = f64::NAN;
+            for cut_cell in &values[1..] {
+                let Some(cut) = cut_cell.as_number() else {
+                    return Ok(Cell::Missing);
+                };
+                last = cut;
+                if x <= cut {
+                    return Ok(Cell::Number(cut));
+                }
+            }
+            Ok(if last.is_finite() { Cell::Number(last) } else { Cell::Missing })
         }
         "inrange" => {
             if values.len() != 3 {
@@ -2311,6 +2448,41 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             _ => Ok(Cell::Missing),
         },
+        "nchi2" | "nchi2tail" => match (
+            numeric_arg(&values, 0)?,
+            numeric_arg(&values, 1)?,
+            numeric_arg(&values, 2)?,
+        ) {
+            (Some(df), Some(np), Some(x)) if df > 0.0 && np >= 0.0 => {
+                let v = if name == "nchi2" {
+                    crate::regression::nchi2_cdf(df, np, x)
+                } else {
+                    crate::regression::nchi2_sf(df, np, x)
+                };
+                if v.is_finite() {
+                    Ok(Cell::Number(v))
+                } else {
+                    Ok(Cell::Missing)
+                }
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "invnchi2" | "invnchi2tail" => match (
+            numeric_arg(&values, 0)?,
+            numeric_arg(&values, 1)?,
+            numeric_arg(&values, 2)?,
+        ) {
+            (Some(df), Some(np), Some(p)) if df > 0.0 && np >= 0.0 && (0.0..=1.0).contains(&p) => {
+                let target_p = if name == "invnchi2tail" { 1.0 - p } else { p };
+                let v = crate::regression::invnchi2(df, np, target_p);
+                if v.is_finite() {
+                    Ok(Cell::Number(v))
+                } else {
+                    Ok(Cell::Missing)
+                }
+            }
+            _ => Ok(Cell::Missing),
+        },
         "invchi2" | "invchi2tail" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
             (Some(df), Some(p)) if df > 0.0 && (0.0..=1.0).contains(&p) => {
                 let cdf_target = if name == "invchi2tail" { 1.0 - p } else { p };
@@ -2539,6 +2711,44 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                     .unwrap_or(0)
             };
             Ok(Cell::Number(pos as f64))
+        }
+        "subinword" | "usubinword" => {
+            if values.len() < 4 {
+                return Err("subinword() requires 4 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let from = string_arg(&values, 1)?;
+            let to = string_arg(&values, 2)?;
+            if from.is_empty() {
+                return Ok(Cell::String(s.to_string()));
+            }
+            let max_repl = numeric_arg(&values, 3)?.map(|n| n.trunc().max(0.0) as usize);
+            let mut out = String::with_capacity(s.len());
+            let mut replaced = 0usize;
+            let bytes = s.as_bytes();
+            let mut i = 0usize;
+            while i < bytes.len() {
+                if bytes[i].is_ascii_whitespace() {
+                    let start = i;
+                    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                    out.push_str(&s[start..i]);
+                } else {
+                    let start = i;
+                    while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                    let word = &s[start..i];
+                    if word == from && max_repl.is_none_or(|m| replaced < m) {
+                        out.push_str(to);
+                        replaced += 1;
+                    } else {
+                        out.push_str(word);
+                    }
+                }
+            }
+            Ok(Cell::String(out))
         }
         "subinstr" => {
             if values.len() < 4 {

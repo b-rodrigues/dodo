@@ -1,0 +1,16 @@
+{
+    "generated_utc": "2026-12-02 18:02:55 UTC",
+    "r_version": "R version 4.6.0 (2026-04-24 ucrt)",
+    "platform": "x86_64-w64-mingw32",
+    "seeds": "none (deterministic given the committed data)",
+    "files": {
+      "fixtures/expected/mi_fits.csv": "7f39cbfcd43bff9f25413b5b3ff07c1b",
+      "fixtures/expected/mi_theta.csv": "417ddb6e8c8013346c0d9ecc93a9837c",
+      "fixtures/expected/mi_s.csv": "34cf3c32d33cbb25ab99f8508cd08b4e",
+      "fixtures/expected/mi_gamma.csv": "6a92fa191441e57cefab72ea20151de2",
+      "fixtures/expected/mi_tier1.csv": "14bbec71bcb2337653fe0608a3e6ef94",
+      "fixtures/expected/lavaan_mi.csv": "6249f90171d28f54a171a96fb3c4d3b6",
+      "fixtures/expected/lavaan_mi_outcomes.txt": "9e413fd0f556fc6bd0feb2faade774b8"
+    },
+    "packages": ["lavaan 0.7.3 (asserted == 0.7.3 at run time; chosen because @sec-mi was re-read and run against 0.7-3 and 0.7.2 is no longer installed)", "generator: fixtures/generate/gen_mi.R", "lavaan call: sem(model, data, ordered = <y>, estimator = \"WLSMV\", parameterization = \"delta\", test = \"scaled.shifted\", zero.add = c(0.5, 0), zero.keep.margins = TRUE, std.lv = <per cell>, auto.cov.y = FALSE, conditional.x = <X1 only>)", "tier 1: lavaan's s and NACOV as inputs; W = 1/diag(NACOV); Gauss-Newton to max|D'We| < 1e-12 (R's own theta-hat); sigma closed form; Delta complex step h = 1e-30; n = N - 1", "rank class: sigma_(npar+1)/sigma_1 of [Delta_theta Delta_omega] padded with zero rows; stop if a ratio lies in [1e-11, 1e-4]; no cutoff chosen", "tier 2: modindices(standardized, cov_std TRUE, na_remove FALSE, information expected); lavTestScore(add = one candidate, univariate, epc, information expected); conversions times N/(N-1)", "stop-the-line comparison at lavaan's own theta-hat (MI9, MI12 tolerances 1e-6 / 1e-8, unchanged; RS plus MI9's q term, changed after the first real run, owner 2026-12-02); R's theta-hat against lavaan recorded as gap_*_a, not gating", "committed lavaan_case_E_gamma.csv vs this run's NACOV (lavaan 0.7.3): max abs gap 4.885e-15, max relative to max|Gamma| 2.596e-15; matches to 1e-10", "data md5 (input): case_D 4d6ebe4b5d518b8338309ca2d633c5df; case_E 98c2f66b81d73718d5dcff7e40ec5359; case_I 2ac8cdfbc60004f328f7a8103ca29941; rescov_long e63fef32c2b2c902dd6b2773c7c5e3f7; condx_A 82231c69bfb14c7db3873e5d41a07deb", "real run", "R version 4.6.0 (2026-04-24 ucrt)"]
+  }

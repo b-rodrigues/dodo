@@ -1,0 +1,161 @@
+{smcl}
+{com}{sf}{ul off}{txt}{.-}
+      name:  {res}<unnamed>
+       {txt}log:  {res}C:\Users\pedro\OneDrive\Desktop\Mis amores.smcl
+  {txt}log type:  {res}smcl
+ {txt}opened on:  {res}27 Sep 2025, 07:45:55
+
+{com}. sysdescribe lifeexp.dta
+
+{txt}Contains data                                 {res}Life expectancy, 1998
+{txt} Observations:{res}            68                  26 Mar 2020 09:40
+{txt}    Variables:{res}             6                  
+{txt}{hline}
+Variable      Storage   Display    Value
+    name         type    format    label      Variable label
+{hline}
+{p 0 48}{res}{bind:region         }{txt}{bind: byte    }{bind:{txt}%16.0g    }{space 1}{bind:region   }{bind:  }{res}{res}Region{p_end}
+{p 0 48}{bind:country        }{txt}{bind: str28   }{bind:{txt}%28s      }{space 1}{bind:         }{bind:  }{res}{res}Country{p_end}
+{p 0 48}{bind:popgrowth      }{txt}{bind: float   }{bind:{txt}%9.0g     }{space 1}{bind:         }{bind:  }{res}{res}Avg. annual % growth{p_end}
+{p 0 48}{bind:lexp           }{txt}{bind: byte    }{bind:{txt}%9.0g     }{space 1}{bind:         }{bind:  }{res}{res}Life expectancy at birth{p_end}
+{p 0 48}{bind:gnppc          }{txt}{bind: float   }{bind:{txt}%9.0g     }{space 1}{bind:         }{bind:  }{res}{res}GNP per capita{p_end}
+{p 0 48}{bind:safewater      }{txt}{bind: byte    }{bind:{txt}%9.0g     }{space 1}{bind:         }{bind:  }{res}{res}Safe water{p_end}
+{txt}{hline}
+Sorted by: 
+
+{com}. sysuse lifeexp.dta
+{txt}(Life expectancy, 1998)
+
+{com}. discribe
+{err}command {bf}discribe{sf} is unrecognized
+{txt}{search r(199), local:r(199);}
+
+{com}. describe
+
+{txt}Contains data from {res}C:\Program Files\Stata17\ado\base/l/lifeexp.dta
+{txt} Observations:{res}            68                  Life expectancy, 1998
+{txt}    Variables:{res}             6                  26 Mar 2020 09:40
+                                              (_dta has notes)
+{txt}{hline}
+Variable      Storage   Display    Value
+    name         type    format    label      Variable label
+{hline}
+{p 0 48}{res}{bind:region         }{txt}{bind: byte    }{bind:{txt}%16.0g    }{space 1}{bind:region   }{bind:  }{res}{res}Region{p_end}
+{p 0 48}{bind:country        }{txt}{bind: str28   }{bind:{txt}%28s      }{space 1}{bind:         }{bind:  }{res}{res}Country{p_end}
+{p 0 48}{bind:popgrowth      }{txt}{bind: float   }{bind:{txt}%9.0g     }{space 1}{bind:         }{stata "notes list popgrowth":*} {res}Avg. annual % growth{p_end}
+{p 0 48}{bind:lexp           }{txt}{bind: byte    }{bind:{txt}%9.0g     }{space 1}{bind:         }{stata "notes list lexp":*} {res}Life expectancy at birth{p_end}
+{p 0 48}{bind:gnppc          }{txt}{bind: float   }{bind:{txt}%9.0g     }{space 1}{bind:         }{stata "notes list gnppc":*} {res}GNP per capita{p_end}
+{p 0 48}{bind:safewater      }{txt}{bind: byte    }{bind:{txt}%9.0g     }{space 1}{bind:         }{stata "notes list safewater":*} {res}Safe water{p_end}
+                                            {txt}* indicated variables have notes
+{hline}
+Sorted by: 
+
+{com}. edit
+
+. sum lexp safewater
+
+{txt}    Variable {c |}        Obs        Mean    Std. dev.       Min        Max
+{hline 13}{c +}{hline 57}
+{space 8}lexp {c |}{res}         68    72.27941    4.715315         54         79
+{txt}{space 3}safewater {c |}{res}         40        76.1    17.89112         28        100
+
+{com}. sum lexp safewater gnppc
+
+{txt}    Variable {c |}        Obs        Mean    Std. dev.       Min        Max
+{hline 13}{c +}{hline 57}
+{space 8}lexp {c |}{res}         68    72.27941    4.715315         54         79
+{txt}{space 3}safewater {c |}{res}         40        76.1    17.89112         28        100
+{txt}{space 7}gnppc {c |}{res}         63    8674.857    10634.68        370      39980
+
+{com}. rename lexp esperanzaVida
+{res}
+{com}. rename gnppc ingreso
+{res}
+{com}. graph twoway scatter  esperanzaVida ingreso
+{res}
+{com}. gen logingreso=log(ingreso)
+{txt}(5 missing values generated)
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1634_000000.tmp"
+{txt}
+{com}. . graph twoway ( scatter  esperanzaVida ingreso) (lfit esperanzaVida logingreso)
+{res}{txt}
+{com}. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1634_000000.tmp"
+{txt}
+{com}. . graph twoway ( scatter  esperanzaVida logingreso) (lfit esperanzaVida logingreso)
+{res}{txt}
+{com}. 
+. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1634_000000.tmp"
+{txt}
+{com}. regress esperanzaVida logingreso
+
+{txt}      Source {c |}       SS           df       MS      Number of obs   ={res}        63
+{txt}{hline 13}{c +}{hline 34}   F(1, 61)        = {res}    97.09
+{txt}       Model {c |} {res} 873.264865         1  873.264865   {txt}Prob > F        ={res}    0.0000
+{txt}    Residual {c |} {res} 548.671643        61  8.99461709   {txt}R-squared       ={res}    0.6141
+{txt}{hline 13}{c +}{hline 34}   Adj R-squared   ={res}    0.6078
+{txt}       Total {c |} {res} 1421.93651        62  22.9344598   {txt}Root MSE        =   {res} 2.9991
+
+{txt}{hline 13}{c TT}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{col 1}esperanzaV~a{col 14}{c |} Coefficient{col 26}  Std. err.{col 38}      t{col 46}   P>|t|{col 54}     [95% con{col 67}f. interval]
+{hline 13}{c +}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{space 2}logingreso {c |}{col 14}{res}{space 2} 2.768349{col 26}{space 2} .2809566{col 37}{space 1}    9.85{col 46}{space 3}0.000{col 54}{space 4} 2.206542{col 67}{space 3} 3.330157
+{txt}{space 7}_cons {c |}{col 14}{res}{space 2} 49.41502{col 26}{space 2} 2.348494{col 37}{space 1}   21.04{col 46}{space 3}0.000{col 54}{space 4} 44.71892{col 67}{space 3} 54.11113
+{txt}{hline 13}{c BT}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{res}{txt}
+{com}. 
+{txt}end of do-file
+
+{com}. regress esperanzaVida logingreso
+
+{txt}      Source {c |}       SS           df       MS      Number of obs   ={res}        63
+{txt}{hline 13}{c +}{hline 34}   F(1, 61)        = {res}    97.09
+{txt}       Model {c |} {res} 873.264865         1  873.264865   {txt}Prob > F        ={res}    0.0000
+{txt}    Residual {c |} {res} 548.671643        61  8.99461709   {txt}R-squared       ={res}    0.6141
+{txt}{hline 13}{c +}{hline 34}   Adj R-squared   ={res}    0.6078
+{txt}       Total {c |} {res} 1421.93651        62  22.9344598   {txt}Root MSE        =   {res} 2.9991
+
+{txt}{hline 13}{c TT}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{col 1}esperanzaV~a{col 14}{c |} Coefficient{col 26}  Std. err.{col 38}      t{col 46}   P>|t|{col 54}     [95% con{col 67}f. interval]
+{hline 13}{c +}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{space 2}logingreso {c |}{col 14}{res}{space 2} 2.768349{col 26}{space 2} .2809566{col 37}{space 1}    9.85{col 46}{space 3}0.000{col 54}{space 4} 2.206542{col 67}{space 3} 3.330157
+{txt}{space 7}_cons {c |}{col 14}{res}{space 2} 49.41502{col 26}{space 2} 2.348494{col 37}{space 1}   21.04{col 46}{space 3}0.000{col 54}{space 4} 44.71892{col 67}{space 3} 54.11113
+{txt}{hline 13}{c BT}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{res}
+{com}. 
+. 
+. do "C:\Users\pedro\AppData\Local\Temp\STD1634_000000.tmp"
+{txt}
+{com}. regress esperanzaVida logingreso
+
+{txt}      Source {c |}       SS           df       MS      Number of obs   ={res}        63
+{txt}{hline 13}{c +}{hline 34}   F(1, 61)        = {res}    97.09
+{txt}       Model {c |} {res} 873.264865         1  873.264865   {txt}Prob > F        ={res}    0.0000
+{txt}    Residual {c |} {res} 548.671643        61  8.99461709   {txt}R-squared       ={res}    0.6141
+{txt}{hline 13}{c +}{hline 34}   Adj R-squared   ={res}    0.6078
+{txt}       Total {c |} {res} 1421.93651        62  22.9344598   {txt}Root MSE        =   {res} 2.9991
+
+{txt}{hline 13}{c TT}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{col 1}esperanzaV~a{col 14}{c |} Coefficient{col 26}  Std. err.{col 38}      t{col 46}   P>|t|{col 54}     [95% con{col 67}f. interval]
+{hline 13}{c +}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{space 2}logingreso {c |}{col 14}{res}{space 2} 2.768349{col 26}{space 2} .2809566{col 37}{space 1}    9.85{col 46}{space 3}0.000{col 54}{space 4} 2.206542{col 67}{space 3} 3.330157
+{txt}{space 7}_cons {c |}{col 14}{res}{space 2} 49.41502{col 26}{space 2} 2.348494{col 37}{space 1}   21.04{col 46}{space 3}0.000{col 54}{space 4} 44.71892{col 67}{space 3} 54.11113
+{txt}{hline 13}{c BT}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{res}{txt}
+{com}. 
+{txt}end of do-file
+
+{com}. save "C:\Users\pedro\OneDrive\Desktop\Ejercicio 1 que se hizo en excel.dta"
+{txt}{p 0 4 2}
+file {bf}
+C:\Users\pedro\OneDrive\Desktop\Ejercicio 1 que se hizo en excel.dta{rm}
+saved
+{p_end}
+
+{com}. exit, clear

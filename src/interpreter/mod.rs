@@ -42,6 +42,7 @@ mod survival_ts;
 mod resampling;
 mod graphics_cmd;
 mod coef_table;
+mod ml;
 mod mata_host;
 mod tab_object;
 mod options;
@@ -199,6 +200,11 @@ struct SvyDesign {
     psu: Option<String>,
     strata: Option<String>,
     pweight: Option<String>,
+    wtype: Option<String>,
+    fpc: Option<String>,
+    vce: Option<String>,
+    singleunit: Option<String>,
+    dof: Option<f64>,
 }
 
 #[derive(Clone)]
@@ -273,7 +279,7 @@ pub struct Interpreter {
     mixed_case_programs: std::collections::HashSet<String>,
     active_groups: Option<Grouping>,
     active_by_rows: Option<Vec<bool>>,
-    preserves: Vec<Option<Dataset>>,
+    preserves: Vec<(Option<Dataset>, Option<SvyDesign>)>,
     mi: MiState,
     frames: HashMap<String, Option<Dataset>>,
     current_frame: String,
@@ -282,6 +288,8 @@ pub struct Interpreter {
     tab_objects: HashMap<String, tab_object::TabObj>,
     class_arrays: HashMap<String, Vec<String>>,
     putexcel_state: Option<io::PutExcelState>,
+    ml_state: Option<ml::MlModelState>,
+    constraints: HashMap<usize, String>,
     data_changed: bool,
     webuse_url: String,
 }
@@ -369,6 +377,8 @@ impl Interpreter {
             tab_objects: HashMap::new(),
             class_arrays: HashMap::new(),
             putexcel_state: None,
+            ml_state: None,
+            constraints: HashMap::new(),
             data_changed: false,
             webuse_url: DEFAULT_WEBUSE_URL.to_string(),
         }
@@ -407,6 +417,34 @@ impl Interpreter {
         }
     }
 
+    /// Atomically write the current in-memory dataset to a `.dta` file without
+    /// modifying `data_changed`, `S_FN`, stored results, or open log files.
+    /// Returns `Ok(false)` when no dataset is loaded in memory.
+    pub fn snapshot_dta(&self, raw_path: &str) -> Result<bool, String> {
+        let Some(dataset) = self.dataset.as_ref() else {
+            return Ok(false);
+        };
+        let path = self.resolve_path(raw_path)?;
+        if let Some(parent) = path.parent() {
+            if !parent.exists() {
+                return Err(format!("directory not found: {}", parent.display()));
+            }
+        }
+        let temp_path = temp_save_path(&path);
+        if let Err(error) = dataset.to_dta(&temp_path) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(error);
+        }
+        if let Ok(file) = fs::File::open(&temp_path) {
+            let _ = file.sync_all();
+        }
+        if let Err(error) = fs::rename(&temp_path, &path) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(format!("{}: {error}", path.display()));
+        }
+        Ok(true)
+    }
+
     fn exec_block(&mut self, statements: &[Stmt]) -> Result<Flow, String> {
         for statement in statements {
             if let Some(dl) = self.deadline {
@@ -435,14 +473,35 @@ impl Interpreter {
                     else_body,
                 } => {
                     let expanded_cond = self.expand_macros(condition);
-                    let value = if let Some(ds) = self.dataset.as_ref().filter(|d| d.row_count() > 0) {
+                    let first = if let Some(ds) = self.dataset.as_ref().filter(|d| d.row_count() > 0) {
                         let env = self.row_env(ds, 0);
                         evaluate(&expanded_cond, &env)
                     } else {
                         let env = self.scalar_env();
                         evaluate(&expanded_cond, &env)
-                    }
-                    .map_err(|err| format!("{err} (in if `{condition}`)"))?;
+                    };
+                    let value = match first {
+                        Ok(v) => v,
+                        Err(err) => {
+                            // Some legacy ado files (e.g. `mvmeta_lmata.ado`) write
+                            // `if "`mac'"!=""` where `mac` itself contains double quotes.
+                            // Retry with compound quotes around plain `"`macro'"` tokens.
+                            let upgraded = Self::upgrade_quoted_macros_in_cond(condition);
+                            if upgraded != *condition {
+                                let exp2 = self.expand_macros(&upgraded);
+                                let second = if let Some(ds) = self.dataset.as_ref().filter(|d| d.row_count() > 0) {
+                                    let env = self.row_env(ds, 0);
+                                    evaluate(&exp2, &env)
+                                } else {
+                                    let env = self.scalar_env();
+                                    evaluate(&exp2, &env)
+                                };
+                                second.map_err(|_| format!("{err} (in if `{condition}`)"))?
+                            } else {
+                                return Err(format!("{err} (in if `{condition}`)"));
+                            }
+                        }
+                    };
                     let body = if value.truthy() { then_body } else { else_body };
                     let flow = self.exec_block(body)?;
                     if !matches!(flow, Flow::Normal) {
@@ -631,10 +690,7 @@ impl Interpreter {
 
     fn forvalues_items(&self, header: &str) -> Result<(String, Vec<String>), String> {
         let header = header.trim();
-        let rest = header
-            .strip_prefix("forvalues ")
-            .or_else(|| header.strip_prefix("forval "))
-            .or_else(|| header.strip_prefix("forv "))
+        let rest = strip_forvalues_prefix(header)
             .ok_or_else(|| format!("invalid forvalues: {header}"))?
             .trim();
         let eq_pos = rest
@@ -1103,7 +1159,8 @@ impl Interpreter {
                 if !rest.trim().is_empty() {
                     return Err(format!("preserve arguments are not implemented: {}", rest.trim()));
                 }
-                self.preserves.push(self.dataset.clone());
+                self.preserves
+                    .push((self.dataset.clone(), self.svy_design.clone()));
                 Ok(Flow::Normal)
             }
             "restore" => {
@@ -1119,14 +1176,15 @@ impl Interpreter {
                         return Err(format!("restore options are not implemented: {opt}"));
                     }
                 }
-                let Some(dataset) = self.preserves.pop() else {
+                let Some((dataset, svy_design)) = self.preserves.pop() else {
                     return Err("no preserved dataset to restore".to_string());
                 };
                 if !cancel_not {
                     if re_preserve {
-                        self.preserves.push(dataset.clone());
+                        self.preserves.push((dataset.clone(), svy_design.clone()));
                     }
                     self.dataset = dataset;
+                    self.svy_design = svy_design;
                 }
                 Ok(Flow::Normal)
             }
@@ -1911,8 +1969,40 @@ impl Interpreter {
                 self.exec_get_diopts(rest)?;
                 Ok(Flow::Normal)
             }
+            "_get_gropts" => {
+                self.exec_get_gropts(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_prefix_command" => {
+                self.exec_prefix_command(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_prefix_clear" => {
+                self.exec_prefix_clear(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_prefix_explist" => {
+                self.exec_prefix_explist(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_prefix_expand" => {
+                self.exec_prefix_expand(rest)?;
+                Ok(Flow::Normal)
+            }
             "_get_eformopts" => {
                 self.exec_get_eformopts(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_get_mldiopts" => {
+                self.exec_get_mldiopts(rest)?;
+                Ok(Flow::Normal)
+            }
+            "constraint" | "constrai" | "constrain" | "constr" | "const" | "cons" | "con" => {
+                self.exec_constraint(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ml" => {
+                self.exec_ml(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "_vce_parserun" => {
@@ -2404,6 +2494,74 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
+            "_xt" => {
+                let (_main, options) = split_comma(rest.trim());
+                let trequired = split_option_tokens(options)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("trequired") || o.eq_ignore_ascii_case("treq"));
+                let ivar = self
+                    .panel_var
+                    .clone()
+                    .ok_or_else(|| rc_err(459, "panel variable not set; use xtset varname"))?;
+                if trequired && self.time_var.is_none() {
+                    return Err(rc_err(459, "time variable not set; use xtset panelvar timevar"));
+                }
+                self.r_results.clear();
+                self.r_results.insert("ivar".to_string(), Cell::String(ivar));
+                if let Some(ref tv) = self.time_var {
+                    self.r_results.insert("tvar".to_string(), Cell::String(tv.clone()));
+                }
+                Ok(Flow::Normal)
+            }
+            "_getcovcorr" => {
+                let (main, options) = split_comma(rest.trim());
+                let mname = main.trim();
+                let mut check_mode = "psd".to_string();
+                let mut tol = 1e-8_f64;
+                for opt in split_option_tokens(options) {
+                    if let Some(inner) = parse_paren_option(&opt, &["check"]) {
+                        check_mode = inner.trim().to_ascii_lowercase();
+                    } else if let Some(inner) = parse_paren_option(&opt, &["tol", "tolerance"]) {
+                        if let Ok(v) = inner.trim().parse::<f64>() {
+                            tol = v;
+                        }
+                    }
+                }
+                let mat = resolve_matrix(
+                    mname,
+                    &self.matrices,
+                    &self.r_matrices,
+                    &self.e_matrices,
+                    self.last_regression.as_ref(),
+                )
+                .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
+                if mat.rows != mat.cols {
+                    return Err(rc_err(505, "matrix not symmetric"));
+                }
+                let n = mat.rows;
+                let mut sym = vec![vec![0.0; n]; n];
+                for (i, row) in sym.iter_mut().enumerate() {
+                    for (j, cell) in row.iter_mut().enumerate() {
+                        let a = mat.data[i * n + j];
+                        let b = mat.data[j * n + i];
+                        if !a.is_finite() || !b.is_finite() {
+                            return Err(rc_err(504, "matrix has missing values"));
+                        }
+                        *cell = 0.5 * (a + b);
+                    }
+                }
+                let (eigs, _) = crate::regression::jacobi_eigen_symmetric(&sym);
+                let min_eig = eigs.into_iter().fold(f64::INFINITY, f64::min);
+                let ok = if check_mode == "pd" {
+                    min_eig > tol
+                } else {
+                    min_eig >= -tol
+                };
+                if !ok {
+                    return Err(rc_err(506, "matrix not positive definite"));
+                }
+                Ok(Flow::Normal)
+            }
             "_ms_omit_info" => {
                 let (main, _opts) = split_comma(rest.trim());
                 let mname = main.trim();
@@ -2633,6 +2791,22 @@ impl Interpreter {
             }
             "ttesti" => {
                 self.exec_ttesti(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ci" => {
+                self.exec_ci(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ztest" => {
+                self.exec_ztest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ztesti" => {
+                self.exec_ztesti(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "prtesti" => {
+                self.exec_prtesti(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "cii" => {
@@ -3734,7 +3908,7 @@ impl Interpreter {
             }
             "more" | "linesize" | "trace" | "mem" | "memory" | "logtype"
             | "rmsg" | "segmentsize" | "emptycells" | "sortseed" | "scheme"
-            | "processors" | "processor" => {
+            | "processors" | "processor" | "graphics" | "gr" => {
                 Ok(())
             }
             "varabbrev" => {
@@ -3996,6 +4170,24 @@ impl Interpreter {
                         index = close + 1;
                         continue;
                     }
+                    // Stata [P] char: shorthand `_dta[cname]` and `varname[cname]` inside local macros.
+                    if let Some(lb) = inner.find('[') {
+                        if inner.ends_with(']') && lb > 0 {
+                            let target = inner[..lb].trim();
+                            let cname = inner[lb + 1..inner.len() - 1].trim();
+                            if !target.is_empty()
+                                && is_macro_name(target)
+                                && !cname.contains('[')
+                                && !cname.contains(']')
+                            {
+                                if let Ok(val) = self.eval_extended_macro_fn(&format!("char {inner}")) {
+                                    output.push_str(&val);
+                                    index = close + 1;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
                     if let Some(target) = inner.strip_prefix("++").filter(|s| is_macro_name(s)) {
                         let cur: i64 = self
                             .locals
@@ -4073,6 +4265,27 @@ impl Interpreter {
                         }
                     }
                     if inner.is_empty() {
+                        index = close + 1;
+                        continue;
+                    }
+                    if inner == "*" {
+                        let mut numbered: Vec<(usize, &str)> = self
+                            .locals
+                            .iter()
+                            .filter_map(|(k, v)| {
+                                k.parse::<usize>()
+                                    .ok()
+                                    .filter(|&n| n >= 1)
+                                    .map(|n| (n, v.as_str()))
+                            })
+                            .collect();
+                        numbered.sort_by_key(|(n, _)| *n);
+                        let joined = numbered
+                            .into_iter()
+                            .map(|(_, v)| v)
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        output.push_str(&joined);
                         index = close + 1;
                         continue;
                     }

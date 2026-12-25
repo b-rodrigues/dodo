@@ -1,0 +1,3284 @@
+[project]
+id = "persuasio-junlee-jpe"
+source = "github"
+repository = "https://github.com/persuasio/replication-JunLee-JPE"
+commit = "02857fcfc56975b3ef006529199b4d6c26a2d5e0"
+license = "GPL-3.0"
+
+[summary]
+file_count = 43
+total_bytes = 15303936
+do_files = 12
+dta_files = 5
+smcl_files = 0
+markup_do_files = 1
+executable_scripts = 11
+input_output_scripts = 0
+
+[[files]]
+path = ".DS_Store"
+size = 10244
+sha256 = "ab66ac0f29aea63dd352e0f1ce75eb9bd7c057cbde8a099bb5a6461eee491592"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 13
+sha256 = "f66924392832c4cb0d8e54805726275c606677bcd94d6e35df92dcb47d7237ea"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 291
+sha256 = "f090b91c70f7ea62ef60e230cc9529546cf82bce3f4db39ac8183aa418baa0f6"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 3840
+sha256 = "db0c998aecc0d676f44ff9155fdc6f3134b63687c082c0eb66742f4f6c6e2cdc"
+kind = "file"
+
+[[files]]
+path = "data/.DS_Store"
+size = 10244
+sha256 = "c79814e49a5b1c7da78adf51b22922b84a7dc57912007fcfccb3d34cfe178bb4"
+kind = "file"
+
+[[files]]
+path = "data/ChenYang2019/.DS_Store"
+size = 6148
+sha256 = "d65165279105ca6773180500688df4bdc69a2c7b771752f0a46ef120b7fd8ec3"
+kind = "file"
+
+[[files]]
+path = "data/ChenYang2019/ChenYang2019.dta"
+size = 150492
+sha256 = "13daa743d946559d345c20e6293489fc3c99ac7000b89e04616a67af56ba8c8e"
+kind = "dataset"
+
+[[files]]
+path = "data/DellaVignaKaplan2007/FoxNewsFinalDataQJE.dta"
+size = 10162006
+sha256 = "15f3757d693576d8210a672ec0b68c649d2c75bfe5ebd4cb438c4a837c9829da"
+kind = "dataset"
+
+[[files]]
+path = "data/DellaVignaListMalmendier2012/CharityOutputQJE.dta"
+size = 1856414
+sha256 = "8d74c820bf226f00100d577f133fabe7a207a5f459e1de574974760c5d2dd8a1"
+kind = "dataset"
+
+[[files]]
+path = "data/EnikolopovPetrovaZhuravskaya2011/NTV_Individual_Data.dta"
+size = 1283419
+sha256 = "79a0c25ab51439f9a0d71186fcd84f375522b6a8c32f4ae0b67426234a3732b4"
+kind = "dataset"
+
+[[files]]
+path = "data/GerberKarlanBergan2009/publicdata.dta"
+size = 1330901
+sha256 = "f8594becd200278d1e676123596066b56111a96ddb712275ae2c3751d0440609"
+kind = "dataset"
+
+[[files]]
+path = "run.do"
+size = 3693
+sha256 = "a3917bdd1585d056a4d805d5505a6db74699670479185697bfc25a72cdef2e46"
+kind = "script"
+
+[[files]]
+path = "scripts/.DS_Store"
+size = 6148
+sha256 = "eb8fb8907624f4a3335b33f62685331d18b12edb0a6344170cf1e0a9bdf8b6ac"
+kind = "file"
+
+[[files]]
+path = "scripts/CY19_data.do"
+size = 274317
+sha256 = "06aee895c70fb6151cc3b41182003b09862a8730db4b777e2bd9200850545cac"
+kind = "smcl_template"
+
+[[files]]
+path = "scripts/figureD1.R"
+size = 1220
+sha256 = "1b770e52055c016b35173a8473b379fde34bbe65fd0fb1761a4be28e362ba623"
+kind = "file"
+
+[[files]]
+path = "scripts/figureD1input.do"
+size = 3271
+sha256 = "84112a329d6dd7c081463ff7677cb7b28a5d3e6e1588ec136faef72bcee6a4f6"
+kind = "script"
+
+[[files]]
+path = "scripts/libraries/.DS_Store"
+size = 8196
+sha256 = "c0accadc9b20916e14d23dc2eb050e405a89e76565f1c587f6615eb678666294"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/a/aprlb.ado"
+size = 7627
+sha256 = "70db422112a0a6144ca105b6eca7e2f21fb3d66307d8dc14aee9a629d0d338b7"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/a/aprlb.sthlp"
+size = 5155
+sha256 = "c2845b68c57b75eca15da9232dca7f8fe35907915a4893a8c0dae963af729e5f"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/a/aprub.ado"
+size = 8812
+sha256 = "3d7ae1c9c14d18574087d6e85d2c45ee29600ebc02c90625f9572b8565106e5c"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/a/aprub.sthlp"
+size = 5462
+sha256 = "932fad1ef558525f407191a0cf7363d5e159fa9f8953283a2ab20204850a8658"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/c/calc4persuasio.ado"
+size = 5509
+sha256 = "8f981519e146d9b291daad18f2afc0c71b6088237e5f9df0416c45dabae80bcd"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/c/calc4persuasio.sthlp"
+size = 3641
+sha256 = "e37d6eba79a7e409b9c6bfe3fa81ba89deedbba8737dc1fd4014bfde7aee6289"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/l/lpr4ytz.ado"
+size = 8438
+sha256 = "4f401567f892aea8e9a4aabcf7697b348f762960fd1bc211135fc3b9a8aef191"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/l/lpr4ytz.sthlp"
+size = 5547
+sha256 = "7799e241b77b992c56ebf54819f596986b828837e81f68567fcb9d43d0bbe87b"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/p/persuasio.ado"
+size = 6359
+sha256 = "e20008b5a5e2d02ea2a9cba7f66f03ab2bc55d8eb03529679ec6bb292f0cb24e"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/p/persuasio.sthlp"
+size = 5846
+sha256 = "ed5013f82249d05d8672339b13ebb02211dd47b0ea4ae339b39e6b1b4cfc301b"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/p/persuasio4ytz.ado"
+size = 14630
+sha256 = "4dd6573eaf528cd9e55536867a20a377faba7a6f79ea25822015fa76e5e93037"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/p/persuasio4ytz.sthlp"
+size = 9488
+sha256 = "dcf3e4a597273e6df26c1c96426483b365757818bd20930cc8de71b2d8e63051"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/p/persuasio4ytz2lpr.ado"
+size = 11363
+sha256 = "ff9a520b51f1a4a1f1903ae390a2d6b081b4a804c82af97204775edfa8a97e49"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/p/persuasio4ytz2lpr.sthlp"
+size = 7149
+sha256 = "32e6fd2f1873b33a3f199a45e2be8d675efcb250bb0f857b8085b9c9a6cb102b"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/p/persuasio4yz.ado"
+size = 10567
+sha256 = "257e29632c7919829305c3d053999d8a631007ffbe3f958377991c77a77ce66c"
+kind = "file"
+
+[[files]]
+path = "scripts/libraries/p/persuasio4yz.sthlp"
+size = 7096
+sha256 = "4b71da9563b00c67eed909b9f74eefead38b4357db7a0d5b7c960420977130e2"
+kind = "file"
+
+[[files]]
+path = "scripts/table1.do"
+size = 1113
+sha256 = "8f84acf670999ce40bffe8ac70aa36ddff76da2ebabfc60650feacb324d193c1"
+kind = "script"
+
+[[files]]
+path = "scripts/table2.do"
+size = 2923
+sha256 = "076357228f0862f624b7299043a97f6e11957b72ecca4a6784bb094c1b7c47a1"
+kind = "script"
+
+[[files]]
+path = "scripts/table3.do"
+size = 1227
+sha256 = "a886149386b53623fa8bbc14564afa3cf18750cfb2843695e095f9e8a6ba1628"
+kind = "script"
+
+[[files]]
+path = "scripts/table4.do"
+size = 10991
+sha256 = "0130b38a171244e587aceb1832560b12668fc676082313ddc8be0d4af459ce81"
+kind = "script"
+
+[[files]]
+path = "scripts/tableD1.do"
+size = 4235
+sha256 = "63f6cb9587ee0b697f424df6de71ac19494b141981799d995d80208cb7913633"
+kind = "script"
+
+[[files]]
+path = "scripts/tableD2.do"
+size = 3242
+sha256 = "bf12090ce62f288cb791bc37873a2bb2fb69029b8e75fcb7a936e78a043b96b1"
+kind = "script"
+
+[[files]]
+path = "scripts/tableE1.do"
+size = 1508
+sha256 = "1a06e5302ebc20f36143b811521d69486a75e0e7c30bd8dda76ad308ace45776"
+kind = "script"
+
+[[files]]
+path = "scripts/tableE2.do"
+size = 6858
+sha256 = "a9c9a04324a66b77a3d8a82c7beea6a262705ac14408571f8a189b73960455c9"
+kind = "script"
+
+[[files]]
+path = "scripts/tableH1.do"
+size = 3144
+sha256 = "82d0256bcbb9958ffdb830791b8c17388ddbb908229ecdfbd3a1acbc028d4a1f"
+kind = "script"
+
+[[datasets]]
+path = "data/ChenYang2019/ChenYang2019.dta"
+sha256 = "13daa743d946559d345c20e6293489fc3c99ac7000b89e04616a67af56ba8c8e"
+size = 150492
+release = "118"
+observations = 1130
+
+[[datasets.variables]]
+name = "active_user"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "treatment_control"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "treatment_vpnonly"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "treatment_nlonly"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "treatment_vpnnl"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "treatment_main"
+type = "float"
+format = "%16.0g"
+value_label = "treatment_main"
+
+[[datasets.variables]]
+name = "info_foreign_website_w3_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "info_freq_website_for_w3_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "az_belief_media_value_w3_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "az_belief_media_trust_w3_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "bias_domestic_w3_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "az_belief_media_justif_w3_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "info_foreign_website_w1_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "info_freq_website_for_w1_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "az_belief_media_value_w1_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "az_belief_media_trust_w1_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "bias_domestic_w1_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "az_belief_media_justif_w1_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "bias_foreign_w3_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "bias_foreign_w1_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "vpn_purchase_wmt_record_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "vpn_purchase_yes_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "bias_dom_govt_policy_t1_w3_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "bias_dom_govt_policy_t1_w1_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "bias_for_govt_policy_t1_w3_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "bias_for_govt_policy_t1_w1_p"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "data/DellaVignaKaplan2007/FoxNewsFinalDataQJE.dta"
+sha256 = "15f3757d693576d8210a672ec0b68c649d2c75bfe5ebd4cb438c4a837c9829da"
+size = 10162006
+release = "113"
+observations = 10126
+
+[[datasets.variables]]
+name = "state"
+type = "str2"
+format = "%9s"
+label = "State where town is"
+
+[[datasets.variables]]
+name = "town"
+type = "str22"
+format = "%22s"
+label = "Town (place) name"
+
+[[datasets.variables]]
+name = "county"
+type = "str15"
+format = "%15s"
+label = "County where town is"
+
+[[datasets.variables]]
+name = "account1998"
+type = "str7"
+format = "%9s"
+label = "Identifier of cable company serving town in 1998"
+
+[[datasets.variables]]
+name = "owner1998"
+type = "str66"
+format = "%66s"
+label = "Name of owner of cable company serving town in 1998"
+
+[[datasets.variables]]
+name = "cablename1998"
+type = "str45"
+format = "%45s"
+label = "Name of cable company serving town in 1998"
+
+[[datasets.variables]]
+name = "noch1998"
+type = "float"
+format = "%8.0g"
+label = "No. of cable channels available in 1998"
+
+[[datasets.variables]]
+name = "foxnews1998"
+type = "byte"
+format = "%9.0g"
+label = "Fox News Channel available in 1998"
+
+[[datasets.variables]]
+name = "cnn1998"
+type = "byte"
+format = "%9.0g"
+label = "CNN available in 1998"
+
+[[datasets.variables]]
+name = "nocable1998"
+type = "byte"
+format = "%9.0g"
+label = "Number of cable companies serving town in 1998"
+
+[[datasets.variables]]
+name = "account2000"
+type = "str7"
+format = "%9s"
+label = "Identifier of cable company serving town in 2000"
+
+[[datasets.variables]]
+name = "owner2000"
+type = "str60"
+format = "%60s"
+label = "Name of owner of cable company serving town in 2000"
+
+[[datasets.variables]]
+name = "cablename2000"
+type = "str45"
+format = "%45s"
+label = "Name of cable company serving town in 2000"
+
+[[datasets.variables]]
+name = "noch2000"
+type = "float"
+format = "%8.0g"
+label = "No. of cable channels available in 2000"
+
+[[datasets.variables]]
+name = "foxnews2000"
+type = "byte"
+format = "%9.0g"
+label = "Fox News Channel available in 2000"
+
+[[datasets.variables]]
+name = "cnn2000"
+type = "byte"
+format = "%9.0g"
+label = "CNN available in 2000"
+
+[[datasets.variables]]
+name = "nocable2000"
+type = "byte"
+format = "%9.0g"
+label = "Number of cable companies serving town in 2000"
+
+[[datasets.variables]]
+name = "account2003"
+type = "str6"
+format = "%9s"
+label = "Identifier of cable company serving town in 2003"
+
+[[datasets.variables]]
+name = "owner2003"
+type = "str44"
+format = "%44s"
+label = "Name of owner of cable company serving town in 2003"
+
+[[datasets.variables]]
+name = "cablename2003"
+type = "str46"
+format = "%46s"
+label = "Name of cable company serving town in 2003"
+
+[[datasets.variables]]
+name = "noch2003"
+type = "byte"
+format = "%8.0g"
+label = "No. of cable channels available in 2003"
+
+[[datasets.variables]]
+name = "foxnews2003"
+type = "byte"
+format = "%9.0g"
+label = "Fox News Channel available in 2003"
+
+[[datasets.variables]]
+name = "cnn2003"
+type = "byte"
+format = "%9.0g"
+label = "CNN available in 2003"
+
+[[datasets.variables]]
+name = "nocable2003"
+type = "byte"
+format = "%9.0g"
+label = "Number of cable companies serving town in 2003"
+
+[[datasets.variables]]
+name = "pop1990"
+type = "float"
+format = "%9.0g"
+label = "Population of place in year 1990 -- Census"
+
+[[datasets.variables]]
+name = "hs1990"
+type = "float"
+format = "%9.0g"
+label = "Fraction with high-school degree in year 1990 -- Census"
+
+[[datasets.variables]]
+name = "hsp1990"
+type = "float"
+format = "%9.0g"
+label = "Fraction with some college in year 1990 -- Census"
+
+[[datasets.variables]]
+name = "college1990"
+type = "float"
+format = "%9.0g"
+label = "Fraction with college degree in year 1990 -- Census"
+
+[[datasets.variables]]
+name = "male1990"
+type = "float"
+format = "%9.0g"
+label = "Fraction male in year 1990 -- Census"
+
+[[datasets.variables]]
+name = "black1990"
+type = "float"
+format = "%9.0g"
+label = "Fraction African American in year 1990 -- Census"
+
+[[datasets.variables]]
+name = "hisp1990"
+type = "float"
+format = "%9.0g"
+label = "Fraction Hispanic in year 1990 -- Census"
+
+[[datasets.variables]]
+name = "empl1990"
+type = "float"
+format = "%9.0g"
+label = "Fraction employed in year 1990 -- Census"
+
+[[datasets.variables]]
+name = "unempl1990"
+type = "float"
+format = "%9.0g"
+label = "Unemployment rate in year 1990 -- Census"
+
+[[datasets.variables]]
+name = "married1990"
+type = "float"
+format = "%9.0g"
+label = "Fraction married in year 1990 -- Census"
+
+[[datasets.variables]]
+name = "income1990"
+type = "float"
+format = "%9.0g"
+label = "Median Income in year 1990 -- Census"
+
+[[datasets.variables]]
+name = "urban1990"
+type = "float"
+format = "%9.0g"
+label = "Fraction living in urban area in year 1990 -- Census"
+
+[[datasets.variables]]
+name = "pop2000"
+type = "float"
+format = "%9.0g"
+label = "Population of place in year 2000 -- Census"
+
+[[datasets.variables]]
+name = "pop18p2000"
+type = "float"
+format = "%9.0g"
+label = "Population of age 18 and older in town in 2000"
+
+[[datasets.variables]]
+name = "hs2000"
+type = "float"
+format = "%9.0g"
+label = "Fraction with high-school degree in year 2000 -- Census"
+
+[[datasets.variables]]
+name = "hsp2000"
+type = "float"
+format = "%9.0g"
+label = "Fraction with some college in year 2000 -- Census"
+
+[[datasets.variables]]
+name = "college2000"
+type = "float"
+format = "%9.0g"
+label = "Fraction with college degree in year 2000 -- Census"
+
+[[datasets.variables]]
+name = "male2000"
+type = "float"
+format = "%9.0g"
+label = "Fraction male in year 2000 -- Census"
+
+[[datasets.variables]]
+name = "black2000"
+type = "float"
+format = "%9.0g"
+label = "Fraction African American in year 2000 -- Census"
+
+[[datasets.variables]]
+name = "hisp2000"
+type = "float"
+format = "%9.0g"
+label = "Fraction Hispanic in year 2000 -- Census"
+
+[[datasets.variables]]
+name = "empl2000"
+type = "float"
+format = "%9.0g"
+label = "Fraction employed in year 2000 -- Census"
+
+[[datasets.variables]]
+name = "unempl2000"
+type = "float"
+format = "%9.0g"
+label = "Unemployment rate in year 2000 -- Census"
+
+[[datasets.variables]]
+name = "married2000"
+type = "float"
+format = "%9.0g"
+label = "Fraction married in year 2000 -- Census"
+
+[[datasets.variables]]
+name = "income2000"
+type = "float"
+format = "%9.0g"
+label = "Median Income in year 2000 -- Census"
+
+[[datasets.variables]]
+name = "urban2000"
+type = "float"
+format = "%9.0g"
+label = "Fraction living in urban area in year 2000 -- Census"
+
+[[datasets.variables]]
+name = "pop18p2004"
+type = "float"
+format = "%9.0g"
+label = "Population of age 18 and older in town in 2004"
+
+[[datasets.variables]]
+name = "pop18p1996"
+type = "float"
+format = "%9.0g"
+label = "Population of age 18 and older in town in 1996"
+
+[[datasets.variables]]
+name = "pop18p1992"
+type = "float"
+format = "%9.0g"
+label = "Population of age 18 and older in town in 1992"
+
+[[datasets.variables]]
+name = "pop18p1988"
+type = "float"
+format = "%9.0g"
+label = "Population of age 18 and older in town in 1988"
+
+[[datasets.variables]]
+name = "ddcensus"
+type = "byte"
+format = "%9.0g"
+label = "Census data available for both 1990 and 2000"
+
+[[datasets.variables]]
+name = "ddcable"
+type = "byte"
+format = "%9.0g"
+label = "Cable data available for the year 2000"
+
+[[datasets.variables]]
+name = "poptot1998"
+type = "float"
+format = "%9.0g"
+label = "No. of potential cable subscribers (pop. of towns covered) in 1998"
+
+[[datasets.variables]]
+name = "sub1998"
+type = "float"
+format = "%9.0g"
+label = "No. of cable subscribers in 1998"
+
+[[datasets.variables]]
+name = "subr1998"
+type = "float"
+format = "%9.0g"
+label = "Subscribers as a share of population of towns covered in 1998"
+
+[[datasets.variables]]
+name = "poptot2000"
+type = "float"
+format = "%9.0g"
+label = "No. of potential cable subscribers (pop. of towns covered) in 2000"
+
+[[datasets.variables]]
+name = "sub2000"
+type = "float"
+format = "%9.0g"
+label = "No. of cable subscribers in 2000"
+
+[[datasets.variables]]
+name = "subr2000"
+type = "float"
+format = "%9.0g"
+label = "Subscribers as a share of population of towns covered in 2000"
+
+[[datasets.variables]]
+name = "noch2000d2"
+type = "byte"
+format = "%9.0g"
+label = "Decile 2 in number of cable channels"
+
+[[datasets.variables]]
+name = "noch2000d3"
+type = "byte"
+format = "%9.0g"
+label = "Decile 3 in number of cable channels"
+
+[[datasets.variables]]
+name = "noch2000d4"
+type = "byte"
+format = "%9.0g"
+label = "Decile 4 in number of cable channels"
+
+[[datasets.variables]]
+name = "noch2000d5"
+type = "byte"
+format = "%9.0g"
+label = "Decile 5 in number of cable channels"
+
+[[datasets.variables]]
+name = "noch2000d6"
+type = "byte"
+format = "%9.0g"
+label = "Decile 6 in number of cable channels"
+
+[[datasets.variables]]
+name = "noch2000d7"
+type = "byte"
+format = "%9.0g"
+label = "Decile 7 in number of cable channels"
+
+[[datasets.variables]]
+name = "noch2000d8"
+type = "byte"
+format = "%9.0g"
+label = "Decile 8 in number of cable channels"
+
+[[datasets.variables]]
+name = "noch2000d9"
+type = "byte"
+format = "%9.0g"
+label = "Decile 9 in number of cable channels"
+
+[[datasets.variables]]
+name = "noch2000d10"
+type = "byte"
+format = "%9.0g"
+label = "Decile 10 in number of cable channels"
+
+[[datasets.variables]]
+name = "poptot2000d2"
+type = "byte"
+format = "%9.0g"
+label = "Decile 2 in number of potential subscribers"
+
+[[datasets.variables]]
+name = "poptot2000d3"
+type = "byte"
+format = "%9.0g"
+label = "Decile 3 in number of potential subscribers"
+
+[[datasets.variables]]
+name = "poptot2000d4"
+type = "byte"
+format = "%9.0g"
+label = "Decile 4 in number of potential subscribers"
+
+[[datasets.variables]]
+name = "poptot2000d5"
+type = "byte"
+format = "%9.0g"
+label = "Decile 5 in number of potential subscribers"
+
+[[datasets.variables]]
+name = "poptot2000d6"
+type = "byte"
+format = "%9.0g"
+label = "Decile 6 in number of potential subscribers"
+
+[[datasets.variables]]
+name = "poptot2000d7"
+type = "byte"
+format = "%9.0g"
+label = "Decile 7 in number of potential subscribers"
+
+[[datasets.variables]]
+name = "poptot2000d8"
+type = "byte"
+format = "%9.0g"
+label = "Decile 8 in number of potential subscribers"
+
+[[datasets.variables]]
+name = "poptot2000d9"
+type = "byte"
+format = "%9.0g"
+label = "Decile 9 in number of potential subscribers"
+
+[[datasets.variables]]
+name = "poptot2000d10"
+type = "byte"
+format = "%9.0g"
+label = "Decile 10 in number of potential subscribers"
+
+[[datasets.variables]]
+name = "poptot2003"
+type = "float"
+format = "%9.0g"
+label = "No. of potential cable subscribers (pop. of towns covered) in 2003"
+
+[[datasets.variables]]
+name = "sub2003"
+type = "float"
+format = "%9.0g"
+label = "No. of cable subscribers in 2003"
+
+[[datasets.variables]]
+name = "subr2003"
+type = "float"
+format = "%9.0g"
+label = "Subscribers as a share of population of towns covered in 2003"
+
+[[datasets.variables]]
+name = "foxnewsmix1998"
+type = "byte"
+format = "%9.0g"
+label = "Fox News Channel available in at least one of the cable companies serving the to"
+
+[[datasets.variables]]
+name = "foxnewsb1998"
+type = "byte"
+format = "%9.0g"
+label = "Fox News Channel available in Basic cable package in 1998"
+
+[[datasets.variables]]
+name = "subf1998"
+type = "float"
+format = "%9.0g"
+label = "No. of cable subscribers with Fox News in 1998 (0 if foxnews==0)"
+
+[[datasets.variables]]
+name = "subrf1998"
+type = "float"
+format = "%9.0g"
+label = "Subscribers of Fox News as a share of population of towns covered in 1998"
+
+[[datasets.variables]]
+name = "foxnewsmix2000"
+type = "byte"
+format = "%9.0g"
+label = "Fox News Channel available in at least one of the cable companies serving the to"
+
+[[datasets.variables]]
+name = "foxnewsb2000"
+type = "byte"
+format = "%9.0g"
+label = "Fox News Channel available in Basic cable package in 2000"
+
+[[datasets.variables]]
+name = "subf2000"
+type = "float"
+format = "%9.0g"
+label = "No. of cable subscribers with Fox News in 2000 (0 if foxnews==0)"
+
+[[datasets.variables]]
+name = "subrf2000"
+type = "float"
+format = "%9.0g"
+label = "Subscribers of Fox News as a share of population of towns covered in 2000"
+
+[[datasets.variables]]
+name = "foxnewsmix2003"
+type = "byte"
+format = "%9.0g"
+label = "Fox News Channel available in at least one of the cable companies serving the to"
+
+[[datasets.variables]]
+name = "foxnewsb2003"
+type = "byte"
+format = "%9.0g"
+label = "Fox News Channel available in Basic cable package in 2003"
+
+[[datasets.variables]]
+name = "subf2003"
+type = "float"
+format = "%9.0g"
+label = "No. of cable subscribers with Fox News in 2003 (0 if foxnews==0)"
+
+[[datasets.variables]]
+name = "subrf2003"
+type = "float"
+format = "%9.0g"
+label = "Subscribers of Fox News as a share of population of towns covered in 2003"
+
+[[datasets.variables]]
+name = "district1988"
+type = "byte"
+format = "%8.0g"
+label = "US House District No. in 1988"
+
+[[datasets.variables]]
+name = "reppresvotes1988"
+type = "double"
+format = "%9.0g"
+label = "Votes cast for Republicans in Presidential elections in 1988"
+
+[[datasets.variables]]
+name = "repsenvotes1988"
+type = "double"
+format = "%9.0g"
+label = "Votes cast for Republicans in US Senate elections in 1988"
+
+[[datasets.variables]]
+name = "noprec1988"
+type = "int"
+format = "%9.0g"
+label = "No. of precincts aggregated into place in 1988"
+
+[[datasets.variables]]
+name = "totpresvotes1988"
+type = "float"
+format = "%9.0g"
+label = "Total votes cast in Presidential elections in 1988"
+
+[[datasets.variables]]
+name = "demreppresvotes1988"
+type = "float"
+format = "%9.0g"
+label = "Votes cast for Dem. and Rep. in Presidential elections in 1988"
+
+[[datasets.variables]]
+name = "totsenvotes1988"
+type = "float"
+format = "%9.0g"
+label = "Total votes cast in US Senate elections in 1988"
+
+[[datasets.variables]]
+name = "demrepsenvotes1988"
+type = "float"
+format = "%9.0g"
+label = "Votes cast for Dem. and Rep. in US Senate elections in 1988"
+
+[[datasets.variables]]
+name = "district1992"
+type = "byte"
+format = "%8.0g"
+label = "US House District No. in 1992"
+
+[[datasets.variables]]
+name = "reppresvotes1992"
+type = "long"
+format = "%9.0g"
+label = "Votes cast for Republicans in Presidential elections in 1992"
+
+[[datasets.variables]]
+name = "repsenvotes1992"
+type = "long"
+format = "%9.0g"
+label = "Votes cast for Republicans in US Senate elections in 1992"
+
+[[datasets.variables]]
+name = "noprec1992"
+type = "int"
+format = "%9.0g"
+label = "No. of precincts aggregated into place in 1992"
+
+[[datasets.variables]]
+name = "totpresvotes1992"
+type = "float"
+format = "%9.0g"
+label = "Total votes cast in Presidential elections in 1992"
+
+[[datasets.variables]]
+name = "demreppresvotes1992"
+type = "float"
+format = "%9.0g"
+label = "Votes cast for Dem. and Rep. in Presidential elections in 1992"
+
+[[datasets.variables]]
+name = "totsenvotes1992"
+type = "float"
+format = "%9.0g"
+label = "Total votes cast in US Senate elections in 1992"
+
+[[datasets.variables]]
+name = "demrepsenvotes1992"
+type = "float"
+format = "%9.0g"
+label = "Votes cast for Dem. and Rep. in US Senate elections in 1992"
+
+[[datasets.variables]]
+name = "district1996"
+type = "byte"
+format = "%8.0g"
+label = "US House District No. in 1996"
+
+[[datasets.variables]]
+name = "reppresvotes1996"
+type = "long"
+format = "%9.0g"
+label = "Votes cast for Republicans in Presidential elections in 1996"
+
+[[datasets.variables]]
+name = "repsenvotes1996"
+type = "long"
+format = "%9.0g"
+label = "Votes cast for Republicans in US Senate elections in 1996"
+
+[[datasets.variables]]
+name = "noprec1996"
+type = "int"
+format = "%9.0g"
+label = "No. of precincts aggregated into place in 1996"
+
+[[datasets.variables]]
+name = "totpresvotes1996"
+type = "float"
+format = "%9.0g"
+label = "Total votes cast in Presidential elections in 1996"
+
+[[datasets.variables]]
+name = "demreppresvotes1996"
+type = "float"
+format = "%9.0g"
+label = "Votes cast for Dem. and Rep. in Presidential elections in 1996"
+
+[[datasets.variables]]
+name = "totsenvotes1996"
+type = "float"
+format = "%9.0g"
+label = "Total votes cast in US Senate elections in 1996"
+
+[[datasets.variables]]
+name = "demrepsenvotes1996"
+type = "float"
+format = "%9.0g"
+label = "Votes cast for Dem. and Rep. in US Senate elections in 1996"
+
+[[datasets.variables]]
+name = "district2000"
+type = "byte"
+format = "%8.0g"
+label = "US House District No. in 2000"
+
+[[datasets.variables]]
+name = "reppresvotes2000"
+type = "long"
+format = "%9.0g"
+label = "Votes cast for Republicans in Presidential elections in 2000"
+
+[[datasets.variables]]
+name = "repsenvotes2000"
+type = "long"
+format = "%9.0g"
+label = "Votes cast for Republicans in US Senate elections in 2000"
+
+[[datasets.variables]]
+name = "noprec2000"
+type = "int"
+format = "%9.0g"
+label = "No. of precincts aggregated into place in 2000"
+
+[[datasets.variables]]
+name = "totpresvotes2000"
+type = "float"
+format = "%9.0g"
+label = "Total votes cast in Presidential elections in 2000"
+
+[[datasets.variables]]
+name = "demreppresvotes2000"
+type = "float"
+format = "%9.0g"
+label = "Votes cast for Dem. and Rep. in Presidential elections in 2000"
+
+[[datasets.variables]]
+name = "totsenvotes2000"
+type = "float"
+format = "%9.0g"
+label = "Total votes cast in US Senate elections in 2000"
+
+[[datasets.variables]]
+name = "demrepsenvotes2000"
+type = "float"
+format = "%9.0g"
+label = "Votes cast for Dem. and Rep. in US Senate elections in 2000"
+
+[[datasets.variables]]
+name = "district2004"
+type = "byte"
+format = "%8.0g"
+label = "US House District No. in 2004"
+
+[[datasets.variables]]
+name = "reppresvotes2004"
+type = "long"
+format = "%9.0g"
+label = "Votes cast for Republicans in Presidential elections in 2004"
+
+[[datasets.variables]]
+name = "repsenvotes2004"
+type = "long"
+format = "%9.0g"
+label = "Votes cast for Republicans in US Senate elections in 2004"
+
+[[datasets.variables]]
+name = "noprec2004"
+type = "int"
+format = "%9.0g"
+label = "No. of precincts aggregated into place in 2004"
+
+[[datasets.variables]]
+name = "totpresvotes2004"
+type = "float"
+format = "%9.0g"
+label = "Total votes cast in Presidential elections in 2004"
+
+[[datasets.variables]]
+name = "demreppresvotes2004"
+type = "float"
+format = "%9.0g"
+label = "Votes cast for Dem. and Rep. in Presidential elections in 2004"
+
+[[datasets.variables]]
+name = "totsenvotes2004"
+type = "float"
+format = "%9.0g"
+label = "Total votes cast in US Senate elections in 2004"
+
+[[datasets.variables]]
+name = "demrepsenvotes2004"
+type = "float"
+format = "%9.0g"
+label = "Votes cast for Dem. and Rep. in US Senate elections in 2004"
+
+[[datasets.variables]]
+name = "ddelect"
+type = "byte"
+format = "%9.0g"
+label = "Election data available"
+
+[[datasets.variables]]
+name = "auddiaryScar"
+type = "int"
+format = "%9.0g"
+label = "Respondents of Scarborough diary audience interview in town in 2000-2001"
+
+[[datasets.variables]]
+name = "cnnanyScar"
+type = "float"
+format = "%9.0g"
+label = "Share of Scar. respondents watching CNN for >=30 min in past 7 days"
+
+[[datasets.variables]]
+name = "foxanyScar"
+type = "float"
+format = "%9.0g"
+label = "Share of Scar. respondents watching Fox News for >=30 min in past 7 days"
+
+[[datasets.variables]]
+name = "pop00m90"
+type = "float"
+format = "%9.0g"
+label = "Population of place, 2000 minus 1990 -- Census"
+
+[[datasets.variables]]
+name = "hs00m90"
+type = "float"
+format = "%9.0g"
+label = "Fraction with high-school degree, 2000 minus 1990 -- Census"
+
+[[datasets.variables]]
+name = "hsp00m90"
+type = "float"
+format = "%9.0g"
+label = "Fraction with some college, 2000 minus 1990 -- Census"
+
+[[datasets.variables]]
+name = "college00m90"
+type = "float"
+format = "%9.0g"
+label = "Fraction with college degree, 2000 minus 1990 -- Census"
+
+[[datasets.variables]]
+name = "male00m90"
+type = "float"
+format = "%9.0g"
+label = "Fraction male, 2000 minus 1990 -- Census"
+
+[[datasets.variables]]
+name = "black00m90"
+type = "float"
+format = "%9.0g"
+label = "Fraction African American, 2000 minus 1990 -- Census"
+
+[[datasets.variables]]
+name = "hisp00m90"
+type = "float"
+format = "%9.0g"
+label = "Fraction Hispanic, 2000 minus 1990 -- Census"
+
+[[datasets.variables]]
+name = "empl00m90"
+type = "float"
+format = "%9.0g"
+label = "Fraction employed, 2000 minus 1990 -- Census"
+
+[[datasets.variables]]
+name = "unempl00m90"
+type = "float"
+format = "%9.0g"
+label = "Unemployment rate, 2000 minus 1990 -- Census"
+
+[[datasets.variables]]
+name = "married00m90"
+type = "float"
+format = "%9.0g"
+label = "Fraction married, 2000 minus 1990 -- Census"
+
+[[datasets.variables]]
+name = "income00m90"
+type = "float"
+format = "%9.0g"
+label = "Median Income, 2000 minus 1990 -- Census"
+
+[[datasets.variables]]
+name = "urban00m90"
+type = "float"
+format = "%9.0g"
+label = "Fraction living in urban area, 2000 minus 1990 -- Census"
+
+[[datasets.variables]]
+name = "noch2000stat"
+type = "int"
+format = "%9.0g"
+label = "No. of Channels, measured with original scale (1 = 1 channel)"
+
+[[datasets.variables]]
+name = "poptot2000stat"
+type = "float"
+format = "%9.0g"
+label = "Variable poptot2000, with original scale"
+
+[[datasets.variables]]
+name = "pop2000stat"
+type = "float"
+format = "%9.0g"
+label = "Variable pop2000, with original scale"
+
+[[datasets.variables]]
+name = "pop00m90stat"
+type = "float"
+format = "%9.0g"
+label = "Variable pop00m90, with original scale"
+
+[[datasets.variables]]
+name = "region"
+type = "str9"
+format = "%9s"
+label = "Census Region where town is located"
+
+[[datasets.variables]]
+name = "reppresfv1988"
+type = "float"
+format = "%9.0g"
+label = "Rep. all-party vote share in Presidential elections in 1988"
+
+[[datasets.variables]]
+name = "reppresfv2p1988"
+type = "float"
+format = "%9.0g"
+label = "Rep. 2-party vote share in Presidential elections in 1988"
+
+[[datasets.variables]]
+name = "totpreslv1988"
+type = "float"
+format = "%9.0g"
+label = "Log of total votes cast in Presidential elections in 1988"
+
+[[datasets.variables]]
+name = "repsenfv1988"
+type = "float"
+format = "%9.0g"
+label = "Rep. all-party vote share in US Senate elections in 1988"
+
+[[datasets.variables]]
+name = "repsenfv2p1988"
+type = "float"
+format = "%9.0g"
+label = "Rep. 2-party vote share in US Senate elections in 1988"
+
+[[datasets.variables]]
+name = "totsenlv1988"
+type = "float"
+format = "%9.0g"
+label = "Log of total votes cast in US Senate elections in 1988"
+
+[[datasets.variables]]
+name = "reppresfv1992"
+type = "float"
+format = "%9.0g"
+label = "Rep. all-party vote share in Presidential elections in 1992"
+
+[[datasets.variables]]
+name = "reppresfv2p1992"
+type = "float"
+format = "%9.0g"
+label = "Rep. 2-party vote share in Presidential elections in 1992"
+
+[[datasets.variables]]
+name = "totpreslv1992"
+type = "float"
+format = "%9.0g"
+label = "Log of total votes cast in Presidential elections in 1992"
+
+[[datasets.variables]]
+name = "repsenfv1992"
+type = "float"
+format = "%9.0g"
+label = "Rep. all-party vote share in US Senate elections in 1992"
+
+[[datasets.variables]]
+name = "repsenfv2p1992"
+type = "float"
+format = "%9.0g"
+label = "Rep. 2-party vote share in US Senate elections in 1992"
+
+[[datasets.variables]]
+name = "totsenlv1992"
+type = "float"
+format = "%9.0g"
+label = "Log of total votes cast in US Senate elections in 1992"
+
+[[datasets.variables]]
+name = "reppresfv1996"
+type = "float"
+format = "%9.0g"
+label = "Rep. all-party vote share in Presidential elections in 1996"
+
+[[datasets.variables]]
+name = "reppresfv2p1996"
+type = "float"
+format = "%9.0g"
+label = "Rep. 2-party vote share in Presidential elections in 1996"
+
+[[datasets.variables]]
+name = "totpreslv1996"
+type = "float"
+format = "%9.0g"
+label = "Log of total votes cast in Presidential elections in 1996"
+
+[[datasets.variables]]
+name = "repsenfv1996"
+type = "float"
+format = "%9.0g"
+label = "Rep. all-party vote share in US Senate elections in 1996"
+
+[[datasets.variables]]
+name = "repsenfv2p1996"
+type = "float"
+format = "%9.0g"
+label = "Rep. 2-party vote share in US Senate elections in 1996"
+
+[[datasets.variables]]
+name = "totsenlv1996"
+type = "float"
+format = "%9.0g"
+label = "Log of total votes cast in US Senate elections in 1996"
+
+[[datasets.variables]]
+name = "reppresfv2000"
+type = "float"
+format = "%9.0g"
+label = "Rep. all-party vote share in Presidential elections in 2000"
+
+[[datasets.variables]]
+name = "reppresfv2p2000"
+type = "float"
+format = "%9.0g"
+label = "Rep. 2-party vote share in Presidential elections in 2000"
+
+[[datasets.variables]]
+name = "totpreslv2000"
+type = "float"
+format = "%9.0g"
+label = "Log of total votes cast in Presidential elections in 2000"
+
+[[datasets.variables]]
+name = "repsenfv2000"
+type = "float"
+format = "%9.0g"
+label = "Rep. all-party vote share in US Senate elections in 2000"
+
+[[datasets.variables]]
+name = "repsenfv2p2000"
+type = "float"
+format = "%9.0g"
+label = "Rep. 2-party vote share in US Senate elections in 2000"
+
+[[datasets.variables]]
+name = "totsenlv2000"
+type = "float"
+format = "%9.0g"
+label = "Log of total votes cast in US Senate elections in 2000"
+
+[[datasets.variables]]
+name = "reppresfv2004"
+type = "float"
+format = "%9.0g"
+label = "Rep. all-party vote share in Presidential elections in 2004"
+
+[[datasets.variables]]
+name = "reppresfv2p2004"
+type = "float"
+format = "%9.0g"
+label = "Rep. 2-party vote share in Presidential elections in 2004"
+
+[[datasets.variables]]
+name = "totpreslv2004"
+type = "float"
+format = "%9.0g"
+label = "Log of total votes cast in Presidential elections in 2004"
+
+[[datasets.variables]]
+name = "repsenfv2004"
+type = "float"
+format = "%9.0g"
+label = "Rep. all-party vote share in US Senate elections in 2004"
+
+[[datasets.variables]]
+name = "repsenfv2p2004"
+type = "float"
+format = "%9.0g"
+label = "Rep. 2-party vote share in US Senate elections in 2004"
+
+[[datasets.variables]]
+name = "totsenlv2004"
+type = "float"
+format = "%9.0g"
+label = "Log of total votes cast in US Senate elections in 2004"
+
+[[datasets.variables]]
+name = "reppresfv2p04m00"
+type = "float"
+format = "%9.0g"
+label = "Change in Rep. 2-party vote share in Presidential elections, 2004 - 2000"
+
+[[datasets.variables]]
+name = "reppresfv2p00m96"
+type = "float"
+format = "%9.0g"
+label = "Change in Rep. 2-party vote share in Presidential elections, 2000 - 1996"
+
+[[datasets.variables]]
+name = "reppresfv2p96m92"
+type = "float"
+format = "%9.0g"
+label = "Change in Rep. 2-party vote share in Presidential elections, 1996 - 1992"
+
+[[datasets.variables]]
+name = "reppresfv2p92m88"
+type = "float"
+format = "%9.0g"
+label = "Change in Rep. 2-party vote share in Presidential elections, 1992 - 1988"
+
+[[datasets.variables]]
+name = "reppresfv00m96"
+type = "float"
+format = "%9.0g"
+label = "Change in Rep. all-party vote share in Presidential elections, 2000 - 1996"
+
+[[datasets.variables]]
+name = "totpreslv00m96"
+type = "float"
+format = "%9.0g"
+label = "Change in log of votes cast in Presidential elections, 2000 - 1996"
+
+[[datasets.variables]]
+name = "lpop18p00m96"
+type = "float"
+format = "%9.0g"
+label = "Change in log population of age 18 and older, 2000 - 1996"
+
+[[datasets.variables]]
+name = "totpreslvpop1996"
+type = "float"
+format = "%9.0g"
+label = "Log of votes cast in Pres. elections minus log voting-age population in 1996"
+
+[[datasets.variables]]
+name = "totpreslvpop2000"
+type = "float"
+format = "%9.0g"
+label = "Log of votes cast in Pres. elections minus log voting-age population in 2000"
+
+[[datasets.variables]]
+name = "delectwnvot"
+type = "byte"
+format = "%9.0g"
+label = "States with election coverage above 50 percent"
+
+[[datasets.variables]]
+name = "dimp2000"
+type = "byte"
+format = "%9.0g"
+label = "Dummy for Senate race covered by for News in 2000: NY State"
+
+[[datasets.variables]]
+name = "foxnews2000dimp"
+type = "byte"
+format = "%9.0g"
+label = "Interaction term: Fox News 2000 * NY State (Important Senate race)"
+
+[[datasets.variables]]
+name = "foxnews2000urban"
+type = "float"
+format = "%9.0g"
+label = "Interaction term: Fox News 2000 * Share urban"
+
+[[datasets.variables]]
+name = "foxnews2000noch"
+type = "float"
+format = "%9.0g"
+label = "Interaction term: Fox News 2000 * Number of Cable channels available"
+
+[[datasets.variables]]
+name = "diststate"
+type = "int"
+format = "%9.0g"
+label = "US House Districts, numbered 1 to N"
+
+[[datasets.variables]]
+name = "countystate"
+type = "int"
+format = "%9.0g"
+label = "Counties, numbered 1 to N"
+
+[[datasets.variables]]
+name = "sample12000"
+type = "byte"
+format = "%9.0g"
+label = "Benchmark sample"
+
+[[datasets.variables]]
+name = "reppresfv2pwdst2000"
+type = "float"
+format = "%9.0g"
+label = "2-party Rep. vote share in Pres. elections at District level"
+
+[[datasets.variables]]
+name = "reppresfv2pwdstd22000"
+type = "byte"
+format = "%9.0g"
+label = "Swing District: District in Middle group according to Rep. Vote share"
+
+[[datasets.variables]]
+name = "reppresfv2pwdstd32000"
+type = "byte"
+format = "%9.0g"
+label = "Republican District: District in Top group according to Rep. Vote share"
+
+[[datasets.variables]]
+name = "fox2000reppresfv2pwdstd22000"
+type = "byte"
+format = "%9.0g"
+label = "Interaction term: Fox News in 2000* Swing District"
+
+[[datasets.variables]]
+name = "fox2000reppresfv2pwdstd32000"
+type = "byte"
+format = "%9.0g"
+label = "Interaction term: Fox News in 2000* Republican District"
+
+[[datasets.variables]]
+name = "pfox1"
+type = "float"
+format = "%9.0g"
+label = "Propensity Score"
+
+[[datasets.variables]]
+name = "pfox1b"
+type = "float"
+format = "%9.0g"
+label = "Propensity Score, Version b"
+
+[[datasets.variables]]
+name = "sampleOptTr2000"
+type = "byte"
+format = "%9.0g"
+label = "Subsample optimally trimmed according to Crump et al. (2005)"
+
+[[datasets.variables]]
+name = "sampleOptTrb2000"
+type = "byte"
+format = "%9.0g"
+label = "Subsample optimally trimmed according to Crump et al. (2005) -- Version b"
+
+[[datasets]]
+path = "data/DellaVignaListMalmendier2012/CharityOutputQJE.dta"
+sha256 = "8d74c820bf226f00100d577f133fabe7a207a5f459e1de574974760c5d2dd8a1"
+size = 1856414
+release = "115"
+observations = 21518
+
+[[datasets.variables]]
+name = "location"
+type = "str15"
+format = "%15s"
+label = "Location"
+
+[[datasets.variables]]
+name = "solicitor"
+type = "str9"
+format = "%9s"
+label = "Solicitor"
+
+[[datasets.variables]]
+name = "hour"
+type = "byte"
+format = "%8.0g"
+label = "Hour"
+
+[[datasets.variables]]
+name = "nosolsign"
+type = "byte"
+format = "%8.0g"
+label = "NoSolicitorSign"
+
+[[datasets.variables]]
+name = "toeliminate"
+type = "byte"
+format = "%8.0g"
+label = "DidNotApproach"
+
+[[datasets.variables]]
+name = "dnd"
+type = "byte"
+format = "%8.0g"
+label = "OptOutChecked"
+
+[[datasets.variables]]
+name = "didsurvey"
+type = "byte"
+format = "%8.0g"
+label = "DidSurvey"
+
+[[datasets.variables]]
+name = "treatment"
+type = "str8"
+format = "%9s"
+
+[[datasets.variables]]
+name = "saidyes"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "area_rank"
+type = "byte"
+format = "%10.0g"
+label = "RateArea"
+
+[[datasets.variables]]
+name = "hypgivelo"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "hypgivehi"
+type = "float"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "charity"
+type = "str8"
+format = "%9s"
+label = "Charity"
+
+[[datasets.variables]]
+name = "amt_donate"
+type = "double"
+format = "%10.0g"
+label = "Amt_Donate"
+
+[[datasets.variables]]
+name = "yeslarge"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "yessmall"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "yeslarge2"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "yessmall2"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lamt_donate"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "date"
+type = "int"
+format = "%d"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "areamiss"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "minutes"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "answer"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "charityall"
+type = "str3"
+format = "%9s"
+
+[[datasets.variables]]
+name = "saidyescond"
+type = "byte"
+format = "%9.0g"
+
+[[datasets]]
+path = "data/EnikolopovPetrovaZhuravskaya2011/NTV_Individual_Data.dta"
+sha256 = "79a0c25ab51439f9a0d71186fcd84f375522b6a8c32f4ae0b67426234a3732b4"
+size = 1283419
+release = "114"
+observations = 5958
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+label = "Region ID"
+
+[[datasets.variables]]
+name = "tik_id"
+type = "int"
+format = "%8.0g"
+label = "Electoral district ID"
+
+[[datasets.variables]]
+name = "NTV1999"
+type = "byte"
+format = "%8.0g"
+label = "NTV transmitter in 1999"
+
+[[datasets.variables]]
+name = "kishweig"
+type = "float"
+format = "%9.0g"
+label = "Sample survey weights, 1999"
+
+[[datasets.variables]]
+name = "weight"
+type = "float"
+format = "%9.0g"
+label = "Sample survey weights, 1995"
+
+[[datasets.variables]]
+name = "tvmaxtvflosspowerA"
+type = "float"
+format = "%9.0g"
+label = "Signal strength, free space"
+
+[[datasets.variables]]
+name = "tvmaxtveloss5050powerA"
+type = "float"
+format = "%9.0g"
+label = "Signal strength, terrain adjusted"
+
+[[datasets.variables]]
+name = "NTV_received"
+type = "float"
+format = "%9.0g"
+label = "NTV available, self-reported"
+
+[[datasets.variables]]
+name = "Watches_NTV_1999"
+type = "float"
+format = "%9.0g"
+label = "Watched NTV, self-reported"
+
+[[datasets.variables]]
+name = "logpop98"
+type = "float"
+format = "%9.0g"
+label = "Log (population), 1998"
+
+[[datasets.variables]]
+name = "retired98"
+type = "float"
+format = "%9.0g"
+label = "Fraction of retired people, 1998"
+
+[[datasets.variables]]
+name = "unempl98"
+type = "float"
+format = "%9.0g"
+label = "Fraction of unemployed, 1998"
+
+[[datasets.variables]]
+name = "pop_change98"
+type = "float"
+format = "%9.0g"
+label = "Population change, 1998"
+
+[[datasets.variables]]
+name = "farmers98"
+type = "float"
+format = "%9.0g"
+label = "Fraction of population employed in farms, 1998"
+
+[[datasets.variables]]
+name = "migr98"
+type = "float"
+format = "%9.0g"
+label = "Migration rate, 1998"
+
+[[datasets.variables]]
+name = "crime_rate98"
+type = "float"
+format = "%9.0g"
+label = "Crime rate, 1998"
+
+[[datasets.variables]]
+name = "pension98"
+type = "float"
+format = "%9.0g"
+label = "Average pension, in  thousands of rubles, 1998"
+
+[[datasets.variables]]
+name = "wage98_ln"
+type = "float"
+format = "%9.0g"
+label = "Ln of Average wage, in  thousands of rubles, 1998"
+
+[[datasets.variables]]
+name = "Gorod"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "int_OVR"
+type = "float"
+format = "%9.0g"
+label = "Intention to vote for OVR in 1999"
+
+[[datasets.variables]]
+name = "int_KPRF"
+type = "float"
+format = "%9.0g"
+label = "Intention to vote for KPRF in 1999"
+
+[[datasets.variables]]
+name = "int_Unity"
+type = "float"
+format = "%9.0g"
+label = "Intention to vote for Unity in 1999"
+
+[[datasets.variables]]
+name = "int_Yabloko"
+type = "float"
+format = "%9.0g"
+label = "Intention to vote for Yabloko in 1999"
+
+[[datasets.variables]]
+name = "int_Zhir"
+type = "float"
+format = "%9.0g"
+label = "Intention to vote for Zhirinovsky bloc (LDPR) in 1999"
+
+[[datasets.variables]]
+name = "int_SPS"
+type = "float"
+format = "%9.0g"
+label = "Intention to vote for SPS in 1999"
+
+[[datasets.variables]]
+name = "int_Against"
+type = "float"
+format = "%9.0g"
+label = "Intention to vote against all in 1999"
+
+[[datasets.variables]]
+name = "int_vote"
+type = "float"
+format = "%9.0g"
+label = "Intended to vote in December 1999"
+
+[[datasets.variables]]
+name = "vote_OVR"
+type = "float"
+format = "%9.0g"
+label = "Vote for OVR in 1999"
+
+[[datasets.variables]]
+name = "vote_KPRF"
+type = "float"
+format = "%9.0g"
+label = "Vote for KPRF in 1999"
+
+[[datasets.variables]]
+name = "vote_Unity"
+type = "float"
+format = "%9.0g"
+label = "Vote for Unity in 1999"
+
+[[datasets.variables]]
+name = "vote_Yabloko"
+type = "float"
+format = "%9.0g"
+label = "Vote for Yabloko in 1999"
+
+[[datasets.variables]]
+name = "vote_Zhir"
+type = "float"
+format = "%9.0g"
+label = "Vote for Zhirinovsky bloc (LDPR) in 1999"
+
+[[datasets.variables]]
+name = "vote_SPS"
+type = "float"
+format = "%9.0g"
+label = "Vote for SPS in 1999"
+
+[[datasets.variables]]
+name = "vote_Against"
+type = "float"
+format = "%9.0g"
+label = "Vote against all in 1999"
+
+[[datasets.variables]]
+name = "vote_reported"
+type = "float"
+format = "%9.0g"
+label = "Turnout in December 1999"
+
+[[datasets.variables]]
+name = "knowl"
+type = "float"
+format = "%9.0g"
+label = "Political knowledge"
+
+[[datasets.variables]]
+name = "male"
+type = "float"
+format = "%9.0g"
+label = "Sex (1 if male)"
+
+[[datasets.variables]]
+name = "age"
+type = "float"
+format = "%9.0g"
+label = "Age"
+
+[[datasets.variables]]
+name = "educ1"
+type = "float"
+format = "%9.0g"
+label = "At least high school"
+
+[[datasets.variables]]
+name = "married"
+type = "float"
+format = "%9.0g"
+label = "Marital status (1 if married)"
+
+[[datasets.variables]]
+name = "NewspapersPolitics"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "RadioPolitics"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "consump"
+type = "float"
+format = "%9.0g"
+label = "Consumption index"
+
+[[datasets.variables]]
+name = "Watch_probit"
+type = "float"
+format = "%9.0g"
+label = "Pr(NTV_received)"
+
+[[datasets.variables]]
+name = "Voted_Yabloko_1995"
+type = "float"
+format = "%9.0g"
+label = "Vote for Yabloko in 1995"
+
+[[datasets.variables]]
+name = "Voted_NDR_1995"
+type = "float"
+format = "%9.0g"
+label = "Vote for NDR in 1995"
+
+[[datasets.variables]]
+name = "Voted_KPRF_1995"
+type = "float"
+format = "%9.0g"
+label = "Vote for KPRF in 1995"
+
+[[datasets.variables]]
+name = "Voted_LDPR_1995"
+type = "float"
+format = "%9.0g"
+label = "Vote for LDPR in 1995"
+
+[[datasets.variables]]
+name = "Voted_DVR_1995"
+type = "float"
+format = "%9.0g"
+label = "Vote for DVR in 1995"
+
+[[datasets.variables]]
+name = "Voted_reported_1995"
+type = "byte"
+format = "%8.0g"
+label = "Turnout in 1995"
+
+[[datasets.variables]]
+name = "male1995"
+type = "float"
+format = "%9.0g"
+label = "Sex (1 if male)"
+
+[[datasets.variables]]
+name = "age1995"
+type = "float"
+format = "%9.0g"
+label = "Age"
+
+[[datasets.variables]]
+name = "educ1995"
+type = "float"
+format = "%9.0g"
+label = "At least high school"
+
+[[datasets.variables]]
+name = "married1995"
+type = "float"
+format = "%9.0g"
+label = "Marital status (1 if married)"
+
+[[datasets.variables]]
+name = "logpop95"
+type = "float"
+format = "%9.0g"
+label = "log (Population of the city), 1995"
+
+[[datasets.variables]]
+name = "wage95_ln"
+type = "float"
+format = "%9.0g"
+label = "log (Average wage inthe city), 1995"
+
+[[datasets]]
+path = "data/GerberKarlanBergan2009/publicdata.dta"
+sha256 = "f8594becd200278d1e676123596066b56111a96ddb712275ae2c3751d0440609"
+size = 1330901
+release = "111"
+observations = 3347
+
+[[datasets.variables]]
+name = "treatment"
+type = "str7"
+format = "%9s"
+label = "TREATMENT"
+
+[[datasets.variables]]
+name = "wave2"
+type = "float"
+format = "%8.0g"
+label = "Newspaper subscription processed in 2nd wave"
+
+[[datasets.variables]]
+name = "completematch"
+type = "str3"
+format = "%9s"
+label = "Successfully matched to state voting data"
+
+[[datasets.variables]]
+name = "Bgetsmag"
+type = "float"
+format = "%8.0g"
+label = "Subscribes to any news or political magazine"
+
+[[datasets.variables]]
+name = "post"
+type = "float"
+format = "%8.0g"
+label = "Received Post treatment"
+
+[[datasets.variables]]
+name = "times"
+type = "float"
+format = "%8.0g"
+label = "Received Times treatment"
+
+[[datasets.variables]]
+name = "surveyed"
+type = "float"
+format = "%9.0g"
+label = "Surveyed in post-election survey"
+
+[[datasets.variables]]
+name = "Bfemale"
+type = "float"
+format = "%9.0g"
+label = "Female"
+
+[[datasets.variables]]
+name = "reportedage"
+type = "float"
+format = "%9.0g"
+label = "Age of respondent"
+
+[[datasets.variables]]
+name = "Bvoted2004"
+type = "float"
+format = "%9.0g"
+label = "Self-report, voted in 2004 general election"
+
+[[datasets.variables]]
+name = "Bvoted2002"
+type = "float"
+format = "%9.0g"
+label = "Self-report, voted in 2002 general election"
+
+[[datasets.variables]]
+name = "Bvoted2001"
+type = "float"
+format = "%9.0g"
+label = "Self-report, voted in 2001 general election"
+
+[[datasets.variables]]
+name = "Bconsumer"
+type = "float"
+format = "%9.0g"
+label = "Respondent drawn from consumer database sample frame"
+
+[[datasets.variables]]
+name = "Bpreferrepub"
+type = "float"
+format = "%9.0g"
+label = "Prefers the Republican candidate for upcoming VA gubernatorial election"
+
+[[datasets.variables]]
+name = "Bpreferdem"
+type = "float"
+format = "%9.0g"
+label = "Prefers the Democratic candidate for upcoming VA gubernatorial election"
+
+[[datasets.variables]]
+name = "Bprefernoone"
+type = "float"
+format = "%9.0g"
+label = "No stated preference for upcoming VA gubernatorial election"
+
+[[datasets.variables]]
+name = "paper"
+type = "float"
+format = "%9.0g"
+label = "Received either Post or Times treatment"
+
+[[datasets.variables]]
+name = "voted"
+type = "float"
+format = "%9.0g"
+label = "Self-report voted in 2005 VA Gubernatorial election"
+
+[[datasets.variables]]
+name = "voteddem"
+type = "float"
+format = "%9.0g"
+label = "Voted for Democrat in 2005 Gub election, set to missing if did not vote"
+
+[[datasets.variables]]
+name = "voteddem_all"
+type = "float"
+format = "%9.0g"
+label = "Voted for Democrat in 2005 Gub election, set to 0 if did not vote"
+
+[[datasets.variables]]
+name = "preferdem"
+type = "float"
+format = "%9.0g"
+label = "Did not vote in 2005 Gub election, but preferred Democrat"
+
+[[datasets.variables]]
+name = "voteddem2"
+type = "float"
+format = "%9.0g"
+label = "Voted for or preferred Democrat in 2005 Gub election"
+
+[[datasets.variables]]
+name = "mostimp_scandals"
+type = "float"
+format = "%9.0g"
+label = "Most important problem facing country (1=issue other than scandals, 0=scandals)"
+
+[[datasets.variables]]
+name = "iraq_post"
+type = "float"
+format = "%9.0g"
+label = "Most important issues in Iraq (1=constitution or Hussein trial, 0=other)"
+
+[[datasets.variables]]
+name = "bushapproval"
+type = "float"
+format = "%9.0g"
+label = "Bush approval (4=strong approval, 1=strong disapproval)"
+
+[[datasets.variables]]
+name = "repfavorable"
+type = "float"
+format = "%9.0g"
+label = "Overall opinion of Republican Party favorable (0=v unfavorable, 3=v favorable)"
+
+[[datasets.variables]]
+name = "demunfavorable"
+type = "byte"
+format = "%10.0g"
+label = "Overall opinion of Democratic Party unfavorable (1=v favorable, 4=v unfavorable)"
+
+[[datasets.variables]]
+name = "iraq"
+type = "float"
+format = "%9.0g"
+label = "Progress in Iraq (0=very badly, 3=very well)"
+
+[[datasets.variables]]
+name = "leak"
+type = "float"
+format = "%9.0g"
+label = "Leak case (3=no one did anything wrong, 1=something illegal)"
+
+[[datasets.variables]]
+name = "alito"
+type = "float"
+format = "%9.0g"
+label = "Alito confirmation (3=should confirm, 1=should not confirm)"
+
+[[datasets.variables]]
+name = "iraqdead"
+type = "float"
+format = "%9.0g"
+label = "Knew number of dead in Iraq"
+
+[[datasets.variables]]
+name = "libby"
+type = "float"
+format = "%9.0g"
+label = "Idendified Libby as involved in leak"
+
+[[datasets.variables]]
+name = "miers"
+type = "float"
+format = "%9.0g"
+label = "Indentified Miers as Supreme Court nominee"
+
+[[datasets.variables]]
+name = "getapaper"
+type = "float"
+format = "%9.0g"
+label = "Reports receiving a paper"
+
+[[datasets.variables]]
+name = "gettimes"
+type = "float"
+format = "%9.0g"
+label = "Reports receiving Times"
+
+[[datasets.variables]]
+name = "getpost"
+type = "float"
+format = "%9.0g"
+label = "Reports receiving Post"
+
+[[datasets.variables]]
+name = "readfrqr"
+type = "float"
+format = "%9.0g"
+label = "Frequency respondent reads paper (0=Never, 3=Every day)"
+
+[[datasets.variables]]
+name = "readsome"
+type = "float"
+format = "%9.0g"
+label = "Reads paper at least several times per week"
+
+[[datasets.variables]]
+name = "conservative"
+type = "byte"
+format = "%10.0g"
+label = "Self-identified Conservativism (7=extreme conservative, 1=extreme libral)"
+
+[[datasets.variables]]
+name = "consindexgen"
+type = "float"
+format = "%9.0g"
+label = "Broad policy index (higher scores conservative)"
+
+[[datasets.variables]]
+name = "consindexpol"
+type = "float"
+format = "%9.0g"
+label = "Specific Issue Index (mostimp_scandals, iraq_post, iraq, leak, alito)"
+
+[[datasets.variables]]
+name = "factindex"
+type = "float"
+format = "%9.0g"
+label = "Fact index (iraqdead, libby, meirs)"
+
+[[datasets.variables]]
+name = "doperator1"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==     1.0000"
+
+[[datasets.variables]]
+name = "doperator2"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==     2.0000"
+
+[[datasets.variables]]
+name = "doperator3"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==     3.0000"
+
+[[datasets.variables]]
+name = "doperator4"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==     4.0000"
+
+[[datasets.variables]]
+name = "doperator5"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==     5.0000"
+
+[[datasets.variables]]
+name = "doperator6"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==     6.0000"
+
+[[datasets.variables]]
+name = "doperator7"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==     7.0000"
+
+[[datasets.variables]]
+name = "doperator8"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==     8.0000"
+
+[[datasets.variables]]
+name = "doperator9"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==     9.0000"
+
+[[datasets.variables]]
+name = "doperator10"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    10.0000"
+
+[[datasets.variables]]
+name = "doperator11"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    11.0000"
+
+[[datasets.variables]]
+name = "doperator12"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    12.0000"
+
+[[datasets.variables]]
+name = "doperator13"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    13.0000"
+
+[[datasets.variables]]
+name = "doperator14"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    14.0000"
+
+[[datasets.variables]]
+name = "doperator15"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    15.0000"
+
+[[datasets.variables]]
+name = "doperator16"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    16.0000"
+
+[[datasets.variables]]
+name = "doperator17"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    17.0000"
+
+[[datasets.variables]]
+name = "doperator18"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    18.0000"
+
+[[datasets.variables]]
+name = "doperator19"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    19.0000"
+
+[[datasets.variables]]
+name = "doperator20"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    20.0000"
+
+[[datasets.variables]]
+name = "doperator21"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    21.0000"
+
+[[datasets.variables]]
+name = "doperator22"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    22.0000"
+
+[[datasets.variables]]
+name = "doperator23"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    23.0000"
+
+[[datasets.variables]]
+name = "doperator24"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    24.0000"
+
+[[datasets.variables]]
+name = "doperator25"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    25.0000"
+
+[[datasets.variables]]
+name = "doperator26"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    26.0000"
+
+[[datasets.variables]]
+name = "doperator27"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    27.0000"
+
+[[datasets.variables]]
+name = "doperator28"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    28.0000"
+
+[[datasets.variables]]
+name = "doperator29"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    29.0000"
+
+[[datasets.variables]]
+name = "doperator30"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    30.0000"
+
+[[datasets.variables]]
+name = "doperator31"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    31.0000"
+
+[[datasets.variables]]
+name = "doperator32"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    32.0000"
+
+[[datasets.variables]]
+name = "doperator33"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    33.0000"
+
+[[datasets.variables]]
+name = "doperator34"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    34.0000"
+
+[[datasets.variables]]
+name = "doperator35"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    35.0000"
+
+[[datasets.variables]]
+name = "doperator36"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    36.0000"
+
+[[datasets.variables]]
+name = "doperator37"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    37.0000"
+
+[[datasets.variables]]
+name = "doperator38"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    38.0000"
+
+[[datasets.variables]]
+name = "doperator39"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    39.0000"
+
+[[datasets.variables]]
+name = "doperator40"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    40.0000"
+
+[[datasets.variables]]
+name = "doperator41"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    41.0000"
+
+[[datasets.variables]]
+name = "doperator42"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    42.0000"
+
+[[datasets.variables]]
+name = "doperator43"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    43.0000"
+
+[[datasets.variables]]
+name = "doperator44"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    44.0000"
+
+[[datasets.variables]]
+name = "doperator45"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    45.0000"
+
+[[datasets.variables]]
+name = "doperator46"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    46.0000"
+
+[[datasets.variables]]
+name = "doperator47"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    47.0000"
+
+[[datasets.variables]]
+name = "doperator48"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    48.0000"
+
+[[datasets.variables]]
+name = "doperator49"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    49.0000"
+
+[[datasets.variables]]
+name = "doperator50"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    50.0000"
+
+[[datasets.variables]]
+name = "doperator51"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    51.0000"
+
+[[datasets.variables]]
+name = "doperator52"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    52.0000"
+
+[[datasets.variables]]
+name = "doperator53"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    53.0000"
+
+[[datasets.variables]]
+name = "doperator54"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    54.0000"
+
+[[datasets.variables]]
+name = "doperator55"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    55.0000"
+
+[[datasets.variables]]
+name = "doperator56"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    56.0000"
+
+[[datasets.variables]]
+name = "doperator57"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    57.0000"
+
+[[datasets.variables]]
+name = "doperator58"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    58.0000"
+
+[[datasets.variables]]
+name = "doperator59"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    59.0000"
+
+[[datasets.variables]]
+name = "doperator60"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    60.0000"
+
+[[datasets.variables]]
+name = "doperator61"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    61.0000"
+
+[[datasets.variables]]
+name = "doperator62"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    62.0000"
+
+[[datasets.variables]]
+name = "doperator63"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    63.0000"
+
+[[datasets.variables]]
+name = "doperator64"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    64.0000"
+
+[[datasets.variables]]
+name = "doperator65"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    65.0000"
+
+[[datasets.variables]]
+name = "doperator66"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    66.0000"
+
+[[datasets.variables]]
+name = "doperator67"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    67.0000"
+
+[[datasets.variables]]
+name = "doperator68"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    68.0000"
+
+[[datasets.variables]]
+name = "doperator69"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    69.0000"
+
+[[datasets.variables]]
+name = "doperator70"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    70.0000"
+
+[[datasets.variables]]
+name = "doperator71"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    71.0000"
+
+[[datasets.variables]]
+name = "doperator72"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    72.0000"
+
+[[datasets.variables]]
+name = "doperator73"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    73.0000"
+
+[[datasets.variables]]
+name = "doperator74"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    74.0000"
+
+[[datasets.variables]]
+name = "doperator75"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    75.0000"
+
+[[datasets.variables]]
+name = "doperator76"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    76.0000"
+
+[[datasets.variables]]
+name = "doperator77"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    77.0000"
+
+[[datasets.variables]]
+name = "doperator78"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    78.0000"
+
+[[datasets.variables]]
+name = "doperator79"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    79.0000"
+
+[[datasets.variables]]
+name = "doperator80"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    80.0000"
+
+[[datasets.variables]]
+name = "doperator81"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    81.0000"
+
+[[datasets.variables]]
+name = "doperator82"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    82.0000"
+
+[[datasets.variables]]
+name = "doperator83"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    83.0000"
+
+[[datasets.variables]]
+name = "doperator84"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    84.0000"
+
+[[datasets.variables]]
+name = "doperator85"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    85.0000"
+
+[[datasets.variables]]
+name = "doperator86"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    86.0000"
+
+[[datasets.variables]]
+name = "doperator87"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    87.0000"
+
+[[datasets.variables]]
+name = "doperator88"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    88.0000"
+
+[[datasets.variables]]
+name = "doperator89"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    89.0000"
+
+[[datasets.variables]]
+name = "doperator90"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    90.0000"
+
+[[datasets.variables]]
+name = "doperator91"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    91.0000"
+
+[[datasets.variables]]
+name = "doperator92"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    92.0000"
+
+[[datasets.variables]]
+name = "doperator93"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    93.0000"
+
+[[datasets.variables]]
+name = "doperator94"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    94.0000"
+
+[[datasets.variables]]
+name = "doperator95"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    95.0000"
+
+[[datasets.variables]]
+name = "doperator96"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    96.0000"
+
+[[datasets.variables]]
+name = "doperator97"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    97.0000"
+
+[[datasets.variables]]
+name = "doperator98"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    98.0000"
+
+[[datasets.variables]]
+name = "doperator99"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==    99.0000"
+
+[[datasets.variables]]
+name = "doperator100"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==   100.0000"
+
+[[datasets.variables]]
+name = "doperator101"
+type = "byte"
+format = "%8.0g"
+label = "dateoperator==   101.0000"
+
+[[datasets.variables]]
+name = "cells"
+type = "float"
+format = "%9.0g"
+label = "Strata indicator"
+
+[[datasets.variables]]
+name = "voted2006g"
+type = "float"
+format = "%9.0g"
+label = "Voted 2006 - Administrative state voting data"
+
+[[datasets.variables]]
+name = "voted2005g"
+type = "float"
+format = "%9.0g"
+label = "Voted 2005 - Administrative state voting data"
+
+[[datasets.variables]]
+name = "voted2004g"
+type = "float"
+format = "%9.0g"
+label = "Voted 2004 - Administrative state voting data"
+
+[[datasets.variables]]
+name = "voted2003g"
+type = "float"
+format = "%9.0g"
+label = "Voted 2003 - Administrative state voting data"
+
+[[datasets.variables]]
+name = "voted2002g"
+type = "float"
+format = "%9.0g"
+label = "Voted 2002 - Administrative state voting data"
+
+[[datasets.variables]]
+name = "voted2001g"
+type = "float"
+format = "%9.0g"
+label = "Voted 2001 - Administrative state voting data"
+
+[[datasets.variables]]
+name = "voted2000g"
+type = "float"
+format = "%9.0g"
+label = "Voted 2000 - Administrative state voting data"
+
+[[datasets.variables]]
+name = "treatmentn"
+type = "long"
+format = "%8.0g"
+label = "Experimental treatment (control,post or times) - numeric"
+value_label = "treatmentn"
+
+[[datasets.variables]]
+name = "MBfemale"
+type = "float"
+format = "%9.0g"
+label = "Female, missing"
+
+[[datasets.variables]]
+name = "Mreportedage"
+type = "float"
+format = "%9.0g"
+label = "Age of respondent, missing"
+
+[[datasets.variables]]
+name = "MBvoted2004"
+type = "float"
+format = "%9.0g"
+label = "Self-report voted in 2004 general election, missing"
+
+[[datasets.variables]]
+name = "MBvoted2002"
+type = "float"
+format = "%9.0g"
+label = "Self-report voted in 2002 general election, missing"
+
+[[datasets.variables]]
+name = "MBvoted2001"
+type = "float"
+format = "%9.0g"
+label = "Self-report voted in 2001 general election, missing"
+
+[[datasets.variables]]
+name = "MBconsumer"
+type = "float"
+format = "%9.0g"
+label = "Respondent drawn from consumer database sample frame, missing"
+
+[[datasets.variables]]
+name = "MBgetsmag"
+type = "float"
+format = "%9.0g"
+label = "Subscribes to any news or political magazine, missing"
+
+[[datasets.variables]]
+name = "MBpreferdem"
+type = "float"
+format = "%9.0g"
+label = "Prefers the Democratic candidate for gubernatorial election, missing"
+
+[[datasets.variables]]
+name = "MBpreferrepub"
+type = "float"
+format = "%9.0g"
+label = "Prefers the Republican candidate for gubernatorial election, missing"
+
+[[datasets.variables]]
+name = "MBprefernoone"
+type = "float"
+format = "%9.0g"
+label = "No stated preference for gubernatorial election, missing"
+
+[[datasets.variables]]
+name = "Mwave2"
+type = "float"
+format = "%9.0g"
+label = "wave2, missing"
+
+[[datasets.variables]]
+name = "MZBfemale"
+type = "float"
+format = "%9.0g"
+label = "Female, missing coded as zero"
+
+[[datasets.variables]]
+name = "MZreportedage"
+type = "float"
+format = "%9.0g"
+label = "Age of respondent, missing coded as zero"
+
+[[datasets.variables]]
+name = "MZBvoted2004"
+type = "float"
+format = "%9.0g"
+label = "Self-report voted in 2004 general election, missing coded as zero"
+
+[[datasets.variables]]
+name = "MZBvoted2002"
+type = "float"
+format = "%9.0g"
+label = "Self-report voted in 2002 general election, missing coded as zero"
+
+[[datasets.variables]]
+name = "MZBvoted2001"
+type = "float"
+format = "%9.0g"
+label = "Self-report voted in 2001 general election, missing coded as zero"
+
+[[datasets.variables]]
+name = "MZBconsumer"
+type = "float"
+format = "%9.0g"
+label = "Respondent drawn from consumer database sample frame, missing coded as zero"
+
+[[datasets.variables]]
+name = "MZBgetsmag"
+type = "float"
+format = "%9.0g"
+label = "Subscribes to any news or pol magazine, missing coded as zero"
+
+[[datasets.variables]]
+name = "MZBpreferdem"
+type = "float"
+format = "%9.0g"
+label = "Prefers the Democratic candidate for gubernatorial election, missing coded as ze"
+
+[[datasets.variables]]
+name = "MZBpreferrepub"
+type = "float"
+format = "%9.0g"
+label = "Prefers the Republican candidate for gubernatorial election, missing coded as ze"
+
+[[datasets.variables]]
+name = "MZBprefernoone"
+type = "float"
+format = "%9.0g"
+label = "No stated preference for gubernatorial election, missing coded as zero"
+
+[[datasets.variables]]
+name = "MZwave2"
+type = "float"
+format = "%9.0g"
+label = "wave2, missing coded as zero"
+
+[[scripts]]
+path = "run.do"
+kind = "script"
+sha256 = "a3917bdd1585d056a4d805d5505a6db74699670479185697bfc25a72cdef2e46"
+
+[[scripts]]
+path = "scripts/CY19_data.do"
+kind = "smcl_template"
+sha256 = "06aee895c70fb6151cc3b41182003b09862a8730db4b777e2bd9200850545cac"
+
+[[scripts]]
+path = "scripts/figureD1input.do"
+kind = "script"
+sha256 = "84112a329d6dd7c081463ff7677cb7b28a5d3e6e1588ec136faef72bcee6a4f6"
+
+[[scripts]]
+path = "scripts/table1.do"
+kind = "script"
+sha256 = "8f84acf670999ce40bffe8ac70aa36ddff76da2ebabfc60650feacb324d193c1"
+
+[[scripts]]
+path = "scripts/table2.do"
+kind = "script"
+sha256 = "076357228f0862f624b7299043a97f6e11957b72ecca4a6784bb094c1b7c47a1"
+
+[[scripts]]
+path = "scripts/table3.do"
+kind = "script"
+sha256 = "a886149386b53623fa8bbc14564afa3cf18750cfb2843695e095f9e8a6ba1628"
+
+[[scripts]]
+path = "scripts/table4.do"
+kind = "script"
+sha256 = "0130b38a171244e587aceb1832560b12668fc676082313ddc8be0d4af459ce81"
+
+[[scripts]]
+path = "scripts/tableD1.do"
+kind = "script"
+sha256 = "63f6cb9587ee0b697f424df6de71ac19494b141981799d995d80208cb7913633"
+
+[[scripts]]
+path = "scripts/tableD2.do"
+kind = "script"
+sha256 = "bf12090ce62f288cb791bc37873a2bb2fb69029b8e75fcb7a936e78a043b96b1"
+
+[[scripts]]
+path = "scripts/tableE1.do"
+kind = "script"
+sha256 = "1a06e5302ebc20f36143b811521d69486a75e0e7c30bd8dda76ad308ace45776"
+
+[[scripts]]
+path = "scripts/tableE2.do"
+kind = "script"
+sha256 = "a9c9a04324a66b77a3d8a82c7beea6a262705ac14408571f8a189b73960455c9"
+
+[[scripts]]
+path = "scripts/tableH1.do"
+kind = "script"
+sha256 = "82d0256bcbb9958ffdb830791b8c17388ddbb908229ecdfbd3a1acbc028d4a1f"

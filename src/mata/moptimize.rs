@@ -1,4 +1,6 @@
-//! `moptimize()` for user-written d2 evaluators (Newton-Raphson with step halving).
+//! `moptimize()` for user-written `d0`/`d1`/`d2`/`lf`/`lf0`/`lf1`/`lf2` evaluators
+//! (multi-equation, modified Newton-Raphson with Levenberg-Marquardt damping and
+//! backtracking step halving, optional fixed-value constraints and robust/cluster VCE).
 
 #![allow(clippy::needless_range_loop)]
 
@@ -11,19 +13,35 @@ use super::value::{is_miss, Mat, Value, MISSING};
 use crate::errors::rc_err;
 
 type R<T> = Result<T, String>;
+type OptEval = (f64, Option<Mat>, Option<Mat>, Option<Mat>);
+
+#[derive(Debug, Default, Clone)]
+pub struct MoptEq {
+    pub name: String,
+    pub depvar: Option<Mat>,
+    pub indep: Option<Mat>,
+    pub noconst: bool,
+    pub offset: Option<Mat>,
+    pub b0: Option<Mat>,
+}
 
 #[derive(Debug, Default)]
 pub struct MoptState {
     pub evaluator: Option<String>,
     pub etype: String,
-    pub depvar: Option<Mat>,
-    pub indep: Option<Mat>,
-    pub noconst: bool,
+    pub eqs: Vec<MoptEq>,
+    pub n_obs: usize,
     pub weight: Option<Mat>,
+    pub weight_type: String,
+    pub vce_type: String,
+    pub cluster_ids: Option<Vec<i64>>,
+    pub constraints: Vec<(usize, f64)>,
+    pub userinfo: Vec<Option<Value>>,
     pub b0: Option<Mat>,
     pub maxiter: usize,
     pub coefs: Option<Mat>,
     pub v: Option<Mat>,
+    pub scores: Option<Mat>,
     pub converged: bool,
     pub value: f64,
     pub iterations: usize,
@@ -45,21 +63,72 @@ pub struct MoptState {
 }
 
 impl MoptState {
-    fn design(&self) -> R<Mat> {
-        let y = self
-            .depvar
-            .as_ref()
-            .ok_or_else(|| rc_err(3498, "moptimize(): dependent variable not set"))?;
-        let n = y.r;
-        let x = match &self.indep {
-            Some(x) => x.clone(),
-            None => Mat::filled(n, 0, 0.0),
+    pub fn ensure_eq(&mut self, eq1: usize) -> &mut MoptEq {
+        if self.eqs.len() < eq1 {
+            self.eqs.resize_with(eq1, MoptEq::default);
+        }
+        &mut self.eqs[eq1 - 1]
+    }
+
+    pub fn num_eq(&self) -> usize {
+        self.eqs.len().max(1)
+    }
+
+    fn infer_n_obs(&self) -> usize {
+        if self.n_obs > 0 {
+            return self.n_obs;
+        }
+        for eq in &self.eqs {
+            if let Some(y) = &eq.depvar {
+                if y.r > 0 {
+                    return y.r;
+                }
+            }
+            if let Some(x) = &eq.indep {
+                if x.r > 0 {
+                    return x.r;
+                }
+            }
+            if let Some(o) = &eq.offset {
+                if o.r > 0 {
+                    return o.r;
+                }
+            }
+        }
+        if let Some(w) = &self.weight {
+            if w.r > 0 {
+                return w.r;
+            }
+        }
+        0
+    }
+
+    fn design_eq(&self, eq1: usize) -> R<Mat> {
+        if eq1 == 0 {
+            return Err(rc_err(3300, "moptimize(): equation index out of range"));
+        }
+        let eq = self.eqs.get(eq1 - 1);
+        let n = eq
+            .and_then(|e| {
+                e.depvar
+                    .as_ref()
+                    .filter(|m| m.r > 0)
+                    .map(|m| m.r)
+                    .or_else(|| e.indep.as_ref().filter(|m| m.r > 0).map(|m| m.r))
+            })
+            .unwrap_or_else(|| self.infer_n_obs());
+        let n = if n == 0 { self.infer_n_obs() } else { n };
+        let x = match eq.and_then(|e| e.indep.as_ref()) {
+            Some(x) if !(x.r == 0 && x.c == 0) => x.clone(),
+            _ => Mat::filled(n, 0, 0.0),
         };
-        if x.r != n && !(x.r == 0 && x.c == 0) {
+        if x.r != n && x.c > 0 {
             return Err(rc_err(3200, "moptimize(): depvar and indepvars not conformable"));
         }
-        let x = if x.r == 0 && x.c == 0 { Mat::filled(n, 0, 0.0) } else { x };
-        if self.noconst {
+        let n = if n == 0 { x.r } else { n };
+        let x = if x.r != n { Mat::filled(n, 0, 0.0) } else { x };
+        let noconst = eq.is_some_and(|e| e.noconst);
+        if noconst {
             return Ok(x);
         }
         let k = x.c + 1;
@@ -69,6 +138,67 @@ impl MoptState {
             d.push(1.0);
         }
         Ok(Mat { r: n, c: k, d })
+    }
+
+    fn eq_param_counts(&self) -> R<Vec<usize>> {
+        let m = self.num_eq();
+        let mut counts = Vec::with_capacity(m);
+        for eq1 in 1..=m {
+            counts.push(self.design_eq(eq1)?.c);
+        }
+        Ok(counts)
+    }
+
+    fn eq_slice(&self, eq1: usize) -> R<(usize, usize)> {
+        let counts = self.eq_param_counts()?;
+        if eq1 == 0 || eq1 > counts.len() {
+            return Err(rc_err(3300, format!("moptimize(): equation {eq1} out of range")));
+        }
+        let start: usize = counts[..eq1 - 1].iter().sum();
+        Ok((start, counts[eq1 - 1]))
+    }
+
+    fn total_params(&self) -> R<usize> {
+        Ok(self.eq_param_counts()?.into_iter().sum())
+    }
+
+    fn initial_b(&self) -> R<Mat> {
+        let counts = self.eq_param_counts()?;
+        let k: usize = counts.iter().sum();
+        if let Some(b0) = &self.b0 {
+            if b0.d.len() == k {
+                let mut v = b0.d.clone();
+                for &(idx, val) in &self.constraints {
+                    if idx < k {
+                        v[idx] = val;
+                    }
+                }
+                return Ok(Mat::row(v));
+            }
+            if !b0.d.is_empty() {
+                return Err(rc_err(3200, "moptimize(): initial values not conformable"));
+            }
+        }
+        let mut v = Vec::with_capacity(k);
+        for (i, &c) in counts.iter().enumerate() {
+            if let Some(b_eq) = self.eqs.get(i).and_then(|e| e.b0.as_ref()) {
+                if b_eq.d.len() != c {
+                    return Err(rc_err(
+                        3200,
+                        format!("moptimize(): initial values for equation {} not conformable", i + 1),
+                    ));
+                }
+                v.extend_from_slice(&b_eq.d);
+            } else {
+                v.extend(std::iter::repeat_n(0.0, c));
+            }
+        }
+        for &(idx, val) in &self.constraints {
+            if idx < k {
+                v[idx] = val;
+            }
+        }
+        Ok(Mat::row(v))
     }
 
     fn w(&self, n: usize) -> Vec<f64> {
@@ -87,12 +217,133 @@ fn state(v: &Value) -> R<Rc<RefCell<MoptState>>> {
     }
 }
 
-fn check_eq(vals: &[Value], i: usize) -> R<()> {
-    let e = vals.get(i).ok_or_else(|| rc_err(3001, "moptimize(): equation number missing"))?.num()?;
-    if e as i64 != 1 {
-        return Err(rc_err(3498, "moptimize(): only single-equation problems are supported"));
+fn eq_index(vals: &[Value], i: usize) -> R<usize> {
+    let e = vals
+        .get(i)
+        .ok_or_else(|| rc_err(3001, "moptimize(): equation number missing"))?
+        .num()?;
+    if !e.is_finite() || e < 1.0 {
+        return Err(rc_err(3300, "moptimize(): equation index out of range"));
     }
-    Ok(())
+    Ok(e as usize)
+}
+
+pub fn sym_neg_inv_constrained(h: &Mat, fixed: &[bool]) -> R<Mat> {
+    let k = h.r;
+    let free: Vec<usize> = (0..k).filter(|&i| !fixed.get(i).copied().unwrap_or(false)).collect();
+    if free.is_empty() {
+        return Ok(Mat::filled(k, k, 0.0));
+    }
+    let nf = free.len();
+    let mut sub = vec![0.0; nf * nf];
+    for a in 0..nf {
+        for b in 0..nf {
+            sub[a * nf + b] = -0.5 * (h.at(free[a], free[b]) + h.at(free[b], free[a]));
+        }
+    }
+    let inv = invsym(&Mat { r: nf, c: nf, d: sub })?;
+    let mut out = vec![0.0; k * k];
+    for a in 0..nf {
+        for b in 0..nf {
+            out[free[a] * k + free[b]] = inv.at(a, b);
+        }
+    }
+    Ok(Mat { r: k, c: k, d: out })
+}
+
+/// Solve symmetric positive-definite linear system `A x = rhs` via Cholesky.
+/// Returns `None` if `A` is not positive definite.
+fn cholesky_solve(a: &[f64], rhs: &[f64], n: usize) -> Option<Vec<f64>> {
+    let mut l = vec![0.0; n * n];
+    for i in 0..n {
+        for j in 0..=i {
+            let mut s = a[i * n + j];
+            for p in 0..j {
+                s -= l[i * n + p] * l[j * n + p];
+            }
+            if i == j {
+                if !s.is_finite() || s <= 0.0 {
+                    return None;
+                }
+                l[i * n + j] = s.sqrt();
+            } else {
+                l[i * n + j] = s / l[j * n + j];
+            }
+        }
+    }
+    let mut y = vec![0.0; n];
+    for i in 0..n {
+        let mut s = rhs[i];
+        for p in 0..i {
+            s -= l[i * n + p] * y[p];
+        }
+        y[i] = s / l[i * n + i];
+    }
+    let mut x = vec![0.0; n];
+    for i in (0..n).rev() {
+        let mut s = y[i];
+        for p in (i + 1)..n {
+            s -= l[p * n + i] * x[p];
+        }
+        x[i] = s / l[i * n + i];
+    }
+    Some(x)
+}
+
+/// Compute a reliable ascent direction from gradient `g` and Hessian `h` over free parameters.
+/// Uses exact Newton `(-H) d = g` when `-H` is PD, otherwise applies Levenberg-Marquardt damping.
+pub fn ascent_direction(g: &[f64], h: &Mat, fixed: &[bool]) -> Vec<f64> {
+    let k = g.len();
+    let free: Vec<usize> = (0..k).filter(|&i| !fixed.get(i).copied().unwrap_or(false)).collect();
+    let mut dir = vec![0.0; k];
+    if free.is_empty() {
+        return dir;
+    }
+    let nf = free.len();
+    let mut a = vec![0.0; nf * nf];
+    let mut rhs = vec![0.0; nf];
+    let mut max_diag = 1.0f64;
+    for ii in 0..nf {
+        let i = free[ii];
+        rhs[ii] = g[i];
+        for jj in 0..nf {
+            let j = free[jj];
+            a[ii * nf + jj] = -0.5 * (h.at(i, j) + h.at(j, i));
+        }
+        if a[ii * nf + ii].is_finite() {
+            max_diag = max_diag.max(a[ii * nf + ii].abs());
+        }
+    }
+    if let Some(sol) = cholesky_solve(&a, &rhs, nf) {
+        if sol.iter().zip(&rhs).map(|(d, r)| d * r).sum::<f64>() > 0.0 {
+            for (ii, &i) in free.iter().enumerate() {
+                dir[i] = sol[ii];
+            }
+            return dir;
+        }
+    }
+    // Levenberg-Marquardt damping until (-H + lambda * I) is PD and gives ascent.
+    let mut lambda = 1e-4 * max_diag;
+    for _ in 0..25 {
+        let mut ad = a.clone();
+        for ii in 0..nf {
+            ad[ii * nf + ii] += lambda;
+        }
+        if let Some(sol) = cholesky_solve(&ad, &rhs, nf) {
+            if sol.iter().zip(&rhs).map(|(d, r)| d * r).sum::<f64>() > 0.0 {
+                for (ii, &i) in free.iter().enumerate() {
+                    dir[i] = sol[ii];
+                }
+                return dir;
+            }
+        }
+        lambda *= 10.0;
+    }
+    // Fallback: steepest ascent.
+    for (ii, &i) in free.iter().enumerate() {
+        dir[i] = rhs[ii];
+    }
+    dir
 }
 
 impl Mata {
@@ -101,12 +352,21 @@ impl Mata {
             return Ok(Value::Opt(Rc::new(RefCell::new(MoptState {
                 etype: "lf".to_string(),
                 maxiter: 16000,
+                ptol: 1e-6,
+                vtol: 1e-7,
+                nrtol: 1e-5,
                 ..Default::default()
             }))));
         }
         let st = state(vals.first().ok_or_else(|| rc_err(3001, format!("{name}(): handle missing")))?)?;
         match name {
             "moptimize_init_evaluator" => {
+                if vals.len() == 1 {
+                    return Ok(match &st.borrow().evaluator {
+                        Some(f) => Value::Func(f.clone()),
+                        None => Value::Ptr(None),
+                    });
+                }
                 st.borrow_mut().evaluator = Some(match vals.get(1) {
                     Some(Value::Func(f)) => f.clone(),
                     Some(Value::Str(s)) if s.d.len() == 1 => s.d[0].clone(),
@@ -115,87 +375,252 @@ impl Mata {
                 Ok(Value::Void)
             }
             "moptimize_init_evaluatortype" => {
-                let t = vals[1].text()?;
-                if t != "d2" {
-                    return Err(rc_err(3498, format!("moptimize: evaluator type {t} is not implemented (only d2)")));
+                if vals.len() == 1 {
+                    return Ok(Value::string(st.borrow().etype.clone()));
+                }
+                let t = vals[1].text()?.to_ascii_lowercase();
+                if !matches!(t.as_str(), "d0" | "d1" | "d2" | "lf" | "lf0" | "lf1" | "lf2") {
+                    return Err(rc_err(3498, format!("moptimize: evaluator type {t} is not implemented")));
                 }
                 st.borrow_mut().etype = t;
                 Ok(Value::Void)
             }
             "moptimize_init_depvar" => {
-                check_eq(&vals, 1)?;
-                st.borrow_mut().depvar = Some(vals[2].mat()?.clone());
+                let eq1 = eq_index(&vals, 1)?;
+                let m = vals[2].mat()?.clone();
+                let mut s = st.borrow_mut();
+                if m.r > 0 {
+                    s.n_obs = m.r;
+                }
+                s.ensure_eq(eq1).depvar = Some(m);
+                Ok(Value::Void)
+            }
+            "moptimize_init_eq_name" => {
+                let eq1 = eq_index(&vals, 1)?;
+                if vals.len() == 2 {
+                    let s = st.borrow();
+                    let nm = s.eqs.get(eq1 - 1).map(|e| e.name.clone()).unwrap_or_default();
+                    return Ok(Value::string(nm));
+                }
+                st.borrow_mut().ensure_eq(eq1).name = vals[2].text()?;
                 Ok(Value::Void)
             }
             "moptimize_init_eq_indepvars" => {
-                check_eq(&vals, 1)?;
+                let eq1 = eq_index(&vals, 1)?;
                 match &vals[2] {
-                    Value::Real(m) => st.borrow_mut().indep = Some(m.clone()),
+                    Value::Real(m) => {
+                        let mut s = st.borrow_mut();
+                        if m.r > 0 && s.n_obs == 0 {
+                            s.n_obs = m.r;
+                        }
+                        s.ensure_eq(eq1).indep = Some(m.clone());
+                    }
                     _ => return Err(rc_err(3250, "moptimize_init_eq_indepvars(): matrix expected")),
                 }
                 Ok(Value::Void)
             }
             "moptimize_init_eq_cons" => {
-                check_eq(&vals, 1)?;
-                st.borrow_mut().noconst = vals[2].text()? == "off";
+                let eq1 = eq_index(&vals, 1)?;
+                st.borrow_mut().ensure_eq(eq1).noconst = vals[2].text()?.eq_ignore_ascii_case("off");
+                Ok(Value::Void)
+            }
+            "moptimize_init_eq_offset" => {
+                let eq1 = eq_index(&vals, 1)?;
+                st.borrow_mut().ensure_eq(eq1).offset = Some(vals[2].mat()?.clone());
                 Ok(Value::Void)
             }
             "moptimize_init_eq_coefs" => {
-                check_eq(&vals, 1)?;
-                st.borrow_mut().b0 = Some(vals[2].mat()?.clone());
+                let eq1 = eq_index(&vals, 1)?;
+                st.borrow_mut().ensure_eq(eq1).b0 = Some(vals[2].mat()?.clone());
                 Ok(Value::Void)
             }
+            "moptimize_init_coefs" => {
+                if vals.len() == 1 {
+                    return Ok(Value::Real(st.borrow().b0.clone().unwrap_or_else(Mat::empty)));
+                }
+                st.borrow_mut().b0 = Some(vals[1].mat()?.clone());
+                Ok(Value::Void)
+            }
+            "moptimize_init_eq_n" => {
+                let n = vals[1].num()? as usize;
+                let mut s = st.borrow_mut();
+                if s.eqs.len() < n {
+                    s.eqs.resize_with(n, MoptEq::default);
+                }
+                Ok(Value::Void)
+            }
+            "moptimize_init_userinfo" => {
+                let idx = vals
+                    .get(1)
+                    .ok_or_else(|| rc_err(3001, "moptimize_init_userinfo(): index missing"))?
+                    .num()? as usize;
+                if idx == 0 {
+                    return Err(rc_err(3300, "moptimize_init_userinfo(): index must be >= 1"));
+                }
+                if vals.len() == 2 {
+                    let s = st.borrow();
+                    return Ok(s
+                        .userinfo
+                        .get(idx - 1)
+                        .and_then(|o| o.clone())
+                        .unwrap_or_else(|| Value::Real(Mat::empty())));
+                }
+                let mut s = st.borrow_mut();
+                if s.userinfo.len() < idx {
+                    s.userinfo.resize(idx, None);
+                }
+                s.userinfo[idx - 1] = Some(vals[2].clone());
+                Ok(Value::Void)
+            }
+            "moptimize_util_userinfo" => {
+                let idx = vals
+                    .get(1)
+                    .ok_or_else(|| rc_err(3001, "moptimize_util_userinfo(): index missing"))?
+                    .num()? as usize;
+                if idx == 0 {
+                    return Err(rc_err(3300, "moptimize_util_userinfo(): index must be >= 1"));
+                }
+                let s = st.borrow();
+                Ok(s.userinfo
+                    .get(idx - 1)
+                    .and_then(|o| o.clone())
+                    .unwrap_or_else(|| Value::Real(Mat::empty())))
+            }
             "moptimize_init_weight" => {
-                st.borrow_mut().weight = Some(vals[1].mat()?.clone());
+                let m = vals[1].mat()?.clone();
+                let mut s = st.borrow_mut();
+                if m.r > 0 && s.n_obs == 0 {
+                    s.n_obs = m.r;
+                }
+                s.weight = Some(m);
                 Ok(Value::Void)
             }
             "moptimize_init_weighttype" => {
-                let t = vals[1].text()?;
-                if t != "fweight" && t != "aweight" && t != "pweight" && t != "iweight" {
+                let t = vals[1].text()?.to_ascii_lowercase();
+                if t != "fweight" && t != "aweight" && t != "pweight" && t != "iweight" && !t.is_empty() {
                     return Err(rc_err(3498, "moptimize_init_weighttype(): invalid weight type"));
                 }
+                st.borrow_mut().weight_type = t;
                 Ok(Value::Void)
             }
             "moptimize_init_conv_maxiter" => {
                 st.borrow_mut().maxiter = vals[1].num()? as usize;
                 Ok(Value::Void)
             }
-            // display-only knobs
+            "moptimize_init_conv_ptol" => {
+                st.borrow_mut().ptol = vals[1].num()?;
+                Ok(Value::Void)
+            }
+            "moptimize_init_conv_vtol" => {
+                st.borrow_mut().vtol = vals[1].num()?;
+                Ok(Value::Void)
+            }
+            "moptimize_init_conv_nrtol" => {
+                st.borrow_mut().nrtol = vals[1].num()?;
+                Ok(Value::Void)
+            }
+            "moptimize_init_conv_ignorenrtol" => {
+                st.borrow_mut().ignore_nrtol = vals[1].text()?.eq_ignore_ascii_case("on");
+                Ok(Value::Void)
+            }
+            "moptimize_init_vcetype" => {
+                let t = vals[1].text()?.to_ascii_lowercase();
+                st.borrow_mut().vce_type = t;
+                Ok(Value::Void)
+            }
+            // display-only / metadata knobs
             "moptimize_init_tracelevel"
             | "moptimize_init_conv_warning"
             | "moptimize_init_verbose"
-            | "moptimize_init_search" => Ok(Value::Void),
-            "moptimize" => {
-                self.moptimize_run(&st, h)?;
+            | "moptimize_init_search"
+            | "moptimize_init_technique"
+            | "moptimize_init_singularHmethod"
+            | "moptimize_init_difficult"
+            | "moptimize_init_valueid"
+            | "moptimize_init_iterid"
+            | "moptimize_init_title"
+            | "moptimize_init_nobs"
+            | "moptimize_init_ndepvars"
+            | "moptimize_init_constraints"
+            | "moptimize_init_collinear" => Ok(Value::Void),
+            "moptimize" | "_moptimize" => {
+                let res = self.moptimize_run(&st, h);
+                if name == "_moptimize" {
+                    if let Err(e) = res {
+                        let rc = crate::errors::error_to_rc(&e);
+                        st.borrow_mut().returncode = rc;
+                        st.borrow_mut().errorcode = rc;
+                        st.borrow_mut().errortext = e;
+                        return Ok(Value::scalar(rc as f64));
+                    }
+                    return Ok(Value::scalar(0.0));
+                }
+                res?;
                 Ok(Value::Void)
             }
             "moptimize_result_coefs" => Ok(Value::Real(
-                st.borrow().coefs.clone().ok_or_else(|| rc_err(3498, "moptimize_result_coefs(): no results"))?,
+                st.borrow()
+                    .coefs
+                    .clone()
+                    .ok_or_else(|| rc_err(3498, "moptimize_result_coefs(): no results"))?,
             )),
             "moptimize_result_V" => Ok(Value::Real(
-                st.borrow().v.clone().ok_or_else(|| rc_err(3498, "moptimize_result_V(): no results"))?,
+                st.borrow()
+                    .v
+                    .clone()
+                    .ok_or_else(|| rc_err(3498, "moptimize_result_V(): no results"))?,
+            )),
+            "moptimize_result_gradient" => Ok(Value::Real(
+                st.borrow().gradient.clone().unwrap_or_else(Mat::empty),
+            )),
+            "moptimize_result_Hessian" => Ok(Value::Real(
+                st.borrow().hessian.clone().unwrap_or_else(Mat::empty),
+            )),
+            "moptimize_result_scores" => Ok(Value::Real(
+                st.borrow().scores.clone().unwrap_or_else(Mat::empty),
             )),
             "moptimize_result_converged" => Ok(Value::bool(st.borrow().converged)),
             "moptimize_result_value" => Ok(Value::scalar(st.borrow().value)),
             "moptimize_result_iterations" => Ok(Value::scalar(st.borrow().iterations as f64)),
+            "moptimize_result_returncode" => Ok(Value::scalar(st.borrow().returncode as f64)),
+            "moptimize_result_errorcode" => Ok(Value::scalar(st.borrow().errorcode as f64)),
+            "moptimize_result_errortext" => Ok(Value::string(st.borrow().errortext.clone())),
             "moptimize_util_depvar" => {
-                check_eq(&vals, 1)?;
-                Ok(Value::Real(
-                    st.borrow().depvar.clone().ok_or_else(|| rc_err(3498, "moptimize: depvar not set"))?,
-                ))
+                let eq1 = eq_index(&vals, 1)?;
+                let s = st.borrow();
+                let m = s
+                    .eqs
+                    .get(eq1 - 1)
+                    .and_then(|e| e.depvar.clone())
+                    .ok_or_else(|| rc_err(3498, "moptimize: depvar not set"))?;
+                Ok(Value::Real(m))
             }
             "moptimize_util_xb" => {
-                check_eq(&vals, 2)?;
+                let eq1 = eq_index(&vals, 2)?;
                 let s = st.borrow();
-                let x = s.design()?;
+                let x = s.design_eq(eq1)?;
                 let b = vals[1].mat()?;
-                if b.d.len() != x.c {
-                    return Err(rc_err(3200, "moptimize_util_xb(): coefficient vector not conformable"));
-                }
+                let b_slice: &[f64] = if b.d.len() == x.c {
+                    &b.d
+                } else {
+                    let (start, len) = s.eq_slice(eq1)?;
+                    if start + len > b.d.len() {
+                        return Err(rc_err(3200, "moptimize_util_xb(): coefficient vector not conformable"));
+                    }
+                    &b.d[start..start + len]
+                };
+                let off = s.eqs.get(eq1 - 1).and_then(|e| e.offset.as_ref());
                 let mut out = Vec::with_capacity(x.r);
                 for i in 0..x.r {
-                    out.push(super::value::fix(x.row_vec(i).iter().zip(&b.d).map(|(a, c)| a * c).sum()));
+                    let mut val: f64 = x.row_vec(i).iter().zip(b_slice).map(|(a, c)| a * c).sum();
+                    if let Some(om) = off {
+                        if i < om.d.len() {
+                            val += om.d[i];
+                        }
+                    }
+                    out.push(super::value::fix(val));
                 }
+                // Stata returns scalar if x is 1x1? No, always colvector N x 1 (or scalar if N == 1).
                 Ok(Value::Real(Mat::col(out)))
             }
             "moptimize_util_sum" => {
@@ -212,153 +637,475 @@ impl Mata {
                 Ok(Value::scalar(tot))
             }
             "moptimize_util_vecsum" => {
-                check_eq(&vals, 1)?;
+                let eq1 = eq_index(&vals, 1)?;
                 let s = st.borrow();
-                let x = s.design()?;
+                let x = s.design_eq(eq1)?;
                 let sc = vals[2].mat()?;
+                if vals.len() >= 4 {
+                    if let Ok(v) = vals[3].num() {
+                        if is_miss(v) {
+                            return Ok(Value::Real(Mat::filled(1, x.c, MISSING)));
+                        }
+                    }
+                }
                 let w = s.w(x.r);
                 let mut out = vec![0.0; x.c];
                 for i in 0..x.r {
-                    if is_miss(sc.d[i]) {
+                    let si = if sc.d.len() == 1 { sc.d[0] } else { sc.d[i] };
+                    if is_miss(si) {
                         return Ok(Value::Real(Mat::filled(1, x.c, MISSING)));
                     }
+                    let ws = w[i] * si;
                     for j in 0..x.c {
-                        out[j] += w[i] * sc.d[i] * x.at(i, j);
+                        out[j] += ws * x.at(i, j);
                     }
                 }
                 Ok(Value::Real(Mat::row(out)))
             }
             "moptimize_util_matsum" => {
-                check_eq(&vals, 1)?;
-                check_eq(&vals, 2)?;
+                let eq1 = eq_index(&vals, 1)?;
+                let eq2 = eq_index(&vals, 2)?;
                 let s = st.borrow();
-                let x = s.design()?;
+                let x1 = s.design_eq(eq1)?;
+                let x2 = s.design_eq(eq2)?;
                 let sc = vals[3].mat()?;
-                let w = s.w(x.r);
-                let k = x.c;
-                let mut out = vec![0.0; k * k];
-                for i in 0..x.r {
-                    if is_miss(sc.d[i]) {
-                        return Ok(Value::Real(Mat::filled(k, k, MISSING)));
-                    }
-                    let ws = w[i] * sc.d[i];
-                    for a in 0..k {
-                        let xa = x.at(i, a) * ws;
-                        for b in 0..k {
-                            out[a * k + b] += xa * x.at(i, b);
+                let n = x1.r;
+                if x2.r != n {
+                    return Err(rc_err(3200, "moptimize_util_matsum(): conformability error"));
+                }
+                let (k1, k2) = (x1.c, x2.c);
+                if vals.len() >= 5 {
+                    if let Ok(v) = vals[4].num() {
+                        if is_miss(v) {
+                            return Ok(Value::Real(Mat::filled(k1, k2, MISSING)));
                         }
                     }
                 }
-                Ok(Value::Real(Mat { r: k, c: k, d: out }))
+                let w = s.w(n);
+                let mut out = vec![0.0; k1 * k2];
+                for i in 0..n {
+                    let si = if sc.d.len() == 1 { sc.d[0] } else { sc.d[i] };
+                    if is_miss(si) {
+                        return Ok(Value::Real(Mat::filled(k1, k2, MISSING)));
+                    }
+                    let ws = w[i] * si;
+                    for a in 0..k1 {
+                        let xa = x1.at(i, a) * ws;
+                        for b in 0..k2 {
+                            out[a * k2 + b] += xa * x2.at(i, b);
+                        }
+                    }
+                }
+                Ok(Value::Real(Mat { r: k1, c: k2, d: out }))
             }
             _ => Err(rc_err(3499, format!("{name}(): function not found"))),
         }
     }
 
-    /// Evaluate the evaluator at `b`: returns (lnf, gradient 1xk, Hessian kxk).
+    fn compute_lf_gradient_and_scores(
+        st: &MoptState,
+        s_eq: &Mat,
+    ) -> R<(Mat, Mat)> {
+        let counts = st.eq_param_counts()?;
+        let k: usize = counts.iter().sum();
+        let n = s_eq.r;
+        let m = counts.len();
+        if s_eq.c < m {
+            return Err(rc_err(3200, "moptimize(): evaluator score matrix has too few columns"));
+        }
+        let w = st.w(n);
+        let mut g = vec![0.0; k];
+        let mut score_mat = vec![0.0; n * k];
+        let mut col_off = 0usize;
+        for eq1 in 1..=m {
+            let x = st.design_eq(eq1)?;
+            if x.r != n {
+                return Err(rc_err(3200, "moptimize(): score vector row count mismatch"));
+            }
+            for i in 0..n {
+                let si = s_eq.at(i, eq1 - 1);
+                if is_miss(si) {
+                    return Ok((Mat::filled(1, k, MISSING), Mat::filled(n, k, MISSING)));
+                }
+                let wsi = w[i] * si;
+                for j in 0..x.c {
+                    let contrib = wsi * x.at(i, j);
+                    g[col_off + j] += contrib;
+                    score_mat[i * k + col_off + j] = si * x.at(i, j);
+                }
+            }
+            col_off += x.c;
+        }
+        Ok((Mat::row(g), Mat { r: n, c: k, d: score_mat }))
+    }
+
+    /// Evaluate the evaluator at `b`: returns `(lnf, gradient 1xk, Hessian kxk, optional Nxk scores)`.
     fn eval_opt(
         &mut self,
         st: &Rc<RefCell<MoptState>>,
         evaluator: &str,
+        etype: &str,
         b: &Mat,
         todo: i32,
         h: &mut dyn Host,
-    ) -> R<(f64, Option<Mat>, Option<Mat>)> {
-        let args = vec![
+    ) -> R<OptEval> {
+        let is_lf = etype.starts_with("lf");
+        let n_args = match etype {
+            "d0" | "lf" | "lf0" => 4,
+            "d1" | "lf1" => 5,
+            _ => 6,
+        };
+        let mut args = vec![
             Value::Opt(st.clone()),
             Value::scalar(todo as f64),
             Value::Real(b.clone()),
             Value::scalar(MISSING),
-            Value::Real(Mat::empty()),
-            Value::Real(Mat::empty()),
         ];
+        if n_args >= 5 {
+            args.push(Value::Real(Mat::empty()));
+        }
+        if n_args >= 6 {
+            args.push(Value::Real(Mat::empty()));
+        }
         let (_, finals) = self.call_named(evaluator, args, h)?;
-        let lnf = match finals.get(3) {
-            Some(Some(Value::Real(m))) if m.d.len() == 1 => m.d[0],
-            _ => MISSING,
+        if is_lf {
+            let lng_val = match finals.get(3) {
+                Some(Some(Value::Real(m))) => m,
+                _ => return Ok((MISSING, None, None, None)),
+            };
+            let lnf = {
+                let s = st.borrow();
+                let w = s.w(lng_val.r);
+                let mut tot = 0.0;
+                for i in 0..lng_val.d.len() {
+                    let wi = if lng_val.c == 1 && i < w.len() { w[i] } else { 1.0 };
+                    if is_miss(lng_val.d[i]) || !lng_val.d[i].is_finite() {
+                        tot = MISSING;
+                        break;
+                    }
+                    tot += wi * lng_val.d[i];
+                }
+                tot
+            };
+            let (g, sc_mat) = if todo >= 1 && n_args >= 5 {
+                match finals.get(4) {
+                    Some(Some(Value::Real(sm))) if !sm.d.is_empty() => {
+                        let s = st.borrow();
+                        let (g, sc) = Self::compute_lf_gradient_and_scores(&s, sm)?;
+                        (Some(g), Some(sc))
+                    }
+                    _ => (None, None),
+                }
+            } else {
+                (None, None)
+            };
+            let hh = if todo == 2 && n_args >= 6 {
+                match finals.get(5) {
+                    Some(Some(Value::Real(m))) if !m.d.is_empty() => Some(m.clone()),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            Ok((lnf, g, hh, sc_mat))
+        } else {
+            let lnf = match finals.get(3) {
+                Some(Some(Value::Real(m))) if m.d.len() == 1 => m.d[0],
+                _ => MISSING,
+            };
+            let g = if todo >= 1 {
+                match finals.get(4) {
+                    Some(Some(Value::Real(m))) if !m.d.is_empty() => Some(m.clone()),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let hh = if todo == 2 {
+                match finals.get(5) {
+                    Some(Some(Value::Real(m))) if !m.d.is_empty() => Some(m.clone()),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            Ok((lnf, g, hh, None))
+        }
+    }
+
+    fn eval_opt_full(
+        &mut self,
+        st: &Rc<RefCell<MoptState>>,
+        evaluator: &str,
+        etype: &str,
+        b: &Mat,
+        h: &mut dyn Host,
+    ) -> R<(f64, Mat, Mat, Option<Mat>)> {
+        let k = b.d.len();
+        let (lnf, g_opt, h_opt, sc_opt) = self.eval_opt(st, evaluator, etype, b, 2, h)?;
+        if is_miss(lnf) || !lnf.is_finite() {
+            return Ok((MISSING, Mat::filled(1, k, MISSING), Mat::filled(k, k, MISSING), None));
+        }
+        let g = match g_opt {
+            Some(g) => g,
+            None => {
+                let mut gd = vec![0.0; k];
+                for j in 0..k {
+                    let eps = 1e-6 * b.d[j].abs().max(1.0);
+                    let mut bp = b.d.clone();
+                    let mut bm = b.d.clone();
+                    bp[j] += eps;
+                    bm[j] -= eps;
+                    let (fp, _, _, _) = self.eval_opt(st, evaluator, etype, &Mat::row(bp), 0, h)?;
+                    let (fm, _, _, _) = self.eval_opt(st, evaluator, etype, &Mat::row(bm), 0, h)?;
+                    gd[j] = (fp - fm) / (2.0 * eps);
+                }
+                Mat::row(gd)
+            }
         };
-        let g = match finals.get(4) {
-            Some(Some(Value::Real(m))) if !m.d.is_empty() => Some(m.clone()),
-            _ => None,
+        let hh = match h_opt {
+            Some(hm) => hm,
+            None => {
+                let mut hd = vec![0.0; k * k];
+                let has_analytic_g = matches!(etype, "d1" | "lf1");
+                if has_analytic_g {
+                    for j in 0..k {
+                        let eps = 1e-6 * b.d[j].abs().max(1.0);
+                        let mut bp = b.d.clone();
+                        let mut bm = b.d.clone();
+                        bp[j] += eps;
+                        bm[j] -= eps;
+                        let (_, gp, _, _) = self.eval_opt(st, evaluator, etype, &Mat::row(bp), 1, h)?;
+                        let (_, gm, _, _) = self.eval_opt(st, evaluator, etype, &Mat::row(bm), 1, h)?;
+                        if let (Some(gp), Some(gm)) = (gp, gm) {
+                            for i in 0..k {
+                                hd[i * k + j] = (gp.d[i] - gm.d[i]) / (2.0 * eps);
+                            }
+                        }
+                    }
+                    // Symmetrize.
+                    for i in 0..k {
+                        for j in (i + 1)..k {
+                            let avg = 0.5 * (hd[i * k + j] + hd[j * k + i]);
+                            hd[i * k + j] = avg;
+                            hd[j * k + i] = avg;
+                        }
+                    }
+                } else {
+                    for i in 0..k {
+                        let hi = 1e-5 * b.d[i].abs().max(1.0);
+                        for j in i..k {
+                            let hj = 1e-5 * b.d[j].abs().max(1.0);
+                            if i == j {
+                                let mut bp = b.d.clone();
+                                let mut bm = b.d.clone();
+                                bp[i] += hi;
+                                bm[i] -= hi;
+                                let (fp, _, _, _) = self.eval_opt(st, evaluator, etype, &Mat::row(bp), 0, h)?;
+                                let (fm, _, _, _) = self.eval_opt(st, evaluator, etype, &Mat::row(bm), 0, h)?;
+                                hd[i * k + i] = (fp - 2.0 * lnf + fm) / (hi * hi);
+                            } else {
+                                let mut bpp = b.d.clone();
+                                let mut bpm = b.d.clone();
+                                let mut bmp = b.d.clone();
+                                let mut bmm = b.d.clone();
+                                bpp[i] += hi; bpp[j] += hj;
+                                bpm[i] += hi; bpm[j] -= hj;
+                                bmp[i] -= hi; bmp[j] += hj;
+                                bmm[i] -= hi; bmm[j] -= hj;
+                                let (fpp, _, _, _) = self.eval_opt(st, evaluator, etype, &Mat::row(bpp), 0, h)?;
+                                let (fpm, _, _, _) = self.eval_opt(st, evaluator, etype, &Mat::row(bpm), 0, h)?;
+                                let (fmp, _, _, _) = self.eval_opt(st, evaluator, etype, &Mat::row(bmp), 0, h)?;
+                                let (fmm, _, _, _) = self.eval_opt(st, evaluator, etype, &Mat::row(bmm), 0, h)?;
+                                let val = (fpp - fpm - fmp + fmm) / (4.0 * hi * hj);
+                                hd[i * k + j] = val;
+                                hd[j * k + i] = val;
+                            }
+                        }
+                    }
+                }
+                Mat { r: k, c: k, d: hd }
+            }
         };
-        let hh = match finals.get(5) {
-            Some(Some(Value::Real(m))) if !m.d.is_empty() => Some(m.clone()),
-            _ => None,
-        };
-        Ok((lnf, g, hh))
+        Ok((lnf, g, hh, sc_opt))
+    }
+
+    pub fn moptimize_run_handle(&mut self, st: &Rc<RefCell<MoptState>>, h: &mut dyn Host) -> R<()> {
+        self.moptimize_run(st, h)
     }
 
     fn moptimize_run(&mut self, st: &Rc<RefCell<MoptState>>, h: &mut dyn Host) -> R<()> {
-        let (evaluator, k, maxiter, mut b) = {
+        let (evaluator, etype, k, maxiter, mut b, fixed, vce_type, cluster_ids, weights) = {
             let s = st.borrow();
             let ev = s
                 .evaluator
                 .clone()
                 .ok_or_else(|| rc_err(3498, "moptimize(): evaluator not set"))?;
-            let k = s.design()?.c;
-            let b0 = s.b0.clone().unwrap_or_else(|| Mat::filled(1, k, 0.0));
-            if b0.d.len() != k {
-                return Err(rc_err(3200, "moptimize(): initial values not conformable"));
+            let k = s.total_params()?;
+            let b0 = s.initial_b()?;
+            let mut fixed = vec![false; k];
+            for &(idx, _) in &s.constraints {
+                if idx < k {
+                    fixed[idx] = true;
+                }
             }
-            (ev, k, s.maxiter.min(1000), Mat::row(b0.d.clone()))
+            let n = s.infer_n_obs();
+            (
+                ev,
+                s.etype.clone(),
+                k,
+                s.maxiter.min(1000),
+                b0,
+                fixed,
+                s.vce_type.clone(),
+                s.cluster_ids.clone(),
+                s.w(n),
+            )
         };
-        let (mut lnf, mut g, mut hess) = self.eval_opt(st, &evaluator, &b, 2, h)?;
-        if is_miss(lnf) {
+        let (mut lnf, mut g, mut hess, mut scores) =
+            self.eval_opt_full(st, &evaluator, &etype, &b, h)?;
+        if is_miss(lnf) || !lnf.is_finite() {
             return Err(rc_err(430, "initial values not feasible"));
         }
         let mut converged = false;
         let mut iters = 0usize;
-        let neg_inv = |hm: &Mat| -> R<Mat> {
-            // inverse of -H via invsym on the negated Hessian
-            let neg = Mat { r: hm.r, c: hm.c, d: hm.d.iter().map(|x| -x).collect() };
-            invsym(&neg)
-        };
-        for it in 0..maxiter.max(1) {
-            let gm = g.clone().ok_or_else(|| rc_err(3498, "moptimize(): evaluator did not return a gradient"))?;
-            let hm = hess.clone().ok_or_else(|| rc_err(3498, "moptimize(): evaluator did not return a Hessian"))?;
-            let vinv = neg_inv(&hm)?;
-            // Newton direction: V g'
-            let mut dir = vec![0.0; k];
-            for i in 0..k {
-                for j in 0..k {
-                    dir[i] += vinv.at(i, j) * gm.d[j];
-                }
-            }
-            let nr: f64 = dir.iter().zip(&gm.d).map(|(d, g)| d * g).sum();
-            if nr.abs() < 1e-12 {
+        for it in 0..maxiter {
+            let dir = ascent_direction(&g.d, &hess, &fixed);
+            let nr: f64 = dir.iter().zip(&g.d).map(|(d, gv)| d * gv).sum();
+            let gnorm: f64 = g
+                .d
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !fixed[*i])
+                .map(|(_, gv)| gv * gv)
+                .sum::<f64>()
+                .sqrt();
+            if (nr.is_finite() && nr.abs() < 1e-12) || gnorm < 1e-11 {
                 converged = true;
                 break;
             }
-            // step halving
+            // Backtracking step halving
             let mut step = 1.0;
             let mut accepted = false;
             for _ in 0..60 {
-                let cand = Mat::row(b.d.iter().zip(&dir).map(|(x, d)| x + step * d).collect());
-                let (l2, _, _) = self.eval_opt(st, &evaluator, &cand, 0, h)?;
-                if !is_miss(l2) && l2 >= lnf - 1e-15 * lnf.abs() {
-                    let (l3, g3, h3) = self.eval_opt(st, &evaluator, &cand, 2, h)?;
-                    b = cand;
-                    lnf = l3;
-                    g = g3;
-                    hess = h3;
-                    accepted = true;
-                    break;
+                let mut cand_v = Vec::with_capacity(k);
+                for j in 0..k {
+                    cand_v.push(if fixed[j] { b.d[j] } else { b.d[j] + step * dir[j] });
+                }
+                let cand = Mat::row(cand_v);
+                let (l2, _, _, _) = self.eval_opt(st, &evaluator, &etype, &cand, 0, h)?;
+                if !is_miss(l2) && l2.is_finite() && l2 >= lnf - 1e-14 * lnf.abs().max(1.0) {
+                    let (l3, g3, h3, sc3) =
+                        self.eval_opt_full(st, &evaluator, &etype, &cand, h)?;
+                    if !is_miss(l3) && l3.is_finite() {
+                        let dnorm = cand
+                            .d
+                            .iter()
+                            .zip(&b.d)
+                            .map(|(a, c)| (a - c).abs() / c.abs().max(1.0))
+                            .fold(0.0f64, f64::max);
+                        let vdiff = (l3 - lnf).abs() / lnf.abs().max(1.0);
+                        b = cand;
+                        lnf = l3;
+                        g = g3;
+                        hess = h3;
+                        scores = sc3;
+                        accepted = true;
+                        iters = it + 1;
+                        if dnorm < 1e-12 && vdiff < 1e-14 && nr.abs() < 1e-12 {
+                            converged = true;
+                        }
+                        break;
+                    }
                 }
                 step *= 0.5;
             }
-            iters = it + 1;
+            if converged {
+                break;
+            }
             if !accepted {
+                // Check if already at a flat optimum
+                if nr.abs() < 1e-6 || gnorm < 1e-5 {
+                    converged = true;
+                }
                 break;
             }
         }
-        let hm = hess.ok_or_else(|| rc_err(3498, "moptimize(): no Hessian"))?;
-        let v = neg_inv(&hm)?;
+        if maxiter == 0 {
+            converged = true;
+        }
+        let mut v = sym_neg_inv_constrained(&hess, &fixed)?;
+        // Apply robust / cluster sandwich VCE when observation-level scores are available
+        if (vce_type == "robust" || vce_type == "cluster") && scores.is_some() {
+            if let Some(sc) = &scores {
+                let n = sc.r;
+                let mut meat = vec![0.0; k * k];
+                if vce_type == "cluster" {
+                    if let Some(cids) = &cluster_ids {
+                        let mut by_c: std::collections::BTreeMap<i64, Vec<f64>> =
+                            std::collections::BTreeMap::new();
+                        for i in 0..n.min(cids.len()) {
+                            let wi = weights.get(i).copied().unwrap_or(1.0);
+                            let entry = by_c.entry(cids[i]).or_insert_with(|| vec![0.0; k]);
+                            for j in 0..k {
+                                entry[j] += wi * sc.at(i, j);
+                            }
+                        }
+                        let nc = by_c.len() as f64;
+                        let mult = if nc > 1.0 { nc / (nc - 1.0) } else { 1.0 };
+                        for sv in by_c.values() {
+                            for a in 0..k {
+                                for c in 0..k {
+                                    meat[a * k + c] += mult * sv[a] * sv[c];
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let mult = if n > 1 { n as f64 / (n - 1) as f64 } else { 1.0 };
+                    for i in 0..n {
+                        let wi = weights.get(i).copied().unwrap_or(1.0);
+                        for a in 0..k {
+                            for c in 0..k {
+                                meat[a * k + c] += mult * wi * wi * sc.at(i, a) * sc.at(i, c);
+                            }
+                        }
+                    }
+                }
+                // V = B * meat * B
+                let mut tmp = vec![0.0; k * k];
+                for i in 0..k {
+                    for j in 0..k {
+                        let mut s = 0.0;
+                        for l in 0..k {
+                            s += v.at(i, l) * meat[l * k + j];
+                        }
+                        tmp[i * k + j] = s;
+                    }
+                }
+                let mut sand = vec![0.0; k * k];
+                for i in 0..k {
+                    for j in 0..k {
+                        let mut s = 0.0;
+                        for l in 0..k {
+                            s += tmp[i * k + l] * v.at(l, j);
+                        }
+                        sand[i * k + j] = s;
+                    }
+                }
+                v = Mat { r: k, c: k, d: sand };
+            }
+        }
         let mut s = st.borrow_mut();
         s.coefs = Some(b);
         s.v = Some(v);
+        s.gradient = Some(g);
+        s.hessian = Some(hess);
+        s.scores = scores;
         s.converged = converged;
         s.value = lnf;
         s.iterations = iters;
+        s.returncode = if converged { 0 } else { 430 };
         Ok(())
     }
 

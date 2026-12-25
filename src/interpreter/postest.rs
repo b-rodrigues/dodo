@@ -963,7 +963,7 @@ impl Interpreter {
 
     /// Return the active `FittedRegression`, or synthesize one from `e(b)` and `e(V)`
     /// posted by an `eclass` command (`ereturn post`).
-    fn active_regression_or_eclass(&self) -> Result<FittedRegression, String> {
+    pub(super) fn active_regression_or_eclass(&self) -> Result<FittedRegression, String> {
         if let Some(reg) = self.last_regression.as_ref() {
             return Ok(reg.clone());
         }
@@ -2081,6 +2081,8 @@ impl Interpreter {
                 mode = Some("u");
             } else if opt.eq_ignore_ascii_case("stdp") {
                 mode = Some("stdp");
+            } else if opt.eq_ignore_ascii_case("stdf") {
+                mode = Some("stdf");
             } else if opt.eq_ignore_ascii_case("score") || opt.eq_ignore_ascii_case("scores") {
                 mode = Some("score");
             } else {
@@ -2322,6 +2324,9 @@ impl Interpreter {
                     let pred = match effective_mode {
                         "residuals" => fitted.predict_residual(dataset, row_idx),
                         "stdp" => fitted.predict_stdp(dataset, row_idx),
+                        "stdf" => fitted
+                            .predict_stdp(dataset, row_idx)
+                            .map(|sp| (fitted.rmse * fitted.rmse + sp * sp).sqrt()),
                         "score" => {
                             let y_raw = dataset.rows[row_idx][fitted.depvar_col].as_number();
                             let xb = fitted.predict_xb(dataset, row_idx);
@@ -2390,13 +2395,22 @@ impl Interpreter {
                     return Err(rc_err(301, "last estimates not found"));
                 }
                 let snap = self.snapshot_eclass();
-                if let Some(reg) = &snap.regression {
+                let reg_opt = snap
+                    .regression
+                    .clone()
+                    .or_else(|| self.active_regression_or_eclass().ok());
+                let sample_mask_opt: Option<&[bool]> = snap
+                    .regression
+                    .as_ref()
+                    .map(|r| r.sample_mask.as_slice())
+                    .or(snap.e_sample.as_deref());
+                if let Some(mask) = sample_mask_opt {
                     // Store _est_<name> byte indicator variable in dataset (matching Stata's estimates store).
                     if let Some(ds) = self.dataset.as_mut() {
                         let est_var = format!("_est_{name}");
                         let cells: Vec<Cell> = (0..ds.row_count())
                             .map(|r| {
-                                let v = if reg.sample_mask.get(r).copied().unwrap_or(false) {
+                                let v = if mask.get(r).copied().unwrap_or(false) {
                                     1.0
                                 } else {
                                     0.0
@@ -2412,7 +2426,9 @@ impl Interpreter {
                             ds.add_variable(est_var, VariableType::Byte, cells)?;
                         }
                     }
-                    self.stored_estimates.insert(name.to_string(), reg.clone());
+                }
+                if let Some(reg) = reg_opt {
+                    self.stored_estimates.insert(name.to_string(), reg);
                 }
                 self.stored_eclass.insert(name.to_string(), snap);
                 Ok(())
@@ -2714,13 +2730,70 @@ impl Interpreter {
                 Ok(())
             }
             "dir" | "query" => {
-                let mut names: Vec<_> = self.stored_estimates.keys().cloned().collect();
+                let mut names: Vec<_> = self
+                    .stored_estimates
+                    .keys()
+                    .chain(self.stored_eclass.keys())
+                    .cloned()
+                    .collect();
                 names.sort();
+                names.dedup();
                 let joined = names.join(" ");
                 self.r_results
                     .insert("names".to_string(), Cell::String(joined.clone()));
                 if !quiet {
                     println!("Stored estimates: {joined}");
+                }
+                Ok(())
+            }
+            "replay" | "rep" | "repl" | "repla" => {
+                let (main, _options) = split_comma(after.trim());
+                let names = split_names(main.trim());
+                let replay_one = |reg: &crate::regression::FittedRegression, label: Option<&str>, level: f64| {
+                    if let Some(lbl) = label {
+                        println!("\nModel {lbl}");
+                    }
+                    let t_df = if reg.df_r > 0 && reg.f_stat.is_some() {
+                        Some(reg.df_r as f64)
+                    } else {
+                        None
+                    };
+                    print_coef_table(reg, &reg.depvar_name, t_df, None, level);
+                };
+                if names.is_empty() {
+                    if let Some(reg) = self.last_regression.as_ref() {
+                        if !quiet {
+                            replay_one(reg, None, self.level);
+                        }
+                    } else if self.e_results.contains_key("cmd") {
+                        // eclass program posted via ereturn post; silent replay if no FittedRegression
+                    } else {
+                        return Err(rc_err(301, "last estimates not found"));
+                    }
+                } else {
+                    for tname in names {
+                        if tname == "." {
+                            if let Some(reg) = self.last_regression.as_ref() {
+                                if !quiet {
+                                    replay_one(reg, None, self.level);
+                                }
+                            } else {
+                                return Err(rc_err(301, "last estimates not found"));
+                            }
+                        } else if let Some(reg) = self.stored_estimates.get(&tname) {
+                            if !quiet {
+                                replay_one(reg, Some(&tname), self.level);
+                            }
+                        } else if let Some(snap) = self.stored_eclass.get(&tname) {
+                            if let Some(reg) = snap.regression.as_ref() {
+                                if !quiet {
+                                    replay_one(reg, Some(&tname), self.level);
+                                }
+                            }
+                        } else {
+                            return Err(rc_err(111, format!("estimation result {tname} not found")));
+                        }
+                    }
                 }
                 Ok(())
             }
@@ -2731,12 +2804,21 @@ impl Interpreter {
     pub(super) fn exec_est_expand(&mut self, rest: &str) -> Result<(), String> {
         let (main, _options) = split_comma(rest);
         let raw = strip_quotes(main.trim());
-        let mut stored_names: Vec<String> = self.stored_estimates.keys().cloned().collect();
+        let mut stored_names: Vec<String> = self
+            .stored_estimates
+            .keys()
+            .chain(self.stored_eclass.keys())
+            .cloned()
+            .collect();
         stored_names.sort();
+        stored_names.dedup();
         let mut expanded = Vec::new();
         for tok in split_names(raw) {
             if tok == "." {
-                if self.last_regression.is_some() {
+                if self.last_regression.is_some()
+                    || !self.e_results.is_empty()
+                    || !self.e_matrices.is_empty()
+                {
                     expanded.push(".".to_string());
                 } else {
                     return Err("last estimates not found".to_string());
@@ -2747,7 +2829,9 @@ impl Interpreter {
                         expanded.push(name.clone());
                     }
                 }
-            } else if self.stored_estimates.contains_key(&tok) {
+            } else if self.stored_estimates.contains_key(&tok)
+                || self.stored_eclass.contains_key(&tok)
+            {
                 expanded.push(tok);
             } else {
                 return Err(format!("estimation result {tok} not found"));

@@ -62,7 +62,8 @@ code, confirm they fail, then implement until they pass:
   - Uses `haven` (**ReadStat**) as an independent `.dta` reader/writer so we
     cross-check Dodo's `.dta` serialization rather than testing Dodo only with
     its own reader.
-  - Use the helpers in [tests/r/testthat/helper-dodo.R](tests/r/testthat/helper-dodo.R):
+  - Use the helpers from the
+    [rhea](https://github.com/b-rodrigues/rhea) R package:
     `run_do_string()`, `run_oracle_case()`, `expect_dta_equal()`, and
     `expect_dta_matches_df()` (checks dimensions, variable names/order, exact
     or explicit-tolerance values, extended missing tags `.a`–`.z`, variable and

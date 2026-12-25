@@ -890,6 +890,7 @@ impl Interpreter {
                         return Err(rc_err(198, "egen cut() requires at least two cutpoints"));
                     }
                     let _ = &mut cuts;
+                    let use_icodes = opts.icodes || opts.group.is_some();
                     for r in 0..row_count {
                         if !mask[r] {
                             continue;
@@ -902,7 +903,7 @@ impl Interpreter {
                         }
                         for (i, win) in cuts.windows(2).enumerate() {
                             if x >= win[0] && x < win[1] {
-                                values[r] = Cell::Number(if opts.icodes {
+                                values[r] = Cell::Number(if use_icodes {
                                     i as f64
                                 } else {
                                     win[0]
@@ -914,7 +915,7 @@ impl Interpreter {
                     if opts.label {
                         let mut lbls = Vec::new();
                         for (i, &c_lo) in cuts.iter().enumerate().take(cuts.len() - 1) {
-                            let code = if opts.icodes {
+                            let code = if use_icodes {
                                 i as i32
                             } else {
                                 c_lo.round() as i32
@@ -922,6 +923,46 @@ impl Interpreter {
                             lbls.push((code, format!("{}-", format_stata_number(c_lo))));
                         }
                         group_labels = Some(lbls);
+                    }
+                }
+                "std" => {
+                    if args.is_empty() {
+                        return Err("egen std() requires an argument".to_string());
+                    }
+                    let target_mean = opts.mean.unwrap_or(0.0);
+                    let target_sd = opts.std.unwrap_or(1.0);
+                    let mut per_group: Vec<Vec<(usize, f64)>> = vec![Vec::new(); grouping.groups.len()];
+                    for (row, &selected) in mask.iter().enumerate() {
+                        if !selected {
+                            continue;
+                        }
+                        let env = self.row_env(dataset, row);
+                        match evaluate(args, &env)? {
+                            Cell::Number(v) => per_group[grouping.group_of_row[row]].push((row, v)),
+                            Cell::Missing | Cell::ExtendedMissing(_) => {}
+                            Cell::String(_) => {
+                                return Err("egen std() requires a numeric expression".to_string())
+                            }
+                        }
+                    }
+                    for group_pairs in &per_group {
+                        if group_pairs.len() < 2 {
+                            continue;
+                        }
+                        let n = group_pairs.len() as f64;
+                        let mean = group_pairs.iter().map(|(_, x)| x).sum::<f64>() / n;
+                        let var = group_pairs
+                            .iter()
+                            .map(|(_, x)| (x - mean).powi(2))
+                            .sum::<f64>()
+                            / (n - 1.0);
+                        let sd = var.sqrt();
+                        if sd == 0.0 || !sd.is_finite() {
+                            continue;
+                        }
+                        for &(row, x) in group_pairs {
+                            values[row] = Cell::Number(((x - mean) / sd) * target_sd + target_mean);
+                        }
                     }
                 }
                 "mean" | "median" | "sd" | "min" | "max" | "sum" | "total" | "count" => {
@@ -2620,10 +2661,28 @@ impl Interpreter {
                 pcts.push(100.0 * (k as f64) / (nq as f64));
             }
         }
-        let (main_no_w, _) = split_weight_clause(main)?;
+        let (main_no_w, weight_clause) = split_weight_clause(main)?;
         let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let varname = var_str.trim();
-        let mut vals: Vec<f64> = {
+        let w_vec: Option<Vec<Option<f64>>> = if let Some((_, w_raw)) = weight_clause {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let w_expr = w_raw.trim();
+            let mut ws = Vec::with_capacity(ds.row_count());
+            for r in 0..ds.row_count() {
+                let mut env = self.scalar_env();
+                env.dataset = Some(ds);
+                env.row = Some(r);
+                let cell = evaluate(w_expr, &env)?;
+                ws.push(cell.as_number().filter(|&w| w > 0.0));
+            }
+            Some(ws)
+        } else {
+            None
+        };
+        let mut pairs: Vec<(f64, f64)> = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -2634,23 +2693,56 @@ impl Interpreter {
                 .iter()
                 .enumerate()
                 .filter_map(|(r, row)| {
-                    if mask[r] {
-                        row[col].as_number()
-                    } else {
-                        None
+                    if !mask[r] {
+                        return None;
                     }
+                    let x = row[col].as_number()?;
+                    let w = match &w_vec {
+                        Some(ws) => ws[r]?,
+                        None => 1.0,
+                    };
+                    Some((x, w))
                 })
                 .collect()
         };
-        vals.sort_by(|a, b| a.total_cmp(b));
         self.r_results.clear();
-        for (idx, p) in pcts.iter().enumerate() {
-            let v = if vals.is_empty() {
-                Cell::Missing
-            } else {
-                Cell::Number(stata_percentile(&vals, *p))
-            };
-            self.r_results.insert(format!("r{}", idx + 1), v);
+        if w_vec.is_some() {
+            pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let total_w: f64 = pairs.iter().map(|(_, w)| *w).sum();
+            let tol = 1e-12 * total_w;
+            for (idx, p) in pcts.iter().enumerate() {
+                let v = if pairs.is_empty() || total_w <= 0.0 || !total_w.is_finite() {
+                    Cell::Missing
+                } else {
+                    let target = (*p / 100.0) * total_w;
+                    let mut cum = 0.0;
+                    let mut chosen = pairs.last().unwrap().0;
+                    for i in 0..pairs.len() {
+                        cum += pairs[i].1;
+                        if cum + tol >= target {
+                            chosen = if (cum - target).abs() <= tol && i + 1 < pairs.len() {
+                                0.5 * (pairs[i].0 + pairs[i + 1].0)
+                            } else {
+                                pairs[i].0
+                            };
+                            break;
+                        }
+                    }
+                    Cell::Number(chosen)
+                };
+                self.r_results.insert(format!("r{}", idx + 1), v);
+            }
+        } else {
+            let mut vals: Vec<f64> = pairs.into_iter().map(|(x, _)| x).collect();
+            vals.sort_by(|a, b| a.total_cmp(b));
+            for (idx, p) in pcts.iter().enumerate() {
+                let v = if vals.is_empty() {
+                    Cell::Missing
+                } else {
+                    Cell::Number(stata_percentile(&vals, *p))
+                };
+                self.r_results.insert(format!("r{}", idx + 1), v);
+            }
         }
         Ok(())
     }
@@ -3105,9 +3197,24 @@ impl Interpreter {
             .collect::<Vec<_>>()
             .join(" ");
 
+        let width: usize = dataset
+            .variables
+            .iter()
+            .map(|v| match v.storage_type {
+                VariableType::Byte => 1,
+                VariableType::Int => 2,
+                VariableType::Long | VariableType::Float => 4,
+                VariableType::Double => 8,
+                VariableType::FixedString(n) => n as usize,
+                VariableType::LongString => 8,
+            })
+            .sum();
+
         let mut r_map = HashMap::new();
         r_map.insert("N".to_string(), Cell::Number(n as f64));
         r_map.insert("k".to_string(), Cell::Number(k as f64));
+        r_map.insert("width".to_string(), Cell::Number(width as f64));
+        r_map.insert("widthmax".to_string(), Cell::Number(393_216.0));
         r_map.insert(
             "datalabel".to_string(),
             Cell::String(dataset.dataset_label.clone()),
@@ -3706,7 +3813,10 @@ impl Interpreter {
             let col = dataset.column_index(src_name)?;
             let lbl_name = &dataset.variables[col].value_label;
             if lbl_name.is_empty() {
-                return Err(format!("decode: '{src_name}' has no value label attached"));
+                return Err(rc_err(
+                    182,
+                    format!("decode: '{src_name}' has no value label attached"),
+                ));
             }
             let set = dataset
                 .value_labels
@@ -5773,6 +5883,36 @@ impl Interpreter {
                     self.r_results
                         .insert("hasemiss".to_string(), Cell::Number(0.0));
                 }
+                Ok(())
+            }
+            "copy" | "cop" => {
+                let (main, options) = split_comma(rest);
+                let names = split_names(main.trim());
+                if names.len() != 2 {
+                    return Err(rc_err(198, "label copy requires two label names"));
+                }
+                let replace = split_option_tokens(options)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("replace"));
+                let ds = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let src = ds
+                    .value_labels
+                    .iter()
+                    .find(|vl| vl.name() == names[0])
+                    .cloned()
+                    .ok_or_else(|| rc_err(111, format!("value label {} not found", names[0])))?;
+                if ds.value_labels.iter().any(|vl| vl.name() == names[1]) && !replace {
+                    return Err(rc_err(110, format!("value label {} already defined", names[1])));
+                }
+                let entries: Vec<(i32, String)> = src
+                    .entries()
+                    .iter()
+                    .map(|e| (e.value(), e.label().to_string()))
+                    .collect();
+                ds.define_value_label(&names[1], &entries, replace);
                 Ok(())
             }
             other => Err(format!("label subcommand '{other}' is not implemented")),

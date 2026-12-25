@@ -467,6 +467,91 @@ pub fn chi2_sf(x: f64, df: f64) -> f64 {
     }
 }
 
+/// Noncentral chi-squared CDF `F(x; df, np)` via Poisson mixture of central chi2 CDFs.
+pub fn nchi2_cdf(df: f64, np: f64, x: f64) -> f64 {
+    if !df.is_finite() || !np.is_finite() || !x.is_finite() || df <= 0.0 || np < 0.0 {
+        return f64::NAN;
+    }
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if np == 0.0 {
+        return (1.0 - chi2_sf(x, df)).clamp(0.0, 1.0);
+    }
+    let lambda = 0.5 * np;
+    let k0 = lambda.floor() as usize;
+    let log_w0 = (k0 as f64) * lambda.ln() - lambda - ln_gamma((k0 as f64) + 1.0);
+    let w0 = log_w0.exp();
+    let cdf0 = (1.0 - chi2_sf(x, df + 2.0 * (k0 as f64))).clamp(0.0, 1.0);
+    let mut sum = w0 * cdf0;
+
+    // Sum upward from mode k0.
+    let mut w = w0;
+    for j in 1..=1000 {
+        let k = k0 + j;
+        w *= lambda / (k as f64);
+        let term = w * (1.0 - chi2_sf(x, df + 2.0 * (k as f64))).clamp(0.0, 1.0);
+        sum += term;
+        if w < 1e-15 && term <= 1e-15 * sum.max(1e-300) {
+            break;
+        }
+    }
+    // Sum downward from mode k0.
+    let mut w_dn = w0;
+    for k in (1..=k0).rev() {
+        w_dn *= (k as f64) / lambda;
+        let term = w_dn * (1.0 - chi2_sf(x, df + 2.0 * ((k - 1) as f64))).clamp(0.0, 1.0);
+        sum += term;
+        if w_dn < 1e-15 && term <= 1e-15 * sum.max(1e-300) {
+            break;
+        }
+    }
+    sum.clamp(0.0, 1.0)
+}
+
+/// Noncentral chi-squared upper tail `1 - F(x; df, np)`.
+pub fn nchi2_sf(df: f64, np: f64, x: f64) -> f64 {
+    if !df.is_finite() || !np.is_finite() || !x.is_finite() || df <= 0.0 || np < 0.0 {
+        return f64::NAN;
+    }
+    if x <= 0.0 {
+        return 1.0;
+    }
+    (1.0 - nchi2_cdf(df, np, x)).clamp(0.0, 1.0)
+}
+
+/// Inverse noncentral chi-squared CDF: finds `x` with `nchi2_cdf(df, np, x) == p`.
+pub fn invnchi2(df: f64, np: f64, p: f64) -> f64 {
+    if !df.is_finite() || !np.is_finite() || !p.is_finite() || df <= 0.0 || np < 0.0 || !(0.0..=1.0).contains(&p) {
+        return f64::NAN;
+    }
+    if p == 0.0 {
+        return 0.0;
+    }
+    if p == 1.0 {
+        return f64::NAN;
+    }
+    let mean = df + np;
+    let sd = (2.0 * (df + 2.0 * np)).sqrt().max(1.0);
+    let mut lo = 0.0_f64;
+    let mut hi = (mean + 10.0 * sd).max(10.0);
+    while nchi2_cdf(df, np, hi) < p && hi < 1e150 {
+        hi *= 2.0;
+    }
+    for _ in 0..100 {
+        let mid = 0.5 * (lo + hi);
+        if nchi2_cdf(df, np, mid) < p {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        if (hi - lo) <= 1e-12 * hi.max(1.0) {
+            break;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
 /// Householder QR least-squares solver for `min ||A b - y||_2` with
 /// left-to-right rank tracking so linearly dependent columns are omitted
 /// cleanly without corrupting subsequent columns.
@@ -868,4 +953,27 @@ pub fn invtukeyprob(k: f64, df: Option<f64>, p: f64) -> Option<f64> {
         }
     }
     Some(0.5 * (lo + hi))
+}
+
+#[cfg(test)]
+mod nchi2_tests {
+    use super::*;
+
+    #[test]
+    fn test_nchi2_and_invnchi2_roundtrip() {
+        for &(df, x) in &[
+            (1.0, 3.841458820694124),
+            (5.0, 11.07049769351635),
+            (19.0, 32.6887822346403),
+        ] {
+            let central = 1.0 - chi2_sf(x, df);
+            let nc = nchi2_cdf(df, 0.0, x);
+            assert!((nc - central).abs() < 1e-12, "df={df}: {nc} vs {central}");
+        }
+        for &p in &[0.025, 0.5, 0.975] {
+            let x = invnchi2(19.0, 13.6887822346403, p);
+            let back = nchi2_cdf(19.0, 13.6887822346403, x);
+            assert!((back - p).abs() < 1e-9, "p={p}: x={x}, back={back}");
+        }
+    }
 }

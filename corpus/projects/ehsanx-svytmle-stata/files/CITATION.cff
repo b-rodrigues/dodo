@@ -1,0 +1,43 @@
+cff-version: 1.2.0
+message: "If you use svytmle for Stata, please cite the paper (the preferred citation below)."
+title: "svytmle for Stata: survey-weighted cross-fitted TMLE with design-based variance"
+abstract: >-
+  Stata command for cross-fitted targeted maximum likelihood estimation (TMLE) and
+  augmented inverse probability weighting (AIPW) of the population average treatment
+  effect of a binary treatment on a binary outcome from complex survey data, with
+  PSU-level cross-fitting within strata and a design-based (Taylor-linearization)
+  variance on the design degrees of freedom. Stata implementation of the R package
+  svytmle, certified against it.
+type: software
+version: 0.2.1
+date-released: 2026-10-16
+authors:
+  - family-names: Karim
+    given-names: M. Ehsan
+    affiliation: "University of British Columbia"
+    orcid: "https://orcid.org/0000-0002-0346-2871"
+repository-code: "https://github.com/ehsanx/svytmle-stata"
+license: GPL-3.0-or-later
+keywords:
+  - Stata
+  - targeted maximum likelihood estimation
+  - augmented inverse probability weighting
+  - causal inference
+  - complex surveys
+  - cross-fitting
+  - design-based variance
+  - NHANES
+preferred-citation:
+  type: article
+  title: "Cross-Fitted Survey-Weighted TMLE with Design-Based Variance for Causal Machine Learning"
+  authors:
+    - family-names: Karim
+      given-names: M. Ehsan
+      affiliation: "University of British Columbia"
+      orcid: "https://orcid.org/0000-0002-0346-2871"
+  year: 2026
+  doi: "10.48550/arXiv.2606.30918"
+  url: "https://arxiv.org/abs/2606.30918"
+  identifiers:
+    - type: other
+      value: "arXiv:2606.30918"

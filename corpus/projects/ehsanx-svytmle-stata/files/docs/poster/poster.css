@@ -1,0 +1,242 @@
+/* svytmle poster: 48 in x 36 in landscape. Print with build.sh (Chrome headless). */
+@page { size: 48in 36in; margin: 0; }
+
+:root {
+  --navy: #002145;          /* UBC navy */
+  --navy-2: #0b3a6e;
+  --blue: #2a78d6;          /* correct design / fold 1 */
+  --aqua: #1baf7a;          /* fold 2 */
+  --orange: #eb6834;        /* misspecified design */
+  --ink: #15171c;
+  --ink-2: #4a4d55;
+  --muted: #8a8d93;
+  --rule: #d9dbe0;
+  --panel: #f3f5f8;
+  --code-bg: #eef1f5;
+  --head-ink: #ffffff;
+  --head-ink-2: #c9d6ea;
+  --gap: 0.75in;
+  --pad-x: 0.9in;
+  --mono: "Consolas", "Fira Mono", "DejaVu Sans Mono", monospace;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  width: 48in;
+  height: 36in;
+  overflow: hidden;
+  background: #ffffff;
+  color: var(--ink);
+  font-family: "Source Sans Pro", "Source Sans 3", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-size: 30pt;
+  line-height: 1.28;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* ------------------------------------------------------------ header */
+.header {
+  height: 6.9in;
+  background: var(--navy);
+  color: var(--head-ink);
+  padding: 0.5in var(--pad-x) 0.5in;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 0.8in;
+  align-items: center;
+}
+.title { margin: 0; line-height: 1; }
+.title .cmd {
+  display: block;
+  font-size: 196pt;
+  font-weight: 900;
+  letter-spacing: -0.012em;
+  line-height: 0.92;
+}
+.title .cmd .colon { color: var(--head-ink-2); }
+.title .sub {
+  display: block;
+  margin-top: 0.12in;
+  font-size: 100pt;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+.byline { margin-top: 0.28in; font-size: 44pt; font-weight: 600; }
+.byline .aff { font-weight: 400; color: var(--head-ink-2); }
+.byline .sep { color: var(--head-ink-2); padding: 0 0.18in; }
+
+.qrbox {
+  background: #ffffff;
+  color: var(--navy);
+  border-radius: 0.25in;
+  padding: 0.3in 0.3in 0.22in;
+  text-align: center;
+  width: 5.3in;
+}
+.qrbox img { width: 4.2in; height: 4.2in; display: block; margin: 0 auto; }
+.qrbox .qrcap { margin-top: 0.12in; font-size: 25pt; font-weight: 700; line-height: 1.15; }
+.qrbox .qrurl { font-size: 18pt; white-space: nowrap; color: var(--ink-2); font-family: var(--mono); }
+
+/* ------------------------------------------------------------ body grid */
+.main {
+  height: calc(36in - 6.9in - 1.05in);
+  padding: 0.55in var(--pad-x) 0.2in;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  column-gap: var(--gap);
+}
+.col { display: flex; flex-direction: column; gap: 0.36in; min-width: 0; }
+
+.sec h2 {
+  margin: 0 0 0.2in;
+  font-size: 50pt;
+  line-height: 1.05;
+  font-weight: 700;
+  color: var(--navy);
+  display: flex;
+  align-items: center;
+  gap: 0.22in;
+  padding-bottom: 0.12in;
+  border-bottom: 5pt solid var(--blue);
+}
+.sec h2 .n {
+  flex: none;
+  width: 0.82in;
+  height: 0.82in;
+  border-radius: 50%;
+  background: var(--navy);
+  color: #ffffff;
+  font-size: 38pt;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.sec p { margin: 0 0 0.16in; }
+.sec p:last-child { margin-bottom: 0; }
+.lead { font-size: 33pt; }
+b, strong { font-weight: 700; }
+.em-orange { color: #c94a17; font-weight: 700; }   /* darker orange step for text contrast */
+
+ul.tight { margin: 0.05in 0 0; padding-left: 0.42in; }
+ul.tight li { margin: 0 0 0.09in; }
+ul.tight li::marker { color: var(--blue); }
+
+code, .mono { font-family: var(--mono); font-size: 0.86em; }
+code { background: var(--code-bg); padding: 0.01in 0.07in; border-radius: 0.06in; }
+
+/* ------------------------------------------------------------ capability table */
+table.cap {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 26pt;
+  margin: 0.14in 0 0.12in;
+}
+table.cap th, table.cap td { padding: 0.08in 0.1in; text-align: center; vertical-align: middle; }
+table.cap th { font-weight: 700; color: var(--ink-2); font-size: 22pt; line-height: 1.12; border-bottom: 2.5pt solid var(--ink-2); }
+table.cap td { border-bottom: 1.2pt solid var(--rule); }
+table.cap td:first-child, table.cap th:first-child { text-align: left; }
+table.cap td:first-child { font-family: var(--mono); font-size: 21pt; line-height: 1.15; }
+table.cap .yes { color: #1a7f37; font-weight: 700; }
+table.cap .no { color: #b42318; font-weight: 700; }
+table.cap .na { color: var(--ink-2); font-style: italic; font-size: 22pt; }
+table.cap tr.ours td { background: #e7f0fb; border-bottom: 2.5pt solid var(--blue); font-weight: 700; }
+table.cap tr.ours td:first-child { font-size: 25pt; }
+.note { font-size: 24pt; color: var(--ink-2); line-height: 1.22; }
+
+/* ------------------------------------------------------------ code / output */
+pre.code, pre.out {
+  margin: 0.08in 0 0.16in;
+  font-family: var(--mono);
+  white-space: pre;
+  border-radius: 0.12in;
+  overflow: hidden;
+}
+pre.code {
+  font-size: 23pt;
+  line-height: 1.3;
+  background: var(--code-bg);
+  border-left: 7pt solid var(--blue);
+  padding: 0.16in 0.24in;
+}
+pre.code .p { color: var(--muted); }
+pre.code .c { color: #6b7280; font-style: italic; }
+pre.out {
+  font-size: 22pt;
+  line-height: 1.2;
+  background: #fbfbf9;
+  border: 1.5pt solid var(--rule);
+  padding: 0.14in 0.2in;
+  color: #1d1f24;
+}
+pre.out .hl { background: #dbe9fa; font-weight: 700; }
+
+dl.opts { margin: 0.06in 0 0; display: grid; grid-template-columns: auto 1fr; column-gap: 0.22in; row-gap: 0.08in; font-size: 27pt; }
+dl.opts dt { font-family: var(--mono); font-size: 23pt; font-weight: 700; color: var(--navy); white-space: nowrap; padding-top: 0.03in; }
+dl.opts dd { margin: 0; }
+
+/* ------------------------------------------------------------ method */
+.diagram { width: 90%; display: block; margin: 0.04in auto 0.08in; }
+ol.steps { list-style: none; margin: 0; padding: 0; counter-reset: s; }
+ol.steps li { counter-increment: s; position: relative; padding-left: 0.62in; margin-bottom: 0.12in; font-size: 28pt; }
+ol.steps li::before {
+  content: counter(s);
+  position: absolute; left: 0; top: 0.04in;
+  width: 0.44in; height: 0.44in; border-radius: 0.08in;
+  background: var(--blue); color: #fff; font-weight: 700; font-size: 23pt;
+  display: flex; align-items: center; justify-content: center;
+}
+.math { font-family: "Cambria Math", "Cambria", "STIX Two Math", serif; font-size: 0.95em; white-space: nowrap; }
+
+/* ------------------------------------------------------------ results */
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.22in; margin: 0.08in 0 0.1in; }
+.tile { background: var(--panel); border-radius: 0.14in; padding: 0.16in 0.2in 0.14in; border-top: 6pt solid var(--blue); }
+.tile .v { font-size: 58pt; font-weight: 700; line-height: 1; color: var(--navy); }
+.tile .v small { font-size: 30pt; font-weight: 600; }
+.tile .l { font-size: 24pt; color: var(--ink-2); line-height: 1.18; margin-top: 0.08in; }
+.tile.alt { border-top-color: var(--navy-2); }
+.tile code { background: none; padding: 0; }
+
+figure { margin: 0; }
+figure img { width: 100%; display: block; }
+figcaption { font-size: 25pt; color: var(--ink-2); line-height: 1.24; margin-top: 0.1in; }
+figcaption b { color: var(--ink); }
+
+.callout {
+  background: #fff4ee;
+  border-left: 8pt solid var(--orange);
+  border-radius: 0.1in;
+  padding: 0.16in 0.24in;
+  font-size: 27pt;
+}
+.callout.blue { background: #eef5fd; border-left-color: var(--blue); }
+
+/* ------------------------------------------------------------ take-home + footer */
+.takehome {
+  background: var(--navy);
+  color: #ffffff;
+  border-radius: 0.18in;
+  padding: 0.26in 0.32in 0.22in;
+}
+.takehome h3 { margin: 0 0 0.1in; font-size: 40pt; line-height: 1.05; }
+.takehome ol { margin: 0; padding-left: 0.5in; font-size: 28pt; }
+.takehome li { margin-bottom: 0.08in; }
+.takehome li::marker { font-weight: 700; color: #9cc3f0; }
+.takehome code { background: rgba(255,255,255,0.14); color: #fff; }
+
+.footer {
+  height: 1.05in;
+  padding: 0.14in var(--pad-x) 0.12in;
+  border-top: 2pt solid var(--rule);
+  font-size: 17pt;
+  line-height: 1.25;
+  color: var(--ink-2);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 0.6in;
+  align-items: center;
+}
+.footer .refs span { white-space: nowrap; }
+.footer .contact { text-align: right; font-size: 22pt; white-space: nowrap; }
+.footer .contact b { color: var(--navy); }

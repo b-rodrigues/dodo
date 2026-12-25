@@ -1955,7 +1955,21 @@ impl Mata {
                     }
                     Ok(Value::Complex(super::value::CMat { r: m.r, c: 1, d }))
                 }
-                _ => Ok(Value::Real(rowwise(real(name, v, 0)?, sum_nm))),
+                _ => {
+                    let miss_flag = if v.len() >= 2 { num(name, v, 1)? != 0.0 } else { false };
+                    let m = real(name, v, 0)?;
+                    if miss_flag {
+                        Ok(Value::Real(rowwise(m, |row| {
+                            if row.iter().all(|&x| is_miss(x)) {
+                                MISSING
+                            } else {
+                                sum_nm(row)
+                            }
+                        })))
+                    } else {
+                        Ok(Value::Real(rowwise(m, sum_nm)))
+                    }
+                }
             },
             "min" => Ok(Value::scalar(min_nm(&real(name, v, 0)?.d))),
             "max" => Ok(Value::scalar(max_nm(&real(name, v, 0)?.d))),
@@ -2087,7 +2101,70 @@ impl Mata {
                 Ok(Value::Real(cross_mats(&xd, xc_flag, w, &zd, zc_flag)?))
             }
             "invsym" => Ok(Value::Real(invsym(real(name, v, 0)?)?)),
-            "luinv" | "cholinv" | "pinv" | "inv" => {
+            "cholinv" => {
+                // Stata [M-5] cholinv(A): returns A^{-1} via Cholesky for symmetric
+                // positive-definite A; returns a matrix of missing values (.) if A is
+                // not positive definite instead of aborting.
+                let m = real(name, v, 0)?;
+                if m.r != m.c {
+                    return Err(rc_err(3205, "cholinv(): square matrix expected"));
+                }
+                let n = m.r;
+                if n == 0 {
+                    return Ok(Value::Real(Mat::empty()));
+                }
+                let mut l = vec![0.0_f64; n * n];
+                let mut pd = true;
+                for i in 0..n {
+                    for j in 0..=i {
+                        let aij = 0.5 * (m.at(i, j) + m.at(j, i));
+                        let mut sum = aij;
+                        for k in 0..j {
+                            sum -= l[i * n + k] * l[j * n + k];
+                        }
+                        if i == j {
+                            if !sum.is_finite() || sum <= 0.0 {
+                                pd = false;
+                                break;
+                            }
+                            l[i * n + j] = sum.sqrt();
+                        } else {
+                            l[i * n + j] = sum / l[j * n + j];
+                        }
+                    }
+                    if !pd {
+                        break;
+                    }
+                }
+                if !pd {
+                    return Ok(Value::Real(Mat::filled(n, n, MISSING)));
+                }
+                // Solve L * L' * X = I column by column.
+                let mut out = vec![0.0_f64; n * n];
+                let mut y = vec![0.0_f64; n];
+                let mut x = vec![0.0_f64; n];
+                for col in 0..n {
+                    for i in 0..n {
+                        let mut sum = if i == col { 1.0 } else { 0.0 };
+                        for k in 0..i {
+                            sum -= l[i * n + k] * y[k];
+                        }
+                        y[i] = sum / l[i * n + i];
+                    }
+                    for i in (0..n).rev() {
+                        let mut sum = y[i];
+                        for k in (i + 1)..n {
+                            sum -= l[k * n + i] * x[k];
+                        }
+                        x[i] = sum / l[i * n + i];
+                    }
+                    for i in 0..n {
+                        out[i * n + col] = x[i];
+                    }
+                }
+                Ok(Value::Real(Mat { r: n, c: n, d: out }))
+            }
+            "luinv" | "pinv" | "inv" => {
                 let m = real(name, v, 0)?;
                 let rows: Vec<Vec<f64>> = (0..m.r).map(|i| m.row_vec(i).to_vec()).collect();
                 let inv = crate::regression::invert_matrix(&rows)
@@ -2744,6 +2821,39 @@ impl Mata {
                     }
                 })?))
             }
+            "nchi2" | "nchi2tail" | "invnchi2" | "invnchi2tail" => {
+                nargs(name, v, 3, 3)?;
+                let df = real(name, v, 0)?;
+                let np = real(name, v, 1)?;
+                let x = real(name, v, 2)?;
+                let is_inv = name.starts_with("inv");
+                let is_tail = name.ends_with("tail");
+                let r = df.r.max(np.r).max(x.r);
+                let c = df.c.max(np.c).max(x.c);
+                let mut out = Mat::filled(r, c, 0.0);
+                for i in 0..r {
+                    for j in 0..c {
+                        let d = df.d[if df.r == 1 { 0 } else { i } * df.c + if df.c == 1 { 0 } else { j }];
+                        let l = np.d[if np.r == 1 { 0 } else { i } * np.c + if np.c == 1 { 0 } else { j }];
+                        let z = x.d[if x.r == 1 { 0 } else { i } * x.c + if x.c == 1 { 0 } else { j }];
+                        let val = if is_miss(d) || is_miss(l) || is_miss(z) || d <= 0.0 || l < 0.0 {
+                            MISSING
+                        } else if is_inv {
+                            let p = if is_tail { 1.0 - z } else { z };
+                            let res = crate::regression::invnchi2(d, l, p);
+                            if res.is_finite() { res } else { MISSING }
+                        } else if is_tail {
+                            let res = crate::regression::nchi2_sf(d, l, z);
+                            if res.is_finite() { res } else { MISSING }
+                        } else {
+                            let res = crate::regression::nchi2_cdf(d, l, z);
+                            if res.is_finite() { res } else { MISSING }
+                        };
+                        out.set(i, j, val);
+                    }
+                }
+                Ok(Value::Real(out))
+            }
             "invchi2" | "invchi2tail" => {
                 nargs(name, v, 2, 2)?;
                 let is_tail = name == "invchi2tail";
@@ -2831,6 +2941,22 @@ impl Mata {
                     d.swap(i, j.min(i));
                 }
                 Ok(Value::Real(Mat::col(d)))
+            }
+            "jumble" => {
+                nargs(name, v, 1, 1)?;
+                let nrows = match &v[0] {
+                    Value::Real(m) => m.r,
+                    Value::Str(m) => m.r,
+                    Value::Complex(m) => m.r,
+                    Value::PMat(m) => m.r,
+                    _ => return Err(rc_err(3250, "jumble(): matrix expected")),
+                };
+                let mut perm: Vec<f64> = (1..=nrows).map(|i| i as f64).collect();
+                for i in (1..nrows).rev() {
+                    let j = (h.uniform() * (i + 1) as f64).floor() as usize;
+                    perm.swap(i, j.min(i));
+                }
+                collate_value(&v[0], &Mat::col(perm))
             }
             "rnormal" => {
                 nargs(name, v, 2, 4)?;
@@ -3012,6 +3138,36 @@ impl Mata {
                     })
                     .collect();
                 Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
+            }
+            "abbrev" => {
+                nargs(name, v, 2, 2)?;
+                let sm = v[0].smat()?;
+                let nm = real(name, v, 1)?;
+                let r = sm.r.max(nm.r);
+                let c = sm.c.max(nm.c);
+                let mut d = Vec::with_capacity(r * c);
+                for i in 0..r {
+                    for j in 0..c {
+                        let s = &sm.d[if sm.r == 1 { 0 } else { i } * sm.c + if sm.c == 1 { 0 } else { j }];
+                        let n_raw = nm.d[if nm.r == 1 { 0 } else { i } * nm.c + if nm.c == 1 { 0 } else { j }];
+                        let n = if is_miss(n_raw) { 12usize } else { n_raw.max(1.0) as usize };
+                        let chars: Vec<char> = s.chars().collect();
+                        let res = if chars.len() <= n {
+                            s.clone()
+                        } else if n <= 5 {
+                            chars[..n].iter().collect()
+                        } else {
+                            let keep_end = 2usize.min(n - 3);
+                            let keep_start = n - 1 - keep_end;
+                            let mut out_s: String = chars[..keep_start].iter().collect();
+                            out_s.push('~');
+                            out_s.extend(&chars[chars.len() - keep_end..]);
+                            out_s
+                        };
+                        d.push(res);
+                    }
+                }
+                Ok(Value::Str(SMat { r, c, d }))
             }
             "strlower" | "strupper" | "strtrim" | "strltrim" | "strrtrim" | "stritrim"
             | "ustrlower" | "ustrupper" | "ustrtrim" | "ustrltrim" | "ustrrtrim" => {
@@ -3638,6 +3794,14 @@ impl Mata {
                     _ => String::new(),
                 };
                 Ok(Value::string(cname))
+            }
+            "structname" => {
+                nargs(name, v, 1, 1)?;
+                let sname = match &v[0] {
+                    Value::Obj(o) if o.borrow().is_struct => o.borrow().class.clone(),
+                    _ => String::new(),
+                };
+                Ok(Value::string(sname))
             }
             "setbreakintr" => Ok(Value::scalar(0.0)),
             "missingof" => {
@@ -4598,6 +4762,45 @@ impl Mata {
                     _ => Err(rc_err(3250, "colshape(): real or string matrix expected")),
                 }
             }
+            "vech" => {
+                nargs(name, v, 1, 1)?;
+                let m = real(name, v, 0)?;
+                if m.r != m.c {
+                    return Err(rc_err(3205, "vech(): square matrix expected"));
+                }
+                let n = m.r;
+                let mut d = Vec::with_capacity(n * (n + 1) / 2);
+                for j in 0..n {
+                    for i in j..n {
+                        d.push(m.at(i, j));
+                    }
+                }
+                let len = d.len();
+                Ok(Value::Real(Mat { r: len, c: 1, d }))
+            }
+            "invvech" => {
+                nargs(name, v, 1, 1)?;
+                let vec = real(name, v, 0)?;
+                if vec.c != 1 && vec.r != 1 {
+                    return Err(rc_err(3201, "invvech(): vector expected"));
+                }
+                let len = vec.d.len();
+                let n = ((-1.0 + (1.0 + 8.0 * len as f64).sqrt()) / 2.0).round() as usize;
+                if n * (n + 1) / 2 != len {
+                    return Err(rc_err(3300, "invvech(): invalid vector length"));
+                }
+                let mut out = Mat::filled(n, n, 0.0);
+                let mut idx = 0;
+                for j in 0..n {
+                    for i in j..n {
+                        let val = vec.d[idx];
+                        out.set(i, j, val);
+                        out.set(j, i, val);
+                        idx += 1;
+                    }
+                }
+                Ok(Value::Real(out))
+            }
             "lowertriangle" | "uppertriangle" => {
                 nargs(name, v, 1, 2)?;
                 let m = real(name, v, 0)?;
@@ -4718,6 +4921,50 @@ impl Mata {
                 }
                 Ok(Value::Real(Mat { r: n, c: b.c, d: x }))
             }
+            "hqrdmultq1t" | "hqrdmultq" => {
+                nargs(name, v, 3, 4)?;
+                let h_mat = real(name, v, 0)?;
+                let tau = real(name, v, 1)?;
+                let y = real(name, v, 2)?;
+                let (transpose, thin) = if name == "hqrdmultq1t" {
+                    (true, true)
+                } else {
+                    let tr = v
+                        .get(3)
+                        .and_then(|val| val.mat().ok())
+                        .and_then(|m| m.d.first().copied())
+                        .unwrap_or(0.0)
+                        != 0.0;
+                    (tr, false)
+                };
+                let out = hqrd_mult_q(h_mat, tau, y, transpose, thin)?;
+                Ok(Value::Real(out))
+            }
+            "hqrdq" | "hqrdq1" => {
+                nargs(name, v, 2, 2)?;
+                let h_mat = real(name, v, 0)?;
+                let tau = real(name, v, 1)?;
+                let m = h_mat.r;
+                let k = m.min(h_mat.c);
+                let cols = if name == "hqrdq1" { k } else { m };
+                let mut eye = Mat::filled(m, cols, 0.0);
+                for i in 0..cols.min(m) {
+                    eye.d[i * cols + i] = 1.0;
+                }
+                let q = hqrd_mult_q(h_mat, tau, &eye, false, false)?;
+                Ok(Value::Real(q))
+            }
+            "solveupper" | "solvelower" => {
+                nargs(name, v, 2, 3)?;
+                let a = real(name, v, 0)?;
+                let b = real(name, v, 1)?;
+                let tol = v
+                    .get(2)
+                    .and_then(|val| val.mat().ok())
+                    .and_then(|m| m.d.first().copied());
+                let (x, _) = solve_triangular(a, b, name == "solveupper", tol)?;
+                Ok(Value::Real(x))
+            }
             "qrsolve" | "svsolve" => {
                 nargs(name, v, 2, 3)?;
                 let a = real(name, v, 0)?;
@@ -4727,6 +4974,79 @@ impl Mata {
                 }
                 if a.r == 0 || a.c == 0 || b.c == 0 {
                     return Ok(Value::Real(Mat::filled(a.c, b.c, 0.0)));
+                }
+                // Fast O(m*n^2) Householder QR least-squares path for tall/square qrsolve()
+                if name == "qrsolve" && a.r >= a.c {
+                    let m = a.r;
+                    let n = a.c;
+                    let nb = b.c;
+                    let mut r_mat = a.d.clone();
+                    let mut qt_b = b.d.clone();
+                    let mut max_diag = 0.0_f64;
+                    let mut diag_ok = true;
+                    for j in 0..n {
+                        let mut norm2 = 0.0_f64;
+                        for i in j..m {
+                            let val = r_mat[i * n + j];
+                            norm2 += val * val;
+                        }
+                        let norm = norm2.sqrt();
+                        if !norm.is_finite() || norm == 0.0 {
+                            diag_ok = false;
+                            break;
+                        }
+                        max_diag = max_diag.max(norm);
+                        let x0 = r_mat[j * n + j];
+                        let alpha = if x0 >= 0.0 { -norm } else { norm };
+                        let v0 = x0 - alpha;
+                        let mut v_norm2 = v0 * v0;
+                        for i in (j + 1)..m {
+                            let val = r_mat[i * n + j];
+                            v_norm2 += val * val;
+                        }
+                        if v_norm2 > 0.0 {
+                            let beta = 2.0 / v_norm2;
+                            // Apply reflector to remaining columns of R
+                            for col in (j + 1)..n {
+                                let mut dot = v0 * r_mat[j * n + col];
+                                for i in (j + 1)..m {
+                                    dot += r_mat[i * n + j] * r_mat[i * n + col];
+                                }
+                                let scale = beta * dot;
+                                r_mat[j * n + col] -= scale * v0;
+                                for i in (j + 1)..m {
+                                    r_mat[i * n + col] -= scale * r_mat[i * n + j];
+                                }
+                            }
+                            // Apply reflector to B
+                            for col in 0..nb {
+                                let mut dot = v0 * qt_b[j * nb + col];
+                                for i in (j + 1)..m {
+                                    dot += r_mat[i * n + j] * qt_b[i * nb + col];
+                                }
+                                let scale = beta * dot;
+                                qt_b[j * nb + col] -= scale * v0;
+                                for i in (j + 1)..m {
+                                    qt_b[i * nb + col] -= scale * r_mat[i * n + j];
+                                }
+                            }
+                        }
+                        r_mat[j * n + j] = alpha;
+                    }
+                    let qr_tol = (m.max(n) as f64) * f64::EPSILON * max_diag * 100.0;
+                    if diag_ok && (0..n).all(|j| r_mat[j * n + j].abs() > qr_tol) {
+                        let mut x = vec![0.0_f64; n * nb];
+                        for col in 0..nb {
+                            for j in (0..n).rev() {
+                                let mut rhs = qt_b[j * nb + col];
+                                for k in (j + 1)..n {
+                                    rhs -= r_mat[j * n + k] * x[k * nb + col];
+                                }
+                                x[j * nb + col] = fix(rhs / r_mat[j * n + j]);
+                            }
+                        }
+                        return Ok(Value::Real(Mat { r: n, c: nb, d: x }));
+                    }
                 }
                 let (u, s, vt) = svd_decomp(a)?;
                 let k = s.d.len();
@@ -5466,4 +5786,206 @@ fn bivariate_normal_cdf(h: f64, k: f64, r: f64) -> f64 {
     } else {
         pos_val
     }
+}
+
+/// LAPACK-style Householder QR decomposition (optional column pivoting).
+/// Returns `(H, tau, R, p)` where `A[, p] = Q * R`, `H` stores the unit-diagonal
+/// Householder reflectors below the diagonal and `R` on/above the diagonal,
+/// `tau` is `1 x min(m, n)`, `R` is `min(m, n) x n`, and `p` is `1 x n` (1-based).
+pub fn hqrd_decomp(a: &Mat, pivoted: bool) -> Result<(Mat, Mat, Mat, Mat), String> {
+    let m = a.r;
+    let n = a.c;
+    let k = m.min(n);
+    let mut h = a.d.clone();
+    let mut tau = vec![0.0_f64; k];
+    let mut perm: Vec<usize> = (1..=n).collect();
+
+    for j in 0..k {
+        if pivoted {
+            let mut piv = j;
+            let mut best_norm2 = -1.0_f64;
+            for col in j..n {
+                let mut s = 0.0_f64;
+                for i in j..m {
+                    let v = h[i * n + col];
+                    s += v * v;
+                }
+                if s > best_norm2 {
+                    best_norm2 = s;
+                    piv = col;
+                }
+            }
+            if piv != j {
+                for i in 0..m {
+                    h.swap(i * n + j, i * n + piv);
+                }
+                perm.swap(j, piv);
+            }
+        }
+
+        let mut norm2 = 0.0_f64;
+        for i in j..m {
+            let v = h[i * n + j];
+            norm2 += v * v;
+        }
+        let norm = norm2.sqrt();
+        if !norm.is_finite() || norm == 0.0 {
+            tau[j] = 0.0;
+            continue;
+        }
+        let x0 = h[j * n + j];
+        let alpha = if x0 >= 0.0 { -norm } else { norm };
+        let v0 = x0 - alpha;
+        if v0 == 0.0 {
+            tau[j] = 0.0;
+            continue;
+        }
+        for i in (j + 1)..m {
+            h[i * n + j] /= v0;
+        }
+        let tau_j = -v0 / alpha;
+        tau[j] = tau_j;
+        h[j * n + j] = alpha;
+
+        for col in (j + 1)..n {
+            let mut dot = h[j * n + col];
+            for i in (j + 1)..m {
+                dot += h[i * n + j] * h[i * n + col];
+            }
+            let scale = tau_j * dot;
+            h[j * n + col] -= scale;
+            for i in (j + 1)..m {
+                h[i * n + col] -= scale * h[i * n + j];
+            }
+        }
+    }
+
+    let mut r_d = vec![0.0_f64; k * n];
+    for i in 0..k {
+        for j in i..n {
+            r_d[i * n + j] = h[i * n + j];
+        }
+    }
+    let p_d: Vec<f64> = perm.into_iter().map(|idx| idx as f64).collect();
+    Ok((
+        Mat { r: m, c: n, d: h },
+        Mat { r: 1, c: k, d: tau },
+        Mat { r: k, c: n, d: r_d },
+        Mat { r: 1, c: n, d: p_d },
+    ))
+}
+
+/// Apply compact Householder `Q` (or `Q'`) from `hqrd_decomp` to `y`.
+/// When `thin` is true and `transpose` is true, returns top `min(m, n)` rows (`Q1' * y`).
+pub fn hqrd_mult_q(
+    h_mat: &Mat,
+    tau: &Mat,
+    y: &Mat,
+    transpose: bool,
+    thin: bool,
+) -> Result<Mat, String> {
+    let m = h_mat.r;
+    let n = h_mat.c;
+    let k = m.min(n).min(tau.d.len());
+    if y.r != m {
+        return Err(rc_err(
+            3200,
+            format!("hqrdmultq(): {}x{} and {}x{} not conformable", m, n, y.r, y.c),
+        ));
+    }
+    let nb = y.c;
+    let mut out = y.d.clone();
+    let apply_step = |j: usize, out: &mut [f64]| {
+        let tau_j = tau.d[j];
+        if tau_j == 0.0 || is_miss(tau_j) {
+            return;
+        }
+        for col in 0..nb {
+            let mut dot = out[j * nb + col];
+            for i in (j + 1)..m {
+                dot += h_mat.d[i * n + j] * out[i * nb + col];
+            }
+            let scale = tau_j * dot;
+            out[j * nb + col] -= scale;
+            for i in (j + 1)..m {
+                out[i * nb + col] -= scale * h_mat.d[i * n + j];
+            }
+        }
+    };
+    if transpose {
+        for j in 0..k {
+            apply_step(j, &mut out);
+        }
+    } else {
+        for j in (0..k).rev() {
+            apply_step(j, &mut out);
+        }
+    }
+    if thin {
+        out.truncate(k * nb);
+        Ok(Mat { r: k, c: nb, d: out })
+    } else {
+        Ok(Mat { r: m, c: nb, d: out })
+    }
+}
+
+/// Solve triangular linear system `A * X = B` (`upper == true` for upper triangular,
+/// `false` for lower triangular). Returns `(X, singular_count)`.
+pub fn solve_triangular(
+    a: &Mat,
+    b: &Mat,
+    upper: bool,
+    tol: Option<f64>,
+) -> Result<(Mat, usize), String> {
+    let r = a.r;
+    let c = a.c;
+    let k = r.min(c);
+    if b.r != r {
+        return Err(rc_err(
+            3200,
+            format!("solve_triangular(): {}x{} and {}x{} not conformable", r, c, b.r, b.c),
+        ));
+    }
+    let nb = b.c;
+    let max_diag = (0..k)
+        .map(|i| a.d[i * c + i].abs())
+        .fold(0.0_f64, f64::max);
+    let eta = match tol {
+        Some(t) if !is_miss(t) && t > 0.0 => t * max_diag.max(1.0),
+        _ => 1e-13 * max_diag.max(1.0),
+    };
+    let mut x = vec![0.0_f64; c * nb];
+    let mut singular = 0usize;
+    if upper {
+        for i in (0..k).rev() {
+            let diag = a.d[i * c + i];
+            if is_miss(diag) || diag.abs() <= eta {
+                singular += 1;
+                continue;
+            }
+            for col in 0..nb {
+                let mut rhs = b.d[i * nb + col];
+                for j in (i + 1)..k {
+                    rhs -= a.d[i * c + j] * x[j * nb + col];
+                }
+                x[i * nb + col] = fix(rhs / diag);
+            }
+        }
+    } else {
+        for i in 0..k {
+            let diag = a.d[i * c + i];
+            if is_miss(diag) || diag.abs() <= eta {
+                singular += 1;
+                continue;
+            }
+            for col in 0..nb {
+                let mut rhs = b.d[i * nb + col];
+                for j in 0..i {
+                    rhs -= a.d[i * c + j] * x[j * nb + col];
+                }
+                x[i * nb + col] = fix(rhs / diag);
+            }
+        }
+    }
+    Ok((Mat { r: c, c: nb, d: x }, singular))
 }

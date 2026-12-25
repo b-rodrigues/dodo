@@ -1,0 +1,3 @@
+v 3
+d Stacked Difference-in-Differences (Wing, Hollingsworth & Freedman)
+p stacked Stacked Difference-in-Differences Estimation

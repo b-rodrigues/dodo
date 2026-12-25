@@ -495,6 +495,39 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
                 .collect();
             Ok(Value::Str(SMat { r: m.r, c: m.c, d }))
         }
+        "st_tsrevar" | "_st_tsrevar" => {
+            if v.is_empty() {
+                return Err(rc_err(3001, format!("{name}(): missing argument")));
+            }
+            let raw_tokens: Vec<String> = match &v[0] {
+                Value::Str(s) => s
+                    .d
+                    .iter()
+                    .flat_map(|x| x.split_whitespace().map(str::to_string).collect::<Vec<_>>())
+                    .collect(),
+                _ => return Err(rc_err(3250, format!("{name}(): string expected"))),
+            };
+            let find_idx = |h: &dyn Host, nm: &str| -> f64 {
+                (0..h.nvars())
+                    .find(|&i| h.var_name(i + 1).as_deref() == Some(nm))
+                    .map(|i| (i + 1) as f64)
+                    .unwrap_or(MISSING)
+            };
+            let mut idxs = Vec::new();
+            for tok in &raw_tokens {
+                if tok.contains('.') {
+                    let tname = h.temp_name();
+                    let cmd = format!("quietly generate double {tname} = {tok}");
+                    h.run_stata(&cmd, m)?;
+                    idxs.push(find_idx(h, &tname));
+                } else {
+                    for vn in h.varlist(tok)? {
+                        idxs.push(find_idx(h, &vn));
+                    }
+                }
+            }
+            Ok(Value::Real(Mat::row(idxs)))
+        }
         "st_varindex" | "_st_varindex" => {
             if let Value::Str(s) = &v[0] {
                 if s.r == 1 && s.c == 1 && s.d[0].trim().is_empty() {

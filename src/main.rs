@@ -14,7 +14,7 @@ mod regression;
 mod rng;
 
 use std::env;
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
@@ -105,6 +105,9 @@ enum Commands {
         /// Restrict all file/directory access strictly to --workdir
         #[arg(long)]
         sandbox: bool,
+        /// Use a banner-free, byte-counted line framing protocol for programmatic clients (e.g. rhea)
+        #[arg(long)]
+        framed: bool,
     },
     /// Manage community packages declared in dodo-config.toml
     Pkg {
@@ -329,6 +332,7 @@ fn main() -> Result<(), String> {
             stata_version,
             allow_gui_noop,
             sandbox,
+            framed,
         } => {
             let invocation_dir =
                 env::current_dir().map_err(|err| format!("current directory: {err}"))?;
@@ -356,6 +360,10 @@ fn main() -> Result<(), String> {
                 timeout_secs: None,
                 adopath,
             });
+            if framed {
+                run_framed_repl(&mut interp)?;
+                return Ok(());
+            }
             println!(
                 r#"  ____   ___  ____   ___
  |  _ \ / _ \|  _ \ / _ \
@@ -525,6 +533,175 @@ fn main() -> Result<(), String> {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn escape_frame_field(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Banner-free, prompt-free framed REPL protocol for programmatic clients (e.g. rhea):
+///
+/// Startup emits:
+///   `__DODO_READY__ v<version>`
+///
+/// Requests on stdin:
+///   - `RUN <nbytes> <token>\n<nbytes UTF-8 snippet>`
+///     Executes snippet directly via `exec_snippet` (handles multiline blocks,
+///     unclosed braces, `///`, `exit`, `quit`, and open log files without
+///     injecting a sentinel Stata command).
+///     Emits `__DODO_END__ <token> ok exit=<0|1> rc=0`
+///     or `__DODO_END__ <token> err exit=0 rc=<rc> msg=<escaped>`.
+///   - `SNAPSHOT <token> <path>\n`
+///     Writes the active dataset to `<path>` without modifying `data_changed`,
+///     `S_FN`, stored results, or open logs.
+///     Emits `__DODO_END__ <token> ok has_data=<0|1>`
+///     or `__DODO_END__ <token> err rc=<rc> msg=<escaped>`.
+///   - `QUIT <token>\n`
+///     Emits `__DODO_END__ <token> ok exit=1 rc=0` and exits cleanly.
+fn run_framed_repl(interp: &mut Interpreter) -> Result<(), String> {
+    let stdin = io::stdin();
+    let mut reader = BufReader::new(stdin.lock());
+    let mut stdout = io::stdout();
+
+    writeln!(stdout, "__DODO_READY__ v{}", env!("CARGO_PKG_VERSION"))
+        .map_err(|e| format!("stdout error: {e}"))?;
+    stdout.flush().map_err(|e| format!("stdout flush error: {e}"))?;
+
+    let mut header = String::new();
+    loop {
+        header.clear();
+        let bytes = reader
+            .read_line(&mut header)
+            .map_err(|e| format!("stdin error: {e}"))?;
+        if bytes == 0 {
+            break;
+        }
+        let line = header.trim_end_matches(&['\r', '\n'][..]);
+        if line.is_empty() {
+            continue;
+        }
+        let mut parts = line.splitn(3, ' ');
+        let verb = parts.next().unwrap_or("");
+        match verb {
+            "RUN" => {
+                let Some(nbytes_str) = parts.next() else {
+                    writeln!(stdout, "__DODO_END__ 0 err exit=0 rc=198 msg=malformed RUN header")
+                        .map_err(|e| format!("stdout error: {e}"))?;
+                    stdout.flush().map_err(|e| format!("stdout flush error: {e}"))?;
+                    continue;
+                };
+                let token = parts.next().unwrap_or("0");
+                let Ok(nbytes) = nbytes_str.parse::<usize>() else {
+                    let msg = escape_frame_field(&format!("invalid byte length: {nbytes_str}"));
+                    writeln!(stdout, "__DODO_END__ {token} err exit=0 rc=198 msg={msg}")
+                        .map_err(|e| format!("stdout error: {e}"))?;
+                    stdout.flush().map_err(|e| format!("stdout flush error: {e}"))?;
+                    continue;
+                };
+                let mut payload = vec![0u8; nbytes];
+                if let Err(e) = reader.read_exact(&mut payload) {
+                    let msg = escape_frame_field(&format!("failed to read RUN payload: {e}"));
+                    writeln!(stdout, "__DODO_END__ {token} err exit=0 rc=198 msg={msg}")
+                        .map_err(|err| format!("stdout error: {err}"))?;
+                    stdout.flush().map_err(|err| format!("stdout flush error: {err}"))?;
+                    break;
+                }
+                let snippet = match String::from_utf8(payload) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let msg = escape_frame_field(&format!("invalid UTF-8 payload: {e}"));
+                        writeln!(stdout, "__DODO_END__ {token} err exit=0 rc=198 msg={msg}")
+                            .map_err(|err| format!("stdout error: {err}"))?;
+                        stdout.flush().map_err(|err| format!("stdout flush error: {err}"))?;
+                        continue;
+                    }
+                };
+                let exit_flag = if snippet.trim().eq_ignore_ascii_case("quit") {
+                    Ok(true)
+                } else {
+                    interp.exec_snippet(&snippet)
+                };
+                let _ = stdout.flush();
+                match exit_flag {
+                    Ok(should_exit) => {
+                        writeln!(
+                            stdout,
+                            "__DODO_END__ {token} ok exit={} rc=0",
+                            if should_exit { 1 } else { 0 }
+                        )
+                        .map_err(|e| format!("stdout error: {e}"))?;
+                        stdout.flush().map_err(|e| format!("stdout flush error: {e}"))?;
+                        if should_exit {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        let rc = crate::errors::error_to_rc(&err);
+                        let msg = escape_frame_field(&crate::errors::strip_rc(&err));
+                        writeln!(stdout, "__DODO_END__ {token} err exit=0 rc={rc} msg={msg}")
+                            .map_err(|e| format!("stdout error: {e}"))?;
+                        stdout.flush().map_err(|e| format!("stdout flush error: {e}"))?;
+                    }
+                }
+            }
+            "SNAPSHOT" => {
+                let Some(token) = parts.next() else {
+                    writeln!(stdout, "__DODO_END__ 0 err rc=198 msg=malformed SNAPSHOT header")
+                        .map_err(|e| format!("stdout error: {e}"))?;
+                    stdout.flush().map_err(|e| format!("stdout flush error: {e}"))?;
+                    continue;
+                };
+                let Some(path) = parts.next().filter(|p| !p.is_empty()) else {
+                    writeln!(stdout, "__DODO_END__ {token} err rc=198 msg=SNAPSHOT requires a path")
+                        .map_err(|e| format!("stdout error: {e}"))?;
+                    stdout.flush().map_err(|e| format!("stdout flush error: {e}"))?;
+                    continue;
+                };
+                match interp.snapshot_dta(path) {
+                    Ok(has_data) => {
+                        writeln!(
+                            stdout,
+                            "__DODO_END__ {token} ok has_data={}",
+                            if has_data { 1 } else { 0 }
+                        )
+                        .map_err(|e| format!("stdout error: {e}"))?;
+                    }
+                    Err(err) => {
+                        let rc = crate::errors::error_to_rc(&err);
+                        let msg = escape_frame_field(&crate::errors::strip_rc(&err));
+                        writeln!(stdout, "__DODO_END__ {token} err rc={rc} msg={msg}")
+                            .map_err(|e| format!("stdout error: {e}"))?;
+                    }
+                }
+                stdout.flush().map_err(|e| format!("stdout flush error: {e}"))?;
+            }
+            "QUIT" => {
+                let token = parts.next().unwrap_or("0");
+                writeln!(stdout, "__DODO_END__ {token} ok exit=1 rc=0")
+                    .map_err(|e| format!("stdout error: {e}"))?;
+                stdout.flush().map_err(|e| format!("stdout flush error: {e}"))?;
+                break;
+            }
+            other => {
+                let token = parts.next().unwrap_or("0");
+                let msg = escape_frame_field(&format!("unknown framed REPL command: {other}"));
+                writeln!(stdout, "__DODO_END__ {token} err exit=0 rc=198 msg={msg}")
+                    .map_err(|e| format!("stdout error: {e}"))?;
+                stdout.flush().map_err(|e| format!("stdout flush error: {e}"))?;
             }
         }
     }

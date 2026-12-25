@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>svytmle poster: 2026 Canadian Stata Conference</title>
+<!-- 48 x 36 in landscape. Build: bash build.sh (headless Edge/Chrome -> poster.pdf).
+     Every number below comes from analysis/poster_numbers.csv (poster_analysis.do) or
+     analysis/poster_jackknife.csv (poster_jackknife.do); README.md maps them. -->
+<link rel="stylesheet" href="poster.css">
+</head>
+<body>
+
+<header class="header">
+  <div>
+    <h1 class="title">
+      <span class="cmd">svytmle<span class="colon">:</span></span>
+      <span class="sub">Cross-fitted TMLE and AIPW for complex survey data in Stata</span>
+    </h1>
+    <div class="byline">M. Ehsan Karim<span class="sep">·</span><span class="aff">School of Population and Public Health, University of British Columbia, Vancouver</span></div>
+  </div>
+  <!-- QR target: the public repository (live before the PDF is sent).
+       Regenerate with tools/make_qr.py if the URL changes. -->
+  <div class="qrbox">
+    <img src="assets/qr-repo.svg" alt="QR code for github.com/ehsanx/svytmle-stata">
+    <div class="qrcap">Get svytmle</div>
+    <div class="qrurl">github.com/ehsanx/svytmle-stata</div>
+  </div>
+</header>
+
+<main class="main">
+
+  <!-- ================================================================ column 1 -->
+  <div class="col">
+    <section class="sec">
+      <h2><span class="n">1</span>The gap</h2>
+      <p class="lead">Causal effects from surveys such as NHANES need <b>confounding
+        adjustment</b> and <b>design-based inference</b> (weights, strata, PSUs, design df)
+        <i>together</i>. Official Stata's routes on the NHANES example:</p>
+      <table class="cap">
+        <thead>
+          <tr><th>Approach</th><th>Doubly<br>robust</th><th>Strata<br>&amp; PSUs</th><th>Design<br>df (t)</th><th>Time*</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>svy: logit + margins,<br>vce(unconditional)</td><td class="no">no</td><td class="yes">yes</td><td class="yes">yes</td><td>2.3 s</td></tr>
+          <tr><td>teffects ipwra [pw],<br>vce(cluster psu)</td><td class="yes">yes</td><td class="no">PSUs only</td><td class="no">no (z)</td><td>28 s</td></tr>
+          <tr><td>svy: teffects</td><td colspan="4" class="na">not allowed (linearized): r(322)</td></tr>
+          <tr><td>svy jackknife _b:<br>teffects ipwra</td><td class="yes">yes</td><td class="yes">yes</td><td class="yes">yes</td><td class="no">88 min</td></tr>
+          <tr class="ours"><td>svytmle</td><td class="yes">yes</td><td class="yes">yes</td><td class="yes">yes</td><td>1.4 s</td></tr>
+        </tbody>
+      </table>
+      <p class="note">*One PC, Stata/SE 15.1; the jackknife refits <code>teffects</code> once per
+        PSU (184 times). <code>teffects aipw</code> takes pweights only from StataNow&nbsp;18
+        (r(101) before). <code>telasso</code> and <code>cate</code> cross-fit but take no
+        pweights or <code>svy</code>.</p>
+    </section>
+
+    <section class="sec">
+      <h2><span class="n">2</span>One command, read from <code>svyset</code></h2>
+<pre class="code">svyset SDMVPSU [pweight=WTMEC_POOLED], strata(SDMVSTRA)
+svytmle Y, treatment(A) covariates(age i.sex i.race ///
+    i.educ pir i.cycle i.smk i.married i.pa phq)  ///
+    subpop(inpop) seed(20260607) rr or</pre>
+      <dl class="opts">
+        <dt>estimator()</dt><dd><code>tmle</code> (default; targeted maximum likelihood) or <code>aipw</code> (augmented IPW: the DML score)</dd>
+        <dt>subpop()</dt><dd>domains on the full design; <code>if</code>/<code>in</code> refused</dd>
+        <dt>folds() seed()</dt><dd>whole-PSU folds within strata; also <code>foldvar()</code>, <code>strictfolds</code></dd>
+        <dt>nuisance()</dt><dd><code>unweighted</code> (default; assumes non-informative sampling given the covariates) or <code>survey</code></dd>
+      </dl>
+    </section>
+
+    <section class="sec">
+      <h2><span class="n">3</span>How it works</h2>
+      <figure>
+        <img class="diagram" src="assets/fig_folds.svg" alt="Row-level folds split PSUs; svytmle assigns whole PSUs to folds within strata">
+        <figcaption><b>Cross-fitting by PSU.</b> PSUs are the design's independent units; splitting
+          one would let its correlated rows train the model that predicts for it.</figcaption>
+      </figure>
+      <ol class="steps">
+        <li><b>Folds:</b> whole PSUs to V folds within each stratum; V (default 5) drops to the
+          fewest PSUs in any stratum (NHANES: 2–3, so V&nbsp;=&nbsp;2).</li>
+        <li><b>Nuisances:</b> logistic <span class="math">Q(A,W)</span> and
+          <span class="math">g(W)</span> fit on the other folds, predicted for held-out PSUs.</li>
+        <li><b>Targeting</b> (TMLE): survey-weighted logistic fluctuation on
+          <span class="math">A/g</span> and <span class="math">(1−A)/(1−g)</span>.</li>
+        <li><b>Inference:</b> weighted means; linearization of the influence function over strata
+          and PSUs (with-replacement first stage); t on the design df.</li>
+      </ol>
+    </section>
+  </div>
+
+  <!-- ================================================================ column 2 -->
+  <div class="col">
+    <section class="sec">
+      <h2><span class="n">4</span>NHANES 2007–2018: short sleep and obesity</h2>
+      <p>Adults 20+, six pooled cycles: short sleep (&lt;&nbsp;7&nbsp;h, 33%) vs 7–9&nbsp;h; obesity
+        BMI&nbsp;≥&nbsp;30 (37%). Confounders: age, sex, race/ethnicity, education, income, cycle,
+        smoking, marital status, activity, depression (PHQ-9&nbsp;≥&nbsp;10), singly imputed.
+        <i>A methods illustration on cross-sectional data, not an epidemiologic finding.</i></p>
+<pre class="out">Survey-weighted cross-fitted TMLE               Number of strata  =          90
+Estimand:  ATE (risk difference)                Number of PSUs    =         184
+Outcome:   Y                                    Number of obs     =      57,414
+Treatment: A                                    Population size   = 309,033,079
+Nuisance:  logit, unweighted                    Subpop. no. obs   =      30,983
+Cross-fit: 2 folds of whole PSUs                Subpop. size      = 212,636,714
+           within strata, 4 strata uneven       Design df         =          94
+Subpop.:   inpop
+
+------------------------------------------------------------------------------
+             |             Linearized
+           Y |      Coef.   Std. Err.      t    P>|t|     [95% Conf. Interval]
+-------------+----------------------------------------------------------------
+<span class="hl">         ATE |   .0435657   .0080033     5.44   0.000     .0276749    .0594565</span>
+     POmean1 |   .4044401   .0074681    54.16   0.000     .3896119    .4192682
+     POmean0 |   .3608744   .0060738    59.42   0.000     .3488148     .372934
+------------------------------------------------------------------------------
+
+Relative effects (delta method on the log scale, t with design df):
+  Risk ratio     1.1207   [95% CI    1.0756,    1.1677]
+  Odds ratio     1.2027   [95% CI    1.1247,    1.2861]</pre>
+      <div class="tiles">
+        <div class="tile"><div class="v">+4.4<small> pp</small></div><div class="l">risk difference<br>95% CI 2.8 to 5.9</div></div>
+        <div class="tile"><div class="v">1.12</div><div class="l">risk ratio<br>95% CI 1.08 to 1.17</div></div>
+        <div class="tile alt"><div class="v">0.15–0.78</div><div class="l">out-of-fold propensity<br>range: good overlap</div></div>
+      </div>
+      <p class="note">Same folds, same precision: TMLE 4.36&nbsp;pp (SE&nbsp;0.0080), AIPW
+        4.35&nbsp;pp (SE&nbsp;0.0080). <code>teffects ipwra</code> with pweights and PSU clusters:
+        4.40&nbsp;pp (SE&nbsp;0.0089), on z and without strata.</p>
+    </section>
+
+    <section class="sec">
+      <h2><span class="n">5</span>The design changes the uncertainty</h2>
+      <figure>
+        <img src="figures/fig_design_se.svg" alt="Standard error of the same estimate under four design declarations">
+        <figcaption><b>Variance only:</b> one estimate (4.36&nbsp;pp) and its influence function
+          (from <code>generate()</code>), summarised by <code>svy: mean</code> under four
+          <code>svyset</code> declarations; the full design reproduces svytmle's SE exactly.
+          Here, dropping strata or PSUs moved the SE modestly (+9%, +4%). NHANES reuses PSU codes
+          1–3 across strata, so <code>svyset</code> without <code>strata()</code> leaves 3
+          “clusters” and the SE falls <span class="em-orange">43%</span>. <code>svy</code> then
+          uses t with 2&nbsp;df, but a z interval on that SE, as from
+          <code>vce(cluster SDMVPSU)</code>, is 44% too narrow: falsely precise.</figcaption>
+      </figure>
+      <div class="callout blue"><b>Few PSUs, few df.</b> The 2017–2018 cycle alone has 4,556 adults
+        but 30 PSUs in 15 strata: df&nbsp;=&nbsp;15, so its 95% CI is 8.7% wider than z.</div>
+    </section>
+  </div>
+
+  <!-- ================================================================ column 3 -->
+  <div class="col">
+    <section class="sec">
+      <h2><span class="n">6</span>Certified against the R package</h2>
+      <figure>
+        <img src="figures/fig_cert.svg" alt="Absolute Stata minus R differences for 627 numeric comparisons across 19 cases">
+        <figcaption><b>All 909 checks pass.</b> 855 compare Stata with R <i>svytmle</i> 0.1.2 on
+          R's own folds in 19 cases: the 4 NHANES analyses (E1 also with survey-weighted
+          nuisances) and 14 simulated stress designs; 54 test Stata-side invariants, postestimation
+          and error paths. Over 627 numeric comparisons the median |Stata − R| is
+          7×10<sup>−16</sup> and 90% are ≤&nbsp;10<sup>−12</sup>; the largest, 2.5×10<sup>−9</sup>,
+          is one row's influence function in the mean/SD&nbsp;≈&nbsp;10<sup>6</sup> case. This
+          checks the code; the estimator's properties are studied by simulation in Karim (2026).</figcaption>
+      </figure>
+    </section>
+
+    <section class="sec">
+      <h2><span class="n">7</span>Practical notes</h2>
+      <ul class="tight">
+        <li><b>Folds are random:</b> report <code>seed()</code>. Over 20 seeds the ATE varied
+          with SD 0.0007 (0.09&nbsp;SE); no repeated cross-fitting yet.</li>
+        <li><b>Fold balance</b> is reported (<code>e(fold_exact)</code>, <code>e(n_uneven)</code>);
+          <code>strictfolds</code> enforces it.</li>
+        <li><b>Postestimation:</b> <code>lincom</code>, <code>test</code>, <code>nlcom</code> (with
+          <code>df()</code>), <code>mi estimate:</code>; <code>generate()</code> saves g, Q and
+          the influence function.</li>
+        <li><b>Limits:</b> logistic nuisance models only; binary treatment and outcome; no
+          replicate weights yet.</li>
+      </ul>
+    </section>
+
+    <section class="sec">
+      <h2><span class="n">8</span>Try it</h2>
+<pre class="code">net from https://raw.githubusercontent.com/ehsanx/svytmle-stata/main/
+net install svytmle
+webuse nhanes2
+svytmle highbp, treatment(rural) covariates(age i.female i.race bmi) seed(1)</pre>
+    </section>
+
+    <div class="takehome">
+      <h3>Take-home</h3>
+      <ol>
+        <li>Doubly robust ATEs from <code>svyset</code> data in one command, in seconds: TMLE or
+          AIPW, with risk difference, risk ratio and odds ratio.</li>
+        <li>Strata, PSUs and design df change the uncertainty; svytmle derives them from
+          <code>svyset</code>, as <code>svy</code> does, so declare the design correctly.</li>
+        <li>Pure Stata + Mata (Stata 15+); matches its R companion in all 19 certification
+          cases.</li>
+      </ol>
+    </div>
+  </div>
+</main>
+
+<footer class="footer">
+  <div class="refs">
+    <b>References.</b>
+    <span>Karim ME (2026). Cross-fitted survey-weighted TMLE with design-based variance for causal machine learning. arXiv:2606.30918.</span>
+    <span>van der Laan MJ, Rose S (2011). <i>Targeted Learning</i>. Springer.</span>
+    <span>Chernozhukov V et al. (2018). Double/debiased machine learning. <i>Econometrics J</i> 21:C1–C68.</span>
+    <span>Binder DA (1983). <i>Int Stat Rev</i> 51:279–292.</span>
+    <span>Data: NHANES 2007–2018, CDC/NCHS.</span>
+    <span>R package: github.com/ehsanx/svytmle (v0.1.2, commit 5534234).</span>
+  </div>
+  <div class="contact"><b>ehsan.karim@ubc.ca</b></div>
+</footer>
+
+<script>
+/* Build guard: build.sh fails unless this sets data-fit="ok" (no column runs into the
+   footer, no code or output line is cut off, no unfilled placeholder). */
+addEventListener('load', () => {
+  const limit = document.querySelector('.footer').getBoundingClientRect().top;
+  const bad = [];
+  document.querySelectorAll('.col').forEach((c, i) => {
+    const last = c.lastElementChild;
+    if (last && last.getBoundingClientRect().bottom > limit - 4) bad.push('column ' + (i + 1));
+  });
+  document.querySelectorAll('pre').forEach((p, i) => {
+    if (p.scrollWidth > p.clientWidth + 1) bad.push('pre ' + (i + 1));
+  });
+  if (/JKTIME|C10PSU|C10STRATA/.test(document.body.innerText)) bad.push('placeholder');
+  document.documentElement.setAttribute('data-fit', bad.length ? bad.join(', ') : 'ok');
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,709 @@
+[project]
+id = "binsreg-nppackages"
+source = "github"
+repository = "https://github.com/nppackages/binsreg"
+commit = "44fb0441d283e24863017ae7e2b5a1cd0dd5ed7b"
+license = "GPL-3.0"
+
+[summary]
+file_count = 103
+total_bytes = 2521755
+do_files = 4
+dta_files = 1
+smcl_files = 0
+markup_do_files = 1
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 465
+sha256 = "a557117d7a44212759c934c54a09eeb1557d632c303578b7580b183384d1858d"
+kind = "file"
+
+[[files]]
+path = ".github/ISSUE_TEMPLATE/bug_report.yml"
+size = 935
+sha256 = "f9e7037e61157ea19d0f6fe264547ad95de72cd52587385c88774a13b7a84d2e"
+kind = "file"
+
+[[files]]
+path = ".github/ISSUE_TEMPLATE/config.yml"
+size = 179
+sha256 = "c07d12d0fa7fcedc3aac2d0e22125f02f2149073b43bbc8e17093378d7d1a7b6"
+kind = "file"
+
+[[files]]
+path = ".github/SECURITY.md"
+size = 722
+sha256 = "d8ac96173df5b96db3f5b5f8ec07a2bc32a6bfe52e4b81724c1dad43eddb7e1d"
+kind = "file"
+
+[[files]]
+path = ".github/dependabot.yml"
+size = 284
+sha256 = "1573cfa082ecf5849c6f01dc7e1aa61690cb0e7a1c4ac00fa8d33d31f583960a"
+kind = "file"
+
+[[files]]
+path = ".github/pull_request_template.md"
+size = 145
+sha256 = "89e15f4ede7d9ff23019af1d11a1202ceeb00ca29c217c539d5e9bf403e1d296"
+kind = "file"
+
+[[files]]
+path = ".github/workflows/ci.yml"
+size = 2261
+sha256 = "c0501ef296bd5fbf4e057be1e6af93160335e3cec5afd2fb1d67fc1c02ac529d"
+kind = "file"
+
+[[files]]
+path = ".github/workflows/publish-python.yml"
+size = 941
+sha256 = "7c2557815725732bf2553e842229bc4e85939fa3a5099f2d86820164ce83d071"
+kind = "file"
+
+[[files]]
+path = "CHANGELOG.md"
+size = 11745
+sha256 = "b010752972c47fe69c195973edf05bb64b2d9caf2d96abc9b7508ef4d568e23f"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 367
+sha256 = "364f72369639d6772027c2e6bff5c17fdc4f7a5eaa7b7e35b99a9e4b5d63f5a6"
+kind = "file"
+
+[[files]]
+path = "LICENSE.md"
+size = 459
+sha256 = "4d77c925a918b23fa0220fefeb3ab19723ade4c06798508badfb6054c8a59291"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/LICENSE.md"
+size = 459
+sha256 = "4d77c925a918b23fa0220fefeb3ab19723ade4c06798508badfb6054c8a59291"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/README.md"
+size = 3268
+sha256 = "d0da066f4c7aca6fa327f8ba3503e5588474bcac38b4909b8fc82d907404dd21"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/pyproject.toml"
+size = 108
+sha256 = "a96a5da88ccea66f1365173686f2acbe89d6bb224d4cc81bf9f58d9cc4aeeb19"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/setup.cfg"
+size = 1759
+sha256 = "878910810a287ae7ac294aebda9158f93269b54779a466a808e1ea3b41f1b0a6"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/src/binsreg/__init__.py"
+size = 189
+sha256 = "2feeda60bc5eaf69b16549dc862ea5d8b25dff136d1d231fd134a8a1f6aaa678"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/src/binsreg/binsglm.py"
+size = 82460
+sha256 = "acc44e193749cf21a0bcbb621457c3c1bb806b6ee260dd9616a2da5839b4b0f9"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/src/binsreg/binspwc.py"
+size = 42398
+sha256 = "907ddba1ffd98095adbd238d75ec90701db4d2763d9e0f91b266216dd8be377f"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/src/binsreg/binsqreg.py"
+size = 75381
+sha256 = "c26f1ffab3dde768ce0118848795adad5ba21ffd13460d137e5c6cfb6b2cf445"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/src/binsreg/binsreg.py"
+size = 75106
+sha256 = "b84cd50088f62cff0059950c5ee7a93012c1d16daef22250346503bf493f2c54"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/src/binsreg/binsregselect.py"
+size = 24997
+sha256 = "0045bc03be4a8c1b3852e5fea3f994cfc45a933280bf371a409cbc2d74627ab8"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/src/binsreg/binstest.py"
+size = 47744
+sha256 = "3683e7bbb896ccebc03e78e4f0e28468bd65ec553f67f754b4e110720784c953"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/src/binsreg/funs.py"
+size = 79060
+sha256 = "f980540d51f4097c07ee76505085bcadd799895f89f32c0796052ff892b4f519"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/tests/fixtures/numerical-regression.json"
+size = 6203
+sha256 = "c3d954c610062ce72a54851cb7602333f074c812383db1967c51e34a397ffb8f"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/tests/test_binstest_glm_polynomial.py"
+size = 1517
+sha256 = "8983bfcc41aa13cd6d539b994210b7208b7874e49dec014ac8aea6c75ecbdbf2"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/tests/test_glm_paths.py"
+size = 1969
+sha256 = "3ea549b95a53fd731ff5b2594513de57dcb3f513d63582c0e18b65fccce2de18"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/tests/test_numeric_at.py"
+size = 6431
+sha256 = "d50ff2017d626f56d2e1678b825386c9ba96583ca898ceeaf8e512458c2087c3"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg/tests/test_quantile_alignment.py"
+size = 882
+sha256 = "282fd36239f45b92c601511b9a7cdfb5a15b89f1f5c34cc4ed4d081262d8f743"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg_illustration.py"
+size = 8303
+sha256 = "8e8673f53a20de0a33b79a3ffa768b5c0d17e54435715394fc721d50018a41c9"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg_illustration_plot.py"
+size = 1549
+sha256 = "02943fd07cf484eec857b6538fd57c26cc1ba55a9f6a1119050de77f9655169f"
+kind = "file"
+
+[[files]]
+path = "Python/binsreg_sim.csv"
+size = 38637
+sha256 = "196c360abb823a30aa52c21985e0132ba1c899b0dc92e8e2221dbd4dcd5a8d41"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/.Rbuildignore"
+size = 79
+sha256 = "cbf99758a820ef14222f62db81d55e13f2091d6333649a15d0e0bed60e32a414"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/DESCRIPTION"
+size = 2415
+sha256 = "6b7563e6debd5df459235563969687ca5431f4ab51c293ed44f08d09149c9cf3"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/NAMESPACE"
+size = 1284
+sha256 = "6e208855d54ee2853312bf03360b5eb12d779b4cc2a3f52f259648ac073c4f7d"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/R/binsglm.R"
+size = 82642
+sha256 = "eeead909a5cb1770214a7832cebbd5514a4c4386b97863bac406ae1b7e534d43"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/R/binspwc.R"
+size = 59033
+sha256 = "249350f3216bcc7f124d71b9e4cf01e02a82729626f3543b282c530e22ba4feb"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/R/binsqreg.R"
+size = 77149
+sha256 = "0d786d3a89ec012c83a3b185158696b7ad95383ec29ed1e40befe972ae73fea6"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/R/binsreg-package.R"
+size = 4463
+sha256 = "a52160334de92febb1f9382e4b9c117eddff65bf24f4f9eba0c0a467861d5540"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/R/binsreg.R"
+size = 76501
+sha256 = "87c3f6661cbc8aa19108d3850d95f4422058a8df7bc654d6c168b71c7fd090da"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/R/binsreg_functions.R"
+size = 43489
+sha256 = "81d0b3428f2a4a2a01741003e624db35699d20e1e8020da03932f0310d92b509"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/R/binsregselect.R"
+size = 36996
+sha256 = "f31eeabe86d89f9529e8f2a7df7500d43b07b25e7e2d2fa6fd2834599066b21a"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/R/binstest.R"
+size = 58408
+sha256 = "8a884b6a40d3d4382b8a24a9321a02f1e9ba38680dfa7c972e1833560c9bbf3d"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/binsreg.Rproj"
+size = 386
+sha256 = "88a6cea6897937d69011da84b452aa3eef70a62f3e3b5583cfb8c7e79020b712"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/binsglm.Rd"
+size = 21510
+sha256 = "f3994113a69bce0abc0c68fa6413532835f3601ca76df9eeffe606871dba4dd3"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/binspwc.Rd"
+size = 17460
+sha256 = "c344c0148568e392b2a8f7336c6ee993d260718458d6f4ea5513d6bdc97d0337"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/binsqreg.Rd"
+size = 21472
+sha256 = "7694480375169fe8bbd7cdc8007f51bfa85f170a891e1c24743677cc47cb7940"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/binsreg-package.Rd"
+size = 4201
+sha256 = "866d9587c49a983957f6426f42875cbc6201f63bc6a049dbe5e06c0864650d53"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/binsreg.Rd"
+size = 21026
+sha256 = "4a44793aae6c0ca6be1ca470a21b726ad8f1008c141d730a698b52a0ed354ea4"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/binsregselect.Rd"
+size = 10393
+sha256 = "c1896d30b26cc5211b5be06f4add1276b1f68128287161b021eb6cf1bf06f804"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/binstest.Rd"
+size = 15562
+sha256 = "397c1d9b255c614f78adbc5da9f3eb9fe42c5a8b7b9dc1db6680afd718f886d4"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/print.CCFFbinsglm.Rd"
+size = 324
+sha256 = "7eb1c3135e609e58e8d1fe067205684b28544602faacd5803f41b0a96428a7aa"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/print.CCFFbinspwc.Rd"
+size = 324
+sha256 = "0ac80e4da5cecf430731d13f07828793503365d03e0c68bf2959713a0627c0c3"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/print.CCFFbinsqreg.Rd"
+size = 329
+sha256 = "57f7c9c58d4cf33ddfee8c467e168bf0cd82683aec89f33c7d2433615b6eac9b"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/print.CCFFbinsreg.Rd"
+size = 324
+sha256 = "ea5288318bc15aa312fb9cc07b592eb0d9cf88119dc0703d834b0d920e26e2f8"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/print.CCFFbinsregselect.Rd"
+size = 354
+sha256 = "639a4a6bcd0732e81fdc4ccd24b7d4d872bb84bae9bcb641d58cd75b6f3c0fa5"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/print.CCFFbinstest.Rd"
+size = 329
+sha256 = "5dd1a26876a34fcab28de5489421ad8b3eb64c10440c9d61728896e126239d31"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/summary.CCFFbinsglm.Rd"
+size = 340
+sha256 = "764191974f249499026b382692faf905c0b69304e553e1d9f86614c4ae479954"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/summary.CCFFbinspwc.Rd"
+size = 340
+sha256 = "3f3b0215d2caddb4028dfb74e10ad4fa9b9bb99623897cc408fc38c9f1fb4bcc"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/summary.CCFFbinsqreg.Rd"
+size = 345
+sha256 = "0bc6f52dd8f57d3d4d1b563f0a012231e52055cb83518f50124e83c3f138bb00"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/summary.CCFFbinsreg.Rd"
+size = 340
+sha256 = "44571b9600b4e2113ac7b1408a3765db41059d219feb696e650ed93da8e840f1"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/summary.CCFFbinsregselect.Rd"
+size = 370
+sha256 = "20e4b73c6dfebe6833255d1799cb776feb7c0481926f93df8611b3b604ddc5d4"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/man/summary.CCFFbinstest.Rd"
+size = 345
+sha256 = "df654133620a6c4420e58687a1da88d57d183ae7576216847cab1c17b986eded"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/tests/fixtures/replication-r-smoke.csv"
+size = 2877
+sha256 = "bead947577abffe307f12d6418e63b68b57d176dbc2a0d2bbb79d80d8924b330"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/tests/testthat/test-binstest-glm-polynomial.R"
+size = 1271
+sha256 = "4bc0f952702d33bd9197ca9554106140b0e46a9fe50a66d6278011b998212cd8"
+kind = "file"
+
+[[files]]
+path = "R/binsreg/tests/testthat.R"
+size = 58
+sha256 = "1250bf541c613c3d8874684aefbc93d441cb0741c7c60c88d8e06e8033ef048d"
+kind = "file"
+
+[[files]]
+path = "R/binsreg_illustration.R"
+size = 7867
+sha256 = "e1f1bed4bf538f68a64c0f69f0d4d613b362b568063cec64cc6c43461f9dbc5e"
+kind = "file"
+
+[[files]]
+path = "R/binsreg_illustration_plot.R"
+size = 3622
+sha256 = "3e345ac2d74e8b3e72aede05bcfcb2448a431ae0ddfb06cc3fa9c364e79643fd"
+kind = "file"
+
+[[files]]
+path = "R/binsreg_sim.csv"
+size = 38637
+sha256 = "196c360abb823a30aa52c21985e0132ba1c899b0dc92e8e2221dbd4dcd5a8d41"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 3374
+sha256 = "ff1308dc79d78d3aa26860ab55ec1c683915c202a85b5975b61eca619158008f"
+kind = "file"
+
+[[files]]
+path = "stata/binsglm.ado"
+size = 93013
+sha256 = "c8608d91d8d9f22fb922b8eaf6778b03e6d11c339f1b04e11933245979c5ea14"
+kind = "file"
+
+[[files]]
+path = "stata/binsglm.pdf"
+size = 31293
+sha256 = "cbd6a90ce458d3c6bc99c37511fc14038b5f4c6a5f9d63375f621a7e8bc1cba0"
+kind = "file"
+
+[[files]]
+path = "stata/binsglm.sthlp"
+size = 27929
+sha256 = "11929db2890861a1ab9bab5f2e60f38df3178e4fa51aa44aa4a1d2d3d4154571"
+kind = "file"
+
+[[files]]
+path = "stata/binslogit.ado"
+size = 86717
+sha256 = "3b7564a89eac4429db64c5bffe1050d90e07b2c72736f2791f15a3dcd8f042ed"
+kind = "file"
+
+[[files]]
+path = "stata/binslogit.pdf"
+size = 29588
+sha256 = "5deb874bdda389189274e7e39fd799a136e0d0aa69410c47b04040a083cedb2b"
+kind = "file"
+
+[[files]]
+path = "stata/binslogit.sthlp"
+size = 25954
+sha256 = "b35ae47e2251989c54d186460a68e25675313f989bd9c9a5251042624ec3f1a6"
+kind = "file"
+
+[[files]]
+path = "stata/binsprobit.ado"
+size = 86663
+sha256 = "7d4bf10d64f83093f95014d1affbe3338cf92eff51823470db8a32413fc5a3a6"
+kind = "file"
+
+[[files]]
+path = "stata/binsprobit.pdf"
+size = 29605
+sha256 = "28fe3e3cac7070a436c2309d754c2cdc841dcb81a681b3401c0cd32f6a43c85e"
+kind = "file"
+
+[[files]]
+path = "stata/binsprobit.sthlp"
+size = 25954
+sha256 = "7d10924552368307351eade1215d209527d96a3e2f453a1f5a5e6581a20583fb"
+kind = "file"
+
+[[files]]
+path = "stata/binspwc.ado"
+size = 49501
+sha256 = "f67b871fedadb2b77121752b65aa87229ef0399fa46f58e74169cbb781e1b868"
+kind = "file"
+
+[[files]]
+path = "stata/binspwc.pdf"
+size = 22387
+sha256 = "c9e7ee18f6d678d700cd7f9c285d4a535f2916a810511cd57f4cf60b8c56cef1"
+kind = "file"
+
+[[files]]
+path = "stata/binspwc.sthlp"
+size = 20135
+sha256 = "c8d40fe0deba9ad3ede37cac1f35a11a6fa76d68a3ed2a7308b34521db200dc7"
+kind = "file"
+
+[[files]]
+path = "stata/binsqreg.ado"
+size = 87177
+sha256 = "525bc3e4e003d8bddf65916aba3490086d54bea49233c5a2f82592dcf58e5b3e"
+kind = "file"
+
+[[files]]
+path = "stata/binsqreg.pdf"
+size = 29653
+sha256 = "e80c551eac7cee34a37591c8a62a233cfe39eb3d7f6a01ee9d7b7e300f3ca71e"
+kind = "file"
+
+[[files]]
+path = "stata/binsqreg.sthlp"
+size = 26055
+sha256 = "4c9cdb25ac20c5e269b861d9166a2ba06464e69bac738a33a92b46c88b441d63"
+kind = "file"
+
+[[files]]
+path = "stata/binsreg.ado"
+size = 88182
+sha256 = "21a4a5c9015b32bf84e8bf8603b79a5ec0e93086d4a54af292282cf863498e6a"
+kind = "file"
+
+[[files]]
+path = "stata/binsreg.pdf"
+size = 31027
+sha256 = "cc0600c2902b93d8bbc93557229efacd91240dcc50ec657c61a43a943a89113e"
+kind = "file"
+
+[[files]]
+path = "stata/binsreg.pkg"
+size = 723
+sha256 = "ef5aca9d5005dbc3ed206884042cad5c22bbaf1c89f28130f0666e7ea440a053"
+kind = "file"
+
+[[files]]
+path = "stata/binsreg.sthlp"
+size = 27059
+sha256 = "162c64e94d1615da1d1c69f193d6e0d58f483750cbbc78d1b4bd0b14c45db8c9"
+kind = "file"
+
+[[files]]
+path = "stata/binsreg_functions.do"
+size = 18890
+sha256 = "f4c7cb8e87b08262a990b51a32df290f24fd62e030fa020fba07a792cd1979c4"
+kind = "smcl_template"
+
+[[files]]
+path = "stata/binsreg_illustration.do"
+size = 11029
+sha256 = "fe617e6e870eca93f2523dccae50be9f8bff409362a4e8f9c9659576ba1dd43c"
+kind = "script"
+
+[[files]]
+path = "stata/binsreg_illustration_plot.do"
+size = 2013
+sha256 = "20b390445b1c55aba3eeaa3a6bbce94916d1b7a4173494e260a518af98c63968"
+kind = "script"
+
+[[files]]
+path = "stata/binsreg_irecode.ado"
+size = 2186
+sha256 = "3aefcf3344b5c58cb8bc7347c6a420e24e41d0c7df891f71ddd140029cca7dfd"
+kind = "file"
+
+[[files]]
+path = "stata/binsreg_pctile.ado"
+size = 2074
+sha256 = "89e4c3d78e8aa35c1af88acd0fc8edde734011364acce7af8f9968e38368bef9"
+kind = "file"
+
+[[files]]
+path = "stata/binsreg_simdata.dta"
+size = 28395
+sha256 = "741a2a25d2604e79989f5714348e19745728abea21a9928c73e03cabf28cbf44"
+kind = "dataset"
+
+[[files]]
+path = "stata/binsreg_speedcomparison.do"
+size = 978
+sha256 = "b884e08c2380c8f4148186ffc8a1969f629f0de2c7a84710072945847574748d"
+kind = "script"
+
+[[files]]
+path = "stata/binsregselect.ado"
+size = 52165
+sha256 = "b5a5429ce18d84641496b7166662b57832d44360b90aff95f0f3e965a217c616"
+kind = "file"
+
+[[files]]
+path = "stata/binsregselect.pdf"
+size = 16105
+sha256 = "908a6afaab90909876cc1812eef3663bb194e58daed336226f36e06d60c4a205"
+kind = "file"
+
+[[files]]
+path = "stata/binsregselect.sthlp"
+size = 13963
+sha256 = "3fccd708ac5782e88779f6b0663a6768047052d90245152a0f067dd62d631b1e"
+kind = "file"
+
+[[files]]
+path = "stata/binstest.ado"
+size = 56086
+sha256 = "6092c15b1c0510dbe30432451cd230449788c1949004ca1bfe4028349ed77ebf"
+kind = "file"
+
+[[files]]
+path = "stata/binstest.pdf"
+size = 25124
+sha256 = "e6a935215e79b5a8310b714121b4b7e82f2daec01a9207b955d5a9573cc759b5"
+kind = "file"
+
+[[files]]
+path = "stata/binstest.sthlp"
+size = 22056
+sha256 = "b6cba4af7c3962f98313f3f0ef4bd7e31f94fab2975f9f52a4ba27f144b547d0"
+kind = "file"
+
+[[files]]
+path = "stata/lbinsreg.mlib"
+size = 318712
+sha256 = "45f4754f9a9bb935f2e69f02ea8555e216128cd6331c90e81879c6516fc21199"
+kind = "file"
+
+[[files]]
+path = "stata/stata.toc"
+size = 202
+sha256 = "260c4c41edaa5bea3bc2c8e71b3ea9652ba32e502095764ad477e23875c2d80f"
+kind = "file"
+
+[[datasets]]
+path = "stata/binsreg_simdata.dta"
+sha256 = "741a2a25d2604e79989f5714348e19745728abea21a9928c73e03cabf28cbf44"
+size = 28395
+release = "118"
+observations = 1000
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "w"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "t"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "d"
+type = "float"
+format = "%9.0g"
+
+[[scripts]]
+path = "stata/binsreg_functions.do"
+kind = "smcl_template"
+sha256 = "f4c7cb8e87b08262a990b51a32df290f24fd62e030fa020fba07a792cd1979c4"
+
+[[scripts]]
+path = "stata/binsreg_illustration.do"
+kind = "script"
+sha256 = "fe617e6e870eca93f2523dccae50be9f8bff409362a4e8f9c9659576ba1dd43c"
+inputs = [
+    "binsreg_simdata",
+    "output/parfitval",
+]
+outputs = [
+    "output/binsreg_fig1.pdf",
+    "output/binsreg_fig2a.pdf",
+    "output/binsreg_fig2b.pdf",
+    "output/binsreg_fig2c.pdf",
+    "output/binsreg_fig2d.pdf",
+    "output/binsreg_fig3.pdf",
+    "output/binsreg_fig4.pdf",
+    "output/parfitval",
+]
+
+[[scripts]]
+path = "stata/binsreg_illustration_plot.do"
+kind = "script"
+sha256 = "20b390445b1c55aba3eeaa3a6bbce94916d1b7a4173494e260a518af98c63968"
+inputs = [
+    "binsreg_simdata",
+    "result",
+]
+
+[[scripts]]
+path = "stata/binsreg_speedcomparison.do"
+kind = "script"
+sha256 = "b884e08c2380c8f4148186ffc8a1969f629f0de2c7a84710072945847574748d"
