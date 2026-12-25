@@ -1691,6 +1691,34 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             None => Ok(Cell::Missing),
             Some(z) => Ok(Cell::Number(crate::regression::normal_cdf(z))),
         },
+        "normalden" => {
+            let inv_sqrt_2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
+            match values.len() {
+                1 => match numeric_arg(&values, 0)? {
+                    None => Ok(Cell::Missing),
+                    Some(z) => Ok(Cell::Number(inv_sqrt_2pi * (-0.5 * z * z).exp())),
+                },
+                2 => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                    (Some(x), Some(s)) if s > 0.0 => {
+                        let z = x / s;
+                        Ok(Cell::Number((inv_sqrt_2pi / s) * (-0.5 * z * z).exp()))
+                    }
+                    _ => Ok(Cell::Missing),
+                },
+                3 => match (
+                    numeric_arg(&values, 0)?,
+                    numeric_arg(&values, 1)?,
+                    numeric_arg(&values, 2)?,
+                ) {
+                    (Some(x), Some(m), Some(s)) if s > 0.0 => {
+                        let z = (x - m) / s;
+                        Ok(Cell::Number((inv_sqrt_2pi / s) * (-0.5 * z * z).exp()))
+                    }
+                    _ => Ok(Cell::Missing),
+                },
+                _ => Err("normalden() takes 1, 2, or 3 arguments".to_string()),
+            }
+        }
         "invnormal" | "invnorm" => match numeric_arg(&values, 0)? {
             Some(p) if p > 0.0 && p < 1.0 => {
                 Ok(Cell::Number(crate::regression::normal_inv_cdf(p)))

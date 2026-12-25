@@ -1,0 +1,26 @@
+v 3
+d stacked: Stacked Difference-in-Differences Estimation
+d
+d Stata port of the R stacked package (Wing, Hollingsworth & Freedman).
+d Builds stacked datasets with Q-weights, tabulates kappa trade-offs,
+d fits weighted event-study regressions, and plots results.
+d
+d Distribution-Date: 20260711
+f ado/stacked.ado
+f ado/_stacked_build.ado
+f ado/_stacked_kappa.ado
+f ado/_stacked_reg.ado
+f ado/_stacked_summary.ado
+f ado/_stacked_plot.ado
+f ado/_stacked_levels.ado
+f ado/_stacked_pscore.ado
+f ado/_stacked_use.ado
+f ado/_stacked_duckconnect.ado
+f ado/_stacked_duckutil.ado
+f ado/stacked.sthlp
+f data/medicaid.dta
+f data/smoke.dta
+f data/acs_micro.dta
+f data/signflip.dta
+f data/unparallel.dta
+f data/pscore_stack.dta

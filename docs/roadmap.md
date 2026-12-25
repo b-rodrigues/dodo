@@ -2516,3 +2516,24 @@ with unit test `wave8_stata_and_mata_parity_features` in
   `xtdescribe, i() t()` + `r(sum)`, `_xt`, `_getcovcorr`, `set graphics`, dash-range varlists (`v1-v2`),
   `ereturn post` option abbreviations, Mata fast Householder `qrsolve()`, `jumble()`, `st_tsrevar()`, and
   in-block Mata directive skipping.
+- **Wave 22 (`tests/r/testthat/test-stata-enriched-wave22.R`, 5 open-licensed packages & empirical replications):**
+  `dreddiemahembe-structural-gravity-ppml` (full 11-model Yotov et al. WTO/UNCTAD structural gravity
+  replication `gravity_replication.do` across 99,981 obs with `regress`, `reghdfe`, 7 `ppmlhdfe` HDFE
+  models, `lincom`, `eststo`, and `esttab` CSV exports matching bundled real Stata 16.1
+  `gravity_replication_stata.log` across every model, coefficient, SE, deviance, log-likelihood, and star),
+  `hollina-stacked` (full 14-section Wing–Freedman–Hollingsworth stacked DiD certification suite
+  `test/cert_stacked.do` passing 100% against R `fixest` golden assertions),
+  `aahrens1-ddml` (Double/Debiased Machine Learning `lddml.do` + `ddml init partial` + `crossfit` +
+  `estimate, robust` matching independent R Frisch–Waugh–Lovell HC1 cross-fitting oracle to 10 decimal places),
+  `interflex_stata-xuyiqing` (Hainmueller–Mummolo–Xu multiplicative interaction binning diagnostics on
+  `sample1.dta` and `sample2.dta` matching independent R `lm()` and Wald test p-values), and
+  `peter1098-stata-logit` (`Ejercicio 1 que se hizo en excel.dta` matching bundled real Stata 17
+  `Mis amores.smcl` verbatim).
+  Unlocked via `normalden()`, tab-delimited `if\t` parsing, exact Stata mixed-case option local naming
+  (`minT0`) and `numlist [sort]` expansion in `syntax`, parenthesized/scaled `lincom` expressions
+  (`(a + b + c)/3`), `egen cut(..., group())` `0..g-1` coding, `estimates store`/`dir`/`est_expand` for
+  `ereturn post` `eclass` models, Mata `struct` vs `class` typing (`eltype()`/`structname()`), ado-private
+  Mata class namespaces (`ado_classes` + per-object `ado_ns`, isolating `reghdfe` v6 vs `ppmlhdfe` v5
+  `FixedEffects`), and LAPACK Householder QR + triangular solvers (`_hqrdp`/`hqrdp`/`_hqrd`/`hqrd`/
+  `hqrdmultq1t`/`hqrdmultq`/`hqrdq`/`hqrdq1`/`_solveupper`/`solveupper`/`_solvelower`/`solvelower`,
+  unlocking unmodified `ppmlhdfe`).

@@ -151,6 +151,8 @@ pub type ObjRef = Rc<RefCell<Object>>;
 #[derive(Debug)]
 pub struct Object {
     pub class: String,
+    pub is_struct: bool,
+    pub ado_ns: Option<String>,
     pub fields: HashMap<String, Value>,
 }
 
@@ -278,7 +280,13 @@ impl Value {
             Value::Func(_) | Value::Ptr(_) => "pointer",
             Value::PMat(m) => m.d.first().map(Value::type_name).unwrap_or("pointer"),
             Value::Assoc(_) => "struct",
-            Value::Obj(_) => "class",
+            Value::Obj(o) => {
+                if o.borrow().is_struct {
+                    "struct"
+                } else {
+                    "class"
+                }
+            }
             Value::Opt(_) => "transmorphic",
             Value::Void => "void",
         }

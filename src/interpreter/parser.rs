@@ -65,6 +65,19 @@ fn brace_delta_mata(line: &str) -> i32 {
     depth
 }
 
+pub(super) fn strip_if_prefix(s: &str) -> Option<&str> {
+    let t = s.trim_start();
+    if let Some(rest) = t.strip_prefix("if") {
+        if rest.starts_with('(') {
+            return Some(rest);
+        }
+        if rest.starts_with(|c: char| c.is_ascii_whitespace()) {
+            return Some(rest.trim_start());
+        }
+    }
+    None
+}
+
 pub(super) fn strip_forvalues_prefix(s: &str) -> Option<&str> {
     let (word, rest) = split_word(s.trim_start());
     if matches!(
@@ -343,7 +356,7 @@ pub(super) fn parse_statements(
                     }
                     let saved_idx = *index + 1;
                     let mut inner_stmt_opt = None;
-                    if after_colon.starts_with("if ") || after_colon.starts_with("if(") {
+                    if strip_if_prefix(after_colon).is_some() {
                         *index = saved_idx;
                         inner_stmt_opt = Some(parse_if_block(after_colon, lines, index, depth + 1)?);
                     } else if after_colon.starts_with("foreach ")
@@ -398,7 +411,7 @@ pub(super) fn parse_statements(
                 // Re-parse inner opener + remaining lines
                 let mut inner_stmt_opt = None;
                 let il = &tmp_lines[0];
-                if il.starts_with("if ") || il.starts_with("if(") {
+                if strip_if_prefix(il).is_some() {
                     *index = saved_idx;
                     inner_stmt_opt = Some(parse_if_block(il, lines, index, depth + 1)?);
                 } else if il.starts_with("frame ") {
@@ -458,7 +471,7 @@ pub(super) fn parse_statements(
                         body,
                     });
                     continue;
-                } else if il.starts_with("if ") || il.starts_with("if(") {
+                } else if strip_if_prefix(il).is_some() {
                     *index = saved_idx;
                     inner_stmt_opt = Some(parse_if_block(il, lines, index, depth + 1)?);
                 } else if il.starts_with("foreach ") || strip_forvalues_prefix(il).is_some() {
@@ -508,7 +521,7 @@ pub(super) fn parse_statements(
                 }
             }
         }
-        if (line.starts_with("if ") || line.starts_with("if(")) && line.ends_with('{') {
+        if strip_if_prefix(&line).is_some() && line.ends_with('{') {
             // Handle `if <cond> foreach/forvalues/while ... {` (single-line if guarding a loop block).
             if let Some((cond, cmd)) = split_single_line_if(&line) {
                 let ct = cmd.trim();
@@ -537,14 +550,14 @@ pub(super) fn parse_statements(
             statements.push(statement);
             continue;
         }
-        if line.starts_with("if ") || line.starts_with("if(") {
+        if strip_if_prefix(&line).is_some() {
             if let Some((cond, cmd)) = split_single_line_if(&line) {
                 *index += 1;
                 let else_body = parse_else_chain(lines, index, depth + 1)?;
                 let mut inner = Stmt::Command(cmd);
                 let mut stack = vec![cond];
                 while let Stmt::Command(ref c) = inner {
-                    if (c.starts_with("if ") || c.starts_with("if("))
+                    if strip_if_prefix(c).is_some()
                         && split_single_line_if(c).is_some()
                     {
                         let (c2, cmd2) = split_single_line_if(c).unwrap();
@@ -572,14 +585,14 @@ pub(super) fn parse_statements(
             }
         }
         if let Some(after_else) = line.strip_prefix("else").filter(|r| r.starts_with(char::is_whitespace)).map(str::trim_start) {
-            if (after_else.starts_with("if ") || after_else.starts_with("if(")) && line.ends_with('{') {
+            if strip_if_prefix(after_else).is_some() && line.ends_with('{') {
                 let nested_line = after_else.to_string();
                 *index += 1;
                 let statement = parse_if_block(&nested_line, lines, index, depth + 1)?;
                 statements.push(statement);
                 continue;
             }
-            if after_else.starts_with("if ") || after_else.starts_with("if(") {
+            if strip_if_prefix(after_else).is_some() {
                 if let Some((cond, cmd)) = split_single_line_if(after_else) {
                     *index += 1;
                     let else_body = parse_else_chain(lines, index, depth + 1)?;
@@ -639,7 +652,7 @@ pub(super) fn parse_else_chain(
         .filter(|r| r.starts_with(char::is_whitespace))
         .map(str::trim_start);
     if let Some(after_else) = after_else_opt {
-        if (after_else.starts_with("if ") || after_else.starts_with("if(")) && next.ends_with('{') {
+        if strip_if_prefix(after_else).is_some() && next.ends_with('{') {
             let nested_line = after_else.to_string();
             *index = scan + 1;
             let nested = parse_if_block(&nested_line, lines, index, depth + 1)?;
@@ -722,13 +735,9 @@ pub(super) fn condition_from_if_line(line: &str) -> Result<String, String> {
         return Err(format!("unexpected text after '{{': {line}"));
     }
     let before = line[..open].trim();
-    let condition = if let Some(s) = before.strip_prefix("if ") {
-        s.trim()
-    } else if before.starts_with("if(") {
-        before[2..].trim()
-    } else {
-        return Err(format!("invalid if line: {line}"));
-    };
+    let condition = strip_if_prefix(before)
+        .ok_or_else(|| format!("invalid if line: {line}"))?
+        .trim();
     if condition.is_empty() {
         return Err(format!("empty if condition: {line}"));
     }
@@ -2905,8 +2914,7 @@ pub(super) fn strip_macro_prefix_before_block(line: &str) -> Option<(String, Str
         || cur.starts_with("foreach ")
         || strip_forvalues_prefix(cur).is_some()
         || cur.starts_with("while ")
-        || cur.starts_with("if ")
-        || cur.starts_with("if(")
+        || strip_if_prefix(cur).is_some()
         || cur.starts_with("frame ");
     if is_block {
         Some((prefix_tokens.join(" "), cur.to_string()))
@@ -2917,13 +2925,7 @@ pub(super) fn strip_macro_prefix_before_block(line: &str) -> Option<(String, Str
 
 pub(super) fn split_single_line_if(line: &str) -> Option<(String, String)> {
     let trimmed = line.trim();
-    let rest = if let Some(s) = trimmed.strip_prefix("if ") {
-        s.trim()
-    } else if trimmed.starts_with("if(") {
-        trimmed[2..].trim()
-    } else {
-        return None;
-    };
+    let rest = strip_if_prefix(trimmed)?.trim();
     let bytes = rest.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
@@ -3236,7 +3238,7 @@ pub(super) fn strip_prefix_before_block(line: &str) -> Option<(bool, Option<bool
         }
     }
     if saw_prefix
-        && (rest.starts_with("if ")
+        && (strip_if_prefix(rest).is_some()
             || rest.starts_with("foreach ")
             || strip_forvalues_prefix(rest).is_some()
             || rest.starts_with("while "))
@@ -3363,10 +3365,16 @@ pub(super) fn parse_syntax_option_specs(
                     let wl = w.to_ascii_lowercase();
                     wl == "fv" || wl == "ts"
                 });
+            let is_numlist_sort = kind_lower == "numlist"
+                && rest_trimmed
+                    .split_whitespace()
+                    .any(|w| w.eq_ignore_ascii_case("sort"));
             let eff_kind = if is_str_asis {
                 "string_asis".to_string()
             } else if has_fv_ts {
                 format!("{kind_lower}_fv")
+            } else if is_numlist_sort {
+                "numlist_sort".to_string()
             } else {
                 kind_lower
             };
@@ -3383,23 +3391,25 @@ pub(super) fn parse_syntax_option_specs(
                 .chars()
                 .take_while(|c| c.is_ascii_uppercase())
                 .count();
-            let min_a = if upper_after > 0 {
-                2 + upper_after
+            let (lname, min_a) = if upper_after > 0 {
+                (full_lower[2..].to_string(), 2 + upper_after)
             } else {
-                full_lower.len()
+                (name_raw[2..].to_string(), full_lower.len())
             };
-            (full_lower[2..].to_string(), min_a)
+            (lname, min_a)
         } else {
             let upper_prefix = name_raw
                 .chars()
                 .take_while(|c| c.is_ascii_uppercase())
                 .count();
-            let min_a = if upper_prefix > 0 {
-                upper_prefix
+            let (lname, min_a) = if upper_prefix > 0 {
+                (full_lower.clone(), upper_prefix)
             } else {
-                full_lower.len()
+                // Stata [P] syntax: option names starting with lowercase preserve exact case
+                // in the generated local macro (e.g. `minT0(integer 5)` -> `` `minT0' ``).
+                (name_raw.to_string(), full_lower.len())
             };
-            (full_lower.clone(), min_a)
+            (lname, min_a)
         };
         out.push(SyntaxOptSpec {
             full_lower,
@@ -3442,10 +3452,76 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         .ok_or_else(|| format!("parameter '{target}' not found in active estimation"))
 }
 
+fn split_top_level_mul_div(expr: &str) -> Vec<(char, String)> {
+    let mut parts = Vec::new();
+    let mut op = '*';
+    let mut cur = String::new();
+    let mut bdepth = 0usize;
+    let mut pdepth = 0usize;
+    for ch in expr.chars() {
+        match ch {
+            '[' => {
+                bdepth += 1;
+                cur.push(ch);
+            }
+            ']' => {
+                bdepth = bdepth.saturating_sub(1);
+                cur.push(ch);
+            }
+            '(' => {
+                pdepth += 1;
+                cur.push(ch);
+            }
+            ')' => {
+                pdepth = pdepth.saturating_sub(1);
+                cur.push(ch);
+            }
+            '*' | '/' if bdepth == 0 && pdepth == 0 => {
+                let t = cur.trim();
+                if !t.is_empty() {
+                    parts.push((op, t.to_string()));
+                    cur.clear();
+                    op = ch;
+                }
+            }
+            _ => cur.push(ch),
+        }
+    }
+    let last = cur.trim();
+    if !last.is_empty() {
+        parts.push((op, last.to_string()));
+    }
+    parts
+}
+
+fn strip_outer_parens(s: &str) -> Option<&str> {
+    let t = s.trim();
+    if !(t.starts_with('(') && t.ends_with(')')) {
+        return None;
+    }
+    let mut depth = 0usize;
+    let chars: Vec<char> = t.chars().collect();
+    for (i, &ch) in chars.iter().enumerate() {
+        if ch == '(' {
+            depth += 1;
+        } else if ch == ')' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 && i + 1 < chars.len() {
+                return None;
+            }
+        }
+    }
+    Some(t[1..t.len() - 1].trim())
+}
+
 pub(super) fn parse_linear_combination(
     expr: &str,
     param_names: &[String],
 ) -> Result<(Vec<f64>, f64), String> {
+    let expr = expr.trim();
+    if let Some(inner) = strip_outer_parens(expr) {
+        return parse_linear_combination(inner, param_names);
+    }
     let mut weights = vec![0.0_f64; param_names.len()];
     let mut constant = 0.0_f64;
     // Split top-level '+' and '-' terms.
@@ -3497,19 +3573,48 @@ pub(super) fn parse_linear_combination(
             constant += sgn * num;
             continue;
         }
-        if let Some(star) = term.find('*') {
-            let left = term[..star].trim();
-            let right = term[star + 1..].trim();
-            if let Ok(coef) = left.parse::<f64>() {
-                let idx = find_param_index(param_names, right)?;
-                weights[idx] += sgn * coef;
-                continue;
+        let factors = split_top_level_mul_div(&term);
+        if factors.len() > 1 {
+            let mut scale = sgn;
+            let mut lin_part: Option<(Vec<f64>, f64)> = None;
+            for (op, fac) in factors {
+                if let Ok(num) = fac.parse::<f64>() {
+                    if op == '/' {
+                        if num == 0.0 {
+                            return Err("division by zero in linear combination".to_string());
+                        }
+                        scale /= num;
+                    } else {
+                        scale *= num;
+                    }
+                    continue;
+                }
+                if op == '/' {
+                    return Err(format!("nonlinear division by parameter '{fac}' in linear combination"));
+                }
+                let sub = parse_linear_combination(&fac, param_names)?;
+                if lin_part.is_some() {
+                    return Err(format!("nonlinear product in linear combination: {term}"));
+                }
+                lin_part = Some(sub);
             }
-            if let Ok(coef) = right.parse::<f64>() {
-                let idx = find_param_index(param_names, left)?;
-                weights[idx] += sgn * coef;
-                continue;
+            if let Some((sw, sc)) = lin_part {
+                for (w, s) in weights.iter_mut().zip(sw.iter()) {
+                    *w += scale * *s;
+                }
+                constant += scale * sc;
+            } else {
+                constant += scale;
             }
+            continue;
+        }
+        if let Some(inner) = strip_outer_parens(&term) {
+            let (sw, sc) = parse_linear_combination(inner, param_names)?;
+            for (w, s) in weights.iter_mut().zip(sw.iter()) {
+                *w += sgn * *s;
+            }
+            constant += sgn * sc;
+            continue;
         }
         let idx = find_param_index(param_names, &term)?;
         weights[idx] += sgn;

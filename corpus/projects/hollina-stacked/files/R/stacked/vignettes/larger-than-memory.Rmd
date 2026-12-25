@@ -1,0 +1,308 @@
+---
+title: "Larger-than-Memory Data with duck = TRUE"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Larger-than-Memory Data with duck = TRUE}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>"
+)
+has_duck <- requireNamespace("duckdb", quietly = TRUE) &&
+  requireNamespace("DBI", quietly = TRUE)
+has_duck_fixest <- has_duck && requireNamespace("fixest", quietly = TRUE)
+```
+
+## Overview
+
+The core stacked functions can run against data that never enters R memory.
+Setting `duck = TRUE` pushes the heavy work — building the stacked dataset,
+computing Q-weights, counting observations for the kappa trade-off table, and
+even the weighted event-study regression — into [DuckDB](https://duckdb.org),
+an embedded analytical database that reads parquet/csv files directly and
+spills to disk when data exceeds RAM.
+
+Three functions accept `duck = TRUE` (or a duck input) directly:
+
+| Function | duck behavior |
+|---|---|
+| `kappa_trade_offs(..., duck = TRUE)` | Counts computed in DuckDB; returns the usual small data.table |
+| `build_stack(..., duck = TRUE)` | Stack built inside DuckDB; returns a `stack_duck` handle, not a data.table |
+| `stackreg(stack_duck, ...)` | Detects the handle automatically; exact weighted regression via SQL compression |
+
+`stack_levels()` also accepts a `stack_duck` handle.
+
+The results are **numerically identical** to the in-memory path: the package's
+test suite verifies counts exactly and estimates, standard errors, and full
+variance matrices to about `1e-8` (float-summation order) on all bundled
+datasets.
+
+## Setup
+
+`duck = TRUE` needs two extra packages (both in Suggests):
+
+```{r, eval = FALSE}
+install.packages(c("DBI", "duckdb"))
+```
+
+```{r, eval = has_duck}
+library(stacked)
+library(data.table)
+```
+
+## Three ways to supply data
+
+**1. A file path or glob (the larger-than-memory case).** Point directly at
+parquet or csv files; DuckDB scans them without loading:
+
+```{r, eval = FALSE}
+kt <- kappa_trade_offs("panel/*.parquet", "year", "state", "adopt_year",
+                       duck = TRUE)
+stack <- build_stack("panel/*.parquet", "year", "state", "adopt_year",
+                     kappa_pre = 3, kappa_post = 2, duck = TRUE)
+```
+
+**2. A data.frame.** Handy for testing the duck path against the in-memory
+path on identical input — the data is registered with DuckDB as a view, not
+copied:
+
+```{r, eval = has_duck}
+data(medicaid)
+kt <- kappa_trade_offs(medicaid, "year", "state", "adopt_year",
+                       kappa_pre_range = 1:3, kappa_post_range = 1:3,
+                       duck = TRUE)
+kt
+```
+
+**3. Your own DuckDB connection.** If the data already lives in a DuckDB
+database, wrap the connection and table name with `duck_src()`. The package
+never closes a connection you own:
+
+```{r, eval = FALSE}
+con <- DBI::dbConnect(duckdb::duckdb("my_database.duckdb"))
+src <- duck_src(con, table = "panel")
+stack <- build_stack(src, "year", "state", "adopt_year",
+                     kappa_pre = 3, kappa_post = 2,
+                     duck_table_name = "my_stack")  # persists in your DB
+```
+
+`duck_src()` also takes `duck_options` for package-opened connections, e.g.
+`duck_src("panel/*.parquet", duck_options = list(memory_limit = "8GB",
+threads = 4))`.
+
+## Step 1: choose kappas
+
+`kappa_trade_offs()` works exactly as usual — only the computation moves into
+DuckDB. On a 60 million row panel this takes seconds:
+
+```{r, eval = has_duck}
+kappa_trade_offs(medicaid, "year", "state", "adopt_year",
+                 kappa_pre_range = 2:3, kappa_post_range = 1:2,
+                 duck = TRUE)
+```
+
+## Step 2: build the stack
+
+With `duck = TRUE`, `build_stack()` returns a `stack_duck` handle instead of a
+data.table. The stacked rows stay inside DuckDB:
+
+```{r, eval = has_duck}
+stack <- build_stack(medicaid, "year", "state", "adopt_year",
+                     kappa_pre = 3, kappa_post = 2, duck = TRUE)
+stack
+```
+
+The handle knows its dimensions without materializing anything
+(`stack$n_obs`, `stack$n_treated`, `stack$event_times`), and there are a few
+utilities:
+
+```{r, eval = has_duck}
+head(duck_collect(stack, n = 3))          # peek at a few rows
+```
+
+```{r, eval = FALSE}
+full_dt <- duck_collect(stack)            # materialize everything (careful!)
+duck_write_parquet(stack, "stack.parquet") # export without touching R memory
+duck_disconnect(stack)                     # explicit cleanup (also automatic on GC)
+```
+
+## Step 3: estimate
+
+`stackreg()` recognizes the handle automatically — no new arguments:
+
+```{r, eval = has_duck_fixest}
+model <- stackreg(stack, "uninsured", cluster_var = "state")
+attr(model, "avg_post_att")
+```
+
+Everything downstream works unchanged, because `stackreg()` returns a regular
+fixest object:
+
+```{r, eval = has_duck_fixest, fig.width = 7, fig.height = 5}
+stack_coefs(model)
+if (requireNamespace("ggplot2", quietly = TRUE)) {
+  stack_plot(model, title = "Estimated from the DuckDB-backed stack")
+}
+```
+
+Per-timing-group estimation works at full speed too -- adding `sub_exp` to
+the cell grouping gives per-cohort compression for free:
+
+```{r, eval = has_duck_fixest}
+groups <- stackreg(stack, "uninsured", cluster_var = "state",
+                   by_group = TRUE)
+groups
+```
+
+`stack_levels()` runs as a single grouped query:
+
+```{r, eval = has_duck}
+stack_levels(stack, "uninsured")
+```
+
+```{r, include = FALSE, eval = has_duck}
+duck_disconnect(stack)
+```
+
+## Population weights, including time-varying ones
+
+All panel `weight_type` options work with `duck = TRUE`, exactly as they do
+in memory — the sub-experiment shares become window functions over the
+weighted population sums, so nothing changes in how you call the functions.
+A typical use: units are counties of very different sizes and you want a
+person-weighted ATT, with weights that track each county's population over
+the event window:
+
+```{r, eval = has_duck}
+# medicaid with a synthetic time-varying population, for illustration
+md <- data.table::as.data.table(medicaid)
+md[, pop := 1e5 * (1 + (statefip %% 7) / 10) * (1 + 0.02 * (year - 2008))]
+
+stack_pop <- build_stack(md, "year", "state", "adopt_year",
+                         kappa_pre = 2, kappa_post = 2,
+                         weight_type = "pop_period_specific",
+                         pop_var = "pop",
+                         duck = TRUE)
+stack_pop
+```
+
+```{r, eval = has_duck_fixest}
+model_pop <- stackreg(stack_pop, "uninsured", cluster_var = "state")
+attr(model_pop, "avg_post_att")
+```
+
+```{r, include = FALSE, eval = has_duck}
+duck_disconnect(stack_pop)
+```
+
+Two population variants differ in how they handle change over time:
+`pop_period_specific` weights each row by its own period's population (the
+implicit population composition can shift across event time), while
+`pop_total_periods` weights each unit by its total person-periods over the
+event window, frozen within a sub-experiment. `pop_constant` requires the
+population to be constant within unit and errors otherwise, and
+`population_between` uses population only to weight *across* sub-experiments.
+Survey weights (`weight_var`) can be combined with any of them. The duck
+results are verified against the in-memory path for every weight type in the
+package test suite.
+
+## How the regression stays exact
+
+With `covariates = NULL` the event-study regression is *saturated* in
+`(treat, event_time)`: every observation in a given cell shares the same
+design row. DuckDB therefore compresses the stack to one row per
+`[cluster x] treat x event_time` cell, carrying the weighted sums
+`sum(w)`, `sum(w*y)`, `sum(w*y^2)`, and the row count. Weighted least squares
+on those cells reproduces the full-data point estimates exactly, the clustered
+"meat" matrix is algebraically identical on cells and rows, and the
+small-sample corrections are re-applied with the true row count. Even for
+millions of rows, the regression itself takes well under a second because the
+cell table has at most `n_clusters x 2 x n_event_times` rows.
+
+This is not a computational coincidence -- it is a corollary of the paper's
+econometrics. Compression-based regression collapses data to the distinct
+combinations of the model's regressors, so its value evaporates for
+specifications that need high-dimensional fixed effects (unit fixed effects
+in a panel put the cell count near the row count). Stacked DID never faces
+that problem: once the regression is Q-weighted, fixed effects are redundant
+(Wing, Freedman, and Hollingsworth 2024, Proposition 2), so the saturated
+specification involves only treatment status and event time and compresses
+essentially without limit. This also neutralizes a common practical worry
+about stacking -- that duplicating clean controls across sub-experiments
+blows up the dataset. The stack on disk can be many times the original data,
+but its *compressed* size does not grow with the duplication at all, so the
+speed and memory cost of building a large stack is essentially zero.
+
+This is also why `covariates` are not supported with `duck = TRUE`: a
+continuous covariate breaks the saturation. If you need covariates, either
+materialize with `duck_collect()` (if it fits) or wait for a future version.
+
+## What is supported in v1
+
+| Feature | duck = TRUE |
+|---|---|
+| `control_type` (all three) + `nyt_horizon` | yes |
+| `data_type = "panel"` | yes |
+| All panel `weight_type` options (incl. population types with `pop_var`) | yes |
+| Survey weights via `weight_var` (alone or combined with `pop_var`) | yes |
+| Numeric and `Date` time variables | yes |
+| Clustered and iid standard errors | yes |
+| `stackreg(model = "att")` (single average treatment effect) | yes |
+| `stackreg(by_group = TRUE)` (per-cohort estimates + weights) | yes |
+| `data_type = "repeated_cross_section"` | not yet |
+| `POSIXt` time variables | not yet (convert to Date/numeric) |
+| `stackreg(covariates = ...)` | not yet |
+| `stackreg(fe = "interacted")` | yes -- in-database FWL demeaning; requires `cluster_var`, cell-constant q-weights, balanced windows |
+| `add_pscore_weights()` | not yet |
+
+Unsupported combinations fail immediately with a clear error, never silently.
+
+One semantic requirement: the adoption time must be constant within unit.
+The duck path checks this and errors if violated (the in-memory
+`kappa_trade_offs()` and `build_stack()` would quietly disagree with each
+other on such data).
+
+## Scale reference
+
+From `dev/duck-demo.R` in the package repository, on a laptop, using a 60
+million row parquet panel (2 million units, 30 years) that was never loaded
+into R:
+
+- `kappa_trade_offs()` over a 3x3 kappa grid: ~15 seconds
+- `build_stack()` producing a 75 million row stack: ~34 seconds
+- `stackreg()` with clustered SEs on that stack: **under 1 second**
+
+## Acknowledgments and references
+
+The architecture of this backend — pushing the regression into the database
+via sufficient statistics and fitting on a compressed cell table — follows
+Grant McDermott's [dbreg](https://github.com/grantmcdermott/dbreg) package,
+which pioneered fast regressions on DuckDB from R. Our implementation is
+specialized to the stacked DiD setting, but the design is his blueprint and
+we gratefully acknowledge it. The compression approach itself is developed
+formally in Lal, Fischer, and Wardrop (2024), who show how frequency-weighted
+least squares on collapsed cells recovers full-data estimates and inference
+in large panels.
+
+- Wing, C., Hollingsworth, A., and Freedman, S. (2024). *Stacked
+  Difference-in-Differences.* Working Paper.
+- Lal, A., Fischer, A., and Wardrop, M. (2024). *Large Scale Longitudinal
+  Experiments: Estimation and Inference.* arXiv:2410.09952.
+  <https://arxiv.org/abs/2410.09952>
+- McDermott, G. *dbreg: Fast regressions on database backends.*
+  <https://github.com/grantmcdermott/dbreg>
+
+## The dbreg family
+
+The compression engine under `duck = TRUE` also exists as standalone
+general-purpose regression packages: `dbregr`
+for R and `dbreg_stata` for Stata run
+exact compressed OLS **and instrumental variables** (with analytic and
+cluster-bootstrap standard errors) on any DuckDB-backed data, following the
+design of [Grant McDermott's dbreg](https://github.com/grantmcdermott/dbreg)
+and [duckreg](https://github.com/py-econometrics/duckreg). If you need a
+regression that is not a stacked event study, use those.

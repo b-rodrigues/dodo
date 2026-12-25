@@ -1,0 +1,381 @@
+---
+title: "Working with Repeated Cross-Section Data"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Working with Repeated Cross-Section Data}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.width = 7,
+  fig.height = 5
+)
+```
+
+## Overview
+
+This vignette demonstrates how to use the `stacked` package with repeated
+cross-section (RCS) data. Unlike panel data where the same units are observed
+over time, RCS data consists of independent samples drawn at each time period.
+Common examples include:
+
+- American Community Survey (ACS) microdata
+- Current Population Survey (CPS)
+- Behavioral Risk Factor Surveillance System (BRFSS)
+- Any survey with fresh random samples each wave
+
+The package handles RCS data through the `data_type = "repeated_cross_section"`
+argument in `build_stack()` and `add_pscore_weights()`.
+
+## When to Use Repeated Cross-Section Mode
+
+Use `data_type = "repeated_cross_section"` when:
+
+1. **Different individuals appear in each time period**: The data contains
+   independent samples, not the same people tracked over time
+2. **Sample sizes vary across time periods**: Unlike balanced panels, RCS
+   typically has different numbers of observations per period
+3. **Survey weights are important**: RCS data often comes from complex survey
+   designs with sampling weights
+
+The key difference from panel data is that Q-weights in RCS mode include an
+additional event-time level adjustment to account for varying sample
+compositions across time periods.
+
+## The Dataset: ACS Microdata
+
+We'll use the `acs_micro` dataset, which is a stratified 0.3% sample of the
+American Community Survey for 2008-2021. This dataset contains individual-level
+records with covariates suitable for propensity score estimation.
+
+```{r setup}
+library(stacked)
+library(data.table)
+
+# Load the ACS microdata sample
+data(acs_micro)
+
+# Structure of the data
+str(acs_micro)
+
+# Sample sizes by year
+acs_micro[, .N, by = year][order(year)]
+
+# Adoption year distribution
+acs_micro[, .(n_obs = .N), by = adopt_year][order(adopt_year)]
+```
+
+## Scenario 1: RCS Without Survey Weights
+
+In the simplest case, you might want to ignore survey weights (e.g., for
+exploratory analysis or when weights are unavailable). This still uses the
+RCS-specific Q-weight formula.
+
+```{r scenario1-build}
+# Build stacked dataset (RCS mode, no weights)
+stack1 <- build_stack(
+  data = acs_micro,
+  time_var = "year",
+  unit_var = "state",
+  adopt_var = "adopt_year",
+  kappa_pre = 3,
+  kappa_post = 2,
+  data_type = "repeated_cross_section"  # Key difference from panel
+)
+
+# Examine the structure
+head(stack1[, .(state, year, sub_exp, event_time, treat, q_weight)])
+
+# Note: q_weight now accounts for varying sample sizes across event times
+stack1[, .(
+  mean_q_weight = mean(q_weight),
+  n_obs = .N
+), by = .(sub_exp, event_time)][order(sub_exp, event_time)]
+```
+
+### Fitting the Event Study
+
+```{r scenario1-reg, eval=requireNamespace("fixest", quietly = TRUE) && requireNamespace("ggplot2", quietly = TRUE)}
+# Fit event study using stackreg
+model1 <- stackreg(
+  stack_data = stack1,
+  outcome_var = "uninsured",
+  cluster_var = "state"
+)
+
+# Create event study plot
+stack_plot(
+  model1,
+  title = "RCS Without Survey Weights",
+  ylab = "Change in Uninsured Rate"
+)
+```
+
+## Scenario 2: RCS With Survey Weights
+
+When using complex survey data, you should incorporate the survey sampling
+weights. The `weight_var` parameter tells `build_stack()` to use these weights
+in the Q-weight calculations.
+
+```{r scenario2-build}
+# Build stacked dataset with survey weights
+stack2 <- build_stack(
+  data = acs_micro,
+  time_var = "year",
+  unit_var = "state",
+  adopt_var = "adopt_year",
+  kappa_pre = 3,
+  kappa_post = 2,
+  weight_var = "perwt",  # ACS person weight
+  data_type = "repeated_cross_section"
+)
+
+# Compare Q-weight distributions between scenarios
+cat("Q-weight summary - Without survey weights:\n")
+print(summary(stack1$q_weight))
+
+cat("\nQ-weight summary - With survey weights:\n")
+print(summary(stack2$q_weight))
+
+# The distributions differ because survey weights affect Q-weight calculations
+```
+
+### Fitting the Event Study with Survey Weights
+
+```{r scenario2-reg, eval=requireNamespace("fixest", quietly = TRUE) && requireNamespace("ggplot2", quietly = TRUE)}
+# Fit event study using stackreg
+model2 <- stackreg(
+  stack_data = stack2,
+  outcome_var = "uninsured",
+  cluster_var = "state"
+)
+
+# Create event study plot
+stack_plot(
+  model2,
+  title = "RCS With Survey Weights",
+  ylab = "Change in Uninsured Rate"
+)
+```
+
+## Scenario 3: RCS With Propensity Score Weights
+
+For the most robust analysis, you can combine RCS handling with propensity
+score weighting. This addresses both:
+
+1. The RCS structure (through Q-weights with event-time adjustment)
+2. Covariate imbalance (through inverse propensity weighting)
+
+### Step 1: Estimate Propensity Scores
+
+```{r scenario3-pscore}
+# Use the survey-weighted stack from Scenario 2
+stack3 <- copy(stack2)
+
+# Estimate propensity scores using available covariates
+# We'll estimate within sub_exp x event_time cells for flexibility
+stack3[, phat := {
+  if (length(unique(treat)) == 2 && sum(treat) >= 5 && sum(1-treat) >= 5) {
+    # Fit logistic model with age and sex
+    fit <- glm(treat ~ female + age, family = binomial, data = .SD)
+    predict(fit, type = "response")
+  } else {
+    # If insufficient variation, use overall treatment rate
+    mean(treat)
+  }
+}, by = .(sub_exp, event_time)]
+
+# Check propensity score distribution
+summary(stack3$phat)
+```
+
+### Step 2: Trim Extreme Propensity Scores
+
+Before calling `add_pscore_weights()`, apply your preferred trimming strategy.
+The function requires propensity scores strictly between 0 and 1.
+
+```{r scenario3-trim}
+# Check for boundary values
+cat("Observations at boundaries before trimming:\n")
+cat("  p = 0:", sum(stack3$phat == 0), "\n")
+cat("  p = 1:", sum(stack3$phat == 1), "\n")
+cat("  p < 0.01:", sum(stack3$phat < 0.01), "\n")
+cat("  p > 0.99:", sum(stack3$phat > 0.99), "\n")
+
+# Apply trimming - remove observations with extreme propensity scores
+# This is the recommended approach for maintaining sample integrity
+stack3_trimmed <- stack3[phat > 0.01 & phat < 0.99]
+
+cat("\nRows before trimming:", nrow(stack3), "\n")
+cat("Rows after trimming:", nrow(stack3_trimmed), "\n")
+cat("Percent retained:", round(100 * nrow(stack3_trimmed) / nrow(stack3), 1), "%\n")
+
+# Alternative: Winsorize instead of drop
+# stack3[, phat := pmin(pmax(phat, 0.01), 0.99)]
+```
+
+### Step 3: Add Propensity Score Weights
+
+```{r scenario3-addweights}
+# Add propensity score weights
+# Q-weights are recomputed from the trimmed sample
+stack3_ps <- add_pscore_weights(
+  stack_data = stack3_trimmed,
+  pscore_var = "phat",
+  weight_var = "perwt",
+  data_type = "repeated_cross_section"
+)
+
+# Compare original Q-weights to propensity-adjusted Q-weights
+head(stack3_ps[, .(state, year, treat, phat, q_weight, q_weight_ps)])
+
+# Weight distributions by treatment status
+cat("\nQ-weight distribution by treatment:\n")
+stack3_ps[, .(
+  mean_qw = mean(q_weight),
+  mean_qw_ps = mean(q_weight_ps),
+  sd_qw_ps = sd(q_weight_ps)
+), by = treat]
+```
+
+### Step 4: Fit Event Study with Propensity Score Weights
+
+For propensity score weights we fit with the `q_weight_ps` column. Because this
+is a custom weight column, we call `fixest::feols()` directly instead of
+`stackreg()` (which always uses `q_weight`). The resulting model still has the
+standard `treat:i(event_time)` structure, so `stack_plot()` reads it and draws
+the event study in the house style --- no manual coefficient extraction needed.
+
+```{r scenario3-reg, eval=requireNamespace("fixest", quietly = TRUE) && requireNamespace("ggplot2", quietly = TRUE)}
+library(fixest)
+
+# Fit the saturated regression with propensity-score-adjusted weights
+model3 <- feols(
+  uninsured ~ treat * i(event_time, ref = -1),
+  data = stack3_ps,
+  weights = ~q_weight_ps,
+  cluster = ~state
+)
+
+# stack_plot() extracts the treat x event_time coefficients and plots them
+stack_plot(
+  model3,
+  title = "RCS with propensity score weights",
+  ylab = "Change in uninsured rate"
+)
+```
+
+## Checking Covariate Balance
+
+After applying propensity score weights, verify that covariate balance improved:
+
+```{r balance}
+# Calculate balance statistics
+balance_stats <- stack3_ps[, .(
+  # Unweighted means
+  female_treat_raw = mean(female[treat == 1]),
+  female_control_raw = mean(female[treat == 0]),
+  age_treat_raw = mean(age[treat == 1]),
+  age_control_raw = mean(age[treat == 0]),
+
+  # Survey-weighted means (original q_weight)
+  female_treat_sw = weighted.mean(female[treat == 1], q_weight[treat == 1]),
+  female_control_sw = weighted.mean(female[treat == 0], q_weight[treat == 0]),
+  age_treat_sw = weighted.mean(age[treat == 1], q_weight[treat == 1]),
+  age_control_sw = weighted.mean(age[treat == 0], q_weight[treat == 0]),
+
+  # PS-weighted means
+  female_treat_ps = weighted.mean(female[treat == 1], q_weight_ps[treat == 1]),
+  female_control_ps = weighted.mean(female[treat == 0], q_weight_ps[treat == 0]),
+  age_treat_ps = weighted.mean(age[treat == 1], q_weight_ps[treat == 1]),
+  age_control_ps = weighted.mean(age[treat == 0], q_weight_ps[treat == 0])
+)]
+
+# Display balance comparison
+cat("Female covariate balance:\n")
+cat("  Raw difference:",
+    round(balance_stats$female_treat_raw - balance_stats$female_control_raw, 4), "\n")
+cat("  Survey-weighted difference:",
+    round(balance_stats$female_treat_sw - balance_stats$female_control_sw, 4), "\n")
+cat("  PS-weighted difference:",
+    round(balance_stats$female_treat_ps - balance_stats$female_control_ps, 4), "\n")
+
+cat("\nAge covariate balance:\n")
+cat("  Raw difference:",
+    round(balance_stats$age_treat_raw - balance_stats$age_control_raw, 2), "years\n")
+cat("  Survey-weighted difference:",
+    round(balance_stats$age_treat_sw - balance_stats$age_control_sw, 2), "years\n")
+cat("  PS-weighted difference:",
+    round(balance_stats$age_treat_ps - balance_stats$age_control_ps, 2), "years\n")
+```
+
+## Comparison: Panel vs RCS Modes
+
+To illustrate the difference between panel and RCS modes, compare the Q-weights:
+
+```{r compare-modes}
+# Build with panel mode for comparison (inappropriate for this data, but illustrative)
+stack_panel <- build_stack(
+  data = acs_micro,
+  time_var = "year",
+  unit_var = "state",
+  adopt_var = "adopt_year",
+  kappa_pre = 3,
+  kappa_post = 2,
+  weight_var = "perwt",
+  data_type = "panel"  # Wrong for RCS data, but for comparison
+)
+
+# Compare Q-weight distributions
+cat("Q-weight summary - Panel mode:\n")
+print(summary(stack_panel$q_weight))
+
+cat("\nQ-weight summary - RCS mode:\n")
+print(summary(stack2$q_weight))
+
+# The differences arise because RCS mode accounts for varying sample sizes
+# across event times within each sub-experiment
+```
+
+## Best Practices for RCS Analysis
+
+1. **Always use `data_type = "repeated_cross_section"`** for survey data with
+   independent samples at each time period
+
+2. **Include survey weights via `weight_var`** to properly account for complex
+   survey designs
+
+3. **Consider propensity score weighting** when treated and control groups
+   differ systematically on observed characteristics
+
+4. **Apply user trimming before `add_pscore_weights()`** - choose bounds
+   appropriate for your application (e.g., 0.01/0.99 or 0.05/0.95)
+
+5. **Check covariate balance** before and after applying propensity score
+   weights to verify improvement
+
+6. **Cluster standard errors appropriately** - typically at the unit (state)
+   level for geographic policy evaluations
+
+## Summary
+
+The `stacked` package provides comprehensive support for repeated cross-section
+data through:
+
+- `data_type = "repeated_cross_section"` in `build_stack()` for correct Q-weight
+  formulas
+- `weight_var` parameter for incorporating survey sampling weights
+- `add_pscore_weights()` with `data_type = "repeated_cross_section"` for
+  propensity score weighting
+- User-controlled trimming for handling extreme propensity scores
+
+This flexibility allows researchers to implement the stacked DID method with
+the same rigor for RCS data as for panel data.
+
+## References
+Wing, C., Hollingsworth, A., & Freedman, S. (2024). Stacked
+Difference-in-Differences. Working Paper.

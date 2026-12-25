@@ -271,6 +271,7 @@ pub struct Mata {
     pub(super) global_views: HashMap<String, ViewBinding>,
     pub(super) funcs: HashMap<String, Rc<FuncDef>>,
     pub(super) ado_funcs: HashMap<String, HashMap<String, Rc<FuncDef>>>,
+    pub(super) ado_classes: HashMap<String, HashMap<String, ClassDef>>,
     pub(super) current_ado_ns: Option<String>,
     pub(super) classes: HashMap<String, ClassDef>,
     pub(super) open_files: HashMap<i64, std::fs::File>,
@@ -370,6 +371,7 @@ impl Mata {
         self.global_views.clear();
         self.funcs.clear();
         self.ado_funcs.clear();
+        self.ado_classes.clear();
         self.classes.clear();
     }
 
@@ -427,33 +429,42 @@ impl Mata {
                 TopItem::Func(def) => self.define_func(def),
                 TopItem::Class(def) => {
                     let name = def.name.clone();
-                    // keep previously attached methods when a class is re-declared
-                    let prev = self.classes.remove(&name);
-                    let mut def = def;
-                    if let Some(p) = prev {
-                        def.methods = p.methods;
-                    }
-                    // inherit fields and methods from parent class chain
-                    if let Some(parent_name) = def.parent.clone() {
-                        if let Some(parent_def) = self.classes.get(&parent_name) {
-                            let existing_fields: std::collections::HashSet<String> =
-                                def.fields.iter().map(|(n, _)| n.clone()).collect();
-                            let mut inherited_fields: Vec<(String, TypeSpec)> = parent_def
-                                .fields
-                                .iter()
-                                .filter(|(n, _)| !existing_fields.contains(n))
-                                .cloned()
-                                .collect();
-                            inherited_fields.extend(def.fields);
-                            def.fields = inherited_fields;
-                            for (mname, mdef) in &parent_def.methods {
-                                if mname != "new" {
-                                    def.methods.entry(mname.clone()).or_insert_with(|| mdef.clone());
+                    let cur_ns = self.current_ado_ns.clone();
+                    // Helper to merge methods & parent fields into a ClassDef within a target map.
+                    let merge_class = |map: &mut HashMap<String, ClassDef>, mut def: ClassDef| {
+                        let cname = def.name.clone();
+                        if let Some(p) = map.remove(&cname) {
+                            def.methods = p.methods;
+                        }
+                        if let Some(parent_name) = def.parent.clone() {
+                            if let Some(parent_def) = map.get(&parent_name) {
+                                let existing_fields: std::collections::HashSet<String> =
+                                    def.fields.iter().map(|(n, _)| n.clone()).collect();
+                                let mut inherited_fields: Vec<(String, TypeSpec)> = parent_def
+                                    .fields
+                                    .iter()
+                                    .filter(|(n, _)| !existing_fields.contains(n))
+                                    .cloned()
+                                    .collect();
+                                inherited_fields.extend(def.fields);
+                                def.fields = inherited_fields;
+                                for (mname, mdef) in &parent_def.methods {
+                                    if mname != "new" {
+                                        def.methods
+                                            .entry(mname.clone())
+                                            .or_insert_with(|| mdef.clone());
+                                    }
                                 }
                             }
                         }
+                        map.insert(cname, def);
+                    };
+                    if let Some(ns) = cur_ns {
+                        let ns_map = self.ado_classes.entry(ns).or_default();
+                        merge_class(ns_map, def.clone());
                     }
-                    self.classes.insert(name, def);
+                    merge_class(&mut self.classes, def);
+                    let _ = name;
                 }
                 TopItem::Stmt(s) => match self.exec_stmt(&s, &mut frame, host) {
                     Ok(_) => {}
@@ -467,7 +478,13 @@ impl Mata {
         result
     }
 
-    fn lookup_method(&self, class: &str, name: &str) -> Option<Rc<FuncDef>> {
+    fn lookup_class<'a>(&'a self, class: &str, ns: Option<&str>) -> Option<&'a ClassDef> {
+        ns.and_then(|n| self.ado_classes.get(n))
+            .and_then(|m| m.get(class))
+            .or_else(|| self.classes.get(class))
+    }
+
+    fn lookup_method(&self, class: &str, name: &str, ns: Option<&str>) -> Option<Rc<FuncDef>> {
         let mut cur = Some(class);
         let mut hops = 0usize;
         while let Some(cn) = cur {
@@ -475,7 +492,7 @@ impl Mata {
                 break;
             }
             hops += 1;
-            let c = self.classes.get(cn)?;
+            let c = self.lookup_class(cn, ns)?;
             if let Some(m) = c.methods.get(name) {
                 return Some(m.clone());
             }
@@ -491,6 +508,18 @@ impl Mata {
         let def = Rc::new(def);
         match &def.class {
             Some(cn) => {
+                if let Some(ref ns) = self.current_ado_ns {
+                    let ns_entry = self
+                        .ado_classes
+                        .entry(ns.clone())
+                        .or_default()
+                        .entry(cn.clone())
+                        .or_insert_with(|| ClassDef {
+                            name: cn.clone(),
+                            ..Default::default()
+                        });
+                    ns_entry.methods.insert(def.name.clone(), def.clone());
+                }
                 let entry = self.classes.entry(cn.clone()).or_insert_with(|| ClassDef {
                     name: cn.clone(),
                     ..Default::default()
@@ -656,18 +685,28 @@ impl Mata {
         if class == "AssociativeArray" {
             return Ok(Value::Assoc(Rc::new(RefCell::new(super::value::AssocMap::new()))));
         }
+        let found_ns = self
+            .current_ado_ns
+            .as_deref()
+            .filter(|ns| self.ado_classes.get(*ns).is_some_and(|m| m.contains_key(class)))
+            .map(str::to_string);
         let def = self
-            .classes
-            .get(class)
+            .lookup_class(class, found_ns.as_deref())
             .ok_or_else(|| rc_err(3000, format!("class {class} not found")))?;
         let mut fields = HashMap::new();
         let spec_list: Vec<(String, TypeSpec)> = def.fields.clone();
         let ctor = def.methods.get("new").cloned();
+        let is_struct = def.is_struct;
         for (n, spec) in &spec_list {
             let v = if spec.eltype == "class" && spec.class_name.as_deref() != Some(class) {
                 // nested class members start as fresh instances
                 match &spec.class_name {
-                    Some(cn) if cn == "AssociativeArray" || self.classes.contains_key(cn) => self.instantiate(cn, h)?,
+                    Some(cn)
+                        if cn == "AssociativeArray"
+                            || self.lookup_class(cn, found_ns.as_deref()).is_some() =>
+                    {
+                        self.instantiate(cn, h)?
+                    }
                     _ => default_value(spec),
                 }
             } else {
@@ -675,9 +714,20 @@ impl Mata {
             };
             fields.insert(n.clone(), v);
         }
-        let obj = Rc::new(RefCell::new(Object { class: class.to_string(), fields }));
+        let obj = Rc::new(RefCell::new(Object {
+            class: class.to_string(),
+            is_struct,
+            ado_ns: found_ns.clone(),
+            fields,
+        }));
         if let Some(c) = ctor {
-            self.call_user(&c, Vec::new(), Some(obj.clone()), h)?;
+            let saved_ns = self.current_ado_ns.clone();
+            if found_ns.is_some() {
+                self.current_ado_ns = found_ns;
+            }
+            let res = self.call_user(&c, Vec::new(), Some(obj.clone()), h);
+            self.current_ado_ns = saved_ns;
+            res?;
         }
         Ok(Value::Obj(obj))
     }
@@ -1209,15 +1259,15 @@ impl Mata {
                         .class
                         .clone()
                         .unwrap_or_else(|| obj.borrow().class.clone());
+                    let obj_ns = obj.borrow().ado_ns.clone();
                     let parent = self
-                        .classes
-                        .get(&cur_class)
+                        .lookup_class(&cur_class, obj_ns.as_deref())
                         .and_then(|c| c.parent.clone())
                         .ok_or_else(|| {
                             rc_err(3499, format!("super.{name}(): class {cur_class} has no parent"))
                         })?;
                     let def = self
-                        .lookup_method(&parent, name)
+                        .lookup_method(&parent, name, obj_ns.as_deref())
                         .ok_or_else(|| rc_err(3499, format!("{parent}.{name}(): method not found")))?;
                     return self.call_with_args(&def, args, Some(obj), f, h);
                 }
@@ -1282,11 +1332,20 @@ impl Mata {
                 let Value::Obj(obj) = ov else {
                     return Err(rc_err(3250, format!("{name}(): not a class instance")));
                 };
-                let class = obj.borrow().class.clone();
+                let (class, obj_ns) = {
+                    let b = obj.borrow();
+                    (b.class.clone(), b.ado_ns.clone())
+                };
                 let def = self
-                    .lookup_method(&class, name)
+                    .lookup_method(&class, name, obj_ns.as_deref())
                     .ok_or_else(|| rc_err(3499, format!("{class}.{name}(): method not found")))?;
-                self.call_with_args(&def, args, Some(obj), f, h)
+                let saved_ns = self.current_ado_ns.clone();
+                if obj_ns.is_some() {
+                    self.current_ado_ns = obj_ns;
+                }
+                let res = self.call_with_args(&def, args, Some(obj), f, h);
+                self.current_ado_ns = saved_ns;
+                res
             }
         }
     }
@@ -1669,6 +1728,111 @@ impl Mata {
                 }
                 return Ok(Value::Void);
             }
+            "hqrd" | "_hqrd" | "hqrdp" | "_hqrdp" => {
+                let pivoted = name == "hqrdp" || name == "_hqrdp";
+                let min_args = if pivoted { 4 } else { 3 };
+                if args.len() < min_args {
+                    return Err(rc_err(3001, format!("{name}() requires at least {min_args} arguments")));
+                }
+                let a_v = match &args[0] {
+                    Sub::E(e) => self.eval(e, f, h)?,
+                    Sub::All => return Err(rc_err(3001, format!("{name}(): invalid matrix"))),
+                };
+                let (h_mat, tau, r_mat, p_vec) =
+                    super::builtins::hqrd_decomp(a_v.mat()?, pivoted)?;
+                if name.starts_with('_') {
+                    // In-place: overwrite arg0 with H, assign tau -> arg1, R -> arg2, [p -> arg3]
+                    if let Sub::E(ae) = &args[0] {
+                        if let Some(t) = Self::lvalue_of(ae) {
+                            let t = t.clone();
+                            self.assign_to(&t, Value::Real(h_mat), f, h)?;
+                        }
+                    }
+                    if let Sub::E(te) = &args[1] {
+                        if let Some(t) = Self::lvalue_of(te) {
+                            let t = t.clone();
+                            self.assign_to(&t, Value::Real(tau), f, h)?;
+                        }
+                    }
+                    if let Sub::E(re) = &args[2] {
+                        if let Some(t) = Self::lvalue_of(re) {
+                            let t = t.clone();
+                            self.assign_to(&t, Value::Real(r_mat), f, h)?;
+                        }
+                    }
+                    if pivoted {
+                        if let Sub::E(pe) = &args[3] {
+                            if let Some(t) = Self::lvalue_of(pe) {
+                                let t = t.clone();
+                                self.assign_to(&t, Value::Real(p_vec), f, h)?;
+                            }
+                        }
+                    }
+                } else {
+                    // Non-underscore: hqrd(A, H, tau, R) / hqrdp(A, H, tau, R, p)
+                    if let Sub::E(he) = &args[1] {
+                        if let Some(t) = Self::lvalue_of(he) {
+                            let t = t.clone();
+                            self.assign_to(&t, Value::Real(h_mat), f, h)?;
+                        }
+                    }
+                    if let Sub::E(te) = &args[2] {
+                        if let Some(t) = Self::lvalue_of(te) {
+                            let t = t.clone();
+                            self.assign_to(&t, Value::Real(tau), f, h)?;
+                        }
+                    }
+                    if let Some(Sub::E(re)) = args.get(3) {
+                        if let Some(t) = Self::lvalue_of(re) {
+                            let t = t.clone();
+                            self.assign_to(&t, Value::Real(r_mat), f, h)?;
+                        }
+                    }
+                    if pivoted {
+                        if let Some(Sub::E(pe)) = args.get(4) {
+                            if let Some(t) = Self::lvalue_of(pe) {
+                                let t = t.clone();
+                                self.assign_to(&t, Value::Real(p_vec), f, h)?;
+                            }
+                        }
+                    }
+                }
+                return Ok(Value::Void);
+            }
+            "_solveupper" | "_solvelower" => {
+                if args.len() < 2 || args.len() > 3 {
+                    return Err(rc_err(3001, format!("{name}() requires 2 or 3 arguments")));
+                }
+                let a_v = match &args[0] {
+                    Sub::E(e) => self.eval(e, f, h)?,
+                    Sub::All => return Err(rc_err(3001, format!("{name}(): invalid matrix"))),
+                };
+                let b_v = match &args[1] {
+                    Sub::E(e) => self.eval(e, f, h)?,
+                    Sub::All => return Err(rc_err(3001, format!("{name}(): invalid rhs"))),
+                };
+                let tol = if let Some(Sub::E(te)) = args.get(2) {
+                    self.eval(te, f, h)?
+                        .mat()
+                        .ok()
+                        .and_then(|m| m.d.first().copied())
+                } else {
+                    None
+                };
+                let (x_mat, singular_cnt) = super::builtins::solve_triangular(
+                    a_v.mat()?,
+                    b_v.mat()?,
+                    name == "_solveupper",
+                    tol,
+                )?;
+                if let Sub::E(be) = &args[1] {
+                    if let Some(t) = Self::lvalue_of(be) {
+                        let t = t.clone();
+                        self.assign_to(&t, Value::Real(x_mat), f, h)?;
+                    }
+                }
+                return Ok(Value::scalar(singular_cnt as f64));
+            }
             "symeigensystem" | "_symeigensystem" | "eigensystem" | "_eigensystem" => {
                 if args.len() < 3 {
                     return Err(rc_err(3001, format!("{name}() requires 3 arguments")));
@@ -1768,13 +1932,15 @@ impl Mata {
         }
         // method of the current object's dynamic class (virtual dispatch), falling back to static class
         if allow_method {
-            let dyn_cn = f
-                .this
-                .as_ref()
-                .map(|o| o.borrow().class.clone())
-                .or_else(|| f.class.clone());
+            let (dyn_cn, obj_ns) = match &f.this {
+                Some(o) => {
+                    let b = o.borrow();
+                    (Some(b.class.clone()), b.ado_ns.clone())
+                }
+                None => (f.class.clone(), self.current_ado_ns.clone()),
+            };
             if let Some(cn) = dyn_cn {
-                if let Some(def) = self.lookup_method(&cn, name) {
+                if let Some(def) = self.lookup_method(&cn, name, obj_ns.as_deref()) {
                     let this = f.this.clone();
                     return self.call_with_args(&def, args, this, f, h);
                 }

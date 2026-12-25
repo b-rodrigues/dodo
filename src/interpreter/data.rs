@@ -890,6 +890,7 @@ impl Interpreter {
                         return Err(rc_err(198, "egen cut() requires at least two cutpoints"));
                     }
                     let _ = &mut cuts;
+                    let use_icodes = opts.icodes || opts.group.is_some();
                     for r in 0..row_count {
                         if !mask[r] {
                             continue;
@@ -902,7 +903,7 @@ impl Interpreter {
                         }
                         for (i, win) in cuts.windows(2).enumerate() {
                             if x >= win[0] && x < win[1] {
-                                values[r] = Cell::Number(if opts.icodes {
+                                values[r] = Cell::Number(if use_icodes {
                                     i as f64
                                 } else {
                                     win[0]
@@ -914,7 +915,7 @@ impl Interpreter {
                     if opts.label {
                         let mut lbls = Vec::new();
                         for (i, &c_lo) in cuts.iter().enumerate().take(cuts.len() - 1) {
-                            let code = if opts.icodes {
+                            let code = if use_icodes {
                                 i as i32
                             } else {
                                 c_lo.round() as i32

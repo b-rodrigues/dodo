@@ -1,0 +1,23 @@
+# ---- OS ----
+.DS_Store
+
+# ---- R ----
+.Rproj.user/
+*.Rproj
+.Rhistory
+.RData
+.Ruserdata
+*.tar.gz
+*.Rcheck/
+R/stacked/docs/
+R/stacked/figure/
+R/stacked/site/
+
+# ---- Stata ----
+*.log
+*.smcl
+*.gph
+# Large, regenerable test artifacts: the jar is downloaded from Maven and the
+# parquet fixtures are rebuilt from Stata/data/*.dta by Stata/test/cert_stacked.do
+Stata/test/*.jar
+Stata/test/*.parquet

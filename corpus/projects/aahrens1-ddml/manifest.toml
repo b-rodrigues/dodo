@@ -1,0 +1,1191 @@
+[project]
+id = "aahrens1-ddml"
+source = "github"
+repository = "https://github.com/aahrens1/ddml"
+commit = "6313ba3e1b9fb595325cf0336e86d3f7434373c6"
+license = "MIT"
+
+[summary]
+file_count = 99
+total_bytes = 6344180
+do_files = 13
+dta_files = 4
+smcl_files = 1
+markup_do_files = 0
+executable_scripts = 13
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 17
+sha256 = "9557fa52eb897de7c8e3cce179ce78eea80918bf9f3637de7952e3ce5cec715f"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 314
+sha256 = "8cbd181696afc260dd885acd5ac56a09546bb74970ae931368bea24250ca91dc"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1069
+sha256 = "6fbe3478201e59b38bd39b259f0129b7a5ffb4d90ce1935588f992f09f67a2b7"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 436
+sha256 = "4305875da1ecdcd3f2b5722fdeb37bfcba10565801b7224fc6f67fef9fc85ccb"
+kind = "file"
+
+[[files]]
+path = "_ddml_allcombos.ado"
+size = 3950
+sha256 = "beb9a1d615873f4c75d74bb61f0ce85fa36315c4960e89784fbdffb551e2df16"
+kind = "file"
+
+[[files]]
+path = "_ddml_copy.ado"
+size = 2051
+sha256 = "3caa1a0fd7ec9f3d03260b0d05f716d0f4e0a4d446c0b48152ee0ee7d5a77431"
+kind = "file"
+
+[[files]]
+path = "_ddml_crossfit.ado"
+size = 16796
+sha256 = "a5e549db1299d26649c079bf37978b03ef7d23622dca624db883be6709507510"
+kind = "file"
+
+[[files]]
+path = "_ddml_describe.ado"
+size = 13765
+sha256 = "121019e8c5fb634007f331f022eb9ea1fac97b060f987be509b7fb81a97ac816"
+kind = "file"
+
+[[files]]
+path = "_ddml_drop.ado"
+size = 1145
+sha256 = "baab69fbd6e42ae53880743e32d815b21e00fe96c79103a9272bf10925e8aef0"
+kind = "file"
+
+[[files]]
+path = "_ddml_estimate_ate_late.ado"
+size = 90416
+sha256 = "21888163709f966f7a208f341bce245bfa5cb288168a8f2d0b0f53aabf38bc09"
+kind = "file"
+
+[[files]]
+path = "_ddml_estimate_linear.ado"
+size = 72365
+sha256 = "0b75e2c8e08a9d10e42750a9f75567dde49346a5fcc594dec9cb4ecf977e0bb3"
+kind = "file"
+
+[[files]]
+path = "_ddml_export.ado"
+size = 1932
+sha256 = "0600224f88c30cc1d439b960db642a8c580f372461fae4faa2726cffb4d6b15b"
+kind = "file"
+
+[[files]]
+path = "_ddml_extract.ado"
+size = 29633
+sha256 = "c6d903e49f1544b0075ac223f6c7ea579e5c14525cd2219f1442e62978cba18a"
+kind = "file"
+
+[[files]]
+path = "_ddml_nnls.ado"
+size = 11865
+sha256 = "bd288dd24916d2babf9e88a2ff827ed1969b4a472d7193c22863876666663b1c"
+kind = "file"
+
+[[files]]
+path = "_ddml_nnls_p.ado"
+size = 659
+sha256 = "0d9bfc981cf378e01160a721f24b98488d816585781b6ffcb9af52fbc6fcfe2b"
+kind = "file"
+
+[[files]]
+path = "_ddml_overlap.ado"
+size = 3867
+sha256 = "ab7e9a893b48fa54cb6a6b25b8123388432e825b73f489ae395b28e04a865e38"
+kind = "file"
+
+[[files]]
+path = "_ddml_sample.ado"
+size = 6135
+sha256 = "f791b97eceabbb1377bc9389b747461b08389dd7773cb9f07b0643249c2e14ff"
+kind = "file"
+
+[[files]]
+path = "_ddml_save.ado"
+size = 1968
+sha256 = "c86e5c844160904bdd002a76fd08df332b490e362845735e2c7e506af9d4228b"
+kind = "file"
+
+[[files]]
+path = "_ddml_use.ado"
+size = 2854
+sha256 = "6d15a581f3278cf57dc4c4e52666c4a5bc59bdbff0c49bce199ec43f59c2476d"
+kind = "file"
+
+[[files]]
+path = "cert/DoubleML_repl.R"
+size = 11263
+sha256 = "722b017a58b6eb1876f8c2f0a400676fb239f8d32e5d7a75934cff9d9cd7bfd1"
+kind = "file"
+
+[[files]]
+path = "cert/DoubleML_repl.do"
+size = 9079
+sha256 = "2e48c736913ae24759e13ee9a8c05b63034d3063a5994bbe88594c3be1c19768"
+kind = "script"
+
+[[files]]
+path = "cert/DoubleML_results.csv"
+size = 764
+sha256 = "3f430413a411b0af69fa83d5161e3ed6f495f2337adbffff1306d57e8d13d7a6"
+kind = "file"
+
+[[files]]
+path = "cert/cert_ddml_export.csv"
+size = 287117
+sha256 = "6fd0c8cc8635dbc8df8104c1ae27b2911201b5ccbebf5419acfb5a3a137d34b5"
+kind = "file"
+
+[[files]]
+path = "cert/ddml_cert.do"
+size = 9140
+sha256 = "768dcb7c5eaa7a133709851ddd5c8537bc8a651249d5628584bfb8c067940fe9"
+kind = "script"
+
+[[files]]
+path = "cert/ddml_cert.log"
+size = 83061
+sha256 = "8fea7f6bbae2ec627dacf7e74c5700feb051c1b7fd25b7b580c22ea92b9a3594"
+kind = "file"
+
+[[files]]
+path = "cert/ddml_cert_all.do"
+size = 377
+sha256 = "52c19aa5e8975247362f821a3400426ca75024c58527ef1227f61997e2e45413"
+kind = "script"
+
+[[files]]
+path = "cert/ddml_cert_crossfit.do"
+size = 994
+sha256 = "8e4b03f2d4fe58d8634f305fac5c25716cf4fdcef8c91ab4753165c559b882bb"
+kind = "script"
+
+[[files]]
+path = "cert/ddml_cert_crossfit.log"
+size = 3948
+sha256 = "c06db7944c28abd4067f41420dfdf4d3c57b6e156ec264d2cd73ec0a49a692f6"
+kind = "file"
+
+[[files]]
+path = "cert/ddml_cert_fiv.do"
+size = 4798
+sha256 = "4ce40b7110bc1e13932f1d5697bad540eab32c85728ae40a32810a60d3aa65e3"
+kind = "script"
+
+[[files]]
+path = "cert/ddml_cert_fiv.log"
+size = 78124
+sha256 = "cfe29652e3aee5468406a87e5b90537578d156ed80054d9458828e20e63045ac"
+kind = "file"
+
+[[files]]
+path = "cert/ddml_cert_helpfiles.do"
+size = 1599
+sha256 = "da8ca7666e8ade4629afeca43f6fc38512c34bf3bd16bed1c366699c0e3edefc"
+kind = "script"
+
+[[files]]
+path = "cert/ddml_cert_interactive.do"
+size = 10013
+sha256 = "dedda6ceae0511e0677e5b64facb259478419357e14ad28f3a354652740f9e82"
+kind = "script"
+
+[[files]]
+path = "cert/ddml_cert_interactive.log"
+size = 171500
+sha256 = "d025fbc48e81c5a33034fbd50acdb2a9e933b6b58ee129cb425e6e4dea93d9d8"
+kind = "file"
+
+[[files]]
+path = "cert/ddml_cert_interactiveiv.do"
+size = 6671
+sha256 = "8ecac4b6da5361a517025cde5c09134b7631173a00231900499cb5bda2361e69"
+kind = "script"
+
+[[files]]
+path = "cert/ddml_cert_interactiveiv.log"
+size = 192211
+sha256 = "85928da94b499b600cee86ec9e595d6335ed8fe8b9166d88d3cd714290acc6f7"
+kind = "file"
+
+[[files]]
+path = "cert/ddml_cert_misc.do"
+size = 11822
+sha256 = "de7532ea0b53b0951c365e9f61b300c35ab6788f93420715477d340946f904b7"
+kind = "script"
+
+[[files]]
+path = "cert/ddml_cert_misc.log"
+size = 77866
+sha256 = "8025cfaf0018b8a4bc46b9a662f1e76afd67f07f7f0ddf6f5963325260f525ff"
+kind = "file"
+
+[[files]]
+path = "cert/ddml_cert_partial.do"
+size = 9053
+sha256 = "b2ae0fdc661ad0ff3c19b90564e55c938f241006f550a71d39ff225a49f02626"
+kind = "script"
+
+[[files]]
+path = "cert/ddml_cert_partial.log"
+size = 128985
+sha256 = "dcdc1ddbdfa2aa00a075221c57e48ce9591857123608e5031249dfc5c09b1d16"
+kind = "file"
+
+[[files]]
+path = "cert/ddml_cert_partial_iv.do"
+size = 5620
+sha256 = "5af0974d9df8143fd9bc29df007c4e668228fe9ab2e3140cb9ef401f7cba609f"
+kind = "script"
+
+[[files]]
+path = "cert/ddml_cert_partial_iv.log"
+size = 94131
+sha256 = "a872b5992b34fa4c7a8ac73077f34b6c902dbf6c052ee1e4eab54f7712653ef2"
+kind = "file"
+
+[[files]]
+path = "cert/ddml_helpfiles_cert.smcl"
+size = 20930
+sha256 = "7aac38f57c24e0441dea080b79012806eb6082ec606fc542a39b1a49aea7cf42"
+kind = "smcl"
+
+[[files]]
+path = "cert/doubleml_cert.log"
+size = 30789
+sha256 = "2aa90a7a2cae172b227a8bbd8dcdbaaa9dc813bf231fe945e0570f9c5aade83e"
+kind = "file"
+
+[[files]]
+path = "cert/m_ddml_sip1991.csv"
+size = 2890417
+sha256 = "00050d4fe9ec0ad51fabbe4bd6bba491e6699fafab20018d059903f39f7e3c29"
+kind = "file"
+
+[[files]]
+path = "cert/qddml_cert.do"
+size = 6491
+sha256 = "9eae00121a4e9cb5537aa2064f488baab6f3a119d734777fd280a01126ce6e1b"
+kind = "script"
+
+[[files]]
+path = "cert/qddml_cert.log"
+size = 48944
+sha256 = "f84b5d904911105b8df992dc8a104a43767d63c04ee017fbf808cb503fe24820"
+kind = "file"
+
+[[files]]
+path = "crossfit.ado"
+size = 88303
+sha256 = "37ad1e9dbb69db5d7b9aef9717e13b6195e23bd37b2241b13d8e0b8769f356b5"
+kind = "file"
+
+[[files]]
+path = "crossfit.sthlp"
+size = 9719
+sha256 = "0a2e0659e43e3974126be2543c5897f385f3081ab179bf0a5daabdd6abebcd5f"
+kind = "file"
+
+[[files]]
+path = "data/BLP.dta"
+size = 294571
+sha256 = "2d2426a5027cb45fad3c717ef6e8dcddc8907d9ae9aec45aee46ce2533675b46"
+kind = "dataset"
+
+[[files]]
+path = "data/cattaneo2.dta"
+size = 133101
+sha256 = "732e4886c32e43a99487a1af5b9388d778c9b91538bc9a36a486f4f370e37e8c"
+kind = "dataset"
+
+[[files]]
+path = "data/jtpa.dta"
+size = 599803
+sha256 = "b2e1a9ef217fa79919f5e6c8fd9bc85fea912ec80d04a071e3936605a7fe8ec6"
+kind = "dataset"
+
+[[files]]
+path = "data/sipp1991.dta"
+size = 268257
+sha256 = "b4ffced51115afb69baf441f08c877f5af8a621b3df2d616bd6c172a2a9537d5"
+kind = "dataset"
+
+[[files]]
+path = "ddml.ado"
+size = 20575
+sha256 = "e8891ee8403451e2f3516c44b814b72fe3fb425d0d5cf6edf35872e8f429e5c7"
+kind = "file"
+
+[[files]]
+path = "ddml.pkg"
+size = 1636
+sha256 = "3742788506517d061f078925b501fd57b85e141d78a4e8622431dffe397537f8"
+kind = "file"
+
+[[files]]
+path = "ddml.sthlp"
+size = 4669
+sha256 = "c895c12f292a6ca99b48979f595fdb78962191655623110ef47a2c0c130054ce"
+kind = "file"
+
+[[files]]
+path = "ddml_ate.sthlp"
+size = 80
+sha256 = "b9f936c4b2a8a8def82773df60726e14e9c110e1d6a0d7b5421800330dd75584"
+kind = "file"
+
+[[files]]
+path = "ddml_crossfit.sthlp"
+size = 77
+sha256 = "1704d1fbaec9e2150f3d700b0183dddc7796a5fd986bdd105c26a4a47bb27d13"
+kind = "file"
+
+[[files]]
+path = "ddml_describe.sthlp"
+size = 2030
+sha256 = "03f0a8d2d72a8e0c82b692eecf1adbd06d6e04a0cb9cf903a9c918412b4074b9"
+kind = "file"
+
+[[files]]
+path = "ddml_eq.sthlp"
+size = 73
+sha256 = "b7112b3928e368ae01f64ce3962ccdac538afe2b15d2058d9e64ffc28124cee0"
+kind = "file"
+
+[[files]]
+path = "ddml_estimate.sthlp"
+size = 9486
+sha256 = "7406ad10bc687e57f42c9d1951caf9b20dc8bbb86774665e7a7c9939d2ff6309"
+kind = "file"
+
+[[files]]
+path = "ddml_example_describe.sthlp"
+size = 1590
+sha256 = "52d89c17f5c3d57906dacecacec4eb4484c79a5ea6c4e977ae05c1bb8685d5f7"
+kind = "file"
+
+[[files]]
+path = "ddml_example_export.sthlp"
+size = 2101
+sha256 = "867696190091930cb4caedb68588042d31eab17ebf04cd3477b029f6df0e59e0"
+kind = "file"
+
+[[files]]
+path = "ddml_example_extract.sthlp"
+size = 6102
+sha256 = "ddd4298b62191faa0bcceb043aa1d0b987d452de39eb6696c79647b4b0973e01"
+kind = "file"
+
+[[files]]
+path = "ddml_example_fcluster.sthlp"
+size = 2010
+sha256 = "d6e02fad911dbb55de7bfb774aa1b59ab3b45e999f9ad0ff15b5ce03a5717c92"
+kind = "file"
+
+[[files]]
+path = "ddml_example_flexiv_anylearner_basic.sthlp"
+size = 1912
+sha256 = "97b4f8789e4fa03646f8847707d710507764e3488f8926c7c65b8ac9f1e1aa1d"
+kind = "file"
+
+[[files]]
+path = "ddml_example_flexiv_anylearner_detailed.sthlp"
+size = 5173
+sha256 = "50820ebe6598a43236f30dd2d3a778be49c7a567ea235f3385a8c18f12b8d1de"
+kind = "file"
+
+[[files]]
+path = "ddml_example_interactive_pystacked_basic.sthlp"
+size = 1654
+sha256 = "a539d2de9a0aff8ce0e45b1ca818b171fae70fe14391e8c1b2e85f9fd285b08b"
+kind = "file"
+
+[[files]]
+path = "ddml_example_interactive_pystacked_detailed.sthlp"
+size = 2529
+sha256 = "743a2f86085791c47a46650bbf78b4a873c36cbdd05880af3be9e58cb317bbf6"
+kind = "file"
+
+[[files]]
+path = "ddml_example_interactiveiv_pystacked_basic.sthlp"
+size = 1558
+sha256 = "d5fbaafcb300eabe2c68bffabfb21802ed75147bcae14819e9b30f1bcbe9a6ff"
+kind = "file"
+
+[[files]]
+path = "ddml_example_interactiveiv_pystacked_detailed.sthlp"
+size = 1875
+sha256 = "2a6c919a797c87ddb6fea7329060853817a6469d6e0392ca818067a79b645c52"
+kind = "file"
+
+[[files]]
+path = "ddml_example_overlap.sthlp"
+size = 2003
+sha256 = "27c6e059cc2cc3572e9ba3092f10b8d97025a6c5ea987f62f56141ce94a00882"
+kind = "file"
+
+[[files]]
+path = "ddml_example_partial_anylearner_detailed.sthlp"
+size = 4591
+sha256 = "7986a08141ed0131aa1f5e223e2b3e6311aca3b5097c58e1a213492a63ade747"
+kind = "file"
+
+[[files]]
+path = "ddml_example_partial_pystacked_basic.sthlp"
+size = 1678
+sha256 = "ea3599f228546d4f9299373d8ad13dfffd06f7fd55a8109e7e5eff911376c129"
+kind = "file"
+
+[[files]]
+path = "ddml_example_partial_pystacked_detailed.sthlp"
+size = 5203
+sha256 = "9112022c4358aaad04448c2e2f02cd358ef0c1eb79fa103435bf955f743f4169"
+kind = "file"
+
+[[files]]
+path = "ddml_example_partial_pystacked_multitreat.sthlp"
+size = 1838
+sha256 = "d863c4a206ddece5e735091e57c0d40b9508da9673277eedf15516e7a9e8bc8e"
+kind = "file"
+
+[[files]]
+path = "ddml_example_partialiv_anylearner_basic.sthlp"
+size = 1928
+sha256 = "ae9644e5cd6f0d189dddbf0a3a3932de9020b9f2727f55690c73a95f07f53df0"
+kind = "file"
+
+[[files]]
+path = "ddml_example_partialiv_pystacked_basic.sthlp"
+size = 1884
+sha256 = "84e996638398db05beefba9e262ae49dc635ced4ef6259016fa7ffbdeaa38177"
+kind = "file"
+
+[[files]]
+path = "ddml_example_stacking.sthlp"
+size = 4577
+sha256 = "6651f0f8ea1c52219df80c0be0784ee1cd65eefb35a5cb99d5d1171883d3ce4e"
+kind = "file"
+
+[[files]]
+path = "ddml_examples.sthlp"
+size = 3286
+sha256 = "516061303b1250c73ebea8b5fe304421f68c51a0a9240173745c8b873bdf452d"
+kind = "file"
+
+[[files]]
+path = "ddml_export.sthlp"
+size = 1769
+sha256 = "c0d1cec4143d8769e4e4960910361c7c1e79d4c8c94a5f70a32d15b3b862435a"
+kind = "file"
+
+[[files]]
+path = "ddml_extract.sthlp"
+size = 4034
+sha256 = "45c8b4b2e0a855350671b064a230d3122dbb00937230941909f3ded34dbe45f2"
+kind = "file"
+
+[[files]]
+path = "ddml_fiv.sthlp"
+size = 71
+sha256 = "83892874a76f12e187fe3a8bffa38c1124c3ea17a6f6f1b4640693d6b0c7dad3"
+kind = "file"
+
+[[files]]
+path = "ddml_init.sthlp"
+size = 5724
+sha256 = "4cb4af819bba31434da104e605bacd287dc4b80270ffc0ba85d88ddd1141d25d"
+kind = "file"
+
+[[files]]
+path = "ddml_install_ref_auth.ihlp"
+size = 2558
+sha256 = "042a75022d5baf14fcc4c8d3d8df0db90e5044be5da98aede9e09dd0b9706ce9"
+kind = "file"
+
+[[files]]
+path = "ddml_interactive.sthlp"
+size = 3042
+sha256 = "498f8aaead8288926620db3fe058c99a3caf7d0aadd8867cc7be4c909e4dea1b"
+kind = "file"
+
+[[files]]
+path = "ddml_interactiveiv.sthlp"
+size = 3050
+sha256 = "c8fc537bdba4267af5f943eac1ce9a44475e52f126a501e2af449697ac1db254"
+kind = "file"
+
+[[files]]
+path = "ddml_iv.sthlp"
+size = 4460
+sha256 = "09d80e1d885557947c86bb290315fe7f16724d19ed685734cb72c5d4c242a8f4"
+kind = "file"
+
+[[files]]
+path = "ddml_late.sthlp"
+size = 82
+sha256 = "e95283ddb7632c21aa4e115e056c56d9f90bad2d802a95f6230e3762196c65ce"
+kind = "file"
+
+[[files]]
+path = "ddml_overlap.sthlp"
+size = 2729
+sha256 = "f53b8a34f9ed273de1cd3701208dcc49750625de721f3f3bcc4a4cdb5c68f3aa"
+kind = "file"
+
+[[files]]
+path = "ddml_overview.sthlp"
+size = 7062
+sha256 = "03338f47c2a81ec96f661eaa93c3713e79d9b8385cd85066438674a7f5c2fed8"
+kind = "file"
+
+[[files]]
+path = "ddml_partial.sthlp"
+size = 3116
+sha256 = "999781b1e2e7d5b3d1e26d8a83fd736577beba5e12b50ad4e1f1112c35cc4673"
+kind = "file"
+
+[[files]]
+path = "ddml_sample.sthlp"
+size = 73
+sha256 = "b7112b3928e368ae01f64ce3962ccdac538afe2b15d2058d9e64ffc28124cee0"
+kind = "file"
+
+[[files]]
+path = "ddml_stacking.sthlp"
+size = 8962
+sha256 = "52e159be2b5848e932f069f48ac1840490ded5effc30da55ad1ac71930541db8"
+kind = "file"
+
+[[files]]
+path = "lddml.do"
+size = 14893
+sha256 = "feaf8ca68fe53bd243c66e685b08da25208f884a0602bc49c111f59f7776ab59"
+kind = "script"
+
+[[files]]
+path = "lddml.mlib"
+size = 308464
+sha256 = "15c8a49ac5e08a3e8181d7b11a7ec068ad694f13331154d60bb06f3460245fd7"
+kind = "file"
+
+[[files]]
+path = "qddml.ado"
+size = 12955
+sha256 = "784186c9f552eed46bddfd7cb0ac8e06701aa415e9fe515804dbfbf183e31a11"
+kind = "file"
+
+[[files]]
+path = "qddml.sthlp"
+size = 17551
+sha256 = "296a75f61d2170be4328dc17a5c45a0e163fe024ca94b1c88b1b5dc345232f86"
+kind = "file"
+
+[[files]]
+path = "replace_header.R"
+size = 714
+sha256 = "fabe41bfddafac54a572c8d4dc1cba6f0a96d5f8be6ab6be0f40532ccfa799e6"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 55
+sha256 = "e7c20cddde1b974d84b101b4c9034ab8a4621842ef86933a88853329a3143f69"
+kind = "file"
+
+[[datasets]]
+path = "data/BLP.dta"
+sha256 = "2d2426a5027cb45fad3c717ef6e8dcddc8907d9ae9aec45aee46ce2533675b46"
+size = 294571
+release = "118"
+observations = 2217
+
+[[datasets.variables]]
+name = "share"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "price"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "hpwt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "air"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "mpd"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "space"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sum_other_1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sum_other_hpwt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sum_other_air"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sum_other_mpd"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sum_other_space"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sum_rival_1"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sum_rival_hpwt"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sum_rival_air"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sum_rival_mpd"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sum_rival_space"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "data/cattaneo2.dta"
+sha256 = "732e4886c32e43a99487a1af5b9388d778c9b91538bc9a36a486f4f370e37e8c"
+size = 133101
+release = "118"
+observations = 4642
+dataset_label = "Excerpt from Cattaneo (2010) Journal of Econometrics 155: 138–154"
+
+[[datasets.variables]]
+name = "bweight"
+type = "int"
+format = "%9.0g"
+label = "Infant birthweight (grams)"
+
+[[datasets.variables]]
+name = "mmarried"
+type = "byte"
+format = "%11.0g"
+label = "1 if mother married"
+value_label = "mmarried"
+
+[[datasets.variables]]
+name = "mhisp"
+type = "byte"
+format = "%9.0g"
+label = "1 if mother hispanic"
+
+[[datasets.variables]]
+name = "fhisp"
+type = "byte"
+format = "%9.0g"
+label = "1 if father hispanic"
+
+[[datasets.variables]]
+name = "foreign"
+type = "byte"
+format = "%9.0g"
+label = "1 if mother born abroad"
+
+[[datasets.variables]]
+name = "alcohol"
+type = "byte"
+format = "%9.0g"
+label = "1 if alcohol consumed during pregnancy"
+
+[[datasets.variables]]
+name = "deadkids"
+type = "byte"
+format = "%9.0g"
+label = "Previous births where newborn died"
+
+[[datasets.variables]]
+name = "mage"
+type = "byte"
+format = "%9.0g"
+label = "Mother's age"
+
+[[datasets.variables]]
+name = "medu"
+type = "byte"
+format = "%9.0g"
+label = "Mother's education attainment"
+
+[[datasets.variables]]
+name = "fage"
+type = "byte"
+format = "%9.0g"
+label = "Father's age"
+
+[[datasets.variables]]
+name = "fedu"
+type = "byte"
+format = "%9.0g"
+label = "Father's education attainment"
+
+[[datasets.variables]]
+name = "nprenatal"
+type = "byte"
+format = "%9.0g"
+label = "Number of prenatal care visits"
+
+[[datasets.variables]]
+name = "monthslb"
+type = "int"
+format = "%9.0g"
+label = "Months since last birth"
+
+[[datasets.variables]]
+name = "order"
+type = "byte"
+format = "%9.0g"
+label = "Order of birth of the infant"
+
+[[datasets.variables]]
+name = "msmoke"
+type = "byte"
+format = "%27.0g"
+label = "Cigarettes smoked during pregnancy"
+value_label = "smoke2"
+
+[[datasets.variables]]
+name = "mbsmoke"
+type = "byte"
+format = "%9.0g"
+label = "1 if mother smoked"
+value_label = "mbsmoke"
+
+[[datasets.variables]]
+name = "mrace"
+type = "byte"
+format = "%9.0g"
+label = "1 if mother is white"
+
+[[datasets.variables]]
+name = "frace"
+type = "byte"
+format = "%9.0g"
+label = "1 if father is white"
+
+[[datasets.variables]]
+name = "prenatal"
+type = "byte"
+format = "%9.0g"
+label = "Trimester of first prenatal care visit"
+
+[[datasets.variables]]
+name = "birthmonth"
+type = "byte"
+format = "%9.0g"
+label = "Month of birth"
+
+[[datasets.variables]]
+name = "lbweight"
+type = "byte"
+format = "%9.0g"
+label = "1 if low birthweight baby"
+
+[[datasets.variables]]
+name = "fbaby"
+type = "byte"
+format = "%9.0g"
+label = "1 if first baby"
+value_label = "YesNo"
+
+[[datasets.variables]]
+name = "prenatal1"
+type = "byte"
+format = "%9.0g"
+label = "1 if first prenatal visit in 1 trimester"
+value_label = "YesNo"
+
+[[datasets]]
+path = "data/jtpa.dta"
+sha256 = "b2e1a9ef217fa79919f5e6c8fd9bc85fea912ec80d04a071e3936605a7fe8ec6"
+size = 599803
+release = "118"
+observations = 11204
+
+[[datasets.variables]]
+name = "recid"
+type = "str6"
+format = "%6s"
+label = "Observational Unit Identifier"
+
+[[datasets.variables]]
+name = "radate"
+type = "int"
+format = "%dN/D/Y"
+label = "Date of Random Assignment"
+
+[[datasets.variables]]
+name = "assignmt"
+type = "byte"
+format = "%9.0g"
+label = "Assignment to Training"
+
+[[datasets.variables]]
+name = "site"
+type = "str2"
+format = "%2s"
+label = "Service Delivery Area"
+
+[[datasets.variables]]
+name = "training"
+type = "byte"
+format = "%9.0g"
+label = "Enrollment in Training"
+
+[[datasets.variables]]
+name = "afdc"
+type = "byte"
+format = "%9.0g"
+label = "Receiving AFDC at Application"
+
+[[datasets.variables]]
+name = "sex"
+type = "byte"
+format = "%8.0g"
+label = "Sex (Male=1)"
+
+[[datasets.variables]]
+name = "class_tr"
+type = "byte"
+format = "%8.0g"
+label = "Service Strategy: Classroom Tra"
+
+[[datasets.variables]]
+name = "ojt_jsa"
+type = "byte"
+format = "%8.0g"
+label = "Service Strategy: OJT/JSA"
+
+[[datasets.variables]]
+name = "oth_serv"
+type = "byte"
+format = "%8.0g"
+label = "Service Strategy: Other Service"
+
+[[datasets.variables]]
+name = "bdate"
+type = "int"
+format = "%dN/D/Y"
+label = "Date of Birth"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%9.0g"
+label = "Age in Years at Random Assignme"
+
+[[datasets.variables]]
+name = "earnings"
+type = "float"
+format = "%9.0g"
+label = "Total 30 Month Earnings"
+
+[[datasets.variables]]
+name = "prevearn"
+type = "float"
+format = "%9.0g"
+label = "Earnings in Past Year"
+
+[[datasets.variables]]
+name = "married"
+type = "float"
+format = "%9.0g"
+label = "Married, living with spouse"
+
+[[datasets.variables]]
+name = "pbhous"
+type = "float"
+format = "%9.0g"
+label = "Living in public housing"
+
+[[datasets.variables]]
+name = "hsorged"
+type = "float"
+format = "%9.0g"
+label = "High School Diploma or GED"
+
+[[datasets.variables]]
+name = "black"
+type = "byte"
+format = "%8.0g"
+label = "Race: Black, non-Hispanic"
+
+[[datasets.variables]]
+name = "hispanic"
+type = "byte"
+format = "%8.0g"
+label = "Ethnicity: Hispanic"
+
+[[datasets.variables]]
+name = "age2225"
+type = "byte"
+format = "%8.0g"
+label = "Age: 22-25 years"
+
+[[datasets.variables]]
+name = "age2629"
+type = "byte"
+format = "%8.0g"
+label = "Age: 26-29 years"
+
+[[datasets.variables]]
+name = "age3035"
+type = "byte"
+format = "%8.0g"
+label = "Age: 30-35 years"
+
+[[datasets.variables]]
+name = "age3644"
+type = "byte"
+format = "%8.0g"
+label = "Age: 36-44 years"
+
+[[datasets.variables]]
+name = "age4554"
+type = "byte"
+format = "%8.0g"
+label = "Age: 45-54 years"
+
+[[datasets.variables]]
+name = "f2sms"
+type = "byte"
+format = "%8.0g"
+label = "Fup2 Sampled"
+
+[[datasets.variables]]
+name = "wkless13"
+type = "float"
+format = "%9.0g"
+label = "Worked less than 13 week in pas"
+
+[[datasets]]
+path = "data/sipp1991.dta"
+sha256 = "b4ffced51115afb69baf441f08c877f5af8a621b3df2d616bd6c172a2a9537d5"
+size = 268257
+release = "118"
+observations = 9915
+
+[[datasets.variables]]
+name = "nifa"
+type = "float"
+format = "%9.0g"
+label = "Net non-401(k) financial assets"
+
+[[datasets.variables]]
+name = "net_tfa"
+type = "float"
+format = "%9.0g"
+label = "Net total financial assets"
+
+[[datasets.variables]]
+name = "tw"
+type = "float"
+format = "%9.0g"
+label = "Total wealth"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%9.0g"
+label = "Age of the head of the household"
+
+[[datasets.variables]]
+name = "inc"
+type = "float"
+format = "%9.0g"
+label = "Household income"
+
+[[datasets.variables]]
+name = "fsize"
+type = "byte"
+format = "%9.0g"
+label = "Household size"
+
+[[datasets.variables]]
+name = "educ"
+type = "byte"
+format = "%9.0g"
+label = "Years of education of the head of the household"
+
+[[datasets.variables]]
+name = "db"
+type = "byte"
+format = "%9.0g"
+label = "Defined benefit pension status indicator"
+
+[[datasets.variables]]
+name = "marr"
+type = "byte"
+format = "%9.0g"
+label = "Married indicator"
+
+[[datasets.variables]]
+name = "twoearn"
+type = "byte"
+format = "%9.0g"
+label = "Two-earner status indicator"
+
+[[datasets.variables]]
+name = "e401"
+type = "byte"
+format = "%9.0g"
+label = "401(k) eligibility"
+
+[[datasets.variables]]
+name = "p401"
+type = "byte"
+format = "%9.0g"
+label = "401(k) participation"
+
+[[datasets.variables]]
+name = "pira"
+type = "byte"
+format = "%9.0g"
+label = "IRA participation indicator"
+
+[[datasets.variables]]
+name = "hown"
+type = "byte"
+format = "%9.0g"
+label = "House ownership indicator"
+
+[[scripts]]
+path = "cert/DoubleML_repl.do"
+kind = "script"
+sha256 = "2e48c736913ae24759e13ee9a8c05b63034d3063a5994bbe88594c3be1c19768"
+outputs = ["doubleml_cert"]
+packages = ["ddml"]
+
+[[scripts]]
+path = "cert/ddml_cert.do"
+kind = "script"
+sha256 = "768dcb7c5eaa7a133709851ddd5c8537bc8a651249d5628584bfb8c067940fe9"
+outputs = ["ddml_cert"]
+
+[[scripts]]
+path = "cert/ddml_cert_all.do"
+kind = "script"
+sha256 = "52c19aa5e8975247362f821a3400426ca75024c58527ef1227f61997e2e45413"
+script_refs = [
+    "ddml_cert",
+    "ddml_cert_crossfit",
+    "ddml_cert_fiv",
+    "ddml_cert_interactive",
+    "ddml_cert_interactiveiv",
+    "ddml_cert_misc",
+    "ddml_cert_partial",
+    "ddml_cert_partial_iv",
+    "ddml_cert_helpfiles",
+    "qddml_cert",
+]
+
+[[scripts]]
+path = "cert/ddml_cert_crossfit.do"
+kind = "script"
+sha256 = "8e4b03f2d4fe58d8634f305fac5c25716cf4fdcef8c91ab4753165c559b882bb"
+outputs = ["ddml_cert_crossfit"]
+
+[[scripts]]
+path = "cert/ddml_cert_fiv.do"
+kind = "script"
+sha256 = "4ce40b7110bc1e13932f1d5697bad540eab32c85728ae40a32810a60d3aa65e3"
+outputs = ["ddml_cert_fiv"]
+
+[[scripts]]
+path = "cert/ddml_cert_helpfiles.do"
+kind = "script"
+sha256 = "da8ca7666e8ade4629afeca43f6fc38512c34bf3bd16bed1c366699c0e3edefc"
+outputs = ["ddml_helpfiles_cert"]
+
+[[scripts]]
+path = "cert/ddml_cert_interactive.do"
+kind = "script"
+sha256 = "dedda6ceae0511e0677e5b64facb259478419357e14ad28f3a354652740f9e82"
+outputs = ["ddml_cert_interactive"]
+
+[[scripts]]
+path = "cert/ddml_cert_interactiveiv.do"
+kind = "script"
+sha256 = "8ecac4b6da5361a517025cde5c09134b7631173a00231900499cb5bda2361e69"
+outputs = ["ddml_cert_interactiveiv"]
+
+[[scripts]]
+path = "cert/ddml_cert_misc.do"
+kind = "script"
+sha256 = "de7532ea0b53b0951c365e9f61b300c35ab6788f93420715477d340946f904b7"
+outputs = ["ddml_cert_misc"]
+
+[[scripts]]
+path = "cert/ddml_cert_partial.do"
+kind = "script"
+sha256 = "b2ae0fdc661ad0ff3c19b90564e55c938f241006f550a71d39ff225a49f02626"
+outputs = ["ddml_cert_partial"]
+
+[[scripts]]
+path = "cert/ddml_cert_partial_iv.do"
+kind = "script"
+sha256 = "5af0974d9df8143fd9bc29df007c4e668228fe9ab2e3140cb9ef401f7cba609f"
+outputs = ["ddml_cert_partial_iv"]
+
+[[scripts]]
+path = "cert/qddml_cert.do"
+kind = "script"
+sha256 = "9eae00121a4e9cb5537aa2064f488baab6f3a119d734777fd280a01126ce6e1b"
+outputs = ["qddml_cert"]
+
+[[scripts]]
+path = "lddml.do"
+kind = "script"
+sha256 = "feaf8ca68fe53bd243c66e685b08da25208f884a0602bc49c111f59f7776ab59"

@@ -1,0 +1,130 @@
+[project]
+id = "peter1098-stata-logit"
+source = "github"
+repository = "https://github.com/Peter1098/STATA-LOGIT"
+commit = "0f1dc7cdc64e8aca5a5b26835effb2ae7c0f2c0d"
+license = "GPL-3.0"
+
+[summary]
+file_count = 9
+total_bytes = 108409
+do_files = 2
+dta_files = 1
+smcl_files = 2
+markup_do_files = 0
+executable_scripts = 2
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 330
+sha256 = "2d55f15e29a565b905df5220fc7a367291d6560eb3a405cd5a8dd38646ff4ed7"
+kind = "file"
+
+[[files]]
+path = "Ejercicio 1 que se hizo en excel.dta"
+size = 12021
+sha256 = "addeaef3cb76d08fd9f7fdd24ed51353fc6b500467d86d94dc3a132beccd56a8"
+kind = "dataset"
+
+[[files]]
+path = "Ejercicio2 Mis amores.smcl"
+size = 43456
+sha256 = "900bc47cf9eab21cd3bfa9c8a4fc9eabfdfe574628ff055ab32ba3b155747668"
+kind = "smcl"
+
+[[files]]
+path = "Graph amores ejercicio 2 logic.gph"
+size = 4746
+sha256 = "40e966b8028e7a6321fc15314b9e249e5c4f0d5d493d9e3955a55189df519a7e"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "Mis amores.smcl"
+size = 8889
+sha256 = "ee4571a119e23d61f2b8eaa6f44e605a1462cd37d4b7ed2b0a3c68742014baee"
+kind = "smcl"
+
+[[files]]
+path = "README.md"
+size = 40
+sha256 = "dd1a229eb23fb7633170e1ccfa2a1de1def16d8139a0cba0868813c2dd45f141"
+kind = "file"
+
+[[files]]
+path = "Stata comandos para clase de excel.do"
+size = 2369
+sha256 = "7e03763bfc3e452108ac496b1b3c8c0ef68170bee3fb58f9845a541e5efbf19a"
+kind = "script"
+
+[[files]]
+path = "logit mis amores.do"
+size = 1409
+sha256 = "852728f4b8e67e53fd68bceb55beb31266b7d8d29279b781488b1449a69aec2c"
+kind = "script"
+
+[[datasets]]
+path = "Ejercicio 1 que se hizo en excel.dta"
+sha256 = "addeaef3cb76d08fd9f7fdd24ed51353fc6b500467d86d94dc3a132beccd56a8"
+size = 12021
+release = "118"
+observations = 68
+dataset_label = "Life expectancy, 1998"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%16.0g"
+label = "Region"
+value_label = "region"
+
+[[datasets.variables]]
+name = "country"
+type = "str28"
+format = "%28s"
+label = "Country"
+
+[[datasets.variables]]
+name = "popgrowth"
+type = "float"
+format = "%9.0g"
+label = "Avg. annual % growth"
+
+[[datasets.variables]]
+name = "esperanzaVida"
+type = "byte"
+format = "%9.0g"
+label = "Life expectancy at birth"
+
+[[datasets.variables]]
+name = "ingreso"
+type = "float"
+format = "%9.0g"
+label = "GNP per capita"
+
+[[datasets.variables]]
+name = "safewater"
+type = "byte"
+format = "%9.0g"
+label = "Safe water"
+
+[[datasets.variables]]
+name = "logingreso"
+type = "float"
+format = "%9.0g"
+
+[[scripts]]
+path = "Stata comandos para clase de excel.do"
+kind = "script"
+sha256 = "7e03763bfc3e452108ac496b1b3c8c0ef68170bee3fb58f9845a541e5efbf19a"
+
+[[scripts]]
+path = "logit mis amores.do"
+kind = "script"
+sha256 = "852728f4b8e67e53fd68bceb55beb31266b7d8d29279b781488b1449a69aec2c"

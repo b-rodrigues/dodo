@@ -1,0 +1,1075 @@
+[project]
+id = "hollina-stacked"
+source = "github"
+repository = "https://github.com/hollina/stacked"
+commit = "3116918a5773c6415acc9bce6699c5c15b3a1792"
+license = "MIT"
+
+[summary]
+file_count = 133
+total_bytes = 8263421
+do_files = 3
+dta_files = 6
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 395
+sha256 = "2f11b639dea9d7c306b952228aa276c2109c6b8385fdfd951c20ce4a870214ca"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 315
+sha256 = "043447c7ca9eb6ace6decf92df1e00d7a517fff0904afae457f6f711bd1f0610"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1106
+sha256 = "ea950146f4592a0c2ea153772701a5f6383c842cc2b7df7e78059bf535aa125c"
+kind = "file"
+
+[[files]]
+path = "R/stacked/.Rbuildignore"
+size = 287
+sha256 = "049385579810534e878c74c707a8fe53009dfbc099437fa78908bf069136fe9b"
+kind = "file"
+
+[[files]]
+path = "R/stacked/CRAN-SUBMISSION.md"
+size = 3445
+sha256 = "4095880191da98908d58a0079c0d9e3e4c5d12740ad2d7a244a72ae8731464a0"
+kind = "file"
+
+[[files]]
+path = "R/stacked/DESCRIPTION"
+size = 1022
+sha256 = "54395e6ac2de756fcad06015511b94c80081b1a327bb16298e376a2c5707c8d8"
+kind = "file"
+
+[[files]]
+path = "R/stacked/LICENSE"
+size = 45
+sha256 = "60162d3fcd72bff2551a01666ab514893b14e465fb95774e9ce8eabdc6b99042"
+kind = "file"
+
+[[files]]
+path = "R/stacked/NAMESPACE"
+size = 532
+sha256 = "3700c8f44af47a187fab43c125e38ab65c7676ba57dd0327e6627546411f1392"
+kind = "file"
+
+[[files]]
+path = "R/stacked/NEWS.md"
+size = 818
+sha256 = "2d1f3d7c62183f35b13fd54447754cee876d7a5aae4e43dcc3b3805d1f26f66a"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/add_pscore_weights.R"
+size = 15754
+sha256 = "96817265dcb608099a530c111dcdde0d190a7df2d29353e60732c8d829a0fdf9"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/build_stack.R"
+size = 39339
+sha256 = "18ed2af6ab914b3849210771028804439a3e52518a945f1d6e37f39b12d04a5b"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/data.R"
+size = 10703
+sha256 = "0fb40c783ef0e52b8c766f1fbdeaf0c2d605770934e1d097a305adb3cd04ff54"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/duck-build-stack.R"
+size = 10784
+sha256 = "a4eb5dc40bc6f22c536467c92c77b0808f44f7394b830150328cf97b7f23dafb"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/duck-kappa.R"
+size = 11584
+sha256 = "1fe0e780dc8ac3e2dec597d8306d6db4545952253669a2462eb2271e7da56fc5"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/duck-src.R"
+size = 13464
+sha256 = "6d1cd38a7dfbf9ac594f08004a93cf4aa565060e53f909b8da8d9277ebf75710"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/duck-stackreg.R"
+size = 16461
+sha256 = "72fa64ea85f6eaebd2e8b04ac2dc0af7a22cc178352e32a767f995214167f2bf"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/kappa_trade_offs.R"
+size = 22767
+sha256 = "219c0cdbe576b23290682b941a22f8e3e22f785603b50f908c33bf1bd3251931"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/plot_style.R"
+size = 1991
+sha256 = "34c6e1a60380ef5e11fe70cdb4d0431ee5f4eb3f48150eaa9e6166767787943f"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/qweights.R"
+size = 1624
+sha256 = "ec4660e3dded905f5444df1a8e3fd17fbe981e179d8e8f95c7d0ac2092ca0ecd"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/runInteractiveExample.R"
+size = 639
+sha256 = "951d639de1475ee458e55df9ee42e70ef7ae24ff5297cd128512c3c78ec73e0e"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/stack_coefs.R"
+size = 3463
+sha256 = "3658953f70e1efb35ab26d4763140f7d52857083ea91b60610c93cd6d9bd0718"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/stack_groups.R"
+size = 9378
+sha256 = "67fe759aa1633f65ecc937921bff1fc2e2d30ae210fd7eb66eb4e8ff034e893b"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/stack_plot.R"
+size = 42448
+sha256 = "e94c2413bbc2b47ccb5b4aa33d3becf6b98c1bcb6b86cb603df455e2f7589020"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/stack_summary.R"
+size = 18853
+sha256 = "a2f1ffb787c93b8779c7a79b6a10d1be67ddd2cfa5f603998af37a2748c28e7d"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/stacked-package.R"
+size = 8151
+sha256 = "16d7651cef6564970ab41d069194edf3f0d315a59bdbda5cff2e277a10f5deb1"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/stackreg.R"
+size = 15525
+sha256 = "5a3cfd5e3b15be4aa1b4329c15b0a5837c0369edbac5c5f1de163af2c6282f7f"
+kind = "file"
+
+[[files]]
+path = "R/stacked/R/validate.R"
+size = 6412
+sha256 = "0bde209a162d20873b14101d2e262ea3663311699c53c6e61628c38b9474931f"
+kind = "file"
+
+[[files]]
+path = "R/stacked/README.md"
+size = 4647
+sha256 = "a742d8c9a8bcef3dbd93492a67984bda01eecf4daff42e9677bf6272ca915123"
+kind = "file"
+
+[[files]]
+path = "R/stacked/_pkgdown.yml"
+size = 1622
+sha256 = "e786cafd9c12a85f4b4203c3be955347339dff5c83205928aaa1587643b7ddad"
+kind = "file"
+
+[[files]]
+path = "R/stacked/cran-comments.md"
+size = 541
+sha256 = "02ea4d1e67f11e71c339e9ee9a970b2d9373b8ab1c4293bb489a55d958ee2f74"
+kind = "file"
+
+[[files]]
+path = "R/stacked/data/acs_micro.rda"
+size = 148264
+sha256 = "4ae665f1efc0eff7e3d9c42bcb0fb1045e06c0f663c7f46bc26e495f77785fa9"
+kind = "file"
+
+[[files]]
+path = "R/stacked/data/medicaid.rda"
+size = 5604
+sha256 = "cf0fcd3e9954fa361e22656a8bb8a9cadc6819315b1ca1f87e0c6da503c9b9d8"
+kind = "file"
+
+[[files]]
+path = "R/stacked/data/signflip.rda"
+size = 359
+sha256 = "b833272f1c4e8da0da9c9d85fa5974bfdb60eb53be145f2005a6cca873fb3286"
+kind = "file"
+
+[[files]]
+path = "R/stacked/data/smoke.rda"
+size = 83825
+sha256 = "778c5908de1b7e889385029e3f919a46b2b490512a2b6af72b7b2161f88f2eda"
+kind = "file"
+
+[[files]]
+path = "R/stacked/data/unparallel.rda"
+size = 392
+sha256 = "39ffcb9fc6aeed6765d96036ca1fb04798b094c085dc2fffaa797ddad97d383c"
+kind = "file"
+
+[[files]]
+path = "R/stacked/data-raw/medicaid.R"
+size = 524
+sha256 = "91ff9d6bef310a3ef10e194d85c2ce8624061598b4fefcedd6c745b12e1e399d"
+kind = "file"
+
+[[files]]
+path = "R/stacked/data-raw/signflip.R"
+size = 1283
+sha256 = "2bb315a3e9951efa78927e3e2922b929cc4a82d5da33158cee4daf0cdabeb6cd"
+kind = "file"
+
+[[files]]
+path = "R/stacked/data-raw/smoke.R"
+size = 522
+sha256 = "f5e658f5df714d1e9e6f7f2188f2544200a8e11a87b4ff5784db8b55b575b026"
+kind = "file"
+
+[[files]]
+path = "R/stacked/data-raw/unparallel.R"
+size = 2288
+sha256 = "6dbad837a44307111d945d32ef3f3f4122830b16477f3674ba37434f2d3f7de2"
+kind = "file"
+
+[[files]]
+path = "R/stacked/inst/shiny-examples/stacked-app/README.md"
+size = 3130
+sha256 = "2724736b90226cbed398bf76fce62246d7437d8207e74e762e892cfb239c1f42"
+kind = "file"
+
+[[files]]
+path = "R/stacked/inst/shiny-examples/stacked-app/app.R"
+size = 36039
+sha256 = "c3c1209c19eaa675c99045f3b90364436bbc17f7b4f737f278f441ebf2c48bc9"
+kind = "file"
+
+[[files]]
+path = "R/stacked/inst/shiny-examples/stacked-app/www/style.css"
+size = 1766
+sha256 = "3e17ac6d84c290e8f9c1614014e33d49b2bc4f8e83ff6cabe84e2d8ef3adee90"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/acs_micro.Rd"
+size = 3071
+sha256 = "f6c04dddab22e0434e40c37027dd02b70747636774ca7caebb795a5ad7a4d147"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/add_pscore_weights.Rd"
+size = 5646
+sha256 = "d63b2faf83c78a3b3997c8f9108eeb9e9feb76ba95ef5bc9602c25de385dc308"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/build_stack.Rd"
+size = 16453
+sha256 = "84581c81255550da6a5a9433cac77226b978a40856f151fe21b6596fdf59d9be"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/duck_collect.Rd"
+size = 435
+sha256 = "84130e4f2bdd7387bba5b936ebd4ad2da8658f3a918a67e95de56eb659afbc84"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/duck_disconnect.Rd"
+size = 529
+sha256 = "b1093692372e3458ea3ce39e2ac0c35122ec297141981f61e6f25943df7bca12"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/duck_src.Rd"
+size = 2211
+sha256 = "0d4b911f31e7846da9d9ce52fc364892fdf759270a192c97a58a57600872b4ec"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/duck_write_parquet.Rd"
+size = 407
+sha256 = "390076cb4245259a7a53169798e90846f6f7422d50f12f5bbe811903339cd69f"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/figures/logo.svg"
+size = 2179606
+sha256 = "bbdfe040eb6d8ea32f5781e5ef200374c84b2b4f5bb9b980963d189dff19e832"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/kappa_trade_offs.Rd"
+size = 9057
+sha256 = "9b8f55cd9c8f742254de1e9d269f07858ba1b68f1b8ee9edee6f5fb036d3550c"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/medicaid.Rd"
+size = 1634
+sha256 = "83a2bae4d2522ad2bd61acc4f691b259c741b6e19919106c4a280a1486804cb0"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/runInteractiveExample.Rd"
+size = 535
+sha256 = "3d0f02734cebdaa6fb4331dc05ff33aa5a6501aa21b767cd2d1600d48339f1b2"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/signflip.Rd"
+size = 1481
+sha256 = "076cf639cb7f01ca4a48f56e99b9fab6ac2bafec91db4a9134fff9a6b305cfba"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/smoke.Rd"
+size = 2082
+sha256 = "41be0e9631211413035b5a1b08d52c37e96ab473743f178ee13358832748ced8"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/stack_coefs.Rd"
+size = 2043
+sha256 = "60aedc4c7dca9c5dd7e1ca09a13e106c5a0545fc39a817d58924175f1e179ccf"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/stack_levels.Rd"
+size = 2470
+sha256 = "442bed4ece1ede9579f4ae062f50a60c0ca0cf56f3a572778797744ab069da0a"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/stack_plot.Rd"
+size = 3629
+sha256 = "0e41e1c48b6d1c04cbe8b8c5acb3d2f16df1361c55c261dacfcf2786a757e484"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/stack_plot_compare.Rd"
+size = 4099
+sha256 = "27785a50e05ce3def1a84b171952078158c05ac29dcbea3b2c119a3621974978"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/stack_plot_levels.Rd"
+size = 3671
+sha256 = "985c38805949ba7e8d5a2c95f598a003b201ae47d731a8d8ed8b2cb7ed412373"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/stack_summary.Rd"
+size = 4729
+sha256 = "838ea7d05baa4e8802004729f6aa073ff635ed7576eee43d07ad0c0d3ce3fd07"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/stacked-package.Rd"
+size = 5453
+sha256 = "c49b8879aeee4dff281d739a66a4464163714bfe0813922197b83042f8c9f58d"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/stackreg.Rd"
+size = 4534
+sha256 = "34246fe6c4b2ec994c771679269de45652a4560c096041ce258b214ec28aea66"
+kind = "file"
+
+[[files]]
+path = "R/stacked/man/unparallel.Rd"
+size = 2539
+sha256 = "38958336791659b528b18bc46458ccf2a71bc5d5d0babed1fdc28a9ee10e87a7"
+kind = "file"
+
+[[files]]
+path = "R/stacked/pkgdown/favicon/apple-touch-icon.png"
+size = 1134
+sha256 = "8347ad8cc34225abac22a4eb43c92628d5341674ee7d6ebac128825effe38f76"
+kind = "file"
+
+[[files]]
+path = "R/stacked/pkgdown/favicon/favicon-96x96.png"
+size = 337
+sha256 = "5ddf18940af9716993588469ab2bb187d93fd8563290f22fd2f4753f2ecabd29"
+kind = "file"
+
+[[files]]
+path = "R/stacked/pkgdown/favicon/favicon.ico"
+size = 15086
+sha256 = "81696820de512b75115c15dd14c0a5a3ebe4a81066aa451792771934a60ef991"
+kind = "file"
+
+[[files]]
+path = "R/stacked/pkgdown/favicon/favicon.svg"
+size = 2189384
+sha256 = "177087a0af384340a0c0cd638c9f6839ad129895e360978673eed4016f08df0d"
+kind = "file"
+
+[[files]]
+path = "R/stacked/pkgdown/favicon/site.webmanifest"
+size = 421
+sha256 = "c509d8b258fda2b18acd8926b0016f33fbb82fce83fcd236abf923a4f54db225"
+kind = "file"
+
+[[files]]
+path = "R/stacked/pkgdown/favicon/web-app-manifest-192x192.png"
+size = 5687
+sha256 = "8ed3daeeb24a17e320206e2fe441e9bab04e88205a956235a2a2702dda3176f1"
+kind = "file"
+
+[[files]]
+path = "R/stacked/pkgdown/favicon/web-app-manifest-512x512.png"
+size = 26291
+sha256 = "e6ef519f4491ddf6f1782610ca037a13ca03c6ee56b0885c9f982b4f78181e79"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/helper-backends.R"
+size = 3075
+sha256 = "9e2b9cc93983ebe82edfc23adeb0fdda3d4cf75ddb744a97b0cf36a2f174cb76"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/helper-duck.R"
+size = 2957
+sha256 = "d73bfdc49a917acc941aec14c597630e3f7ac543b52c68bd95ef5359787178a8"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-analytical_qweights.R"
+size = 16777
+sha256 = "8025c3c840d125a742b837eb02983d2f0e72c38716a93ec41429280f178a2a82"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-build_stack.R"
+size = 12685
+sha256 = "0830ff6daafe5b3f287575e41291c98f0b423db45261be30195ef046d158eaa7"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-by-group.R"
+size = 5429
+sha256 = "a6b525fec88403a936a15bfdeaf3677f72188baf11a776c686dddd13b142d39b"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-data_type.R"
+size = 12735
+sha256 = "1b3531375eb934bd9d7624f117db561fe1cf1b6849635fe853e9a8cefa053466"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-duck-api.R"
+size = 3267
+sha256 = "8a76ad8d689b65c68495ec4c53431df03fdcc107e2a0292d984b2c490d50e873"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-duck-build_stack.R"
+size = 5334
+sha256 = "931ab8898e93898cadfcce743e3d7d9dfe67dbb289fbbbe6d18545ad2025ab01"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-duck-interacted.R"
+size = 2723
+sha256 = "fe5392f3dcecf93b966d1e297ceb4a55fc0e4a8462467390530f6ed3e4075bc6"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-duck-kappa_trade_offs.R"
+size = 2583
+sha256 = "27cc7223de2bbf93d491eb129676e1e9075527558566118cd8f97f2597a62d2b"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-duck-robustness.R"
+size = 3468
+sha256 = "6548dfdf16238cdadbf10e4f4bb85ae4eb3e4ce08e89c6f9aa2e49ff41787459"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-duck-stackreg.R"
+size = 4577
+sha256 = "d7e3b8a40124c07be088bf6d5a0049e6e3e8949484bd67bee3069637c3cd534d"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-duck-weight-types.R"
+size = 4296
+sha256 = "9b69e413685ba7715f7298e485d0cf3cac54eef233f45a20d6605b44e40f8ef3"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-golden-vignettes.R"
+size = 5973
+sha256 = "e053d41d1a6e5e3f656d01c137c13f7635622fd0a17fac1b9178df722d7485a5"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-invariants.R"
+size = 5395
+sha256 = "c7215b085492eb29d10f9e4edf3961d67fd34991a4b29e59127df199d7657e92"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-kappa-screen.R"
+size = 6910
+sha256 = "025a5fe368e98ad565a0034c49f1d171498386dc12461fcd2a54d44483d875ba"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-kappa_trade_offs.R"
+size = 13554
+sha256 = "6e90c96011e0f26ae4bf2791e9aa533e86c9424900cdea7cda5e7ba16321c080"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-micro_weights.R"
+size = 2173
+sha256 = "dcfa89084e720d16c77a6265288dfcbb6daa5e68b4f91cd4f8c59d6bb97c36e6"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-pscore_weights.R"
+size = 16900
+sha256 = "4a43dd606c137ef08ce2130e758a782e3f4337d44b0c3dab50d05502b88f9ccd"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-stack_levels.R"
+size = 7396
+sha256 = "254a654a55c8d76c8fb80d6aa65aff4aee297c68812b8134f01d9db0f4ca9c85"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-stack_plot.R"
+size = 8546
+sha256 = "b546f8b138fb323880dbb1a7dfcc054ea0d13802ebd48dd0adb46b06b00b672d"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-stack_summary.R"
+size = 11249
+sha256 = "42cdcfc4c4f8b0aa7575849654028f3efdfe97538cf77832596a8d645ffdfb83"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-stackreg-models.R"
+size = 4322
+sha256 = "847fa2a752892d4ea1a16677ce37e95b36906d561866b2aefd854c059f19b959"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-stackreg.R"
+size = 3202
+sha256 = "dbd8b5bc815504453674de3e17b976fbce409979e88352e7e9b27dfbce5c124d"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-validate.R"
+size = 3917
+sha256 = "1b0b1d94f20457e6ea0a059257d28600b953a74adf0477a6cda032915b643813"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat/test-weight_types.R"
+size = 20396
+sha256 = "65d7cd00d49e69e80f1c84f96adf81938af12a1b2e88dbb07bf5da3618b09f87"
+kind = "file"
+
+[[files]]
+path = "R/stacked/tests/testthat.R"
+size = 58
+sha256 = "b9fc1d9e0e64f69229444f96ac91343abdbcb87a1555f3b92d4c98ded622026b"
+kind = "file"
+
+[[files]]
+path = "R/stacked/vignettes/applied-example.Rmd"
+size = 12392
+sha256 = "ffebc55946e22c05dc4255080dce08560a0ba3637d15e3a97d283d7fe7c84ef5"
+kind = "file"
+
+[[files]]
+path = "R/stacked/vignettes/introduction.Rmd"
+size = 22801
+sha256 = "0897572239fe2768d42399874ef4f5083bc2e82d688ac941dfd6962718ea00fe"
+kind = "file"
+
+[[files]]
+path = "R/stacked/vignettes/kappa-trade-offs.Rmd"
+size = 16935
+sha256 = "10344786284ed5371295b826a70130049dfe4fa475f401411d71eac88dbd5574"
+kind = "file"
+
+[[files]]
+path = "R/stacked/vignettes/larger-than-memory.Rmd"
+size = 12367
+sha256 = "ab6441b39d735f54cc363eb68e152f280169dc7328f53878b39ececa6b6bad6a"
+kind = "file"
+
+[[files]]
+path = "R/stacked/vignettes/propensity-score-weights.Rmd"
+size = 11795
+sha256 = "e96653cf433a41f33998f84346c3984aab33005df75dc0ac859321eaabcb5579"
+kind = "file"
+
+[[files]]
+path = "R/stacked/vignettes/repeated-cross-sections.Rmd"
+size = 12302
+sha256 = "e87ab4864f34bfbb1dfa2ca4762756497fa0348e3ed3a239d7dfb28b653c1fb8"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2411
+sha256 = "62000405dffd40700d58fd936d6e3841a7e8e423847c989d9d99182e9bbbac03"
+kind = "file"
+
+[[files]]
+path = "Stata/README.md"
+size = 5627
+sha256 = "f9eace5cee4db6c807167a096edd646df5248fa658e508b6b2d6a272eabda20c"
+kind = "file"
+
+[[files]]
+path = "Stata/SSC-SUBMISSION.md"
+size = 2329
+sha256 = "20fb7fa76cd88aaa3a3111251535d31b1defd16eed181f5dc2e6ceb84a2f9729"
+kind = "file"
+
+[[files]]
+path = "Stata/ado/_stacked_build.ado"
+size = 23543
+sha256 = "ddf089aac07c55290cdadf9fb279b32411fff2af8f53175aa41e7f4bca529438"
+kind = "file"
+
+[[files]]
+path = "Stata/ado/_stacked_duckconnect.ado"
+size = 2206
+sha256 = "9b45675c3808e82813078cf0c8004ad4d0767835b745d51541c88d3169863b95"
+kind = "file"
+
+[[files]]
+path = "Stata/ado/_stacked_duckutil.ado"
+size = 7921
+sha256 = "a55814b8337b87f1009b90832fa5cdfa4961f83fa07dc254b6c67855065af74f"
+kind = "file"
+
+[[files]]
+path = "Stata/ado/_stacked_kappa.ado"
+size = 28148
+sha256 = "71324a03b8edaa08970a9b3547fe01e5b8ce3a443d7315bcd71582d69f65841a"
+kind = "file"
+
+[[files]]
+path = "Stata/ado/_stacked_levels.ado"
+size = 8123
+sha256 = "f761fe7eb18463f1f53001bdf360863380cc0fd6513900f908cf58dfd2844b9b"
+kind = "file"
+
+[[files]]
+path = "Stata/ado/_stacked_plot.ado"
+size = 8294
+sha256 = "df600349f812b5d312ec91916cec9fb4de0ac0762337350d1bc2048a8204732b"
+kind = "file"
+
+[[files]]
+path = "Stata/ado/_stacked_pscore.ado"
+size = 4342
+sha256 = "4ed37deeb0cdd0b8ae100e3500511c6b5f7fc85685b6c77fd68d69f628fce691"
+kind = "file"
+
+[[files]]
+path = "Stata/ado/_stacked_reg.ado"
+size = 31746
+sha256 = "aafbf0c6b989d66a0535ad80be8d655d9f02c5007b838db6f3d23c0ac6ffd857"
+kind = "file"
+
+[[files]]
+path = "Stata/ado/_stacked_summary.ado"
+size = 12780
+sha256 = "246b95838fec2aaf3e983f80730ebb296dba06cca5ce1dbf47f536e0820aeed5"
+kind = "file"
+
+[[files]]
+path = "Stata/ado/_stacked_use.ado"
+size = 1568
+sha256 = "7c6ca64e9dfef3798da2d5ac47324bc78988b7a101d13586b1b924aabd091601"
+kind = "file"
+
+[[files]]
+path = "Stata/ado/stacked.ado"
+size = 1529
+sha256 = "d9069672684d5c377b494f98f5156a5477c3b9b2702a2e5259e03e0acccbf9bb"
+kind = "file"
+
+[[files]]
+path = "Stata/ado/stacked.sthlp"
+size = 25278
+sha256 = "00ba6fc80e472ff5ffdcc8aa7a4528a238b66867eba0054e87099ab1a640b17f"
+kind = "file"
+
+[[files]]
+path = "Stata/data/acs_micro.dta"
+size = 2100275
+sha256 = "cf2db39359a72be07620766479162e91e0ef92912504d7fe7950160e25fc7d3d"
+kind = "dataset"
+
+[[files]]
+path = "Stata/data/acs_micro.parquet"
+size = 177987
+sha256 = "67f7912c3030b05e75b348f6a79cb785bb13951db7e2932d23024aca05fe4462"
+kind = "file"
+
+[[files]]
+path = "Stata/data/medicaid.dta"
+size = 19463
+sha256 = "6e31a265df0daa554478c278a127b69a7ca40eea457b45ee9e9a9ab21d28d0bb"
+kind = "dataset"
+
+[[files]]
+path = "Stata/data/medicaid.parquet"
+size = 7556
+sha256 = "d47d3bcce6136d366eb0d8c245f95c8909ae49c8e886ef9f2ee10cb3d3088592"
+kind = "file"
+
+[[files]]
+path = "Stata/data/pscore_stack.dta"
+size = 39235
+sha256 = "f16509893b59c51b6a5e98b8feea62086d7018535a005115b62c931042d153c8"
+kind = "dataset"
+
+[[files]]
+path = "Stata/data/signflip.dta"
+size = 5555
+sha256 = "28e5ecc752fcb35f6f4a187461eb454da1d6918b81139fabbc0575fd1d46190a"
+kind = "dataset"
+
+[[files]]
+path = "Stata/data/smoke.dta"
+size = 300335
+sha256 = "cd78c2041b63ed72ec63bd99e344384068e049f947b70ffde8223e77fb9c9d57"
+kind = "dataset"
+
+[[files]]
+path = "Stata/data/smoke.parquet"
+size = 88306
+sha256 = "654b6de7798d55880fdfdd46210a40e999e6bd706e46a0ee85e891bbf134d9d1"
+kind = "file"
+
+[[files]]
+path = "Stata/data/unparallel.dta"
+size = 6755
+sha256 = "e2d16899510e3a93d669eba19005b089fbac1d32b590c3f789c489e02fbdbe27"
+kind = "dataset"
+
+[[files]]
+path = "Stata/examples/duck_demo.do"
+size = 1754
+sha256 = "c993cff11ffea61c4492263a6f979a3f428208e8b2cf8b2e40df57604f5a4dfb"
+kind = "script"
+
+[[files]]
+path = "Stata/examples/example.do"
+size = 914
+sha256 = "94713b104eb1d86e7ea82d0c09dbfc9661ece9afadbcf43c9426fc0bb6e1cc80"
+kind = "script"
+
+[[files]]
+path = "Stata/stacked.pkg"
+size = 716
+sha256 = "0dd49565557b9f89acf9b99b6c49a30eb8bb9af19c22f51bfffc19fab9aeac0d"
+kind = "file"
+
+[[files]]
+path = "Stata/stata.toc"
+size = 128
+sha256 = "b45eb8e896673e04205601f2802965351c1844cceac7aa63a4c2ed430866eb29"
+kind = "file"
+
+[[files]]
+path = "Stata/test/cert_stacked.do"
+size = 27343
+sha256 = "0fca1b7b6c6dbd4a947db3655286b6b03de0cfdb379d22adfad06fda1f91d235"
+kind = "script"
+
+[[datasets]]
+path = "Stata/data/acs_micro.dta"
+sha256 = "cf2db39359a72be07620766479162e91e0ef92912504d7fe7950160e25fc7d3d"
+size = 2100275
+release = "118"
+observations = 69820
+
+[[datasets.variables]]
+name = "state"
+type = "str2"
+format = "%-9s"
+
+[[datasets.variables]]
+name = "year"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "perwt"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "statefip"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "adopt_year"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "uninsured"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "female"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "long"
+format = "%12.0g"
+
+[[datasets]]
+path = "Stata/data/medicaid.dta"
+sha256 = "6e31a265df0daa554478c278a127b69a7ca40eea457b45ee9e9a9ab21d28d0bb"
+size = 19463
+release = "118"
+observations = 714
+
+[[datasets.variables]]
+name = "state"
+type = "str2"
+format = "%-9s"
+
+[[datasets.variables]]
+name = "statefip"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "year"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "adopt_year"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "uninsured"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "Stata/data/pscore_stack.dta"
+sha256 = "f16509893b59c51b6a5e98b8feea62086d7018535a005115b62c931042d153c8"
+size = 39235
+release = "118"
+observations = 500
+
+[[datasets.variables]]
+name = "state"
+type = "str2"
+format = "%-9s"
+
+[[datasets.variables]]
+name = "statefip"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "year"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "adopt_year"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "uninsured"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "sub_exp"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "event_time"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "treat"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "post"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "q_weight"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x_sim"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "phat"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "Stata/data/signflip.dta"
+sha256 = "28e5ecc752fcb35f6f4a187461eb454da1d6918b81139fabbc0575fd1d46190a"
+size = 5555
+release = "118"
+observations = 72
+
+[[datasets.variables]]
+name = "id"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "group"
+type = "str5"
+format = "%-9s"
+
+[[datasets.variables]]
+name = "adopt_year"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "year"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "outcome"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "Stata/data/smoke.dta"
+sha256 = "cd78c2041b63ed72ec63bd99e344384068e049f947b70ffde8223e77fb9c9d57"
+size = 300335
+release = "118"
+observations = 10615
+
+[[datasets.variables]]
+name = "fips"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "date"
+type = "double"
+format = "%td"
+
+[[datasets.variables]]
+name = "first_smoke_day"
+type = "double"
+format = "%td"
+
+[[datasets.variables]]
+name = "dietal_pm25"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "Stata/data/unparallel.dta"
+sha256 = "e2d16899510e3a93d669eba19005b089fbac1d32b590c3f789c489e02fbdbe27"
+size = 6755
+release = "118"
+observations = 120
+
+[[datasets.variables]]
+name = "id"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "group"
+type = "str5"
+format = "%-9s"
+
+[[datasets.variables]]
+name = "adopt_year"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "year"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "outcome"
+type = "double"
+format = "%10.0g"
+
+[[scripts]]
+path = "Stata/examples/duck_demo.do"
+kind = "script"
+sha256 = "c993cff11ffea61c4492263a6f979a3f428208e8b2cf8b2e40df57604f5a4dfb"
+
+[[scripts]]
+path = "Stata/examples/example.do"
+kind = "script"
+sha256 = "94713b104eb1d86e7ea82d0c09dbfc9661ece9afadbcf43c9426fc0bb6e1cc80"
+inputs = ["data/medicaid"]
+
+[[scripts]]
+path = "Stata/test/cert_stacked.do"
+kind = "script"
+sha256 = "0fca1b7b6c6dbd4a947db3655286b6b03de0cfdb379d22adfad06fda1f91d235"
+inputs = [
+    "data/medicaid",
+    "data/smoke",
+    "data/acs_micro",
+    "data/pscore_stack",
+    "data/signflip",
+]
+outputs = ["test_synth_screen.csv"]

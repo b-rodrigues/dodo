@@ -4265,5 +4265,118 @@ end
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave22_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_wave22_parity_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+clear
+set obs 20
+gen x1 = _n
+gen x2 = mod(_n * 7, 11)
+gen x3 = mod(_n * 3, 5)
+gen y = 1 + 2 * x1 + 3 * x2 - 0.5 * x3
+
+* 1. normalden() 1/2/3-arg forms
+assert abs(normalden(0) - 1 / sqrt(2 * _pi)) < 1e-14
+assert abs(normalden(2, 2) - normalden(1) / 2) < 1e-14
+assert abs(normalden(5, 3, 2) - normalden(1) / 2) < 1e-14
+
+* 2. if with tab separator, mixed-case lowercase-initial syntax option, syntax numlist sort expansion
+capture program drop _w22_syn
+program define _w22_syn, rclass
+    syntax , KPRE(numlist integer >=0 sort) [ minT0(integer 5) ]
+    local hit = 0
+    if	`minT0' == 5 {
+        local hit = 1
+    }
+    else {
+        local hit = 2
+    }
+    return local kpre "`kpre'"
+    return scalar hit = `hit'
+    return scalar mt = `minT0'
+end
+_w22_syn, kpre(3 1/2)
+assert "`r(kpre)'" == "1 2 3" & r(hit) == 1 & r(mt) == 5
+
+* 3. Parenthesized and scaled lincom linear combinations
+regress y x1 x2 x3
+lincom (_b[x1] + _b[x2] + _b[x3]) / 3
+assert abs(r(estimate) - (2 + 3 - 0.5) / 3) < 1e-10
+lincom 2 * (x1 - x2) + 4 * x3
+assert abs(r(estimate) - (2 * (2 - 3) + 4 * (-0.5))) < 1e-10
+
+* 4. egen cut(..., group(#)) codes 0..g-1 (matching Stata [D] egen)
+egen long g4 = cut(x1), group(4)
+summarize g4, meanonly
+assert r(min) == 0 & r(max) == 3
+
+* 5. estimates store / dir / est_expand for ereturn post eclass commands
+capture program drop _w22_epost
+program define _w22_epost, eclass
+    matrix b = (4, 5)
+    matrix colnames b = x1 _cons
+    matrix V = (0.25, 0 \ 0, 0.25)
+    matrix colnames V = x1 _cons
+    matrix rownames V = x1 _cons
+    ereturn post b V, obs(20)
+    ereturn local cmd "_w22_epost"
+end
+estimates clear
+_w22_epost
+estimates store m_user
+estimates dir
+assert strpos("`r(names)'", "m_user") > 0
+est_expand "m_user"
+assert "`r(names)'" == "m_user"
+
+* 6. Mata eltype/structname, _hqrdp / hqrdmultq1t / hqrdq1 / _solveupper / solveupper / _solvelower
+mata:
+    struct _w22_st {
+        real scalar val
+    }
+    class _w22_cl {
+        real scalar val
+    }
+    s = _w22_st()
+    c = _w22_cl()
+    assert(eltype(s) == "struct" & structname(s) == "_w22_st")
+    assert(eltype(c) == "class" & classname(c) == "_w22_cl" & structname(c) == "")
+
+    // Pivoted Householder QR least squares: X * b = y
+    X = (1, 1 \ 1, 2 \ 1, 3 \ 1, 4 \ 1, 5)
+    y = (3 \ 5 \ 7 \ 9 \ 11)
+    _hqrdp(H = X, tau = ., R = ., p = .)
+    Q1 = hqrdq1(H, tau)
+    assert(mreldif(Q1' * Q1, I(2)) < 1e-12)
+    assert(mreldif(Q1 * R, X[., p]) < 1e-12)
+    qty = hqrdmultq1t(H, tau, y)
+    sing = _solveupper(R, qty)
+    b = qty[invorder(p), .]
+    assert(sing == 0 & abs(b[1] - 1) < 1e-12 & abs(b[2] - 2) < 1e-12)
+
+    // Lower triangular solver
+    L = (2, 0 \ 3, 4)
+    rhs = (4 \ 14)
+    x_lo = solvelower(L, rhs)
+    assert(abs(x_lo[1] - 2) < 1e-12 & abs(x_lo[2] - 2) < 1e-12)
+end
+"#,
+        )
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+
 
 

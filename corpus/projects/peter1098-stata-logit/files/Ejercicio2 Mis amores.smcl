@@ -1,0 +1,685 @@
+{smcl}
+{com}{sf}{ul off}{txt}{.-}
+      name:  {res}<unnamed>
+       {txt}log:  {res}C:\Users\pedro\OneDrive\Desktop\Ejercicio2 Mis amores.smcl
+  {txt}log type:  {res}smcl
+ {txt}opened on:  {res}27 Sep 2025, 08:46:57
+
+{com}. describe
+
+{txt}Contains data from {res}C:\Users\pedro\OneDrive\Desktop\enoe_2025_trim2_dta\ENOE_SDEMT225.dta
+{txt} Observations:{res}       423,744                  
+{txt}    Variables:{res}           114                  05 AUG 2025 15:48
+{txt}{hline}
+Variable      Storage   Display    Value
+    name         type    format    label      Variable label
+{hline}
+{p 0 48}{res}{bind:r_def          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:r_def    }{bind:  }{res}{res}Resultado definitivo de la entevista{p_end}
+{p 0 48}{bind:loc            }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Localidad{p_end}
+{p 0 48}{bind:mun            }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Municipio{p_end}
+{p 0 48}{bind:est            }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Estrato{p_end}
+{p 0 48}{bind:est_d_tri      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Estrato de diseño trimestral{p_end}
+{p 0 48}{bind:est_d_men      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Estrato de diseño mensual{p_end}
+{p 0 48}{bind:ageb           }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Área Geoestadística Básica{p_end}
+{p 0 48}{bind:t_loc_tri      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}t_loc_tri{p_end}
+{p 0 48}{space 44}{bind:  }{res}{res}Tamaño de localidad trimestral{p_end}
+{p 0 48}{bind:t_loc_men      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}t_loc_men{p_end}
+{p 0 48}{space 44}{bind:  }{res}{res}Tamaño de localidad mensual{p_end}
+{p 0 48}{bind:cd_a           }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:cd_a     }{bind:  }{res}{res}Ciudad autorrepresentada{p_end}
+{p 0 48}{bind:ent            }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:ent      }{bind:  }{res}{res}Entidad{p_end}
+{p 0 48}{bind:con            }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Control, número consecutivo{p_end}
+{p 0 48}{bind:upm            }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Unidad primaria de muestreo{p_end}
+{p 0 48}{bind:d_sem          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:d_sem    }{bind:  }{res}{res}Distribución semanal{p_end}
+{p 0 48}{bind:n_pro_viv      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Número progresivo de vivienda{p_end}
+{p 0 48}{bind:v_sel          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:v_sel    }{bind:  }{res}{res}Vivienda seleccionada{p_end}
+{p 0 48}{bind:n_hog          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:n_hog    }{bind:  }{res}{res}Número de hogar{p_end}
+{p 0 48}{bind:h_mud          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:h_mud    }{bind:  }{res}{res}Hogar mudado{p_end}
+{p 0 48}{bind:n_ent          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:n_ent    }{bind:  }{res}{res}Número de entrevista{p_end}
+{p 0 48}{bind:per            }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:per      }{bind:  }{res}{res}Período de levantamiento{p_end}
+{p 0 48}{bind:n_ren          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:n_ren    }{bind:  }{res}{res}Número de renglón{p_end}
+{p 0 48}{bind:c_res          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:c_res    }{bind:  }{res}{res}Condición de residencia{p_end}
+{p 0 48}{bind:par_c          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Clave de parentesco{p_end}
+{p 0 48}{bind:sex            }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:sex      }{bind:  }{res}{res}Sexo{p_end}
+{p 0 48}{bind:eda            }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Edad{p_end}
+{p 0 48}{bind:nac_dia        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:nac_dia  }{bind:  }{res}{res}Día de nacimiento{p_end}
+{p 0 48}{bind:nac_mes        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:nac_mes  }{bind:  }{res}{res}Mes de nacimiento{p_end}
+{p 0 48}{bind:nac_anio       }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Año de nacimiento{p_end}
+{p 0 48}{bind:l_nac_c        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:l_nac_c  }{bind:  }{res}{res}Clave de lugar de nacimiento{p_end}
+{p 0 48}{bind:cs_p12         }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:cs_p12   }{bind:  }{res}{res}Pregunta 12 ¿Sabe leer y escribir un recado … ?{p_end}
+{p 0 48}{bind:cs_p13_1       }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:cs_p13_1 }{bind:  }{res}{res}Pregunta 13 ¿Hasta que grado aprobó … en la escuela{p_end}
+{p 0 48}{bind:cs_p13_2       }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:cs_p13_2 }{bind:  }{res}{res}Pregunta 13 ¿Hasta que año aprobó … en la escuela{p_end}
+{p 0 48}{bind:cs_p14_c       }{txt}{bind: str6    }{bind:{txt}%6s       }{space 1}{bind:         }{bind:  }{res}{res}Código de carrera{p_end}
+{p 0 48}{bind:cs_p15         }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:cs_p15   }{bind:  }{res}{res}Pregunta 15 ¿Qué estudios le pidieron a … para ingresar a esta carrera?{p_end}
+{p 0 48}{bind:cs_p16         }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:cs_p16   }{bind:  }{res}{res}¿ … Terminó los estudios o materias de esta carrera?{p_end}
+{p 0 48}{bind:cs_p17         }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:cs_p17   }{bind:  }{res}{res}¿ … Asiste actualmente a la escuela?{p_end}
+{p 0 48}{bind:n_hij          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:n_hij    }{bind:  }{res}{res}Número de hijos{p_end}
+{p 0 48}{bind:e_con          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:e_con    }{bind:  }{res}{res}Estado conyugal{p_end}
+{p 0 48}{bind:cs_p20a_1      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{stata "notes list cs_p20a_1":*} {res}Hace un año, en (mes) de (año), ¿en qué estado de la República o en qué país viv{p_end}
+{p 0 48}{bind:cs_p20a_c      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{stata "notes list cs_p20a_c":*} {res}Clave de entidad o país (usar Clasificación de países, entidades federativas y m{p_end}
+{p 0 48}{bind:cs_p20b_1      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}¿En qué municipio (alcaldía) vivía ... hace un año?{p_end}
+{p 0 48}{bind:cs_p20b_c      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{stata "notes list cs_p20b_c":*} {res}Clave de municipio (usar Clasificación de países, entidades federativas y munici{p_end}
+{p 0 48}{bind:cs_p20c_1      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}¿Por qué ... dejó de vivir en ese (municipio o alcaldía o páis)?{p_end}
+{p 0 48}{bind:cs_ad_mot      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}cs_ad_mot{p_end}
+{p 0 48}{space 44}{bind:  }{res}{res}Motivos de la ausencia{p_end}
+{p 0 48}{bind:cs_p21_des     }{txt}{bind: str50   }{bind:{txt}%50s      }{space 1}{bind:         }{bind:  }{res}{res}Especificación de otro motivo{p_end}
+{p 0 48}{bind:cs_ad_des      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}cs_ad_des{p_end}
+{p 0 48}{space 44}{bind:  }{res}{res}¿ A qué estado de la república o país se fue … ?{p_end}
+{p 0 48}{bind:cs_nr_mot      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}cs_nr_mot{p_end}
+{p 0 48}{space 44}{bind:  }{res}{res}¿Cuál es el motivo principal por el que llegó … ?{p_end}
+{p 0 48}{bind:cs_p23_des     }{txt}{bind: str50   }{bind:{txt}%50s      }{space 1}{bind:         }{bind:  }{res}{res}Especificación de otro motivo{p_end}
+{p 0 48}{bind:cs_nr_ori      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}cs_nr_ori{p_end}
+{p 0 48}{space 44}{bind:  }{res}{res}¿De qué estado de la República Mexicana o país vino …?{p_end}
+{p 0 48}{bind:ur             }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:ur       }{bind:  }{res}{res}Urbano/Rural{p_end}
+{p 0 48}{bind:zona           }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:zona     }{bind:  }{res}{res}Zona salarial{p_end}
+{p 0 48}{bind:salario        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Salario mínimo mensual{p_end}
+{p 0 48}{bind:fac_tri        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Ponderador trimestral{p_end}
+{p 0 48}{bind:fac_men        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Ponderador mensual{p_end}
+{p 0 48}{bind:clase1         }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:clase1   }{bind:  }{res}{res}Clasificación de la población en PEA y PNEA{p_end}
+{p 0 48}{bind:clase2         }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:clase2   }{bind:  }{res}{res}Clasificación de la población en ocupada y desocupada; disponible y no{p_end}
+{p 0 48}{bind:clase3         }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:clase3   }{stata "notes list clase3":*} {res}Clasificación de la población en ocupada plena, sin pago, ausente con nexo labor{p_end}
+{p 0 48}{bind:pos_ocu        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:pos_ocu  }{bind:  }{res}{res}Clasificación de la población ocupada por posición en la ocupación{p_end}
+{p 0 48}{bind:seg_soc        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:seg_soc  }{stata "notes list seg_soc":*} {res}Clasificación de la población ocupada por condición de acceso a instituciones de{p_end}
+{p 0 48}{bind:rama           }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:rama     }{bind:  }{res}{res}Clasificación de la población ocupada por sector de actividad económica{p_end}
+{p 0 48}{bind:c_ocu11c       }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:c_ocu11c }{bind:  }{res}{res}Clasificación de la población ocupada por condición de ocupación{p_end}
+{p 0 48}{bind:ing7c          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:ing7c    }{bind:  }{res}{res}Clasificación de la población ocupada por nivel de ingreso{p_end}
+{p 0 48}{bind:dur9c          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:dur9c    }{bind:  }{res}{res}Clasificación de la población ocupada por la duración de la jornada{p_end}
+{p 0 48}{bind:emple7c        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:emple7c  }{bind:  }{res}{res}Clasificación de la población ocupada por número de trabajadores{p_end}
+{p 0 48}{bind:medica5c       }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:medica5c }{bind:  }{res}{res}Clasificación de la población ocupada por prestaciones de salud{p_end}
+{p 0 48}{bind:buscar5c       }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:buscar5c }{bind:  }{res}{res}Clasificación de la población ocupada por búsqueda de otro empleo{p_end}
+{p 0 48}{bind:rama_est1      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}rama_est1{p_end}
+{p 0 48}{space 44}{bind:  }{res}{res}Clasificación de la población ocupada según sector de actividad-Totales{p_end}
+{p 0 48}{bind:rama_est2      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}rama_est2{p_end}
+{p 0 48}{space 44}{bind:  }{res}{res}Clasificación de la población según sector de actividad-Subtotales{p_end}
+{p 0 48}{bind:dur_est        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:dur_est  }{bind:  }{res}{res}Clasificación de la población  ocupada por duración de la jornada laboral{p_end}
+{p 0 48}{bind:ambito1        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:ambito1  }{stata "notes list ambito1":*} {res}Clasificación de la población ocupada según el tamaño de la unidad económica-Tot{p_end}
+{p 0 48}{bind:ambito2        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:ambito2  }{stata "notes list ambito2":*} {res}Clasificación de la población ocupada por  tamaño de la unidad económica-Subtota{p_end}
+{p 0 48}{bind:tue1           }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:tue1     }{bind:  }{res}{res}Clasificación de la población ocupada por tipo de unidad económica-Totales{p_end}
+{p 0 48}{bind:tue2           }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:tue2     }{bind:  }{res}{res}Clasificación de la población ocupada por tipo de unidad económica-Subtotales{p_end}
+{p 0 48}{bind:tue3           }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:tue3     }{bind:  }{res}{res}Clasificación de la población ocupada por Tipo de unidad económica-Subtotales{p_end}
+{p 0 48}{bind:busqueda       }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:busqueda }{bind:  }{res}{res}Clasificación de la población ocupada buscador de otro Trabajo{p_end}
+{p 0 48}{bind:d_ant_lab      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}d_ant_lab{p_end}
+{p 0 48}{space 44}{bind:  }{res}{res}Clasificación de la población desocupada por antecedentes laborales{p_end}
+{p 0 48}{bind:d_cexp_est     }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}d_cexp_est{p_end}
+{p 0 48}{space 44}{bind:  }{res}{res}Clasificación de la población desocupada por condición de desocupación{p_end}
+{p 0 48}{bind:dur_des        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:dur_des  }{bind:  }{res}{res}Clasificación de la duración del desempleo{p_end}
+{p 0 48}{bind:sub_o          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:sub_o    }{bind:  }{res}{res}Población subocupada{p_end}
+{p 0 48}{bind:s_clasifi      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}s_clasifi{p_end}
+{p 0 48}{space 44}{bind:  }{res}{res}Clasificación de la población subocupada{p_end}
+{p 0 48}{bind:remune2c       }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:remune2c }{bind:  }{res}{res}Población subordinada y remunerada{p_end}
+{p 0 48}{bind:pre_asa        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:pre_asa  }{stata "notes list pre_asa":*} {res}Población subordinada y remunerada por prestaciones laborales (sin considerar el{p_end}
+{p 0 48}{bind:tip_con        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:tip_con  }{stata "notes list tip_con":*} {res}Clasificación de la población subordinada y remunerada por disponibilidad de con{p_end}
+{p 0 48}{bind:dispo          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:dispo    }{bind:  }{res}{res}Población no económicamente activa disponible{p_end}
+{p 0 48}{bind:nodispo        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:nodispo  }{bind:  }{res}{res}Población no económicamente activa no disponible{p_end}
+{p 0 48}{bind:c_inac5c       }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:c_inac5c }{stata "notes list c_inac5c":*} {res}Clasificación de la población no económicamente activa no disponible por condici{p_end}
+{p 0 48}{bind:pnea_est       }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:pnea_est }{bind:  }{res}{res}Composición de la población no económicamente activa{p_end}
+{p 0 48}{bind:niv_ins        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:niv_ins  }{bind:  }{res}{res}Clasificación de la población ocupada por nivel de instrucción{p_end}
+{p 0 48}{bind:eda5c          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:eda5c    }{bind:  }{res}{res}Clasificación de la población de 14 años y más: Grupo edad 5 claves{p_end}
+{p 0 48}{bind:eda7c          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:eda7c    }{bind:  }{res}{res}Clasificación de la población de 14 años y más: Grupo edad 7 claves{p_end}
+{p 0 48}{bind:eda12c         }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:eda12c   }{bind:  }{res}{res}Clasificación de la población de 12 años y más: Grupo edad 12 claves{p_end}
+{p 0 48}{bind:eda19c         }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:eda19c   }{bind:  }{res}{res}Clasificación de la población total en grupos de edad{p_end}
+{p 0 48}{bind:hij5c          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:hij5c    }{bind:  }{res}{res}Clasificación de la población femenina de 14 años y más por número de hijos{p_end}
+{p 0 48}{bind:domestico      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}domestico{p_end}
+{p 0 48}{space 44}{stata "notes list domestico":*} {res}Clasificación de la población de 14 años y más por condición de actividad e inac{p_end}
+{p 0 48}{bind:anios_esc      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Años de escolaridad{p_end}
+{p 0 48}{bind:hrsocup        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Horas trabajadas a la semana{p_end}
+{p 0 48}{bind:ingocup        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Ingreso mensual{p_end}
+{p 0 48}{bind:ing_x_hrs      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:         }{bind:  }{res}{res}Promedio de ingreso por hora trabajada{p_end}
+{p 0 48}{bind:tpg_p8a        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:tpg_p8a  }{bind:  }{res}{res}Sí busco trabajo{p_end}
+{p 0 48}{bind:tcco           }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:tcco     }{stata "notes list tcco":*} {res}Clasificación de la población en ocupados que trabajan menos de 35 hrs., más de {p_end}
+{p 0 48}{bind:cp_anoc        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:cp_anoc  }{bind:  }{res}{res}Clasificación de la población cuenta propia en actividades no calificadas{p_end}
+{p 0 48}{bind:imssissste     }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}imssissste{p_end}
+{p 0 48}{space 44}{bind:  }{res}{res}Instituciones de atención médica{p_end}
+{p 0 48}{bind:ma48me1sm      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}ma48me1sm{p_end}
+{p 0 48}{space 44}{stata "notes list ma48me1sm":*} {res}Población ocupada que trabaja más de 48 horas y gana menos de 1 salario mínimo{p_end}
+{p 0 48}{bind:p14apoyos      }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}p14apoyos{p_end}
+{p 0 48}{space 44}{bind:  }{res}{res}Clasificación de la población por apoyos económicos{p_end}
+{p 0 48}{bind:scian          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:scian    }{stata "notes list scian":*} {res}Clasificación de actividades económicas con base al sistema de clasificación Ind{p_end}
+{p 0 48}{bind:t_tra          }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:t_tra    }{bind:  }{res}{res}Total de trabajos{p_end}
+{p 0 48}{bind:emp_ppal       }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:emp_ppal }{bind:  }{res}{res}Clasificación de empleos formales e informales de la primera actividad{p_end}
+{p 0 48}{bind:tue_ppal       }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:tue_ppal }{bind:  }{res}{res}Tipo de unidad económica del trabajo principal{p_end}
+{p 0 48}{bind:trans_ppal     }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{txt}trans_ppal{p_end}
+{p 0 48}{space 44}{bind:  }{res}{res}Trabajadores transfronterizos del trabajo principal{p_end}
+{p 0 48}{bind:mh_fil2        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:mh_fil2  }{bind:  }{res}{res}Filas agregadas de la matriz Hussmanns del trabajo principal{p_end}
+{p 0 48}{bind:mh_col         }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:mh_col   }{bind:  }{res}{res}Columnas de la matriz Hussmanns del trabajo principal{p_end}
+{p 0 48}{bind:sec_ins        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:sec_ins  }{bind:  }{res}{res}Sectores institucionales del trabajo principal{p_end}
+{p 0 48}{bind:tipo           }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:tipo     }{bind:  }{res}{res}Tipo de entrevista{p_end}
+{p 0 48}{bind:mes_cal        }{txt}{bind: double  }{bind:{txt}%12.0g    }{space 1}{bind:mes_cal  }{bind:  }{res}{res}Mes Calendario{p_end}
+                                            {txt}* indicated variables have notes
+{hline}
+Sorted by: 
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. tab clase2
+
+ {txt}Clasificación de la {c |}
+        población en {c |}
+           ocupada y {c |}
+         desocupada; {c |}
+     disponible y no {c |}      Freq.     Percent        Cum.
+{hline 21}{c +}{hline 35}
+           No aplica {c |}{res}     77,340       18.25       18.25
+{txt}   Población ocupada {c |}{res}    191,843       45.27       63.52
+{txt}Población desocupada {c |}{res}      5,303        1.25       64.78
+{txt}         Disponibles {c |}{res}     16,200        3.82       68.60
+{txt}      No disponibles {c |}{res}    133,058       31.40      100.00
+{txt}{hline 21}{c +}{hline 35}
+               Total {c |}{res}    423,744      100.00
+{txt}
+{com}. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. edit eda
+{txt}
+{com}. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. drop if edad<=14 
+{err}edad not found
+{txt}{search r(111), local:r(111);}
+
+end of do-file
+
+{search r(111), local:r(111);}
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. drop if eda<=14 
+{txt}(88,499 observations deleted)
+
+{com}. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. tab clase2 [iw=fac_tri]
+
+ {txt}Clasificación de la {c |}
+        población en {c |}
+           ocupada y {c |}
+         desocupada; {c |}
+     disponible y no {c |}      Freq.     Percent        Cum.
+{hline 21}{c +}{hline 35}
+           No aplica {c |}{res}      9,027        0.01        0.01
+{txt}   Población ocupada {c |}{res} 59,440,760       57.92       57.93
+{txt}Población desocupada {c |}{res}  1,624,245        1.58       59.51
+{txt}         Disponibles {c |}{res}  5,118,795        4.99       64.50
+{txt}      No disponibles {c |}{res} 36,431,400       35.50      100.00
+{txt}{hline 21}{c +}{hline 35}
+               Total {c |}{res}102,624,227      100.00
+{txt}
+{com}. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. gen informalidad= emp_ppal==1
+{txt}
+{com}. 
+{txt}end of do-file
+
+{com}. tab emp_ppal
+
+  {txt}Clasificación {c |}
+     de empleos {c |}
+     formales e {c |}
+  informales de {c |}
+     la primera {c |}
+      actividad {c |}      Freq.     Percent        Cum.
+{hline 16}{c +}{hline 35}
+      No aplica {c |}{res}    144,558       43.12       43.12
+{txt}Empleo informal {c |}{res}     98,546       29.40       72.52
+{txt}  Empleo formal {c |}{res}     92,141       27.48      100.00
+{txt}{hline 16}{c +}{hline 35}
+          Total {c |}{res}    335,245      100.00
+
+{com}. edit emp_ppal
+
+. tab informalidad [iw=fac_tri]
+
+{txt}informalida {c |}
+          d {c |}      Freq.     Percent        Cum.
+{hline 12}{c +}{hline 35}
+          0 {c |}{res} 70,035,159       68.24       68.24
+{txt}          1 {c |}{res} 32,589,068       31.76      100.00
+{txt}{hline 12}{c +}{hline 35}
+      Total {c |}{res}102,624,227      100.00
+
+{com}. tab informalidad
+
+{txt}informalida {c |}
+          d {c |}      Freq.     Percent        Cum.
+{hline 12}{c +}{hline 35}
+          0 {c |}{res}    236,699       70.60       70.60
+{txt}          1 {c |}{res}     98,546       29.40      100.00
+{txt}{hline 12}{c +}{hline 35}
+      Total {c |}{res}    335,245      100.00
+
+{com}. graph bar(sum) informalidad [fweigth=fac_tri], over(ent)
+{err}bar(sum)graph_g invalid name
+{txt}{search r(198), local:r(198);}
+
+{com}. graph bar (sum) informalidad [fweigth=fac_tri], over(ent)
+{err}varlist required
+{txt}{search r(100), local:r(100);}
+
+{com}. graph bar (sum) informalidad [fweigth=fac_tri., over(ent)
+{err}brackets do not balance
+{txt}{search r(198), local:r(198);}
+
+{com}. graph bar (sum) informalidad [fweigth=fac_tri]. over(ent)
+{err}varlist required
+{txt}{search r(100), local:r(100);}
+
+{com}. graph bar(sum) informalidad [fweight=fac_tri], over(ent)
+{err}bar(sum)graph_g invalid name
+{txt}{search r(198), local:r(198);}
+
+{com}. graph bar(sum) informalidad [fweight=fac_tri], over(ent)
+{err}bar(sum)graph_g invalid name
+{txt}{search r(198), local:r(198);}
+
+{com}.  graph bar (sum) informalidad [fweight=fac_tri], over(ent)
+{res}
+{com}. graph bar (sum) informalidad, over (ent)
+{res}
+{com}. {res}{com} graph bar (sum) informalidad [fweight=fac_tri], over(ent)
+{res}
+{com}. {res}{com}graph save "Graph" "C:\Users\pedro\OneDrive\Desktop\Graph amores ejercicio 2 logic.gph"
+{res}{txt}file {bf:C:\Users\pedro\OneDrive\Desktop\Graph amores ejercicio 2 logic.gph} saved
+{com}tab  ent informalidad [iw=fac_tri]
+
+                      {txt}{c |}     informalidad
+              Entidad {c |}         0          1 {c |}     Total
+{hline 22}{c +}{hline 22}{c +}{hline 10}
+       Aguascalientes {c |}{res}    896752     273102 {txt}{c |}{res}   1169854 
+{txt}      Baja California {c |}{res}   2342766     671482 {txt}{c |}{res}   3014248 
+{txt}  Baja California Sur {c |}{res}    518077     166713 {txt}{c |}{res}    684790 
+{txt}             Campeche {c |}{res}    468259     253265 {txt}{c |}{res}    721524 
+{txt} Coahuila de Zaragoza {c |}{res}   2132535     534129 {txt}{c |}{res}   2666664 
+{txt}               Colima {c |}{res}    391764     176689 {txt}{c |}{res}    568453 
+{txt}              Chiapas {c |}{res}   2509703    1731163 {txt}{c |}{res}   4240866 
+{txt}            Chihuahua {c |}{res}   2433470     638601 {txt}{c |}{res}   3072071 
+{txt}     Ciudad de México {c |}{res}   5878109    2179351 {txt}{c |}{res}   8057460 
+{txt}              Durango {c |}{res}   1014306     440602 {txt}{c |}{res}   1454908 
+{txt}           Guanajuato {c |}{res}   3348451    1558997 {txt}{c |}{res}   4907448 
+{txt}             Guerrero {c |}{res}   1540334    1146195 {txt}{c |}{res}   2686529 
+{txt}              Hidalgo {c |}{res}   1505461    1031145 {txt}{c |}{res}   2536606 
+{txt}              Jalisco {c |}{res}   5128654    1754979 {txt}{c |}{res}   6883633 
+{txt}               México {c |}{res}   9827813    4553459 {txt}{c |}{res}  14381272 
+{txt}  Michoacán de Ocampo {c |}{res}   2214767    1570417 {txt}{c |}{res}   3785184 
+{txt}              Morelos {c |}{res}   1017180     548809 {txt}{c |}{res}   1565989 
+{txt}              Nayarit {c |}{res}    599581     370417 {txt}{c |}{res}    969998 
+{txt}           Nuevo León {c |}{res}   3896235     980911 {txt}{c |}{res}   4877146 
+{txt}               Oaxaca {c |}{res}   1774867    1440072 {txt}{c |}{res}   3214939 
+{txt}               Puebla {c |}{res}   2947408    2127603 {txt}{c |}{res}   5075011 
+{txt}            Querétaro {c |}{res}   1490399     499971 {txt}{c |}{res}   1990370 
+{txt}         Quintana Roo {c |}{res}   1082688     433802 {txt}{c |}{res}   1516490 
+{txt}      San Luis Potosí {c |}{res}   1523967     697575 {txt}{c |}{res}   2221542 
+{txt}              Sinaloa {c |}{res}   1806320     674678 {txt}{c |}{res}   2480998 
+{txt}               Sonora {c |}{res}   1761171     639168 {txt}{c |}{res}   2400339 
+{txt}              Tabasco {c |}{res}   1230061     731873 {txt}{c |}{res}   1961934 
+{txt}           Tamaulipas {c |}{res}   2077107     767751 {txt}{c |}{res}   2844858 
+{txt}             Tlaxcala {c |}{res}    659381     495762 {txt}{c |}{res}   1155143 
+{txt}Veracruz de Ignacio d {c |}{res}   3986203    2381293 {txt}{c |}{res}   6367496 
+{txt}              Yucatán {c |}{res}   1172813     714084 {txt}{c |}{res}   1886897 
+{txt}            Zacatecas {c |}{res}    858557     405010 {txt}{c |}{res}   1263567 
+{txt}{hline 22}{c +}{hline 22}{c +}{hline 10}
+                Total {c |}{res}  70035159   32589068 {txt}{c |}{res} 102624227 
+
+{com}. graph hbar (sum) informalidad [fweight=fac_tri], over (ent)
+{res}
+{com}. edit sex
+
+. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. recode sex (2=0) (1=1), gen(sexo)
+{txt}(172507 differences between {bf:sex} and {bf:sexo})
+
+{com}. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. tab sexo [iw=fac_tri]
+
+  {txt}RECODE of {c |}
+ sex (Sexo) {c |}      Freq.     Percent        Cum.
+{hline 12}{c +}{hline 35}
+          0 {c |}{res} 54,611,959       53.22       53.22
+{txt}          1 {c |}{res} 48,012,268       46.78      100.00
+{txt}{hline 12}{c +}{hline 35}
+      Total {c |}{res}102,624,227      100.00
+{txt}
+{com}. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. destring informalidad sexo edad n_hij e_con niv_ins, replace 
+{err}variable {bf}edad{sf} not found
+{txt}{search r(111), local:r(111);}
+
+end of do-file
+
+{search r(111), local:r(111);}
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. edit sex
+{txt}
+{com}. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. recode sex (2=0) (1=1), gen(sexo)
+{err}variable {bf}sexo{sf} already defined
+{txt}{search r(110), local:r(110);}
+
+end of do-file
+
+{search r(110), local:r(110);}
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. tab sexo [iw=fac_tri]
+
+  {txt}RECODE of {c |}
+ sex (Sexo) {c |}      Freq.     Percent        Cum.
+{hline 12}{c +}{hline 35}
+          0 {c |}{res} 54,611,959       53.22       53.22
+{txt}          1 {c |}{res} 48,012,268       46.78      100.00
+{txt}{hline 12}{c +}{hline 35}
+      Total {c |}{res}102,624,227      100.00
+{txt}
+{com}. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. destring informalidad sexo edad n_hij e_con niv_ins, replace 
+{err}variable {bf}edad{sf} not found
+{txt}{search r(111), local:r(111);}
+
+end of do-file
+
+{search r(111), local:r(111);}
+
+{com}. tab e_con
+
+   {txt}Estado conyugal {c |}      Freq.     Percent        Cum.
+{hline 19}{c +}{hline 35}
+       Unión libre {c |}{res}     57,640       17.72       17.72
+{txt}       Separado(a) {c |}{res}     16,104        4.95       22.67
+{txt}     Divorciado(a) {c |}{res}      7,352        2.26       24.93
+{txt}          Viudo(a) {c |}{res}     18,657        5.73       30.66
+{txt}         Casado(a) {c |}{res}    118,139       36.31       66.97
+{txt}        Soltero(a) {c |}{res}    107,429       33.02       99.99
+{txt}           No sabe {c |}{res}         25        0.01      100.00
+{txt}{hline 19}{c +}{hline 35}
+             Total {c |}{res}    325,346      100.00
+
+{com}. edit e_con
+
+. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. destring informalidad sexo edad e_con niv_ins, replace 
+{err}variable {bf}edad{sf} not found
+{txt}{search r(111), local:r(111);}
+
+end of do-file
+
+{search r(111), local:r(111);}
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. destring informalidad sexo eda e_con niv_ins, replace 
+{txt}informalidad already numeric; no {res}replace
+{txt}sexo already numeric; no {res}replace
+{txt}eda already numeric; no {res}replace
+{txt}e_con already numeric; no {res}replace
+{txt}niv_ins already numeric; no {res}replace
+{txt}
+{com}. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. gen edo_civil=.
+{txt}(335,245 missing values generated)
+
+{com}. replace edo_civil=1 if e_con==1 | e_con==5
+{txt}(175,779 real changes made)
+
+{com}. replace edo_civil=0 if e_con==2 | e_con==3
+{txt}(23,456 real changes made)
+
+{com}. label var edo_civil "estado civil"
+{txt}
+{com}. label define edo_civil 1 "Casados o union libre" 0 "solteros o sin pareja"
+{txt}
+{com}. label value edo_civil edo_civil
+{txt}
+{com}. tab edo_civil [iw=fac_tri]
+
+         {txt}estado civil {c |}      Freq.     Percent        Cum.
+{hline 22}{c +}{hline 35}
+solteros o sin pareja {c |}{res}  6,893,183       11.04       11.04
+{txt}Casados o union libre {c |}{res} 55,556,499       88.96      100.00
+{txt}{hline 22}{c +}{hline 35}
+                Total {c |}{res} 62,449,682      100.00
+{txt}
+{com}. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. gen edo_civil=.
+{err}variable {bf}edo_civil{sf} already defined
+{txt}{search r(110), local:r(110);}
+
+end of do-file
+
+{search r(110), local:r(110);}
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. replace edo_civil=1 if e_con==1 | e_con==5
+{txt}(0 real changes made)
+
+{com}. replace edo_civil=0 if e_con==2 | e_con==3 | e_con==4 | e_con==6 | e_con==6 | e_con==6 | e_con==7 
+{txt}(126,086 real changes made)
+
+{com}. label var edo_civil "estado civil"
+{txt}
+{com}. label define edo_civil 1 "Casados o union libre" 0 "solteros o sin pareja"
+{err}label edo_civil already defined
+{txt}{search r(110), local:r(110);}
+
+end of do-file
+
+{search r(110), local:r(110);}
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. tab edo_civil [iw=fac_tri]
+
+         {txt}estado civil {c |}      Freq.     Percent        Cum.
+{hline 22}{c +}{hline 35}
+solteros o sin pareja {c |}{res} 47,051,729       45.86       45.86
+{txt}Casados o union libre {c |}{res} 55,556,499       54.14      100.00
+{txt}{hline 22}{c +}{hline 35}
+                Total {c |}{res}102,608,228      100.00
+{txt}
+{com}. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. logit informalidad eda sexo edo_civil niv_ins
+
+{res}{txt}Iteration 0:{space 3}log likelihood = {res:-199520.07}  
+Iteration 1:{space 3}log likelihood = {res:-193515.68}  
+Iteration 2:{space 3}log likelihood = {res:-193473.61}  
+Iteration 3:{space 3}log likelihood = {res:-193473.61}  
+{res}
+{txt}Logistic regression{col 55}{lalign 13:Number of obs}{col 68} = {res}{ralign 8:325,321}
+{txt}{col 55}{lalign 13:LR chi2({res:4})}{col 68} = {res}{ralign 8:12092.93}
+{txt}{col 55}{lalign 13:Prob > chi2}{col 68} = {res}{ralign 8:0.0000}
+{txt}Log likelihood = {res:-193473.61}{col 55}{lalign 13:Pseudo R2}{col 68} = {res}{ralign 8:0.0303}
+
+{txt}{hline 13}{c TT}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{col 1}informalidad{col 14}{c |} Coefficient{col 26}  Std. err.{col 38}      z{col 46}   P>|z|{col 54}     [95% con{col 67}f. interval]
+{hline 13}{c +}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{space 9}eda {c |}{col 14}{res}{space 2}-.0121033{col 26}{space 2} .0002427{col 37}{space 1}  -49.86{col 46}{space 3}0.000{col 54}{space 4}-.0125791{col 67}{space 3}-.0116276
+{txt}{space 8}sexo {c |}{col 14}{res}{space 2} .6105368{col 26}{space 2} .0078023{col 37}{space 1}   78.25{col 46}{space 3}0.000{col 54}{space 4} .5952446{col 67}{space 3} .6258289
+{txt}{space 3}edo_civil {c |}{col 14}{res}{space 2} .2422924{col 26}{space 2} .0082599{col 37}{space 1}   29.33{col 46}{space 3}0.000{col 54}{space 4} .2261033{col 67}{space 3} .2584814
+{txt}{space 5}niv_ins {c |}{col 14}{res}{space 2}-.2836001{col 26}{space 2} .0041779{col 37}{space 1}  -67.88{col 46}{space 3}0.000{col 54}{space 4}-.2917886{col 67}{space 3}-.2754116
+{txt}{space 7}_cons {c |}{col 14}{res}{space 2} .0908348{col 26}{space 2} .0190357{col 37}{space 1}    4.77{col 46}{space 3}0.000{col 54}{space 4} .0535254{col 67}{space 3} .1281441
+{txt}{hline 13}{c BT}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+
+{com}. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. predict informalidad_prob 
+{txt}(option {bf:pr} assumed; Pr(informalidad))
+(9,924 missing values generated)
+
+{com}. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. browse informalidad eda sexo edo_civil niv_ins  informalidad_prob
+{txt}
+{com}. 
+{txt}end of do-file
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. logit informalidad eda sexo edo_civil niv_ins, or
+
+{res}{txt}Iteration 0:{space 3}log likelihood = {res:-199520.07}  
+Iteration 1:{space 3}log likelihood = {res:-193515.68}  
+Iteration 2:{space 3}log likelihood = {res:-193473.61}  
+Iteration 3:{space 3}log likelihood = {res:-193473.61}  
+{res}
+{txt}Logistic regression{col 55}{lalign 13:Number of obs}{col 68} = {res}{ralign 8:325,321}
+{txt}{col 55}{lalign 13:LR chi2({res:4})}{col 68} = {res}{ralign 8:12092.93}
+{txt}{col 55}{lalign 13:Prob > chi2}{col 68} = {res}{ralign 8:0.0000}
+{txt}Log likelihood = {res:-193473.61}{col 55}{lalign 13:Pseudo R2}{col 68} = {res}{ralign 8:0.0303}
+
+{txt}{hline 13}{c TT}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{col 1}informalidad{col 14}{c |} Odds ratio{col 26}   Std. err.{col 38}      z{col 46}   P>|z|{col 54}     [95% con{col 67}f. interval]
+{hline 13}{c +}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{space 9}eda {c |}{col 14}{res}{space 2} .9879696{col 26}{space 2} .0002398{col 37}{space 1}  -49.86{col 46}{space 3}0.000{col 54}{space 4} .9874997{col 67}{space 3} .9884397
+{txt}{space 8}sexo {c |}{col 14}{res}{space 2}  1.84142{col 26}{space 2} .0143672{col 37}{space 1}   78.25{col 46}{space 3}0.000{col 54}{space 4} 1.813475{col 67}{space 3} 1.869795
+{txt}{space 3}edo_civil {c |}{col 14}{res}{space 2} 1.274167{col 26}{space 2} .0105245{col 37}{space 1}   29.33{col 46}{space 3}0.000{col 54}{space 4} 1.253705{col 67}{space 3} 1.294962
+{txt}{space 5}niv_ins {c |}{col 14}{res}{space 2} .7530677{col 26}{space 2} .0031462{col 37}{space 1}  -67.88{col 46}{space 3}0.000{col 54}{space 4} .7469264{col 67}{space 3} .7592595
+{txt}{space 7}_cons {c |}{col 14}{res}{space 2} 1.095088{col 26}{space 2} .0208458{col 37}{space 1}    4.77{col 46}{space 3}0.000{col 54}{space 4} 1.054984{col 67}{space 3} 1.136717
+{txt}{hline 13}{c BT}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{p 0 6 2}Note: {bf:_cons} estimates baseline odds{txt}.{p_end}
+
+{com}. 
+{txt}end of do-file
+
+{com}. edit tab
+{err}variable {bf}tab{sf} not found
+{txt}{search r(111), local:r(111);}
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. *variable para conocer comportamito
+. tab clase2
+
+ {txt}Clasificación de la {c |}
+        población en {c |}
+           ocupada y {c |}
+         desocupada; {c |}
+     disponible y no {c |}      Freq.     Percent        Cum.
+{hline 21}{c +}{hline 35}
+           No aplica {c |}{res}     10,632        3.17        3.17
+{txt}   Población ocupada {c |}{res}    190,687       56.88       60.05
+{txt}Población desocupada {c |}{res}      5,283        1.58       61.63
+{txt}         Disponibles {c |}{res}     15,312        4.57       66.19
+{txt}      No disponibles {c |}{res}    113,331       33.81      100.00
+{txt}{hline 21}{c +}{hline 35}
+               Total {c |}{res}    335,245      100.00
+{txt}
+{com}. *mostrar los datos de la tabla 
+. edit eda
+{txt}
+{com}. *eliminar de la tabla la edad menor o igual 14 años
+. drop if eda<=14 
+{txt}(0 observations deleted)
+
+{com}. tab clase2 [iw=fac_tri]
+
+ {txt}Clasificación de la {c |}
+        población en {c |}
+           ocupada y {c |}
+         desocupada; {c |}
+     disponible y no {c |}      Freq.     Percent        Cum.
+{hline 21}{c +}{hline 35}
+           No aplica {c |}{res}      9,027        0.01        0.01
+{txt}   Población ocupada {c |}{res} 59,440,760       57.92       57.93
+{txt}Población desocupada {c |}{res}  1,624,245        1.58       59.51
+{txt}         Disponibles {c |}{res}  5,118,795        4.99       64.50
+{txt}      No disponibles {c |}{res} 36,431,400       35.50      100.00
+{txt}{hline 21}{c +}{hline 35}
+               Total {c |}{res}102,624,227      100.00
+{txt}
+{com}. 
+. *******Empieza un modelo logic ************
+. *generar variable informalidad*
+. gen informalidad= emp_ppal==1
+{err}variable {bf}informalidad{sf} already defined
+{txt}{search r(110), local:r(110);}
+
+end of do-file
+
+{search r(110), local:r(110);}
+
+{com}. do "C:\Users\pedro\AppData\Local\Temp\STD1a2c_000000.tmp"
+{txt}
+{com}. logit informalidad eda sexo edo_civil niv_ins, or
+
+{res}{txt}Iteration 0:{space 3}log likelihood = {res:-199520.07}  
+Iteration 1:{space 3}log likelihood = {res:-193515.68}  
+Iteration 2:{space 3}log likelihood = {res:-193473.61}  
+Iteration 3:{space 3}log likelihood = {res:-193473.61}  
+{res}
+{txt}Logistic regression{col 55}{lalign 13:Number of obs}{col 68} = {res}{ralign 8:325,321}
+{txt}{col 55}{lalign 13:LR chi2({res:4})}{col 68} = {res}{ralign 8:12092.93}
+{txt}{col 55}{lalign 13:Prob > chi2}{col 68} = {res}{ralign 8:0.0000}
+{txt}Log likelihood = {res:-193473.61}{col 55}{lalign 13:Pseudo R2}{col 68} = {res}{ralign 8:0.0303}
+
+{txt}{hline 13}{c TT}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{col 1}informalidad{col 14}{c |} Odds ratio{col 26}   Std. err.{col 38}      z{col 46}   P>|z|{col 54}     [95% con{col 67}f. interval]
+{hline 13}{c +}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{space 9}eda {c |}{col 14}{res}{space 2} .9879696{col 26}{space 2} .0002398{col 37}{space 1}  -49.86{col 46}{space 3}0.000{col 54}{space 4} .9874997{col 67}{space 3} .9884397
+{txt}{space 8}sexo {c |}{col 14}{res}{space 2}  1.84142{col 26}{space 2} .0143672{col 37}{space 1}   78.25{col 46}{space 3}0.000{col 54}{space 4} 1.813475{col 67}{space 3} 1.869795
+{txt}{space 3}edo_civil {c |}{col 14}{res}{space 2} 1.274167{col 26}{space 2} .0105245{col 37}{space 1}   29.33{col 46}{space 3}0.000{col 54}{space 4} 1.253705{col 67}{space 3} 1.294962
+{txt}{space 5}niv_ins {c |}{col 14}{res}{space 2} .7530677{col 26}{space 2} .0031462{col 37}{space 1}  -67.88{col 46}{space 3}0.000{col 54}{space 4} .7469264{col 67}{space 3} .7592595
+{txt}{space 7}_cons {c |}{col 14}{res}{space 2} 1.095088{col 26}{space 2} .0208458{col 37}{space 1}    4.77{col 46}{space 3}0.000{col 54}{space 4} 1.054984{col 67}{space 3} 1.136717
+{txt}{hline 13}{c BT}{hline 11}{hline 11}{hline 9}{hline 8}{hline 13}{hline 12}
+{p 0 6 2}Note: {bf:_cons} estimates baseline odds{txt}.{p_end}
+
+{com}. 
+{txt}end of do-file
+
+{com}. log close
+      {txt}name:  {res}<unnamed>
+       {txt}log:  {res}C:\Users\pedro\OneDrive\Desktop\Ejercicio2 Mis amores.smcl
+  {txt}log type:  {res}smcl
+ {txt}closed on:  {res}27 Sep 2025, 11:53:00
+{txt}{.-}
+{smcl}
+{txt}{sf}{ul off}

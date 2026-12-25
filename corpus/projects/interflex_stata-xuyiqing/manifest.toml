@@ -1,0 +1,224 @@
+scripts = []
+
+[project]
+id = "interflex_stata-xuyiqing"
+source = "github"
+repository = "https://github.com/xuyiqing/interflex_stata.git"
+commit = "6d474faebe7441b669cebc8905f187e3327ec8d5"
+license = "MIT"
+
+[summary]
+file_count = 11
+total_bytes = 91488
+do_files = 0
+dta_files = 4
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 337
+sha256 = "43a88fabb2da9b838d57d123a432c8f95217d65f52a001bbedfea363498d5522"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1066
+sha256 = "70bb5421b3ac3f0df8464e06a33ced2c613ab9783c62a4348fcd8e9b79905a8f"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 925
+sha256 = "809dc3c7d7ec666f30f769cc0d346d9a0c4c0defae26d77d5f33bd709f2b3ecf"
+kind = "file"
+
+[[files]]
+path = "interflex.ado"
+size = 32058
+sha256 = "7af0f466610c7da1e7be8a13e6323514f116db0b89a147cedf6b4a6bd25449a2"
+kind = "file"
+
+[[files]]
+path = "interflex.pkg"
+size = 516
+sha256 = "495f513d709abb42c60cf55e76ae963ef0ed22a827880e4efc713c76343de475"
+kind = "file"
+
+[[files]]
+path = "interflex.sthlp"
+size = 13740
+sha256 = "7029d22c75aa1f8746d63fe3a776955602c8a5db34959c1289cae83f9912611f"
+kind = "file"
+
+[[files]]
+path = "sample1.dta"
+size = 7164
+sha256 = "04bb690010b33a7f8c1b341cd3a5907ba44a313c31d56cb486ef53587b7ec065"
+kind = "dataset"
+
+[[files]]
+path = "sample2.dta"
+size = 7164
+sha256 = "509c4700aa4e31230e692937e1728f29196302d75031de66643956f7a12bb89f"
+kind = "dataset"
+
+[[files]]
+path = "sample3.dta"
+size = 7164
+sha256 = "c25bdb93878c824912e771ad33d16e85a27500b7d2c76e13aba36e103a77c045"
+kind = "dataset"
+
+[[files]]
+path = "sample4.dta"
+size = 21088
+sha256 = "b52d2b2eeff665f01f15547b86b76808ce0d3e5b14c77edcb682e4ee09cf5566"
+kind = "dataset"
+
+[[files]]
+path = "stata.toc"
+size = 266
+sha256 = "d9eade74fdc4c87977a482199ef33fe1ec8371414a1fbc45dc6d491d2f0fc713"
+kind = "file"
+
+[[datasets]]
+path = "sample1.dta"
+sha256 = "04bb690010b33a7f8c1b341cd3a5907ba44a313c31d56cb486ef53587b7ec065"
+size = 7164
+release = "110"
+observations = 200
+dataset_label = "Written by R.              "
+
+[[datasets.variables]]
+name = "Y"
+type = "double"
+format = "%9.0g"
+label = "Y"
+
+[[datasets.variables]]
+name = "D"
+type = "double"
+format = "%9.0g"
+label = "D"
+
+[[datasets.variables]]
+name = "X"
+type = "double"
+format = "%9.0g"
+label = "X"
+
+[[datasets.variables]]
+name = "Z1"
+type = "double"
+format = "%9.0g"
+label = "Z1"
+
+[[datasets]]
+path = "sample2.dta"
+sha256 = "509c4700aa4e31230e692937e1728f29196302d75031de66643956f7a12bb89f"
+size = 7164
+release = "110"
+observations = 200
+dataset_label = "Written by R.              "
+
+[[datasets.variables]]
+name = "Y"
+type = "double"
+format = "%9.0g"
+label = "Y"
+
+[[datasets.variables]]
+name = "D"
+type = "double"
+format = "%9.0g"
+label = "D"
+
+[[datasets.variables]]
+name = "X"
+type = "double"
+format = "%9.0g"
+label = "X"
+
+[[datasets.variables]]
+name = "Z1"
+type = "double"
+format = "%9.0g"
+label = "Z1"
+
+[[datasets]]
+path = "sample3.dta"
+sha256 = "c25bdb93878c824912e771ad33d16e85a27500b7d2c76e13aba36e103a77c045"
+size = 7164
+release = "110"
+observations = 200
+dataset_label = "Written by R.              "
+
+[[datasets.variables]]
+name = "D"
+type = "double"
+format = "%9.0g"
+label = "D"
+
+[[datasets.variables]]
+name = "X"
+type = "double"
+format = "%9.0g"
+label = "X"
+
+[[datasets.variables]]
+name = "Y"
+type = "double"
+format = "%9.0g"
+label = "Y"
+
+[[datasets.variables]]
+name = "Z1"
+type = "double"
+format = "%9.0g"
+label = "Z1"
+
+[[datasets]]
+path = "sample4.dta"
+sha256 = "b52d2b2eeff665f01f15547b86b76808ce0d3e5b14c77edcb682e4ee09cf5566"
+size = 21088
+release = "110"
+observations = 500
+dataset_label = "Written by R.              "
+
+[[datasets.variables]]
+name = "D"
+type = "double"
+format = "%9.0g"
+label = "D"
+
+[[datasets.variables]]
+name = "X"
+type = "double"
+format = "%9.0g"
+label = "X"
+
+[[datasets.variables]]
+name = "Y"
+type = "double"
+format = "%9.0g"
+label = "Y"
+
+[[datasets.variables]]
+name = "Z1"
+type = "double"
+format = "%9.0g"
+label = "Z1"
+
+[[datasets.variables]]
+name = "group"
+type = "long"
+format = "%9.0g"
+label = "group"
+
+[[datasets.variables]]
+name = "year"
+type = "long"
+format = "%9.0g"
+label = "year"

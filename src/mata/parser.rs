@@ -118,9 +118,10 @@ pub struct FuncDef {
     pub body: Stmt,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ClassDef {
     pub name: String,
+    pub is_struct: bool,
     pub parent: Option<String>,
     pub fields: Vec<(String, TypeSpec)>,
     pub method_names: Vec<String>,
@@ -364,7 +365,8 @@ impl Parser {
     }
 
     fn parse_class(&mut self) -> PResult<ClassDef> {
-        self.pos += 1; // class
+        let is_struct = self.ident_is(0, "struct");
+        self.pos += 1; // class or struct
         let name = match self.bump() {
             Tok::Ident(s) => s,
             t => return Err(format!("Mata: bad class name {t:?}")),
@@ -380,7 +382,7 @@ impl Parser {
         };
         self.skip_newlines();
         self.expect_op("{")?;
-        let mut def = ClassDef { name, parent, ..Default::default() };
+        let mut def = ClassDef { name, is_struct, parent, ..Default::default() };
         loop {
             self.skip_term();
             if self.eat_op("}") {

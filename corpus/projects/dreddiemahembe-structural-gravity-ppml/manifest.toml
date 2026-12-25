@@ -1,0 +1,213 @@
+[project]
+id = "dreddiemahembe-structural-gravity-ppml"
+source = "github"
+repository = "https://github.com/dreddiemahembe/structural-gravity-ppml-replication"
+commit = "c5aeda6efb516f81edcc4d7d6315a564829560e8"
+license = "MIT"
+
+[summary]
+file_count = 12
+total_bytes = 20480557
+do_files = 1
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 1
+
+[[files]]
+path = ".gitignore"
+size = 64
+sha256 = "6ad9d7f46d17ba2fcd5fe17ac686aa7e26ce1d0a6e014193c83e1ed1fa4cd1c1"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 331
+sha256 = "456d8ab9cf28692e0db22394204da79cc37344280a716975152e42447f8e8d25"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1071
+sha256 = "02c443be8dc17e3a6422518fb3e5e322ac2ae6aa899a1e3dc2d22acfe227ad47"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 7889
+sha256 = "da32584163cc7de80c1abe2be16fb33e21e7f83cdb83a0145fb338a2df241b5f"
+kind = "file"
+
+[[files]]
+path = "data/gravity_ch1_yotov2016.dta"
+size = 12609095
+sha256 = "ca76e36caecbc006d51277403148fa60f68402933bacfe59aaffdfd106bb6255"
+kind = "dataset"
+
+[[files]]
+path = "data/gravity_ch1_yotov2016.xlsx"
+size = 7617173
+sha256 = "a27062bc4d57e0a61fcc24c839af123b317ef1218e8e788abf887c4b5900658f"
+kind = "file"
+
+[[files]]
+path = "docs/Structural_Gravity_Stata_R_Walkthrough.pdf"
+size = 69290
+sha256 = "ff07007bc338294290b4f39b7e6e794576eee099ef5265ca741d0940de87c98f"
+kind = "file"
+
+[[files]]
+path = "docs/rta_effect_by_specification.png"
+size = 90325
+sha256 = "3b87e314ce801e7769abf71eea47d81f1d70eeeeaefb084e0dd6a548366d8c95"
+kind = "file"
+
+[[files]]
+path = "gravity_replication.R"
+size = 8742
+sha256 = "151c567d941bf24b4bf3e4e7c854dd65bbba9217bb058ac93bee8d85e4c6223b"
+kind = "file"
+
+[[files]]
+path = "gravity_replication.do"
+size = 8300
+sha256 = "29447309946e8f540f7f74ac0546ad9e71ba0c9b97f2e555f2dca53c48187fd0"
+kind = "script"
+
+[[files]]
+path = "output/gravity_replication_R_console.txt"
+size = 19845
+sha256 = "7796293909da46599b85c0b8907992d9fd13d64fadf1880e89cd6e5a5a7a77a6"
+kind = "file"
+
+[[files]]
+path = "output/gravity_replication_stata.log"
+size = 48432
+sha256 = "4a19e68bd4beeac14adff089e1c5fda4d277a940b2d4773a2d450eae020c14cf"
+kind = "file"
+
+[[datasets]]
+path = "data/gravity_ch1_yotov2016.dta"
+sha256 = "ca76e36caecbc006d51277403148fa60f68402933bacfe59aaffdfd106bb6255"
+size = 12609095
+release = "118"
+observations = 99981
+dataset_label = "Yotov et al. (2016) Chapter 1 gravity panel, 1986-2006"
+
+[[datasets.variables]]
+name = "exporter"
+type = "str3"
+format = "%-9s"
+label = "Exporter ISO country code"
+
+[[datasets.variables]]
+name = "importer"
+type = "str3"
+format = "%-9s"
+label = "Importer ISO country code"
+
+[[datasets.variables]]
+name = "pair_id"
+type = "double"
+format = "%10.0g"
+label = "Symmetric Pair ID"
+
+[[datasets.variables]]
+name = "year"
+type = "double"
+format = "%10.0g"
+label = "Year"
+
+[[datasets.variables]]
+name = "trade"
+type = "double"
+format = "%10.0g"
+label = "Nominal trade flows in current US dollars"
+
+[[datasets.variables]]
+name = "dist"
+type = "double"
+format = "%10.0g"
+label = "Population-weighted bilateral distance between i and j, in kilometers"
+
+[[datasets.variables]]
+name = "cntg"
+type = "double"
+format = "%10.0g"
+label = "Indicator. Equal to 1 if i and j share a common border"
+
+[[datasets.variables]]
+name = "lang"
+type = "double"
+format = "%10.0g"
+label = "Indicator. Equal to 1 if i and j speak the same official language"
+
+[[datasets.variables]]
+name = "clny"
+type = "double"
+format = "%10.0g"
+label = "Indicator. Equal to 1 if i and j share a colonial relationship"
+
+[[datasets.variables]]
+name = "rta"
+type = "double"
+format = "%10.0g"
+label = "Indicator that is equal to one when i and j are members of same RTA"
+
+[[datasets.variables]]
+name = "rta_lag3"
+type = "double"
+format = "%10.0g"
+label = "3rd lag of RTA"
+
+[[datasets.variables]]
+name = "rta_lag4"
+type = "double"
+format = "%10.0g"
+label = "4th lag of RTA"
+
+[[datasets.variables]]
+name = "rta_lag6"
+type = "double"
+format = "%10.0g"
+label = "6th lag of RTA"
+
+[[datasets.variables]]
+name = "rta_lag8"
+type = "double"
+format = "%10.0g"
+label = "8th lag of RTA"
+
+[[datasets.variables]]
+name = "rta_lag9"
+type = "double"
+format = "%10.0g"
+label = "9th lag of RTA"
+
+[[datasets.variables]]
+name = "rta_lag12"
+type = "double"
+format = "%10.0g"
+label = "12th lag of RTA"
+
+[[datasets.variables]]
+name = "rta_lead4"
+type = "double"
+format = "%10.0g"
+label = "4th lead of RTA"
+
+[[scripts]]
+path = "gravity_replication.do"
+kind = "script"
+sha256 = "29447309946e8f540f7f74ac0546ad9e71ba0c9b97f2e555f2dca53c48187fd0"
+inputs = [
+    "data/gravity_ch1_yotov2016.dta",
+    "output/gravity_prepared.dta",
+]
+outputs = [
+    "output/gravity_replication_stata.log",
+    "output/gravity_prepared.dta",
+    "output/stata_ex1_traditional_gravity.csv",
+    "output/stata_ex2_rta_effects.csv",
+]

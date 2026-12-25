@@ -3655,6 +3655,14 @@ impl Mata {
                 };
                 Ok(Value::string(cname))
             }
+            "structname" => {
+                nargs(name, v, 1, 1)?;
+                let sname = match &v[0] {
+                    Value::Obj(o) if o.borrow().is_struct => o.borrow().class.clone(),
+                    _ => String::new(),
+                };
+                Ok(Value::string(sname))
+            }
             "setbreakintr" => Ok(Value::scalar(0.0)),
             "missingof" => {
                 nargs(name, v, 1, 1)?;
@@ -4734,6 +4742,50 @@ impl Mata {
                 }
                 Ok(Value::Real(Mat { r: n, c: b.c, d: x }))
             }
+            "hqrdmultq1t" | "hqrdmultq" => {
+                nargs(name, v, 3, 4)?;
+                let h_mat = real(name, v, 0)?;
+                let tau = real(name, v, 1)?;
+                let y = real(name, v, 2)?;
+                let (transpose, thin) = if name == "hqrdmultq1t" {
+                    (true, true)
+                } else {
+                    let tr = v
+                        .get(3)
+                        .and_then(|val| val.mat().ok())
+                        .and_then(|m| m.d.first().copied())
+                        .unwrap_or(0.0)
+                        != 0.0;
+                    (tr, false)
+                };
+                let out = hqrd_mult_q(h_mat, tau, y, transpose, thin)?;
+                Ok(Value::Real(out))
+            }
+            "hqrdq" | "hqrdq1" => {
+                nargs(name, v, 2, 2)?;
+                let h_mat = real(name, v, 0)?;
+                let tau = real(name, v, 1)?;
+                let m = h_mat.r;
+                let k = m.min(h_mat.c);
+                let cols = if name == "hqrdq1" { k } else { m };
+                let mut eye = Mat::filled(m, cols, 0.0);
+                for i in 0..cols.min(m) {
+                    eye.d[i * cols + i] = 1.0;
+                }
+                let q = hqrd_mult_q(h_mat, tau, &eye, false, false)?;
+                Ok(Value::Real(q))
+            }
+            "solveupper" | "solvelower" => {
+                nargs(name, v, 2, 3)?;
+                let a = real(name, v, 0)?;
+                let b = real(name, v, 1)?;
+                let tol = v
+                    .get(2)
+                    .and_then(|val| val.mat().ok())
+                    .and_then(|m| m.d.first().copied());
+                let (x, _) = solve_triangular(a, b, name == "solveupper", tol)?;
+                Ok(Value::Real(x))
+            }
             "qrsolve" | "svsolve" => {
                 nargs(name, v, 2, 3)?;
                 let a = real(name, v, 0)?;
@@ -5555,4 +5607,206 @@ fn bivariate_normal_cdf(h: f64, k: f64, r: f64) -> f64 {
     } else {
         pos_val
     }
+}
+
+/// LAPACK-style Householder QR decomposition (optional column pivoting).
+/// Returns `(H, tau, R, p)` where `A[, p] = Q * R`, `H` stores the unit-diagonal
+/// Householder reflectors below the diagonal and `R` on/above the diagonal,
+/// `tau` is `1 x min(m, n)`, `R` is `min(m, n) x n`, and `p` is `1 x n` (1-based).
+pub fn hqrd_decomp(a: &Mat, pivoted: bool) -> Result<(Mat, Mat, Mat, Mat), String> {
+    let m = a.r;
+    let n = a.c;
+    let k = m.min(n);
+    let mut h = a.d.clone();
+    let mut tau = vec![0.0_f64; k];
+    let mut perm: Vec<usize> = (1..=n).collect();
+
+    for j in 0..k {
+        if pivoted {
+            let mut piv = j;
+            let mut best_norm2 = -1.0_f64;
+            for col in j..n {
+                let mut s = 0.0_f64;
+                for i in j..m {
+                    let v = h[i * n + col];
+                    s += v * v;
+                }
+                if s > best_norm2 {
+                    best_norm2 = s;
+                    piv = col;
+                }
+            }
+            if piv != j {
+                for i in 0..m {
+                    h.swap(i * n + j, i * n + piv);
+                }
+                perm.swap(j, piv);
+            }
+        }
+
+        let mut norm2 = 0.0_f64;
+        for i in j..m {
+            let v = h[i * n + j];
+            norm2 += v * v;
+        }
+        let norm = norm2.sqrt();
+        if !norm.is_finite() || norm == 0.0 {
+            tau[j] = 0.0;
+            continue;
+        }
+        let x0 = h[j * n + j];
+        let alpha = if x0 >= 0.0 { -norm } else { norm };
+        let v0 = x0 - alpha;
+        if v0 == 0.0 {
+            tau[j] = 0.0;
+            continue;
+        }
+        for i in (j + 1)..m {
+            h[i * n + j] /= v0;
+        }
+        let tau_j = -v0 / alpha;
+        tau[j] = tau_j;
+        h[j * n + j] = alpha;
+
+        for col in (j + 1)..n {
+            let mut dot = h[j * n + col];
+            for i in (j + 1)..m {
+                dot += h[i * n + j] * h[i * n + col];
+            }
+            let scale = tau_j * dot;
+            h[j * n + col] -= scale;
+            for i in (j + 1)..m {
+                h[i * n + col] -= scale * h[i * n + j];
+            }
+        }
+    }
+
+    let mut r_d = vec![0.0_f64; k * n];
+    for i in 0..k {
+        for j in i..n {
+            r_d[i * n + j] = h[i * n + j];
+        }
+    }
+    let p_d: Vec<f64> = perm.into_iter().map(|idx| idx as f64).collect();
+    Ok((
+        Mat { r: m, c: n, d: h },
+        Mat { r: 1, c: k, d: tau },
+        Mat { r: k, c: n, d: r_d },
+        Mat { r: 1, c: n, d: p_d },
+    ))
+}
+
+/// Apply compact Householder `Q` (or `Q'`) from `hqrd_decomp` to `y`.
+/// When `thin` is true and `transpose` is true, returns top `min(m, n)` rows (`Q1' * y`).
+pub fn hqrd_mult_q(
+    h_mat: &Mat,
+    tau: &Mat,
+    y: &Mat,
+    transpose: bool,
+    thin: bool,
+) -> Result<Mat, String> {
+    let m = h_mat.r;
+    let n = h_mat.c;
+    let k = m.min(n).min(tau.d.len());
+    if y.r != m {
+        return Err(rc_err(
+            3200,
+            format!("hqrdmultq(): {}x{} and {}x{} not conformable", m, n, y.r, y.c),
+        ));
+    }
+    let nb = y.c;
+    let mut out = y.d.clone();
+    let apply_step = |j: usize, out: &mut [f64]| {
+        let tau_j = tau.d[j];
+        if tau_j == 0.0 || is_miss(tau_j) {
+            return;
+        }
+        for col in 0..nb {
+            let mut dot = out[j * nb + col];
+            for i in (j + 1)..m {
+                dot += h_mat.d[i * n + j] * out[i * nb + col];
+            }
+            let scale = tau_j * dot;
+            out[j * nb + col] -= scale;
+            for i in (j + 1)..m {
+                out[i * nb + col] -= scale * h_mat.d[i * n + j];
+            }
+        }
+    };
+    if transpose {
+        for j in 0..k {
+            apply_step(j, &mut out);
+        }
+    } else {
+        for j in (0..k).rev() {
+            apply_step(j, &mut out);
+        }
+    }
+    if thin {
+        out.truncate(k * nb);
+        Ok(Mat { r: k, c: nb, d: out })
+    } else {
+        Ok(Mat { r: m, c: nb, d: out })
+    }
+}
+
+/// Solve triangular linear system `A * X = B` (`upper == true` for upper triangular,
+/// `false` for lower triangular). Returns `(X, singular_count)`.
+pub fn solve_triangular(
+    a: &Mat,
+    b: &Mat,
+    upper: bool,
+    tol: Option<f64>,
+) -> Result<(Mat, usize), String> {
+    let r = a.r;
+    let c = a.c;
+    let k = r.min(c);
+    if b.r != r {
+        return Err(rc_err(
+            3200,
+            format!("solve_triangular(): {}x{} and {}x{} not conformable", r, c, b.r, b.c),
+        ));
+    }
+    let nb = b.c;
+    let max_diag = (0..k)
+        .map(|i| a.d[i * c + i].abs())
+        .fold(0.0_f64, f64::max);
+    let eta = match tol {
+        Some(t) if !is_miss(t) && t > 0.0 => t * max_diag.max(1.0),
+        _ => 1e-13 * max_diag.max(1.0),
+    };
+    let mut x = vec![0.0_f64; c * nb];
+    let mut singular = 0usize;
+    if upper {
+        for i in (0..k).rev() {
+            let diag = a.d[i * c + i];
+            if is_miss(diag) || diag.abs() <= eta {
+                singular += 1;
+                continue;
+            }
+            for col in 0..nb {
+                let mut rhs = b.d[i * nb + col];
+                for j in (i + 1)..k {
+                    rhs -= a.d[i * c + j] * x[j * nb + col];
+                }
+                x[i * nb + col] = fix(rhs / diag);
+            }
+        }
+    } else {
+        for i in 0..k {
+            let diag = a.d[i * c + i];
+            if is_miss(diag) || diag.abs() <= eta {
+                singular += 1;
+                continue;
+            }
+            for col in 0..nb {
+                let mut rhs = b.d[i * nb + col];
+                for j in 0..i {
+                    rhs -= a.d[i * c + j] * x[j * nb + col];
+                }
+                x[i * nb + col] = fix(rhs / diag);
+            }
+        }
+    }
+    Ok((Mat { r: c, c: nb, d: x }, singular))
 }

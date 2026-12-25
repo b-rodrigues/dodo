@@ -3186,6 +3186,21 @@ impl Interpreter {
                                 vars.join(" ")
                             }
                         }
+                        "numlist" | "numlist_sort" => {
+                            if raw.trim().is_empty() && !spec_entry.required {
+                                String::new()
+                            } else {
+                                let mut items = parse_numlist(raw.trim())?;
+                                if spec_entry.arg_kind.as_deref() == Some("numlist_sort") {
+                                    items.sort_by(|a, b| {
+                                        let fa = a.parse::<f64>().unwrap_or(f64::INFINITY);
+                                        let fb = b.parse::<f64>().unwrap_or(f64::INFINITY);
+                                        fa.total_cmp(&fb)
+                                    });
+                                }
+                                items.join(" ")
+                            }
+                        }
                         "passthru" => {
                             if raw.trim().is_empty() && !spec_entry.required {
                                 String::new()
