@@ -39,6 +39,9 @@ pub struct MoptState {
     pub errorcode: i32,
     pub errortext: String,
     pub returncode: i32,
+    // `[M-5] deriv()` extensions
+    pub deriv_val: Option<Mat>,
+    pub jacobian: Option<Mat>,
 }
 
 impl MoptState {
@@ -804,5 +807,273 @@ impl Mata {
         s.errortext.clear();
         s.returncode = 0;
         Ok(())
+    }
+
+    /// `[M-5] deriv()` numerical differentiation dispatcher.
+    pub(super) fn deriv_dispatch(&mut self, name: &str, vals: Vec<Value>, h: &mut dyn Host) -> R<Value> {
+        if name == "deriv_init" {
+            return Ok(Value::Opt(Rc::new(RefCell::new(MoptState {
+                etype: "d".to_string(),
+                ..Default::default()
+            }))));
+        }
+        let st = match vals.first() {
+            Some(Value::Opt(rc)) => Rc::clone(rc),
+            _ => return Err(rc_err(3250, format!("{name}(): deriv handle expected"))),
+        };
+        match name {
+            "deriv_init_evaluator" => {
+                if vals.len() == 1 {
+                    return Ok(st
+                        .borrow()
+                        .evaluator
+                        .as_ref()
+                        .map(|n| Value::Func(n.clone()))
+                        .unwrap_or(Value::Ptr(None)));
+                }
+                match vals.get(1) {
+                    Some(Value::Func(f)) => {
+                        st.borrow_mut().evaluator = Some(f.clone());
+                        Ok(Value::Void)
+                    }
+                    Some(Value::Str(s)) if s.d.len() == 1 => {
+                        st.borrow_mut().evaluator = Some(s.d[0].clone());
+                        Ok(Value::Void)
+                    }
+                    _ => Err(rc_err(3250, "deriv_init_evaluator(): function pointer expected")),
+                }
+            }
+            "deriv_init_evaluatortype" => {
+                if vals.len() == 1 {
+                    return Ok(Value::string(st.borrow().etype.clone()));
+                }
+                let t = vals[1].text()?.to_ascii_lowercase();
+                st.borrow_mut().etype = t;
+                Ok(Value::Void)
+            }
+            "deriv_init_params" => {
+                if vals.len() == 1 {
+                    return Ok(Value::Real(st.borrow().b0.clone().unwrap_or_else(Mat::empty)));
+                }
+                st.borrow_mut().b0 = Some(vals[1].mat()?.clone());
+                Ok(Value::Void)
+            }
+            "deriv_init_argument" => {
+                let idx = vals
+                    .get(1)
+                    .ok_or_else(|| rc_err(3001, "deriv_init_argument(): index missing"))?
+                    .num()? as usize;
+                if idx == 0 {
+                    return Err(rc_err(3300, "deriv_init_argument(): index must be >= 1"));
+                }
+                if vals.len() == 2 {
+                    return Ok(st
+                        .borrow()
+                        .extra_args
+                        .get(idx - 1)
+                        .and_then(|x| x.clone())
+                        .unwrap_or_else(|| Value::Real(Mat::empty())));
+                }
+                let mut s = st.borrow_mut();
+                if s.extra_args.len() < idx {
+                    s.extra_args.resize(idx, None);
+                }
+                s.extra_args[idx - 1] = Some(vals[2].clone());
+                Ok(Value::Void)
+            }
+            "deriv_init_h"
+            | "deriv_init_scale"
+            | "deriv_init_bounds"
+            | "deriv_init_verbose"
+            | "deriv_init_search"
+            | "deriv_init_weights" => Ok(Value::Void),
+            "deriv" | "_deriv" => {
+                let todo = vals.get(1).and_then(|v| v.num().ok()).unwrap_or(1.0) as i32;
+                let res = self.deriv_run(&st, todo, h);
+                match res {
+                    Ok(out) => {
+                        if name == "_deriv" {
+                            Ok(Value::scalar(0.0))
+                        } else {
+                            Ok(Value::Real(out))
+                        }
+                    }
+                    Err(e) => {
+                        let (msg, code) = crate::errors::split_rc(&e);
+                        let rc = code.unwrap_or(3498);
+                        {
+                            let mut s = st.borrow_mut();
+                            s.errorcode = 1;
+                            s.errortext = msg.to_string();
+                            s.returncode = rc;
+                        }
+                        if name == "_deriv" {
+                            Ok(Value::scalar(1.0))
+                        } else {
+                            Err(e)
+                        }
+                    }
+                }
+            }
+            "deriv_result_value" => Ok(Value::Real(
+                st.borrow().deriv_val.clone().unwrap_or_else(Mat::empty),
+            )),
+            "deriv_result_gradient" => Ok(Value::Real(
+                st.borrow().gradient.clone().unwrap_or_else(Mat::empty),
+            )),
+            "deriv_result_Jacobian" | "deriv_result_jacobian" => Ok(Value::Real(
+                st.borrow().jacobian.clone().unwrap_or_else(Mat::empty),
+            )),
+            "deriv_result_Hessian" | "deriv_result_hessian" => Ok(Value::Real(
+                st.borrow().hessian.clone().unwrap_or_else(Mat::empty),
+            )),
+            "deriv_result_errorcode" => Ok(Value::scalar(st.borrow().errorcode as f64)),
+            "deriv_result_errortext" => Ok(Value::string(st.borrow().errortext.clone())),
+            "deriv_result_returncode" => Ok(Value::scalar(st.borrow().returncode as f64)),
+            _ => Err(rc_err(3499, format!("{name}(): not implemented"))),
+        }
+    }
+
+    fn eval_deriv_fn(
+        &mut self,
+        evaluator: &str,
+        etype: &str,
+        extra: &[Value],
+        p: &Mat,
+        h: &mut dyn Host,
+    ) -> R<Mat> {
+        let mut args = Vec::with_capacity(2 + extra.len());
+        if etype == "d" || etype == "v" {
+            // Standard `d` / `v` evaluator: `(params, [extra...], v)` (or if 1st arg is params directly).
+            args.push(Value::Real(p.clone()));
+            for x in extra {
+                args.push(x.clone());
+            }
+            let v_idx = args.len();
+            args.push(Value::Real(Mat::empty()));
+            let (_, finals) = self.call_named(evaluator, args, h)?;
+            match finals.get(v_idx) {
+                Some(Some(Value::Real(m))) => Ok(m.clone()),
+                _ => Ok(Mat::empty()),
+            }
+        } else {
+            // `t` (vector-valued) evaluator: `void eval(params, [extra...], v)`
+            args.push(Value::Real(p.clone()));
+            for x in extra {
+                args.push(x.clone());
+            }
+            let v_idx = args.len();
+            args.push(Value::Real(Mat::empty()));
+            let (_, finals) = self.call_named(evaluator, args, h)?;
+            match finals.get(v_idx) {
+                Some(Some(Value::Real(m))) => Ok(m.clone()),
+                _ => Ok(Mat::empty()),
+            }
+        }
+    }
+
+    fn deriv_run(&mut self, st: &Rc<RefCell<MoptState>>, todo: i32, h: &mut dyn Host) -> R<Mat> {
+        let (evaluator, etype, p, extra) = {
+            let s = st.borrow();
+            let ev = s
+                .evaluator
+                .clone()
+                .ok_or_else(|| rc_err(3498, "deriv(): evaluator not set"))?;
+            let p0 = s
+                .b0
+                .clone()
+                .ok_or_else(|| rc_err(3498, "deriv(): parameters not set"))?;
+            let extra: Vec<Value> = s
+                .extra_args
+                .iter()
+                .map(|x| x.clone().unwrap_or_else(|| Value::Real(Mat::empty())))
+                .collect();
+            (ev, s.etype.clone(), p0, extra)
+        };
+        let f0 = self.eval_deriv_fn(&evaluator, &etype, &extra, &p, h)?;
+        let k = p.d.len();
+        let m = f0.d.len();
+        if todo <= 0 {
+            let mut s = st.borrow_mut();
+            s.deriv_val = Some(f0.clone());
+            if m == 1 {
+                s.value = f0.d[0];
+            }
+            s.errorcode = 0;
+            s.errortext.clear();
+            s.returncode = 0;
+            return Ok(f0);
+        }
+        // Central finite-difference Jacobian `J` (m x k): `J[i, j] = df_i / dp_j`
+        let mut jac = Mat::filled(m, k, 0.0);
+        for j in 0..k {
+            let step = (p.d[j].abs() * 1e-6).max(1e-6);
+            let mut p_hi = p.clone();
+            let mut p_lo = p.clone();
+            p_hi.d[j] += step;
+            p_lo.d[j] -= step;
+            let f_hi = self.eval_deriv_fn(&evaluator, &etype, &extra, &p_hi, h)?;
+            let f_lo = self.eval_deriv_fn(&evaluator, &etype, &extra, &p_lo, h)?;
+            for i in 0..m {
+                let d_ij = if i < f_hi.d.len() && i < f_lo.d.len() {
+                    (f_hi.d[i] - f_lo.d[i]) / (2.0 * step)
+                } else {
+                    MISSING
+                };
+                jac.d[i * k + j] = d_ij;
+            }
+        }
+        if todo == 1 {
+            let mut s = st.borrow_mut();
+            s.deriv_val = Some(f0);
+            s.jacobian = Some(jac.clone());
+            s.gradient = Some(jac.clone());
+            s.errorcode = 0;
+            s.errortext.clear();
+            s.returncode = 0;
+            return Ok(jac);
+        }
+        // `todo >= 2`: central-difference Hessian for scalar evaluator (`m == 1`)
+        let mut hess = Mat::filled(k, k, 0.0);
+        let steps: Vec<f64> = (0..k).map(|j| (p.d[j].abs() * 1e-4).max(1e-4)).collect();
+        for i in 0..k {
+            let mut p_hi = p.clone();
+            let mut p_lo = p.clone();
+            p_hi.d[i] += steps[i];
+            p_lo.d[i] -= steps[i];
+            let f_hi = self.eval_deriv_fn(&evaluator, &etype, &extra, &p_hi, h)?;
+            let f_lo = self.eval_deriv_fn(&evaluator, &etype, &extra, &p_lo, h)?;
+            let h_ii = (f_hi.d[0] - 2.0 * f0.d[0] + f_lo.d[0]) / (steps[i] * steps[i]);
+            hess.d[i * k + i] = h_ii;
+            for j in (i + 1)..k {
+                let mut pp = p.clone();
+                pp.d[i] += steps[i];
+                pp.d[j] += steps[j];
+                let mut pm = p.clone();
+                pm.d[i] += steps[i];
+                pm.d[j] -= steps[j];
+                let mut mp = p.clone();
+                mp.d[i] -= steps[i];
+                mp.d[j] += steps[j];
+                let mut mm = p.clone();
+                mm.d[i] -= steps[i];
+                mm.d[j] -= steps[j];
+                let vpp = self.eval_deriv_fn(&evaluator, &etype, &extra, &pp, h)?.d[0];
+                let vpm = self.eval_deriv_fn(&evaluator, &etype, &extra, &pm, h)?.d[0];
+                let vmp = self.eval_deriv_fn(&evaluator, &etype, &extra, &mp, h)?.d[0];
+                let vmm = self.eval_deriv_fn(&evaluator, &etype, &extra, &mm, h)?.d[0];
+                let hij = (vpp - vpm - vmp + vmm) / (4.0 * steps[i] * steps[j]);
+                hess.d[i * k + j] = hij;
+                hess.d[j * k + i] = hij;
+            }
+        }
+        let mut s = st.borrow_mut();
+        s.deriv_val = Some(f0);
+        s.jacobian = Some(jac);
+        s.hessian = Some(hess.clone());
+        s.errorcode = 0;
+        s.errortext.clear();
+        s.returncode = 0;
+        Ok(hess)
     }
 }

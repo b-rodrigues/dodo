@@ -167,6 +167,29 @@ impl Interpreter {
             } else {
                 None
             };
+            let trimmed_expr = expression.trim();
+            let running_sum_inner = if let Some(rest_s) = trimmed_expr
+                .strip_prefix("sum(")
+                .or_else(|| trimmed_expr.strip_prefix("SUM("))
+            {
+                rest_s.strip_suffix(')').map(str::trim)
+            } else {
+                None
+            };
+            if let Some(inner_expr) = running_sum_inner {
+                let mut acc = 0.0_f64;
+                for (row, &should_replace) in mask.iter().enumerate() {
+                    if should_replace {
+                        let env = self.row_env(&dataset, row);
+                        if let Some(v) = evaluate(inner_expr, &env)?.as_number() {
+                            acc += v;
+                        }
+                        dataset.rows[row][column] =
+                            crate::dataset::coerce_cell(Cell::Number(acc), storage_type);
+                    }
+                }
+                return Ok(());
+            }
             for (row, &should_replace) in mask.iter().enumerate() {
                 if should_replace {
                     let env = self.row_env(&dataset, row);
@@ -5012,6 +5035,226 @@ impl Interpreter {
         dataset.rename_variables(&pairs)
     }
 
+    /// `[P] tabdisp rowvar [colvar [supercolvar]] [if] [in], cellvar(varlist) [format(%fmt) ...]`
+    pub(super) fn exec_tabdisp(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest.trim());
+        let mut cellvars_raw: Option<String> = None;
+        let mut fmt_opt: Option<String> = None;
+        let mut concise = false;
+        let mut missing_ok = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if let Some(inner) = parse_paren_option(
+                &opt,
+                &["cellvar", "cellva", "cellv", "cell", "cel", "ce", "c"],
+            ) {
+                cellvars_raw = Some(inner.trim().to_string());
+            } else if let Some(inner) =
+                parse_paren_option(&opt, &["format", "forma", "form", "for", "fo", "f"])
+            {
+                fmt_opt = Some(strip_quotes(inner.trim()).to_string());
+            } else if parse_paren_option(
+                &opt,
+                &[
+                    "stubwidth",
+                    "cellwidth",
+                    "csepwidth",
+                    "scsepwidth",
+                    "by",
+                    "dots",
+                ],
+            )
+            .is_some()
+            {
+                // accepted display layout options
+            } else if matches!(
+                low.as_str(),
+                "center" | "left" | "totals" | "total" | "tot"
+            ) {
+                // accepted display flags
+            } else if low.len() >= 3 && "concise".starts_with(&low) {
+                concise = true;
+            } else if !low.is_empty() && "missing".starts_with(&low) {
+                missing_ok = true;
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
+            }
+        }
+        let cellvars_str =
+            cellvars_raw.ok_or_else(|| rc_err(198, "tabdisp requires cellvar(varlist)"))?;
+        let (vars_part, qualifiers) = split_qualifiers(main.trim())?;
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let row_tokens: Vec<&str> = vars_part.split_whitespace().collect();
+        if row_tokens.is_empty() {
+            return Err(rc_err(198, "tabdisp requires a row variable"));
+        }
+        let row_col = ds.column_index(row_tokens[0])?;
+        let cell_cols = expand_varlist_columns(ds, &cellvars_str)?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        if quiet {
+            return Ok(());
+        }
+        let row_meta = &ds.variables[row_col];
+        let row_vlabel = if row_meta.value_label.is_empty() {
+            None
+        } else {
+            ds.value_labels
+                .iter()
+                .find(|vl| vl.name() == row_meta.value_label)
+        };
+        let mut header = format!("{:<36} |", row_meta.name);
+        for &c in &cell_cols {
+            let lbl = if ds.variables[c].label.is_empty() {
+                ds.variables[c].name.as_str()
+            } else {
+                ds.variables[c].label.as_str()
+            };
+            header.push_str(&format!(" {:>12}", lbl));
+        }
+        println!("{header}");
+        println!("{}", "-".repeat(header.len()));
+        for (r, &keep) in mask.iter().enumerate() {
+            if !keep {
+                continue;
+            }
+            if !missing_ok && ds.rows[r][row_col].is_missing() {
+                continue;
+            }
+            if concise && cell_cols.iter().all(|&c| ds.rows[r][c].is_missing()) {
+                continue;
+            }
+            let row_key = match &ds.rows[r][row_col] {
+                Cell::Number(v) => {
+                    let iv = v.round() as i32;
+                    if (v - iv as f64).abs() == 0.0 {
+                        row_vlabel
+                            .and_then(|vl| {
+                                vl.entries()
+                                    .iter()
+                                    .find(|e| e.value() == iv)
+                                    .map(|e| e.label().to_string())
+                            })
+                            .unwrap_or_else(|| format!("{iv}"))
+                    } else {
+                        format_cell_for_display(&ds.rows[r][row_col])
+                    }
+                }
+                other => format_cell_for_display(other),
+            };
+            let mut line = format!("{:<36} |", row_key);
+            for &c in &cell_cols {
+                let s = match &ds.rows[r][c] {
+                    Cell::Number(v) => {
+                        if let Some(ref f) = fmt_opt {
+                            crate::expression::format_with_stata_fmt(*v, f)
+                        } else {
+                            format!("{v:.4}")
+                        }
+                    }
+                    Cell::Missing => ".".to_string(),
+                    Cell::ExtendedMissing(ch) => format!(".{ch}"),
+                    Cell::String(s) => s.clone(),
+                };
+                line.push_str(&format!(" {:>12}", s));
+            }
+            println!("{line}");
+        }
+        Ok(())
+    }
+
+    /// `[R] cumul varname [if] [in] [fw aw], generate(newvar) [freq equal]`
+    pub(super) fn exec_cumul(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest.trim());
+        let mut gen_var: Option<String> = None;
+        let mut freq = false;
+        let mut equal = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if let Some(inner) = parse_paren_option(&opt, &["generate", "gen", "g"]) {
+                gen_var = Some(inner.trim().to_string());
+            } else if matches!(low.as_str(), "freq" | "f") {
+                freq = true;
+            } else if matches!(low.as_str(), "equal" | "e" | "eq") {
+                equal = true;
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
+            }
+        }
+        let newvar = gen_var.ok_or_else(|| rc_err(198, "cumul requires generate(newvar)"))?;
+        let (var_and_w, qualifiers) = split_qualifiers(main.trim())?;
+        let (var_part, weight_clause) = split_weight_clause(var_and_w.trim())?;
+        let vname = var_part.trim();
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let col = ds.column_index(vname)?;
+        let w_col = match &weight_clause {
+            Some((_, wv)) => Some(ds.column_index(wv)?),
+            None => None,
+        };
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let n = ds.row_count();
+        let mut items: Vec<(usize, f64, f64)> = Vec::new();
+        for (r, &inc) in mask.iter().enumerate() {
+            if !inc {
+                continue;
+            }
+            let Some(val) = ds.rows[r][col].as_number() else {
+                continue;
+            };
+            if !val.is_finite() {
+                continue;
+            }
+            let w = if let Some(wc) = w_col {
+                match ds.rows[r][wc].as_number() {
+                    Some(wv) if wv.is_finite() && wv > 0.0 => wv,
+                    _ => continue,
+                }
+            } else {
+                1.0
+            };
+            items.push((r, val, w));
+        }
+        items.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let total_w: f64 = items.iter().map(|x| x.2).sum();
+        let mut out = vec![Cell::Missing; n];
+        if total_w > 0.0 {
+            let mut cum = 0.0f64;
+            let mut i = 0;
+            while i < items.len() {
+                if equal {
+                    let mut j = i;
+                    let mut tie_w = 0.0;
+                    while j < items.len() && items[j].1 == items[i].1 {
+                        tie_w += items[j].2;
+                        j += 1;
+                    }
+                    cum += tie_w;
+                    let cval = if freq { cum } else { cum / total_w };
+                    for item in &items[i..j] {
+                        out[item.0] = Cell::Number(cval);
+                    }
+                    i = j;
+                } else {
+                    cum += items[i].2;
+                    let cval = if freq { cum } else { cum / total_w };
+                    out[items[i].0] = Cell::Number(cval);
+                    i += 1;
+                }
+            }
+        }
+        let ds_mut = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        ds_mut.add_variable(newvar, VariableType::Float, out)?;
+        Ok(())
+    }
+
     pub(super) fn exec_label(&mut self, rest: &str) -> Result<(), String> {
         let (subcommand, rest) = split_word(rest);
         match subcommand.to_ascii_lowercase().as_str() {
@@ -5095,7 +5338,62 @@ impl Interpreter {
                 dataset.dataset_label = strip_quotes(rest.trim()).to_string();
                 Ok(())
             }
-            "save" => Ok(()),
+            "save" => {
+                // Stata `[D] label save [lblnames] using filename [, replace]`
+                let (main, _opts) = split_comma(rest.trim());
+                let (lbls_part, file_part) = if let Some(pos) = main.to_ascii_lowercase().find(" using ") {
+                    (&main[..pos], &main[pos + 7..])
+                } else if let Some(rest_u) = main.trim_start().strip_prefix("using ") {
+                    ("", rest_u)
+                } else {
+                    return Err(rc_err(198, "label save requires 'using filename'"));
+                };
+                let raw_path = strip_quotes(file_part.trim());
+                let mut path = self.resolve_path(raw_path)?;
+                if path.extension().is_none() {
+                    path.set_extension("do");
+                }
+                let dataset = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let req_names = split_names(lbls_part.trim());
+                let mut lines = Vec::new();
+                for set in &dataset.value_labels {
+                    if !req_names.is_empty() && !req_names.iter().any(|n| n == set.name()) {
+                        continue;
+                    }
+                    for entry in set.entries() {
+                        let lbl = entry.label();
+                        lines.push(format!(
+                            "label define {} {} `\"{lbl}\"', modify",
+                            set.name(),
+                            entry.value()
+                        ));
+                    }
+                }
+                if let Some(parent) = path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                fs::write(&path, lines.join("\n") + "\n")
+                    .map_err(|e| rc_err(603, format!("label save failed: {e}")))?;
+                Ok(())
+            }
+            "dir" => {
+                let dataset = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let names: Vec<String> = dataset
+                    .value_labels
+                    .iter()
+                    .map(|s| s.name().to_string())
+                    .collect();
+                self.r_results.clear();
+                self.r_results
+                    .insert("names".to_string(), Cell::String(names.join(" ")));
+                Ok(())
+            }
             "l" | "li" | "lis" | "list" => {
                 let dataset = self
                     .dataset

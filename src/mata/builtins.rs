@@ -1139,6 +1139,9 @@ impl Mata {
         if name == "optimize" || name == "_optimize" || name.starts_with("optimize_") {
             return self.optimize_dispatch(name, vals, h);
         }
+        if name == "deriv" || name == "_deriv" || name.starts_with("deriv_") {
+            return self.deriv_dispatch(name, vals, h);
+        }
         if name.starts_with("st_")
             || name.starts_with("_st_")
             || name == "stata"
@@ -1419,18 +1422,40 @@ impl Mata {
                 }
             }
             "panelsetup" => {
-                nargs(name, v, 2, 2)?;
-                let m = real(name, v, 0)?;
+                nargs(name, v, 2, 4)?;
                 let cols: Vec<usize> = v[1].mat()?.d.iter().map(|&x| x as usize - 1).collect();
                 let mut info: Vec<f64> = Vec::new();
                 let mut start = 0usize;
-                for i in 1..=m.r {
-                    let boundary = i == m.r
-                        || cols.iter().any(|&c| m.at(i, c) != m.at(i - 1, c));
-                    if boundary && m.r > 0 {
-                        info.push((start + 1) as f64);
-                        info.push(i as f64);
-                        start = i;
+                match &v[0] {
+                    Value::Real(m) => {
+                        for i in 1..=m.r {
+                            let boundary = i == m.r
+                                || cols.iter().any(|&c| m.at(i, c) != m.at(i - 1, c));
+                            if boundary && m.r > 0 {
+                                info.push((start + 1) as f64);
+                                info.push(i as f64);
+                                start = i;
+                            }
+                        }
+                    }
+                    Value::Str(s) => {
+                        for i in 1..=s.r {
+                            let boundary = i == s.r
+                                || cols
+                                    .iter()
+                                    .any(|&c| s.d[i * s.c + c] != s.d[(i - 1) * s.c + c]);
+                            if boundary && s.r > 0 {
+                                info.push((start + 1) as f64);
+                                info.push(i as f64);
+                                start = i;
+                            }
+                        }
+                    }
+                    _ => {
+                        return Err(rc_err(
+                            3250,
+                            "panelsetup(): real or string matrix expected",
+                        ));
                     }
                 }
                 Ok(Value::Real(Mat { r: info.len() / 2, c: 2, d: info }))

@@ -20,16 +20,38 @@ impl Interpreter {
         }
         let (main_nw, weight_raw) = split_weight_clause(main)?;
         let (main, qualifiers) = split_qualifiers(&main_nw)?;
-        let (indices, mask, partitions, key_columns, weight_spec) = {
+        let (items, mask, partitions, key_columns, weight_spec) = {
             let dataset = self
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
-            // Varlist: names, abbreviations, wildcards (ann*), ranges (a-b) and _all
-            let indices: Vec<usize> = if main.trim().is_empty() {
-                (0..dataset.variables.len()).collect()
+            // Each item is `(display_name, col_index, optional_factor_level)`
+            let items: Vec<(String, usize, Option<f64>)> = if main.trim().is_empty() {
+                (0..dataset.variables.len())
+                    .map(|c| (dataset.variables[c].name.clone(), c, None))
+                    .collect()
             } else {
-                expand_varlist_columns(dataset, main.trim())?
+                let mut out = Vec::new();
+                for tok in main.split_whitespace() {
+                    if let Some((lvl_str, var_str)) = tok.split_once('.') {
+                        if !lvl_str.is_empty() && !var_str.is_empty() && !var_str.contains('.') {
+                            let ll = lvl_str.to_ascii_lowercase();
+                            let num_part = ll
+                                .strip_suffix("bn")
+                                .or_else(|| ll.strip_suffix('b'))
+                                .unwrap_or(ll.as_str());
+                            if let Ok(level) = num_part.parse::<f64>() {
+                                let col = dataset.column_index(var_str)?;
+                                out.push((tok.to_string(), col, Some(level)));
+                                continue;
+                            }
+                        }
+                    }
+                    for c in expand_varlist_columns(dataset, tok)? {
+                        out.push((dataset.variables[c].name.clone(), c, None));
+                    }
+                }
+                out
             };
             let weight_spec = match &weight_raw {
                 Some((kind, wvar)) => Some((*kind, dataset.column_index(wvar)?)),
@@ -51,7 +73,7 @@ impl Interpreter {
                 .as_ref()
                 .map(|grouping| grouping.key_columns.clone())
                 .unwrap_or_default();
-            (indices, mask, partitions, key_columns, weight_spec)
+            (items, mask, partitions, key_columns, weight_spec)
         };
 
         let suppress_output = quiet || meanonly;
@@ -66,16 +88,26 @@ impl Interpreter {
                 print_group_header(dataset, &key_columns, rows_in_group);
                 println!("    Variable |        Obs        Mean    Std. dev.       Min        Max");
             }
-            for &index in &indices {
-                let variable = &dataset.variables[index];
+            for (item_name, index, factor_level) in &items {
+                let index = *index;
                 let mut values = Vec::new();
                 let mut wts: Vec<f64> = Vec::new();
                 for &row_index in rows_in_group {
                     if !mask[row_index] {
                         continue;
                     }
-                    let Cell::Number(value) = dataset.rows[row_index][index] else {
+                    let Cell::Number(raw_val) = dataset.rows[row_index][index] else {
                         continue;
+                    };
+                    let value = match factor_level {
+                        Some(lv) => {
+                            if (raw_val - lv).abs() == 0.0 {
+                                1.0
+                            } else {
+                                0.0
+                            }
+                        }
+                        None => raw_val,
                     };
                     if let Some((_, wcol)) = weight_spec {
                         // zero/missing weights drop the observation, as in Stata
@@ -98,7 +130,7 @@ impl Interpreter {
 
                 if values.is_empty() {
                     if !suppress_output {
-                        println!("{:>12} | {:>10}           .", variable.name, 0);
+                        println!("{:>12} | {:>10}           .", item_name, 0);
                     }
                     last_r = Some(r_map);
                     continue;
@@ -117,13 +149,13 @@ impl Interpreter {
                     if !suppress_output {
                         println!(
                             "{:>12} | {:>10.0} {:>11.4} {:>11.4} {:>10.4} {:>10.4}",
-                            variable.name, count_f, mean, sd, min, max
+                            item_name, count_f, mean, sd, min, max
                         );
                     }
                 } else if !suppress_output {
                     println!(
                         "{:>12} | {:>10.0} {:>11.4}           . {:>10.4} {:>10.4}",
-                        variable.name, count_f, mean, min, max
+                        item_name, count_f, mean, min, max
                     );
                 }
 

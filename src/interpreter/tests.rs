@@ -3229,4 +3229,124 @@ end
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave12_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_wave12_parity_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let lbl_file = dir.join("saved_lbl.do");
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(&format!(
+            r#"
+* 1. [expr] brackets, det(), trace(), corr(), matrix == tolerance, legacy display in-color
+matrix M = (4, 2 \ 2, 3)
+assert abs(det(M) - 8) < 1e-10
+assert abs(trace(M) - 7) < 1e-10
+matrix R = corr(M)
+assert abs(R[1,1] - 1) < 1e-10 & abs(R[1,2] - 2/sqrt(12)) < 1e-10
+assert [1 + 2] * [3 + 4] == 21
+matrix M[1,1]== 5
+assert M[1,1] == 5
+
+* 2. label dir, label save, cumul, replace sum(), tabdisp, tabstat cv/variance
+clear
+set obs 6
+gen x = _n
+gen g = (_n > 3)
+gen y = (_n == 2 | _n == 4 | _n == 5)
+label define glbl 0 "low" 1 "high"
+label values g glbl
+label dir
+assert "`r(names)'" == "glbl"
+label save glbl using "{}", replace
+cumul x, generate(cx) equal
+assert abs(cx[1] - 1/6) < 1e-6 & abs(cx[6] - 1) < 1e-6
+gen cs = .
+replace cs = sum(x)
+assert cs[6] == 21
+tabdisp g if _n <= 2, c(x) format(%9.2f)
+tabstat x, stats(mean sd cv variance) save
+matrix S = r(StatTotal)
+assert abs(S[3,1] - S[2,1]/S[1,1]) < 1e-10
+assert abs(S[4,1] - S[2,1]^2) < 1e-10
+
+* 3. sort[preserve] _sortindex, end <label>, end mata, no-space single-line if, clear mata/results
+program define _w12_sp, sort rclass
+    assert "`_sortindex'" != ""
+    sort g
+    return scalar n = _N
+end _w12_sp
+_w12_sp
+assert r(n) == 6 & x[1] == 1 & x[6] == 6
+local flag = 0
+if 1==1{{local flag = 7}}
+assert `flag' == 7
+clear mata
+assert _N == 6
+clear results
+assert _N == 6
+
+* 4. Factor-variable markout/summarize/fvexpand/logit, predict score, test [#1], _regress, mlopts, _vce_parse
+summarize 1.g, meanonly
+assert abs(r(mean) - 0.5) < 1e-10
+fvexpand i.g
+assert "`r(varlist)'" == "1.g"
+logit_10 y 1.g, noheader notable
+predict double sc, score
+assert abs(sc[1] - (y[1] - 1/(1 + exp(-(_b[_cons]))))) < 1e-6
+test [#1]
+assert r(df) == 1 & r(chi2) >= 0
+_regress x g
+assert abs(_b[g] - 3) < 1e-8
+mlopts ml_out, iterate(20)
+assert "`ml_out'" == "iterate(20)"
+_vce_parse g, optlist(Robust) argoptlist(CLuster) : , robust
+assert "`r(vce)'" == "robust"
+
+* 5. Mata: st_data/st_view on factor token, string panelsetup, by-ref view flush, deriv()
+mata:
+    X = st_data(., "1.g")
+    assert(rows(X) == 6 & colsum(X) == 3)
+    S = ("eq1", "a" \ "eq1", "b" \ "eq2", "c")
+    ps = panelsetup(S, 1)
+    assert(rows(ps) == 2 & ps[1,1] == 1 & ps[1,2] == 2 & ps[2,1] == 3 & ps[2,2] == 3)
+
+    void _w12_fill(real matrix V) {{
+        V[.,.] = J(rows(V), cols(V), 42)
+    }}
+    void _w12_run_fill() {{
+        real matrix V
+        st_view(V=., ., st_addvar("double", "w12_out"))
+        _w12_fill(V)
+    }}
+    _w12_run_fill()
+
+    void _w12_f(real vector p, real scalar k, v) {{
+        v = (p[1]^2 + k * p[2], p[1] * p[2])
+    }}
+    D = deriv_init()
+    deriv_init_evaluator(D, &_w12_f())
+    deriv_init_evaluatortype(D, "t")
+    deriv_init_params(D, (3, 4))
+    deriv_init_argument(D, 1, 5)
+    J = deriv(D, 1)
+    assert(rows(J) == 2 & cols(J) == 2)
+    assert(abs(J[1,1] - 6) < 1e-5 & abs(J[1,2] - 5) < 1e-5)
+    assert(abs(J[2,1] - 4) < 1e-5 & abs(J[2,2] - 3) < 1e-5)
+end mata
+assert w12_out[1] == 42 & w12_out[6] == 42
+"#,
+            lbl_file.display()
+        ))
+        .unwrap();
+
+    assert!(lbl_file.exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
 

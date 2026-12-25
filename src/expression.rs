@@ -873,6 +873,13 @@ impl Parser {
                 }
                 Ok(expr)
             }
+            Token::LBracket => {
+                let expr = self.parse_expr(0)?;
+                if !matches!(self.next(), Some(Token::RBracket)) {
+                    return Err("expected ']'".to_string());
+                }
+                Ok(expr)
+            }
             _ => Err("unexpected token in expression".to_string()),
         }
     }
@@ -1361,7 +1368,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
 
     if matches!(
         lower.as_str(),
-        "colsof" | "rowsof" | "diag0cnt" | "matmissing" | "rownumb" | "colnumb" | "el" | "mreldif"
+        "colsof" | "rowsof" | "diag0cnt" | "matmissing" | "rownumb" | "colnumb" | "el" | "mreldif" | "det" | "trace"
     ) {
         let empty_map = HashMap::new();
         let resolve_arg_matrix = |arg: &Expr| -> Result<StataMatrix, String> {
@@ -1407,6 +1414,61 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                     }
                 }
                 return Ok(Cell::Number(best));
+            }
+            "det" => {
+                if args.len() != 1 {
+                    return Err("det() expects 1 argument".to_string());
+                }
+                let m = resolve_arg_matrix(&args[0])?;
+                if m.rows != m.cols {
+                    return Err("det() requires a square matrix".to_string());
+                }
+                let n = m.rows;
+                let mut a = m.data.clone();
+                let mut sign = 1.0f64;
+                for i in 0..n {
+                    let mut piv = i;
+                    let mut max_v = a[i * n + i].abs();
+                    for r in (i + 1)..n {
+                        let v = a[r * n + i].abs();
+                        if v > max_v {
+                            max_v = v;
+                            piv = r;
+                        }
+                    }
+                    if !max_v.is_finite() || max_v == 0.0 {
+                        return Ok(Cell::Number(0.0));
+                    }
+                    if piv != i {
+                        for c in 0..n {
+                            a.swap(i * n + c, piv * n + c);
+                        }
+                        sign = -sign;
+                    }
+                    let diag = a[i * n + i];
+                    for r in (i + 1)..n {
+                        let factor = a[r * n + i] / diag;
+                        for c in (i + 1)..n {
+                            a[r * n + c] -= factor * a[i * n + c];
+                        }
+                    }
+                }
+                let mut det = sign;
+                for i in 0..n {
+                    det *= a[i * n + i];
+                }
+                return Ok(Cell::Number(det));
+            }
+            "trace" => {
+                if args.len() != 1 {
+                    return Err("trace() expects 1 argument".to_string());
+                }
+                let m = resolve_arg_matrix(&args[0])?;
+                if m.rows != m.cols {
+                    return Err("trace() requires a square matrix".to_string());
+                }
+                let tr: f64 = (0..m.rows).map(|i| m.data[i * m.cols + i]).sum();
+                return Ok(Cell::Number(tr));
             }
             "rowsof" => {
                 if args.len() != 1 {

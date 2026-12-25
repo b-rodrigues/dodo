@@ -1646,13 +1646,40 @@ impl Mata {
                 Sub::E(e) => vals.push(self.eval(e, f, h)?),
             }
         }
-        let (ret, finals) = self.call_user_full(def, vals, this, h)?;
+        // Track caller view bindings for bare-variable arguments so in-place
+        // subscript writes (`IF[.,.] = ...`) inside the callee flush to Stata.
+        let arg_views: Vec<Option<ViewBinding>> = args
+            .iter()
+            .map(|a| {
+                if let Sub::E(Expr::Var(vname)) = a {
+                    f.views
+                        .get(vname)
+                        .or_else(|| self.global_views.get(vname))
+                        .cloned()
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let (ret, finals, final_views) =
+            self.call_user_full_with_views(def, vals, &arg_views, this, h)?;
         // copy-out: Mata passes arguments by reference
         for (i, a) in args.iter().enumerate() {
             if let (Sub::E(e), Some(fin)) = (a, finals.get(i)) {
                 if let Some(lv) = Self::lvalue_of(e) {
                     if let Some(v) = fin {
                         let lv = lv.clone();
+                        if let Expr::Var(ref vname) = lv {
+                            if let Some(Some(vb)) = final_views.get(i) {
+                                self.write_var(vname, v.clone(), f);
+                                if f.locals.contains_key(vname) && !f.is_top_level {
+                                    f.views.insert(vname.clone(), vb.clone());
+                                } else {
+                                    self.global_views.insert(vname.clone(), vb.clone());
+                                }
+                                continue;
+                            }
+                        }
                         self.assign_to(&lv, v.clone(), f, h)?;
                     }
                 }
@@ -1679,6 +1706,19 @@ impl Mata {
         this: Option<super::value::ObjRef>,
         h: &mut dyn Host,
     ) -> Result<(Value, Vec<Option<Value>>), String> {
+        let (ret, finals, _) = self.call_user_full_with_views(def, vals, &[], this, h)?;
+        Ok((ret, finals))
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn call_user_full_with_views(
+        &mut self,
+        def: &Rc<FuncDef>,
+        vals: Vec<Value>,
+        arg_views: &[Option<ViewBinding>],
+        this: Option<super::value::ObjRef>,
+        h: &mut dyn Host,
+    ) -> Result<(Value, Vec<Option<Value>>, Vec<Option<ViewBinding>>), String> {
         let required = def.params.iter().filter(|p| !p.optional).count();
         if vals.len() < required || vals.len() > def.params.len() {
             return Err(rc_err(
@@ -1707,6 +1747,9 @@ impl Mata {
                 frame
                     .locals
                     .insert(p.name.clone(), Rc::new(RefCell::new(vals[i].clone())));
+                if let Some(Some(vb)) = arg_views.get(i) {
+                    frame.views.insert(p.name.clone(), vb.clone());
+                }
             } else {
                 let is_field = frame
                     .this
@@ -1727,19 +1770,18 @@ impl Mata {
             Flow::Return(v) => v,
             _ => Value::Void,
         };
-        let finals: Vec<Option<Value>> = def
-            .params
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                if i < n_in {
-                    frame.locals.remove(&p.name).map(|s| s.borrow().clone())
-                } else {
-                    None
-                }
-            })
-            .collect();
-        Ok((ret, finals))
+        let mut finals = Vec::with_capacity(def.params.len());
+        let mut final_views = Vec::with_capacity(def.params.len());
+        for (i, p) in def.params.iter().enumerate() {
+            if i < n_in {
+                finals.push(frame.locals.remove(&p.name).map(|s| s.borrow().clone()));
+                final_views.push(frame.views.remove(&p.name));
+            } else {
+                finals.push(None);
+                final_views.push(None);
+            }
+        }
+        Ok((ret, finals, final_views))
     }
 
     /// Call a function by name with already-evaluated arguments (used for `moptimize`

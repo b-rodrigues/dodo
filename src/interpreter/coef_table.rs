@@ -58,6 +58,114 @@ impl Interpreter {
         }
     }
 
+    /// `[P] mlopts mlopts [rest], <options>`: split maximization options from other options
+    /// and store them in locals.
+    pub(super) fn exec_mlopts(&mut self, rest: &str) -> Result<(), String> {
+        let (lhs, opts) = split_comma(rest.trim());
+        let target_names: Vec<&str> = lhs.split_whitespace().collect();
+        let ml_local = target_names.first().copied().unwrap_or("mlopts");
+        let rest_local = target_names.get(1).copied();
+        let ml_flags = [
+            "difficult", "diff", "log", "nolog", "trace", "gradient", "grad", "showstep",
+            "hessian", "hess", "shownrtolerance", "shownrtol", "nonrtolerance", "nonrtol",
+            "qtolerance", "qtol", "nodots", "dots",
+        ];
+        let ml_parens = [
+            "technique", "tech", "iterate", "iter", "tolerance", "tol", "ltolerance", "ltol",
+            "nrtolerance", "nrtol", "gtolerance", "gtol", "from", "init", "repeat", "search",
+        ];
+        let mut ml_out = Vec::new();
+        let mut rest_out = Vec::new();
+        for tok in split_option_tokens(opts) {
+            let low = tok.to_ascii_lowercase();
+            let is_flag = ml_flags.iter().any(|f| low == *f);
+            let is_paren = parse_paren_option(&tok, &ml_parens).is_some();
+            if is_flag || is_paren {
+                ml_out.push(tok);
+            } else {
+                rest_out.push(tok);
+            }
+        }
+        let ml_str = ml_out.join(" ");
+        let rest_str = rest_out.join(" ");
+        self.s_results.clear();
+        self.s_results
+            .insert("collinear".to_string(), Cell::String(String::new()));
+        self.locals.insert(ml_local.to_string(), ml_str);
+        if let Some(rl) = rest_local {
+            self.locals.insert(rl.to_string(), rest_str);
+        } else if !rest_str.is_empty() {
+            return Err(rc_err(198, format!("option {rest_str} not allowed")));
+        }
+        Ok(())
+    }
+
+    /// `[P] _vce_parse touse [, optlist(...) argoptlist(...) old] : [weight], [vce(...) robust cluster(...)]`
+    pub(super) fn exec_vce_parse(&mut self, rest: &str) -> Result<(), String> {
+        let (before_colon, after_colon) = rest.split_once(':').unwrap_or((rest, ""));
+        let (touse_part, _spec_opts) = split_comma(before_colon.trim());
+        let touse_var = split_word(touse_part.trim()).0.to_string();
+        let (_w_part, vce_opts) = split_comma(after_colon.trim());
+        let mut vce_type = String::new();
+        let mut vce_args = String::new();
+        let mut cluster_var = String::new();
+        let mut robust = false;
+        for tok in split_option_tokens(vce_opts) {
+            let low = tok.to_ascii_lowercase();
+            if matches!(low.as_str(), "r" | "ro" | "rob" | "robu" | "robus" | "robust") {
+                robust = true;
+                vce_type = "robust".to_string();
+            } else if let Some(cl) = parse_paren_option(&tok, &["cluster", "cl", "clu", "clus", "clust", "cluste"]) {
+                cluster_var = cl.trim().to_string();
+                vce_type = "cluster".to_string();
+                vce_args = cluster_var.clone();
+            } else if let Some(inner) = parse_paren_option(&tok, &["vce"]) {
+                let (vt, va) = split_word(inner.trim());
+                let vtl = vt.to_ascii_lowercase();
+                if matches!(vtl.as_str(), "r" | "ro" | "rob" | "robu" | "robus" | "robust") {
+                    robust = true;
+                    vce_type = "robust".to_string();
+                } else if matches!(vtl.as_str(), "cl" | "clu" | "clus" | "clust" | "cluste" | "cluster") {
+                    cluster_var = va.trim().to_string();
+                    vce_type = "cluster".to_string();
+                    vce_args = cluster_var.clone();
+                } else {
+                    vce_type = vtl;
+                    vce_args = va.trim().to_string();
+                }
+            }
+        }
+        if !cluster_var.is_empty() && !touse_var.is_empty() {
+            // Mark out rows where cluster variable is missing
+            if let Some(ds) = self.dataset.as_mut() {
+                if let (Ok(tc), Ok(cc)) = (ds.column_index(&touse_var), ds.column_index(&cluster_var)) {
+                    for row in &mut ds.rows {
+                        if row[cc].is_missing() {
+                            row[tc] = Cell::Number(0.0);
+                        }
+                    }
+                }
+            }
+        }
+        let vceopt = if vce_type.is_empty() {
+            String::new()
+        } else if vce_args.is_empty() {
+            format!("vce({vce_type})")
+        } else {
+            format!("vce({vce_type} {vce_args})")
+        };
+        self.r_results.clear();
+        self.r_results.insert("vce".to_string(), Cell::String(vce_type.clone()));
+        self.r_results.insert("vceopt".to_string(), Cell::String(vceopt));
+        self.r_results.insert("vceargs".to_string(), Cell::String(vce_args));
+        self.r_results.insert("cluster".to_string(), Cell::String(cluster_var));
+        self.r_results.insert(
+            "robust".to_string(),
+            Cell::String(if robust || vce_type == "cluster" { "robust".to_string() } else { String::new() }),
+        );
+        Ok(())
+    }
+
     /// `ereturn post [b V] [, obs(#) dof(#) depname(str) esample(var) properties(str)]`
     pub(super) fn exec_ereturn_post(&mut self, rest: &str) -> Result<(), String> {
         let (main, opts) = split_comma(rest.trim());

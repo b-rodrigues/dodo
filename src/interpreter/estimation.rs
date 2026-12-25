@@ -711,8 +711,10 @@ impl Interpreter {
         let mut opts = ParsedOptions::parse(cmd_name, options);
         let noconstant = opts.flag(&["noconstant", "nocons"]);
         let or_display = opts.flag(&["or"]);
-        opts.accept_value(&["level", "l", "iterate", "iter"]);
-        opts.accept_flag(&["nolog", "asis", "difficult"]);
+        let noheader = opts.flag(&["noheader", "nohead"]);
+        let notable = opts.flag(&["notable", "notab"]);
+        opts.accept_value(&["level", "l", "iterate", "iter", "tolerance", "ltolerance", "nrtolerance"]);
+        opts.accept_flag(&["nolog", "asis", "difficult", "nonrtolerance"]);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
         opts.finish()?;
         let (main_no_w, weight_raw) = split_weight_clause(main)?;
@@ -744,20 +746,24 @@ impl Interpreter {
         self.se_coefs = Some(fitted.se_map());
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
-            let label = if kind == ModelKind::Logit { "Logistic" } else { "Probit" };
-            println!(
-                "{label} regression (N = {}, Log likelihood = {:.6}, Pseudo R2 = {:.4})",
-                fitted.n_obs,
-                fitted.ll.unwrap_or(0.0),
-                fitted.r2_p.unwrap_or(0.0)
-            );
-            print_coef_table(
-                &fitted,
-                &fitted.depvar_name,
-                None,
-                if or_display && kind == ModelKind::Logit { Some("Odds ratio") } else { None },
-                self.level,
-            );
+            if !noheader {
+                let label = if kind == ModelKind::Logit { "Logistic" } else { "Probit" };
+                println!(
+                    "{label} regression (N = {}, Log likelihood = {:.6}, Pseudo R2 = {:.4})",
+                    fitted.n_obs,
+                    fitted.ll.unwrap_or(0.0),
+                    fitted.r2_p.unwrap_or(0.0)
+                );
+            }
+            if !notable {
+                print_coef_table(
+                    &fitted,
+                    &fitted.depvar_name,
+                    None,
+                    if or_display && kind == ModelKind::Logit { Some("Odds ratio") } else { None },
+                    self.level,
+                );
+            }
         }
         self.store_fitted_regression(fitted);
         Ok(())

@@ -384,6 +384,22 @@ impl<'a> crate::mata::Host for MataHost<'a> {
         // matching Stata `[M-5] st_data()`.
         let mut out = Vec::new();
         for tok in trimmed.split_whitespace() {
+            if let Some((op, base)) = tok.split_once('.') {
+                if !op.is_empty() && !base.is_empty() && !base.contains('.') {
+                    let ol = op.to_ascii_lowercase();
+                    let num_part = ol
+                        .strip_suffix("bn")
+                        .or_else(|| ol.strip_suffix('b'))
+                        .or_else(|| ol.strip_suffix('o'))
+                        .unwrap_or(ol.as_str());
+                    if (ol == "c" || ol == "o" || num_part.parse::<f64>().is_ok())
+                        && ds.column_index(base).is_ok()
+                    {
+                        out.push(tok.to_string());
+                        continue;
+                    }
+                }
+            }
             let cols = expand_varlist_columns(ds, tok)?;
             for c in cols {
                 out.push(ds.variables[c].name.clone());
@@ -399,16 +415,68 @@ impl<'a> crate::mata::Host for MataHost<'a> {
     ) -> Result<Mat, String> {
         let ds = self.ds()?;
         let list = self.row_list(rows, select)?;
-        let cols: Vec<usize> = vars.iter().map(|v| ds.column_index(v)).collect::<Result<_, _>>()?;
-        let mut d = Vec::with_capacity(list.len() * cols.len());
+        enum ColSpec {
+            Plain(usize),
+            Indicator(usize, f64),
+            Zero,
+        }
+        let mut specs = Vec::with_capacity(vars.len());
+        for v in vars {
+            if let Ok(c) = ds.column_index(v) {
+                specs.push(ColSpec::Plain(c));
+                continue;
+            }
+            if let Some((op, base)) = v.split_once('.') {
+                let ol = op.to_ascii_lowercase();
+                if ol == "c" {
+                    specs.push(ColSpec::Plain(ds.column_index(base)?));
+                    continue;
+                }
+                if ol == "o" || ol.ends_with('o') || (ol.ends_with('b') && !ol.ends_with("bn")) {
+                    let _ = ds.column_index(base)?;
+                    specs.push(ColSpec::Zero);
+                    continue;
+                }
+                let num_part = ol.strip_suffix("bn").unwrap_or(ol.as_str());
+                if let Ok(level) = num_part.parse::<f64>() {
+                    specs.push(ColSpec::Indicator(ds.column_index(base)?, level));
+                    continue;
+                }
+            }
+            specs.push(ColSpec::Plain(ds.column_index(v)?));
+        }
+        let mut d = Vec::with_capacity(list.len() * specs.len());
         for &i in &list {
-            for &c in &cols {
-                d.push(cell_num(&ds.rows[i][c]).ok_or_else(|| {
-                    crate::errors::rc_err(3254, format!("{}: variable is string; use st_sdata()", ds.variables[c].name))
-                })?);
+            for spec in &specs {
+                match *spec {
+                    ColSpec::Plain(c) => {
+                        d.push(cell_num(&ds.rows[i][c]).ok_or_else(|| {
+                            crate::errors::rc_err(
+                                3254,
+                                format!("{}: variable is string; use st_sdata()", ds.variables[c].name),
+                            )
+                        })?);
+                    }
+                    ColSpec::Indicator(c, level) => {
+                        let v = cell_num(&ds.rows[i][c]).ok_or_else(|| {
+                            crate::errors::rc_err(
+                                3254,
+                                format!("{}: variable is string; use st_sdata()", ds.variables[c].name),
+                            )
+                        })?;
+                        if crate::mata::is_miss(v) {
+                            d.push(f64::NAN);
+                        } else if (v - level).abs() == 0.0 {
+                            d.push(1.0);
+                        } else {
+                            d.push(0.0);
+                        }
+                    }
+                    ColSpec::Zero => d.push(0.0),
+                }
             }
         }
-        Ok(Mat { r: list.len(), c: cols.len(), d })
+        Ok(Mat { r: list.len(), c: specs.len(), d })
     }
     fn st_sdata(
         &self,

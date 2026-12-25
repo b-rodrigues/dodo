@@ -52,6 +52,18 @@ pub(super) fn strip_factor_prefix(part: &str) -> (bool, Option<f64>, &str) {
             return (true, base, &rest[dot + 1..]);
         }
         (false, None, part)
+    } else if let Some((prefix, rest)) = part.split_once('.') {
+        if !prefix.is_empty() && !rest.is_empty() && !rest.contains('.') {
+            let pl = prefix.to_ascii_lowercase();
+            let stripped = pl
+                .trim_end_matches("bn")
+                .trim_end_matches('b')
+                .trim_end_matches('o');
+            if pl == "o" || stripped.parse::<f64>().is_ok() {
+                return (true, None, rest);
+            }
+        }
+        (false, None, part)
     } else {
         (false, None, part)
     }
@@ -62,10 +74,17 @@ pub(super) fn expand_single_factor(
     part: &str,
     est_rows: &[usize],
 ) -> Result<Vec<(String, DesignTerm)>, String> {
-    // Support explicit single-level factor syntax: `2.race`, `0.foreign`, `1.urban`
+    // Support explicit single-level factor syntax: `2.race`, `0b.foreign`, `1bn.urban`, `o.x`
     if let Some((lvl_str, var_str)) = part.split_once('.') {
         if !lvl_str.is_empty() && !var_str.is_empty() && !var_str.contains('.') {
-            if let Ok(level) = lvl_str.parse::<f64>() {
+            let ll = lvl_str.to_ascii_lowercase();
+            if ll == "o" || ll.ends_with('o') || (ll.ends_with('b') && !ll.ends_with("bn")) {
+                // Omitted or base level indicator (`0b.x`, `o.x`): omit from design matrix
+                let _ = dataset.column_index(var_str)?;
+                return Ok(Vec::new());
+            }
+            let num_part = ll.strip_suffix("bn").unwrap_or(ll.as_str());
+            if let Ok(level) = num_part.parse::<f64>() {
                 let col = dataset.column_index(var_str)?;
                 let canon = dataset.variables[col].name.clone();
                 let label = if level.fract() == 0.0 {

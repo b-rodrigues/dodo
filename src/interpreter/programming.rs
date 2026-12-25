@@ -1654,7 +1654,8 @@ impl Interpreter {
             return Err(format!("matrix definition requires '=': {assign}"));
         };
         let lhs = assign[..eq_pos].trim();
-        let rhs = assign[eq_pos + 1..].trim();
+        let rhs_raw = assign[eq_pos + 1..].trim();
+        let rhs = rhs_raw.strip_prefix('=').map(str::trim).unwrap_or(rhs_raw);
 
         // Check for element assignment: M[r, c] = scalar_expr
         if let Some(open) = lhs.find('[') {
@@ -1849,6 +1850,36 @@ impl Interpreter {
                     "syminv" | "invsym" | "inv" => {
                         let m = self.eval_matrix_expr(args_str)?;
                         return m.syminv();
+                    }
+                    "corr" => {
+                        let m = self.eval_matrix_expr(args_str)?;
+                        if m.rows != m.cols {
+                            return Err("corr() requires a square matrix".to_string());
+                        }
+                        let n = m.rows;
+                        let mut data = vec![f64::NAN; n * n];
+                        let sds: Vec<f64> = (0..n)
+                            .map(|i| {
+                                let d = m.get(i, i);
+                                if d > 0.0 { d.sqrt() } else { f64::NAN }
+                            })
+                            .collect();
+                        for r in 0..n {
+                            for c in 0..n {
+                                let denom = sds[r] * sds[c];
+                                data[r * n + c] = if denom > 0.0 && denom.is_finite() {
+                                    m.get(r, c) / denom
+                                } else {
+                                    f64::NAN
+                                };
+                            }
+                        }
+                        let mut out = StataMatrix::new(n, n, data);
+                        out.row_names = m.row_names;
+                        out.row_eqs = m.row_eqs;
+                        out.col_names = m.col_names;
+                        out.col_eqs = m.col_eqs;
+                        return Ok(out);
                     }
                     _ => {}
                 }
@@ -3057,6 +3088,20 @@ impl Interpreter {
             None
         };
         self.program_tempvars.push(Vec::new());
+        if prog.sortpreserve {
+            if let Some(n) = self.dataset.as_ref().map(|ds| ds.row_count()) {
+                self.temp_counter += 1;
+                let si_name = format!("__{:06}", self.temp_counter);
+                let vals: Vec<Cell> = (1..=n).map(|i| Cell::Number(i as f64)).collect();
+                if let Some(ds) = self.dataset.as_mut() {
+                    let _ = ds.add_variable(si_name.clone(), VariableType::Long, vals);
+                }
+                if let Some(frame_vars) = self.program_tempvars.last_mut() {
+                    frame_vars.push(si_name.clone());
+                }
+                self.locals.insert("_sortindex".to_string(), si_name);
+            }
+        }
         self.active_ado_ns.push(prog.ado_namespace.clone());
         self.options.quiet = quiet || self.options.quiet;
         if prog.rclass {
@@ -3187,10 +3232,26 @@ impl Interpreter {
                 Err(_) => {}
             }
         }
-        match evaluate(trimmed, &env) {
-            Ok(cell) => return Ok(format_cell_for_display(&cell)),
-            Err(msg) if msg.contains("is not supported") => return Err(msg),
-            Err(_) => {}
+        let first_low = first_tok.to_ascii_lowercase();
+        let starts_with_directive = first_low == "as"
+            || first_low == "in"
+            || first_low == "_n"
+            || first_low == "_newline"
+            || first_low == "_c"
+            || first_low == "_continue"
+            || first_low.starts_with("_skip(")
+            || first_low.starts_with("_s(")
+            || first_low.starts_with("_col(")
+            || first_low.starts_with("_n(")
+            || first_low.starts_with("_newline(")
+            || first_low.starts_with("_dup(")
+            || first_low.starts_with("_d(");
+        if !starts_with_directive {
+            match evaluate(trimmed, &env) {
+                Ok(cell) => return Ok(format_cell_for_display(&cell)),
+                Err(msg) if msg.contains("is not supported") => return Err(msg),
+                Err(_) => {}
+            }
         }
 
         // Handle mixed string literals and expressions such as `display "result=" %9.3f 3 * 4`,
@@ -3211,7 +3272,7 @@ impl Interpreter {
                 }
                 let (tok, after) = split_word(st);
                 let low = tok.to_ascii_lowercase();
-                if low == "as" {
+                if low == "as" || low == "in" {
                     let (_, after_style) = split_word(after.trim_start());
                     s = after_style;
                     continue;
@@ -3238,6 +3299,7 @@ impl Interpreter {
                 }
                 if let Some(inner) = low
                     .strip_prefix("_skip(")
+                    .or_else(|| low.strip_prefix("_s("))
                     .and_then(|r| r.strip_suffix(')'))
                 {
                     if let Ok(n) = inner.trim().parse::<usize>() {
@@ -3261,13 +3323,27 @@ impl Interpreter {
                     break;
                 }
                 let toks: Vec<&str> = st.split_whitespace().collect();
-                if toks.len() >= 2 && toks[toks.len() - 2].eq_ignore_ascii_case("as") {
+                if toks.len() >= 2
+                    && (toks[toks.len() - 2].eq_ignore_ascii_case("as")
+                        || toks[toks.len() - 2].eq_ignore_ascii_case("in"))
+                {
+                    let kw = toks[toks.len() - 2].to_ascii_lowercase();
                     let style = toks[toks.len() - 1].to_ascii_lowercase();
-                    if matches!(
-                        style.as_str(),
-                        "txt" | "text" | "res" | "result" | "err" | "error" | "inp" | "input"
-                            | "smcl" | "asis"
-                    ) {
+                    let ok_as = kw == "as"
+                        && matches!(
+                            style.as_str(),
+                            "txt" | "text" | "res" | "result" | "err" | "error" | "inp" | "input"
+                                | "smcl" | "asis"
+                        );
+                    let ok_in = kw == "in"
+                        && matches!(
+                            style.as_str(),
+                            "g" | "gr" | "gre" | "gree" | "green" | "y" | "ye" | "yel" | "yell"
+                                | "yello" | "yellow" | "w" | "wh" | "whi" | "whit" | "white"
+                                | "r" | "re" | "red" | "b" | "bl" | "blu" | "blue" | "smcl"
+                                | "asis"
+                        );
+                    if ok_as || ok_in {
                         let cut1 = st.rfind(toks[toks.len() - 1]).unwrap_or(st.len());
                         let before1 = st[..cut1].trim_end();
                         let cut2 = before1.rfind(toks[toks.len() - 2]).unwrap_or(before1.len());
@@ -3959,8 +4035,57 @@ impl Interpreter {
         let mut expanded = Vec::new();
         let mut fvops = false;
         let mut tsops = false;
+        let mask = self.selected_mask(ds, &_qualifiers)?;
         for tok in var_part.split_whitespace() {
             let low = tok.to_ascii_lowercase();
+            let simple_i = tok
+                .strip_prefix("i.")
+                .or_else(|| tok.strip_prefix("I."))
+                .map(|v| (None::<f64>, v))
+                .or_else(|| {
+                    tok.strip_prefix("ib")
+                        .or_else(|| tok.strip_prefix("IB"))
+                        .or_else(|| tok.strip_prefix("Ib"))
+                        .or_else(|| tok.strip_prefix("iB"))
+                        .and_then(|r| {
+                            let (b, v) = r.split_once('.')?;
+                            Some((b.parse::<f64>().ok(), v))
+                        })
+                });
+            if let Some((base_opt, vname)) = simple_i {
+                if !vname.contains('#') && !vname.contains('.') {
+                    if let Ok(col) = ds.column_index(vname) {
+                        fvops = true;
+                        let canon = ds.variables[col].name.clone();
+                        let mut level_bits = std::collections::BTreeSet::new();
+                        let mut levels = Vec::new();
+                        for (r, &keep) in mask.iter().enumerate() {
+                            if !keep {
+                                continue;
+                            }
+                            if let Some(val) = ds.rows[r][col].as_number() {
+                                let norm = if val == 0.0 { 0.0 } else { val };
+                                if level_bits.insert(norm.to_bits()) {
+                                    levels.push(norm);
+                                }
+                            }
+                        }
+                        levels.sort_by(|a, b| a.total_cmp(b));
+                        let omit = base_opt.or_else(|| levels.first().copied());
+                        for lv in levels {
+                            if omit.is_some_and(|b| (lv - b).abs() == 0.0) {
+                                continue;
+                            }
+                            if lv.fract() == 0.0 {
+                                expanded.push(format!("{lv:.0}.{canon}"));
+                            } else {
+                                expanded.push(format!("{lv}.{canon}"));
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
             if tok.contains('#') || low.starts_with("i.") || low.starts_with("c.")
                 || low.starts_with("ib") || low.starts_with("o.")
             {
@@ -4755,7 +4880,17 @@ impl Interpreter {
         let check_cols = if varlist.is_empty() {
             Vec::new()
         } else {
-            expand_varlist_columns(ds, &varlist.join(" "))?
+            // Strip factor-variable / time-series prefixes (`i.x`, `c.x`, `1.x`, `i.a#c.b`)
+            let mut plain_tokens = Vec::new();
+            for tok in varlist {
+                for part in tok.split('#').filter(|s| !s.is_empty()) {
+                    let base = part.rsplit('.').next().unwrap_or(part);
+                    if !base.is_empty() {
+                        plain_tokens.push(base.to_string());
+                    }
+                }
+            }
+            expand_varlist_columns(ds, &plain_tokens.join(" "))?
         };
         for row in &mut ds.rows {
             if row[mcol].as_number().unwrap_or(0.0) == 0.0 {

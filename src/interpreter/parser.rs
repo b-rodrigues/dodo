@@ -129,7 +129,12 @@ pub(super) fn parse_statements(
             while *index < lines.len() {
                 let current = lines[*index].trim();
                 *index += 1;
-                if current.eq_ignore_ascii_case("end") {
+                let mut words = current.split_whitespace();
+                let is_end_mata = words.next().is_some_and(|w| w.eq_ignore_ascii_case("end"))
+                    && words
+                        .next()
+                        .is_none_or(|w| w.eq_ignore_ascii_case("mata"));
+                if is_end_mata {
                     break;
                 }
                 if !current.is_empty() {
@@ -189,7 +194,12 @@ pub(super) fn parse_statements(
             while *index < lines.len() {
                 let current = lines[*index].trim();
                 *index += 1;
-                if current.eq_ignore_ascii_case("end") {
+                let mut words = current.split_whitespace();
+                let is_end_mata = words.next().is_some_and(|w| w.eq_ignore_ascii_case("end"))
+                    && words
+                        .next()
+                        .is_none_or(|w| w.eq_ignore_ascii_case("mata"));
+                if is_end_mata {
                     break;
                 }
                 if !current.is_empty() {
@@ -207,7 +217,11 @@ pub(super) fn parse_statements(
             while *index < lines.len() {
                 let current = lines[*index].trim();
                 *index += 1;
-                if current.eq_ignore_ascii_case("end") {
+                if current.eq_ignore_ascii_case("end")
+                    || current
+                        .get(..4)
+                        .is_some_and(|h| h.eq_ignore_ascii_case("end ") || h.eq_ignore_ascii_case("end\t"))
+                {
                     found_end = true;
                     break;
                 }
@@ -2799,9 +2813,12 @@ pub(super) fn split_single_line_if(line: &str) -> Option<(String, String)> {
             }
             if saw_operand {
                 let cond = rest[..i].trim().to_string();
-                let cmd = rest[i..].trim().to_string();
+                let mut cmd = rest[i..].trim();
+                if cmd.starts_with('{') && cmd.ends_with('}') && cmd.len() >= 2 {
+                    cmd = cmd[1..cmd.len() - 1].trim();
+                }
                 if !cond.is_empty() && !cmd.is_empty() {
-                    return Some((cond, cmd));
+                    return Some((cond, cmd.to_string()));
                 }
             }
             return None;
@@ -2858,13 +2875,16 @@ pub(super) fn split_single_line_if(line: &str) -> Option<(String, String)> {
             expect_operand = false;
             continue;
         }
-        // Identifier, number, global macro, or function call
+        // Identifier, number, global macro (`$x` or `${x}`), or function call
         let start = i;
-        while i < len
-            && (bytes[i].is_ascii_alphanumeric()
-                || matches!(bytes[i], b'_' | b'.' | b'$' | b'{' | b'}'))
-        {
-            i += 1;
+        while i < len {
+            if bytes[i] == b'$' && i + 1 < len && bytes[i + 1] == b'{' {
+                i = skip_balanced_delims(bytes, i + 1, b'{', b'}')?;
+            } else if bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'.' | b'$') {
+                i += 1;
+            } else {
+                break;
+            }
         }
         if i == start {
             return None;
@@ -2970,9 +2990,10 @@ pub(super) fn parse_program_define_header(
     let rclass = opts.iter().any(|opt| opt.eq_ignore_ascii_case("rclass"));
     let eclass = opts.iter().any(|opt| opt.eq_ignore_ascii_case("eclass"));
     let sclass = opts.iter().any(|opt| opt.eq_ignore_ascii_case("sclass"));
-    let sortpreserve = opts
-        .iter()
-        .any(|opt| opt.eq_ignore_ascii_case("sortpreserve"));
+    let sortpreserve = opts.iter().any(|opt| {
+        let low = opt.to_ascii_lowercase();
+        low.len() >= 4 && "sortpreserve".starts_with(&low)
+    });
     Ok((name.to_string(), rclass, eclass, sclass, sortpreserve))
 }
 
@@ -4009,7 +4030,7 @@ pub(super) fn compute_collapse_stat(
                         ))
                     }
                 }
-                "sd" | "semean" => {
+                "sd" | "semean" | "cv" | "v" | "variance" => {
                     let eff_n = match weights {
                         None | Some((_, WeightKind::AWeight)) => n as f64,
                         Some((_, WeightKind::FWeight | WeightKind::IWeight | WeightKind::PWeight)) => wsum,
@@ -4042,6 +4063,14 @@ pub(super) fn compute_collapse_stat(
                         let sd = var.max(0.0).sqrt();
                         if stat == "semean" {
                             Ok(Cell::Number(sd / eff_n.sqrt()))
+                        } else if stat == "v" || stat == "variance" {
+                            Ok(Cell::Number(var.max(0.0)))
+                        } else if stat == "cv" {
+                            if mean.abs() > 0.0 {
+                                Ok(Cell::Number(sd / mean))
+                            } else {
+                                Ok(Cell::Missing)
+                            }
                         } else {
                             Ok(Cell::Number(sd))
                         }

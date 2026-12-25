@@ -1107,7 +1107,56 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "clear" => {
-                self.dataset = None;
+                match rest.trim().to_ascii_lowercase().as_str() {
+                    "" => {
+                        self.dataset = None;
+                    }
+                    "mata" => {
+                        if let Some(m) = self.mata.as_mut() {
+                            m.clear();
+                        }
+                    }
+                    "results" => {
+                        self.r_results.clear();
+                        self.r_matrices.clear();
+                        self.e_results.clear();
+                        self.e_matrices.clear();
+                        self.s_results.clear();
+                        self.last_regression = None;
+                    }
+                    "matrix" => {
+                        self.matrices.clear();
+                    }
+                    "programs" => {
+                        self.programs.clear();
+                        self.mixed_case_programs.clear();
+                        self.ado_loaded_programs.clear();
+                        self.ado_subroutines.clear();
+                    }
+                    "all" | "*" => {
+                        self.dataset = None;
+                        self.r_results.clear();
+                        self.r_matrices.clear();
+                        self.e_results.clear();
+                        self.e_matrices.clear();
+                        self.s_results.clear();
+                        self.scalars.clear();
+                        self.matrices.clear();
+                        self.last_regression = None;
+                        self.panel_var = None;
+                        self.time_var = None;
+                        self.programs.clear();
+                        self.mixed_case_programs.clear();
+                        self.ado_loaded_programs.clear();
+                        self.ado_subroutines.clear();
+                        if let Some(m) = self.mata.as_mut() {
+                            m.clear();
+                        }
+                    }
+                    other => {
+                        return Err(rc_err(198, format!("clear {other} not allowed")));
+                    }
+                }
                 Ok(Flow::Normal)
             }
             "cls" => Ok(Flow::Normal),
@@ -1632,7 +1681,7 @@ impl Interpreter {
                 self.exec_pwcorr(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "regress" | "reg" | "regr" | "regre" | "regres" => {
+            "regress" | "reg" | "regr" | "regre" | "regres" | "_regress" => {
                 self.exec_regress(rest, quiet)?;
                 Ok(Flow::Normal)
             }
@@ -1757,6 +1806,23 @@ impl Interpreter {
             }
             "char" => {
                 self.exec_char(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mlopts" => {
+                self.exec_mlopts(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_vce_parse" => {
+                self.exec_vce_parse(rest)?;
+                Ok(Flow::Normal)
+            }
+            "cumul" => {
+                self.exec_cumul(rest)?;
+                Ok(Flow::Normal)
+            }
+            "parse" => {
+                let normalized = rest.replace("parse (", "parse(");
+                self.exec_tokenize(&normalized)?;
                 Ok(Flow::Normal)
             }
             "_get_diopts" => {
@@ -2126,6 +2192,14 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
+            "_ms_build_info" => {
+                // `[P] _ms_build_info matrix [weight] [if] [in]`: attaches metadata to a matrix stripe.
+                Ok(Flow::Normal)
+            }
+            "tabdisp" => {
+                self.exec_tabdisp(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "_ms_omit_info" => {
                 let (main, _opts) = split_comma(rest.trim());
                 let mname = main.trim();
@@ -2189,11 +2263,11 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "logit" => {
+            "logit" | "logit_10" => {
                 self.exec_binary_mle(rest, quiet, ModelKind::Logit)?;
                 Ok(Flow::Normal)
             }
-            "probit" => {
+            "probit" | "probit_10" => {
                 self.exec_binary_mle(rest, quiet, ModelKind::Probit)?;
                 Ok(Flow::Normal)
             }
@@ -2201,7 +2275,7 @@ impl Interpreter {
                 self.exec_binary_mle(rest, quiet, ModelKind::Cloglog)?;
                 Ok(Flow::Normal)
             }
-            "poisson" | "pois" => {
+            "poisson" | "pois" | "poisson_10" => {
                 self.exec_poisson(rest, quiet)?;
                 Ok(Flow::Normal)
             }

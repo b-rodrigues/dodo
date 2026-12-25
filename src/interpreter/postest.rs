@@ -1298,6 +1298,34 @@ impl Interpreter {
                 r_mat.push(row);
                 q_vec.push(q);
             }
+        } else if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            // Equation-level joint Wald test: `test [#1]` or `test [eqname]`
+            let inner = trimmed[1..trimmed.len() - 1].trim();
+            let target_eq: Option<String> = if let Some(num_str) = inner.strip_prefix('#') {
+                let eq_idx = num_str.trim().parse::<usize>().unwrap_or(1);
+                let mut seen: Vec<String> = Vec::new();
+                for nm in &param_names {
+                    let eq = nm.split_once(':').map(|(e, _)| e.to_string()).unwrap_or_default();
+                    if !seen.contains(&eq) {
+                        seen.push(eq);
+                    }
+                }
+                seen.get(eq_idx.saturating_sub(1)).cloned()
+            } else {
+                Some(inner.to_string())
+            };
+            for (idx, nm) in param_names.iter().enumerate() {
+                let (eq, bare) = nm.split_once(':').unwrap_or(("", nm.as_str()));
+                if bare == "_cons" {
+                    continue;
+                }
+                if target_eq.as_deref().is_none_or(|te| te.is_empty() || te == eq) {
+                    let mut row = vec![0.0; p];
+                    row[idx] = 1.0;
+                    r_mat.push(row);
+                    q_vec.push(0.0);
+                }
+            }
         } else if trimmed.contains('=') {
             let (row, q) = parse_test_equation(trimmed, &param_names)?;
             r_mat.push(row);
@@ -1669,7 +1697,11 @@ impl Interpreter {
                 mode = Some("pr");
             } else if opt.eq_ignore_ascii_case("residuals")
                 || opt.eq_ignore_ascii_case("residual")
+                || opt.eq_ignore_ascii_case("residua")
+                || opt.eq_ignore_ascii_case("residu")
                 || opt.eq_ignore_ascii_case("resid")
+                || opt.eq_ignore_ascii_case("resi")
+                || opt.eq_ignore_ascii_case("res")
                 || opt.eq_ignore_ascii_case("r")
             {
                 mode = Some("residuals");
@@ -1683,6 +1715,8 @@ impl Interpreter {
                 mode = Some("xbu");
             } else if opt.eq_ignore_ascii_case("stdp") {
                 mode = Some("stdp");
+            } else if opt.eq_ignore_ascii_case("score") || opt.eq_ignore_ascii_case("scores") {
+                mode = Some("score");
             } else {
                 return Err(format!("predict option is not implemented: {opt}"));
             }
@@ -1854,6 +1888,26 @@ impl Interpreter {
                     let pred = match effective_mode {
                         "residuals" => fitted.predict_residual(dataset, row_idx),
                         "stdp" => fitted.predict_stdp(dataset, row_idx),
+                        "score" => {
+                            let y_raw = dataset.rows[row_idx][fitted.depvar_col].as_number();
+                            let xb = fitted.predict_xb(dataset, row_idx);
+                            match (fitted.kind, y_raw, xb) {
+                                (ModelKind::Logit, Some(yv), Some(eta)) => {
+                                    let y_bin = if yv != 0.0 { 1.0 } else { 0.0 };
+                                    let p = 1.0 / (1.0 + (-eta).exp());
+                                    Some(y_bin - p)
+                                }
+                                (ModelKind::Probit, Some(yv), Some(eta)) => {
+                                    let y_bin = if yv != 0.0 { 1.0 } else { 0.0 };
+                                    let p = crate::regression::normal_cdf(eta).clamp(1e-15, 1.0 - 1e-15);
+                                    let pdf = (-0.5 * eta * eta).exp() / (2.0 * std::f64::consts::PI).sqrt();
+                                    Some((y_bin - p) * pdf / (p * (1.0 - p)))
+                                }
+                                (ModelKind::Poisson, Some(yv), Some(eta)) => Some(yv - eta.exp()),
+                                (_, Some(yv), Some(eta)) => Some(yv - eta),
+                                _ => None,
+                            }
+                        }
                         "pr" => {
                             if let Some(oc) = outcome_opt {
                                 match fitted.kind {
