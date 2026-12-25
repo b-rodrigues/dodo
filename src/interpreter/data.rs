@@ -1633,6 +1633,7 @@ impl Interpreter {
                 || opt.eq_ignore_ascii_case("sorted")
                 || opt.eq_ignore_ascii_case("sort")
                 || opt.eq_ignore_ascii_case("unique")
+                || opt.eq_ignore_ascii_case("force")
             {
                 // accepted compatibility options
             } else if opt.eq_ignore_ascii_case("update") {
@@ -4066,12 +4067,15 @@ impl Interpreter {
     pub(super) fn exec_levelsof(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut local_name: Option<String> = None;
+        let mut matrow_name: Option<String> = None;
         let mut include_missing = false;
         let mut separate = " ".to_string();
         let mut clean = false;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["local", "loc", "l"]) {
                 local_name = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["matrow", "matr"]) {
+                matrow_name = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["separate", "sep", "s"]) {
                 separate = strip_quotes(&inner).to_string();
             } else if opt.eq_ignore_ascii_case("missing") || opt.eq_ignore_ascii_case("m") {
@@ -4087,13 +4091,16 @@ impl Interpreter {
         if var_name.is_empty() {
             return Err("levelsof requires a variable name".to_string());
         }
-        let (levels_str, n_levels, n_obs) = {
+        let (levels_str, n_levels, n_obs, numeric_vals) = {
             let dataset = self
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let col = dataset.column_index(var_name)?;
             let is_str = is_string_type(dataset.variables[col].storage_type);
+            if matrow_name.is_some() && is_str {
+                return Err(rc_err(109, "levelsof: matrow() not allowed with string variable"));
+            }
             let mask = self.selected_mask(dataset, &qualifiers)?;
             let mut distinct: Vec<Cell> = Vec::new();
             let mut n_obs = 0usize;
@@ -4126,9 +4133,25 @@ impl Interpreter {
                     }
                 })
                 .collect();
+            let numeric_vals: Vec<f64> = if !is_str {
+                distinct
+                    .iter()
+                    .map(|c| c.as_number().unwrap_or(f64::NAN))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let n_levels = formatted.len();
-            (formatted.join(&separate), n_levels, n_obs)
+            (formatted.join(&separate), n_levels, n_obs, numeric_vals)
         };
+        if let Some(mname) = matrow_name {
+            if !numeric_vals.is_empty() {
+                let n = numeric_vals.len();
+                let mut m = StataMatrix::new(n, 1, numeric_vals);
+                m.col_names = vec![var_name.to_string()];
+                self.matrices.insert(mname, m);
+            }
+        }
         self.r_results.clear();
         self.r_results
             .insert("levels".to_string(), Cell::String(levels_str.clone()));
@@ -4207,8 +4230,13 @@ impl Interpreter {
             if let Some(ref tv) = time_name {
                 self.r_results
                     .insert("timevar".to_string(), Cell::String(tv.clone()));
+                self.r_results
+                    .insert("tdelta".to_string(), Cell::Number(1.0));
                 if let Some(ds) = &self.dataset {
                     if let Ok(tcol) = ds.column_index(tv) {
+                        let unit1 = stata_time_unit_from_fmt(&ds.variables[tcol].format);
+                        self.r_results
+                            .insert("unit1".to_string(), Cell::String(unit1.to_string()));
                         let mut tmin = f64::INFINITY;
                         let mut tmax = f64::NEG_INFINITY;
                         for row in &ds.rows {
@@ -4238,7 +4266,17 @@ impl Interpreter {
             }
             return Ok(());
         }
-        let (panel_name, time_name, tmin, tmax) = {
+        let mut tdelta_val = 1.0f64;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["delta"]) {
+                if let Ok(d) = inner.trim().parse::<f64>() {
+                    if d > 0.0 && d.is_finite() {
+                        tdelta_val = d;
+                    }
+                }
+            }
+        }
+        let (panel_name, time_name, time_unit1, tmin, tmax) = {
             let dataset = self
                 .dataset
                 .as_mut()
@@ -4265,7 +4303,9 @@ impl Interpreter {
             dataset.sort_rows(&keys);
             let mut tmin = f64::INFINITY;
             let mut tmax = f64::NEG_INFINITY;
+            let mut unit1 = ".";
             if let Some(tc) = tcol {
+                unit1 = stata_time_unit_from_fmt(&dataset.variables[tc].format);
                 for row in &dataset.rows {
                     if let Some(v) = row[tc].as_number() {
                         if v < tmin {
@@ -4280,6 +4320,7 @@ impl Interpreter {
             (
                 pcol.map(|c| dataset.variables[c].name.clone()),
                 tcol.map(|c| dataset.variables[c].name.clone()),
+                unit1.to_string(),
                 tmin,
                 tmax,
             )
@@ -4287,6 +4328,37 @@ impl Interpreter {
         self.r_results.clear();
         self.panel_var = panel_name.clone();
         self.time_var = time_name.clone();
+        // Keep dataset `_dta[_TSpanel]`/`_dta[_TStvar]`/`_dta[iis]`/`_dta[tis]` synchronized with tsset/xtset
+        if let Some(ds) = self.dataset.as_mut() {
+            ds.characteristics.retain(|c| {
+                !(matches!(
+                    c.target(),
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                ) && matches!(c.name(), "iis" | "tis" | "_TSpanel" | "_TStvar"))
+            });
+            if let Some(ref pv) = panel_name {
+                for cname in ["iis", "_TSpanel"] {
+                    if let Ok(ch) = crate::dataset::make_characteristic(
+                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
+                        cname,
+                        pv,
+                    ) {
+                        ds.characteristics.push(ch);
+                    }
+                }
+            }
+            if let Some(ref tv) = time_name {
+                for cname in ["tis", "_TStvar"] {
+                    if let Ok(ch) = crate::dataset::make_characteristic(
+                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
+                        cname,
+                        tv,
+                    ) {
+                        ds.characteristics.push(ch);
+                    }
+                }
+            }
+        }
         if let Some(ref pv) = panel_name {
             self.r_results
                 .insert("panelvar".to_string(), Cell::String(pv.clone()));
@@ -4294,6 +4366,10 @@ impl Interpreter {
         if let Some(ref tv) = time_name {
             self.r_results
                 .insert("timevar".to_string(), Cell::String(tv.clone()));
+            self.r_results
+                .insert("tdelta".to_string(), Cell::Number(tdelta_val));
+            self.r_results
+                .insert("unit1".to_string(), Cell::String(time_unit1));
         }
         if tmin.is_finite() {
             self.r_results
@@ -4309,6 +4385,344 @@ impl Interpreter {
             } else if let Some(tv) = &time_name {
                 println!("Time variable: {tv}");
             }
+        }
+        Ok(())
+    }
+
+    /// `[TS] tsappend`: append future time-series observations (per panel if panelvar set).
+    pub(super) fn exec_tsappend(&mut self, rest: &str) -> Result<(), String> {
+        let (_main, options) = split_comma(rest);
+        let mut add_n: Option<usize> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["add"]) {
+                let n: i64 = inner
+                    .trim()
+                    .parse()
+                    .map_err(|_| rc_err(198, format!("invalid tsappend add({inner})")))?;
+                if n < 0 {
+                    return Err(rc_err(198, "tsappend add() must be nonnegative"));
+                }
+                add_n = Some(n as usize);
+            }
+        }
+        let add = add_n.ok_or_else(|| rc_err(198, "tsappend requires add(#)"))?;
+        if add == 0 {
+            return Ok(());
+        }
+        let time_var = self
+            .time_var
+            .clone()
+            .ok_or_else(|| rc_err(459, "time variable not set"))?;
+        let panel_var = self.panel_var.clone();
+        let ds = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| rc_err(3, "no data in memory"))?;
+        let tcol = ds.column_index(&time_var)?;
+        let pcol = match panel_var {
+            Some(ref pv) => Some(ds.column_index(pv)?),
+            None => None,
+        };
+        let blank_row: Vec<Cell> = ds
+            .variables
+            .iter()
+            .map(|v| default_missing_cell(v.storage_type))
+            .collect();
+        if let Some(pc) = pcol {
+            // Collect distinct panels and their max time value
+            let mut panels: Vec<(Cell, f64)> = Vec::new();
+            for row in &ds.rows {
+                let pval = &row[pc];
+                let tval = row[tcol].as_number().unwrap_or(f64::NEG_INFINITY);
+                if let Some(entry) = panels
+                    .iter_mut()
+                    .find(|(p, _)| compare_cells(p, pval) == std::cmp::Ordering::Equal)
+                {
+                    if tval > entry.1 {
+                        entry.1 = tval;
+                    }
+                } else {
+                    panels.push((pval.clone(), tval));
+                }
+            }
+            for (pval, tmax) in panels {
+                if !tmax.is_finite() {
+                    continue;
+                }
+                for step in 1..=add {
+                    let mut nr = blank_row.clone();
+                    nr[pc] = pval.clone();
+                    nr[tcol] = Cell::Number(tmax + step as f64);
+                    ds.rows.push(nr);
+                }
+            }
+            ds.sort_rows(&[(pc, true), (tcol, true)]);
+        } else {
+            let tmax = ds
+                .rows
+                .iter()
+                .filter_map(|r| r[tcol].as_number())
+                .fold(f64::NEG_INFINITY, f64::max);
+            if !tmax.is_finite() {
+                return Err(rc_err(2000, "no observations"));
+            }
+            for step in 1..=add {
+                let mut nr = blank_row.clone();
+                nr[tcol] = Cell::Number(tmax + step as f64);
+                ds.rows.push(nr);
+            }
+            ds.sort_rows(&[(tcol, true)]);
+        }
+        Ok(())
+    }
+
+    /// `[TS] tsreport`: report gaps in the declared time-series or panel time variable.
+    pub(super) fn exec_tsreport(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let (_, qualifiers) = split_qualifiers(main)?;
+        let time_var = self
+            .time_var
+            .clone()
+            .ok_or_else(|| rc_err(111, "time variable not set; use tsset or xtset"))?;
+        let panel_var = self.panel_var.clone();
+        let delta = match self.r_results.get("tdelta") {
+            Some(Cell::Number(d)) if *d > 0.0 && d.is_finite() => *d,
+            _ => 1.0,
+        };
+        let (n_obs, n_gaps, n_panels, tmin, tmax) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let tcol = ds.column_index(&time_var)?;
+            let pcol = match panel_var.as_deref() {
+                Some(p) => Some(ds.column_index(p)?),
+                None => None,
+            };
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut by_panel: std::collections::BTreeMap<String, Vec<f64>> =
+                std::collections::BTreeMap::new();
+            let mut n_obs = 0usize;
+            let mut tmin = f64::INFINITY;
+            let mut tmax = f64::NEG_INFINITY;
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let Some(tv) = ds.rows[r][tcol].as_number() else {
+                    continue;
+                };
+                n_obs += 1;
+                if tv < tmin {
+                    tmin = tv;
+                }
+                if tv > tmax {
+                    tmax = tv;
+                }
+                let pkey = match pcol {
+                    Some(pc) => format_cell_for_display(&ds.rows[r][pc]),
+                    None => String::new(),
+                };
+                by_panel.entry(pkey).or_default().push(tv);
+            }
+            let mut n_gaps = 0usize;
+            for times in by_panel.values_mut() {
+                times.sort_by(|a, b| a.total_cmp(b));
+                for w in times.windows(2) {
+                    let diff = w[1] - w[0];
+                    if diff > delta + 1e-9 {
+                        n_gaps += 1;
+                    }
+                }
+            }
+            (n_obs, n_gaps, by_panel.len(), tmin, tmax)
+        };
+        self.r_results.clear();
+        self.r_results
+            .insert("N_obs".to_string(), Cell::Number(n_obs as f64));
+        self.r_results
+            .insert("N_gaps".to_string(), Cell::Number(n_gaps as f64));
+        if panel_var.is_some() {
+            self.r_results
+                .insert("N_panels".to_string(), Cell::Number(n_panels as f64));
+        }
+        if tmin.is_finite() {
+            self.r_results
+                .insert("start".to_string(), Cell::Number(tmin));
+            self.r_results
+                .insert("end".to_string(), Cell::Number(tmax));
+        }
+        if !quiet {
+            println!("Number of gaps in sample:  {n_gaps}");
+        }
+        Ok(())
+    }
+
+    /// `[D] split`: split string variable into parts on delimiter(s) or whitespace.
+    pub(super) fn exec_split(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (var_part, qualifiers) = split_qualifiers(main.trim())?;
+        let vname = var_part.trim();
+        if vname.is_empty() {
+            return Err(rc_err(198, "split requires a string variable"));
+        }
+        let mut parse_delims: Option<Vec<String>> = None;
+        let mut gen_stub: Option<String> = None;
+        let mut limit: Option<usize> = None;
+        let mut do_destring = false;
+        let mut ds_force = false;
+        let mut ds_float = false;
+        let mut ds_percent = false;
+        let mut ds_ignore = String::new();
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if let Some(inner) = parse_paren_option(&opt, &["parse", "p"]) {
+                let toks = split_quoted_tokens(&inner);
+                if toks.is_empty() {
+                    parse_delims = Some(vec![strip_quotes(&inner).to_string()]);
+                } else {
+                    parse_delims = Some(toks);
+                }
+            } else if let Some(inner) =
+                parse_paren_option(&opt, &["generate", "generat", "genera", "gener", "gene", "gen", "g"])
+            {
+                gen_stub = Some(strip_quotes(inner.trim()).to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["limit", "l"]) {
+                limit = Some(
+                    inner
+                        .trim()
+                        .parse::<usize>()
+                        .map_err(|_| rc_err(198, format!("invalid split limit({inner})")))?,
+                );
+            } else if low == "destring" {
+                do_destring = true;
+            } else if low == "force" {
+                ds_force = true;
+            } else if low == "float" {
+                ds_float = true;
+            } else if low == "percent" {
+                ds_percent = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["ignore"]) {
+                ds_ignore = strip_quotes(&inner).to_string();
+            } else if low == "notrim" || low == "noparse" {
+                // accepted
+            } else {
+                return Err(rc_err(198, format!("split option is not implemented: {opt}")));
+            }
+        }
+
+        let (src_name, mask, parts_per_row, max_parts) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let col = ds.column_index(vname)?;
+            if !is_string_type(ds.variables[col].storage_type) {
+                return Err(rc_err(109, format!("{vname} not string")));
+            }
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut parts_per_row: Vec<Vec<String>> = Vec::with_capacity(ds.row_count());
+            let mut max_parts = 0usize;
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    parts_per_row.push(Vec::new());
+                    continue;
+                }
+                let raw = match &ds.rows[r][col] {
+                    Cell::String(s) => s.as_str(),
+                    _ => "",
+                };
+                let mut parts: Vec<String> = match &parse_delims {
+                    None => raw.split_whitespace().map(str::to_string).collect(),
+                    Some(delims) => {
+                        let mut res = Vec::new();
+                        let mut rem = raw;
+                        while !rem.is_empty() {
+                            let mut earliest: Option<(usize, usize)> = None;
+                            for d in delims {
+                                if d.is_empty() {
+                                    continue;
+                                }
+                                if let Some(pos) = rem.find(d.as_str()) {
+                                    if earliest.is_none_or(|(ep, _)| pos < ep) {
+                                        earliest = Some((pos, d.len()));
+                                    }
+                                }
+                            }
+                            if let Some((pos, dlen)) = earliest {
+                                res.push(rem[..pos].to_string());
+                                rem = &rem[pos + dlen..];
+                            } else {
+                                res.push(rem.to_string());
+                                break;
+                            }
+                        }
+                        if raw.is_empty() {
+                            Vec::new()
+                        } else {
+                            res
+                        }
+                    }
+                };
+                if let Some(lim) = limit {
+                    parts.truncate(lim);
+                }
+                max_parts = max_parts.max(parts.len());
+                parts_per_row.push(parts);
+            }
+            (ds.variables[col].name.clone(), mask, parts_per_row, max_parts)
+        };
+
+        let stub = gen_stub.unwrap_or(src_name);
+        let mut created: Vec<String> = Vec::new();
+        {
+            let ds = self.dataset.as_mut().unwrap();
+            let nrows = ds.row_count();
+            for k in 0..max_parts {
+                let new_name = format!("{stub}{}", k + 1);
+                let mut max_len = 1usize;
+                let mut vals = Vec::with_capacity(nrows);
+                for (r, parts) in parts_per_row.iter().enumerate() {
+                    let s = if mask[r] {
+                        parts.get(k).cloned().unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    max_len = max_len.max(s.len());
+                    vals.push(Cell::String(s));
+                }
+                let stype = VariableType::FixedString(max_len.min(2045) as u16);
+                ds.add_variable(new_name.clone(), stype, vals)?;
+                created.push(new_name);
+            }
+        }
+
+        if do_destring && !created.is_empty() {
+            let mut opts = String::from("replace");
+            if ds_force {
+                opts.push_str(" force");
+            }
+            if ds_float {
+                opts.push_str(" float");
+            }
+            if ds_percent {
+                opts.push_str(" percent");
+            }
+            if !ds_ignore.is_empty() {
+                opts.push_str(&format!(" ignore(\"{ds_ignore}\")"));
+            }
+            for cname in &created {
+                let _ = self.exec_destring(&format!("{cname}, {opts}"));
+            }
+        }
+
+        self.r_results.clear();
+        self.r_results
+            .insert("nvars".to_string(), Cell::Number(created.len() as f64));
+        self.r_results
+            .insert("varlist".to_string(), Cell::String(created.join(" ")));
+        if !quiet {
+            println!("variables created as string: {}", created.join(" "));
         }
         Ok(())
     }
@@ -5027,5 +5441,28 @@ impl Interpreter {
             println!("  {sig}");
         }
         Ok(())
+    }
+}
+
+/// Map a Stata time display format (e.g., `%tm`, `%tq`, `%td`, `%tw`, `%th`, `%ty`)
+/// to the single-character `r(unit1)` returned by `tsset` / `xtset`.
+fn stata_time_unit_from_fmt(fmt: &str) -> &'static str {
+    let f = fmt.trim().to_ascii_lowercase();
+    if f.starts_with("%tm") {
+        "m"
+    } else if f.starts_with("%tq") {
+        "q"
+    } else if f.starts_with("%td") || f.starts_with("%d") {
+        "d"
+    } else if f.starts_with("%tw") {
+        "w"
+    } else if f.starts_with("%th") {
+        "h"
+    } else if f.starts_with("%ty") {
+        "y"
+    } else if f.starts_with("%tc") {
+        "c"
+    } else {
+        "."
     }
 }

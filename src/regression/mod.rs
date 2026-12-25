@@ -200,6 +200,45 @@ impl FittedRegression {
         Some(pred)
     }
 
+    /// Standard error of the linear prediction `xb`: `sqrt(x' * V * x)`.
+    pub fn predict_stdp(&self, dataset: &Dataset, row: usize) -> Option<f64> {
+        let cells = dataset.rows.get(row)?;
+        let mut x = Vec::with_capacity(self.terms.len() + 1);
+        for term in &self.terms {
+            x.push(term.eval(cells)?);
+        }
+        let has_cons_in_v = !self.noconstant
+            && !matches!(
+                self.kind,
+                ModelKind::Ologit
+                    | ModelKind::Oprobit
+                    | ModelKind::Mlogit
+                    | ModelKind::Stcox
+                    | ModelKind::Clogit
+            );
+        if has_cons_in_v {
+            x.push(1.0);
+        }
+        let k = x.len();
+        if self.vcov.len() < k {
+            return None;
+        }
+        let mut var = 0.0;
+        for i in 0..k {
+            if self.vcov[i].len() < k {
+                return None;
+            }
+            for j in 0..k {
+                var += x[i] * self.vcov[i][j] * x[j];
+            }
+        }
+        if var.is_finite() {
+            Some(var.max(0.0).sqrt())
+        } else {
+            None
+        }
+    }
+
     pub fn predict_pr(&self, dataset: &Dataset, row: usize) -> Option<f64> {
         let eta = self.predict_xb(dataset, row)?;
         match self.kind {

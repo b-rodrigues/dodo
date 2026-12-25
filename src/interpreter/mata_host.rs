@@ -551,6 +551,18 @@ impl<'a> crate::mata::Host for MataHost<'a> {
         let cur = self.nobs();
         self.interp.exec_set(&format!("obs {}", cur + n))
     }
+    fn drop_obs_mask(&mut self, drop: &[bool]) -> Result<(), String> {
+        if let Some(ds) = self.interp.dataset.as_mut() {
+            let mut idx = 0usize;
+            ds.rows.retain(|_| {
+                let d = drop.get(idx).copied().unwrap_or(false);
+                idx += 1;
+                !d
+            });
+            self.interp.data_changed = true;
+        }
+        Ok(())
+    }
     fn macro_expand(&mut self, s: &str) -> String {
         self.interp.expand_macros(s)
     }

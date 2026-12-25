@@ -2100,11 +2100,9 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let pat = string_arg(&values, 1)?;
             let rep = string_arg(&values, 2)?;
             let noc = values.get(3).and_then(|c| c.as_number()).is_some_and(|n| n != 0.0);
-            let re = regex::RegexBuilder::new(pat)
-                .case_insensitive(noc)
-                .build()
+            let out = regex_replace_with_lookaround(s, pat, rep, false, noc)
                 .map_err(|e| format!("{name}(): invalid regular expression '{pat}': {e}"))?;
-            Ok(Cell::String(re.replace(s, rep).into_owned()))
+            Ok(Cell::String(out))
         }
         "ustrregexra" => {
             if values.len() < 3 {
@@ -2114,11 +2112,9 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let pat = string_arg(&values, 1)?;
             let rep = string_arg(&values, 2)?;
             let noc = values.get(3).and_then(|c| c.as_number()).is_some_and(|n| n != 0.0);
-            let re = regex::RegexBuilder::new(pat)
-                .case_insensitive(noc)
-                .build()
+            let out = regex_replace_with_lookaround(s, pat, rep, true, noc)
                 .map_err(|e| format!("ustrregexra(): invalid regular expression '{pat}': {e}"))?;
-            Ok(Cell::String(re.replace_all(s, rep).into_owned()))
+            Ok(Cell::String(out))
         }
         "replay" => Ok(Cell::Number(if env.replay { 1.0 } else { 0.0 })),
         "_by" => Ok(Cell::Number(if env.in_by { 1.0 } else { 0.0 })),
@@ -2569,7 +2565,7 @@ fn string_arg(values: &[Cell], index: usize) -> Result<&str, String> {
     }
 }
 
-fn parse_stata_date_mask(s: &str, mask: &str, topyear: Option<i32>) -> Option<f64> {
+pub(crate) fn parse_stata_date_mask(s: &str, mask: &str, topyear: Option<i32>) -> Option<f64> {
     let s = s.trim();
     if s.is_empty() {
         return None;
@@ -2703,7 +2699,7 @@ fn parse_stata_date_mask(s: &str, mask: &str, topyear: Option<i32>) -> Option<f6
     stata_mdy(month_v?, day_v?, year_v?)
 }
 
-fn stata_mdy(m: i32, d: i32, y: i32) -> Option<f64> {
+pub(crate) fn stata_mdy(m: i32, d: i32, y: i32) -> Option<f64> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }
@@ -2736,7 +2732,7 @@ fn stata_mdy(m: i32, d: i32, y: i32) -> Option<f64> {
     Some((days_since_0000 - 715_815) as f64)
 }
 
-fn stata_days_to_ymd(stata_day: i64) -> (i32, i32, i32) {
+pub(crate) fn stata_days_to_ymd(stata_day: i64) -> (i32, i32, i32) {
     let z = stata_day + 715_815;
     let era = z.div_euclid(146_097);
     let doe = (z - era * 146_097) as u64;
@@ -2848,6 +2844,14 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
             "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
         ];
         let mon = MONTHS[(m as usize).saturating_sub(1).min(11)];
+        let custom = if body_low.starts_with("td") && body.len() > 2 {
+            &body[2..]
+        } else {
+            ""
+        };
+        if custom.eq_ignore_ascii_case("ccyy-nn-dd") {
+            return format!("{year:04}-{m:02}-{d:02}");
+        }
         return format!("{d:02}{mon}{year:04}");
     }
     if body_low.starts_with("tm") {
@@ -2867,6 +2871,30 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
         let year = 1960 + q_total.div_euclid(4);
         let q = q_total.rem_euclid(4) + 1;
         return format!("{year:04}q{q}");
+    }
+    if body_low.starts_with("th") {
+        if !val.is_finite() {
+            return ".".to_string();
+        }
+        let h_total = val.floor() as i64;
+        let year = 1960 + h_total.div_euclid(2);
+        let h = h_total.rem_euclid(2) + 1;
+        return format!("{year:04}h{h}");
+    }
+    if body_low.starts_with("tw") {
+        if !val.is_finite() {
+            return ".".to_string();
+        }
+        let w_total = val.floor() as i64;
+        let year = 1960 + w_total.div_euclid(52);
+        let w = w_total.rem_euclid(52) + 1;
+        return format!("{year:04}w{w}");
+    }
+    if body_low.starts_with("ty") {
+        if !val.is_finite() {
+            return ".".to_string();
+        }
+        return format!("{:04}", val.floor() as i64);
     }
     let leading_zero = body.starts_with('0');
     let body = body.strip_prefix('0').unwrap_or(body);
@@ -3126,6 +3154,168 @@ pub(crate) fn regex_match_with_lookaround(
         start = m.start() + next_ch;
     }
     Ok(None)
+}
+
+/// Replaces first (`all == false`) or all (`all == true`) matches of `pat` in `s`
+/// with `rep`, supporting leading lookbehind and trailing lookahead assertions.
+pub(crate) fn regex_replace_with_lookaround(
+    s: &str,
+    pat: &str,
+    rep: &str,
+    all: bool,
+    case_insensitive: bool,
+) -> Result<String, String> {
+    if let Ok(re) = regex::RegexBuilder::new(pat)
+        .case_insensitive(case_insensitive)
+        .build()
+    {
+        return Ok(if all {
+            re.replace_all(s, rep).into_owned()
+        } else {
+            re.replace(s, rep).into_owned()
+        });
+    }
+    let find_matching_paren = |text: &str, open_idx: usize| -> Option<usize> {
+        let bytes = text.as_bytes();
+        let mut depth = 0usize;
+        let mut in_class = false;
+        let mut i = open_idx;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' {
+                i += 2;
+                continue;
+            }
+            if in_class {
+                if bytes[i] == b']' {
+                    in_class = false;
+                }
+            } else {
+                match bytes[i] {
+                    b'[' => in_class = true,
+                    b'(' => depth += 1,
+                    b')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(i);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+        None
+    };
+    let mut core = pat;
+    let mut lookbehind: Option<(bool, String)> = None;
+    if core.starts_with("(?<=") || core.starts_with("(?<!") {
+        let positive = core.starts_with("(?<=");
+        if let Some(close) = find_matching_paren(core, 0) {
+            lookbehind = Some((positive, core[4..close].to_string()));
+            core = &core[close + 1..];
+        }
+    }
+    let mut lookahead: Option<(bool, String)> = None;
+    if core.ends_with(')') {
+        let bytes = core.as_bytes();
+        let mut depth = 0usize;
+        let mut open_idx = None;
+        let mut i = bytes.len();
+        while i > 0 {
+            i -= 1;
+            let mut bs = 0usize;
+            let mut k = i;
+            while k > 0 && bytes[k - 1] == b'\\' {
+                bs += 1;
+                k -= 1;
+            }
+            if bs % 2 == 1 {
+                continue;
+            }
+            if bytes[i] == b')' {
+                depth += 1;
+            } else if bytes[i] == b'(' {
+                depth -= 1;
+                if depth == 0 {
+                    open_idx = Some(i);
+                    break;
+                }
+            }
+        }
+        if let Some(oi) = open_idx {
+            let tail = &core[oi..];
+            if tail.starts_with("(?=") || tail.starts_with("(?!") {
+                let positive = tail.starts_with("(?=");
+                lookahead = Some((positive, tail[3..tail.len() - 1].to_string()));
+                core = &core[..oi];
+            }
+        }
+    }
+    let core_re = regex::RegexBuilder::new(core)
+        .case_insensitive(case_insensitive)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let lb_re = match lookbehind {
+        Some((pos, ref p)) => Some((
+            pos,
+            regex::RegexBuilder::new(&format!("(?:{p})$"))
+                .case_insensitive(case_insensitive)
+                .build()
+                .map_err(|e| e.to_string())?,
+        )),
+        None => None,
+    };
+    let la_re = match lookahead {
+        Some((pos, ref p)) => Some((
+            pos,
+            regex::RegexBuilder::new(&format!("^(?:{p})"))
+                .case_insensitive(case_insensitive)
+                .build()
+                .map_err(|e| e.to_string())?,
+        )),
+        None => None,
+    };
+    let mut out = String::with_capacity(s.len());
+    let mut last_copied = 0usize;
+    let mut start = 0usize;
+    while start <= s.len() {
+        let Some(caps) = core_re.captures_at(s, start) else {
+            break;
+        };
+        let m = caps.get(0).unwrap();
+        let lb_ok = match &lb_re {
+            Some((pos, re)) => re.is_match(&s[..m.start()]) == *pos,
+            None => true,
+        };
+        let la_ok = match &la_re {
+            Some((pos, re)) => re.is_match(&s[m.end()..]) == *pos,
+            None => true,
+        };
+        if lb_ok && la_ok {
+            out.push_str(&s[last_copied..m.start()]);
+            caps.expand(rep, &mut out);
+            last_copied = m.end();
+            if !all {
+                break;
+            }
+            if m.end() > m.start() {
+                start = m.end();
+            } else if m.end() < s.len() {
+                let next_ch = s[m.end()..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+                start = m.end() + next_ch;
+            } else {
+                break;
+            }
+        } else {
+            if m.start() >= s.len() {
+                break;
+            }
+            let next_ch = s[m.start()..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+            start = m.start() + next_ch;
+        }
+    }
+    out.push_str(&s[last_copied..]);
+    Ok(out)
 }
 
 #[cfg(test)]

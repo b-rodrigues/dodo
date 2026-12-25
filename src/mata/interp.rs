@@ -110,11 +110,21 @@ pub trait Host {
     fn set_var_value_label(&mut self, _name: &str, _lbl: &str) {}
     fn vl_exists(&self, _name: &str) -> bool { false }
     fn add_obs(&mut self, _n: usize) -> Result<(), String> { Ok(()) }
+    fn drop_obs_mask(&mut self, _drop: &[bool]) -> Result<(), String> { Ok(()) }
     fn macro_expand(&mut self, s: &str) -> String { s.to_string() }
+}
+
+#[derive(Clone)]
+pub(super) struct ViewBinding {
+    pub rows: Option<Vec<usize>>,
+    pub vars: Vec<String>,
+    pub select: Option<String>,
+    pub is_str: bool,
 }
 
 pub(super) struct Frame {
     pub locals: HashMap<String, Rc<RefCell<Value>>>,
+    pub views: HashMap<String, ViewBinding>,
     pub this: Option<super::value::ObjRef>,
     pub class: Option<String>,
     pub argc: usize,
@@ -123,7 +133,14 @@ pub(super) struct Frame {
 
 impl Frame {
     fn new() -> Self {
-        Frame { locals: HashMap::new(), this: None, class: None, argc: 0, is_top_level: false }
+        Frame {
+            locals: HashMap::new(),
+            views: HashMap::new(),
+            this: None,
+            class: None,
+            argc: 0,
+            is_top_level: false,
+        }
     }
 }
 
@@ -222,6 +239,7 @@ impl TokenState {
 #[derive(Default)]
 pub struct Mata {
     pub globals: HashMap<String, Rc<RefCell<Value>>>,
+    pub(super) global_views: HashMap<String, ViewBinding>,
     pub(super) funcs: HashMap<String, Rc<FuncDef>>,
     pub(super) classes: HashMap<String, ClassDef>,
     pub(super) open_files: HashMap<i64, std::fs::File>,
@@ -265,6 +283,7 @@ impl Mata {
 
     pub fn clear(&mut self) {
         self.globals.clear();
+        self.global_views.clear();
         self.funcs.clear();
         self.classes.clear();
     }
@@ -563,6 +582,21 @@ impl Mata {
         f.locals.insert(name.to_string(), Rc::new(RefCell::new(v)));
     }
 
+    fn flush_view(&self, name: &str, v: &Value, f: &Frame, h: &mut dyn Host) -> Result<(), String> {
+        let vb = f.views.get(name).or_else(|| self.global_views.get(name));
+        let Some(vb) = vb else {
+            return Ok(());
+        };
+        if vb.is_str {
+            if let Value::Str(s) = v {
+                h.st_sstore(vb.rows.as_deref(), &vb.vars, vb.select.as_deref(), s)?;
+            }
+        } else if let Value::Real(m) = v {
+            h.st_store(vb.rows.as_deref(), &vb.vars, vb.select.as_deref(), m)?;
+        }
+        Ok(())
+    }
+
     fn assign_to(
         &mut self,
         target: &Expr,
@@ -572,6 +606,8 @@ impl Mata {
     ) -> Result<(), String> {
         match target {
             Expr::Var(n) => {
+                f.views.remove(n);
+                self.global_views.remove(n);
                 self.write_var(n, v, f);
                 Ok(())
             }
@@ -599,13 +635,25 @@ impl Mata {
             Expr::Index(base, subs) => {
                 let cur = self.eval(base, f, h)?;
                 let newv = self.assign_index(cur, subs, v, f, h)?;
-                self.assign_to(base, newv, f, h)
+                if let Expr::Var(n) = base.as_ref() {
+                    self.flush_view(n, &newv, f, h)?;
+                    self.write_var(n, newv, f);
+                    Ok(())
+                } else {
+                    self.assign_to(base, newv, f, h)
+                }
             }
             Expr::RangeIndex(base, a, b) => {
                 let cur = self.eval(base, f, h)?;
                 let (ri, ci) = self.resolve_range(&cur, a, b, f, h)?;
                 let newv = Self::assign_idx(cur, &ri, &ci, v)?;
-                self.assign_to(base, newv, f, h)
+                if let Expr::Var(n) = base.as_ref() {
+                    self.flush_view(n, &newv, f, h)?;
+                    self.write_var(n, newv, f);
+                    Ok(())
+                } else {
+                    self.assign_to(base, newv, f, h)
+                }
             }
             _ => Err(rc_err(3000, "invalid assignment target")),
         }
@@ -1304,7 +1352,8 @@ impl Mata {
                 }
                 return Ok(Value::Void);
             }
-            "fopen" | "_fopen" | "fclose" | "_fclose" | "fget" | "fread" | "fput" | "_fput" | "fseek"
+            "fopen" | "_fopen" | "fclose" | "_fclose" | "fget" | "fread" | "fput" | "_fput"
+            | "fwrite" | "_fwrite" | "fseek"
             | "regexm" | "regexs" | "regexr"
             | "ustrregexm" | "ustrregexs" | "ustrregexrf" | "ustrregexra"
             | "tokeninit" | "tokenset" | "tokenget" | "tokenrest" | "tokengetall" | "tokenpchars" | "tokenwchars"
@@ -1574,7 +1623,9 @@ impl Mata {
                     }
                     return Err(rc_err(601, "fput(): file handle not open"));
                 };
-                match writeln!(file, "{s}") {
+                let mut bytes = super::builtins::mata_str_to_bytes(&s);
+                bytes.push(b'\n');
+                match file.write_all(&bytes) {
                     Ok(()) => {
                         if name == "_fput" {
                             Ok(Value::scalar(0.0))
@@ -1587,6 +1638,33 @@ impl Mata {
                             Ok(Value::scalar(-693.0))
                         } else {
                             Err(rc_err(693, format!("fput(): {e}")))
+                        }
+                    }
+                }
+            }
+            "fwrite" | "_fwrite" => {
+                let fh = v.first().ok_or_else(|| rc_err(3001, format!("{name}(): missing handle")))?.num()? as i64;
+                let s = v.get(1).ok_or_else(|| rc_err(3001, format!("{name}(): missing text")))?.text()?;
+                let Some(file) = self.open_files.get_mut(&fh) else {
+                    if name == "_fwrite" {
+                        return Ok(Value::scalar(-601.0));
+                    }
+                    return Err(rc_err(601, "fwrite(): file handle not open"));
+                };
+                let bytes = super::builtins::mata_str_to_bytes(&s);
+                match file.write_all(&bytes) {
+                    Ok(()) => {
+                        if name == "_fwrite" {
+                            Ok(Value::scalar(0.0))
+                        } else {
+                            Ok(Value::Void)
+                        }
+                    }
+                    Err(e) => {
+                        if name == "_fwrite" {
+                            Ok(Value::scalar(-693.0))
+                        } else {
+                            Err(rc_err(693, format!("fwrite(): {e}")))
                         }
                     }
                 }
@@ -1612,17 +1690,13 @@ impl Mata {
                 let sm = v.first().ok_or_else(|| rc_err(3001, format!("{name}(): missing string")))?.smat()?;
                 let pat = v.get(1).ok_or_else(|| rc_err(3001, format!("{name}(): missing pattern")))?.text()?;
                 let noc = v.get(2).and_then(|x| x.num().ok()).is_some_and(|n| n != 0.0);
-                let re = regex::RegexBuilder::new(&pat)
-                    .case_insensitive(noc)
-                    .build()
-                    .map_err(|e| rc_err(198, format!("{name}(): {e}")))?;
                 let mut d = Vec::with_capacity(sm.d.len());
                 self.regex_caps.clear();
                 for s in &sm.d {
-                    if let Some(caps) = re.captures(s) {
-                        self.regex_caps = (0..caps.len())
-                            .map(|i| caps.get(i).map(|m| m.as_str().to_string()).unwrap_or_default())
-                            .collect();
+                    let matched = crate::expression::regex_match_with_lookaround(s, &pat, noc)
+                        .map_err(|e| rc_err(198, format!("{name}(): {e}")))?;
+                    if let Some(caps) = matched {
+                        self.regex_caps = caps;
                         d.push(1.0);
                     } else {
                         d.push(0.0);
@@ -1639,21 +1713,13 @@ impl Mata {
                 let pat = v.get(1).ok_or_else(|| rc_err(3001, format!("{name}(): missing pattern")))?.text()?;
                 let rep = v.get(2).ok_or_else(|| rc_err(3001, format!("{name}(): missing replacement")))?.text()?;
                 let noc = v.get(3).and_then(|x| x.num().ok()).is_some_and(|n| n != 0.0);
-                let re = regex::RegexBuilder::new(&pat)
-                    .case_insensitive(noc)
-                    .build()
-                    .map_err(|e| rc_err(198, format!("{name}(): {e}")))?;
-                let d: Vec<String> = sm
-                    .d
-                    .iter()
-                    .map(|s| {
-                        if name == "ustrregexra" {
-                            re.replace_all(s, rep.as_str()).into_owned()
-                        } else {
-                            re.replace(s, rep.as_str()).into_owned()
-                        }
-                    })
-                    .collect();
+                let all = name == "ustrregexra";
+                let mut d = Vec::with_capacity(sm.d.len());
+                for s in &sm.d {
+                    let replaced = crate::expression::regex_replace_with_lookaround(s, &pat, &rep, all, noc)
+                        .map_err(|e| rc_err(198, format!("{name}(): {e}")))?;
+                    d.push(replaced);
+                }
                 Ok(Value::Str(SMat { r: sm.r, c: sm.c, d }))
             }
             "tokeninit" => {
@@ -1781,12 +1847,22 @@ impl Mata {
         if rest.len() < 2 {
             return Err(rc_err(3001, format!("{fn_name}(): too few arguments")));
         }
+        let (rows, vars, select) =
+            super::stata_if::view_binding_args(h, &rest[0], &rest[1], rest.get(2))?;
         let val = if is_str {
-            Value::Str(super::stata_if::st_sdata_args(h, &rest[0], &rest[1], rest.get(2))?)
+            Value::Str(h.st_sdata(rows.as_deref(), &vars, select.as_deref())?)
         } else {
-            Value::Real(super::stata_if::st_data_args(h, &rest[0], &rest[1], rest.get(2))?)
+            Value::Real(h.st_data(rows.as_deref(), &vars, select.as_deref())?)
         };
         self.assign_to(target, val, f, h)?;
+        if let Expr::Var(vname) = target {
+            let vb = ViewBinding { rows, vars, select, is_str };
+            if f.locals.contains_key(vname) && !f.is_top_level {
+                f.views.insert(vname.clone(), vb);
+            } else {
+                self.global_views.insert(vname.clone(), vb);
+            }
+        }
         Ok(Value::Void)
     }
 }

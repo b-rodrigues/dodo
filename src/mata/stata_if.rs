@@ -36,6 +36,16 @@ fn vars_arg(h: &dyn Host, j: &Value) -> R<Vec<String>> {
             Ok(out)
         }
         Value::Real(m) => {
+            if m.d.len() == 1 && is_miss(m.d[0]) {
+                let nv = h.nvars();
+                let mut out = Vec::with_capacity(nv);
+                for k in 1..=nv {
+                    if let Some(name) = h.var_name(k) {
+                        out.push(name);
+                    }
+                }
+                return Ok(out);
+            }
             let mut out = Vec::new();
             for &x in &m.d {
                 let name = h
@@ -71,18 +81,18 @@ fn single_var_name(h: &dyn Host, val: &Value) -> R<String> {
     }
 }
 
-pub fn st_data_args(h: &dyn Host, i: &Value, j: &Value, sel: Option<&Value>) -> R<Mat> {
-    let rows = rows_arg(i)?;
-    let vars = vars_arg(h, j)?;
-    let select = select_arg(sel)?;
-    h.st_data(rows.as_deref(), &vars, select.as_deref())
-}
+pub type ViewArgs = (Option<Vec<usize>>, Vec<String>, Option<String>);
 
-pub fn st_sdata_args(h: &dyn Host, i: &Value, j: &Value, sel: Option<&Value>) -> R<SMat> {
+pub fn view_binding_args(
+    h: &dyn Host,
+    i: &Value,
+    j: &Value,
+    sel: Option<&Value>,
+) -> R<ViewArgs> {
     let rows = rows_arg(i)?;
     let vars = vars_arg(h, j)?;
     let select = select_arg(sel)?;
-    h.st_sdata(rows.as_deref(), &vars, select.as_deref())
+    Ok((rows, vars, select))
 }
 
 fn matrix_to_mat(m: &StataMatrix) -> Mat {
@@ -390,9 +400,93 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             h.clear_results('s');
             Ok(Value::Void)
         }
+        "st_isname" => {
+            if v.len() != 1 {
+                return Err(rc_err(3001, "st_isname(): 1 argument expected"));
+            }
+            let sm = v[0].smat()?;
+            let d: Vec<f64> = sm
+                .d
+                .iter()
+                .map(|s| if is_valid_stata_name(s) { 1.0 } else { 0.0 })
+                .collect();
+            Ok(Value::Real(Mat { r: sm.r, c: sm.c, d }))
+        }
+        "st_dropobsif" => {
+            if v.len() != 1 {
+                return Err(rc_err(3001, "st_dropobsif(): 1 argument expected"));
+            }
+            let sel = v[0].mat()?;
+            let nobs = h.nobs();
+            let mut drop = vec![false; nobs];
+            if sel.d.len() == 1 {
+                let flag = sel.d[0] != 0.0;
+                drop.fill(flag);
+            } else {
+                for (i, d) in drop.iter_mut().enumerate() {
+                    if let Some(&val) = sel.d.get(i) {
+                        *d = val != 0.0;
+                    }
+                }
+            }
+            h.drop_obs_mask(&drop)?;
+            Ok(Value::Void)
+        }
         "st_updata" => Ok(Value::Void),
         _ => Err(rc_err(3499, format!("{name}(): function not found"))),
     }
+}
+
+fn is_valid_stata_name(s: &str) -> bool {
+    if s.is_empty() || s.len() > 32 {
+        return false;
+    }
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first == '_' || first.is_alphabetic()) {
+        return false;
+    }
+    if !chars.all(|c| c == '_' || c.is_alphanumeric()) {
+        return false;
+    }
+    // Reserved Stata keywords and storage types
+    if matches!(
+        s,
+        "_all"
+            | "_b"
+            | "byte"
+            | "_coef"
+            | "_cons"
+            | "double"
+            | "float"
+            | "if"
+            | "in"
+            | "int"
+            | "long"
+            | "_n"
+            | "_N"
+            | "_pi"
+            | "_pred"
+            | "_rc"
+            | "_skip"
+            | "strL"
+            | "using"
+            | "with"
+    ) {
+        return false;
+    }
+    if let Some(rest) = s.strip_prefix("str") {
+        if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(n) = rest.parse::<usize>() {
+                if (1..=2045).contains(&n) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 #[allow(dead_code)]

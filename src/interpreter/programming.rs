@@ -1971,7 +1971,14 @@ impl Interpreter {
     }
 
     pub(super) fn exec_ereturn(&mut self, rest: &str) -> Result<(), String> {
-        let (raw_sub, raw_after) = split_word(rest.trim());
+        let mut cur = rest.trim();
+        let (mut raw_sub, mut raw_after) = split_word(cur);
+        while matches!(raw_sub.to_ascii_lowercase().as_str(), "hidden" | "historical") {
+            cur = raw_after.trim();
+            let pair = split_word(cur);
+            raw_sub = pair.0;
+            raw_after = pair.1;
+        }
         let (sub, after_owned);
         let after = if let Some(s) = raw_sub.strip_suffix(',') {
             sub = s;

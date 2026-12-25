@@ -164,7 +164,12 @@ fn str_op(op: &BinOp, a: &SMat, b: &SMat) -> Result<Value, String> {
                 for j in 0..c {
                     let x = &a.d[(if a.r == 1 { 0 } else { i }) * a.c + if a.c == 1 { 0 } else { j }];
                     let y = &b.d[(if b.r == 1 { 0 } else { i }) * b.c + if b.c == 1 { 0 } else { j }];
-                    d.push(format!("{x}{y}"));
+                    let mut joined = format!("{x}{y}");
+                    if joined.chars().any(|ch| (0xE080..=0xE0FF).contains(&(ch as u32))) {
+                        let raw = super::builtins::mata_str_to_bytes(&joined);
+                        joined = super::builtins::mata_bytes_to_str(&raw);
+                    }
+                    d.push(joined);
                 }
             }
             Ok(Value::Str(SMat { r, c, d }))

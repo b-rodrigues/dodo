@@ -830,24 +830,35 @@ fn cross_mats(a: &Mat, ac: bool, w: Option<&Mat>, b: &Mat, bc: bool) -> R<Mat> {
     Ok(Mat { r: ka, c: kb, d: d.into_iter().map(fix).collect() })
 }
 
-fn tokens_of(s: &str, delims: &str) -> Vec<String> {
+fn tokens_of(s: &str, pchars: Option<&str>) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut in_q = false;
     let mut had = false;
     for ch in s.chars() {
-        if ch == '"' {
+        if ch == '"' && pchars.map(|p| !p.contains('"')).unwrap_or(true) {
             in_q = !in_q;
             cur.push(ch);
             had = true;
             continue;
         }
-        if !in_q && (delims.contains(ch) || (delims == " " && ch.is_whitespace())) {
-            if had {
-                out.push(std::mem::take(&mut cur));
-                had = false;
+        if !in_q {
+            if let Some(pc) = pchars {
+                if pc.contains(ch) {
+                    if had {
+                        out.push(std::mem::take(&mut cur));
+                        had = false;
+                    }
+                    out.push(ch.to_string());
+                    continue;
+                }
+            } else if ch.is_whitespace() {
+                if had {
+                    out.push(std::mem::take(&mut cur));
+                    had = false;
+                }
+                continue;
             }
-            continue;
         }
         cur.push(ch);
         had = true;
@@ -855,10 +866,19 @@ fn tokens_of(s: &str, delims: &str) -> Vec<String> {
     if had {
         out.push(cur);
     }
-    // strip surrounding quotes
-    out.into_iter()
-        .map(|t| if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') { t[1..t.len() - 1].to_string() } else { t })
-        .collect()
+    if pchars.is_none() {
+        out.into_iter()
+            .map(|t| {
+                if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+                    t[1..t.len() - 1].to_string()
+                } else {
+                    t
+                }
+            })
+            .collect()
+    } else {
+        out
+    }
 }
 
 fn mata_glob_match(pat: &str, text: &str) -> bool {
@@ -1023,6 +1043,32 @@ pub fn c_sprintf(fmt: &str, args: &[Value]) -> R<String> {
                         let exp = exp_bits - 1023;
                         let esign = if exp < 0 { '-' } else { '+' };
                         format!("{sign}1.{frac:013x}X{esign}{:03x}", exp.abs())
+                    }
+                }
+            }
+            't' => {
+                // Stata date/time display format: %td, %tdCCYY-NN-DD, %tm, %tq, %th, %tw, %ty
+                let mut tfmt = String::from("%t");
+                if i < ch.len() {
+                    tfmt.push(ch[i]);
+                    i += 1;
+                    // Consume optional Stata date format mask (e.g., CCYY-NN-DD)
+                    while i < ch.len()
+                        && (ch[i].is_ascii_alphanumeric() || matches!(ch[i], '-' | '/' | '.' | ':' | '_'))
+                    {
+                        tfmt.push(ch[i]);
+                        i += 1;
+                    }
+                }
+                let x = arg.num()?;
+                if super::value::is_miss(x) {
+                    super::value::miss_str(x)
+                } else {
+                    let s = crate::expression::format_with_stata_fmt(x, &tfmt);
+                    if s.is_empty() {
+                        super::interp::fmt_num(x)
+                    } else {
+                        s
                     }
                 }
             }
@@ -1278,6 +1324,15 @@ impl Mata {
                     Value::PMat(m) => (m.r, m.c),
                     _ => return Err(rc_err(3250, "select(): type mismatch")),
                 };
+                if rows == 1 && cols == 1 && sel.r == 1 && sel.c == 1 && sel.d[0] == 0.0 {
+                    return Ok(match &v[0] {
+                        Value::Real(_) => Value::Real(Mat::empty()),
+                        Value::Complex(_) => Value::Complex(super::value::CMat { r: 0, c: 0, d: Vec::new() }),
+                        Value::Str(_) => Value::Str(SMat::empty()),
+                        Value::PMat(_) => Value::PMat(super::value::PMat { r: 0, c: 0, d: Vec::new() }),
+                        _ => unreachable!(),
+                    });
+                }
                 let (ri, ci) = if sel.c == 1 && sel.r == rows {
                     (
                         ops::Idx::List((0..rows).filter(|&i| sel.d[i] != 0.0).collect()),
@@ -1302,7 +1357,11 @@ impl Mata {
             "selectindex" => {
                 let m = real(name, v, 0)?;
                 let idx: Vec<f64> = (0..m.d.len()).filter(|&i| m.d[i] != 0.0).map(|i| (i + 1) as f64).collect();
-                Ok(Value::Real(if m.r == 1 { Mat::row(idx) } else { Mat::col(idx) }))
+                if idx.is_empty() && m.r == 1 && m.c == 1 {
+                    Ok(Value::Real(Mat::empty()))
+                } else {
+                    Ok(Value::Real(if m.r == 1 { Mat::row(idx) } else { Mat::col(idx) }))
+                }
             }
             "panelsetup" => {
                 nargs(name, v, 2, 2)?;
@@ -2294,23 +2353,21 @@ impl Mata {
                 nargs(name, v, 1, 1)?;
                 let m = v[0].mat()?;
                 if name == "char" {
-                    // [M-5] ascii(): char(real matrix) maps each row of ASCII codes to a string,
-                    // so a 1 x k rowvector produces a 1 x 1 string scalar of length k.
+                    // [M-5] ascii(): char(real matrix) maps each row of byte codes to a string,
+                    // preserving raw UTF-8 / non-UTF-8 byte sequences losslessly via bytes_to_mata_str.
                     let mut d = Vec::with_capacity(m.r);
                     for r in 0..m.r {
-                        let mut s = String::with_capacity(m.c);
+                        let mut bytes = Vec::with_capacity(m.c);
                         for c in 0..m.c {
                             let x = m.at(r, c);
                             if !is_miss(x) && x >= 0.0 {
                                 let code = x.trunc() as u32;
                                 if code <= 255 {
-                                    if let Some(ch) = char::from_u32(code) {
-                                        s.push(ch);
-                                    }
+                                    bytes.push(code as u8);
                                 }
                             }
                         }
-                        d.push(s);
+                        d.push(mata_bytes_to_str(&bytes));
                     }
                     let out_c = if m.r == 0 { 0 } else { 1 };
                     Ok(Value::Str(SMat { r: m.r, c: out_c, d }))
@@ -2575,13 +2632,42 @@ impl Mata {
             "tokens" => {
                 nargs(name, v, 1, 2)?;
                 let s = text(name, v, 0)?;
-                let delims = if v.len() > 1 { text(name, v, 1)? } else { " ".to_string() };
-                let t = tokens_of(&s, &delims);
+                let pchars = if v.len() > 1 { Some(text(name, v, 1)?) } else { None };
+                let t = tokens_of(&s, pchars.as_deref());
                 if t.is_empty() {
                     Ok(Value::Str(SMat { r: 1, c: 0, d: vec![] }))
                 } else {
                     Ok(Value::Str(SMat::row(t)))
                 }
+            }
+            "ustrfrom" => {
+                nargs(name, v, 3, 3)?;
+                let sm = v[0].smat()?;
+                let enc = text(name, v, 1)?.trim().to_ascii_lowercase();
+                let d: Vec<String> = sm
+                    .d
+                    .iter()
+                    .map(|s| {
+                        let raw = mata_str_to_bytes(s);
+                        decode_bytes_with_encoding(&raw, &enc)
+                    })
+                    .collect();
+                Ok(Value::Str(SMat { r: sm.r, c: sm.c, d }))
+            }
+            "ustrto" => {
+                nargs(name, v, 3, 3)?;
+                let sm = v[0].smat()?;
+                let enc = text(name, v, 1)?.trim().to_ascii_lowercase();
+                let mode = v[2].num().unwrap_or(1.0).trunc() as i32;
+                let d: Vec<String> = sm
+                    .d
+                    .iter()
+                    .map(|s| {
+                        let encoded = encode_str_with_encoding(s, &enc, mode);
+                        mata_bytes_to_str(&encoded)
+                    })
+                    .collect();
+                Ok(Value::Str(SMat { r: sm.r, c: sm.c, d }))
             }
             "invtokens" => {
                 nargs(name, v, 1, 2)?;
@@ -3111,15 +3197,348 @@ impl Mata {
             }
             "vec" => {
                 nargs(name, v, 1, 1)?;
+                // Stata vec() is transmorphic and stacks columns top-to-bottom, left-to-right.
+                match &v[0] {
+                    Value::Real(m) => {
+                        let mut d = Vec::with_capacity(m.d.len());
+                        for j in 0..m.c {
+                            for i in 0..m.r {
+                                d.push(m.at(i, j));
+                            }
+                        }
+                        Ok(Value::Real(Mat::col(d)))
+                    }
+                    Value::Str(m) => {
+                        let mut d = Vec::with_capacity(m.d.len());
+                        for j in 0..m.c {
+                            for i in 0..m.r {
+                                d.push(m.d[i * m.c + j].clone());
+                            }
+                        }
+                        Ok(Value::Str(SMat { r: d.len(), c: 1, d }))
+                    }
+                    Value::Complex(m) => {
+                        let mut d = Vec::with_capacity(m.d.len());
+                        for j in 0..m.c {
+                            for i in 0..m.r {
+                                d.push(m.d[i * m.c + j]);
+                            }
+                        }
+                        Ok(Value::Complex(super::value::CMat { r: d.len(), c: 1, d }))
+                    }
+                    Value::PMat(m) => {
+                        let mut d = Vec::with_capacity(m.d.len());
+                        for j in 0..m.c {
+                            for i in 0..m.r {
+                                d.push(m.d[i * m.c + j].clone());
+                            }
+                        }
+                        Ok(Value::PMat(super::value::PMat { r: d.len(), c: 1, d }))
+                    }
+                    _ => Err(rc_err(3250, "vec(): matrix expected")),
+                }
+            }
+            "polyroots" => {
+                // [M-5] polyroots(p): complex roots of c[0] + c[1]*x + ... + c[n-1]*x^(n-1)
+                nargs(name, v, 1, 1)?;
+                let coeffs: Vec<(f64, f64)> = match &v[0] {
+                    Value::Real(m) => m.d.iter().map(|&x| (x, 0.0)).collect(),
+                    Value::Complex(m) => m.d.clone(),
+                    _ => return Err(rc_err(3250, "polyroots(): numeric vector expected")),
+                };
+                if coeffs.iter().any(|&(re, im)| is_miss(re) || is_miss(im)) {
+                    let n = coeffs.len().saturating_sub(1);
+                    return Ok(Value::Complex(super::value::CMat {
+                        r: 1,
+                        c: n,
+                        d: vec![(MISSING, MISSING); n],
+                    }));
+                }
+                // Trim trailing zero coefficients (highest powers)
+                let mut hi = coeffs.len();
+                while hi > 0 && coeffs[hi - 1].0 == 0.0 && coeffs[hi - 1].1 == 0.0 {
+                    hi -= 1;
+                }
+                if hi <= 1 {
+                    return Ok(Value::Complex(super::value::CMat { r: 1, c: 0, d: Vec::new() }));
+                }
+                // Count leading zeros (roots at 0)
+                let mut lo = 0usize;
+                while lo < hi && coeffs[lo].0 == 0.0 && coeffs[lo].1 == 0.0 {
+                    lo += 1;
+                }
+                let mut roots: Vec<(f64, f64)> = vec![(0.0, 0.0); lo];
+                let slice = &coeffs[lo..hi];
+                let deg = slice.len() - 1;
+                if deg == 1 {
+                    // c0 + c1*x = 0 => x = -c0 / c1
+                    let (a0, b0) = slice[0];
+                    let (a1, b1) = slice[1];
+                    let den = a1 * a1 + b1 * b1;
+                    roots.push((-(a0 * a1 + b0 * b1) / den, -(b0 * a1 - a0 * b1) / den));
+                } else if deg >= 2 {
+                    // Normalize monic: a[k] = c[k] / c[deg]
+                    let (lr, li) = slice[deg];
+                    let lden = lr * lr + li * li;
+                    let cdiv = |(ar, ai): (f64, f64), (br, bi): (f64, f64)| -> (f64, f64) {
+                        let d = br * br + bi * bi;
+                        ((ar * br + ai * bi) / d, (ai * br - ar * bi) / d)
+                    };
+                    let cmul = |(ar, ai): (f64, f64), (br, bi): (f64, f64)| -> (f64, f64) {
+                        (ar * br - ai * bi, ar * bi + ai * br)
+                    };
+                    let mut a: Vec<(f64, f64)> = Vec::with_capacity(deg + 1);
+                    for &(cr, ci) in slice {
+                        a.push(((cr * lr + ci * li) / lden, (ci * lr - cr * li) / lden));
+                    }
+                    // Cauchy upper bound for initial circle radius
+                    let mut max_c = 0.0f64;
+                    for &(cr, ci) in &a[..deg] {
+                        let mag = cr.hypot(ci);
+                        if mag > max_c {
+                            max_c = mag;
+                        }
+                    }
+                    let radius = (1.0 + max_c).clamp(0.5, 1e6);
+                    // Asymmetric initial guesses on circle of radius `radius`
+                    let mut z: Vec<(f64, f64)> = (0..deg)
+                        .map(|k| {
+                            let angle = 2.0 * std::f64::consts::PI * (k as f64) / (deg as f64) + 0.1234567;
+                            let r_k = radius * (0.9 + 0.2 * ((k % 3) as f64) / 2.0);
+                            (r_k * angle.cos(), r_k * angle.sin())
+                        })
+                        .collect();
+                    // Aberth–Ehrlich iterations
+                    for _iter in 0..400 {
+                        let mut max_step = 0.0f64;
+                        for k in 0..deg {
+                            let zk = z[k];
+                            // Horner evaluation of p(zk) and p'(zk)
+                            let mut p = a[deg];
+                            let mut dp = (0.0, 0.0);
+                            for j in (0..deg).rev() {
+                                let t = cmul(dp, zk);
+                                dp = (t.0 + p.0, t.1 + p.1);
+                                let tp = cmul(p, zk);
+                                p = (tp.0 + a[j].0, tp.1 + a[j].1);
+                            }
+                            if p.0.hypot(p.1) < 1e-15 {
+                                continue;
+                            }
+                            if dp.0.hypot(dp.1) < 1e-30 {
+                                z[k] = (zk.0 + 1e-7, zk.1 + 1e-7);
+                                continue;
+                            }
+                            let w = cdiv(p, dp);
+                            let mut sum = (0.0, 0.0);
+                            for j in 0..deg {
+                                if j == k {
+                                    continue;
+                                }
+                                let diff = (zk.0 - z[j].0, zk.1 - z[j].1);
+                                if diff.0.hypot(diff.1) > 1e-30 {
+                                    let inv = cdiv((1.0, 0.0), diff);
+                                    sum = (sum.0 + inv.0, sum.1 + inv.1);
+                                }
+                            }
+                            let ws = cmul(w, sum);
+                            let denom = (1.0 - ws.0, -ws.1);
+                            let step = if denom.0.hypot(denom.1) > 1e-30 {
+                                cdiv(w, denom)
+                            } else {
+                                w
+                            };
+                            z[k] = (zk.0 - step.0, zk.1 - step.1);
+                            let smag = step.0.hypot(step.1);
+                            if smag > max_step {
+                                max_step = smag;
+                            }
+                        }
+                        if max_step < 1e-14 {
+                            break;
+                        }
+                    }
+                    // Clean near-zero imaginary noise for real roots
+                    for (re, im) in &mut z {
+                        if im.abs() < 1e-12 * re.abs().max(1.0) {
+                            *im = 0.0;
+                        }
+                    }
+                    roots.extend(z);
+                }
+                Ok(Value::Complex(super::value::CMat {
+                    r: 1,
+                    c: roots.len(),
+                    d: roots,
+                }))
+            }
+            // Stata date & calendar functions in Mata (elementwise / broadcast)
+            "year" | "month" | "day" | "dow" | "doy" | "quarter" | "halfyear" | "week"
+            | "mofd" | "dofm" | "qofd" | "dofq" | "hofd" | "dofh" | "yofd" | "dofy" => {
+                nargs(name, v, 1, 1)?;
                 let m = real(name, v, 0)?;
-                // Stata vec() stacks columns top-to-bottom, left-to-right.
-                let mut d = Vec::with_capacity(m.d.len());
-                for j in 0..m.c {
-                    for i in 0..m.r {
-                        d.push(m.at(i, j));
+                let d: Vec<f64> = m
+                    .d
+                    .iter()
+                    .map(|&x| {
+                        if is_miss(x) {
+                            return MISSING;
+                        }
+                        let di = x.floor() as i64;
+                        match name {
+                            "year" | "yofd" => crate::expression::stata_days_to_ymd(di).0 as f64,
+                            "month" => crate::expression::stata_days_to_ymd(di).1 as f64,
+                            "day" => crate::expression::stata_days_to_ymd(di).2 as f64,
+                            "dow" => (di + 5).rem_euclid(7) as f64,
+                            "doy" => {
+                                let (y, _, _) = crate::expression::stata_days_to_ymd(di);
+                                let jan1 = crate::expression::stata_mdy(1, 1, y).unwrap_or(0.0) as i64;
+                                (di - jan1 + 1) as f64
+                            }
+                            "week" => {
+                                let (y, _, _) = crate::expression::stata_days_to_ymd(di);
+                                let jan1 = crate::expression::stata_mdy(1, 1, y).unwrap_or(0.0) as i64;
+                                (((di - jan1) / 7) + 1).min(52) as f64
+                            }
+                            "quarter" => {
+                                let (_, mo, _) = crate::expression::stata_days_to_ymd(di);
+                                (((mo - 1) / 3) + 1) as f64
+                            }
+                            "halfyear" => {
+                                let (_, mo, _) = crate::expression::stata_days_to_ymd(di);
+                                (if mo <= 6 { 1 } else { 2 }) as f64
+                            }
+                            "mofd" => {
+                                let (y, mo, _) = crate::expression::stata_days_to_ymd(di);
+                                ((y as i64 - 1960) * 12 + (mo as i64 - 1)) as f64
+                            }
+                            "dofm" => {
+                                let y = 1960 + di.div_euclid(12);
+                                let mo = di.rem_euclid(12) + 1;
+                                crate::expression::stata_mdy(mo as i32, 1, y as i32).unwrap_or(MISSING)
+                            }
+                            "qofd" => {
+                                let (y, mo, _) = crate::expression::stata_days_to_ymd(di);
+                                ((y as i64 - 1960) * 4 + ((mo as i64 - 1) / 3)) as f64
+                            }
+                            "dofq" => {
+                                let y = 1960 + di.div_euclid(4);
+                                let mo = di.rem_euclid(4) * 3 + 1;
+                                crate::expression::stata_mdy(mo as i32, 1, y as i32).unwrap_or(MISSING)
+                            }
+                            "hofd" => {
+                                let (y, mo, _) = crate::expression::stata_days_to_ymd(di);
+                                ((y as i64 - 1960) * 2 + if mo <= 6 { 0 } else { 1 }) as f64
+                            }
+                            "dofh" => {
+                                let y = 1960 + di.div_euclid(2);
+                                let mo = di.rem_euclid(2) * 6 + 1;
+                                crate::expression::stata_mdy(mo as i32, 1, y as i32).unwrap_or(MISSING)
+                            }
+                            "dofy" => {
+                                crate::expression::stata_mdy(1, 1, di as i32).unwrap_or(MISSING)
+                            }
+                            _ => MISSING,
+                        }
+                    })
+                    .collect();
+                Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
+            }
+            "ym" | "yq" | "yh" | "yw" => {
+                nargs(name, v, 2, 2)?;
+                let a = real(name, v, 0)?;
+                let b = real(name, v, 1)?;
+                let res = ops::broadcast(a, b, |y, p| {
+                    if is_miss(y) || is_miss(p) {
+                        return MISSING;
+                    }
+                    let (yi, pi) = (y.trunc() as i64, p.trunc() as i64);
+                    match name {
+                        "ym" if (1..=12).contains(&pi) => ((yi - 1960) * 12 + (pi - 1)) as f64,
+                        "yq" if (1..=4).contains(&pi) => ((yi - 1960) * 4 + (pi - 1)) as f64,
+                        "yh" if (1..=2).contains(&pi) => ((yi - 1960) * 2 + (pi - 1)) as f64,
+                        "yw" if (1..=52).contains(&pi) => ((yi - 1960) * 52 + (pi - 1)) as f64,
+                        _ => MISSING,
+                    }
+                })?;
+                Ok(Value::Real(res))
+            }
+            "mdy" => {
+                nargs(name, v, 3, 3)?;
+                let mm = real(name, v, 0)?;
+                let dd = real(name, v, 1)?;
+                let yy = real(name, v, 2)?;
+                let r = mm.r.max(dd.r).max(yy.r);
+                let c = mm.c.max(dd.c).max(yy.c);
+                let get = |m: &Mat, i: usize, j: usize| -> f64 {
+                    if m.r == 1 && m.c == 1 {
+                        m.d[0]
+                    } else if m.r == 1 {
+                        m.d[j]
+                    } else if m.c == 1 {
+                        m.d[i]
+                    } else {
+                        m.at(i, j)
+                    }
+                };
+                let mut d = Vec::with_capacity(r * c);
+                for i in 0..r {
+                    for j in 0..c {
+                        let mv = get(mm, i, j);
+                        let dv = get(dd, i, j);
+                        let yv = get(yy, i, j);
+                        if is_miss(mv) || is_miss(dv) || is_miss(yv) {
+                            d.push(MISSING);
+                        } else {
+                            d.push(
+                                crate::expression::stata_mdy(
+                                    mv.trunc() as i32,
+                                    dv.trunc() as i32,
+                                    yv.trunc() as i32,
+                                )
+                                .unwrap_or(MISSING),
+                            );
+                        }
                     }
                 }
-                Ok(Value::Real(Mat::col(d)))
+                Ok(Value::Real(Mat { r, c, d }))
+            }
+            "date" | "daily" => {
+                nargs(name, v, 2, 3)?;
+                let sm = v[0].smat()?;
+                let mask = v[1].text()?;
+                let topyear = if v.len() >= 3 {
+                    let t = v[2].num()?;
+                    if is_miss(t) { None } else { Some(t as i32) }
+                } else {
+                    None
+                };
+                let d: Vec<f64> = sm
+                    .d
+                    .iter()
+                    .map(|s| {
+                        crate::expression::parse_stata_date_mask(s, &mask, topyear)
+                            .unwrap_or(MISSING)
+                    })
+                    .collect();
+                Ok(Value::Real(Mat { r: sm.r, c: sm.c, d }))
+            }
+            "monthly" | "quarterly" | "halfyearly" | "yearly" => {
+                nargs(name, v, 2, 3)?;
+                let sm = v[0].smat()?;
+                let mask = v[1].text()?;
+                let topyear = if v.len() >= 3 {
+                    let t = v[2].num()?;
+                    if is_miss(t) { None } else { Some(t as i32) }
+                } else {
+                    None
+                };
+                let d: Vec<f64> = sm
+                    .d
+                    .iter()
+                    .map(|s| parse_stata_periodic_str(s, &mask, name, topyear).unwrap_or(MISSING))
+                    .collect();
+                Ok(Value::Real(Mat { r: sm.r, c: sm.c, d }))
             }
             "rowshape" => {
                 nargs(name, v, 2, 2)?;
@@ -3642,4 +4061,278 @@ pub(crate) fn mata_str_to_bytes(s: &str) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Parse a Stata periodic date string for `monthly()`, `quarterly()`, `halfyearly()`, `yearly()`.
+fn parse_stata_periodic_str(s: &str, mask: &str, kind: &str, topyear: Option<i32>) -> Option<f64> {
+    let raw = s.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let mask_up = mask.trim().to_ascii_uppercase();
+    // Extract tokens: contiguous digit runs or alpha runs
+    let mut toks: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut cur_kind = 0u8; // 1=digit, 2=alpha
+    for ch in raw.chars() {
+        let k = if ch.is_ascii_digit() {
+            1
+        } else if ch.is_ascii_alphabetic() {
+            2
+        } else {
+            0
+        };
+        if k == 0 {
+            if !cur.is_empty() {
+                toks.push(std::mem::take(&mut cur));
+                cur_kind = 0;
+            }
+        } else if k == cur_kind {
+            cur.push(ch);
+        } else {
+            if !cur.is_empty() {
+                toks.push(std::mem::take(&mut cur));
+            }
+            cur.push(ch);
+            cur_kind = k;
+        }
+    }
+    if !cur.is_empty() {
+        toks.push(cur);
+    }
+    let adjust_year = |y: i64| -> Option<i64> {
+        if y >= 100 {
+            Some(y)
+        } else if let Some(top) = topyear {
+            let mut full = (top as i64 / 100) * 100 + y;
+            if full > top as i64 {
+                full -= 100;
+            }
+            Some(full)
+        } else if mask_up.contains("20Y") {
+            Some(2000 + y)
+        } else if mask_up.contains("19Y") {
+            Some(1900 + y)
+        } else {
+            None
+        }
+    };
+    let parse_month_name = |t: &str| -> Option<i64> {
+        let low = t.to_ascii_lowercase();
+        let m = if low.starts_with("jan") { 1 }
+        else if low.starts_with("feb") { 2 }
+        else if low.starts_with("mar") { 3 }
+        else if low.starts_with("apr") { 4 }
+        else if low.starts_with("may") { 5 }
+        else if low.starts_with("jun") { 6 }
+        else if low.starts_with("jul") { 7 }
+        else if low.starts_with("aug") { 8 }
+        else if low.starts_with("sep") { 9 }
+        else if low.starts_with("oct") { 10 }
+        else if low.starts_with("nov") { 11 }
+        else if low.starts_with("dec") { 12 }
+        else { return None; };
+        Some(m)
+    };
+    match kind {
+        "yearly" => {
+            if toks.len() == 1 {
+                let y: i64 = toks[0].parse().ok()?;
+                return Some(adjust_year(y)? as f64);
+            }
+            None
+        }
+        "monthly" => {
+            let clean: Vec<&str> = toks
+                .iter()
+                .map(String::as_str)
+                .filter(|t| !t.eq_ignore_ascii_case("m"))
+                .collect();
+            if clean.len() != 2 {
+                return None;
+            }
+            let ym_order = mask_up.find('Y').unwrap_or(0) < mask_up.find('M').unwrap_or(1);
+            let (ys, ms) = if ym_order { (clean[0], clean[1]) } else { (clean[1], clean[0]) };
+            let y = adjust_year(ys.parse::<i64>().ok()?)?;
+            let m = ms.parse::<i64>().ok().or_else(|| parse_month_name(ms))?;
+            if (1..=12).contains(&m) {
+                Some(((y - 1960) * 12 + (m - 1)) as f64)
+            } else {
+                None
+            }
+        }
+        "quarterly" => {
+            let clean: Vec<&str> = toks
+                .iter()
+                .map(String::as_str)
+                .filter(|t| !t.eq_ignore_ascii_case("q"))
+                .collect();
+            if clean.len() != 2 {
+                return None;
+            }
+            let yq_order = mask_up.find('Y').unwrap_or(0) < mask_up.find('Q').unwrap_or(1);
+            let (ys, qs) = if yq_order { (clean[0], clean[1]) } else { (clean[1], clean[0]) };
+            let y = adjust_year(ys.parse::<i64>().ok()?)?;
+            let q: i64 = qs.parse().ok()?;
+            if (1..=4).contains(&q) {
+                Some(((y - 1960) * 4 + (q - 1)) as f64)
+            } else {
+                None
+            }
+        }
+        "halfyearly" => {
+            let clean: Vec<&str> = toks
+                .iter()
+                .map(String::as_str)
+                .filter(|t| !t.eq_ignore_ascii_case("h"))
+                .collect();
+            if clean.len() != 2 {
+                return None;
+            }
+            let yh_order = mask_up.find('Y').unwrap_or(0) < mask_up.find('H').unwrap_or(1);
+            let (ys, hs) = if yh_order { (clean[0], clean[1]) } else { (clean[1], clean[0]) };
+            let y = adjust_year(ys.parse::<i64>().ok()?)?;
+            let h: i64 = hs.parse().ok()?;
+            if (1..=2).contains(&h) {
+                Some(((y - 1960) * 2 + (h - 1)) as f64)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Decode raw bytes into UTF-8 according to common Stata/ICU encoding names (`ustrfrom`).
+fn decode_bytes_with_encoding(raw: &[u8], enc: &str) -> String {
+    match enc {
+        "utf-8" | "utf8" => String::from_utf8_lossy(raw).into_owned(),
+        "latin1" | "iso-8859-1" | "iso8859-1" | "iso_8859-1" => {
+            raw.iter().map(|&b| b as char).collect()
+        }
+        "windows-1252" | "cp1252" | "win1252" => {
+            const CP1252_HI: [char; 32] = [
+                '\u{20AC}', '\u{FFFD}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+                '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{FFFD}', '\u{017D}', '\u{FFFD}',
+                '\u{FFFD}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+                '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{FFFD}', '\u{017E}', '\u{0178}',
+            ];
+            raw.iter()
+                .map(|&b| {
+                    if (0x80..=0x9F).contains(&b) {
+                        CP1252_HI[(b - 0x80) as usize]
+                    } else {
+                        b as char
+                    }
+                })
+                .collect()
+        }
+        "windows-1250" | "cp1250" => {
+            const CP1250_HI: [char; 128] = [
+                '\u{20AC}','\u{FFFD}','\u{201A}','\u{FFFD}','\u{201E}','\u{2026}','\u{2020}','\u{2021}',
+                '\u{FFFD}','\u{2030}','\u{0160}','\u{2039}','\u{015A}','\u{0164}','\u{017D}','\u{0179}',
+                '\u{FFFD}','\u{2018}','\u{2019}','\u{201C}','\u{201D}','\u{2022}','\u{2013}','\u{2014}',
+                '\u{FFFD}','\u{2122}','\u{0161}','\u{203A}','\u{015B}','\u{0165}','\u{017E}','\u{017A}',
+                '\u{00A0}','\u{02C7}','\u{02D8}','\u{0141}','\u{00A4}','\u{0104}','\u{00A6}','\u{00A7}',
+                '\u{00A8}','\u{00A9}','\u{015E}','\u{00AB}','\u{00AC}','\u{00AD}','\u{00AE}','\u{017B}',
+                '\u{00B0}','\u{00B1}','\u{02DB}','\u{0142}','\u{00B4}','\u{00B5}','\u{00B6}','\u{00B7}',
+                '\u{00B8}','\u{0105}','\u{015F}','\u{00BB}','\u{013D}','\u{02DD}','\u{013E}','\u{017C}',
+                '\u{0154}','\u{00C1}','\u{00C2}','\u{0102}','\u{00C4}','\u{0139}','\u{0106}','\u{00C7}',
+                '\u{010C}','\u{00C9}','\u{0118}','\u{00CB}','\u{011A}','\u{00CD}','\u{00CE}','\u{010E}',
+                '\u{0110}','\u{0143}','\u{0147}','\u{00D3}','\u{00D4}','\u{0150}','\u{00D6}','\u{00D7}',
+                '\u{0158}','\u{016E}','\u{00DA}','\u{0170}','\u{00DC}','\u{00DD}','\u{0162}','\u{00DF}',
+                '\u{0155}','\u{00E1}','\u{00E2}','\u{0103}','\u{00E4}','\u{013A}','\u{0107}','\u{00E7}',
+                '\u{010D}','\u{00E9}','\u{0119}','\u{00EB}','\u{011B}','\u{00ED}','\u{00EE}','\u{010F}',
+                '\u{0111}','\u{0144}','\u{0148}','\u{00F3}','\u{00F4}','\u{0151}','\u{00F6}','\u{00F7}',
+                '\u{0159}','\u{016F}','\u{00FA}','\u{0171}','\u{00FC}','\u{00FD}','\u{0163}','\u{02D9}',
+            ];
+            raw.iter()
+                .map(|&b| if b >= 0x80 { CP1250_HI[(b - 0x80) as usize] } else { b as char })
+                .collect()
+        }
+        _ => String::from_utf8_lossy(raw).into_owned(),
+    }
+}
+
+/// Encode a UTF-8 string into target encoding bytes for `ustrto(s, enc, mode)`.
+fn encode_str_with_encoding(s: &str, enc: &str, mode: i32) -> Vec<u8> {
+    match enc {
+        "utf-8" | "utf8" => mata_str_to_bytes(s),
+        "ascii" => {
+            let mut out = Vec::with_capacity(s.len());
+            for ch in s.chars() {
+                if (ch as u32) <= 0x7F {
+                    out.push(ch as u8);
+                } else if mode == 1 {
+                    out.push(b'?');
+                }
+            }
+            out
+        }
+        "latin1" | "iso-8859-1" | "iso8859-1" | "iso_8859-1" => {
+            let mut out = Vec::with_capacity(s.len());
+            for ch in s.chars() {
+                let cp = ch as u32;
+                if cp <= 0xFF {
+                    out.push(cp as u8);
+                } else if mode == 1 {
+                    out.push(b'?');
+                }
+            }
+            out
+        }
+        "windows-1252" | "cp1252" | "win1252" => {
+            const CP1252_HI: [char; 32] = [
+                '\u{20AC}', '\u{FFFD}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+                '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{FFFD}', '\u{017D}', '\u{FFFD}',
+                '\u{FFFD}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+                '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{FFFD}', '\u{017E}', '\u{0178}',
+            ];
+            let mut out = Vec::with_capacity(s.len());
+            for ch in s.chars() {
+                let cp = ch as u32;
+                if cp <= 0x7F || (0xA0..=0xFF).contains(&cp) {
+                    out.push(cp as u8);
+                } else if let Some(idx) = CP1252_HI.iter().position(|&c| c == ch && c != '\u{FFFD}') {
+                    out.push(0x80 + idx as u8);
+                } else if mode == 1 {
+                    out.push(b'?');
+                }
+            }
+            out
+        }
+        "windows-1250" | "cp1250" => {
+            const CP1250_HI: [char; 128] = [
+                '\u{20AC}','\u{FFFD}','\u{201A}','\u{FFFD}','\u{201E}','\u{2026}','\u{2020}','\u{2021}',
+                '\u{FFFD}','\u{2030}','\u{0160}','\u{2039}','\u{015A}','\u{0164}','\u{017D}','\u{0179}',
+                '\u{FFFD}','\u{2018}','\u{2019}','\u{201C}','\u{201D}','\u{2022}','\u{2013}','\u{2014}',
+                '\u{FFFD}','\u{2122}','\u{0161}','\u{203A}','\u{015B}','\u{0165}','\u{017E}','\u{017A}',
+                '\u{00A0}','\u{02C7}','\u{02D8}','\u{0141}','\u{00A4}','\u{0104}','\u{00A6}','\u{00A7}',
+                '\u{00A8}','\u{00A9}','\u{015E}','\u{00AB}','\u{00AC}','\u{00AD}','\u{00AE}','\u{017B}',
+                '\u{00B0}','\u{00B1}','\u{02DB}','\u{0142}','\u{00B4}','\u{00B5}','\u{00B6}','\u{00B7}',
+                '\u{00B8}','\u{0105}','\u{015F}','\u{00BB}','\u{013D}','\u{02DD}','\u{013E}','\u{017C}',
+                '\u{0154}','\u{00C1}','\u{00C2}','\u{0102}','\u{00C4}','\u{0139}','\u{0106}','\u{00C7}',
+                '\u{010C}','\u{00C9}','\u{0118}','\u{00CB}','\u{011A}','\u{00CD}','\u{00CE}','\u{010E}',
+                '\u{0110}','\u{0143}','\u{0147}','\u{00D3}','\u{00D4}','\u{0150}','\u{00D6}','\u{00D7}',
+                '\u{0158}','\u{016E}','\u{00DA}','\u{0170}','\u{00DC}','\u{00DD}','\u{0162}','\u{00DF}',
+                '\u{0155}','\u{00E1}','\u{00E2}','\u{0103}','\u{00E4}','\u{013A}','\u{0107}','\u{00E7}',
+                '\u{010D}','\u{00E9}','\u{0119}','\u{00EB}','\u{011B}','\u{00ED}','\u{00EE}','\u{010F}',
+                '\u{0111}','\u{0144}','\u{0148}','\u{00F3}','\u{00F4}','\u{0151}','\u{00F6}','\u{00F7}',
+                '\u{0159}','\u{016F}','\u{00FA}','\u{0171}','\u{00FC}','\u{00FD}','\u{0163}','\u{02D9}',
+            ];
+            let mut out = Vec::with_capacity(s.len());
+            for ch in s.chars() {
+                let cp = ch as u32;
+                if cp <= 0x7F {
+                    out.push(cp as u8);
+                } else if let Some(idx) = CP1250_HI.iter().position(|&c| c == ch && c != '\u{FFFD}') {
+                    out.push(0x80 + idx as u8);
+                } else if mode == 1 {
+                    out.push(b'?');
+                }
+            }
+            out
+        }
+        _ => mata_str_to_bytes(s),
+    }
 }

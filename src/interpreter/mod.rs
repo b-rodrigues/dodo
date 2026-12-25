@@ -854,8 +854,8 @@ impl Interpreter {
         let outcome = self.dispatch_command(&command, rest, quiet);
         if outcome.is_ok() {
             match command.as_str() {
-                "clear" | "use" | "u" | "us" | "sysuse" | "save" | "sa" | "sav" | "import"
-                | "infile" => {
+                "clear" | "use" | "u" | "us" | "sysuse" | "webuse" | "save" | "sa" | "sav"
+                | "import" | "infile" => {
                     self.data_changed = false;
                 }
                 "generate" | "gen" | "ge" | "g" | "replace" | "egen" | "drop" | "keep"
@@ -863,8 +863,8 @@ impl Interpreter {
                 | "collapse" | "reshape" | "recode" | "destring" | "tostring" | "encode"
                 | "decode" | "label" | "la" | "lab" | "char" | "note" | "notes" | "note:"
                 | "notes:" | "compress" | "order" | "recast" | "mvencode" | "mvdecode"
-                | "expand" | "duplicates" | "fillin" | "tsfill" | "xtset" | "tsset"
-                | "svyset" => {
+                | "expand" | "duplicates" | "fillin" | "tsfill" | "tsappend" | "split"
+                | "xtset" | "tsset" | "svyset" => {
                     self.data_changed = true;
                 }
                 "set" if rest.trim_start().to_ascii_lowercase().starts_with("obs") => {
@@ -1156,10 +1156,11 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "sysuse" => {
+            "sysuse" | "webuse" => {
                 self.exec_sysuse(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "lmbuild" => Ok(Flow::Normal),
             "use" | "u" | "us" => {
                 let (main, options) = split_comma(rest);
                 // Support both `use filename [if] [in] [, clear nolabel]`
@@ -1608,6 +1609,18 @@ impl Interpreter {
             }
             "tsfill" => {
                 self.exec_tsfill(rest)?;
+                Ok(Flow::Normal)
+            }
+            "tsappend" => {
+                self.exec_tsappend(rest)?;
+                Ok(Flow::Normal)
+            }
+            "tsreport" => {
+                self.exec_tsreport(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "split" => {
+                self.exec_split(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "mark" => {
@@ -2246,7 +2259,7 @@ impl Interpreter {
                 } else if let Some(after_colon) = value.strip_prefix(':') {
                     self.eval_extended_macro_fn(after_colon.trim())?
                 } else {
-                    strip_macro_quotes(value).to_string()
+                    normalize_macro_rhs(value)
                 };
                 if val.is_empty() {
                     self.globals.remove(name);
@@ -2316,7 +2329,7 @@ impl Interpreter {
                 } else if let Some(after_colon) = value.strip_prefix(':') {
                     self.eval_extended_macro_fn(after_colon.trim())?
                 } else {
-                    strip_macro_quotes(value).to_string()
+                    normalize_macro_rhs(value)
                 };
                 self.locals.insert(name.to_string(), value);
                 Ok(Flow::Normal)
@@ -3088,11 +3101,16 @@ impl Interpreter {
                     index += 1;
                     continue;
                 }
-                let mut end = index + 1;
-                while end < chars.len() && is_macro_char(chars[end]) {
-                    end += 1;
-                }
-                if end > index + 1 {
+                // In Stata [U] 18.3.2, unbraced global macro names must start with a letter or `_`
+                // (never a digit, so regex backreferences like "$1-$2" remain literal).
+                let first_ok = chars
+                    .get(index + 1)
+                    .is_some_and(|c| c.is_ascii_alphabetic() || *c == '_');
+                if first_ok {
+                    let mut end = index + 1;
+                    while end < chars.len() && is_macro_char(chars[end]) {
+                        end += 1;
+                    }
                     let name: String = chars[index + 1..end].iter().collect();
                     if let Some(value) = self.globals.get(&name) {
                         output.push_str(value);

@@ -365,7 +365,7 @@ impl Interpreter {
 
     pub(super) fn exec_insheet(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut mapped_opts: Vec<String> = Vec::new();
+        let mut mapped_opts: Vec<String> = vec!["bindquote(strict)".to_string()];
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
             if low == "clear" {
@@ -617,11 +617,15 @@ impl Interpreter {
                 !all_numeric
             }
         };
+        let max_cols = parsed_rows.iter().map(Vec::len).max().unwrap_or(0);
         let (raw_headers, data_rows): (Vec<String>, &[Vec<String>]) = if varnames_first_row {
-            (parsed_rows[0].clone(), &parsed_rows[1..])
+            let mut hdrs = parsed_rows[0].clone();
+            while hdrs.len() < max_cols {
+                hdrs.push(format!("v{}", hdrs.len() + 1));
+            }
+            (hdrs, &parsed_rows[1..])
         } else {
-            let ncols = parsed_rows[0].len();
-            ((1..=ncols).map(|i| format!("v{i}")).collect(), &parsed_rows[..])
+            ((1..=max_cols).map(|i| format!("v{i}")).collect(), &parsed_rows[..])
         };
         let ncols = raw_headers.len();
         let var_names = if case_preserve {
@@ -1110,6 +1114,7 @@ impl Interpreter {
         let mut describe_only = false;
         let mut case_mode = "preserve".to_string();
         let mut sheet_name: Option<String> = None;
+        let mut cellrange_opt: Option<String> = None;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("clear") {
                 clear = true;
@@ -1123,8 +1128,11 @@ impl Interpreter {
                 sheet_name = Some(strip_quotes(&inner).to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["case"]) {
                 case_mode = inner.trim().to_ascii_lowercase();
-            } else if parse_paren_option(&opt, &["cellrange", "cellra"]).is_some() {
-                // accepted compatibility options
+            } else if let Some(inner) = parse_paren_option(&opt, &["cellrange", "cellra"]) {
+                let cr = strip_quotes(&inner).trim().to_string();
+                if !cr.is_empty() {
+                    cellrange_opt = Some(cr);
+                }
             } else {
                 return Err(format!("import excel option is not implemented: {opt}"));
             }
@@ -1186,11 +1194,68 @@ impl Interpreter {
         let range = workbook
             .worksheet_range(&target_sheet)
             .map_err(|err| format!("import excel sheet '{target_sheet}': {err}"))?;
-        let all_rows: Vec<Vec<Data>> = range.rows().map(|r| r.to_vec()).collect();
-        if all_rows.is_empty() {
-            return Err(format!("{}: worksheet '{target_sheet}' is empty", path.display()));
+        let (r_start, c_start, r_end, c_end) = match (range.start(), range.end()) {
+            (Some((rs, cs)), Some((re, ce))) => {
+                if let Some(ref cr) = cellrange_opt {
+                    let (a_str, b_str_opt) = match cr.split_once(':') {
+                        Some((a, b)) => (a.trim(), Some(b.trim())),
+                        None => (cr.trim(), None),
+                    };
+                    let (ar, ac) = if a_str.is_empty() {
+                        (rs, cs)
+                    } else {
+                        parse_excel_cell_ref(a_str)
+                            .map(|(r, c)| (r, c as u32))
+                            .ok_or_else(|| rc_err(198, format!("invalid cellrange({cr})")))?
+                    };
+                    let (br, bc) = match b_str_opt {
+                        Some(bs) if !bs.is_empty() => parse_excel_cell_ref(bs)
+                            .map(|(r, c)| (r, c as u32))
+                            .ok_or_else(|| rc_err(198, format!("invalid cellrange({cr})")))?,
+                        _ => (re, ce),
+                    };
+                    if ar > br || ac > bc {
+                        return Err(rc_err(198, format!("invalid cellrange({cr})")));
+                    }
+                    (ar, ac, br, bc)
+                } else {
+                    (rs, cs, re, ce)
+                }
+            }
+            _ => {
+                // Empty worksheet: Stata loads 0 vars, 0 obs (or errors if cellrange invalid)
+                if cellrange_opt.is_some() {
+                    return Err(rc_err(198, format!("worksheet '{target_sheet}' is empty")));
+                }
+                self.dataset = Some(Dataset {
+                    release: Release::V118,
+                    byte_order: ByteOrder::LittleEndian,
+                    dataset_label: String::new(),
+                    timestamp: None,
+                    variables: Vec::new(),
+                    rows: Vec::new(),
+                    value_labels: Vec::new(),
+                    characteristics: Vec::new(),
+                    sort_order: Vec::new(),
+                });
+                self.data_changed = false;
+                return Ok(());
+            }
+        };
+        let nrows_span = (r_end - r_start + 1) as usize;
+        let ncols = (c_end - c_start + 1) as usize;
+        let mut all_rows: Vec<Vec<Data>> = Vec::with_capacity(nrows_span);
+        for rr in r_start..=r_end {
+            let mut row_cells = Vec::with_capacity(ncols);
+            for cc in c_start..=c_end {
+                let cell = range
+                    .get_value((rr, cc))
+                    .cloned()
+                    .unwrap_or(Data::Empty);
+                row_cells.push(cell);
+            }
+            all_rows.push(row_cells);
         }
-        let ncols = all_rows.iter().map(Vec::len).max().unwrap_or(0);
         let (raw_headers, data_rows): (Vec<String>, &[Vec<Data>]) = if firstrow {
             let hdrs = (0..ncols)
                 .map(|c| {
@@ -1203,18 +1268,7 @@ impl Interpreter {
             (hdrs, &all_rows[1..])
         } else {
             let hdrs = (0..ncols)
-                .map(|c| {
-                    let mut n = c;
-                    let mut letters = String::new();
-                    loop {
-                        letters.insert(0, (b'A' + (n % 26) as u8) as char);
-                        if n < 26 {
-                            break;
-                        }
-                        n = n / 26 - 1;
-                    }
-                    letters
-                })
+                .map(|c| excel_col_letters(c_start + c as u32))
                 .collect();
             (hdrs, &all_rows[..])
         };
@@ -1754,7 +1808,7 @@ impl Interpreter {
                 Ok(())
             }
             _ => {
-                // Cell assignment(s): e.g. `putexcel A1 = "text", bold` or `putexcel B5 = 42`
+                // Cell assignment(s): e.g. `putexcel A1 = "text", bold` or `putexcel A1 = "Region" B1 = 2020 F1 = 2021`
                 let (main, options) = split_comma(trimmed);
                 let mut bold = false;
                 let mut italic = false;
@@ -1766,26 +1820,60 @@ impl Interpreter {
                         italic = true;
                     }
                 }
-                let eq_pos = main
-                    .find('=')
-                    .ok_or_else(|| rc_err(198, format!("invalid putexcel syntax: {trimmed}")))?;
-                let lhs = main[..eq_pos].trim();
-                let rhs = main[eq_pos + 1..].trim();
-                let (cell_r, cell_c) = parse_excel_cell_ref(lhs)
-                    .ok_or_else(|| rc_err(198, format!("invalid Excel cell reference: {lhs}")))?;
-                let cell_val = if (rhs.starts_with('`') && rhs.ends_with('\''))
-                    || (rhs.starts_with('"') && rhs.ends_with('"'))
-                {
-                    ExcelVal::Str(strip_quotes(rhs).to_string())
-                } else {
-                    let env = self.scalar_env();
-                    match evaluate(rhs, &env) {
-                        Ok(Cell::Number(v)) if v.is_finite() => ExcelVal::Num(v),
-                        Ok(Cell::String(s)) => ExcelVal::Str(s),
-                        Ok(_) => ExcelVal::Str(String::new()),
-                        Err(_) => ExcelVal::Str(strip_quotes(rhs).to_string()),
+                let assignments = parse_putexcel_assignments(main)?;
+                if assignments.is_empty() {
+                    // Formatting-only call: e.g. `putexcel A1, bold` (no `=` value assignment).
+                    let cell_tokens = split_names(main);
+                    if !cell_tokens.is_empty()
+                        && cell_tokens.iter().all(|t| parse_excel_cell_ref(t).is_some())
+                    {
+                        let st = self.putexcel_state.as_mut().ok_or_else(|| {
+                            rc_err(198, "putexcel file not set; run putexcel set first")
+                        })?;
+                        let sheet_name = st.current_sheet.clone();
+                        if let Some((_, cells)) =
+                            st.sheets.iter_mut().find(|(n, _)| n == &sheet_name)
+                        {
+                            for tok in cell_tokens {
+                                if let Some((r, c)) = parse_excel_cell_ref(&tok) {
+                                    if let Some(existing) = cells.get_mut(&(r, c)) {
+                                        if bold {
+                                            existing.bold = true;
+                                        }
+                                        if italic {
+                                            existing.italic = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !st.open {
+                            save_xlsx_sheets(&st.path, &st.sheets)?;
+                        }
+                        return Ok(());
                     }
-                };
+                    return Err(rc_err(198, format!("invalid putexcel syntax: {trimmed}")));
+                }
+                let mut parsed_cells: Vec<(u32, u16, ExcelVal)> = Vec::with_capacity(assignments.len());
+                for (lhs, rhs) in assignments {
+                    let (cell_r, cell_c) = parse_excel_cell_ref(&lhs)
+                        .ok_or_else(|| rc_err(198, format!("invalid Excel cell reference: {lhs}")))?;
+                    let rhs_t = rhs.trim();
+                    let cell_val = if (rhs_t.starts_with("`\"") && rhs_t.ends_with("\"'"))
+                        || (rhs_t.starts_with('"') && rhs_t.ends_with('"'))
+                    {
+                        ExcelVal::Str(strip_quotes(rhs_t).to_string())
+                    } else {
+                        let env = self.scalar_env();
+                        match evaluate(rhs_t, &env) {
+                            Ok(Cell::Number(v)) if v.is_finite() => ExcelVal::Num(v),
+                            Ok(Cell::String(s)) => ExcelVal::Str(s),
+                            Ok(_) => ExcelVal::Str(String::new()),
+                            Err(_) => ExcelVal::Str(strip_quotes(rhs_t).to_string()),
+                        }
+                    };
+                    parsed_cells.push((cell_r, cell_c, cell_val));
+                }
                 let st = self
                     .putexcel_state
                     .as_mut()
@@ -1799,14 +1887,16 @@ impl Interpreter {
                             .push((sheet_name, std::collections::BTreeMap::new()));
                         &mut st.sheets.last_mut().unwrap().1
                     };
-                sheet_cells.insert(
-                    (cell_r, cell_c),
-                    ExcelCell {
-                        val: cell_val,
-                        bold,
-                        italic,
-                    },
-                );
+                for (cell_r, cell_c, cell_val) in parsed_cells {
+                    sheet_cells.insert(
+                        (cell_r, cell_c),
+                        ExcelCell {
+                            val: cell_val,
+                            bold,
+                            italic,
+                        },
+                    );
+                }
                 if !st.open {
                     save_xlsx_sheets(&st.path, &st.sheets)?;
                 }
@@ -2038,4 +2128,70 @@ fn save_xlsx_sheets(path: &Path, sheets: &[(String, ExcelSheetMap)]) -> Result<(
     wb.save(path)
         .map_err(|e| format!("could not write {}: {e}", path.display()))?;
     Ok(())
+}
+
+/// Split `A1 = "Region" B1 = 2020 F1 = 2021` into `(cell_ref, rhs)` pairs.
+fn parse_putexcel_assignments(main: &str) -> Result<Vec<(String, String)>, String> {
+    let bytes = main.as_bytes();
+    let mut eq_positions: Vec<(usize, usize, usize)> = Vec::new(); // (lhs_start, lhs_end, eq_idx)
+    let mut i = 0usize;
+    let mut in_quote = false;
+    let mut compound_depth = 0usize;
+    let mut paren_depth = 0usize;
+    while i < bytes.len() {
+        if !in_quote && i + 1 < bytes.len() && bytes[i] == b'`' && bytes[i + 1] == b'"' {
+            compound_depth += 1;
+            i += 2;
+            continue;
+        }
+        if compound_depth > 0 && i + 1 < bytes.len() && bytes[i] == b'"' && bytes[i + 1] == b'\'' {
+            compound_depth -= 1;
+            i += 2;
+            continue;
+        }
+        if compound_depth == 0 && bytes[i] == b'"' {
+            in_quote = !in_quote;
+            i += 1;
+            continue;
+        }
+        if !in_quote && compound_depth == 0 {
+            if bytes[i] == b'(' {
+                paren_depth += 1;
+            } else if bytes[i] == b')' {
+                paren_depth = paren_depth.saturating_sub(1);
+            } else if paren_depth == 0
+                && bytes[i] == b'='
+                && (i == 0 || !matches!(bytes[i - 1], b'=' | b'!' | b'<' | b'>'))
+                && (i + 1 >= bytes.len() || bytes[i + 1] != b'=')
+            {
+                // Walk backward over whitespace then the cell ref token
+                let mut end = i;
+                while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+                    end -= 1;
+                }
+                let mut start = end;
+                while start > 0 && !bytes[start - 1].is_ascii_whitespace() {
+                    start -= 1;
+                }
+                let tok = &main[start..end];
+                if parse_excel_cell_ref(tok).is_some() {
+                    eq_positions.push((start, end, i));
+                }
+            }
+        }
+        i += 1;
+    }
+    let mut out = Vec::with_capacity(eq_positions.len());
+    for idx in 0..eq_positions.len() {
+        let (ls, le, eq_i) = eq_positions[idx];
+        let rhs_end = if idx + 1 < eq_positions.len() {
+            eq_positions[idx + 1].0
+        } else {
+            main.len()
+        };
+        let lhs = main[ls..le].trim().to_string();
+        let rhs = main[eq_i + 1..rhs_end].trim().to_string();
+        out.push((lhs, rhs));
+    }
+    Ok(out)
 }

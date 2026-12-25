@@ -1586,6 +1586,59 @@ pub(super) fn strip_macro_quotes(text: &str) -> &str {
     trimmed
 }
 
+/// Normalize the unquoted RHS of `local name text` / `global name text`:
+/// - If enclosed in outer `"..."` or `` `"..."' ``, strip the outer quotes and preserve inner text verbatim.
+/// - Otherwise (unquoted macro text), collapse runs of unquoted whitespace to a single space, matching Stata `[P] macro`.
+pub(super) fn normalize_macro_rhs(text: &str) -> String {
+    let trimmed = text.trim();
+    let stripped = strip_macro_quotes(trimmed);
+    if stripped.len() != trimmed.len() {
+        return stripped.to_string();
+    }
+    let bytes = trimmed.as_bytes();
+    let mut out = String::with_capacity(trimmed.len());
+    let mut i = 0usize;
+    let mut in_quote = false;
+    let mut compound_depth = 0usize;
+    let mut prev_ws = false;
+    while i < bytes.len() {
+        if !in_quote && i + 1 < bytes.len() && bytes[i] == b'`' && bytes[i + 1] == b'"' {
+            compound_depth += 1;
+            out.push_str("`\"");
+            i += 2;
+            prev_ws = false;
+            continue;
+        }
+        if compound_depth > 0 && i + 1 < bytes.len() && bytes[i] == b'"' && bytes[i + 1] == b'\'' {
+            compound_depth -= 1;
+            out.push_str("\"'");
+            i += 2;
+            prev_ws = false;
+            continue;
+        }
+        if compound_depth == 0 && bytes[i] == b'"' {
+            in_quote = !in_quote;
+            out.push('"');
+            i += 1;
+            prev_ws = false;
+            continue;
+        }
+        if !in_quote && compound_depth == 0 && matches!(bytes[i], b' ' | b'\t') {
+            if !prev_ws {
+                out.push(' ');
+                prev_ws = true;
+            }
+            i += 1;
+            continue;
+        }
+        let ch = trimmed[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+        prev_ws = false;
+    }
+    out
+}
+
 pub(super) fn strip_quotes(text: &str) -> &str {
     let trimmed = text.trim();
     if trimmed.len() >= 4 && trimmed.starts_with("`\"") && trimmed.ends_with("\"'") {
@@ -3235,6 +3288,10 @@ pub(super) fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<Strin
                     in_quotes = false;
                     i += 1;
                 }
+            } else if ch == '\r' && chars.get(i + 1) == Some(&'\n') {
+                // Stata [D] import delimited normalizes CRLF inside quoted fields to CR.
+                current.push('\r');
+                i += 2;
             } else {
                 current.push(ch);
                 i += 1;

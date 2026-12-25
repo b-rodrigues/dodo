@@ -16,6 +16,8 @@ impl Interpreter {
         let mut dydx_vars: Option<Vec<String>> = None;
         let mut at_specs: Vec<(String, Vec<f64>)> = Vec::new();
         let mut atmeans = false;
+        let mut custom_expr: Option<String> = None;
+        let mut post_results = false;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["dydx"]) {
                 let t = inner.trim();
@@ -51,10 +53,20 @@ impl Interpreter {
                         at_specs.push((vname, vals));
                     }
                 }
+            } else if let Some(inner) =
+                parse_paren_option(&opt, &["expression", "exp", "expr"])
+            {
+                let e = inner.trim();
+                if !e.is_empty() {
+                    custom_expr = Some(e.to_string());
+                }
             } else if opt.eq_ignore_ascii_case("atmeans") {
                 atmeans = true;
+            } else if opt.eq_ignore_ascii_case("post") {
+                post_results = true;
             } else if parse_paren_option(&opt, &["saving", "predict", "level"]).is_some()
-                || opt.eq_ignore_ascii_case("post")
+                || opt.eq_ignore_ascii_case("nose")
+                || opt.eq_ignore_ascii_case("nofvlabel")
             {
                 // accepted options
             } else {
@@ -71,6 +83,43 @@ impl Interpreter {
         if est_rows.is_empty() {
             return Err("margins: estimation sample is empty".to_string());
         }
+
+        let s_env = self.scalar_env();
+        let eval_mu = |eta: f64| -> f64 {
+            if let Some(ref expr_str) = custom_expr {
+                let replaced = replace_xb_call(expr_str, &format!("({eta:.17e})"));
+                if let Ok(Cell::Number(v)) = evaluate(&replaced, &s_env) {
+                    return v;
+                }
+                return f64::NAN;
+            }
+            match reg.kind {
+                ModelKind::Logit => 1.0 / (1.0 + (-eta).exp()),
+                ModelKind::Probit => normal_cdf(eta),
+                ModelKind::Cloglog => 1.0 - (-eta.exp()).exp(),
+                ModelKind::Poisson => eta.exp(),
+                _ => eta,
+            }
+        };
+        let eval_dmu = |eta: f64| -> f64 {
+            if custom_expr.is_some() {
+                let h = 1e-6 * eta.abs().max(1.0);
+                return (eval_mu(eta + h) - eval_mu(eta - h)) / (2.0 * h);
+            }
+            match reg.kind {
+                ModelKind::Logit => {
+                    let p = 1.0 / (1.0 + (-eta).exp());
+                    p * (1.0 - p)
+                }
+                ModelKind::Probit => (-0.5 * eta * eta).exp() / (2.0 * std::f64::consts::PI).sqrt(),
+                ModelKind::Cloglog => {
+                    let ee = eta.exp();
+                    ee * (-ee).exp()
+                }
+                ModelKind::Poisson => eta.exp(),
+                _ => 1.0,
+            }
+        };
 
         // Helper: average predicted value across est_rows with given coef vector & column overrides
         let avg_pred = |coefs: &[f64], overrides: &[(usize, f64)]| -> f64 {
@@ -97,12 +146,7 @@ impl Interpreter {
                 if !reg.noconstant {
                     eta += *coefs.last().unwrap_or(&0.0);
                 }
-                let pred = match reg.kind {
-                    ModelKind::Logit => 1.0 / (1.0 + (-eta).exp()),
-                    ModelKind::Probit => normal_cdf(eta),
-                    ModelKind::Poisson => eta.exp(),
-                    _ => eta,
-                };
+                let pred = eval_mu(eta);
                 sum += pred;
                 count += 1;
             }
@@ -151,30 +195,6 @@ impl Interpreter {
                     *v /= nf;
                 }
             }
-            let eval_mu = |eta: f64| -> f64 {
-                match reg.kind {
-                    ModelKind::Logit => 1.0 / (1.0 + (-eta).exp()),
-                    ModelKind::Probit => normal_cdf(eta),
-                    ModelKind::Cloglog => 1.0 - (-eta.exp()).exp(),
-                    ModelKind::Poisson => eta.exp(),
-                    _ => eta,
-                }
-            };
-            let eval_dmu = |eta: f64| -> f64 {
-                match reg.kind {
-                    ModelKind::Logit => {
-                        let p = 1.0 / (1.0 + (-eta).exp());
-                        p * (1.0 - p)
-                    }
-                    ModelKind::Probit => (-0.5 * eta * eta).exp() / (2.0 * std::f64::consts::PI).sqrt(),
-                    ModelKind::Cloglog => {
-                        let ee = eta.exp();
-                        ee * (-ee).exp()
-                    }
-                    ModelKind::Poisson => eta.exp(),
-                    _ => 1.0,
-                }
-            };
 
             let at_grid: Vec<Vec<(usize, f64, String)>> = if at_specs.is_empty() {
                 vec![Vec::new()]
@@ -372,7 +392,7 @@ impl Interpreter {
             }
         }
 
-        // Store r(b) and r(V) matrices
+        // Store r(b), r(V), and r(table) matrices
         let m_len = estimates.len();
         let mut r_b = StataMatrix::filled(1, m_len, 0.0);
         r_b.data = estimates.clone();
@@ -386,11 +406,54 @@ impl Interpreter {
         r_v.data = v_data;
         r_v.row_names = labels.clone();
         r_v.col_names = labels.clone();
+        let mut r_table = StataMatrix::filled(9, m_len, f64::NAN);
+        r_table.row_names = vec![
+            "b".into(),
+            "se".into(),
+            "z".into(),
+            "pvalue".into(),
+            "ll".into(),
+            "ul".into(),
+            "df".into(),
+            "crit".into(),
+            "eform".into(),
+        ];
+        r_table.col_names = labels.clone();
+        let crit = 1.959_963_984_540_054;
+        for i in 0..m_len {
+            let b = estimates[i];
+            let se = ses[i];
+            let z = if se > 0.0 { b / se } else { f64::NAN };
+            let pv = if z.is_finite() {
+                2.0 * (1.0 - normal_cdf(z.abs()))
+            } else {
+                f64::NAN
+            };
+            r_table.data[i] = b;
+            r_table.data[m_len + i] = se;
+            r_table.data[2 * m_len + i] = z;
+            r_table.data[3 * m_len + i] = pv;
+            r_table.data[4 * m_len + i] = b - crit * se;
+            r_table.data[5 * m_len + i] = b + crit * se;
+            r_table.data[6 * m_len + i] = f64::NAN;
+            r_table.data[7 * m_len + i] = crit;
+            r_table.data[8 * m_len + i] = 0.0;
+        }
         self.r_results.clear();
-        self.r_results.insert("N".to_string(), Cell::Number(est_rows.len() as f64));
+        self.r_results
+            .insert("N".to_string(), Cell::Number(est_rows.len() as f64));
         self.r_matrices.clear();
-        self.r_matrices.insert("b".to_string(), r_b);
-        self.r_matrices.insert("V".to_string(), r_v);
+        self.r_matrices.insert("b".to_string(), r_b.clone());
+        self.r_matrices.insert("V".to_string(), r_v.clone());
+        self.r_matrices.insert("table".to_string(), r_table);
+        if post_results {
+            self.e_results
+                .insert("cmd".to_string(), Cell::String("margins".to_string()));
+            self.e_results
+                .insert("N".to_string(), Cell::Number(est_rows.len() as f64));
+            self.e_matrices.insert("b".to_string(), r_b);
+            self.e_matrices.insert("V".to_string(), r_v);
+        }
 
         if !quiet {
             println!("Predictive/Average margins   Number of obs = {}", est_rows.len());
@@ -1618,6 +1681,8 @@ impl Interpreter {
                 mode = Some("ue");
             } else if opt.eq_ignore_ascii_case("xbu") {
                 mode = Some("xbu");
+            } else if opt.eq_ignore_ascii_case("stdp") {
+                mode = Some("stdp");
             } else {
                 return Err(format!("predict option is not implemented: {opt}"));
             }
@@ -1788,6 +1853,7 @@ impl Interpreter {
                     }
                     let pred = match effective_mode {
                         "residuals" => fitted.predict_residual(dataset, row_idx),
+                        "stdp" => fitted.predict_stdp(dataset, row_idx),
                         "pr" => {
                             if let Some(oc) = outcome_opt {
                                 match fitted.kind {
@@ -2302,4 +2368,46 @@ impl SterEntry {
             e_sample: None,
         }
     }
+}
+
+/// Replace `xb()` (and `predict(xb)`) calls in a `margins, expression(...)` string
+/// with the evaluated linear predictor expression `rep`.
+fn replace_xb_call(expr: &str, rep: &str) -> String {
+    let bytes = expr.as_bytes();
+    let mut out = String::with_capacity(expr.len() + rep.len());
+    let mut i = 0usize;
+    let mut in_quote = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            in_quote = !in_quote;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if !in_quote {
+            let prev_is_ident = i > 0
+                && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            if !prev_is_ident {
+                if let Some(sub) = expr.get(i..i + 4) {
+                    if sub.eq_ignore_ascii_case("xb()") {
+                        out.push_str(rep);
+                        i += 4;
+                        continue;
+                    }
+                }
+                if let Some(sub) = expr.get(i..i + 11) {
+                    if sub.eq_ignore_ascii_case("predict(xb)") {
+                        out.push_str(rep);
+                        i += 11;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = expr[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }

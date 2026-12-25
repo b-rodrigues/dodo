@@ -2424,3 +2424,140 @@ end
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave5_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo-wave5-parity-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::create_dir_all(&dir);
+
+    let mut interp = classroom_interpreter(dir.clone());
+
+    interp
+        .exec_snippet(
+            r#"
+* 1. tsset r(tdelta)/r(unit1), tsappend, tsreport, characteristic sync
+clear
+set obs 4
+gen int id = cond(_n <= 2, 1, 2)
+gen int t = cond(mod(_n, 2) == 1, 2020, 2021)
+format t %ty
+xtset id t
+assert "`r(panelvar)'" == "id" & "`r(timevar)'" == "t" & r(tdelta) == 1 & "`r(unit1)'" == "y"
+keep if id == 1
+tsset t
+tsset
+assert "`r(panelvar)'" == "" & "`r(timevar)'" == "t" & r(tdelta) == 1
+tsreport
+assert r(N_gaps) == 0 & r(N_obs) == 2
+tsappend, add(3)
+assert _N == 5 & t[5] == 2024
+
+* 2. split, levelsof matrow(), merge force, predict stdp, ereturn hidden
+clear
+set obs 4
+gen str20 s = "a_1" in 1
+replace s = "b_2" in 2
+replace s = "c_3" in 3
+replace s = "d_4" in 4
+split s, parse("_") gen(part)
+assert part1[1] == "a" & part2[4] == "4"
+gen double x = _n
+gen double y = 2 + 3 * x + cond(mod(_n, 2) == 0, 1, -1)
+levelsof x, matrow(Mlev)
+assert rowsof(Mlev) == 4 & Mlev[4, 1] == 4
+regress y x
+predict double se_xb, stdp
+assert se_xb[1] > 0 & abs(se_xb[1] - se_xb[4]) < 1e-10
+program define _w5_ehid, eclass
+    ereturn post
+    ereturn hidden scalar hs = 42
+    ereturn hidden local hl "secret"
+end
+_w5_ehid
+assert e(hs) == 42 & "`e(hl)'" == "secret"
+
+* 3. margins expression(...) & post
+clear
+set obs 20
+gen double x = _n / 5
+gen double y = 1 + 0.5 * x + 0.05 * sin(_n)
+regress y x
+scalar fac = 1.2
+margins, dydx(x) expression(exp(xb()) * scalar(fac)) post
+assert abs(e(b)[1, 1] - r(b)[1, 1]) < 1e-12
+assert e(b)[1, 1] > 0
+
+* 4. Unquoted macro whitespace collapsing & $1/$2 global macro boundary
+local spaced a   b    c
+assert "`spaced'" == "a b c"
+local quoted "a   b"
+assert "`quoted'" == "a   b"
+assert ustrregexra("2020q1", "^([0-9]{4})([q])([0-9]+)$", "$1-$2$3") == "2020-q1"
+
+* 5. Multi-cell putexcel, formatting-only putexcel, import excel cellrange & ragged CSV
+putexcel set "w5_multi.xlsx", replace
+putexcel A1, bold
+putexcel B2 = "id" C2 = 2020 D2 = 2021
+putexcel B3 = "X" C3 = 10 D3 = 20
+putexcel save
+import excel using "w5_multi.xlsx", cellrange(B2:D3) allstring clear
+assert _N == 2 & B[1] == "id" & D[2] == "20"
+import excel using "w5_multi.xlsx", cellrange(:D3) allstring clear
+assert _N == 2 & C[1] == "2020"
+file open fh using "w5_ragged.csv", write replace
+file write fh "Title" _n "a;b;c" _n "1;2;3" _n
+file close fh
+import delimited using "w5_ragged.csv", delimiters(";") varnames(nonames) stringcols(_all) clear
+assert _N == 3 & v3[2] == "c" & v3[3] == "3"
+
+* 6. Mata: st_view writeback, polyroots, transmorphic vec, date funcs, tokens(s, pchars), ustrfrom/ustrto, st_isname, st_dropobsif, st_sdata(.,.), fwrite, %t sprintf, select/selectindex empty
+clear
+set obs 4
+gen double v = _n * 10
+gen str10 sv = "r" + strofreal(_n)
+mata:
+    st_view(V = ., ., "v")
+    V[., .] = V[4..1, .]
+    assert(st_data(1, "v") == 40 & st_data(4, "v") == 10)
+    r = polyroots((6, -5, 1))
+    assert(cols(r) == 2 & abs(max(abs(r)) - 3) < 1e-10 & abs(min(abs(r)) - 2) < 1e-10)
+    assert(rows(vec(("a", "b" \ "c", "d"))) == 4)
+    d0 = mdy(1, 15, 2020)
+    assert(year(d0) == 2020 & month(d0) == 1 & day(d0) == 15 & quarter(d0) == 1)
+    assert(ym(2020, 3) == monthly("2020m3", "YM"))
+    assert(yq(2020, 2) == quarterly("2020q2", "YQ"))
+    assert(yh(2020, 2) == halfyearly("2020h2", "YH"))
+    assert(sprintf("%tq", yq(2020, 2)) == "2020q2")
+    assert(strofreal(d0, "%tdCCYY-NN-DD") == "2020-01-15")
+    t = tokens("a b" + char(9) + "c", char(9))
+    assert(cols(t) == 3 & t[1] == "a b" & t[2] == char(9) & t[3] == "c")
+    assert(st_isname("ok_1") == 1 & st_isname("if") == 0 & st_isname("1bad") == 0)
+    assert(rows(selectindex(0)) == 0 & cols(selectindex(0)) == 0)
+    assert(rows(select(1, 0)) == 0 & cols(select(1, 0)) == 0)
+    G = st_sdata(., .)
+    assert(rows(G) == 4 & cols(G) == 2)
+    st_dropobsif((1 \ 0 \ 0 \ 1))
+    assert(st_nobs() == 2)
+    raw = ustrto("café", "latin1", 1)
+    assert(ustrfrom(raw, "latin1", 1) == "café")
+    fo = fopen("w5_bin.txt", "w")
+    fwrite(fo, raw)
+    fclose(fo)
+    fi = fopen("w5_bin.txt", "r")
+    got = fread(fi, 64)
+    fclose(fi)
+    assert(ustrfrom(got, "latin1", 1) == "café")
+end
+"#,
+        )
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+

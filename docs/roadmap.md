@@ -2240,3 +2240,35 @@ Nine additional open-licensed packages were unlocked and verified end-to-end in
 - `cic-kkranker` (MIT): Athey–Imbens (2006) Changes-in-Changes (`continuous`,
   `all`, `did`, `qdid`, `dci`, `bounds`) verified against an independent R
   quantile-inversion oracle to `< 1e-8`.
+
+## Wave 5 unlocked & verified open-licensed corpus packages
+
+Eight additional open-licensed packages were unlocked and verified end-to-end in
+`tests/r/testthat/test-stata-enriched-wave5.R` (paired with unit test
+`wave5_stata_and_mata_parity_features` in `src/interpreter/tests.rs`):
+
+- `stata-summarizeby-econcz` (MIT): full upstream `summarizeby_certification.do`
+  (`T|DONE`).
+- `econcz-stata-etsauto` (MIT): full upstream `etsauto_certification.do`
+  (`etsauto: all certification checks passed`, verified against R `forecast 9.0.2`
+  ETS reference values).
+- `econcz-stata-xtetsu` (MIT): full upstream `xtetsu_certification.do`
+  (`xtetsu: all certification checks passed`, panel ETS on `grunfeld.dta`).
+- `stata-xtrevu-econcz` (MIT): full upstream `xtrevu_certification.do`
+  (`xtrevu: all certification checks passed`, verified against R `rpanelrev 1.1.0`
+  reference values to `< 1e-6`).
+- `econcz-stata-xtimportu` (MIT): full 352-line upstream
+  `xtimportu_certification.do` (`xtimportu: all certification checks passed`,
+  covering IMF WEO `.xls`, semicolon decimal-comma CSV, merged Excel headers,
+  SDMX, Eurostat TSV, Unicode/Windows-1250 detection, CRLF/CR/LF embedded line
+  breaks, and `cellrange()` edge cases).
+- `dearfh-ihsretran` (MIT): full upstream `test_ihsretran.do` (`=== All tests
+  completed successfully! ===`) plus exact independent R verification of Duan's
+  smearing factor and IHS marginal effects.
+- `gratzt-coef-stability-oster` (GPL-3.0): full upstream `auto_example.do` plus
+  exact independent R verification of Oster (2019) adjusted $\beta$ and $\delta$.
+- `econcz-stata-clspl2` (MIT): full upstream `mata_clspl2_certification.do`
+  (Mata `CLSPL2` class certification) plus `clspl2 ap` (`ap_zd` and `ap_bounded`)
+  verified against `pyclsp 5.1.0` reference values to `< 1e-7`. (Note: upstream
+  `clspl2.ado:443` writes `if "`x'" == ""` around a macro set to `,"x_upper"` in
+  the `general` 1-column branch.)
