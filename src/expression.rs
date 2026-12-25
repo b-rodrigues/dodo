@@ -1762,6 +1762,41 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             };
             Ok(comb_fn(n, k).map(Cell::Number).unwrap_or(Cell::Missing))
         }
+        "tukeyprob" => {
+            let Some(k) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let df = numeric_arg(&values, 1)?;
+            let Some(q) = numeric_arg(&values, 2)? else {
+                return Ok(Cell::Missing);
+            };
+            Ok(crate::regression::tukeyprob(k, df, q)
+                .map(Cell::Number)
+                .unwrap_or(Cell::Missing))
+        }
+        "invtukeyprob" => {
+            let Some(k) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let df = numeric_arg(&values, 1)?;
+            let Some(p) = numeric_arg(&values, 2)? else {
+                return Ok(Cell::Missing);
+            };
+            Ok(crate::regression::invtukeyprob(k, df, p)
+                .map(Cell::Number)
+                .unwrap_or(Cell::Missing))
+        }
+        "fmtwidth" => {
+            let s = string_arg(&values, 0)?.trim();
+            let body = s.strip_prefix('%').unwrap_or(s);
+            let body = body.trim_start_matches(['-', '~', '0']);
+            let digits: String = body.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(w) = digits.parse::<f64>() {
+                Ok(Cell::Number(w))
+            } else {
+                Ok(Cell::Missing)
+            }
+        }
         "ustrcompare" | "ustrcompareex" => {
             let s1 = string_arg(&values, 0)?;
             let s2 = string_arg(&values, 1)?;

@@ -144,12 +144,28 @@ pub(super) fn parse_statements(
             statements.push(Stmt::MataBlock(mata_lines));
             continue;
         }
-        // Inline `m { ... }` or `mata { ... }` compound Mata block inside Stata programs.
-        if line == "m {"
-            || line == "m{"
-            || line.eq_ignore_ascii_case("mata {")
-            || line.eq_ignore_ascii_case("mata{")
-        {
+        // Inline `[capture] [quietly|noisily] m { ... }` or `mata { ... }` compound Mata block.
+        let is_mata_brace = {
+            let mut stripped = line.as_str();
+            loop {
+                let (w, rest) = split_word(stripped);
+                let wl = w.trim_end_matches(':').to_ascii_lowercase();
+                if matches!(
+                    wl.as_str(),
+                    "cap" | "capt" | "captu" | "captur" | "capture"
+                        | "qui" | "quie" | "quiet" | "quietl" | "quietly"
+                        | "noi" | "nois" | "noisi" | "noisil" | "noisily"
+                ) {
+                    stripped = rest.trim_start();
+                } else {
+                    break;
+                }
+            }
+            stripped.strip_suffix('{').is_some_and(|h| {
+                matches!(h.trim().to_ascii_lowercase().as_str(), "m" | "mata")
+            })
+        };
+        if is_mata_brace {
             *index += 1;
             let mut mata_lines = Vec::new();
             let mut bdepth: i32 = 1;
@@ -540,11 +556,33 @@ pub(super) fn parse_statements(
             if let Some((cond, cmd)) = split_single_line_if(&line) {
                 *index += 1;
                 let else_body = parse_else_chain(lines, index, depth + 1)?;
-                statements.push(Stmt::If {
-                    condition: cond,
-                    then_body: vec![Stmt::Command(cmd)],
-                    else_body,
-                });
+                let mut inner = Stmt::Command(cmd);
+                let mut stack = vec![cond];
+                while let Stmt::Command(ref c) = inner {
+                    if (c.starts_with("if ") || c.starts_with("if("))
+                        && split_single_line_if(c).is_some()
+                    {
+                        let (c2, cmd2) = split_single_line_if(c).unwrap();
+                        stack.push(c2);
+                        inner = Stmt::Command(cmd2);
+                    } else {
+                        break;
+                    }
+                }
+                let mut cur = inner;
+                while let Some(c_cond) = stack.pop() {
+                    let eb = if stack.is_empty() {
+                        else_body.clone()
+                    } else {
+                        Vec::new()
+                    };
+                    cur = Stmt::If {
+                        condition: c_cond,
+                        then_body: vec![cur],
+                        else_body: eb,
+                    };
+                }
+                statements.push(cur);
                 continue;
             }
         }
@@ -3051,33 +3089,37 @@ pub(super) fn parse_program_define_header(
 }
 
 pub(super) fn split_weight_clause(main: &str) -> Result<(String, Option<(WeightKind, String)>), String> {
-    if let Some(open) = main.find('[') {
-        if let Some(rel_close) = main[open..].find(']') {
-            let close = open + rel_close;
-            let inside = main[open + 1..close].trim();
-            if inside.is_empty() {
-                let rest = format!("{} {}", main[..open].trim(), main[close + 1..].trim());
-                return Ok((rest.trim().to_string(), None));
-            }
-            if let Some(eq) = inside.find('=') {
-                let wtype = inside[..eq].trim().to_ascii_lowercase();
-                let wvar = inside[eq + 1..].trim();
-                let kind = match wtype.as_str() {
-                    "aw" | "aweight" => Some(WeightKind::AWeight),
-                    "fw" | "fweight" => Some(WeightKind::FWeight),
-                    "pw" | "pweight" => Some(WeightKind::PWeight),
-                    "iw" | "iweight" => Some(WeightKind::IWeight),
-                    _ => None,
-                };
-                if let Some(k) = kind {
-                    if wvar.is_empty() {
-                        return Err("weight clause requires a variable name".to_string());
-                    }
-                    let rest = format!("{} {}", main[..open].trim(), main[close + 1..].trim());
-                    return Ok((rest.trim().to_string(), Some((k, wvar.to_string()))));
+    let mut search_from = 0usize;
+    while let Some(rel_open) = main[search_from..].find('[') {
+        let open = search_from + rel_open;
+        let Some(rel_close) = main[open..].find(']') else {
+            break;
+        };
+        let close = open + rel_close;
+        let inside = main[open + 1..close].trim();
+        if inside.is_empty() {
+            let rest = format!("{} {}", main[..open].trim(), main[close + 1..].trim());
+            return Ok((rest.trim().to_string(), None));
+        }
+        if let Some(eq) = inside.find('=') {
+            let wtype = inside[..eq].trim().to_ascii_lowercase();
+            let wvar = inside[eq + 1..].trim();
+            let kind = match wtype.as_str() {
+                "aw" | "aweight" => Some(WeightKind::AWeight),
+                "fw" | "fweight" => Some(WeightKind::FWeight),
+                "pw" | "pweight" => Some(WeightKind::PWeight),
+                "iw" | "iweight" => Some(WeightKind::IWeight),
+                _ => None,
+            };
+            if let Some(k) = kind {
+                if wvar.is_empty() {
+                    return Err("weight clause requires a variable name".to_string());
                 }
+                let rest = format!("{} {}", main[..open].trim(), main[close + 1..].trim());
+                return Ok((rest.trim().to_string(), Some((k, wvar.to_string()))));
             }
         }
+        search_from = close + 1;
     }
     Ok((main.to_string(), None))
 }

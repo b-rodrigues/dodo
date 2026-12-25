@@ -667,6 +667,52 @@ impl<'a> crate::mata::Host for MataHost<'a> {
     fn macro_expand(&mut self, s: &str) -> String {
         self.interp.expand_macros(s)
     }
+    fn st_dir(&self, scope: &str, category: &str, pattern: &str) -> Vec<String> {
+        let sc = scope.trim().to_ascii_lowercase();
+        let cat = category.trim().to_ascii_lowercase();
+        let pat = if pattern.is_empty() { "*" } else { pattern };
+        let mut names: Vec<String> = match (sc.as_str(), cat.as_str()) {
+            ("local", "macro") => self.interp.locals.keys().cloned().collect(),
+            ("global", "macro") => self.interp.globals.keys().cloned().collect(),
+            ("global", "numscalar") => self.interp.scalars.keys().cloned().collect(),
+            ("global", "matrix") => self.interp.matrices.keys().cloned().collect(),
+            ("r()", "macro") => self
+                .interp
+                .r_results
+                .iter()
+                .filter(|(_, v)| matches!(v, Cell::String(_)))
+                .map(|(k, _)| k.clone())
+                .collect(),
+            ("r()", "numscalar") => self
+                .interp
+                .r_results
+                .iter()
+                .filter(|(_, v)| matches!(v, Cell::Number(_)))
+                .map(|(k, _)| k.clone())
+                .collect(),
+            ("r()", "matrix") => self.interp.r_matrices.keys().cloned().collect(),
+            ("e()", "macro") => self
+                .interp
+                .e_results
+                .iter()
+                .filter(|(_, v)| matches!(v, Cell::String(_)))
+                .map(|(k, _)| k.clone())
+                .collect(),
+            ("e()", "numscalar") => self
+                .interp
+                .e_results
+                .iter()
+                .filter(|(_, v)| matches!(v, Cell::Number(_)))
+                .map(|(k, _)| k.clone())
+                .collect(),
+            ("e()", "matrix") => self.interp.e_matrices.keys().cloned().collect(),
+            ("s()", "macro") => self.interp.s_results.keys().cloned().collect(),
+            _ => Vec::new(),
+        };
+        names.retain(|n| wildcard_match(pat, n));
+        names.sort();
+        names
+    }
 }
 
 impl Interpreter {

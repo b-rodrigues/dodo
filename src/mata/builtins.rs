@@ -2456,6 +2456,37 @@ impl Mata {
                 }
                 Ok(Value::Real(Mat { r, c, d }))
             }
+            "tukeyprob" | "invtukeyprob" => {
+                nargs(name, v, 3, 3)?;
+                let is_inv = name == "invtukeyprob";
+                let km = real(name, v, 0)?;
+                let dfm = real(name, v, 1)?;
+                let xm = real(name, v, 2)?;
+                let kdf = ops::broadcast(km, dfm, |_, _| 0.0)?;
+                let shape = ops::broadcast(&kdf, xm, |_, _| 0.0)?;
+                let (r, c) = (shape.r, shape.c);
+                let pick = |m: &Mat, i: usize, j: usize| m.at(if m.r == 1 { 0 } else { i }, if m.c == 1 { 0 } else { j });
+                let mut d = Vec::with_capacity(r * c);
+                for i in 0..r {
+                    for j in 0..c {
+                        let ki = pick(km, i, j);
+                        let dfi = pick(dfm, i, j);
+                        let xi = pick(xm, i, j);
+                        if is_miss(ki) || is_miss(xi) {
+                            d.push(MISSING);
+                        } else {
+                            let df_opt = if is_miss(dfi) { None } else { Some(dfi) };
+                            let res = if is_inv {
+                                crate::regression::invtukeyprob(ki, df_opt, xi)
+                            } else {
+                                crate::regression::tukeyprob(ki, df_opt, xi)
+                            };
+                            d.push(res.map(fix).unwrap_or(MISSING));
+                        }
+                    }
+                }
+                Ok(Value::Real(Mat { r, c, d }))
+            }
             "invibeta" | "invibetatail" => {
                 nargs(name, v, 3, 3)?;
                 let is_tail = name == "invibetatail";
@@ -3086,6 +3117,47 @@ impl Mata {
                     } else {
                         s.replacen(&from, &to, count as usize)
                     }
+                };
+                Ok(Value::Str(SMat { r: m.r, c: m.c, d: m.d.iter().map(f).collect() }))
+            }
+            "subinword" | "usubinword" => {
+                nargs(name, v, 3, 4)?;
+                let m = v[0].smat()?;
+                let from = text(name, v, 1)?;
+                let to = text(name, v, 2)?;
+                let count = if v.len() > 3 { num(name, v, 3)? } else { MISSING };
+                let max_rep = if is_miss(count) {
+                    usize::MAX
+                } else {
+                    count.max(0.0) as usize
+                };
+                let f = |s: &String| -> String {
+                    if from.is_empty() || max_rep == 0 {
+                        return s.clone();
+                    }
+                    let mut out = String::with_capacity(s.len());
+                    let bytes = s.as_bytes();
+                    let mut i = 0usize;
+                    let mut replaced = 0usize;
+                    while i < bytes.len() {
+                        if bytes[i].is_ascii_whitespace() {
+                            out.push(bytes[i] as char);
+                            i += 1;
+                        } else {
+                            let start = i;
+                            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                                i += 1;
+                            }
+                            let word = &s[start..i];
+                            if word == from && replaced < max_rep {
+                                out.push_str(&to);
+                                replaced += 1;
+                            } else {
+                                out.push_str(word);
+                            }
+                        }
+                    }
+                    out
                 };
                 Ok(Value::Str(SMat { r: m.r, c: m.c, d: m.d.iter().map(f).collect() }))
             }
@@ -4304,24 +4376,45 @@ impl Mata {
             }
             "rowshape" => {
                 nargs(name, v, 2, 2)?;
-                let m = real(name, v, 0)?;
                 let r = dim(name, num(name, v, 1)?)?;
-                if r == 0 || m.d.len() % r != 0 {
-                    return Err(rc_err(3200, "rowshape(): not conformable"));
+                match &v[0] {
+                    Value::Real(m) => {
+                        if r == 0 || m.d.len() % r != 0 {
+                            return Err(rc_err(3200, "rowshape(): not conformable"));
+                        }
+                        let c = m.d.len() / r;
+                        Ok(Value::Real(Mat { r, c, d: m.d.clone() }))
+                    }
+                    Value::Str(s) => {
+                        if r == 0 || s.d.len() % r != 0 {
+                            return Err(rc_err(3200, "rowshape(): not conformable"));
+                        }
+                        let c = s.d.len() / r;
+                        Ok(Value::Str(SMat { r, c, d: s.d.clone() }))
+                    }
+                    _ => Err(rc_err(3250, "rowshape(): real or string matrix expected")),
                 }
-                let c = m.d.len() / r;
-                Ok(Value::Real(Mat { r, c, d: m.d.clone() }))
             }
             "colshape" => {
                 nargs(name, v, 2, 2)?;
-                let m = real(name, v, 0)?;
                 let c = dim(name, num(name, v, 1)?)?;
-                if c == 0 || m.d.len() % c != 0 {
-                    return Err(rc_err(3200, "colshape(): not conformable"));
+                match &v[0] {
+                    Value::Real(m) => {
+                        if c == 0 || m.d.len() % c != 0 {
+                            return Err(rc_err(3200, "colshape(): not conformable"));
+                        }
+                        let r = m.d.len() / c;
+                        Ok(Value::Real(Mat { r, c, d: m.d.clone() }))
+                    }
+                    Value::Str(s) => {
+                        if c == 0 || s.d.len() % c != 0 {
+                            return Err(rc_err(3200, "colshape(): not conformable"));
+                        }
+                        let r = s.d.len() / c;
+                        Ok(Value::Str(SMat { r, c, d: s.d.clone() }))
+                    }
+                    _ => Err(rc_err(3250, "colshape(): real or string matrix expected")),
                 }
-                // Stata [M-5] colshape(x, c) fills row-major into `c` columns.
-                let r = m.d.len() / c;
-                Ok(Value::Real(Mat { r, c, d: m.d.clone() }))
             }
             "lowertriangle" | "uppertriangle" => {
                 nargs(name, v, 1, 2)?;

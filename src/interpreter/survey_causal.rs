@@ -388,8 +388,8 @@ impl Interpreter {
                 return Err(rc_err(198, format!("getmata option is not implemented: {opt}")));
             }
         }
-        // Parse pairs: `newvar = matname` or bare `matname` (creates var `matname`).
-        let mut pairs: Vec<(String, String)> = Vec::new();
+        // Parse specs: `(v1 v2 ...)=mat`, `(stub*)=mat`, `newvar = matname`, or bare `matname`.
+        let mut specs: Vec<(Vec<String>, String)> = Vec::new();
         let s = main.trim();
         let bytes = s.as_bytes();
         let mut i = 0usize;
@@ -400,11 +400,29 @@ impl Interpreter {
             if i >= bytes.len() {
                 break;
             }
-            let start = i;
-            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' {
+            let lhs_vars: Vec<String> = if bytes[i] == b'(' {
                 i += 1;
-            }
-            let lhs = s[start..i].trim().to_string();
+                let start = i;
+                while i < bytes.len() && bytes[i] != b')' {
+                    i += 1;
+                }
+                let inner = s[start..i].trim();
+                if i < bytes.len() && bytes[i] == b')' {
+                    i += 1;
+                }
+                split_names(inner)
+            } else {
+                let start = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' {
+                    i += 1;
+                }
+                let tok = s[start..i].trim();
+                if tok.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![tok.to_string()]
+                }
+            };
             while i < bytes.len() && bytes[i].is_ascii_whitespace() {
                 i += 1;
             }
@@ -418,28 +436,87 @@ impl Interpreter {
                     i += 1;
                 }
                 let rhs = s[rstart..i].trim().to_string();
-                pairs.push((lhs, rhs));
-            } else if !lhs.is_empty() {
-                pairs.push((lhs.clone(), lhs));
+                if !lhs_vars.is_empty() && !rhs.is_empty() {
+                    specs.push((lhs_vars, rhs));
+                }
+            } else if lhs_vars.len() == 1 {
+                let name = lhs_vars[0].clone();
+                specs.push((vec![name.clone()], name));
             }
         }
-        if pairs.is_empty() {
+        if specs.is_empty() {
             return Err(rc_err(100, "getmata requires variable/matrix specifications"));
         }
-        let mut resolved: Vec<(String, crate::mata::Value)> = Vec::with_capacity(pairs.len());
+        let mut resolved: Vec<(String, crate::mata::Value)> = Vec::new();
         {
             let mata = self
                 .mata
                 .as_ref()
                 .ok_or_else(|| rc_err(111, "Mata matrix not found"))?;
-            for (vname, mname) in pairs {
+            for (lhs_vars, mname) in specs {
                 let val = mata
                     .globals
                     .get(&mname)
                     .ok_or_else(|| rc_err(111, format!("Mata matrix {mname} not found")))?
                     .borrow()
                     .clone();
-                resolved.push((vname, val));
+                let ncols = match &val {
+                    crate::mata::Value::Real(m) => m.c,
+                    crate::mata::Value::Str(m) => m.c,
+                    _ => 1,
+                };
+                let target_names: Vec<String> = if lhs_vars.len() == 1 && lhs_vars[0].ends_with('*')
+                {
+                    let stub = lhs_vars[0].trim_end_matches('*');
+                    (1..=ncols).map(|c| format!("{stub}{c}")).collect()
+                } else {
+                    lhs_vars
+                };
+                if target_names.len() == 1 {
+                    resolved.push((target_names[0].clone(), val));
+                } else {
+                    for (col_idx, vname) in target_names.into_iter().enumerate() {
+                        match &val {
+                            crate::mata::Value::Real(m) => {
+                                let mut col_d = Vec::with_capacity(m.r);
+                                for r in 0..m.r {
+                                    col_d.push(if col_idx < m.c {
+                                        m.at(r, col_idx)
+                                    } else {
+                                        f64::NAN
+                                    });
+                                }
+                                resolved.push((
+                                    vname,
+                                    crate::mata::Value::Real(crate::mata::Mat {
+                                        r: m.r,
+                                        c: 1,
+                                        d: col_d,
+                                    }),
+                                ));
+                            }
+                            crate::mata::Value::Str(m) => {
+                                let mut col_d = Vec::with_capacity(m.r);
+                                for r in 0..m.r {
+                                    col_d.push(if col_idx < m.c {
+                                        m.d[r * m.c + col_idx].clone()
+                                    } else {
+                                        String::new()
+                                    });
+                                }
+                                resolved.push((
+                                    vname,
+                                    crate::mata::Value::Str(crate::mata::SMat {
+                                        r: m.r,
+                                        c: 1,
+                                        d: col_d,
+                                    }),
+                                ));
+                            }
+                            other => resolved.push((vname, other.clone())),
+                        }
+                    }
+                }
             }
         }
         let max_rows = resolved

@@ -1069,7 +1069,8 @@ impl Interpreter {
             }
         }
         let _ = show_means;
-        let (main, qualifiers) = split_qualifiers(main)?;
+        let (main_nw, _weight_clause) = split_weight_clause(main)?;
+        let (main, qualifiers) = split_qualifiers(&main_nw)?;
         let names = split_names(&main);
         let (indices, var_names, complete_rows) = {
             let dataset = self

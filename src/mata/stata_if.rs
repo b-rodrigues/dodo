@@ -192,6 +192,55 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             }
             Ok(Value::Void)
         }
+        "_st_data" | "_st_sdata" => {
+            if v.len() != 2 {
+                return Err(rc_err(3001, format!("{name}(): 2 arguments expected")));
+            }
+            let obs = v[0].num()?;
+            if is_miss(obs) || obs < 1.0 {
+                return Err(rc_err(3300, format!("{name}(): observation number out of range")));
+            }
+            let row = [obs.trunc() as usize - 1];
+            let vname = single_var_name(h, &v[1])?;
+            if name == "_st_data" {
+                let m = h.st_data(Some(&row), &[vname], None)?;
+                Ok(Value::Real(Mat::scalar(m.d.first().copied().unwrap_or(MISSING))))
+            } else {
+                let m = h.st_sdata(Some(&row), &[vname], None)?;
+                Ok(Value::Str(SMat::scalar(m.d.into_iter().next().unwrap_or_default())))
+            }
+        }
+        "_st_store" | "_st_sstore" => {
+            if v.len() != 3 {
+                return Err(rc_err(3001, format!("{name}(): 3 arguments expected")));
+            }
+            let obs = v[0].num()?;
+            if is_miss(obs) || obs < 1.0 {
+                return Err(rc_err(3300, format!("{name}(): observation number out of range")));
+            }
+            let row = [obs.trunc() as usize - 1];
+            let vname = single_var_name(h, &v[1])?;
+            if name == "_st_store" {
+                let val = v[2].num()?;
+                h.st_store(Some(&row), &[vname], None, &Mat::scalar(val))?;
+            } else {
+                let val = v[2].text()?;
+                h.st_sstore(Some(&row), &[vname], None, &SMat::scalar(val))?;
+            }
+            Ok(Value::Void)
+        }
+        "st_dir" => {
+            if v.len() < 3 || v.len() > 4 {
+                return Err(rc_err(3001, "st_dir(): 3 or 4 arguments expected"));
+            }
+            let scope = v[0].text()?;
+            let cat = v[1].text()?;
+            let pat = v[2].text()?;
+            let names = h.st_dir(&scope, &cat, &pat);
+            let r = names.len();
+            let c = if r == 0 { 0 } else { 1 };
+            Ok(Value::Str(SMat { r, c, d: names }))
+        }
         "_st_addvar" | "st_addvar" => {
             if v.len() < 2 || v.len() > 3 {
                 return Err(rc_err(3001, format!("{name}(): 2 or 3 arguments expected")));

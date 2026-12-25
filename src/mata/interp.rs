@@ -114,6 +114,7 @@ pub trait Host {
     fn add_obs(&mut self, _n: usize) -> Result<(), String> { Ok(()) }
     fn drop_obs_mask(&mut self, _drop: &[bool]) -> Result<(), String> { Ok(()) }
     fn macro_expand(&mut self, s: &str) -> String { s.to_string() }
+    fn st_dir(&self, _scope: &str, _category: &str, _pattern: &str) -> Vec<String> { Vec::new() }
 }
 
 #[derive(Clone)]
@@ -260,8 +261,61 @@ pub struct Mata {
     pub(super) next_fh: i64,
     pub(super) tokenizers: HashMap<i64, TokenState>,
     pub(super) next_th: i64,
+    pub(super) cvpermutes: HashMap<i64, CvPermuteState>,
+    pub(super) next_cvp: i64,
     pub(super) regex_caps: Vec<String>,
     depth: usize,
+}
+
+pub(super) enum CvPermuteState {
+    Real { items: Vec<f64>, first: bool, done: bool },
+    Str { items: Vec<String>, first: bool, done: bool },
+}
+
+fn next_lex_perm_f64(a: &mut [f64]) -> bool {
+    let n = a.len();
+    if n < 2 {
+        return false;
+    }
+    let mut i = n - 2;
+    loop {
+        if a[i].total_cmp(&a[i + 1]).is_lt() {
+            let mut j = n - 1;
+            while !a[i].total_cmp(&a[j]).is_lt() {
+                j -= 1;
+            }
+            a.swap(i, j);
+            a[i + 1..].reverse();
+            return true;
+        }
+        if i == 0 {
+            return false;
+        }
+        i -= 1;
+    }
+}
+
+fn next_lex_perm_str(a: &mut [String]) -> bool {
+    let n = a.len();
+    if n < 2 {
+        return false;
+    }
+    let mut i = n - 2;
+    loop {
+        if a[i] < a[i + 1] {
+            let mut j = n - 1;
+            while !(a[i] < a[j]) {
+                j -= 1;
+            }
+            a.swap(i, j);
+            a[i + 1..].reverse();
+            return true;
+        }
+        if i == 0 {
+            return false;
+        }
+        i -= 1;
+    }
 }
 
 /// Functions shipped as host shims for ado-files that Dodo already special-cases;
@@ -1560,6 +1614,41 @@ impl Mata {
                 }
                 return Ok(Value::Void);
             }
+            "_strtoreal" => {
+                if args.len() != 2 {
+                    return Err(rc_err(3001, "_strtoreal() requires 2 arguments"));
+                }
+                let s_v = match &args[0] {
+                    Sub::E(e) => self.eval(e, f, h)?,
+                    Sub::All => return Err(rc_err(3001, "_strtoreal(): invalid argument")),
+                };
+                let sm = s_v.smat()?;
+                let mut d = Vec::with_capacity(sm.d.len());
+                let mut failed = 0usize;
+                for item in &sm.d {
+                    let t = item.trim();
+                    if t == "." {
+                        d.push(MISSING);
+                    } else if let Ok(x) = t.parse::<f64>() {
+                        if x.is_finite() {
+                            d.push(x);
+                        } else {
+                            d.push(MISSING);
+                            failed += 1;
+                        }
+                    } else {
+                        d.push(MISSING);
+                        failed += 1;
+                    }
+                }
+                if let Sub::E(re) = &args[1] {
+                    if let Some(t) = Self::lvalue_of(re) {
+                        let t = t.clone();
+                        self.assign_to(&t, Value::Real(Mat { r: sm.r, c: sm.c, d }), f, h)?;
+                    }
+                }
+                return Ok(Value::scalar(failed as f64));
+            }
             "svd" | "fullsvd" => {
                 if args.len() < 4 {
                     return Err(rc_err(3001, format!("{name}() requires 4 arguments")));
@@ -1588,6 +1677,7 @@ impl Mata {
             | "regexm" | "regexs" | "regexr"
             | "ustrregexm" | "ustrregexs" | "ustrregexrf" | "ustrregexra"
             | "tokeninit" | "tokenget" | "tokenrest" | "tokengetall" | "tokenpchars" | "tokenwchars" | "tokenqchars"
+            | "cvpermutesetup" | "cvpermute"
             | "findexternal" | "crexternal" | "rmexternal" => {
                 let vals = self.eval_args(args, f, h)?;
                 return self.call_stateful_builtin(name, vals, h);
@@ -2031,6 +2121,78 @@ impl Mata {
                     d.push(replaced);
                 }
                 Ok(Value::Str(SMat { r: sm.r, c: sm.c, d }))
+            }
+            "cvpermutesetup" => {
+                if v.is_empty() || v.len() > 2 {
+                    return Err(rc_err(3001, "cvpermutesetup(): 1 or 2 arguments expected"));
+                }
+                let unique = if v.len() == 2 {
+                    v[1].num().unwrap_or(1.0) != 0.0
+                } else {
+                    true
+                };
+                let state = match &v[0] {
+                    Value::Real(m) => {
+                        let mut items = m.d.clone();
+                        if unique {
+                            items.sort_by(|a, b| a.total_cmp(b));
+                        }
+                        CvPermuteState::Real { items, first: true, done: false }
+                    }
+                    Value::Str(s) => {
+                        let mut items = s.d.clone();
+                        if unique {
+                            items.sort();
+                        }
+                        CvPermuteState::Str { items, first: true, done: false }
+                    }
+                    _ => return Err(rc_err(3250, "cvpermutesetup(): real or string vector expected")),
+                };
+                self.next_cvp += 1;
+                let id = self.next_cvp;
+                self.cvpermutes.insert(id, state);
+                Ok(Value::scalar(id as f64))
+            }
+            "cvpermute" => {
+                if v.len() != 1 {
+                    return Err(rc_err(3001, "cvpermute(): 1 argument expected"));
+                }
+                let id = v[0].num()? as i64;
+                let Some(state) = self.cvpermutes.get_mut(&id) else {
+                    return Err(rc_err(3300, "cvpermute(): invalid setup handle"));
+                };
+                match state {
+                    CvPermuteState::Real { items, first, done } => {
+                        if *done {
+                            return Ok(Value::Real(Mat { r: 0, c: 1, d: Vec::new() }));
+                        }
+                        if *first {
+                            *first = false;
+                            return Ok(Value::Real(Mat { r: items.len(), c: 1, d: items.clone() }));
+                        }
+                        if next_lex_perm_f64(items) {
+                            Ok(Value::Real(Mat { r: items.len(), c: 1, d: items.clone() }))
+                        } else {
+                            *done = true;
+                            Ok(Value::Real(Mat { r: 0, c: 1, d: Vec::new() }))
+                        }
+                    }
+                    CvPermuteState::Str { items, first, done } => {
+                        if *done {
+                            return Ok(Value::Str(SMat { r: 0, c: 1, d: Vec::new() }));
+                        }
+                        if *first {
+                            *first = false;
+                            return Ok(Value::Str(SMat { r: items.len(), c: 1, d: items.clone() }));
+                        }
+                        if next_lex_perm_str(items) {
+                            Ok(Value::Str(SMat { r: items.len(), c: 1, d: items.clone() }))
+                        } else {
+                            *done = true;
+                            Ok(Value::Str(SMat { r: 0, c: 1, d: Vec::new() }))
+                        }
+                    }
+                }
             }
             "tokeninit" => {
                 let mut st = TokenState::new();

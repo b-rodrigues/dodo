@@ -3626,4 +3626,91 @@ assert abs(`rsum' - 5.4) < 1e-10
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave16_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_wave16_parity_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+clear
+set obs 10
+gen id = ceil(_n / 5)
+gen t = mod(_n - 1, 5) + 1
+gen x1 = _n
+gen x2 = _n * 2
+gen x3 = _n * 3
+gen y = 1 + 2 * x1 + id
+
+* 1. split_weight_clause skips subscripts before [] and correlate strips []
+matrix M = (1)
+summarize y if x1 >= M[1,1] [ ]
+assert r(N) == 10
+correlate y x1 [] if x1 > 0
+assert r(N) == 10
+
+* 2. return/ereturn visible, syntax opt(varlist), novarabbrev, nested single-line if, break prefix
+program define _w16_sub, rclass
+    syntax varlist [, mix(varlist)]
+    local cnt = 0
+    if 1 == 1 if 2 == 2 local cnt = 7
+    capture noisily break local cnt = `cnt' + 1
+    return visible scalar cnt = `cnt'
+    return visible local expanded "`mix'"
+end
+novarabbrev _w16_sub y, mix(x1-x3)
+assert r(cnt) == 8 & "`r(expanded)'" == "x1 x2 x3"
+
+* 3. xtreg sets e(ivar), e(tvar), e(cmdline)
+xtset id t
+xtreg y x1, fe
+assert "`e(ivar)'" == "id" & "`e(tvar)'" == "t"
+
+* 4. fmtwidth(), tukeyprob(), invtukeyprob()
+assert fmtwidth("%9.0g") == 9 & fmtwidth("%-12.3f") == 12
+assert abs(tukeyprob(3, 30, 3.486452) - 0.95) < 1e-4
+assert abs(invtukeyprob(3, 30, 0.95) - 3.486452) < 1e-3
+
+* 5. quietly mata{ ... }, _st_data/_st_store, st_dir, subinword, _strtoreal, cvpermute, string colshape
+local w16_alpha = 1
+local w16_beta = 2
+quietly mata{
+    v = _st_data(3, st_varindex("x1"))
+    assert(v == 3)
+    _st_store(3, st_varindex("x1"), 99)
+    assert(_st_data(3, st_varindex("x1")) == 99)
+    _st_store(3, st_varindex("x1"), 3)
+    loc_hits = st_dir("local", "macro", "w16_*")
+    assert(rows(loc_hits) == 2)
+    assert(subinword("x1 x10 x1", "x1", "z", 1) == "z x10 x1")
+    assert(subinword("x1 x10 x1", "x1", "z", .) == "z x10 z")
+    rc1 = _strtoreal("42.5", out1=.)
+    rc2 = _strtoreal("welch", out2=.)
+    assert(rc1 == 0 & out1 == 42.5 & rc2 == 1 & missing(out2))
+    info = cvpermutesetup((1 \ 1 \ 0))
+    nperm = 0
+    while ((p = cvpermute(info)) != J(0, 1, .)) {
+        nperm = nperm + 1
+    }
+    assert(nperm == 3)
+    sm = ("a", "b", "c", "d")
+    cs = colshape(sm, 2)
+    assert(rows(cs) == 2 & cols(cs) == 2 & cs[2,1] == "c" & cs[2,2] == "d")
+    GM = (10, 20 \ 30, 40)
+}
+getmata (gm1 gm2)=GM, force replace double
+assert gm1[1] == 10 & gm2[2] == 40
+"#,
+        )
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 

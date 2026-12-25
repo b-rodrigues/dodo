@@ -517,7 +517,14 @@ impl Mata {
             | "optimize_init_nmsimplexdeltas"
             | "optimize_init_verbose"
             | "optimize_init_colstripe"
-            | "optimize_init_constraints" => Ok(Value::Void),
+            | "optimize_init_constraints"
+            | "optimize_init_trace_value"
+            | "optimize_init_trace_params"
+            | "optimize_init_trace_gradient"
+            | "optimize_init_trace_hessian"
+            | "optimize_init_trace_step"
+            | "optimize_init_trace_tol"
+            | "optimize_init_trace_dots" => Ok(Value::Void),
             "optimize" | "_optimize" => {
                 let res = self.optimize_run(&st, h);
                 match res {

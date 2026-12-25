@@ -2160,7 +2160,10 @@ impl Interpreter {
     pub(super) fn exec_return(&mut self, rest: &str) -> Result<(), String> {
         let mut cur = rest.trim();
         let (mut sub, mut after) = split_word(cur);
-        while matches!(sub.to_ascii_lowercase().as_str(), "hidden" | "historical") {
+        while matches!(
+            sub.to_ascii_lowercase().as_str(),
+            "hidden" | "historical" | "visible"
+        ) {
             cur = after.trim();
             let pair = split_word(cur);
             sub = pair.0;
@@ -2308,7 +2311,10 @@ impl Interpreter {
     pub(super) fn exec_ereturn(&mut self, rest: &str) -> Result<(), String> {
         let mut cur = rest.trim();
         let (mut raw_sub, mut raw_after) = split_word(cur);
-        while matches!(raw_sub.to_ascii_lowercase().as_str(), "hidden" | "historical") {
+        while matches!(
+            raw_sub.to_ascii_lowercase().as_str(),
+            "hidden" | "historical" | "visible"
+        ) {
             cur = raw_after.trim();
             let pair = split_word(cur);
             raw_sub = pair.0;
@@ -3091,6 +3097,21 @@ impl Interpreter {
                                     .ok_or_else(|| "no data in memory".to_string())?;
                                 let col = ds.column_index(raw)?;
                                 ds.variables[col].name.clone()
+                            }
+                        }
+                        "varlist" => {
+                            if raw.trim().is_empty() && !spec_entry.required {
+                                String::new()
+                            } else {
+                                let ds = self
+                                    .dataset
+                                    .as_ref()
+                                    .ok_or_else(|| "no data in memory".to_string())?;
+                                let cols = expand_varlist_columns(ds, raw)?;
+                                cols.into_iter()
+                                    .map(|c| ds.variables[c].name.clone())
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
                             }
                         }
                         "passthru" => {

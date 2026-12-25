@@ -742,6 +742,16 @@ impl Interpreter {
                 continue;
             }
             let _ = lower;
+            if let Some(after) = strip_prefix_word(&rest, "novarabbrev")
+                .or_else(|| strip_prefix_word(&rest, "varabbrev"))
+                .or_else(|| {
+                    strip_prefix_word(&rest, "break")
+                        .filter(|a| !a.trim().is_empty())
+                })
+            {
+                rest = after.trim_start_matches(':').trim_start().to_string();
+                continue;
+            }
             if let Some(after) = strip_prefix_word(&rest, "quietly")
                 .or_else(|| strip_prefix_word(&rest, "quietl"))
                 .or_else(|| strip_prefix_word(&rest, "quiet"))
@@ -897,6 +907,18 @@ impl Interpreter {
         let rest = rest.trim_start();
         if self.mixed_case_programs.contains(&raw_command) {
             if let Some(prog) = self.lookup_user_program(&raw_command) {
+                return self.call_user_program(&prog, rest, quiet);
+            }
+        }
+        // Inside an ado-file, private subroutines defined in that ado take precedence
+        // over ado-implemented commands such as `line` (Stata [P] program).
+        if let Some(Some(ns)) = self.active_ado_ns.last() {
+            if let Some(prog) = self
+                .ado_subroutines
+                .get(ns)
+                .and_then(|subs| subs.get(&raw_command))
+                .cloned()
+            {
                 return self.call_user_program(&prog, rest, quiet);
             }
         }

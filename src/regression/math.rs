@@ -763,3 +763,102 @@ pub(super) fn ln_gamma_lanczos(z: f64) -> f64 {
     let t = z + 7.5;
     0.5 * (2.0 * std::f64::consts::PI).ln() + (z + 0.5) * t.ln() - t + x.ln()
 }
+
+/// Normal range CDF W_k(w) = P(max_{1..k} Z_i - min_{1..k} Z_i <= w)
+/// = \int_{-\infty}^{\infty} k * phi(z) * (Phi(z + w) - Phi(z))^{k - 1} dz.
+fn normal_range_cdf(k: f64, w: f64) -> f64 {
+    if w <= 0.0 {
+        return 0.0;
+    }
+    // Center around z = -w/2 where the integrand peaks: let u = z + w/2, z = u - w/2.
+    let inv_sqrt_2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
+    let half_w = 0.5 * w;
+    let bound = (half_w + 8.5).min(18.0);
+    let n_steps = 96usize;
+    let h = (2.0 * bound) / (n_steps as f64);
+    let mut sum = 0.0_f64;
+    for i in 0..n_steps {
+        let u = -bound + (i as f64 + 0.5) * h;
+        let z = u - half_w;
+        let phi = inv_sqrt_2pi * (-0.5 * z * z).exp();
+        let diff = (normal_cdf(z + w) - normal_cdf(z)).max(0.0);
+        if diff > 0.0 {
+            sum += phi * diff.powf(k - 1.0);
+        }
+    }
+    (k * sum * h).clamp(0.0, 1.0)
+}
+
+/// Studentized range cumulative distribution function `[FN] tukeyprob(k, df, q)`.
+/// `df == None` (or `df >= 1e7`) computes the infinite-df normal range CDF.
+pub fn tukeyprob(k: f64, df: Option<f64>, q: f64) -> Option<f64> {
+    if !k.is_finite() || !q.is_finite() || k < 2.0 {
+        return None;
+    }
+    if q <= 0.0 {
+        return Some(0.0);
+    }
+    let Some(nu) = df else {
+        return Some(normal_range_cdf(k, q));
+    };
+    if !nu.is_finite() || nu <= 0.0 {
+        return None;
+    }
+    if nu >= 1e6 {
+        return Some(normal_range_cdf(k, q));
+    }
+    // Integrate over t = ln(s) where S = sqrt(chi2_nu / nu):
+    // ln(f_nu(e^t) * e^t) = ln(2) + (nu/2)*ln(nu/2) - ln_gamma(nu/2) + nu*t - (nu/2)*e^(2t).
+    let half_nu = 0.5 * nu;
+    let log_c = 2.0_f64.ln() + half_nu * half_nu.ln() - ln_gamma(half_nu);
+    let sigma_t = 1.0 / (2.0 * nu).sqrt();
+    let t_lo = -(8.5 * sigma_t).clamp(2.0, 14.0);
+    let t_hi = (7.5 * sigma_t).clamp(1.2, 4.0);
+    let n_steps = 80usize;
+    let h = (t_hi - t_lo) / (n_steps as f64);
+    let mut sum = 0.0_f64;
+    for i in 0..n_steps {
+        let t = t_lo + (i as f64 + 0.5) * h;
+        let s = t.exp();
+        let log_wt = log_c + nu * t - half_nu * s * s;
+        if log_wt > -60.0 {
+            sum += log_wt.exp() * normal_range_cdf(k, q * s);
+        }
+    }
+    Some((sum * h).clamp(0.0, 1.0))
+}
+
+/// Inverse Studentized range CDF `[FN] invtukeyprob(k, df, p)`.
+pub fn invtukeyprob(k: f64, df: Option<f64>, p: f64) -> Option<f64> {
+    if !k.is_finite() || !p.is_finite() || k < 2.0 || p < 0.0 || p >= 1.0 {
+        return None;
+    }
+    if p == 0.0 {
+        return Some(0.0);
+    }
+    if let Some(nu) = df {
+        if !nu.is_finite() || nu <= 0.0 {
+            return None;
+        }
+    }
+    let mut lo = 0.0_f64;
+    let mut hi = 4.0_f64;
+    while tukeyprob(k, df, hi)? < p {
+        hi *= 2.0;
+        if hi > 1e6 {
+            return None;
+        }
+    }
+    for _ in 0..64 {
+        let mid = 0.5 * (lo + hi);
+        if tukeyprob(k, df, mid)? < p {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        if (hi - lo) <= 1e-11 * hi.max(1.0) {
+            break;
+        }
+    }
+    Some(0.5 * (lo + hi))
+}

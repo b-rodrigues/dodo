@@ -399,6 +399,14 @@ impl Interpreter {
             "model".to_string(),
             Cell::String(if is_fe { "fe" } else { "re" }.to_string()),
         );
+        self.e_results
+            .insert("ivar".to_string(), Cell::String(panel_var.clone()));
+        if let Some(ref tv) = self.time_var {
+            self.e_results
+                .insert("tvar".to_string(), Cell::String(tv.clone()));
+        }
+        self.e_results
+            .insert("cmdline".to_string(), Cell::String(format!("xtreg {rest}")));
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
         if !quiet {
