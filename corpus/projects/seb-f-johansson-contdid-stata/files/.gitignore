@@ -1,0 +1,10 @@
+*.log
+*.smcl
+*.dta
+*.gph
+*.pdf
+*.png
+*.csv
+__pycache__/
+.DS_Store
+Thumbs.db

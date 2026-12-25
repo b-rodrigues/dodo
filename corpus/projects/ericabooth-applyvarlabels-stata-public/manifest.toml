@@ -1,0 +1,107 @@
+datasets = []
+
+[project]
+id = "ericabooth-applyvarlabels-stata-public"
+source = "github"
+repository = "https://github.com/ericabooth/applyvarlabels-stata-public"
+commit = "8a683833cec9260d8b6b4e109e7c09f8d0c75b98"
+license = "MIT"
+
+[summary]
+file_count = 13
+total_bytes = 70888
+do_files = 2
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 2
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 102
+sha256 = "c36ea39553dc36ed8887d99ecf7c749fbcfe0778859984892980a45c07e4f6a4"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 360
+sha256 = "37c44fd537b67b063e49a01ee5d49e51d3f5c722fd4f486aa867e611e34f821e"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "b2cb8f7d188c13dd2f774bd63255e4ed8050dd1f8edb00f67bbe669949e05934"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 8767
+sha256 = "054b083d76231f72f17540811fffc0037ea5e49b74b44e933695017b016fde09"
+kind = "file"
+
+[[files]]
+path = "applyvarlabels.ado"
+size = 18387
+sha256 = "50069b66d920e6c21f865350b73ecccd38185d886bb467b7753a2f70d2ef3957"
+kind = "file"
+
+[[files]]
+path = "applyvarlabels.pkg"
+size = 1475
+sha256 = "7dd2b2066717b21124d0bcd19a21dbbe85ddc96393e8e5a50f1478da55589c8f"
+kind = "file"
+
+[[files]]
+path = "applyvarlabels.sthlp"
+size = 12587
+sha256 = "e2cb5f7e73224250c9095bba5c4056beaea13e467bb494c8320d00dd7726e3ea"
+kind = "file"
+
+[[files]]
+path = "example_applyvarlabels.do"
+size = 5566
+sha256 = "882e764aec7927b21caa00cbcf8c7a0d99ebc578d096f6fb2dae92d0febe50ca"
+kind = "script"
+
+[[files]]
+path = "example_varlabels.xlsx"
+size = 6334
+sha256 = "57ea2f5d05597e4933c1be6c75acdcdb67f6fd79f42b5505e4c16bde72bfbfee"
+kind = "file"
+
+[[files]]
+path = "make_example_varlabels.py"
+size = 3476
+sha256 = "386ff6ccf94ec64ab515214261144b0f82969e09b0d086e169d1a0568a229414"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 106
+sha256 = "c58a3e06fb40d1b9877069753ef3153e32e2e472773cebe5ebacbae605a32a35"
+kind = "file"
+
+[[files]]
+path = "test_applyvarlabels.do"
+size = 12592
+sha256 = "33e43f00e00db49f5e1eddbbdd3128876452f3a49fb43f803330daaeb81e7ffe"
+kind = "script"
+
+[[scripts]]
+path = "example_applyvarlabels.do"
+kind = "script"
+sha256 = "882e764aec7927b21caa00cbcf8c7a0d99ebc578d096f6fb2dae92d0febe50ca"
+outputs = ["case_crosswalk.xlsx"]
+
+[[scripts]]
+path = "test_applyvarlabels.do"
+kind = "script"
+sha256 = "33e43f00e00db49f5e1eddbbdd3128876452f3a49fb43f803330daaeb81e7ffe"

@@ -1,0 +1,20 @@
+d contdid: Continuous Treatment Difference-in-Differences
+d
+d Unofficial Stata translation of the R package {browse "https://github.com/bcallaway11/contdid":contdid}
+d by Callaway, Goodman-Bacon & Sant'Anna (2024).
+d
+d R-to-Stata translation by Sebastian F. Johansson with the assistance of Claude (Anthropic AI).
+d This is NOT an official implementation by the original authors.
+d
+d Reference: Callaway, Goodman-Bacon & Sant'Anna (2024).
+d "Difference-in-Differences with a Continuous Treatment." arXiv: 2107.02637
+d
+d Requires: Stata 14.0+
+d
+f contdid.ado
+f contdid_plot_att.ado
+f contdid_plot_acrt.ado
+f contdid_plot_es.ado
+f contdid_export.ado
+f contdid_simulate.ado
+f contdid.sthlp

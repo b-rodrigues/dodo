@@ -1,0 +1,143 @@
+datasets = []
+
+[project]
+id = "stmutate-szabobarnaki"
+source = "github"
+repository = "https://github.com/szabobarnaKI/stmutate.git"
+commit = "5dc5ef764bb86d2e48688bb406f34626113f14ab"
+license = "MIT"
+
+[summary]
+file_count = 19
+total_bytes = 254597
+do_files = 2
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 2
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 359
+sha256 = "f10b87b4dd9a6257961d4313bb6db69a1efe8126bfb9080302aa2925fbe8ca15"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1080
+sha256 = "5023601dec22afe0df867264f15636fa80a5ab503bf35067e874beae0d6921f5"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 3576
+sha256 = "912fe7250e2b1f9126398e6d6bd1da29407680a70dad0a1efa7960909cedfead"
+kind = "file"
+
+[[files]]
+path = "jar/MutLaunch.java"
+size = 18617
+sha256 = "b4b6b06609afa5235e76fad464835ce33b3cf88dfd04b538ac98dbd9ce3a488b"
+kind = "file"
+
+[[files]]
+path = "mutant_prompt.md"
+size = 2162
+sha256 = "209e907f9db81873b3c7ff82304d8b7f8585d947a73806e61b98479f97468d7e"
+kind = "file"
+
+[[files]]
+path = "mutdata.ado"
+size = 15226
+sha256 = "3564126a626ded79eaefcb958ebd19497877786c6af5dbc7e3dbf19e9fad782d"
+kind = "file"
+
+[[files]]
+path = "mutdata.sthlp"
+size = 3937
+sha256 = "e83ef36393f6af15f6449b7f640f2295e58a25cdee5e13392862550c786b327f"
+kind = "file"
+
+[[files]]
+path = "mutdemo.ado"
+size = 1057
+sha256 = "4ef1fe4f34b850fa53def480a108bb640a43858e2b008af69388af258078f878"
+kind = "file"
+
+[[files]]
+path = "mutgen.ado"
+size = 62808
+sha256 = "d10ab87924b2d760a26eb4d8e06e89de29781c8a48c54d926197bb8ace387c53"
+kind = "file"
+
+[[files]]
+path = "mutgen.sthlp"
+size = 8447
+sha256 = "d3e72b4e96dbbacd7991eaf7bfa4586a501927a4a9b5bba086772c5cc87c9090"
+kind = "file"
+
+[[files]]
+path = "mutrun.ado"
+size = 73585
+sha256 = "2b7a5e5e53e4743a962943e8cedee61753e4b73d13aaa734d61a7a8f65678e22"
+kind = "file"
+
+[[files]]
+path = "mutrun.sthlp"
+size = 15361
+sha256 = "9aa09f0ebc41fab88e33032135762279d5d15a8a927d15a50412c42614bd1a37"
+kind = "file"
+
+[[files]]
+path = "mutrun_wrap.do"
+size = 4939
+sha256 = "1b2c9e67668bbf0cc0a3ffdcc40dfa87025fb9bf46020577bc1a2df21514bc8d"
+kind = "script"
+
+[[files]]
+path = "stata.toc"
+size = 143
+sha256 = "059054aa57c791fcb5ffd71d09c39323feb678788fa013cd48594934b74f074b"
+kind = "file"
+
+[[files]]
+path = "stmutate.jar"
+size = 8903
+sha256 = "49d891c028ab4ca5b20e08c446ca91e11646029c97e66ba1ea5c0234e54f881b"
+kind = "file"
+
+[[files]]
+path = "stmutate.pkg"
+size = 1089
+sha256 = "4f2d6cf4bebc5433e09ddbf27619a37a17ffb4995cbcac7513cbef3bfc447e5e"
+kind = "file"
+
+[[files]]
+path = "stmutate.sthlp"
+size = 5894
+sha256 = "36b8c27ab03ec93e6b3e6db3fba90bc0ea39384051c84484d1216e2364577d69"
+kind = "file"
+
+[[files]]
+path = "stmutate_guide.sthlp"
+size = 24109
+sha256 = "51846898c766a02f4c22e176e57d43a354453d7a5a49bbdac7f82f9c89f40757"
+kind = "file"
+
+[[files]]
+path = "test_mutdemo.do"
+size = 3305
+sha256 = "227859e45fe607ed90877c6d2f1a0e90a2d6c3247434c812ececcd0eba081987"
+kind = "script"
+
+[[scripts]]
+path = "mutrun_wrap.do"
+kind = "script"
+sha256 = "1b2c9e67668bbf0cc0a3ffdcc40dfa87025fb9bf46020577bc1a2df21514bc8d"
+
+[[scripts]]
+path = "test_mutdemo.do"
+kind = "script"
+sha256 = "227859e45fe607ed90877c6d2f1a0e90a2d6c3247434c812ececcd0eba081987"
+outputs = ["mutdemo_test.log"]

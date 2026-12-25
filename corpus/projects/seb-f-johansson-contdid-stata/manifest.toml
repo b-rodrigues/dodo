@@ -1,0 +1,115 @@
+datasets = []
+
+[project]
+id = "seb-f-johansson-contdid-stata"
+source = "github"
+repository = "https://github.com/Seb-f-Johansson/contdid-stata"
+commit = "bf9d9db26f014364222cc4f7d9323081e2af0ac7"
+license = "MIT"
+
+[summary]
+file_count = 14
+total_bytes = 69893
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 76
+sha256 = "7423d7501251ee61e5fb0a73d8b883c9cb5c039acf0e8a32e6ecdd1a1eb43419"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 342
+sha256 = "813f1378fdb9112ee3cc0e6cf2a9c139e932af953220e046acbbed1f54d71a56"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1079
+sha256 = "c7293dbd1b59788ac94033742c98b308242d795ad3e7b7c0437733c7b5f6dbc9"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 5778
+sha256 = "f031ae61f140af07690ca19bfb22902d5bfab8f0d20c62742000b3425284937f"
+kind = "file"
+
+[[files]]
+path = "contdid.ado"
+size = 29013
+sha256 = "eb5a9927dbfeb4e16cd08690b6f79784a83a6db0a6fd1bb00777a53c6ccc7e7b"
+kind = "file"
+
+[[files]]
+path = "contdid.pkg"
+size = 687
+sha256 = "123a063c0242152c6a39fb06e1e670e01cc99ee76e83c05a7207a2aadf1d82e2"
+kind = "file"
+
+[[files]]
+path = "contdid.sthlp"
+size = 9687
+sha256 = "5f7bec35e6a95c87685b81fbe7dbfed3ddea9c2452a8eb03e46a67d5df89bd89"
+kind = "file"
+
+[[files]]
+path = "contdid_export.ado"
+size = 3736
+sha256 = "a856984daf6d6ff2647614c25806d4254d4e110fa89e379e377d58321ec03eb5"
+kind = "file"
+
+[[files]]
+path = "contdid_plot_acrt.ado"
+size = 3268
+sha256 = "df91d072a62fac05e3dcc7c7fc11554964272baa0974c37a3a3a3949025365ff"
+kind = "file"
+
+[[files]]
+path = "contdid_plot_att.ado"
+size = 3724
+sha256 = "fdfb644d4fcd6d6c2457c60ed383f634a5d7b377421c37d71e2a9251eac555f0"
+kind = "file"
+
+[[files]]
+path = "contdid_plot_es.ado"
+size = 3390
+sha256 = "f893cfb954dad7857a3ce7371f164c3b82e5a16c2b0113b565ea396eb68530bf"
+kind = "file"
+
+[[files]]
+path = "contdid_simulate.ado"
+size = 1969
+sha256 = "bd9b8484a25cd605930b592a1891ba065b949c16847f7ae2cee9f388722c5405"
+kind = "file"
+
+[[files]]
+path = "examples/example_contdid.do"
+size = 6934
+sha256 = "f3654b0b6ab156d63c5bde01f75a3cbbee4861921f61695fcf67de4c6977cb4a"
+kind = "script"
+
+[[files]]
+path = "stata.toc"
+size = 210
+sha256 = "c07749fe6fec11ccee72acfe3b0840ebddfab6837e17394751f8316e494a3f3b"
+kind = "file"
+
+[[scripts]]
+path = "examples/example_contdid.do"
+kind = "script"
+sha256 = "f3654b0b6ab156d63c5bde01f75a3cbbee4861921f61695fcf67de4c6977cb4a"
+inputs = [
+    "contdid_results_att_dose.dta",
+    "contdid_results_acrt_dose.dta",
+]
+outputs = [
+    "att_vs_true.png",
+    "acrt_vs_true.png",
+]

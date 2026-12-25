@@ -1,0 +1,245 @@
+[project]
+id = "daniel-pailanir-sdid"
+source = "github"
+repository = "https://github.com/Daniel-Pailanir/sdid"
+commit = "3baed50f32e07e19d4e2727dc7ef13cd9fcf5f2a"
+license = "GPL-3.0"
+
+[summary]
+file_count = 21
+total_bytes = 801545
+do_files = 3
+dta_files = 2
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 328
+sha256 = "5fe578cff8cbfb429e7773781e994129c36f0fc8c264eb679bca6cb204a1a6a7"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 9904
+sha256 = "25363069dbdc99b4798f74cde1882fce68e46e1ca5e27d0e515c520d2e2971b4"
+kind = "file"
+
+[[files]]
+path = "graphs/sdid_trends1989.png"
+size = 161625
+sha256 = "37d61163a874fbd8da8f475744ba98c8d8457bc86ef95281a1edb0d8b3970d80"
+kind = "file"
+
+[[files]]
+path = "graphs/sdid_weights1989.png"
+size = 75050
+sha256 = "2333036720d62cc1990a0c97d06746f5b5e5e0cf87021313813929bc62a39477"
+kind = "file"
+
+[[files]]
+path = "sdid.ado"
+size = 51140
+sha256 = "bc3e5097c7d23c3142e0b08fc7024fc87d02a5675f9abb25bc19f2221f40a8a0"
+kind = "file"
+
+[[files]]
+path = "sdid.pkg"
+size = 138
+sha256 = "18bdaaf5bd56fb7f8007fd35be30691ff5689a63b803f98328b726620c20ee3c"
+kind = "file"
+
+[[files]]
+path = "sdid.sthlp"
+size = 24426
+sha256 = "0dd7d62cd6076dccb9a24e942dcf8ba14d6cfed39b0e0bf6ef7f90ff85562c66"
+kind = "file"
+
+[[files]]
+path = "sdidExamples.do"
+size = 3154
+sha256 = "0d6371ee9f234257a6b2fea44f591851fe99459510749bdbf42d731f7a7b1f0a"
+kind = "script"
+
+[[files]]
+path = "sdidExamples.pdf"
+size = 99967
+sha256 = "1878f925a2c7f63dff1ee024635d2e6453f6f30fcb86a2f5da18e666cc796103"
+kind = "file"
+
+[[files]]
+path = "sdid_event/README.md"
+size = 6579
+sha256 = "56d9c40cf6e168973a8a73d9cae6c199e339d0115b7062e66b580ae0bd192cf9"
+kind = "file"
+
+[[files]]
+path = "sdid_event/sdid_event.ado"
+size = 22391
+sha256 = "3fd1047a48c0c6d3d98e2c34a40b7c4e39965c50b78aeb1eb503186c4c81aac5"
+kind = "file"
+
+[[files]]
+path = "sdid_event/sdid_event.pkg"
+size = 128
+sha256 = "baa0a988ebf29c739a18ca2b1db8aeab57fe82fd3b126070d1c9204c808b6722"
+kind = "file"
+
+[[files]]
+path = "sdid_event/sdid_event.sthlp"
+size = 8370
+sha256 = "a2431575bec4eea3cddd8e6a621073ecd1f2a4e58eb3dedaa2c726c2cfdd699e"
+kind = "file"
+
+[[files]]
+path = "sdid_event/stata.toc"
+size = 342
+sha256 = "f81601ed225f842dc10e3e434ddc4aceb6c19b3a1b59d42cd8dda1878d6467c3"
+kind = "file"
+
+[[files]]
+path = "simulations/cluster SE/README.md"
+size = 2259
+sha256 = "ea211b9376b14d8795b6f81ce1cced5e5153b95904e7d3f0a213115386674cd4"
+kind = "file"
+
+[[files]]
+path = "simulations/cluster SE/ex_data.dta"
+size = 22972
+sha256 = "af628716d13f360f82ae1b114ff93b286a82357ae35899f3cb5aa9c71e50df3b"
+kind = "dataset"
+
+[[files]]
+path = "simulations/cluster SE/sdid_cluster_coverage.do"
+size = 1733
+sha256 = "688359bb8b8d5ef8595522906c5177457965000942449f4394c984cc1554f0af"
+kind = "script"
+
+[[files]]
+path = "simulations/cluster SE/sdid_event_cluster_coverage.do"
+size = 2138
+sha256 = "74a8b5539ecf8591b116bd60e8609b83e2af541c4af9b6536c33c17ef7c9e60c"
+kind = "script"
+
+[[files]]
+path = "simulations/cluster_data/quota_example_cluster.dta"
+size = 273503
+sha256 = "1af94902ce56a4798a3c2d139c4f40ae4a2579136f9fbf1a0126b0b72a44905a"
+kind = "dataset"
+
+[[files]]
+path = "stata.toc"
+size = 249
+sha256 = "5d1e1cf1b7a7ccc240f025a212b9a15b98c55b6c7e5a6a9eacc2c12f095b26d2"
+kind = "file"
+
+[[datasets]]
+path = "simulations/cluster SE/ex_data.dta"
+sha256 = "af628716d13f360f82ae1b114ff93b286a82357ae35899f3cb5aa9c71e50df3b"
+size = 22972
+release = "118"
+observations = 1000
+
+[[datasets.variables]]
+name = "C"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "G"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "T"
+type = "byte"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "D"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "simulations/cluster_data/quota_example_cluster.dta"
+sha256 = "1af94902ce56a4798a3c2d139c4f40ae4a2579136f9fbf1a0126b0b72a44905a"
+size = 273503
+release = "118"
+observations = 3094
+dataset_label = "Balanced panel from Bhalotra, Clarke, Gomes & Venkataramani (2023)"
+
+[[datasets.variables]]
+name = "womparl"
+type = "float"
+format = "%9.0g"
+label = "Women in parliament"
+
+[[datasets.variables]]
+name = "lnmmrt"
+type = "float"
+format = "%9.0g"
+label = "Maternal mortality"
+
+[[datasets.variables]]
+name = "country"
+type = "str30"
+format = "%30s"
+label = "Country"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+label = "Year"
+
+[[datasets.variables]]
+name = "quota"
+type = "float"
+format = "%9.0g"
+label = "=1 if country has reserved seat quotas"
+
+[[datasets.variables]]
+name = "lngdp"
+type = "float"
+format = "%9.0g"
+label = "log(GDP)"
+
+[[datasets.variables]]
+name = "quotaYear"
+type = "float"
+format = "%9.0g"
+label = "Year quota adopted"
+
+[[datasets.variables]]
+name = "area"
+type = "str34"
+format = "%34s"
+label = "Geographical area"
+
+[[scripts]]
+path = "sdidExamples.do"
+kind = "script"
+sha256 = "0d6371ee9f234257a6b2fea44f591851fe99459510749bdbf42d731f7a7b1f0a"
+
+[[scripts]]
+path = "simulations/cluster SE/sdid_cluster_coverage.do"
+kind = "script"
+sha256 = "688359bb8b8d5ef8595522906c5177457965000942449f4394c984cc1554f0af"
+
+[[scripts]]
+path = "simulations/cluster SE/sdid_event_cluster_coverage.do"
+kind = "script"
+sha256 = "74a8b5539ecf8591b116bd60e8609b83e2af541c4af9b6536c33c17ef7c9e60c"

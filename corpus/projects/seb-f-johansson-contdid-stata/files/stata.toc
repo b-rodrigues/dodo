@@ -1,0 +1,5 @@
+v 3
+d contdid: Continuous Treatment Difference-in-Differences for Stata
+d Unofficial Stata translation of Callaway, Goodman-Bacon & Sant'Anna (2024)
+d https://github.com/Seb-f-Johansson/contdid-stata
+p contdid

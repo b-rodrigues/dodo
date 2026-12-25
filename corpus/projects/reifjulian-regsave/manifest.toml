@@ -1,0 +1,1973 @@
+[project]
+id = "reifjulian-regsave"
+source = "github"
+repository = "https://github.com/reifjulian/regsave"
+commit = "96127cf0ca805d4325624e1bea8dd1feb0c2d4fb"
+license = "MIT"
+
+[summary]
+file_count = 63
+total_bytes = 325189
+do_files = 1
+dta_files = 49
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 67
+sha256 = "e77cd3cfb376bb70652f753a27d87a8d8272c57a468447199d3a456d6b9a76c2"
+kind = "file"
+
+[[files]]
+path = "CLAUDE.md"
+size = 3188
+sha256 = "9059631e615e2ff4422e185c9771ba4c49061155db20b6be7387225d8452109f"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 321
+sha256 = "2711e1c1aeb50d7b70ee0b9484df552ac4f270d436e2b358c219f0db7fa3cc9a"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1068
+sha256 = "260e245c341599b770067857b444bd295f9471bf11b019663b54a63af4f024b2"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 5282
+sha256 = "1bed4c8ba82c86545995301f2714a3466943bc7dfecd7a1526d76ee2e9eb4efb"
+kind = "file"
+
+[[files]]
+path = "images/stata_regsave_list.png"
+size = 18808
+sha256 = "e6f572e005095a66eb0aeec8074e4c0dc203385480d2d264038b2978797049d8"
+kind = "file"
+
+[[files]]
+path = "images/stata_regsave_tbl_list.png"
+size = 19898
+sha256 = "9aa8be243c00e0cd10daa923668c9e84cbc5639af1d785a14cbf07186deb6281"
+kind = "file"
+
+[[files]]
+path = "regsave.pkg"
+size = 197
+sha256 = "767dc8263cf91738c2939d5e0c3d587abbbdaa9a5051f7b681b7e33e5e942433"
+kind = "file"
+
+[[files]]
+path = "src/regsave.ado"
+size = 21281
+sha256 = "f7bc35000bd5fa5cdcd5eb14acfcaffec2e1bc16a37f7f9c2c9fcdc402d73bef"
+kind = "file"
+
+[[files]]
+path = "src/regsave.hlp"
+size = 13027
+sha256 = "7caa97254d28455d2a363e2441673b3547a068745982921d36249676f94d0028"
+kind = "file"
+
+[[files]]
+path = "src/regsave_tbl.ado"
+size = 18528
+sha256 = "cf9232853df136f38bcadc321cb01d867b1d11c0a111b315777ec7f9e467f04d"
+kind = "file"
+
+[[files]]
+path = "src/regsave_tbl.hlp"
+size = 2055
+sha256 = "9936c84d6a85987c11b2304576c5d6fe3ccdc46794454ad5b3e744b55bc252eb"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 113
+sha256 = "47210dfca13172f8d2e5e1f7950089e32f1201903c560c7434ce49786b614860"
+kind = "file"
+
+[[files]]
+path = "test/compare/addlabels.dta"
+size = 7677
+sha256 = "33c43e21a5054bf05c85391317a6467e6b54c7fcfeb0a1977e3eb6a395fc0d68"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/asterisk.dta"
+size = 1060
+sha256 = "f3cd4f976890a3df04e58288740625257e95eeb3dbf3bf8a2aeb62494d7c704d"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/asterisk_decimal.dta"
+size = 3387
+sha256 = "548ff8061107ce3f09f7e3e7b205c3c2082e6e97debcad702e1e8e717e2cf1c4"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/autoid1.dta"
+size = 1398
+sha256 = "919f3712922b1f5489b3dd92c41b7a6329725769bd1b1b8c3c4650b05b6c4e1b"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/autoid2.dta"
+size = 1263
+sha256 = "8f2035fa7851a26d5a21ed4aaa98bc66fb5fd397ea03a15a98b3118aa4a2634a"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/autoid3.dta"
+size = 1362
+sha256 = "507d56186050531612a99f08214a0835cd22ff6613db2870d788e0a12df39b80"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/autoid4.dta"
+size = 1846
+sha256 = "b4d5d85b7fa43ce23ca559ae0d51e10110173fa55a1ff03e079642af5a3b3d02"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/big_N.dta"
+size = 3781
+sha256 = "355587bbc2e5a74cbeadb02185f0b17786ff265a951d9334d3b894d3255bcfdd"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/bigreturns.dta"
+size = 34571
+sha256 = "4ad574b4c1bd095949b4f87f5e9246800ff8fbef7db2c2110a04485595155e99"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/ci.dta"
+size = 1114
+sha256 = "82eeeb28bb2ee1c9c16fdd0ba1c5a08264e8b9fc4c4b3ae9ecc4b559782c27e6"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/df.dta"
+size = 4461
+sha256 = "993c07d0cd6e517b293fa3c3f783dee1291149815030c1f441650f1dac551326"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/dprobit.dta"
+size = 1225
+sha256 = "dff7de1f29fdf5d32855caf2970c195b311eef347a3b52822d50899f52e00980"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/eq.dta"
+size = 1017
+sha256 = "f1a1dd88fb4442ebcdd58f8784ae8d001eecd6f134e2f1c35918c1473df29c88"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/examp1.dta"
+size = 1216
+sha256 = "86a8fb06dc860fb36312aefeb28477224ae0dfc517941bf39315aea8ca4b2f24"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/examp2.dta"
+size = 1873
+sha256 = "17d7bc90fcdfa891e42f4a8a0bdcaaf67210b0fb5546eb1c8f26f32dcc8cf4b4"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/examp3.dta"
+size = 1525
+sha256 = "d79e2dc257a87498f35c5238b7a69fc60dcb19715e001a8c3718d789817f1aba"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/examp4.dta"
+size = 1899
+sha256 = "0c70cbc39703cfcd9fd3f31a622722a358abb2881c101b23ccc4891749ed41a1"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/examp5.dta"
+size = 1237
+sha256 = "6299914c757a809ee8483f6d9ca2e4f6e40f748771a0f5aea046eb77c30e3bdb"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/examp6.dta"
+size = 1206
+sha256 = "6f60b5621e1cabf737ab42c82ec0dfb5b32e8be85ec9c53b2ba5bcca4873d635"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/examp7.dta"
+size = 1266
+sha256 = "78b8102928583642ce82eb2d69d518ce31fcf3bf66c9d44934df82ae6d31167c"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/fv1.dta"
+size = 1335
+sha256 = "65ad55ccc6a806dee60d95ebb3c317475fe683b74c9953458fe9fcaee49ee039"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/fv2.dta"
+size = 1108
+sha256 = "2e16ce2141b7702b16ab68870e88c28472aed64194d32fbc59539b5a327699f4"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/ivregress.dta"
+size = 35377
+sha256 = "3535de614b94a6ee9c43be903b463e1f9b7d1a0297758aeb7aa586b9608f3e5e"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/label_example.dta"
+size = 2182
+sha256 = "6819f97e0adabcf0a2fb2d5361e7197a6f73aa50cff2fa9b7e9ff43d485f1293"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/label_example2.dta"
+size = 1797
+sha256 = "dc47c7cd96e7adac49f82d560dd37e77fead4738f62ed557d26b0b5acb27bcff"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/label_missing.dta"
+size = 1398
+sha256 = "1c42ac21871014abb06fb350acd1be282a588bbb0b85408229b72d2ecca54b76"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/lahigh.dta"
+size = 13566
+sha256 = "07cf96f529f724a39c9acbf073d202eba2eef3d357b0942f16641c2787f57ae5"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/mi_estimate1.dta"
+size = 3253
+sha256 = "c7297c51506dd3e33c81c3cde7231c1e3cd6cffaad2e196ecf3096bf2f1ab730"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/mi_estimate2.dta"
+size = 3253
+sha256 = "7b5a0ad615e22991b29721859a975f383c82f6772ecb419944461e7fe205da30"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/regsave_tbl.dta"
+size = 1098
+sha256 = "25934b4578f94963944688c4f4a7c09fd68ed0c08f234a18b82ba3c9005e0dfa"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/regsave_tbl_autoid.dta"
+size = 6055
+sha256 = "1fdb766f5d52618893eb1f8ba6bfd79dddea1ec6920f35ed20732f9fffd0b16b"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/rtable1.dta"
+size = 5798
+sha256 = "cabdc48dcb798cbe9ff20f23fe0423efd11b0fcda72434daa30abc813a991329"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/rtable2.dta"
+size = 5798
+sha256 = "4ade3f62732c36175b83b3ebf8704e6c6bc1618378f18e3902198c0f2267cf10"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/sigfig1.dta"
+size = 6597
+sha256 = "4546b49f8305bc9ea54a5bea913e792e80f418294054bb0eb36813e7ce93d270"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/sigfig2.dta"
+size = 6561
+sha256 = "58a69586e68a0946bd4d6190245ba0336e63a19dcd41465496ebdb7124ca1ad8"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/sigfig3.dta"
+size = 3379
+sha256 = "a2bb2e319a01c33571bf4d7aad410423e9b06dd9cf196fcb5ce162f99c060b35"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/sigfig4.dta"
+size = 3325
+sha256 = "6fb8fad5b5e90fe2ee9d619497aa263689bca5ed1866b705937a216cfa8e871d"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/sigfig5.dta"
+size = 3319
+sha256 = "a8a484d44b39dec000e53d9f8202e51b27c12847a1d49c89480e741f1075a2b1"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/sigfig6.dta"
+size = 3619
+sha256 = "fb69144b7af70a3ec53ad7db06ab2b10e04cc925f80bed4b8e5ea586026fe31e"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/sigfig7.dta"
+size = 3442
+sha256 = "032fc8bc2faf32da9e8ee9f9ae74d677ae0e25812484156d1b21010b1a776289"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/sigfig_tbl.dta"
+size = 3697
+sha256 = "3c560695a3fea799ce10d199dbe37820351cb29df279bcf5ebdacf80d3195536"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/texsave_example.dta"
+size = 1698
+sha256 = "53e6e175cf12185e0c51fa244b95fb3bd07eb9d16ca600e587d2581dc0eaf516"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/ts0.dta"
+size = 1530
+sha256 = "1507a9c918f5a70dd395c73b78896a6f878c30ae2923e201083b0e4e8409e7a5"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/ts1.dta"
+size = 1168
+sha256 = "4e6258062e85ca4c3f8ec7c8bd9c954653466c9eb136c561a98a8d5753644af9"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/ts2.dta"
+size = 1196
+sha256 = "95cf23dc13d9f0c42cfd334cb68e52cb6b5aaf25e19705e2a7ae0d5744d4e084"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/ts3.dta"
+size = 1203
+sha256 = "39350879c0d3883a46f08ede2346f23dffede1441aa0da49c533d48cce321ad2"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/wildcards.dta"
+size = 1216
+sha256 = "97dafdeadeb9e7f837d14499f5e08b53b86ed3eea389bec93c112b09fe89f312"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/xt1.dta"
+size = 1356
+sha256 = "175354cd7cd0e6b05d17d5f2fef37574b482901ef4349f0077f625ee5b02cdb1"
+kind = "dataset"
+
+[[files]]
+path = "test/compare/xt2.dta"
+size = 1052
+sha256 = "db3f1aec697cff4c00c0b9cfd1e8204d4d987a795a7c108d2546e780bdb723a0"
+kind = "dataset"
+
+[[files]]
+path = "test/regsave_tests.do"
+size = 20596
+sha256 = "a8d2098fd4feedf88ec07d145b7219f9e380951fbd86addb633e0f6616cace0b"
+kind = "script"
+
+[[datasets]]
+path = "test/compare/addlabels.dta"
+sha256 = "33c43e21a5054bf05c85391317a6467e6b54c7fcfeb0a1977e3eb6a395fc0d68"
+size = 7677
+release = "118"
+observations = 2
+
+[[datasets.variables]]
+name = "var"
+type = "str5"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "N"
+type = "byte"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "r2"
+type = "float"
+format = "%9.0g"
+label = "R-squared"
+
+[[datasets.variables]]
+name = "y"
+type = "str6"
+format = "%9s"
+
+[[datasets.variables]]
+name = "blank"
+type = "str1"
+format = "%9s"
+
+[[datasets.variables]]
+name = "var3"
+type = "str5"
+format = "%9s"
+
+[[datasets.variables]]
+name = "blank2"
+type = "str1"
+format = "%9s"
+
+[[datasets.variables]]
+name = "var4"
+type = "str5"
+format = "%9s"
+
+[[datasets.variables]]
+name = "var5"
+type = "str5"
+format = "%9s"
+
+[[datasets]]
+path = "test/compare/asterisk.dta"
+sha256 = "f3cd4f976890a3df04e58288740625257e95eeb3dbf3bf8a2aeb62494d7c704d"
+size = 1060
+release = "114"
+observations = 8
+
+[[datasets.variables]]
+name = "var"
+type = "str12"
+format = "%12s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "OLS"
+type = "str10"
+format = "%10s"
+
+[[datasets]]
+path = "test/compare/asterisk_decimal.dta"
+sha256 = "548ff8061107ce3f09f7e3e7b205c3c2082e6e97debcad702e1e8e717e2cf1c4"
+size = 3387
+release = "118"
+observations = 8
+
+[[datasets.variables]]
+name = "var"
+type = "str12"
+format = "%12s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "OLS"
+type = "str10"
+format = "%10s"
+
+[[datasets]]
+path = "test/compare/autoid1.dta"
+sha256 = "919f3712922b1f5489b3dd92c41b7a6329725769bd1b1b8c3c4650b05b6c4e1b"
+size = 1398
+release = "114"
+observations = 4
+
+[[datasets.variables]]
+name = "var"
+type = "str5"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "N"
+type = "byte"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "r2"
+type = "float"
+format = "%9.0g"
+label = "R-squared"
+
+[[datasets.variables]]
+name = "_id"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/compare/autoid2.dta"
+sha256 = "8f2035fa7851a26d5a21ed4aaa98bc66fb5fd397ea03a15a98b3118aa4a2634a"
+size = 1263
+release = "114"
+observations = 9
+
+[[datasets.variables]]
+name = "var"
+type = "str12"
+format = "%12s"
+
+[[datasets.variables]]
+name = "reg1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "reg2"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/compare/autoid3.dta"
+sha256 = "507d56186050531612a99f08214a0835cd22ff6613db2870d788e0a12df39b80"
+size = 1362
+release = "114"
+observations = 7
+
+[[datasets.variables]]
+name = "var"
+type = "str12"
+format = "%12s"
+
+[[datasets.variables]]
+name = "_1"
+type = "str14"
+format = "%14s"
+
+[[datasets.variables]]
+name = "_2"
+type = "str13"
+format = "%13s"
+
+[[datasets]]
+path = "test/compare/autoid4.dta"
+sha256 = "b4d5d85b7fa43ce23ca559ae0d51e10110173fa55a1ff03e079642af5a3b3d02"
+size = 1846
+release = "117"
+observations = 10
+
+[[datasets.variables]]
+name = "var"
+type = "str12"
+format = "%12s"
+
+[[datasets.variables]]
+name = "reg1"
+type = "str12"
+format = "%12s"
+
+[[datasets.variables]]
+name = "reg2"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/compare/big_N.dta"
+sha256 = "355587bbc2e5a74cbeadb02185f0b17786ff265a951d9334d3b894d3255bcfdd"
+size = 3781
+release = "118"
+observations = 1
+
+[[datasets.variables]]
+name = "var"
+type = "str5"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "double"
+format = "%10.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "double"
+format = "%10.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "N"
+type = "long"
+format = "%10.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "r2"
+type = "byte"
+format = "%10.0g"
+label = "R-squared"
+
+[[datasets]]
+path = "test/compare/bigreturns.dta"
+sha256 = "4ad574b4c1bd095949b4f87f5e9246800ff8fbef7db2c2110a04485595155e99"
+size = 34571
+release = "118"
+observations = 5
+
+[[datasets.variables]]
+name = "var"
+type = "str8"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "big_scalar"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "big_macro"
+type = "strL"
+format = "%9s"
+
+[[datasets.variables]]
+name = "properties"
+type = "str3"
+format = "%9s"
+
+[[datasets]]
+path = "test/compare/ci.dta"
+sha256 = "82eeeb28bb2ee1c9c16fdd0ba1c5a08264e8b9fc4c4b3ae9ecc4b559782c27e6"
+size = 1114
+release = "114"
+observations = 10
+
+[[datasets.variables]]
+name = "var"
+type = "str14"
+format = "%14s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "OLS"
+type = "str9"
+format = "%9s"
+
+[[datasets]]
+path = "test/compare/df.dta"
+sha256 = "993c07d0cd6e517b293fa3c3f783dee1291149815030c1f441650f1dac551326"
+size = 4461
+release = "118"
+observations = 3
+
+[[datasets.variables]]
+name = "var"
+type = "str5"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "pval"
+type = "float"
+format = "%9.0g"
+label = "Two-tailed p-value"
+
+[[datasets.variables]]
+name = "N"
+type = "byte"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "r2"
+type = "float"
+format = "%9.0g"
+label = "R-squared"
+
+[[datasets]]
+path = "test/compare/dprobit.dta"
+sha256 = "dff7de1f29fdf5d32855caf2970c195b311eef347a3b52822d50899f52e00980"
+size = 1225
+release = "114"
+observations = 6
+
+[[datasets.variables]]
+name = "var"
+type = "str5"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "N"
+type = "byte"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "Scenario"
+type = "str5"
+format = "%9s"
+
+[[datasets]]
+path = "test/compare/eq.dta"
+sha256 = "f1a1dd88fb4442ebcdd58f8784ae8d001eecd6f134e2f1c35918c1473df29c88"
+size = 1017
+release = "114"
+observations = 5
+
+[[datasets.variables]]
+name = "var"
+type = "str22"
+format = "%22s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "eqtbl"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/compare/examp1.dta"
+sha256 = "86a8fb06dc860fb36312aefeb28477224ae0dfc517941bf39315aea8ca4b2f24"
+size = 1216
+release = "114"
+observations = 5
+
+[[datasets.variables]]
+name = "var"
+type = "str8"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "N"
+type = "byte"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "r2"
+type = "float"
+format = "%9.0g"
+label = "R-squared"
+
+[[datasets]]
+path = "test/compare/examp2.dta"
+sha256 = "17d7bc90fcdfa891e42f4a8a0bdcaaf67210b0fb5546eb1c8f26f32dcc8cf4b4"
+size = 1873
+release = "114"
+observations = 5
+
+[[datasets.variables]]
+name = "var"
+type = "str8"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "covar_mpg"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "covar_trunk"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "tstat"
+type = "float"
+format = "%9.0g"
+label = "t-statistic"
+
+[[datasets.variables]]
+name = "N"
+type = "byte"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "r2"
+type = "float"
+format = "%9.0g"
+label = "R-squared"
+
+[[datasets]]
+path = "test/compare/examp3.dta"
+sha256 = "d79e2dc257a87498f35c5238b7a69fc60dcb19715e001a8c3718d789817f1aba"
+size = 1525
+release = "114"
+observations = 22
+
+[[datasets.variables]]
+name = "var"
+type = "str15"
+format = "%15s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "regression_1"
+type = "str14"
+format = "%14s"
+
+[[datasets]]
+path = "test/compare/examp4.dta"
+sha256 = "0c70cbc39703cfcd9fd3f31a622722a358abb2881c101b23ccc4891749ed41a1"
+size = 1899
+release = "114"
+observations = 10
+
+[[datasets.variables]]
+name = "var"
+type = "str8"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "N"
+type = "byte"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "r2"
+type = "float"
+format = "%9.0g"
+label = "R-squared"
+
+[[datasets.variables]]
+name = "scenario"
+type = "str14"
+format = "%14s"
+
+[[datasets.variables]]
+name = "dataset"
+type = "str4"
+format = "%9s"
+
+[[datasets]]
+path = "test/compare/examp5.dta"
+sha256 = "6299914c757a809ee8483f6d9ca2e4f6e40f748771a0f5aea046eb77c30e3bdb"
+size = 1237
+release = "114"
+observations = 6
+
+[[datasets.variables]]
+name = "var"
+type = "str8"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "N"
+type = "byte"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "r2"
+type = "float"
+format = "%9.0g"
+label = "R-squared"
+
+[[datasets]]
+path = "test/compare/examp6.dta"
+sha256 = "6f60b5621e1cabf737ab42c82ec0dfb5b32e8be85ec9c53b2ba5bcca4873d635"
+size = 1206
+release = "114"
+observations = 6
+
+[[datasets.variables]]
+name = "var"
+type = "str12"
+format = "%12s"
+
+[[datasets.variables]]
+name = "OLS_stderr"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Robust_stderr"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/compare/examp7.dta"
+sha256 = "78b8102928583642ce82eb2d69d518ce31fcf3bf66c9d44934df82ae6d31167c"
+size = 1266
+release = "114"
+observations = 6
+
+[[datasets.variables]]
+name = "Variable"
+type = "str12"
+format = "%12s"
+
+[[datasets.variables]]
+name = "OLS"
+type = "str9"
+format = "%9s"
+
+[[datasets.variables]]
+name = "Robust"
+type = "str9"
+format = "%9s"
+
+[[datasets]]
+path = "test/compare/fv1.dta"
+sha256 = "65ad55ccc6a806dee60d95ebb3c317475fe683b74c9953458fe9fcaee49ee039"
+size = 1335
+release = "114"
+observations = 7
+
+[[datasets.variables]]
+name = "var"
+type = "str19"
+format = "%19s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "N"
+type = "byte"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "r2"
+type = "float"
+format = "%9.0g"
+label = "R-squared"
+
+[[datasets]]
+path = "test/compare/fv2.dta"
+sha256 = "2e16ce2141b7702b16ab68870e88c28472aed64194d32fbc59539b5a327699f4"
+size = 1108
+release = "114"
+observations = 8
+
+[[datasets.variables]]
+name = "var"
+type = "str24"
+format = "%24s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "test"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/compare/ivregress.dta"
+sha256 = "3535de614b94a6ee9c43be903b463e1f9b7d1a0297758aeb7aa586b9608f3e5e"
+size = 35377
+release = "118"
+observations = 4834
+
+[[datasets.variables]]
+name = "treat"
+type = "byte"
+format = "%9.0g"
+label = "0=control, 1=treat"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+label = "Campus rec visits (days/year), 8/16 - 1/19"
+
+[[datasets.variables]]
+name = "rhs"
+type = "byte"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/compare/label_example.dta"
+sha256 = "6819f97e0adabcf0a2fb2d5361e7197a6f73aa50cff2fa9b7e9ff43d485f1293"
+size = 2182
+release = "114"
+observations = 2
+
+[[datasets.variables]]
+name = "var"
+type = "str5"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "N"
+type = "byte"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "r2"
+type = "float"
+format = "%9.0g"
+label = "R-squared"
+
+[[datasets.variables]]
+name = "scen"
+type = "str3"
+format = "%9s"
+
+[[datasets.variables]]
+name = "sex"
+type = "str4"
+format = "%9s"
+
+[[datasets.variables]]
+name = "race"
+type = "str5"
+format = "%9s"
+
+[[datasets.variables]]
+name = "weight"
+type = "str2"
+format = "%9s"
+
+[[datasets.variables]]
+name = "years"
+type = "str6"
+format = "%9s"
+
+[[datasets]]
+path = "test/compare/label_example2.dta"
+sha256 = "dc47c7cd96e7adac49f82d560dd37e77fead4738f62ed557d26b0b5acb27bcff"
+size = 1797
+release = "117"
+observations = 11
+
+[[datasets.variables]]
+name = "var"
+type = "str13"
+format = "%13s"
+
+[[datasets.variables]]
+name = "reg1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "reg2"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/compare/label_missing.dta"
+sha256 = "1c42ac21871014abb06fb350acd1be282a588bbb0b85408229b72d2ecca54b76"
+size = 1398
+release = "114"
+observations = 4
+
+[[datasets.variables]]
+name = "var"
+type = "str5"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "N"
+type = "byte"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "r2"
+type = "float"
+format = "%9.0g"
+label = "R-squared"
+
+[[datasets.variables]]
+name = "F"
+type = "float"
+format = "%9.0g"
+label = "F statistic"
+
+[[datasets]]
+path = "test/compare/lahigh.dta"
+sha256 = "07cf96f529f724a39c9acbf073d202eba2eef3d357b0942f16641c2787f57ae5"
+size = 13566
+release = "118"
+observations = 316
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%9.0g"
+value_label = "gl"
+
+[[datasets.variables]]
+name = "ethnic"
+type = "byte"
+format = "%10.0g"
+label = "ethnicity"
+value_label = "el"
+
+[[datasets.variables]]
+name = "school"
+type = "byte"
+format = "%9.0g"
+label = "school 1 or 2"
+
+[[datasets.variables]]
+name = "mathpr"
+type = "byte"
+format = "%9.0g"
+label = "ctbs math pct rank"
+
+[[datasets.variables]]
+name = "langpr"
+type = "byte"
+format = "%9.0g"
+label = "ctbs lang pct rank"
+
+[[datasets.variables]]
+name = "mathnce"
+type = "float"
+format = "%9.0g"
+label = "ctbs math nce"
+
+[[datasets.variables]]
+name = "langnce"
+type = "float"
+format = "%9.0g"
+label = "ctbs lang nce"
+
+[[datasets.variables]]
+name = "biling"
+type = "byte"
+format = "%12.0g"
+label = "bilingual status"
+value_label = "bl"
+
+[[datasets.variables]]
+name = "daysabs"
+type = "byte"
+format = "%9.0g"
+label = "number days absent"
+
+[[datasets]]
+path = "test/compare/mi_estimate1.dta"
+sha256 = "c7297c51506dd3e33c81c3cde7231c1e3cd6cffaad2e196ecf3096bf2f1ab730"
+size = 3253
+release = "118"
+observations = 6
+
+[[datasets.variables]]
+name = "var"
+type = "str13"
+format = "%13s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "N"
+type = "int"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets]]
+path = "test/compare/mi_estimate2.dta"
+sha256 = "7b5a0ad615e22991b29721859a975f383c82f6772ecb419944461e7fe205da30"
+size = 3253
+release = "118"
+observations = 6
+
+[[datasets.variables]]
+name = "var"
+type = "str13"
+format = "%13s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "N"
+type = "int"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets]]
+path = "test/compare/regsave_tbl.dta"
+sha256 = "25934b4578f94963944688c4f4a7c09fd68ed0c08f234a18b82ba3c9005e0dfa"
+size = 1098
+release = "114"
+observations = 8
+
+[[datasets.variables]]
+name = "var"
+type = "str13"
+format = "%13s"
+
+[[datasets.variables]]
+name = "test"
+type = "str13"
+format = "%13s"
+
+[[datasets]]
+path = "test/compare/regsave_tbl_autoid.dta"
+sha256 = "1fdb766f5d52618893eb1f8ba6bfd79dddea1ec6920f35ed20732f9fffd0b16b"
+size = 6055
+release = "118"
+observations = 14
+
+[[datasets.variables]]
+name = "var"
+type = "str13"
+format = "%13s"
+
+[[datasets.variables]]
+name = "col_1"
+type = "str14"
+format = "%14s"
+
+[[datasets.variables]]
+name = "col_2"
+type = "str13"
+format = "%13s"
+
+[[datasets.variables]]
+name = "col_3"
+type = "str13"
+format = "%13s"
+
+[[datasets.variables]]
+name = "col_4"
+type = "str13"
+format = "%13s"
+
+[[datasets]]
+path = "test/compare/rtable1.dta"
+sha256 = "cabdc48dcb798cbe9ff20f23fe0423efd11b0fcda72434daa30abc813a991329"
+size = 5798
+release = "118"
+observations = 3
+
+[[datasets.variables]]
+name = "var"
+type = "str15"
+format = "%15s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "tstat"
+type = "float"
+format = "%9.0g"
+label = "t-statistic"
+
+[[datasets.variables]]
+name = "pval"
+type = "float"
+format = "%9.0g"
+label = "Two-tailed p-value"
+
+[[datasets.variables]]
+name = "ci_lower"
+type = "float"
+format = "%9.0g"
+label = "95% confidence interval (lower bound)"
+
+[[datasets.variables]]
+name = "ci_upper"
+type = "float"
+format = "%9.0g"
+label = "95% confidence interval (upper bound)"
+
+[[datasets.variables]]
+name = "N"
+type = "int"
+format = "%10.0g"
+label = "Number of observations"
+
+[[datasets]]
+path = "test/compare/rtable2.dta"
+sha256 = "4ade3f62732c36175b83b3ebf8704e6c6bc1618378f18e3902198c0f2267cf10"
+size = 5798
+release = "118"
+observations = 3
+
+[[datasets.variables]]
+name = "var"
+type = "str15"
+format = "%15s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "tstat"
+type = "float"
+format = "%9.0g"
+label = "t-statistic"
+
+[[datasets.variables]]
+name = "pval"
+type = "float"
+format = "%9.0g"
+label = "Two-tailed p-value"
+
+[[datasets.variables]]
+name = "ci_lower"
+type = "float"
+format = "%9.0g"
+label = "95% confidence interval (lower bound)"
+
+[[datasets.variables]]
+name = "ci_upper"
+type = "float"
+format = "%9.0g"
+label = "95% confidence interval (upper bound)"
+
+[[datasets.variables]]
+name = "N"
+type = "int"
+format = "%10.0g"
+label = "Number of observations"
+
+[[datasets]]
+path = "test/compare/sigfig1.dta"
+sha256 = "4546b49f8305bc9ea54a5bea913e792e80f418294054bb0eb36813e7ce93d270"
+size = 6597
+release = "118"
+observations = 6
+
+[[datasets.variables]]
+name = "var"
+type = "str12"
+format = "%12s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "OLS"
+type = "str8"
+format = "%9s"
+
+[[datasets.variables]]
+name = "tmp"
+type = "str5"
+format = "%9s"
+
+[[datasets.variables]]
+name = "sigfig"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "diff"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "tail"
+type = "str3"
+format = "%9s"
+
+[[datasets.variables]]
+name = "numast"
+type = "byte"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/compare/sigfig2.dta"
+sha256 = "58a69586e68a0946bd4d6190245ba0336e63a19dcd41465496ebdb7124ca1ad8"
+size = 6561
+release = "118"
+observations = 6
+
+[[datasets.variables]]
+name = "var"
+type = "str12"
+format = "%12s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "OLS"
+type = "str6"
+format = "%9s"
+
+[[datasets.variables]]
+name = "tmp"
+type = "str3"
+format = "%9s"
+
+[[datasets.variables]]
+name = "sigfig"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "diff"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "tail"
+type = "str1"
+format = "%9s"
+
+[[datasets.variables]]
+name = "numast"
+type = "byte"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/compare/sigfig3.dta"
+sha256 = "a2bb2e319a01c33571bf4d7aad410423e9b06dd9cf196fcb5ce162f99c060b35"
+size = 3379
+release = "118"
+observations = 8
+
+[[datasets.variables]]
+name = "var"
+type = "str12"
+format = "%12s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "OLS"
+type = "str9"
+format = "%9s"
+
+[[datasets]]
+path = "test/compare/sigfig4.dta"
+sha256 = "6fb8fad5b5e90fe2ee9d619497aa263689bca5ed1866b705937a216cfa8e871d"
+size = 3325
+release = "118"
+observations = 6
+
+[[datasets.variables]]
+name = "var"
+type = "str12"
+format = "%12s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "OLS"
+type = "str7"
+format = "%9s"
+
+[[datasets]]
+path = "test/compare/sigfig5.dta"
+sha256 = "a8a484d44b39dec000e53d9f8202e51b27c12847a1d49c89480e741f1075a2b1"
+size = 3319
+release = "118"
+observations = 6
+
+[[datasets.variables]]
+name = "var"
+type = "str12"
+format = "%12s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "OLS"
+type = "str6"
+format = "%9s"
+
+[[datasets]]
+path = "test/compare/sigfig6.dta"
+sha256 = "fb69144b7af70a3ec53ad7db06ab2b10e04cc925f80bed4b8e5ea586026fe31e"
+size = 3619
+release = "118"
+observations = 17
+
+[[datasets.variables]]
+name = "var"
+type = "str15"
+format = "%15s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "OLS"
+type = "str9"
+format = "%9s"
+
+[[datasets]]
+path = "test/compare/sigfig7.dta"
+sha256 = "032fc8bc2faf32da9e8ee9f9ae74d677ae0e25812484156d1b21010b1a776289"
+size = 3442
+release = "118"
+observations = 11
+
+[[datasets.variables]]
+name = "var"
+type = "str12"
+format = "%12s"
+
+[[datasets.variables]]
+name = "test"
+type = "str9"
+format = "%9s"
+
+[[datasets]]
+path = "test/compare/sigfig_tbl.dta"
+sha256 = "3c560695a3fea799ce10d199dbe37820351cb29df279bcf5ebdacf80d3195536"
+size = 3697
+release = "118"
+observations = 18
+
+[[datasets.variables]]
+name = "var"
+type = "str15"
+format = "%15s"
+
+[[datasets.variables]]
+name = "regression_1"
+type = "str12"
+format = "%12s"
+
+[[datasets]]
+path = "test/compare/texsave_example.dta"
+sha256 = "53e6e175cf12185e0c51fa244b95fb3bd07eb9d16ca600e587d2581dc0eaf516"
+size = 1698
+release = "114"
+observations = 10
+
+[[datasets.variables]]
+name = "Regressor"
+type = "str15"
+format = "%15s"
+
+[[datasets.variables]]
+name = "reg1"
+type = "str9"
+format = "%9s"
+
+[[datasets.variables]]
+name = "reg2"
+type = "str9"
+format = "%9s"
+
+[[datasets.variables]]
+name = "reg3"
+type = "str8"
+format = "%9s"
+
+[[datasets]]
+path = "test/compare/ts0.dta"
+sha256 = "1507a9c918f5a70dd395c73b78896a6f878c30ae2923e201083b0e4e8409e7a5"
+size = 1530
+release = "114"
+observations = 11
+
+[[datasets.variables]]
+name = "var"
+type = "str5"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "N"
+type = "int"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "r2"
+type = "float"
+format = "%9.0g"
+label = "R-squared"
+
+[[datasets.variables]]
+name = "Scen"
+type = "byte"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/compare/ts1.dta"
+sha256 = "4e6258062e85ca4c3f8ec7c8bd9c954653466c9eb136c561a98a8d5753644af9"
+size = 1168
+release = "114"
+observations = 3
+
+[[datasets.variables]]
+name = "var"
+type = "str5"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "N"
+type = "int"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "r2"
+type = "float"
+format = "%9.0g"
+label = "R-squared"
+
+[[datasets]]
+path = "test/compare/ts2.dta"
+sha256 = "95cf23dc13d9f0c42cfd334cb68e52cb6b5aaf25e19705e2a7ae0d5744d4e084"
+size = 1196
+release = "114"
+observations = 6
+
+[[datasets.variables]]
+name = "var"
+type = "str48"
+format = "%48s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "my_tbl"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/compare/ts3.dta"
+sha256 = "39350879c0d3883a46f08ede2346f23dffede1441aa0da49c533d48cce321ad2"
+size = 1203
+release = "114"
+observations = 6
+
+[[datasets.variables]]
+name = "var"
+type = "str12"
+format = "%12s"
+
+[[datasets.variables]]
+name = "my_tbl"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "my_tbl2"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "test/compare/wildcards.dta"
+sha256 = "97dafdeadeb9e7f837d14499f5e08b53b86ed3eea389bec93c112b09fe89f312"
+size = 1216
+release = "114"
+observations = 5
+
+[[datasets.variables]]
+name = "var"
+type = "str8"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "N"
+type = "byte"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets.variables]]
+name = "r2"
+type = "float"
+format = "%9.0g"
+label = "R-squared"
+
+[[datasets]]
+path = "test/compare/xt1.dta"
+sha256 = "175354cd7cd0e6b05d17d5f2fef37574b482901ef4349f0077f625ee5b02cdb1"
+size = 1356
+release = "114"
+observations = 2
+
+[[datasets.variables]]
+name = "var"
+type = "str5"
+format = "%9s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "coef"
+type = "float"
+format = "%9.0g"
+label = "Coefficient"
+
+[[datasets.variables]]
+name = "stderr"
+type = "float"
+format = "%9.0g"
+label = "Standard error"
+
+[[datasets.variables]]
+name = "ci_lower"
+type = "float"
+format = "%9.0g"
+label = "95% confidence interval (lower bound)"
+
+[[datasets.variables]]
+name = "ci_upper"
+type = "float"
+format = "%9.0g"
+label = "95% confidence interval (upper bound)"
+
+[[datasets.variables]]
+name = "N"
+type = "int"
+format = "%9.0g"
+label = "Number of observations"
+
+[[datasets]]
+path = "test/compare/xt2.dta"
+sha256 = "db3f1aec697cff4c00c0b9cfd1e8204d4d987a795a7c108d2546e780bdb723a0"
+size = 1052
+release = "114"
+observations = 9
+
+[[datasets.variables]]
+name = "var"
+type = "str14"
+format = "%14s"
+label = "Variable"
+
+[[datasets.variables]]
+name = "test"
+type = "float"
+format = "%9.0g"
+
+[[scripts]]
+path = "test/regsave_tests.do"
+kind = "script"
+sha256 = "a8d2098fd4feedf88ec07d145b7219f9e380951fbd86addb633e0f6616cace0b"
+inputs = [
+    "compare/ivregress.dta",
+    "compare/lahigh.dta",
+]

@@ -1,0 +1,147 @@
+datasets = []
+
+[project]
+id = "goodfit-jphenson"
+source = "github"
+repository = "https://github.com/jphenson/goodfit.git"
+commit = "5df52860e0acad49578faa0144cd02a7e9b62aa4"
+license = "GPL-3.0"
+
+[summary]
+file_count = 19
+total_bytes = 278348
+do_files = 3
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 24
+sha256 = "62e0fc13fdad07effc221a16035a3f7b96c6527e254cb7231d29f3dff47b8075"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 295
+sha256 = "b4aa29012fa6839f4ce73fa6d4eaf4936b5d891ee260afee5a0094b9bfa95e6b"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 7382
+sha256 = "c12a9fc0f41034cea887d77b5a42686c5929c5e01a6ea0d0902590961c8263ec"
+kind = "file"
+
+[[files]]
+path = "debug.log"
+size = 1147
+sha256 = "e1944d0c9727bac4aafa3fa75b9f1b9c0df180656b673606fdd614ffbdef04c2"
+kind = "file"
+
+[[files]]
+path = "examples/example1.do"
+size = 1005
+sha256 = "f1eb5cecbe29a6cd6f586b26d9f92fda5c336d7f6f6af9b357f16062671a81e2"
+kind = "script"
+
+[[files]]
+path = "examples/example2.do"
+size = 2804
+sha256 = "344b0734bec7418c6401c73e43d83ffe6e14e8949a0859351da65b1e546aab6f"
+kind = "script"
+
+[[files]]
+path = "files/example_table.png"
+size = 171966
+sha256 = "107e0cd267b642c98193da25af7b36bf7cf6e0dbd7dbbfc2432176c0085596dc"
+kind = "file"
+
+[[files]]
+path = "files/mcc_graph.svg"
+size = 12927
+sha256 = "1fc8cdf01a8586fee81288beed94add19916178789cc5370ec67c271efc6c390"
+kind = "file"
+
+[[files]]
+path = "files/pr_graph.svg"
+size = 11104
+sha256 = "570c8ca614867faf92ee0c69b1beff1b53dabaf77ec2c37720fe38964ef41413"
+kind = "file"
+
+[[files]]
+path = "files/roc_graph.svg"
+size = 7346
+sha256 = "2ed90a5b6b043cf89d6348ebc34a731c5612bfb10eaed034ab87cd8054601c12"
+kind = "file"
+
+[[files]]
+path = "gen_sthlp_from_md.do"
+size = 129
+sha256 = "97d1ce512b73cfd8588660dabd28460836eda068fa4b54480fe81efd93b916db"
+kind = "script"
+
+[[files]]
+path = "goodfit.ado"
+size = 13737
+sha256 = "8aa16a603f462624f0898bdeb49ab98171b027b4041796fc0fc48b4ad29ea351"
+kind = "file"
+
+[[files]]
+path = "goodfit.bib"
+size = 1012
+sha256 = "0198a01bf7966da4d67d977a3fbb422874e1d3b76bc24cc34792ebff1be155b8"
+kind = "file"
+
+[[files]]
+path = "goodfit.md"
+size = 4651
+sha256 = "35097529d6a560e2c35464a6bba9fdd83eaab34ac7c743f4a349d2024f35b10b"
+kind = "file"
+
+[[files]]
+path = "goodfit.pkg"
+size = 244
+sha256 = "304eb7101699aeae5e2348be5fda0f601400681a4b39adee7b2436e36cdfa6c7"
+kind = "file"
+
+[[files]]
+path = "goodfit.sthlp"
+size = 5170
+sha256 = "0bf91598250cecd7a7da9d33b56f7e5f01451073105f92c29389fd411e0257ef"
+kind = "file"
+
+[[files]]
+path = "goodfit_graph.ado"
+size = 2178
+sha256 = "239d2fcf793509bcf2d3f3609fbe9b988aa3ad607e7713ad1c2cd1e83ce42ea2"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 78
+sha256 = "68d2f7da170c5c9376452d25b97d5d8b07debf7613bd4741838b41d7b44d83c4"
+kind = "file"
+
+[[scripts]]
+path = "examples/example1.do"
+kind = "script"
+sha256 = "f1eb5cecbe29a6cd6f586b26d9f92fda5c336d7f6f6af9b357f16062671a81e2"
+
+[[scripts]]
+path = "examples/example2.do"
+kind = "script"
+sha256 = "344b0734bec7418c6401c73e43d83ffe6e14e8949a0859351da65b1e546aab6f"
+
+[[scripts]]
+path = "gen_sthlp_from_md.do"
+kind = "script"
+sha256 = "97d1ce512b73cfd8588660dabd28460836eda068fa4b54480fe81efd93b916db"

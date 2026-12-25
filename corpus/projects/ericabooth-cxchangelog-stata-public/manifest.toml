@@ -1,0 +1,77 @@
+datasets = []
+
+[project]
+id = "ericabooth-cxchangelog-stata-public"
+source = "github"
+repository = "https://github.com/ericabooth/cxchangelog-stata-public"
+commit = "506119f9539a2a61a56eaab2e71915368fa9951e"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 71390
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 38
+sha256 = "cbdc3899b4318c5c36fe96f169f7951827ab14c29fc0aa5d7299f51a2bbac9cd"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 354
+sha256 = "a29fc764aceedd12eb86c7d6cdd56e5ff761a85289ff811e50d9dd5c302ce82e"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "b2cb8f7d188c13dd2f774bd63255e4ed8050dd1f8edb00f67bbe669949e05934"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 7366
+sha256 = "55e7e2db7e01f4ad22be833834a4785587eb8d2ab52ae20123b25f418ea9b3c2"
+kind = "file"
+
+[[files]]
+path = "cxchangelog.ado"
+size = 28250
+sha256 = "86a4a8a74db2a1139154a8191d3152357a2f0f64c4fbd97034f3123b114d44a5"
+kind = "file"
+
+[[files]]
+path = "cxchangelog.pkg"
+size = 751
+sha256 = "99382dcb6487892768d556124e652b1f0441b7d1c1505e81b3c103f33ab377a9"
+kind = "file"
+
+[[files]]
+path = "cxchangelog.sthlp"
+size = 13056
+sha256 = "5275afe45b13ee28b7e0b661edaa60d5511f59e24870c37a3e8694d877b29399"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 99
+sha256 = "99f3843fc644cebd039c949b0f76cf1c1b7adce0009ccf6eed9bef98565be536"
+kind = "file"
+
+[[files]]
+path = "test_cxchangelog.do"
+size = 20406
+sha256 = "ebec81393b2327ce0bf4ca8df5557d879106fd3a2f20e4a0f67cceb66e42f455"
+kind = "script"
+
+[[scripts]]
+path = "test_cxchangelog.do"
+kind = "script"
+sha256 = "ebec81393b2327ce0bf4ca8df5557d879106fd3a2f20e4a0f67cceb66e42f455"
