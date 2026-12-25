@@ -1633,6 +1633,14 @@ fn parse_numlist_mode(
                 }
             }
         }
+        if missingok
+            && token
+                .parse::<f64>()
+                .is_ok_and(|x| !x.is_finite())
+        {
+            values.push(".".to_string());
+            continue;
+        }
         values.push(format_numlist_elem(eval_numlist_real(token)?));
     }
     Ok(values)
@@ -3369,10 +3377,22 @@ pub(super) fn parse_syntax_option_specs(
                 && rest_trimmed
                     .split_whitespace()
                     .any(|w| w.eq_ignore_ascii_case("sort"));
+            let is_numlist_miss = kind_lower == "numlist"
+                && rest_trimmed.split_whitespace().any(|w| {
+                    let wl = w.to_ascii_lowercase();
+                    matches!(
+                        wl.as_str(),
+                        "miss" | "missi" | "missin" | "missing" | "missingo" | "missingok" | "missingoka" | "missingokay"
+                    )
+                });
             let eff_kind = if is_str_asis {
                 "string_asis".to_string()
             } else if has_fv_ts {
                 format!("{kind_lower}_fv")
+            } else if is_numlist_miss && is_numlist_sort {
+                "numlist_miss_sort".to_string()
+            } else if is_numlist_miss {
+                "numlist_miss".to_string()
             } else if is_numlist_sort {
                 "numlist_sort".to_string()
             } else {
@@ -3398,15 +3418,16 @@ pub(super) fn parse_syntax_option_specs(
             };
             (lname, min_a)
         } else {
-            let upper_prefix = name_raw
+            let lead_us = name_raw.chars().take_while(|&c| c == '_').count();
+            let upper_after_us = name_raw[lead_us..]
                 .chars()
                 .take_while(|c| c.is_ascii_uppercase())
                 .count();
-            let (lname, min_a) = if upper_prefix > 0 {
-                (full_lower.clone(), upper_prefix)
+            let (lname, min_a) = if upper_after_us > 0 {
+                (full_lower.clone(), lead_us + upper_after_us)
             } else {
-                // Stata [P] syntax: option names starting with lowercase preserve exact case
-                // in the generated local macro (e.g. `minT0(integer 5)` -> `` `minT0' ``).
+                // Stata [P] syntax: option names whose first letter is lowercase preserve exact
+                // case in the generated local macro (e.g. `minT0(integer 5)` -> `` `minT0' ``).
                 (name_raw.to_string(), full_lower.len())
             };
             (lname, min_a)

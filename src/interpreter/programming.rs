@@ -3186,12 +3186,15 @@ impl Interpreter {
                                 vars.join(" ")
                             }
                         }
-                        "numlist" | "numlist_sort" => {
+                        "numlist" | "numlist_sort" | "numlist_miss" | "numlist_miss_sort" => {
                             if raw.trim().is_empty() && !spec_entry.required {
                                 String::new()
                             } else {
-                                let mut items = parse_numlist(raw.trim())?;
-                                if spec_entry.arg_kind.as_deref() == Some("numlist_sort") {
+                                let k = spec_entry.arg_kind.as_deref().unwrap_or("");
+                                let allow_miss = k == "numlist_miss" || k == "numlist_miss_sort";
+                                let do_sort = k == "numlist_sort" || k == "numlist_miss_sort";
+                                let mut items = parse_numlist_with_missing(raw.trim(), allow_miss)?;
+                                if do_sort {
                                     items.sort_by(|a, b| {
                                         let fa = a.parse::<f64>().unwrap_or(f64::INFINITY);
                                         let fb = b.parse::<f64>().unwrap_or(f64::INFINITY);
@@ -4002,6 +4005,9 @@ impl Interpreter {
         }
         let names = split_names(main.trim());
         if names.is_empty() {
+            if exact {
+                return Ok(());
+            }
             return Err(rc_err(100, "varlist required"));
         }
         for name in names {
