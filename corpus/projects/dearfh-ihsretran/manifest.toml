@@ -1,0 +1,71 @@
+datasets = []
+
+[project]
+id = "dearfh-ihsretran"
+source = "github"
+repository = "https://github.com/dearfh/ihsretran"
+commit = "97a65ce003771878a54f4193f182e58508ba0e3d"
+license = "MIT"
+
+[summary]
+file_count = 8
+total_bytes = 13545
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 316
+sha256 = "be4f39de78967d944a91b2970faa9ffcd7aba60e53e27a5aada0ecc4f2799465"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1066
+sha256 = "b0687a285cf11f7c9ab90d48132d62bd555d997a4e68e7dbaa88ddbb6fcc0dd3"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 3205
+sha256 = "4997b9511ba2709cfeee0e431c49c083dc59130fdaa20acba2d0398dee2e05a7"
+kind = "file"
+
+[[files]]
+path = "ihsretran.ado"
+size = 2448
+sha256 = "5ed2d6090b6f2f4317d7ee0cb379d496a601d0b1d0c51a43f93c694ba9e1a1ee"
+kind = "file"
+
+[[files]]
+path = "ihsretran.pkg"
+size = 269
+sha256 = "bb1f7dea8a5968b7678a4697914585cc451a9c0f53f7d3bf8e7d8905b1b447f9"
+kind = "file"
+
+[[files]]
+path = "ihsretran.sthlp"
+size = 5027
+sha256 = "a42ec7a201bc391e0c52bd47f885dd48628a894a62fe6034e6eb9e282cec9eaf"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 108
+sha256 = "cd25efa9e493563eec5001d15dd5b9381937c46f42e59569e311a101555ce734"
+kind = "file"
+
+[[files]]
+path = "test_ihsretran.do"
+size = 1106
+sha256 = "45dad8b6452c10173bda042317d1f54b71a652a63812551cf82feba3edbcacd8"
+kind = "script"
+
+[[scripts]]
+path = "test_ihsretran.do"
+kind = "script"
+sha256 = "45dad8b6452c10173bda042317d1f54b71a652a63812551cf82feba3edbcacd8"

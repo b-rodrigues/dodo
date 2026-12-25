@@ -1,0 +1,53 @@
+datasets = []
+
+[project]
+id = "econcz-stata-xtimportu"
+source = "github"
+repository = "https://github.com/econcz/stata-xtimportu"
+commit = "1343a6733ce20884911230a534d3d6515664507f"
+license = "MIT"
+
+[summary]
+file_count = 5
+total_bytes = 109698
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 328
+sha256 = "7221c2aabc39d75d1471e35434d93d64f922e541940752673d0f9d2c87a7a12f"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "6dbcca6af3bbf554c9847427fd18b86d41b53e3d1b89a7d0cdfdc692c2250e1b"
+kind = "file"
+
+[[files]]
+path = "xtimportu.ado"
+size = 57749
+sha256 = "38b841b81ae5ebeec10dd363649e42ee439b73d1ee643f0c93f4826061dfc722"
+kind = "file"
+
+[[files]]
+path = "xtimportu.sthlp"
+size = 35420
+sha256 = "0e9ac6c98dc995ad48f49f959845fd29cf29ca056cd0b11072367e5f94ce6cfd"
+kind = "file"
+
+[[files]]
+path = "xtimportu_certification.do"
+size = 15131
+sha256 = "7beb6991e9c0d5d94a657abe333bf530f42c7d0e7e75ca20c94dd620096d5206"
+kind = "script"
+
+[[scripts]]
+path = "xtimportu_certification.do"
+kind = "script"
+sha256 = "7beb6991e9c0d5d94a657abe333bf530f42c7d0e7e75ca20c94dd620096d5206"

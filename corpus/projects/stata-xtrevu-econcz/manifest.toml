@@ -1,0 +1,53 @@
+datasets = []
+
+[project]
+id = "stata-xtrevu-econcz"
+source = "github"
+repository = "https://github.com/econcz/stata-xtrevu.git"
+commit = "8ad50bd970e8fafa3e274d360c01dbf05f7971ed"
+license = "MIT"
+
+[summary]
+file_count = 5
+total_bytes = 40136
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 348
+sha256 = "4666ebf41ae1589e30381b528481905e72761b3eaf737fa6092db2b8c5f8ba8d"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "d97500cf3d78d499795a81755ccfbc85bd56b5e269cdd05f9bdf276f73b46419"
+kind = "file"
+
+[[files]]
+path = "xtrevu.ado"
+size = 11058
+sha256 = "bfaa4966012e8f5e4377e33f1191a6fa5e02b4767d1b79b7d437a26c73cca15d"
+kind = "file"
+
+[[files]]
+path = "xtrevu.sthlp"
+size = 25820
+sha256 = "b218b81d835c9e9e93bda852371001a4c9a5fc7db481c97a47765faae2ea3028"
+kind = "file"
+
+[[files]]
+path = "xtrevu_certification.do"
+size = 1840
+sha256 = "ece9d92c25c45cb1e04ae0abee88790f9218bd561ca187bd1f314dc675a27099"
+kind = "script"
+
+[[scripts]]
+path = "xtrevu_certification.do"
+kind = "script"
+sha256 = "ece9d92c25c45cb1e04ae0abee88790f9218bd561ca187bd1f314dc675a27099"

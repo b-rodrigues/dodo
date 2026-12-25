@@ -1,0 +1,53 @@
+datasets = []
+
+[project]
+id = "econcz-stata-xtetsu"
+source = "github"
+repository = "https://github.com/econcz/stata-xtetsu"
+commit = "07eb515273c74887fa37704e4c8540d9b67584a4"
+license = "MIT"
+
+[summary]
+file_count = 5
+total_bytes = 33742
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 322
+sha256 = "29092c888eef25d998577709e387fb7bf2d50459ac6f50e6a1929f9b6621b0c2"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "6ab2d319e4b9c6d3d46bf572d659d02c8da03ebdac4d42f4eac888ae69ebf070"
+kind = "file"
+
+[[files]]
+path = "xtetsu.ado"
+size = 9161
+sha256 = "520a3645fe2de9eb2d73cc8b95792c0c59214cd320e20e85f00f72c19c96af2e"
+kind = "file"
+
+[[files]]
+path = "xtetsu.sthlp"
+size = 20089
+sha256 = "8c35bc4e72fe66a71feb475b04535d9c512b6e992a0f3706382a4292aa5975c3"
+kind = "file"
+
+[[files]]
+path = "xtetsu_certification.do"
+size = 3100
+sha256 = "4d427afe096108574f92f4e34ea0a9483abd30d87afe92ec67484db8ae637d98"
+kind = "script"
+
+[[scripts]]
+path = "xtetsu_certification.do"
+kind = "script"
+sha256 = "4d427afe096108574f92f4e34ea0a9483abd30d87afe92ec67484db8ae637d98"

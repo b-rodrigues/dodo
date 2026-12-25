@@ -1,0 +1,59 @@
+datasets = []
+
+[project]
+id = "gratzt-coef-stability-oster"
+source = "github"
+repository = "https://github.com/gratzt/Coef-Stability-Oster"
+commit = "96cd180bd69300e1e47a6d264a016427fbecfe5d"
+license = "GPL-3.0"
+
+[summary]
+file_count = 5
+total_bytes = 42648
+do_files = 2
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 2
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 342
+sha256 = "ab027da390a88a6b8ff666c6cc005af5182006ff62b7f1a46d4170060f319d60"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 3177
+sha256 = "484768db5b975b3828e63f353297c1028f62b46a3a21ec423a62f8668324ce52"
+kind = "file"
+
+[[files]]
+path = "auto_example.do"
+size = 602
+sha256 = "0c049bbd3cf56d947fd5316aaf230fe8f2eb32ce17a6596e03c13ac8b15bc61c"
+kind = "script"
+
+[[files]]
+path = "coefstabilityoster.do"
+size = 3378
+sha256 = "3807cb2af7954f7fd7f56d7a5689d1adeca435f3d71493e96d3a2556d5585859"
+kind = "script"
+
+[[scripts]]
+path = "auto_example.do"
+kind = "script"
+sha256 = "0c049bbd3cf56d947fd5316aaf230fe8f2eb32ce17a6596e03c13ac8b15bc61c"
+script_refs = ["./Coef-Stability-Oster/coefstabilityoster.do"]
+
+[[scripts]]
+path = "coefstabilityoster.do"
+kind = "script"
+sha256 = "3807cb2af7954f7fd7f56d7a5689d1adeca435f3d71493e96d3a2556d5585859"

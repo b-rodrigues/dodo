@@ -1,0 +1,76 @@
+datasets = []
+
+[project]
+id = "econcz-stata-clspl2"
+source = "github"
+repository = "https://github.com/econcz/stata-clspl2"
+commit = "33c708159456a5d87c3df09e5e23bf11e030791e"
+license = "MIT"
+
+[summary]
+file_count = 8
+total_bytes = 611468
+do_files = 2
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 2
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 322
+sha256 = "7fda48734ba3d5df623e218004a12be2481f3f4ab266d1b41af0ff7c8618d2c0"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "6ab2d319e4b9c6d3d46bf572d659d02c8da03ebdac4d42f4eac888ae69ebf070"
+kind = "file"
+
+[[files]]
+path = "clspl2.ado"
+size = 31244
+sha256 = "bbd037b6782d9fa5424813fc69a41caa6719d827c60aca91bf9e9daf3ab98f51"
+kind = "file"
+
+[[files]]
+path = "clspl2.sthlp"
+size = 92677
+sha256 = "eacfa1d29d53f47d6e64dffbb86241584911ce3b17bf5172a920c2c1d9db03f5"
+kind = "file"
+
+[[files]]
+path = "clspl2_certification.do"
+size = 14621
+sha256 = "15119bbe9d1145624bdd48c36d95e9f00e60738634d19bffaeef9e0b199aad5a"
+kind = "script"
+
+[[files]]
+path = "lclspl2.mlib"
+size = 316328
+sha256 = "90e6b7cef4d14ebb6efa4ded7088fb7882f4422ec1f7b62efca26ee75530a4e7"
+kind = "file"
+
+[[files]]
+path = "mata_clspl2.mata"
+size = 153595
+sha256 = "e7bae19af1e8f09f128da0b415f245d1243c2bd0412514dc6c7a0a94054f0396"
+kind = "file"
+
+[[files]]
+path = "mata_clspl2_certification.do"
+size = 1611
+sha256 = "7184fe5575c8b3056a43324151a58f89287c1f668ae9f8f24a57a6ab3d478c53"
+kind = "script"
+
+[[scripts]]
+path = "clspl2_certification.do"
+kind = "script"
+sha256 = "15119bbe9d1145624bdd48c36d95e9f00e60738634d19bffaeef9e0b199aad5a"
+
+[[scripts]]
+path = "mata_clspl2_certification.do"
+kind = "script"
+sha256 = "7184fe5575c8b3056a43324151a58f89287c1f668ae9f8f24a57a6ab3d478c53"

@@ -1,0 +1,294 @@
+*! version 1.0.2  11dec2026  I I Bolotov
+program define xtetsu, rclass
+	version 16.0
+	/*
+		Selects the best exponential smoothing state space model ETS(E,T,S) in
+		every panel of a heterogeneous panel with etsauto, the sister program
+		of xtarimau. The user can run a command or program before and after
+		each estimation, generating new variables, and export the estimates to
+		a .ster file. It corresponds to panelauto() of the R package
+		rpanelauto 1.1.0 with estimate = forecast::ets.
+
+		Author: Ilya Bolotov, MBA, Ph.D.
+		Date: 11 December 2026
+	*/
+	tempname panelval models hetero fcast row F
+	tempfile tmpf
+	// check for etsauto
+	cap which etsauto
+	if _rc {
+		di as err "etsauto not found; install etsauto 1.0.0 or later"
+		exit 499
+	}
+	// replay last result
+	if replay() {
+		if _by() {
+			error 190
+		}
+		cap confirm mat r(models)
+		if _rc {
+			di as err "results of xtetsu not found"
+			exit 301
+		}
+		loc ic `"`r(ic)'"'
+		mat `models' = r(models)
+		cap mat `hetero' = r(heterogeneity)
+		cap mat `fcast'  = r(forecasts)
+		_xtetsu_print `models'
+		ret mat models = `models'
+		cap ret mat heterogeneity = `hetero'
+		cap ret mat forecasts = `fcast'
+		ret loc ic `ic'
+		exit 0
+	}
+	// syntax
+	syntax varname(ts numeric) [if] [in] [,									///
+		PREestimation(string asis) POSTestimation(string asis)				///
+		export(string asis) HETerogeneity									///
+		ONerror(string) GAPs(string) REVerse								///
+		FORecast(integer 0) FLevel(cilevel) TRACE *							///
+	]
+	// adjust and preprocess options
+	loc tmp = ustrregexm(`"`options'"', "ic[(] *(\w+) *[)]", 1)
+	loc ic  = strlower(cond(ustrregexs(1) == "", "aicc", ustrregexs(1)))
+	loc noi = cond("`trace'" != "", "noisily", "")
+	loc onerror = cond(`"`onerror'"' == "", "stop", strlower(`"`onerror'"'))
+	loc gaps    = cond(`"`gaps'"'    == "", "warn", strlower(`"`gaps'"'))
+	if ! inlist(`"`onerror'"', "stop", "warn", "skip") {
+		di as err "onerror() must be stop, warn or skip"
+		exit 198
+	}
+	if ! inlist(`"`gaps'"', "warn", "stop") {
+		di as err "gaps() must be warn or stop (etsauto needs a series"		///
+				  " without gaps)"
+		exit 198
+	}
+	if `forecast' < 0 {
+		di as err "forecast() must be a positive integer"
+		exit 198
+	}
+	loc fopt = cond(`forecast', "forecast(`forecast') flevel(`flevel')", "")
+	// get timevar, panelvar and panelval
+	qui tsset
+	if "`r(panelvar)'" == "" {
+		di as err "command requires panel data"
+		exit 459
+	}
+	loc timevar  `r(timevar)'
+	loc panelvar `r(panelvar)'
+	loc delta    = r(tdelta)
+	loc tfmt     : format `timevar'
+	/* only the panels with observations in the sample, as a subset in R     */
+	marksample touse, novarlist
+	qui levelsof `panelvar' if `touse', matrow(`panelval')
+	loc n        = r(r)
+	// check if system limit is not exceeded
+	qui estimates dir
+	if (`: word count `r(names)'' + `n') > 300 & trim(`"`export'"') == "" {
+		di as err															///
+		"operation will exceed system limit, please add an export() option"
+		exit 1000
+	}
+	// perform estimation
+	cap estimates drop ets_*
+	qui ds `panelvar' `timevar', not
+	loc tmp
+	foreach v in `r(varlist)' {
+		if substr("`v'", 1, 5) != "_est_" loc tmp `tmp' `v'
+	}
+	loc rnames
+	forv i = 1/`n' {
+		loc pval = `panelval'[`i',1]
+		preserve
+		tempvar pos rtime
+		qui {
+			keep `panelvar' `timevar' `tmp' `touse'
+			/* the sample (if/in) as a subset, as R: `in' refers to the  */
+			/* observation numbers of the full dataset, not of the panel  */
+			keep if `panelvar' == `pval' & `touse'
+			tsset, clear
+			tsset `timevar', delta(`delta')
+			tsreport
+			loc ngaps = r(N_gaps)
+		}
+		loc tvar `timevar'
+		if `ngaps' & "`gaps'" == "stop" {
+			di as err "panel `pval': `ngaps' gap(s) in `timevar'"
+			exit 459
+		}
+		if `ngaps' & "`gaps'" == "warn" {
+			/* as R's panelauto: the series is treated as equally spaced      */
+			di as txt "warning: panel `pval': `ngaps' gap(s) in `timevar';"	///
+					  " the series is treated as equally spaced"
+			qui {
+				sort `timevar'
+				gen double `pos' = `timevar'[1] + (_n - 1) * `delta'
+				format `pos' `tfmt'
+				tsset `pos', delta(`delta')
+			}
+			loc tvar `pos'
+		}
+		if "`reverse'" != "" {
+			/* estimate in reverse time order: forecasts are backcasts        */
+			qui {
+				gen double `rtime' = -`tvar'
+				format `rtime' `tfmt'
+				tsset `rtime', delta(`delta')
+			}
+			loc tvar `rtime'
+		}
+		/* run preestimation command/program (= multiple commands)            */
+		if trim(`"`preestimation'"') != "" {
+			`=cond("`noi'" == "", "qui", "")' `preestimation'
+		}
+		/* run etsauto, store/save estimates and fill r(models)               */
+		cap `noi' etsauto `varlist', `options' `fopt'
+		loc rc = _rc
+		if `rc' == 1 {
+			exit 1
+		}
+		if `rc' & "`onerror'" == "stop" {
+			di as err "panel `pval': etsauto failed"
+			exit `rc'
+		}
+		if `rc' & "`onerror'" == "warn" {
+			di as txt "warning: panel `pval': etsauto failed with r(`rc')"
+		}
+		if ! `rc' {
+			mat `row' = (strpos("AM", "`e(error)'"),						///
+						 strpos("NAM", "`e(trend)'") - 1,					///
+						 ("`e(damped)'" == "true"),							///
+						 strpos("NAM", "`e(season)'") - 1, e(m),			///
+						 e(alpha), e(beta), e(gamma), e(phi), e(`ic'),		///
+						 e(ll), e(aic), e(aicc), e(bic), e(sigma2), e(N),	///
+						 e(k) - 1, 0)
+			mat `models' = nullmat(`models') \ `row'
+			loc rnames `rnames' `pval'
+			cap confirm matrix e(forecasts)
+			if ! _rc & `forecast' {
+				mat `F' = J(rowsof(e(forecasts)), 1, `pval'), e(forecasts)
+				if "`reverse'`=cond("`tvar'" == "`pos'", "w", "")'" != "" {
+					forv k = 1/`=rowsof(`F')' {
+						mat `F'[`k', 3] = .
+					}
+				}
+				mat `fcast' = nullmat(`fcast') \ `F'
+			}
+			if trim(`"`export'"') == "" {
+				qui estimates store ets_`i'
+			}
+			else {
+				qui estimates save `"`export'"', append
+			}
+		}
+		else if "`onerror'" == "warn" {
+			mat `row' = J(1, 18, .)
+			mat `row'[1,18] = `rc'
+			mat `models' = nullmat(`models') \ `row'
+			loc rnames `rnames' `pval'
+		}
+		/* run postestimation command/program (= multiple commands)           */
+		if trim(`"`postestimation'"') != "" & ! `rc' {
+			`=cond("`noi'" == "", "qui", "")' `postestimation'
+		}
+		/* pass eventual new variables to the dataset                         */
+		cap drop `pos'
+		cap drop `rtime'
+		qui ds `panelvar' `timevar' `tmp', not
+		loc newv
+		foreach v in `r(varlist)' {
+			/* not the sample markers of estimates store (_est_*)             */
+			if substr("`v'", 1, 5) != "_est_" loc newv `newv' `v'
+		}
+		if "`newv'" != "" {
+			qui keep `panelvar' `timevar' `newv'
+			qui save `tmpf', replace
+		}
+		restore
+		if "`newv'" != "" {
+			qui merge 1:1 `panelvar' `timevar' using `tmpf', update nogen
+		}
+		if "`noi'" == "" {
+			di as txt "." _continue
+		}
+	}
+	qui tsset `panelvar' `timevar', delta(`delta')
+	cap confirm matrix `models'
+	loc hasm = ! _rc
+	cap confirm matrix `fcast'
+	loc hasf = ! _rc
+	if `hasm' {
+		mat rownames `models' = `rnames'
+		loc icname = cond("`ic'" == "aicc", "AICc", strupper("`ic'"))
+		mat colnames `models' = error trend damped season m alpha beta gamma	///
+								phi `icname' llf aic aicc bic sigma2 N k rc
+		mata: _xtetsu_hetero("`models'", "`hetero'")
+		_xtetsu_print `models'
+	}
+	if `hasf' {
+		mat colnames `fcast' = panel step time mean lower upper
+		mata: st_matrixrowstripe("`fcast'", (J(rows(st_matrix("`fcast'")), 1,	///
+			""), "r" :+ strofreal(1::rows(st_matrix("`fcast'")))))
+	}
+	if "`heterogeneity'" != "" & `hasm' {
+		di as res _n "Dispersion of the components across the panels:"
+		matlist `hetero', format(%9.4g)
+	}
+	// return output
+	if `hasm' {
+		ret mat heterogeneity = `hetero'
+		ret mat models = `models'
+	}
+	if `hasf' {
+		ret mat forecasts = `fcast'
+	}
+	ret loc ic `ic'
+	// the active results only, not the last stored ets_#
+	ereturn clear
+end
+
+program define _xtetsu_print
+	args models
+	di as res _n "Best models for each time series"							///
+			  as txt " (error 1 A, 2 M; trend and season 0 N, 1 A, 2 M):"
+	matlist `models'[., 1..17], format(%9.4g)
+	mata: st_local("failed", strofreal(sum(st_matrix("`models'")[,18] :!= 0)))
+	if `failed' {
+		di as txt "failed estimations: `failed' (see column rc of r(models))"
+	}
+end
+
+version 16.0
+mata:
+// dispersion of the selected components (error, trend, damped, season)
+// across the panels (rows with rc 0): series, distinct, mode, modal share,
+// mean, sd, as panelauto_heterogeneity() in R does for ARIMA orders
+void _xtetsu_hetero(string scalar models, string scalar out)
+{
+	real matrix    M, H
+	real colvector x, u
+	real rowvector cnt
+	real scalar    j, k, n
+
+	M = st_matrix(models)
+	M = select(M, M[,18] :== 0)
+	H = J(4, 6, .)
+	for (j = 1; j <= 4; j++) {
+		x = select(M[,j], M[,j] :< .)
+		n = rows(x)
+		if (!n) continue
+		u   = uniqrows(x)
+		cnt = J(1, rows(u), 0)
+		for (k = 1; k <= rows(u); k++) cnt[k] = sum(x :== u[k])
+		H[j,] = (n, rows(u), u[selectindex(cnt :== max(cnt))[1]],
+		         max(cnt) / n, mean(x), (n > 1 ? sqrt(variance(x)) : .))
+	}
+	st_matrix(out, H)
+	st_matrixrowstripe(out, (J(4, 1, ""), ("error_type", "trend",
+	                                       "damped", "season")'))
+	st_matrixcolstripe(out, (J(6, 1, ""),
+	                         ("series", "distinct", "mode", "modal_share",
+	                          "mean", "sd")'))
+}
+end
+* an extra line to even the total number

@@ -1,0 +1,59 @@
+datasets = []
+
+[project]
+id = "econcz-stata-etsauto"
+source = "github"
+repository = "https://github.com/econcz/stata-etsauto"
+commit = "900f20b366f9d3a7b808acd18031a83e8a202d8b"
+license = "MIT"
+
+[summary]
+file_count = 6
+total_bytes = 74208
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 324
+sha256 = "e7d4706aa3761b4b6871e0a4c94bd4a93751b6c51ccfd375487d1ce8863db24a"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "6ab2d319e4b9c6d3d46bf572d659d02c8da03ebdac4d42f4eac888ae69ebf070"
+kind = "file"
+
+[[files]]
+path = "etsauto.ado"
+size = 41372
+sha256 = "f26b5248283c1b8763c33cf6f4da5a9c2aa3518961542dcffca16717c62cd034"
+kind = "file"
+
+[[files]]
+path = "etsauto.sthlp"
+size = 28206
+sha256 = "fad4f2b69cc93c48bdc1a82faa3e5890271ecf60fbbbe6e5e03f8d1c066582d3"
+kind = "file"
+
+[[files]]
+path = "etsauto_certification.do"
+size = 2790
+sha256 = "75aabce7591385257f01bdf9d22840a552ba1b475a7e3bffe94fbeb72a3b78a4"
+kind = "script"
+
+[[files]]
+path = "etsauto_p.ado"
+size = 446
+sha256 = "ae9fb942f724bb6969c71bb79f10d7c67cc34cb5ab54f2670f2ce3523ba6d839"
+kind = "file"
+
+[[scripts]]
+path = "etsauto_certification.do"
+kind = "script"
+sha256 = "75aabce7591385257f01bdf9d22840a552ba1b475a7e3bffe94fbeb72a3b78a4"
