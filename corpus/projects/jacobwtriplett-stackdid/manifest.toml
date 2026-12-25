@@ -1,0 +1,109 @@
+scripts = []
+
+[project]
+id = "jacobwtriplett-stackdid"
+source = "github"
+repository = "https://github.com/jacobwtriplett/stackdid"
+commit = "dc55b75bce79861ee531dac32c0d39f879b78672"
+license = "MIT"
+
+[summary]
+file_count = 8
+total_bytes = 161939
+do_files = 0
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 330
+sha256 = "9f56c9d8571d6709dd7cdcfdeabd58216e49a6f82072a7688227c6d55747b1e2"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1071
+sha256 = "4a1f45f03c441fec676e6fd40c0c79986b5026e9a23836ad1dd4ee945bc007aa"
+kind = "file"
+
+[[files]]
+path = "readme.md"
+size = 9185
+sha256 = "8aa48dd9dfccee933144c39a27a83f9a1fd6fd607decb82e9f0ef5318cadabeb"
+kind = "file"
+
+[[files]]
+path = "stackdid.ado"
+size = 9902
+sha256 = "68a0c5b590af09a0c1718291d09f5792db9368dde0f23a8c9d7051e5cf00da7e"
+kind = "file"
+
+[[files]]
+path = "stackdid.pkg"
+size = 1099
+sha256 = "a26d931abb2c2f45bf3a90318eb45761935e0eb08e5c4cd050e2ef645fa9bb91"
+kind = "file"
+
+[[files]]
+path = "stackdid.sthlp"
+size = 13608
+sha256 = "c7542dbdedde8324cadcf905aa26fbeaac3239bfe9f96264555bf57e04d947fc"
+kind = "file"
+
+[[files]]
+path = "stackdid_example.dta"
+size = 126743
+sha256 = "3b33b9804470006ad67403e449d8a77afcd8daed27ba05e846d780bf7d4d9ac8"
+kind = "dataset"
+
+[[files]]
+path = "stata.toc"
+size = 1
+sha256 = "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+kind = "file"
+
+[[datasets]]
+path = "stackdid_example.dta"
+sha256 = "3b33b9804470006ad67403e449d8a77afcd8daed27ba05e846d780bf7d4d9ac8"
+size = 126743
+release = "118"
+observations = 10000
+dataset_label = "fictional data for staggered DID"
+
+[[datasets.variables]]
+name = "firm_id"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "sector"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "treatXpost"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "char"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "treatXpostXchar"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"

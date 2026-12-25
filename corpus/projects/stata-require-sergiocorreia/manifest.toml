@@ -1,0 +1,847 @@
+[project]
+id = "stata-require-sergiocorreia"
+source = "github"
+repository = "https://github.com/sergiocorreia/stata-require"
+commit = "7ee750b12f9c51ec8a879445cbf39357c308bdee"
+license = "MIT"
+
+[summary]
+file_count = 73
+total_bytes = 3785195
+do_files = 24
+dta_files = 6
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 24
+input_output_scripts = 2
+
+[[files]]
+path = ".gitignore"
+size = 39
+sha256 = "83b9bbea20cacdbfb9071e5a826dc8a918b30cd706ebfc4dd718fdd317ccf30e"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 338
+sha256 = "aa6ce61e9e3b6d294c62985f94fe4d59cc9917a9efbf3f8332c7bbcf05c254a2"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1071
+sha256 = "5c4359729f8a47e6169af3f48c13347007d111bcd2a229bed12bcd31210f5fef"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 4631
+sha256 = "035138d508555f30849772bb243aef68ba9e26ef7b99c21cc56222e3d43e1542"
+kind = "file"
+
+[[files]]
+path = "benchmark/ado-to-pkg.py"
+size = 1057
+sha256 = "1b635fcc5b6d01f60ad349e3771a33e1fd357c75a68a173f53c53500ddc6ea9a"
+kind = "file"
+
+[[files]]
+path = "benchmark/create-ground-truth-import.do"
+size = 4466
+sha256 = "1c81afe38c748e5753e4c3e68c8ada21513a4d02aee4eebf62519c5736196b74"
+kind = "script"
+
+[[files]]
+path = "benchmark/create-ground-truth-require.do"
+size = 4130
+sha256 = "d6d10209ba8ad2b5d62bf3513e7619cd7e3d64b0a7cba7159c21d6919b36ca60"
+kind = "script"
+
+[[files]]
+path = "benchmark/demo-dofiles/spam.do"
+size = 108
+sha256 = "128e4d78f1b9002763c3b79f914d4af66c42a235bab4bd380965736b1bf677ee"
+kind = "script"
+
+[[files]]
+path = "benchmark/extract-package-keywords.do"
+size = 1694
+sha256 = "12562179414730283019b37ada4d8aa36cc23e0c66fb0655902c4b7eaf15d1a0"
+kind = "script"
+
+[[files]]
+path = "benchmark/extract-package-keywords.py"
+size = 3042
+sha256 = "23e7cd0090debbdc5cee3918eb85a3418e8df1c61b2b14fe0d108d8665f83f97"
+kind = "file"
+
+[[files]]
+path = "benchmark/github.do"
+size = 778
+sha256 = "12589e58fab4399bd29d5bb0a31bbf27e7a63cc4b24c892c652bfa5957376238"
+kind = "script"
+
+[[files]]
+path = "benchmark/ground-truth-pending.tsv"
+size = 282339
+sha256 = "26df6f8939378e481fc5d871108311df4a31ac252a13308e387a97c8cabd8868"
+kind = "file"
+
+[[files]]
+path = "benchmark/ground-truth.tsv"
+size = 283642
+sha256 = "a78f7272f5d48461601c086a5145969a9ed5f6bc194de43d9f8b33ee699294f6"
+kind = "file"
+
+[[files]]
+path = "benchmark/ignore.txt"
+size = 1440
+sha256 = "0317e3f303df2f974a95284e6c43336d7803d8df66e32b9481bd3d5319dc87d7"
+kind = "file"
+
+[[files]]
+path = "benchmark/journal-counts/NOTES.txt"
+size = 298
+sha256 = "641272a4134bc545ae9c7497bbb13eceeb508158125a37741196b5a23c4450e2"
+kind = "file"
+
+[[files]]
+path = "benchmark/journal-counts/ado2pkg.tsv"
+size = 487766
+sha256 = "8c24386ae0e76b4cc1fddd5c631a9c86a37a409ddf3624163d6bfa8e9f75ee9c"
+kind = "file"
+
+[[files]]
+path = "benchmark/journal-counts/cmd_count.csv"
+size = 47563
+sha256 = "7cceaabf04f56e5cb338eab8e57018c8cd56a29c467b73601c554f57653838db"
+kind = "file"
+
+[[files]]
+path = "benchmark/keyword-package-crosswalk.dta"
+size = 691494
+sha256 = "236655c54887329f4a36f43a11874cfb6e6e55df0e8051085bd6d43ed6775aac"
+kind = "dataset"
+
+[[files]]
+path = "benchmark/package-keywords.tsv"
+size = 256844
+sha256 = "27de5ddb443a65681936dcb4d522c8b77f9ef011003f813f4eecb4dbfd1052c0"
+kind = "file"
+
+[[files]]
+path = "benchmark/package-list.dta"
+size = 194448
+sha256 = "8ed8772f07ef38becaac2cc4b4f5e325057cc0d29a5d4116ce2e03beb182d98d"
+kind = "dataset"
+
+[[files]]
+path = "benchmark/package-list.tsv"
+size = 29817
+sha256 = "9d54df158ebcbcdffad6974db3de9b4ddea6204d083bfda4d4658afa8c1c315f"
+kind = "file"
+
+[[files]]
+path = "benchmark/performance-detailed-old.dta"
+size = 529628
+sha256 = "756d7554f6b6ae92adec93bf0a74501d502638a83fb3258f66a2ec11da7848fa"
+kind = "dataset"
+
+[[files]]
+path = "benchmark/performance-detailed.dta"
+size = 529628
+sha256 = "b743a8cf5b07e4aca69bda947a659ba13b4e43543f021a7698e7bf1ce21f7703"
+kind = "dataset"
+
+[[files]]
+path = "benchmark/performance-old.dta"
+size = 2045
+sha256 = "e1a42ef29df7165eb40440882ef7a0f9b3da0d6410a0ffb7b0873fe68d13aa71"
+kind = "dataset"
+
+[[files]]
+path = "benchmark/performance-untitled.eps"
+size = 15264
+sha256 = "7f75927a26e965be2a1355ced1bc0e6ad293e6212873e71d84a437023246cb69"
+kind = "file"
+
+[[files]]
+path = "benchmark/performance-untitled.pdf"
+size = 23292
+sha256 = "48e34461e251f9c5b9ababe3b9d62edc835f63739e57b2c1e7c75822d073eb14"
+kind = "file"
+
+[[files]]
+path = "benchmark/performance-untitled.png"
+size = 119931
+sha256 = "0b16202360b531df5c71ea3ea4859ffda9d905d9340f6d42f860ae1b0b22fa4c"
+kind = "file"
+
+[[files]]
+path = "benchmark/performance.dta"
+size = 2045
+sha256 = "d0c5c2f06eab162345fdf08b4c203854227454996b25b48c372242bc1a62eec0"
+kind = "dataset"
+
+[[files]]
+path = "benchmark/performance.eps"
+size = 16118
+sha256 = "d9e291184df8ab3e3f93b3f098e1a0f5d4256fe8d2bc7ea20024b63b5ade9077"
+kind = "file"
+
+[[files]]
+path = "benchmark/performance.pdf"
+size = 24180
+sha256 = "0669210eb6786ca724423bb5968fab176af7293e225cafa910a94730256f02e1"
+kind = "file"
+
+[[files]]
+path = "benchmark/performance.png"
+size = 136258
+sha256 = "3f783d47f239edb59d646e0a657d5c215abd3a5c194286e5be9171eed1977b09"
+kind = "file"
+
+[[files]]
+path = "benchmark/performance.tsv"
+size = 200
+sha256 = "4732cf5558d0dc36dc49275aa55c18bd744831551006b3afc5f9de1bf67f9bfe"
+kind = "file"
+
+[[files]]
+path = "benchmark/plot-performance.do"
+size = 1351
+sha256 = "71132e2372ec889b17f942e2ec3659e127a2c9034045e3b6ee4c689c8b878e50"
+kind = "script"
+
+[[files]]
+path = "benchmark/populate-candidates.do"
+size = 320
+sha256 = "540e0163eb07a946e943cccb8d58c12fcd7b1c49ffccdd9f448d4fff2909418d"
+kind = "script"
+
+[[files]]
+path = "internal/aliased-examples.do"
+size = 724
+sha256 = "18a97c6c89fc50c05e514e84c0da5674d028f787081ab488021e50e3828f9a71"
+kind = "script"
+
+[[files]]
+path = "internal/build_test_list.do"
+size = 628
+sha256 = "651fe029ccd7656f7ab46fe78c948047ee129f0ad58ecb468c3b47e664a09361"
+kind = "script"
+
+[[files]]
+path = "internal/examples.do"
+size = 1402
+sha256 = "8dbb7017707db9922edfe104eae2751f610bc2f45995f56a6d8938ff8cb674bb"
+kind = "script"
+
+[[files]]
+path = "internal/installed-examples.do"
+size = 2174
+sha256 = "12e1b96c4e234363e599ccfcc327f2cfc676da022ee91b49ec2fef1ecfde0f91"
+kind = "script"
+
+[[files]]
+path = "internal/requirements.txt"
+size = 46
+sha256 = "2800ed07d4c95d6fcaf0fdf9a884fb35973b0bd7adba9b33d0e34c4919cffc88"
+kind = "file"
+
+[[files]]
+path = "internal/scrap.py"
+size = 930
+sha256 = "f6a249c9df1ac671311a3e6e2ed4fd9b592555cadd66da25088238f7d77cb571"
+kind = "file"
+
+[[files]]
+path = "internal/test-all.do"
+size = 0
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+kind = "script"
+
+[[files]]
+path = "src/require.ado"
+size = 36955
+sha256 = "bfc799167555a9e6bf2bb32daac24f49092d64cf3f6701a50f27a3fd1e6aacdc"
+kind = "file"
+
+[[files]]
+path = "src/require.pkg"
+size = 456
+sha256 = "51d8d5a370bb24e76827342ca02f96ddbdbfb8b18130776e03d181f52930f54c"
+kind = "file"
+
+[[files]]
+path = "src/require.sthlp"
+size = 8538
+sha256 = "2afb397d3e8a4b434178618352f350beef20eea25cf1b169b95d1d4bef2c34a9"
+kind = "file"
+
+[[files]]
+path = "src/stata.toc"
+size = 307
+sha256 = "e8d27b5c0e2be235e4b0c1a15762334fcd7a65ac6315a79cfecf537383336be0"
+kind = "file"
+
+[[files]]
+path = "ssc-prototype/README.md"
+size = 277
+sha256 = "4fa43672fc197bd67580a23c9f78264ab1aa182f717bce730c629eec477c69a1"
+kind = "file"
+
+[[files]]
+path = "ssc-prototype/alt_ssc.ado"
+size = 2701
+sha256 = "3abe597b1110e485ae43f97964b278aa2c2ee66e21a8c1e953fd00c765b3ff45"
+kind = "file"
+
+[[files]]
+path = "ssc-prototype/demo.do"
+size = 143
+sha256 = "17bbbde38927c1cdbedf0212d4aa133e5f075a76b2607f52a9485da5a8e2e552"
+kind = "script"
+
+[[files]]
+path = "ssc-prototype/download-ssc.py"
+size = 12643
+sha256 = "521ee149803ee7a313d6edec68d43c0a31c29e485ed3ffcf635f8dcdf7dd116a"
+kind = "file"
+
+[[files]]
+path = "test/assert_error.ado"
+size = 127
+sha256 = "709173d00e9fdf440596bb8f4754c430f390c718f48d294ae4605bc1e7e595f2"
+kind = "file"
+
+[[files]]
+path = "test/fake-ado-folder/.gitkeep"
+size = 0
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+kind = "file"
+
+[[files]]
+path = "test/fake-repo1/fake2.ado"
+size = 112
+sha256 = "35deb6a40e23b95074c8cb1599164d154902616ffa5d020d0de3f8010604e8e8"
+kind = "file"
+
+[[files]]
+path = "test/fake-repo1/fake2.pkg"
+size = 90
+sha256 = "f7d8a1e830ee75648291669893eb6cfd5212dba2d3e43b21aa1eca410ae121b8"
+kind = "file"
+
+[[files]]
+path = "test/fake-repo1/stata.toc"
+size = 38
+sha256 = "79250f4ae069d51031126444f6c36986259ef0ec5007e6855cea52e4238b2d19"
+kind = "file"
+
+[[files]]
+path = "test/fake-repo2/fake2.ado"
+size = 112
+sha256 = "c8ad698747776a101fa93cca387f5f1e97e14cb39790706756db512e77279e93"
+kind = "file"
+
+[[files]]
+path = "test/fake-repo2/fake2.pkg"
+size = 90
+sha256 = "f7d8a1e830ee75648291669893eb6cfd5212dba2d3e43b21aa1eca410ae121b8"
+kind = "file"
+
+[[files]]
+path = "test/fake-repo2/stata.toc"
+size = 38
+sha256 = "79250f4ae069d51031126444f6c36986259ef0ec5007e6855cea52e4238b2d19"
+kind = "file"
+
+[[files]]
+path = "test/old/test-extra.do"
+size = 1246
+sha256 = "085a24d80df8e1523a78f24855e4e3487613aedf0bf75146fba4c51242fa9c13"
+kind = "script"
+
+[[files]]
+path = "test/requirements.txt"
+size = 1430
+sha256 = "cf5d416284b6454b9462c7ddf5a23538dc9b3c783a56bdc892a45c386d94f3c6"
+kind = "file"
+
+[[files]]
+path = "test/setup.do"
+size = 1466
+sha256 = "eee1a98d2e3fe841201c0f4d6ab54523a73d4e4b73340b817ffd0fb530edcede"
+kind = "script"
+
+[[files]]
+path = "test/super.do"
+size = 756
+sha256 = "a542d22a042fe5a7d620f7ad0718c804f0fa3896b01d18765597a791887a9d24"
+kind = "script"
+
+[[files]]
+path = "test/test-adopaths.do"
+size = 1205
+sha256 = "204b3f5941884299642c8266cdbfe1ec26ff67e78bcfac49171c007c9c3f1caf"
+kind = "script"
+
+[[files]]
+path = "test/test-debug.do"
+size = 1987
+sha256 = "cec9e46bfb1a8bbf039583d0660cabd51ac32a27eb463542ced2a9926721971d"
+kind = "script"
+
+[[files]]
+path = "test/test-groundtruth.do"
+size = 4200
+sha256 = "444a66ec6df60b09ca71b71c7bfda2dcef45059584afb6e36988842712002571"
+kind = "script"
+
+[[files]]
+path = "test/test-install.do"
+size = 2720
+sha256 = "1c4cd3dbe3a20ae630854300f468eaf249b5ef38af86b0a7ba4946b36b56d9a7"
+kind = "script"
+
+[[files]]
+path = "test/test-list.do"
+size = 948
+sha256 = "488a2739a013565ff67ee7eca325f6766c4fcfa614e0f6dc2074ef5505e7e115"
+kind = "script"
+
+[[files]]
+path = "test/test-packagesearch.do"
+size = 624
+sha256 = "594ba0a4d274add93d3560c573aeaedac64a2aa5c48da21f42bae3793cbe00bc"
+kind = "script"
+
+[[files]]
+path = "test/test-requirements-installed.txt"
+size = 127
+sha256 = "d5b844656d0f85181d0bbea1c4250380753218d3154a881349f1db0465a8d739"
+kind = "file"
+
+[[files]]
+path = "test/test-requirements-not-installed.txt"
+size = 13
+sha256 = "e4ae0c27dd565476cfd4d1a1aa32155dbdfbe4777e8d03c5f078f5a39c287881"
+kind = "file"
+
+[[files]]
+path = "test/test-requirements-not-installed1.txt"
+size = 32
+sha256 = "7dc0c38891569df305674f6a904e2973635b22c39ad6f8b3bb8eeb682f76c7ac"
+kind = "file"
+
+[[files]]
+path = "test/test-requirements-not-installed2.txt"
+size = 5
+sha256 = "447e83645442c7a805fe6181dc45d3dd7a7d8361046df2a7ab59f00ceae1a046"
+kind = "file"
+
+[[files]]
+path = "test/test-requirements.do"
+size = 1065
+sha256 = "b5f29dc1ad263b93fb156859bb25f528f5a4191ef85d4b547eb64cdc28a35f3c"
+kind = "script"
+
+[[files]]
+path = "test/test-simple.do"
+size = 1575
+sha256 = "4d1085b81e2af3639be8796b6830a79ab5d7e231342d86315241854bd24f2e24"
+kind = "script"
+
+[[datasets]]
+path = "benchmark/keyword-package-crosswalk.dta"
+sha256 = "236655c54887329f4a36f43a11874cfb6e6e55df0e8051085bd6d43ed6775aac"
+size = 691494
+release = "118"
+observations = 6881
+
+[[datasets.variables]]
+name = "keyword"
+type = "str32"
+format = "%32s"
+
+[[datasets.variables]]
+name = "package"
+type = "str26"
+format = "%26s"
+
+[[datasets.variables]]
+name = "filename"
+type = "str36"
+format = "%36s"
+
+[[datasets.variables]]
+name = "extension"
+type = "str6"
+format = "%9s"
+
+[[datasets]]
+path = "benchmark/package-list.dta"
+sha256 = "8ed8772f07ef38becaac2cc4b4f5e325057cc0d29a5d4116ce2e03beb182d98d"
+size = 194448
+release = "118"
+observations = 3283
+
+[[datasets.variables]]
+name = "package"
+type = "str26"
+format = "%26s"
+
+[[datasets.variables]]
+name = "share_papers"
+type = "float"
+format = "%8.2f"
+
+[[datasets.variables]]
+name = "share_usage"
+type = "float"
+format = "%8.2f"
+
+[[datasets.variables]]
+name = "share_ssc"
+type = "float"
+format = "%9.2f"
+
+[[datasets.variables]]
+name = "file"
+type = "str20"
+format = "%20s"
+
+[[datasets]]
+path = "benchmark/performance-detailed-old.dta"
+sha256 = "756d7554f6b6ae92adec93bf0a74501d502638a83fb3258f66a2ec11da7848fa"
+size = 529628
+release = "118"
+observations = 3283
+
+[[datasets.variables]]
+name = "package"
+type = "str26"
+format = "%26s"
+
+[[datasets.variables]]
+name = "share_papers"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "share_usage"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "share_ssc"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "filename"
+type = "str28"
+format = "%28s"
+
+[[datasets.variables]]
+name = "starbang"
+type = "strL"
+format = "%9s"
+
+[[datasets.variables]]
+name = "is_valid"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "version"
+type = "str8"
+format = "%9s"
+
+[[datasets.variables]]
+name = "version_date"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "manual_review"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "ok"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "benchmark/performance-detailed.dta"
+sha256 = "b743a8cf5b07e4aca69bda947a659ba13b4e43543f021a7698e7bf1ce21f7703"
+size = 529628
+release = "118"
+observations = 3283
+
+[[datasets.variables]]
+name = "package"
+type = "str26"
+format = "%26s"
+
+[[datasets.variables]]
+name = "share_papers"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "share_usage"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "share_ssc"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "filename"
+type = "str28"
+format = "%28s"
+
+[[datasets.variables]]
+name = "starbang"
+type = "strL"
+format = "%9s"
+
+[[datasets.variables]]
+name = "is_valid"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "version"
+type = "str8"
+format = "%9s"
+
+[[datasets.variables]]
+name = "version_date"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "manual_review"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "ok"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "benchmark/performance-old.dta"
+sha256 = "e1a42ef29df7165eb40440882ef7a0f9b3da0d6410a0ffb7b0873fe68d13aa71"
+size = 2045
+release = "118"
+observations = 5
+
+[[datasets.variables]]
+name = "x"
+type = "str34"
+format = "%34s"
+
+[[datasets.variables]]
+name = "y"
+type = "double"
+format = "%10.0g"
+
+[[datasets]]
+path = "benchmark/performance.dta"
+sha256 = "d0c5c2f06eab162345fdf08b4c203854227454996b25b48c372242bc1a62eec0"
+size = 2045
+release = "118"
+observations = 5
+
+[[datasets.variables]]
+name = "x"
+type = "str34"
+format = "%34s"
+
+[[datasets.variables]]
+name = "y"
+type = "double"
+format = "%10.0g"
+
+[[scripts]]
+path = "benchmark/create-ground-truth-import.do"
+kind = "script"
+sha256 = "1c81afe38c748e5753e4c3e68c8ada21513a4d02aee4eebf62519c5736196b74"
+inputs = [
+    "./journal-counts/ado2pkg.tsv",
+    "./journal-counts/cmd_count.csv",
+]
+outputs = ["./package-list"]
+
+[[scripts]]
+path = "benchmark/create-ground-truth-require.do"
+kind = "script"
+sha256 = "d6d10209ba8ad2b5d62bf3513e7619cd7e3d64b0a7cba7159c21d6919b36ca60"
+inputs = ["./package-list"]
+outputs = ["ground-truth-pending.tsv"]
+packages = ["require"]
+
+[[scripts]]
+path = "benchmark/demo-dofiles/spam.do"
+kind = "script"
+sha256 = "128e4d78f1b9002763c3b79f914d4af66c42a235bab4bd380965736b1bf677ee"
+
+[[scripts]]
+path = "benchmark/extract-package-keywords.do"
+kind = "script"
+sha256 = "12562179414730283019b37ada4d8aa36cc23e0c66fb0655902c4b7eaf15d1a0"
+outputs = ["./keyword-package-crosswalk"]
+
+[[scripts]]
+path = "benchmark/github.do"
+kind = "script"
+sha256 = "12589e58fab4399bd29d5bb0a31bbf27e7a63cc4b24c892c652bfa5957376238"
+
+[[scripts]]
+path = "benchmark/plot-performance.do"
+kind = "script"
+sha256 = "71132e2372ec889b17f942e2ec3659e127a2c9034045e3b6ee4c689c8b878e50"
+inputs = ["performance"]
+outputs = [
+    "performance.png",
+    "performance.pdf",
+    "performance.eps",
+    "performance-untitled.png",
+    "performance-untitled.pdf",
+    "performance-untitled.eps",
+]
+
+[[scripts]]
+path = "benchmark/populate-candidates.do"
+kind = "script"
+sha256 = "540e0163eb07a946e943cccb8d58c12fcd7b1c49ffccdd9f448d4fff2909418d"
+
+[[scripts]]
+path = "internal/aliased-examples.do"
+kind = "script"
+sha256 = "18a97c6c89fc50c05e514e84c0da5674d028f787081ab488021e50e3828f9a71"
+packages = ["require"]
+
+[[scripts]]
+path = "internal/build_test_list.do"
+kind = "script"
+sha256 = "651fe029ccd7656f7ab46fe78c948047ee129f0ad58ecb468c3b47e664a09361"
+
+[[scripts]]
+path = "internal/examples.do"
+kind = "script"
+sha256 = "8dbb7017707db9922edfe104eae2751f610bc2f45995f56a6d8938ff8cb674bb"
+packages = ["require"]
+
+[[scripts]]
+path = "internal/installed-examples.do"
+kind = "script"
+sha256 = "12e1b96c4e234363e599ccfcc327f2cfc676da022ee91b49ec2fef1ecfde0f91"
+packages = ["require"]
+
+[[scripts]]
+path = "internal/test-all.do"
+kind = "script"
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+[[scripts]]
+path = "ssc-prototype/demo.do"
+kind = "script"
+sha256 = "17bbbde38927c1cdbedf0212d4aa133e5f075a76b2607f52a9485da5a8e2e552"
+packages = ["fabplot"]
+
+[[scripts]]
+path = "test/old/test-extra.do"
+kind = "script"
+sha256 = "085a24d80df8e1523a78f24855e4e3487613aedf0bf75146fba4c51242fa9c13"
+packages = ["require"]
+
+[[scripts]]
+path = "test/setup.do"
+kind = "script"
+sha256 = "eee1a98d2e3fe841201c0f4d6ab54523a73d4e4b73340b817ffd0fb530edcede"
+packages = ["require"]
+
+[[scripts]]
+path = "test/super.do"
+kind = "script"
+sha256 = "a542d22a042fe5a7d620f7ad0718c804f0fa3896b01d18765597a791887a9d24"
+script_refs = [
+    "setup",
+    "test-debug",
+    "test-simple",
+    "test-requirements",
+    "test-install",
+    "test-list",
+    "test-adopaths",
+    "test-packagesearch",
+    "test-groundtruth",
+]
+
+[[scripts]]
+path = "test/test-adopaths.do"
+kind = "script"
+sha256 = "204b3f5941884299642c8266cdbfe1ec26ff67e78bcfac49171c007c9c3f1caf"
+packages = ["require"]
+
+[[scripts]]
+path = "test/test-debug.do"
+kind = "script"
+sha256 = "cec9e46bfb1a8bbf039583d0660cabd51ac32a27eb463542ced2a9926721971d"
+
+[[scripts]]
+path = "test/test-groundtruth.do"
+kind = "script"
+sha256 = "444a66ec6df60b09ca71b71c7bfda2dcef45059584afb6e36988842712002571"
+inputs = [
+    "../benchmark/ground-truth.tsv",
+    "performance-detailed",
+    "performance-detailed-old.dta",
+]
+outputs = [
+    "../benchmark/performance-detailed",
+    "../benchmark/performance",
+]
+packages = ["require"]
+
+[[scripts]]
+path = "test/test-install.do"
+kind = "script"
+sha256 = "1c4cd3dbe3a20ae630854300f468eaf249b5ef38af86b0a7ba4946b36b56d9a7"
+packages = ["fake2"]
+
+[[scripts]]
+path = "test/test-list.do"
+kind = "script"
+sha256 = "488a2739a013565ff67ee7eca325f6766c4fcfa614e0f6dc2074ef5505e7e115"
+
+[[scripts]]
+path = "test/test-packagesearch.do"
+kind = "script"
+sha256 = "594ba0a4d274add93d3560c573aeaedac64a2aa5c48da21f42bae3793cbe00bc"
+packages = [
+    "require",
+    "packagesearch",
+]
+
+[[scripts]]
+path = "test/test-requirements.do"
+kind = "script"
+sha256 = "b5f29dc1ad263b93fb156859bb25f528f5a4191ef85d4b547eb64cdc28a35f3c"
+packages = [
+    "egenmisc",
+    "mdesc",
+]
+
+[[scripts]]
+path = "test/test-simple.do"
+kind = "script"
+sha256 = "4d1085b81e2af3639be8796b6830a79ab5d7e231342d86315241854bd24f2e24"
+packages = ["egenmisc"]

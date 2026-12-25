@@ -8,8 +8,8 @@ commit = "7b3663e49ea5c5b81638c55be29edf416e68e8b7"
 license = "MIT"
 
 [summary]
-file_count = 15
-total_bytes = 77704
+file_count = 52
+total_bytes = 233797
 do_files = 3
 dta_files = 0
 smcl_files = 0
@@ -36,6 +36,18 @@ sha256 = "64dff5c372c1c3233658ada8b059103f59f9a77af5aac6deee7a024eefddcb6b"
 kind = "file"
 
 [[files]]
+path = "src/fcollapse.ado"
+size = 7221
+sha256 = "bec0014c804a413e40451d1a83e5faee7766dd442d812fe9549b2f8f878a2004"
+kind = "file"
+
+[[files]]
+path = "src/fcollapse.sthlp"
+size = 7893
+sha256 = "3cfd14b325a16209b0d6c4276907f15f699bcada9168bb4ba7e4ac2026256402"
+kind = "file"
+
+[[files]]
 path = "src/fcollapse_functions.mata"
 size = 8443
 sha256 = "eb282f461a357497508d40a3d2c374e94d5ae4242b99c3b2596f736212614bd5"
@@ -48,9 +60,105 @@ sha256 = "375eea05d3e412a0fa2f7406c606f0176f993109bf6e0bfcc7ef2975ba74ea11"
 kind = "file"
 
 [[files]]
+path = "src/fegen.ado"
+size = 1859
+sha256 = "c5d1638f193b142e9c7529b3f36fcf53486d68689b320d21ff7e8cdd93c50e25"
+kind = "file"
+
+[[files]]
+path = "src/fegen.sthlp"
+size = 2389
+sha256 = "9d7662d1c3015361998ab549c7d4a780345ec26268478a86b185d375928ecf7d"
+kind = "file"
+
+[[files]]
+path = "src/fegen_group.ado"
+size = 3175
+sha256 = "92ca1712b8a2d03574d14529c85d390a5561af0b7217c0f103c2b764d9d0dd6b"
+kind = "file"
+
+[[files]]
+path = "src/fisid.ado"
+size = 1119
+sha256 = "a889b5fb4c3cd6b0ac90db7500278b8080f0f66b86c71eb992a4477db57232c0"
+kind = "file"
+
+[[files]]
+path = "src/fisid.sthlp"
+size = 1010
+sha256 = "97b7eaa5baee4555c0920f3a797a9019e1535fb0c655c30069e580b5ecd5f806"
+kind = "file"
+
+[[files]]
+path = "src/flevelsof.ado"
+size = 3133
+sha256 = "24cb51b023866abf04420e43d3333abeefd7db66cfcf5beb5f6595b012f53192"
+kind = "file"
+
+[[files]]
+path = "src/flevelsof.sthlp"
+size = 4769
+sha256 = "627333bda5c89f7e40aec78efbeb24ed3c625f588f4f9b6dde3aa744ae0356f2"
+kind = "file"
+
+[[files]]
+path = "src/fmerge.ado"
+size = 2418
+sha256 = "1c2d18a8d72a12f68a7f743fb14c7a8186ece35ae05b0f75093ebc0133bcd697"
+kind = "file"
+
+[[files]]
+path = "src/fmerge.sthlp"
+size = 2834
+sha256 = "db75a458e863fdb726e432419b6075e6192040aba30853df67b7afb1d49dd2a6"
+kind = "file"
+
+[[files]]
+path = "src/freshape.ado"
+size = 1447
+sha256 = "29051f47c412d0e4bde2bae86e6db4f8e6787fc47cef4dd2a2c673c8b075f22f"
+kind = "file"
+
+[[files]]
+path = "src/fsort.ado"
+size = 1488
+sha256 = "a9eeb9312323c7898a715733d2baceb46578f5a1a3f698a87108b4cda053d97c"
+kind = "file"
+
+[[files]]
+path = "src/fsort.sthlp"
+size = 1635
+sha256 = "6a83df419f1d3068327560eaf4ea37906c55b27151aed2c5ebd1999a0d69700e"
+kind = "file"
+
+[[files]]
+path = "src/ftab.ado"
+size = 4879
+sha256 = "7a6e5d40a7f4beb2cab3b9ff2a96edb725ae5cb1cf6b18098847a81ed3c0f531"
+kind = "file"
+
+[[files]]
+path = "src/ftools.ado"
+size = 1428
+sha256 = "c7eba3272b5fcd1dfa157e65c37840a051c6e2bf327d5ee31d42df65cf330b00"
+kind = "file"
+
+[[files]]
 path = "src/ftools.mata"
 size = 1984
 sha256 = "4af859bca19614684d3dd45566e13e17c6cf44df951ecca538bda5a44ebd1744"
+kind = "file"
+
+[[files]]
+path = "src/ftools.pkg"
+size = 1927
+sha256 = "7f73da65aae103bfa2b0fc033a26849b692a17f2ccadf1f9b3a1326320db45c2"
+kind = "file"
+
+[[files]]
+path = "src/ftools.sthlp"
+size = 21229
+sha256 = "988637569f8803e4f2ef2c8dc2f1e9050e7898f1828da64c2087eee43f98e001"
 kind = "file"
 
 [[files]]
@@ -87,6 +195,120 @@ kind = "file"
 path = "src/ftools_type_aliases.mata"
 size = 2223
 sha256 = "27338dcf0d0b5f24795b46aa7fdeab79309bf18c35bacdee2313fce5ef739885"
+kind = "file"
+
+[[files]]
+path = "src/join.ado"
+size = 18451
+sha256 = "34a6141b43e66a25982f9514bdb8721a167091508a525114449db1648da3b18a"
+kind = "file"
+
+[[files]]
+path = "src/join.sthlp"
+size = 9349
+sha256 = "015893b534060334efeca44aa84f676128357adefeda2e0e8e6be48598eb600e"
+kind = "file"
+
+[[files]]
+path = "src/local_inlist.ado"
+size = 1680
+sha256 = "c4540d6ef1c85d2ea2fdc5e9eefcfaf767f9eb2a2cc40cf3e2e5e019714d71c3"
+kind = "file"
+
+[[files]]
+path = "src/local_inlist.sthlp"
+size = 1165
+sha256 = "9912ba9a104be9c6130beb5a387582c6296e3b8d8bf1a3fec935d92d836af100"
+kind = "file"
+
+[[files]]
+path = "src/ms_add_comma.ado"
+size = 703
+sha256 = "62c404231453f13f968e7780823d3235e7c3695b72ac1dbe28275478f2e6e208"
+kind = "file"
+
+[[files]]
+path = "src/ms_compile_mata.ado"
+size = 6805
+sha256 = "4a316f4e00e00cef93d5cfe151308e1a128a1551fc908dd47efe6406ff00ab26"
+kind = "file"
+
+[[files]]
+path = "src/ms_expand_varlist.ado"
+size = 1623
+sha256 = "b862f7ba8f490dc1931b7dda7a37e6d6c9fd6cff9435d378b61da0e353bd91ca"
+kind = "file"
+
+[[files]]
+path = "src/ms_fvstrip.ado"
+size = 5209
+sha256 = "b272704336522f4ea707948549b542d802ab3eb257c3ad2341a1c543685a51f5"
+kind = "file"
+
+[[files]]
+path = "src/ms_fvstrip.sthlp"
+size = 3348
+sha256 = "cfe5988bb044628ab33795b04816a5492a8c92917cdf5c7734779d85cbb873dd"
+kind = "file"
+
+[[files]]
+path = "src/ms_fvunab.ado"
+size = 1134
+sha256 = "a4f47474e6d4cead0cf05cf75fd4fa6c36156e997fc2a8aa6584c122bc934900"
+kind = "file"
+
+[[files]]
+path = "src/ms_get_version.ado"
+size = 1882
+sha256 = "c20215fb7583cac63083464ef18b402d8382686c7c4c8cec05caa6b5a6ca9d91"
+kind = "file"
+
+[[files]]
+path = "src/ms_parse_absvars.ado"
+size = 9364
+sha256 = "98bec7d062b656cfc6818d49b6130af151b76798c33cd7031469fc5125ffe2cc"
+kind = "file"
+
+[[files]]
+path = "src/ms_parse_depvar.ado"
+size = 439
+sha256 = "3987003611f401125e66629bd613cd5188e51878b05b6bb72eeb56ed1b17266c"
+kind = "file"
+
+[[files]]
+path = "src/ms_parse_varlist.ado"
+size = 733
+sha256 = "bdb27378f1524d332cca571674c4e48c52a3138ee8183aa56bbebadb38cde48f"
+kind = "file"
+
+[[files]]
+path = "src/ms_parse_vce.ado"
+size = 2988
+sha256 = "99af53ca13f325a917b7377762feab140914a5a6534c0953ea9ce6d55dcfa678"
+kind = "file"
+
+[[files]]
+path = "src/parallel_map.ado"
+size = 13724
+sha256 = "96bea0da77aa112275134c77cad6f06977ae86f55759a2c7459e16d0eacf34dd"
+kind = "file"
+
+[[files]]
+path = "src/parallel_map.sthlp"
+size = 2993
+sha256 = "b8ea404ce46d53c60eea67baee24257085a3d286772716888dfd30e4702a45fc"
+kind = "file"
+
+[[files]]
+path = "src/parallel_map_template.do.ado"
+size = 2397
+sha256 = "d7fe2acbb7b97591b91d55760c7fc80b5ec60f5a432d80f670209647463c3d06"
+kind = "file"
+
+[[files]]
+path = "src/stata.toc"
+size = 253
+sha256 = "c56ae156e5d73e045804f7702c0ed05037b536222d16819098a4d3e9909c284c"
 kind = "file"
 
 [[files]]

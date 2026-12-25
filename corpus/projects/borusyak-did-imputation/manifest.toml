@@ -1,0 +1,78 @@
+datasets = []
+
+[project]
+id = "borusyak-did-imputation"
+source = "github"
+repository = "https://github.com/borusyak/did_imputation"
+commit = "767c8d6670a751170910d419bbafd323df92ef08"
+license = "AGPL-3.0"
+
+[summary]
+file_count = 9
+total_bytes = 230885
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 335
+sha256 = "0fc4ddbdb878cc8f5f1d0e2018f15bedf4f66753665fb347bc099397159bc078"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 819
+sha256 = "e468eb747e8fef4e084343f50b399a5cdf3efbb1d7929242a589176d50e66cb4"
+kind = "file"
+
+[[files]]
+path = "did_imputation.ado"
+size = 36170
+sha256 = "107d923b53375b88fc88044f7e56fd4853a76e2e3901abcc7277e16138a944e7"
+kind = "file"
+
+[[files]]
+path = "did_imputation.sthlp"
+size = 30249
+sha256 = "4aaaf172b9d983f1fa991e17af948fe80c5e20b3250b53c9e7432bff9484b550"
+kind = "file"
+
+[[files]]
+path = "event_plot.ado"
+size = 13760
+sha256 = "35c90de3d74779bf2c33cb224911f2eb3eb9cadbf33ea761c092f0170d92a3d0"
+kind = "file"
+
+[[files]]
+path = "event_plot.sthlp"
+size = 13519
+sha256 = "72d74cced3f2cf9e26e9d8fcb4a9d987b9d4862df2e564db58d61d6cfd8e0588"
+kind = "file"
+
+[[files]]
+path = "five_estimators_example.do"
+size = 5795
+sha256 = "f8307411df4f707eeb1b5ae9ab5e04ac203a9d11b2da417d8c360f451e67a86c"
+kind = "script"
+
+[[files]]
+path = "five_estimators_example.png"
+size = 95089
+sha256 = "5464037bedd6597ec52ef11e7aa4349b20b066a0ff5d01147847a491e56231c5"
+kind = "file"
+
+[[scripts]]
+path = "five_estimators_example.do"
+kind = "script"
+sha256 = "f8307411df4f707eeb1b5ae9ab5e04ac203a9d11b2da417d8c360f451e67a86c"
+outputs = ["five_estimators_example.png"]

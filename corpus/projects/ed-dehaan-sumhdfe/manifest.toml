@@ -1,0 +1,302 @@
+[project]
+id = "ed-dehaan-sumhdfe"
+source = "github"
+repository = "https://github.com/ed-dehaan/sumhdfe"
+commit = "dfe2f9e2068292b784562c970661b32a9d3d6996"
+license = "MIT"
+
+[summary]
+file_count = 27
+total_bytes = 420990
+do_files = 11
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 11
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 1873
+sha256 = "8b2250e462d8bc0864c750f74346de391e3aff56b02be4e82ef3c139b793b11b"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 319
+sha256 = "f6f9dc56f73cf4f1e762fdf12bf48f72141512949048b8c6f7191253f33496c8"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1100
+sha256 = "47db4797bfff04bbf0e0e4b7470ff6c0b8bff2cb48380eee5ab9b3abff940a85"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 10018
+sha256 = "f7eb1358d772b3e488d9731ee84efbf7c6a34e7671d7ca71908ed289ce6e222a"
+kind = "file"
+
+[[files]]
+path = "img/table-example-latex.png"
+size = 140840
+sha256 = "ec7817542aa901ac5e2949086610644211d967a0660b96f963c8b232c10f61d6"
+kind = "file"
+
+[[files]]
+path = "img/table-example-rtf.png"
+size = 156785
+sha256 = "d3bc9ae91e4d2107fa5bc2900d9ca3df58cfa437f0d52853d5bef57855af882e"
+kind = "file"
+
+[[files]]
+path = "src/stata.toc"
+size = 429
+sha256 = "37bcd0474a42fd2fbd6f92bc737b954b14f5de178f653ea383d52e2f07f80872"
+kind = "file"
+
+[[files]]
+path = "src/sumhdfe.ado"
+size = 25651
+sha256 = "312cf6baa197c34597fa9a84286a55a812cdc3e4af64ba597bb95e05da707831"
+kind = "file"
+
+[[files]]
+path = "src/sumhdfe.pkg"
+size = 810
+sha256 = "a4596ba6e228145501d0709f3da35d06a60381d31f37fcc5936daf5dbf2ffd16"
+kind = "file"
+
+[[files]]
+path = "src/sumhdfe.sthlp"
+size = 12820
+sha256 = "ce4f468e20485d7568a5271adde72f2b10ac74169271025a7ad49cc3cb111090"
+kind = "file"
+
+[[files]]
+path = "src/sumhdfe_export.ado"
+size = 2429
+sha256 = "6357432708cd9e8201050bb1097e36aa8f6e9a696a61349dd0ce1e8738f559ae"
+kind = "file"
+
+[[files]]
+path = "src/sumhdfe_export.sthlp"
+size = 2291
+sha256 = "a16e47ed930036af5a4192b2b7bc3bcf354b7ead8cca893504ea5409a8bfa6e4"
+kind = "file"
+
+[[files]]
+path = "src/sumhdfe_export_rtf.ado"
+size = 8482
+sha256 = "45fe3df8ce4eb6f7afad9534fe20ea39364ad17d0d5445116d92240d476a9eab"
+kind = "file"
+
+[[files]]
+path = "src/sumhdfe_export_tex.ado"
+size = 12032
+sha256 = "3bfb180334f7e710d2e145c3f2659c421b92145be8f615dfc1799e9c04f86ee1"
+kind = "file"
+
+[[files]]
+path = "src/sumhdfe_tabstat.ado"
+size = 5069
+sha256 = "93ba884a000406bd5e52842bd78598709e13f915a9b37b175546747ca22c3da9"
+kind = "file"
+
+[[files]]
+path = "sumhdfe_demo_data.dta"
+size = 28685
+sha256 = "7ac7cbe7287624f6e03c46c61a1a3ef400581949ca9f4fa65be99883c4592184"
+kind = "dataset"
+
+[[files]]
+path = "sumhdfe_install.do"
+size = 589
+sha256 = "3df5633b832fe678d15a1e23c88c01971f01e2aee358aa2f19f8f6d8114b9647"
+kind = "script"
+
+[[files]]
+path = "test/readme_examples.do"
+size = 895
+sha256 = "4f88fdb8b9d9341cf8357af1443dc69dafdccc407c4f008bb68bb2eba2dee8fd"
+kind = "script"
+
+[[files]]
+path = "test/setup.do"
+size = 1857
+sha256 = "18b6ef9282cd5b231780c163148652c75fa09d11a353fdeb57aa4a08bf93ca8a"
+kind = "script"
+
+[[files]]
+path = "test/test-demo-data.do"
+size = 1881
+sha256 = "2f6988c4fe24f974e4464f4f2eeb4485807ccfd958a233a99b2df19d01cf00dd"
+kind = "script"
+
+[[files]]
+path = "test/test-histogram.do"
+size = 946
+sha256 = "e5de972a36b8de77fecdeaf3267a5490b4b79d3956f5df421d523e4dbe897757"
+kind = "script"
+
+[[files]]
+path = "test/test-random.do"
+size = 441
+sha256 = "8efa78ab8aa051df916d1236d7e3cbbae8495ef989fc9715f1ae3174c4cca21b"
+kind = "script"
+
+[[files]]
+path = "test/test-simple-1.do"
+size = 1278
+sha256 = "166fdc275e51bde17c08a1581031e6a0bcc57f04ac6f7a2b3d6d1ba32022e6b0"
+kind = "script"
+
+[[files]]
+path = "test/test-simple-2.do"
+size = 1149
+sha256 = "4f645e6f5f972412419d3332468541ba2dac661508919a2a16e5b2f4d0316bc0"
+kind = "script"
+
+[[files]]
+path = "test/test-simple-3.do"
+size = 153
+sha256 = "77192b8020ef0b2558dced9cfc0176c3cdf54ca41c1e5e5c235ac628d9ba6e5e"
+kind = "script"
+
+[[files]]
+path = "test/test-validate-1.do"
+size = 1747
+sha256 = "fcb50ccd93921a6e882d166e689b7b30b33d8b41b9703b835e900f9418cbdd95"
+kind = "script"
+
+[[files]]
+path = "test/testall.do"
+size = 421
+sha256 = "789a788fdd109c3f95fee255dd4b97ae36926370463eb50b006bc24b516105af"
+kind = "script"
+
+[[datasets]]
+path = "sumhdfe_demo_data.dta"
+sha256 = "7ac7cbe7287624f6e03c46c61a1a3ef400581949ca9f4fa65be99883c4592184"
+size = 28685
+release = "118"
+observations = 785
+
+[[datasets.variables]]
+name = "firm"
+type = "float"
+format = "%9.0g"
+label = "firm ID"
+
+[[datasets.variables]]
+name = "year"
+type = "float"
+format = "%ty"
+label = "year ID"
+
+[[datasets.variables]]
+name = "x2"
+type = "float"
+format = "%9.0g"
+label = "x2 is an exogenous determinant of y and x1"
+
+[[datasets.variables]]
+name = "x1"
+type = "float"
+format = "%9.0g"
+label = "x1 is endogenous to x2, firm, year"
+
+[[datasets.variables]]
+name = "x3"
+type = "float"
+format = "%9.0g"
+label = "x3 is random"
+
+[[datasets.variables]]
+name = "fe3"
+type = "float"
+format = "%9.0g"
+label = "a low-frequency, randomly-generated FE grouping"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+label = "a linear function of x1, x2, firm, year"
+
+[[scripts]]
+path = "sumhdfe_install.do"
+kind = "script"
+sha256 = "3df5633b832fe678d15a1e23c88c01971f01e2aee358aa2f19f8f6d8114b9647"
+packages = [
+    "ftools",
+    "reghdfe",
+    "sumhdfe",
+]
+
+[[scripts]]
+path = "test/readme_examples.do"
+kind = "script"
+sha256 = "4f88fdb8b9d9341cf8357af1443dc69dafdccc407c4f008bb68bb2eba2dee8fd"
+packages = [
+    "ftools",
+    "reghdfe",
+    "sumhdfe",
+]
+
+[[scripts]]
+path = "test/setup.do"
+kind = "script"
+sha256 = "18b6ef9282cd5b231780c163148652c75fa09d11a353fdeb57aa4a08bf93ca8a"
+packages = ["sumhdfe"]
+
+[[scripts]]
+path = "test/test-demo-data.do"
+kind = "script"
+sha256 = "2f6988c4fe24f974e4464f4f2eeb4485807ccfd958a233a99b2df19d01cf00dd"
+inputs = ["../sumhdfe_demo_data.dta"]
+
+[[scripts]]
+path = "test/test-histogram.do"
+kind = "script"
+sha256 = "e5de972a36b8de77fecdeaf3267a5490b4b79d3956f5df421d523e4dbe897757"
+
+[[scripts]]
+path = "test/test-random.do"
+kind = "script"
+sha256 = "8efa78ab8aa051df916d1236d7e3cbbae8495ef989fc9715f1ae3174c4cca21b"
+
+[[scripts]]
+path = "test/test-simple-1.do"
+kind = "script"
+sha256 = "166fdc275e51bde17c08a1581031e6a0bcc57f04ac6f7a2b3d6d1ba32022e6b0"
+
+[[scripts]]
+path = "test/test-simple-2.do"
+kind = "script"
+sha256 = "4f645e6f5f972412419d3332468541ba2dac661508919a2a16e5b2f4d0316bc0"
+
+[[scripts]]
+path = "test/test-simple-3.do"
+kind = "script"
+sha256 = "77192b8020ef0b2558dced9cfc0176c3cdf54ca41c1e5e5c235ac628d9ba6e5e"
+
+[[scripts]]
+path = "test/test-validate-1.do"
+kind = "script"
+sha256 = "fcb50ccd93921a6e882d166e689b7b30b33d8b41b9703b835e900f9418cbdd95"
+
+[[scripts]]
+path = "test/testall.do"
+kind = "script"
+sha256 = "789a788fdd109c3f95fee255dd4b97ae36926370463eb50b006bc24b516105af"
+script_refs = [
+    "setup",
+    "test-simple-1",
+    "test-simple-2",
+    "test-simple-3",
+    "test-histogram",
+    "test-validate-1",
+]
