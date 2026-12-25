@@ -1,0 +1,101 @@
+[project]
+id = "fahad-mirza-stata-date-time-tutorial"
+source = "github"
+repository = "https://github.com/fahad-mirza/stata-date-time-tutorial"
+commit = "36a93126d202d96e111cda027a259a0dcb711467"
+license = "MIT"
+
+[summary]
+file_count = 5
+total_bytes = 18956
+do_files = 1
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 356
+sha256 = "63a1b3e0378f2f159e96a131b0a8f599af2daf04cf8ca820110bdc736d954c93"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1068
+sha256 = "da462e4afa245ef3e1738ecaa21bed187e8c7c33944935aa76328c19d1f360bc"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 368
+sha256 = "6ac2d28617add7524dd8f86a96420818f00b9d3c11eb0931c654f312ef8e8bd7"
+kind = "file"
+
+[[files]]
+path = "date_time_tutorial.do"
+size = 11101
+sha256 = "f2d3877d10835a8d3f516200615ee3f7c50528e8a8c70a17fdf29364a4a6ab12"
+kind = "script"
+
+[[files]]
+path = "date_time_tutorial.dta"
+size = 6063
+sha256 = "04d7a23829bd817a387a6db02750c017ff3ab21016060b1a20e186c1d8ba13de"
+kind = "dataset"
+
+[[datasets]]
+path = "date_time_tutorial.dta"
+sha256 = "04d7a23829bd817a387a6db02750c017ff3ab21016060b1a20e186c1d8ba13de"
+size = 6063
+release = "118"
+observations = 4
+
+[[datasets.variables]]
+name = "name"
+type = "str11"
+format = "%11s"
+
+[[datasets.variables]]
+name = "birthday"
+type = "str11"
+format = "%11s"
+
+[[datasets.variables]]
+name = "birthday2"
+type = "str11"
+format = "%11s"
+
+[[datasets.variables]]
+name = "month"
+type = "str2"
+format = "%9s"
+
+[[datasets.variables]]
+name = "day"
+type = "str2"
+format = "%9s"
+
+[[datasets.variables]]
+name = "year"
+type = "str4"
+format = "%9s"
+
+[[datasets.variables]]
+name = "survey_completed_time"
+type = "str28"
+format = "%28s"
+label = "Time of survey completed"
+
+[[datasets.variables]]
+name = "survey_submitted_time"
+type = "str28"
+format = "%28s"
+label = "Time of survey submitted"
+
+[[scripts]]
+path = "date_time_tutorial.do"
+kind = "script"
+sha256 = "f2d3877d10835a8d3f516200615ee3f7c50528e8a8c70a17fdf29364a4a6ab12"
+inputs = ["date_time_tutorial"]

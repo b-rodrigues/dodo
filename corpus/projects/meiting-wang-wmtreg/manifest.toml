@@ -1,0 +1,73 @@
+datasets = []
+scripts = []
+
+[project]
+id = "meiting-wang-wmtreg"
+source = "github"
+repository = "https://github.com/Meiting-Wang/wmtreg"
+commit = "a2a6141ad69b801c1483881b451d3198fc6d528a"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 34555
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 690
+sha256 = "e00e106b496a2533f61a84ac1ee85d5aa412ce6700085c95e660c55cbeaa18c7"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 322
+sha256 = "632dbd20d687eac935d486e6a615ebbae93e68a017a5f829aa3f1263711cc37a"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1069
+sha256 = "a018d2cdc270808bd7cfacc3e04715b2d701465d1bf81898f9bd0368d22868f4"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 9928
+sha256 = "ae9ba943c7cd9248e5b4464f917796be90de68b63a80f685349d27ecf35934f8"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 209
+sha256 = "a357adb7d399c26bc7be5585691d2f3097ccd79ab253909c9a90fecc0a981504"
+kind = "file"
+
+[[files]]
+path = "wmtreg.ado"
+size = 14245
+sha256 = "5289d8f924b3541df583c9983766f34c4374281d38f41b0bad7f1a31a7f2e3cb"
+kind = "file"
+
+[[files]]
+path = "wmtreg.pkg"
+size = 236
+sha256 = "119f01685f7d1fc04fcaeaacee771fa3aaf742871cf54a68fffa49f1545353a2"
+kind = "file"
+
+[[files]]
+path = "wmtreg.sthlp"
+size = 7790
+sha256 = "add9760c75ad2399ecf4db2cf8a86c23d1f6c9f22a31e5754cbe0ac0dd00f4ae"
+kind = "file"

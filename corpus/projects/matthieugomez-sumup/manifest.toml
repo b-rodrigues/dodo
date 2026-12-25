@@ -1,0 +1,73 @@
+datasets = []
+scripts = []
+
+[project]
+id = "matthieugomez-sumup"
+source = "github"
+repository = "https://github.com/matthieugomez/sumup"
+commit = "65ad9f2166b5b9e3c06cb5d921f35da089883165"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 51064
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 24
+sha256 = "1f8a3017016e8f43b63d862821ebe9fe384941528b863fe4551221999b0169eb"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 322
+sha256 = "d577b212b7bf305627e4e8aa8a0ca60a53669f02a2ab03c7bbb7223c06cdf152"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 4003
+sha256 = "bea77d1bbfaa9af7af65652808ddc14697ca6fdc6929842969bff17d18dc9f60"
+kind = "file"
+
+[[files]]
+path = "fasttabstat.ado"
+size = 15241
+sha256 = "79d3c5a49ea31451eea43e47bbc7a89896b9bd869505e5c9a7d865f335e7ffb5"
+kind = "file"
+
+[[files]]
+path = "license.txt"
+size = 1100
+sha256 = "cba3c94fc7528e661d62ed8b2338b9c86e7522e704298dcc60aa7f8569aea931"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 222
+sha256 = "a60a591bf1085a0d5c85857a24391ba56483e891316c98101c386d7a676a8c40"
+kind = "file"
+
+[[files]]
+path = "sumup.ado"
+size = 25546
+sha256 = "cd96cf2fa44e04d5b7242692d8dc679741dffcef2f804f922faeba852d4b3330"
+kind = "file"
+
+[[files]]
+path = "sumup.pkg"
+size = 229
+sha256 = "7e66fb67645830a393b751b7c7a59ccecc94c20f43406efa5132c1ed76e40b18"
+kind = "file"
+
+[[files]]
+path = "sumup.sthlp"
+size = 4377
+sha256 = "10030f8fddef7866693dd48b20105ba4373932fb3665ed16242514913be6a406"
+kind = "file"

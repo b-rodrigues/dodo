@@ -1,0 +1,49 @@
+datasets = []
+scripts = []
+
+[project]
+id = "bbdaniels-hashdata"
+source = "github"
+repository = "https://github.com/bbdaniels/hashdata"
+commit = "2d7078fbeadd24db30b923bddd4e3de9ef4f9874"
+license = "MIT"
+
+[summary]
+file_count = 5
+total_bytes = 4472
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 320
+sha256 = "9842bba30c9a2b6868f3ba3dd685dd492a37bac7d08d031d28e18dbbc3215385"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1073
+sha256 = "4b628727a0bb37882a2d23fb8890cda662b79cf54b29d0d10e38211c5d473a67"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 96
+sha256 = "64b79df2ed7e5cc8c8443eb7b4cbd81489d595bd007869a183a3a5f8e16ba4c1"
+kind = "file"
+
+[[files]]
+path = "hashdata.ado"
+size = 851
+sha256 = "21c2253c92190f080551b83070d0555ebcce1339aeba2e65ce069d0f8339cfff"
+kind = "file"
+
+[[files]]
+path = "hashdata.sthlp"
+size = 2132
+sha256 = "82e7081ed68f5c7fb49f933fe51c2697f53a72064681a60863a9e3a6c9476289"
+kind = "file"

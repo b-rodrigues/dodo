@@ -1,0 +1,59 @@
+datasets = []
+
+[project]
+id = "fahad-mirza-tag-observations-same-value-stata"
+source = "github"
+repository = "https://github.com/fahad-mirza/tag_observations_same_value_stata"
+commit = "c84f1d7ceb1a13793251565a4c261df10153110f"
+license = "MIT"
+
+[summary]
+file_count = 6
+total_bytes = 42945
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 374
+sha256 = "72ab6edc0ace6857f9dfa4bafa29c57fea6f0168d47bbcca9451422010fb2955"
+kind = "file"
+
+[[files]]
+path = "Duplicates_by_Row_Stata_v2.do"
+size = 1623
+sha256 = "2220f59ad22ad6de20e06247cc7b2832db6fc0adbbaaaff0ece4ef17e1ca435d"
+kind = "script"
+
+[[files]]
+path = "Initial_Data.png"
+size = 19267
+sha256 = "abad59ad4c9bdc3e3d5bbd811f7ee2c68e158a7796ff96236136d65b1cbc9e47"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1068
+sha256 = "fbc5f4d4cebf38b9954550dfd633cc9c6ae67af090146f9bb0cebbcbbc6c59b7"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 761
+sha256 = "a295b0222d05034c3308baee5533d5a1f86440e25276e21c9da8c62efe233f4b"
+kind = "file"
+
+[[files]]
+path = "Tagged_Data.png"
+size = 19852
+sha256 = "ea8ab1d127e7a308db6fde622059672c331ac4698bc1bdc0c1a09fd3f53c6e68"
+kind = "file"
+
+[[scripts]]
+path = "Duplicates_by_Row_Stata_v2.do"
+kind = "script"
+sha256 = "2220f59ad22ad6de20e06247cc7b2832db6fc0adbbaaaff0ece4ef17e1ca435d"

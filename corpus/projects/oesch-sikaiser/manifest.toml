@@ -1,0 +1,91 @@
+datasets = []
+scripts = []
+
+[project]
+id = "oesch-sikaiser"
+source = "github"
+repository = "https://github.com/sikaiser/oesch.git"
+commit = "a1e6aa75e66572abf0715704c7e6228b87b0526a"
+license = "GPL-3.0"
+
+[summary]
+file_count = 12
+total_bytes = 91737
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 268
+sha256 = "180bb082de9ead696e3d3cb445f6d69f096cfc166a86ea2feecbcb28371733c8"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35126
+sha256 = "c3bc1fd94148c28485e8bab1d5a28edbc8e3870f2bd9be7127c68c8b7a0ea5df"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 774
+sha256 = "41c009b67b97677f948feeee7b8a77a5e275180932eccf99310211fa5573b3b7"
+kind = "file"
+
+[[files]]
+path = "iscooesch.ado"
+size = 19507
+sha256 = "53a28c89f6f418f8d643d125932bbe183202965a52e984ebf392b5e4e22ef0bc"
+kind = "file"
+
+[[files]]
+path = "iscooesch.sthlp"
+size = 3065
+sha256 = "e15b75962491e9b66227b3b6916463ded148990d593b1d11cdae9e0069adfff0"
+kind = "file"
+
+[[files]]
+path = "iskooesch.ado"
+size = 12185
+sha256 = "0f47687ed590cf3a1e2f394b2ebcbabd0579573fef0fe812b84031953d00f7ba"
+kind = "file"
+
+[[files]]
+path = "iskooesch.sthlp"
+size = 3065
+sha256 = "3944f672aa7b685c528d1f175000605abd669030e373e2202cf16c93025f3d07"
+kind = "file"
+
+[[files]]
+path = "oesch.ado"
+size = 3019
+sha256 = "4ecd10ddf1e7308cd6d9783168a76703f60ca0206d7a3111e1adbb99bdfa1c61"
+kind = "file"
+
+[[files]]
+path = "oesch.pkg"
+size = 523
+sha256 = "b49899288d22f2ab760f2a6c1fad52836f160a393e1e493179a13c105c564062"
+kind = "file"
+
+[[files]]
+path = "oesch.sthlp"
+size = 3053
+sha256 = "5dabc9d0ca82134d8956a10f33377f3eaf5f7f268357c8018e6c0b8da66675e3"
+kind = "file"
+
+[[files]]
+path = "oesch.zip"
+size = 11079
+sha256 = "359f4a76ab58142252d642cb69f322fcc911535c0f8673ae2f07b4d1f16bae32"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 73
+sha256 = "af0fa239ed562b650d1a85126230903c629d0b5ef9ea99ce2373d40f0a3dc88e"
+kind = "file"
