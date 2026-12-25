@@ -23,6 +23,6 @@ demand into this gitignored directory.
   `legulcer2`, `smoking`, `401k`, `auto2`, `greene9`, `frontier1`, `ldose`,
   `beetle`, `hsng2`, `docvisits`, `nlswork4`, `sysdsn3`, `womenwk`, `twopart`,
   `womensat`, `patent`, `eathealth15`, `foodexp`, `salary`, `sp500`, `voter`,
-  `judges`, `adoption`, `womenwage2`, `website`, `trip`, `laborsup`, `assets2`.
+  `judges`, `adoption`, `womenwage2`, `website`, `trip`, `laborsup`, `assets2`, `smedia`, `rate2`, `trocolen`, `ksxmpl`, `census`, `regress`, `lbw3`.
 - No StataCorp PDF/manual text is stored here; see the repository rules in
   `AGENTS.md` for the clean-room manual policy.
