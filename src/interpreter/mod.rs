@@ -42,6 +42,7 @@ mod survival_ts;
 mod resampling;
 mod graphics_cmd;
 mod coef_table;
+mod ml;
 mod mata_host;
 mod tab_object;
 mod options;
@@ -285,6 +286,8 @@ pub struct Interpreter {
     tab_objects: HashMap<String, tab_object::TabObj>,
     class_arrays: HashMap<String, Vec<String>>,
     putexcel_state: Option<io::PutExcelState>,
+    ml_state: Option<ml::MlModelState>,
+    constraints: HashMap<usize, String>,
     data_changed: bool,
 }
 
@@ -371,6 +374,8 @@ impl Interpreter {
             tab_objects: HashMap::new(),
             class_arrays: HashMap::new(),
             putexcel_state: None,
+            ml_state: None,
+            constraints: HashMap::new(),
             data_changed: false,
         }
     }
@@ -436,14 +441,35 @@ impl Interpreter {
                     else_body,
                 } => {
                     let expanded_cond = self.expand_macros(condition);
-                    let value = if let Some(ds) = self.dataset.as_ref().filter(|d| d.row_count() > 0) {
+                    let first = if let Some(ds) = self.dataset.as_ref().filter(|d| d.row_count() > 0) {
                         let env = self.row_env(ds, 0);
                         evaluate(&expanded_cond, &env)
                     } else {
                         let env = self.scalar_env();
                         evaluate(&expanded_cond, &env)
-                    }
-                    .map_err(|err| format!("{err} (in if `{condition}`)"))?;
+                    };
+                    let value = match first {
+                        Ok(v) => v,
+                        Err(err) => {
+                            // Some legacy ado files (e.g. `mvmeta_lmata.ado`) write
+                            // `if "`mac'"!=""` where `mac` itself contains double quotes.
+                            // Retry with compound quotes around plain `"`macro'"` tokens.
+                            let upgraded = Self::upgrade_quoted_macros_in_cond(condition);
+                            if upgraded != *condition {
+                                let exp2 = self.expand_macros(&upgraded);
+                                let second = if let Some(ds) = self.dataset.as_ref().filter(|d| d.row_count() > 0) {
+                                    let env = self.row_env(ds, 0);
+                                    evaluate(&exp2, &env)
+                                } else {
+                                    let env = self.scalar_env();
+                                    evaluate(&exp2, &env)
+                                };
+                                second.map_err(|_| format!("{err} (in if `{condition}`)"))?
+                            } else {
+                                return Err(format!("{err} (in if `{condition}`)"));
+                            }
+                        }
+                    };
                     let body = if value.truthy() { then_body } else { else_body };
                     let flow = self.exec_block(body)?;
                     if !matches!(flow, Flow::Normal) {
@@ -1929,6 +1955,18 @@ impl Interpreter {
             }
             "_get_eformopts" => {
                 self.exec_get_eformopts(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_get_mldiopts" => {
+                self.exec_get_mldiopts(rest)?;
+                Ok(Flow::Normal)
+            }
+            "constraint" | "constrai" | "constrain" | "constr" | "const" | "cons" | "con" => {
+                self.exec_constraint(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ml" => {
+                self.exec_ml(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "_vce_parserun" => {

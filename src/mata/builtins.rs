@@ -1955,7 +1955,21 @@ impl Mata {
                     }
                     Ok(Value::Complex(super::value::CMat { r: m.r, c: 1, d }))
                 }
-                _ => Ok(Value::Real(rowwise(real(name, v, 0)?, sum_nm))),
+                _ => {
+                    let miss_flag = if v.len() >= 2 { num(name, v, 1)? != 0.0 } else { false };
+                    let m = real(name, v, 0)?;
+                    if miss_flag {
+                        Ok(Value::Real(rowwise(m, |row| {
+                            if row.iter().all(|&x| is_miss(x)) {
+                                MISSING
+                            } else {
+                                sum_nm(row)
+                            }
+                        })))
+                    } else {
+                        Ok(Value::Real(rowwise(m, sum_nm)))
+                    }
+                }
             },
             "min" => Ok(Value::scalar(min_nm(&real(name, v, 0)?.d))),
             "max" => Ok(Value::scalar(max_nm(&real(name, v, 0)?.d))),

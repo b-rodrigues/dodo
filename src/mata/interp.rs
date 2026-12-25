@@ -413,6 +413,20 @@ impl Mata {
         }
     }
 
+    pub fn set_global(&mut self, name: &str, val: Value) {
+        self.globals
+            .insert(name.to_string(), Rc::new(RefCell::new(val)));
+    }
+
+    pub fn get_global(&self, name: &str) -> Option<Value> {
+        self.globals.get(name).map(|rc| rc.borrow().clone())
+    }
+
+    pub fn remove_global(&mut self, name: &str) {
+        self.globals.remove(name);
+        self.global_views.remove(name);
+    }
+
     pub fn has_function(&self, raw: &str) -> bool {
         let n = raw.trim().strip_suffix("()").unwrap_or(raw.trim());
         self.funcs.contains_key(n) || self.classes.contains_key(n)

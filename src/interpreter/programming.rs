@@ -2270,6 +2270,31 @@ impl Interpreter {
                         let m = self.eval_matrix_expr(args_str)?;
                         return m.syminv();
                     }
+                    "cholesky" => {
+                        let m = self.eval_matrix_expr(args_str)?;
+                        if m.rows != m.cols {
+                            return Err(rc_err(505, "cholesky() requires a square matrix"));
+                        }
+                        let n = m.rows;
+                        let mut l = vec![0.0_f64; n * n];
+                        for i in 0..n {
+                            for j in 0..=i {
+                                let mut s = 0.5 * (m.get(i, j) + m.get(j, i));
+                                for p in 0..j {
+                                    s -= l[i * n + p] * l[j * n + p];
+                                }
+                                if i == j {
+                                    if !s.is_finite() || s <= 0.0 {
+                                        return Err(rc_err(506, "matrix not positive definite"));
+                                    }
+                                    l[i * n + j] = s.sqrt();
+                                } else {
+                                    l[i * n + j] = s / l[j * n + j];
+                                }
+                            }
+                        }
+                        return Ok(StataMatrix::new(n, n, l));
+                    }
                     "trace" => {
                         let m = self.eval_matrix_expr(args_str)?;
                         if m.rows != m.cols {

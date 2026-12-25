@@ -529,6 +529,14 @@ impl Parser {
                 Ok(Stmt::Block(stmts))
             }
             Tok::Ident(w) => match w.as_str() {
+                "pragma" => {
+                    self.pos += 1;
+                    while !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Op("}") | Tok::Eof) {
+                        self.pos += 1;
+                    }
+                    self.skip_term();
+                    Ok(Stmt::Block(Vec::new()))
+                }
                 "if" if matches!(self.peek_at(1), Tok::Op("(")) => {
                     self.pos += 1;
                     self.expect_op("(")?;

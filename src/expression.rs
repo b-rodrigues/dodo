@@ -975,6 +975,68 @@ impl Parser {
                 Ok(expr)
             }
             Token::LBracket => {
+                // Support Stata equation-prefixed coefficient syntax:
+                // `[eq]_b[var]`, `[eq]_se[var]`, and `[eq]_cons`.
+                let save = self.pos;
+                let mut eq_parts = Vec::new();
+                let mut depth = 1usize;
+                let mut closed = false;
+                while let Some(tok) = self.next() {
+                    match tok {
+                        Token::LBracket => depth += 1,
+                        Token::RBracket => {
+                            depth -= 1;
+                            if depth == 0 {
+                                closed = true;
+                                break;
+                            }
+                        }
+                        Token::Ident(s) => eq_parts.push(s.clone()),
+                        Token::Number(n) => eq_parts.push(format!("{n}")),
+                        Token::Dot => eq_parts.push(".".to_string()),
+                        Token::Hash => eq_parts.push("#".to_string()),
+                        Token::Colon => eq_parts.push(":".to_string()),
+                        Token::Minus => eq_parts.push("-".to_string()),
+                        _ => break,
+                    }
+                }
+                if closed && !eq_parts.is_empty() {
+                    let eq_name = eq_parts.join("");
+                    if let Some(Token::Ident(ref next_id)) = self.peek().cloned() {
+                        if (next_id == "_b" || next_id == "_se")
+                            && matches!(self.tokens.get(self.pos + 1), Some(Token::LBracket))
+                        {
+                            let is_se = next_id == "_se";
+                            self.next(); // _b or _se
+                            self.next(); // [
+                            let mut var_parts = Vec::new();
+                            while let Some(t) = self.next() {
+                                match t {
+                                    Token::RBracket => break,
+                                    Token::Ident(s) => var_parts.push(s.clone()),
+                                    Token::Number(n) => var_parts.push(format!("{n}")),
+                                    Token::Dot => var_parts.push(".".to_string()),
+                                    Token::Hash => var_parts.push("#".to_string()),
+                                    Token::Colon => var_parts.push(":".to_string()),
+                                    Token::Minus => var_parts.push("-".to_string()),
+                                    _ => {}
+                                }
+                            }
+                            let var_name = var_parts.join("");
+                            return Ok(Expr::EstCoef {
+                                is_se,
+                                term: format!("{eq_name}:{var_name}"),
+                            });
+                        } else if next_id == "_cons" {
+                            self.next();
+                            return Ok(Expr::EstCoef {
+                                is_se: false,
+                                term: format!("{eq_name}:_cons"),
+                            });
+                        }
+                    }
+                }
+                self.pos = save;
                 let expr = self.parse_expr(0)?;
                 if !matches!(self.next(), Some(Token::RBracket)) {
                     return Err("expected ']'".to_string());
