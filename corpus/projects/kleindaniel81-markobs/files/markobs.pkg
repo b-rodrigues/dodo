@@ -1,0 +1,21 @@
+v 3
+d markobs: Stata module to mark observations for inclusion
+d
+d
+d {cmd:markobs} is a wrapper for {cmd:mark} and {cmd:markout}
+d
+d KW: sample
+d KW: sample restriction
+d KW: indicator variable
+d KW: observations
+d KW: mark
+d
+d Requires: Stata version 11.2
+d
+d Distribution-Date: 20250815
+d
+d Author: Daniel Klein
+d Support: email klein.daniel.81@gmail.com
+d
+f markobs.ado
+f markobs.sthlp

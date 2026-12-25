@@ -1,0 +1,144 @@
+scripts = []
+
+[project]
+id = "fairlie-benjann"
+source = "github"
+repository = "https://github.com/benjann/fairlie.git"
+commit = "0b859354d643a93d2d49650e4d478db453f32d87"
+license = "MIT"
+
+[summary]
+file_count = 8
+total_bytes = 72097
+do_files = 0
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 293
+sha256 = "a8d787be8f0d36259024366773e7e3c143329b8aee37df5815f08d8e82c75f40"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "6b1bc7697dbe103517091f1d5c550a6cb276237e86e28ef75921bb22204ea47e"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1137
+sha256 = "5b6afb96c5b75b0883b2dd02f664584cf35733e0340bf3b760c5ed9497ffbb71"
+kind = "file"
+
+[[files]]
+path = "fairlie.ado"
+size = 13185
+sha256 = "2abb9553a77b68535f11041f9fb67f3ac8df34f382d9cd3624a46faa244e1b2d"
+kind = "file"
+
+[[files]]
+path = "fairlie.hlp"
+size = 14336
+sha256 = "6633f25fa673754e551b1d1dde88451fbea18eafbb39952975f97b19d8052dc6"
+kind = "file"
+
+[[files]]
+path = "fairlie.pkg"
+size = 231
+sha256 = "70094cec3dab807f5aa72614d6e83c4e50c3e5ed19593032dc60e824ceb766fb"
+kind = "file"
+
+[[files]]
+path = "homecomp.dta"
+size = 41756
+sha256 = "af0833442b94a7777078ba3fce435490e9ccf2f79d8a3f74231e10aa4a1f02af"
+kind = "dataset"
+
+[[files]]
+path = "stata.toc"
+size = 94
+sha256 = "a0567b87c90c89d48279c693065897e776b870ef405c1033501233a20dea6a3f"
+kind = "file"
+
+[[datasets]]
+path = "homecomp.dta"
+sha256 = "af0833442b94a7777078ba3fce435490e9ccf2f79d8a3f74231e10aa4a1f02af"
+size = 41756
+release = "113"
+observations = 2316
+dataset_label = "Excerpt from the Computer and Internet Use Supplement to the August 2000 CPS"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "female"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "white"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "black"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "latino"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "wgt"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "natamer"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "asian"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "homecomp"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "hsgrad"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "somecol"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "college"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "married"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "prevmar"
+type = "byte"
+format = "%8.0g"

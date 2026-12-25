@@ -1,0 +1,818 @@
+[project]
+id = "janetmalzahn-megamerge"
+source = "github"
+repository = "https://github.com/janetmalzahn/megamerge"
+commit = "50b488f25f1f0e03ca16e9814071272b7d94d665"
+license = "MIT"
+
+[summary]
+file_count = 36
+total_bytes = 173843
+do_files = 9
+dta_files = 13
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 9
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 95
+sha256 = "32f4fd4a2549dbd6faf2ecd5c981d6e473a4e15e5c239311852091ae2be7a50f"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 329
+sha256 = "2cffcdb3803f54877a289edd681554a1a5eb080c5e4b2b8b1a2c87db5668c0b9"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1069
+sha256 = "4321d8f9c6c5eec2158a963f3f9c7ef5e4eb01a5326d276f383998783f799835"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 5261
+sha256 = "1318988761e9116266db3288764c40128e4eced3649e892bf1f9a7775c2ee5cf"
+kind = "file"
+
+[[files]]
+path = "checkdrop.ado"
+size = 1033
+sha256 = "b16fd2c8898c1272e2d050391bb3dec2cfc7c34051a25ec268f5fde65d442f16"
+kind = "file"
+
+[[files]]
+path = "extrname_clean.ado"
+size = 3391
+sha256 = "c987f06364750dc68b7769b26f6a51ada819d900adcc2ac0b894784e6139f3bd"
+kind = "file"
+
+[[files]]
+path = "extrname_clean.sthlp"
+size = 2558
+sha256 = "614ee3da088116ab6d4022b1afc93f0774c5b614bcd78122b07ca38f92d51d3b"
+kind = "file"
+
+[[files]]
+path = "make.do"
+size = 1098
+sha256 = "cbc9264fb51e281e11cb017503f80fd61455c843048040d5a1882cdee43f0b0d"
+kind = "script"
+
+[[files]]
+path = "megamerge.ado"
+size = 22931
+sha256 = "b120873dfa6ab75af428db0f9a672ddb3a362868af982d5c7c001a1202a0ad1c"
+kind = "file"
+
+[[files]]
+path = "megamerge.md"
+size = 6488
+sha256 = "b4b461ccc00522d1aa5de516f056fee1e910630b8ed7c7548b460b5f4a4545e2"
+kind = "file"
+
+[[files]]
+path = "megamerge.pkg"
+size = 328
+sha256 = "8a489f998b07089cb6de0c81363ba4322247c68ecb90c67da066d2dbc59d71e7"
+kind = "file"
+
+[[files]]
+path = "megamerge.sthlp"
+size = 6476
+sha256 = "bb18894b7ebd95934984c7715bfdd1d8d6eca542c1cc7442ffb440f5bbf36423"
+kind = "file"
+
+[[files]]
+path = "minimerge.ado"
+size = 4581
+sha256 = "4166f5c57ed44a42fd45d1486784dc7c532c1fcaf3e7f436b68d953991776b05"
+kind = "file"
+
+[[files]]
+path = "replace_nicknames.ado"
+size = 6380
+sha256 = "1954e76ac12a7ba348cdfd509382fbfee017de5efaa31dcc1ebaad5234601a3d"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 233
+sha256 = "01b9a665164adc84a2bfb78eabe28cd81000a408d6ce0a5276f7508e2fcd0254"
+kind = "file"
+
+[[files]]
+path = "tests/data/duplicate_master.dta"
+size = 4691
+sha256 = "e26a93ab23f872e2cfc02e597e5b736365c4198a1cbf5d6ab067797ced437044"
+kind = "dataset"
+
+[[files]]
+path = "tests/data/duplicate_using.dta"
+size = 4623
+sha256 = "aebd2608fe618ad7259a29181b9e602d172fb543e9a7dab53aa1257610a871c4"
+kind = "dataset"
+
+[[files]]
+path = "tests/data/empty_test.dta"
+size = 3755
+sha256 = "c7b62a059e73af5e49913708ceba0578b8707febdac92fc0e9e118fdb70a4182"
+kind = "dataset"
+
+[[files]]
+path = "tests/data/hyphen_master.dta"
+size = 4001
+sha256 = "98112d58dd2ed274cc9a3a5e0a18d24fcf0f38412007c0dd1769cdf73efe77be"
+kind = "dataset"
+
+[[files]]
+path = "tests/data/hyphen_using.dta"
+size = 4653
+sha256 = "b2e003337bd9df22c283a02f7fa4905bd62e215c0d0311f975d9b84210e2ae9b"
+kind = "dataset"
+
+[[files]]
+path = "tests/data/master_test.dta"
+size = 6355
+sha256 = "09c9bddf44f92c1114f105097c410a750ca68373b69f31f4e25f31c105bd8271"
+kind = "dataset"
+
+[[files]]
+path = "tests/data/namevar_master.dta"
+size = 4899
+sha256 = "100e9d59b5394a8be97d591d42270538632ed7fccf5b9af7c50b896e1a436be9"
+kind = "dataset"
+
+[[files]]
+path = "tests/data/namevar_using.dta"
+size = 4911
+sha256 = "322b392df46211e6053dcf40cb35bb4dff71ec0404784dee5887bdabaa1e355c"
+kind = "dataset"
+
+[[files]]
+path = "tests/data/simple_master.dta"
+size = 3971
+sha256 = "dba4fc99966754dcf48f133aab018d35e7170cc9579f1eedf9db9a2b97c45eb1"
+kind = "dataset"
+
+[[files]]
+path = "tests/data/simple_using.dta"
+size = 4623
+sha256 = "e0584facd6e308a58a562efa014c7ddeeae047b6bd55275fd96da7c8c548bc45"
+kind = "dataset"
+
+[[files]]
+path = "tests/data/trywithout_master.dta"
+size = 4543
+sha256 = "42329ddde45d9f1fd5c1e2a7f62c7adae0954dd7d113d105bb989e8b950a9345"
+kind = "dataset"
+
+[[files]]
+path = "tests/data/trywithout_using.dta"
+size = 4543
+sha256 = "73485fe40674375f6e7857a21fe954db893e7ba1a89dc5834917c409288f9471"
+kind = "dataset"
+
+[[files]]
+path = "tests/data/using_test.dta"
+size = 6267
+sha256 = "a746b95564a0c67e933ffe549dcb267c9e03d90185b404ff4b936f9575e07651"
+kind = "dataset"
+
+[[files]]
+path = "tests/run_tests.do"
+size = 1334
+sha256 = "c4399ef70d20cf5eb4c30f1eee73badc70a078c576f1caf29b6d518778540122"
+kind = "script"
+
+[[files]]
+path = "tests/setup_test_data.do"
+size = 5637
+sha256 = "1b0e66303d443b9ab63f656c9b95246bc7f233cc813bb8098aee3a82b21daca0"
+kind = "script"
+
+[[files]]
+path = "tests/test_checkdrop.do"
+size = 5169
+sha256 = "5e0e78683d035cc65f905c0553b8dac3e128aaf6db02ec080df45d1cffe10e2b"
+kind = "script"
+
+[[files]]
+path = "tests/test_extrname_clean.do"
+size = 5520
+sha256 = "c6e4135e8a473af1d13adf8027dee48d2c6f02c21c5b00f00ec451385f4eddeb"
+kind = "script"
+
+[[files]]
+path = "tests/test_helpers.do"
+size = 1373
+sha256 = "814c566d6f5c37e93ff1714fb558d2317bc459057232bac2916c14368a1c38bb"
+kind = "script"
+
+[[files]]
+path = "tests/test_megamerge.do"
+size = 11494
+sha256 = "a3171cdd93cc464491db8ef081f885964960bb86f066767dab844d8cfae68d29"
+kind = "script"
+
+[[files]]
+path = "tests/test_minimerge.do"
+size = 11667
+sha256 = "44d30c17b143ca36eabd3e4b5ab5df8efe24873dcba7487d4624dbd3d3c0e8c5"
+kind = "script"
+
+[[files]]
+path = "tests/test_replace_nicknames.do"
+size = 7563
+sha256 = "def8042b4a5ceaf7da0c0a9fed9c74893e0c3aec4b2cdac9b78e9bef381dc02e"
+kind = "script"
+
+[[datasets]]
+path = "tests/data/duplicate_master.dta"
+sha256 = "e26a93ab23f872e2cfc02e597e5b736365c4198a1cbf5d6ab067797ced437044"
+size = 4691
+release = "118"
+observations = 4
+
+[[datasets.variables]]
+name = "first"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "middle"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "last"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "suffix"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "state"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%8.0g"
+
+[[datasets]]
+path = "tests/data/duplicate_using.dta"
+sha256 = "aebd2608fe618ad7259a29181b9e602d172fb543e9a7dab53aa1257610a871c4"
+size = 4623
+release = "118"
+observations = 3
+
+[[datasets.variables]]
+name = "first"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "middle"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "last"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "suffix"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "state"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "score"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "tests/data/empty_test.dta"
+sha256 = "c7b62a059e73af5e49913708ceba0578b8707febdac92fc0e9e118fdb70a4182"
+size = 3755
+release = "118"
+observations = 0
+
+[[datasets.variables]]
+name = "first"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "last"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "middle"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "suffix"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%8.0g"
+
+[[datasets]]
+path = "tests/data/hyphen_master.dta"
+sha256 = "98112d58dd2ed274cc9a3a5e0a18d24fcf0f38412007c0dd1769cdf73efe77be"
+size = 4001
+release = "118"
+observations = 3
+
+[[datasets.variables]]
+name = "first"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "middle"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "last"
+type = "str30"
+format = "%30s"
+
+[[datasets.variables]]
+name = "suffix"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%8.0g"
+
+[[datasets]]
+path = "tests/data/hyphen_using.dta"
+sha256 = "b2e003337bd9df22c283a02f7fa4905bd62e215c0d0311f975d9b84210e2ae9b"
+size = 4653
+release = "118"
+observations = 3
+
+[[datasets.variables]]
+name = "first"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "middle"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "last"
+type = "str30"
+format = "%30s"
+
+[[datasets.variables]]
+name = "suffix"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "score"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "tests/data/master_test.dta"
+sha256 = "09c9bddf44f92c1114f105097c410a750ca68373b69f31f4e25f31c105bd8271"
+size = 6355
+release = "118"
+observations = 15
+
+[[datasets.variables]]
+name = "first"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "middle"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "last"
+type = "str30"
+format = "%30s"
+
+[[datasets.variables]]
+name = "suffix"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "state"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "value1"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "tests/data/namevar_master.dta"
+sha256 = "100e9d59b5394a8be97d591d42270538632ed7fccf5b9af7c50b896e1a436be9"
+size = 4899
+release = "118"
+observations = 6
+
+[[datasets.variables]]
+name = "first"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "middle"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "last"
+type = "str30"
+format = "%30s"
+
+[[datasets.variables]]
+name = "suffix"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "state"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%8.0g"
+
+[[datasets]]
+path = "tests/data/namevar_using.dta"
+sha256 = "322b392df46211e6053dcf40cb35bb4dff71ec0404784dee5887bdabaa1e355c"
+size = 4911
+release = "118"
+observations = 6
+
+[[datasets.variables]]
+name = "first"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "middle"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "last"
+type = "str30"
+format = "%30s"
+
+[[datasets.variables]]
+name = "suffix"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "state"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "score"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "tests/data/simple_master.dta"
+sha256 = "dba4fc99966754dcf48f133aab018d35e7170cc9579f1eedf9db9a2b97c45eb1"
+size = 3971
+release = "118"
+observations = 3
+
+[[datasets.variables]]
+name = "first"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "middle"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "last"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "suffix"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%8.0g"
+
+[[datasets]]
+path = "tests/data/simple_using.dta"
+sha256 = "e0584facd6e308a58a562efa014c7ddeeae047b6bd55275fd96da7c8c548bc45"
+size = 4623
+release = "118"
+observations = 3
+
+[[datasets.variables]]
+name = "first"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "middle"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "last"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "suffix"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "score"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "tests/data/trywithout_master.dta"
+sha256 = "42329ddde45d9f1fd5c1e2a7f62c7adae0954dd7d113d105bb989e8b950a9345"
+size = 4543
+release = "118"
+observations = 2
+
+[[datasets.variables]]
+name = "first"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "middle"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "last"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "suffix"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "state"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "int"
+format = "%8.0g"
+
+[[datasets]]
+path = "tests/data/trywithout_using.dta"
+sha256 = "73485fe40674375f6e7857a21fe954db893e7ba1a89dc5834917c409288f9471"
+size = 4543
+release = "118"
+observations = 2
+
+[[datasets.variables]]
+name = "first"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "middle"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "last"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "suffix"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "state"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "int"
+format = "%8.0g"
+
+[[datasets]]
+path = "tests/data/using_test.dta"
+sha256 = "a746b95564a0c67e933ffe549dcb267c9e03d90185b404ff4b936f9575e07651"
+size = 6267
+release = "118"
+observations = 14
+
+[[datasets.variables]]
+name = "first"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "middle"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "last"
+type = "str30"
+format = "%30s"
+
+[[datasets.variables]]
+name = "suffix"
+type = "str10"
+format = "%10s"
+
+[[datasets.variables]]
+name = "state"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "value2"
+type = "float"
+format = "%9.0g"
+
+[[scripts]]
+path = "make.do"
+kind = "script"
+sha256 = "cbc9264fb51e281e11cb017503f80fd61455c843048040d5a1882cdee43f0b0d"
+
+[[scripts]]
+path = "tests/run_tests.do"
+kind = "script"
+sha256 = "c4399ef70d20cf5eb4c30f1eee73badc70a078c576f1caf29b6d518778540122"
+script_refs = [
+    "tests/test_helpers.do",
+    "checkdrop.ado",
+    "replace_nicknames.ado",
+    "extrname_clean.ado",
+    "minimerge.ado",
+    "megamerge.ado",
+    "tests/test_checkdrop.do",
+    "tests/test_replace_nicknames.do",
+    "tests/test_extrname_clean.do",
+    "tests/test_minimerge.do",
+    "tests/test_megamerge.do",
+]
+
+[[scripts]]
+path = "tests/setup_test_data.do"
+kind = "script"
+sha256 = "1b0e66303d443b9ab63f656c9b95246bc7f233cc813bb8098aee3a82b21daca0"
+outputs = [
+    "tests/data/master_test.dta",
+    "tests/data/using_test.dta",
+    "tests/data/simple_master.dta",
+    "tests/data/simple_using.dta",
+    "tests/data/duplicate_master.dta",
+    "tests/data/duplicate_using.dta",
+    "tests/data/namevar_master.dta",
+    "tests/data/namevar_using.dta",
+    "tests/data/trywithout_master.dta",
+    "tests/data/trywithout_using.dta",
+]
+
+[[scripts]]
+path = "tests/test_checkdrop.do"
+kind = "script"
+sha256 = "5e0e78683d035cc65f905c0553b8dac3e128aaf6db02ec080df45d1cffe10e2b"
+script_refs = [
+    "tests/test_helpers.do",
+    "checkdrop.ado",
+]
+
+[[scripts]]
+path = "tests/test_extrname_clean.do"
+kind = "script"
+sha256 = "c6e4135e8a473af1d13adf8027dee48d2c6f02c21c5b00f00ec451385f4eddeb"
+script_refs = [
+    "tests/test_helpers.do",
+    "extrname_clean.ado",
+]
+packages = ['extrname"']
+
+[[scripts]]
+path = "tests/test_helpers.do"
+kind = "script"
+sha256 = "814c566d6f5c37e93ff1714fb558d2317bc459057232bac2916c14368a1c38bb"
+
+[[scripts]]
+path = "tests/test_megamerge.do"
+kind = "script"
+sha256 = "a3171cdd93cc464491db8ef081f885964960bb86f066767dab844d8cfae68d29"
+inputs = [
+    "tests/data/simple_master.dta",
+    "tests/data/duplicate_master.dta",
+    "tests/data/master_test.dta",
+    "tests/data/namevar_master.dta",
+    "tests/data/trywithout_master.dta",
+]
+script_refs = [
+    "tests/test_helpers.do",
+    "checkdrop.ado",
+    "replace_nicknames.ado",
+    "minimerge.ado",
+    "megamerge.ado",
+]
+
+[[scripts]]
+path = "tests/test_minimerge.do"
+kind = "script"
+sha256 = "44d30c17b143ca36eabd3e4b5ab5df8efe24873dcba7487d4624dbd3d3c0e8c5"
+inputs = [
+    "tests/data/simple_master.dta",
+    "tests/data/simple_using.dta",
+    "tests/data/duplicate_master.dta",
+    "tests/data/duplicate_using.dta",
+    "tests/data/namevar_master.dta",
+    "tests/data/namevar_using.dta",
+]
+script_refs = [
+    "tests/test_helpers.do",
+    "replace_nicknames.ado",
+    "minimerge.ado",
+]
+
+[[scripts]]
+path = "tests/test_replace_nicknames.do"
+kind = "script"
+sha256 = "def8042b4a5ceaf7da0c0a9fed9c74893e0c3aec4b2cdac9b78e9bef381dc02e"
+script_refs = [
+    "tests/test_helpers.do",
+    "replace_nicknames.ado",
+]

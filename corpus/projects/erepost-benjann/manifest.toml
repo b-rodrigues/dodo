@@ -1,0 +1,61 @@
+datasets = []
+scripts = []
+
+[project]
+id = "erepost-benjann"
+source = "github"
+repository = "https://github.com/benjann/erepost.git"
+commit = "7b348f56e73a410025e390b855f59f9b283aa45a"
+license = "MIT"
+
+[summary]
+file_count = 7
+total_bytes = 13260
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 254
+sha256 = "07b425b7276609166728a9b92589d992d43a0be21328708a7f5d4ce4700164da"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1075
+sha256 = "63108a5450068808fa1b84e9da5e8f68d2c9edec97c6b7ce524366ec8dd760e9"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1226
+sha256 = "69e0f8c71a924411ecc2d334555c020aaa87c54017560320fd3f710efd068eb6"
+kind = "file"
+
+[[files]]
+path = "erepost.ado"
+size = 4821
+sha256 = "48f3324dd9f7df7e5c2df669485ce0150db0f3f7ff1e1167ce5b937ee88da035"
+kind = "file"
+
+[[files]]
+path = "erepost.hlp"
+size = 5654
+sha256 = "5e16f1330a217d58a2578943ab7b9d6284486a4214c6de9b89b6100851ccf50e"
+kind = "file"
+
+[[files]]
+path = "erepost.pkg"
+size = 176
+sha256 = "b38941e0f3d710c71dcb7416dbb9a8ab8c59538686f17a668299bd7c19ecdf7a"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 54
+sha256 = "c06e8e667bd4bf53fe1791fed10a65514ed802fc853b1220262121b24fad0248"
+kind = "file"

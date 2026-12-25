@@ -1,0 +1,111 @@
+datasets = []
+
+[project]
+id = "davnika-stringtocode"
+source = "github"
+repository = "https://github.com/DavNika/stringtocode"
+commit = "a476ddad433e7c2ef26992d543a0c12464d8e19f"
+license = "MIT"
+
+[summary]
+file_count = 13
+total_bytes = 107768
+do_files = 3
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = "CHANGELOG.md"
+size = 7814
+sha256 = "90c513bfe7ca3f0734995f17a11ffd4e025e719eedfca634613388e8524f80e9"
+kind = "file"
+
+[[files]]
+path = "CITATION.cff"
+size = 747
+sha256 = "31c8b70d65800bb21cbe1be5444cba0a9d3ade05fbc56072090047a64f83b4d4"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 324
+sha256 = "3ac16b5baebc27b235798b89932945924dfb7bbf67cc9b58b7a7fcf5eb87e361"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1067
+sha256 = "a5c018bd320b6978fb50047747a97472930474cda3d88800f85a283a7b3c7e48"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 6142
+sha256 = "bb6b1424fc300d637f5ea0118a4ae4fd723759381af435303358b63a48d50eb3"
+kind = "file"
+
+[[files]]
+path = "VALIDATION.md"
+size = 1625
+sha256 = "399396375a2271b5f5d4b47e737a318e4171465a9acf7c4b32abe226d9cff949"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 126
+sha256 = "0c8af3a6c50da45690dee65afd8d1ae28ac64c7e74d8220f2c7478eed4d0ebb6"
+kind = "file"
+
+[[files]]
+path = "stringtocode.ado"
+size = 33258
+sha256 = "f7cf05495f8508cf1b567d7f99596f824b7daa67cd5425659a713f32d805b5da"
+kind = "file"
+
+[[files]]
+path = "stringtocode.pkg"
+size = 436
+sha256 = "ddced61c49d7c2d5cc6ada6aee641d5a863f0296a34cfb7bae67475ad8236510"
+kind = "file"
+
+[[files]]
+path = "stringtocode.sthlp"
+size = 20597
+sha256 = "aef3c89e42a30fd1f5d1d62e084bcd6ac17407e47b9ff6ba3f6b71f84c5e50b2"
+kind = "file"
+
+[[files]]
+path = "stringtocode_benchmark.do"
+size = 2185
+sha256 = "040dae536b20aa0962cd3830114864035b992be1e138d4546a7c8f4eca90a4f0"
+kind = "script"
+
+[[files]]
+path = "stringtocode_example.do"
+size = 1130
+sha256 = "01d6828622071a00db6dfb904a918b7f70bc9b6d10dc80518b506bf70168ea9d"
+kind = "script"
+
+[[files]]
+path = "stringtocode_tests.do"
+size = 32317
+sha256 = "2e2cce82ecfc4abb9e8761d772dd0a7fcc7fc370b7b1749fc625b16788e57dc6"
+kind = "script"
+
+[[scripts]]
+path = "stringtocode_benchmark.do"
+kind = "script"
+sha256 = "040dae536b20aa0962cd3830114864035b992be1e138d4546a7c8f4eca90a4f0"
+
+[[scripts]]
+path = "stringtocode_example.do"
+kind = "script"
+sha256 = "01d6828622071a00db6dfb904a918b7f70bc9b6d10dc80518b506bf70168ea9d"
+
+[[scripts]]
+path = "stringtocode_tests.do"
+kind = "script"
+sha256 = "2e2cce82ecfc4abb9e8761d772dd0a7fcc7fc370b7b1749fc625b16788e57dc6"

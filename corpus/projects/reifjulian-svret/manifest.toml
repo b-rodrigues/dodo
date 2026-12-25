@@ -1,0 +1,61 @@
+datasets = []
+scripts = []
+
+[project]
+id = "reifjulian-svret"
+source = "github"
+repository = "https://github.com/reifjulian/svret"
+commit = "9aa31588cf3f87b834aa6120d8226d0b7bcbbe56"
+license = "MIT"
+
+[summary]
+file_count = 7
+total_bytes = 9376
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 316
+sha256 = "ba7a3854320034aee0953be9701621cc1d445936fbb1f8b21dc4c365e7dd6335"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1068
+sha256 = "260e245c341599b770067857b444bd295f9471bf11b019663b54a63af4f024b2"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1163
+sha256 = "811df8fa3a1a54e45608167f5be9e5344b0a364aa3f9c85d29f610c6bc2564b7"
+kind = "file"
+
+[[files]]
+path = "src/svret.ado"
+size = 3262
+sha256 = "97efcc9d993dbbbb5f359e5fa551dcdf2f2210f89e5ff6e074a3d3a4d8516b3a"
+kind = "file"
+
+[[files]]
+path = "src/svret.sthlp"
+size = 3309
+sha256 = "f7b770c908632d1580b734ca94e72aa86438caac2af7b91dcae1a539ebcd4768"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 111
+sha256 = "78cb122c20fcc5e256bde347a99cb62b0ba7b4e3d920d5a7892c55be203f4619"
+kind = "file"
+
+[[files]]
+path = "svret.pkg"
+size = 147
+sha256 = "eb4a787ed5a0599d854140e4d4237be5af70cefdf55d97b26552a9ec5adb19e5"
+kind = "file"

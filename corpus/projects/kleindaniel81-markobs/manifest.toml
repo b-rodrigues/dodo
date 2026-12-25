@@ -1,0 +1,61 @@
+datasets = []
+scripts = []
+
+[project]
+id = "kleindaniel81-markobs"
+source = "github"
+repository = "https://github.com/kleindaniel81/markobs"
+commit = "f3758167f3d71ad3c880040d755ae8d66645c1f4"
+license = "MIT"
+
+[summary]
+file_count = 7
+total_bytes = 7654
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 326
+sha256 = "7123fe4196c28b1be28a2e4cfd0eca8c1a71b1c6554d84aabf83eac5015c4cd3"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1069
+sha256 = "bd031e2f530c808ceac04e9941249607c80d9d549169c741fbb7999152ac1af7"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 200
+sha256 = "885aeb426f129dfc112bca29990be9c4ee69ee3a5ef7266817ae262dca71a495"
+kind = "file"
+
+[[files]]
+path = "markobs.ado"
+size = 830
+sha256 = "21327866890d7ff15063a1cde88528ea8554c522030db90c99ed348ee3b4061a"
+kind = "file"
+
+[[files]]
+path = "markobs.pkg"
+size = 389
+sha256 = "8d708aad5433cd362efb3501f770d067475454921aa08f4a1905a190aaf504b9"
+kind = "file"
+
+[[files]]
+path = "markobs.sthlp"
+size = 4778
+sha256 = "c56a71e4356a85c0640f7a44ebb9591956d57557b0f52e2f2c9f1ef95cf955e0"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 62
+sha256 = "c7630024fd6bc45ad94265e705f37962a8882dfabe1dd61a435033d77e7fba02"
+kind = "file"

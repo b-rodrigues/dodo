@@ -1,0 +1,487 @@
+[project]
+id = "reifjulian-texsave"
+source = "github"
+repository = "https://github.com/reifjulian/texsave"
+commit = "fcaf90a241154ebb6cf764c611b7075abad2bbdc"
+license = "MIT"
+
+[summary]
+file_count = 73
+total_bytes = 1073687
+do_files = 1
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 86
+sha256 = "7d49753095dc07de956d8aa178f1d4979bb7dc662ff964be8c1788046e335e29"
+kind = "file"
+
+[[files]]
+path = "CLAUDE.md"
+size = 2303
+sha256 = "d460334cb631ad58691abf4d4badaf3b844ebbde6912829a434aa734ecb91114"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 322
+sha256 = "2b2f338faf3cb06cca6f6062c423c8cdd97b097a5cb7495f74d3197fc19a91aa"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1068
+sha256 = "260e245c341599b770067857b444bd295f9471bf11b019663b54a63af4f024b2"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2347
+sha256 = "063ab557e2722434b5462a6c5130cfab92e498152fa190500b1a4f1eefae300e"
+kind = "file"
+
+[[files]]
+path = "src/appendfile.ado"
+size = 625
+sha256 = "8f66b24cc14b4350868bbf3770d8d47effb6695435932934259686246bf069b4"
+kind = "file"
+
+[[files]]
+path = "src/appendfile.hlp"
+size = 553
+sha256 = "0aff477fd2b2756b11a6a6ed83434bdc7992293729fc88da1f258b7c6a9c54ea"
+kind = "file"
+
+[[files]]
+path = "src/texsave.ado"
+size = 22486
+sha256 = "67a90a91df207b042017901b95f8eb7d914cb60e3e62d73de187a4716e7fd449"
+kind = "file"
+
+[[files]]
+path = "src/texsave.sthlp"
+size = 16038
+sha256 = "e27550c35d528b82561c80376a3e842f79a80829e895a19b829400203b292cbf"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 105
+sha256 = "77c355eb66e8b6f34cd96684354a544a6b95d2c463699f5a35767fa7ef690dde"
+kind = "file"
+
+[[files]]
+path = "test/align1.pdf"
+size = 30569
+sha256 = "98df7dfd3e465aaab2dd050e9d902a6fabb65267a457d29dbd017c126ef26562"
+kind = "file"
+
+[[files]]
+path = "test/align1.tex"
+size = 1133
+sha256 = "3e9f31599a08bc1e37472fb0240030c90ceb33279d468b24681592c326e828a2"
+kind = "file"
+
+[[files]]
+path = "test/align2.pdf"
+size = 30591
+sha256 = "064b4c841503c9ea92a543fa39da7f4402331206b05edba21cbfcc077400c8b0"
+kind = "file"
+
+[[files]]
+path = "test/align2.tex"
+size = 1133
+sha256 = "d8bb478056300ab42329f008ab7ead2270ad6b67a9c0207ce39fd6e91ae44907"
+kind = "file"
+
+[[files]]
+path = "test/decimal1.pdf"
+size = 35512
+sha256 = "216dd0595efac16d2a557d48b010457270b5d4a9aa1ce3302bc1893cbb7a3a3e"
+kind = "file"
+
+[[files]]
+path = "test/decimal1.tex"
+size = 1338
+sha256 = "8294de8d96512524be2acd3d98a145438382978de171e98844673cde1acf8aa3"
+kind = "file"
+
+[[files]]
+path = "test/decimal2.pdf"
+size = 40528
+sha256 = "e26964b000bbdc2bfa4808a0e7fd25af2d830ba94b9cb30af99965338b65b255"
+kind = "file"
+
+[[files]]
+path = "test/decimal2.tex"
+size = 1295
+sha256 = "54ff48a830d1cfbbcf1f250cbd7e18dc3e9fe56e9ad454c6e86d724c723304b6"
+kind = "file"
+
+[[files]]
+path = "test/decimal3.pdf"
+size = 36000
+sha256 = "a4752ac62d3930069bb953f486d1d7e8bfe07b3d9544488985f1f522f1cb7467"
+kind = "file"
+
+[[files]]
+path = "test/decimal3.tex"
+size = 1327
+sha256 = "10601b9a0174adf1cbe46669f9e0f3ce7a1930c56294d195120191b5b69d978e"
+kind = "file"
+
+[[files]]
+path = "test/example1.pdf"
+size = 30545
+sha256 = "f7d007ccd1dfc9dd46e5f4fa6e818730b4cbe7ccbb9eafcc5873e143e62e7b91"
+kind = "file"
+
+[[files]]
+path = "test/example1.tex"
+size = 1099
+sha256 = "2fac105c4be9c5f5a7bed2d893fbaeb132deea13110b642ce40b85480a035bb3"
+kind = "file"
+
+[[files]]
+path = "test/example10.1.pdf"
+size = 32833
+sha256 = "138e098f698a141186104658be41025fb7201a87e1e1a2d3d6ad13420e5c889f"
+kind = "file"
+
+[[files]]
+path = "test/example10.1.tex"
+size = 1686
+sha256 = "868f90c7a3bfdd37920107fe700b63a06ac869cd6fa1ae081e06da73ebce2310"
+kind = "file"
+
+[[files]]
+path = "test/example10.2.pdf"
+size = 32768
+sha256 = "3d217a22168181049da18592b5a2de02de715526a4c5809755f9c671cef7dd7c"
+kind = "file"
+
+[[files]]
+path = "test/example10.2.tex"
+size = 1663
+sha256 = "06ce80cacefbd3c1224ce6cfb4ee90d376937e860d1be4a8492acf0cb07def13"
+kind = "file"
+
+[[files]]
+path = "test/example11a.pdf"
+size = 22893
+sha256 = "7fbc7f844d033ceaa8f303644dc62ed87f0493570cb8dda30dce3aba9e79499a"
+kind = "file"
+
+[[files]]
+path = "test/example11a.tex"
+size = 2252
+sha256 = "927e0ed84148ffd02543002eebeb849deb35703dc74e4022d3dce4a1dc83a52a"
+kind = "file"
+
+[[files]]
+path = "test/example11b.pdf"
+size = 22893
+sha256 = "1d39a0b00fac7980c86f7fe6017e85ab8127e2577a9066a71324a8f79d65f6d3"
+kind = "file"
+
+[[files]]
+path = "test/example11b.tex"
+size = 2252
+sha256 = "927e0ed84148ffd02543002eebeb849deb35703dc74e4022d3dce4a1dc83a52a"
+kind = "file"
+
+[[files]]
+path = "test/example12.tex"
+size = 483
+sha256 = "7c728ac8dd738fe5b699fda58c259cca41574aa993281a8605b3aab57574c037"
+kind = "file"
+
+[[files]]
+path = "test/example13.pdf"
+size = 19988
+sha256 = "4703a05a6e9059699b9f14b2763f789cab337036aed20e41aa0e599c46fb4a85"
+kind = "file"
+
+[[files]]
+path = "test/example13.tex"
+size = 1125
+sha256 = "e32704b9a4cb6a79b4b0b1629fbd0e2694391c2085a40e9c34b2b0ccffee5728"
+kind = "file"
+
+[[files]]
+path = "test/example14.pdf"
+size = 29110
+sha256 = "7c9804acdcde6dcbd37cd580e7fcdba7d2222b560a8fbedfc2845a7f61d3e3d7"
+kind = "file"
+
+[[files]]
+path = "test/example14.tex"
+size = 812
+sha256 = "b21898ab6023c6889cda404753b17f80947ec029078c659eaef50b31b0cc7229"
+kind = "file"
+
+[[files]]
+path = "test/example15.pdf"
+size = 30282
+sha256 = "d32844babecb75130e0ed2cfa84d75c51e3528a3014c331d14488a0d566c4e42"
+kind = "file"
+
+[[files]]
+path = "test/example15.tex"
+size = 1006
+sha256 = "0ebaeb0e8c5e19382c6280425863ab1a29c8174e7b148835e299cd5aebccc193"
+kind = "file"
+
+[[files]]
+path = "test/example1_1.pdf"
+size = 30585
+sha256 = "17ae1a9273d4ef64e805a5620bd4c7637afc58698fcd312548fa2918c85aea29"
+kind = "file"
+
+[[files]]
+path = "test/example1_1.tex"
+size = 1134
+sha256 = "47ca5de283557d1e9063803b1b5bf4843e0ff8d01b98a8aa2b7783f8f96882c8"
+kind = "file"
+
+[[files]]
+path = "test/example2.pdf"
+size = 26486
+sha256 = "2e4c33211025a67688f7d554c5d356b4049eb5dd34ef8c1dcafe0e966a0655c6"
+kind = "file"
+
+[[files]]
+path = "test/example2.tex"
+size = 2167
+sha256 = "b6b0ead6ace98d7153f712312e56c75bb7447a2591f2d0cdc76be9395fe07322"
+kind = "file"
+
+[[files]]
+path = "test/example3.pdf"
+size = 37969
+sha256 = "7572774a777da2d6256a877cf35e72fb899fb5db58bd859c5de4638596eaa734"
+kind = "file"
+
+[[files]]
+path = "test/example3.tex"
+size = 1120
+sha256 = "a1a55d21dc99ce43068401ab7dd73f2a9b9fe8f74a1d34b701b7fa3dc81aca76"
+kind = "file"
+
+[[files]]
+path = "test/example4.pdf"
+size = 20289
+sha256 = "a157c6e2eff01aad12c1c378b1820b787fad4b172f3fb0f2fa34a4ae38b28a9a"
+kind = "file"
+
+[[files]]
+path = "test/example4.tex"
+size = 1037
+sha256 = "d3161cf979b2618dc06397ac7cce13c21b2d532a546032cade700037fab5b14f"
+kind = "file"
+
+[[files]]
+path = "test/example5.1.pdf"
+size = 32471
+sha256 = "c6cf07694f773d9ad1dfc7d1961d6bba1a7dc17e9fd7c30e0cc10e0e956af85b"
+kind = "file"
+
+[[files]]
+path = "test/example5.1.tex"
+size = 1042
+sha256 = "304622b56e781cdead46b9e197862c6cf12e5e7d9f064c1b973d02e3a884c326"
+kind = "file"
+
+[[files]]
+path = "test/example5.2.pdf"
+size = 29648
+sha256 = "9a8348efbefafa90e2a6cea080e6f75a99d8a953d861f04d753b54c0d33fb1a2"
+kind = "file"
+
+[[files]]
+path = "test/example5.2.tex"
+size = 1106
+sha256 = "97c3fdc9d6acd272137bee71aba07c1f51146314cecc83e9cd5ea75bf7dc821c"
+kind = "file"
+
+[[files]]
+path = "test/example5.3.pdf"
+size = 29650
+sha256 = "c4b0a727449b63025df25a12b177da09413ee5d36bcad120a0febf659fe29c7e"
+kind = "file"
+
+[[files]]
+path = "test/example5.3.tex"
+size = 1106
+sha256 = "add7798e454ccd28c6e06481dd119abb76df1f1f29fa545c875b388a17cc6011"
+kind = "file"
+
+[[files]]
+path = "test/example5.pdf"
+size = 30757
+sha256 = "d1fad50ec5052da8b59edb55cfa74509ba64c478b644eca0f6f2ed7ae2f51cee"
+kind = "file"
+
+[[files]]
+path = "test/example5.tex"
+size = 1077
+sha256 = "42c73df7f537e68b64935d5174d55025addd1ad6443517b56e327a18d6293d2f"
+kind = "file"
+
+[[files]]
+path = "test/example6.pdf"
+size = 79966
+sha256 = "ad4f156d8c4dddd36d5b17f3a98cb05e3f67843c7d7f70f01f131261cc94d246"
+kind = "file"
+
+[[files]]
+path = "test/example6.tex"
+size = 1062
+sha256 = "e104c665c9dc07040750aef5641e9470e62c5a25a9f7bf7df6814b9ed6e469d0"
+kind = "file"
+
+[[files]]
+path = "test/example7.pdf"
+size = 44402
+sha256 = "86173224d4dff85926f8f55c6d0731b9ca337c4f971962565504854708f8c4f9"
+kind = "file"
+
+[[files]]
+path = "test/example7.tex"
+size = 4074
+sha256 = "3fe5bc18364e436cb96b274f203c9bcbc29ad88a68d7303638b6992b3c3e1729"
+kind = "file"
+
+[[files]]
+path = "test/example8.1.pdf"
+size = 35045
+sha256 = "b42c997d62506e024e56a06b4d108bd72c8b69cfbd0529ea3974edd242f3e28c"
+kind = "file"
+
+[[files]]
+path = "test/example8.1.tex"
+size = 3948
+sha256 = "61636203349ddead74f6f6819a72e65f440aaea3a9d02e5209724a62ea2248b9"
+kind = "file"
+
+[[files]]
+path = "test/example8.2.tex"
+size = 3238
+sha256 = "227e28feed249cb30a40a1a9b4d6eff96542e09966079b4e2fc60cdd040337a3"
+kind = "file"
+
+[[files]]
+path = "test/example8.3.pdf"
+size = 22297
+sha256 = "d7d3344129d4ad8fa68ddf346543127163922c23be9c1db0b1d09e373f128a70"
+kind = "file"
+
+[[files]]
+path = "test/example8.3.tex"
+size = 1740
+sha256 = "a71d13d15f2093a01e78d0a59b668f13f5090e6430b99c8f9cb228e141ddc9a5"
+kind = "file"
+
+[[files]]
+path = "test/example9.1.pdf"
+size = 43024
+sha256 = "9dcd55241d97129b69b2465e29984e3cab1711e3e10440d6eed27350bf433b10"
+kind = "file"
+
+[[files]]
+path = "test/example9.1.tex"
+size = 2801
+sha256 = "196b961f08e8a73482297b2604799ff5ba4468e64fc1b22c59497d990a2c18c6"
+kind = "file"
+
+[[files]]
+path = "test/example9.2.pdf"
+size = 43014
+sha256 = "c6007fde101837d943f9edb208f4ea2c4f2ca2450993ffd72308d30b37b6a996"
+kind = "file"
+
+[[files]]
+path = "test/example9.2.tex"
+size = 2795
+sha256 = "a07a0e2cee87562cf32f27d145e93e45480b4118794b1f8e67360cd41f675c09"
+kind = "file"
+
+[[files]]
+path = "test/regsave example1.pdf"
+size = 31509
+sha256 = "7288e2bcfd5b79e92e9b58cd37f32a43341b3062275f99a4f476caa81387e29d"
+kind = "file"
+
+[[files]]
+path = "test/regsave example1.tex"
+size = 1032
+sha256 = "74b8ef7c48784decbf80be085bd83129cf2a66e04027bb149bd8a587b9600800"
+kind = "file"
+
+[[files]]
+path = "test/regsave example2.pdf"
+size = 31543
+sha256 = "52ec5ec15084c829ec1a9121d7b9a785e551e18fc45a7dc12198bfa583905203"
+kind = "file"
+
+[[files]]
+path = "test/regsave example2.tex"
+size = 1095
+sha256 = "fe09fab806f33df58c1434619a301c8e35d00141bda7f8ec7c2d18b1ab4f94d8"
+kind = "file"
+
+[[files]]
+path = "test/results.compare.dta"
+size = 4983
+sha256 = "bc1a9826be6e692cc0df14d470a58246ec26f632f61ee5383fdb48455918d740"
+kind = "dataset"
+
+[[files]]
+path = "test/texsave_tests.do"
+size = 9237
+sha256 = "c3f41e18b95996ce13cc15060193657c53ebd642d27abe00a34e334bf14a494b"
+kind = "script"
+
+[[files]]
+path = "texsave.pkg"
+size = 189
+sha256 = "ad92d4872f93853b13ef1ff7f70ff145f1ba5dd853c99a9b30a136944cb08bbe"
+kind = "file"
+
+[[datasets]]
+path = "test/results.compare.dta"
+sha256 = "bc1a9826be6e692cc0df14d470a58246ec26f632f61ee5383fdb48455918d740"
+size = 4983
+release = "118"
+observations = 12
+
+[[datasets.variables]]
+name = "var"
+type = "str15"
+format = "%15s"
+
+[[datasets.variables]]
+name = "reg1"
+type = "str9"
+format = "%9s"
+
+[[datasets.variables]]
+name = "reg2"
+type = "str9"
+format = "%9s"
+
+[[datasets.variables]]
+name = "reg3"
+type = "str8"
+format = "%9s"
+
+[[scripts]]
+path = "test/texsave_tests.do"
+kind = "script"
+sha256 = "c3f41e18b95996ce13cc15060193657c53ebd642d27abe00a34e334bf14a494b"
+inputs = ["results"]

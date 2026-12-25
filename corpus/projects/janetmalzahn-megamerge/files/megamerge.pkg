@@ -1,0 +1,15 @@
+v 1.52
+d 'MEGAMERGE': megamerge
+d
+d 15 1:1 merges sequentially to exhaustively link data with sequential merges for matching data with names
+d
+d Distribution-Date:   20260526
+d License: MIT
+d 
+F checkdrop.ado
+F extrname_clean.ado
+F extrname_clean.sthlp
+F megamerge.ado
+F megamerge.sthlp 
+F minimerge.ado
+F replace_nicknames.ado

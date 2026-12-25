@@ -1,0 +1,8 @@
+v 3
+d erepost: module to repost the estimation results
+d 
+d Author: Ben Jann, University of Bern, ben.jann@unibe.ch
+d
+d Distribution-Date: 20250626
+f erepost.ado
+f erepost.hlp
