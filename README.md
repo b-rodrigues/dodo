@@ -210,6 +210,15 @@ twoway (scatter mpg weight) (line yhat weight), title("MPG vs Weight")
 graph export "mpg_weight.svg", replace
 ```
 
+## Companion R package: `rhea`
+
+[**rhea**](https://github.com/b-rodrigues/rhea) is the companion R package for
+running Dodo from R, executing `.do` scripts and inline snippets, and comparing
+generated `.dta` outputs against ground truth. Both Dodo's R oracle suite
+(`tests/r/testthat.R`) and its Stata 19 Base Reference Manual suite
+(`tests/r/manual-base/runner.R`, currently **109/109 passing**) are built on
+`rhea`.
+
 ## Corpus-first approach
 
 A central part of the project is building a large, diverse corpus of real-world
@@ -341,6 +350,7 @@ Build, test, and run:
 cargo build --workspace
 cargo test --workspace
 Rscript tests/r/testthat.R
+Rscript tests/r/manual-base/runner.R
 cargo run -p dodo -- --help
 cargo run -p dodo -- run path/to/script.do --workdir path/to/project --ignore-cd --quiet
 cargo run -p stata-corpus -- --help
