@@ -1,0 +1,77 @@
+datasets = []
+
+[project]
+id = "ericabooth-roisim-stata-public"
+source = "github"
+repository = "https://github.com/ericabooth/roisim-stata-public"
+commit = "f0dcc7871a17568289efc99090638d2603d209d8"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 41874
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 38
+sha256 = "cbdc3899b4318c5c36fe96f169f7951827ab14c29fc0aa5d7299f51a2bbac9cd"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 344
+sha256 = "39e6f1cb0390505d26aa10f8e4109a31a55d5db3f3ba26f1b1cd28cbc306979a"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "b2cb8f7d188c13dd2f774bd63255e4ed8050dd1f8edb00f67bbe669949e05934"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 4735
+sha256 = "20b26afa1fb6c9c59515ff37477cd6618d31f9477357a5f120050a7f9192d303"
+kind = "file"
+
+[[files]]
+path = "roisim.ado"
+size = 14502
+sha256 = "072b52768a5f99db8bd42fdc8c61338e69a0e1dd2f43947719937c55b021c8f2"
+kind = "file"
+
+[[files]]
+path = "roisim.pkg"
+size = 721
+sha256 = "e0a0fbe48e78c316b948848c23f7f0a79fce44c230412aa82e440ab4d1f4ddcb"
+kind = "file"
+
+[[files]]
+path = "roisim.sthlp"
+size = 11812
+sha256 = "5ab186c095d7e6cdaef064e10282279375392a680780c06674d1d476c9738477"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 87
+sha256 = "ab3744bf9d3e022b956761ade76a9efa397c35ceb8e6f1df4ac6b1ad4608f061"
+kind = "file"
+
+[[files]]
+path = "test_roisim.do"
+size = 8565
+sha256 = "3ec1c417e9decdfc70c8a255cae6159456c7552b608d4515f802d2c14c9819b4"
+kind = "script"
+
+[[scripts]]
+path = "test_roisim.do"
+kind = "script"
+sha256 = "3ec1c417e9decdfc70c8a255cae6159456c7552b608d4515f802d2c14c9819b4"

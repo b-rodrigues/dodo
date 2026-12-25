@@ -1,0 +1,95 @@
+datasets = []
+
+[project]
+id = "avila-mat2tex"
+source = "github"
+repository = "https://github.com/avila/mat2tex"
+commit = "6ccd4877f74d5bb15474d77de38bd9a93d0bfe82"
+license = "MIT"
+
+[summary]
+file_count = 12
+total_bytes = 80926
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 25
+sha256 = "2bd8596df88b7c6135e35bfd6698f978cccff04c9a479897b7947f6c0fb6c53c"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 310
+sha256 = "cbb9da2bad906f69899aad436ff36fde8949235ebc82d00d5cb35218619bd8ab"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1073
+sha256 = "19a2e2103301d210138d63d947eb602534b2d22cee528517bcdb35bf578af955"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 11914
+sha256 = "623a9998bf9a412376db304f683ea4c2a20c65241c1bc1df2dcb0f53420a43c9"
+kind = "file"
+
+[[files]]
+path = "assets/mat2tex_examples.do"
+size = 1195
+sha256 = "028b200a2d691be6ef10aad00b5dee2cd9acd0526fd8bddda0875fbe053e9326"
+kind = "script"
+
+[[files]]
+path = "assets/tab_simple.png"
+size = 23986
+sha256 = "895081c72dd90232b4c20f3642b165d068b70ec6710e73ef7718fc48fba57cdb"
+kind = "file"
+
+[[files]]
+path = "assets/tab_two_groups.png"
+size = 28615
+sha256 = "0e86c4c62b988b5dcf1a5f2a8c97ad5ed47ca6233f1c860b94aa8a69a87b986b"
+kind = "file"
+
+[[files]]
+path = "assets/table_example.tex"
+size = 585
+sha256 = "07f0a2a29ef8758075bfa5b8a7cc166868ef445c74fa0e10b60396b6dfdddd59"
+kind = "file"
+
+[[files]]
+path = "mat2tex.pkg"
+size = 216
+sha256 = "b57ead297596755e5c90379f76297452467ee2f43c12ac58331e777a7d3fdbd9"
+kind = "file"
+
+[[files]]
+path = "stata/mat2tex.ado"
+size = 7564
+sha256 = "773aafb187ef6ec9a4ad8f0668b916aedcaee67b2f8463a38f1992ef933e7096"
+kind = "file"
+
+[[files]]
+path = "stata/mat2tex.sthlp"
+size = 5039
+sha256 = "4747f1ddad9dbe8676c3b69a1492a2a82f9c9642fc3fe517428e35c9ce655afc"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 404
+sha256 = "4ece4180f2568209d6a147b5fbcec9735766c10c8f2ac4beb0c51c9d3d334c64"
+kind = "file"
+
+[[scripts]]
+path = "assets/mat2tex_examples.do"
+kind = "script"
+sha256 = "028b200a2d691be6ef10aad00b5dee2cd9acd0526fd8bddda0875fbe053e9326"

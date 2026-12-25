@@ -1,0 +1,71 @@
+datasets = []
+
+[project]
+id = "se-lang-wgtdistrim"
+source = "github"
+repository = "https://github.com/se-lang/wgtdistrim"
+commit = "53e26634caba2a26c55c4358f91151d9f2d2b1fb"
+license = "GPL-3.0"
+
+[summary]
+file_count = 8
+total_bytes = 53151
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 324
+sha256 = "dd0cd482fe9d7ed36390dac6cdaf123e65f429f95820821b4477ebdde27e10ba"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 276
+sha256 = "3540b9a3ad3b704c33e3e356a2f1fbe12d4695da334f4dd8b923d30ae53d37ce"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 63
+sha256 = "d874d7d0483da6ebc4d6631e47cfe00f3d3ba9f0e67dbad7e711c2ffdb0d6c7e"
+kind = "file"
+
+[[files]]
+path = "test_wgtdistrim.do"
+size = 2326
+sha256 = "33371a8cd0f1ab215777375ef6283c29cfd89204125b41835ab924164ad9a814"
+kind = "script"
+
+[[files]]
+path = "wgtdistrim.ado"
+size = 8174
+sha256 = "6b0a982a347c3b157e8740a608ddf8e18b17c5c805489e83e40c7164f3f4e708"
+kind = "file"
+
+[[files]]
+path = "wgtdistrim.pkg"
+size = 410
+sha256 = "a4c3a30daf72cb698b7d2e12b1f557d0db822c8dfb7d924433c8d3144958c85c"
+kind = "file"
+
+[[files]]
+path = "wgtdistrim.sthlp"
+size = 6429
+sha256 = "3aa7d73d13d655a1430255aae175c51fff61ff3e42584d4c82367ceba977ff32"
+kind = "file"
+
+[[scripts]]
+path = "test_wgtdistrim.do"
+kind = "script"
+sha256 = "33371a8cd0f1ab215777375ef6283c29cfd89204125b41835ab924164ad9a814"

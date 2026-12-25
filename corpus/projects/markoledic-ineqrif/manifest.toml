@@ -1,0 +1,83 @@
+datasets = []
+
+[project]
+id = "markoledic-ineqrif"
+source = "github"
+repository = "https://github.com/MarkoLedic/ineqrif"
+commit = "9eb8ae4336c497b0179be622f8898fa3cfa6c55c"
+license = "MIT"
+
+[summary]
+file_count = 10
+total_bytes = 28696
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 104
+sha256 = "ee93a92c7fa45849a322a7969de193beb621c5c885b679aa2e9a2e838ec2ea63"
+kind = "file"
+
+[[files]]
+path = "CITATION.cff"
+size = 410
+sha256 = "bc6a452e13682b2776e66bc4dec717c5daa2941f1e44a7ee4be2d83eca0cd16f"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 320
+sha256 = "1be5662fc0be106dee2e291c38ff54ef87b5408e80ca62848392c67b8c47edf6"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1100
+sha256 = "d54fe69d948d06d3e1af63b3e86d70291a97c03824d71f206843038426b2f6e2"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2647
+sha256 = "ed0ae983467979c44bb1df7fb49536b10e7cffab86018b0c4f51ea57259a449e"
+kind = "file"
+
+[[files]]
+path = "ineqrif.ado"
+size = 10328
+sha256 = "993989415bb7106439df097b4a66f1a98c71192a7cfb9ff733cc8b6aade90cec"
+kind = "file"
+
+[[files]]
+path = "ineqrif.pkg"
+size = 442
+sha256 = "e8a08ff45d4e511b0278702dd82bbcd51148735e50d447d4caf5ce529daedd32"
+kind = "file"
+
+[[files]]
+path = "ineqrif.sthlp"
+size = 12372
+sha256 = "39173e0b799d3ceca4fd8504ec9583ded7fe5a6b3388a6af2a0f50a7b7d30579"
+kind = "file"
+
+[[files]]
+path = "ineqrif_examples.do"
+size = 941
+sha256 = "37ecdd4b4c4d8ad5d0cc256eab2efc0316733d269b02c70278410bc67eb8f0d9"
+kind = "script"
+
+[[files]]
+path = "stata.toc"
+size = 32
+sha256 = "836d767339ef2584c4d9391486742445362f3371c178ccc84f62d2a08762d5ef"
+kind = "file"
+
+[[scripts]]
+path = "ineqrif_examples.do"
+kind = "script"
+sha256 = "37ecdd4b4c4d8ad5d0cc256eab2efc0316733d269b02c70278410bc67eb8f0d9"

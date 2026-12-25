@@ -1,0 +1,92 @@
+datasets = []
+
+[project]
+id = "ericabooth-datadictionary-stata-public"
+source = "github"
+repository = "https://github.com/ericabooth/datadictionary-stata-public"
+commit = "c9a9decbcf045b498ba885c7b5c514cba4f7f48b"
+license = "MIT"
+
+[summary]
+file_count = 10
+total_bytes = 128877
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 45
+sha256 = "fe89baaefb238fa6fb7ec4101eb29248dd1cd778cfdf5522c6118989e9697a22"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 360
+sha256 = "e605229aaad9081ef8a001e78da7fb123f7f734d14641845f3c8c6fc336fd90e"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1089
+sha256 = "4d4fe060e5ea4e6043483da8fd660adbd01d496ef57b0367a10e8438bfe88882"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 12248
+sha256 = "a8714a8b71920f83b36cf3ea402b624255e3adf7b7b7ac89d816c365425ebb21"
+kind = "file"
+
+[[files]]
+path = "_dd_open.ado"
+size = 1433
+sha256 = "41ae24c893d2ab0310d744b463e728c5c9765188e87fa97d16c5fbee7f64a138"
+kind = "file"
+
+[[files]]
+path = "datadictionary.ado"
+size = 53748
+sha256 = "2e708ca2bd13b6535cce49053a2b0ecf9fb9da6379fcf65e80f645462659e820"
+kind = "file"
+
+[[files]]
+path = "datadictionary.pkg"
+size = 1357
+sha256 = "09b773d80f3b8fdd6f56f33663d02b05225579221bf344bc1f6d179b620396e5"
+kind = "file"
+
+[[files]]
+path = "datadictionary.sthlp"
+size = 25203
+sha256 = "6047626748b104bb5d672c564b7b2e5017151e7d1607218737e2e233423f56da"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 104
+sha256 = "1a6fce2c43320dd18aebebfbbdcbd2ea589ec0360d200d3904cbbbdf87863954"
+kind = "file"
+
+[[files]]
+path = "test_datadictionary.do"
+size = 33290
+sha256 = "a2a824d6258d7e534cb4678773b121711d4903ce736e1f1f79cfc7dba7311939"
+kind = "script"
+
+[[scripts]]
+path = "test_datadictionary.do"
+kind = "script"
+sha256 = "a2a824d6258d7e534cb4678773b121711d4903ce736e1f1f79cfc7dba7311939"
+inputs = [
+    "staff_survey_w1.dta",
+    "w1.csv",
+]
+outputs = [
+    "w1.csv",
+    "w1.txt",
+]
+script_refs = ["w1_relabel.do"]

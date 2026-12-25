@@ -1,0 +1,23 @@
+v 3
+d wgtdistrim: Stata module to trim extreme sampling weights
+d
+d
+d {cmd:wgtdistrim} 
+d
+d KW: weight
+d KW: survey weights
+d KW: weight trimming
+d
+d Requires: Stata version 16.1
+d
+d Distribution-Date: 20250805
+d
+d Author: Sebastian Lang
+d Support: email contact@sebastianlang.eu
+d
+d Author: Daniel Klein
+d Support: email klein.daniel.81@gmail.com
+d
+f wgtdistrim.ado
+f wgtdistrim.sthlp
+

@@ -1,0 +1,100 @@
+datasets = []
+
+[project]
+id = "cic-kkranker"
+source = "github"
+repository = "https://github.com/kkranker/cic.git"
+commit = "9040e5f111b155c813b44526ece4ad0311e59faa"
+license = "MIT"
+
+[summary]
+file_count = 12
+total_bytes = 111138
+do_files = 2
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 2
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 292
+sha256 = "a57b7f5c70230a03096c59d765edc28e90841cb659e7bd4bd0ef83a59cbd963a"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1072
+sha256 = "1a91a927aafb6b601fad02cf7e12e98d31c43dda8aa8743f9b6165b3e4050d5d"
+kind = "file"
+
+[[files]]
+path = "NOTES.txt"
+size = 742
+sha256 = "645525d5e07c11c88422d20018fad7173ba1b659bded0c72efa7e4656486aaee"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 5754
+sha256 = "1a3fe0aa1272d78b8a8db45a051dae4e8f761cd47feb5f5d1ff30a068a4322a1"
+kind = "file"
+
+[[files]]
+path = "_build.do"
+size = 325
+sha256 = "df77f97f24b7b35b161d97a3ad5f8a281c44c7ab5d70f07ae24000093a2a7668"
+kind = "script"
+
+[[files]]
+path = "cic.ado"
+size = 62066
+sha256 = "37680b123b15bae9dba6a65b46e2a50c69cf8e7f1dc2f0789dd987b116fac2bb"
+kind = "file"
+
+[[files]]
+path = "cic.pkg"
+size = 1176
+sha256 = "11909e057bf83530d5e9d26c48dc02aceb1a82d1b53528b49a75233f8965208e"
+kind = "file"
+
+[[files]]
+path = "cic.sthlp"
+size = 13457
+sha256 = "bb526258a75df971767250b0e9b128a99a08cb426228a9b26437727f980e7093"
+kind = "file"
+
+[[files]]
+path = "cic.txt"
+size = 13868
+sha256 = "23b28b276192298191fbf1b22b7e1f6f090f1abfa1483a60fa78139243cc9009"
+kind = "file"
+
+[[files]]
+path = "cic_examples.do"
+size = 629
+sha256 = "09e4d7a5e1c89b863dc8983ac64c213a26218db1742b19d08df5e311871b8dcc"
+kind = "script"
+
+[[files]]
+path = "cic_examples.log"
+size = 11587
+sha256 = "5f087e970f2527569937716b1bd6d37e3bd46d6d6a5f82b8d22c8ba40c079946"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 170
+sha256 = "a70ffd35c946cc7aedd389faed65356491b67490b4685fb876948d77fd66da79"
+kind = "file"
+
+[[scripts]]
+path = "_build.do"
+kind = "script"
+sha256 = "df77f97f24b7b35b161d97a3ad5f8a281c44c7ab5d70f07ae24000093a2a7668"
+
+[[scripts]]
+path = "cic_examples.do"
+kind = "script"
+sha256 = "09e4d7a5e1c89b863dc8983ac64c213a26218db1742b19d08df5e311871b8dcc"

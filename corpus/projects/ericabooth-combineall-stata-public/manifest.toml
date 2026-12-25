@@ -1,0 +1,77 @@
+datasets = []
+
+[project]
+id = "ericabooth-combineall-stata-public"
+source = "github"
+repository = "https://github.com/ericabooth/combineall-stata-public"
+commit = "c5dd2441f5f84db888b4ea593ff08f18d0c3ab69"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 95202
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 38
+sha256 = "cbdc3899b4318c5c36fe96f169f7951827ab14c29fc0aa5d7299f51a2bbac9cd"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 352
+sha256 = "6a4746ffaa37438bc5d5acbac47bddda814fc1bb1b75b6332f5bc7094890e6e6"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "b2cb8f7d188c13dd2f774bd63255e4ed8050dd1f8edb00f67bbe669949e05934"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 12554
+sha256 = "47a66b32fb2d08eca509678c5a6d8b1be339b6e7e6b05f05cd1436d0e0cef2d3"
+kind = "file"
+
+[[files]]
+path = "combineall.ado"
+size = 26005
+sha256 = "d40b9f755d61af804b66d1b29c82caf6f5fb2ed4538675ba198fad468a69ceb3"
+kind = "file"
+
+[[files]]
+path = "combineall.pkg"
+size = 1323
+sha256 = "8256f6e9f34de0508e2f03fc4be18370a6e0706e97ee278f5af2be9269d2d283"
+kind = "file"
+
+[[files]]
+path = "combineall.sthlp"
+size = 26153
+sha256 = "25acd0a3335933e02e888586cf9af7fa897038f8349a06722f1dad135635bce3"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 110
+sha256 = "e4b17fdfa171ded80533df69843957d35057c7f8805ab16286a2dd8d1009be4c"
+kind = "file"
+
+[[files]]
+path = "test_combineall.do"
+size = 27597
+sha256 = "558f7653308f4070a252fe492a052ef2cce5e9691666472cafbb409b5cb022e5"
+kind = "script"
+
+[[scripts]]
+path = "test_combineall.do"
+kind = "script"
+sha256 = "558f7653308f4070a252fe492a052ef2cce5e9691666472cafbb409b5cb022e5"

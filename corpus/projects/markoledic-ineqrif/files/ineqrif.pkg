@@ -1,0 +1,9 @@
+v 3
+d ineqrif: RIF-based inequality statistics (Hoover, Gini, GE, Theil, Atkinson, MLD, CV, lvar, vlog, sdlog, top, bottom, mid, Palma, qratio, sratio, Lorenz, share, S-Gini) with custom S-Gini linearization
+d Authors: Marko Ledić, Ivica Rubil, and Ivica Urban
+d Version: 1.0.10
+d Distribution-Date: 20261015
+d Requires: Stata 15.1 or newer; non-S-Gini measures require dstat and moremata
+f ineqrif.ado
+f ineqrif.sthlp
+f ineqrif_examples.do

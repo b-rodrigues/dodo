@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata below."
+type: software
+title: "ineqrif: Recentered influence-function inequality statistics for Stata"
+version: 1.0.10
+date-released: 2026-10-15
+authors:
+  - family-names: "Ledić"
+    given-names: "Marko"
+  - family-names: "Rubil"
+    given-names: "Ivica"
+  - family-names: "Urban"
+    given-names: "Ivica"
+license: MIT

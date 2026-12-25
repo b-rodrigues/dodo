@@ -1,0 +1,77 @@
+datasets = []
+
+[project]
+id = "ericabooth-suppress-stata-public"
+source = "github"
+repository = "https://github.com/ericabooth/suppress-stata-public"
+commit = "f5a6cf2f72a03593301c67ebd3f291317a5cbe2b"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 39628
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 38
+sha256 = "cbdc3899b4318c5c36fe96f169f7951827ab14c29fc0aa5d7299f51a2bbac9cd"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 348
+sha256 = "76b5a0f162e0b0561d7029d41631c667d0e7d1e5e30e8f929f18a3b1303846af"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "b2cb8f7d188c13dd2f774bd63255e4ed8050dd1f8edb00f67bbe669949e05934"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 5201
+sha256 = "821163f66dd494d645210f95c726f5444230b30c726933697ddd567ffd222899"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 76
+sha256 = "d067ac14656524373072a2b5c33635b2d0c4cb846593fd3565647176cdbb2915"
+kind = "file"
+
+[[files]]
+path = "suppress.ado"
+size = 10605
+sha256 = "ef71a4379628f0ffd810660b8b87cefb0e9e775b05a1989a697871798180898d"
+kind = "file"
+
+[[files]]
+path = "suppress.pkg"
+size = 752
+sha256 = "36acf60510014bb2be888b23caea4afbf8139f5cb2158cb542c02427e408e5dd"
+kind = "file"
+
+[[files]]
+path = "suppress.sthlp"
+size = 10028
+sha256 = "2ce5b4a8b6a2a2255527976eb52f5f3e1c45d7b14217bcc280df1084b7bf1139"
+kind = "file"
+
+[[files]]
+path = "test_suppress.do"
+size = 11510
+sha256 = "8c3f9731d1fdfaae843165376aad8b20262b8d94922894274247ab86f3ca9cb6"
+kind = "script"
+
+[[scripts]]
+path = "test_suppress.do"
+kind = "script"
+sha256 = "8c3f9731d1fdfaae843165376aad8b20262b8d94922894274247ab86f3ca9cb6"

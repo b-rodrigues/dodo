@@ -1,0 +1,83 @@
+datasets = []
+
+[project]
+id = "ericabooth-convertanything-stata-public"
+source = "github"
+repository = "https://github.com/ericabooth/convertanything-stata-public"
+commit = "c2b7899246aba6404c6f43271b7ca9904d5997e6"
+license = "MIT"
+
+[summary]
+file_count = 10
+total_bytes = 147769
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 574
+sha256 = "1431e3873829b82233a8aee94a55f47a0443afd6a6b6b098bb4ee45ab2dbe91b"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 362
+sha256 = "25d3629c6cdcfabfbfce860642bfd2f12a9640e0a0e67534240383e34f04d020"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "b2cb8f7d188c13dd2f774bd63255e4ed8050dd1f8edb00f67bbe669949e05934"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 14193
+sha256 = "ea14a4e90574b4f6f3073b033611a782e5a23a96cfe8bc37014362e7366ef129"
+kind = "file"
+
+[[files]]
+path = "convertanything.ado"
+size = 61118
+sha256 = "d4e5c4777d6c18e4557b29ada14349b11c6fec0034054fdcdfc146d7c80d2d27"
+kind = "file"
+
+[[files]]
+path = "convertanything.pkg"
+size = 593
+sha256 = "a0016b461ae855000c4db44f666b4a8c6927a0b93b55ee5d3f21a9aea522ce15"
+kind = "file"
+
+[[files]]
+path = "convertanything.sthlp"
+size = 35490
+sha256 = "7697f534d611c7c6e1845bacdf9b8c26e8b89c25ab8e3df669971d4624e29864"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 90
+sha256 = "828dcab515a76c2ed35eabcac7a0b693521022441fcedcf2875fdcc328db4e80"
+kind = "file"
+
+[[files]]
+path = "test_convertanything.do"
+size = 34213
+sha256 = "b657f30f189cfdbc847d023a94823f68f567891111bd7d9715fa342a62e79991"
+kind = "script"
+
+[[scripts]]
+path = "test_convertanything.do"
+kind = "script"
+sha256 = "b657f30f189cfdbc847d023a94823f68f567891111bd7d9715fa342a62e79991"
