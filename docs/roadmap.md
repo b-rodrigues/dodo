@@ -2383,7 +2383,7 @@ with unit test `wave8_stata_and_mata_parity_features` in
 - `ste-example-povertyaction` (MIT): Innovations for Poverty Action Stata
   Template Engine (`randomdo.do` + 3 `.ado` builders) verified end-to-end.
 
-## Waves 9–18 unlocked & verified open-licensed corpus packages (173 tracked corpus projects, 85 R oracle test suites, 101 Rust unit tests)
+## Waves 9–19 unlocked & verified open-licensed corpus packages (178 tracked corpus projects, 86 R oracle test suites, 102 Rust unit tests)
 
 - **Wave 9 (`tests/r/testthat/test-stata-enriched-wave9.R`, 8 MIT packages, 59 assertions):**
   `robstat-benjann`, `reldist-benjann`, `dstat-benjann`, `mindex-benjann`,
@@ -2455,3 +2455,19 @@ with unit test `wave8_stata_and_mata_parity_features` in
   slot aliasing across variables & dereferenced pointers, Stata matrix & scalar
   extended missings (`.a`–`.z`) round-trips, and staged `return()`/`ereturn()`/`sreturn()`
   in expressions and macro expansion.
+- **Wave 19 (`tests/r/testthat/test-stata-enriched-wave19.R`, 5 open-licensed packages & workflows, 55 assertions):**
+  `juksentang-preleveldose` (passes `reference_assertions.do`, all 533 lines of
+  Python/NumPy `template_assertions.do` at `1e-9` precision, `boundaries.do`,
+  `collections.do`, `consistency.do`, and `diagnostics.do`),
+  `mrrobust-remlapmot` (`mrivests`, `mregger, ivw`, `mregger`, and unweighted/weighted/penalized
+  `mrmedian` matching bundled StataNow/MP 19.5 `cscripts/*.log` to 7 digits),
+  `bbieri-stataprojecttemplate` (`xtreg, re vce(robust)` matching bundled Stata
+  `log_analyze.log` to all 7–8 published digits across coefficients, cluster SEs,
+  `sigma_u`, `sigma_e`, `rho`, and R²),
+  `reifjulian-my-project` (4-stage pipeline matching bundled Stata `my_regressions.tex`
+  and `my_summary_stats.tex` verbatim), and
+  `renacorza-stata` (UTF-8 Spanish workflow matching bundled Stata `tarea_a5.log`).
+  Unlocked via Halley-refined double-precision `invnormal()`, overflow-to-missing
+  arithmetic, `_N == 0` on empty memory, `.dta` saving for `strL` variables (<= 2045 B),
+  Mata vector-broadcasting `rnormal()`, `[D] move` directional placement, `%w.dg`/`%w.dgc`
+  significant-digit formatting, and `xtreg, re vce(robust)` finite-sample scaling.
