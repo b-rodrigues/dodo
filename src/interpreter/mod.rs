@@ -493,9 +493,9 @@ impl Interpreter {
                     sclass,
                     body,
                 } => {
-                    let key = name.to_ascii_lowercase();
-                    if key != *name {
-                        self.mixed_case_programs.insert(name.clone());
+                    let key = name.clone();
+                    if key.to_ascii_lowercase() != key {
+                        self.mixed_case_programs.insert(key.clone());
                     }
                     if self.programs.contains_key(&key) && self.loading_ado.is_none() {
                         return Err(format!("program '{name}' already defined"));
@@ -563,7 +563,9 @@ impl Interpreter {
                         match tok.to_ascii_lowercase().as_str() {
                             "cap" | "capt" | "captu" | "captur" | "capture" => capture = true,
                             "qui" | "quie" | "quiet" | "quietl" | "quietly" => quiet = Some(true),
-                            "noi" | "nois" | "noisi" | "noisil" | "noisily" => quiet = Some(false),
+                            "n" | "no" | "noi" | "nois" | "noisi" | "noisil" | "noisily" => {
+                                quiet = Some(false)
+                            }
                             _ => {}
                         }
                     }
@@ -730,6 +732,9 @@ impl Interpreter {
             }
             let _ = lower;
             if let Some(after) = strip_prefix_word(&rest, "quietly")
+                .or_else(|| strip_prefix_word(&rest, "quietl"))
+                .or_else(|| strip_prefix_word(&rest, "quiet"))
+                .or_else(|| strip_prefix_word(&rest, "quie"))
                 .or_else(|| strip_prefix_word(&rest, "qui"))
             {
                 quiet = true;
@@ -737,7 +742,12 @@ impl Interpreter {
                 continue;
             }
             if let Some(after) = strip_prefix_word(&rest, "noisily")
+                .or_else(|| strip_prefix_word(&rest, "noisil"))
+                .or_else(|| strip_prefix_word(&rest, "noisi"))
+                .or_else(|| strip_prefix_word(&rest, "nois"))
                 .or_else(|| strip_prefix_word(&rest, "noi"))
+                .or_else(|| strip_prefix_word(&rest, "no"))
+                .or_else(|| strip_prefix_word(&rest, "n"))
             {
                 quiet = false;
                 rest = after.to_string();
@@ -869,7 +879,7 @@ impl Interpreter {
         let command = command.to_ascii_lowercase();
         let rest = rest.trim_start();
         if self.mixed_case_programs.contains(&raw_command) {
-            if let Some(prog) = self.lookup_user_program(&command) {
+            if let Some(prog) = self.lookup_user_program(&raw_command) {
                 return self.call_user_program(&prog, rest, quiet);
             }
         }
@@ -915,7 +925,7 @@ impl Interpreter {
             return Ok(Flow::Normal);
         }
 
-        let outcome = self.dispatch_command(&command, rest, quiet);
+        let outcome = self.dispatch_command(&command, &raw_command, rest, quiet);
         if outcome.is_ok() {
             match command.as_str() {
                 "clear" | "use" | "u" | "us" | "sysuse" | "webuse" | "save" | "sa" | "sav"
@@ -941,7 +951,13 @@ impl Interpreter {
     }
 
     #[inline(never)]
-    fn dispatch_command(&mut self, command: &str, rest: &str, quiet: bool) -> Result<Flow, String> {
+    fn dispatch_command(
+        &mut self,
+        command: &str,
+        raw_command: &str,
+        rest: &str,
+        quiet: bool,
+    ) -> Result<Flow, String> {
         match command {
             "by" => {
                 self.exec_by(rest, false, quiet)?;
@@ -1029,7 +1045,7 @@ impl Interpreter {
                     self.exec_command_line(rest, true)
                 }
             }
-            "noi" | "nois" | "noisi" | "noisil" | "noisily" => {
+            "n" | "no" | "noi" | "nois" | "noisi" | "noisil" | "noisily" => {
                 if rest.trim().is_empty() {
                     Ok(Flow::Normal)
                 } else {
@@ -1732,6 +1748,22 @@ impl Interpreter {
                 self.exec_get_diopts(rest)?;
                 Ok(Flow::Normal)
             }
+            "_get_eformopts" => {
+                self.exec_get_eformopts(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_vce_parserun" => {
+                self.exec_vce_parserun(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "_nobs" => {
+                self.exec_nobs(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_fv_check_depvar" => {
+                self.exec_fv_check_depvar(rest)?;
+                Ok(Flow::Normal)
+            }
             "_rmcoll" | "_rmcollright" => {
                 self.exec_rmcoll(rest)?;
                 Ok(Flow::Normal)
@@ -2162,6 +2194,10 @@ impl Interpreter {
             }
             "mean" => {
                 self.exec_mean(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "total" => {
+                self.exec_total(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "loneway" => {
@@ -2691,21 +2727,31 @@ impl Interpreter {
                 }
             }
             _ => {
-                let (eff_cmd, eff_rest_owned);
+                let (raw_eff_cmd, eff_cmd, eff_rest_owned);
                 let eff_rest = if let Some(stripped) = command.strip_suffix(':') {
+                    raw_eff_cmd = raw_command.strip_suffix(':').unwrap_or(stripped).to_string();
                     eff_cmd = stripped.to_string();
                     eff_rest_owned = format!(": {rest}");
                     eff_rest_owned.as_str()
                 } else {
+                    raw_eff_cmd = raw_command.to_string();
                     eff_cmd = command.to_string();
                     rest
                 };
-                if let Some(prog) = self.lookup_user_program(&eff_cmd) {
+                if let Some(prog) = self
+                    .lookup_user_program(&raw_eff_cmd)
+                    .or_else(|| self.lookup_user_program(&eff_cmd))
+                {
                     self.call_user_program(&prog, eff_rest, quiet)
                 } else if self.try_load_ado(&eff_cmd)? {
-                    let prog = self.programs.get(&eff_cmd).cloned().ok_or_else(|| {
-                        format!("ado-file for '{eff_cmd}' did not define program '{eff_cmd}'")
-                    })?;
+                    let prog = self
+                        .programs
+                        .get(&raw_eff_cmd)
+                        .or_else(|| self.programs.get(&eff_cmd))
+                        .cloned()
+                        .ok_or_else(|| {
+                            format!("ado-file for '{eff_cmd}' did not define program '{eff_cmd}'")
+                        })?;
                     self.call_user_program(&prog, eff_rest, quiet)
                 } else {
                     Err(rc_err(199, format!("command '{command}' is not implemented")))
@@ -2753,7 +2799,21 @@ impl Interpreter {
                 return Some(prog.clone());
             }
         }
-        self.programs.get(name).cloned()
+        if let Some(prog) = self.programs.get(name) {
+            return Some(prog.clone());
+        }
+        let lower = name.to_ascii_lowercase();
+        if lower != name {
+            if let Some(Some(ns)) = self.active_ado_ns.last() {
+                if let Some(prog) = self.ado_subroutines.get(ns).and_then(|m| m.get(&lower)) {
+                    return Some(prog.clone());
+                }
+            }
+            if let Some(prog) = self.programs.get(&lower) {
+                return Some(prog.clone());
+            }
+        }
+        None
     }
 
     fn run_nested(&mut self, path: &Path, quiet: bool, share_locals: bool) -> Result<(), String> {

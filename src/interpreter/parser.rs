@@ -928,18 +928,31 @@ pub(super) fn find_top_level_char(text: &str, target: char) -> Option<usize> {
 pub(super) fn command_word(line: &str) -> String {
     let mut rest = line.trim();
     loop {
-        if let Some(after) = strip_prefix_word(rest, "capture") {
+        if let Some(after) = strip_prefix_word(rest, "capture")
+            .or_else(|| strip_prefix_word(rest, "captur"))
+            .or_else(|| strip_prefix_word(rest, "captu"))
+            .or_else(|| strip_prefix_word(rest, "capt"))
+            .or_else(|| strip_prefix_word(rest, "cap"))
+        {
             rest = after;
             continue;
         }
         if let Some(after) = strip_prefix_word(rest, "quietly")
+            .or_else(|| strip_prefix_word(rest, "quietl"))
+            .or_else(|| strip_prefix_word(rest, "quiet"))
+            .or_else(|| strip_prefix_word(rest, "quie"))
             .or_else(|| strip_prefix_word(rest, "qui"))
         {
             rest = after;
             continue;
         }
         if let Some(after) = strip_prefix_word(rest, "noisily")
+            .or_else(|| strip_prefix_word(rest, "noisil"))
+            .or_else(|| strip_prefix_word(rest, "noisi"))
+            .or_else(|| strip_prefix_word(rest, "nois"))
             .or_else(|| strip_prefix_word(rest, "noi"))
+            .or_else(|| strip_prefix_word(rest, "no"))
+            .or_else(|| strip_prefix_word(rest, "n"))
         {
             rest = after;
             continue;
@@ -2464,19 +2477,36 @@ pub(crate) fn render_smcl(input: &str) -> String {
                         continue;
                     }
                 }
+                if let Some(code) = t.strip_prefix("c ").or_else(|| t.strip_prefix("C ")) {
+                    let glyph = match code.trim() {
+                        "|" | "S|" => "|",
+                        "-" => "-",
+                        "+" | "TT" | "BT" | "LT" | "RT" | "TLC" | "TRC" | "BLC" | "BRC" => "+",
+                        other => other,
+                    };
+                    out.push_str(glyph);
+                    i += rel_end + 2;
+                    continue;
+                }
                 if let Some(rest_after_colon) = t.split_once(':').and_then(|(k, v)| {
                     let kl = k.trim().to_ascii_lowercase();
+                    if let Some(n_str) = kl.strip_prefix("dup") {
+                        let n: usize = n_str.trim().parse().unwrap_or(1).min(200);
+                        return Some(v.repeat(n));
+                    }
                     if kl.starts_with("ralign")
                         || kl.starts_with("lalign")
                         || kl.starts_with("center")
+                        || kl.starts_with("stata")
+                        || kl.starts_with("help")
                         || matches!(kl.as_str(), "bf" | "it" | "txt" | "res" | "err" | "inp")
                     {
-                        Some(v)
+                        Some(v.to_string())
                     } else {
                         None
                     }
                 }) {
-                    out.push_str(rest_after_colon);
+                    out.push_str(&rest_after_colon);
                     i += rel_end + 2;
                     continue;
                 }
@@ -2631,7 +2661,10 @@ pub(super) fn apply_recode_rules(cell: &Cell, rules: &[RecodeRule]) -> Cell {
 
 pub(super) fn is_program_define_line(line: &str) -> bool {
     let (first, rest) = split_word(line.trim());
-    if !matches!(first.to_ascii_lowercase().as_str(), "program" | "pr" | "prog") {
+    if !matches!(
+        first.to_ascii_lowercase().as_str(),
+        "program" | "progra" | "progr" | "prog" | "pro" | "pr"
+    ) {
         return false;
     }
     let (second, _) = split_word(rest.trim());
@@ -2661,7 +2694,7 @@ pub(super) fn strip_macro_prefix_before_block(line: &str) -> Option<(String, Str
             tok.to_ascii_lowercase().as_str(),
             "cap" | "capt" | "captu" | "captur" | "capture"
                 | "qui" | "quie" | "quiet" | "quietl" | "quietly"
-                | "noi" | "nois" | "noisi" | "noisil" | "noisily"
+                | "n" | "no" | "noi" | "nois" | "noisi" | "noisil" | "noisily"
         );
         if is_macro {
             saw_macro = true;
@@ -2960,7 +2993,7 @@ pub(super) fn parse_prefix_block_opener(line: &str) -> Option<(bool, Option<bool
         match lower.as_str() {
             "capture" | "captur" | "captu" | "capt" | "cap" => capture = true,
             "quietly" | "quietl" | "quiet" | "quie" | "qui" => quiet = Some(true),
-            "noisily" | "noisil" | "noisi" | "nois" | "noi" => quiet = Some(false),
+            "noisily" | "noisil" | "noisi" | "nois" | "noi" | "no" | "n" => quiet = Some(false),
             "nobreak" | "break" => {}
             _ => return None,
         }
@@ -2987,7 +3020,7 @@ pub(super) fn strip_prefix_before_block(line: &str) -> Option<(bool, Option<bool
                 saw_prefix = true;
                 rest = after.trim();
             }
-            "noisily" | "noisil" | "noisi" | "nois" | "noi" => {
+            "noisily" | "noisil" | "noisi" | "nois" | "noi" | "no" | "n" => {
                 quiet = Some(false);
                 saw_prefix = true;
                 rest = after.trim();
@@ -4618,6 +4651,9 @@ pub(super) fn strip_colon_prefix(text: &str) -> Option<(char, &str)> {
     let t = text.trim_start();
     const WORDS: &[(&str, char)] = &[
         ("quietly", 'q'),
+        ("quietl", 'q'),
+        ("quiet", 'q'),
+        ("quie", 'q'),
         ("qui", 'q'),
         ("capture", 'c'),
         ("captur", 'c'),
@@ -4625,7 +4661,12 @@ pub(super) fn strip_colon_prefix(text: &str) -> Option<(char, &str)> {
         ("capt", 'c'),
         ("cap", 'c'),
         ("noisily", 'n'),
+        ("noisil", 'n'),
+        ("noisi", 'n'),
+        ("nois", 'n'),
         ("noi", 'n'),
+        ("no", 'n'),
+        ("n", 'n'),
     ];
     for (word, kind) in WORDS {
         let Some(head) = t.get(..word.len()) else { continue };

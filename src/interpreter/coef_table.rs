@@ -241,22 +241,38 @@ impl Interpreter {
         let (_main, opts) = split_comma(rest.trim());
         let mut level = self.level;
         let mut noci = false;
+        let mut depname_override: Option<String> = None;
         for opt in split_option_tokens(opts) {
             if let Some(inner) = parse_paren_option(&opt, &["level"]) {
                 level = inner.trim().parse::<f64>().map_err(|_| rc_err(198, "invalid level()"))?;
                 if !(10.0..=99.99).contains(&level) {
                     return Err(rc_err(198, "level() must be between 10 and 99.99"));
                 }
+            } else if let Some(inner) = parse_paren_option(&opt, &["depname", "depn"]) {
+                depname_override = Some(strip_quotes(inner.trim()).to_string());
             } else if opt.eq_ignore_ascii_case("noci") {
                 noci = true;
             } else if parse_paren_option(
                 &opt,
-                &["cformat", "pformat", "sformat", "coeflegend", "vsquish", "nolstretch", "plus", "cnsreport", "noomitted", "nobaselevels", "baselevels", "allbaselevels", "fvlabel", "fvwrap", "fvwrapon"],
+                &[
+                    "cformat", "pformat", "sformat", "coeflegend", "vsquish", "nolstretch",
+                    "plus", "cnsreport", "noomitted", "nobaselevels", "baselevels",
+                    "allbaselevels", "fvlabel", "fvwrap", "fvwrapon", "eform", "coeftitle",
+                    "neq", "citype", "bmat", "bmatrix", "vmat", "vmatrix", "cimat", "cimatrix",
+                    "dfmatrix", "pclass", "diopts", "offset", "title", "sort",
+                ],
             )
             .is_some()
                 || matches!(
                     opt.to_ascii_lowercase().as_str(),
-                    "coeflegend" | "vsquish" | "nolstretch" | "plus" | "cnsreport" | "noomitted" | "nobaselevels" | "baselevels" | "allbaselevels" | "nofvlabel" | "fvlabel" | "nopvalues" | "noheader" | "notable" | "nolegend" | "norules" | "or" | "grouped"
+                    "coeflegend" | "vsquish" | "nolstretch" | "plus" | "cnsreport"
+                        | "nocnsreport" | "noomitted" | "omitted" | "nobaselevels" | "baselevels"
+                        | "allbaselevels" | "nofvlabel" | "fvlabel" | "nopvalues" | "nopvalue"
+                        | "nopval" | "nopv" | "pvalues" | "pvalue"
+                        | "noheader" | "notable" | "nolegend" | "norules" | "or" | "hr" | "irr"
+                        | "rrr" | "shr" | "tr" | "eform" | "grouped" | "notitle" | "noemptycells"
+                        | "emptycells" | "showeqns" | "footnote" | "nofootnote" | "cmdextras"
+                        | "markdown" | "sort"
                 )
             {
                 // display-only options
@@ -264,6 +280,7 @@ impl Interpreter {
                 return Err(rc_err(198, format!("_coef_table option is not implemented: {opt}")));
             }
         }
+        let _ = depname_override;
         let b = self
             .e_matrices
             .get("b")
@@ -433,6 +450,260 @@ impl Interpreter {
         self.locals.insert(names[0].to_string(), di.join(" "));
         if names.len() == 2 {
             self.locals.insert(names[1].to_string(), other.join(" "));
+        }
+        Ok(())
+    }
+
+    /// `[P] _get_eformopts [, eformopts(str) soptions allowed(str)]`:
+    /// parse exponentiated-form display options (`eform`, `eform(str)`, `or`, `hr`,
+    /// `irr`, `rrr`, `shr`, `tr`) and store results in `s()`.
+    pub(super) fn exec_get_eformopts(&mut self, rest: &str) -> Result<(), String> {
+        let (_, opts) = split_comma(rest.trim());
+        let mut eformopts_raw = String::new();
+        for opt in split_option_tokens(opts) {
+            if let Some(inner) = parse_paren_option(&opt, &["eformopts", "efo"]) {
+                eformopts_raw = inner.trim().to_string();
+            }
+        }
+        let mut eform_opt = String::new();
+        let mut eform_str = String::new();
+        let mut eform_full = String::new();
+        let mut remaining: Vec<String> = Vec::new();
+        for tok in split_option_tokens(&eformopts_raw) {
+            let lower = tok.to_ascii_lowercase();
+            let name = lower.split('(').next().unwrap_or("").trim();
+            if eform_opt.is_empty() {
+                if let Some(inner) = parse_paren_option(&tok, &["eform", "ef"]) {
+                    let lbl = strip_quotes(inner.trim()).to_string();
+                    eform_opt = "eform".to_string();
+                    eform_str = if lbl.is_empty() {
+                        "exp(b)".to_string()
+                    } else {
+                        lbl
+                    };
+                    eform_full = format!("eform({eform_str})");
+                    continue;
+                }
+                let matched = match name {
+                    "eform" | "ef" => Some(("eform", "exp(b)")),
+                    "or" => Some(("or", "Odds ratio")),
+                    "hr" => Some(("hr", "Haz. ratio")),
+                    "irr" => Some(("irr", "IRR")),
+                    "rrr" => Some(("rrr", "RRR")),
+                    "shr" => Some(("shr", "SHR")),
+                    "tr" => Some(("tr", "Time ratio")),
+                    _ => None,
+                };
+                if let Some((opt_name, title)) = matched {
+                    eform_opt = opt_name.to_string();
+                    eform_str = title.to_string();
+                    eform_full = format!("eform({title})");
+                    continue;
+                }
+            }
+            remaining.push(tok);
+        }
+        self.s_results.clear();
+        if !eform_full.is_empty() {
+            self.s_results
+                .insert("eform".to_string(), Cell::String(eform_full));
+            self.s_results
+                .insert("opt".to_string(), Cell::String(eform_opt));
+            self.s_results
+                .insert("str".to_string(), Cell::String(eform_str));
+        }
+        if !remaining.is_empty() {
+            self.s_results
+                .insert("options".to_string(), Cell::String(remaining.join(" ")));
+        }
+        Ok(())
+    }
+
+    /// `[P] _vce_parserun cmdname [, mark(...) bootopts(...) jkopts(...) ...] : cmdline`:
+    /// intercept `vce(bootstrap ...)` / `vce(jackknife ...)` and dispatch to the prefix
+    /// command, setting `s(exit) = "exit"`. Otherwise clear `s()` and return.
+    pub(super) fn exec_vce_parserun(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let Some(colon) = rest.find(':') else {
+            self.s_results.clear();
+            return Ok(());
+        };
+        let header = rest[..colon].trim();
+        let cmdline = rest[colon + 1..].trim();
+        let (cmd_part, hdr_opts) = split_comma(header);
+        let cmdname = split_word(cmd_part.trim()).0.to_string();
+        let mut bootopts = String::new();
+        let mut jkopts = String::new();
+        for opt in split_option_tokens(hdr_opts) {
+            if let Some(inner) = parse_paren_option(&opt, &["bootopts"]) {
+                bootopts = inner.trim().to_string();
+            } else if let Some(inner) = parse_paren_option(&opt, &["jkopts"]) {
+                jkopts = inner.trim().to_string();
+            }
+        }
+        let (lhs, cmd_opts) = split_comma(cmdline);
+        let mut vce_prefix: Option<(&'static str, String)> = None;
+        let mut other_opts: Vec<String> = Vec::new();
+        for opt in split_option_tokens(cmd_opts) {
+            if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let inner_trim = inner.trim();
+                let (vce_main, vce_subopts) = split_comma(inner_trim);
+                let (first_w, after_w) = split_word(vce_main.trim());
+                let lower = first_w.to_ascii_lowercase();
+                if lower.starts_with("boot") && "bootstrap".starts_with(&lower) {
+                    let mut p = after_w.trim().to_string();
+                    if !vce_subopts.trim().is_empty() {
+                        if !p.is_empty() {
+                            p.push(' ');
+                        }
+                        p.push_str(vce_subopts.trim());
+                    }
+                    vce_prefix = Some(("bootstrap", p));
+                    continue;
+                } else if lower.starts_with("jack") && "jackknife".starts_with(&lower) {
+                    let mut p = after_w.trim().to_string();
+                    if !vce_subopts.trim().is_empty() {
+                        if !p.is_empty() {
+                            p.push(' ');
+                        }
+                        p.push_str(vce_subopts.trim());
+                    }
+                    vce_prefix = Some(("jackknife", p));
+                    continue;
+                }
+            }
+            other_opts.push(opt);
+        }
+        let Some((prefix_cmd, user_vce_opts)) = vce_prefix else {
+            self.s_results.clear();
+            return Ok(());
+        };
+        let extra = if prefix_cmd == "bootstrap" {
+            bootopts
+        } else {
+            jkopts
+        };
+        let mut all_prefix_opts = Vec::new();
+        if !extra.is_empty() {
+            all_prefix_opts.push(extra);
+        }
+        if !user_vce_opts.is_empty() {
+            all_prefix_opts.push(user_vce_opts);
+        }
+        let rebuilt_cmd = if other_opts.is_empty() {
+            format!("{cmdname} {}", lhs.trim())
+        } else {
+            format!("{cmdname} {}, {}", lhs.trim(), other_opts.join(" "))
+        };
+        let full_line = if all_prefix_opts.is_empty() {
+            format!("{prefix_cmd}: {rebuilt_cmd}")
+        } else {
+            format!("{prefix_cmd}, {}: {rebuilt_cmd}", all_prefix_opts.join(" "))
+        };
+        self.exec_command_line(&full_line, quiet)?;
+        self.s_results.clear();
+        self.s_results
+            .insert("exit".to_string(), Cell::String("exit".to_string()));
+        Ok(())
+    }
+
+    /// `[P] _nobs touse [weight] [, min(#)]`: count observations in `touse` and store `r(N)`.
+    pub(super) fn exec_nobs(&mut self, rest: &str) -> Result<(), String> {
+        let (main, opts) = split_comma(rest.trim());
+        let (main_no_w, weight) = split_weight_clause(main)?;
+        let touse_name = split_word(main_no_w.trim()).0.to_string();
+        let mut min_obs: usize = 1;
+        for opt in split_option_tokens(opts) {
+            if let Some(inner) = parse_paren_option(&opt, &["min"]) {
+                if let Ok(v) = inner.trim().parse::<usize>() {
+                    min_obs = v;
+                }
+            }
+        }
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(2000, "no observations"))?;
+        let touse_col = if touse_name.is_empty() {
+            None
+        } else {
+            Some(ds.column_index(&touse_name).map_err(|_| {
+                rc_err(111, format!("variable '{touse_name}' not found"))
+            })?)
+        };
+        let mut total_n = 0.0f64;
+        let w_col = match &weight {
+            Some((kind, wexpr)) => {
+                let expr = wexpr.trim();
+                let env_vals: Vec<Option<f64>> = (0..ds.row_count())
+                    .map(|r| {
+                        let env = self.row_env(ds, r);
+                        evaluate(expr, &env).ok().and_then(|c| c.as_number())
+                    })
+                    .collect();
+                Some((*kind, env_vals))
+            }
+            None => None,
+        };
+        for r in 0..ds.row_count() {
+            if let Some(col) = touse_col {
+                let ok = ds.rows[r][col]
+                    .as_number()
+                    .is_some_and(|v| v != 0.0);
+                if !ok {
+                    continue;
+                }
+            }
+            match &w_col {
+                Some((WeightKind::FWeight, vals)) => {
+                    if let Some(w) = vals[r] {
+                        if w > 0.0 {
+                            total_n += w;
+                        }
+                    }
+                }
+                Some((_, vals)) => {
+                    if let Some(w) = vals[r] {
+                        if w > 0.0 {
+                            total_n += 1.0;
+                        }
+                    }
+                }
+                None => total_n += 1.0,
+            }
+        }
+        if total_n == 0.0 && min_obs > 0 {
+            return Err(rc_err(2000, "no observations"));
+        }
+        if (total_n as usize) < min_obs {
+            return Err(rc_err(2001, "insufficient observations"));
+        }
+        self.r_results.clear();
+        self.r_results
+            .insert("N".to_string(), Cell::Number(total_n));
+        Ok(())
+    }
+
+    /// `[P] _fv_check_depvar varlist [, k(#)]`: reject factor-variable operators on depvars.
+    pub(super) fn exec_fv_check_depvar(&mut self, rest: &str) -> Result<(), String> {
+        let (main, _opts) = split_comma(rest.trim());
+        for tok in split_names(main.trim()) {
+            if tok.contains('#') {
+                return Err(rc_err(
+                    198,
+                    format!("factor-variable and time-series operators not allowed: {tok}"),
+                ));
+            }
+            if let Some((prefix, _)) = tok.split_once('.') {
+                let p = prefix.to_ascii_lowercase();
+                let is_ts = matches!(p.chars().next(), Some('l' | 'f' | 'd' | 's'))
+                    && p[1..].chars().all(|c| c.is_ascii_digit());
+                if !is_ts {
+                    return Err(rc_err(
+                        198,
+                        format!("factor-variable operator not allowed on depvar: {tok}"),
+                    ));
+                }
+            }
         }
         Ok(())
     }

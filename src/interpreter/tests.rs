@@ -2851,3 +2851,136 @@ assert abs(_b[x] - 3) < 0.2
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave9_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!("dodo_wave9_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let mut interp = classroom_interpreter(dir.clone());
+
+    interp
+        .exec_snippet(
+            r#"
+clear
+set obs 10
+gen double x = _n
+gen byte g = _n > 5
+
+* 1. Case-sensitive programs (foo vs FOO), prog abbreviation, capt n prefix
+prog _w9_case, rclass
+    return scalar v = 1
+end
+prog _W9_CASE, rclass
+    return scalar v = 2
+end
+_w9_case
+assert r(v) == 1
+_W9_CASE
+assert r(v) == 2
+capt n assert 1 == 1
+assert _rc == 0
+capt n assert 1 == 2
+assert _rc == 9
+
+* 2. gettoken remainder preserves leading whitespace, c() creturns & d(...) literals
+local s "extract x y"
+gettoken cmd rest : s, parse(", ")
+assert "`cmd'" == "extract"
+assert "`rest'" == " x y"
+assert c(maxiter) == 300
+assert c(max_matsize) == 11000
+assert d(13jul2021) < d(`c(born_date)')
+
+* 3. _get_eformopts, _vce_parserun, _nobs, _fv_check_depvar, total, return list
+_get_eformopts, eformopts(or extraopt)
+assert "`s(opt)'" == "or" & "`s(options)'" == "extraopt"
+_vce_parserun regress : x, robust
+assert "`s(exit)'" == ""
+_nobs g, min(1)
+assert r(N) == 5
+_fv_check_depvar x
+capture _fv_check_depvar i.g
+assert _rc == 198
+total x
+assert abs(_b[x] - 55) < 1e-10
+return list
+
+* 4. Matrix extended macro abbreviations (rown/coln)
+matrix M = (1, 2 \ 3, 4)
+matrix rownames M = r1 r2
+matrix colnames M = c1 c2
+local rn : rown M
+local cn : coln M
+assert "`rn'" == "r1 r2" & "`cn'" == "c1 c2"
+
+* 5. Mata: findexternal("fn()"), convolve(), factorial(), st_subview(), st_tempname(n),
+*    numeric selectvar in st_data(), nested tokeninit(" ", "", "()") + independent tokenset,
+*    compound quotes in tokens(), J(r, c, PMat), makesymmetric/_makesymmetric, _editvalue, optimize()
+mata:
+    real scalar _w9_add1(real scalar a) return(a + 1)
+    assert(findexternal("_w9_add1()") != NULL)
+    assert(findexternal("_w9_no_such_fn()") == NULL)
+    assert((*findexternal("_w9_add1()"))(41) == 42)
+
+    assert(convolve((1 \ 2 \ 3), (4 \ 5)) == (4 \ 13 \ 22 \ 15))
+    assert(factorial(5) == 120)
+    assert(cols(st_tempname(3)) == 3)
+
+    // Numeric selectvar in st_data()
+    y_hi = st_data(., "x", st_varindex("g"))
+    assert(rows(y_hi) == 5 & sum(y_hi) == 40)
+
+    // st_subview
+    st_view(V, ., "x")
+    st_subview(Vs, V, (2 \ 4 \ 6), .)
+    assert(rows(Vs) == 3 & sum(Vs) == 12)
+
+    // Nested tokeninit(" ", "", "()") & independent tokenset
+    t1 = t2 = tokeninit(" ", "", "()")
+    tokenset(t1, "(a b) x")
+    tokenset(t2, "(a b(1)) (c d(2))")
+    assert(tokenget(t1) == "(a b)")
+    assert(tokenget(t1) == "x")
+    assert(tokenget(t2) == "(a b(1))")
+    assert(tokenget(t2) == "(c d(2))")
+
+    // tokens() strips compound double quotes
+    tk = tokens(`"`"price mpg"' weight"')
+    assert(cols(tk) == 2 & tk[1] == "price mpg" & tk[2] == "weight")
+
+    // J() on PMat, makesymmetric/_makesymmetric, _editvalue
+    P = (&y_hi, &Vs)
+    PJ = J(1, 2, P)
+    assert(cols(PJ) == 4)
+    A = (1, 9 \ 2, 3)
+    _makesymmetric(A)
+    assert(A[1,2] == 2)
+    _editvalue(A, 2, 7)
+    assert(A[1,2] == 7 & A[2,1] == 7)
+
+    // optimize() d2 minimization of (p - 3)^2
+    void _w9_quad(real scalar todo, real rowvector p, real scalar target, real scalar v, real rowvector g, real matrix H) {
+        real scalar d
+        d = p[1] - target
+        v = d * d
+        if (todo >= 1) g = 2 * d
+        if (todo >= 2) H = 2
+    }
+    S = optimize_init()
+    optimize_init_which(S, "min")
+    optimize_init_evaluatortype(S, "d2")
+    optimize_init_evaluator(S, &_w9_quad())
+    optimize_init_params(S, (0))
+    optimize_init_argument(S, 1, 3.5)
+    pstar = optimize(S)
+    assert(abs(pstar[1] - 3.5) < 1e-8 & optimize_result_converged(S) == 1)
+end
+"#,
+        )
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+

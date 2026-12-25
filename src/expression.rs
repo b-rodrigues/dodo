@@ -493,6 +493,28 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                 index += 1;
             }
             let raw: String = chars[start..index].iter().collect();
+            // Stata date pseudo-function literals: d(13jul2021), d(15 Apr 2025), td(...), tm(2020m1), tq(2020q1), etc.
+            if matches!(raw.as_str(), "d" | "td" | "tm" | "tq" | "tw" | "th")
+                && chars.get(index) == Some(&'(')
+            {
+                let mut scan = index + 1;
+                while scan < chars.len() && chars[scan].is_whitespace() {
+                    scan += 1;
+                }
+                if chars.get(scan).is_some_and(|c| c.is_ascii_digit()) {
+                    if let Some(rel_close) = chars[index + 1..].iter().position(|&c| c == ')') {
+                        let inner: String = chars[index + 1..index + 1 + rel_close]
+                            .iter()
+                            .collect();
+                        tokens.push(Token::Ident(raw));
+                        tokens.push(Token::LParen);
+                        tokens.push(Token::String(inner.trim().to_string()));
+                        tokens.push(Token::RParen);
+                        index = index + 2 + rel_close;
+                        continue;
+                    }
+                }
+            }
             tokens.push(Token::Ident(raw));
             continue;
         }
@@ -909,6 +931,11 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "MP" | "mp" => Ok(Cell::Number(0.0)),
                 "flavor" => Ok(Cell::String("SE".to_string())),
                 "maxvar" => Ok(Cell::Number(5000.0)),
+                "max_k_theory" => Ok(Cell::Number(120000.0)),
+                "matsize" => Ok(Cell::Number(400.0)),
+                "max_matsize" => Ok(Cell::Number(11000.0)),
+                "maxiter" => Ok(Cell::Number(300.0)),
+                "born_date" => Ok(Cell::String("15 Apr 2025".to_string())),
                 "bit" => Ok(Cell::Number(64.0)),
                 "rc" => Ok(Cell::Number(env.last_rc as f64)),
                 "current_date" => Ok(Cell::String("24 Dec 2026".to_string())),
@@ -1738,7 +1765,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             Ok(Cell::Missing)
         }
-        "td" => {
+        "d" | "td" => {
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             Ok(parse_stata_td(&s).map(Cell::Number).unwrap_or(Cell::Missing))
         }

@@ -4379,6 +4379,20 @@ impl Interpreter {
     /// `[if] [in] [weight]`, `over(varlist)`, `vce(analytic | cluster clustvar)`,
     /// `cluster(clustvar)`, `level(#)`, and `noheader`.
     pub(super) fn exec_mean(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        self.exec_mean_or_total(rest, quiet, false)
+    }
+
+    pub(super) fn exec_total(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        self.exec_mean_or_total(rest, quiet, true)
+    }
+
+    fn exec_mean_or_total(
+        &mut self,
+        rest: &str,
+        quiet: bool,
+        is_total: bool,
+    ) -> Result<(), String> {
+        let cmd_name = if is_total { "total" } else { "mean" };
         let (main_raw, options) = split_comma(rest);
         let (main_no_wt, weight_spec) = split_weight_clause(main_raw.trim())?;
         let (varlist_raw, qualifiers) = split_qualifiers(&main_no_wt)?;
@@ -4544,8 +4558,8 @@ impl Interpreter {
             row_weights.insert(r, w);
             total_w += w;
         }
-        // Normalize aweights to sum to n (Stata [R] mean).
-        if matches!(wkind, Some(WeightKind::AWeight)) && total_w > 0.0 {
+        // Normalize aweights to sum to n (Stata [R] mean; total uses raw weights).
+        if !is_total && matches!(wkind, Some(WeightKind::AWeight)) && total_w > 0.0 {
             let scale = valid_rows.len() as f64 / total_w;
             for w in row_weights.values_mut() {
                 *w *= scale;
@@ -4573,12 +4587,12 @@ impl Interpreter {
             group_w[g] = wg;
             for (v, &c) in cols.iter().enumerate() {
                 let idx = v * g_count + g;
-                let mean_vg: f64 = grows
+                let sum_vg: f64 = grows
                     .iter()
                     .map(|&r| row_weights[&r] * ds.rows[r][c].as_number().unwrap())
-                    .sum::<f64>()
-                    / wg;
-                b_vec[idx] = mean_vg;
+                    .sum::<f64>();
+                let mean_vg = sum_vg / wg;
+                b_vec[idx] = if is_total { sum_vg } else { mean_vg };
                 n_vec[idx] = if matches!(wkind, Some(WeightKind::FWeight)) {
                     wg
                 } else {
@@ -4620,7 +4634,71 @@ impl Interpreter {
         let use_linearized =
             cluster_var.is_some() || matches!(wkind, Some(WeightKind::PWeight));
 
-        if use_linearized {
+        if is_total {
+            // Exact Stata [R] total linearization covariance:
+            // z_{i, v*G + g} = w_i * x_{iv} * 1(i in g), summed within each cluster c (or obs i),
+            // V = (M / (M - 1)) * sum_c (Z_c - Z_bar)(Z_c - Z_bar)'.
+            let mut row_to_group: HashMap<usize, usize> = HashMap::with_capacity(valid_rows.len());
+            for (g, (_, grows)) in group_order.iter().enumerate() {
+                for &r in grows {
+                    row_to_group.insert(r, g);
+                }
+            }
+            if matches!(wkind, Some(WeightKind::FWeight)) && cluster_var.is_none() {
+                let m_tot = total_w;
+                if m_tot > 1.0 {
+                    let z_bar: Vec<f64> = b_vec.iter().map(|&t| t / m_tot).collect();
+                    let factor = m_tot / (m_tot - 1.0);
+                    for &r in &valid_rows {
+                        let g = row_to_group[&r];
+                        let w = row_weights[&r];
+                        let mut z = vec![0.0_f64; p];
+                        for (v, &c) in cols.iter().enumerate() {
+                            z[v * g_count + g] = ds.rows[r][c].as_number().unwrap();
+                        }
+                        for a in 0..p {
+                            let da = z[a] - z_bar[a];
+                            for b in 0..p {
+                                v_mat[a * p + b] += factor * w * da * (z[b] - z_bar[b]);
+                            }
+                        }
+                    }
+                }
+            } else {
+                let mut cluster_totals: std::collections::BTreeMap<String, Vec<f64>> =
+                    std::collections::BTreeMap::new();
+                for &r in &valid_rows {
+                    let g = row_to_group[&r];
+                    let w = row_weights[&r];
+                    let ckey = match cl_col {
+                        Some(cc) => format_cell_for_display(&ds.rows[r][cc]),
+                        None => r.to_string(),
+                    };
+                    let zc = cluster_totals.entry(ckey).or_insert_with(|| vec![0.0; p]);
+                    for (v, &c) in cols.iter().enumerate() {
+                        let idx = v * g_count + g;
+                        zc[idx] += w * ds.rows[r][c].as_number().unwrap();
+                    }
+                }
+                let m_cl = cluster_totals.len();
+                if cluster_var.is_some() {
+                    n_clust_opt = Some(m_cl);
+                }
+                if m_cl > 1 {
+                    let m_f = m_cl as f64;
+                    let z_bar: Vec<f64> = b_vec.iter().map(|&t| t / m_f).collect();
+                    let factor = m_f / (m_f - 1.0);
+                    for zc in cluster_totals.values() {
+                        for a in 0..p {
+                            let da = zc[a] - z_bar[a];
+                            for b in 0..p {
+                                v_mat[a * p + b] += factor * da * (zc[b] - z_bar[b]);
+                            }
+                        }
+                    }
+                }
+            }
+        } else if use_linearized {
             // Score vectors z_i in R^p: for obs i in group g, z_{i, v*G + g} = w_i * (x_{iv} - xbar_{gv}) / W_g.
             let mut row_to_group: HashMap<usize, usize> = HashMap::with_capacity(valid_rows.len());
             for (g, (_, grows)) in group_order.iter().enumerate() {
@@ -4763,13 +4841,22 @@ impl Interpreter {
         self.e_results
             .insert("vce".to_string(), Cell::String(vce_kind.clone()));
         self.e_results
-            .insert("cmd".to_string(), Cell::String("mean".to_string()));
+            .insert("cmd".to_string(), Cell::String(cmd_name.to_string()));
         self.e_results
-            .insert("cmdline".to_string(), Cell::String(format!("mean {rest}")));
+            .insert("cmdline".to_string(), Cell::String(format!("{cmd_name} {rest}")));
         self.e_results
             .insert("varlist".to_string(), Cell::String(var_names.join(" ")));
-        self.e_results
-            .insert("title".to_string(), Cell::String("Mean estimation".to_string()));
+        self.e_results.insert(
+            "title".to_string(),
+            Cell::String(
+                if is_total {
+                    "Total estimation"
+                } else {
+                    "Mean estimation"
+                }
+                .to_string(),
+            ),
+        );
         self.e_results
             .insert("properties".to_string(), Cell::String("b V".to_string()));
         if let Some((wk, wv)) = &weight_spec {
@@ -4789,8 +4876,21 @@ impl Interpreter {
         self.e_matrices.insert("sd".to_string(), sd_mat);
         self.e_matrices.insert("_N".to_string(), n_mat);
 
-        // Preserve e(sample) via last_regression with matching b/V.
+        // Preserve e(sample) via last_regression with matching b/V and populate _b[]/_se[].
         let ses: Vec<f64> = (0..p).map(|i| v_mat[i * p + i].max(0.0).sqrt()).collect();
+        let mut b_map = HashMap::new();
+        let mut se_map = HashMap::new();
+        for i in 0..p {
+            b_map.insert(col_names[i].clone(), b_vec[i]);
+            se_map.insert(col_names[i].clone(), ses[i]);
+            if col_eqs[i] != "_" {
+                let full = format!("{}:{}", col_eqs[i], col_names[i]);
+                b_map.insert(full.clone(), b_vec[i]);
+                se_map.insert(full, ses[i]);
+            }
+        }
+        self.b_coefs = Some(b_map);
+        self.se_coefs = Some(se_map);
         let vcov: Vec<Vec<f64>> = (0..p)
             .map(|i| v_mat[i * p..(i + 1) * p].to_vec())
             .collect();

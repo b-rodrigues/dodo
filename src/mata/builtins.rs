@@ -831,18 +831,40 @@ fn cross_mats(a: &Mat, ac: bool, w: Option<&Mat>, b: &Mat, bc: bool) -> R<Mat> {
 }
 
 fn tokens_of(s: &str, pchars: Option<&str>) -> Vec<String> {
+    let chars: Vec<char> = s.chars().collect();
+    let allow_quotes = pchars.map(|p| !p.contains('"')).unwrap_or(true);
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut in_q = false;
+    let mut cq_depth = 0usize;
     let mut had = false;
-    for ch in s.chars() {
-        if ch == '"' && pchars.map(|p| !p.contains('"')).unwrap_or(true) {
+    let mut i = 0usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        if allow_quotes && !in_q && ch == '`' && chars.get(i + 1) == Some(&'"') {
+            cq_depth += 1;
+            cur.push('`');
+            cur.push('"');
+            had = true;
+            i += 2;
+            continue;
+        }
+        if cq_depth > 0 && ch == '"' && chars.get(i + 1) == Some(&'\'') {
+            cq_depth -= 1;
+            cur.push('"');
+            cur.push('\'');
+            had = true;
+            i += 2;
+            continue;
+        }
+        if cq_depth == 0 && ch == '"' && allow_quotes {
             in_q = !in_q;
             cur.push(ch);
             had = true;
+            i += 1;
             continue;
         }
-        if !in_q {
+        if !in_q && cq_depth == 0 {
             if let Some(pc) = pchars {
                 if pc.contains(ch) {
                     if had {
@@ -850,6 +872,7 @@ fn tokens_of(s: &str, pchars: Option<&str>) -> Vec<String> {
                         had = false;
                     }
                     out.push(ch.to_string());
+                    i += 1;
                     continue;
                 }
             } else if ch.is_whitespace() {
@@ -857,11 +880,13 @@ fn tokens_of(s: &str, pchars: Option<&str>) -> Vec<String> {
                     out.push(std::mem::take(&mut cur));
                     had = false;
                 }
+                i += 1;
                 continue;
             }
         }
         cur.push(ch);
         had = true;
+        i += 1;
     }
     if had {
         out.push(cur);
@@ -869,7 +894,9 @@ fn tokens_of(s: &str, pchars: Option<&str>) -> Vec<String> {
     if pchars.is_none() {
         out.into_iter()
             .map(|t| {
-                if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+                if t.len() >= 4 && t.starts_with("`\"") && t.ends_with("\"'") {
+                    t[2..t.len() - 2].to_string()
+                } else if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
                     t[1..t.len() - 1].to_string()
                 } else {
                     t
@@ -1109,6 +1136,9 @@ impl Mata {
         if name.starts_with("moptimize") {
             return self.moptimize_dispatch(name, vals, h);
         }
+        if name == "optimize" || name == "_optimize" || name.starts_with("optimize_") {
+            return self.optimize_dispatch(name, vals, h);
+        }
         if name.starts_with("st_")
             || name.starts_with("_st_")
             || name == "stata"
@@ -1186,6 +1216,16 @@ impl Mata {
                             c,
                             d: vec![v[2].clone(); r * c],
                         }))
+                    }
+                    Value::PMat(pm) => {
+                        let (rr, cc) = (r * pm.r, c * pm.c);
+                        let mut d = Vec::with_capacity(rr * cc);
+                        for i in 0..rr {
+                            for j in 0..cc {
+                                d.push(pm.d[(i % pm.r) * pm.c + (j % pm.c)].clone());
+                            }
+                        }
+                        Ok(Value::PMat(super::value::PMat { r: rr, c: cc, d }))
                     }
                     _ => Err(rc_err(3250, "J(): third argument must be real or string")),
                 }
@@ -1985,6 +2025,19 @@ impl Mata {
             "lnfactorial" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
                 if x < 0.0 || x.fract() != 0.0 { MISSING } else { crate::regression::ln_gamma(x + 1.0) }
             }))),
+            "factorial" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
+                if x < 0.0 || x.fract() != 0.0 || x > 170.0 {
+                    MISSING
+                } else if x <= 20.0 {
+                    let mut p = 1.0_f64;
+                    for k in 2..=(x as u64) {
+                        p *= k as f64;
+                    }
+                    p
+                } else {
+                    crate::regression::ln_gamma(x + 1.0).exp()
+                }
+            }))),
             "ibeta" => {
                 nargs(name, v, 3, 3)?;
                 let a = real(name, v, 0)?;
@@ -2735,6 +2788,48 @@ impl Mata {
                 let rendered = crate::interpreter::render_smcl_pub(&s);
                 h.write_output(&rendered);
                 Ok(Value::Void)
+            }
+            "makesymmetric" => {
+                nargs(name, v, 1, 1)?;
+                let m = v[0].mat()?;
+                if m.r != m.c {
+                    return Err(rc_err(3205, "makesymmetric(): square matrix required"));
+                }
+                let mut out = m.clone();
+                for i in 0..m.r {
+                    for j in (i + 1)..m.c {
+                        out.d[i * m.c + j] = m.d[j * m.c + i];
+                    }
+                }
+                Ok(Value::Real(out))
+            }
+            "convolve" => {
+                nargs(name, v, 2, 2)?;
+                let a = v[0].mat()?;
+                let b = v[1].mat()?;
+                let is_row = a.r == 1 && b.r == 1 && (a.c > 1 || b.c > 1);
+                let na = a.d.len();
+                let nb = b.d.len();
+                if na == 0 || nb == 0 {
+                    return Ok(Value::Real(if is_row {
+                        Mat { r: 1, c: 0, d: vec![] }
+                    } else {
+                        Mat { r: 0, c: 1, d: vec![] }
+                    }));
+                }
+                let n = na + nb - 1;
+                let mut out = vec![0.0f64; n];
+                for i in 0..na {
+                    let ai = a.d[i];
+                    for j in 0..nb {
+                        out[i + j] += ai * b.d[j];
+                    }
+                }
+                Ok(Value::Real(if is_row {
+                    Mat { r: 1, c: n, d: out }
+                } else {
+                    Mat { r: n, c: 1, d: out }
+                }))
             }
             "tokens" => {
                 nargs(name, v, 1, 2)?;

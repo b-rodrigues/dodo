@@ -259,8 +259,10 @@ impl Interpreter {
                     Ok(String::new())
                 }
             }
-            "rownames" | "rowname" | "colnames" | "colname" | "roweq" | "coleq"
-            | "rowfullnames" | "rowfullname" | "colfullnames" | "colfullname" => {
+            "rownames" | "rowname" | "rownam" | "rowna" | "rown" | "colnames" | "colname"
+            | "colnam" | "colna" | "coln" | "roweq" | "rowe" | "coleq" | "cole"
+            | "rowfullnames" | "rowfullname" | "rowfulln" | "rowf" | "colfullnames"
+            | "colfullname" | "colfulln" | "colf" => {
                 let (main, options) = split_comma(rest.trim());
                 let mname = main.trim();
                 let quoted = split_option_tokens(options)
@@ -276,12 +278,12 @@ impl Interpreter {
                     return Ok(String::new());
                 };
                 let items = match func.to_ascii_lowercase().as_str() {
-                    "rownames" | "rowname" => mat.row_names,
-                    "colnames" | "colname" => mat.col_names,
-                    "roweq" => mat.row_eqs,
-                    "coleq" => mat.col_eqs,
-                    "rowfullnames" | "rowfullname" => mat.row_fullnames(),
-                    "colfullnames" | "colfullname" => mat.col_fullnames(),
+                    "rownames" | "rowname" | "rownam" | "rowna" | "rown" => mat.row_names,
+                    "colnames" | "colname" | "colnam" | "colna" | "coln" => mat.col_names,
+                    "roweq" | "rowe" => mat.row_eqs,
+                    "coleq" | "cole" => mat.col_eqs,
+                    "rowfullnames" | "rowfullname" | "rowfulln" | "rowf" => mat.row_fullnames(),
+                    "colfullnames" | "colfullname" | "colfulln" | "colf" => mat.col_fullnames(),
                     _ => Vec::new(),
                 };
                 if quoted {
@@ -773,6 +775,13 @@ impl Interpreter {
         let trimmed = src.trim_start();
         let mut was_quoted = false;
         let mut matched_paren = false;
+        let preserve_rem = |rem: &str| -> String {
+            if rem.trim().is_empty() {
+                String::new()
+            } else {
+                rem.to_string()
+            }
+        };
         let (first_tok, remainder) = if trimmed.is_empty() {
             (String::new(), String::new())
         } else if let Some(after_cq) = trimmed.strip_prefix("`\"") {
@@ -784,7 +793,7 @@ impl Interpreter {
                 } else {
                     trimmed[2..end - 2].to_string()
                 };
-                (tok, trimmed[end..].trim_start().to_string())
+                (tok, preserve_rem(&trimmed[end..]))
             } else {
                 (after_cq.to_string(), String::new())
             }
@@ -796,7 +805,7 @@ impl Interpreter {
                 } else {
                     after_q[..close].to_string()
                 };
-                (tok, after_q[close + 1..].trim_start().to_string())
+                (tok, preserve_rem(&after_q[close + 1..]))
             } else {
                 (after_q.to_string(), String::new())
             }
@@ -804,13 +813,12 @@ impl Interpreter {
             let bytes = trimmed.as_bytes();
             if let Some(end) = skip_balanced_delims(bytes, 0, b'(', b')') {
                 matched_paren = true;
-                (
-                    trimmed[1..end - 1].to_string(),
-                    trimmed[end..].trim_start().to_string(),
-                )
+                (trimmed[1..end - 1].to_string(), preserve_rem(&trimmed[end..]))
             } else {
                 let (w, r) = split_word(trimmed);
-                (w.to_string(), r.trim_start().to_string())
+                let after = &trimmed[w.len()..];
+                let _ = r;
+                (w.to_string(), preserve_rem(after))
             }
         } else if let Some(ref pchars) = parse_chars {
             let mut end = 0usize;
@@ -825,7 +833,7 @@ impl Interpreter {
                 }
                 end = idx + ch.len_utf8();
             }
-            (trimmed[..end].to_string(), trimmed[end..].trim_start().to_string())
+            (trimmed[..end].to_string(), preserve_rem(&trimmed[end..]))
         } else if bind {
             let bytes = trimmed.as_bytes();
             let mut i = 0usize;
@@ -838,10 +846,11 @@ impl Interpreter {
                 }
                 i += 1;
             }
-            (trimmed[..i].to_string(), trimmed[i..].trim_start().to_string())
+            (trimmed[..i].to_string(), preserve_rem(&trimmed[i..]))
         } else {
-            let (w, r) = split_word(trimmed);
-            (w.to_string(), r.trim_start().to_string())
+            let (w, _r) = split_word(trimmed);
+            let after = &trimmed[w.len()..];
+            (w.to_string(), preserve_rem(after))
         };
         self.locals.insert(tok_var.to_string(), first_tok);
         if let Some(rv) = rest_var {
@@ -1875,10 +1884,13 @@ impl Interpreter {
                 if target == "_all" {
                     self.programs.clear();
                     self.ado_subroutines.clear();
+                    self.mixed_case_programs.clear();
                 } else {
                     for name in split_names(target) {
-                        let key = name.to_ascii_lowercase();
-                        if self.programs.remove(&key).is_none() {
+                        let removed = self.programs.remove(&name).is_some()
+                            || self.programs.remove(&name.to_ascii_lowercase()).is_some();
+                        self.mixed_case_programs.remove(&name);
+                        if !removed {
                             return Err(format!("program '{name}' not found"));
                         }
                     }
@@ -1905,6 +1917,41 @@ impl Interpreter {
                     staged.clear();
                 } else {
                     self.r_results.clear();
+                }
+                Ok(())
+            }
+            "list" | "li" | "lis" | "l" => {
+                let mut scalars: Vec<(&String, f64)> = Vec::new();
+                let mut macros: Vec<(&String, &String)> = Vec::new();
+                for (k, v) in &self.r_results {
+                    match v {
+                        Cell::Number(n) => scalars.push((k, *n)),
+                        Cell::String(s) => macros.push((k, s)),
+                        _ => {}
+                    }
+                }
+                scalars.sort_by_key(|(k, _)| *k);
+                macros.sort_by_key(|(k, _)| *k);
+                if !scalars.is_empty() {
+                    println!("\nscalars:");
+                    for (k, v) in scalars {
+                        println!("  r({k}) = {v}");
+                    }
+                }
+                if !macros.is_empty() {
+                    println!("\nmacros:");
+                    for (k, v) in macros {
+                        println!("  r({k}) : \"{v}\"");
+                    }
+                }
+                if !self.r_matrices.is_empty() {
+                    println!("\nmatrices:");
+                    let mut keys: Vec<&String> = self.r_matrices.keys().collect();
+                    keys.sort();
+                    for k in keys {
+                        let m = &self.r_matrices[k];
+                        println!("  r({k}) :  {} x {}", m.rows, m.cols);
+                    }
                 }
                 Ok(())
             }

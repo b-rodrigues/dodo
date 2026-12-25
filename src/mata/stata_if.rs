@@ -59,9 +59,16 @@ fn vars_arg(h: &dyn Host, j: &Value) -> R<Vec<String>> {
     }
 }
 
-fn select_arg(sel: Option<&Value>) -> R<Option<String>> {
+fn select_arg(h: &dyn Host, sel: Option<&Value>) -> R<Option<String>> {
     match sel {
         Some(Value::Str(s)) if s.d.len() == 1 && !s.d[0].is_empty() => Ok(Some(s.d[0].clone())),
+        Some(Value::Real(m)) if m.d.len() == 1 && !is_miss(m.d[0]) && m.d[0] >= 1.0 => {
+            let idx = m.d[0].trunc() as usize;
+            let name = h
+                .var_name(idx)
+                .ok_or_else(|| rc_err(111, format!("selectvar index {idx} out of range")))?;
+            Ok(Some(name))
+        }
         _ => Ok(None),
     }
 }
@@ -91,7 +98,7 @@ pub fn view_binding_args(
 ) -> R<ViewArgs> {
     let rows = rows_arg(i)?;
     let vars = vars_arg(h, j)?;
-    let select = select_arg(sel)?;
+    let select = select_arg(h, sel)?;
     Ok((rows, vars, select))
 }
 
@@ -120,7 +127,7 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             }
             let rows = rows_arg(&v[0])?;
             let vars = vars_arg(h, &v[1])?;
-            let select = select_arg(v.get(2))?;
+            let select = select_arg(h, v.get(2))?;
             if name == "st_data" {
                 Ok(Value::Real(h.st_data(rows.as_deref(), &vars, select.as_deref())?))
             } else {
@@ -134,7 +141,7 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             let rows = rows_arg(&v[0])?;
             let vars = vars_arg(h, &v[1])?;
             let (select, data_arg) = if v.len() == 4 {
-                (select_arg(Some(&v[2]))?, &v[3])
+                (select_arg(h, Some(&v[2]))?, &v[3])
             } else {
                 (None, &v[2])
             };
@@ -266,8 +273,24 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
                 Ok(Value::Void)
             }
         }
-        "st_tempfilename" => Ok(Value::string(h.temp_filename())),
-        "st_tempname" => Ok(Value::string(h.temp_name())),
+        "st_tempfilename" => {
+            if let Some(arg) = v.first() {
+                let n = arg.num()?.max(0.0) as usize;
+                let names: Vec<String> = (0..n).map(|_| h.temp_filename()).collect();
+                Ok(Value::Str(SMat { r: 1, c: n, d: names }))
+            } else {
+                Ok(Value::string(h.temp_filename()))
+            }
+        }
+        "st_tempname" => {
+            if let Some(arg) = v.first() {
+                let n = arg.num()?.max(0.0) as usize;
+                let names: Vec<String> = (0..n).map(|_| h.temp_name()).collect();
+                Ok(Value::Str(SMat { r: 1, c: n, d: names }))
+            } else {
+                Ok(Value::string(h.temp_name()))
+            }
+        }
         "findfile" => {
             let n = v[0].text()?;
             Ok(Value::string(h.find_file(&n).unwrap_or_default()))

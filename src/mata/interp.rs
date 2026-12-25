@@ -192,15 +192,25 @@ impl TokenState {
             self.pos += tok.len();
             return tok;
         }
-        // Check quoted string
+        // Check quoted string (nesting supported when open != close, e.g. `()` or `` `"..."' ``)
         for (open, close) in &self.qchars {
             if !open.is_empty() && rest.starts_with(open.as_str()) {
                 let start = self.pos;
                 self.pos += open.len();
+                let mut depth = 1usize;
                 while self.pos < self.input.len() {
+                    if open != close && self.input[self.pos..].starts_with(open.as_str()) {
+                        depth += 1;
+                        self.pos += open.len();
+                        continue;
+                    }
                     if self.input[self.pos..].starts_with(close.as_str()) {
                         self.pos += close.len();
-                        break;
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                        continue;
                     }
                     let ch = self.input[self.pos..].chars().next().unwrap();
                     self.pos += ch.len_utf8();
@@ -384,7 +394,7 @@ impl Mata {
             Stmt::Expr(e, line) => {
                 let is_assign = matches!(e, Expr::Assign(..) | Expr::IncDec(..));
                 let v = self.eval(e, f, h).map_err(|err| annotate(err, *line))?;
-                if !is_assign && !h.quiet() {
+                if f.is_top_level && !is_assign && !h.quiet() {
                     print_value(&v);
                 }
                 Ok(Flow::Normal)
@@ -1163,6 +1173,59 @@ impl Mata {
         match name {
             "st_view" => return self.st_view_call(args, f, h, false),
             "st_sview" => return self.st_view_call(args, f, h, true),
+            "st_subview" => return self.st_subview_call(args, f, h),
+            "_makesymmetric" => {
+                if args.len() != 1 {
+                    return Err(rc_err(3001, "_makesymmetric(): 1 argument expected"));
+                }
+                let Some(Sub::E(target)) = args.first() else {
+                    return Err(rc_err(3001, "_makesymmetric(): invalid target"));
+                };
+                let target = Self::lvalue_of(target).unwrap_or(target).clone();
+                let ev = self.eval_args(args, f, h)?;
+                let sym = self.call_builtin("makesymmetric", ev, h)?;
+                self.assign_to(&target, sym, f, h)?;
+                return Ok(Value::Void);
+            }
+            "_editvalue" => {
+                if args.len() != 3 {
+                    return Err(rc_err(3001, "_editvalue(): 3 arguments expected"));
+                }
+                let Some(Sub::E(target)) = args.first() else {
+                    return Err(rc_err(3001, "_editvalue(): invalid target"));
+                };
+                let target = Self::lvalue_of(target).unwrap_or(target).clone();
+                let ev = self.eval_args(args, f, h)?;
+                let edited = self.call_builtin("editvalue", ev, h)?;
+                self.assign_to(&target, edited, f, h)?;
+                return Ok(Value::Void);
+            }
+            "tokenset" => {
+                if args.len() != 2 {
+                    return Err(rc_err(3001, "tokenset(): 2 arguments expected"));
+                }
+                let ev = self.eval_args(args, f, h)?;
+                let id = ev[0].num()? as i64;
+                let s = ev[1].text()?;
+                let mut cloned = self
+                    .tokenizers
+                    .get(&id)
+                    .cloned()
+                    .ok_or_else(|| rc_err(3300, "tokenset(): invalid handle"))?;
+                cloned.input = s;
+                cloned.pos = 0;
+                if let Some(Sub::E(target)) = args.first() {
+                    if let Some(lv) = Self::lvalue_of(target).cloned() {
+                        let new_id = self.next_th + 1;
+                        self.next_th = new_id;
+                        self.tokenizers.insert(new_id, cloned);
+                        self.assign_to(&lv, Value::scalar(new_id as f64), f, h)?;
+                        return Ok(Value::Void);
+                    }
+                }
+                self.tokenizers.insert(id, cloned);
+                return Ok(Value::Void);
+            }
             "st_select" => {
                 if args.len() != 3 {
                     return Err(rc_err(3001, "st_select(): 3 arguments expected"));
@@ -1394,7 +1457,7 @@ impl Mata {
             | "fwrite" | "_fwrite" | "fseek"
             | "regexm" | "regexs" | "regexr"
             | "ustrregexm" | "ustrregexs" | "ustrregexrf" | "ustrregexra"
-            | "tokeninit" | "tokenset" | "tokenget" | "tokenrest" | "tokengetall" | "tokenpchars" | "tokenwchars" | "tokenqchars"
+            | "tokeninit" | "tokenget" | "tokenrest" | "tokengetall" | "tokenpchars" | "tokenwchars" | "tokenqchars"
             | "findexternal" | "crexternal" | "rmexternal" => {
                 let vals = self.eval_args(args, f, h)?;
                 return self.call_stateful_builtin(name, vals, h);
@@ -1536,12 +1599,22 @@ impl Mata {
         frame.this = this;
         let n_in = vals.len();
         for (i, p) in def.params.iter().enumerate() {
-            let v = if i < n_in {
-                vals[i].clone()
+            if i < n_in {
+                frame
+                    .locals
+                    .insert(p.name.clone(), Rc::new(RefCell::new(vals[i].clone())));
             } else {
-                default_value(&p.spec)
-            };
-            frame.locals.insert(p.name.clone(), Rc::new(RefCell::new(v)));
+                let is_field = frame
+                    .this
+                    .as_ref()
+                    .is_some_and(|o| o.borrow().fields.contains_key(&p.name));
+                if !is_field {
+                    frame.locals.insert(
+                        p.name.clone(),
+                        Rc::new(RefCell::new(default_value(&p.spec))),
+                    );
+                }
+            }
         }
         self.depth += 1;
         let flow = self.exec_stmt(&def.body, &mut frame, h);
@@ -1801,10 +1874,17 @@ impl Mata {
                             .iter()
                             .filter(|s| !s.is_empty())
                             .map(|s| {
-                                let mut it = s.split_whitespace();
-                                let o = it.next().unwrap_or("").to_string();
-                                let c = it.next().unwrap_or(&o).to_string();
-                                (o, c)
+                                if let Some((l, r)) = s.split_once(' ') {
+                                    (l.to_string(), r.to_string())
+                                } else if s.chars().count() == 2 {
+                                    let mut cs = s.chars();
+                                    (
+                                        cs.next().unwrap().to_string(),
+                                        cs.next().unwrap().to_string(),
+                                    )
+                                } else {
+                                    (s.clone(), s.clone())
+                                }
                             })
                             .collect();
                     }
@@ -1813,14 +1893,6 @@ impl Mata {
                 self.next_th = id;
                 self.tokenizers.insert(id, st);
                 Ok(Value::scalar(id as f64))
-            }
-            "tokenset" => {
-                let id = v.first().ok_or_else(|| rc_err(3001, "tokenset(): missing handle"))?.num()? as i64;
-                let s = v.get(1).ok_or_else(|| rc_err(3001, "tokenset(): missing string"))?.text()?;
-                let st = self.tokenizers.get_mut(&id).ok_or_else(|| rc_err(3300, "tokenset(): invalid handle"))?;
-                st.input = s;
-                st.pos = 0;
-                Ok(Value::Void)
             }
             "tokenget" => {
                 let id = v.first().ok_or_else(|| rc_err(3001, "tokenget(): missing handle"))?.num()? as i64;
@@ -1895,6 +1967,14 @@ impl Mata {
             }
             "findexternal" => {
                 let n = v.first().ok_or_else(|| rc_err(3001, "findexternal(): missing name"))?.text()?;
+                if let Some(fname) = n.strip_suffix("()") {
+                    let fname = fname.trim();
+                    return Ok(if self.has_function(fname) {
+                        Value::Func(fname.to_string())
+                    } else {
+                        Value::Ptr(None)
+                    });
+                }
                 Ok(match self.globals.get(&n) {
                     Some(slot) => Value::Ptr(Some(Rc::clone(slot))),
                     None => Value::Ptr(None),
@@ -1948,6 +2028,177 @@ impl Mata {
                 f.views.insert(vname.clone(), vb);
             } else {
                 self.global_views.insert(vname.clone(), vb);
+            }
+        }
+        Ok(Value::Void)
+    }
+
+    fn st_subview_call(
+        &mut self,
+        args: &[Sub],
+        f: &mut Frame,
+        h: &mut dyn Host,
+    ) -> Result<Value, String> {
+        if args.len() != 4 {
+            return Err(rc_err(3001, "st_subview(): 4 arguments expected"));
+        }
+        let Some(Sub::E(target)) = args.first() else {
+            return Err(rc_err(3001, "st_subview(): invalid target"));
+        };
+        let target = Self::lvalue_of(target).unwrap_or(target).clone();
+        let src_vname = match args.get(1) {
+            Some(Sub::E(Expr::Var(s))) => Some(s.clone()),
+            _ => None,
+        };
+        let rest = self.eval_args(&args[1..], f, h)?;
+        let src_val = &rest[0];
+        let row_spec = &rest[1];
+        let col_spec = &rest[2];
+        let (nr, nc) = match src_val {
+            Value::Real(m) => (m.r, m.c),
+            Value::Str(m) => (m.r, m.c),
+            _ => return Err(rc_err(3250, "st_subview(): matrix or view expected")),
+        };
+        // Resolve 0-based row indices from Mata `[M-5] st_subview` spec:
+        // `.` -> all rows; `1 x 2` row vector `(r1, r2)` -> range; otherwise vector of 1-based indices.
+        let r_idx: Vec<usize> = {
+            let rm = row_spec.mat()?;
+            if rm.d.is_empty() {
+                Vec::new()
+            } else if rm.r == 1 && rm.c == 1 && super::value::is_miss(rm.d[0]) {
+                (0..nr).collect()
+            } else if rm.r == 1 && rm.c == 2 {
+                let r1 = if super::value::is_miss(rm.d[0]) {
+                    1usize
+                } else {
+                    (rm.d[0].trunc() as isize).max(1) as usize
+                };
+                let r2 = if super::value::is_miss(rm.d[1]) {
+                    nr
+                } else {
+                    (rm.d[1].trunc() as isize).min(nr as isize).max(0) as usize
+                };
+                if r1 > r2 || nr == 0 {
+                    Vec::new()
+                } else {
+                    ((r1 - 1)..r2).collect()
+                }
+            } else {
+                let mut out = Vec::with_capacity(rm.d.len());
+                for &x in &rm.d {
+                    if super::value::is_miss(x) {
+                        continue;
+                    }
+                    let idx = x.trunc() as isize;
+                    if idx < 1 || (idx as usize) > nr {
+                        return Err(rc_err(3301, "st_subview(): subscript invalid"));
+                    }
+                    out.push((idx - 1) as usize);
+                }
+                out
+            }
+        };
+        // Resolve 0-based col indices:
+        // `.` -> all cols; `2 x 1` col vector `(c1 \ c2)` -> range; otherwise vector of 1-based indices.
+        let c_idx: Vec<usize> = {
+            let cm = col_spec.mat()?;
+            if cm.d.is_empty() {
+                Vec::new()
+            } else if cm.r == 1 && cm.c == 1 && super::value::is_miss(cm.d[0]) {
+                (0..nc).collect()
+            } else if cm.r == 2 && cm.c == 1 {
+                let c1 = if super::value::is_miss(cm.d[0]) {
+                    1usize
+                } else {
+                    (cm.d[0].trunc() as isize).max(1) as usize
+                };
+                let c2 = if super::value::is_miss(cm.d[1]) {
+                    nc
+                } else {
+                    (cm.d[1].trunc() as isize).min(nc as isize).max(0) as usize
+                };
+                if c1 > c2 || nc == 0 {
+                    Vec::new()
+                } else {
+                    ((c1 - 1)..c2).collect()
+                }
+            } else {
+                let mut out = Vec::with_capacity(cm.d.len());
+                for &x in &cm.d {
+                    if super::value::is_miss(x) {
+                        continue;
+                    }
+                    let idx = x.trunc() as isize;
+                    if idx < 1 || (idx as usize) > nc {
+                        return Err(rc_err(3301, "st_subview(): subscript invalid"));
+                    }
+                    out.push((idx - 1) as usize);
+                }
+                out
+            }
+        };
+        let sub_val = match src_val {
+            Value::Real(m) => {
+                let mut d = Vec::with_capacity(r_idx.len() * c_idx.len());
+                for &ri in &r_idx {
+                    for &ci in &c_idx {
+                        d.push(m.d[ri * m.c + ci]);
+                    }
+                }
+                Value::Real(Mat {
+                    r: r_idx.len(),
+                    c: c_idx.len(),
+                    d,
+                })
+            }
+            Value::Str(m) => {
+                let mut d = Vec::with_capacity(r_idx.len() * c_idx.len());
+                for &ri in &r_idx {
+                    for &ci in &c_idx {
+                        d.push(m.d[ri * m.c + ci].clone());
+                    }
+                }
+                Value::Str(SMat {
+                    r: r_idx.len(),
+                    c: c_idx.len(),
+                    d,
+                })
+            }
+            _ => unreachable!(),
+        };
+        // Propagate live ViewBinding when the source is itself a live view.
+        let src_vb = src_vname.as_ref().and_then(|sn| {
+            f.views
+                .get(sn)
+                .or_else(|| self.global_views.get(sn))
+                .cloned()
+        });
+        self.assign_to(&target, sub_val, f, h)?;
+        if let (Expr::Var(vname), Some(vb)) = (&target, src_vb) {
+            // Map subview row indices onto the source view's underlying observation indices.
+            let mapped_vars: Vec<String> = c_idx
+                .iter()
+                .filter_map(|&ci| vb.vars.get(ci).cloned())
+                .collect();
+            let base_rows: Vec<usize> = if let Some(ref rs) = vb.rows {
+                rs.clone()
+            } else {
+                (0..nr).collect()
+            };
+            let mapped_rows: Vec<usize> = r_idx
+                .iter()
+                .filter_map(|&ri| base_rows.get(ri).copied())
+                .collect();
+            let new_vb = ViewBinding {
+                rows: Some(mapped_rows),
+                vars: mapped_vars,
+                select: vb.select.clone(),
+                is_str: vb.is_str,
+            };
+            if f.locals.contains_key(vname) && !f.is_top_level {
+                f.views.insert(vname.clone(), new_vb);
+            } else {
+                self.global_views.insert(vname.clone(), new_vb);
             }
         }
         Ok(Value::Void)
