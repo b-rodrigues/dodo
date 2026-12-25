@@ -20,6 +20,7 @@ impl Interpreter {
                 value_labels: Vec::new(),
                 characteristics: Vec::new(),
                 sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
             });
         }
         let dataset = self.dataset.as_ref().unwrap();
@@ -1592,6 +1593,7 @@ impl Interpreter {
             value_labels: dataset.value_labels.clone(),
             characteristics: Vec::new(),
             sort_order,
+            sort_preserve_tags: Vec::new(),
         });
         Ok(())
     }
@@ -1908,6 +1910,7 @@ impl Interpreter {
             value_labels: master.value_labels.clone(),
             characteristics: master.characteristics.clone(),
             sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
         };
         if !nolabel {
             for set in using_ds.value_labels {
@@ -2188,6 +2191,7 @@ impl Interpreter {
             value_labels: master.value_labels.clone(),
             characteristics: master.characteristics.clone(),
             sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
         };
         if !nolabel {
             for set in using_ds.value_labels {
@@ -2546,6 +2550,7 @@ impl Interpreter {
             value_labels: Vec::new(),
             characteristics: Vec::new(),
             sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
         });
         Ok(())
     }
@@ -3747,6 +3752,7 @@ impl Interpreter {
             value_labels: dataset.value_labels.clone(),
             characteristics: Vec::new(),
             sort_order,
+            sort_preserve_tags: Vec::new(),
         });
         Ok(())
     }
@@ -3925,6 +3931,7 @@ impl Interpreter {
             value_labels: dataset.value_labels.clone(),
             characteristics: Vec::new(),
             sort_order,
+            sort_preserve_tags: Vec::new(),
         });
         Ok(())
     }

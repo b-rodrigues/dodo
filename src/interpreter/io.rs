@@ -94,6 +94,7 @@ impl Interpreter {
             value_labels: Vec::new(),
             characteristics: Vec::new(),
             sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
         };
         let temp_path = temp_save_path(&handle.path);
         if let Err(err) = ds.to_dta(&temp_path) {
@@ -753,6 +754,7 @@ impl Interpreter {
             value_labels: Vec::new(),
             characteristics: Vec::new(),
             sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
         });
         Ok(())
     }
@@ -982,6 +984,7 @@ impl Interpreter {
             value_labels: Vec::new(),
             characteristics: Vec::new(),
             sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
         });
         Ok(())
     }
@@ -1237,6 +1240,7 @@ impl Interpreter {
                     value_labels: Vec::new(),
                     characteristics: Vec::new(),
                     sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
                 });
                 self.data_changed = false;
                 return Ok(());
@@ -1428,6 +1432,7 @@ impl Interpreter {
             value_labels: Vec::new(),
             characteristics: Vec::new(),
             sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
         });
         if !quiet {
             println!("({ncols} vars, {nrows} obs)");

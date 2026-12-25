@@ -153,8 +153,8 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             Ok(Value::Void)
         }
         "_st_addvar" | "st_addvar" => {
-            if v.len() != 2 {
-                return Err(rc_err(3001, format!("{name}(): 2 arguments expected")));
+            if v.len() < 2 || v.len() > 3 {
+                return Err(rc_err(3001, format!("{name}(): 2 or 3 arguments expected")));
             }
             let names: Vec<String> = match &v[1] {
                 Value::Str(s) => s.d.iter().flat_map(|x| x.split_whitespace().map(str::to_string).collect::<Vec<_>>()).collect(),
@@ -169,7 +169,7 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
                 let ty = if types.len() == 1 { &types[0] } else { types.get(k).unwrap_or(&types[0]) };
                 idxs.push((h.add_var(ty, n)? + 1) as f64);
             }
-            Ok(Value::Real(Mat::col(idxs)))
+            Ok(Value::Real(Mat::row(idxs)))
         }
         "st_matrix" | "st_replacematrix" => {
             if v.len() == 1 {
@@ -293,6 +293,32 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
         }
         "findfile" => {
             let n = v[0].text()?;
+            if let Some(path_arg) = v.get(1) {
+                let path_str = path_arg.text()?;
+                if !path_str.trim().is_empty() {
+                    let first = n
+                        .chars()
+                        .next()
+                        .map(|c| c.to_ascii_lowercase().to_string());
+                    for dir_s in path_str.split(';') {
+                        let d = dir_s.trim();
+                        if d.is_empty() {
+                            continue;
+                        }
+                        let dir = std::path::Path::new(d);
+                        let c1 = dir.join(&n);
+                        if c1.is_file() {
+                            return Ok(Value::string(c1.display().to_string()));
+                        }
+                        if let Some(ref f) = first {
+                            let c2 = dir.join(f).join(&n);
+                            if c2.is_file() {
+                                return Ok(Value::string(c2.display().to_string()));
+                            }
+                        }
+                    }
+                }
+            }
             Ok(Value::string(h.find_file(&n).unwrap_or_default()))
         }
         "st_nobs" => Ok(Value::scalar(h.nobs() as f64)),
@@ -373,6 +399,24 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
         "st_vlexists" => {
             let n = v[0].text()?;
             Ok(Value::bool(h.vl_exists(&n)))
+        }
+        "st_vlmodify" => {
+            let name = v[0].text()?;
+            let vals = v[1].mat()?;
+            let texts = v[2].smat()?;
+            let n = vals.d.len().min(texts.d.len());
+            let mut pairs = Vec::with_capacity(n);
+            for i in 0..n {
+                if !is_miss(vals.d[i]) {
+                    pairs.push((vals.d[i].trunc() as i32, texts.d[i].clone()));
+                }
+            }
+            h.vl_modify(&name, &pairs);
+            Ok(Value::Void)
+        }
+        "st_vldrop" => {
+            h.vl_drop(&v[0].text()?);
+            Ok(Value::Void)
         }
         "st_vlmap" => {
             if v.len() != 2 {

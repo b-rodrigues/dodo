@@ -347,6 +347,7 @@ impl Interpreter {
             value_labels: Vec::new(),
             characteristics: Vec::new(),
             sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
         });
         self.r_results.clear();
         self.r_results
@@ -722,6 +723,7 @@ impl Interpreter {
             value_labels: orig_ds.value_labels.clone(),
             characteristics: Vec::new(),
             sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
         };
 
         if let Some(ref spath) = saving_path {
@@ -1035,6 +1037,7 @@ impl Interpreter {
             value_labels: orig_ds.value_labels.clone(),
             characteristics: Vec::new(),
             sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
         };
 
         if let Some(ref spath) = saving_path {

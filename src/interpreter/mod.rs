@@ -117,6 +117,7 @@ enum Stmt {
         rclass: bool,
         eclass: bool,
         sclass: bool,
+        sortpreserve: bool,
         body: Vec<Stmt>,
     },
     PrefixBlock {
@@ -144,6 +145,7 @@ struct UserProgram {
     rclass: bool,
     eclass: bool,
     sclass: bool,
+    sortpreserve: bool,
     body: Vec<Stmt>,
     ado_namespace: Option<String>,
 }
@@ -273,6 +275,7 @@ pub struct Interpreter {
     deadline: Option<Instant>,
     mata: Option<crate::mata::Mata>,
     tab_objects: HashMap<String, tab_object::TabObj>,
+    class_arrays: HashMap<String, Vec<String>>,
     putexcel_state: Option<io::PutExcelState>,
     data_changed: bool,
 }
@@ -356,6 +359,7 @@ impl Interpreter {
             deadline: None,
             mata: Some(crate::mata::Mata::new()),
             tab_objects: HashMap::new(),
+            class_arrays: HashMap::new(),
             putexcel_state: None,
             data_changed: false,
         }
@@ -491,6 +495,7 @@ impl Interpreter {
                     rclass,
                     eclass,
                     sclass,
+                    sortpreserve,
                     body,
                 } => {
                     let key = name.clone();
@@ -504,6 +509,7 @@ impl Interpreter {
                         rclass: *rclass,
                         eclass: *eclass,
                         sclass: *sclass,
+                        sortpreserve: *sortpreserve,
                         body: body.clone(),
                         ado_namespace: self.loading_ado.clone(),
                     };
@@ -1395,6 +1401,7 @@ impl Interpreter {
                         value_labels: Vec::new(),
                         characteristics: Vec::new(),
                         sort_order: Vec::new(),
+                    sort_preserve_tags: Vec::new(),
                     };
                     &empty_ds
                 } else {
@@ -1762,6 +1769,22 @@ impl Interpreter {
             }
             "_fv_check_depvar" => {
                 self.exec_fv_check_depvar(rest)?;
+                Ok(Flow::Normal)
+            }
+            "opts_exclusive" => {
+                self.exec_opts_exclusive(rest)?;
+                Ok(Flow::Normal)
+            }
+            "unopvarlist" => {
+                self.exec_unopvarlist(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_ms_parse_parts" => {
+                self.exec_ms_parse_parts(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_ms_findomitted" => {
+                self.exec_ms_findomitted(rest)?;
                 Ok(Flow::Normal)
             }
             "_rmcoll" | "_rmcollright" => {
@@ -2307,21 +2330,48 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "findfile" => {
-                let (main, _) = split_comma(rest);
+                let (main, opts) = split_comma(rest);
                 let fname = strip_quotes(main.trim());
                 if fname.is_empty() {
                     return Err(rc_err(198, "findfile requires a filename"));
                 }
+                let mut search_dirs: Vec<PathBuf> = Vec::new();
+                for opt in split_option_tokens(opts) {
+                    if let Some(inner) = parse_paren_option(&opt, &["path"]) {
+                        for part in strip_quotes(inner.trim()).split(';') {
+                            let p = part.trim();
+                            if !p.is_empty() {
+                                search_dirs.push(PathBuf::from(p));
+                            }
+                        }
+                    }
+                }
                 let mut found: Option<PathBuf> = None;
-                let direct = self.cwd.join(fname);
-                if direct.is_file() {
-                    found = Some(direct);
-                } else {
-                    for dir in &self.options.adopath {
+                if search_dirs.is_empty() {
+                    let direct = self.cwd.join(fname);
+                    if direct.is_file() {
+                        found = Some(direct);
+                    } else {
+                        search_dirs = self.options.adopath.clone();
+                    }
+                }
+                if found.is_none() {
+                    let first = fname
+                        .chars()
+                        .next()
+                        .map(|c| c.to_ascii_lowercase().to_string());
+                    for dir in &search_dirs {
                         let cand = dir.join(fname);
                         if cand.is_file() {
                             found = Some(cand);
                             break;
+                        }
+                        if let Some(ref f) = first {
+                            let cand2 = dir.join(f).join(fname);
+                            if cand2.is_file() {
+                                found = Some(cand2);
+                                break;
+                            }
                         }
                     }
                 }
@@ -2782,7 +2832,9 @@ impl Interpreter {
             return Ok(false);
         };
         let saved_loading_ado = self.loading_ado.replace(command.to_string());
+        self.active_ado_ns.push(Some(command.to_string()));
         let run_res = self.run_nested(&ado_path, true, false);
+        self.active_ado_ns.pop();
         self.loading_ado = saved_loading_ado;
         run_res?;
         if self.programs.contains_key(command) {
@@ -2862,6 +2914,7 @@ impl Interpreter {
     fn scalar_env(&self) -> EvalEnv<'_> {
         let mut env = EvalEnv::scalar(&self.options.username, &self.cwd);
         env.dataset = self.dataset.as_ref();
+        env.adopath = &self.options.adopath;
         let mut env = env
             .with_r_results(&self.r_results)
             .with_e_results(
@@ -3178,6 +3231,7 @@ impl Interpreter {
                     value_labels: Vec::new(),
                     characteristics: Vec::new(),
                     sort_order: Vec::new(),
+                    sort_preserve_tags: Vec::new(),
                 });
                 if target < dataset.rows.len() {
                     return Err(format!(
@@ -3441,6 +3495,40 @@ impl Interpreter {
                             .unwrap_or(0);
                         self.locals.insert(target.to_string(), (cur - 1).to_string());
                         output.push_str(&cur.to_string());
+                        index = close + 1;
+                        continue;
+                    }
+                    if let Some(dot_inner) = inner.strip_prefix('.') {
+                        let dt = dot_inner.trim();
+                        if let Some(arr_name) = dt.strip_suffix(".arrnels") {
+                            let n = self
+                                .class_arrays
+                                .get(arr_name.trim())
+                                .map_or(0, Vec::len);
+                            output.push_str(&n.to_string());
+                            index = close + 1;
+                            continue;
+                        }
+                        if let (Some(lb), Some(rb)) = (dt.find('['), dt.rfind(']')) {
+                            if rb > lb {
+                                let arr_name = dt[..lb].trim();
+                                if let Ok(pos) = dt[lb + 1..rb].trim().parse::<usize>() {
+                                    if pos >= 1 {
+                                        if let Some(val) = self
+                                            .class_arrays
+                                            .get(arr_name)
+                                            .and_then(|v| v.get(pos - 1))
+                                        {
+                                            output.push_str(val);
+                                        }
+                                    }
+                                    index = close + 1;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    if inner.is_empty() {
                         index = close + 1;
                         continue;
                     }

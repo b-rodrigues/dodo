@@ -2789,6 +2789,74 @@ impl Mata {
                 h.write_output(&rendered);
                 Ok(Value::Void)
             }
+            "plural" => {
+                nargs(name, v, 2, 3)?;
+                let n = v[0].num()?;
+                let is_one = !is_miss(n) && n == 1.0;
+                let s1 = v[1].text()?;
+                if v.len() >= 3 {
+                    let s2 = v[2].text()?;
+                    Ok(Value::string(if is_one { s1 } else { s2 }))
+                } else {
+                    Ok(Value::string(if is_one { String::new() } else { s1 }))
+                }
+            }
+            "strproper" | "ustrtitle" => {
+                nargs(name, v, 1, 1)?;
+                let sm = v[0].smat()?;
+                let d: Vec<String> = sm
+                    .d
+                    .iter()
+                    .map(|s| {
+                        let mut out = String::with_capacity(s.len());
+                        let mut cap = true;
+                        for ch in s.chars() {
+                            if ch.is_alphabetic() {
+                                if cap {
+                                    for uc in ch.to_uppercase() {
+                                        out.push(uc);
+                                    }
+                                    cap = false;
+                                } else {
+                                    for lc in ch.to_lowercase() {
+                                        out.push(lc);
+                                    }
+                                }
+                            } else {
+                                out.push(ch);
+                                cap = true;
+                            }
+                        }
+                        out
+                    })
+                    .collect();
+                Ok(Value::Str(SMat { r: sm.r, c: sm.c, d }))
+            }
+            "diag0cnt" => {
+                nargs(name, v, 1, 1)?;
+                let m = v[0].mat()?;
+                let n = m.r.min(m.c);
+                let cnt = (0..n).filter(|&i| m.at(i, i) == 0.0).count();
+                Ok(Value::scalar(cnt as f64))
+            }
+            "edittozerotol" | "edittozero" => {
+                nargs(name, v, 2, 2)?;
+                let m = v[0].mat()?;
+                let tol = v[1].num()?;
+                let scale = if name == "edittozero" {
+                    let s: f64 = m.d.iter().filter(|x| !is_miss(**x)).map(|x| x.abs()).sum();
+                    let n = m.d.iter().filter(|x| !is_miss(**x)).count().max(1) as f64;
+                    tol * f64::EPSILON * (s / n).max(1.0)
+                } else {
+                    tol
+                };
+                let d: Vec<f64> = m
+                    .d
+                    .iter()
+                    .map(|&x| if !is_miss(x) && x.abs() <= scale { 0.0 } else { x })
+                    .collect();
+                Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
+            }
             "makesymmetric" => {
                 nargs(name, v, 1, 1)?;
                 let m = v[0].mat()?;

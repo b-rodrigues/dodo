@@ -200,7 +200,7 @@ pub(super) fn parse_statements(
             continue;
         }
         if is_program_define_line(&line) {
-            let (name, rclass, eclass, sclass) = parse_program_define_header(&line)?;
+            let (name, rclass, eclass, sclass, sortpreserve) = parse_program_define_header(&line)?;
             *index += 1;
             let mut body_lines = Vec::new();
             let mut found_end = false;
@@ -223,6 +223,7 @@ pub(super) fn parse_statements(
                 rclass,
                 eclass,
                 sclass,
+                sortpreserve,
                 body,
             });
             continue;
@@ -518,7 +519,11 @@ pub(super) fn parse_statements(
                 }
             }
         }
-        if line.starts_with("else") && (line.starts_with("else ") || line == "else") {
+        if line == "else"
+            || line
+                .strip_prefix("else")
+                .is_some_and(|r| r.starts_with(char::is_whitespace))
+        {
             if line.contains('{') {
                 return Err(format!(
                     "syntax error: Stata requires 'else' on its own line after '}}': {line}"
@@ -574,10 +579,18 @@ pub(super) fn parse_else_chain(
             return Ok(Vec::new());
         }
     }
-    if next.starts_with("else") && next.ends_with('{') && (next == "else{" || next.starts_with("else ")) {
+    if next == "else{"
+        || (next.ends_with('{')
+            && next
+                .strip_prefix("else")
+                .is_some_and(|r| r.starts_with(char::is_whitespace)))
+    {
         *index = scan + 1;
         parse_statements(lines, index, true, depth + 1)
-    } else if let Some(after_else) = next.strip_prefix("else ") {
+    } else if let Some(after_else) = next
+        .strip_prefix("else")
+        .filter(|r| r.starts_with(char::is_whitespace))
+    {
         let ecmd = after_else.trim().to_string();
         *index = scan + 1;
         Ok(vec![Stmt::Command(ecmd)])
@@ -2488,7 +2501,12 @@ pub(crate) fn render_smcl(input: &str) -> String {
                     i += rel_end + 2;
                     continue;
                 }
-                if let Some(rest_after_colon) = t.split_once(':').and_then(|(k, v)| {
+                let colon_split = if low.starts_with("browse ") || low.starts_with("stata ") || low.starts_with("help ") {
+                    t.rsplit_once(':')
+                } else {
+                    t.split_once(':')
+                };
+                if let Some(rest_after_colon) = colon_split.and_then(|(k, v)| {
                     let kl = k.trim().to_ascii_lowercase();
                     if let Some(n_str) = kl.strip_prefix("dup") {
                         let n: usize = n_str.trim().parse().unwrap_or(1).min(200);
@@ -2499,6 +2517,7 @@ pub(crate) fn render_smcl(input: &str) -> String {
                         || kl.starts_with("center")
                         || kl.starts_with("stata")
                         || kl.starts_with("help")
+                        || kl.starts_with("browse")
                         || matches!(kl.as_str(), "bf" | "it" | "txt" | "res" | "err" | "inp")
                     {
                         Some(v.to_string())
@@ -2921,7 +2940,9 @@ pub(super) fn skip_balanced_delims(bytes: &[u8], start: usize, open: u8, close: 
     None
 }
 
-pub(super) fn parse_program_define_header(line: &str) -> Result<(String, bool, bool, bool), String> {
+pub(super) fn parse_program_define_header(
+    line: &str,
+) -> Result<(String, bool, bool, bool, bool), String> {
     let (_, after_prog) = split_word(line.trim());
     let (main, options) = split_comma(after_prog.trim());
     let (first, after_first) = split_word(main.trim());
@@ -2937,7 +2958,10 @@ pub(super) fn parse_program_define_header(line: &str) -> Result<(String, bool, b
     let rclass = opts.iter().any(|opt| opt.eq_ignore_ascii_case("rclass"));
     let eclass = opts.iter().any(|opt| opt.eq_ignore_ascii_case("eclass"));
     let sclass = opts.iter().any(|opt| opt.eq_ignore_ascii_case("sclass"));
-    Ok((name.to_string(), rclass, eclass, sclass))
+    let sortpreserve = opts
+        .iter()
+        .any(|opt| opt.eq_ignore_ascii_case("sortpreserve"));
+    Ok((name.to_string(), rclass, eclass, sclass, sortpreserve))
 }
 
 pub(super) fn split_weight_clause(main: &str) -> Result<(String, Option<(WeightKind, String)>), String> {
@@ -3706,6 +3730,13 @@ pub(super) fn split_option_tokens(options: &str) -> Vec<String> {
             } else if ch == ')' {
                 paren_depth = paren_depth.saturating_sub(1);
                 current.push(ch);
+                if paren_depth == 0
+                    && chars
+                        .get(i + 1)
+                        .is_some_and(|nc| nc.is_ascii_alphanumeric() || *nc == '_')
+                {
+                    tokens.push(std::mem::take(&mut current));
+                }
             } else if paren_depth == 0 && (ch.is_whitespace() || ch == ',') {
                 if !current.is_empty() {
                     tokens.push(std::mem::take(&mut current));

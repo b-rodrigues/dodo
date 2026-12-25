@@ -94,6 +94,7 @@ pub struct Dataset {
     pub value_labels: Vec<ValueLabelSet>,
     pub characteristics: Vec<Characteristic>,
     pub sort_order: Vec<u32>,
+    pub sort_preserve_tags: Vec<Vec<usize>>,
 }
 
 impl Dataset {
@@ -201,6 +202,7 @@ impl Dataset {
             value_labels,
             characteristics,
             sort_order: schema.sort_order().to_vec(),
+            sort_preserve_tags: Vec::new(),
         })
     }
 
@@ -535,10 +537,49 @@ impl Dataset {
         let old_rows = std::mem::take(&mut self.rows);
         let mut slots: Vec<Option<Vec<Cell>>> = old_rows.into_iter().map(Some).collect();
         self.rows = order
-            .into_iter()
-            .map(|index| slots[index].take().expect("row index appears once"))
+            .iter()
+            .map(|&index| slots[index].take().expect("row index appears once"))
             .collect();
-        self.sort_order = keys.iter().map(|&(column, _)| column as u32).collect();
+        for tags in &mut self.sort_preserve_tags {
+            if tags.len() == order.len() {
+                let old_tags = std::mem::take(tags);
+                *tags = order.iter().map(|&index| old_tags[index]).collect();
+            }
+        }
+        if !missing_first_desc && keys.iter().all(|&(_, asc)| asc) {
+            self.sort_order = keys.iter().map(|&(column, _)| column as u32).collect();
+        } else {
+            self.sort_order.clear();
+        }
+    }
+
+    /// Push a sort-preserve tracking permutation before entering a `sortpreserve` program.
+    pub fn push_sort_preserve(&mut self) -> Vec<u32> {
+        self.sort_preserve_tags.push((0..self.rows.len()).collect());
+        self.sort_order.clone()
+    }
+
+    /// Restore row order and `sort_order` when exiting a `sortpreserve` program.
+    pub fn pop_sort_preserve(&mut self, saved_sort_order: Vec<u32>) {
+        if let Some(tags) = self.sort_preserve_tags.pop() {
+            if tags.len() == self.rows.len() {
+                let mut order: Vec<usize> = (0..tags.len()).collect();
+                order.sort_by_key(|&i| tags[i]);
+                let old_rows = std::mem::take(&mut self.rows);
+                let mut slots: Vec<Option<Vec<Cell>>> = old_rows.into_iter().map(Some).collect();
+                self.rows = order
+                    .iter()
+                    .map(|&index| slots[index].take().expect("row index appears once"))
+                    .collect();
+                for outer_tags in &mut self.sort_preserve_tags {
+                    if outer_tags.len() == order.len() {
+                        let old_tags = std::mem::take(outer_tags);
+                        *outer_tags = order.iter().map(|&index| old_tags[index]).collect();
+                    }
+                }
+                self.sort_order = saved_sort_order;
+            }
+        }
     }
 
     pub fn compress(&mut self) {
@@ -1177,6 +1218,7 @@ mod tests {
             value_labels: Vec::new(),
             characteristics: Vec::new(),
             sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
         };
         let orig_rows = ds.rows.clone();
         let cols = ds.to_columns();

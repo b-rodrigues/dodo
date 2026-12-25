@@ -50,6 +50,8 @@ pub struct EvalEnv<'a> {
     pub noisily: bool,
     /// Whether the dataset in memory has unsaved modifications (`c(changed)`).
     pub data_changed: bool,
+    /// Active `adopath` directories (`c(adopath)`).
+    pub adopath: &'a [std::path::PathBuf],
 }
 
 impl<'a> EvalEnv<'a> {
@@ -85,6 +87,7 @@ impl<'a> EvalEnv<'a> {
             current_frame: "default",
             noisily: true,
             data_changed: false,
+            adopath: &[],
         }
     }
 
@@ -120,6 +123,7 @@ impl<'a> EvalEnv<'a> {
             current_frame: "default",
             noisily: true,
             data_changed: false,
+            adopath: &[],
         }
     }
 
@@ -163,6 +167,7 @@ impl<'a> EvalEnv<'a> {
             current_frame: "default",
             noisily: true,
             data_changed: false,
+            adopath: &[],
         }
     }
 
@@ -941,7 +946,16 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "current_date" => Ok(Cell::String("24 Dec 2026".to_string())),
                 "current_time" => Ok(Cell::String("12:00:00".to_string())),
                 "changed" => Ok(Cell::Number(if env.data_changed { 1.0 } else { 0.0 })),
-                "filename" | "filedate" | "adopath" | "sysdir_plus" | "sysdir_personal"
+                "adopath" => {
+                    let s = env
+                        .adopath
+                        .iter()
+                        .map(|p| p.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(";");
+                    Ok(Cell::String(s))
+                }
+                "filename" | "filedate" | "sysdir_plus" | "sysdir_personal"
                 | "sysdir_base" | "sysdir_stata" | "sysdir_site" => Ok(Cell::String(String::new())),
                 "linesize" => Ok(Cell::Number(80.0)),
                 "varabbrev" => Ok(Cell::String(
@@ -953,6 +967,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                     .to_string(),
                 )),
                 "more" => Ok(Cell::String("off".to_string())),
+                "type" => Ok(Cell::String("float".to_string())),
                 "dp" => Ok(Cell::String("period".to_string())),
                 "dirsep" => Ok(Cell::String("/".to_string())),
                 "max_macrolen" => Ok(Cell::Number(165200.0)),
@@ -1764,6 +1779,35 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 }
             }
             Ok(Cell::Missing)
+        }
+        "ftail" => {
+            if values.len() != 3 {
+                return Err("Ftail() requires 3 arguments".to_string());
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+            ) {
+                (Some(d1), Some(d2), Some(f)) if d1 > 0.0 && d2 > 0.0 => {
+                    Ok(Cell::Number(crate::regression::f_sf(f, d1, d2)))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "plural" => {
+            if values.len() < 2 {
+                return Err("plural() requires 2 or 3 arguments".to_string());
+            }
+            let n = numeric_arg(&values, 0)?;
+            let is_one = n.is_some_and(|v| v == 1.0);
+            let s1 = string_arg(&values, 1)?;
+            if values.len() >= 3 {
+                let s2 = string_arg(&values, 2)?;
+                Ok(Cell::String(if is_one { s1 } else { s2 }.to_string()))
+            } else {
+                Ok(Cell::String(if is_one { "" } else { s1 }.to_string()))
+            }
         }
         "d" | "td" => {
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
@@ -3469,6 +3513,51 @@ pub(crate) fn regex_match_with_lookaround(
                 let positive = tail.starts_with("(?=");
                 lookahead = Some((positive, tail[3..tail.len() - 1].to_string()));
                 core = &core[..oi];
+            }
+        }
+    }
+
+    // Handle interior positive/negative lookahead (?=...) / (?!...) such as `^* require (?=\d)(.*)$`.
+    if lookbehind.is_none() && lookahead.is_none() {
+        let la_pos = core.find("(?=").into_iter().chain(core.find("(?!")).min();
+        if let Some(pos) = la_pos {
+            if let Some(close) = find_matching_paren(core, pos) {
+                let positive = core[pos..].starts_with("(?=");
+                let prefix = &core[..pos];
+                let la_body = &core[pos + 3..close];
+                let suffix = &core[close + 1..];
+                let pre_re = regex::RegexBuilder::new(prefix)
+                    .case_insensitive(case_insensitive)
+                    .build()
+                    .map_err(|e| e.to_string())?;
+                let la_re = regex::RegexBuilder::new(&format!(r"\A(?:{la_body})"))
+                    .case_insensitive(case_insensitive)
+                    .build()
+                    .map_err(|e| e.to_string())?;
+                let suf_re = regex::RegexBuilder::new(&format!(r"\A(?:{suffix})"))
+                    .case_insensitive(case_insensitive)
+                    .build()
+                    .map_err(|e| e.to_string())?;
+                for caps in pre_re.captures_iter(s) {
+                    let Some(m0) = caps.get(0) else { continue };
+                    let mid = m0.end();
+                    let tail = &s[mid..];
+                    if la_re.is_match(tail) != positive {
+                        continue;
+                    }
+                    if let Some(scaps) = suf_re.captures(tail) {
+                        let sm0 = scaps.get(0).unwrap();
+                        let mut out = vec![s[m0.start()..mid + sm0.end()].to_string()];
+                        for i in 1..caps.len() {
+                            out.push(caps.get(i).map(|m| m.as_str().to_string()).unwrap_or_default());
+                        }
+                        for i in 1..scaps.len() {
+                            out.push(scaps.get(i).map(|m| m.as_str().to_string()).unwrap_or_default());
+                        }
+                        return Ok(Some(out));
+                    }
+                }
+                return Ok(None);
             }
         }
     }

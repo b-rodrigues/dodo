@@ -556,6 +556,16 @@ impl<'a> crate::mata::Host for MataHost<'a> {
             .as_ref()
             .is_some_and(|ds| ds.value_labels.iter().any(|vl| vl.name() == name))
     }
+    fn vl_modify(&mut self, name: &str, pairs: &[(i32, String)]) {
+        if let Some(ds) = self.interp.dataset.as_mut() {
+            ds.define_value_label(name, pairs, true);
+        }
+    }
+    fn vl_drop(&mut self, name: &str) {
+        if let Some(ds) = self.interp.dataset.as_mut() {
+            ds.drop_value_label(name);
+        }
+    }
     fn add_obs(&mut self, n: usize) -> Result<(), String> {
         if n == 0 {
             return Ok(());
@@ -587,10 +597,18 @@ impl Interpreter {
             Some(m) => m,
             None => return Err("Mata: nested Mata calls from stata() are not supported".to_string()),
         };
+        let ado_ns = self
+            .active_ado_ns
+            .last()
+            .cloned()
+            .flatten()
+            .or_else(|| self.loading_ado.clone());
+        let saved_ns = engine.set_ado_ns(ado_ns);
         let result = {
             let mut host = MataHost { interp: self, quiet };
             engine.run_source(src, &mut host)
         };
+        engine.set_ado_ns(saved_ns);
         self.mata = Some(engine);
         result
     }

@@ -109,6 +109,8 @@ pub trait Host {
     fn var_value_label(&self, _name: &str) -> Option<String> { None }
     fn set_var_value_label(&mut self, _name: &str, _lbl: &str) {}
     fn vl_exists(&self, _name: &str) -> bool { false }
+    fn vl_modify(&mut self, _name: &str, _pairs: &[(i32, String)]) {}
+    fn vl_drop(&mut self, _name: &str) {}
     fn add_obs(&mut self, _n: usize) -> Result<(), String> { Ok(()) }
     fn drop_obs_mask(&mut self, _drop: &[bool]) -> Result<(), String> { Ok(()) }
     fn macro_expand(&mut self, s: &str) -> String { s.to_string() }
@@ -251,6 +253,8 @@ pub struct Mata {
     pub globals: HashMap<String, Rc<RefCell<Value>>>,
     pub(super) global_views: HashMap<String, ViewBinding>,
     pub(super) funcs: HashMap<String, Rc<FuncDef>>,
+    pub(super) ado_funcs: HashMap<String, HashMap<String, Rc<FuncDef>>>,
+    pub(super) current_ado_ns: Option<String>,
     pub(super) classes: HashMap<String, ClassDef>,
     pub(super) open_files: HashMap<i64, std::fs::File>,
     pub(super) next_fh: i64,
@@ -295,7 +299,29 @@ impl Mata {
         self.globals.clear();
         self.global_views.clear();
         self.funcs.clear();
+        self.ado_funcs.clear();
         self.classes.clear();
+    }
+
+    pub fn set_ado_ns(&mut self, ns: Option<String>) -> Option<String> {
+        std::mem::replace(&mut self.current_ado_ns, ns)
+    }
+
+    pub fn rename_global(&mut self, old: &str, new: &str) -> Result<(), String> {
+        let old = old.trim();
+        let new = new.trim();
+        if old.is_empty() || new.is_empty() {
+            return Err(rc_err(3000, "mata rename requires two names"));
+        }
+        if let Some(val) = self.globals.remove(old) {
+            self.globals.insert(new.to_string(), val);
+            if let Some(view) = self.global_views.remove(old) {
+                self.global_views.insert(new.to_string(), view);
+            }
+            Ok(())
+        } else {
+            Err(rc_err(3499, format!("{old} not found")))
+        }
     }
 
     pub fn drop_names(&mut self, names: &[String]) {
@@ -363,6 +389,23 @@ impl Mata {
         result
     }
 
+    fn lookup_method(&self, class: &str, name: &str) -> Option<Rc<FuncDef>> {
+        let mut cur = Some(class);
+        let mut hops = 0usize;
+        while let Some(cn) = cur {
+            if hops > 32 {
+                break;
+            }
+            hops += 1;
+            let c = self.classes.get(cn)?;
+            if let Some(m) = c.methods.get(name) {
+                return Some(m.clone());
+            }
+            cur = c.parent.as_deref();
+        }
+        None
+    }
+
     fn define_func(&mut self, def: FuncDef) {
         if def.class.is_none() && SHIMMED.contains(&def.name.as_str()) {
             return;
@@ -377,6 +420,12 @@ impl Mata {
                 entry.methods.insert(def.name.clone(), def.clone());
             }
             None => {
+                if let Some(ref ns) = self.current_ado_ns {
+                    self.ado_funcs
+                        .entry(ns.clone())
+                        .or_default()
+                        .insert(def.name.clone(), def.clone());
+                }
                 self.funcs.insert(def.name.clone(), def);
             }
         }
@@ -749,18 +798,34 @@ impl Mata {
                 return Err(rc_err(3200, "invalid range subscript"));
             };
             let m = self.eval(e, f, h)?.into_mat()?;
+            let rng_inline = |lo: f64, hi: f64, ext: usize| -> Vec<usize> {
+                let lo = if super::value::is_miss(lo) { 1 } else { lo as usize };
+                let hi = if super::value::is_miss(hi) { ext } else { hi as usize };
+                (lo.max(1)..=hi.min(ext)).map(|x| x - 1).collect()
+            };
             if m.r == 2 && m.c == 2 {
                 r1 = m.at(0, 0);
                 c1 = m.at(0, 1);
                 r2 = m.at(1, 0);
                 c2 = m.at(1, 1);
-            } else if m.d.len() == 2 {
+            } else if m.r == 1 && m.c == 2 {
                 r1 = m.d[0];
                 c1 = m.d[1];
                 r2 = r1;
                 c2 = c1;
+            } else if m.r == 2 && m.c == 1 {
+                // 2x1 colvector (a \ b): selects range a..b along vector axis
+                if rows == 1 && cols > 1 {
+                    return Ok((Idx::All, Idx::List(rng_inline(m.d[0], m.d[1], cols))));
+                }
+                return Ok((Idx::List(rng_inline(m.d[0], m.d[1], rows)), Idx::All));
+            } else if m.r == 1 && m.c == 1 {
+                if rows == 1 && cols > 1 {
+                    return Ok((Idx::All, Idx::List(rng_inline(m.d[0], m.d[0], cols))));
+                }
+                return Ok((Idx::List(rng_inline(m.d[0], m.d[0], rows)), Idx::All));
             } else {
-                return Err(rc_err(3200, "range subscript matrix must be 1x2 or 2x2"));
+                return Err(rc_err(3200, "range subscript matrix must be 1x2, 2x1, or 2x2"));
             }
         } else if b.is_empty() {
             let v = scal(self, a, f, h)?;
@@ -1016,6 +1081,27 @@ impl Mata {
             Expr::Call(name, args) => self.eval_call(name, args, f, h, true),
             Expr::GlobalCall(name, args) => self.eval_call(name, args, f, h, false),
             Expr::MethodCall(o, name, args) => {
+                if matches!(o.as_ref(), Expr::Var(v) if v == "super") {
+                    let obj = f
+                        .this
+                        .clone()
+                        .ok_or_else(|| rc_err(3499, "super: not inside a class method"))?;
+                    let cur_class = f
+                        .class
+                        .clone()
+                        .unwrap_or_else(|| obj.borrow().class.clone());
+                    let parent = self
+                        .classes
+                        .get(&cur_class)
+                        .and_then(|c| c.parent.clone())
+                        .ok_or_else(|| {
+                            rc_err(3499, format!("super.{name}(): class {cur_class} has no parent"))
+                        })?;
+                    let def = self
+                        .lookup_method(&parent, name)
+                        .ok_or_else(|| rc_err(3499, format!("{parent}.{name}(): method not found")))?;
+                    return self.call_with_args(&def, args, Some(obj), f, h);
+                }
                 let ov = self.eval(o, f, h)?;
                 if let Value::Assoc(a) = ov {
                     let vals = self.eval_args(args, f, h)?;
@@ -1079,10 +1165,7 @@ impl Mata {
                 };
                 let class = obj.borrow().class.clone();
                 let def = self
-                    .classes
-                    .get(&class)
-                    .and_then(|c| c.methods.get(name))
-                    .cloned()
+                    .lookup_method(&class, name)
                     .ok_or_else(|| rc_err(3499, format!("{class}.{name}(): method not found")))?;
                 self.call_with_args(&def, args, Some(obj), f, h)
             }
@@ -1174,6 +1257,19 @@ impl Mata {
             "st_view" => return self.st_view_call(args, f, h, false),
             "st_sview" => return self.st_view_call(args, f, h, true),
             "st_subview" => return self.st_subview_call(args, f, h),
+            "_edittozerotol" | "_edittozero" => {
+                if args.len() != 2 {
+                    return Err(rc_err(3001, format!("{name}(): 2 arguments expected")));
+                }
+                let Some(Sub::E(target)) = args.first() else {
+                    return Err(rc_err(3001, format!("{name}(): invalid target")));
+                };
+                let target = Self::lvalue_of(target).unwrap_or(target).clone();
+                let ev = self.eval_args(args, f, h)?;
+                let res = self.call_builtin(&name[1..], ev, h)?;
+                self.assign_to(&target, res, f, h)?;
+                return Ok(Value::Void);
+            }
             "_makesymmetric" => {
                 if args.len() != 1 {
                     return Err(rc_err(3001, "_makesymmetric(): 1 argument expected"));
@@ -1318,8 +1414,10 @@ impl Mata {
                 if let (Some(Sub::E(a)), Some(Sub::E(b))) = (args.first(), args.get(1)) {
                     let va = self.eval(a, f, h)?;
                     let vb = self.eval(b, f, h)?;
-                    self.assign_to(a, vb, f, h)?;
-                    self.assign_to(b, va, f, h)?;
+                    let la = Self::lvalue_of(a).unwrap_or(a).clone();
+                    let lb = Self::lvalue_of(b).unwrap_or(b).clone();
+                    self.assign_to(&la, vb, f, h)?;
+                    self.assign_to(&lb, va, f, h)?;
                     return Ok(Value::Void);
                 }
             }
@@ -1467,15 +1565,21 @@ impl Mata {
         // method of the current class
         if allow_method {
             if let Some(cn) = f.class.clone() {
-                let def = self.classes.get(&cn).and_then(|c| c.methods.get(name)).cloned();
-                if let Some(def) = def {
+                if let Some(def) = self.lookup_method(&cn, name) {
                     let this = f.this.clone();
                     return self.call_with_args(&def, args, this, f, h);
                 }
             }
         }
-        // user-defined function
-        if let Some(def) = self.funcs.get(name).cloned() {
+        // user-defined function (prefer private function of the active .ado file)
+        let user_def = self
+            .current_ado_ns
+            .as_deref()
+            .and_then(|ns| self.ado_funcs.get(ns))
+            .and_then(|m| m.get(name))
+            .or_else(|| self.funcs.get(name))
+            .cloned();
+        if let Some(def) = user_def {
             return self.call_with_args(&def, args, None, f, h);
         }
         // class constructor: `C()`, `C(n)`, or `C(r, c)`

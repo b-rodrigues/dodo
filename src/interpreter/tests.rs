@@ -2983,4 +2983,135 @@ end
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave10_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_wave10_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::create_dir_all(&dir);
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+clear
+set obs 10
+gen id = _n
+gen g = cond(_n <= 5, 1, 2)
+gen x = _n * 2
+gen y = 3 * x + g
+
+* 1. c(type), plural(), Ftail(), lookahead regex, : set type, : sortedby (0-based), gsort + sortpreserve
+assert "`c(type)'" == "float"
+local ty : set type
+assert "`ty'" == "float"
+assert plural(1, "s") == ""
+assert plural(3, "s") == "s"
+assert plural(1, "group", "groups") == "group"
+assert plural(3, "group", "groups") == "groups"
+assert abs(Ftail(2, 10, 4.102821) - 0.05) < 1e-4
+assert regexm("* require 2.50", "^\* require (?=[0-9])(.*)$") == 1
+assert regexs(1) == "2.50"
+
+sort id
+local sb : sortedby
+assert "`sb'" == "id"
+sort g id
+local sb2 : sortedby
+assert "`sb2'" == "g id"
+
+program define _w10_sp, sortpreserve
+    gsort -x
+    local inner_sb : sortedby
+    assert "`inner_sb'" == ""
+    assert x[1] == 20
+end
+_w10_sp
+assert x[1] == 2
+local sb_after : sortedby
+assert "`sb_after'" == "g id"
+
+* 2. Adjacent options without whitespace, tab after else, empty macro `'
+program define _w10_adj
+    syntax, First(integer) Second(integer)
+    assert `first' == 7 & `second' == 9
+end
+_w10_adj, first(7)second(9)
+if (0) {
+    assert 0
+}
+else	local tab_ok = 1
+assert `tab_ok' == 1
+local empty_ref = "`'"
+assert "`empty_ref'" == ""
+
+* 3. opts_exclusive, unopvarlist, _ms_parse_parts, _ms_findomitted, : rowsof / : colsof, matrix accum
+opts_exclusive "a "
+capture opts_exclusive "a b"
+assert _rc == 184
+unopvarlist i.g c.x
+assert "`r(varlist)'" == "g x"
+_ms_parse_parts 2b.g
+assert "`r(type)'" == "factor" & "`r(name)'" == "g" & r(base) == 1
+matrix M = (1, 2, 3 \ 4, 5, 6)
+local nr : rowsof M
+local nc : colsof M
+assert `nr' == 2 & `nc' == 3
+matrix accum A = x y if g == 1, nocon
+assert r(N) == 5
+assert abs(A[1,1] - (4 + 16 + 36 + 64 + 100)) < 1e-8
+
+* 4. Class arrays (.arr = {}, .Arrpush, .arrnels, [i]) and sreturn list
+.w10a = {}
+.w10a.Arrpush alpha
+.w10a.Arrpush beta = 2
+assert `.w10a.arrnels' == 2
+assert "`.w10a[1]'" == "alpha"
+assert "`.w10a[2]'" == "beta = 2"
+.w10a.Arrpop
+assert `.w10a.arrnels' == 1
+.w10a.Arrdropall
+assert `.w10a.arrnels' == 0
+
+* 5. Mata: rename, inheritance super.method(), swap(X=., y), [|2x1|] range, edittozerotol, diag0cnt, strproper
+mata:
+    _w10_orig = (10 \ 20 \ 30 \ 40)
+    box = (2 \ 3)
+    sub = _w10_orig[|box|]
+    assert(rows(sub) == 2 & cols(sub) == 1 & sub[1] == 20 & sub[2] == 30)
+
+    assert(edittozerotol((1e-12, 0.5), 1e-9) == (0, 0.5))
+    assert(diag0cnt((1, 0 \ 0, 0)) == 1)
+    assert(strproper("hello world") == "Hello World")
+
+    class _W10Base {
+        real scalar val
+        real scalar calc()
+    }
+    real scalar _W10Base::calc() return(val + 1)
+    class _W10Child extends _W10Base {
+        real scalar calc()
+    }
+    real scalar _W10Child::calc() return(super.calc() * 10)
+    c = _W10Child()
+    c.val = 4
+    assert(c.calc() == 50)
+
+    Y = (7 \ 8)
+    swap(X=., Y)
+    assert(rows(X) == 2 & X[2] == 8)
+end
+mata: mata rename _w10_orig _w10_moved
+mata: assert(rows(_w10_moved) == 4 & _w10_moved[4] == 40)
+"#,
+        )
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 

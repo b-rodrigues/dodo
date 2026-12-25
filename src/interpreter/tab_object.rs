@@ -132,10 +132,17 @@ impl Interpreter {
     /// Handle a Stata dot-command line (`.obj = ._tab.new, ...` or `.obj.method args`).
     pub(super) fn exec_dot_command(&mut self, line: &str, quiet: bool) -> Result<(), String> {
         let body = line.trim_start_matches('.');
-        // construction: name = ._tab.new, col(6) lmargin(0)
-        if let Some(eq) = body.find('=') {
+        // construction: name = ._tab.new, col(6) lmargin(0)  or  name = {}
+        if let Some(eq) = body.find('=').filter(|&eq| {
+            let lhs = body[..eq].trim();
+            !lhs.is_empty() && !lhs.contains(char::is_whitespace) && !lhs.contains('.')
+        }) {
             let name = body[..eq].trim().to_string();
             let rhs = body[eq + 1..].trim();
+            if rhs == "{}" {
+                self.class_arrays.insert(name, Vec::new());
+                return Ok(());
+            }
             if let Some(rest) = rhs.strip_prefix("._tab.new") {
                 let (_, opts) = split_comma(rest);
                 let mut cols = 0usize;
@@ -159,6 +166,31 @@ impl Interpreter {
         };
         let name = head[..dot].to_string();
         let method = head[dot + 1..].trim_end_matches(',').to_ascii_lowercase();
+        if method == "arrpush" {
+            let trimmed = rest.trim();
+            let item = if trimmed.len() >= 4
+                && trimmed.starts_with("`\"")
+                && trimmed.ends_with("\"'")
+            {
+                trimmed[2..trimmed.len() - 2].to_string()
+            } else {
+                trimmed.to_string()
+            };
+            self.class_arrays.entry(name).or_default().push(item);
+            return Ok(());
+        }
+        if method == "arrpop" {
+            if let Some(v) = self.class_arrays.get_mut(&name) {
+                v.pop();
+            }
+            return Ok(());
+        }
+        if method == "arrdropall" {
+            if let Some(v) = self.class_arrays.get_mut(&name) {
+                v.clear();
+            }
+            return Ok(());
+        }
         let rest_full = if head.ends_with(',') { format!(",{rest}") } else { rest.to_string() };
         let mut obj = self
             .tab_objects

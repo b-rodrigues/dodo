@@ -281,11 +281,12 @@ impl Interpreter {
             }
         }
         let _ = depname_override;
-        let b = self
-            .e_matrices
-            .get("b")
-            .cloned()
-            .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let Some(b) = self.e_matrices.get("b").cloned() else {
+            if self.e_results.contains_key("cmd") {
+                return Ok(());
+            }
+            return Err(rc_err(301, "last estimates not found"));
+        };
         let v = self
             .e_matrices
             .get("V")
@@ -680,6 +681,270 @@ impl Interpreter {
         self.r_results.clear();
         self.r_results
             .insert("N".to_string(), Cell::Number(total_n));
+        Ok(())
+    }
+
+    /// `[P] _ms_findomitted b [V]`: mark omitted columns (zero coef & zero variance,
+    /// or `o.` already present) with `o.` in the stripe of `b` and `V`.
+    pub(super) fn exec_ms_findomitted(&mut self, rest: &str) -> Result<(), String> {
+        let (main, _opts) = split_comma(rest.trim());
+        let names: Vec<String> = split_names(main.trim());
+        let Some(b_name) = names.first() else {
+            return Ok(());
+        };
+        let v_name = names.get(1);
+        let Some(mut b_mat) = self.matrices.get(b_name).cloned() else {
+            return Err(rc_err(111, format!("matrix '{b_name}' not found")));
+        };
+        let mut v_mat = match v_name {
+            Some(vn) => self.matrices.get(vn).cloned(),
+            None => None,
+        };
+        let k = b_mat.cols;
+        let mut omitted = vec![false; k];
+        for (j, om) in omitted.iter_mut().enumerate().take(k) {
+            let b_zero = b_mat.data.get(j).copied().is_some_and(|x| x == 0.0);
+            let v_zero = v_mat
+                .as_ref()
+                .and_then(|vm| vm.data.get(j * vm.cols + j).copied())
+                .is_some_and(|x| x == 0.0);
+            if b_zero && (v_mat.is_none() || v_zero) {
+                if let Some(cn) = b_mat.col_names.get_mut(j) {
+                    if cn != "_cons"
+                        && !cn.starts_with("o.")
+                        && !cn.contains("b.")
+                        && !cn.contains("o.")
+                    {
+                        *cn = format!("o.{cn}");
+                        *om = true;
+                    }
+                }
+            }
+        }
+        if let Some(ref mut vm) = v_mat {
+            for (j, &om) in omitted.iter().enumerate() {
+                if om {
+                    if let Some(cn) = vm.col_names.get_mut(j) {
+                        *cn = b_mat.col_names[j].clone();
+                    }
+                    if let Some(rn) = vm.row_names.get_mut(j) {
+                        *rn = b_mat.col_names[j].clone();
+                    }
+                }
+            }
+            if let Some(vn) = v_name {
+                self.matrices.insert(vn.clone(), vm.clone());
+            }
+        }
+        self.matrices.insert(b_name.clone(), b_mat);
+        Ok(())
+    }
+
+    /// `[P] _ms_parse_parts stripe_el`: parse a matrix stripe element (variable, factor,
+    /// interaction, or product) and store `r(type)`, `r(name)`, `r(op)`, `r(ts_op)`,
+    /// `r(level)`, `r(base)`, `r(omit)`, and per-part `r(name#)`/`r(op#)`/`r(base#)`/`r(omit#)`.
+    pub(super) fn exec_ms_parse_parts(&mut self, rest: &str) -> Result<(), String> {
+        let (main, _opts) = split_comma(rest.trim());
+        let raw = strip_quotes(main.trim()).trim();
+        // Strip optional leading equation prefix `eq:`
+        let elem = raw.split_once(':').map(|(_, rhs)| rhs).unwrap_or(raw).trim();
+        self.r_results.clear();
+        if elem.is_empty() {
+            self.r_results
+                .insert("type".to_string(), Cell::String("error".to_string()));
+            self.r_results
+                .insert("omit".to_string(), Cell::Number(0.0));
+            return Ok(());
+        }
+
+        #[derive(Default)]
+        struct PartInfo {
+            name: String,
+            op: String,
+            ts_op: String,
+            level: Option<f64>,
+            base: bool,
+            omit: bool,
+            is_factor: bool,
+        }
+
+        let parse_single = |tok: &str| -> PartInfo {
+            let mut info = PartInfo::default();
+            if let Some(dot) = tok.rfind('.') {
+                let op_raw = &tok[..dot];
+                let vname = &tok[dot + 1..];
+                info.name = vname.to_string();
+                let mut op_parts: Vec<&str> = op_raw.split('.').collect();
+                // Check for leading time-series operator (L, F, D, S, L2, etc.)
+                if let Some(first) = op_parts.first() {
+                    let fl = first.to_ascii_lowercase();
+                    let is_ts = matches!(fl.chars().next(), Some('l' | 'f' | 'd' | 's'))
+                        && fl[1..].chars().all(|c| c.is_ascii_digit());
+                    if is_ts {
+                        info.ts_op = first.to_string();
+                        op_parts.remove(0);
+                    }
+                }
+                let fv_op = op_parts.join(".");
+                let fvl = fv_op.to_ascii_lowercase();
+                if !fv_op.is_empty() {
+                    info.op = fv_op.clone();
+                    if fvl.contains('o') {
+                        info.omit = true;
+                    }
+                    if fvl.contains('b') {
+                        info.base = true;
+                        info.omit = true;
+                    }
+                    // Extract numeric level if present (e.g. "0b", "1", "2bn", "3o")
+                    let digits: String = fvl
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit() || *c == '-')
+                        .collect();
+                    if let Ok(lv) = digits.parse::<f64>() {
+                        info.level = Some(lv);
+                        info.is_factor = true;
+                    } else if fvl == "i" || fvl.starts_with("ib") || fvl.starts_with("io") {
+                        info.is_factor = true;
+                    }
+                } else if !info.ts_op.is_empty() {
+                    info.op = info.ts_op.clone();
+                }
+            } else {
+                info.name = tok.to_string();
+            }
+            info
+        };
+
+        let parts: Vec<&str> = elem.split('#').filter(|s| !s.is_empty()).collect();
+        if parts.len() == 1 {
+            let p = parse_single(parts[0]);
+            let ty = if p.is_factor { "factor" } else { "variable" };
+            self.r_results
+                .insert("type".to_string(), Cell::String(ty.to_string()));
+            self.r_results
+                .insert("name".to_string(), Cell::String(p.name));
+            if !p.op.is_empty() {
+                self.r_results
+                    .insert("op".to_string(), Cell::String(p.op));
+            }
+            if !p.ts_op.is_empty() {
+                self.r_results
+                    .insert("ts_op".to_string(), Cell::String(p.ts_op));
+            }
+            if let Some(lv) = p.level {
+                self.r_results
+                    .insert("level".to_string(), Cell::Number(lv));
+            }
+            if p.is_factor {
+                self.r_results
+                    .insert("base".to_string(), Cell::Number(if p.base { 1.0 } else { 0.0 }));
+            }
+            self.r_results
+                .insert("omit".to_string(), Cell::Number(if p.omit { 1.0 } else { 0.0 }));
+        } else {
+            let parsed: Vec<PartInfo> = parts.iter().map(|s| parse_single(s)).collect();
+            let any_factor = parsed.iter().any(|p| p.is_factor);
+            let any_omit = parsed.iter().any(|p| p.omit);
+            let ty = if any_factor { "interaction" } else { "product" };
+            self.r_results
+                .insert("type".to_string(), Cell::String(ty.to_string()));
+            self.r_results
+                .insert("k_names".to_string(), Cell::Number(parsed.len() as f64));
+            self.r_results
+                .insert("omit".to_string(), Cell::Number(if any_omit { 1.0 } else { 0.0 }));
+            for (idx, p) in parsed.iter().enumerate() {
+                let k = idx + 1;
+                self.r_results
+                    .insert(format!("name{k}"), Cell::String(p.name.clone()));
+                if !p.op.is_empty() {
+                    self.r_results
+                        .insert(format!("op{k}"), Cell::String(p.op.clone()));
+                }
+                if !p.ts_op.is_empty() {
+                    self.r_results
+                        .insert(format!("ts_op{k}"), Cell::String(p.ts_op.clone()));
+                }
+                if let Some(lv) = p.level {
+                    self.r_results
+                        .insert(format!("level{k}"), Cell::Number(lv));
+                }
+                if p.is_factor {
+                    self.r_results.insert(
+                        format!("base{k}"),
+                        Cell::Number(if p.base { 1.0 } else { 0.0 }),
+                    );
+                }
+                self.r_results.insert(
+                    format!("omit{k}"),
+                    Cell::Number(if p.omit { 1.0 } else { 0.0 }),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// `[P] opts_exclusive "opt1 opt2 ..." [optname [rc]]`:
+    /// error with rc 184 (or custom rc) if 2+ mutually exclusive options are present.
+    pub(super) fn exec_opts_exclusive(&mut self, rest: &str) -> Result<(), String> {
+        let toks = split_quoted_tokens(rest.trim());
+        let Some(first) = toks.first() else {
+            return Ok(());
+        };
+        let opts: Vec<&str> = first.split_whitespace().collect();
+        if opts.len() <= 1 {
+            return Ok(());
+        }
+        let code = toks
+            .get(2)
+            .and_then(|s| s.parse::<i32>().ok())
+            .unwrap_or(184);
+        let msg = if let Some(optname) = toks.get(1).filter(|s| !s.is_empty()) {
+            format!(
+                "option {optname}(): {} and {} may not be combined",
+                opts[0], opts[1]
+            )
+        } else {
+            format!("options {} and {} may not be combined", opts[0], opts[1])
+        };
+        Err(rc_err(code, msg))
+    }
+
+    /// `[P] unopvarlist varlist`: strip factor/time-series operators from `varlist`,
+    /// expand variable names, deduplicate in order, and store `r(varlist)`.
+    pub(super) fn exec_unopvarlist(&mut self, rest: &str) -> Result<(), String> {
+        let (main, _opts) = split_comma(rest.trim());
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(3, "no data in memory"))?;
+        let mut out: Vec<String> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for raw_tok in split_names(main.trim()) {
+            for part in raw_tok.split('#') {
+                let p = part.trim();
+                if p.is_empty() {
+                    continue;
+                }
+                let vspec = p.rsplit('.').next().unwrap_or(p);
+                if vspec.is_empty() {
+                    continue;
+                }
+                if let Ok(cols) = expand_varlist_columns(ds, vspec) {
+                    for c in cols {
+                        let nm = ds.variables[c].name.clone();
+                        if seen.insert(nm.clone()) {
+                            out.push(nm);
+                        }
+                    }
+                } else if seen.insert(vspec.to_string()) {
+                    out.push(vspec.to_string());
+                }
+            }
+        }
+        self.r_results.clear();
+        self.r_results
+            .insert("varlist".to_string(), Cell::String(out.join(" ")));
         Ok(())
     }
 

@@ -74,6 +74,7 @@ impl Interpreter {
             value_labels: Vec::new(),
             characteristics: Vec::new(),
             sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
         });
         let width = ds.variables.len();
         while ds.rows.len() < mat.rows {
@@ -460,6 +461,7 @@ impl Interpreter {
             value_labels: Vec::new(),
             characteristics: Vec::new(),
             sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
         });
         let cur_n = ds.row_count();
         if cur_n != max_rows && !force && cur_n != 0 {
