@@ -2383,7 +2383,7 @@ with unit test `wave8_stata_and_mata_parity_features` in
 - `ste-example-povertyaction` (MIT): Innovations for Poverty Action Stata
   Template Engine (`randomdo.do` + 3 `.ado` builders) verified end-to-end.
 
-## Waves 9–14 unlocked & verified open-licensed corpus packages (147 tracked corpus projects, 81 R oracle test suites, 97 Rust unit tests)
+## Waves 9–17 unlocked & verified open-licensed corpus packages (168 tracked corpus projects, 84 R oracle test suites, 100 Rust unit tests)
 
 - **Wave 9 (`tests/r/testthat/test-stata-enriched-wave9.R`, 8 MIT packages, 59 assertions):**
   `robstat-benjann`, `reldist-benjann`, `dstat-benjann`, `mindex-benjann`,
@@ -2417,3 +2417,21 @@ with unit test `wave8_stata_and_mata_parity_features` in
   `model_comparison.txt` across `FE`, `RE`, `FE_AR1`, `GLS_AR1`, and `hausman`),
   and `atar-hub-taxcomplexity` (`CFC_regressions.do`, `GAAR_regressions.do`,
   `IDL_regressions.do`).
+- **Wave 15 (`tests/r/testthat/test-stata-enriched-wave15.R`, 6 packages, 75 assertions):**
+  `damiancclarke-panelEvent` (`eventdd`), `damiancclarke-rwolf`,
+  `damiancclarke-rwolf2`, `listreg-benjann`, `xtrobreg-benjann`, and
+  `lnmor-benjann` (unlocked via `[R] xi`, `[R] fracreg`, `[P] _predict`,
+  `[P] _ms_lf_info`, `_estimates hold, restore`, `comb()`/`factorial()`/`lngamma()`).
+- **Wave 16 (`tests/r/testthat/test-stata-enriched-wave16.R`, 8 packages, 93 assertions):**
+  `mdroste-stata-regressby`, `domin-jluchman`, `kleindaniel81-pwmc`,
+  `kleindaniel81-trackobs`, `manhhb94-xttest4`, `ponzanomarta-wqsreg`,
+  `econcz-stata-tmpinvi` (verified against official `pytmpinv 5.1.0` reference
+  matrices), and `econcz-stata-igras` (unlocked via `tukeyprob()`/`invtukeyprob()`,
+  `cvpermutesetup()`/`cvpermute()`, `_st_data`/`_st_store`, `st_dir()`, `getmata (...)`).
+- **Wave 17 (`tests/r/testthat/test-stata-enriched-wave17.R`, 7 packages, 53 assertions):**
+  `matthieugomez-sumup`, `tamerge-povertyaction` (verified against bundled Stata
+  `merged.dta`), `bbdaniels-hashdata`, `oesch-sikaiser` (all 16/8/5 Oesch classes),
+  `meiting-wang-wmtreg`, `fahad-mirza-stata-date-time-tutorial`, and
+  `fahad-mirza-tag-observations-same-value-stata` (unlocked via `[D] xpose`,
+  `[R] anova`, `clock()` `#` skip masks, `dofc()`/`cofd()`/`hh()`/`mm()`/`ss()`,
+  `datasignature set saving()/confirm using`, and `generate ..., after()/before()`).
