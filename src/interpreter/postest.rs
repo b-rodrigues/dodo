@@ -506,6 +506,7 @@ impl Interpreter {
             "durbinalt" | "durbina" | "durbin" => return self.exec_estat_durbina(&full_after, quiet),
             "gof" => return self.exec_estat_gof(quiet),
             "icc" => return self.exec_estat_icc(quiet),
+            "phtest" | "pht" => return self.exec_estat_phtest(&full_after, quiet),
             other => return Err(format!("estat {other} is not implemented")),
         }
         let mut opts = ParsedOptions::parse("estat hettest", opts_part);
@@ -1381,7 +1382,10 @@ impl Interpreter {
         let mut level = 95.0_f64;
         let mut eform = false;
         for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("or") || opt.eq_ignore_ascii_case("eform") {
+            if matches!(
+                opt.to_ascii_lowercase().as_str(),
+                "or" | "eform" | "hr" | "irr" | "rrr" | "shr"
+            ) {
                 eform = true;
             } else if opt.eq_ignore_ascii_case("coef") {
                 eform = false;

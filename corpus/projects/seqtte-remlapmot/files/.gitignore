@@ -1,0 +1,8 @@
+**/.DS_Store
+.Rhistory
+**/.Rhistory
+.Rproj.user
+.quarto/
+.positai
+*.quarto_ipynb
+qmd/*_files/

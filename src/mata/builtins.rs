@@ -1489,6 +1489,7 @@ impl Mata {
             || name == "findfile"
             || name == "c"
             || name == "rseed"
+            || name == "rngstate"
         {
             return super::stata_if::call(self, name, vals, h);
         }
@@ -2675,6 +2676,32 @@ impl Mata {
                 if p <= 0.0 || p >= 1.0 { MISSING } else { normal_inv_cdf(p) }
             }))),
             "logistic" | "invlogit" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| 1.0 / (1.0 + (-x).exp())))),
+            "logisticden" => Ok(Value::Real(map_real(real(name, v, 0)?, |x| {
+                let p = 1.0 / (1.0 + (-x).exp());
+                p * (1.0 - p)
+            }))),
+            "binormal" => {
+                nargs(name, v, 3, 3)?;
+                let hm = real(name, v, 0)?;
+                let km = real(name, v, 1)?;
+                let rm = real(name, v, 2)?;
+                let r_out = hm.r.max(km.r).max(rm.r);
+                let c_out = hm.c.max(km.c).max(rm.c);
+                let mut d = Vec::with_capacity(r_out * c_out);
+                for i in 0..r_out {
+                    for j in 0..c_out {
+                        let hv = hm.at(i.min(hm.r - 1), j.min(hm.c - 1));
+                        let kv = km.at(i.min(km.r - 1), j.min(km.c - 1));
+                        let rv = rm.at(i.min(rm.r - 1), j.min(rm.c - 1));
+                        if is_miss(hv) || is_miss(kv) || is_miss(rv) || !(-1.0..=1.0).contains(&rv) {
+                            d.push(MISSING);
+                        } else {
+                            d.push(fix(bivariate_normal_cdf(hv, kv, rv)));
+                        }
+                    }
+                }
+                Ok(Value::Real(Mat { r: r_out, c: c_out, d }))
+            }
             "logit" => Ok(Value::Real(map_real(real(name, v, 0)?, |p| {
                 if p <= 0.0 || p >= 1.0 { MISSING } else { (p / (1.0 - p)).ln() }
             }))),
@@ -5344,5 +5371,99 @@ fn encode_str_with_encoding(s: &str, enc: &str, mode: i32) -> Vec<u8> {
             out
         }
         _ => mata_str_to_bytes(s),
+    }
+}
+
+/// Exact double-precision bivariate normal CDF `P(X <= h, Y <= k)` with correlation `r`
+/// using Genz (2004) 20-point Gauss–Legendre quadrature.
+fn bivariate_normal_cdf(h: f64, k: f64, r: f64) -> f64 {
+    if r == 0.0 {
+        return normal_cdf(h) * normal_cdf(k);
+    }
+    if r >= 1.0 {
+        return normal_cdf(h.min(k));
+    }
+    if r <= -1.0 {
+        return (normal_cdf(h) + normal_cdf(k) - 1.0).max(0.0);
+    }
+    // 20-point Gauss-Legendre nodes and weights on [0, 1] (10 symmetric pairs from [-1, 1])
+    const X: [f64; 10] = [
+        0.07652652113349733,
+        0.22778585114164508,
+        0.37370608871541956,
+        0.5108670019508271,
+        0.636053680726515,
+        0.7463319064601508,
+        0.8391169718222188,
+        0.912_234_428_251_326,
+        0.9639719272779138,
+        0.9931285991850949,
+    ];
+    const W: [f64; 10] = [
+        0.15275338713072585,
+        0.14917298647260375,
+        0.14209610931838205,
+        0.13168863844917663,
+        0.11819453196151842,
+        0.10193011981724044,
+        0.08327674157670475,
+        0.06267204833410906,
+        0.04060142980038694,
+        0.017614007139152118,
+    ];
+    let hk = h * k;
+    let hs = 0.5 * (h * h + k * k);
+    let asr = r.asin();
+    if r.abs() < 0.925 {
+        let mut bvn = 0.0;
+        let half = 0.5 * asr;
+        for i in 0..10 {
+            for &sgn in &[-1.0_f64, 1.0_f64] {
+                let sn = (half * (1.0 + sgn * X[i])).sin();
+                let denom = 1.0 - sn * sn;
+                if denom > 0.0 {
+                    bvn += W[i] * ((sn * hk - hs) / denom).exp();
+                }
+            }
+        }
+        let val = normal_cdf(h) * normal_cdf(k) + bvn * half / (2.0 * std::f64::consts::PI);
+        return val.clamp(0.0, 1.0);
+    }
+    // High |r| >= 0.925: use Genz tail transformation
+    let mut bvn = 0.0;
+    let (h_adj, k_adj, r_abs) = if r < 0.0 { (h, -k, -r) } else { (h, k, r) };
+    let hk_adj = h_adj * k_adj;
+    let ass = (1.0 - r_abs) * (1.0 + r_abs);
+    let mut a = ass.sqrt();
+    let bs = (h_adj - k_adj) * (h_adj - k_adj);
+    let c = (4.0 - hk_adj) / 8.0;
+    let d = (12.0 - hk_adj) / 16.0;
+    let asr_hi = -(bs / ass + hk_adj) / 2.0;
+    if asr_hi > -100.0 {
+        bvn = a * asr_hi.exp() * (1.0 - c * (bs - ass) * (1.0 - d * bs / 5.0) / 3.0 + c * d * ass * ass / 5.0);
+    }
+    if -hk_adj < 100.0 {
+        let b = bs.sqrt();
+        bvn -= (-hk_adj / 2.0).exp() * (2.0 * std::f64::consts::PI).sqrt() * normal_cdf(-b / a) * b
+            * (1.0 - c * bs * (1.0 - d * bs / 5.0) / 3.0);
+    }
+    a *= 0.5;
+    for i in 0..10 {
+        for &sgn in &[-1.0_f64, 1.0_f64] {
+            let xs = (a * (1.0 + sgn * X[i])).powi(2);
+            let rs = (1.0 - xs).sqrt();
+            let asr_t = -(bs / xs + hk_adj) / 2.0;
+            if asr_t > -100.0 {
+                bvn += a * W[i] * asr_t.exp()
+                    * ((-hk_adj * (1.0 - rs) / (2.0 * (1.0 + rs))).exp() / rs
+                        - (1.0 + c * xs * (1.0 + d * xs)));
+            }
+        }
+    }
+    let pos_val = (-bvn / (2.0 * std::f64::consts::PI) + normal_cdf(h_adj.min(k_adj))).clamp(0.0, 1.0);
+    if r < 0.0 {
+        (normal_cdf(h) - pos_val).clamp(0.0, 1.0)
+    } else {
+        pos_val
     }
 }

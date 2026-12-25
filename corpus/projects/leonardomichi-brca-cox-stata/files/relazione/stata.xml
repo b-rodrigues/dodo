@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE language SYSTEM "language.dtd">
+<language name="Stata" section="Scientific" version="1" kateversion="5.0" extensions="*.do;*.ado" casesensitive="1">
+  <highlighting>
+    <list name="commands">
+      <item>use</item><item>cd</item><item>log</item><item>using</item><item>describe</item><item>codebook</item>
+      <item>tab</item><item>tabulate</item><item>summarize</item><item>summ</item><item>egen</item><item>gen</item><item>generate</item>
+      <item>label</item><item>define</item><item>values</item><item>stset</item><item>stdes</item><item>strate</item><item>sts</item>
+      <item>stsum</item><item>stcox</item><item>stmh</item><item>stsplit</item><item>stphplot</item><item>estat</item><item>phtest</item>
+      <item>estimates</item><item>store</item><item>lrtest</item><item>lincom</item><item>xi</item><item>graph</item><item>export</item>
+      <item>clear</item><item>close</item><item>list</item><item>test</item><item>if</item>
+    </list>
+    <list name="functions">
+      <item>cut</item><item>at</item><item>fail</item><item>by</item><item>strata</item><item>compare</item><item>per</item><item>id</item>
+      <item>icodes</item><item>detail</item><item>mi</item><item>chi</item><item>row</item><item>ci</item><item>failure</item><item>replace</item>
+      <item>stats</item><item>hr</item><item>compact</item>
+    </list>
+    <contexts>
+      <context attribute="Normal Text" lineEndContext="#stay" name="Normal">
+        <DetectSpaces/>
+        <RegExpr attribute="Comment" context="Comment" String="^\s*\*" column="0"/>
+        <Detect2Chars attribute="Comment" context="Comment" char="/" char1="/"/>
+        <DetectChar attribute="String" context="String" char="&quot;"/>
+        <keyword attribute="Keyword" context="#stay" String="commands"/>
+        <keyword attribute="Function" context="#stay" String="functions"/>
+        <RegExpr attribute="Variable" context="#stay" String="\bi\.[A-Za-z_][A-Za-z0-9_]*"/>
+        <RegExpr attribute="Variable" context="#stay" String="\b_I[A-Za-z0-9_]+"/>
+        <Float attribute="Decimal Value" context="#stay"/>
+        <Int attribute="Decimal Value" context="#stay"/>
+      </context>
+      <context attribute="Comment" lineEndContext="#pop" name="Comment"/>
+      <context attribute="String" lineEndContext="#pop" name="String">
+        <DetectChar attribute="String" context="#pop" char="&quot;"/>
+      </context>
+    </contexts>
+    <itemDatas>
+      <itemData name="Normal Text" defStyleNum="dsNormal"/>
+      <itemData name="Keyword" defStyleNum="dsKeyword"/>
+      <itemData name="Function" defStyleNum="dsFunction"/>
+      <itemData name="Variable" defStyleNum="dsVariable"/>
+      <itemData name="Decimal Value" defStyleNum="dsDecVal"/>
+      <itemData name="String" defStyleNum="dsString"/>
+      <itemData name="Comment" defStyleNum="dsComment"/>
+    </itemDatas>
+  </highlighting>
+  <general>
+    <comments><comment name="singleLine" start="*"/></comments>
+    <keywords casesensitive="1" weakDeliminator="." />
+  </general>
+</language>

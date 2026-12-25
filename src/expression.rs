@@ -242,6 +242,7 @@ enum Token {
     Ident(String),
     Dot,
     Hash,
+    Apostrophe,
     ExtendedMissing(MissingValue),
     LParen,
     RParen,
@@ -706,6 +707,10 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                 tokens.push(Token::Hash);
                 index += 1;
             }
+            ('\'', _) => {
+                tokens.push(Token::Apostrophe);
+                index += 1;
+            }
             _ => return Err(format!("unexpected character '{ch}' in expression: {text}")),
         }
     }
@@ -940,6 +945,9 @@ impl Parser {
                     } else {
                         Ok(Expr::Variable(name))
                     }
+                } else if matches!(self.peek(), Some(Token::Apostrophe)) {
+                    self.next();
+                    Ok(Expr::Variable(format!("{name}'")))
                 } else {
                     Ok(Expr::Variable(name))
                 }
@@ -1068,6 +1076,9 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "filename" | "filedate" | "sysdir_plus" | "sysdir_personal"
                 | "sysdir_base" | "sysdir_stata" | "sysdir_site" => Ok(Cell::String(String::new())),
                 "linesize" => Ok(Cell::Number(80.0)),
+                "processors" | "processors_max" | "processors_lic" | "processors_mach" => {
+                    Ok(Cell::Number(1.0))
+                }
                 "varabbrev" => Ok(Cell::String(
                     if crate::dataset::varabbrev_enabled() {
                         "on"
@@ -1489,14 +1500,22 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                     _ => return Err(format!("{lower}() expects a matrix name")),
                 },
             };
-            resolve_matrix(
-                &mname,
+            let (base_name, transpose) = match mname.strip_suffix('\'') {
+                Some(b) => (b, true),
+                None => (mname.as_str(), false),
+            };
+            let mut mat = resolve_matrix(
+                base_name,
                 env.matrices.unwrap_or(&empty_map),
                 env.r_matrices.unwrap_or(&empty_map),
                 env.e_matrices.unwrap_or(&empty_map),
                 env.last_regression,
             )
-            .ok_or_else(|| format!("matrix '{mname}' not found"))
+            .ok_or_else(|| format!("matrix '{mname}' not found"))?;
+            if transpose {
+                mat = mat.transpose();
+            }
+            Ok(mat)
         };
         match lower.as_str() {
             "colsof" => {

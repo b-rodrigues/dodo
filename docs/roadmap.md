@@ -2471,3 +2471,25 @@ with unit test `wave8_stata_and_mata_parity_features` in
   arithmetic, `_N == 0` on empty memory, `.dta` saving for `strL` variables (<= 2045 B),
   Mata vector-broadcasting `rnormal()`, `[D] move` directional placement, `%w.dg`/`%w.dgc`
   significant-digit formatting, and `xtreg, re vce(robust)` finite-sample scaling.
+- **Wave 20 (`tests/r/testthat/test-stata-enriched-wave20.R`, 5 open-licensed packages & workflows, 38 assertions):**
+  `seqtte-remlapmot` (full 28-test sequential target trial emulation `cscripts/seqtte.do`
+  passing 100% end-to-end including 20/20 clustered bootstrap replicates and g-computation CIFs),
+  `kkranker-dtalink` (baseball dedup/merge/bestmatch/combinesets/ties/using/block/calcweights
+  and birth-certificate EM training weights & linkage matching bundled Stata `dtalink_example.log`),
+  `leonardomichi-brca-cox-stata` (full 361-line 2,982-patient breast cancer survival cohort
+  matching bundled Stata `brca_Cox.log` across `stdes`, `stsum`, `strate`, `sts list`, `sts test`,
+  `sts test, trend`, `stmh`, `stcox`, `lrtest`, `xi: stcox i.hormon*i.nodescat`, `lincom, hr`,
+  `estat phtest, detail` global `chi2 = 125.18`, `stsplit`, and post-split `stcox` LL `-3520.4441`),
+  `jespernwulff-powerape-stata` (10-file Mata + Stata power analysis engine matching exact
+  triple-binomial analytical power and Stata `validation/tierA-results.txt` across `engine(mata)`
+  and `engine(stata)` including `probit, asis` separation handling), and
+  `matthieugomez-regife` (`ife` factor extraction on `income-deregulation.dta` matching exact R
+  `svd()` singular values to `1e-10`). Unlocked via `[R] logistic`, `probit`/`logit, asis`
+  boundary convergence & `from()`, `[D] inspect`, `egen cut()`, `describe`/`list` wildcard
+  varlist expansion, `reshape` default `j(_j)`, `bsample, cluster() idcluster()`, `syntax`
+  `varlist(fv)` options, `xi:` `i.v1*i.v2` Stata naming, `stcox` QR collinearity omission,
+  `lincom, hr`, full survival suite (`stdes`/`stsum`/`strate`/`sts list`/`sts test, trend`/
+  `stmh`/`stsplit`/`lrtest`/`estat phtest`), StataNow `version 19.5`, `set processors`,
+  `rowsof(M')` transpose, Mata virtual method dispatch on `this`, `st_rclear()` preserving
+  staged `return()`, `_diag()`, `logisticden()`, Genz 20-pt `binormal()`, `rngstate()`,
+  `st_frame*`, `st_dropobsin()`, and `st_keepvar()`.

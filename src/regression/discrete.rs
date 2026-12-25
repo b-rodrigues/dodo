@@ -12,7 +12,22 @@ pub fn fit_binary_mle(
     kind: ModelKind,
     weights: Option<WeightSpec>,
 ) -> Result<FittedRegression, String> {
-    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, false)
+    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, false, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn fit_binary_mle_asis(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    mask: &[bool],
+    noconstant: bool,
+    vce: VceMode,
+    kind: ModelKind,
+    weights: Option<WeightSpec>,
+    asis: bool,
+) -> Result<FittedRegression, String> {
+    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, false, asis)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -26,7 +41,7 @@ pub fn fit_fractional_mle(
     kind: ModelKind,
     weights: Option<WeightSpec>,
 ) -> Result<FittedRegression, String> {
-    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, true)
+    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, true, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -40,6 +55,7 @@ fn fit_binary_mle_impl(
     kind: ModelKind,
     weights: Option<WeightSpec>,
     fractional: bool,
+    asis: bool,
 ) -> Result<FittedRegression, String> {
     let depvar_col = dataset.column_index(depvar)?;
     let depvar_name = dataset.variables[depvar_col].name.clone();
@@ -275,7 +291,16 @@ fn fit_binary_mle_impl(
             }
         }
 
-        let step = solve_linear_system(&info_sub, &grad)?;
+        let step = match solve_linear_system(&info_sub, &grad) {
+            Ok(s) => s,
+            Err(e) => {
+                if asis && _iter > 0 {
+                    converged = true;
+                    break;
+                }
+                return Err(e);
+            }
+        };
         let max_step = step.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
 
         let mut alpha = 1.0;
@@ -293,14 +318,18 @@ fn fit_binary_mle_impl(
         }
         beta_sub = next_beta;
         let ll_diff = (next_ll - current_ll).abs();
+        let ll_rel = ll_diff / (current_ll.abs() + 1.0);
         current_ll = next_ll;
-        if max_step < 1e-9 && ll_diff < 1e-10 {
+        if (max_step < 1e-7 && ll_rel < 1e-7)
+            || (max_step < 1e-5 && ll_rel < 1e-11)
+            || (asis && ll_diff < 1e-10)
+        {
             converged = true;
             break;
         }
     }
 
-    if !converged {
+    if !converged && !asis {
         return Err("maximum likelihood estimation did not converge".to_string());
     }
 
@@ -344,7 +373,32 @@ fn fit_binary_mle_impl(
             }
         }
     }
-    let bread_sub = invert_matrix(&info_sub)?;
+    let bread_sub = match invert_matrix(&info_sub) {
+        Ok(inv) => inv,
+        Err(e) => {
+            if !asis {
+                return Err(e);
+            }
+            let good: Vec<usize> = (0..k_act)
+                .filter(|&j| info_sub[j][j] > 1e-10)
+                .collect();
+            let mut full_inv = vec![vec![0.0; k_act]; k_act];
+            if !good.is_empty() {
+                let sub: Vec<Vec<f64>> = good
+                    .iter()
+                    .map(|&r| good.iter().map(|&c| info_sub[r][c]).collect())
+                    .collect();
+                if let Ok(sub_inv) = invert_matrix(&sub) {
+                    for (ri, &r) in good.iter().enumerate() {
+                        for (ci, &c) in good.iter().enumerate() {
+                            full_inv[r][c] = sub_inv[ri][ci];
+                        }
+                    }
+                }
+            }
+            full_inv
+        }
+    };
     let mut beta = vec![0.0; p];
     let mut bread = vec![vec![0.0; p]; p];
     for (ai, &orig_i) in active_cols.iter().enumerate() {

@@ -1,0 +1,100 @@
+datasets = []
+
+[project]
+id = "kkranker-dtalink"
+source = "github"
+repository = "https://github.com/kkranker/dtalink"
+commit = "39ca9ce4add2b40d8666218873316999bb58d116"
+license = "MIT"
+
+[summary]
+file_count = 12
+total_bytes = 1404306
+do_files = 2
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 2
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 316
+sha256 = "01a12e055ccaf48a952a136c7706fb44e2de2f144101226f577cf9b4f9e70d7f"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1073
+sha256 = "9ef44a6a43261d9e44396f68bc8afcdc985fde4977dcde45adda35f6d0cfcf2b"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 4415
+sha256 = "4299407ea1d8076105e60ee10136f6a4f83fe0c09c0031d1218e5dc213501d7d"
+kind = "file"
+
+[[files]]
+path = "_build.do"
+size = 355
+sha256 = "8c548fe9b22b6084164ee926b0a0049ed7dece528060c0a8483ae4413aabd56e"
+kind = "script"
+
+[[files]]
+path = "dtalink.ado"
+size = 77258
+sha256 = "f44cdd5bf33ee78192e71d524e1dbde9803c85089f802f529a07048d4581e8e8"
+kind = "file"
+
+[[files]]
+path = "dtalink.pkg"
+size = 519
+sha256 = "e029ff90e0202ff6468603923068e60c0fda310b7920db93d6c6d94a2e9019e1"
+kind = "file"
+
+[[files]]
+path = "dtalink.sthlp"
+size = 35876
+sha256 = "28cecd38dc117079bd69c026bbb034cfc8370fe8be5b2b82fa7c6caf40b45a38"
+kind = "file"
+
+[[files]]
+path = "dtalink.sthlp.txt"
+size = 36896
+sha256 = "348ca617dac00bc7f9e75f354d7a952c5a5e2f3903e5cbf26caea87efe305056"
+kind = "file"
+
+[[files]]
+path = "dtalink_example.do"
+size = 16252
+sha256 = "598e388e92ce85e6748783bd9fe287ddcbfeff459120c233ce66c77cd2ee2b74"
+kind = "script"
+
+[[files]]
+path = "dtalink_example.log"
+size = 218279
+sha256 = "cbde3f12bccd7791dac9035dc0336df2fdb3106f022b3133ba9d9e619dd50e38"
+kind = "file"
+
+[[files]]
+path = "dtalink_slides.pdf"
+size = 1012915
+sha256 = "52f92b0a15e5ec6b58d4ab9867641eb6303450ee7f3d8e696ba58b4a13a4a9eb"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 152
+sha256 = "600e79840f92ce354fc27e37219884adc92170810e5bd23555c86ed79690181d"
+kind = "file"
+
+[[scripts]]
+path = "_build.do"
+kind = "script"
+sha256 = "8c548fe9b22b6084164ee926b0a0049ed7dece528060c0a8483ae4413aabd56e"
+
+[[scripts]]
+path = "dtalink_example.do"
+kind = "script"
+sha256 = "598e388e92ce85e6748783bd9fe287ddcbfeff459120c233ce66c77cd2ee2b74"

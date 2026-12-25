@@ -28,6 +28,21 @@ pub trait Host {
     fn frame_exists(&self, name: &str) -> bool {
         name == "default"
     }
+    fn frame_current(&self) -> String {
+        "default".to_string()
+    }
+    fn frame_change(&mut self, _name: &str) -> Result<(), String> {
+        Err(rc_err(111, "frame change not supported"))
+    }
+    fn frame_create(&mut self, _name: &str) -> Result<(), String> {
+        Err(rc_err(111, "frame create not supported"))
+    }
+    fn frame_drop(&mut self, _name: &str) -> Result<(), String> {
+        Err(rc_err(111, "frame drop not supported"))
+    }
+    fn drop_obs_in(&mut self, _rows_1based: &[usize]) -> Result<(), String> {
+        Ok(())
+    }
     fn value_label_entries(&self, _name: &str) -> Vec<(f64, String)> {
         Vec::new()
     }
@@ -1511,6 +1526,37 @@ impl Mata {
                 self.assign_to(t, sorted, f, h)?;
                 return Ok(Value::Void);
             }
+            "_diag" => {
+                if args.len() != 2 {
+                    return Err(rc_err(3001, "_diag() requires 2 arguments"));
+                }
+                let Sub::E(t) = &args[0] else {
+                    return Err(rc_err(3001, "_diag(): invalid target"));
+                };
+                let t = Self::lvalue_of(t).unwrap_or(t).clone();
+                let v_arg = match &args[1] {
+                    Sub::E(e) => self.eval(e, f, h)?,
+                    Sub::All => return Err(rc_err(3001, "_diag(): invalid diagonal vector")),
+                };
+                let cur = self.eval(&t, f, h)?;
+                let mut m = cur.mat()?.clone();
+                let dv = v_arg.mat()?;
+                let n = m.r.min(m.c);
+                if dv.d.len() == 1 {
+                    let val = dv.d[0];
+                    for i in 0..n {
+                        m.d[i * m.c + i] = val;
+                    }
+                } else if dv.d.len() == n {
+                    for i in 0..n {
+                        m.d[i * m.c + i] = dv.d[i];
+                    }
+                } else {
+                    return Err(rc_err(3200, "_diag(): conformability error"));
+                }
+                self.assign_to(&t, Value::Real(m), f, h)?;
+                return Ok(Value::Void);
+            }
             "_collate" => {
                 if args.len() < 2 {
                     return Err(rc_err(3001, "_collate() requires 2 arguments"));
@@ -1720,9 +1766,14 @@ impl Mata {
             }
             _ => {}
         }
-        // method of the current class
+        // method of the current object's dynamic class (virtual dispatch), falling back to static class
         if allow_method {
-            if let Some(cn) = f.class.clone() {
+            let dyn_cn = f
+                .this
+                .as_ref()
+                .map(|o| o.borrow().class.clone())
+                .or_else(|| f.class.clone());
+            if let Some(cn) = dyn_cn {
                 if let Some(def) = self.lookup_method(&cn, name) {
                     let this = f.this.clone();
                     return self.call_with_args(&def, args, this, f, h);

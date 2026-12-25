@@ -1,0 +1,443 @@
+[project]
+id = "seqtte-remlapmot"
+source = "github"
+repository = "https://github.com/remlapmot/seqtte.git"
+commit = "14f23a30b732a8c49ad02f1b191961d5a6391a75"
+license = "MIT"
+
+[summary]
+file_count = 58
+total_bytes = 6285068
+do_files = 3
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 504
+sha256 = "3da71a34cd7f63f86455be8c565e57b3ffd9e7ced5bcc91242fbe94c31efedd2"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 94
+sha256 = "6a9f08b1e376235d928b1c31ce7c2631dcc1efca086ef135127ea4a2d44a85d5"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 294
+sha256 = "2314c8a26859b22d7f501df6ff38a6be0e6e63efc44a89774b0067ba803d2182"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1067
+sha256 = "98397b18c4e35de7713a340f5019610f6ca6f01f64840150df0acc8791ee7bea"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 3597
+sha256 = "567ba01d9da2b2aa157ec70fc5ef93767e156715dd12e124ccfdaae5e5d001cc"
+kind = "file"
+
+[[files]]
+path = "TODO.md"
+size = 330
+sha256 = "66aeb7e0b66e291ec7080844e78cbef67f55f0d548d46321958183128d8f0554"
+kind = "file"
+
+[[files]]
+path = "cscripts/master.do"
+size = 583
+sha256 = "ab3567c3bd707c5863c99abc21f2520e71db37c71ae38f2f5ec65092cd9eefb0"
+kind = "script"
+
+[[files]]
+path = "cscripts/master.log"
+size = 79740
+sha256 = "561fc07c5f7ccd186fbe747dba2fc5814e436bd6cf6999a5ec2dd6d45b1eb10f"
+kind = "file"
+
+[[files]]
+path = "cscripts/seqtte.do"
+size = 18162
+sha256 = "bb57163b7be96f93889bd28fc5c5f9da690a8380ad0abf8849598d355aaae3c5"
+kind = "script"
+
+[[files]]
+path = "cscripts/seqtte.log"
+size = 78821
+sha256 = "5b83cab05cc308e63c40f9430d6e62481cf952833b2d827c101551e374272dec"
+kind = "file"
+
+[[files]]
+path = "docs/about.html"
+size = 24959
+sha256 = "0f01ed4f4422b80396a5d2909440a2f69174e80babb5ab72b94b3c1ef701683f"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/seqtte.html"
+size = 24954
+sha256 = "2472bfa51cdb095e00c7be25bf745b19f34fffe04deae9bb960e5da45947885a"
+kind = "file"
+
+[[files]]
+path = "docs/img/seqtte-plot-01.svg"
+size = 31402
+sha256 = "fbf12f3f7645dba48c04d62360b5aedff6aa595bf3e82d9fe2fba21980a11085"
+kind = "file"
+
+[[files]]
+path = "docs/index.html"
+size = 38064
+sha256 = "4c830c5939e74d0842293a178497dbd350ccadb71964068394ec4e00a4a647e4"
+kind = "file"
+
+[[files]]
+path = "docs/mystyles.css"
+size = 419
+sha256 = "49853a538a06bd02932fa1c64f8c184a5e5480125fcdb8e3055b0afc3ca8e228"
+kind = "file"
+
+[[files]]
+path = "docs/search.json"
+size = 22125
+sha256 = "08e58cae549aaff9e442d8eee4d7793b8f30b7789ef1d41d7132cf5dee1bd82d"
+kind = "file"
+
+[[files]]
+path = "docs/seqtte-examples.html"
+size = 48044
+sha256 = "6b217bd3a63691280c15bacbf0074a1d7699571bb1eb3b7a249cd825c6d4caba"
+kind = "file"
+
+[[files]]
+path = "docs/seqtte-helpfile.html"
+size = 24823
+sha256 = "aa55f067c81229eedbfdbdc699308b6acc4babb92b151f45bf43aa6cbb59d857"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/bootstrap/bootstrap-d31a0c91b01e363be7b7a36e602e2c70.min.css"
+size = 501475
+sha256 = "fd2f97bb9e65c03467b61d13c29fa0314a6df3e21b7be3362f01bdd3b5b2dc6a"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/bootstrap/bootstrap-icons.css"
+size = 99464
+sha256 = "01253947f506e030589e4f33fc7ec7ccdfb9505e2e596dedf16445f12e243c0a"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/bootstrap/bootstrap-icons.woff"
+size = 180288
+sha256 = "f55513b7b591cb84a3b87ff0e34ea24d4831d6fedc22e54b911ca64b5b544a15"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/bootstrap/bootstrap.min.js"
+size = 80668
+sha256 = "d2ea6c1e0cabca20d18e924b25a1cd0187c38ba7c33f60ab06e1b0402b9bcdb5"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/clipboard/clipboard.min.js"
+size = 9160
+sha256 = "e17a1d816e13c0826e0ed7febfabc3277f45571234bde0bf9120829a7169edc9"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-html/anchor.min.js"
+size = 5888
+sha256 = "69098e105d990f834cff1b7886d873444228ff63c590e5ff834d568f1115ed8b"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-html/popper.min.js"
+size = 20084
+sha256 = "4d50586b184724d39ddfe0f6582861664eddd5e806e5a79e0dbaa832361414d0"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css"
+size = 3678
+sha256 = "954f2fe7d16cd08d8950c5b69d9f5df61fd26d11ed45d4573eeb6c7c0800ef13"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-html/quarto.js"
+size = 28472
+sha256 = "ff69fff180226f37a042e27a4046ca1f6d585b3e454452e27d3549161f7070fd"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-html/scrollable-regions/scrollable-regions.js"
+size = 6782
+sha256 = "b2f956903f5b9c36742454e74d37571f96eceedad7b0b603abc9fac713cf992e"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-html/tabsets/tabsets.js"
+size = 2882
+sha256 = "a9c226bf70e82eaf5476f619cecfb70b4446b87ce4d1634d6404b0b2ba006d15"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-html/tippy.css"
+size = 1409
+sha256 = "5969f497d9158d7682f8219c6f13fa67269cdf5bf50a3931d95327151dee5678"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-html/tippy.umd.min.js"
+size = 24033
+sha256 = "41181eeec6d7ba64cb9165f0e95563e34e026bde79e7c13aeec83270429b6fae"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-nav/headroom.min.js"
+size = 4570
+sha256 = "5b80cc4165a661a3f2060d6bdb5ccff591f04c4f8e39a06c12d3c2544587cb17"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-nav/quarto-nav.js"
+size = 9851
+sha256 = "a209dafb198d7c8e77cb398912b7225806e7b998211afa1fb269a4ef54ff56f6"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-search/autocomplete.umd.js"
+size = 96397
+sha256 = "cd9db3b7d812139a4679a2566ea8f01b2a80159490a60b9e9e813e81b5e00a05"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-search/fuse.min.js"
+size = 23539
+sha256 = "c57339c3fa16b1d69d9a6b46749a8139ef8d4fc9bbfe48144ff897aa7d4222ec"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-search/quarto-search.js"
+size = 43121
+sha256 = "1a23221f499b3993dc66ca5c8913e4e6602dfa4652337e9fbf75139ded5ece68"
+kind = "file"
+
+[[files]]
+path = "justfile"
+size = 1528
+sha256 = "0d951ecf330755c5e19ed2c3fa48c3631d151c671b1d9fa760816b39cfb65144"
+kind = "file"
+
+[[files]]
+path = "qmd/comparison-seqtte.html"
+size = 1303545
+sha256 = "2a9a5a6cb6fa9b7eb1bf0b74db4ebe53ddc9094729b3ba541144a7ed679e019a"
+kind = "file"
+
+[[files]]
+path = "qmd/comparison-seqtte.qmd"
+size = 2066
+sha256 = "e9b5aeada7a179f8d83c3318391107aad8ec4a81aa3f0b328d99b4a0c8ce2cca"
+kind = "file"
+
+[[files]]
+path = "qmd/comparison-trialemulation.html"
+size = 1205057
+sha256 = "72739e8cc5d6fa86f2e52574d86dec7fe10ccfcb5b6b580478500bda684a806b"
+kind = "file"
+
+[[files]]
+path = "qmd/comparison-trialemulation.qmd"
+size = 2616
+sha256 = "d761850853d8e999503826ed2fec04e9d467b5dd5b6b42707428d750813abffe"
+kind = "file"
+
+[[files]]
+path = "qmd/render-comparison-seqtte.py"
+size = 469
+sha256 = "5a3e443de270c55aa867b5c1fa059e67e6c101a7b517fa4780f472c187515c8b"
+kind = "file"
+
+[[files]]
+path = "qmd/trial_example.dta"
+size = 2137195
+sha256 = "bb9244c04944137a56a74f5736411ddbed448e1e6ecf8c53ee435112656a5c6e"
+kind = "dataset"
+
+[[files]]
+path = "seqtte.ado"
+size = 36126
+sha256 = "4d75aaa6b1492f7b2fde6fea60d32c8b96e4c79b7529ede6cad7cb85a8ef13e5"
+kind = "file"
+
+[[files]]
+path = "seqtte.pkg"
+size = 213
+sha256 = "1f1ad3291b70ee95dcd544b0635da18ef06f5dbaafbd1848d3d2dcc7e451cd7a"
+kind = "file"
+
+[[files]]
+path = "seqtte.sthlp"
+size = 18587
+sha256 = "ee8c27729c00334e47b30db2e922503f6d605eaedd73d5329da986446a0471fe"
+kind = "file"
+
+[[files]]
+path = "site/.gitignore"
+size = 115
+sha256 = "c1bd7767c7aba9080912c43ae2c87e5870807301f43bb05dfc8e46ed31459bee"
+kind = "file"
+
+[[files]]
+path = "site/README.md"
+size = 681
+sha256 = "d487320eb248204fc04ab1033f9e32f10e04467517edb9717ace1e35ffbe1560"
+kind = "file"
+
+[[files]]
+path = "site/_quarto.yml"
+size = 694
+sha256 = "462ec05a1dc1f8544b9fa0b93aad7bf677dc02f0e1f0a9b09db8e0dc185fca68"
+kind = "file"
+
+[[files]]
+path = "site/about.qmd"
+size = 226
+sha256 = "2a898e99f9b27c12c1f23a7b122c98bbba267b8fba08814c52e9126e2540d201"
+kind = "file"
+
+[[files]]
+path = "site/developer.do"
+size = 74
+sha256 = "b375a9d82cbd57caaa8f4da3de6aabecee795687f6c68d87f83a58587912b4ea"
+kind = "script"
+
+[[files]]
+path = "site/img/seqtte-plot-01.svg"
+size = 31402
+sha256 = "fbf12f3f7645dba48c04d62360b5aedff6aa595bf3e82d9fe2fba21980a11085"
+kind = "file"
+
+[[files]]
+path = "site/index.qmd"
+size = 808
+sha256 = "f7a0575c5c11931507fcac39781ebc6a7bf7e26a73fefaf53e21932e3f42d3df"
+kind = "file"
+
+[[files]]
+path = "site/mystyles.css"
+size = 419
+sha256 = "49853a538a06bd02932fa1c64f8c184a5e5480125fcdb8e3055b0afc3ca8e228"
+kind = "file"
+
+[[files]]
+path = "site/seqtte-examples.qmd"
+size = 2994
+sha256 = "98d811dce1ff3ed314db8dd6040d12c2263b5d0ecf5c410a3a9b671c7cc116b2"
+kind = "file"
+
+[[files]]
+path = "site/seqtte-helpfile.qmd"
+size = 134
+sha256 = "a9091238641cbaf96d9189a8736f24bc7f9a24fe8035392a5d1e9e6806ed5f5e"
+kind = "file"
+
+[[files]]
+path = "site/site.Rproj"
+size = 249
+sha256 = "f837178688d69aa5a04f7d1fedb5179e600b11ada3d03e2f9d20c117e1cce8ca"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 127
+sha256 = "ebec0a10965ea10f4fc25dc15a4d8918421f37955c1e6e2382d21474f824782c"
+kind = "file"
+
+[[datasets]]
+path = "qmd/trial_example.dta"
+sha256 = "bb9244c04944137a56a74f5736411ddbed448e1e6ecf8c53ee435112656a5c6e"
+size = 2137195
+release = "118"
+observations = 48400
+
+[[datasets.variables]]
+name = "id"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "eligible"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "period"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "outcome"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "treatment"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "catvarA"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "catvarB"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "catvarC"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "nvarA"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "nvarB"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "nvarC"
+type = "long"
+format = "%12.0g"
+
+[[scripts]]
+path = "cscripts/master.do"
+kind = "script"
+sha256 = "ab3567c3bd707c5863c99abc21f2520e71db37c71ae38f2f5ec65092cd9eefb0"
+outputs = ["master.log"]
+
+[[scripts]]
+path = "cscripts/seqtte.do"
+kind = "script"
+sha256 = "bb57163b7be96f93889bd28fc5c5f9da690a8380ad0abf8849598d355aaae3c5"
+
+[[scripts]]
+path = "site/developer.do"
+kind = "script"
+sha256 = "b375a9d82cbd57caaa8f4da3de6aabecee795687f6c68d87f83a58587912b4ea"
+packages = ["log2html"]

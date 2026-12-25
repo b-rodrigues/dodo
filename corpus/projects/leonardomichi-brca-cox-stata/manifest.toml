@@ -1,0 +1,266 @@
+[project]
+id = "leonardomichi-brca-cox-stata"
+source = "github"
+repository = "https://github.com/leonardomichi/brca-cox-stata"
+commit = "2d823533ec42f8f9e6426fd15f481c59149f23b1"
+license = "MIT"
+
+[summary]
+file_count = 23
+total_bytes = 5321713
+do_files = 1
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 1
+
+[[files]]
+path = ".gitignore"
+size = 92
+sha256 = "579fc92a773f311805bc7555edd9907cc1a7b63a770977d69c7b0f3d428cbbcd"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 340
+sha256 = "e87ecbe1859315b58aa4cd3e789923638b3999aba5f460d3ced9baa0f4438c51"
+kind = "file"
+
+[[files]]
+path = "Datasets 2026-2027/brca.dta"
+size = 274948
+sha256 = "4c7db71eb554cd1a1692037264f0613ab252cf1aba0a74249c948f7f75f652e2"
+kind = "dataset"
+
+[[files]]
+path = "LICENSE"
+size = 1071
+sha256 = "8e076845d2b7a3821c3771fe8326643fbb86e2b578539f444a8c38c28a5b4563"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2701
+sha256 = "398bca3c78d9669adb3487cb134c7c6b5a80714635aab69584c0bbcb0ec898b1"
+kind = "file"
+
+[[files]]
+path = "brca_Cox.do"
+size = 10328
+sha256 = "0f3fd3414f39e8cdf450b429eb78a8686cd983bfba6f7998af669f7bed4beab5"
+kind = "script"
+
+[[files]]
+path = "brca_Cox.log"
+size = 158622
+sha256 = "73dfb5a959e7cd03eeedf0b32ef5bd5cebfbb4e25fdd87ad74dbccdfe55a03c6"
+kind = "file"
+
+[[files]]
+path = "brca_km_nodes.png"
+size = 184643
+sha256 = "c9846830e3b7f3c44e1178832c911a15d1f861cd2bcaa9ea32c56de7cee7126a"
+kind = "file"
+
+[[files]]
+path = "brca_km_size.png"
+size = 169215
+sha256 = "07f8305004e2f2004fe88339bd273cbac70d8500fbd29d3c6070258c68019c19"
+kind = "file"
+
+[[files]]
+path = "brca_km_totale.png"
+size = 121973
+sha256 = "606a0e6650a47ff2ab40c01f9475fa27960dd79199b71c249635e7c07d3501da"
+kind = "file"
+
+[[files]]
+path = "brca_phplot_nodes.png"
+size = 173418
+sha256 = "80297dc04c3d2966548c6e48e026022a190982fb1d32a5c4ea12a399719f7317"
+kind = "file"
+
+[[files]]
+path = "brca_phplot_pr.png"
+size = 166682
+sha256 = "17e75d9dfc4a5976547de43c3a872a92d86a044400a541fa66cf1a8d0c8802f7"
+kind = "file"
+
+[[files]]
+path = "relazione/brca_Cox_relazione.md"
+size = 39215
+sha256 = "9ed97f3320abd20e0e438bf619ccde73c8fab9431331fdd5e8b74f9ae5ea0dbf"
+kind = "file"
+
+[[files]]
+path = "relazione/brca_Cox_relazione.pdf"
+size = 1359170
+sha256 = "2b32f4eb56869a2b68267a1fc75009274cc41c37ce8cfde94d53843ac92c0245"
+kind = "file"
+
+[[files]]
+path = "relazione/brca_Cox_relazione_senza_script.md"
+size = 28543
+sha256 = "42c55735fd8caacc9ee59b8a45c4b59783369ab71dbcb1fe3d1a65641633dcad"
+kind = "file"
+
+[[files]]
+path = "relazione/brca_Cox_relazione_senza_script.pdf"
+size = 1313451
+sha256 = "a8c490c4ffb359e9b9b7b1779c7f2ef795e1b7f748d7d42f75dd27b2591c4641"
+kind = "file"
+
+[[files]]
+path = "relazione/figure/fig1_km_totale.png"
+size = 90404
+sha256 = "7a313c9d968bcf910f6bdcab5d15548b5b653596f9aaa855f6405da2d04f5a5f"
+kind = "file"
+
+[[files]]
+path = "relazione/figure/fig2_km_fattori.png"
+size = 304277
+sha256 = "8c43e14ae584535a136ef158e1a2ca615bc8ce6c6c37a9e216457e1c8e231d46"
+kind = "file"
+
+[[files]]
+path = "relazione/figure/fig3_km_altri.png"
+size = 178889
+sha256 = "15f91e09b15c8c2a2595d2d57e31e9e6503242c7c854bff5cb8d2b320477d0d8"
+kind = "file"
+
+[[files]]
+path = "relazione/figure/fig4_km_strati.png"
+size = 218955
+sha256 = "947f2e240402db4824a64c0619b3f4c518abbb83aff4f29b590e4e1ba097fee2"
+kind = "file"
+
+[[files]]
+path = "relazione/figure/fig5_dag.png"
+size = 237869
+sha256 = "8b5302e5a64af08858f1cb0868ef6019d106dec25f6f178037fade7de261484e"
+kind = "file"
+
+[[files]]
+path = "relazione/figure/fig6_phplot.png"
+size = 283840
+sha256 = "18bb7f7c5a45088e1ba0fc085019eb9808ebea040c510dcd08617cf237985e06"
+kind = "file"
+
+[[files]]
+path = "relazione/stata.xml"
+size = 3067
+sha256 = "694b167a4228c1745f0f4fe99e351de20c2efb086e194fbab1e110d1c02d4c55"
+kind = "file"
+
+[[datasets]]
+path = "Datasets 2026-2027/brca.dta"
+sha256 = "4c7db71eb554cd1a1692037264f0613ab252cf1aba0a74249c948f7f75f652e2"
+size = 274948
+release = "118"
+observations = 2982
+
+[[datasets.variables]]
+name = "pid"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "year"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "meno"
+type = "long"
+format = "%12.0g"
+value_label = "meno"
+
+[[datasets.variables]]
+name = "size"
+type = "long"
+format = "%12.0g"
+value_label = "size"
+
+[[datasets.variables]]
+name = "grade"
+type = "long"
+format = "%12.0g"
+value_label = "grade"
+
+[[datasets.variables]]
+name = "nodes"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "pr"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "prtr"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "er"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "hormon"
+type = "long"
+format = "%12.0g"
+value_label = "hormon"
+
+[[datasets.variables]]
+name = "chemo"
+type = "long"
+format = "%12.0g"
+value_label = "chemo"
+
+[[datasets.variables]]
+name = "tor"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "tom"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "tod"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "tox"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "xst"
+type = "long"
+format = "%12.0g"
+value_label = "xst"
+
+[[scripts]]
+path = "brca_Cox.do"
+kind = "script"
+sha256 = "0f3fd3414f39e8cdf450b429eb78a8686cd983bfba6f7998af669f7bed4beab5"
+inputs = ["Datasets 2026-2027/brca.dta"]
+outputs = [
+    "brca_Cox.log",
+    "brca_km_totale.png",
+    "brca_km_size.png",
+    "brca_km_nodes.png",
+    "brca_phplot_nodes.png",
+    "brca_phplot_pr.png",
+]

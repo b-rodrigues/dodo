@@ -113,30 +113,17 @@ impl<'a> crate::mata::Host for MataHost<'a> {
     fn clear_results(&mut self, class: char) {
         match class {
             'r' => {
-                if let Some(staged) = self.interp.staged_return.as_mut() {
-                    staged.clear();
-                }
-                if let Some(staged_m) = self.interp.staged_r_matrices.as_mut() {
-                    staged_m.clear();
-                }
+                // Stata `[M-5] st_rclear()` clears current `r()` results without
+                // wiping an enclosing `rclass` program's staged `return()` values.
                 self.interp.r_results.clear();
                 self.interp.r_matrices.clear();
             }
             'e' => {
-                if let Some(staged) = self.interp.staged_ereturn.as_mut() {
-                    staged.clear();
-                }
-                if let Some(staged_m) = self.interp.staged_e_matrices.as_mut() {
-                    staged_m.clear();
-                }
                 self.interp.e_results.clear();
                 self.interp.e_matrices.clear();
                 self.interp.last_regression = None;
             }
             's' => {
-                if let Some(staged) = self.interp.staged_sreturn.as_mut() {
-                    staged.clear();
-                }
                 self.interp.s_results.clear();
             }
             _ => {}
@@ -154,6 +141,47 @@ impl<'a> crate::mata::Host for MataHost<'a> {
     }
     fn frame_exists(&self, name: &str) -> bool {
         name == self.interp.current_frame || self.interp.frames.contains_key(name)
+    }
+    fn frame_current(&self) -> String {
+        self.interp.current_frame.clone()
+    }
+    fn frame_change(&mut self, name: &str) -> Result<(), String> {
+        self.interp.exec_frame_change(name)
+    }
+    fn frame_create(&mut self, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(crate::errors::rc_err(198, "st_framecreate(): frame name required"));
+        }
+        if name == self.interp.current_frame || self.interp.frames.contains_key(name) {
+            return Err(crate::errors::rc_err(110, format!("frame {name} already defined")));
+        }
+        self.interp.frames.insert(name.to_string(), None);
+        Ok(())
+    }
+    fn frame_drop(&mut self, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name == self.interp.current_frame {
+            return Err(crate::errors::rc_err(198, "cannot drop current frame"));
+        }
+        if self.interp.frames.remove(name).is_none() {
+            return Err(crate::errors::rc_err(111, format!("frame {name} not found")));
+        }
+        Ok(())
+    }
+    fn drop_obs_in(&mut self, rows_1based: &[usize]) -> Result<(), String> {
+        let Some(ds) = self.interp.dataset.as_mut() else {
+            return Ok(());
+        };
+        let drop_set: std::collections::HashSet<usize> = rows_1based.iter().copied().collect();
+        let mut kept = Vec::with_capacity(ds.rows.len());
+        for (i, row) in ds.rows.drain(..).enumerate() {
+            if !drop_set.contains(&(i + 1)) {
+                kept.push(row);
+            }
+        }
+        ds.rows = kept;
+        Ok(())
     }
     fn value_label_entries(&self, name: &str) -> Vec<(f64, String)> {
         let Some(ds) = self.interp.dataset.as_ref() else {

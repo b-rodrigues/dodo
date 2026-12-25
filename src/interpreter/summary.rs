@@ -265,7 +265,10 @@ impl Interpreter {
         let mut generate_stub: Option<String> = None;
         for option_owned in split_option_tokens(options) {
             let option = option_owned.as_str();
-            if option.eq_ignore_ascii_case("missing") || option.eq_ignore_ascii_case("m") {
+            if matches!(
+                option.to_ascii_lowercase().as_str(),
+                "m" | "mi" | "mis" | "miss" | "missi" | "missin" | "missing"
+            ) {
                 include_missing = true;
             } else if option.eq_ignore_ascii_case("nolabel") {
                 // accepted for one-way and two-way
@@ -302,8 +305,12 @@ impl Interpreter {
                     || option.eq_ignore_ascii_case("nokey"))
             {
                 // two-way formatting options
-            } else if is_twoway && option.eq_ignore_ascii_case("chi2") {
+            } else if is_twoway
+                && (option.eq_ignore_ascii_case("chi2") || option.eq_ignore_ascii_case("chi"))
+            {
                 compute_chi2 = true;
+            } else if option.eq_ignore_ascii_case("plot") || option.eq_ignore_ascii_case("pl") {
+                // accepted display option
             } else if let Some(inner) = parse_tab_summarize_option(option) {
                 summarize_var = Some(inner);
             } else if option.eq_ignore_ascii_case("means")
@@ -5641,5 +5648,87 @@ impl Interpreter {
         } else {
             Err(crate::errors::rc_err(198, "cii requires 2 (proportions) or 3 (means) numeric arguments"))
         }
+    }
+
+    pub(super) fn exec_inspect(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let (vars_raw, qualifiers) = split_qualifiers(main)?;
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let cols: Vec<usize> = if vars_raw.trim().is_empty() {
+            (0..ds.variables.len()).collect()
+        } else {
+            expand_varlist_columns(ds, vars_raw.trim())?
+        };
+        let mut last_r: Option<[usize; 8]> = None;
+        for &c in &cols {
+            let mut n_obs = 0usize;
+            let mut n_neg = 0usize;
+            let mut n_zero = 0usize;
+            let mut n_pos = 0usize;
+            let mut n_negint = 0usize;
+            let mut n_posint = 0usize;
+            let mut n_miss = 0usize;
+            let mut uniq: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new();
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                match &row[c] {
+                    Cell::Number(v) => {
+                        n_obs += 1;
+                        let key = if *v == 0.0 { 0.0_f64.to_bits() } else { v.to_bits() };
+                        uniq.insert(key);
+                        if *v < 0.0 {
+                            n_neg += 1;
+                            if v.fract() == 0.0 {
+                                n_negint += 1;
+                            }
+                        } else if *v > 0.0 {
+                            n_pos += 1;
+                            if v.fract() == 0.0 {
+                                n_posint += 1;
+                            }
+                        } else {
+                            n_zero += 1;
+                        }
+                    }
+                    Cell::Missing | Cell::ExtendedMissing(_) => {
+                        n_miss += 1;
+                    }
+                    Cell::String(_) => {
+                        n_obs += 1;
+                    }
+                }
+            }
+            if !quiet {
+                println!(
+                    "{}:  N={}  neg={}  zero={}  pos={}  miss={}  unique={}",
+                    ds.variables[c].name,
+                    n_obs,
+                    n_neg,
+                    n_zero,
+                    n_pos,
+                    n_miss,
+                    uniq.len()
+                );
+            }
+            last_r = Some([n_obs, n_neg, n_zero, n_pos, n_negint, n_posint, uniq.len(), n_miss]);
+        }
+        if let Some([n_obs, n_neg, n_zero, n_pos, n_negint, n_posint, n_uniq, n_miss]) = last_r {
+            self.r_results.clear();
+            self.r_results.insert("N".to_string(), Cell::Number(n_obs as f64));
+            self.r_results.insert("N_neg".to_string(), Cell::Number(n_neg as f64));
+            self.r_results.insert("N_0".to_string(), Cell::Number(n_zero as f64));
+            self.r_results.insert("N_pos".to_string(), Cell::Number(n_pos as f64));
+            self.r_results.insert("N_negint".to_string(), Cell::Number(n_negint as f64));
+            self.r_results.insert("N_posint".to_string(), Cell::Number(n_posint as f64));
+            self.r_results.insert("N_unique".to_string(), Cell::Number(n_uniq as f64));
+            self.r_results.insert("N_undoc".to_string(), Cell::Number(n_miss as f64));
+        }
+        Ok(())
     }
 }

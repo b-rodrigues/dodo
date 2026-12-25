@@ -20,7 +20,7 @@ use crate::mi::{
     vec_to_row_matrix, MiRng, MiState, MiStyle,
 };
 use crate::regression::{
-    chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, f_sf, fit_areg, fit_binary_mle,
+    chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, f_sf, fit_areg,
     fit_fractional_mle,
     fit_clogit, fit_glm_gamma_log, fit_heckman, fit_ivregress_2sls, fit_mixed, fit_mlogit_mle,
     fit_nbreg_mle, fit_newey, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_prais,
@@ -796,6 +796,10 @@ impl Interpreter {
     }
 
     fn exec_command(&mut self, line: &str, quiet: bool) -> Result<Flow, String> {
+        let trimmed_line = line.trim_start();
+        if trimmed_line.is_empty() || trimmed_line.starts_with('*') || trimmed_line.starts_with("//") {
+            return Ok(Flow::Normal);
+        }
         // `level(#)` is applied centrally only for the estimation commands whose output tables
         // honour it; every other command (and any user program or ado-file, whose `syntax`
         // may even declare a `level()` option) keeps full ownership of its own option.
@@ -1125,6 +1129,10 @@ impl Interpreter {
             "version" | "vers" => self.exec_version(rest, quiet),
             "describe" | "describ" | "descri" | "descr" | "desc" | "des" | "de" | "d" => {
                 self.exec_describe(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "inspect" | "inspec" | "inspe" | "insp" | "ins" => {
+                self.exec_inspect(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "set" => {
@@ -2168,6 +2176,43 @@ impl Interpreter {
                 self.exec_sts(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "stdes" | "stdescribe" => {
+                self.exec_stdes(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stsum" => {
+                self.exec_stsum(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "strate" => {
+                self.exec_strate(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lrtest" => {
+                self.exec_lrtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stmh" => {
+                self.exec_stmh(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stsplit" => {
+                self.exec_stsplit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stphplot" => {
+                if self.options.allow_gui_noop {
+                    if !quiet {
+                        println!("[dodo] skipping GUI/graph command: stphplot");
+                    }
+                    Ok(Flow::Normal)
+                } else {
+                    Err(rc_err(
+                        198,
+                        "GUI/graph command 'stphplot' is not supported in headless mode (pass --allow-gui-noop to skip)",
+                    ))
+                }
+            }
             "estat" => {
                 self.exec_estat(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -2343,6 +2388,14 @@ impl Interpreter {
                 self.exec_tabdisp(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "_matrix_table" => {
+                let (mname, _) = split_comma(rest.trim());
+                let mname = mname.trim();
+                if !mname.is_empty() && !quiet {
+                    let _ = self.exec_matrix(&format!("list {mname}"), quiet);
+                }
+                Ok(Flow::Normal)
+            }
             "_ms_omit_info" => {
                 let (main, _opts) = split_comma(rest.trim());
                 let mname = main.trim();
@@ -2408,6 +2461,10 @@ impl Interpreter {
             }
             "logit" | "logit_10" => {
                 self.exec_binary_mle(rest, quiet, ModelKind::Logit)?;
+                Ok(Flow::Normal)
+            }
+            "logistic" => {
+                self.exec_logistic(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "fracreg" => {
@@ -3386,7 +3443,7 @@ impl Interpreter {
         if !requested.is_finite() || requested <= 0.0 {
             return Err(format!("invalid version number '{token}'"));
         }
-        if requested > runtime_version {
+        if requested >= runtime_version + 1.0 {
             return Err(format!(
                 "version {} not supported; running Stata {}",
                 format_stata_number(requested),
@@ -3668,7 +3725,8 @@ impl Interpreter {
                 Ok(())
             }
             "more" | "linesize" | "trace" | "mem" | "memory" | "logtype"
-            | "rmsg" | "segmentsize" | "emptycells" | "sortseed" | "scheme" => {
+            | "rmsg" | "segmentsize" | "emptycells" | "sortseed" | "scheme"
+            | "processors" | "processor" => {
                 Ok(())
             }
             "varabbrev" => {

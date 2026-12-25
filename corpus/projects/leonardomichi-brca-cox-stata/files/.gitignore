@@ -1,0 +1,9 @@
+# macOS
+.DS_Store
+
+# File temporanei di Office
+~$*
+
+# File temporanei di Stata
+*.smcl
+*.tmp

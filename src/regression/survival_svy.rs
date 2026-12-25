@@ -791,13 +791,28 @@ pub fn fit_stcox(
         risk_at.push(rk);
     }
 
+    // Detect collinear covariates via QR so redundant interaction/indicator columns are omitted
+    // cleanly (setting beta=0 and V=0 for omitted columns, matching Stata stcox).
+    let (_, r_coll, _) = solve_ols_qr(x.clone(), vec![0.0; n]);
+    let active_cols: Vec<usize> = (0..p)
+        .filter(|&j| r_coll[j][j].abs() > 1e-10)
+        .collect();
+    let k_act = active_cols.len();
+    if k_act == 0 {
+        return Err("stcox: all covariates are collinear".to_string());
+    }
+    let x_sub: Vec<Vec<f64>> = x
+        .iter()
+        .map(|row| active_cols.iter().map(|&c| row[c]).collect())
+        .collect();
+
     let eval_cox_ll = |b: &[f64]| -> f64 {
         let mut ex = vec![0.0; n];
         let mut eta = vec![0.0; n];
         for i in 0..n {
             let mut e = 0.0;
-            for j in 0..p {
-                e += x[i][j] * b[j];
+            for j in 0..k_act {
+                e += x_sub[i][j] * b[j];
             }
             if e.abs() > 40.0 {
                 return f64::NEG_INFINITY;
@@ -834,69 +849,69 @@ pub fn fit_stcox(
         let mut ex = vec![0.0; n];
         for i in 0..n {
             let mut e = 0.0;
-            for j in 0..p {
-                e += x[i][j] * b[j];
+            for j in 0..k_act {
+                e += x_sub[i][j] * b[j];
             }
             ex[i] = e.clamp(-40.0, 40.0).exp();
         }
-        let mut grad = vec![0.0; p];
-        let mut hess = vec![vec![0.0; p]; p];
+        let mut grad = vec![0.0; k_act];
+        let mut hess = vec![vec![0.0; k_act]; k_act];
         for k in 0..fail_times.len() {
             let ev = &events_at[k];
             let rk = &risk_at[k];
             let dk = ev.len();
 
             let mut s0_r = 0.0;
-            let mut s1_r = vec![0.0; p];
-            let mut s2_r = vec![vec![0.0; p]; p];
+            let mut s1_r = vec![0.0; k_act];
+            let mut s2_r = vec![vec![0.0; k_act]; k_act];
             for &i in rk {
                 let w = ex[i];
                 s0_r += w;
-                for j in 0..p {
-                    let wx = w * x[i][j];
+                for j in 0..k_act {
+                    let wx = w * x_sub[i][j];
                     s1_r[j] += wx;
-                    for m in j..p {
-                        s2_r[j][m] += wx * x[i][m];
+                    for m in j..k_act {
+                        s2_r[j][m] += wx * x_sub[i][m];
                     }
                 }
             }
             for &i in ev {
-                for j in 0..p {
-                    grad[j] += x[i][j];
+                for j in 0..k_act {
+                    grad[j] += x_sub[i][j];
                 }
             }
             if !efron || dk == 1 {
                 let d_f = dk as f64;
-                for j in 0..p {
+                for j in 0..k_act {
                     let xbar_j = s1_r[j] / s0_r;
                     grad[j] -= d_f * xbar_j;
-                    for m in j..p {
+                    for m in j..k_act {
                         let xbar_m = s1_r[m] / s0_r;
                         hess[j][m] += d_f * (s2_r[j][m] / s0_r - xbar_j * xbar_m);
                     }
                 }
             } else {
                 let mut s0_d = 0.0;
-                let mut s1_d = vec![0.0; p];
-                let mut s2_d = vec![vec![0.0; p]; p];
+                let mut s1_d = vec![0.0; k_act];
+                let mut s2_d = vec![vec![0.0; k_act]; k_act];
                 for &i in ev {
                     let w = ex[i];
                     s0_d += w;
-                    for j in 0..p {
-                        let wx = w * x[i][j];
+                    for j in 0..k_act {
+                        let wx = w * x_sub[i][j];
                         s1_d[j] += wx;
-                        for m in j..p {
-                            s2_d[j][m] += wx * x[i][m];
+                        for m in j..k_act {
+                            s2_d[j][m] += wx * x_sub[i][m];
                         }
                     }
                 }
                 for l in 0..dk {
                     let frac = (l as f64) / (dk as f64);
                     let s0 = s0_r - frac * s0_d;
-                    for j in 0..p {
+                    for j in 0..k_act {
                         let xbar_j = (s1_r[j] - frac * s1_d[j]) / s0;
                         grad[j] -= xbar_j;
-                        for m in j..p {
+                        for m in j..k_act {
                             let xbar_m = (s1_r[m] - frac * s1_d[m]) / s0;
                             let s2_jm = s2_r[j][m] - frac * s2_d[j][m];
                             hess[j][m] += s2_jm / s0 - xbar_j * xbar_m;
@@ -905,7 +920,7 @@ pub fn fit_stcox(
                 }
             }
         }
-        for j in 0..p {
+        for j in 0..k_act {
             for m in 0..j {
                 hess[j][m] = hess[m][j];
             }
@@ -913,19 +928,19 @@ pub fn fit_stcox(
         (grad, hess)
     };
 
-    let ll_0 = eval_cox_ll(&vec![0.0; p]);
-    let mut beta = vec![0.0; p];
+    let ll_0 = eval_cox_ll(&vec![0.0; k_act]);
+    let mut beta_sub = vec![0.0; k_act];
     let mut current_ll = ll_0;
     for _iter in 0..60 {
-        let (grad, hess) = eval_cox_grad_hess(&beta);
+        let (grad, hess) = eval_cox_grad_hess(&beta_sub);
         let step = solve_linear_system(&hess, &grad)?;
         let max_step = step.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
         let mut alpha = 1.0;
-        let mut next_b = beta.clone();
+        let mut next_b = beta_sub.clone();
         let mut next_ll = current_ll;
         while alpha >= 1e-6 {
-            for j in 0..p {
-                next_b[j] = beta[j] + alpha * step[j];
+            for j in 0..k_act {
+                next_b[j] = beta_sub[j] + alpha * step[j];
             }
             let cand = eval_cox_ll(&next_b);
             if cand.is_finite() && cand >= current_ll - 1e-12 {
@@ -935,15 +950,23 @@ pub fn fit_stcox(
             alpha *= 0.5;
         }
         let diff = (next_ll - current_ll).abs();
-        beta = next_b;
+        beta_sub = next_b;
         current_ll = next_ll;
         if max_step * alpha < 1e-10 || diff < 1e-12 {
             break;
         }
     }
 
-    let (_, final_hess) = eval_cox_grad_hess(&beta);
-    let bread = invert_matrix(&final_hess)?;
+    let (_, final_hess) = eval_cox_grad_hess(&beta_sub);
+    let bread_sub = invert_matrix(&final_hess)?;
+    let mut beta = vec![0.0; p];
+    let mut bread = vec![vec![0.0; p]; p];
+    for (ai, &oi) in active_cols.iter().enumerate() {
+        beta[oi] = beta_sub[ai];
+        for (aj, &oj) in active_cols.iter().enumerate() {
+            bread[oi][oj] = bread_sub[ai][aj];
+        }
+    }
 
     let (vcov, n_clust) = match &vce {
         VceMode::Ols | VceMode::Oim => (bread, None),
@@ -1041,7 +1064,7 @@ pub fn fit_stcox(
         noconstant: true,
         sample_mask,
         n_obs: n,
-        df_m: p,
+        df_m: k_act,
         df_r: 0,
         df_a: None,
         absvar: None,
@@ -1055,7 +1078,7 @@ pub fn fit_stcox(
         ll_0: Some(ll_0),
         chi2: Some(chi2),
         r2_p: None,
-        rank: p,
+        rank: k_act,
         vce,
         n_clust,
         offset_col: None,

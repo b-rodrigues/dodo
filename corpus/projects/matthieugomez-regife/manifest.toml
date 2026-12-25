@@ -1,0 +1,417 @@
+[project]
+id = "matthieugomez-regife"
+source = "github"
+repository = "https://github.com/matthieugomez/regife"
+commit = "3fc425199fef54204f11df43fb1c0f3375e66ac7"
+license = "MIT"
+
+[summary]
+file_count = 22
+total_bytes = 1268935
+do_files = 3
+dta_files = 3
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 24
+sha256 = "1f8a3017016e8f43b63d862821ebe9fe384941528b863fe4551221999b0169eb"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 324
+sha256 = "c18e5957178e63ef6380c71f1d9817814ed2bf6f246fdd0b85c35f325c03d4a2"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 6201
+sha256 = "9dddeecc503c593ecc9cfa0fe29fd9c4fd0ff23bdcbd01036351530c7577209d"
+kind = "file"
+
+[[files]]
+path = "data/cigar.csv"
+size = 73433
+sha256 = "d89232bfaeb0fb9dd9fa75054754bcbeeadff7a7046500df13e5be0477140a74"
+kind = "file"
+
+[[files]]
+path = "data/income-deregulation.csv"
+size = 239126
+sha256 = "0a8fe1e25ef1b8ca5452ba21d456204f2f1de16c101ee5526f4f6f0db5eb2df3"
+kind = "file"
+
+[[files]]
+path = "data/income-deregulation.dta"
+size = 119552
+sha256 = "f5d08be59c6d67cb127b7e3ad65c61be26b4387c02cdb6745713a280e4778bdc"
+kind = "dataset"
+
+[[files]]
+path = "data/test.do"
+size = 1606
+sha256 = "cf740c3af683b2fdb0e782a96b42273b168cdbd5972d52ce89f44ac92bfd7486"
+kind = "script"
+
+[[files]]
+path = "ife.ado"
+size = 8380
+sha256 = "31d559ff75fa02bd82c9fd565fb3a4774d5c36c6d4dd9e3d8eabfe21e17a0c06"
+kind = "file"
+
+[[files]]
+path = "img/femodel.png"
+size = 5156
+sha256 = "976c566d25d34d878d8edc51ac36150c5b73c2301caac02644d38a4f41ba36d7"
+kind = "file"
+
+[[files]]
+path = "img/minimization.png"
+size = 6823
+sha256 = "62325d972dd795eb247bd240fd0346354f714ab91a6f707db2b64b4c0704b888"
+kind = "file"
+
+[[files]]
+path = "img/model.png"
+size = 4326
+sha256 = "41e91d8f84d8754675eeb5a0e0014da5ecefe04a12d6adac9c4cb49da815410c"
+kind = "file"
+
+[[files]]
+path = "innerregife.ado"
+size = 15786
+sha256 = "9ca1014dba48ace5c1411f8f3645417cb9c287b70141b36c76a1c0eb740d5d28"
+kind = "file"
+
+[[files]]
+path = "license.txt"
+size = 1100
+sha256 = "cba3c94fc7528e661d62ed8b2338b9c86e7522e704298dcc60aa7f8569aea931"
+kind = "file"
+
+[[files]]
+path = "montecarlo/inconsistent.do"
+size = 2709
+sha256 = "8942dedf726f380a1e74f76af9650c2222c293d0102eee8f06f56c8c648f1f09"
+kind = "script"
+
+[[files]]
+path = "montecarlo/montecarlo.do"
+size = 3077
+sha256 = "02bd154c5d34be28a26f7b1db5b275bfdc6ab38a1bc24ce45c6437741f4fc1bd"
+kind = "script"
+
+[[files]]
+path = "montecarlo/result.png"
+size = 161107
+sha256 = "a49c0ed4f70f738796644096d1eb0a9e05ffee9c08b7e29d14ea33bf66c0eb29"
+kind = "file"
+
+[[files]]
+path = "montecarlo/temp.dta"
+size = 540486
+sha256 = "707b4c90c8cd3180ff80c7262898de769c55895e5756d1dac142ad5614cc9263"
+kind = "dataset"
+
+[[files]]
+path = "montecarlo/temp7.dta"
+size = 66950
+sha256 = "315cfd280d2068e33a562c4dfb0ae608897e1d82ead1422f75c36902ec4825d8"
+kind = "dataset"
+
+[[files]]
+path = "regife.ado"
+size = 6606
+sha256 = "96d50d6712eaeb94414b47b7dd85e3f624b21677cf3ec13acb55f2731ab34aba"
+kind = "file"
+
+[[files]]
+path = "regife.pkg"
+size = 318
+sha256 = "02ae18b02be5fc31b91e3ece1ab7af3fc264e2365fa118b7e20ec296111da2d7"
+kind = "file"
+
+[[files]]
+path = "regife.sthlp"
+size = 5729
+sha256 = "b883e07f2b846f771fabd8055f1ec8e4a19f0b33bb5d9acae4f29cf430b89d16"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 116
+sha256 = "7236f34f37947046f3a10b13fbfc0cb54cb6f1c565af522cb0c2a534f0f62822"
+kind = "file"
+
+[[datasets]]
+path = "data/income-deregulation.dta"
+sha256 = "f5d08be59c6d67cb127b7e3ad65c61be26b4387c02cdb6745713a280e4778bdc"
+size = 119552
+release = "117"
+observations = 1275
+
+[[datasets.variables]]
+name = "year"
+type = "float"
+format = "%8.0g"
+label = "Survey year"
+
+[[datasets.variables]]
+name = "statecode"
+type = "float"
+format = "%57.0g"
+label = "State (FIPS code)"
+value_label = "statefip_lbl"
+
+[[datasets.variables]]
+name = "p5"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p10"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p15"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p20"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p25"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p30"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p35"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p40"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p45"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p50"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p55"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p60"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p65"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p70"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p75"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p80"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p85"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p90"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "p95"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "intra_dummy"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "montecarlo/temp.dta"
+sha256 = "707b4c90c8cd3180ff80c7262898de769c55895e5756d1dac142ad5614cc9263"
+size = 540486
+release = "117"
+observations = 8399
+
+[[datasets.variables]]
+name = "N"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "T"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "i"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "sample"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "b1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "b2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "gamma"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "delta"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "sb1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "sb2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "sgamma"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "sdelta"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "montecarlo/temp7.dta"
+sha256 = "315cfd280d2068e33a562c4dfb0ae608897e1d82ead1422f75c36902ec4825d8"
+size = 66950
+release = "117"
+observations = 1000
+
+[[datasets.variables]]
+name = "N"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "T"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "i"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "sample"
+type = "str20"
+format = "%20s"
+
+[[datasets.variables]]
+name = "b1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "b2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "gamma"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "delta"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "sb1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "sb2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "sgamma"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "sdelta"
+type = "float"
+format = "%9.0g"
+
+[[scripts]]
+path = "data/test.do"
+kind = "script"
+sha256 = "cf740c3af683b2fdb0e782a96b42273b168cdbd5972d52ce89f44ac92bfd7486"
+
+[[scripts]]
+path = "montecarlo/inconsistent.do"
+kind = "script"
+sha256 = "8942dedf726f380a1e74f76af9650c2222c293d0102eee8f06f56c8c648f1f09"
+
+[[scripts]]
+path = "montecarlo/montecarlo.do"
+kind = "script"
+sha256 = "02bd154c5d34be28a26f7b1db5b275bfdc6ab38a1bc24ce45c6437741f4fc1bd"

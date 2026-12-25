@@ -3174,6 +3174,18 @@ impl Interpreter {
                                     .join(" ")
                             }
                         }
+                        "varlist_fv" | "varname_fv" => {
+                            if raw.trim().is_empty() && !spec_entry.required {
+                                String::new()
+                            } else {
+                                let ds = self
+                                    .dataset
+                                    .as_ref()
+                                    .ok_or_else(|| "no data in memory".to_string())?;
+                                let vars = expand_fv_ts_varlist(ds, raw, false, false)?;
+                                vars.join(" ")
+                            }
+                        }
                         "passthru" => {
                             if raw.trim().is_empty() && !spec_entry.required {
                                 String::new()
@@ -5417,7 +5429,10 @@ impl Interpreter {
         let (main, _opts) = split_comma(rest);
         let toks: Vec<&str> = main.split_whitespace().collect();
         if toks.is_empty() {
-            return Err(rc_err(198, "_dots requires a rep number"));
+            if !quiet {
+                println!();
+            }
+            return Ok(());
         }
         let i: f64 = toks[0]
             .parse()

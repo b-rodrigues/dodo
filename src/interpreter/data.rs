@@ -320,7 +320,7 @@ impl Interpreter {
             let dataset = self.dataset.as_ref().unwrap();
             compute_grouping(dataset, &group_columns, false)
         };
-        let command_name = command_word(command);
+        let command_name = command_word(command).trim_end_matches(',').to_string();
         let direct_group_aware = matches!(
             command_name.as_str(),
             "gen"
@@ -847,6 +847,81 @@ impl Interpreter {
                                 }
                             }
                         }
+                    }
+                }
+                "cut" => {
+                    let col = dataset.column_index(args.trim())?;
+                    let mut cuts: Vec<f64> = if let Some(ref at_str) = opts.at {
+                        let normalized = at_str.replace(',', " ");
+                        let nums = parse_numlist(&normalized)?;
+                        let mut v: Vec<f64> = nums
+                            .into_iter()
+                            .map(|s| {
+                                s.parse::<f64>().map_err(|_| {
+                                    rc_err(121, format!("invalid egen cut at() value '{s}'"))
+                                })
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        v.sort_by(|a, b| a.total_cmp(b));
+                        v.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+                        v
+                    } else if let Some(g) = opts.group {
+                        if g == 0 {
+                            return Err(rc_err(198, "egen cut group() must be positive"));
+                        }
+                        let mut vals_nm: Vec<f64> = (0..row_count)
+                            .filter(|&r| mask[r])
+                            .filter_map(|r| dataset.rows[r][col].as_number())
+                            .collect();
+                        vals_nm.sort_by(|a, b| a.total_cmp(b));
+                        let mut v = Vec::new();
+                        if !vals_nm.is_empty() {
+                            for k in 0..g {
+                                let idx = (k * vals_nm.len()) / g;
+                                v.push(vals_nm[idx]);
+                            }
+                            v.push(*vals_nm.last().unwrap() + 1.0);
+                        }
+                        v
+                    } else {
+                        return Err(rc_err(198, "egen cut() requires at() or group()"));
+                    };
+                    if cuts.len() < 2 {
+                        return Err(rc_err(198, "egen cut() requires at least two cutpoints"));
+                    }
+                    let _ = &mut cuts;
+                    for r in 0..row_count {
+                        if !mask[r] {
+                            continue;
+                        }
+                        let Some(x) = dataset.rows[r][col].as_number() else {
+                            continue;
+                        };
+                        if x < cuts[0] || x >= *cuts.last().unwrap() {
+                            continue;
+                        }
+                        for (i, win) in cuts.windows(2).enumerate() {
+                            if x >= win[0] && x < win[1] {
+                                values[r] = Cell::Number(if opts.icodes {
+                                    i as f64
+                                } else {
+                                    win[0]
+                                });
+                                break;
+                            }
+                        }
+                    }
+                    if opts.label {
+                        let mut lbls = Vec::new();
+                        for (i, &c_lo) in cuts.iter().enumerate().take(cuts.len() - 1) {
+                            let code = if opts.icodes {
+                                i as i32
+                            } else {
+                                c_lo.round() as i32
+                            };
+                            lbls.push((code, format!("{}-", format_stata_number(c_lo))));
+                        }
+                        group_labels = Some(lbls);
                     }
                 }
                 "mean" | "median" | "sd" | "min" | "max" | "sum" | "total" | "count" => {
@@ -3014,15 +3089,12 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?,
         };
-        let indices: Vec<usize> = if names.is_empty() {
+        let indices: Vec<usize> = if using_main.trim().is_empty() {
             (0..dataset.variables.len()).collect()
         } else {
-            let mut out = Vec::new();
-            for name in &names {
-                out.push(dataset.column_index(name)?);
-            }
-            out
+            expand_varlist_columns(dataset, using_main.trim())?
         };
+        let _ = names;
 
         let n = dataset.row_count();
         let k = dataset.variables.len();
@@ -3119,19 +3191,14 @@ impl Interpreter {
             }
         }
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
-        let names = split_names(&varlist_str);
         let dataset = self
             .dataset
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
-        let indices: Vec<usize> = if names.is_empty() {
+        let indices: Vec<usize> = if varlist_str.trim().is_empty() {
             (0..dataset.variables.len()).collect()
         } else {
-            let mut out = Vec::new();
-            for name in &names {
-                out.push(dataset.column_index(name)?);
-            }
-            out
+            expand_varlist_columns(dataset, varlist_str.trim())?
         };
         let mask = self.selected_mask(dataset, &qualifiers)?;
         if quiet {
@@ -3770,7 +3837,7 @@ impl Interpreter {
         if i_vars.is_empty() {
             return Err("reshape requires i(varlist)".to_string());
         }
-        let j_name = j_var.ok_or_else(|| "reshape requires j(varname)".to_string())?;
+        let j_name = j_var.unwrap_or_else(|| "_j".to_string());
 
         match sub_lower.as_str() {
             "wide" => self.exec_reshape_wide(&stubs, &i_vars, &j_name),
@@ -6474,12 +6541,102 @@ impl Interpreter {
             Ok(created)
         };
 
+        // Helper to expand `i.v1*i.v2` (or `i.v1*v2` / `v1*i.v2`) into main effects + Stata-named
+        // interaction indicators (`{prefix}{v1_3}X{v2_3}_{suf1}_{suf2}`).
+        let expand_star = |ds: &mut Dataset, tok: &str| -> Result<Vec<String>, String> {
+            let parts: Vec<&str> = tok.split('*').collect();
+            if parts.len() != 2 {
+                return Ok(vec![tok.to_string()]);
+            }
+            let p0 = parts[0];
+            let p1 = parts[1];
+            let p0_is_i = p0.to_ascii_lowercase().starts_with("i.");
+            let p1_is_i = p1.to_ascii_lowercase().starts_with("i.");
+            if !p0_is_i && !p1_is_i {
+                return Ok(vec![tok.to_string()]);
+            }
+            let v0_base = if p0_is_i { &p0[2..] } else { p0 };
+            let v1_base = if p1_is_i { &p1[2..] } else { p1 };
+            let v0_col = ds.column_index(v0_base)?;
+            let v1_col = ds.column_index(v1_base)?;
+            let v0_full = ds.variables[v0_col].name.clone();
+            let v1_full = ds.variables[v1_col].name.clone();
+            let vars0 = if p0_is_i {
+                expand_i_var(ds, &v0_full)?
+            } else {
+                vec![v0_full.clone()]
+            };
+            let vars1 = if p1_is_i {
+                expand_i_var(ds, &v1_full)?
+            } else {
+                vec![v1_full.clone()]
+            };
+            let stub0: String = v0_full.chars().take(3).collect();
+            let stub1: String = v1_full.chars().take(3).collect();
+            let inter_prefix = format!("{prefix}{stub0}X{stub1}_");
+            let existing: Vec<String> = ds
+                .variables
+                .iter()
+                .filter(|v| v.name.starts_with(&inter_prefix))
+                .map(|v| v.name.clone())
+                .collect();
+            for ex in &existing {
+                let _ = ds.drop_variable(ex);
+            }
+            let n = ds.row_count();
+            let mut out = Vec::new();
+            out.extend(vars0.iter().cloned());
+            out.extend(vars1.iter().cloned());
+            for v0 in &vars0 {
+                let suf0 = if p0_is_i {
+                    v0.rsplit('_').next().unwrap_or(v0)
+                } else {
+                    ""
+                };
+                for v1 in &vars1 {
+                    let suf1 = if p1_is_i {
+                        v1.rsplit('_').next().unwrap_or(v1)
+                    } else {
+                        ""
+                    };
+                    let inter_name = if p0_is_i && p1_is_i {
+                        format!("{prefix}{stub0}X{stub1}_{suf0}_{suf1}")
+                    } else if p0_is_i {
+                        format!("{prefix}{stub0}X{stub1}_{suf0}")
+                    } else {
+                        format!("{prefix}{stub0}X{stub1}_{suf1}")
+                    };
+                    let inter_name: String = inter_name.chars().take(32).collect();
+                    let c0 = ds.column_index(v0)?;
+                    let c1 = ds.column_index(v1)?;
+                    let mut vals = Vec::with_capacity(n);
+                    for r in 0..n {
+                        match (ds.rows[r][c0].as_number(), ds.rows[r][c1].as_number()) {
+                            (Some(a), Some(b)) => vals.push(Cell::Number(a * b)),
+                            _ => vals.push(Cell::Missing),
+                        }
+                    }
+                    let _ = ds.drop_variable(&inter_name);
+                    ds.add_variable(inter_name.clone(), VariableType::Double, vals)?;
+                    out.push(inter_name);
+                }
+            }
+            Ok(out)
+        };
+
         if let Some(cmd_str) = prefix_cmd {
-            // Expand `i.var` tokens in `cmd_str` before executing it.
+            // Expand `i.var` and `i.v1*i.v2` tokens in `cmd_str` before executing it.
             let mut out_tokens = Vec::new();
             for tok in cmd_str.split_whitespace() {
                 let lower = tok.to_ascii_lowercase();
-                if lower.starts_with("i.") && !tok.contains('*') && !tok.contains('|') {
+                if tok.contains('*') && (lower.starts_with("i.") || lower.contains("*i.")) {
+                    let ds = self
+                        .dataset
+                        .as_mut()
+                        .ok_or_else(|| "no data in memory".to_string())?;
+                    let created = expand_star(ds, tok)?;
+                    out_tokens.extend(created);
+                } else if lower.starts_with("i.") && !tok.contains('*') && !tok.contains('|') {
                     let vname = &tok[2..];
                     let ds = self
                         .dataset
@@ -6497,52 +6654,19 @@ impl Interpreter {
 
         for tok in terms_part.split_whitespace() {
             let lower = tok.to_ascii_lowercase();
-            if lower.starts_with("i.") && !tok.contains('*') && !tok.contains('|') {
+            if tok.contains('*') && (lower.starts_with("i.") || lower.contains("*i.")) {
+                let ds = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let _ = expand_star(ds, tok)?;
+            } else if lower.starts_with("i.") && !tok.contains('*') && !tok.contains('|') {
                 let vname = &tok[2..];
                 let ds = self
                     .dataset
                     .as_mut()
                     .ok_or_else(|| "no data in memory".to_string())?;
                 let _ = expand_i_var(ds, vname)?;
-            } else if tok.contains('*') {
-                // Support basic `i.v1*i.v2` or `i.v1*v2`
-                let parts: Vec<&str> = tok.split('*').collect();
-                if parts.len() == 2 {
-                    let p0 = parts[0];
-                    let p1 = parts[1];
-                    let ds = self
-                        .dataset
-                        .as_mut()
-                        .ok_or_else(|| "no data in memory".to_string())?;
-                    let vars0 = if p0.to_ascii_lowercase().starts_with("i.") {
-                        expand_i_var(ds, &p0[2..])?
-                    } else {
-                        vec![p0.to_string()]
-                    };
-                    let vars1 = if p1.to_ascii_lowercase().starts_with("i.") {
-                        expand_i_var(ds, &p1[2..])?
-                    } else {
-                        vec![p1.to_string()]
-                    };
-                    let n = ds.row_count();
-                    for v0 in &vars0 {
-                        for v1 in &vars1 {
-                            let c0 = ds.column_index(v0)?;
-                            let c1 = ds.column_index(v1)?;
-                            let inter_name = format!("{prefix}X{v0}_{v1}");
-                            let inter_name: String = inter_name.chars().take(32).collect();
-                            let mut vals = Vec::with_capacity(n);
-                            for r in 0..n {
-                                match (ds.rows[r][c0].as_number(), ds.rows[r][c1].as_number()) {
-                                    (Some(a), Some(b)) => vals.push(Cell::Number(a * b)),
-                                    _ => vals.push(Cell::Missing),
-                                }
-                            }
-                            let _ = ds.drop_variable(&inter_name);
-                            ds.add_variable(inter_name, VariableType::Double, vals)?;
-                        }
-                    }
-                }
             }
         }
         Ok(Flow::Normal)

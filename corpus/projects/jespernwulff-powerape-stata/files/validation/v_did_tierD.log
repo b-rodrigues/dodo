@@ -1,0 +1,548 @@
+
+. di as txt "powerape `pav'; Stata `c(stata_version)' (`c(born_date)')"
+powerape 0.2.2 (Stata port of powerape 1.12.2); Stata 19.5 (14 Oct 2026)
+
+. import delimited data/did-tierD-reference.csv, clear varnames(1) stringcols(1
+>  2) asdouble
+(encoding automatically selected: ISO-8859-1)
+(4 vars, 62 obs)
+
+. capture destring value mcse, replace force
+
+. mata:
+------------------------------------------------- mata (type end to exit) -----
+: RD = st_sdata(., "design"); RQ = st_sdata(., "quantity"); RV = st_data(., "va
+> lue"); RM = st_data(., "mcse")
+
+: real rowvector refd(string scalar d, string scalar q)
+> {
+>     external string colvector RD, RQ
+>     external real colvector RV, RM
+>     real scalar j
+>     for (j = 1; j <= rows(RD); j++) if (RD[j] == d & RQ[j] == q) return((RV[j
+> ], RM[j]))
+>     return((., .))
+> }
+
+: RES = J(0, 1, ""); NP = 0; NF = 0
+
+: void recd(string scalar label, real scalar s, real scalar s_mcse, real rowvec
+> tor r, real scalar k)
+> {
+>     external string colvector RES
+>     external real scalar NP, NF
+>     real scalar tol, ok, rm
+>     rm = (r[2] == . ? 0 : r[2])
+>     tol = k * sqrt(rm^2 + (s_mcse == . ? 0 : s_mcse)^2)
+>     ok = (s != . & r[1] != . & abs(s - r[1]) <= tol)
+>     RES = RES \ sprintf("%-62s Stata %8.4f (MCSE %6.4f)  R %8.4f (MCSE %6.4f)
+>   |diff| %6.4f  tol %6.4f  %s", label, s, s_mcse, r[1], rm, abs(s - r[1]), to
+> l, (ok ? "PASS" : "FAIL"))
+>     if (ok) NP++
+>     else NF++
+> }
+
+: void recr(string scalar label, real scalar s, real scalar r, real scalar relt
+> ol)
+> {
+>     external string colvector RES
+>     external real scalar NP, NF
+>     real scalar ok
+>     ok = (s != . & r != . & abs(s - r) <= reltol * max((abs(r), 1e-8)))
+>     RES = RES \ sprintf("%-62s Stata %9.4f  R %9.4f  rel.diff %8.2e  tol %6.1
+> e  %s", label, s, r, abs(s - r) / max((abs(r), 1e-8)), reltol, (ok ? "PASS" :
+>  "FAIL"))
+>     if (ok) NP++
+>     else NF++
+> }
+
+: // a share against R's, each with its binomial Monte Carlo error at nsim
+: void recs(string scalar label, real scalar s, real scalar r, real scalar nsim
+> )
+> {
+>     recd(label, s, sqrt(s * (1 - s) / nsim), (r, sqrt(r * (1 - r) / 4000)), 3
+> )
+> }
+
+: end
+-------------------------------------------------------------------------------
+
+. local NS 4000
+
+. local NSS 1000
+
+. 
+. * P1: logit panel, index world and analysis
+. powerape dgp p1, did model(logit) baseline(0.25) gap(0.10) trend(0.08) rho(0.
+> 4) nodisplay
+
+. powerape setatt p1, target(0.07) nodisplay
+
+. powerape power p1, n(1500) claim(detect) nsim(`NS') seed(401) engine(mata) no
+> display
+
+. mata: recd("P1 logit panel, detect, n 1500, engine(mata)", st_numscalar("r(po
+> wer)"), st_numscalar("r(mcse)"), refd("P1", "detect"), 3)
+
+. mata: recd("P1 mean of the estimates", st_numscalar("r(est_mean)"), st_numsca
+> lar("r(est_mcse)"), refd("P1", "detect_estmean"), 3)
+
+. powerape power p1, n(1500) claim(minimum) sesoi(0.02) nsim(`NS') seed(402) en
+> gine(mata) nodisplay
+
+. mata: recd("P1 minimum (sesoi .02), engine(mata)", st_numscalar("r(power)"), 
+> st_numscalar("r(mcse)"), refd("P1", "minimum"), 3)
+
+. mata: o = st_matrix("r(outcomes)")
+
+. mata: recs("P1 detect-only share", o[2], refd("P1", "detect_only")[1], `NS')
+
+. mata: recs("P1 inconclusive share", o[3], refd("P1", "inconclusive")[1], `NS'
+> )
+
+. powerape power p1, n(1500) claim(detect) nsim(`NSS') seed(403) engine(stata) 
+> nodisplay
+
+. mata: recd("P1 detect, engine(stata) logit vce(cluster), nsim 1000", st_numsc
+> alar("r(power)"), st_numscalar("r(mcse)"), refd("P1", "detect"), 3)
+
+. powerape power p1, n(1500) claim(detect) nsim(300) seed(404) engine(stata) ef
+> fects(margins) nodisplay
+
+. mata: recd("P1 detect, engine(stata) effects(margins), nsim 300", st_numscala
+> r("r(power)"), st_numscalar("r(mcse)"), refd("P1", "detect"), 3)
+
+. 
+. * P2: probit cross-sections with a covariate, model and robust SEs
+. powerape dgp p2, did model(probit) baseline(0.25) gap(0.10) trend(0.08) desig
+> n(cross-sections) ///
+>     covariates((z, normal)) signal(0.2) nodisplay
+
+. powerape setatt p2, target(0.08) nodisplay
+
+. powerape power p2, n(2500) claim(detect) nsim(`NS') seed(405) engine(mata) no
+> display
+
+. mata: recd("P2 probit cross-sections + covariate, engine(mata)", st_numscalar
+> ("r(power)"), st_numscalar("r(mcse)"), refd("P2", "detect"), 3)
+
+. mata: recd("P2 mean of the estimates", st_numscalar("r(est_mean)"), st_numsca
+> lar("r(est_mcse)"), refd("P2", "detect_estmean"), 3)
+
+. powerape power p2, n(2500) claim(detect) nsim(`NS') seed(406) se(robust) engi
+> ne(mata) nodisplay
+
+. mata: recd("P2 robust SEs, engine(mata)", st_numscalar("r(power)"), st_numsca
+> lar("r(mcse)"), refd("P2", "detect_robust"), 3)
+
+. powerape power p2, n(2500) claim(detect) nsim(`NSS') seed(407) engine(stata) 
+> nodisplay
+
+. mata: recd("P2 engine(stata) probit, nsim 1000", st_numscalar("r(power)"), st
+> _numscalar("r(mcse)"), refd("P2", "detect"), 3)
+
+. powerape power p2, n(2500) claim(detect) nsim(`NSS') seed(408) se(robust) eng
+> ine(stata) nodisplay
+
+. mata: recd("P2 engine(stata) probit vce(robust), nsim 1000", st_numscalar("r(
+> power)"), st_numscalar("r(mcse)"), refd("P2", "detect_robust"), 3)
+
+. 
+. * P3: linear analysis in a linear world, panel
+. powerape dgp p3, did model(logit) baseline(0.20) gap(0.20) trend(0.10) rho(0.
+> 5) trends(linear) analysis(linear) nodisplay
+
+. powerape setatt p3, target(0.10) nodisplay
+
+. powerape power p3, n(900) claim(detect) nsim(`NS') seed(409) engine(mata) nod
+> isplay
+
+. mata: recd("P3 linear analysis, panel, engine(mata)", st_numscalar("r(power)"
+> ), st_numscalar("r(mcse)"), refd("P3", "detect"), 3)
+
+. mata: recd("P3 mean of the estimates", st_numscalar("r(est_mean)"), st_numsca
+> lar("r(est_mcse)"), refd("P3", "detect_estmean"), 3)
+
+. powerape power p3, n(900) claim(detect) nsim(`NSS') seed(410) engine(stata) n
+> odisplay
+
+. mata: recd("P3 engine(stata) regress vce(cluster), nsim 1000", st_numscalar("
+> r(power)"), st_numscalar("r(mcse)"), refd("P3", "detect"), 3)
+
+. 
+. * P4: linear analysis, cross-sections with a covariate, unequal shares
+. powerape dgp p4, did model(probit) baseline(0.25) gap(0.10) trend(0.08) desig
+> n(cross-sections) ///
+>     ptreated(0.3) ppost(0.6) trends(linear) analysis(linear) covariates((z, n
+> ormal)) signal(0.2) nodisplay
+
+. powerape setatt p4, target(0.08) nodisplay
+
+. powerape power p4, n(2500) claim(detect) nsim(`NS') seed(411) engine(mata) no
+> display
+
+. mata: recd("P4 linear analysis, cross-sections, engine(mata)", st_numscalar("
+> r(power)"), st_numscalar("r(mcse)"), refd("P4", "detect"), 3)
+
+. powerape power p4, n(2500) claim(detect) nsim(`NSS') seed(412) engine(stata) 
+> nodisplay
+
+. mata: recd("P4 engine(stata) regress vce(robust), nsim 1000", st_numscalar("r
+> (power)"), st_numscalar("r(mcse)"), refd("P4", "detect"), 3)
+
+. 
+. * P5: analyses that assume another scale than the world has (rejection rates)
+. powerape dgp p5a, did model(logit) baseline(0.20) gap(0.20) trend(0.10) rho(0
+> .4) trends(linear) analysis(index) nodisplay
+
+. powerape setatt p5a, target(0.10) nodisplay
+
+. powerape power p5a, n(1000) claim(detect) nsim(`NS') seed(413) engine(mata) n
+> odisplay
+
+. mata: recd("P5a logit analysis in a linear world: rejection rate", st_numscal
+> ar("r(power)"), st_numscalar("r(mcse)"), refd("P5a", "reject"), 3)
+
+. mata: recd("P5a mean of the estimates (truth .100)", st_numscalar("r(est_mean
+> )"), st_numscalar("r(est_mcse)"), refd("P5a", "reject_estmean"), 3)
+
+. mata: recr("P5a flagged as not valid (r(valid) = 0)", st_numscalar("r(valid)"
+> ), 0, 0)
+
+. powerape dgp p5b, did model(logit) baseline(0.20) gap(0.20) trend(0.10) rho(0
+> .4) trends(index) analysis(linear) nodisplay
+
+. powerape setatt p5b, target(0.0667) nodisplay
+
+. powerape power p5b, n(1000) claim(detect) nsim(`NS') seed(414) engine(mata) n
+> odisplay
+
+. mata: recd("P5b linear analysis in an index world: rejection rate", st_numsca
+> lar("r(power)"), st_numscalar("r(mcse)"), refd("P5b", "reject"), 3)
+
+. mata: recd("P5b mean of the estimates (truth .0667)", st_numscalar("r(est_mea
+> n)"), st_numscalar("r(est_mcse)"), refd("P5b", "reject_estmean"), 3)
+
+. 
+. * P6: several periods
+. powerape dgp p6, did model(logit) baseline(0.20) gap(0.20) trend(0.10) rho(0.
+> 5) npre(2) npost(2) nodisplay
+
+. powerape setatt p6, target(0.067) nodisplay
+
+. powerape power p6, n(1500) claim(detect) nsim(`NS') seed(415) engine(mata) no
+> display
+
+. mata: recd("P6 two periods a side, logit panel, engine(mata)", st_numscalar("
+> r(power)"), st_numscalar("r(mcse)"), refd("P6", "detect"), 3)
+
+. powerape power p6, n(1500) claim(detect) nsim(`NSS') seed(416) engine(stata) 
+> nodisplay
+
+. mata: recd("P6 engine(stata) logit vce(cluster), nsim 1000", st_numscalar("r(
+> power)"), st_numscalar("r(mcse)"), refd("P6", "detect"), 3)
+
+. powerape dgp p6x, did model(probit) baseline(0.20) gap(0.20) trend(0.10) desi
+> gn(cross-sections) npre(2) npost(3) ///
+>     trends(linear) analysis(linear) nodisplay
+
+. powerape setatt p6x, target(0.08) nodisplay
+
+. powerape power p6x, n(2000) claim(detect) nsim(`NS') seed(417) engine(mata) n
+> odisplay
+
+. mata: recd("P6x 2 + 3 periods, cross-sections, linear analysis", st_numscalar
+> ("r(power)"), st_numscalar("r(mcse)"), refd("P6x", "detect"), 3)
+
+. 
+. * P7: a binary subgroup (difference between the two subgroups' effects)
+. powerape dgp p7, did model(logit) baseline(0.30 0.20) gap(0.10 0.15) trend(0.
+> 10 0.05) rho(0.5) subgroup(female, p(0.4)) nodisplay
+
+. powerape setatt p7, target(0.10 0.03) nodisplay
+
+. powerape power p7, n(4000) claim(detect) nsim(`NS') seed(418) engine(mata) no
+> display
+
+. mata: recd("P7 subgroup difference, logit, engine(mata)", st_numscalar("r(pow
+> er)"), st_numscalar("r(mcse)"), refd("P7", "detect"), 3)
+
+. mata: recd("P7 mean of the estimates (truth -.070)", st_numscalar("r(est_mean
+> )"), st_numscalar("r(est_mcse)"), refd("P7", "detect_estmean"), 3)
+
+. powerape power p7, n(4000) claim(detect) nsim(600) seed(419) engine(stata) no
+> display
+
+. mata: recd("P7 engine(stata) logit vce(cluster), nsim 600", st_numscalar("r(p
+> ower)"), st_numscalar("r(mcse)"), refd("P7", "detect"), 3)
+
+. powerape power p7, n(4000) claim(detect) nsim(200) seed(420) engine(stata) ef
+> fects(margins) nodisplay
+
+. mata: recd("P7 engine(stata) margins over(), nsim 200", st_numscalar("r(power
+> )"), st_numscalar("r(mcse)"), refd("P7", "detect"), 3)
+
+. powerape dgp p7l, did model(logit) baseline(0.30 0.20) gap(0.10 0.15) trend(0
+> .10 0.05) rho(0.5) subgroup(female, p(0.4)) ///
+>     trends(linear) analysis(linear) nodisplay
+
+. powerape setatt p7l, target(0.10 0.03) nodisplay
+
+. powerape power p7l, n(4000) claim(detect) nsim(`NS') seed(421) engine(mata) n
+> odisplay
+
+. mata: recd("P7l subgroup difference, linear analysis, engine(mata)", st_numsc
+> alar("r(power)"), st_numscalar("r(mcse)"), refd("P7l", "detect"), 3)
+
+. powerape power p7l, n(4000) claim(detect) nsim(`NSS') seed(422) engine(stata)
+>  nodisplay
+
+. mata: recd("P7l engine(stata) regress vce(cluster), nsim 1000", st_numscalar(
+> "r(power)"), st_numscalar("r(mcse)"), refd("P7l", "detect"), 3)
+
+. 
+. * P8: required n (answers differ by search noise: within 6% of R's, and each
+. *     must satisfy the confirmation rule)
+. powerape n p1, power(0.8) claim(detect) nsim(1500) seed(423) engine(mata) nod
+> isplay
+
+. mata: recr("P8 required n, P1 detect 80%", st_numscalar("r(n)"), refd("P8", "
+> n_p1_detect80")[1], 0.06)
+
+. mata: st_local("okc", strofreal(st_numscalar("r(power)") >= 0.8 - max((0.005,
+>  1.5 * st_numscalar("r(mcse)")))))
+
+. mata: recr("P8 confirmation rule satisfied (1 = yes)", `okc', 1, 0)
+
+. powerape n p3, power(0.8) claim(detect) nsim(1500) seed(424) engine(mata) nod
+> isplay
+
+. mata: recr("P8 required n, P3 (linear analysis) detect 80%", st_numscalar("r(
+> n)"), refd("P8", "n_p3_detect80")[1], 0.06)
+
+. powerape n p6, power(0.8) claim(detect) nsim(1500) seed(425) engine(mata) nod
+> isplay
+
+. mata: recr("P8 required n, P6 (two periods a side) detect 80%", st_numscalar(
+> "r(n)"), refd("P8", "n_p6_detect80")[1], 0.06)
+
+. 
+. * P9: minimum detectable effect
+. powerape mde p1, n(1500) claim(detect) nsim(1000) seed(426) engine(mata) nodi
+> splay
+
+. mata: recr("P9 MDE, P1 at 1,500 units", st_numscalar("r(mde)"), refd("P9", "m
+> de_p1")[1], 0.06)
+
+. powerape mde p3, n(900) claim(detect) nsim(1000) seed(427) engine(mata) nodis
+> play
+
+. mata: recr("P9 MDE, P3 (linear analysis) at 900 units", st_numscalar("r(mde)"
+> ), refd("P9", "mde_p3")[1], 0.06)
+
+. powerape mde p7, n(4000) claim(detect) nsim(1000) seed(428) engine(mata) nodi
+> splay
+
+. mata: recr("P9 MDE of the subgroup difference, P7 at 4,000 units", st_numscal
+> ar("r(mde)"), refd("P9", "mde_p7")[1], 0.06)
+
+. 
+. * P10: robustness sweep (rho; the scale on which trends are parallel)
+. powerape robust p1, n(1500) claim(detect) vary(rho(0.2 0.6)) nsim(2000) seed(
+> 429) nonmax engine(mata) nodisplay
+
+. mata: S = st_matrix("r(scenarios)")
+
+. forvalues i = 1/3 {
+  2.     mata: recd("P10 sweep over rho, scenario `i' power", S[`i', 3], S[`i',
+>  4], refd("P10", "rho_power_`i'"), 3)
+  3. }
+
+. powerape dgp pg, did model(logit) baseline(0.25) gap(0.20) trend(0.08) rho(0.
+> 4) nodisplay
+
+. powerape setatt pg, target(0.07) nodisplay
+
+. powerape robust pg, n(1500) claim(detect) vary(trends(index linear)) nsim(200
+> 0) seed(430) nonmax engine(mata) nodisplay
+
+. mata: S = st_matrix("r(scenarios)")
+
+. forvalues i = 1/2 {
+  2.     mata: recd("P10 sweep over trends, scenario `i' power / rejection rate
+> ", S[`i', 3], S[`i', 4], refd("P10", "trends_power_`i'"), 3)
+  3.     mata: recd("P10 sweep over trends, scenario `i' mean estimate", S[`i',
+>  7], 0.0015, (refd("P10", "trends_estmean_`i'")[1], 0.0015), 3)
+  4.     mata: recr("P10 sweep over trends, scenario `i' valid flag", S[`i', 8]
+> , refd("P10", "trends_valid_`i'")[1], 0)
+  5. }
+
+. 
+. * P11: justified alpha
+. powerape power p1, n(1500) claim(minimum) sesoi(0.02) nsim(`NS') seed(431) en
+> gine(mata) nodisplay
+
+. powerape powerat, alpha(0.01 0.025 0.05 0.10)
+power at other error rates (re-thresholding the stored draws of _last)
+    alpha      conf    power     mcse
+   0.0100    0.9800   0.2140   0.0065
+   0.0250    0.9500   0.3260   0.0074
+   0.0500    0.9000   0.4382   0.0078
+   0.1000    0.8000   0.5730   0.0078
+
+. mata: T = st_matrix("r(table)")
+
+. mata: recd("P11 power at alpha .01", T[1, 3], T[1, 4], refd("P11", "power_at_
+> 0.01"), 3)
+
+. mata: recd("P11 power at alpha .025", T[2, 3], T[2, 4], refd("P11", "power_at
+> _0.025"), 3)
+
+. mata: recd("P11 power at alpha .05", T[3, 3], T[3, 4], refd("P11", "power_at_
+> 0.05"), 3)
+
+. mata: recd("P11 power at alpha .10", T[4, 3], T[4, 4], refd("P11", "power_at_
+> 0.1"), 3)
+
+. powerape alpha, cost(4) prior(1) nodisplay
+
+. mata: recr("P11 alpha* (flat objective)", st_numscalar("r(alpha)"), refd("P11
+> ", "alpha_star")[1], 0.5)
+
+. mata: recr("P11 weighted combined error at alpha*", st_numscalar("r(wcer)"), 
+> refd("P11", "wcer")[1], 0.05)
+
+. 
+. mata:
+------------------------------------------------- mata (type end to exit) -----
+: printf("\n")
+
+
+: for (j = 1; j <= rows(RES); j++) printf("{txt}%s\n", RES[j])
+P1 logit panel, detect, n 1500, engine(mata)                   Stata   0.5517 (
+> MCSE 0.0079)  R   0.5445 (MCSE 0.0079)  |diff| 0.0072  tol 0.0334  PASS
+P1 mean of the estimates                                       Stata   0.0694 (
+> MCSE 0.0005)  R   0.0699 (MCSE 0.0005)  |diff| 0.0005  tol 0.0022  PASS
+P1 minimum (sesoi .02), engine(mata)                           Stata   0.4250 (
+> MCSE 0.0078)  R   0.4360 (MCSE 0.0078)  |diff| 0.0110  tol 0.0332  PASS
+P1 detect-only share                                           Stata   0.1163 (
+> MCSE 0.0051)  R   0.1138 (MCSE 0.0050)  |diff| 0.0025  tol 0.0214  PASS
+P1 inconclusive share                                          Stata   0.4587 (
+> MCSE 0.0079)  R   0.4502 (MCSE 0.0079)  |diff| 0.0085  tol 0.0334  PASS
+P1 detect, engine(stata) logit vce(cluster), nsim 1000         Stata   0.5720 (
+> MCSE 0.0156)  R   0.5445 (MCSE 0.0079)  |diff| 0.0275  tol 0.0525  PASS
+P1 detect, engine(stata) effects(margins), nsim 300            Stata   0.5567 (
+> MCSE 0.0287)  R   0.5445 (MCSE 0.0079)  |diff| 0.0122  tol 0.0892  PASS
+P2 probit cross-sections + covariate, engine(mata)             Stata   0.5383 (
+> MCSE 0.0079)  R   0.5475 (MCSE 0.0079)  |diff| 0.0092  tol 0.0334  PASS
+P2 mean of the estimates                                       Stata   0.0801 (
+> MCSE 0.0006)  R   0.0801 (MCSE 0.0006)  |diff| 0.0001  tol 0.0026  PASS
+P2 robust SEs, engine(mata)                                    Stata   0.5383 (
+> MCSE 0.0079)  R   0.5435 (MCSE 0.0079)  |diff| 0.0052  tol 0.0334  PASS
+P2 engine(stata) probit, nsim 1000                             Stata   0.5500 (
+> MCSE 0.0157)  R   0.5475 (MCSE 0.0079)  |diff| 0.0025  tol 0.0528  PASS
+P2 engine(stata) probit vce(robust), nsim 1000                 Stata   0.5490 (
+> MCSE 0.0157)  R   0.5435 (MCSE 0.0079)  |diff| 0.0055  tol 0.0528  PASS
+P3 linear analysis, panel, engine(mata)                        Stata   0.7837 (
+> MCSE 0.0065)  R   0.7837 (MCSE 0.0065)  |diff| 0.0000  tol 0.0276  PASS
+P3 mean of the estimates                                       Stata   0.0996 (
+> MCSE 0.0006)  R   0.0990 (MCSE 0.0006)  |diff| 0.0006  tol 0.0024  PASS
+P3 engine(stata) regress vce(cluster), nsim 1000               Stata   0.7830 (
+> MCSE 0.0130)  R   0.7837 (MCSE 0.0065)  |diff| 0.0007  tol 0.0437  PASS
+P4 linear analysis, cross-sections, engine(mata)               Stata   0.5250 (
+> MCSE 0.0079)  R   0.5220 (MCSE 0.0079)  |diff| 0.0030  tol 0.0335  PASS
+P4 engine(stata) regress vce(robust), nsim 1000                Stata   0.5470 (
+> MCSE 0.0157)  R   0.5220 (MCSE 0.0079)  |diff| 0.0250  tol 0.0528  PASS
+P5a logit analysis in a linear world: rejection rate           Stata   0.3630 (
+> MCSE 0.0076)  R   0.3425 (MCSE 0.0075)  |diff| 0.0205  tol 0.0320  PASS
+P5a mean of the estimates (truth .100)                         Stata   0.0678 (
+> MCSE 0.0007)  R   0.0663 (MCSE 0.0007)  |diff| 0.0015  tol 0.0028  PASS
+P5a flagged as not valid (r(valid) = 0)                        Stata    0.0000 
+>  R    0.0000  rel.diff  0.0e+00  tol  0.0e+00  PASS
+P5b linear analysis in an index world: rejection rate          Stata   0.7917 (
+> MCSE 0.0064)  R   0.7802 (MCSE 0.0065)  |diff| 0.0115  tol 0.0275  PASS
+P5b mean of the estimates (truth .0667)                        Stata   0.0989 (
+> MCSE 0.0006)  R   0.0995 (MCSE 0.0006)  |diff| 0.0006  tol 0.0024  PASS
+P6 two periods a side, logit panel, engine(mata)               Stata   0.8177 (
+> MCSE 0.0061)  R   0.8143 (MCSE 0.0061)  |diff| 0.0035  tol 0.0260  PASS
+P6 engine(stata) logit vce(cluster), nsim 1000                 Stata   0.8100 (
+> MCSE 0.0124)  R   0.8143 (MCSE 0.0061)  |diff| 0.0042  tol 0.0415  PASS
+P6x 2 + 3 periods, cross-sections, linear analysis             Stata   0.4813 (
+> MCSE 0.0079)  R   0.4860 (MCSE 0.0079)  |diff| 0.0047  tol 0.0335  PASS
+P7 subgroup difference, logit, engine(mata)                    Stata   0.4138 (
+> MCSE 0.0078)  R   0.4052 (MCSE 0.0078)  |diff| 0.0085  tol 0.0330  PASS
+P7 mean of the estimates (truth -.070)                         Stata  -0.0714 (
+> MCSE 0.0006)  R  -0.0703 (MCSE 0.0006)  |diff| 0.0011  tol 0.0027  PASS
+P7 engine(stata) logit vce(cluster), nsim 600                  Stata   0.4200 (
+> MCSE 0.0201)  R   0.4052 (MCSE 0.0078)  |diff| 0.0147  tol 0.0648  PASS
+P7 engine(stata) margins over(), nsim 200                      Stata   0.3950 (
+> MCSE 0.0346)  R   0.4052 (MCSE 0.0078)  |diff| 0.0102  tol 0.1063  PASS
+P7l subgroup difference, linear analysis, engine(mata)         Stata   0.5068 (
+> MCSE 0.0079)  R   0.5090 (MCSE 0.0079)  |diff| 0.0022  tol 0.0335  PASS
+P7l engine(stata) regress vce(cluster), nsim 1000              Stata   0.5350 (
+> MCSE 0.0158)  R   0.5090 (MCSE 0.0079)  |diff| 0.0260  tol 0.0529  PASS
+P8 required n, P1 detect 80%                                   Stata 2692.0000 
+>  R 2692.0000  rel.diff  0.0e+00  tol  6.0e-02  PASS
+P8 confirmation rule satisfied (1 = yes)                       Stata    1.0000 
+>  R    1.0000  rel.diff  0.0e+00  tol  0.0e+00  PASS
+P8 required n, P3 (linear analysis) detect 80%                 Stata  924.0000 
+>  R  921.0000  rel.diff  3.3e-03  tol  6.0e-02  PASS
+P8 required n, P6 (two periods a side) detect 80%              Stata 1448.0000 
+>  R 1449.0000  rel.diff  6.9e-04  tol  6.0e-02  PASS
+P9 MDE, P1 at 1,500 units                                      Stata    0.0958 
+>  R    0.0930  rel.diff  3.0e-02  tol  6.0e-02  PASS
+P9 MDE, P3 (linear analysis) at 900 units                      Stata    0.1011 
+>  R    0.1012  rel.diff  7.2e-04  tol  6.0e-02  PASS
+P9 MDE of the subgroup difference, P7 at 4,000 units           Stata   -0.1129 
+>  R   -0.1131  rel.diff  2.4e-03  tol  6.0e-02  PASS
+P10 sweep over rho, scenario 1 power                           Stata   0.4890 (
+> MCSE 0.0112)  R   0.4760 (MCSE 0.0112)  |diff| 0.0130  tol 0.0474  PASS
+P10 sweep over rho, scenario 2 power                           Stata   0.5370 (
+> MCSE 0.0111)  R   0.5450 (MCSE 0.0111)  |diff| 0.0080  tol 0.0473  PASS
+P10 sweep over rho, scenario 3 power                           Stata   0.6330 (
+> MCSE 0.0108)  R   0.6195 (MCSE 0.0109)  |diff| 0.0135  tol 0.0459  PASS
+P10 sweep over trends, scenario 1 power / rejection rate       Stata   0.5570 (
+> MCSE 0.0111)  R   0.5595 (MCSE 0.0111)  |diff| 0.0025  tol 0.0471  PASS
+P10 sweep over trends, scenario 1 mean estimate                Stata   0.0700 (
+> MCSE 0.0015)  R   0.0695 (MCSE 0.0015)  |diff| 0.0005  tol 0.0064  PASS
+P10 sweep over trends, scenario 1 valid flag                   Stata    1.0000 
+>  R    1.0000  rel.diff  0.0e+00  tol  0.0e+00  PASS
+P10 sweep over trends, scenario 2 power / rejection rate       Stata   0.3450 (
+> MCSE 0.0106)  R   0.3480 (MCSE 0.0107)  |diff| 0.0030  tol 0.0451  PASS
+P10 sweep over trends, scenario 2 mean estimate                Stata   0.0519 (
+> MCSE 0.0015)  R   0.0519 (MCSE 0.0015)  |diff| 0.0000  tol 0.0064  PASS
+P10 sweep over trends, scenario 2 valid flag                   Stata    0.0000 
+>  R    0.0000  rel.diff  0.0e+00  tol  0.0e+00  PASS
+P11 power at alpha .01                                         Stata   0.2140 (
+> MCSE 0.0065)  R   0.2070 (MCSE 0.0064)  |diff| 0.0070  tol 0.0273  PASS
+P11 power at alpha .025                                        Stata   0.3260 (
+> MCSE 0.0074)  R   0.3210 (MCSE 0.0074)  |diff| 0.0050  tol 0.0314  PASS
+P11 power at alpha .05                                         Stata   0.4382 (
+> MCSE 0.0078)  R   0.4355 (MCSE 0.0078)  |diff| 0.0027  tol 0.0333  PASS
+P11 power at alpha .10                                         Stata   0.5730 (
+> MCSE 0.0078)  R   0.5783 (MCSE 0.0078)  |diff| 0.0053  tol 0.0332  PASS
+P11 alpha* (flat objective)                                    Stata    0.0355 
+>  R    0.0420  rel.diff  1.5e-01  tol  5.0e-01  PASS
+P11 weighted combined error at alpha*                          Stata    0.1516 
+>  R    0.1522  rel.diff  3.9e-03  tol  5.0e-02  PASS
+
+: printf("\n{txt}Tier D (difference-in-differences): %f PASS, %f FAIL\n", NP, N
+> F)
+
+Tier D (difference-in-differences): 53 PASS, 0 FAIL
+
+: unlink("did-tierD-results.txt")
+
+: fh = fopen("did-tierD-results.txt", "w")
+
+: for (j = 1; j <= rows(RES); j++) fput(fh, RES[j])
+
+: fput(fh, sprintf("Tier D (difference-in-differences): %f PASS, %f FAIL", NP, 
+> NF))
+
+: fclose(fh)
+
+: end
+-------------------------------------------------------------------------------
+
+. log close tier

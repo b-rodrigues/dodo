@@ -1,0 +1,9 @@
+v 3
+d 'seqtte': Stata package for sequential target trial emulation
+d Distribution-Date: 20261210
+d
+d Author: Tom Palmer, University of Bristol
+d Support: email remlapmot@hotmail.com
+d
+f seqtte.ado
+f seqtte.sthlp

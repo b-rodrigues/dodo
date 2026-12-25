@@ -1,0 +1,2074 @@
+-------------------------------------------------------------------------------
+      name:  seqtte
+       log:  /Users/eptmp/Documents/GitHub/seqtte/cscripts/seqtte.log
+  log type:  text
+ opened on:   2 Dec 2026, 14:14:04
+
+. cscript seqtte adofile seqtte
+-------------------------------------------------------------------BEGIN seqtte
+
+-> which seqtte, usesysdir
+/Users/eptmp/Documents/GitHub/seqtte/seqtte.ado
+*! version 0.11.0  03jul2026  Tom Palmer
+
+. set varabbrev off
+
+. 
+. * ------------------------------------------------------------
+. * Generate a synthetic person-period dataset for testing
+. * ------------------------------------------------------------
+. * 200 individuals, 10 periods (0–9)
+. * Treatment follows a Markov chain so both A_lag==0 and A_lag==1
+. * strata have variation in treatment — required for PP weight models
+. * Covariate: age_grp (binary)
+. 
+. clear
+
+. set seed 42
+
+. set obs 200
+Number of observations (_N) was 0, now 200.
+
+. 
+. gen id      = _n
+
+. gen age_grp   = mod(id, 2)
+
+. gen age_grp_0 = age_grp
+
+. 
+. expand 10
+(1,800 observations created)
+
+. bysort id: gen time = _n - 1
+
+. 
+. * Markov treatment:
+. *   P(A=1 | A_lag=0) = 0.25   (initiation)
+. *   P(A=1 | A_lag=1) = 0.70   (continuation / some stopping)
+. gen treatment = .
+(2,000 missing values generated)
+
+. bysort id (time): replace treatment = (runiform() < 0.25) if time == 0
+(200 real changes made)
+
+. bysort id (time): replace treatment = ///
+>     cond(treatment[_n-1] == 0, (runiform() < 0.25), (runiform() < 0.70)) ///
+>     if time > 0
+(1,800 real changes made)
+
+. 
+. * Period-specific outcome: 1 only in the period the event occurs
+. gen double u = runiform()
+
+. gen outcome = (u < 0.07 - 0.03 * treatment)
+
+. 
+. * Truncate at first event
+. bysort id (time): gen cumev = sum(outcome)
+
+. drop if cumev > 1
+(70 observations deleted)
+
+. replace outcome = 0 if cumev == 1 & !outcome
+(0 real changes made)
+
+. 
+. drop cumev u
+
+. sort id time
+
+. 
+. * ------------------------------------------------------------
+. * Test 1: ITT, no covariates
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment)
+
+Original dataset:        1,930 observations, 6 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         4,577 /        1,289
+  Individuals (unique):            158 /          177
+
+Fitting ITT model...
+
+Logistic regression                                     Number of obs =  5,866
+                                                        Wald chi2(5)  =   6.73
+                                                        Prob > chi2   = 0.2412
+Log pseudolikelihood = -1073.8885                       Pseudo R2     = 0.0025
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .8519499   .1211415    -1.13   0.260     .6447316    1.125769
+    followup |   .9672518   .0863713    -0.37   0.709     .8119533    1.152254
+             |
+  c.followup#|
+  c.followup |   1.002209   .0095857     0.23   0.818     .9835961    1.021173
+             |
+       trial |   .8852631   .0704297    -1.53   0.126     .7574475    1.034647
+             |
+     c.trial#|
+     c.trial |   1.022453   .0129066     1.76   0.079     .9974667    1.048065
+             |
+       _cons |   .0556938   .0130565   -12.32   0.000     .0351769    .0881773
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert e(N)       > 0
+
+. assert e(N_indiv) == 200
+
+. assert e(N_orig)  > 0
+
+. assert e(N_exp)  >= e(N_orig)
+
+. assert `"`e(cmd)'"'       == "seqtte"
+
+. assert `"`e(estimator)'"' == "itt"
+
+. 
+. * ------------------------------------------------------------
+. * Test 2: ITT, with covariate
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     covariates(age_grp)
+
+Original dataset:        1,930 observations, 6 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         4,577 /        1,289
+  Individuals (unique):            158 /          177
+
+Fitting ITT model...
+
+Logistic regression                                     Number of obs =  5,866
+                                                        Wald chi2(6)  =   6.77
+                                                        Prob > chi2   = 0.3427
+Log pseudolikelihood = -1073.1731                       Pseudo R2     = 0.0032
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .8509309    .121162    -1.13   0.257     .6437151    1.124851
+    followup |   .9672047    .086409    -0.37   0.709     .8118448    1.152295
+             |
+  c.followup#|
+  c.followup |   1.002184    .009583     0.23   0.820     .9835763    1.021143
+             |
+       trial |    .884369   .0702201    -1.55   0.122     .7569148    1.033285
+             |
+     c.trial#|
+     c.trial |   1.022634   .0129449     1.77   0.077     .9975749    1.048323
+             |
+     age_grp |   1.163051   .2607572     0.67   0.500     .7494771    1.804841
+       _cons |   .0515335   .0140795   -10.85   0.000      .030167    .0880333
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert e(N) > 0
+
+. assert `"`e(estimator)'"' == "itt"
+
+. 
+. * ------------------------------------------------------------
+. * Test 3: ITT, if/in restriction
+. * ------------------------------------------------------------
+. seqtte outcome if time <= 7, id(id) time(time) treatment(treatment)
+
+Original dataset:        1,563 observations, 6 variables
+Eligible observations:          770 (200 individuals)
+
+Expanding data...
+Expanded dataset:        4,361 observations (person-trial periods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         3,398 /          963
+  Individuals (unique):            158 /          170
+
+Fitting ITT model...
+
+Logistic regression                                     Number of obs =  4,361
+                                                        Wald chi2(5)  =   4.08
+                                                        Prob > chi2   = 0.5385
+Log pseudolikelihood = -791.99732                       Pseudo R2     = 0.0018
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .9147963   .1477508    -0.55   0.581     .6665687    1.255463
+    followup |   .8922942   .0999469    -1.02   0.309     .7164139    1.111353
+             |
+  c.followup#|
+  c.followup |   1.013095    .016816     0.78   0.433     .9806669    1.046596
+             |
+       trial |   .9611229   .1059508    -0.36   0.719     .7743646    1.192923
+             |
+     c.trial#|
+     c.trial |    .993824   .0174655    -0.35   0.724     .9601751    1.028652
+             |
+       _cons |   .0603429   .0142604   -11.88   0.000     .0379724    .0958924
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert e(N) > 0
+
+. 
+. * ------------------------------------------------------------
+. * Test 4: PP, unstabilized weights
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     covariates(age_grp) ///
+>     estimator(pp) wdenominator(age_grp)
+
+Original dataset:        1,930 observations, 6 variables
+Eligible observations:          818 (200 individuals)
+
+Fitting weight models...
+Weight models fitted
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         2,318 /          477
+  Individuals (unique):            158 /          177
+
+Fitting PP model...
+
+Logistic regression                                     Number of obs =  2,795
+                                                        Wald chi2(6)  =   9.82
+                                                        Prob > chi2   = 0.1324
+Log pseudolikelihood = -1284.7328                       Pseudo R2     = 0.0263
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .5032836   .1816938    -1.90   0.057      .248036      1.0212
+    followup |    .924474   .1067231    -0.68   0.496     .7372764    1.159202
+             |
+  c.followup#|
+  c.followup |   1.019031   .0185517     1.04   0.300     .9833119    1.056049
+             |
+       trial |    1.02936   .1216338     0.24   0.807     .8165555    1.297625
+             |
+     c.trial#|
+     c.trial |   1.008331   .0062651     1.34   0.182     .9961266    1.020686
+             |
+     age_grp |   1.992418   .8756128     1.57   0.117     .8419781    4.714765
+       _cons |   .0360684   .0170568    -7.03   0.000     .0142756      .09113
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert e(N) > 0
+
+. assert `"`e(estimator)'"' == "pp"
+
+. 
+. * ------------------------------------------------------------
+. * Test 5: PP, stabilized weights (wnumerator = subset of wdenominator)
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     covariates(age_grp) ///
+>     estimator(pp) wdenominator(age_grp) wnumerator(age_grp_0)
+
+Original dataset:        1,930 observations, 6 variables
+Eligible observations:          818 (200 individuals)
+
+Fitting weight models...
+Weight models fitted
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         2,318 /          477
+  Individuals (unique):            158 /          177
+
+Fitting PP model...
+
+Logistic regression                                     Number of obs =  2,795
+                                                        Wald chi2(6)  =   8.45
+                                                        Prob > chi2   = 0.2070
+Log pseudolikelihood = -581.02604                       Pseudo R2     = 0.0158
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .6553398   .1862556    -1.49   0.137     .3754435    1.143901
+    followup |   .9313866   .0859551    -0.77   0.441     .7772755    1.116053
+             |
+  c.followup#|
+  c.followup |    1.01877   .0124757     1.52   0.129     .9946091    1.043517
+             |
+       trial |   .8876157   .0840739    -1.26   0.208     .7372253    1.068685
+             |
+     c.trial#|
+     c.trial |   1.024262   .0122626     2.00   0.045     1.000508    1.048581
+             |
+     age_grp |   1.625581   .5174984     1.53   0.127     .8710261    3.033792
+       _cons |   .0467652    .015746    -9.10   0.000     .0241724    .0904742
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert e(N) > 0
+
+. assert `"`e(estimator)'"' == "pp"
+
+. 
+. * ------------------------------------------------------------
+. * Test 6: PP, custom truncation threshold
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     estimator(pp) wdenominator(age_grp) truncation(10)
+
+Original dataset:        1,930 observations, 6 variables
+Eligible observations:          818 (200 individuals)
+
+Fitting weight models...
+Weight models fitted
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         2,318 /          477
+  Individuals (unique):            158 /          177
+
+Fitting PP model...
+
+Logistic regression                                     Number of obs =  2,795
+                                                        Wald chi2(5)  =   9.60
+                                                        Prob > chi2   = 0.0874
+Log pseudolikelihood = -1297.3976                       Pseudo R2     = 0.0129
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .5865787   .1917975    -1.63   0.103      .309032    1.113395
+    followup |   .8984417   .1040038    -0.93   0.355     .7160685    1.127263
+             |
+  c.followup#|
+  c.followup |   1.022334   .0185674     1.22   0.224     .9865826    1.059381
+             |
+       trial |   1.020075   .1201681     0.17   0.866     .8097632     1.28501
+             |
+     c.trial#|
+     c.trial |   1.008675   .0059934     1.45   0.146     .9969967    1.020491
+             |
+       _cons |   .0544195   .0171555    -9.23   0.000     .0293372    .1009465
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert e(N) > 0
+
+. 
+. * ------------------------------------------------------------
+. * Test 7: unweighted PP — censoring applied, no IPCW weights
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     estimator(pp)
+
+Original dataset:        1,930 observations, 6 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         2,318 /          477
+  Individuals (unique):            158 /          177
+
+Fitting PP model...
+
+Logistic regression                                     Number of obs =  2,795
+                                                        Wald chi2(5)  =   7.79
+                                                        Prob > chi2   = 0.1680
+Log pseudolikelihood = -585.15231                       Pseudo R2     = 0.0088
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .6669825   .1874102    -1.44   0.149     .3845404    1.156876
+    followup |   .9327285   .0854917    -0.76   0.447     .7793563    1.116283
+             |
+  c.followup#|
+  c.followup |    1.01814   .0124145     1.47   0.140      .994097    1.042765
+             |
+       trial |   .8869772   .0835099    -1.27   0.203     .7375151    1.066729
+             |
+     c.trial#|
+     c.trial |   1.023812   .0121619     1.98   0.048      1.00025    1.047929
+             |
+       _cons |   .0614474   .0160875   -10.65   0.000     .0367834    .1026493
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert e(N) > 0
+
+. assert `"`e(estimator)'"' == "pp"
+
+. * Post-censoring N must be <= expanded N (some controls are censored)
+. assert e(N) <= e(N_exp)
+
+. 
+. * ------------------------------------------------------------
+. * Test 8: factor-variable notation in covariates and weight models
+. * ------------------------------------------------------------
+. gen grp = mod(id, 3)
+
+. 
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     covariates(i.age_grp i.grp)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         4,577 /        1,289
+  Individuals (unique):            158 /          177
+
+Fitting ITT model...
+
+Logistic regression                                     Number of obs =  5,866
+                                                        Wald chi2(8)  =   8.61
+                                                        Prob > chi2   = 0.3759
+Log pseudolikelihood = -1071.5822                       Pseudo R2     = 0.0047
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .8586673   .1219067    -1.07   0.283      .650097    1.134153
+    followup |   .9669522   .0864091    -0.38   0.707     .8115955    1.152047
+             |
+  c.followup#|
+  c.followup |   1.002126   .0095971     0.22   0.825     .9834912    1.021113
+             |
+       trial |   .8839737   .0696678    -1.56   0.118     .7574507    1.031631
+             |
+     c.trial#|
+     c.trial |    1.02205   .0131262     1.70   0.089     .9966439    1.048103
+             |
+   1.age_grp |   1.162389    .260249     0.67   0.502     .7495052     1.80272
+             |
+         grp |
+          1  |   .8507486   .2293855    -0.60   0.549     .5015262    1.443141
+          2  |   .7655951   .2082747    -0.98   0.326     .4491959    1.304856
+             |
+       _cons |   .0592056   .0177021    -9.45   0.000     .0329502    .1063817
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert e(N) > 0
+
+. assert `"`e(estimator)'"' == "itt"
+
+. 
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     covariates(i.age_grp i.grp) ///
+>     estimator(pp) ///
+>     wdenominator(i.age_grp i.grp) wnumerator(i.age_grp)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Fitting weight models...
+Weight models fitted
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         2,318 /          477
+  Individuals (unique):            158 /          177
+
+Fitting PP model...
+
+Logistic regression                                     Number of obs =  2,795
+                                                        Wald chi2(8)  =   9.41
+                                                        Prob > chi2   = 0.3091
+Log pseudolikelihood = -573.91757                       Pseudo R2     = 0.0176
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .6491904   .1865482    -1.50   0.133     .3696367    1.140169
+    followup |   .9243204   .0843941    -0.86   0.389     .7728665    1.105454
+             |
+  c.followup#|
+  c.followup |   1.020441   .0128041     1.61   0.107     .9956513    1.045848
+             |
+       trial |    .888189   .0849509    -1.24   0.215     .7363633    1.071318
+             |
+     c.trial#|
+     c.trial |    1.02449   .0123792     2.00   0.045     1.000512    1.049042
+             |
+   1.age_grp |   1.660722   .5185963     1.62   0.104     .9005149     3.06269
+             |
+         grp |
+          1  |   1.091784   .4083079     0.23   0.814     .5245687    2.272328
+          2  |   .8769993   .3374737    -0.34   0.733     .4125273    1.864429
+             |
+       _cons |   .0469322   .0199644    -7.19   0.000     .0203882    .1080345
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert e(N) > 0
+
+. assert `"`e(estimator)'"' == "pp"
+
+. 
+. * ------------------------------------------------------------
+. * Test 9: selection_random, ITT — runs and reduces dataset
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     selectionrandom selectionsample(0.5) seed(42)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+After random selection (0.500 of control-arm pairs):        3,681 observations
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         2,392 /        1,289
+  Individuals (unique):            125 /          177
+
+Fitting ITT model...
+
+Logistic regression                                     Number of obs =  3,681
+                                                        Wald chi2(5)  =   0.63
+                                                        Prob > chi2   = 0.9867
+Log pseudolikelihood = -626.66001                       Pseudo R2     = 0.0005
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .9570317   .1505597    -0.28   0.780     .7030979    1.302677
+    followup |   .9597697   .1193315    -0.33   0.741     .7522016    1.224616
+             |
+  c.followup#|
+  c.followup |   1.004617   .0137442     0.34   0.736     .9780366    1.031919
+             |
+       trial |   .9461335   .1040642    -0.50   0.615     .7626577    1.173749
+             |
+     c.trial#|
+     c.trial |   1.009099   .0194545     0.47   0.638     .9716802    1.047958
+             |
+       _cons |   .0473291   .0136464   -10.58   0.000     .0268968    .0832829
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert e(N) > 0
+
+. assert e(N_sel) > 0
+
+. assert e(N_sel) <= e(N_exp)
+
+. assert `"`e(estimator)'"' == "itt"
+
+. 
+. * ------------------------------------------------------------
+. * Test 10: selection_random reproducibility — same seed → same N
+. * ------------------------------------------------------------
+. local n_rep1 = e(N)
+
+. 
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     selectionrandom selectionsample(0.5) seed(42)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+After random selection (0.500 of control-arm pairs):        3,681 observations
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         2,392 /        1,289
+  Individuals (unique):            125 /          177
+
+Fitting ITT model...
+
+Logistic regression                                     Number of obs =  3,681
+                                                        Wald chi2(5)  =   0.63
+                                                        Prob > chi2   = 0.9867
+Log pseudolikelihood = -626.66001                       Pseudo R2     = 0.0005
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .9570317   .1505597    -0.28   0.780     .7030979    1.302677
+    followup |   .9597697   .1193315    -0.33   0.741     .7522016    1.224616
+             |
+  c.followup#|
+  c.followup |   1.004617   .0137442     0.34   0.736     .9780366    1.031919
+             |
+       trial |   .9461335   .1040642    -0.50   0.615     .7626577    1.173749
+             |
+     c.trial#|
+     c.trial |   1.009099   .0194545     0.47   0.638     .9716802    1.047958
+             |
+       _cons |   .0473291   .0136464   -10.58   0.000     .0268968    .0832829
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert e(N) == `n_rep1'
+
+. 
+. * ------------------------------------------------------------
+. * Test 11: selection_random with PP estimator
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     covariates(age_grp) estimator(pp) wdenominator(age_grp) ///
+>     selectionrandom selectionsample(0.3) seed(7)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Fitting weight models...
+Weight models fitted
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+After random selection (0.300 of control-arm pairs):        2,727 observations
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):           707 /          477
+  Individuals (unique):            108 /          177
+
+Fitting PP model...
+
+Logistic regression                                     Number of obs =  1,184
+                                                        Wald chi2(6)  =   9.09
+                                                        Prob > chi2   = 0.1687
+Log pseudolikelihood = -475.85018                       Pseudo R2     = 0.0160
+                                   (Std. err. adjusted for 199 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .5478439   .2049807    -1.61   0.108     .2631311    1.140621
+    followup |    1.14789   .2956624     0.54   0.592     .6928765    1.901711
+             |
+  c.followup#|
+  c.followup |   .9814306   .0400607    -0.46   0.646     .9059718    1.063175
+             |
+       trial |   .7284498   .1253738    -1.84   0.066      .519875    1.020705
+             |
+     c.trial#|
+     c.trial |   1.050844   .0246109     2.12   0.034     1.003698    1.100205
+             |
+     age_grp |   1.211043   .4882173     0.47   0.635     .5495509     2.66877
+       _cons |   .0604604   .0199158    -8.52   0.000     .0317017    .1153079
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert e(N) > 0
+
+. assert `"`e(estimator)'"' == "pp"
+
+. assert e(N_sel) <= e(N_exp)
+
+. assert e(selection_sample) == .3
+
+. 
+. * ------------------------------------------------------------
+. * Test 12: selection_random invalid selectionsample
+. * ------------------------------------------------------------
+. rcof `"seqtte outcome, id(id) time(time) treatment(treatment) selectionrandom
+>  selectionsample(1.5)"' == 198
+
+. rcof `"seqtte outcome, id(id) time(time) treatment(treatment) selectionrandom
+>  selectionsample(0)"' == 198
+
+. 
+. * ------------------------------------------------------------
+. * Test 13: bootstrap, ITT — scalars and matrix returned
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     bootstrap(50) seed(42)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         4,577 /        1,289
+  Individuals (unique):            158 /          177
+
+Fitting ITT model...
+
+Running 50 bootstrap replicates...
+
+Logistic regression                                     Number of obs =  5,866
+                                                        Wald chi2(5)  =   6.73
+                                                        Prob > chi2   = 0.2412
+Log pseudolikelihood = -1073.8885                       Pseudo R2     = 0.0025
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .8519499   .1211415    -1.13   0.260     .6447316    1.125769
+    followup |   .9672518   .0863713    -0.37   0.709     .8119533    1.152254
+             |
+  c.followup#|
+  c.followup |   1.002209   .0095857     0.23   0.818     .9835961    1.021173
+             |
+       trial |   .8852631   .0704297    -1.53   0.126     .7574475    1.034647
+             |
+     c.trial#|
+     c.trial |   1.022453   .0129066     1.76   0.079     .9974667    1.048065
+             |
+       _cons |   .0556938   .0130565   -12.32   0.000     .0351769    .0881773
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+Bootstrap complete: 50/50 replicates succeeded
+Bootstrap SE (log-HR):       0.1329
+Bootstrap 95% CI (log-HR): [-0.4396,  0.0840]
+Estimated HR:  0.8519 with bootstrap 95% CI [0.6443,  1.0877]
+
+. 
+. assert e(N) > 0
+
+. assert e(N_boot) > 0
+
+. assert e(N_boot) <= 50
+
+. assert !missing(e(bs_se))
+
+. assert !missing(e(bs_ll))
+
+. assert !missing(e(bs_ul))
+
+. assert e(bs_ll) < e(bs_ul)
+
+. assert rowsof(e(bs_b)) == 50
+
+. assert `"`e(estimator)'"' == "itt"
+
+. 
+. * ------------------------------------------------------------
+. * Test 14: bootstrap reproducibility — same seed → same SE
+. * ------------------------------------------------------------
+. local se_rep1 = e(bs_se)
+
+. 
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     bootstrap(50) seed(42)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         4,577 /        1,289
+  Individuals (unique):            158 /          177
+
+Fitting ITT model...
+
+Running 50 bootstrap replicates...
+
+Logistic regression                                     Number of obs =  5,866
+                                                        Wald chi2(5)  =   6.73
+                                                        Prob > chi2   = 0.2412
+Log pseudolikelihood = -1073.8885                       Pseudo R2     = 0.0025
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .8519499   .1211415    -1.13   0.260     .6447316    1.125769
+    followup |   .9672518   .0863713    -0.37   0.709     .8119533    1.152254
+             |
+  c.followup#|
+  c.followup |   1.002209   .0095857     0.23   0.818     .9835961    1.021173
+             |
+       trial |   .8852631   .0704297    -1.53   0.126     .7574475    1.034647
+             |
+     c.trial#|
+     c.trial |   1.022453   .0129066     1.76   0.079     .9974667    1.048065
+             |
+       _cons |   .0556938   .0130565   -12.32   0.000     .0351769    .0881773
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+Bootstrap complete: 50/50 replicates succeeded
+Bootstrap SE (log-HR):       0.1329
+Bootstrap 95% CI (log-HR): [-0.4396,  0.0840]
+Estimated HR:  0.8519 with bootstrap 95% CI [0.6443,  1.0877]
+
+. 
+. assert reldif(e(bs_se), `se_rep1') < 1e-10
+
+. 
+. * ------------------------------------------------------------
+. * Test 15: bootstrap with PP estimator
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     covariates(age_grp) estimator(pp) wdenominator(age_grp) ///
+>     bootstrap(30) seed(7)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Fitting weight models...
+Weight models fitted
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         2,318 /          477
+  Individuals (unique):            158 /          177
+
+Fitting PP model...
+
+Running 30 bootstrap replicates...
+
+Logistic regression                                     Number of obs =  2,795
+                                                        Wald chi2(6)  =   9.82
+                                                        Prob > chi2   = 0.1324
+Log pseudolikelihood = -1284.7328                       Pseudo R2     = 0.0263
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .5032836   .1816938    -1.90   0.057      .248036      1.0212
+    followup |    .924474   .1067231    -0.68   0.496     .7372764    1.159202
+             |
+  c.followup#|
+  c.followup |   1.019031   .0185517     1.04   0.300     .9833119    1.056049
+             |
+       trial |    1.02936   .1216338     0.24   0.807     .8165555    1.297625
+             |
+     c.trial#|
+     c.trial |   1.008331   .0062651     1.34   0.182     .9961266    1.020686
+             |
+     age_grp |   1.992418   .8756128     1.57   0.117     .8419781    4.714765
+       _cons |   .0360684   .0170568    -7.03   0.000     .0142756      .09113
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+Bootstrap complete: 30/30 replicates succeeded
+Bootstrap SE (log-HR):       0.3474
+Bootstrap 95% CI (log-HR): [-1.4190,  0.1070]
+Estimated HR:  0.5033 with bootstrap 95% CI [0.2420,  1.1129]
+
+. 
+. assert e(N) > 0
+
+. assert `"`e(estimator)'"' == "pp"
+
+. assert e(N_boot) > 0
+
+. assert !missing(e(bs_se))
+
+. 
+. * ------------------------------------------------------------
+. * Test 16: bootstrap combined with selection_random
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     selectionrandom selectionsample(0.5) bootstrap(30) seed(99)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+After random selection (0.500 of control-arm pairs):        3,494 observations
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         2,205 /        1,289
+  Individuals (unique):            132 /          177
+
+Fitting ITT model...
+
+Running 30 bootstrap replicates...
+
+Logistic regression                                     Number of obs =  3,494
+                                                        Wald chi2(5)  =   5.54
+                                                        Prob > chi2   = 0.3530
+Log pseudolikelihood = -609.95692                       Pseudo R2     = 0.0045
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .9006041   .1362361    -0.69   0.489     .6695315    1.211426
+    followup |   .9725951   .1208259    -0.22   0.823     .7624071     1.24073
+             |
+  c.followup#|
+  c.followup |   .9953339   .0140155    -0.33   0.740     .9682397    1.023186
+             |
+       trial |   .8988064   .0930949    -1.03   0.303     .7336721    1.101109
+             |
+     c.trial#|
+     c.trial |   1.018671   .0176866     1.07   0.287      .984589    1.053932
+             |
+       _cons |   .0582487   .0155783   -10.63   0.000     .0344855    .0983867
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+Bootstrap complete: 30/30 replicates succeeded
+Bootstrap SE (log-HR):       0.1571
+Bootstrap 95% CI (log-HR): [-0.5242,  0.1217]
+Estimated HR:  0.9006 with bootstrap 95% CI [0.5920,  1.1294]
+
+. 
+. assert e(N) > 0
+
+. assert e(N_sel) <= e(N_exp)
+
+. assert e(N_boot) > 0
+
+. assert !missing(e(bs_se))
+
+. 
+. * ------------------------------------------------------------
+. * Test 17: bootstrap when selectionrandom drops whole clusters
+. *   Regression test for r(498). n_indiv is counted before
+. *   selectionrandom, so when selection removes every (id, trial) pair
+. *   for some individuals the surviving cluster count falls below
+. *   n_indiv. bsample must resample the post-selection cluster count,
+. *   not n_indiv, or every replicate errors and 0 succeed.
+. * ------------------------------------------------------------
+. preserve
+
+. 
+. clear
+
+. set seed 12345
+
+. set obs 300
+Number of observations (_N) was 0, now 300.
+
+. gen id = _n
+
+. * Odd ids: a single period, never treated (all control-arm), so
+. * selectionsample(0.5) drops roughly half of them entirely.
+. gen byte shortfu = mod(id, 2)
+
+. expand cond(shortfu, 1, 8)
+(1,050 observations created)
+
+. bysort id: gen time = _n - 1
+
+. gen treatment = .
+(1,350 missing values generated)
+
+. bysort id (time): replace treatment = 0 if time == 0
+(300 real changes made)
+
+. bysort id (time): replace treatment = ///
+>     cond(shortfu, 0, cond(treatment[_n-1] == 0, (runiform() < 0.3), 1)) ///
+>     if time > 0
+(1,050 real changes made)
+
+. gen double u = runiform()
+
+. gen outcome = (u < 0.1 - 0.04 * treatment)
+
+. bysort id (time): gen cumev = sum(outcome)
+
+. drop if cumev > 1
+(44 observations deleted)
+
+. replace outcome = 0 if cumev == 1 & !outcome
+(0 real changes made)
+
+. drop cumev u
+
+. 
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     selectionrandom selectionsample(0.5) bootstrap(30) seed(99)
+
+Original dataset:        1,306 observations, 5 variables
+Eligible observations:          757 (300 individuals)
+
+Expanding data...
+Expanded dataset:        3,632 observations (person-trial periods)
+After random selection (0.500 of control-arm pairs):        2,145 observations
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         1,460 /          685
+  Individuals (unique):            195 /          136
+
+Fitting ITT model...
+
+Running 30 bootstrap replicates...
+
+Logistic regression                                     Number of obs =  2,145
+                                                        Wald chi2(5)  =   6.84
+                                                        Prob > chi2   = 0.2326
+Log pseudolikelihood = -463.5515                        Pseudo R2     = 0.0100
+                                   (Std. err. adjusted for 226 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .7344823   .1531125    -1.48   0.139     .4881319    1.105161
+    followup |   .8941722   .1283983    -0.78   0.436     .6748282    1.184811
+             |
+  c.followup#|
+  c.followup |   .9978995   .0244198    -0.09   0.932     .9511674    1.046928
+             |
+       trial |   .9290028   .1282552    -0.53   0.594      .708766    1.217675
+             |
+     c.trial#|
+     c.trial |   1.004547   .0282555     0.16   0.872     .9506666    1.061482
+             |
+       _cons |    .095692   .0203856   -11.02   0.000     .0630292    .1452813
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+Bootstrap complete: 30/30 replicates succeeded
+Bootstrap SE (log-HR):       0.2048
+Bootstrap 95% CI (log-HR): [-0.8072,  0.1002]
+Estimated HR:  0.7345 with bootstrap 95% CI [0.4461,  1.1054]
+
+. 
+. assert e(N) > 0
+
+. assert e(N_sel) < e(N_exp)
+
+. assert e(N_boot) == 30
+
+. assert !missing(e(bs_se))
+
+. assert !missing(e(bs_ll))
+
+. assert !missing(e(bs_ul))
+
+. 
+. restore
+
+. 
+. * ------------------------------------------------------------
+. * Test 18: bootstrap invalid (negative)
+. * ------------------------------------------------------------
+. rcof `"seqtte outcome, id(id) time(time) treatment(treatment) bootstrap(-1)"'
+>  == 198
+
+. 
+. * ------------------------------------------------------------
+. * Test 19: unweighted PP with covariates
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     covariates(age_grp) estimator(pp)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         2,318 /          477
+  Individuals (unique):            158 /          177
+
+Fitting PP model...
+
+Logistic regression                                     Number of obs =  2,795
+                                                        Wald chi2(6)  =   8.45
+                                                        Prob > chi2   = 0.2070
+Log pseudolikelihood = -581.02604                       Pseudo R2     = 0.0158
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .6553398   .1862556    -1.49   0.137     .3754435    1.143901
+    followup |   .9313866   .0859551    -0.77   0.441     .7772755    1.116053
+             |
+  c.followup#|
+  c.followup |    1.01877   .0124757     1.52   0.129     .9946091    1.043517
+             |
+       trial |   .8876157   .0840739    -1.26   0.208     .7372253    1.068685
+             |
+     c.trial#|
+     c.trial |   1.024262   .0122626     2.00   0.045     1.000508    1.048581
+             |
+     age_grp |   1.625581   .5174984     1.53   0.127     .8710261    3.033792
+       _cons |   .0467652    .015746    -9.10   0.000     .0241724    .0904742
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert e(N) > 0
+
+. assert `"`e(estimator)'"' == "pp"
+
+. 
+. * ------------------------------------------------------------
+. * Test 20: unweighted PP with selection_random
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     covariates(age_grp) estimator(pp) ///
+>     selectionrandom selectionsample(0.5) seed(42)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+After random selection (0.500 of control-arm pairs):        3,681 observations
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         1,240 /          477
+  Individuals (unique):            125 /          177
+
+Fitting PP model...
+
+Logistic regression                                     Number of obs =  1,717
+                                                        Wald chi2(6)  =   4.72
+                                                        Prob > chi2   = 0.5802
+Log pseudolikelihood = -316.77574                       Pseudo R2     = 0.0113
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .7817592   .2343423    -0.82   0.411     .4344247    1.406797
+    followup |   .8860073   .1392329    -0.77   0.441     .6511395    1.205593
+             |
+  c.followup#|
+  c.followup |   1.025708   .0199081     1.31   0.191     .9874211    1.065478
+             |
+       trial |   .9455552   .1347712    -0.39   0.694     .7150954    1.250287
+             |
+     c.trial#|
+     c.trial |   1.012219   .0212905     0.58   0.564     .9713392     1.05482
+             |
+     age_grp |    1.50852   .5027268     1.23   0.217     .7850206    2.898819
+       _cons |   .0416455   .0162278    -8.16   0.000     .0194037    .0893822
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert e(N) > 0
+
+. assert `"`e(estimator)'"' == "pp"
+
+. assert e(N_sel) <= e(N_exp)
+
+. 
+. * ------------------------------------------------------------
+. * Test 21: unweighted PP with bootstrap
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     covariates(age_grp) estimator(pp) ///
+>     bootstrap(30) seed(7)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         2,318 /          477
+  Individuals (unique):            158 /          177
+
+Fitting PP model...
+
+Running 30 bootstrap replicates...
+
+Logistic regression                                     Number of obs =  2,795
+                                                        Wald chi2(6)  =   8.45
+                                                        Prob > chi2   = 0.2070
+Log pseudolikelihood = -581.02604                       Pseudo R2     = 0.0158
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .6553398   .1862556    -1.49   0.137     .3754435    1.143901
+    followup |   .9313866   .0859551    -0.77   0.441     .7772755    1.116053
+             |
+  c.followup#|
+  c.followup |    1.01877   .0124757     1.52   0.129     .9946091    1.043517
+             |
+       trial |   .8876157   .0840739    -1.26   0.208     .7372253    1.068685
+             |
+     c.trial#|
+     c.trial |   1.024262   .0122626     2.00   0.045     1.000508    1.048581
+             |
+     age_grp |   1.625581   .5174984     1.53   0.127     .8710261    3.033792
+       _cons |   .0467652    .015746    -9.10   0.000     .0241724    .0904742
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+Bootstrap complete: 30/30 replicates succeeded
+Bootstrap SE (log-HR):       0.2282
+Bootstrap 95% CI (log-HR): [-0.7444,  0.0941]
+Estimated HR:  0.6553 with bootstrap 95% CI [0.4750,  1.0987]
+
+. 
+. assert e(N) > 0
+
+. assert `"`e(estimator)'"' == "pp"
+
+. assert e(N_boot) > 0
+
+. assert !missing(e(bs_se))
+
+. assert !missing(e(bs_ll))
+
+. assert !missing(e(bs_ul))
+
+. assert e(bs_ll) < e(bs_ul)
+
+. 
+. * ------------------------------------------------------------
+. * Test 22: follow-up counts — ITT
+. *   - all four scalars returned, positive, non-missing
+. *   - nonunique totals partition the expanded dataset
+. *   - unique <= nonunique (can't have more individuals than intervals)
+. *   - unique <= N_indiv (can't exceed original sample size)
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         4,577 /        1,289
+  Individuals (unique):            158 /          177
+
+Fitting ITT model...
+
+Logistic regression                                     Number of obs =  5,866
+                                                        Wald chi2(5)  =   6.73
+                                                        Prob > chi2   = 0.2412
+Log pseudolikelihood = -1073.8885                       Pseudo R2     = 0.0025
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .8519499   .1211415    -1.13   0.260     .6447316    1.125769
+    followup |   .9672518   .0863713    -0.37   0.709     .8119533    1.152254
+             |
+  c.followup#|
+  c.followup |   1.002209   .0095857     0.23   0.818     .9835961    1.021173
+             |
+       trial |   .8852631   .0704297    -1.53   0.126     .7574475    1.034647
+             |
+     c.trial#|
+     c.trial |   1.022453   .0129066     1.76   0.079     .9974667    1.048065
+             |
+       _cons |   .0556938   .0130565   -12.32   0.000     .0351769    .0881773
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert !missing(e(N_nonuniq_arm0)) & e(N_nonuniq_arm0) > 0
+
+. assert !missing(e(N_nonuniq_arm1)) & e(N_nonuniq_arm1) > 0
+
+. assert !missing(e(N_uniq_arm0))    & e(N_uniq_arm0)    > 0
+
+. assert !missing(e(N_uniq_arm1))    & e(N_uniq_arm1)    > 0
+
+. 
+. * intervals sum to the expanded N (= regression N for ITT)
+. assert e(N_nonuniq_arm0) + e(N_nonuniq_arm1) == e(N_exp)
+
+. assert e(N_nonuniq_arm0) + e(N_nonuniq_arm1) == e(N)
+
+. 
+. * unique individuals bounded by intervals and total sample
+. assert e(N_uniq_arm0) <= e(N_nonuniq_arm0)
+
+. assert e(N_uniq_arm1) <= e(N_nonuniq_arm1)
+
+. assert e(N_uniq_arm0) <= e(N_indiv)
+
+. assert e(N_uniq_arm1) <= e(N_indiv)
+
+. 
+. * ------------------------------------------------------------
+. * Test 23: follow-up counts — unweighted PP
+. *   nonunique totals must equal the post-censoring regression N
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     estimator(pp)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         2,318 /          477
+  Individuals (unique):            158 /          177
+
+Fitting PP model...
+
+Logistic regression                                     Number of obs =  2,795
+                                                        Wald chi2(5)  =   7.79
+                                                        Prob > chi2   = 0.1680
+Log pseudolikelihood = -585.15231                       Pseudo R2     = 0.0088
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .6669825   .1874102    -1.44   0.149     .3845404    1.156876
+    followup |   .9327285   .0854917    -0.76   0.447     .7793563    1.116283
+             |
+  c.followup#|
+  c.followup |    1.01814   .0124145     1.47   0.140      .994097    1.042765
+             |
+       trial |   .8869772   .0835099    -1.27   0.203     .7375151    1.066729
+             |
+     c.trial#|
+     c.trial |   1.023812   .0121619     1.98   0.048      1.00025    1.047929
+             |
+       _cons |   .0614474   .0160875   -10.65   0.000     .0367834    .1026493
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert !missing(e(N_nonuniq_arm0)) & e(N_nonuniq_arm0) > 0
+
+. assert !missing(e(N_nonuniq_arm1)) & e(N_nonuniq_arm1) > 0
+
+. assert !missing(e(N_uniq_arm0))    & e(N_uniq_arm0)    > 0
+
+. assert !missing(e(N_uniq_arm1))    & e(N_uniq_arm1)    > 0
+
+. 
+. * intervals sum to post-censoring regression N (< N_exp due to censoring)
+. assert e(N_nonuniq_arm0) + e(N_nonuniq_arm1) == e(N)
+
+. assert e(N_nonuniq_arm0) + e(N_nonuniq_arm1) < e(N_exp)
+
+. 
+. assert e(N_uniq_arm0) <= e(N_nonuniq_arm0)
+
+. assert e(N_uniq_arm1) <= e(N_nonuniq_arm1)
+
+. 
+. * ------------------------------------------------------------
+. * Test 24: follow-up counts — ITT with selectionrandom
+. *   nonunique totals must equal the post-selection regression N
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     selectionrandom selectionsample(0.5) seed(42)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+After random selection (0.500 of control-arm pairs):        3,681 observations
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         2,392 /        1,289
+  Individuals (unique):            125 /          177
+
+Fitting ITT model...
+
+Logistic regression                                     Number of obs =  3,681
+                                                        Wald chi2(5)  =   0.63
+                                                        Prob > chi2   = 0.9867
+Log pseudolikelihood = -626.66001                       Pseudo R2     = 0.0005
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .9570317   .1505597    -0.28   0.780     .7030979    1.302677
+    followup |   .9597697   .1193315    -0.33   0.741     .7522016    1.224616
+             |
+  c.followup#|
+  c.followup |   1.004617   .0137442     0.34   0.736     .9780366    1.031919
+             |
+       trial |   .9461335   .1040642    -0.50   0.615     .7626577    1.173749
+             |
+     c.trial#|
+     c.trial |   1.009099   .0194545     0.47   0.638     .9716802    1.047958
+             |
+       _cons |   .0473291   .0136464   -10.58   0.000     .0268968    .0832829
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. 
+. assert !missing(e(N_nonuniq_arm0)) & e(N_nonuniq_arm0) > 0
+
+. assert !missing(e(N_nonuniq_arm1)) & e(N_nonuniq_arm1) > 0
+
+. assert !missing(e(N_uniq_arm0))    & e(N_uniq_arm0)    > 0
+
+. assert !missing(e(N_uniq_arm1))    & e(N_uniq_arm1)    > 0
+
+. 
+. assert e(N_nonuniq_arm0) + e(N_nonuniq_arm1) == e(N)
+
+. assert e(N_nonuniq_arm0) + e(N_nonuniq_arm1) == e(N_sel)
+
+. 
+. assert e(N_uniq_arm0) <= e(N_nonuniq_arm0)
+
+. assert e(N_uniq_arm1) <= e(N_nonuniq_arm1)
+
+. 
+. * ------------------------------------------------------------
+. * Test 25: plot option — ITT
+. *   e(cif) matrix has 3 columns, CIF values in [0,1], non-decreasing
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) plot
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         4,577 /        1,289
+  Individuals (unique):            158 /          177
+
+Cumulative-incidence follow-up capped at 9
+
+Fitting ITT model...
+
+Logistic regression                                     Number of obs =  5,866
+                                                        Wald chi2(5)  =   6.73
+                                                        Prob > chi2   = 0.2412
+Log pseudolikelihood = -1073.8885                       Pseudo R2     = 0.0025
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .8519499   .1211415    -1.13   0.260     .6447316    1.125769
+    followup |   .9672518   .0863713    -0.37   0.709     .8119533    1.152254
+             |
+  c.followup#|
+  c.followup |   1.002209   .0095857     0.23   0.818     .9835961    1.021173
+             |
+       trial |   .8852631   .0704297    -1.53   0.126     .7574475    1.034647
+             |
+     c.trial#|
+     c.trial |   1.022453   .0129066     1.76   0.079     .9974667    1.048065
+             |
+       _cons |   .0556938   .0130565   -12.32   0.000     .0351769    .0881773
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+Cumulative incidence by g-computation over follow-up 0-9
+
+. 
+. local nr = rowsof(e(cif))
+
+. assert `nr' > 0
+
+. assert colsof(e(cif)) == 3
+
+. 
+. forvalues i = 1/`nr' {
+  2.     assert e(cif)[`i', 2] >= 0 & e(cif)[`i', 2] <= 1
+  3.     assert e(cif)[`i', 3] >= 0 & e(cif)[`i', 3] <= 1
+  4. }
+
+. forvalues i = 2/`nr' {
+  2.     assert e(cif)[`i', 2] >= e(cif)[`i'-1, 2] - 1e-10
+  3.     assert e(cif)[`i', 3] >= e(cif)[`i'-1, 3] - 1e-10
+  4. }
+
+. 
+. * without plot option, e(cif) should not be returned
+. seqtte outcome, id(id) time(time) treatment(treatment)
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         4,577 /        1,289
+  Individuals (unique):            158 /          177
+
+Fitting ITT model...
+
+Logistic regression                                     Number of obs =  5,866
+                                                        Wald chi2(5)  =   6.73
+                                                        Prob > chi2   = 0.2412
+Log pseudolikelihood = -1073.8885                       Pseudo R2     = 0.0025
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .8519499   .1211415    -1.13   0.260     .6447316    1.125769
+    followup |   .9672518   .0863713    -0.37   0.709     .8119533    1.152254
+             |
+  c.followup#|
+  c.followup |   1.002209   .0095857     0.23   0.818     .9835961    1.021173
+             |
+       trial |   .8852631   .0704297    -1.53   0.126     .7574475    1.034647
+             |
+     c.trial#|
+     c.trial |   1.022453   .0129066     1.76   0.079     .9974667    1.048065
+             |
+       _cons |   .0556938   .0130565   -12.32   0.000     .0351769    .0881773
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+. capture matrix list e(cif)
+
+. assert _rc != 0
+
+. 
+. * ------------------------------------------------------------
+. * Test 26: plot option — PP (unweighted)
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     estimator(pp) plot
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         2,318 /          477
+  Individuals (unique):            158 /          177
+
+Cumulative-incidence follow-up capped at 6
+
+Fitting PP model...
+
+Logistic regression                                     Number of obs =  2,795
+                                                        Wald chi2(5)  =   7.79
+                                                        Prob > chi2   = 0.1680
+Log pseudolikelihood = -585.15231                       Pseudo R2     = 0.0088
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .6669825   .1874102    -1.44   0.149     .3845404    1.156876
+    followup |   .9327285   .0854917    -0.76   0.447     .7793563    1.116283
+             |
+  c.followup#|
+  c.followup |    1.01814   .0124145     1.47   0.140      .994097    1.042765
+             |
+       trial |   .8869772   .0835099    -1.27   0.203     .7375151    1.066729
+             |
+     c.trial#|
+     c.trial |   1.023812   .0121619     1.98   0.048      1.00025    1.047929
+             |
+       _cons |   .0614474   .0160875   -10.65   0.000     .0367834    .1026493
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+Cumulative incidence by g-computation over follow-up 0-6
+
+. 
+. local nr = rowsof(e(cif))
+
+. assert `nr' > 0
+
+. assert colsof(e(cif)) == 3
+
+. 
+. forvalues i = 1/`nr' {
+  2.     assert e(cif)[`i', 2] >= 0 & e(cif)[`i', 2] <= 1
+  3.     assert e(cif)[`i', 3] >= 0 & e(cif)[`i', 3] <= 1
+  4. }
+
+. forvalues i = 2/`nr' {
+  2.     assert e(cif)[`i', 2] >= e(cif)[`i'-1, 2] - 1e-10
+  3.     assert e(cif)[`i', 3] >= e(cif)[`i'-1, 3] - 1e-10
+  4. }
+
+. 
+. * ------------------------------------------------------------
+. * Test 27: plot + bootstrap — e(cif) has 7 columns with CI bands
+. * ------------------------------------------------------------
+. seqtte outcome, id(id) time(time) treatment(treatment) ///
+>     bootstrap(20) seed(42) plot
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         4,577 /        1,289
+  Individuals (unique):            158 /          177
+
+Cumulative-incidence follow-up capped at 9
+
+Fitting ITT model...
+
+Running 20 bootstrap replicates...
+
+Logistic regression                                     Number of obs =  5,866
+                                                        Wald chi2(5)  =   6.73
+                                                        Prob > chi2   = 0.2412
+Log pseudolikelihood = -1073.8885                       Pseudo R2     = 0.0025
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .8519499   .1211415    -1.13   0.260     .6447316    1.125769
+    followup |   .9672518   .0863713    -0.37   0.709     .8119533    1.152254
+             |
+  c.followup#|
+  c.followup |   1.002209   .0095857     0.23   0.818     .9835961    1.021173
+             |
+       trial |   .8852631   .0704297    -1.53   0.126     .7574475    1.034647
+             |
+     c.trial#|
+     c.trial |   1.022453   .0129066     1.76   0.079     .9974667    1.048065
+             |
+       _cons |   .0556938   .0130565   -12.32   0.000     .0351769    .0881773
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+Bootstrap complete: 20/20 replicates succeeded
+Bootstrap SE (log-HR):       0.1430
+Bootstrap 95% CI (log-HR): [-0.4396,  0.1083]
+Estimated HR:  0.8519 with bootstrap 95% CI [0.6443,  1.1143]
+
+Cumulative incidence by g-computation over follow-up 0-9
+
+. 
+. assert colsof(e(cif)) == 7
+
+. local nr = rowsof(e(cif))
+
+. assert `nr' > 0
+
+. forvalues i = 1/`nr' {
+  2.     assert e(cif)[`i', 3] >= -1e-10 & e(cif)[`i', 3] <= 1 + 1e-10
+  3.     assert e(cif)[`i', 4] >= -1e-10 & e(cif)[`i', 4] <= 1 + 1e-10
+  4.     assert e(cif)[`i', 6] >= -1e-10 & e(cif)[`i', 6] <= 1 + 1e-10
+  5.     assert e(cif)[`i', 7] >= -1e-10 & e(cif)[`i', 7] <= 1 + 1e-10
+  6.     assert e(cif)[`i', 3] <= e(cif)[`i', 4] + 1e-10
+  7.     assert e(cif)[`i', 6] <= e(cif)[`i', 7] + 1e-10
+  8. }
+
+. 
+. * without bootstrap, e(cif) still has 3 columns
+. seqtte outcome, id(id) time(time) treatment(treatment) plot
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         4,577 /        1,289
+  Individuals (unique):            158 /          177
+
+Cumulative-incidence follow-up capped at 9
+
+Fitting ITT model...
+
+Logistic regression                                     Number of obs =  5,866
+                                                        Wald chi2(5)  =   6.73
+                                                        Prob > chi2   = 0.2412
+Log pseudolikelihood = -1073.8885                       Pseudo R2     = 0.0025
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .8519499   .1211415    -1.13   0.260     .6447316    1.125769
+    followup |   .9672518   .0863713    -0.37   0.709     .8119533    1.152254
+             |
+  c.followup#|
+  c.followup |   1.002209   .0095857     0.23   0.818     .9835961    1.021173
+             |
+       trial |   .8852631   .0704297    -1.53   0.126     .7574475    1.034647
+             |
+     c.trial#|
+     c.trial |   1.022453   .0129066     1.76   0.079     .9974667    1.048065
+             |
+       _cons |   .0556938   .0130565   -12.32   0.000     .0351769    .0881773
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+Cumulative incidence by g-computation over follow-up 0-9
+
+. assert colsof(e(cif)) == 3
+
+. 
+. * nodraw creates the graph in memory without displaying it
+. cap graph drop seqtte_cif
+
+. seqtte outcome, id(id) time(time) treatment(treatment) plot nodraw
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+
+Follow-up by treatment arm (arm 0 / arm 1):
+  Intervals (nonunique):         4,577 /        1,289
+  Individuals (unique):            158 /          177
+
+Cumulative-incidence follow-up capped at 9
+
+Fitting ITT model...
+
+Logistic regression                                     Number of obs =  5,866
+                                                        Wald chi2(5)  =   6.73
+                                                        Prob > chi2   = 0.2412
+Log pseudolikelihood = -1073.8885                       Pseudo R2     = 0.0025
+                                   (Std. err. adjusted for 200 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+       event | Haz. ratio   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+event        |
+   treatment |   .8519499   .1211415    -1.13   0.260     .6447316    1.125769
+    followup |   .9672518   .0863713    -0.37   0.709     .8119533    1.152254
+             |
+  c.followup#|
+  c.followup |   1.002209   .0095857     0.23   0.818     .9835961    1.021173
+             |
+       trial |   .8852631   .0704297    -1.53   0.126     .7574475    1.034647
+             |
+     c.trial#|
+     c.trial |   1.022453   .0129066     1.76   0.079     .9974667    1.048065
+             |
+       _cons |   .0556938   .0130565   -12.32   0.000     .0351769    .0881773
+------------------------------------------------------------------------------
+Note: _cons estimates baseline hazard.
+
+Cumulative incidence by g-computation over follow-up 0-9
+
+. assert colsof(e(cif)) == 3
+
+. graph describe seqtte_cif
+
+seqtte_cif stored in memory
+---------------------------
+
+        name:  seqtte_cif
+      format:  live
+     created:  2 Dec 2026 14:14:12
+      scheme:  s2color8
+        size:  4 x 5.5
+    dta file:  (none)
+     command:  twoway (line cif0 fu_time, pstyle(p1) lpattern(solid)
+               lwidth(medthick)) (line cif1 fu_time, pstyle(p2) lpattern(dash)
+               lwidth(medthick)), ytitle("Cumulative incidence")
+               xtitle("Follow-up time") title("Cumulative incidence by
+               treatment arm") legend(label(1 "Arm 0 (control)") label(2 "Arm 1
+               (treated)")) name(seqtte_cif, replace) nodraw
+
+. 
+. * nodraw requires plot
+. rcof `"seqtte outcome, id(id) time(time) treatment(treatment) nodraw"' == 198
+
+. 
+. * ------------------------------------------------------------
+. * Test 28: expandonly — returns the expanded dataset, skips analysis
+. * ------------------------------------------------------------
+. * ITT: expanded data left in memory with readable columns
+. preserve
+
+. seqtte outcome, id(id) time(time) treatment(treatment) covariates(age_grp) //
+> /
+>     estimator(itt) expandonly
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+
+expandonly: returning expanded dataset (       5,866 observations); analysis st
+> eps skipped
+
+. 
+. assert e(N_exp) > 0
+
+. assert `"`e(estimator)'"' == "itt"
+
+. assert `"`e(cmd)'"' == "seqtte"
+
+. confirm variable trial
+
+. confirm variable followup
+
+. confirm variable period
+
+. confirm variable event
+
+. * period = trial + followup
+. assert period == trial + followup
+
+. * treatment is constant within each (id, trial) = baseline assignment
+. bysort id trial: assert treatment == treatment[1]
+
+. * in-memory N matches the reported expanded N
+. qui count
+
+. assert r(N) == e(N_exp)
+
+. * ITT applies no censoring, so no censored variable is created
+. capture confirm variable censored
+
+. assert _rc != 0
+
+. restore
+
+. 
+. * PP: a censored indicator is additionally returned
+. preserve
+
+. seqtte outcome, id(id) time(time) treatment(treatment) covariates(age_grp) //
+> /
+>     estimator(pp) expandonly
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+
+expandonly: returning expanded dataset (       5,866 observations); analysis st
+> eps skipped
+
+. 
+. assert e(N_exp) > 0
+
+. assert `"`e(estimator)'"' == "pp"
+
+. confirm variable trial
+
+. confirm variable censored
+
+. assert inlist(censored, 0, 1)
+
+. restore
+
+. 
+. * weighted PP: a cumulative weight is additionally returned
+. preserve
+
+. seqtte outcome, id(id) time(time) treatment(treatment) covariates(age_grp) //
+> /
+>     estimator(pp) wdenominator(age_grp) expandonly
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Fitting weight models...
+Weight models fitted
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+
+expandonly: returning expanded dataset (       5,866 observations); analysis st
+> eps skipped
+
+. 
+. confirm variable censored
+
+. confirm variable weight
+
+. assert weight >= 0 if !missing(weight)
+
+. restore
+
+. 
+. * stabilised weights with identical numerator and denominator models are all 
+> 1
+. preserve
+
+. seqtte outcome, id(id) time(time) treatment(treatment) covariates(age_grp) //
+> /
+>     estimator(pp) wdenominator(age_grp) wnumerator(age_grp) expandonly
+
+Original dataset:        1,930 observations, 7 variables
+Eligible observations:          818 (200 individuals)
+
+Fitting weight models...
+Weight models fitted
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+
+expandonly: returning expanded dataset (       5,866 observations); analysis st
+> eps skipped
+
+. assert abs(weight - 1) < 1e-10
+
+. restore
+
+. 
+. * stabilised weights are not floored at 1: with a numerator model that differ
+> s
+. * from the denominator model, some per-period weights fall below 1. Trial-ent
+> ry
+. * rows always have a weight of 1.
+. preserve
+
+. gen byte half = mod(floor(id / 3), 2)
+
+. seqtte outcome, id(id) time(time) treatment(treatment) covariates(age_grp) //
+> /
+>     estimator(pp) wdenominator(age_grp half) wnumerator(age_grp) expandonly
+
+Original dataset:        1,930 observations, 8 variables
+Eligible observations:          818 (200 individuals)
+
+Fitting weight models...
+Weight models fitted
+
+Expanding data...
+Expanded dataset:        5,866 observations (person-trial periods)
+Post-censoring dataset:        2,795 observations (non-censored person-trial pe
+> riods)
+
+expandonly: returning expanded dataset (       5,866 observations); analysis st
+> eps skipped
+
+. count if weight < 1 & censored == 0
+  954
+
+. assert r(N) > 0
+
+. assert weight == 1 if followup == 0
+
+. restore
+
+. 
+. * expandonly is incompatible with bootstrap() and plot
+. rcof `"seqtte outcome, id(id) time(time) treatment(treatment) expandonly boot
+> strap(10)"' == 198
+
+. rcof `"seqtte outcome, id(id) time(time) treatment(treatment) expandonly plot
+> "' == 198
+
+. 
+. di as txt "seqtte cscript passed"
+seqtte cscript passed
+
+. 
+end of do-file
+      name:  seqtte
+       log:  /Users/eptmp/Documents/GitHub/seqtte/cscripts/seqtte.log
+  log type:  text
+ closed on:   2 Dec 2026, 14:14:12
+-------------------------------------------------------------------------------

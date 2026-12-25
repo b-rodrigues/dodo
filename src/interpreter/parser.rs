@@ -1308,6 +1308,9 @@ pub(super) struct EgenOptions {
     pub(super) label: bool,
     pub(super) lname: Option<String>,
     pub(super) truncate: Option<usize>,
+    pub(super) at: Option<String>,
+    pub(super) icodes: bool,
+    pub(super) group: Option<usize>,
 }
 
 pub(super) fn parse_egen_options(text: &str) -> Result<EgenOptions, String> {
@@ -1327,6 +1330,16 @@ pub(super) fn parse_egen_options(text: &str) -> Result<EgenOptions, String> {
             opts.unique = true;
         } else if tok.eq_ignore_ascii_case("label") || tok.eq_ignore_ascii_case("l") {
             opts.label = true;
+        } else if matches!(tok.to_ascii_lowercase().as_str(), "ic" | "ico" | "icod" | "icode" | "icodes") {
+            opts.icodes = true;
+        } else if let Some(inner) = parse_paren_option(&tok, &["at"]) {
+            opts.at = Some(inner.trim().to_string());
+        } else if let Some(inner) = parse_paren_option(&tok, &["group", "g"]) {
+            let g = inner
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| rc_err(198, format!("invalid egen group({inner})")))?;
+            opts.group = Some(g);
         } else if let Some(inner) = parse_paren_option(&tok, &["lname"]) {
             opts.label = true;
             opts.lname = Some(inner.trim().to_string());
@@ -3364,8 +3377,15 @@ pub(super) fn parse_syntax_option_specs(
             };
             let is_str_asis = matches!(kind_lower.as_str(), "string" | "str")
                 && rest_trimmed.eq_ignore_ascii_case("asis");
+            let has_fv_ts = matches!(kind_lower.as_str(), "varlist" | "varname")
+                && rest_trimmed.split_whitespace().any(|w| {
+                    let wl = w.to_ascii_lowercase();
+                    wl == "fv" || wl == "ts"
+                });
             let eff_kind = if is_str_asis {
                 "string_asis".to_string()
+            } else if has_fv_ts {
+                format!("{kind_lower}_fv")
             } else {
                 kind_lower
             };

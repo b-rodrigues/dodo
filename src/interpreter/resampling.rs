@@ -364,13 +364,14 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let mut cluster_var: Option<String> = None;
         let mut strata_var: Option<String> = None;
+        let mut idcluster_var: Option<String> = None;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
                 cluster_var = Some(inner);
             } else if let Some(inner) = parse_paren_option(&opt, &["strata", "st"]) {
                 strata_var = Some(inner);
-            } else if parse_paren_option(&opt, &["idcluster"]).is_some() {
-                // accepted
+            } else if let Some(inner) = parse_paren_option(&opt, &["idcluster", "idcl"]) {
+                idcluster_var = Some(inner.trim().to_string());
             } else {
                 return Err(format!("bsample option is not implemented: {opt}"));
             }
@@ -397,6 +398,7 @@ impl Interpreter {
             ((u * (upper as f64)).floor() as usize).min(upper - 1)
         };
         let mut new_rows = Vec::with_capacity(n_orig);
+        let mut new_idcluster: Vec<Cell> = Vec::new();
         if let Some(ref cvar) = cluster_var {
             let ccol = ds.column_index(cvar)?;
             let mut map: HashMap<String, Vec<usize>> = HashMap::new();
@@ -407,10 +409,19 @@ impl Interpreter {
             groups.sort_by_key(|g| g[0]);
             let g_cnt = groups.len();
             let draw_g = n_req_opt.unwrap_or(g_cnt);
-            for _ in 0..draw_g {
+            if draw_g > g_cnt {
+                return Err(crate::errors::rc_err(
+                    498,
+                    format!("sample size {draw_g} exceeds number of clusters {g_cnt}"),
+                ));
+            }
+            for draw_num in 1..=draw_g {
                 let g_idx = draw_idx(&self.rng_state, g_cnt);
                 for &r in &groups[g_idx] {
                     new_rows.push(ds.rows[r].clone());
+                    if idcluster_var.is_some() {
+                        new_idcluster.push(Cell::Number(draw_num as f64));
+                    }
                 }
             }
         } else if let Some(ref svar) = strata_var {
@@ -437,6 +448,12 @@ impl Interpreter {
             }
         }
         ds.rows = new_rows;
+        if let Some(id_name) = idcluster_var {
+            if ds.variable_index(&id_name).is_some() {
+                let _ = ds.drop_variable(&id_name);
+            }
+            ds.add_variable(id_name, VariableType::Long, new_idcluster)?;
+        }
         Ok(())
     }
 

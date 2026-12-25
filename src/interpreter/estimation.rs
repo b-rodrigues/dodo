@@ -914,20 +914,41 @@ impl Interpreter {
         Ok(())
     }
 
+    pub(super) fn exec_logistic(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        self.exec_binary_mle_impl(rest, quiet, ModelKind::Logit, true)
+    }
+
     pub(super) fn exec_binary_mle(&mut self, rest: &str, quiet: bool, kind: ModelKind) -> Result<(), String> {
+        self.exec_binary_mle_impl(rest, quiet, kind, false)
+    }
+
+    fn exec_binary_mle_impl(
+        &mut self,
+        rest: &str,
+        quiet: bool,
+        kind: ModelKind,
+        is_logistic: bool,
+    ) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let cmd_name = match kind {
-            ModelKind::Logit => "logit",
-            ModelKind::Probit => "probit",
-            _ => "binary",
+        let cmd_name = if is_logistic {
+            "logistic"
+        } else {
+            match kind {
+                ModelKind::Logit => "logit",
+                ModelKind::Probit => "probit",
+                _ => "binary",
+            }
         };
         let mut opts = ParsedOptions::parse(cmd_name, options);
         let noconstant = opts.flag(&["noconstant", "nocons"]);
-        let or_display = opts.flag(&["or"]);
+        let or_flag = opts.flag(&["or"]);
+        let coef_flag = opts.flag(&["coef"]);
+        let or_display = if is_logistic { !coef_flag } else { or_flag };
         let noheader = opts.flag(&["noheader", "nohead"]);
         let notable = opts.flag(&["notable", "notab"]);
-        opts.accept_value(&["level", "l", "iterate", "iter", "tolerance", "ltolerance", "nrtolerance"]);
-        opts.accept_flag(&["nolog", "asis", "difficult", "nonrtolerance"]);
+        let asis = opts.flag(&["asis"]);
+        opts.accept_value(&["level", "l", "iterate", "iter", "tolerance", "ltolerance", "nrtolerance", "from"]);
+        opts.accept_flag(&["nolog", "difficult", "nonrtolerance"]);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
         opts.finish()?;
         let (main_no_w, weight_raw) = split_weight_clause(main)?;
@@ -939,7 +960,7 @@ impl Interpreter {
         if matches!(weight_raw, Some((WeightKind::AWeight, _))) {
             return Err(crate::errors::rc_err(101, "aweights not allowed"));
         }
-        let fitted = {
+        let mut fitted = {
             let dataset = self
                 .dataset
                 .as_ref()
@@ -952,8 +973,13 @@ impl Interpreter {
                 }),
                 None => None,
             };
-            fit_binary_mle(dataset, depvar, rhs_tokens, &mask, noconstant, vce, kind, weights)?
+            crate::regression::fit_binary_mle_asis(dataset, depvar, rhs_tokens, &mask, noconstant, vce, kind, weights, asis)?
         };
+        if is_logistic {
+            fitted
+                .extra_e
+                .insert("cmd".to_string(), Cell::String("logistic".to_string()));
+        }
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());

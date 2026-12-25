@@ -4018,4 +4018,135 @@ assert "`r(varlist)'" == "a b c"
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave20_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_wave20_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::create_dir_all(&dir);
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+version 19.5
+set processors `c(processors_max)'
+assert c(processors) >= 1
+
+* 1. egen cut() with at() & icodes, inspect, describe wildcards, reshape default j(_j)
+clear
+set obs 10
+gen x = _n * 10
+egen xc = cut(x), at(0, 30, 70, 110) icodes
+assert xc[1] == 0 & xc[3] == 1 & xc[7] == 2 & xc[10] == 2
+inspect x
+assert r(N) == 10 & r(N_pos) == 10 & r(N_unique) == 10
+gen y1 = _n
+gen y2 = _n + 100
+describe y*
+assert r(k) == 4
+preserve
+keep x y1 y2
+reshape long y, i(x)
+assert _N == 20 & _j[1] == 1 & _j[2] == 2
+restore
+
+* 2. logistic, probit asis, bsample idcluster, syntax varlist(fv), matrix transpose in rowsof()
+clear
+set obs 20
+gen g = _n > 10
+gen y = (mod(_n, 3) == 0) | (_n > 14)
+gen y_sep = (_n > 14)
+logistic y g
+assert "`e(cmd)'" == "logistic"
+probit y_sep g, asis
+assert e(converged) == 1 & e(N) == 20
+gen cid = ceil(_n / 2)
+bsample 10, cluster(cid) idcluster(newcid)
+assert _N == 20
+summarize newcid, meanonly
+assert r(min) == 1 & r(max) == 10
+matrix M = (1, 2, 3 \ 4, 5, 6)
+assert rowsof(M') == 3 & colsof(M') == 2
+
+* 3. Survival suite: stdes, stsum, strate, sts list, sts test trend, stmh, stsplit, lrtest, estat phtest
+clear
+set obs 20
+gen id = _n
+gen t = _n
+gen fail = mod(_n, 2)
+gen trt = (_n > 10) + 1
+gen grp = mod(_n, 3)
+stset t, fail(fail) id(id)
+stdes
+assert r(N_sub) == 20 & r(N_fail) == 10
+stsum
+assert abs(r(risk) - 210) < 1e-8
+strate trt, per(100)
+sts list, at(5 10)
+sts test grp, trend
+assert r(df) == 1 & r(chi2) >= 0
+stmh trt, compare(2, 1)
+assert r(rr) > 0
+stcox i.trt i.grp
+estimates store m_full
+estat phtest, detail
+assert r(df) == 3 & r(chi2) >= 0
+stcox i.trt
+estimates store m_red
+lrtest m_full m_red
+assert r(df) == 2 & r(chi2) >= 0
+stsplit per, at(10)
+assert _N == 30
+
+* 4. Mata _diag, logisticden, binormal, rngstate, st_frame*, st_dropobsin
+mata:
+    A = J(3, 3, 1)
+    _diag(A, (10, 20, 30))
+    assert(A[1,1] == 10 & A[2,2] == 20 & A[3,3] == 30 & A[1,2] == 1)
+    assert(abs(logisticden(0) - 0.25) < 1e-14)
+    assert(abs(binormal(0, 0, 0) - 0.25) < 1e-12)
+    assert(abs(binormal(0, 0, 0.5) - (0.25 + asin(0.5)/(2*pi()))) < 1e-12)
+    assert(abs(binormal(0, 0, 0.98) - (0.25 + asin(0.98)/(2*pi()))) < 1e-10)
+    st0 = rngstate()
+    u1 = runiform(1, 1)
+    rngstate(st0)
+    u2 = runiform(1, 1)
+    assert(u1 == u2)
+    st_framecreate("_w20_tmp")
+    assert(st_frameexists("_w20_tmp") == 1)
+    st_framecurrent("_w20_tmp")
+    assert(st_framecurrent() == "_w20_tmp")
+    st_addobs(5)
+    st_dropobsin((4, 5))
+    assert(st_nobs() == 3)
+    st_framecurrent("default")
+    st_framedrop("_w20_tmp")
+    assert(st_frameexists("_w20_tmp") == 0)
+
+    // Dynamic virtual dispatch on inherited Mata classes
+    class _w20_base {
+        real scalar run()
+        virtual real scalar val()
+    }
+    real scalar _w20_base::run() { return(val()) }
+    real scalar _w20_base::val() { return(1) }
+    class _w20_sub extends _w20_base {
+        virtual real scalar val()
+    }
+    real scalar _w20_sub::val() { return(super.val() + 41) }
+    sub_obj = _w20_sub()
+    assert(sub_obj.run() == 42)
+end
+"#,
+        )
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 

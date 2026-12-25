@@ -1,0 +1,4263 @@
+----------------------------------------------------------------------------------------
+      name:  <unnamed>
+       log:  /Users/leonardomichi/Desktop/epidemiologia/Sera/brca_Cox.log
+  log type:  text
+ opened on:   4 Dec 2026, 12:13:32
+
+. 
+. describe
+
+Contains data from Datasets 2026-2027/brca.dta
+ Observations:         2,982                  
+    Variables:            17                  27 Jan 2025 14:43
+----------------------------------------------------------------------------------------
+Variable      Storage   Display    Value
+    name         type    format    label      Variable label
+----------------------------------------------------------------------------------------
+pid             long    %12.0g                
+year            long    %12.0g                
+age             long    %12.0g                
+meno            long    %12.0g     meno       
+size            long    %12.0g     size       
+grade           long    %12.0g     grade      
+nodes           long    %12.0g                
+pr              long    %12.0g                
+prtr            double  %10.0g                
+er              long    %12.0g                
+hormon          long    %12.0g     hormon     
+chemo           long    %12.0g     chemo      
+tor             double  %10.0g                
+tom             double  %10.0g                
+tod             double  %10.0g                
+tox             double  %10.0g                
+xst             long    %12.0g     xst        
+----------------------------------------------------------------------------------------
+Sorted by: 
+
+. codebook, compact
+
+Variable    Obs Unique      Mean       Min       Max  Label
+----------------------------------------------------------------------------------------
+pid        2982   2982  1504.955         1      3007  
+year       2982     16  1988.161      1978      1993  
+age        2982     67  55.05835        24        90  
+meno       2982      2  1.560027         1         2  
+size       2982      3  1.636821         1         3  
+grade      2982      2  1.733736         1         2  
+nodes      2982     28  2.712274         0        34  
+pr         2982    611  161.8313         0      5004  
+prtr       2982    611  3.426186         0  8.518193  
+er         2982    642  166.5895         0      3275  
+hormon     2982      2  1.113682         1         2  
+chemo      2982      2    1.1945         1         2  
+tor         474    432  3.970883  .1341547   14.5462  
+tom        1281    997  3.363778  .1040383  14.98426  
+tod        1272   1078  4.860725  .1232033  17.06502  
+tox        2982   2220  7.133044  .0985626  19.28268  
+xst        2982      2  1.426559         1         2  
+----------------------------------------------------------------------------------------
+
+. 
+. *********************************************************
+. *1. Descrizione delle variabili all'arruolamento
+. *********************************************************
+. *Variabili qualitative
+. tab meno, mi
+
+       meno |      Freq.     Percent        Cum.
+------------+-----------------------------------
+        pre |      1,312       44.00       44.00
+       post |      1,670       56.00      100.00
+------------+-----------------------------------
+      Total |      2,982      100.00
+
+. tab size, mi
+
+       size |      Freq.     Percent        Cum.
+------------+-----------------------------------
+    <=20 mm |      1,387       46.51       46.51
+  >20-50 mm |      1,291       43.29       89.81
+     >50 mm |        304       10.19      100.00
+------------+-----------------------------------
+      Total |      2,982      100.00
+
+. tab grade, mi
+
+      grade |      Freq.     Percent        Cum.
+------------+-----------------------------------
+          2 |        794       26.63       26.63
+          3 |      2,188       73.37      100.00
+------------+-----------------------------------
+      Total |      2,982      100.00
+
+. tab hormon, mi
+
+     hormon |      Freq.     Percent        Cum.
+------------+-----------------------------------
+         no |      2,643       88.63       88.63
+        yes |        339       11.37      100.00
+------------+-----------------------------------
+      Total |      2,982      100.00
+
+. tab chemo, mi
+
+      chemo |      Freq.     Percent        Cum.
+------------+-----------------------------------
+         no |      2,402       80.55       80.55
+        yes |        580       19.45      100.00
+------------+-----------------------------------
+      Total |      2,982      100.00
+
+. 
+. *Variabili quantitative
+. summarize year, detail
+
+                            year
+-------------------------------------------------------------
+      Percentiles      Smallest
+ 1%         1981           1978
+ 5%         1983           1978
+10%         1984           1978       Obs               2,982
+25%         1986           1978       Sum of wgt.       2,982
+
+50%         1988                      Mean           1988.161
+                        Largest       Std. dev.      3.035484
+75%         1990           1993
+90%         1992           1993       Variance       9.214161
+95%         1993           1993       Skewness      -.3606051
+99%         1993           1993       Kurtosis       2.666099
+
+. summarize age, detail
+
+                             age
+-------------------------------------------------------------
+      Percentiles      Smallest
+ 1%           29             24
+ 5%           35             25
+10%           38             26       Obs               2,982
+25%           45             26       Sum of wgt.       2,982
+
+50%           54                      Mean           55.05835
+                        Largest       Std. dev.      12.95299
+75%           65             87
+90%           73             88       Variance       167.7799
+95%           77             89       Skewness       .1102974
+99%           81             90       Kurtosis       2.219517
+
+. summarize nodes, detail
+
+                            nodes
+-------------------------------------------------------------
+      Percentiles      Smallest
+ 1%            0              0
+ 5%            0              0
+10%            0              0       Obs               2,982
+25%            0              0       Sum of wgt.       2,982
+
+50%            1                      Mean           2.712274
+                        Largest       Std. dev.      4.383844
+75%            4             30
+90%            9             34       Variance       19.21809
+95%           12             34       Skewness       2.381167
+99%           19             34       Kurtosis       10.16675
+
+. summarize pr, detail
+
+                             pr
+-------------------------------------------------------------
+      Percentiles      Smallest
+ 1%            0              0
+ 5%            0              0
+10%            0              0       Obs               2,982
+25%            4              0       Sum of wgt.       2,982
+
+50%           41                      Mean           161.8313
+                        Largest       Std. dev.      291.3111
+75%          198           2596
+90%          486           2839       Variance       84862.14
+95%          679           3000       Skewness       4.568241
+99%         1360           5004       Kurtosis       43.42043
+
+. summarize er, detail
+
+                             er
+-------------------------------------------------------------
+      Percentiles      Smallest
+ 1%            0              0
+ 5%            0              0
+10%            0              0       Obs               2,982
+25%           11              0       Sum of wgt.       2,982
+
+50%           61                      Mean           166.5895
+                        Largest       Std. dev.      272.4655
+75%          203           2444
+90%          486           3008       Variance       74237.44
+95%          672           3228       Skewness       3.828558
+99%         1220           3275       Kurtosis       27.41715
+
+. 
+. * Some data managment: transform continuos variables into categorical
+. *Eta' alla diagnosi: classi decennali vicine ai quartili (45, 54, 65)
+. egen agecat=cut(age), at(0,45,55,65,100) icodes
+
+. label define lab1 0 "<45" 1 "45-54" 2 "55-64" 3 "65+"
+
+. label values agecat lab1
+
+. tab agecat, mi
+
+     agecat |      Freq.     Percent        Cum.
+------------+-----------------------------------
+        <45 |        712       23.88       23.88
+      45-54 |        784       26.29       50.17
+      55-64 |        713       23.91       74.08
+        65+ |        773       25.92      100.00
+------------+-----------------------------------
+      Total |      2,982      100.00
+
+. 
+. *Linfonodi positivi: classi cliniche 0, 1-3, 4-9, 10+
+. egen nodescat=cut(nodes), at(0,1,4,10,100) icodes
+
+. label define lab2 0 "0" 1 "1-3" 2 "4-9" 3 "10+"
+
+. label values nodescat lab2
+
+. tab nodescat, mi
+
+   nodescat |      Freq.     Percent        Cum.
+------------+-----------------------------------
+          0 |      1,436       48.16       48.16
+        1-3 |        764       25.62       73.78
+        4-9 |        515       17.27       91.05
+        10+ |        267        8.95      100.00
+------------+-----------------------------------
+      Total |      2,982      100.00
+
+. 
+. *Recettori del progesterone: quartili (4, 41, 198)
+. egen prcat=cut(pr), at(0,4,41,198,10000) icodes
+
+. label define lab3 0 "0-3" 1 "4-40" 2 "41-197" 3 "198+"
+
+. label values prcat lab3
+
+. tab prcat, mi
+
+      prcat |      Freq.     Percent        Cum.
+------------+-----------------------------------
+        0-3 |        702       23.54       23.54
+       4-40 |        784       26.29       49.83
+     41-197 |        748       25.08       74.92
+       198+ |        748       25.08      100.00
+------------+-----------------------------------
+      Total |      2,982      100.00
+
+. 
+. *Recettori degli estrogeni: quartili (11, 61, 203)
+. egen ercat=cut(er), at(0,11,61,203,10000) icodes
+
+. label define lab4 0 "0-10" 1 "11-60" 2 "61-202" 3 "203+"
+
+. label values ercat lab4
+
+. tab ercat, mi
+
+      ercat |      Freq.     Percent        Cum.
+------------+-----------------------------------
+       0-10 |        729       24.45       24.45
+      11-60 |        759       25.45       49.90
+     61-202 |        748       25.08       74.98
+       203+ |        746       25.02      100.00
+------------+-----------------------------------
+      Total |      2,982      100.00
+
+. 
+. *Anno di diagnosi: quartili (1986, 1988, 1990)
+. egen yearcat=cut(year), at(1978,1986,1988,1990,1994) icodes
+
+. label define lab5 0 "1978-85" 1 "1986-87" 2 "1988-89" 3 "1990-93"
+
+. label values yearcat lab5
+
+. tab yearcat, mi
+
+    yearcat |      Freq.     Percent        Cum.
+------------+-----------------------------------
+    1978-85 |        583       19.55       19.55
+    1986-87 |        584       19.58       39.13
+    1988-89 |        751       25.18       64.32
+    1990-93 |      1,064       35.68      100.00
+------------+-----------------------------------
+      Total |      2,982      100.00
+
+. 
+. *Esito: xst e' codificata 1=Alive 2=Dead, serve una variabile 0/1
+. gen dead=xst-1
+
+. label define lab6 0 "Alive" 1 "Dead"
+
+. label values dead lab6
+
+. tab xst dead, mi
+
+           |         dead
+       xst |     Alive       Dead |     Total
+-----------+----------------------+----------
+     Alive |     1,710          0 |     1,710 
+      Dead |         0      1,272 |     1,272 
+-----------+----------------------+----------
+     Total |     1,710      1,272 |     2,982 
+
+. 
+. *********************************************************
+. *2. Definizione dello studio di sopravvivenza
+. *********************************************************
+. *Summary of data.
+. *Calculate the percentage of deaths as well as the average follow up time.
+. tab dead
+
+       dead |      Freq.     Percent        Cum.
+------------+-----------------------------------
+      Alive |      1,710       57.34       57.34
+       Dead |      1,272       42.66      100.00
+------------+-----------------------------------
+      Total |      2,982      100.00
+
+. summ tox, detail
+
+                             tox
+-------------------------------------------------------------
+      Percentiles      Smallest
+ 1%     .6351814       .0985626
+ 5%     1.557837       .1232033
+10%     2.250513       .1752225       Obs               2,982
+25%     4.399726        .202601       Sum of wgt.       2,982
+
+50%     7.223819                      Mean           7.133044
+                        Largest       Std. dev.      3.553941
+75%      9.73306         18.423
+90%     11.58385       18.85284       Variance        12.6305
+95%     12.99932       19.23888       Skewness       .1616006
+99%     15.63313       19.28268       Kurtosis       2.482542
+
+. 
+. *Define the st structure, time axis follow-up (anni dalla diagnosi)
+. stset tox, fail(dead)
+
+Survival-time data settings
+
+         Failure event: dead!=0 & dead<.
+Observed time interval: (0, tox]
+     Exit on or before: failure
+
+--------------------------------------------------------------------------
+      2,982  total observations
+          0  exclusions
+--------------------------------------------------------------------------
+      2,982  observations remaining, representing
+      1,272  failures in single-record/single-failure data
+ 21,270.738  total analysis time at risk and under observation
+                                                At risk from t =         0
+                                     Earliest observed entry t =         0
+                                          Last observed exit t =  19.28268
+
+. stdes
+
+        Failure _d: dead
+  Analysis time _t: tox
+
+                                   |-------------- Per subject --------------|
+Category                   Total        Mean         Min     Median        Max
+------------------------------------------------------------------------------
+Number of subjects          2982   
+Number of records           2982           1           1          1          1
+
+Entry time (first)                         0           0          0          0
+Exit time (final)                   7.133044    .0985626   7.223819   19.28268
+
+Subjects with gap              0   
+Time on gap                    0   
+Time at risk           21270.738    7.133044    .0985626   7.223819   19.28268
+
+Failures                    1272    .4265594           0          0          1
+------------------------------------------------------------------------------
+
+. *Note this is equivalent to
+. stset tox, fail(xst==2)
+
+Survival-time data settings
+
+         Failure event: xst==2
+Observed time interval: (0, tox]
+     Exit on or before: failure
+
+--------------------------------------------------------------------------
+      2,982  total observations
+          0  exclusions
+--------------------------------------------------------------------------
+      2,982  observations remaining, representing
+      1,272  failures in single-record/single-failure data
+ 21,270.738  total analysis time at risk and under observation
+                                                At risk from t =         0
+                                     Earliest observed entry t =         0
+                                          Last observed exit t =  19.28268
+
+. stdes
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+                                   |-------------- Per subject --------------|
+Category                   Total        Mean         Min     Median        Max
+------------------------------------------------------------------------------
+Number of subjects          2982   
+Number of records           2982           1           1          1          1
+
+Entry time (first)                         0           0          0          0
+Exit time (final)                   7.133044    .0985626   7.223819   19.28268
+
+Subjects with gap              0   
+Time on gap                    0   
+Time at risk           21270.738    7.133044    .0985626   7.223819   19.28268
+
+Failures                    1272    .4265594           0          0          1
+------------------------------------------------------------------------------
+
+. *Attenzione: stset tox, fail(xst) conterebbe 2982 decessi (xst vale 1 o 2)
+. 
+. *Tasso di mortalita' per 100 anni-persona
+. strate, per(100)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Estimated failure rates
+Number of records = 2982
+
+  +--------------------------------------------+
+  |    D          Y     Rate    Lower    Upper |
+  |--------------------------------------------|
+  | 1272   212.7074   5.9800   5.6603   6.3179 |
+  +--------------------------------------------+
+   Notes: Rate = D/Y = failures/person-time (per 100).
+          Lower and Upper are bounds of 95% confidence intervals.
+
+
+. 
+. *Sopravvivenza K-M
+. sts list, at(1 3 5 10 15)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Kaplan–Meier survivor function
+
+              Beg.             Survivor      Std.
+    Time     total     Fail    function     error     [95% conf. int.]
+----------------------------------------------------------------------
+       1      2916       59      0.9802    0.0026     0.9745    0.9846
+       3      2507      378      0.8524    0.0065     0.8391    0.8647
+       5      2085      316      0.7435    0.0081     0.7273    0.7590
+      10       687      418      0.5522    0.0104     0.5315    0.5723
+      15        44       94      0.3911    0.0197     0.3525    0.4295
+----------------------------------------------------------------------
+Note: Survivor function is calculated over full data and evaluated at
+      indicated times; it is not calculated from aggregates shown at left.
+
+. sts graph, ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. graph export "brca_km_totale.png", replace
+file /Users/leonardomichi/Desktop/epidemiologia/Sera/brca_km_totale.png saved as PNG
+    format
+
+. stsum
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+         |               Incidence     Number of   |------ Survival time -----|
+         | Time at risk       rate      subjects        25%       50%       75%
+---------+---------------------------------------------------------------------
+   Total |  21,270.7384   .0598005          2982   4.873374  11.04175         .
+
+. 
+. *Cumulative incidence K-M (1-S): esito morte per tutte le cause, nessun rischio compet
+> itivo
+. sts list, failure at(1 3 5 10 15)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Kaplan–Meier failure function
+
+              Beg.              Failure      Std.
+    Time     total     Fail    function     error     [95% conf. int.]
+----------------------------------------------------------------------
+       1      2916       59      0.0198    0.0026     0.0154    0.0255
+       3      2507      378      0.1476    0.0065     0.1353    0.1609
+       5      2085      316      0.2565    0.0081     0.2410    0.2727
+      10       687      418      0.4478    0.0104     0.4277    0.4685
+      15        44       94      0.6089    0.0197     0.5705    0.6475
+----------------------------------------------------------------------
+Note: Failure function is calculated over full data and evaluated at
+      indicated times; it is not calculated from aggregates shown at left.
+
+. sts graph, ci failure
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. 
+. *********************************************************
+. *3. Fattori prognostici. Analisi univariata
+. *********************************************************
+. *Eta'
+. strate agecat, per(100)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Estimated failure rates
+Number of records = 2982
+
+  +---------------------------------------------------+
+  | agecat     D         Y     Rate    Lower    Upper |
+  |---------------------------------------------------|
+  |    <45   275   52.4580   5.2423   4.6579   5.9000 |
+  |  45-54   279   60.0640   4.6450   4.1308   5.2234 |
+  |  55-64   290   51.1264   5.6722   5.0555   6.3641 |
+  |    65+   428   49.0589   8.7242   7.9356   9.5911 |
+  +---------------------------------------------------+
+   Notes: Rate = D/Y = failures/person-time (per 100).
+          Lower and Upper are bounds of 95% confidence intervals.
+
+
+. sts list, by(agecat) at(5 10)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Kaplan–Meier survivor function
+By variable: agecat
+
+              Beg.             Survivor      Std.
+    Time     total     Fail    function     error     [95% conf. int.]
+----------------------------------------------------------------------
+<45 
+       5       504      175      0.7510    0.0163     0.7173    0.7813
+      10       176       81      0.5974    0.0206     0.5558    0.6364
+45-54 
+       5       592      158      0.7953    0.0145     0.7651    0.8222
+      10       213      106      0.6144    0.0197     0.5746    0.6516
+55-64 
+       5       508      169      0.7585    0.0162     0.7250    0.7886
+      10       174       93      0.5845    0.0207     0.5427    0.6238
+65+ 
+       5       484      251      0.6700    0.0171     0.6352    0.7022
+      10       127      138      0.4130    0.0214     0.3710    0.4546
+----------------------------------------------------------------------
+Note: Survivor function is calculated over full data and evaluated at
+      indicated times; it is not calculated from aggregates shown at left.
+
+. sts graph, by(agecat) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. sts test agecat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+       |  Observed       Expected
+agecat |    events         events
+-------+-------------------------
+   <45 |       275         314.39
+ 45-54 |       279         361.93
+ 55-64 |       290         305.76
+   65+ |       428         289.92
+-------+-------------------------
+ Total |      1272        1272.00
+
+                 chi2(3) =  90.98
+                 Pr>chi2 = 0.0000
+
+. stcox i.agecat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9486.0633
+Iteration 2:  Log likelihood = -9485.2354
+Iteration 3:  Log likelihood = -9485.2353
+Refining estimates:
+Iteration 0:  Log likelihood = -9485.2353
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(3)    =  84.36
+Log likelihood = -9485.2353                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      agecat |
+      45-54  |   .8806432    .074846    -1.50   0.135     .7455148    1.040264
+      55-64  |   1.085796   .0914439     0.98   0.328     .9205795    1.280663
+        65+  |   1.693085   .1310996     6.80   0.000     1.454683    1.970559
+------------------------------------------------------------------------------
+
+. 
+. *Stato menopausale
+. strate meno, per(100)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Estimated failure rates
+Number of records = 2982
+
+  +--------------------------------------------------+
+  | meno     D          Y     Rate    Lower    Upper |
+  |--------------------------------------------------|
+  |  pre   468    99.6813   4.6950   4.2883   5.1402 |
+  | post   804   113.0260   7.1134   6.6383   7.6225 |
+  +--------------------------------------------------+
+   Notes: Rate = D/Y = failures/person-time (per 100).
+          Lower and Upper are bounds of 95% confidence intervals.
+
+
+. sts list, by(meno) at(5 10)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Kaplan–Meier survivor function
+By variable: meno
+
+              Beg.             Survivor      Std.
+    Time     total     Fail    function     error     [95% conf. int.]
+----------------------------------------------------------------------
+pre 
+       5       974      277      0.7860    0.0114     0.7627    0.8074
+      10       346      160      0.6228    0.0151     0.5926    0.6515
+post 
+       5      1112      476      0.7099    0.0112     0.6873    0.7313
+      10       342      258      0.4956    0.0142     0.4675    0.5230
+----------------------------------------------------------------------
+Note: Survivor function is calculated over full data and evaluated at
+      indicated times; it is not calculated from aggregates shown at left.
+
+. sts graph, by(meno) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. sts test meno
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+      |  Observed       Expected
+meno  |    events         events
+------+-------------------------
+  pre |       468         599.85
+ post |       804         672.15
+------+-------------------------
+Total |      1272        1272.00
+
+                chi2(1) =  55.06
+                Pr>chi2 = 0.0000
+
+. stcox i.meno
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9499.4852
+Iteration 2:  Log likelihood =  -9499.466
+Refining estimates:
+Iteration 0:  Log likelihood =  -9499.466
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(1)    =  55.90
+Log likelihood = -9499.466                              Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+        meno |
+       post  |   1.535603    .089449     7.36   0.000     1.369924    1.721319
+------------------------------------------------------------------------------
+
+. 
+. *Dimensione del tumore
+. strate size, per(100)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Estimated failure rates
+Number of records = 2982
+
+  +----------------------------------------------------------+
+  |      size     D          Y      Rate     Lower     Upper |
+  |----------------------------------------------------------|
+  |   <=20 mm   414   108.7749    3.8060    3.4565    4.1909 |
+  | >20-50 mm   646    88.2344    7.3214    6.7780    7.9083 |
+  |    >50 mm   212    15.6980   13.5049   11.8040   15.4508 |
+  +----------------------------------------------------------+
+   Notes: Rate = D/Y = failures/person-time (per 100).
+          Lower and Upper are bounds of 95% confidence intervals.
+
+
+. sts list, by(size) at(5 10)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Kaplan–Meier survivor function
+By variable: size
+
+              Beg.             Survivor      Std.
+    Time     total     Fail    function     error     [95% conf. int.]
+----------------------------------------------------------------------
+<=20 mm 
+       5      1109      208      0.8473    0.0098     0.8271    0.8654
+      10       382      158      0.6877    0.0145     0.6584    0.7151
+>20-50 mm 
+       5       840      398      0.6877    0.0130     0.6615    0.7124
+      10       270      205      0.4775    0.0157     0.4464    0.5079
+>50 mm 
+       5       138      147      0.5066    0.0291     0.4483    0.5620
+      10        36       55      0.2527    0.0294     0.1972    0.3117
+----------------------------------------------------------------------
+Note: Survivor function is calculated over full data and evaluated at
+      indicated times; it is not calculated from aggregates shown at left.
+
+. sts graph, by(size) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. graph export "brca_km_size.png", replace
+file /Users/leonardomichi/Desktop/epidemiologia/Sera/brca_km_size.png saved as PNG
+    format
+
+. sts test size
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+          |  Observed       Expected
+size      |    events         events
+----------+-------------------------
+  <=20 mm |       414         655.69
+>20-50 mm |       646         525.68
+   >50 mm |       212          90.63
+----------+-------------------------
+    Total |      1272        1272.00
+
+                    chi2(2) = 280.87
+                    Pr>chi2 = 0.0000
+
+. *Log-rank per il trend (classi ordinate)
+. sts test size, trend
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+          |  Observed       Expected
+size      |    events         events
+----------+-------------------------
+  <=20 mm |       414         655.69
+>20-50 mm |       646         525.68
+   >50 mm |       212          90.63
+----------+-------------------------
+    Total |      1272        1272.00
+
+                    chi2(2) = 280.87
+                    Pr>chi2 = 0.0000
+
+Test for trend in survivor functions
+
+                    chi2(1) = 267.62
+                    Pr>chi2 = 0.0000
+
+. stcox i.size
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood =  -9422.822
+Iteration 2:  Log likelihood = -9403.8749
+Iteration 3:  Log likelihood = -9403.6536
+Iteration 4:  Log likelihood = -9403.6536
+Refining estimates:
+Iteration 0:  Log likelihood = -9403.6536
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(2)    = 247.53
+Log likelihood = -9403.6536                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+        size |
+  >20-50 mm  |   1.952328   .1230123    10.62   0.000     1.725521    2.208947
+     >50 mm  |   3.744037   .3177103    15.56   0.000     3.170364    4.421515
+------------------------------------------------------------------------------
+
+. 
+. *Grado
+. strate grade, per(100)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Estimated failure rates
+Number of records = 2982
+
+  +----------------------------------------------------+
+  | grade      D          Y     Rate    Lower    Upper |
+  |----------------------------------------------------|
+  |     2    262    63.2344   4.1433   3.6708   4.6767 |
+  |     3   1010   149.4730   6.7571   6.3529   7.1869 |
+  +----------------------------------------------------+
+   Notes: Rate = D/Y = failures/person-time (per 100).
+          Lower and Upper are bounds of 95% confidence intervals.
+
+
+. sts list, by(grade) at(5 10)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Kaplan–Meier survivor function
+By variable: grade
+
+              Beg.             Survivor      Std.
+    Time     total     Fail    function     error     [95% conf. int.]
+----------------------------------------------------------------------
+2 
+       5       618      140      0.8206    0.0137     0.7919    0.8458
+      10       233       91      0.6652    0.0189     0.6266    0.7008
+3 
+       5      1468      613      0.7156    0.0097     0.6960    0.7341
+      10       454      327      0.5102    0.0123     0.4858    0.5340
+----------------------------------------------------------------------
+Note: Survivor function is calculated over full data and evaluated at
+      indicated times; it is not calculated from aggregates shown at left.
+
+. sts graph, by(grade) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. sts test grade
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+      |  Observed       Expected
+grade |    events         events
+------+-------------------------
+    2 |       262         382.14
+    3 |      1010         889.86
+------+-------------------------
+Total |      1272        1272.00
+
+                chi2(1) =  54.22
+                Pr>chi2 = 0.0000
+
+. stcox i.grade
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9498.6008
+Iteration 2:  Log likelihood = -9498.2869
+Iteration 3:  Log likelihood = -9498.2869
+Refining estimates:
+Iteration 0:  Log likelihood = -9498.2869
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(1)    =  58.26
+Log likelihood = -9498.2869                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       grade |
+          3  |    1.65858   .1151824     7.29   0.000     1.447517    1.900419
+------------------------------------------------------------------------------
+
+. 
+. *Linfonodi positivi
+. strate nodescat, per(100)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Estimated failure rates
+Number of records = 2982
+
+  +---------------------------------------------------------+
+  | nodescat     D          Y      Rate     Lower     Upper |
+  |---------------------------------------------------------|
+  |        0   395   115.3586    3.4241    3.1025    3.7790 |
+  |      1-3   341    55.3763    6.1579    5.5378    6.8474 |
+  |      4-9   333    29.7384   11.1977   10.0573   12.4673 |
+  |      10+   203    12.2341   16.5929   14.4604   19.0399 |
+  +---------------------------------------------------------+
+   Notes: Rate = D/Y = failures/person-time (per 100).
+          Lower and Upper are bounds of 95% confidence intervals.
+
+
+. sts list, by(nodescat) at(5 10)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Kaplan–Meier survivor function
+By variable: nodescat
+
+              Beg.             Survivor      Std.
+    Time     total     Fail    function     error     [95% conf. int.]
+----------------------------------------------------------------------
+0 
+       5      1175      188      0.8666    0.0091     0.8477    0.8833
+      10       409      163      0.7090    0.0139     0.6807    0.7353
+1-3 
+       5       543      189      0.7490    0.0158     0.7164    0.7784
+      10       183      119      0.5343    0.0208     0.4926    0.5740
+4-9 
+       5       270      220      0.5682    0.0220     0.5239    0.6100
+      10        69       96      0.3194    0.0237     0.2735    0.3662
+10+ 
+       5       101      156      0.4043    0.0305     0.3444    0.4633
+      10        28       40      0.2020    0.0282     0.1500    0.2596
+----------------------------------------------------------------------
+Note: Survivor function is calculated over full data and evaluated at
+      indicated times; it is not calculated from aggregates shown at left.
+
+. sts graph, by(nodescat) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. graph export "brca_km_nodes.png", replace
+file /Users/leonardomichi/Desktop/epidemiologia/Sera/brca_km_nodes.png saved as PNG
+    format
+
+. sts test nodescat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+         |  Observed       Expected
+nodescat |    events         events
+---------+-------------------------
+       0 |       395         696.53
+     1-3 |       341         332.13
+     4-9 |       333         174.17
+     10+ |       203          69.17
+---------+-------------------------
+   Total |      1272        1272.00
+
+                   chi2(3) = 541.06
+                   Pr>chi2 = 0.0000
+
+. sts test nodescat, trend
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+         |  Observed       Expected
+nodescat |    events         events
+---------+-------------------------
+       0 |       395         696.53
+     1-3 |       341         332.13
+     4-9 |       333         174.17
+     10+ |       203          69.17
+---------+-------------------------
+   Total |      1272        1272.00
+
+                   chi2(3) = 541.06
+                   Pr>chi2 = 0.0000
+
+Test for trend in survivor functions
+
+                   chi2(1) = 519.81
+                   Pr>chi2 = 0.0000
+
+. stcox i.nodescat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9361.3611
+Iteration 2:  Log likelihood = -9306.0984
+Iteration 3:  Log likelihood = -9304.8627
+Iteration 4:  Log likelihood = -9304.8615
+Refining estimates:
+Iteration 0:  Log likelihood = -9304.8615
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(3)    = 445.11
+Log likelihood = -9304.8615                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+    nodescat |
+        1-3  |    1.81861   .1344865     8.09   0.000     1.573233    2.102258
+        4-9  |   3.431115    .256396    16.50   0.000     2.963656    3.972307
+        10+  |    5.32011   .4631356    19.20   0.000     4.485597    6.309877
+------------------------------------------------------------------------------
+
+. 
+. *Recettori del progesterone
+. strate prcat, per(100)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Estimated failure rates
+Number of records = 2982
+
+  +---------------------------------------------------+
+  |  prcat     D         Y     Rate    Lower    Upper |
+  |---------------------------------------------------|
+  |    0-3   337   44.6798   7.5426   6.7788   8.3924 |
+  |   4-40   361   51.9231   6.9526   6.2711   7.7081 |
+  | 41-197   317   58.0892   5.4571   4.8883   6.0922 |
+  |   198+   257   58.0153   4.4299   3.9201   5.0060 |
+  +---------------------------------------------------+
+   Notes: Rate = D/Y = failures/person-time (per 100).
+          Lower and Upper are bounds of 95% confidence intervals.
+
+
+. sts list, by(prcat) at(5 10)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Kaplan–Meier survivor function
+By variable: prcat
+
+              Beg.             Survivor      Std.
+    Time     total     Fail    function     error     [95% conf. int.]
+----------------------------------------------------------------------
+0-3 
+       5       411      248      0.6406    0.0183     0.6035    0.6752
+      10       141       68      0.5088    0.0209     0.4671    0.5489
+4-40 
+       5       503      247      0.6809    0.0168     0.6467    0.7125
+      10       157       97      0.5084    0.0203     0.4679    0.5475
+41-197 
+       5       580      139      0.8112    0.0144     0.7809    0.8376
+      10       195      144      0.5590    0.0208     0.5172    0.5987
+198+ 
+       5       594      119      0.8378    0.0136     0.8091    0.8626
+      10       196      109      0.6376    0.0205     0.5960    0.6762
+----------------------------------------------------------------------
+Note: Survivor function is calculated over full data and evaluated at
+      indicated times; it is not calculated from aggregates shown at left.
+
+. sts graph, by(prcat) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. sts test prcat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+       |  Observed       Expected
+prcat  |    events         events
+-------+-------------------------
+   0-3 |       337         264.57
+  4-40 |       361         307.88
+41-197 |       317         350.32
+  198+ |       257         349.23
+-------+-------------------------
+ Total |      1272        1272.00
+
+                 chi2(3) =  56.63
+                 Pr>chi2 = 0.0000
+
+. sts test prcat, trend
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+       |  Observed       Expected
+prcat  |    events         events
+-------+-------------------------
+   0-3 |       337         264.57
+  4-40 |       361         307.88
+41-197 |       317         350.32
+  198+ |       257         349.23
+-------+-------------------------
+ Total |      1272        1272.00
+
+                 chi2(3) =  56.63
+                 Pr>chi2 = 0.0000
+
+Test for trend in survivor functions
+
+                 chi2(1) =  55.21
+                 Pr>chi2 = 0.0000
+
+. stcox i.prcat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9498.9837
+Iteration 2:  Log likelihood =  -9498.853
+Iteration 3:  Log likelihood =  -9498.853
+Refining estimates:
+Iteration 0:  Log likelihood =  -9498.853
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(3)    =  57.13
+Log likelihood = -9498.853                              Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       prcat |
+       4-40  |   .9205146   .0697584    -1.09   0.274     .7934599    1.067914
+     41-197  |   .7098038   .0555767    -4.38   0.000      .608822    .8275348
+       198+  |   .5772643   .0478363    -6.63   0.000     .4907247    .6790652
+------------------------------------------------------------------------------
+
+. 
+. *Recettori degli estrogeni
+. strate ercat, per(100)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Estimated failure rates
+Number of records = 2982
+
+  +---------------------------------------------------+
+  |  ercat     D         Y     Rate    Lower    Upper |
+  |---------------------------------------------------|
+  |   0-10   330   47.6779   6.9215   6.2136   7.7100 |
+  |  11-60   315   55.3181   5.6943   5.0990   6.3592 |
+  | 61-202   286   55.8767   5.1184   4.5583   5.7474 |
+  |   203+   341   53.8347   6.3342   5.6964   7.0435 |
+  +---------------------------------------------------+
+   Notes: Rate = D/Y = failures/person-time (per 100).
+          Lower and Upper are bounds of 95% confidence intervals.
+
+
+. sts list, by(ercat) at(5 10)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Kaplan–Meier survivor function
+By variable: ercat
+
+              Beg.             Survivor      Std.
+    Time     total     Fail    function     error     [95% conf. int.]
+----------------------------------------------------------------------
+0-10 
+       5       438      257      0.6430    0.0179     0.6067    0.6768
+      10       163       61      0.5284    0.0202     0.4880    0.5672
+11-60 
+       5       531      192      0.7426    0.0160     0.7096    0.7725
+      10       189       93      0.5773    0.0201     0.5368    0.6155
+61-202 
+       5       566      142      0.8066    0.0146     0.7761    0.8334
+      10       186      118      0.5857    0.0213     0.5428    0.6260
+203+ 
+       5       554      162      0.7797    0.0153     0.7479    0.8079
+      10       152      146      0.5194    0.0212     0.4770    0.5601
+----------------------------------------------------------------------
+Note: Survivor function is calculated over full data and evaluated at
+      indicated times; it is not calculated from aggregates shown at left.
+
+. sts graph, by(ercat) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. sts test ercat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+       |  Observed       Expected
+ercat  |    events         events
+-------+-------------------------
+  0-10 |       330         283.41
+ 11-60 |       315         331.69
+61-202 |       286         335.31
+  203+ |       341         321.58
+-------+-------------------------
+ Total |      1272        1272.00
+
+                 chi2(3) =  16.96
+                 Pr>chi2 = 0.0007
+
+. stcox i.ercat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9518.9657
+Iteration 2:  Log likelihood = -9518.9479
+Refining estimates:
+Iteration 0:  Log likelihood = -9518.9479
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(3)    =  16.94
+Log likelihood = -9518.9479                             Prob > chi2   = 0.0007
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       ercat |
+      11-60  |   .8152871   .0642519    -2.59   0.010     .6985996     .951465
+     61-202  |   .7320006     .05922    -3.86   0.000     .6246661    .8577781
+       203+  |   .9100753   .0704275    -1.22   0.223     .7819984    1.059129
+------------------------------------------------------------------------------
+
+. 
+. *Terapia ormonale
+. strate hormon, per(100)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Estimated failure rates
+Number of records = 2982
+
+  +-----------------------------------------------------+
+  | hormon      D          Y     Rate    Lower    Upper |
+  |-----------------------------------------------------|
+  |     no   1113   193.8613   5.7412   5.4136   6.0886 |
+  |    yes    159    18.8461   8.4368   7.2222   9.8555 |
+  +-----------------------------------------------------+
+   Notes: Rate = D/Y = failures/person-time (per 100).
+          Lower and Upper are bounds of 95% confidence intervals.
+
+
+. sts list, by(hormon) at(5 10)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Kaplan–Meier survivor function
+By variable: hormon
+
+              Beg.             Survivor      Std.
+    Time     total     Fail    function     error     [95% conf. int.]
+----------------------------------------------------------------------
+no 
+       5      1901      636      0.7562    0.0084     0.7393    0.7723
+      10       661      378      0.5675    0.0108     0.5459    0.5884
+yes 
+       5       186      117      0.6410    0.0267     0.5860    0.6907
+      10        26       40      0.3920    0.0396     0.3144    0.4686
+----------------------------------------------------------------------
+Note: Survivor function is calculated over full data and evaluated at
+      indicated times; it is not calculated from aggregates shown at left.
+
+. sts graph, by(hormon) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. sts test hormon
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+       |  Observed       Expected
+hormon |    events         events
+-------+-------------------------
+    no |      1113        1161.63
+   yes |       159         110.37
+-------+-------------------------
+ Total |      1272        1272.00
+
+                 chi2(1) =  23.69
+                 Pr>chi2 = 0.0000
+
+. stcox i.hormon
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9517.2471
+Iteration 2:  Log likelihood = -9516.8589
+Iteration 3:  Log likelihood = -9516.8586
+Refining estimates:
+Iteration 0:  Log likelihood = -9516.8586
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(1)    =  21.12
+Log likelihood = -9516.8586                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      hormon |
+        yes  |   1.510493    .128919     4.83   0.000     1.277819    1.785533
+------------------------------------------------------------------------------
+
+. 
+. *Chemioterapia
+. strate chemo, per(100)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Estimated failure rates
+Number of records = 2982
+
+  +----------------------------------------------------+
+  | chemo      D          Y     Rate    Lower    Upper |
+  |----------------------------------------------------|
+  |    no   1014   171.3151   5.9189   5.5656   6.2947 |
+  |   yes    258    41.3923   6.2331   5.5171   7.0420 |
+  +----------------------------------------------------+
+   Notes: Rate = D/Y = failures/person-time (per 100).
+          Lower and Upper are bounds of 95% confidence intervals.
+
+
+. sts list, by(chemo) at(5 10)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Kaplan–Meier survivor function
+By variable: chemo
+
+              Beg.             Survivor      Std.
+    Time     total     Fail    function     error     [95% conf. int.]
+----------------------------------------------------------------------
+no 
+       5      1686      597      0.7474    0.0089     0.7294    0.7645
+      10       546      332      0.5573    0.0116     0.5342    0.5798
+yes 
+       5       400      156      0.7275    0.0186     0.6890    0.7621
+      10       142       86      0.5305    0.0233     0.4837    0.5749
+----------------------------------------------------------------------
+Note: Survivor function is calculated over full data and evaluated at
+      indicated times; it is not calculated from aggregates shown at left.
+
+. sts graph, by(chemo) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. sts test chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+      |  Observed       Expected
+chemo |    events         events
+------+-------------------------
+   no |      1014        1023.93
+  yes |       258         248.07
+------+-------------------------
+Total |      1272        1272.00
+
+                chi2(1) =   0.49
+                Pr>chi2 = 0.4818
+
+. stcox i.chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9527.1727
+Iteration 2:  Log likelihood = -9527.1727
+Refining estimates:
+Iteration 0:  Log likelihood = -9527.1727
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(1)    =   0.49
+Log likelihood = -9527.1727                             Prob > chi2   = 0.4840
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       chemo |
+        yes  |   1.050297    .073286     0.70   0.482     .9160481     1.20422
+------------------------------------------------------------------------------
+
+. 
+. *Anno di diagnosi
+. strate yearcat, per(100)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Estimated failure rates
+Number of records = 2982
+
+  +----------------------------------------------------+
+  | yearcat     D         Y     Rate    Lower    Upper |
+  |----------------------------------------------------|
+  | 1978-85   377   48.1727   7.8260   7.0746   8.6572 |
+  | 1986-87   273   47.3947   5.7601   5.1158   6.4856 |
+  | 1988-89   306   54.8660   5.5772   4.9861   6.2385 |
+  | 1990-93   316   62.2740   5.0744   4.5446   5.6658 |
+  +----------------------------------------------------+
+   Notes: Rate = D/Y = failures/person-time (per 100).
+          Lower and Upper are bounds of 95% confidence intervals.
+
+
+. sts list, by(yearcat) at(5 10)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Kaplan–Meier survivor function
+By variable: yearcat
+
+              Beg.             Survivor      Std.
+    Time     total     Fail    function     error     [95% conf. int.]
+----------------------------------------------------------------------
+1978-85 
+       5       397      184      0.6841    0.0193     0.6446    0.7201
+      10       252      123      0.4675    0.0209     0.4261    0.5078
+1986-87 
+       5       433      149      0.7443    0.0181     0.7068    0.7777
+      10       234      106      0.5483    0.0212     0.5057    0.5888
+1988-89 
+       5       565      181      0.7587    0.0156     0.7264    0.7877
+      10       189      112      0.5846    0.0193     0.5458    0.6213
+1990-93 
+       5       693      239      0.7654    0.0133     0.7380    0.7903
+      10        15       77      0.5996    0.0272     0.5441    0.6507
+----------------------------------------------------------------------
+Note: Survivor function is calculated over full data and evaluated at
+      indicated times; it is not calculated from aggregates shown at left.
+
+. sts graph, by(yearcat) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. sts test yearcat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+        |  Observed       Expected
+yearcat |    events         events
+--------+-------------------------
+1978-85 |       377         296.06
+1986-87 |       273         285.19
+1988-89 |       306         326.02
+1990-93 |       316         364.74
+--------+-------------------------
+  Total |      1272        1272.00
+
+                  chi2(3) =  33.62
+                  Pr>chi2 = 0.0000
+
+. stcox i.yearcat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9511.6335
+Iteration 2:  Log likelihood = -9511.4944
+Iteration 3:  Log likelihood = -9511.4944
+Refining estimates:
+Iteration 0:  Log likelihood = -9511.4944
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(3)    =  31.85
+Log likelihood = -9511.4944                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+     yearcat |
+    1986-87  |   .7377212   .0593149    -3.78   0.000     .6301635    .8636372
+    1988-89  |   .7153042   .0563886    -4.25   0.000     .6128993    .8348191
+    1990-93  |   .6541412   .0520046    -5.34   0.000     .5597583    .7644384
+------------------------------------------------------------------------------
+
+. 
+. *********************************************************
+. *4. Fattori prognostici. Analisi multivariabile
+. *********************************************************
+. *Possibili confondenti dell'effetto dei trattamenti
+. *(i trattamenti sono dati alle donne a prognosi peggiore)
+. *Confondente: associato all'esposizione (tab, chi) e all'esito (sts test),
+. *non intermedio fra trattamento ed esito (misurato alla diagnosi)
+. *Terapia ormonale
+. tab nodescat hormon, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |        hormon
+  nodescat |        no        yes |     Total
+-----------+----------------------+----------
+         0 |     1,436          0 |     1,436 
+           |    100.00       0.00 |    100.00 
+-----------+----------------------+----------
+       1-3 |       625        139 |       764 
+           |     81.81      18.19 |    100.00 
+-----------+----------------------+----------
+       4-9 |       388        127 |       515 
+           |     75.34      24.66 |    100.00 
+-----------+----------------------+----------
+       10+ |       194         73 |       267 
+           |     72.66      27.34 |    100.00 
+-----------+----------------------+----------
+     Total |     2,643        339 |     2,982 
+           |     88.63      11.37 |    100.00 
+
+          Pearson chi2(3) = 377.4202   Pr = 0.000
+
+. tab agecat hormon, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |        hormon
+    agecat |        no        yes |     Total
+-----------+----------------------+----------
+       <45 |       699         13 |       712 
+           |     98.17       1.83 |    100.00 
+-----------+----------------------+----------
+     45-54 |       736         48 |       784 
+           |     93.88       6.12 |    100.00 
+-----------+----------------------+----------
+     55-64 |       571        142 |       713 
+           |     80.08      19.92 |    100.00 
+-----------+----------------------+----------
+       65+ |       637        136 |       773 
+           |     82.41      17.59 |    100.00 
+-----------+----------------------+----------
+     Total |     2,643        339 |     2,982 
+           |     88.63      11.37 |    100.00 
+
+          Pearson chi2(3) = 167.1916   Pr = 0.000
+
+. tab meno hormon, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |        hormon
+      meno |        no        yes |     Total
+-----------+----------------------+----------
+       pre |     1,271         41 |     1,312 
+           |     96.88       3.12 |    100.00 
+-----------+----------------------+----------
+      post |     1,372        298 |     1,670 
+           |     82.16      17.84 |    100.00 
+-----------+----------------------+----------
+     Total |     2,643        339 |     2,982 
+           |     88.63      11.37 |    100.00 
+
+          Pearson chi2(1) = 157.9924   Pr = 0.000
+
+. tab size hormon, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |        hormon
+      size |        no        yes |     Total
+-----------+----------------------+----------
+   <=20 mm |     1,283        104 |     1,387 
+           |     92.50       7.50 |    100.00 
+-----------+----------------------+----------
+ >20-50 mm |     1,119        172 |     1,291 
+           |     86.68      13.32 |    100.00 
+-----------+----------------------+----------
+    >50 mm |       241         63 |       304 
+           |     79.28      20.72 |    100.00 
+-----------+----------------------+----------
+     Total |     2,643        339 |     2,982 
+           |     88.63      11.37 |    100.00 
+
+          Pearson chi2(2) =  51.9201   Pr = 0.000
+
+. tab grade hormon, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |        hormon
+     grade |        no        yes |     Total
+-----------+----------------------+----------
+         2 |       735         59 |       794 
+           |     92.57       7.43 |    100.00 
+-----------+----------------------+----------
+         3 |     1,908        280 |     2,188 
+           |     87.20      12.80 |    100.00 
+-----------+----------------------+----------
+     Total |     2,643        339 |     2,982 
+           |     88.63      11.37 |    100.00 
+
+          Pearson chi2(1) =  16.6508   Pr = 0.000
+
+. tab prcat hormon, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |        hormon
+     prcat |        no        yes |     Total
+-----------+----------------------+----------
+       0-3 |       603         99 |       702 
+           |     85.90      14.10 |    100.00 
+-----------+----------------------+----------
+      4-40 |       677        107 |       784 
+           |     86.35      13.65 |    100.00 
+-----------+----------------------+----------
+    41-197 |       670         78 |       748 
+           |     89.57      10.43 |    100.00 
+-----------+----------------------+----------
+      198+ |       693         55 |       748 
+           |     92.65       7.35 |    100.00 
+-----------+----------------------+----------
+     Total |     2,643        339 |     2,982 
+           |     88.63      11.37 |    100.00 
+
+          Pearson chi2(3) =  21.8784   Pr = 0.000
+
+. tab ercat hormon, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |        hormon
+     ercat |        no        yes |     Total
+-----------+----------------------+----------
+      0-10 |       652         77 |       729 
+           |     89.44      10.56 |    100.00 
+-----------+----------------------+----------
+     11-60 |       684         75 |       759 
+           |     90.12       9.88 |    100.00 
+-----------+----------------------+----------
+    61-202 |       656         92 |       748 
+           |     87.70      12.30 |    100.00 
+-----------+----------------------+----------
+      203+ |       651         95 |       746 
+           |     87.27      12.73 |    100.00 
+-----------+----------------------+----------
+     Total |     2,643        339 |     2,982 
+           |     88.63      11.37 |    100.00 
+
+          Pearson chi2(3) =   4.1610   Pr = 0.245
+
+. tab yearcat hormon, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |        hormon
+   yearcat |        no        yes |     Total
+-----------+----------------------+----------
+   1978-85 |       563         20 |       583 
+           |     96.57       3.43 |    100.00 
+-----------+----------------------+----------
+   1986-87 |       557         27 |       584 
+           |     95.38       4.62 |    100.00 
+-----------+----------------------+----------
+   1988-89 |       696         55 |       751 
+           |     92.68       7.32 |    100.00 
+-----------+----------------------+----------
+   1990-93 |       827        237 |     1,064 
+           |     77.73      22.27 |    100.00 
+-----------+----------------------+----------
+     Total |     2,643        339 |     2,982 
+           |     88.63      11.37 |    100.00 
+
+          Pearson chi2(3) = 200.6237   Pr = 0.000
+
+. 
+. *Chemioterapia
+. tab nodescat chemo, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |         chemo
+  nodescat |        no        yes |     Total
+-----------+----------------------+----------
+         0 |     1,436          0 |     1,436 
+           |    100.00       0.00 |    100.00 
+-----------+----------------------+----------
+       1-3 |       390        374 |       764 
+           |     51.05      48.95 |    100.00 
+-----------+----------------------+----------
+       4-9 |       381        134 |       515 
+           |     73.98      26.02 |    100.00 
+-----------+----------------------+----------
+       10+ |       195         72 |       267 
+           |     73.03      26.97 |    100.00 
+-----------+----------------------+----------
+     Total |     2,402        580 |     2,982 
+           |     80.55      19.45 |    100.00 
+
+          Pearson chi2(3) = 795.0173   Pr = 0.000
+
+. tab agecat chemo, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |         chemo
+    agecat |        no        yes |     Total
+-----------+----------------------+----------
+       <45 |       435        277 |       712 
+           |     61.10      38.90 |    100.00 
+-----------+----------------------+----------
+     45-54 |       525        259 |       784 
+           |     66.96      33.04 |    100.00 
+-----------+----------------------+----------
+     55-64 |       671         42 |       713 
+           |     94.11       5.89 |    100.00 
+-----------+----------------------+----------
+       65+ |       771          2 |       773 
+           |     99.74       0.26 |    100.00 
+-----------+----------------------+----------
+     Total |     2,402        580 |     2,982 
+           |     80.55      19.45 |    100.00 
+
+          Pearson chi2(3) = 529.7569   Pr = 0.000
+
+. tab meno chemo, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |         chemo
+      meno |        no        yes |     Total
+-----------+----------------------+----------
+       pre |       821        491 |     1,312 
+           |     62.58      37.42 |    100.00 
+-----------+----------------------+----------
+      post |     1,581         89 |     1,670 
+           |     94.67       5.33 |    100.00 
+-----------+----------------------+----------
+     Total |     2,402        580 |     2,982 
+           |     80.55      19.45 |    100.00 
+
+          Pearson chi2(1) = 483.0772   Pr = 0.000
+
+. tab size chemo, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |         chemo
+      size |        no        yes |     Total
+-----------+----------------------+----------
+   <=20 mm |     1,148        239 |     1,387 
+           |     82.77      17.23 |    100.00 
+-----------+----------------------+----------
+ >20-50 mm |     1,028        263 |     1,291 
+           |     79.63      20.37 |    100.00 
+-----------+----------------------+----------
+    >50 mm |       226         78 |       304 
+           |     74.34      25.66 |    100.00 
+-----------+----------------------+----------
+     Total |     2,402        580 |     2,982 
+           |     80.55      19.45 |    100.00 
+
+          Pearson chi2(2) =  12.5355   Pr = 0.002
+
+. tab grade chemo, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |         chemo
+     grade |        no        yes |     Total
+-----------+----------------------+----------
+         2 |       640        154 |       794 
+           |     80.60      19.40 |    100.00 
+-----------+----------------------+----------
+         3 |     1,762        426 |     2,188 
+           |     80.53      19.47 |    100.00 
+-----------+----------------------+----------
+     Total |     2,402        580 |     2,982 
+           |     80.55      19.45 |    100.00 
+
+          Pearson chi2(1) =   0.0021   Pr = 0.964
+
+. tab prcat chemo, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |         chemo
+     prcat |        no        yes |     Total
+-----------+----------------------+----------
+       0-3 |       596        106 |       702 
+           |     84.90      15.10 |    100.00 
+-----------+----------------------+----------
+      4-40 |       628        156 |       784 
+           |     80.10      19.90 |    100.00 
+-----------+----------------------+----------
+    41-197 |       604        144 |       748 
+           |     80.75      19.25 |    100.00 
+-----------+----------------------+----------
+      198+ |       574        174 |       748 
+           |     76.74      23.26 |    100.00 
+-----------+----------------------+----------
+     Total |     2,402        580 |     2,982 
+           |     80.55      19.45 |    100.00 
+
+          Pearson chi2(3) =  15.5370   Pr = 0.001
+
+. tab ercat chemo, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |         chemo
+     ercat |        no        yes |     Total
+-----------+----------------------+----------
+      0-10 |       583        146 |       729 
+           |     79.97      20.03 |    100.00 
+-----------+----------------------+----------
+     11-60 |       558        201 |       759 
+           |     73.52      26.48 |    100.00 
+-----------+----------------------+----------
+    61-202 |       578        170 |       748 
+           |     77.27      22.73 |    100.00 
+-----------+----------------------+----------
+      203+ |       683         63 |       746 
+           |     91.55       8.45 |    100.00 
+-----------+----------------------+----------
+     Total |     2,402        580 |     2,982 
+           |     80.55      19.45 |    100.00 
+
+          Pearson chi2(3) =  86.9078   Pr = 0.000
+
+. tab yearcat chemo, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |         chemo
+   yearcat |        no        yes |     Total
+-----------+----------------------+----------
+   1978-85 |       457        126 |       583 
+           |     78.39      21.61 |    100.00 
+-----------+----------------------+----------
+   1986-87 |       470        114 |       584 
+           |     80.48      19.52 |    100.00 
+-----------+----------------------+----------
+   1988-89 |       622        129 |       751 
+           |     82.82      17.18 |    100.00 
+-----------+----------------------+----------
+   1990-93 |       853        211 |     1,064 
+           |     80.17      19.83 |    100.00 
+-----------+----------------------+----------
+     Total |     2,402        580 |     2,982 
+           |     80.55      19.45 |    100.00 
+
+          Pearson chi2(3) =   4.3167   Pr = 0.229
+
+. 
+. *Confondente: fattore di rischio per l'esito anche fra le non esposte
+. sts test nodescat if hormon==1
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+         |  Observed       Expected
+nodescat |    events         events
+---------+-------------------------
+       0 |       395         667.38
+     1-3 |       300         266.95
+     4-9 |       268         127.92
+     10+ |       150          50.75
+---------+-------------------------
+   Total |      1113        1113.00
+
+                   chi2(3) = 466.26
+                   Pr>chi2 = 0.0000
+
+. sts test agecat if hormon==1
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+       |  Observed       Expected
+agecat |    events         events
+-------+-------------------------
+   <45 |       271         294.76
+ 45-54 |       255         331.34
+ 55-64 |       229         246.93
+   65+ |       358         239.97
+-------+-------------------------
+ Total |      1113        1113.00
+
+                 chi2(3) =  79.14
+                 Pr>chi2 = 0.0000
+
+. sts test nodescat if chemo==1
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+         |  Observed       Expected
+nodescat |    events         events
+---------+-------------------------
+       0 |       395         690.35
+     1-3 |       209         156.58
+     4-9 |       255         118.84
+     10+ |       155          48.23
+---------+-------------------------
+   Total |      1014        1014.00
+
+                   chi2(3) = 545.33
+                   Pr>chi2 = 0.0000
+
+. sts test agecat if chemo==1
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Log-rank test
+
+       |  Observed       Expected
+agecat |    events         events
+-------+-------------------------
+   <45 |       150         197.46
+ 45-54 |       167         245.83
+ 55-64 |       270         284.99
+   65+ |       427         285.72
+-------+-------------------------
+ Total |      1014        1014.00
+
+                 chi2(3) = 108.07
+                 Pr>chi2 = 0.0000
+
+. 
+. *Eta' e menopausa
+. tab agecat meno, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |         meno
+    agecat |       pre       post |     Total
+-----------+----------------------+----------
+       <45 |       704          8 |       712 
+           |     98.88       1.12 |    100.00 
+-----------+----------------------+----------
+     45-54 |       587        197 |       784 
+           |     74.87      25.13 |    100.00 
+-----------+----------------------+----------
+     55-64 |        21        692 |       713 
+           |      2.95      97.05 |    100.00 
+-----------+----------------------+----------
+       65+ |         0        773 |       773 
+           |      0.00     100.00 |    100.00 
+-----------+----------------------+----------
+     Total |     1,312      1,670 |     2,982 
+           |     44.00      56.00 |    100.00 
+
+          Pearson chi2(3) =  2.3e+03   Pr = 0.000
+
+. 
+. *Dimensione e linfonodi
+. tab size nodescat, chi row
+
++----------------+
+| Key            |
+|----------------|
+|   frequency    |
+| row percentage |
++----------------+
+
+           |                  nodescat
+      size |         0        1-3        4-9        10+ |     Total
+-----------+--------------------------------------------+----------
+   <=20 mm |       886        331        131         39 |     1,387 
+           |     63.88      23.86       9.44       2.81 |    100.00 
+-----------+--------------------------------------------+----------
+ >20-50 mm |       508        362        284        137 |     1,291 
+           |     39.35      28.04      22.00      10.61 |    100.00 
+-----------+--------------------------------------------+----------
+    >50 mm |        42         71        100         91 |       304 
+           |     13.82      23.36      32.89      29.93 |    100.00 
+-----------+--------------------------------------------+----------
+     Total |     1,436        764        515        267 |     2,982 
+           |     48.16      25.62      17.27       8.95 |    100.00 
+
+          Pearson chi2(6) = 492.3837   Pr = 0.000
+
+. 
+. *Kaplan-Meier entro classi di linfonodi (nessuna donna con 0 linfonodi e' trattata)
+. *Terapia ormonale
+. sts list if nodescat>0, by(nodescat hormon) at(5 10)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Kaplan–Meier survivor function
+By variables: nodescat hormon
+
+              Beg.             Survivor      Std.
+    Time     total     Fail    function     error     [95% conf. int.]
+----------------------------------------------------------------------
+1-3 no 
+       5       447      163      0.7372    0.0177     0.7007    0.7701
+      10       169      105      0.5247    0.0221     0.4804    0.5669
+1-3 yes 
+       5        97       26      0.8013    0.0350     0.7217    0.8603
+      10        15       14      0.5745    0.0657     0.4357    0.6909
+4-9 no 
+       5       203      173      0.5514    0.0254     0.5003    0.5996
+      10        61       78      0.3080    0.0258     0.2583    0.3589
+4-9 yes 
+       5        68       47      0.6198    0.0439     0.5275    0.6991
+      10         9       18      0.3432    0.0627     0.2243    0.4654
+10+ no 
+       5        79      112      0.4161    0.0356     0.3458    0.4848
+      10        25       32      0.2150    0.0323     0.1555    0.2810
+10+ yes 
+       5        23       44      0.3701    0.0585     0.2572    0.4830
+      10         4        8      0.1437    0.0608     0.0510    0.2822
+----------------------------------------------------------------------
+Note: Survivor function is calculated over full data and evaluated at
+      indicated times; it is not calculated from aggregates shown at left.
+
+. sts graph if nodescat==1, by(hormon) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. sts graph if nodescat==2, by(hormon) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. sts graph if nodescat==3, by(hormon) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. sts test hormon, strata(nodescat)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Stratified log-rank test
+Strata: nodescat
+
+       |  Observed       Expected
+hormon |    events         events*
+-------+-------------------------
+    no |      1113        1091.21
+   yes |       159         180.79
+-------+-------------------------
+ Total |      1272        1272.00
+
+* aggregated over stratum-specific results
+
+                 chi2(1) =   3.39
+                 Pr>chi2 = 0.0656
+
+. sts test hormon, strata(nodescat agecat)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Stratified log-rank test
+Strata: nodescat agecat
+
+       |  Observed       Expected
+hormon |    events         events*
+-------+-------------------------
+    no |      1113        1083.33
+   yes |       159         188.67
+-------+-------------------------
+ Total |      1272        1272.00
+
+* aggregated over stratum-specific results
+
+                 chi2(1) =   6.86
+                 Pr>chi2 = 0.0088
+
+. 
+. *Chemioterapia
+. sts list if nodescat>0, by(nodescat chemo) at(5 10)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Kaplan–Meier survivor function
+By variables: nodescat chemo
+
+              Beg.             Survivor      Std.
+    Time     total     Fail    function     error     [95% conf. int.]
+----------------------------------------------------------------------
+1-3 no 
+       5       254      116      0.6973    0.0235     0.6485    0.7407
+      10        83       68      0.4520    0.0294     0.3937    0.5085
+1-3 yes 
+       5       290       73      0.8026    0.0207     0.7582    0.8397
+      10       101       51      0.6215    0.0284     0.5633    0.6743
+4-9 no 
+       5       189      176      0.5331    0.0258     0.4813    0.5821
+      10        38       69      0.2875    0.0274     0.2350    0.3419
+4-9 yes 
+       5        82       44      0.6679    0.0410     0.5805    0.7411
+      10        32       27      0.4077    0.0476     0.3142    0.4989
+10+ no 
+       5        72      117      0.3906    0.0354     0.3213    0.4592
+      10        18       32      0.1771    0.0314     0.1205    0.2427
+10+ yes 
+       5        30       39      0.4415    0.0596     0.3230    0.5535
+      10        11        8      0.2760    0.0606     0.1656    0.3980
+----------------------------------------------------------------------
+Note: Survivor function is calculated over full data and evaluated at
+      indicated times; it is not calculated from aggregates shown at left.
+
+. sts graph if nodescat==1, by(chemo) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. sts graph if nodescat==2, by(chemo) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. sts graph if nodescat==3, by(chemo) ci
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. sts test chemo, strata(nodescat)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Stratified log-rank test
+Strata: nodescat
+
+      |  Observed       Expected
+chemo |    events         events*
+------+-------------------------
+   no |      1014         932.85
+  yes |       258         339.15
+------+-------------------------
+Total |      1272        1272.00
+
+* aggregated over stratum-specific results
+
+                chi2(1) =  33.82
+                Pr>chi2 = 0.0000
+
+. sts test chemo, strata(nodescat agecat)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Equality of survivor functions
+Stratified log-rank test
+Strata: nodescat agecat
+
+      |  Observed       Expected
+chemo |    events         events*
+------+-------------------------
+   no |      1014         987.88
+  yes |       258         284.12
+------+-------------------------
+Total |      1272        1272.00
+
+* aggregated over stratum-specific results
+
+                chi2(1) =   8.13
+                Pr>chi2 = 0.0044
+
+. 
+. *Rate Ratios di Mantel-Haenszel (RR-MH): grezzo e aggiustato per stratificazione
+. *Terapia ormonale
+. stmh hormon, compare(2,1)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Mantel–Haenszel estimate of the rate ratio
+  comparing hormon==2 vs. hormon==1
+
+------------------------------------------------------------------------
+    Rate ratio         chi2         P>chi2          [95% conf. interval]
+------------------------------------------------------------------------
+         1.470        20.87         0.0000              1.245      1.735
+------------------------------------------------------------------------
+
+. stmh hormon nodescat, compare(2,1)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Mantel–Haenszel estimate of the rate ratio
+  comparing hormon==2 vs. hormon==1
+  controlling for nodescat
+
+------------------------------------------------------------------------
+    Rate ratio         chi2         P>chi2          [95% conf. interval]
+------------------------------------------------------------------------
+         0.847         3.54         0.0601              0.713      1.007
+------------------------------------------------------------------------
+
+. stmh hormon nodescat agecat, compare(2,1)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Mantel–Haenszel estimate of the rate ratio
+  comparing hormon==2 vs. hormon==1
+  controlling for nodescat and agecat
+
+------------------------------------------------------------------------
+    Rate ratio         chi2         P>chi2          [95% conf. interval]
+------------------------------------------------------------------------
+         0.760         9.22         0.0024              0.636      0.908
+------------------------------------------------------------------------
+
+. *Chemioterapia
+. stmh chemo, compare(2,1)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Mantel–Haenszel estimate of the rate ratio
+  comparing chemo==2 vs. chemo==1
+
+------------------------------------------------------------------------
+    Rate ratio         chi2         P>chi2          [95% conf. interval]
+------------------------------------------------------------------------
+         1.053         0.55         0.4583              0.919      1.207
+------------------------------------------------------------------------
+
+. stmh chemo nodescat, compare(2,1)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Mantel–Haenszel estimate of the rate ratio
+  comparing chemo==2 vs. chemo==1
+  controlling for nodescat
+
+------------------------------------------------------------------------
+    Rate ratio         chi2         P>chi2          [95% conf. interval]
+------------------------------------------------------------------------
+         0.657        31.84         0.0000              0.567      0.761
+------------------------------------------------------------------------
+
+. stmh chemo nodescat agecat, compare(2,1)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Mantel–Haenszel estimate of the rate ratio
+  comparing chemo==2 vs. chemo==1
+  controlling for nodescat and agecat
+
+------------------------------------------------------------------------
+    Rate ratio         chi2         P>chi2          [95% conf. interval]
+------------------------------------------------------------------------
+         0.738         8.01         0.0047              0.597      0.911
+------------------------------------------------------------------------
+
+. 
+. *HR dei trattamenti entro classi di linfonodi
+. stcox i.hormon if nodescat==1
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -2067.1195
+Iteration 1:  Log likelihood = -2065.1349
+Iteration 2:  Log likelihood =  -2065.115
+Iteration 3:  Log likelihood =  -2065.115
+Refining estimates:
+Iteration 0:  Log likelihood =  -2065.115
+
+Cox regression with Breslow method for ties
+
+No. of subjects =        764                            Number of obs =    764
+No. of failures =        341
+Time at risk    = 5,537.6319
+                                                        LR chi2(1)    =   4.01
+Log likelihood = -2065.115                              Prob > chi2   = 0.0453
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      hormon |
+        yes  |   .7244321   .1213382    -1.92   0.054     .5217067    1.005933
+------------------------------------------------------------------------------
+
+. stcox i.hormon if nodescat==2
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -1870.4557
+Iteration 1:  Log likelihood = -1868.9438
+Iteration 2:  Log likelihood = -1868.9383
+Iteration 3:  Log likelihood = -1868.9383
+Refining estimates:
+Iteration 0:  Log likelihood = -1868.9383
+
+Cox regression with Breslow method for ties
+
+No. of subjects =        515                            Number of obs =    515
+No. of failures =        333
+Time at risk    = 2,973.8373
+                                                        LR chi2(1)    =   3.03
+Log likelihood = -1868.9383                             Prob > chi2   = 0.0815
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      hormon |
+        yes  |   .7891381   .1097536    -1.70   0.089     .6008521    1.036426
+------------------------------------------------------------------------------
+
+. stcox i.hormon if nodescat==3
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood =  -991.8084
+Iteration 1:  Log likelihood = -991.56785
+Iteration 2:  Log likelihood = -991.56766
+Refining estimates:
+Iteration 0:  Log likelihood = -991.56766
+
+Cox regression with Breslow method for ties
+
+No. of subjects =        267                            Number of obs =    267
+No. of failures =        203
+Time at risk    = 1,223.4142
+                                                        LR chi2(1)    =   0.48
+Log likelihood = -991.56766                             Prob > chi2   = 0.4878
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      hormon |
+        yes  |   1.119348   .1802873     0.70   0.484     .8163317    1.534841
+------------------------------------------------------------------------------
+
+. stcox i.chemo if nodescat==1
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -2067.1195
+Iteration 1:  Log likelihood =  -2054.066
+Iteration 2:  Log likelihood = -2054.0642
+Refining estimates:
+Iteration 0:  Log likelihood = -2054.0642
+
+Cox regression with Breslow method for ties
+
+No. of subjects =        764                            Number of obs =    764
+No. of failures =        341
+Time at risk    = 5,537.6319
+                                                        LR chi2(1)    =  26.11
+Log likelihood = -2054.0642                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       chemo |
+        yes  |   .5707509   .0635685    -5.04   0.000     .4588199    .7099878
+------------------------------------------------------------------------------
+
+. stcox i.chemo if nodescat==2
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -1870.4557
+Iteration 1:  Log likelihood = -1866.2298
+Iteration 2:  Log likelihood = -1866.2069
+Iteration 3:  Log likelihood = -1866.2068
+Refining estimates:
+Iteration 0:  Log likelihood = -1866.2068
+
+Cox regression with Breslow method for ties
+
+No. of subjects =        515                            Number of obs =    515
+No. of failures =        333
+Time at risk    = 2,973.8373
+                                                        LR chi2(1)    =   8.50
+Log likelihood = -1866.2068                             Prob > chi2   = 0.0036
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       chemo |
+        yes  |   .6904779   .0904381    -2.83   0.005     .5341463     .892564
+------------------------------------------------------------------------------
+
+. stcox i.chemo if nodescat==3
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood =  -991.8084
+Iteration 1:  Log likelihood = -990.39223
+Iteration 2:  Log likelihood = -990.38737
+Iteration 3:  Log likelihood = -990.38737
+Refining estimates:
+Iteration 0:  Log likelihood = -990.38737
+
+Cox regression with Breslow method for ties
+
+No. of subjects =        267                            Number of obs =    267
+No. of failures =        203
+Time at risk    = 1,223.4142
+                                                        LR chi2(1)    =   2.84
+Log likelihood = -990.38737                             Prob > chi2   = 0.0918
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       chemo |
+        yes  |   .7602979   .1264592    -1.65   0.099     .5487881    1.053326
+------------------------------------------------------------------------------
+
+. 
+. * Cox model
+. *Terapia ormonale: grezzo e aggiustato
+. stcox i.hormon
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9517.2471
+Iteration 2:  Log likelihood = -9516.8589
+Iteration 3:  Log likelihood = -9516.8586
+Refining estimates:
+Iteration 0:  Log likelihood = -9516.8586
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(1)    =  21.12
+Log likelihood = -9516.8586                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      hormon |
+        yes  |   1.510493    .128919     4.83   0.000     1.277819    1.785533
+------------------------------------------------------------------------------
+
+. stcox i.hormon i.agecat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9480.2039
+Iteration 2:  Log likelihood = -9478.9746
+Iteration 3:  Log likelihood = -9478.9741
+Refining estimates:
+Iteration 0:  Log likelihood = -9478.9741
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(4)    =  96.89
+Log likelihood = -9478.9741                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      hormon |
+        yes  |   1.377478   .1203062     3.67   0.000      1.16076    1.634658
+             |
+      agecat |
+      45-54  |   .8727083   .0742097    -1.60   0.109     .7387342    1.030979
+      55-64  |   1.034556   .0884903     0.40   0.691     .8748768     1.22338
+        65+  |   1.627344   .1276257     6.21   0.000     1.395479    1.897734
+------------------------------------------------------------------------------
+
+. stcox i.hormon i.nodescat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9361.0379
+Iteration 2:  Log likelihood = -9304.8262
+Iteration 3:  Log likelihood = -9303.5678
+Iteration 4:  Log likelihood = -9303.5666
+Refining estimates:
+Iteration 0:  Log likelihood = -9303.5666
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(4)    = 447.70
+Log likelihood = -9303.5666                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      hormon |
+        yes  |   .8692432   .0767767    -1.59   0.113     .7310686    1.033533
+             |
+    nodescat |
+        1-3  |    1.85704   .1392489     8.25   0.000     1.603225    2.151037
+        4-9  |   3.534563    .271405    16.44   0.000     3.040713    4.108621
+        10+  |   5.478206   .4862791    19.16   0.000     4.603419    6.519229
+------------------------------------------------------------------------------
+
+. stcox i.hormon i.agecat i.nodescat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9331.5952
+Iteration 2:  Log likelihood = -9273.8594
+Iteration 3:  Log likelihood = -9272.5652
+Iteration 4:  Log likelihood = -9272.5639
+Refining estimates:
+Iteration 0:  Log likelihood = -9272.5639
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(7)    = 509.71
+Log likelihood = -9272.5639                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      hormon |
+        yes  |   .7958243   .0720309    -2.52   0.012       .66646    .9502991
+             |
+      agecat |
+      45-54  |   .8856229   .0753252    -1.43   0.153     .7496375    1.046276
+      55-64  |   1.042698   .0894141     0.49   0.626     .8813848    1.233534
+        65+  |   1.560411   .1229994     5.64   0.000     1.337035    1.821105
+             |
+    nodescat |
+        1-3  |   1.905155   .1429691     8.59   0.000     1.644573    2.207025
+        4-9  |   3.472525   .2669545    16.19   0.000     2.986814    4.037221
+        10+  |   5.316188   .4722378    18.81   0.000     4.466712    6.327216
+------------------------------------------------------------------------------
+
+. 
+. *Chemioterapia: grezzo e aggiustato
+. stcox i.chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9527.1727
+Iteration 2:  Log likelihood = -9527.1727
+Refining estimates:
+Iteration 0:  Log likelihood = -9527.1727
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(1)    =   0.49
+Log likelihood = -9527.1727                             Prob > chi2   = 0.4840
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       chemo |
+        yes  |   1.050297    .073286     0.70   0.482     .9160481     1.20422
+------------------------------------------------------------------------------
+
+. stcox i.chemo i.agecat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9477.1651
+Iteration 2:  Log likelihood = -9476.3443
+Iteration 3:  Log likelihood = -9476.3442
+Refining estimates:
+Iteration 0:  Log likelihood = -9476.3442
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(4)    = 102.15
+Log likelihood = -9476.3442                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       chemo |
+        yes  |   1.407064   .1120991     4.29   0.000     1.203649    1.644857
+             |
+      agecat |
+      45-54  |   .8966743   .0763092    -1.28   0.200     .7589189    1.059435
+      55-64  |   1.218388   .1086377     2.22   0.027      1.02303    1.451053
+        65+  |    1.94335   .1654767     7.80   0.000     1.644641    2.296313
+------------------------------------------------------------------------------
+
+. stcox i.chemo i.nodescat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9345.7318
+Iteration 2:  Log likelihood = -9287.1553
+Iteration 3:  Log likelihood = -9285.9074
+Iteration 4:  Log likelihood = -9285.9061
+Refining estimates:
+Iteration 0:  Log likelihood = -9285.9061
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(4)    = 483.02
+Log likelihood = -9285.9061                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       chemo |
+        yes  |   .6336711    .048159    -6.00   0.000     .5459748    .7354535
+             |
+    nodescat |
+        1-3  |   2.253516   .1811123    10.11   0.000     1.925088    2.637975
+        4-9  |   3.884494   .2983527    17.67   0.000      3.34162    4.515563
+        10+  |   5.989546   .5310864    20.19   0.000     5.034065     7.12638
+------------------------------------------------------------------------------
+
+. stcox i.chemo i.agecat i.nodescat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9330.8052
+Iteration 2:  Log likelihood = -9270.1081
+Iteration 3:  Log likelihood = -9268.8293
+Iteration 4:  Log likelihood = -9268.8279
+Refining estimates:
+Iteration 0:  Log likelihood = -9268.8279
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(7)    = 517.18
+Log likelihood = -9268.8279                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       chemo |
+        yes  |   .7070661   .0656807    -3.73   0.000     .5893731    .8482613
+             |
+      agecat |
+      45-54  |   .8521048   .0727724    -1.87   0.061     .7207717    1.007368
+      55-64  |   .8541264   .0802988    -1.68   0.094     .7103925    1.026942
+        65+  |   1.262982   .1142731     2.58   0.010     1.057746     1.50804
+             |
+    nodescat |
+        1-3  |   2.154352   .1826321     9.05   0.000     1.824556     2.54376
+        4-9  |   3.682374   .2947736    16.28   0.000     3.147671    4.307909
+        10+  |   5.648594   .5180563    18.88   0.000     4.719251    6.760948
+------------------------------------------------------------------------------
+
+. 
+. *Stato menopausale: grezzo e aggiustato per eta'
+. stcox i.meno
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9499.4852
+Iteration 2:  Log likelihood =  -9499.466
+Refining estimates:
+Iteration 0:  Log likelihood =  -9499.466
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(1)    =  55.90
+Log likelihood = -9499.466                              Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+        meno |
+       post  |   1.535603    .089449     7.36   0.000     1.369924    1.721319
+------------------------------------------------------------------------------
+
+. stcox i.meno i.agecat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9479.8236
+Iteration 2:  Log likelihood = -9478.9093
+Iteration 3:  Log likelihood = -9478.9093
+Refining estimates:
+Iteration 0:  Log likelihood = -9478.9093
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(4)    =  97.02
+Log likelihood = -9478.9093                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+        meno |
+       post  |   1.550525    .186371     3.65   0.000     1.225083     1.96242
+             |
+      agecat |
+      45-54  |   .7897681   .0725002    -2.57   0.010     .6597203    .9454516
+      55-64  |   .7115258   .1019437    -2.38   0.018     .5373224    .9422071
+        65+  |   1.099337   .1550827     0.67   0.502     .8337815     1.44947
+------------------------------------------------------------------------------
+
+. 
+. *Modello con tutti i fattori prognostici
+. stcox i.agecat i.meno i.size i.grade i.nodescat i.prcat i.ercat i.hormon i.chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9269.3839
+Iteration 2:  Log likelihood = -9198.6154
+Iteration 3:  Log likelihood = -9197.1702
+Iteration 4:  Log likelihood = -9197.1686
+Refining estimates:
+Iteration 0:  Log likelihood = -9197.1686
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(18)   = 660.50
+Log likelihood = -9197.1686                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      agecat |
+      45-54  |   .8179284   .0756975    -2.17   0.030     .6822419    .9806006
+      55-64  |   .6912397   .1011764    -2.52   0.012     .5188464     .920913
+        65+  |   .9808034   .1438468    -0.13   0.895     .7357713    1.307438
+             |
+        meno |
+       post  |   1.319683   .1633859     2.24   0.025     1.035345     1.68211
+             |
+        size |
+  >20-50 mm  |   1.381848   .0915702     4.88   0.000      1.21354    1.573498
+     >50 mm  |   1.841216   .1710953     6.57   0.000     1.534641    2.209037
+             |
+       grade |
+          3  |   1.351917   .0961131     4.24   0.000     1.176075    1.554052
+             |
+    nodescat |
+        1-3  |   2.189214   .1912239     8.97   0.000     1.844749       2.598
+        4-9  |   3.364966   .2903118    14.06   0.000     2.841472    3.984904
+        10+  |   4.764071   .4735562    15.71   0.000     3.920734    5.788806
+             |
+       prcat |
+       4-40  |   .9159088   .0729988    -1.10   0.270     .7834488    1.070764
+     41-197  |   .7502263   .0683975    -3.15   0.002     .6274642    .8970066
+       198+  |   .7067518   .0700858    -3.50   0.000      .581911    .8583755
+             |
+       ercat |
+      11-60  |   .9899349   .0853333    -0.12   0.907       .83605    1.172144
+     61-202  |   .8633522   .0821829    -1.54   0.123     .7164102    1.040433
+       203+  |   .9253558   .0877196    -0.82   0.413     .7684553    1.114292
+             |
+      hormon |
+        yes  |     .71287   .0652544    -3.70   0.000     .5957903    .8529574
+             |
+       chemo |
+        yes  |   .6943379   .0650872    -3.89   0.000     .5778023    .8343774
+------------------------------------------------------------------------------
+
+. estimates store A
+
+. 
+. *Likelihood ratio test: recettori degli estrogeni
+. stcox i.agecat i.meno i.size i.grade i.nodescat i.prcat i.hormon i.chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9271.1192
+Iteration 2:  Log likelihood = -9200.2467
+Iteration 3:  Log likelihood = -9198.7926
+Iteration 4:  Log likelihood =  -9198.791
+Refining estimates:
+Iteration 0:  Log likelihood =  -9198.791
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(15)   = 657.25
+Log likelihood = -9198.791                              Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      agecat |
+      45-54  |   .8210026   .0757068    -2.14   0.032     .6852562    .9836398
+      55-64  |   .6908641   .1005678    -2.54   0.011     .5193795    .9189681
+        65+  |   .9734113   .1419147    -0.18   0.853     .7314739     1.29537
+             |
+        meno |
+       post  |    1.29248   .1574562     2.11   0.035      1.01795    1.641048
+             |
+        size |
+  >20-50 mm  |   1.389473   .0918411     4.98   0.000      1.22064    1.581658
+     >50 mm  |   1.854804   .1721119     6.66   0.000     1.546368     2.22476
+             |
+       grade |
+          3  |   1.353609   .0962173     4.26   0.000     1.177574     1.55596
+             |
+    nodescat |
+        1-3  |   2.169811   .1891312     8.89   0.000     1.829057    2.574049
+        4-9  |   3.347563   .2887355    14.01   0.000       2.8269    3.964121
+        10+  |   4.727234   .4686257    15.67   0.000     3.892465    5.741025
+             |
+       prcat |
+       4-40  |   .8900418    .067889    -1.53   0.127     .7664502    1.033563
+     41-197  |   .7106367    .056547    -4.29   0.000     .6080168    .8305766
+       198+  |   .6616315   .0564531    -4.84   0.000     .5597424    .7820673
+             |
+      hormon |
+        yes  |   .7133611   .0652879    -3.69   0.000     .5962195    .8535179
+             |
+       chemo |
+        yes  |   .6955787   .0650448    -3.88   0.000     .5790938    .8354946
+------------------------------------------------------------------------------
+
+. estimates store B
+
+. lrtest A B, stats
+
+Likelihood-ratio test
+Assumption: B nested within A
+
+ LR chi2(3) =   3.24
+Prob > chi2 = 0.3554
+
+Akaike's information criterion and Bayesian information criterion
+
+-----------------------------------------------------------------------------
+       Model |          N   ll(null)  ll(model)      df        AIC        BIC
+-------------+---------------------------------------------------------------
+           B |      2,982  -9527.418  -9198.791      15   18427.58   18517.59
+           A |      2,982  -9527.418  -9197.169      18   18430.34   18538.34
+-----------------------------------------------------------------------------
+Note: BIC uses N = number of observations. See [R] IC note.
+
+. 
+. *Modello finale (B) e likelihood ratio test di ciascun fattore
+. *Eta'
+. stcox i.meno i.size i.grade i.nodescat i.prcat i.hormon i.chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9281.4672
+Iteration 2:  Log likelihood = -9212.6808
+Iteration 3:  Log likelihood = -9211.2707
+Iteration 4:  Log likelihood = -9211.2692
+Refining estimates:
+Iteration 0:  Log likelihood = -9211.2692
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(12)   = 632.30
+Log likelihood = -9211.2692                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+        meno |
+       post  |   1.178632   .0821389     2.36   0.018     1.028154    1.351135
+             |
+        size |
+  >20-50 mm  |   1.412661   .0931234     5.24   0.000     1.241442    1.607495
+     >50 mm  |    1.95993   .1796234     7.34   0.000     1.637683    2.345586
+             |
+       grade |
+          3  |   1.351184   .0960771     4.23   0.000     1.175409    1.553245
+             |
+    nodescat |
+        1-3  |   2.157134   .1865101     8.89   0.000     1.820876    2.555487
+        4-9  |   3.354383   .2874166    14.12   0.000     2.835819    3.967774
+        10+  |   4.733522   .4691799    15.68   0.000     3.897755    5.748496
+             |
+       prcat |
+       4-40  |   .8910976   .0678352    -1.51   0.130     .7675861    1.034483
+     41-197  |   .7128774   .0564684    -4.27   0.000     .6103648    .8326073
+       198+  |   .6711458   .0568541    -4.71   0.000      .568473    .7923625
+             |
+      hormon |
+        yes  |   .6961903   .0635995    -3.96   0.000     .5820599    .8326996
+             |
+       chemo |
+        yes  |   .6837326   .0615693    -4.22   0.000     .5731081    .8157104
+------------------------------------------------------------------------------
+
+. estimates store C1
+
+. lrtest B C1
+
+Likelihood-ratio test
+Assumption: C1 nested within B
+
+ LR chi2(3) =  24.96
+Prob > chi2 = 0.0000
+
+. *Stato menopausale
+. stcox i.agecat i.size i.grade i.nodescat i.prcat i.hormon i.chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9273.4469
+Iteration 2:  Log likelihood = -9202.4154
+Iteration 3:  Log likelihood = -9200.9539
+Iteration 4:  Log likelihood = -9200.9523
+Refining estimates:
+Iteration 0:  Log likelihood = -9200.9523
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(14)   = 652.93
+Log likelihood = -9200.9523                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      agecat |
+      45-54  |   .8774201   .0751037    -1.53   0.127     .7419046    1.037689
+      55-64  |   .8734442   .0821657    -1.44   0.150     .7263766    1.050288
+        65+  |   1.239246   .1124431     2.36   0.018     1.037346    1.480442
+             |
+        size |
+  >20-50 mm  |   1.383851   .0913663     4.92   0.000     1.215878    1.575028
+     >50 mm  |    1.83528   .1700042     6.55   0.000     1.530575    2.200646
+             |
+       grade |
+          3  |   1.358246    .096527     4.31   0.000     1.181642    1.561246
+             |
+    nodescat |
+        1-3  |   2.196174   .1912701     9.03   0.000     1.851542    2.604953
+        4-9  |   3.376586   .2910896    14.12   0.000     2.851656    3.998144
+        10+  |   4.815624   .4753181    15.93   0.000     3.968589    5.843445
+             |
+       prcat |
+       4-40  |   .8818843   .0671412    -1.65   0.099     .7596375    1.023804
+     41-197  |   .6981032   .0552201    -4.54   0.000     .5978461    .8151732
+       198+  |   .6466186   .0547077    -5.15   0.000     .5478121    .7632464
+             |
+      hormon |
+        yes  |   .7154947   .0654988    -3.66   0.000     .5979771    .8561074
+             |
+       chemo |
+        yes  |   .6809042   .0633754    -4.13   0.000     .5673618    .8171691
+------------------------------------------------------------------------------
+
+. estimates store C2
+
+. lrtest B C2
+
+Likelihood-ratio test
+Assumption: C2 nested within B
+
+ LR chi2(1) =   4.32
+Prob > chi2 = 0.0376
+
+. *Dimensione
+. stcox i.agecat i.meno i.grade i.nodescat i.prcat i.hormon i.chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9286.1704
+Iteration 2:  Log likelihood =  -9223.763
+Iteration 3:  Log likelihood = -9222.4889
+Iteration 4:  Log likelihood = -9222.4874
+Refining estimates:
+Iteration 0:  Log likelihood = -9222.4874
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(13)   = 609.86
+Log likelihood = -9222.4874                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      agecat |
+      45-54  |    .834886   .0769103    -1.96   0.050     .6969697    1.000093
+      55-64  |   .6980976   .1022011    -2.45   0.014     .5239631    .9301041
+        65+  |   1.055188   .1538084     0.37   0.712     .7929672     1.40412
+             |
+        meno |
+       post  |   1.239199   .1513163     1.76   0.079     .9754441    1.574272
+             |
+       grade |
+          3  |   1.422825   .1005663     4.99   0.000     1.238762    1.634237
+             |
+    nodescat |
+        1-3  |   2.372016     .20431    10.03   0.000     2.003552    2.808242
+        4-9  |   3.948197   .3265692    16.60   0.000     3.357321    4.643064
+        10+  |   5.859681   .5496045    18.85   0.000      4.87569    7.042255
+             |
+       prcat |
+       4-40  |    .879561   .0670352    -1.68   0.092     .7575167    1.021268
+     41-197  |   .6994529   .0555055    -4.50   0.000     .5987022    .8171581
+       198+  |   .6371281   .0542442    -5.29   0.000     .5392084    .7528298
+             |
+      hormon |
+        yes  |    .701253   .0641892    -3.88   0.000     .5860842    .8390532
+             |
+       chemo |
+        yes  |   .6794497   .0632366    -4.15   0.000     .5661555    .8154155
+------------------------------------------------------------------------------
+
+. estimates store C3
+
+. lrtest B C3
+
+Likelihood-ratio test
+Assumption: C3 nested within B
+
+ LR chi2(2) =  47.39
+Prob > chi2 = 0.0000
+
+. *Grado
+. stcox i.agecat i.meno i.size i.nodescat i.prcat i.hormon i.chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9280.9056
+Iteration 2:  Log likelihood = -9209.8166
+Iteration 3:  Log likelihood = -9208.3471
+Iteration 4:  Log likelihood = -9208.3455
+Refining estimates:
+Iteration 0:  Log likelihood = -9208.3455
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(14)   = 638.14
+Log likelihood = -9208.3455                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      agecat |
+      45-54  |   .8096427   .0746594    -2.29   0.022     .6757744    .9700298
+      55-64  |   .6858888   .0997964    -2.59   0.010     .5157087    .9122271
+        65+  |   .9585404   .1396338    -0.29   0.771     .7204653    1.275287
+             |
+        meno |
+       post  |   1.309754   .1595578     2.22   0.027     1.031559    1.662974
+             |
+        size |
+  >20-50 mm  |   1.420463   .0936984     5.32   0.000     1.248194    1.616509
+     >50 mm  |   1.937507   .1787963     7.17   0.000     1.616937    2.321633
+             |
+    nodescat |
+        1-3  |   2.139407   .1864777     8.73   0.000     1.803433    2.537973
+        4-9  |   3.316375   .2855131    13.93   0.000     2.801445    3.925954
+        10+  |   4.747453   .4715996    15.68   0.000      3.90755    5.767888
+             |
+       prcat |
+       4-40  |   .8916742   .0680151    -1.50   0.133     .7678534    1.035462
+     41-197  |   .6888352   .0546321    -4.70   0.000     .5896656    .8046831
+       198+  |   .6330616   .0537023    -5.39   0.000     .5360916    .7475719
+             |
+      hormon |
+        yes  |   .7257333    .066366    -3.51   0.000     .6066489    .8681939
+             |
+       chemo |
+        yes  |   .7073224   .0662635    -3.70   0.000     .5886743    .8498844
+------------------------------------------------------------------------------
+
+. estimates store C4
+
+. lrtest B C4
+
+Likelihood-ratio test
+Assumption: C4 nested within B
+
+ LR chi2(1) =  19.11
+Prob > chi2 = 0.0000
+
+. *Linfonodi
+. stcox i.agecat i.meno i.size i.grade i.prcat i.hormon i.chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood =  -9358.508
+Iteration 2:  Log likelihood = -9338.4687
+Iteration 3:  Log likelihood = -9338.2548
+Iteration 4:  Log likelihood = -9338.2547
+Refining estimates:
+Iteration 0:  Log likelihood = -9338.2547
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(12)   = 378.33
+Log likelihood = -9338.2547                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      agecat |
+      45-54  |   .8357437   .0772139    -1.94   0.052     .6973183    1.001648
+      55-64  |   .7715359    .111406    -1.80   0.072     .5813623    1.023919
+        65+  |   1.110246   .1609411     0.72   0.471     .8356587    1.475058
+             |
+        meno |
+       post  |   1.501904    .181753     3.36   0.001      1.18477    1.903928
+             |
+        size |
+  >20-50 mm  |   1.782378    .113825     9.05   0.000     1.572682    2.020034
+     >50 mm  |   3.045643   .2676223    12.67   0.000     2.563796     3.61805
+             |
+       grade |
+          3  |   1.345464   .0956585     4.17   0.000     1.170454    1.546643
+             |
+       prcat |
+       4-40  |   .9445234   .0718647    -0.75   0.453     .8136703     1.09642
+     41-197  |   .7793596   .0617141    -3.15   0.002     .6673213    .9102084
+       198+  |   .6903974   .0587104    -4.36   0.000     .5844054    .8156129
+             |
+      hormon |
+        yes  |   1.129622   .0994957     1.38   0.166     .9505183    1.342474
+             |
+       chemo |
+        yes  |   1.287596   .1042985     3.12   0.002     1.098576    1.509138
+------------------------------------------------------------------------------
+
+. estimates store C5
+
+. lrtest B C5
+
+Likelihood-ratio test
+Assumption: C5 nested within B
+
+ LR chi2(3) = 278.93
+Prob > chi2 = 0.0000
+
+. *Recettori del progesterone
+. stcox i.agecat i.meno i.size i.grade i.nodescat i.hormon i.chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9290.6219
+Iteration 2:  Log likelihood = -9216.2787
+Iteration 3:  Log likelihood =  -9214.676
+Iteration 4:  Log likelihood = -9214.6741
+Refining estimates:
+Iteration 0:  Log likelihood = -9214.6741
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(12)   = 625.49
+Log likelihood = -9214.6741                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      agecat |
+      45-54  |   .7919685   .0726897    -2.54   0.011     .6615788    .9480565
+      55-64  |   .6411943   .0933363    -3.05   0.002     .4820403    .8528957
+        65+  |   .8759034   .1270335    -0.91   0.361     .6591819    1.163877
+             |
+        meno |
+       post  |   1.428713   .1726434     2.95   0.003     1.127424    1.810518
+             |
+        size |
+  >20-50 mm  |   1.429947   .0941607     5.43   0.000     1.256808    1.626937
+     >50 mm  |    1.89663   .1765357     6.88   0.000     1.580353    2.276205
+             |
+       grade |
+          3  |   1.429558   .1005422     5.08   0.000     1.245478    1.640845
+             |
+    nodescat |
+        1-3  |   2.095776   .1821696     8.51   0.000     1.767488    2.485039
+        4-9  |   3.301287   .2836799    13.90   0.000     2.789584    3.906853
+        10+  |   4.577501   .4530659    15.37   0.000      3.77033    5.557476
+             |
+      hormon |
+        yes  |   .7365903   .0672026    -3.35   0.001     .6159804    .8808158
+             |
+       chemo |
+        yes  |   .6976918   .0653449    -3.84   0.000     .5806859    .8382741
+------------------------------------------------------------------------------
+
+. estimates store C6
+
+. lrtest B C6
+
+Likelihood-ratio test
+Assumption: C6 nested within B
+
+ LR chi2(3) =  31.77
+Prob > chi2 = 0.0000
+
+. *Terapia ormonale
+. stcox i.agecat i.meno i.size i.grade i.nodescat i.prcat i.chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9274.6788
+Iteration 2:  Log likelihood = -9207.3736
+Iteration 3:  Log likelihood = -9205.9977
+Iteration 4:  Log likelihood = -9205.9963
+Refining estimates:
+Iteration 0:  Log likelihood = -9205.9963
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(14)   = 642.84
+Log likelihood = -9205.9963                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      agecat |
+      45-54  |   .8149511   .0752137    -2.22   0.027     .6800992    .9765419
+      55-64  |    .671784   .0976955    -2.74   0.006     .5051752    .8933411
+        65+  |   .9604124   .1400095    -0.28   0.782     .7217206    1.278046
+             |
+        meno |
+       post  |   1.281785   .1561213     2.04   0.042     1.009576     1.62739
+             |
+        size |
+  >20-50 mm  |   1.396534   .0921871     5.06   0.000      1.22705    1.589426
+     >50 mm  |   1.870597   .1733429     6.76   0.000     1.559918    2.243152
+             |
+       grade |
+          3  |   1.337903   .0950108     4.10   0.000     1.164064    1.537703
+             |
+    nodescat |
+        1-3  |   2.008606   .1718541     8.15   0.000     1.698505    2.375322
+        4-9  |   3.066958   .2570652    13.37   0.000     2.602329    3.614544
+        10+  |    4.34125    .422271    15.09   0.000     3.587723     5.25304
+             |
+       prcat |
+       4-40  |   .8858288   .0675648    -1.59   0.112     .7628272    1.028664
+     41-197  |   .7198666   .0572207    -4.14   0.000     .6160157    .8412252
+       198+  |   .6706958   .0571899    -4.68   0.000     .5674716    .7926968
+             |
+       chemo |
+        yes  |   .7355308    .068465    -3.30   0.001     .6128708      .88274
+------------------------------------------------------------------------------
+
+. estimates store C7
+
+. lrtest B C7
+
+Likelihood-ratio test
+Assumption: C7 nested within B
+
+ LR chi2(1) =  14.41
+Prob > chi2 = 0.0001
+
+. *Chemioterapia
+. stcox i.agecat i.meno i.size i.grade i.nodescat i.prcat i.hormon
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood =  -9272.846
+Iteration 2:  Log likelihood = -9207.8201
+Iteration 3:  Log likelihood = -9206.4099
+Iteration 4:  Log likelihood = -9206.4086
+Refining estimates:
+Iteration 0:  Log likelihood = -9206.4086
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(14)   = 642.02
+Log likelihood = -9206.4086                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      agecat |
+      45-54  |   .8352461   .0768886    -1.96   0.051     .6973602    1.000396
+      55-64  |   .7651883   .1097573    -1.87   0.062     .5776615    1.013592
+        65+  |   1.106258   .1577128     0.71   0.479      .836576    1.462875
+             |
+        meno |
+       post  |   1.363255   .1652732     2.56   0.011     1.074935    1.728908
+             |
+        size |
+  >20-50 mm  |   1.409349   .0929073     5.21   0.000     1.238527    1.603731
+     >50 mm  |   1.869367    .173348     6.75   0.000     1.558698    2.241957
+             |
+       grade |
+          3  |   1.338504   .0951671     4.10   0.000     1.164393     1.53865
+             |
+    nodescat |
+        1-3  |   1.834562   .1401329     7.94   0.000     1.579478    2.130843
+        4-9  |   2.949469   .2368009    13.47   0.000     2.520022      3.4521
+        10+  |   4.170259   .3931241    15.15   0.000     3.466742    5.016543
+             |
+       prcat |
+       4-40  |   .8923251   .0680504    -1.49   0.135      .768438    1.036185
+     41-197  |   .7141172    .056817    -4.23   0.000     .6110063    .8346287
+       198+  |   .6617398   .0565053    -4.84   0.000     .5597627     .782295
+             |
+      hormon |
+        yes  |   .7539253   .0683938    -3.11   0.002     .6311171    .9006307
+------------------------------------------------------------------------------
+
+. estimates store C8
+
+. lrtest B C8
+
+Likelihood-ratio test
+Assumption: C8 nested within B
+
+ LR chi2(1) =  15.24
+Prob > chi2 = 0.0001
+
+. 
+. *Modello finale
+. stcox i.agecat i.meno i.size i.grade i.nodescat i.prcat i.hormon i.chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9271.1192
+Iteration 2:  Log likelihood = -9200.2467
+Iteration 3:  Log likelihood = -9198.7926
+Iteration 4:  Log likelihood =  -9198.791
+Refining estimates:
+Iteration 0:  Log likelihood =  -9198.791
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(15)   = 657.25
+Log likelihood = -9198.791                              Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      agecat |
+      45-54  |   .8210026   .0757068    -2.14   0.032     .6852562    .9836398
+      55-64  |   .6908641   .1005678    -2.54   0.011     .5193795    .9189681
+        65+  |   .9734113   .1419147    -0.18   0.853     .7314739     1.29537
+             |
+        meno |
+       post  |    1.29248   .1574562     2.11   0.035      1.01795    1.641048
+             |
+        size |
+  >20-50 mm  |   1.389473   .0918411     4.98   0.000      1.22064    1.581658
+     >50 mm  |   1.854804   .1721119     6.66   0.000     1.546368     2.22476
+             |
+       grade |
+          3  |   1.353609   .0962173     4.26   0.000     1.177574     1.55596
+             |
+    nodescat |
+        1-3  |   2.169811   .1891312     8.89   0.000     1.829057    2.574049
+        4-9  |   3.347563   .2887355    14.01   0.000       2.8269    3.964121
+        10+  |   4.727234   .4686257    15.67   0.000     3.892465    5.741025
+             |
+       prcat |
+       4-40  |   .8900418    .067889    -1.53   0.127     .7664502    1.033563
+     41-197  |   .7106367    .056547    -4.29   0.000     .6080168    .8305766
+       198+  |   .6616315   .0564531    -4.84   0.000     .5597424    .7820673
+             |
+      hormon |
+        yes  |   .7133611   .0652879    -3.69   0.000     .5962195    .8535179
+             |
+       chemo |
+        yes  |   .6955787   .0650448    -3.88   0.000     .5790938    .8354946
+------------------------------------------------------------------------------
+
+. 
+. *Anno di diagnosi aggiunto al modello finale
+. stcox i.agecat i.meno i.size i.grade i.nodescat i.prcat i.hormon i.chemo i.yearcat
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9265.1645
+Iteration 2:  Log likelihood = -9195.7162
+Iteration 3:  Log likelihood = -9194.3408
+Iteration 4:  Log likelihood = -9194.3394
+Refining estimates:
+Iteration 0:  Log likelihood = -9194.3394
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(18)   = 666.16
+Log likelihood = -9194.3394                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      agecat |
+      45-54  |   .8165352   .0754567    -2.19   0.028     .6812629    .9786674
+      55-64  |   .6857919   .1003529    -2.58   0.010     .5147955     .913587
+        65+  |   .9557499   .1402798    -0.31   0.758     .7168191    1.274321
+             |
+        meno |
+       post  |   1.290914   .1577977     2.09   0.037     1.015895    1.640384
+             |
+        size |
+  >20-50 mm  |   1.373823   .0911144     4.79   0.000     1.206362     1.56453
+     >50 mm  |   1.831773   .1704794     6.50   0.000     1.526342    2.198322
+             |
+       grade |
+          3  |   1.367505   .0975337     4.39   0.000     1.189102    1.572674
+             |
+    nodescat |
+        1-3  |   2.119507   .1866834     8.53   0.000     1.783455    2.518881
+        4-9  |   3.295354   .2876427    13.66   0.000     2.777173     3.91022
+        10+  |   4.725209   .4703989    15.60   0.000     3.887614    5.743266
+             |
+       prcat |
+       4-40  |   .9033036   .0691132    -1.33   0.184     .7775117    1.049447
+     41-197  |   .7206128   .0574623    -4.11   0.000     .6163486    .8425148
+       198+  |   .6732446   .0576423    -4.62   0.000     .5692382     .796254
+             |
+      hormon |
+        yes  |   .7386942   .0724993    -3.09   0.002     .6094292    .8953773
+             |
+       chemo |
+        yes  |   .6992172   .0658897    -3.80   0.000        .5813    .8410539
+             |
+     yearcat |
+    1986-87  |    .794746   .0645601    -2.83   0.005     .6777697    .9319112
+    1988-89  |   .8586031   .0699407    -1.87   0.061      .731905    1.007234
+    1990-93  |    .834804   .0721832    -2.09   0.037     .7046663    .9889755
+------------------------------------------------------------------------------
+
+. estimates store D
+
+. lrtest D B
+
+Likelihood-ratio test
+Assumption: B nested within D
+
+ LR chi2(3) =   8.90
+Prob > chi2 = 0.0306
+
+. 
+. *Test interazione moltiplicativa: terapia ormonale e linfonodi
+. *(nessuna donna con 0 linfonodi e' trattata: Stata omette _IhorXnod_2_3,
+. *quindi _Ihormon_2 e' l'HR della terapia nelle donne con 10+ linfonodi)
+. xi: stcox i.hormon*i.nodescat i.agecat i.meno i.size i.grade i.prcat i.chemo
+i.hormon          _Ihormon_1-2        (naturally coded; _Ihormon_1 omitted)
+i.nodescat        _Inodescat_0-3      (naturally coded; _Inodescat_0 omitted)
+i.hor~n*i.nod~t   _IhorXnod_#_#       (coded as above)
+i.agecat          _Iagecat_0-3        (naturally coded; _Iagecat_0 omitted)
+i.meno            _Imeno_1-2          (naturally coded; _Imeno_1 omitted)
+i.size            _Isize_1-3          (naturally coded; _Isize_1 omitted)
+i.grade           _Igrade_1-2         (naturally coded; _Igrade_1 omitted)
+i.prcat           _Iprcat_0-3         (naturally coded; _Iprcat_0 omitted)
+i.chemo           _Ichemo_1-2         (naturally coded; _Ichemo_1 omitted)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+note: _IhorXnod_2_3 omitted because of collinearity.
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9270.3444
+Iteration 2:  Log likelihood = -9197.2986
+Iteration 3:  Log likelihood = -9195.6339
+Iteration 4:  Log likelihood = -9195.6286
+Iteration 5:  Log likelihood = -9195.6286
+Refining estimates:
+Iteration 0:  Log likelihood = -9195.6286
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(17)   = 663.58
+Log likelihood = -9195.6286                             Prob > chi2   = 0.0000
+
+-------------------------------------------------------------------------------
+           _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+--------------+----------------------------------------------------------------
+   _Ihormon_2 |   1.000392   .1629903     0.00   0.998     .7269207    1.376745
+ _Inodescat_1 |   2.243134   .1990781     9.10   0.000     1.884999    2.669312
+ _Inodescat_2 |   3.392964   .3012151    13.76   0.000     2.851101    4.037809
+ _Inodescat_3 |   4.374731   .4639788    13.92   0.000     3.553644    5.385534
+_IhorXnod_2_1 |   .5683826   .1316864    -2.44   0.015     .3609351    .8950605
+_IhorXnod_2_2 |    .672538   .1427554    -1.87   0.062     .4436471     1.01952
+_IhorXnod_2_3 |          1  (omitted)
+   _Iagecat_1 |   .8196328     .07555    -2.16   0.031     .6841629     .981927
+   _Iagecat_2 |   .6786836   .0988924    -2.66   0.008     .5100785    .9030206
+   _Iagecat_3 |   .9594742   .1399755    -0.28   0.777     .7208641    1.277065
+     _Imeno_2 |    1.30349   .1589311     2.17   0.030     1.026415     1.65536
+     _Isize_2 |    1.39371   .0920948     5.02   0.000     1.224407    1.586422
+     _Isize_3 |   1.863184   .1731511     6.70   0.000     1.552927    2.235426
+    _Igrade_2 |   1.358784   .0966355     4.31   0.000      1.18199    1.562022
+    _Iprcat_1 |   .8871574   .0676757    -1.57   0.117      .763955    1.030229
+    _Iprcat_2 |   .7160145   .0570017    -4.20   0.000      .612573    .8369235
+    _Iprcat_3 |   .6635071   .0566421    -4.81   0.000     .5612812    .7843514
+    _Ichemo_2 |   .6903205   .0647543    -3.95   0.000      .574388    .8296524
+-------------------------------------------------------------------------------
+
+. *HR della terapia ormonale con 1-3 e 4-9 linfonodi: exp(b_hormon + b_interazione)
+. lincom _Ihormon_2 + _IhorXnod_2_1, hr
+
+ ( 1)  _Ihormon_2 + _IhorXnod_2_1 = 0
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+         (1) |   .5686054   .0960525    -3.34   0.001     .4083388    .7917743
+------------------------------------------------------------------------------
+
+. lincom _Ihormon_2 + _IhorXnod_2_2, hr
+
+ ( 1)  _Ihormon_2 + _IhorXnod_2_2 = 0
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+         (1) |   .6728016   .0944372    -2.82   0.005     .5109859    .8858601
+------------------------------------------------------------------------------
+
+. estimates store E
+
+. lrtest E B, stats
+
+Likelihood-ratio test
+Assumption: B nested within E
+
+ LR chi2(2) =   6.32
+Prob > chi2 = 0.0423
+
+Akaike's information criterion and Bayesian information criterion
+
+-----------------------------------------------------------------------------
+       Model |          N   ll(null)  ll(model)      df        AIC        BIC
+-------------+---------------------------------------------------------------
+           B |      2,982  -9527.418  -9198.791      15   18427.58   18517.59
+           E |      2,982  -9527.418  -9195.629      17   18425.26   18527.26
+-----------------------------------------------------------------------------
+Note: BIC uses N = number of observations. See [R] IC note.
+
+. 
+. *Test interazione moltiplicativa: chemioterapia e linfonodi
+. xi: stcox i.chemo*i.nodescat i.agecat i.meno i.size i.grade i.prcat i.hormon
+i.chemo           _Ichemo_1-2         (naturally coded; _Ichemo_1 omitted)
+i.nodescat        _Inodescat_0-3      (naturally coded; _Inodescat_0 omitted)
+i.chemo*i.nod~t   _IcheXnod_#_#       (coded as above)
+i.agecat          _Iagecat_0-3        (naturally coded; _Iagecat_0 omitted)
+i.meno            _Imeno_1-2          (naturally coded; _Imeno_1 omitted)
+i.size            _Isize_1-3          (naturally coded; _Isize_1 omitted)
+i.grade           _Igrade_1-2         (naturally coded; _Igrade_1 omitted)
+i.prcat           _Iprcat_0-3         (naturally coded; _Iprcat_0 omitted)
+i.hormon          _Ihormon_1-2        (naturally coded; _Ihormon_1 omitted)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+note: _IcheXnod_2_3 omitted because of collinearity.
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9283.3068
+Iteration 2:  Log likelihood =  -9201.034
+Iteration 3:  Log likelihood =  -9198.658
+Iteration 4:  Log likelihood = -9198.6515
+Iteration 5:  Log likelihood = -9198.6515
+Refining estimates:
+Iteration 0:  Log likelihood = -9198.6515
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(17)   = 657.53
+Log likelihood = -9198.6515                             Prob > chi2   = 0.0000
+
+-------------------------------------------------------------------------------
+           _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+--------------+----------------------------------------------------------------
+    _Ichemo_2 |   .7513974   .1297988    -1.65   0.098     .5355875    1.054166
+ _Inodescat_1 |   2.191732   .2040658     8.43   0.000     1.826142    2.630512
+ _Inodescat_2 |   3.362404   .3015796    13.52   0.000     2.820358    4.008626
+ _Inodescat_3 |   4.648924   .4860785    14.70   0.000     3.787504    5.706261
+_IcheXnod_2_1 |   .9026732   .1811854    -0.51   0.610     .6090831     1.33778
+_IcheXnod_2_2 |   .9107051   .1919045    -0.44   0.657     .6025762    1.376397
+_IcheXnod_2_3 |          1  (omitted)
+   _Iagecat_1 |    .820279   .0756811    -2.15   0.032     .6845852    .9828692
+   _Iagecat_2 |   .6914869   .1007283    -2.53   0.011     .5197449    .9199786
+   _Iagecat_3 |   .9748367   .1422073    -0.17   0.861     .7324201    1.297488
+     _Imeno_2 |    1.28728   .1571225     2.07   0.039     1.013392    1.635192
+     _Isize_2 |   1.387527   .0917931     4.95   0.000     1.218792    1.579623
+     _Isize_3 |   1.850824   .1721485     6.62   0.000     1.542387    2.220941
+    _Igrade_2 |   1.353584   .0962496     4.26   0.000     1.177493    1.556007
+    _Iprcat_1 |   .8904142   .0679256    -1.52   0.128     .7667571    1.034014
+    _Iprcat_2 |   .7100839   .0565198    -4.30   0.000     .6075156     .829969
+    _Iprcat_3 |   .6621548   .0565767    -4.82   0.000     .5600542    .7828688
+   _Ihormon_2 |   .7143833   .0654651    -3.67   0.000     .5969369    .8549372
+-------------------------------------------------------------------------------
+
+. estimates store F
+
+. lrtest F B, stats
+
+Likelihood-ratio test
+Assumption: B nested within F
+
+ LR chi2(2) =   0.28
+Prob > chi2 = 0.8698
+
+Akaike's information criterion and Bayesian information criterion
+
+-----------------------------------------------------------------------------
+       Model |          N   ll(null)  ll(model)      df        AIC        BIC
+-------------+---------------------------------------------------------------
+           B |      2,982  -9527.418  -9198.791      15   18427.58   18517.59
+           F |      2,982  -9527.418  -9198.651      17    18431.3   18533.31
+-----------------------------------------------------------------------------
+Note: BIC uses N = number of observations. See [R] IC note.
+
+. 
+. *Modello con le covariate in continuo
+. stcox age i.meno i.size i.grade nodes prtr i.hormon i.chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood =  -9457.445
+Iteration 2:  Log likelihood = -9271.2254
+Iteration 3:  Log likelihood = -9257.8798
+Iteration 4:  Log likelihood = -9257.6503
+Iteration 5:  Log likelihood = -9257.6502
+Refining estimates:
+Iteration 0:  Log likelihood = -9257.6502
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(9)    = 539.53
+Log likelihood = -9257.6502                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+         age |   1.015894   .0038938     4.11   0.000      1.00829    1.023554
+             |
+        meno |
+       post  |   1.004391    .101374     0.04   0.965     .8241194    1.224095
+             |
+        size |
+  >20-50 mm  |   1.531224   .1002574     6.51   0.000     1.346809    1.740891
+     >50 mm  |   2.247784   .2052418     8.87   0.000     1.879458    2.688293
+             |
+       grade |
+          3  |   1.346285   .0954771     4.19   0.000     1.171576    1.547046
+       nodes |    1.07658   .0052554    15.12   0.000     1.066329     1.08693
+        prtr |   .9340248   .0121031    -5.27   0.000      .910602    .9580502
+             |
+      hormon |
+        yes  |   .9348774   .0826924    -0.76   0.446     .7860743    1.111849
+             |
+       chemo |
+        yes  |   1.056035   .0864313     0.67   0.505     .8995217    1.239781
+------------------------------------------------------------------------------
+
+. *I linfonodi lineari non colgono il salto fra 0 e 1+: aggiungo l'indicatore
+. gen npos=nodes>0
+
+. stcox age i.meno i.size i.grade nodes npos prtr i.hormon i.chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood =  -9330.051
+Iteration 2:  Log likelihood = -9220.0957
+Iteration 3:  Log likelihood = -9213.3319
+Iteration 4:  Log likelihood = -9213.2563
+Iteration 5:  Log likelihood = -9213.2563
+Refining estimates:
+Iteration 0:  Log likelihood = -9213.2563
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(10)   = 628.32
+Log likelihood = -9213.2563                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+         age |   1.012297   .0039111     3.16   0.002      1.00466    1.019992
+             |
+        meno |
+       post  |    .923562    .094292    -0.78   0.436     .7560696    1.128159
+             |
+        size |
+  >20-50 mm  |   1.398444   .0923579     5.08   0.000     1.228652      1.5917
+     >50 mm  |   1.954585   .1792678     7.31   0.000     1.632997    2.339504
+             |
+       grade |
+          3  |   1.368053   .0969133     4.42   0.000     1.190703    1.571818
+       nodes |   1.051628   .0060805     8.71   0.000     1.039778    1.063614
+        npos |   2.181458   .1803058     9.44   0.000     1.855204    2.565085
+        prtr |   .9260224   .0120733    -5.89   0.000     .9026588    .9499906
+             |
+      hormon |
+        yes  |   .7223838   .0659171    -3.56   0.000     .6040827    .8638525
+             |
+       chemo |
+        yes  |   .6944403   .0640091    -3.96   0.000     .5796644    .8319424
+------------------------------------------------------------------------------
+
+. 
+. *********************************************************
+. *Verifica della proporzionalita' degli hazard
+. *********************************************************
+. stcox i.agecat i.meno i.size i.grade i.nodescat i.prcat i.hormon i.chemo
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+Iteration 0:  Log likelihood = -9527.4176
+Iteration 1:  Log likelihood = -9271.1192
+Iteration 2:  Log likelihood = -9200.2467
+Iteration 3:  Log likelihood = -9198.7926
+Iteration 4:  Log likelihood =  -9198.791
+Refining estimates:
+Iteration 0:  Log likelihood =  -9198.791
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =       1,272
+Time at risk    = 21,270.7384
+                                                        LR chi2(15)   = 657.25
+Log likelihood = -9198.791                              Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      agecat |
+      45-54  |   .8210026   .0757068    -2.14   0.032     .6852562    .9836398
+      55-64  |   .6908641   .1005678    -2.54   0.011     .5193795    .9189681
+        65+  |   .9734113   .1419147    -0.18   0.853     .7314739     1.29537
+             |
+        meno |
+       post  |    1.29248   .1574562     2.11   0.035      1.01795    1.641048
+             |
+        size |
+  >20-50 mm  |   1.389473   .0918411     4.98   0.000      1.22064    1.581658
+     >50 mm  |   1.854804   .1721119     6.66   0.000     1.546368     2.22476
+             |
+       grade |
+          3  |   1.353609   .0962173     4.26   0.000     1.177574     1.55596
+             |
+    nodescat |
+        1-3  |   2.169811   .1891312     8.89   0.000     1.829057    2.574049
+        4-9  |   3.347563   .2887355    14.01   0.000       2.8269    3.964121
+        10+  |   4.727234   .4686257    15.67   0.000     3.892465    5.741025
+             |
+       prcat |
+       4-40  |   .8900418    .067889    -1.53   0.127     .7664502    1.033563
+     41-197  |   .7106367    .056547    -4.29   0.000     .6080168    .8305766
+       198+  |   .6616315   .0564531    -4.84   0.000     .5597424    .7820673
+             |
+      hormon |
+        yes  |   .7133611   .0652879    -3.69   0.000     .5962195    .8535179
+             |
+       chemo |
+        yes  |   .6955787   .0650448    -3.88   0.000     .5790938    .8354946
+------------------------------------------------------------------------------
+
+. estat phtest, detail
+
+Test of proportional-hazards assumption
+
+Time function: Analysis time
+--------------------------------------------------------
+             |        rho     chi2       df    Prob>chi2
+-------------+------------------------------------------
+   0b.agecat |          .        .        1           .
+    1.agecat |    0.01572     0.31        1       0.5792
+    2.agecat |    0.04513     2.62        1       0.1056
+    3.agecat |    0.04877     3.07        1       0.0799
+     1b.meno |          .        .        1           .
+      2.meno |    0.00458     0.03        1       0.8683
+     1b.size |          .        .        1           .
+      2.size |   -0.01444     0.27        1       0.6020
+      3.size |   -0.02234     0.65        1       0.4212
+    1b.grade |          .        .        1           .
+     2.grade |   -0.00302     0.01        1       0.9132
+ 0b.nodescat |          .        .        1           .
+  1.nodescat |   -0.04301     2.38        1       0.1226
+  2.nodescat |   -0.06689     5.73        1       0.0166
+  3.nodescat |   -0.10501    13.56        1       0.0002
+    0b.prcat |          .        .        1           .
+     1.prcat |    0.06694     5.76        1       0.0164
+     2.prcat |    0.21654    59.32        1       0.0000
+     3.prcat |    0.20998    56.98        1       0.0000
+   1b.hormon |          .        .        1           .
+    2.hormon |    0.03291     1.37        1       0.2410
+    1b.chemo |          .        .        1           .
+     2.chemo |    0.01123     0.16        1       0.6890
+-------------+------------------------------------------
+ Global test |              125.18       15       0.0000
+--------------------------------------------------------
+
+. stphplot, by(nodescat)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. graph export "brca_phplot_nodes.png", replace
+file /Users/leonardomichi/Desktop/epidemiologia/Sera/brca_phplot_nodes.png saved as
+    PNG format
+
+. stphplot, by(prcat)
+
+        Failure _d: xst==2
+  Analysis time _t: tox
+
+. graph export "brca_phplot_pr.png", replace
+file /Users/leonardomichi/Desktop/epidemiologia/Sera/brca_phplot_pr.png saved as PNG
+    format
+
+. 
+. *HR nei primi 5 anni e dopo i 5 anni dalla diagnosi
+. *(stsplit richiede l'identificativo del soggetto)
+. stset tox, fail(dead) id(pid)
+
+Survival-time data settings
+
+           ID variable: pid
+         Failure event: dead!=0 & dead<.
+Observed time interval: (tox[_n-1], tox]
+     Exit on or before: failure
+
+--------------------------------------------------------------------------
+      2,982  total observations
+          0  exclusions
+--------------------------------------------------------------------------
+      2,982  observations remaining, representing
+      2,982  subjects
+      1,272  failures in single-failure-per-subject data
+ 21,270.738  total analysis time at risk and under observation
+                                                At risk from t =         0
+                                     Earliest observed entry t =         0
+                                          Last observed exit t =  19.28268
+
+. stsplit periodo, at(5)
+(2,084 observations (episodes) created)
+
+. stcox i.agecat i.meno i.size i.grade i.nodescat i.prcat i.hormon i.chemo if periodo==0
+
+        Failure _d: dead
+  Analysis time _t: tox
+       ID variable: pid
+
+Iteration 0:  Log likelihood =  -5907.552
+Iteration 1:  Log likelihood = -5686.4165
+Iteration 2:  Log likelihood = -5628.5787
+Iteration 3:  Log likelihood = -5627.4887
+Iteration 4:  Log likelihood = -5627.4881
+Refining estimates:
+Iteration 0:  Log likelihood = -5627.4881
+
+Cox regression with Breslow method for ties
+
+No. of subjects =       2,982                           Number of obs =  2,982
+No. of failures =         753
+Time at risk    = 13,038.9762
+                                                        LR chi2(15)   = 560.13
+Log likelihood = -5627.4881                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      agecat |
+      45-54  |   .7224097   .0877194    -2.68   0.007     .5694105    .9165194
+      55-64  |   .5420812   .1002737    -3.31   0.001     .3772331    .7789666
+        65+  |   .7431073   .1373986    -1.61   0.108     .5172095    1.067669
+             |
+        meno |
+       post  |   1.320317   .2047085     1.79   0.073     .9743244    1.789174
+             |
+        size |
+  >20-50 mm  |   1.443554   .1301767     4.07   0.000     1.209689    1.722633
+     >50 mm  |   1.922721   .2269683     5.54   0.000     1.525584    2.423242
+             |
+       grade |
+          3  |   1.284569   .1228894     2.62   0.009     1.064943    1.549489
+             |
+    nodescat |
+        1-3  |   2.593961   .3105827     7.96   0.000     2.051382    3.280049
+        4-9  |   4.067152   .4634982    12.31   0.000     3.253017    5.085042
+        10+  |   6.353047   .7989245    14.70   0.000     4.965233    8.128764
+             |
+       prcat |
+       4-40  |   .8034894   .0727412    -2.42   0.016      .672852    .9594906
+     41-197  |   .4384907   .0473103    -7.64   0.000     .3549125    .5417507
+       198+  |   .4200783     .04799    -7.59   0.000      .335806    .5254992
+             |
+      hormon |
+        yes  |   .6753769     .07395    -3.58   0.000     .5449346    .8370434
+             |
+       chemo |
+        yes  |    .639454   .0763386    -3.75   0.000     .5060484    .8080282
+------------------------------------------------------------------------------
+
+. stcox i.agecat i.meno i.size i.grade i.nodescat i.prcat i.hormon i.chemo if periodo==5
+
+        Failure _d: dead
+  Analysis time _t: tox
+       ID variable: pid
+
+Iteration 0:  Log likelihood = -3619.8656
+Iteration 1:  Log likelihood = -3537.3531
+Iteration 2:  Log likelihood = -3520.7207
+Iteration 3:  Log likelihood = -3520.4444
+Iteration 4:  Log likelihood = -3520.4441
+Refining estimates:
+Iteration 0:  Log likelihood = -3520.4441
+
+Cox regression with Breslow method for ties
+
+No. of subjects =      2,084                            Number of obs =  2,084
+No. of failures =        519
+Time at risk    = 8,231.7622
+                                                        LR chi2(15)   = 198.84
+Log likelihood = -3520.4441                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          _t | Haz. ratio   Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      agecat |
+      45-54  |   .9692472   .1388471    -0.22   0.827     .7319775    1.283428
+      55-64  |   .9593655   .2273131    -0.18   0.861     .6029752    1.526401
+        65+  |   1.451129   .3445256     1.57   0.117      .911202    2.310987
+             |
+        meno |
+       post  |    1.26691   .2514231     1.19   0.233     .8586605    1.869261
+             |
+        size |
+  >20-50 mm  |   1.339412   .1313796     2.98   0.003     1.105151    1.623328
+     >50 mm  |   1.730867   .2708059     3.51   0.000      1.27376    2.352015
+             |
+       grade |
+          3  |   1.472315   .1568251     3.63   0.000     1.194907    1.814125
+             |
+    nodescat |
+        1-3  |   1.762106   .2256823     4.42   0.000     1.370926    2.264904
+        4-9  |    2.69009    .367714     7.24   0.000     2.057852     3.51657
+        10+  |   2.835241   .5038699     5.86   0.000     2.001323    4.016639
+             |
+       prcat |
+       4-40  |   1.092601   .1558677     0.62   0.535     .8260976     1.44508
+     41-197  |    1.42002   .1868043     2.67   0.008     1.097282    1.837682
+       198+  |   1.316277   .1848279     1.96   0.050     .9995949    1.733288
+             |
+      hormon |
+        yes  |   .7446077   .1271328    -1.73   0.084     .5328378    1.040543
+             |
+       chemo |
+        yes  |   .7974092   .1199304    -1.51   0.132     .5938277    1.070784
+------------------------------------------------------------------------------
+
+. 
+. clear
+
+. log close
+      name:  <unnamed>
+       log:  /Users/leonardomichi/Desktop/epidemiologia/Sera/brca_Cox.log
+  log type:  text
+ closed on:   4 Dec 2026, 12:14:38
+----------------------------------------------------------------------------------------

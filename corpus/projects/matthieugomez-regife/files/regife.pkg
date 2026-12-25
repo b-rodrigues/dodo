@@ -1,0 +1,17 @@
+v 3
+
+d regife. Estimate linear models with interactive fixed effects (Bai 2009)
+d
+d Author: Matthieu Gomez, Columbia University
+d
+d
+d KW: interactive fixed effects, factor models, reghdfe
+d
+d Requires: Stata version 12, reghdfe
+d
+d Distribution-Date: 20260329
+d
+f regife.ado
+f regife.sthlp
+f innerregife.ado
+f ife.ado

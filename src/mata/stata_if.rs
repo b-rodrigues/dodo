@@ -268,6 +268,16 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             h.drop_vars(&vars)?;
             Ok(Value::Void)
         }
+        "st_keepvar" | "_st_keepvar" => {
+            if v.len() != 1 {
+                return Err(rc_err(3001, format!("{name}(): 1 argument expected")));
+            }
+            let keep: std::collections::HashSet<String> = vars_arg(h, &v[0])?.into_iter().collect();
+            let all = h.varlist("*")?;
+            let to_drop: Vec<String> = all.into_iter().filter(|n| !keep.contains(n)).collect();
+            h.drop_vars(&to_drop)?;
+            Ok(Value::Void)
+        }
         "st_matrix" | "st_replacematrix" => {
             if v.len() == 1 {
                 let n = v[0].text()?;
@@ -425,6 +435,51 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             let fname = v.first().ok_or_else(|| rc_err(3001, "st_frameexists(): missing argument"))?.text()?;
             Ok(Value::bool(h.frame_exists(fname.trim())))
         }
+        "st_framecurrent" => {
+            if v.is_empty() {
+                Ok(Value::string(h.frame_current()))
+            } else {
+                let fname = v[0].text()?;
+                h.frame_change(fname.trim())?;
+                Ok(Value::Void)
+            }
+        }
+        "st_framecreate" => {
+            let fname = v.first().ok_or_else(|| rc_err(3001, "st_framecreate(): missing argument"))?.text()?;
+            h.frame_create(fname.trim())?;
+            Ok(Value::Void)
+        }
+        "st_framedrop" => {
+            let fname = v.first().ok_or_else(|| rc_err(3001, "st_framedrop(): missing argument"))?.text()?;
+            h.frame_drop(fname.trim())?;
+            Ok(Value::Void)
+        }
+        "st_dropobsin" => {
+            if v.is_empty() {
+                return Err(rc_err(3001, "st_dropobsin(): missing argument"));
+            }
+            let nobs = h.nobs();
+            let mut rows = Vec::new();
+            let m = v[0].mat()?;
+            if (m.r == 1 && m.c == 2) || (m.r == 2 && m.c == 1) {
+                let lo = if is_miss(m.d[0]) { 1usize } else { (m.d[0].round() as isize).max(1) as usize };
+                let hi = if is_miss(m.d[1]) { nobs } else { (m.d[1].round() as isize).min(nobs as isize).max(0) as usize };
+                if lo <= hi {
+                    rows.extend(lo..=hi);
+                }
+            } else {
+                for &x in &m.d {
+                    if !is_miss(x) {
+                        let r = x.round() as isize;
+                        if r >= 1 && (r as usize) <= nobs {
+                            rows.push(r as usize);
+                        }
+                    }
+                }
+            }
+            h.drop_obs_in(&rows)?;
+            Ok(Value::Void)
+        }
         "st_varname" => {
             let m = v[0].mat()?;
             let d: Vec<String> = m
@@ -570,7 +625,7 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             let n = v[0].text()?;
             h.c_value(&n)
         }
-        "rseed" => {
+        "rseed" | "rngstate" => {
             if v.is_empty() {
                 Ok(Value::string(h.rng_seed_get()))
             } else {

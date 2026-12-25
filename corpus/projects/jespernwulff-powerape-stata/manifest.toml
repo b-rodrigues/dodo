@@ -1,0 +1,526 @@
+datasets = []
+
+[project]
+id = "jespernwulff-powerape-stata"
+source = "github"
+repository = "https://github.com/jespernwulff/powerape-stata"
+commit = "c9167b24fbaee885a29a3591e23828d1de0d87b5"
+license = "MIT"
+
+[summary]
+file_count = 73
+total_bytes = 3128343
+do_files = 11
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 11
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 905
+sha256 = "43d5cf4f081541f406572141c71835308a2e5d882f4cae4f14dfa5ae6732cbe6"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 341
+sha256 = "6a31596a18eafc7b3471e43fea64b270efdf83a089ed1a1be0623eeab3f5f2ff"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1069
+sha256 = "70452f9c046aa2c1259736a4d6559719049c88d5ad2dd341b81c4896cd6763f4"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 12903
+sha256 = "df2e17059750ccbccadfaaa4f2f58f577ff512599ce1379a6784f984b0adfcb0"
+kind = "file"
+
+[[files]]
+path = "ado/lpowerape.mlib"
+size = 1059900
+sha256 = "50b1c42b29fd89d7e24b7a7345885fc9ab520057579322659dc45bb419a47f6c"
+kind = "file"
+
+[[files]]
+path = "ado/powerape.ado"
+size = 35736
+sha256 = "e8fdc08e73933c148fccc16fe3bb656d8e6266d59becb045450a7aef43839ccc"
+kind = "file"
+
+[[files]]
+path = "ado/powerape.sthlp"
+size = 41508
+sha256 = "b8b72b5f6087c15a32665a2e199d5e855825b8bcaf98e1066bfc65c9be97de4c"
+kind = "file"
+
+[[files]]
+path = "ado/powerape_cmd.mata"
+size = 37809
+sha256 = "d3af6a11ac72779c85e402106073bd321cc07e1a175ff30cc16ec435ce13d2f3"
+kind = "file"
+
+[[files]]
+path = "ado/powerape_core.mata"
+size = 45264
+sha256 = "5c52956344cc3b4409eb7f7e0669fad70ac408a2114baa4fc5474b7df6db3ab4"
+kind = "file"
+
+[[files]]
+path = "ado/powerape_did.mata"
+size = 43212
+sha256 = "682a65cca6880469529fbc6cc126dc5df134f25dd92aa8ae8f5494a167ffa0f0"
+kind = "file"
+
+[[files]]
+path = "ado/powerape_did_cmd.mata"
+size = 53228
+sha256 = "a60410d52b01ad4ceb71f569dbfd7a42ed926b793d584a7e2427fed0d2af3c2c"
+kind = "file"
+
+[[files]]
+path = "ado/powerape_engine.mata"
+size = 30000
+sha256 = "1a6d34a44e7786704029b64ea9ef08425425dd41d872aea938f1abfc4584d4de"
+kind = "file"
+
+[[files]]
+path = "ado/powerape_iv.mata"
+size = 14986
+sha256 = "10a906352e0b4c5aefd0bc40a0505f767de7d971e5e6d70f83856514ac2190ed"
+kind = "file"
+
+[[files]]
+path = "ado/powerape_panel.mata"
+size = 19762
+sha256 = "08b03a17239cc0dce0f7f38b15ee35937c3529291f705bf395de21ebccd435db"
+kind = "file"
+
+[[files]]
+path = "ado/powerape_search.mata"
+size = 50202
+sha256 = "a1aa443b6f3fdc1f32d555f6a89c9a234c7faf1cda1f0e6bb376862019d47cf9"
+kind = "file"
+
+[[files]]
+path = "ado/powerape_stata_engine.mata"
+size = 15944
+sha256 = "aa8ce22746d40245444a37a408723a520c4c5e5394634a849b1978ed042220c7"
+kind = "file"
+
+[[files]]
+path = "ado/powerape_structs.mata"
+size = 2777
+sha256 = "5cc16302150fb21bcf9345b53793cedbde15e6d075c7060c6da381ceb06fa153"
+kind = "file"
+
+[[files]]
+path = "build.do"
+size = 2158
+sha256 = "008de1a0b2e63b3c43f81c110531b0e4b6bc021de7b3e765f6eed17deea3503c"
+kind = "script"
+
+[[files]]
+path = "examples/showcase.do"
+size = 12502
+sha256 = "13ee2c1009d08dcaae8c5177bacc2dbcd35a337fac2761f249f404070b8aadc4"
+kind = "script"
+
+[[files]]
+path = "powerape.pkg"
+size = 4441
+sha256 = "1511e63c46da2fc415c4593327a7797dfa8f96f7d8557394773954da4cfe84d6"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 1211
+sha256 = "4ddc50d849073934ae37243da9246a72fb24a6cfdba3d345eb19aa9e9d3e959f"
+kind = "file"
+
+[[files]]
+path = "tests/run-tests.do"
+size = 51445
+sha256 = "1e285d16b0b35ccf5f678a3d56cf53d1880bc245d1322b5e5c8259beb7191b9f"
+kind = "script"
+
+[[files]]
+path = "validation/RESULTS.md"
+size = 75839
+sha256 = "919e65bff98d9109dbf68d42b01c98bf75e407011ec01c3b47a15fe96f834c4c"
+kind = "file"
+
+[[files]]
+path = "validation/data/did-reference.csv"
+size = 10722
+sha256 = "724e27bc60b1f2b74d772a4f8682edd50ecbd8d269ab045fe8c99abf78b681d9"
+kind = "file"
+
+[[files]]
+path = "validation/data/did-tierA-sizes.csv"
+size = 12016
+sha256 = "275e9fd8b2ea8e78679317f7ad972817ad4404f7feccd3d3b82da901f4f3875e"
+kind = "file"
+
+[[files]]
+path = "validation/data/did-tierD-reference.csv"
+size = 2122
+sha256 = "d74c7dac4eb94466b3917097ef74fd0dd86729af49312767c060201e0d89bda6"
+kind = "file"
+
+[[files]]
+path = "validation/data/didfix_did.csv"
+size = 49693
+sha256 = "d2b91dc5e73efa5a9c15433ad292b67babb5785ea11982bf1a4f0b095b3fe2d4"
+kind = "file"
+
+[[files]]
+path = "validation/data/didfix_didx.csv"
+size = 28838
+sha256 = "a43dd3c8e5f0d4108ae40b3cfff46aade1a570df8c87d8f45d1f42e78b8ecbe7"
+kind = "file"
+
+[[files]]
+path = "validation/data/didfix_pilot.csv"
+size = 95693
+sha256 = "8b85c7a8fbb94eb50f1a6c0b32f56a63cf84f48e399c74523c0df4fe41a8028e"
+kind = "file"
+
+[[files]]
+path = "validation/data/didfix_rp.csv"
+size = 83936
+sha256 = "103562ee37011892cfb9ef2dec110ec77ac62cd7e080d067bc2b3416ae332ef8"
+kind = "file"
+
+[[files]]
+path = "validation/data/didfix_rs.csv"
+size = 144505
+sha256 = "cc3432ef3f9df0e7fe6c5a31ea54838d80656ab987b8f2557546ac8522dffd92"
+kind = "file"
+
+[[files]]
+path = "validation/data/didfix_sub.csv"
+size = 35828
+sha256 = "f275aecc07413711383cf17b1259aa6dd5d0d4376fb133f2a3ffac4f7458123a"
+kind = "file"
+
+[[files]]
+path = "validation/data/fixA.csv"
+size = 48298
+sha256 = "49e4e8619f3181fc8a40e05a1ebd987ea52e9f50b9205865f19177929648f6c9"
+kind = "file"
+
+[[files]]
+path = "validation/data/fixB.csv"
+size = 78417
+sha256 = "b192fd3d7923c8301c2138894a0006091e61db5640bb39216b826ce032661d9d"
+kind = "file"
+
+[[files]]
+path = "validation/data/fixC.csv"
+size = 48303
+sha256 = "7c09d5530d5e1b6b5060aefed8185f2b613f09e0061a065edea91744fa87d018"
+kind = "file"
+
+[[files]]
+path = "validation/data/fixD.csv"
+size = 80655
+sha256 = "004127dc4218ef59a935988479d693f85e4c0be6ba89b6bb4e1b0f08e600dfd5"
+kind = "file"
+
+[[files]]
+path = "validation/data/fixE.csv"
+size = 80625
+sha256 = "79dc60ae829729c4a8ff68c024f1aa645f8acf321494af79a573469acd3357cf"
+kind = "file"
+
+[[files]]
+path = "validation/data/fixF.csv"
+size = 112962
+sha256 = "e405992147c0735ac525b86834b0119a2ee0ebe4f1a64b389a731cc655313a18"
+kind = "file"
+
+[[files]]
+path = "validation/data/fixG.csv"
+size = 21831
+sha256 = "3e41ae49ce1a5e6c39d56f995fa68ae6edf6c6a892698e98f5e270f1b9714573"
+kind = "file"
+
+[[files]]
+path = "validation/data/fixH.csv"
+size = 127916
+sha256 = "09a18294af912e560285d0bd6d51dc4e379d8193902c348b0005055754a7e6a3"
+kind = "file"
+
+[[files]]
+path = "validation/data/pilot600.csv"
+size = 12553
+sha256 = "5c438583db246be37b1c0fe5367cd6194c0c676d21d2009c95c4fc29c3d63361"
+kind = "file"
+
+[[files]]
+path = "validation/data/reference.csv"
+size = 4906
+sha256 = "4126326517d69e648303c9d307b0c82cdcab26f60f0fcbff933b7a33bef15e9c"
+kind = "file"
+
+[[files]]
+path = "validation/data/tierD-reference.csv"
+size = 1678
+sha256 = "37a0af40242ee569f29d84a1b9bf7bb0e91a8736e6a88f0bb287588a82b7f75f"
+kind = "file"
+
+[[files]]
+path = "validation/did-tierA-results.txt"
+size = 4256
+sha256 = "90517135aab13548eb0ae46e0a651db6349f1dcb80f9326fac7ef76ae178a12e"
+kind = "file"
+
+[[files]]
+path = "validation/did-tierB-results.txt"
+size = 25360
+sha256 = "75e9a7a6932888b7ee7560438ef40ffd25ac98b0eb9127fa0a407373b1daecea"
+kind = "file"
+
+[[files]]
+path = "validation/did-tierC-results.txt"
+size = 27667
+sha256 = "90b8bf2494df896e164a60ce1d627edb27333091018c35736bc5cc0171376ee3"
+kind = "file"
+
+[[files]]
+path = "validation/did-tierD-results.txt"
+size = 7815
+sha256 = "a1a311d36716d32cd72603955083e3895c17f4a56dd22b19bd237c38ba2848f0"
+kind = "file"
+
+[[files]]
+path = "validation/did_export_fixtures.R"
+size = 14184
+sha256 = "5312d7504253f9a64d2e76270a0834224166e5d11bd2b189573358c73fd1e800"
+kind = "file"
+
+[[files]]
+path = "validation/did_tierD_r.R"
+size = 7466
+sha256 = "2d176284e64f56d19ff04398caa766652009e6bf8d29388a300c30774616a416"
+kind = "file"
+
+[[files]]
+path = "validation/did_tierD_r.log"
+size = 43
+sha256 = "e54e6d1d63a9553b10efcf8bd2396bcfd4bcd940e3eb2dd2ba28dbb260e61007"
+kind = "file"
+
+[[files]]
+path = "validation/export_fixtures.R"
+size = 10127
+sha256 = "eea8fcabebc76b877b6e3a0e270f35f4be062158f8c3128c6cc7f91c7995b311"
+kind = "file"
+
+[[files]]
+path = "validation/tierA-results.txt"
+size = 1474
+sha256 = "51dbc26a645394a1685b57040a7ecc173d7176d980124279a6f0fc45deb0d8d3"
+kind = "file"
+
+[[files]]
+path = "validation/tierB-results.txt"
+size = 17914
+sha256 = "ee3ae521cbc4a2465eef9d2870e562eaebd89b2eab5c6654909ce6deeada5470"
+kind = "file"
+
+[[files]]
+path = "validation/tierC-results.txt"
+size = 3374
+sha256 = "601d4d1dae57bd35ba2ebc479334d1d87589263bb069e160a85ddb2277dcb40b"
+kind = "file"
+
+[[files]]
+path = "validation/tierD-results.txt"
+size = 6314
+sha256 = "33db13989d422544eede31adf37b032a28a2eb04f6cfb1e58b974a8f3b3f4258"
+kind = "file"
+
+[[files]]
+path = "validation/tierD_r.R"
+size = 7636
+sha256 = "3eeb224267284ba2b5a084f765d0af5db8a4aa7710e0a0c5250f39496cebadd3"
+kind = "file"
+
+[[files]]
+path = "validation/tierD_r.log"
+size = 26
+sha256 = "0351421c6ce6bb9c7346b2dc946ff00a3409f79da4b8d821cdd698e28aec9324"
+kind = "file"
+
+[[files]]
+path = "validation/v_did_tierA.do"
+size = 10288
+sha256 = "ffa6a837d24c5df7019ba7205d163e08445441d1bccb7906ad74efa53424a2d3"
+kind = "script"
+
+[[files]]
+path = "validation/v_did_tierA.log"
+size = 16632
+sha256 = "7d7fbd753dcd262997cbb1b8019ffcbe985a897a86c3454e2e38016b30eacc54"
+kind = "file"
+
+[[files]]
+path = "validation/v_did_tierB.do"
+size = 10948
+sha256 = "797cfba6fe0b22f8a64e1b6059c2e526fd585c65cf7063fdbdaf8df79da87e21"
+kind = "script"
+
+[[files]]
+path = "validation/v_did_tierB.log"
+size = 37565
+sha256 = "aa95d17cd4b2bdcb81eb23cc7912225a25f69bcf440f80ff6a1d5806f7ce5a37"
+kind = "file"
+
+[[files]]
+path = "validation/v_did_tierC.do"
+size = 8276
+sha256 = "cfbea99831481cdc06ff2ba5a30f280247fa12c8589493e361b9d1a4d775e6ad"
+kind = "script"
+
+[[files]]
+path = "validation/v_did_tierC.log"
+size = 45801
+sha256 = "f03161ea8615d667c5069f991c80bca84913b5c0dd177d6fd9be0ebbdbd884f0"
+kind = "file"
+
+[[files]]
+path = "validation/v_did_tierD.do"
+size = 15162
+sha256 = "2df6d17be01c7c753c064597d09b9e948c0bb149625a31eb4be1dc7c997f28a3"
+kind = "script"
+
+[[files]]
+path = "validation/v_did_tierD.log"
+size = 23484
+sha256 = "5b82528ae640e746d7cdc1046b4d9c2447912f32eae7d66d6e7cbeaf02d8f52c"
+kind = "file"
+
+[[files]]
+path = "validation/v_tierA.do"
+size = 8150
+sha256 = "e4c083b37c069e56d77b382e5684b55b2c1b62ac1d1e50d9da5de3fd59904774"
+kind = "script"
+
+[[files]]
+path = "validation/v_tierA.log"
+size = 11884
+sha256 = "acbba7a9f79e979cfacb4f30cdd2ff25479d143a2cc7c0502791be95b77020db"
+kind = "file"
+
+[[files]]
+path = "validation/v_tierB.do"
+size = 19193
+sha256 = "60d4213f785bcd2ea4eab46c1c301a9fd93280741102d17f6b8e65c33928fda8"
+kind = "script"
+
+[[files]]
+path = "validation/v_tierB.log"
+size = 39927
+sha256 = "974ebc6a4617e7582c726d26b55172941a3dae307103316feba4cd8c5db7d574"
+kind = "file"
+
+[[files]]
+path = "validation/v_tierC.do"
+size = 7308
+sha256 = "a98b8b04fa11bf8fda354e8f86a6550016d2ee040e95eafc6c2c1f010d7d2015"
+kind = "script"
+
+[[files]]
+path = "validation/v_tierC.log"
+size = 10633
+sha256 = "9dd4f5a65dbf1f51af4acb7f11c35982796c7f482f9f9b1520aa8c60a602fe96"
+kind = "file"
+
+[[files]]
+path = "validation/v_tierD.do"
+size = 13945
+sha256 = "3b496b4b909fb359f23f2e514b0a42717ec887f5c4b609fc6aa4eec61c53a1fc"
+kind = "script"
+
+[[files]]
+path = "validation/v_tierD.log"
+size = 20852
+sha256 = "6f2bed7ce4f9ec9d0e2bc3a3d1c7908d89abe18f793ceaf5b9498aa6ab73710d"
+kind = "file"
+
+[[scripts]]
+path = "build.do"
+kind = "script"
+sha256 = "008de1a0b2e63b3c43f81c110531b0e4b6bc021de7b3e765f6eed17deea3503c"
+
+[[scripts]]
+path = "examples/showcase.do"
+kind = "script"
+sha256 = "13ee2c1009d08dcaae8c5177bacc2dbcd35a337fac2761f249f404070b8aadc4"
+
+[[scripts]]
+path = "tests/run-tests.do"
+kind = "script"
+sha256 = "1e285d16b0b35ccf5f678a3d56cf53d1880bc245d1322b5e5c8259beb7191b9f"
+
+[[scripts]]
+path = "validation/v_did_tierA.do"
+kind = "script"
+sha256 = "ffa6a837d24c5df7019ba7205d163e08445441d1bccb7906ad74efa53424a2d3"
+inputs = ["delimited"]
+outputs = ["v_did_tierA.log"]
+
+[[scripts]]
+path = "validation/v_did_tierB.do"
+kind = "script"
+sha256 = "797cfba6fe0b22f8a64e1b6059c2e526fd585c65cf7063fdbdaf8df79da87e21"
+inputs = ["delimited"]
+outputs = ["v_did_tierB.log"]
+
+[[scripts]]
+path = "validation/v_did_tierC.do"
+kind = "script"
+sha256 = "cfbea99831481cdc06ff2ba5a30f280247fa12c8589493e361b9d1a4d775e6ad"
+inputs = ["delimited"]
+outputs = ["v_did_tierC.log"]
+
+[[scripts]]
+path = "validation/v_did_tierD.do"
+kind = "script"
+sha256 = "2df6d17be01c7c753c064597d09b9e948c0bb149625a31eb4be1dc7c997f28a3"
+inputs = ["delimited"]
+outputs = ["v_did_tierD.log"]
+
+[[scripts]]
+path = "validation/v_tierA.do"
+kind = "script"
+sha256 = "e4c083b37c069e56d77b382e5684b55b2c1b62ac1d1e50d9da5de3fd59904774"
+outputs = ["v_tierA.log"]
+
+[[scripts]]
+path = "validation/v_tierB.do"
+kind = "script"
+sha256 = "60d4213f785bcd2ea4eab46c1c301a9fd93280741102d17f6b8e65c33928fda8"
+inputs = ["delimited"]
+outputs = ["v_tierB.log"]
+
+[[scripts]]
+path = "validation/v_tierC.do"
+kind = "script"
+sha256 = "a98b8b04fa11bf8fda354e8f86a6550016d2ee040e95eafc6c2c1f010d7d2015"
+inputs = ["delimited"]
+outputs = ["v_tierC.log"]
+
+[[scripts]]
+path = "validation/v_tierD.do"
+kind = "script"
+sha256 = "3b496b4b909fb359f23f2e514b0a42717ec887f5c4b609fc6aa4eec61c53a1fc"
+inputs = ["delimited"]
+outputs = ["v_tierD.log"]
