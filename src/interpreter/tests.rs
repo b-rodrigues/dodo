@@ -3775,7 +3775,22 @@ xpose, clear varname
 assert _N == 2 & _varname[1] == "g" & _varname[2] == "y"
 assert v1[1] == 1 & v4[1] == 2 & v1[2] == 7 & v4[2] == 18
 
-* 6. Mata _unlink() returns 0 when file does not exist
+* 6. _estimates drop cancels _estimates hold ..., restore on program exit
+clear
+set obs 10
+gen x = _n
+gen y = 2 * x + 1
+capture program drop _test_hold_drop
+program define _test_hold_drop
+    tempname prev
+    _estimates hold `prev', nullok restore
+    quietly regress y x
+    _estimates drop `prev'
+end
+_test_hold_drop
+assert abs(_b[x] - 2) < 1e-8 & abs(_b[_cons] - 1) < 1e-8
+
+* 7. Mata _unlink() returns 0 when file does not exist
 mata:
     assert(_unlink("{}/nonexistent_w17.tmp") == 0)
 end

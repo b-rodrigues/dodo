@@ -2251,6 +2251,11 @@ impl Interpreter {
                     let keys: Vec<String> = self.stored_estimates.keys().cloned().collect();
                     self.stored_estimates.clear();
                     self.stored_eclass.clear();
+                    self.held_estimates.clear();
+                    self.held_eclass.clear();
+                    for frame in &mut self.held_restore_stack {
+                        frame.clear();
+                    }
                     if let Some(ds) = self.dataset.as_mut() {
                         for k in keys {
                             let _ = ds.drop_variable(&format!("_est_{k}"));
@@ -2260,6 +2265,11 @@ impl Interpreter {
                     for name in split_names(target) {
                         self.stored_estimates.remove(&name);
                         self.stored_eclass.remove(&name);
+                        self.held_estimates.remove(&name);
+                        self.held_eclass.remove(&name);
+                        for frame in &mut self.held_restore_stack {
+                            frame.retain(|n| n != &name);
+                        }
                         if let Some(ds) = self.dataset.as_mut() {
                             let _ = ds.drop_variable(&format!("_est_{name}"));
                         }
