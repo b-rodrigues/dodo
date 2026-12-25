@@ -1,0 +1,10 @@
+v 3
+d riflogit: Stata module to fit unconditional logistic regression
+d 
+d Author: Ben Jann, University of Bern, ben.jann@unibe.ch
+d
+d Distribution-Date: 20230116
+f riflogit.ado
+f riflogit_RIF.ado
+f riflogit.sthlp
+f riflogit_p.ado

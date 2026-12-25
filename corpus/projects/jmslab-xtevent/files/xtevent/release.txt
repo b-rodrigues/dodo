@@ -1,0 +1,26 @@
+xtevent 3.1.0 - July 11 2024
+
+
+Authors:
+
+    Simon Freyaldenhoven, Federal Reserve Bank of Philadelphia.
+       simon.freyaldenhoven@phil.frb.org
+    Christian Hansen, University of Chicago, Booth School of Business.
+       chansen1@chicagobooth.edu
+    Jorge Pérez Pérez, Banco de México.
+       jorgepp@banxico.org.mx
+    Jesse Shapiro, Harvard University and NBER.
+       jesse.m.shapiro@gmail.com       
+
+
+Simon Freyaldenhoven, Christian Hansen, Jorge Pérez Pérez, and Jesse M. Shapiro. (2021) 
+"Visualization, Identification, and Estimation in the Panel Event-Study Design." NBER Working Paper No. 29170.
+
+
+Changelog:
+- Options for choosing the largest available estimation window, and the largest available balanced estimation window
+- Simpler syntax for Sun and Abraham (2021) estimation with automatic cohort variables generation
+- New default graph style for Stata 18 
+- Fixed bugs present in version 3.0.0
+
+For more information, see https://github.com/JMSLab/xtevent/releases/tag/v3.1.0.

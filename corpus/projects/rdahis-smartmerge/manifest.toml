@@ -1,0 +1,67 @@
+datasets = []
+scripts = []
+
+[project]
+id = "rdahis-smartmerge"
+source = "github"
+repository = "https://github.com/rdahis/smartmerge"
+commit = "d5f9e760e503ccfb8f3494bafa38cd78322598ca"
+license = "MIT"
+
+[summary]
+file_count = 8
+total_bytes = 14429
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 9
+sha256 = "e2eb93a61ffd7877ea5c751abcb3a618e8e2e9a2073a27f66d4114fe10819f86"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 318
+sha256 = "926ed1687769b83dac8310b5b012959c35936712ad77adb3aebbb43313042498"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "05a4b93afbb6587d5de785c1651a53da595586c678fd07bc5c546f0c8f67db9d"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1203
+sha256 = "79392ae7723c00c75853d2c4472e9fe54971bba985272d37142c1254e0e7dc98"
+kind = "file"
+
+[[files]]
+path = "smartmerge/smartmerge.ado"
+size = 9509
+sha256 = "83be6c8e478cc27f625918d545f641b8ecc363fcfe2cda9e967928ee80f44226"
+kind = "file"
+
+[[files]]
+path = "smartmerge/smartmerge.pkg"
+size = 90
+sha256 = "cac73ed673cbbcaee97d89d58daa6b49b4cd0387ec01d61503ec8ed077619310"
+kind = "file"
+
+[[files]]
+path = "smartmerge/smartmerge.sthlp"
+size = 2101
+sha256 = "cc1ca73de621ccc60662c3c8d76c4755a5f4b6181194d17b9b5fc32d3b1b4d79"
+kind = "file"
+
+[[files]]
+path = "smartmerge/stata.toc"
+size = 129
+sha256 = "37ad2a3bdcd91a5a5b6730f86eaf35b5e400775af94fce98dad87e34b3ccb622"
+kind = "file"

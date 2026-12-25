@@ -1,0 +1,61 @@
+datasets = []
+scripts = []
+
+[project]
+id = "robreg-benjann"
+source = "github"
+repository = "https://github.com/benjann/robreg.git"
+commit = "f5610d0ab2ef110e6c2c20a264aa12f4d7734b99"
+license = "MIT"
+
+[summary]
+file_count = 7
+total_bytes = 204762
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 261
+sha256 = "59fa2a8f9f15aad132d2f1c6992001adbaf0afde6317f2585871e1d132a0f6e3"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "288edc639f5c34173d148186f8254137b78c1d86f48f45400f509c0566fbb67f"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 3292
+sha256 = "0bc8e34030a17cf319fbb31e8f40c464685cc1d944a362c9c377dffd1f5553c0"
+kind = "file"
+
+[[files]]
+path = "robreg.ado"
+size = 140114
+sha256 = "7a719a7e63fc6390850c80afe5caaa62bc68ed7b94f9b45e1b3e72f030fd7d72"
+kind = "file"
+
+[[files]]
+path = "robreg.pkg"
+size = 187
+sha256 = "b1e928f8b6de161dc2d99f16b0c7a19dae11518941cd6427bd399c54e70448b0"
+kind = "file"
+
+[[files]]
+path = "robreg.sthlp"
+size = 59778
+sha256 = "93e3f1fe058c71dde4d6b3a71be75db5f47154514dbac3c05e8b42c197c3a012"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 65
+sha256 = "b7ab69695f19d08d9b3769c68c61fcfe8118cb3668667e58082005dba542ee83"
+kind = "file"

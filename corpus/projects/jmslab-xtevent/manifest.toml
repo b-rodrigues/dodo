@@ -1,0 +1,185 @@
+datasets = []
+
+[project]
+id = "jmslab-xtevent"
+source = "github"
+repository = "https://github.com/JMSLab/xtevent"
+commit = "50aa5d4433e6e144645f6f7ffd3f07a4b58c8967"
+license = "MIT"
+
+[summary]
+file_count = 24
+total_bytes = 297559
+do_files = 2
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 2
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 293
+sha256 = "9b68007a1efd90282dd138808f54d35f174321f0aef8ed21bda83323bd783558"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 312
+sha256 = "e56919aa00486d7ab09a511dddfaea543eb17d5c37c38b11e440ede6fdbd00be"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1134
+sha256 = "297c8d4e18ca0e70304b3a498beca1f15c0825fbc92e6284b0d39c25f8c61641"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 10433
+sha256 = "7363ca2dda8a2ece9dcbb63a14823eaa7384136c4d831c4172bba7d6a1d16601"
+kind = "file"
+
+[[files]]
+path = "dependency.do"
+size = 441
+sha256 = "a6e942e43417fef349f0bc766f31f8e9a462f1410fde72421acc1f5e4fb87f07"
+kind = "script"
+
+[[files]]
+path = "impute_option_description.html"
+size = 43627
+sha256 = "c11e223010f5efbd372a561f97a13352152289deed37034c846b89b95455b583"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 423
+sha256 = "7f6707d9c9943ea971395575ef6fe8cef95e6f01ffbf441efc30d0f9d2dcc120"
+kind = "file"
+
+[[files]]
+path = "test/test.do"
+size = 19345
+sha256 = "3e5f1efd9b300e9a51f6b2e0fd6dda78e888041d014cf6b2107cb30931cec82f"
+kind = "script"
+
+[[files]]
+path = "xtevent/_eventgenvars.ado"
+size = 26580
+sha256 = "36390e3006d545861028c296990f3791cc7f73fb0243fa7cc8de07b212eaf15c"
+kind = "file"
+
+[[files]]
+path = "xtevent/_eventiv.ado"
+size = 25627
+sha256 = "fac23ec99dfb33e9346d416f543dcaf2892a3091c8fedc01027eb40cd94c487d"
+kind = "file"
+
+[[files]]
+path = "xtevent/_eventivstatic.ado"
+size = 9601
+sha256 = "b102f94c6b4fcc84e341f6fa0d810a3b03273ab1a47026fde67d789b7a08bcfd"
+kind = "file"
+
+[[files]]
+path = "xtevent/_eventols.ado"
+size = 38860
+sha256 = "ce5503907001f448e1584f98123986b496931c3f9d81f40a857d5a36b6187f34"
+kind = "file"
+
+[[files]]
+path = "xtevent/_eventolsstatic.ado"
+size = 3539
+sha256 = "feec176175ced1ef69f539a8cf0fe2780d77ea0601d7d644d4b6522f2e216dd1"
+kind = "file"
+
+[[files]]
+path = "xtevent/get_unit_time_effects.ado"
+size = 2851
+sha256 = "1567a1e65684b9d2f3ef5c25990aac387d7c7f899e79ab0aad48a08e0127b1f9"
+kind = "file"
+
+[[files]]
+path = "xtevent/get_unit_time_effects.sthlp"
+size = 4911
+sha256 = "8b5f69545e13f1a708feb774514a21925536415f90282454adfe9db157831ce8"
+kind = "file"
+
+[[files]]
+path = "xtevent/install.txt"
+size = 150
+sha256 = "e565ac6a51e8642c707134595a94aa32ecd19eb9096809f082dad395d2b48028"
+kind = "file"
+
+[[files]]
+path = "xtevent/release.txt"
+size = 1029
+sha256 = "3d98b95593f221462186437afae44d55afee152842ecbe752638b7be52935a87"
+kind = "file"
+
+[[files]]
+path = "xtevent/xtevent.ado"
+size = 15351
+sha256 = "264b987d41532e73f115a72cbd19724839da50fe8eabde54f97f9b198427d938"
+kind = "file"
+
+[[files]]
+path = "xtevent/xtevent.sthlp"
+size = 30388
+sha256 = "53b8073606233fb2a7cd04022f03f0c7c59139a21e3577de6d240909a2a1cbea"
+kind = "file"
+
+[[files]]
+path = "xtevent/xteventplot.ado"
+size = 32703
+sha256 = "fe3ec88c73c613daf20d4b9c2677f304abc981370ac6248663939bc60ff868db"
+kind = "file"
+
+[[files]]
+path = "xtevent/xteventplot.sthlp"
+size = 12420
+sha256 = "b7a5d94a56b3097aa4bac5ed8d5618f3a963cb5bcbcd5c26ff96cd61ea273cf6"
+kind = "file"
+
+[[files]]
+path = "xtevent/xteventtest.ado"
+size = 10284
+sha256 = "f7776775394e6544a07aff4d9c9ffd1a477b7175d996b67dd811886e29e67cbe"
+kind = "file"
+
+[[files]]
+path = "xtevent/xteventtest.sthlp"
+size = 6337
+sha256 = "4a7e650de737b3a8e372765bd2e977a84eb3249412a3eede8538cb2e3948be6d"
+kind = "file"
+
+[[files]]
+path = "xtevent.pkg"
+size = 920
+sha256 = "31c9377008ee7b742630def0bf32f9f9552225350d483be50b4e73608bf3fb2f"
+kind = "file"
+
+[[scripts]]
+path = "dependency.do"
+kind = "script"
+sha256 = "a6e942e43417fef349f0bc766f31f8e9a462f1410fde72421acc1f5e4fb87f07"
+packages = [
+    "ftools",
+    "reghdfe",
+    "ivreg2",
+    "ivreghdfe",
+    "ranktest",
+    "avar",
+]
+
+[[scripts]]
+path = "test/test.do"
+kind = "script"
+sha256 = "3e5f1efd9b300e9a51f6b2e0fd6dda78e888041d014cf6b2107cb30931cec82f"
+inputs = [
+    "example31.dta",
+    "small_repeated_cross_sectional_example31.dta",
+    "effect_file.dta",
+]

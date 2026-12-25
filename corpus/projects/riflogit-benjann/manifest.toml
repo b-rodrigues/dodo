@@ -1,0 +1,73 @@
+datasets = []
+scripts = []
+
+[project]
+id = "riflogit-benjann"
+source = "github"
+repository = "https://github.com/benjann/riflogit.git"
+commit = "2978169aa7ad0a06fd9f0c4f56f00b5f4790192b"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 14886
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 261
+sha256 = "573a4bd2ea6141802d28509a8206ebce2034477ab8424abef9558a9da536c15e"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "f197e3a5db6949c639fcbf162f11b164e60c24a7c7520821987d334656490083"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 669
+sha256 = "c4beb0eecb2575c7707e26e4610ae01dc4fc7bbd96cda3280719cfb6afb9e55f"
+kind = "file"
+
+[[files]]
+path = "riflogit.ado"
+size = 3552
+sha256 = "20e3315ec70b27b17e8489f7a862c66e5726544e8f87d7aac978ebbed93f2540"
+kind = "file"
+
+[[files]]
+path = "riflogit.pkg"
+size = 231
+sha256 = "18bbb7f5ae7ea9ada223e83d7d2101deb2ae633eece99c0fa691752c2167ecb1"
+kind = "file"
+
+[[files]]
+path = "riflogit.sthlp"
+size = 6656
+sha256 = "112519c8336441cb57d3b57c2ae7c3b3725b41bd393619f70f0beeeed0f08698"
+kind = "file"
+
+[[files]]
+path = "riflogit_RIF.ado"
+size = 596
+sha256 = "f96f519435b24742992666a8191630a690cc82af44fac90ae3ed8aec8fe25503"
+kind = "file"
+
+[[files]]
+path = "riflogit_p.ado"
+size = 1787
+sha256 = "d21868bced24600f80c2c311d4bdb22ab88c3910b5edef1a7172818ec952259d"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 69
+sha256 = "b39bac1b1cf52350b3037bf169bd96fb2c651cf113a170a4037108253ad5041e"
+kind = "file"

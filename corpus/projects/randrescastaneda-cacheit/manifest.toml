@@ -1,0 +1,181 @@
+datasets = []
+
+[project]
+id = "randrescastaneda-cacheit"
+source = "github"
+repository = "https://github.com/randrescastaneda/cacheit"
+commit = "bd84847bb37f8ff79457e46e16c7cd27c9e93c20"
+license = "MIT"
+
+[summary]
+file_count = 23
+total_bytes = 155532
+do_files = 5
+dta_files = 0
+smcl_files = 0
+markup_do_files = 1
+executable_scripts = 4
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 90
+sha256 = "8b00bc453fee5eb45005c0f81aef6f129b6c06078144d45c15da22b188fda6c6"
+kind = "file"
+
+[[files]]
+path = "DEVELOPMENT_LOG.md"
+size = 21714
+sha256 = "97a905b3e092308b96c355f333ada6f87cff9600548c2468bd9f4e5da6fa820f"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 332
+sha256 = "19221855fc80081bd1a0dbd4303cc4752f93563b0cbf70c7d0aceab8c2d4d72b"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1095
+sha256 = "afd3f9b67eb374c9a1b11ae472540cc5e5426124eab1ea93c9b98aa70656b1a4"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 18774
+sha256 = "9bf4ca548a12c80dcf5752d5a032c19511b92e0f7059e6ddd2b0b1337090d1bc"
+kind = "file"
+
+[[files]]
+path = "cacheit.ado"
+size = 32007
+sha256 = "92751442216f9fa5a7a06107268217d98af4fa305b0a3637197a3dfc710dce40"
+kind = "file"
+
+[[files]]
+path = "cacheit.pkg"
+size = 294
+sha256 = "bc1f38a9ca7c66e151b138d9594b3091907b914303b969ebe9685f5138fa10eb"
+kind = "file"
+
+[[files]]
+path = "cacheit.sthlp"
+size = 19572
+sha256 = "7b774d5e93e660999eaa0ab32ae3808614668b730b1eb00829f26365bf9fed05"
+kind = "file"
+
+[[files]]
+path = "cacheit_clean.ado"
+size = 2783
+sha256 = "d1e661ae737cb1b5c229c0518f7833b6e85dcb3687eae89f84362cb03c3ed10a"
+kind = "file"
+
+[[files]]
+path = "cacheit_examples.ado"
+size = 2708
+sha256 = "104dba8bbf8ff1ffdf11f59aad6beefb4500f60a9012c8b8514a0a2c262d9909"
+kind = "file"
+
+[[files]]
+path = "cacheit_hash.ado"
+size = 1893
+sha256 = "a4573557f165d1180c2efbe2740344a0489e7e0ceff769a136d1b45dd1a33b49"
+kind = "file"
+
+[[files]]
+path = "cacheit_list.ado"
+size = 1812
+sha256 = "43d1cc53cb4fd6a67ed1c06c4d80a2acb1dde0e398355eb0dc611080285f79d5"
+kind = "file"
+
+[[files]]
+path = "cacheit_utils.ado"
+size = 1866
+sha256 = "4dcc0312d2acca4b0a3913194043ca2fc898c865b1baa18d6e57c3f01a109d5b"
+kind = "file"
+
+[[files]]
+path = "make.do"
+size = 1991
+sha256 = "cc2df6b7b90e7540ea2cbdc36c752dfdf2b395ad45e105690e55ae7ecaa8b538"
+kind = "script"
+
+[[files]]
+path = "run_tests.ado"
+size = 6341
+sha256 = "d0005e8a8aecf47944e7b389ec5bdc32d0e1f4a7c6efd10969e00868f2c78969"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 270
+sha256 = "e72ffc479894a4ab980c495c648b160514bcadc5beca07afc93b60504271e6fc"
+kind = "file"
+
+[[files]]
+path = "test/README.md"
+size = 1429
+sha256 = "c004892c9b6de89096b5df39e75462951e2aa81b7414e02cdb3c0b2e88f0299b"
+kind = "file"
+
+[[files]]
+path = "test/_cache/cached_commands.txt"
+size = 29
+sha256 = "43771f16c3e8c38d5ba2ebb4be17561412111fade2c67545a7ce271ab53439c4"
+kind = "file"
+
+[[files]]
+path = "test/run_tests.do"
+size = 2477
+sha256 = "9adfcbacb6d79b30576dbc0121d9d8ebbe3c9dc6cad2e32b14729fa2603f2a28"
+kind = "smcl_template"
+
+[[files]]
+path = "test/test_utils.ado"
+size = 9899
+sha256 = "97b6da4af3c4d6951c0009514aa236bd2946790563714ec2861c85b8d6b51e42"
+kind = "file"
+
+[[files]]
+path = "test/unit/test_units_advanced.do"
+size = 10398
+sha256 = "bd93b7838c97bffdf7f9e0a606cabc508d4c882282f7838c62a8a39153835e56"
+kind = "script"
+
+[[files]]
+path = "test/unit/test_units_bugs.do"
+size = 8081
+sha256 = "5012acac153ef097e076635a419c6e279510fdb3f0f70b08a0ac918e5144e626"
+kind = "script"
+
+[[files]]
+path = "test/unit/test_units_core.do"
+size = 9677
+sha256 = "da547ec287f268d27eb1552480b077415f3d4fec5fa00262fcc113eb511aa3b6"
+kind = "script"
+
+[[scripts]]
+path = "make.do"
+kind = "script"
+sha256 = "cc2df6b7b90e7540ea2cbdc36c752dfdf2b395ad45e105690e55ae7ecaa8b538"
+
+[[scripts]]
+path = "test/run_tests.do"
+kind = "smcl_template"
+sha256 = "9adfcbacb6d79b30576dbc0121d9d8ebbe3c9dc6cad2e32b14729fa2603f2a28"
+
+[[scripts]]
+path = "test/unit/test_units_advanced.do"
+kind = "script"
+sha256 = "bd93b7838c97bffdf7f9e0a606cabc508d4c882282f7838c62a8a39153835e56"
+
+[[scripts]]
+path = "test/unit/test_units_bugs.do"
+kind = "script"
+sha256 = "5012acac153ef097e076635a419c6e279510fdb3f0f70b08a0ac918e5144e626"
+
+[[scripts]]
+path = "test/unit/test_units_core.do"
+kind = "script"
+sha256 = "da547ec287f268d27eb1552480b077415f3d4fec5fa00262fcc113eb511aa3b6"

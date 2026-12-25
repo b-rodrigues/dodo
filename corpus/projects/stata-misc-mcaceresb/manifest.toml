@@ -1,0 +1,161 @@
+datasets = []
+
+[project]
+id = "stata-misc-mcaceresb"
+source = "github"
+repository = "https://github.com/mcaceresb/stata-misc.git"
+commit = "971ca9cdce2bc5738b99243e0a2dc5a9c1c49612"
+license = "MIT"
+
+[summary]
+file_count = 23
+total_bytes = 33737
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 4
+sha256 = "a325dcacb80b202a014b420b93fc19061900018f8ce216d0a0cb00d610ec7f97"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 272
+sha256 = "18002b223c62e6afa2bf3905c1a7b8dab35a57088f3361334979172895fb49f8"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1080
+sha256 = "aa87d42322ace2bd721ef6f76d3da6475c7e3031ff8416f80118e1c9104ddb19"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2428
+sha256 = "222b9ee740b90293d65246698b34e66cd9a9fd0aef754ded90c0ce7055775598"
+kind = "file"
+
+[[files]]
+path = "ado/bench.ado"
+size = 300
+sha256 = "dea14c1277cc85d59a0381900b26c339df95720fc3522bcd393e7348603418f6"
+kind = "file"
+
+[[files]]
+path = "ado/benchmark.ado"
+size = 2940
+sha256 = "ccc67b26afb477b730086157c4c0c8e3a493dd3ea8cc2664d8f938b6c467f321"
+kind = "file"
+
+[[files]]
+path = "ado/genfly.ado"
+size = 1421
+sha256 = "409453330a39cd423efc93ab2e6a27e0c0a09de470dbb62cd16c5cc16bf9ba00"
+kind = "file"
+
+[[files]]
+path = "ado/head.ado"
+size = 1513
+sha256 = "83506aa708bc3b7ce19f182a3aadc93053df41dc602aa943fbbe0861c01bbeb0"
+kind = "file"
+
+[[files]]
+path = "ado/switchcase.ado"
+size = 5490
+sha256 = "c7a2113925eba28054e71bd24dda231cd01b613e4646783e377da64ef1031eca"
+kind = "file"
+
+[[files]]
+path = "ado/tail.ado"
+size = 1552
+sha256 = "6c9b2286e03de872b59b163cdc2f9eeb2db57bfc4a365bb5d8a5401d99cfeba8"
+kind = "file"
+
+[[files]]
+path = "ado/timestamp.ado"
+size = 1455
+sha256 = "2d21bd57901210121066daae4ddf4a788ad64c651b275cf4d4bf32711b41ce15"
+kind = "file"
+
+[[files]]
+path = "ado/todatetime.ado"
+size = 2286
+sha256 = "5d29023ceabe05a853c61b51999064a5600ea0e70b6cc2517267057ceb608b60"
+kind = "file"
+
+[[files]]
+path = "examples.do"
+size = 1126
+sha256 = "d0b07bd5bceea87408abac8af233ac5849c7d064a615e87c61c9ef833e983ecc"
+kind = "script"
+
+[[files]]
+path = "mcmisc.pkg"
+size = 549
+sha256 = "2eccb1587e5a4c252f5c3118dc997e296dc1c5a09352ce7787b4fa72a8c2f12d"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 122
+sha256 = "3c60cb7f75cc3d21206fdd279ac66fc1746e64b8539d7ab677d8098e0eea63b7"
+kind = "file"
+
+[[files]]
+path = "sthlp/bench.sthlp"
+size = 13
+sha256 = "1a665faac670011b740b70d40e48ee259ced475c3a17af8ac34c4f80d6851fc1"
+kind = "file"
+
+[[files]]
+path = "sthlp/benchmark.sthlp"
+size = 2081
+sha256 = "9e982477d6a465ee441ed291c4581ef186f60fd7d41815e5fc4b464d3ff92837"
+kind = "file"
+
+[[files]]
+path = "sthlp/genfly.sthlp"
+size = 1572
+sha256 = "a310b13b8780bcd58c424d00085484bc5d118af2fd5ae253e876a9264d91f95c"
+kind = "file"
+
+[[files]]
+path = "sthlp/head.sthlp"
+size = 1117
+sha256 = "02db9353cf9c9246419076a9c862192ab134f58f99a6641012d8acc964f8ac7f"
+kind = "file"
+
+[[files]]
+path = "sthlp/switchcase.sthlp"
+size = 2134
+sha256 = "1720ab03a7dd56d7cfb08202b0e6387119260505258831d90d48596617abbc7d"
+kind = "file"
+
+[[files]]
+path = "sthlp/tail.sthlp"
+size = 1116
+sha256 = "1ba5aa851b691457853a432cba61fdf7be307273220f9bce6bb00bced787cffe"
+kind = "file"
+
+[[files]]
+path = "sthlp/timestamp.sthlp"
+size = 1189
+sha256 = "2c91eda3375ced44cb88cb6065367905c1c2e0e6c3715a797a6c824ed53345ed"
+kind = "file"
+
+[[files]]
+path = "sthlp/todatetime.sthlp"
+size = 1977
+sha256 = "5814aec0502d17180a321b7c1ac4983aeecb60d98fca74bc3649fdb8937d2141"
+kind = "file"
+
+[[scripts]]
+path = "examples.do"
+kind = "script"
+sha256 = "d0b07bd5bceea87408abac8af233ac5849c7d064a615e87c61c9ef833e983ecc"

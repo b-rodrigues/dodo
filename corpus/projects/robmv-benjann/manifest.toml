@@ -1,0 +1,67 @@
+datasets = []
+scripts = []
+
+[project]
+id = "robmv-benjann"
+source = "github"
+repository = "https://github.com/benjann/robmv.git"
+commit = "31f93af97698a88360bf35ffda0abf0b8dfd32f0"
+license = "MIT"
+
+[summary]
+file_count = 8
+total_bytes = 188594
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 273
+sha256 = "15c3761e4df2b7e6f28c230cbb31a76a25f39bd8daef2aa8601710f963497d32"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "af4ae25c5598b6b0a3be4511d3ec3218b2ed4dc598fe5464401e507df56a5f5b"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1314
+sha256 = "30ad7ff555c2f4acb06e153cd07d5c3646293b619696d60838bd4a0df6532b34"
+kind = "file"
+
+[[files]]
+path = "robmv.ado"
+size = 119460
+sha256 = "5012ed4fa69b1fa1d46da42721ca7e6613295ff21869bc573629278c15ed0bd2"
+kind = "file"
+
+[[files]]
+path = "robmv.pkg"
+size = 225
+sha256 = "d6c15a9eded4032b96ada509079e3c28b39e52c907916a0486209010ba27e82e"
+kind = "file"
+
+[[files]]
+path = "robmv.sthlp"
+size = 53619
+sha256 = "9faaaa4b7746ae9c3c841205eba83d83b8215314dacd791dd7dbf87e9dfcf76d"
+kind = "file"
+
+[[files]]
+path = "robmv_p.ado"
+size = 12551
+sha256 = "5c9f65a3504fcb96928f024559223298085760cbd909ee88937cecaced502b83"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 87
+sha256 = "c7c1aa2ab685303eb01e4598d56a8ca3ab3f0fbf94e8fe9ab41ea5a9d3378e3c"
+kind = "file"
