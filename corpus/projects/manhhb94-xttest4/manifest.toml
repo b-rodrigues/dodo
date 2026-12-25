@@ -1,0 +1,55 @@
+datasets = []
+scripts = []
+
+[project]
+id = "manhhb94-xttest4"
+source = "github"
+repository = "https://github.com/ManhHB94/xttest4"
+commit = "500c2a8b565fe950830e13ff0bbb796e03c12d03"
+license = "GPL-3.0"
+
+[summary]
+file_count = 6
+total_bytes = 60370
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 320
+sha256 = "a994b5d7e2887e2633ecc43148b8350189734f66e9b06c531d8108c51a66f676"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 75
+sha256 = "d764f8d869f915e797a10f001b6a64ba85527d241133409448bf741df798df5d"
+kind = "file"
+
+[[files]]
+path = "xttest4.ado"
+size = 20640
+sha256 = "f0d69ce5bc74803e43a485582db311e28aa17a78454770364241f90aa593efe7"
+kind = "file"
+
+[[files]]
+path = "xttest4.pkg"
+size = 166
+sha256 = "3e4c9caa2956bfe060be939724c2cc2b942522e7ecfdb27dae60e8512abd63a3"
+kind = "file"
+
+[[files]]
+path = "xttest4.sthlp"
+size = 4020
+sha256 = "bf82ae429d2a325dee2a609fb06cc05b433c4d88ddcfceec87d1fb596f45f69a"
+kind = "file"

@@ -1,0 +1,65 @@
+datasets = []
+
+[project]
+id = "econcz-stata-igras"
+source = "github"
+repository = "https://github.com/econcz/stata-igras"
+commit = "8d06457ba096fecdf303a8388ab8c6db39e38053"
+license = "MIT"
+
+[summary]
+file_count = 7
+total_bytes = 86943
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 320
+sha256 = "c302edc5010c3c7e780c26ef4698035914a9cf6b777ce911b97a8f4bbcdb9e40"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "d97500cf3d78d499795a81755ccfbc85bd56b5e269cdd05f9bdf276f73b46419"
+kind = "file"
+
+[[files]]
+path = "igras.ado"
+size = 8068
+sha256 = "eeaa8fd7e4c759f01f261fe6ffa60dcc950212935653d4ae14d52a46854de135"
+kind = "file"
+
+[[files]]
+path = "igras.sthlp"
+size = 28389
+sha256 = "b5d49951ec1c055f55dc197eff071e2b4c30887dec3de2af54552e762a97d848"
+kind = "file"
+
+[[files]]
+path = "igras_balance.ado"
+size = 14282
+sha256 = "826537b3786daf4680002dfdce5d9c52871594cf738ce0d856daca17f047a754"
+kind = "file"
+
+[[files]]
+path = "igras_balance.sthlp"
+size = 16794
+sha256 = "114c17b181ed058d6b459b6490a6ce55709220d20430546976101de7670f4f88"
+kind = "file"
+
+[[files]]
+path = "igras_certification.do"
+size = 18020
+sha256 = "b6a8f078143524e4e772a9ccae35e53a1279c4323f946059b23b36a036fcff99"
+kind = "script"
+
+[[scripts]]
+path = "igras_certification.do"
+kind = "script"
+sha256 = "b6a8f078143524e4e772a9ccae35e53a1279c4323f946059b23b36a036fcff99"

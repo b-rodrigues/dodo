@@ -1,0 +1,53 @@
+datasets = []
+
+[project]
+id = "econcz-stata-tmpinvi"
+source = "github"
+repository = "https://github.com/econcz/stata-tmpinvi"
+commit = "e45f04791ba15a8db6c6a1313c82286f75402ddd"
+license = "MIT"
+
+[summary]
+file_count = 5
+total_bytes = 76853
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 324
+sha256 = "51c4ea660071a9e11eac656b544fe1831781eb18c554ffd27c2f442478f8ad60"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "d97500cf3d78d499795a81755ccfbc85bd56b5e269cdd05f9bdf276f73b46419"
+kind = "file"
+
+[[files]]
+path = "tmpinvi.ado"
+size = 7628
+sha256 = "08862ca30fed14f62a033c8d7cfcdccf995354e0e0e62e626846f38432edd859"
+kind = "file"
+
+[[files]]
+path = "tmpinvi.sthlp"
+size = 59117
+sha256 = "2ca2c250fcf33fdc05a054de41ac2715b2dc8cca7a46a34f25a835c308ab95c3"
+kind = "file"
+
+[[files]]
+path = "tmpinvi_certification.do"
+size = 8714
+sha256 = "ef5231dd9b67a832601f3e6d5209dbe81eeab3b9cb2ffb782351f262c7f592be"
+kind = "script"
+
+[[scripts]]
+path = "tmpinvi_certification.do"
+kind = "script"
+sha256 = "ef5231dd9b67a832601f3e6d5209dbe81eeab3b9cb2ffb782351f262c7f592be"

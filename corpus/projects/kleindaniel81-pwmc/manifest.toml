@@ -1,0 +1,79 @@
+datasets = []
+scripts = []
+
+[project]
+id = "kleindaniel81-pwmc"
+source = "github"
+repository = "https://github.com/kleindaniel81/pwmc"
+commit = "56b8465a9af1ff65884f9886be0f9f1527144208"
+license = "GPL-3.0"
+
+[summary]
+file_count = 10
+total_bytes = 120824
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 324
+sha256 = "5545fe5ed1860e309414b7717786aa6bb49195733f5ed66ad7e55dffe678cd98"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 217
+sha256 = "b9c976e1c941ac941126a07b885b149f712f98b1f0bb1021523b3be7b4c275ae"
+kind = "file"
+
+[[files]]
+path = "pwmc.ado"
+size = 55363
+sha256 = "6028480bcbffa2f62bb1184f608046b4a262982d6662626873266ee3be889bd6"
+kind = "file"
+
+[[files]]
+path = "pwmc.pkg"
+size = 509
+sha256 = "60db6daab9ace0c810a8d0e520f36dea72565a031e8e9ad2a823781caee06140"
+kind = "file"
+
+[[files]]
+path = "pwmc.sthlp"
+size = 19027
+sha256 = "7ac33884fa7f3f6c9bf5d206f824b63d2d4661c66f46035e4c2d7a1d2ee92e5f"
+kind = "file"
+
+[[files]]
+path = "pwmc_version.ado"
+size = 5007
+sha256 = "4e9357b32d6cd3cb93f99b566577080be816937e35735e01a6f99f9cda38266b"
+kind = "file"
+
+[[files]]
+path = "pwmci.ado"
+size = 5131
+sha256 = "c874a75cc7f439f6e26ea1ca915c4dc6a8bdf9b7f85429dd7accf4f4dd892bb7"
+kind = "file"
+
+[[files]]
+path = "pwmci.sthlp"
+size = 9
+sha256 = "5034080fe3994679953723fe83386cad9c9fe7e19ff80240276058f5190d1ba4"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 88
+sha256 = "1f6bda8c1bf20f19ebd042cdcefd864cda961ac13b49aec66b1f6cd2e0532fed"
+kind = "file"

@@ -1,0 +1,67 @@
+datasets = []
+scripts = []
+
+[project]
+id = "mdroste-stata-regressby"
+source = "github"
+repository = "https://github.com/mdroste/stata-regressby"
+commit = "dae25762b633ee87cba46f8a85fa6712056fc9ff"
+license = "MIT"
+
+[summary]
+file_count = 8
+total_bytes = 97778
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 330
+sha256 = "449676debcfe5b57c4c2b9d4d7dbb233a04a382f72d465abf70e0910be8763f7"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1071
+sha256 = "8badd897e8fb23444972a0ef79246c1422b5f1f8481c9f1e70d91dd4bdbbc501"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 4876
+sha256 = "f3f3ab95b179c6d2af8c5a35e828aba96b6838def96f2597c9fb800cbfa6fe9d"
+kind = "file"
+
+[[files]]
+path = "benchmarks/regressby_benchmark.png"
+size = 76069
+sha256 = "91cef8ec31f161827d476bd5d1d99a4444ed413de3e56077dbe90adbbc4ab222"
+kind = "file"
+
+[[files]]
+path = "regressby.ado"
+size = 11977
+sha256 = "45a2e36a0f946ef701c5b81755142aa9383d104e3f0d76bed7c32afe93d93c7c"
+kind = "file"
+
+[[files]]
+path = "regressby.pkg"
+size = 130
+sha256 = "260059006a4bd84548b38d7d452ad5717c1596531e7c8c033a51699d70c344a6"
+kind = "file"
+
+[[files]]
+path = "regressby.sthlp"
+size = 3227
+sha256 = "7ca531d5cb6ceaa71d69a7036295fd84c70bc9ef9e796728a713bfd67548ace9"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 98
+sha256 = "5048672e5a7f16e8c92091d2e9d878b1e9caf0939a1c38ae4c0794ec8b0a2dbf"
+kind = "file"

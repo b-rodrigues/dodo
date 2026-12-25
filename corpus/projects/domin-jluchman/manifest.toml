@@ -1,0 +1,115 @@
+datasets = []
+scripts = []
+
+[project]
+id = "domin-jluchman"
+source = "github"
+repository = "https://github.com/jluchman/domin.git"
+commit = "480c4739a8b010a41ccf6651321c0bcd708cffff"
+license = "GPL-3.0"
+
+[summary]
+file_count = 16
+total_bytes = 191806
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 278
+sha256 = "06453c7c80639db413eb112888940cd25c01d93efc9fa524178d46a0411c2357"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1896
+sha256 = "5fc2bb51b8c26a767ed73a32005b41bbb959e115cc3e319acc734822ecdbd1b2"
+kind = "file"
+
+[[files]]
+path = "domin.ado"
+size = 30553
+sha256 = "10e0f05d9c6b98f3303baacb84757e6e761f16a85f7699c2e245fa847588907f"
+kind = "file"
+
+[[files]]
+path = "domin.sthlp"
+size = 41914
+sha256 = "c100d2a0f8439f4a239d4cd81063d9571236b77acde0e24ec62ee914e472ee7d"
+kind = "file"
+
+[[files]]
+path = "dominance.mata"
+size = 12545
+sha256 = "baf8dcfdbe598bf3b95e95d8ee366df0c087dcf8e7bfd2d0c074111831f51d41"
+kind = "file"
+
+[[files]]
+path = "domme.ado"
+size = 23576
+sha256 = "3203f4f6fd7d0106fc0613f2459d88b85b5d3e6cffd3769b9f22d64793e54aa9"
+kind = "file"
+
+[[files]]
+path = "domme.sthlp"
+size = 17493
+sha256 = "04222526901e4a27bb2ca5a72494452fb4c2acf5d7dae4c1fe88a234c21284a2"
+kind = "file"
+
+[[files]]
+path = "fitdom.ado"
+size = 1009
+sha256 = "6c1625ef7253956ac178a3289bd7143b51a92ef8e8b66dda1a32c2f4f8b8693b"
+kind = "file"
+
+[[files]]
+path = "fitdom.sthlp"
+size = 6075
+sha256 = "eb1dc38d32630757562d3b21fadef4e7cac63f48e6bc940257f4300a733bdf11"
+kind = "file"
+
+[[files]]
+path = "mi_dom.ado"
+size = 1880
+sha256 = "00a441158954b26d293b012ec0e31479468e7b54200229843ff06599d86bda54"
+kind = "file"
+
+[[files]]
+path = "mi_dom.sthlp"
+size = 3594
+sha256 = "03b2a35d2ad8813a65bb996864ade98e6de9b357e84d3531106e215cccfc07a7"
+kind = "file"
+
+[[files]]
+path = "mixdom.ado"
+size = 3144
+sha256 = "ce0d72271240b923f80ff121864b46c7419d3713b7a1bc0892b3a92d2c7d9dfc"
+kind = "file"
+
+[[files]]
+path = "mixdom.sthlp"
+size = 3915
+sha256 = "8c391c829a276bfbad5681895cf9ae0d3aac4e4d446e311f1ce1c3e533d3ed03"
+kind = "file"
+
+[[files]]
+path = "mvdom.ado"
+size = 4393
+sha256 = "cfa5084f62f4a6b4d6c33d9ca1d57a43ad69946c30df3105ba484fc12c2693e1"
+kind = "file"
+
+[[files]]
+path = "mvdom.sthlp"
+size = 4392
+sha256 = "02124ce3b53a50de205f3ab3939fbf1add412415b764248af17a3a871c8b7be8"
+kind = "file"

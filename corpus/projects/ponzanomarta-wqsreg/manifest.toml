@@ -1,0 +1,193 @@
+scripts = []
+
+[project]
+id = "ponzanomarta-wqsreg"
+source = "github"
+repository = "https://github.com/PonzanoMarta/wqsreg"
+commit = "864695d693433dacfa6b03fbdf2122b7ec5935ad"
+license = "AGPL-3.0"
+
+[summary]
+file_count = 9
+total_bytes = 174498
+do_files = 0
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 327
+sha256 = "8757d57ff6ed895430a70eb8b889a78624d1a8e9b11064a269871eb9264957cf"
+kind = "file"
+
+[[files]]
+path = "DataHelp.dta"
+size = 73397
+sha256 = "e54eaec86d843904c0bb099a239f5491e51a63119a88149724dab2d5924893b1"
+kind = "dataset"
+
+[[files]]
+path = "ExampleFigure.png"
+size = 29571
+sha256 = "9b581d956327ef492f9f31a5cb50a1484fed10e253569a7484a654f73410a372"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2075
+sha256 = "998b3cc3e546d7420813be269488619b9789d9d9e4af8131650fe28f0c48e6e0"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 107
+sha256 = "ea913146dfd2ae6fe1e053400c90531da582ea1d7f2e22087835b96816140535"
+kind = "file"
+
+[[files]]
+path = "wqsreg.ado"
+size = 26149
+sha256 = "5fed5113d4195903ff9425687d6e7acd7ae22e40dd83cecc19994b19bf517e41"
+kind = "file"
+
+[[files]]
+path = "wqsreg.pkg"
+size = 201
+sha256 = "fe1e63528d3b1f3463beeef04c5fe117fa98ae59e8aca5b9f51ca272af8da308"
+kind = "file"
+
+[[files]]
+path = "wqsreg.sthlp"
+size = 7522
+sha256 = "696498576c41220ab8fef368259ba52552fd9700e92dae77d4a44aea193e7b54"
+kind = "file"
+
+[[datasets]]
+path = "DataHelp.dta"
+sha256 = "e54eaec86d843904c0bb099a239f5491e51a63119a88149724dab2d5924893b1"
+size = 73397
+release = "115"
+observations = 500
+
+[[datasets.variables]]
+name = "Obs"
+type = "int"
+format = "%10.0g"
+label = "Obs"
+
+[[datasets.variables]]
+name = "y"
+type = "double"
+format = "%10.0g"
+label = "y"
+
+[[datasets.variables]]
+name = "x1"
+type = "double"
+format = "%10.0g"
+label = "x1"
+
+[[datasets.variables]]
+name = "x2"
+type = "double"
+format = "%10.0g"
+label = "x2"
+
+[[datasets.variables]]
+name = "x3"
+type = "double"
+format = "%10.0g"
+label = "x3"
+
+[[datasets.variables]]
+name = "x4"
+type = "double"
+format = "%10.0g"
+label = "x4"
+
+[[datasets.variables]]
+name = "x5"
+type = "double"
+format = "%10.0g"
+label = "x5"
+
+[[datasets.variables]]
+name = "x6"
+type = "double"
+format = "%10.0g"
+label = "x6"
+
+[[datasets.variables]]
+name = "x7"
+type = "double"
+format = "%10.0g"
+label = "x7"
+
+[[datasets.variables]]
+name = "x8"
+type = "double"
+format = "%10.0g"
+label = "x8"
+
+[[datasets.variables]]
+name = "x9"
+type = "double"
+format = "%10.0g"
+label = "x9"
+
+[[datasets.variables]]
+name = "x10"
+type = "double"
+format = "%10.0g"
+label = "x10"
+
+[[datasets.variables]]
+name = "x11"
+type = "double"
+format = "%10.0g"
+label = "x11"
+
+[[datasets.variables]]
+name = "x12"
+type = "double"
+format = "%10.0g"
+label = "x12"
+
+[[datasets.variables]]
+name = "x13"
+type = "double"
+format = "%10.0g"
+label = "x13"
+
+[[datasets.variables]]
+name = "x14"
+type = "double"
+format = "%10.0g"
+label = "x14"
+
+[[datasets.variables]]
+name = "z1"
+type = "double"
+format = "%10.0g"
+label = "z1"
+
+[[datasets.variables]]
+name = "z2"
+type = "double"
+format = "%10.0g"
+label = "z2"
+
+[[datasets.variables]]
+name = "z3"
+type = "byte"
+format = "%10.0g"
+label = "z3"

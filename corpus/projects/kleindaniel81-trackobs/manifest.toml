@@ -1,0 +1,61 @@
+datasets = []
+scripts = []
+
+[project]
+id = "kleindaniel81-trackobs"
+source = "github"
+repository = "https://github.com/kleindaniel81/trackobs"
+commit = "7087defc30318f540d228c3f3bd0f96fb6ec1703"
+license = "GPL-3.0"
+
+[summary]
+file_count = 7
+total_bytes = 58293
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 332
+sha256 = "3f66fee3b05b8b2e74d833cdff20cb3274134f60a51bb86cef9aeb6919a70cdf"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 209
+sha256 = "79ba889422d987bcc78f0f2c2cf4f11eaee45cba05e2a07afac6868ce55e619b"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 58
+sha256 = "beb8687a91638c7e3bc1d97b1a7179374709ae8731ff2a3f03be60ce5ca613a8"
+kind = "file"
+
+[[files]]
+path = "trackobs.ado"
+size = 15031
+sha256 = "246ecf201a5e8d064dbab3537f023d64d6382107dfdde2bee90ed1613e2e87bd"
+kind = "file"
+
+[[files]]
+path = "trackobs.pkg"
+size = 359
+sha256 = "0aa2aca04dc1a1500c7a76aa2ad88063011777cabe3d8af93517fcab72c6d923"
+kind = "file"
+
+[[files]]
+path = "trackobs.sthlp"
+size = 7155
+sha256 = "d77c31d45dd6f9f2cdf38ca18668c9895b3bd9fc24f128f5d93a7d653344461f"
+kind = "file"
