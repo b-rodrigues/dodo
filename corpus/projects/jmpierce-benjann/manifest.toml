@@ -1,0 +1,61 @@
+datasets = []
+scripts = []
+
+[project]
+id = "jmpierce-benjann"
+source = "github"
+repository = "https://github.com/benjann/jmpierce.git"
+commit = "77f9122ceb71aa998dd0ac41d13ad8619301beaf"
+license = "MIT"
+
+[summary]
+file_count = 7
+total_bytes = 27337
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 267
+sha256 = "dabb17e94be659207cf56f1058c0acdba0720a58751c21fcaca31264a025d73a"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "6b1bc7697dbe103517091f1d5c550a6cb276237e86e28ef75921bb22204ea47e"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 408
+sha256 = "c1a61e71a424ba952cee343622197988b87cec87a902b607c270e80e1fb382db"
+kind = "file"
+
+[[files]]
+path = "jmpierce.ado"
+size = 14344
+sha256 = "cce396f595f27c61bbcec661067bb82f93c98f04f92056752c59a4bf6368d997"
+kind = "file"
+
+[[files]]
+path = "jmpierce.hlp"
+size = 10975
+sha256 = "5313a61b122d0de0454996b17aa8fc2afa8eaffc98d79c23318f6a4723170b06"
+kind = "file"
+
+[[files]]
+path = "jmpierce.pkg"
+size = 201
+sha256 = "fab5bd6865b3899e020d2006fdba205a36a1c1d2948b60e84f5f35fab9f7c1a8"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 77
+sha256 = "52e761c6639715ca8345a08abdbc7251ba1d54b28b65f0af2125b5c6a8e10db9"
+kind = "file"

@@ -1,0 +1,196 @@
+scripts = []
+
+[project]
+id = "anddis-med4way"
+source = "github"
+repository = "https://github.com/anddis/med4way"
+commit = "51c313b23cedf2fa539c46390130a742aa904d44"
+license = "AGPL-3.0"
+
+[summary]
+file_count = 12
+total_bytes = 115267
+do_files = 0
+dta_files = 3
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 317
+sha256 = "af29483bb854d49b35f8e12611a5e527b08c40c02e7c07369dab1af01cb348d8"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35141
+sha256 = "589ed823e9a84c56feb95ac58e7cf384626b9cbf4fda2a907bc36e103de1bad2"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 3244
+sha256 = "076e318e36b235ad547073febaec200026ea496a64844abfe1cbd00ef9e4a100"
+kind = "file"
+
+[[files]]
+path = "med4way.ado"
+size = 19671
+sha256 = "fd34bd3b531ba48970fe62733ed17b92ef1e4fd6ab49d0a6b88f23df7dc50aed"
+kind = "file"
+
+[[files]]
+path = "med4way.pkg"
+size = 388
+sha256 = "4a70139055694fb82742c12fa52437f39bdb6afaf075661a81638858b7765bb5"
+kind = "file"
+
+[[files]]
+path = "med4way.sthlp"
+size = 15760
+sha256 = "254a104c8b0b7147caa0c683b6b0fef00021dbda96f8bb5139322c3593e2ab08"
+kind = "file"
+
+[[files]]
+path = "med4way_engine.ado"
+size = 13613
+sha256 = "6518936a67d5a1193c3ecfb1cba376c0bb29b6a121af82a9703ffd58350fb4ba"
+kind = "file"
+
+[[files]]
+path = "med4way_example_1.dta"
+size = 10310
+sha256 = "bae30588cc9ecabe1589ad963eb17de119b8d11ab3e7391bd166808f699aa47e"
+kind = "dataset"
+
+[[files]]
+path = "med4way_example_2.dta"
+size = 12111
+sha256 = "0256bafff22cc16683cd03cb567f1ef99dc4675925956fbb6e1a0ca0784dabeb"
+kind = "dataset"
+
+[[files]]
+path = "med4way_example_3.dta"
+size = 3710
+sha256 = "2b3eb79e4c3fda202dcbb5f868d15958e401a26c1b8d966c22216f9f1a677867"
+kind = "dataset"
+
+[[files]]
+path = "med4way_normal_lf2.ado"
+size = 895
+sha256 = "3b54a3f8e2acf87596e29c2d440449ebf20b0a17cc1fcd0011c90465ef03ab32"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 107
+sha256 = "e807d1fc1370e44796995045df288f474808195b1445e6030db0a567c93b9f70"
+kind = "file"
+
+[[datasets]]
+path = "med4way_example_1.dta"
+sha256 = "bae30588cc9ecabe1589ad963eb17de119b8d11ab3e7391bd166808f699aa47e"
+size = 10310
+release = "115"
+observations = 1000
+
+[[datasets.variables]]
+name = "y_bin"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "treat"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "m_bin"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "cvar1"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "cvar2"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "cvar3"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "med4way_example_2.dta"
+sha256 = "0256bafff22cc16683cd03cb567f1ef99dc4675925956fbb6e1a0ca0784dabeb"
+size = 12111
+release = "115"
+observations = 1000
+
+[[datasets.variables]]
+name = "y_cens"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "fail"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "treat"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "m_bin"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "cvar1"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "med4way_example_3.dta"
+sha256 = "2b3eb79e4c3fda202dcbb5f868d15958e401a26c1b8d966c22216f9f1a677867"
+size = 3710
+release = "115"
+observations = 300
+
+[[datasets.variables]]
+name = "SubjectID"
+type = "int"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "FamSize"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "SocStatus"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Encourage"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Motivation"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "CogPerform"
+type = "int"
+format = "%9.0g"

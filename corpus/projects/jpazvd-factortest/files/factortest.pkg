@@ -1,0 +1,8 @@
+v 1.0
+d 'FACTORTEST': Stata module to perform tests for appropriateness of factor analysis
+d 
+d Distribution-Date: 18ago2006
+d License: MIT
+d 
+F src/f/factortest.ado
+F src/f/factortest.hlp

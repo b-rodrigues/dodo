@@ -1,0 +1,67 @@
+datasets = []
+scripts = []
+
+[project]
+id = "ipwlogit-benjann"
+source = "github"
+repository = "https://github.com/benjann/ipwlogit.git"
+commit = "c9baa3f2a271d208495a74c51e18b2ccb551d0a4"
+license = "MIT"
+
+[summary]
+file_count = 8
+total_bytes = 64618
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 289
+sha256 = "0c8f00e936356ba3c796db13c2f86e9853db2e15f1b070cd0fbcbf6ba93dc15e"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "f197e3a5db6949c639fcbf162f11b164e60c24a7c7520821987d334656490083"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2217
+sha256 = "012a1a807d371e6d4381984bcd5e6d93d6fc54ad99bf1124269ba9a16c1fecc7"
+kind = "file"
+
+[[files]]
+path = "_ipwlogit_svy.ado"
+size = 1124
+sha256 = "752b2a6e3cb0bbd05c3a64c990b58ec55e3b69026d8b4fe63edf896a62595e8c"
+kind = "file"
+
+[[files]]
+path = "ipwlogit.ado"
+size = 40097
+sha256 = "d21c78a4c4c0d268b188b9d8f94c5f399c244723f6209c7a33e65c5504b1c228"
+kind = "file"
+
+[[files]]
+path = "ipwlogit.pkg"
+size = 243
+sha256 = "ccc46e856f486b22828ff20c150000051e3cbebd5a41c796d1d9aab04c6481f6"
+kind = "file"
+
+[[files]]
+path = "ipwlogit.sthlp"
+size = 19486
+sha256 = "c65a61d6dee9f0b27e504ad12d5685a3fee69446c38822bc942ceb82e4f27f16"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 97
+sha256 = "8c659b798326d5e56c0e03ab6b966c06582c865e73b367a647f328b79a4e2712"
+kind = "file"

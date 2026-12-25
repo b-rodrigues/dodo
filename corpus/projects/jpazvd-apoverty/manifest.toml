@@ -1,0 +1,73 @@
+datasets = []
+scripts = []
+
+[project]
+id = "jpazvd-apoverty"
+source = "github"
+repository = "https://github.com/jpazvd/apoverty"
+commit = "1e75e5b08f5427bb2d2c423abd6a0a3e4c96b470"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 24089
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 314
+sha256 = "bc51565683bfb4b23e8a280ce9a7b02f98bc00fab55d86b193e070c8fd795fcb"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1074
+sha256 = "6fe276c7017a6dc93219a1aa3f16255cd2ab395ca257981c47248cb0348804e1"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1662
+sha256 = "0b4d936c5dfddaa7e2107de296ec69fc375855a54c4f06a81e0b76ee951a2981"
+kind = "file"
+
+[[files]]
+path = "apoverty.pkg"
+size = 155
+sha256 = "a0a1191fe72382c64616710e87d7bf27db2db6a2c19d74a80effe724815ae6e1"
+kind = "file"
+
+[[files]]
+path = "src/a/apoverty.ado"
+size = 15106
+sha256 = "99dc653c3a91b6784fd32e801612ece35cdb3b56e4b2736136de5c76d2b96df3"
+kind = "file"
+
+[[files]]
+path = "src/a/apoverty.hlp"
+size = 4779
+sha256 = "442bfd72f2e98217c0d979a0f987a376248b3555e5104038cc0ec9caa42592b2"
+kind = "file"
+
+[[files]]
+path = "src/stata.trk"
+size = 777
+sha256 = "58a8b7bdc25686793659484f7c8453f7b11277a85d0d1a20289d6b84dd81e385"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 156
+sha256 = "8a081abfcf069649e6bd5ca7462c91d565cf753b165073e3d06436ba75c7e103"
+kind = "file"

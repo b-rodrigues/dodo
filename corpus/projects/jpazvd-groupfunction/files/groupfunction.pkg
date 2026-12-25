@@ -1,0 +1,8 @@
+v 2.2
+d 'GROUPFUNCTION': Stata module to replace several basic collapse functions
+d 
+d Distribution-Date: 28 Jan 2021
+d License: MIT
+d 
+F src/g/groupfunction.ado
+F src/g/groupfunction.sthlp

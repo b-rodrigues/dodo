@@ -1,0 +1,73 @@
+datasets = []
+scripts = []
+
+[project]
+id = "jpazvd-factortest"
+source = "github"
+repository = "https://github.com/jpazvd/factortest"
+commit = "590b61085626559461954640de2313159050eca9"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 10472
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 318
+sha256 = "1dd679c94bcaaf86433e01d03d07959800134c35fa3347148bea5e918216f4fd"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1074
+sha256 = "6fe276c7017a6dc93219a1aa3f16255cd2ab395ca257981c47248cb0348804e1"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2711
+sha256 = "cbee47ed722a2592df67aa846d53c76c450d4cdd47507121c22913e2204844bf"
+kind = "file"
+
+[[files]]
+path = "factortest.pkg"
+size = 189
+sha256 = "cc836ffa41843aeae723e31d19db830c11a04b078112598e5208e1a9755b72a7"
+kind = "file"
+
+[[files]]
+path = "src/f/factortest.ado"
+size = 2578
+sha256 = "d0d0488d164878312cc3e9497daf8d3c58f45b0b5a106f93a4c7b3fd34666a83"
+kind = "file"
+
+[[files]]
+path = "src/f/factortest.hlp"
+size = 2562
+sha256 = "74bdbc00e6021b8e5e55718cfb614e4dc624a0830324c4cbae1e2a29a560814c"
+kind = "file"
+
+[[files]]
+path = "src/stata.trk"
+size = 816
+sha256 = "6b787852b34317d7d3b0ee8b7cac2998910be64e061f2b612fbaaa50e88a0735"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 158
+sha256 = "776ca482333ee895a59fd6f5573b5a294db085b680279f2f94969be0fad1a416"
+kind = "file"

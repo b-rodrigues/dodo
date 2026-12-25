@@ -1,0 +1,73 @@
+datasets = []
+scripts = []
+
+[project]
+id = "jpazvd-groupfunction"
+source = "github"
+repository = "https://github.com/jpazvd/groupfunction"
+commit = "dc754fde58485cfb18d3d1355bd5aa3369d9629a"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 25689
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 324
+sha256 = "ff66180fc35347a4050b09e7286b81eae48ad45922b783d9ff78f9013164734f"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1074
+sha256 = "6fe276c7017a6dc93219a1aa3f16255cd2ab395ca257981c47248cb0348804e1"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1069
+sha256 = "69f38de09a3f0228ffa9da2666b0203420f789f4e767b29b3573e6dee73d3fbd"
+kind = "file"
+
+[[files]]
+path = "groupfunction.pkg"
+size = 190
+sha256 = "0f31832d2fbc57cbaa0c59f28155557b56df0f3077096dc939368cf12ed4941f"
+kind = "file"
+
+[[files]]
+path = "src/g/groupfunction.ado"
+size = 17568
+sha256 = "446f6482466febcfe71e194c068827fbfeeff8b4d5123ead37b4b4f76a754ee2"
+kind = "file"
+
+[[files]]
+path = "src/g/groupfunction.sthlp"
+size = 4322
+sha256 = "08af9606b85b27ec93aa5df7ee706fa4f489e5d3ad7a614e4b6008b593fc61da"
+kind = "file"
+
+[[files]]
+path = "src/stata.trk"
+size = 889
+sha256 = "287e0770301fe45e429f6eedb57943cd99d193861bcd47b1128a8aab561300c6"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 187
+sha256 = "6c0582c8280aaa2f1d1ff7756d8caaec22b0031db1955302e06d283568ffa68b"
+kind = "file"
