@@ -663,7 +663,7 @@ impl Interpreter {
                         let value = self.locals.get(name).cloned().unwrap_or_default();
                         parse_foreach_list(&value)?
                     }
-                    "glo" | "glob" | "globa" | "global" => {
+                    "gl" | "glo" | "glob" | "globa" | "global" => {
                         let name = list_arg.trim();
                         let value = self.globals.get(name).cloned().unwrap_or_default();
                         parse_foreach_list(&value)?
@@ -1915,6 +1915,14 @@ impl Interpreter {
                 self.exec_xtreg(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "xtregar" => {
+                self.exec_xtregar(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtgls" => {
+                self.exec_xtgls(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "factor" => {
                 self.exec_factor(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -2607,6 +2615,10 @@ impl Interpreter {
                 self.exec_etable(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "xtdescribe" | "xtdescrib" | "xtdescri" | "xtdescr" | "xtdesc" | "xtdes" => {
+                self.exec_xtdescribe(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "tabstat" => {
                 self.exec_tabstat(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -2615,7 +2627,7 @@ impl Interpreter {
                 self.exec_label(rest)?;
                 Ok(Flow::Normal)
             }
-            "global" | "glo" => {
+            "global" | "globa" | "glob" | "glo" | "gl" => {
                 let (raw_name, raw_value) = split_word(rest);
                 if raw_name.is_empty() {
                     return Err("global requires a name".to_string());

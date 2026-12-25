@@ -4321,6 +4321,68 @@ impl Interpreter {
         Ok(())
     }
 
+    /// `[XT] xtdescribe [if] [in] [, patterns(#) width(#)]`: describe participation pattern of panel data.
+    pub(super) fn exec_xtdescribe(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest.trim());
+        for opt in split_option_tokens(options) {
+            if parse_paren_option(&opt, &["patterns", "p", "width", "w"]).is_some() {
+                // accepted display layout options
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
+            }
+        }
+        let pvar = self
+            .panel_var
+            .clone()
+            .ok_or_else(|| rc_err(459, "panel variable not set; use xtset varname"))?;
+        let (_, qualifiers) = split_qualifiers(main)?;
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let pcol = ds.column_index(&pvar)?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let mut counts: HashMap<KeyVal, usize> = HashMap::new();
+        for (r, &sel) in mask.iter().enumerate() {
+            if !sel || ds.rows[r][pcol].is_missing() {
+                continue;
+            }
+            *counts.entry(KeyVal::from_cell(&ds.rows[r][pcol])).or_insert(0) += 1;
+        }
+        let mut t_lens: Vec<f64> = counts.values().map(|&c| c as f64).collect();
+        t_lens.sort_by(|a, b| a.total_cmp(b));
+        let n_panels = t_lens.len();
+        self.r_results.clear();
+        self.r_results
+            .insert("N".to_string(), Cell::Number(n_panels as f64));
+        if !t_lens.is_empty() {
+            let stats = summary_stats(&t_lens, None, None);
+            self.r_results.insert("min".to_string(), Cell::Number(stats.min));
+            self.r_results.insert("max".to_string(), Cell::Number(stats.max));
+            self.r_results.insert("mean".to_string(), Cell::Number(stats.mean));
+            if let Some(v) = stats.var {
+                self.r_results.insert("sd".to_string(), Cell::Number(v.sqrt()));
+            }
+            for &(p, key) in &[
+                (5.0, "p5"),
+                (25.0, "p25"),
+                (50.0, "p50"),
+                (75.0, "p75"),
+                (95.0, "p95"),
+            ] {
+                self.r_results
+                    .insert(key.to_string(), Cell::Number(stata_percentile(&t_lens, p)));
+            }
+            if !quiet {
+                println!(
+                    "{pvar}: n = {n_panels}, T_i: min = {:.0}, mean = {:.2}, max = {:.0}",
+                    stats.min, stats.mean, stats.max
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn exec_tabstat(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut stats: Vec<String> = vec!["mean".to_string()];

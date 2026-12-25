@@ -3438,4 +3438,79 @@ assert _N == 3 & a[3] == 5 & b[3] == 6
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave14_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_wave14_parity_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+* 1. gl abbreviation, datasignature set/confirm/clear, levelsof miss, describe varl, confirm str var
+gl W14_TAG "ok"
+assert "$W14_TAG" == "ok"
+clear
+set obs 12
+gen id = ceil(_n / 4)
+bysort id: gen t = _n
+gen x = _n + 0.5 * mod(_n, 3)
+gen y = 2.5 * x + 3 * id + 0.4 * sin(_n)
+gen str6 s = cond(_n <= 6, "alpha", "beta")
+gen m = cond(mod(_n, 3) == 0, ., x)
+
+datasig set, reset
+datasig confirm
+datasig clear
+levelsof m, miss local(mlv)
+assert "`mlv'" != ""
+describe, varl
+assert strpos("`r(varlist)'", "id") > 0
+confirm str var s
+
+* 2. Compound inline running sum(...) / sum(...) and user-written _g<func> egen delegation
+gen double rmean = sum(m) / sum(m != .)
+assert abs(rmean[3] - (m[1] + m[2]) / 2) < 1e-10
+program define _gw14sum
+    syntax newvarname =/exp [if] [in], [by(varlist)]
+    local g `varlist'
+    local ty `typlist'
+    tempvar touse s
+    mark `touse' `if' `in'
+    sort `touse' `by'
+    by `touse' `by': gen double `s' = sum(`exp') if `touse' == 1
+    by `touse' `by': gen `ty' `g' = `s'[_N] if `touse' == 1
+end
+egen double gsum = w14sum(x), by(id)
+assert abs(gsum[1] - (x[1] + x[2] + x[3] + x[4])) < 1e-10
+
+* 3. xtdescribe, xtreg i(panel), xtregar fe, xtgls panels(correlated) corr(ar1) igls
+xtset id t
+xtdescribe
+assert r(N) == 3 & r(min) == 4 & r(max) == 4
+xtreg y x, fe i(id)
+assert abs(_b[x] - 2.5) < 0.25
+xtregar y x, fe
+assert e(N) == 9 & e(N_g) == 3
+xtgls y x, panels(heteroskedastic) corr(ar1) igls
+assert e(N) == 12 & e(N_g) == 3
+
+* 4. Mata isview()
+mata:
+    st_view(V=., ., "x")
+    M = st_data(., "x")
+    assert(isview(V) == 1)
+    assert(isview(M) == 0)
+end
+"#,
+        )
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 

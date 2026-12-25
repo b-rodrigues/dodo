@@ -28,50 +28,69 @@ impl Interpreter {
         let row_count = dataset.row_count();
         let mut values = Vec::with_capacity(row_count);
 
-        let trimmed_expr = expression.trim();
-        let running_sum_inner = if let Some(rest_s) = trimmed_expr
-            .strip_prefix("sum(")
-            .or_else(|| trimmed_expr.strip_prefix("SUM("))
-        {
-            rest_s.strip_suffix(')').map(str::trim)
+        let mut temp_sum_vars: Vec<String> = Vec::new();
+        let eval_expr = {
+            let mut cur = expression.clone();
+            while let Some((start, end, inner_expr)) = find_running_sum_call(&cur) {
+                let ds_ref = self.dataset.as_ref().unwrap();
+                let mut col_vals = vec![Cell::Number(0.0); row_count];
+                let partitions: Vec<Vec<usize>> = self
+                    .active_groups
+                    .as_ref()
+                    .map(|g| g.groups.clone())
+                    .unwrap_or_else(|| vec![(0..row_count).collect()]);
+                for grp in &partitions {
+                    let mut acc = 0.0_f64;
+                    for &row in grp {
+                        if mask[row] {
+                            let env = self.row_env(ds_ref, row);
+                            if let Some(v) = evaluate(&inner_expr, &env)?.as_number() {
+                                acc += v;
+                            }
+                        }
+                        col_vals[row] = Cell::Number(acc);
+                    }
+                }
+                let tmp_name = format!("__dodo_rsum_{}", temp_sum_vars.len());
+                self.dataset
+                    .as_mut()
+                    .unwrap()
+                    .add_variable(tmp_name.clone(), VariableType::Double, col_vals)?;
+                temp_sum_vars.push(tmp_name.clone());
+                cur = format!("{}{}{}", &cur[..start], tmp_name, &cur[end..]);
+            }
+            cur
+        };
+
+        let sync_regex_cond = if eval_expr.to_ascii_lowercase().contains("regexs") {
+            qualifiers
+                .condition
+                .as_deref()
+                .filter(|c| c.to_ascii_lowercase().contains("regexm"))
         } else {
             None
         };
-
-        if let Some(inner_expr) = running_sum_inner {
-            let mut acc = 0.0_f64;
-            for (row, &assign) in mask.iter().enumerate() {
-                if assign {
-                    let env = self.row_env(dataset, row);
-                    if let Some(v) = evaluate(inner_expr, &env)?.as_number() {
-                        acc += v;
-                    }
-                    values.push(Cell::Number(acc));
-                } else {
-                    values.push(Cell::Missing);
-                }
-            }
-        } else {
-            let sync_regex_cond = if expression.to_ascii_lowercase().contains("regexs") {
-                qualifiers
-                    .condition
-                    .as_deref()
-                    .filter(|c| c.to_ascii_lowercase().contains("regexm"))
-            } else {
-                None
-            };
+        let eval_res: Result<(), String> = (|| {
+            let dataset = self.dataset.as_ref().unwrap();
             for (row, &assign) in mask.iter().enumerate() {
                 if assign {
                     let env = self.row_env(dataset, row);
                     if let Some(cond) = sync_regex_cond {
                         let _ = evaluate(cond, &env);
                     }
-                    values.push(evaluate(&expression, &env)?);
+                    values.push(evaluate(&eval_expr, &env)?);
                 } else {
                     values.push(Cell::Missing);
                 }
             }
+            Ok(())
+        })();
+        if let Some(ds_mut) = self.dataset.as_mut() {
+            for tv in &temp_sum_vars {
+                let _ = ds_mut.drop_variable(tv);
+            }
         }
+        eval_res?;
         if (type_name.is_none()
             || type_name
                 .as_deref()
@@ -348,7 +367,6 @@ impl Interpreter {
 
     pub(super) fn exec_egen(&mut self, rest: &str) -> Result<(), String> {
         let (main, options_text) = split_comma(rest);
-        let opts = parse_egen_options(options_text)?;
         let trimmed = main.trim();
         let (first, after_first) = split_word(trimmed);
         let (type_name, after_type) = if is_type_name(first) {
@@ -386,6 +404,94 @@ impl Interpreter {
         let close = close_opt
             .ok_or_else(|| format!("egen function is missing ')': {expression_text}"))?;
         let trailing = expression_text[close + 1..].trim();
+        let function = expression_text[..open].trim().to_ascii_lowercase();
+        let args = expression_text[open + 1..close].trim();
+
+        let is_builtin = matches!(
+            function.as_str(),
+            "mean"
+                | "median"
+                | "sd"
+                | "min"
+                | "max"
+                | "sum"
+                | "total"
+                | "count"
+                | "group"
+                | "tag"
+                | "rank"
+                | "rowmean"
+                | "rowtotal"
+                | "rowsum"
+                | "rowmin"
+                | "rowmax"
+                | "rowmiss"
+                | "rownonmiss"
+                | "rowsd"
+                | "rowfirst"
+                | "rowlast"
+                | "rowmedian"
+                | "concat"
+                | "cut"
+                | "pc"
+                | "std"
+                | "pctile"
+                | "iqr"
+                | "mad"
+                | "mdev"
+                | "mode"
+                | "seq"
+                | "fill"
+                | "anycount"
+                | "anymatch"
+                | "anyvalue"
+                | "diff"
+                | "ends"
+                | "kurt"
+                | "skew"
+        );
+        if !is_builtin {
+            let gprog = format!("_g{function}");
+            if self.programs.contains_key(&gprog) || self.try_load_ado(&gprog)? {
+                let ty = type_name.as_deref().unwrap_or("float");
+                let mut cmd = format!("{gprog} {ty} {name} = ({args})");
+                if !trailing.is_empty() {
+                    cmd.push(' ');
+                    cmd.push_str(trailing);
+                }
+                // Merge active `by` group variables into `by(...)` option if not already provided
+                let mut extra_opts = options_text.trim().to_string();
+                if let Some(ref grouping) = self.active_groups {
+                    if !grouping.key_columns.is_empty()
+                        && !extra_opts.to_ascii_lowercase().contains("by(")
+                    {
+                        if let Some(ds) = self.dataset.as_ref() {
+                            let by_names: Vec<String> = grouping
+                                .key_columns
+                                .iter()
+                                .map(|&c| ds.variables[c].name.clone())
+                                .collect();
+                            if !extra_opts.is_empty() {
+                                extra_opts.push(' ');
+                            }
+                            extra_opts.push_str(&format!("by({})", by_names.join(" ")));
+                        }
+                    }
+                }
+                if !extra_opts.is_empty() {
+                    cmd.push_str(", ");
+                    cmd.push_str(&extra_opts);
+                }
+                // User-written `_g*` programs handle `by(...)` themselves; clear active_groups during call.
+                let saved_groups = self.active_groups.take();
+                let res = self.exec_command_line(&cmd, self.options.quiet);
+                self.active_groups = saved_groups;
+                res?;
+                return Ok(());
+            }
+        }
+
+        let opts = parse_egen_options(options_text)?;
         let (trailing_rem, qualifiers) = if trailing.is_empty() {
             (String::new(), Qualifiers::default())
         } else {
@@ -394,8 +500,6 @@ impl Interpreter {
         if !trailing_rem.trim().is_empty() {
             return Err(format!("unexpected text after egen function: {expression_text}"));
         }
-        let function = expression_text[..open].trim().to_ascii_lowercase();
-        let args = expression_text[open + 1..close].trim();
         let storage_type = storage_type_from_name(type_name.as_deref())?;
 
         let key_columns = {
@@ -2838,13 +2942,14 @@ impl Interpreter {
         let mut short_mode = false;
         let mut simple_mode = false;
         for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
             if opt.eq_ignore_ascii_case("short") || opt.eq_ignore_ascii_case("s") {
                 short_mode = true;
-            } else if opt.eq_ignore_ascii_case("simple") {
+            } else if low.len() >= 2 && "simple".starts_with(&low) {
                 simple_mode = true;
-            } else if opt.eq_ignore_ascii_case("fullnames")
-                || opt.eq_ignore_ascii_case("numbers")
-                || opt.eq_ignore_ascii_case("varlist")
+            } else if (low.len() >= 4 && "fullnames".starts_with(&low))
+                || (!low.is_empty() && "numbers".starts_with(&low))
+                || (low.len() >= 4 && "varlist".starts_with(&low))
             {
                 // accepted formatting/return options (`varlist` populates r(varlist) below)
             } else {
@@ -4144,7 +4249,7 @@ impl Interpreter {
                 matrow_name = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["separate", "sep", "s"]) {
                 separate = strip_quotes(&inner).to_string();
-            } else if opt.eq_ignore_ascii_case("missing") || opt.eq_ignore_ascii_case("m") {
+            } else if !opt.is_empty() && "missing".starts_with(&opt.to_ascii_lowercase()) {
                 include_missing = true;
             } else if opt.eq_ignore_ascii_case("clean") {
                 clean = true;
@@ -5755,22 +5860,40 @@ impl Interpreter {
     }
 
     /// `[D] datasignature` / `_datasignature` — deterministic signature of dataset dimensions, schema, and values.
+    /// Supports `datasignature [varlist]`, `datasignature set [, reset]`, `datasignature confirm`,
+    /// `datasignature report`, and `datasignature clear`.
     pub(super) fn exec_datasignature(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, opts) = split_comma(rest.trim());
         let mut nonames = false;
+        let mut _reset = false;
         for opt in split_option_tokens(opts) {
-            if opt.eq_ignore_ascii_case("nonames") || opt.eq_ignore_ascii_case("noname") {
+            let low = opt.to_ascii_lowercase();
+            if low == "nonames" || low == "noname" {
                 nonames = true;
+            } else if low == "reset" {
+                _reset = true;
             }
+        }
+        let (first_tok, after_first) = split_word(main.trim());
+        let sub_low = first_tok.to_ascii_lowercase();
+        let (subcmd, varlist_part) = match sub_low.as_str() {
+            "set" | "confirm" | "report" | "clear" => (sub_low.as_str(), after_first.trim()),
+            _ => ("", main.trim()),
+        };
+        if subcmd == "clear" {
+            if let Some(ds) = self.dataset.as_mut() {
+                let _ = ds.set_characteristic(dta::stata::dta::characteristic::CharacteristicTarget::Dataset, "_datasignature", "");
+            }
+            return Ok(());
         }
         let ds = self
             .dataset
             .as_ref()
             .ok_or_else(|| crate::errors::rc_err(2000, "no dataset in memory"))?;
-        let cols: Vec<usize> = if main.trim().is_empty() {
+        let cols: Vec<usize> = if varlist_part.is_empty() || matches!(subcmd, "set" | "confirm" | "report") {
             (0..ds.variables.len()).collect()
         } else {
-            expand_varlist_columns(ds, main.trim())?
+            expand_varlist_columns(ds, varlist_part)?
         };
         let fnv_mix = |mut h: u64, bytes: &[u8]| -> u64 {
             for &b in bytes {
@@ -5815,6 +5938,32 @@ impl Interpreter {
             h_data % 10_000_000_000,
             (h_data.rotate_left(17) ^ h_names) % 10_000_000_000
         );
+        if subcmd == "set" {
+            if let Some(ds_mut) = self.dataset.as_mut() {
+                let _ = ds_mut.set_characteristic(
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
+                    "_datasignature",
+                    &sig,
+                );
+            }
+        } else if subcmd == "confirm" {
+            let stored = self
+                .dataset
+                .as_ref()
+                .and_then(|d| {
+                    d.characteristics
+                        .iter()
+                        .find(|c| {
+                            c.target() == &dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                                && c.name() == "_datasignature"
+                        })
+                        .map(|c| c.value().to_string())
+                })
+                .unwrap_or_default();
+            if stored.is_empty() || stored != sig {
+                return Err(crate::errors::rc_err(9, "data have changed since signature was set"));
+            }
+        }
         self.r_results
             .insert("datasignature".to_string(), Cell::String(sig.clone()));
         if !quiet && !self.options.quiet {
@@ -5822,6 +5971,54 @@ impl Interpreter {
         }
         Ok(())
     }
+}
+
+/// Find the innermost (leaf) `sum(...)` running-sum call in a Stata expression,
+/// returning `(start_byte, end_byte, inner_expr)` while respecting quotes and identifier boundaries.
+fn find_running_sum_call(expr: &str) -> Option<(usize, usize, String)> {
+    let bytes = expr.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut in_quote = false;
+    let mut found: Option<(usize, usize, String)> = None;
+    while i < len {
+        if bytes[i] == b'"' {
+            in_quote = !in_quote;
+            i += 1;
+            continue;
+        }
+        if !in_quote && i + 4 <= len {
+            let prev_ident = i > 0
+                && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            if !prev_ident
+                && expr[i..i + 3].eq_ignore_ascii_case("sum")
+                && bytes[i + 3] == b'('
+            {
+                let mut depth = 0usize;
+                let mut q = false;
+                let mut j = i + 3;
+                while j < len {
+                    if bytes[j] == b'"' {
+                        q = !q;
+                    } else if !q {
+                        if bytes[j] == b'(' {
+                            depth += 1;
+                        } else if bytes[j] == b')' {
+                            depth -= 1;
+                            if depth == 0 {
+                                let inner = expr[i + 4..j].trim().to_string();
+                                found = Some((i, j + 1, inner));
+                                break;
+                            }
+                        }
+                    }
+                    j += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    found
 }
 
 /// Classify panel balance (`"strongly balanced"`, `"weakly balanced"`, `"unbalanced"`)

@@ -1264,6 +1264,18 @@ impl Mata {
         match name {
             "st_view" => return self.st_view_call(args, f, h, false),
             "st_sview" => return self.st_view_call(args, f, h, true),
+            "isview" => {
+                if args.len() != 1 {
+                    return Err(rc_err(3001, "isview(): 1 argument expected"));
+                }
+                let is_v = match &args[0] {
+                    Sub::E(Expr::Var(vname)) => {
+                        f.views.contains_key(vname) || self.global_views.contains_key(vname)
+                    }
+                    _ => false,
+                };
+                return Ok(Value::bool(is_v));
+            }
             "st_subview" => return self.st_subview_call(args, f, h),
             "_edittozerotol" | "_edittozero" => {
                 if args.len() != 2 {

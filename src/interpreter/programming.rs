@@ -2611,6 +2611,8 @@ impl Interpreter {
         };
         let mut weight_types: Vec<String> = Vec::new();
         let mut weight_slash = false;
+        let mut allow_eq_exp = false;
+        let mut eq_exp_slash = false;
         let mut main_allow_fv_ts = false;
         let mut main_require_str = false;
         let mut main_require_num = false;
@@ -2628,6 +2630,11 @@ impl Interpreter {
             } else if lower == "in" || lower == "in/" {
                 allow_in = true;
                 in_no_keyword = lower == "in/";
+            } else if lower == "=exp" || lower == "=/exp" || lower == "=" || lower == "/exp" || lower == "exp" {
+                allow_eq_exp = true;
+                if lower.contains('/') {
+                    eq_exp_slash = true;
+                }
             } else if lower == "using" || lower == "using/" {
                 allow_using = true;
                 using_no_keyword = lower == "using/";
@@ -2807,6 +2814,50 @@ impl Interpreter {
                 .unwrap_or_default();
             self.locals.insert("in".to_string(), in_val);
         }
+
+        let arg_body = if allow_eq_exp {
+            if let Some((lhs, rhs)) = arg_body.split_once('=') {
+                let rhs_t = rhs.trim();
+                // Strip a single outer pair of parens when `=/exp` comes from `egen` (`= (expr)`).
+                let cleaned_rhs = if rhs_t.starts_with('(') && rhs_t.ends_with(')') {
+                    let inner_r = &rhs_t[1..rhs_t.len() - 1];
+                    let mut depth = 0i32;
+                    let mut balanced = true;
+                    for ch in inner_r.chars() {
+                        match ch {
+                            '(' => depth += 1,
+                            ')' => {
+                                depth -= 1;
+                                if depth < 0 {
+                                    balanced = false;
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if balanced && depth == 0 {
+                        inner_r.trim()
+                    } else {
+                        rhs_t
+                    }
+                } else {
+                    rhs_t
+                };
+                let exp_val = if eq_exp_slash {
+                    cleaned_rhs.to_string()
+                } else {
+                    format!("= {cleaned_rhs}")
+                };
+                self.locals.insert("exp".to_string(), exp_val);
+                lhs.trim().to_string()
+            } else {
+                self.locals.insert("exp".to_string(), String::new());
+                arg_body
+            }
+        } else {
+            arg_body
+        };
 
         if let Some((kind, optional, default_none)) = main_kind {
             let body = arg_body.trim();
@@ -3723,15 +3774,15 @@ impl Interpreter {
             "variable" | "var" | "v" => self.confirm_variables(after_first, None),
             "numeric" => {
                 let (second, after_second) = split_word(after_first);
-                if second.eq_ignore_ascii_case("variable") || second.eq_ignore_ascii_case("var") {
+                if matches!(second.to_ascii_lowercase().as_str(), "variable" | "var" | "v") {
                     self.confirm_variables(after_second.trim(), Some(true))
                 } else {
                     Err(format!("confirm numeric {second} is not implemented"))
                 }
             }
-            "string" => {
+            "string" | "str" => {
                 let (second, after_second) = split_word(after_first);
-                if second.eq_ignore_ascii_case("variable") || second.eq_ignore_ascii_case("var") {
+                if matches!(second.to_ascii_lowercase().as_str(), "variable" | "var" | "v") {
                     self.confirm_variables(after_second.trim(), Some(false))
                 } else {
                     Err(format!("confirm string {second} is not implemented"))

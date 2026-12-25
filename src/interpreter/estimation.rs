@@ -364,13 +364,13 @@ impl Interpreter {
         if opts.flag(&["re"]) && is_fe {
             return Err(rc_err(198, "options fe and re may not be combined"));
         }
+        let panel_override = opts.value(&["i"]).map(|s| s.trim().to_string());
         opts.accept_flag(&["theta", "sa"]);
         opts.accept_value(&["level", "l"]);
         let vce = opts.parse_vce(VcePolicy::OLS)?.unwrap_or(VceMode::Ols);
         opts.finish()?;
-        let panel_var = self
-            .panel_var
-            .clone()
+        let panel_var = panel_override
+            .or_else(|| self.panel_var.clone())
             .ok_or_else(|| "must xtset data before xtreg".to_string())?;
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
         let tokens = split_names(&varlist_str);
@@ -412,6 +412,137 @@ impl Interpreter {
                 None,
                 self.level,
             );
+        }
+        self.store_fitted_regression(fitted);
+        Ok(())
+    }
+
+    pub(super) fn exec_xtregar(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("xtregar", options);
+        let is_fe = opts.flag(&["fe"]);
+        let _is_re = opts.flag(&["re"]);
+        opts.accept_flag(&["lbi", "twostep"]);
+        opts.accept_value(&["rhotype", "rhof", "level", "l"]);
+        let panel_override = opts.value(&["i"]).map(|s| s.trim().to_string());
+        opts.finish()?;
+        let panel_var = panel_override
+            .or_else(|| self.panel_var.clone())
+            .ok_or_else(|| rc_err(459, "must xtset data before xtregar"))?;
+        let time_var = self
+            .time_var
+            .clone()
+            .ok_or_else(|| rc_err(459, "must xtset panelvar timevar before xtregar"))?;
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err(rc_err(198, "xtregar requires a dependent variable"));
+        };
+        let (fitted, rho_ar) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let _ = is_fe;
+            crate::regression::fit_xtregar_fe(
+                dataset,
+                depvar,
+                rhs_tokens,
+                &panel_var,
+                &time_var,
+                &mask,
+            )?
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        if !quiet {
+            println!(
+                "FE (within) regression with AR(1) disturbances (N = {}, rho_ar = {:.4}, R2 within = {:.4})",
+                fitted.n_obs, rho_ar, fitted.r2
+            );
+            print_coef_table(
+                &fitted,
+                &fitted.depvar_name,
+                if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
+                None,
+                self.level,
+            );
+        }
+        self.store_fitted_regression(fitted);
+        Ok(())
+    }
+
+    pub(super) fn exec_xtgls(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("xtgls", options);
+        let panels_str = opts
+            .value(&["panels", "p"])
+            .unwrap_or_else(|| "iid".to_string())
+            .to_ascii_lowercase();
+        let corr_str = opts
+            .value(&["corr", "c"])
+            .unwrap_or_else(|| "independent".to_string())
+            .to_ascii_lowercase();
+        let igls = opts.flag(&["igls"]);
+        let noconstant = opts.flag(&["noconstant", "nocons"]);
+        let panel_override = opts.value(&["i"]).map(|s| s.trim().to_string());
+        opts.accept_flag(&["force", "nmk", "nolog"]);
+        opts.accept_value(&["rhotype", "iterate", "tolerance", "level", "l"]);
+        opts.finish()?;
+
+        let panels_mode = if panels_str.starts_with('h') {
+            crate::regression::XtglsPanels::Heteroskedastic
+        } else if panels_str.starts_with('c') {
+            crate::regression::XtglsPanels::Correlated
+        } else {
+            crate::regression::XtglsPanels::Iid
+        };
+        let corr_mode = if corr_str.starts_with("psar") {
+            crate::regression::XtglsCorr::Psar1
+        } else if corr_str.starts_with("ar") {
+            crate::regression::XtglsCorr::Ar1
+        } else {
+            crate::regression::XtglsCorr::Independent
+        };
+        let panel_var = panel_override
+            .or_else(|| self.panel_var.clone())
+            .ok_or_else(|| rc_err(459, "must xtset data before xtgls"))?;
+        let time_var = self.time_var.clone();
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err(rc_err(198, "xtgls requires a dependent variable"));
+        };
+        let (fitted, rho_ar) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            crate::regression::fit_xtgls(
+                dataset,
+                depvar,
+                rhs_tokens,
+                &panel_var,
+                time_var.as_deref(),
+                &mask,
+                panels_mode,
+                corr_mode,
+                igls,
+                noconstant,
+            )?
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        if !quiet {
+            println!(
+                "Cross-sectional time-series FGLS regression (N = {}, rho = {:.4})",
+                fitted.n_obs, rho_ar
+            );
+            print_coef_table(&fitted, &fitted.depvar_name, None, None, self.level);
         }
         self.store_fitted_regression(fitted);
         Ok(())
