@@ -7,6 +7,7 @@ impl Interpreter {
         let mut opts = ParsedOptions::parse("regress", options);
         let noconstant = opts.flag(&["noconstant", "nocons"]);
         opts.accept_value(&["level", "l"]);
+        let depname_opt = opts.value(&["depname", "dep"]);
         let (vce_opt, boot_vce_opts) = opts.parse_vce_ex(VcePolicy::OLS_HC_BOOT)?;
         let vce = vce_opt.unwrap_or(VceMode::Ols);
         opts.finish()?;
@@ -59,6 +60,12 @@ impl Interpreter {
                 if t == tmp_name {
                     *t = orig_name.clone();
                 }
+            }
+        }
+        if let Some(dn) = depname_opt {
+            let cleaned = strip_quotes(dn.trim());
+            if !cleaned.is_empty() {
+                fitted.depvar_name = cleaned.to_string();
             }
         }
 
@@ -139,7 +146,8 @@ impl Interpreter {
         opts.accept_value(&["level", "l"]);
         opts.finish()?;
         let absvar = absorb_var.ok_or_else(|| "areg requires absorb(varname)".to_string())?;
-        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_weight, _weight_clause) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_weight)?;
         let tokens = split_names(&varlist_str);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err("areg requires a dependent variable".to_string());

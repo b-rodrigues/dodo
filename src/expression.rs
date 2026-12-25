@@ -411,6 +411,11 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                 value.push(chars[index]);
                 index += 1;
             }
+            // Stata tolerates a stray closing compound-quote `'` right after `"..."`
+            // (e.g. `if "`subcmd'"'=="q"` in Ben Jann's robreg.ado).
+            if chars.get(index) == Some(&'\'') {
+                index += 1;
+            }
             tokens.push(Token::String(value));
             continue;
         }
@@ -908,6 +913,11 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
             Ok(Cell::Missing)
         }
         Expr::Characteristic(name) => {
+            if name == "ALPHA" {
+                return Ok(Cell::String(
+                    "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z".to_string(),
+                ));
+            }
             let lower = name.to_ascii_lowercase();
             match lower.as_str() {
                 "username" => Ok(Cell::String(env.username.to_string())),
@@ -968,6 +978,9 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 )),
                 "more" => Ok(Cell::String("off".to_string())),
                 "type" => Ok(Cell::String("float".to_string())),
+                "alpha" => Ok(Cell::String(
+                    "a b c d e f g h i j k l m n o p q r s t u v w x y z".to_string(),
+                )),
                 "dp" => Ok(Cell::String("period".to_string())),
                 "dirsep" => Ok(Cell::String("/".to_string())),
                 "max_macrolen" => Ok(Cell::Number(165200.0)),
@@ -1313,18 +1326,25 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         if args.len() != 1 {
             return Err("scalar() expects 1 argument".to_string());
         }
-        let sname = match &args[0] {
-            Expr::Variable(n) => n.clone(),
+        match &args[0] {
+            Expr::Variable(n) => {
+                return Ok(env
+                    .scalars
+                    .and_then(|map| map.get(n))
+                    .cloned()
+                    .unwrap_or(Cell::Missing));
+            }
             other => match eval_expr(other, env)? {
-                Cell::String(s) => s,
-                _ => return Err("scalar() expects a scalar name".to_string()),
+                Cell::String(s) => {
+                    return Ok(env
+                        .scalars
+                        .and_then(|map| map.get(&s))
+                        .cloned()
+                        .unwrap_or(Cell::Missing));
+                }
+                val => return Ok(val),
             },
-        };
-        return Ok(env
-            .scalars
-            .and_then(|map| map.get(&sname))
-            .cloned()
-            .unwrap_or(Cell::Missing));
+        }
     }
 
     if lower == "cond" {
@@ -1645,10 +1665,20 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             };
             Ok(Cell::Number((value / unit).round() * unit))
         }
-        "int" => match numeric_arg(&values, 0)? {
+        "int" | "trunc" => match numeric_arg(&values, 0)? {
             None => Ok(Cell::Missing),
             Some(value) => Ok(Cell::Number(value.trunc())),
         },
+        "ustrcompare" | "ustrcompareex" => {
+            let s1 = string_arg(&values, 0)?;
+            let s2 = string_arg(&values, 1)?;
+            let ord = match s1.cmp(s2) {
+                std::cmp::Ordering::Less => -1.0,
+                std::cmp::Ordering::Equal => 0.0,
+                std::cmp::Ordering::Greater => 1.0,
+            };
+            Ok(Cell::Number(ord))
+        }
         "min" | "max" => {
             // In Stata ([FN] Mathematical functions), min() and max() ignore
             // missing arguments and return missing only if ALL arguments are missing.

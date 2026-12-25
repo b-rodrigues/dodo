@@ -1634,7 +1634,7 @@ impl Mata {
                 }
                 Ok(Value::Real(Mat { r: 1, c: m.c, d }))
             }
-            "variance" | "quadvariance" => {
+            "variance" | "quadvariance" | "meanvariance" | "quadmeanvariance" | "correlation" => {
                 nargs(name, v, 1, 2)?;
                 let m = real(name, v, 0)?;
                 let w = if v.len() == 2 { Some(real(name, v, 1)?) } else { None };
@@ -1642,27 +1642,50 @@ impl Mata {
                 let wv: Vec<f64> = rows.iter().map(|&i| w.map(|w| if w.d.len() == 1 { w.d[0] } else { w.d[i] }).unwrap_or(1.0)).collect();
                 let sw: f64 = wv.iter().sum();
                 let mut mean = vec![0.0; m.c];
-                for (k, &i) in rows.iter().enumerate() {
-                    for j in 0..m.c {
-                        mean[j] += wv[k] * m.at(i, j);
+                if sw > 0.0 {
+                    for (k, &i) in rows.iter().enumerate() {
+                        for j in 0..m.c {
+                            mean[j] += wv[k] * m.at(i, j);
+                        }
                     }
+                    for x in mean.iter_mut() {
+                        *x /= sw;
+                    }
+                } else {
+                    mean.fill(MISSING);
                 }
-                for x in mean.iter_mut() {
-                    *x /= sw;
-                }
-                let mut out = Mat::filled(m.c, m.c, 0.0);
+                let mut cov = Mat::filled(m.c, m.c, 0.0);
                 for (k, &i) in rows.iter().enumerate() {
                     for a in 0..m.c {
                         for b in 0..m.c {
-                            out.d[a * m.c + b] += wv[k] * (m.at(i, a) - mean[a]) * (m.at(i, b) - mean[b]);
+                            cov.d[a * m.c + b] += wv[k] * (m.at(i, a) - mean[a]) * (m.at(i, b) - mean[b]);
                         }
                     }
                 }
                 let denom = sw - 1.0;
-                for x in out.d.iter_mut() {
+                for x in cov.d.iter_mut() {
                     *x = if denom > 0.0 { *x / denom } else { MISSING };
                 }
-                Ok(Value::Real(out))
+                if name == "meanvariance" || name == "quadmeanvariance" {
+                    let mut d = Vec::with_capacity((m.c + 1) * m.c);
+                    d.extend_from_slice(&mean);
+                    d.extend_from_slice(&cov.d);
+                    Ok(Value::Real(Mat { r: m.c + 1, c: m.c, d }))
+                } else if name == "correlation" {
+                    let mut corr = Mat::filled(m.c, m.c, MISSING);
+                    for a in 0..m.c {
+                        let va = cov.at(a, a);
+                        for b in 0..m.c {
+                            let vb = cov.at(b, b);
+                            if !is_miss(va) && !is_miss(vb) && va > 0.0 && vb > 0.0 {
+                                corr.d[a * m.c + b] = cov.at(a, b) / (va * vb).sqrt();
+                            }
+                        }
+                    }
+                    Ok(Value::Real(corr))
+                } else {
+                    Ok(Value::Real(cov))
+                }
             }
             "cross" | "quadcross" => {
                 nargs(name, v, 2, 5)?;
@@ -2275,6 +2298,27 @@ impl Mata {
                 nargs(name, v, 2, 2)?;
                 Ok(Value::Real(ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |df, x| {
                     if is_miss(df) || is_miss(x) || df <= 0.0 { MISSING } else { chi2_sf(x.max(0.0), df) }
+                })?))
+            }
+            "chi2den" => {
+                nargs(name, v, 2, 2)?;
+                Ok(Value::Real(ops::broadcast(real(name, v, 0)?, real(name, v, 1)?, |df, x| {
+                    if is_miss(df) || is_miss(x) || df <= 0.0 {
+                        MISSING
+                    } else if x < 0.0 {
+                        0.0
+                    } else if x == 0.0 {
+                        if (df - 2.0).abs() < 1e-12 {
+                            0.5
+                        } else if df > 2.0 {
+                            0.0
+                        } else {
+                            MISSING
+                        }
+                    } else {
+                        let k2 = 0.5 * df;
+                        ((k2 - 1.0) * x.ln() - 0.5 * x - k2 * std::f64::consts::LN_2 - crate::regression::ln_gamma(k2)).exp()
+                    }
                 })?))
             }
             "invchi2" | "invchi2tail" => {
@@ -3448,15 +3492,24 @@ impl Mata {
                 Err(rc_err(rc, msg))
             }
             "hash1" => {
-                nargs(name, v, 1, 2)?;
+                nargs(name, v, 1, 3)?;
                 let n: u64 = if v.len() >= 2 {
                     let nv = num(name, v, 1)?;
-                    if nv < 1.0 || is_miss(nv) {
+                    if is_miss(nv) {
+                        2_147_483_647
+                    } else if nv < 1.0 {
                         return Err(rc_err(3300, "hash1(): n must be >= 1"));
+                    } else {
+                        nv.round() as u64
                     }
-                    nv.round() as u64
                 } else {
                     2_147_483_647
+                };
+                let case_sensitive = if v.len() >= 3 {
+                    let cv = num(name, v, 2)?;
+                    !is_miss(cv) && cv != 0.0
+                } else {
+                    true
                 };
                 // FNV-1a 64-bit hash mapped deterministically into 1..=n (matching Stata [M-5] hash1).
                 let hash_bytes = |h: &mut u64, bytes: &[u8]| {
@@ -3475,7 +3528,11 @@ impl Mata {
                     }
                     Value::Str(m) => {
                         for s in &m.d {
-                            hash_bytes(&mut h, s.as_bytes());
+                            if case_sensitive {
+                                hash_bytes(&mut h, s.as_bytes());
+                            } else {
+                                hash_bytes(&mut h, s.to_ascii_lowercase().as_bytes());
+                            }
                             hash_bytes(&mut h, &[0xff]);
                         }
                     }

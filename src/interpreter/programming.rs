@@ -147,9 +147,16 @@ impl Interpreter {
                 }
             }
             "word" => {
-                let (sub, after) = split_word(rest.trim());
+                let trimmed_rest = rest.trim();
+                let (sub, after) = split_word(trimmed_rest);
                 if sub.eq_ignore_ascii_case("count") {
                     Ok(split_quoted_tokens(after.trim()).len().to_string())
+                } else if sub.len() > 5
+                    && sub[..5].eq_ignore_ascii_case("count")
+                    && sub.as_bytes()[5] == b'('
+                {
+                    let remainder = &trimmed_rest[5..];
+                    Ok(split_quoted_tokens(remainder.trim()).len().to_string())
                 } else if let Ok(idx) = sub.parse::<i64>() {
                     let (kw, list_str) = split_word(after.trim());
                     if !kw.eq_ignore_ascii_case("of") {
@@ -267,6 +274,45 @@ impl Interpreter {
                 } else {
                     Ok(String::new())
                 }
+            }
+            "results" => {
+                // Stata `[P] macro`: `: results <cmd>` returns "rclass", "eclass", "sclass", or "".
+                let cmd = rest.trim();
+                let low = cmd.to_ascii_lowercase();
+                if let Some(prog) = self
+                    .lookup_user_program(cmd)
+                    .or_else(|| self.lookup_user_program(&low))
+                {
+                    let cls = if prog.eclass {
+                        "eclass"
+                    } else if prog.rclass {
+                        "rclass"
+                    } else if prog.sclass {
+                        "sclass"
+                    } else {
+                        ""
+                    };
+                    return Ok(cls.to_string());
+                }
+                let cls = match low.as_str() {
+                    "summarize" | "su" | "sum" | "summ" | "summa" | "summar" | "summari"
+                    | "summariz" | "tabulate" | "ta" | "tab" | "tabu" | "tabul" | "tabula"
+                    | "tabulat" | "count" | "cou" | "coun" | "correlate" | "cor" | "corr"
+                    | "pwcorr" | "ttest" | "describe" | "d" | "de" | "des" | "desc" | "descr"
+                    | "descri" | "describ" | "levelsof" | "unab" | "codebook" | "tabstat"
+                    | "centile" | "pctile" | "ksmirnov" | "ranksum" | "signrank" | "prtest"
+                    | "sdtest" | "oneway" | "return" | "ret" | "findfile" | "ds" => "rclass",
+                    "regress" | "reg" | "regr" | "regre" | "regres" | "logit" | "probit"
+                    | "logistic" | "ologit" | "oprobit" | "mlogit" | "poisson" | "nbreg"
+                    | "tobit" | "areg" | "xtreg" | "ivregress" | "ivreg" | "qreg" | "rreg"
+                    | "stcox" | "streg" | "glm" | "mean" | "total" | "proportion" | "ratio"
+                    | "mixed" | "xtmixed" | "cnreg" | "intreg" | "heckman" | "ereturn" => {
+                        "eclass"
+                    }
+                    "sreturn" => "sclass",
+                    _ => "",
+                };
+                Ok(cls.to_string())
             }
             "rowsof" | "colsof" => {
                 let mname = rest.trim();
@@ -504,6 +550,7 @@ impl Interpreter {
                     .collect();
                 Ok(formatted.join(" "))
             }
+            "r(functions)" | "s(scalars)" | "s(matrices)" | "s(functions)" => Ok(String::new()),
             other => Err(format!("extended macro function '{other}' is not implemented")),
         }
     }
@@ -596,10 +643,23 @@ impl Interpreter {
                 }
             }
             _ => {
-                if tokens.len() == 3 {
-                    let lhs = lookup_list(&tokens[0]);
-                    let op = tokens[1].to_ascii_lowercase();
-                    let rhs = lookup_list(&tokens[2]);
+                // Strip optional `local`/`global` scope keywords before macro names in `: list`.
+                let mut cleaned: Vec<String> = Vec::with_capacity(tokens.len());
+                let mut i = 0;
+                while i < tokens.len() {
+                    if (tokens[i].eq_ignore_ascii_case("local")
+                        || tokens[i].eq_ignore_ascii_case("global"))
+                        && i + 1 < tokens.len()
+                    {
+                        i += 1;
+                    }
+                    cleaned.push(tokens[i].clone());
+                    i += 1;
+                }
+                if cleaned.len() == 3 {
+                    let lhs = lookup_list(&cleaned[0]);
+                    let op = cleaned[1].to_ascii_lowercase();
+                    let rhs = lookup_list(&cleaned[2]);
                     match op.as_str() {
                         "&" => {
                             let res: Vec<String> = lhs
@@ -2922,10 +2982,22 @@ impl Interpreter {
                             n.to_string()
                         }
                         "real" | "cilevel" => {
-                            let x: f64 = raw.parse().map_err(|_| {
-                                format!("option {}() requires a real number", spec_entry.full_lower)
-                            })?;
-                            format_stata_number(x)
+                            let trimmed_raw = raw.trim();
+                            if trimmed_raw == "."
+                                || (trimmed_raw.len() == 2
+                                    && trimmed_raw.starts_with('.')
+                                    && trimmed_raw
+                                        .chars()
+                                        .nth(1)
+                                        .is_some_and(|c| c.is_ascii_lowercase()))
+                            {
+                                trimmed_raw.to_string()
+                            } else {
+                                let x: f64 = trimmed_raw.parse().map_err(|_| {
+                                    format!("option {}() requires a real number", spec_entry.full_lower)
+                                })?;
+                                format_stata_number(x)
+                            }
                         }
                         "varname" => {
                             let ds = self

@@ -91,6 +91,11 @@ impl Interpreter {
             let mut b = b;
             b.row_names = vec!["y1".to_string()];
             b.row_eqs = vec!["_".to_string()];
+            let mut bc = HashMap::new();
+            for (j, nm) in b.col_names.iter().enumerate() {
+                bc.insert(nm.clone(), b.data[j]);
+            }
+            self.b_coefs = Some(bc);
             b_mat = Some(b.clone());
             self.set_e_matrix("b", b);
             self.set_e_value("properties", Cell::String("b V".to_string()));
@@ -135,6 +140,11 @@ impl Interpreter {
                 self.set_e_value("df_r", v);
             } else if let Some(inner) = parse_paren_option(&opt, &["depname"]) {
                 self.set_e_value("depvar", Cell::String(strip_quotes(inner.trim()).to_string()));
+            } else if opt.eq_ignore_ascii_case("depname()")
+                || opt.eq_ignore_ascii_case("properties()")
+                || opt.eq_ignore_ascii_case("esample()")
+            {
+                // Empty optional argument in `ereturn post`: accepted as no-op
             } else if let Some(inner) = parse_paren_option(&opt, &["properties"]) {
                 self.set_e_value("properties", Cell::String(strip_quotes(inner.trim()).to_string()));
             } else if let Some(inner) = parse_paren_option(&opt, &["esample"]) {

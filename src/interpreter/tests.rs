@@ -3114,4 +3114,119 @@ mata: assert(rows(_w10_moved) == 4 & _w10_moved[4] == 40)
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave11_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_wave11_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::create_dir_all(&dir);
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+clear
+set obs 10
+gen x = _n
+gen g = cond(_n <= 5, 1, 2)
+gen y = 2 * x + 3 * g + 1
+
+* 1. trunc(), ustrcompare(), scalar(expr), c(alpha)/c(ALPHA), stray quote after string
+assert trunc(3.9) == 3 & trunc(-3.9) == -3
+assert ustrcompare("a", "b") == -1 & ustrcompare("b", "b") == 0 & ustrcompare("c", "b") == 1
+assert "`c(alpha)'" == "a b c d e f g h i j k l m n o p q r s t u v w x y z"
+assert "`c(ALPHA)'" == "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z"
+qui sum x
+assert scalar(r(N)) == 10
+local tag m
+if "`tag'"'=="m" {
+    local stray_ok = 1
+}
+assert `stray_ok' == 1
+
+* 2. Standalone { ... } block, _assert(...), pause, set maxiter/checksum, timer
+{
+    local blk = 42
+}
+assert `blk' == 42
+_assert(1), msg("ok")
+pause
+set maxiter 100
+set checksum off
+timer clear
+timer on 1
+local tsum = 0
+forvalues i = 1/10 {
+    local tsum = `tsum' + `i'
+}
+timer off 1
+timer list 1
+assert r(nt1) == 1 & r(t1) >= 0
+
+* 3. : results <cmd>, : list local a - b, : word count(...), : r(functions), syntax real(.)
+local rcls : results summarize
+local ecls : results regress
+assert "`rcls'" == "rclass" & "`ecls'" == "eclass"
+local a "x y z"
+local b "y"
+local diff : list local a - b
+assert "`diff'" == "x z"
+local wc : word count(y)
+assert `wc' == 1
+local rfn : r(functions)
+assert "`rfn'" == ""
+
+program define _w11_real, rclass
+    syntax, [val(real 0)]
+    return local v "`val'"
+end
+_w11_real, val(.)
+assert "`r(v)'" == "."
+
+* 4. regress, depname(), areg with empty [], _ms_omit_info r(omit) matrix, ereturn post depname()
+regress y x, depname(custom_y)
+assert "`e(depvar)'" == "custom_y"
+areg y x [], absorb(g)
+assert abs(_b[x] - 2) < 1e-8
+matrix B = (1, 0, 2)
+matrix colnames B = x o.z _cons
+_ms_omit_info B
+assert r(k_omit) == 1
+matrix OM = r(omit)
+assert OM[1,1] == 0 & OM[1,2] == 1 & OM[1,3] == 0
+
+program define _w11_ep, eclass
+    matrix b0 = (1, 2)
+    matrix colnames b0 = x _cons
+    ereturn post b0, depname()
+end
+_w11_ep
+assert _b[x] == 1
+
+* 5. Mata: meanvariance(), correlation(), chi2den(), 3-arg hash1()
+mata:
+    X = (1, 2 \ 2, 4 \ 3, 6 \ 4, 9)
+    mv = meanvariance(X)
+    assert(rows(mv) == 3 & cols(mv) == 2)
+    assert(abs(mv[1,1] - 2.5) < 1e-10 & abs(mv[1,2] - 5.25) < 1e-10)
+    assert(abs(mv[2,1] - variance(X)[1,1]) < 1e-10)
+    C = correlation(X)
+    assert(abs(C[1,1] - 1) < 1e-10 & C[1,2] > 0.99)
+    // chi2(2) density at x=2 is 0.5 * exp(-1)
+    assert(abs(chi2den(2, 2) - 0.5 * exp(-1)) < 1e-10)
+    // 3-arg hash1 case-insensitive vs case-sensitive
+    assert(hash1("AbC", 1000, 0) == hash1("abc", 1000, 0))
+    assert(hash1("abc", ., 1) >= 1)
+end
+"#,
+        )
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 

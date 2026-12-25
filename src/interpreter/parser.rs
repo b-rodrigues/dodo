@@ -228,6 +228,12 @@ pub(super) fn parse_statements(
             });
             continue;
         }
+        if line == "{" {
+            *index += 1;
+            let body = parse_statements(lines, index, true, depth + 1)?;
+            statements.extend(body);
+            continue;
+        }
         if line.starts_with("while ") && line.ends_with('{') {
             let open = line
                 .rfind('{')
@@ -529,7 +535,13 @@ pub(super) fn parse_statements(
                     "syntax error: Stata requires 'else' on its own line after '}}': {line}"
                 ));
             }
-            return Err(format!("unexpected else: {line}"));
+            if line == "else" {
+                return Err(format!("unexpected else: {line}"));
+            }
+            // In Stata, an orphan single-line `else <cmd>` inside a block is a no-op when
+            // no preceding `if` evaluated to false (e.g. Ben Jann's kmatch.ado:3615).
+            *index += 1;
+            continue;
         }
         statements.push(Stmt::Command(line));
         *index += 1;

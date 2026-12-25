@@ -245,6 +245,7 @@ pub struct Interpreter {
     stored_eclass: HashMap<String, StoredEclass>,
     held_eclass: HashMap<String, Option<StoredEclass>>,
     postfiles: HashMap<String, PostFileHandle>,
+    timers: HashMap<usize, (f64, u64, Option<std::time::Instant>)>,
     panel_var: Option<String>,
     time_var: Option<String>,
     default_type: VariableType,
@@ -333,6 +334,7 @@ impl Interpreter {
             stored_eclass: HashMap::new(),
             held_eclass: HashMap::new(),
             postfiles: HashMap::new(),
+            timers: HashMap::new(),
             panel_var: None,
             time_var: None,
             default_type: VariableType::Float,
@@ -868,9 +870,15 @@ impl Interpreter {
             && line
                 .get(..7)
                 .is_some_and(|head| head.eq_ignore_ascii_case("assert("));
+        let uassert_paren = line.len() > 8
+            && line
+                .get(..8)
+                .is_some_and(|head| head.eq_ignore_ascii_case("_assert("));
         let mata_colon = line.len() > 5 && line.get(..5).is_some_and(|head| head.eq_ignore_ascii_case("mata:"));
         let (command, rest) = if assert_paren {
             ("assert", &line[6..])
+        } else if uassert_paren {
+            ("_assert", &line[7..])
         } else if mata_colon {
             ("mata", &line[5..])
         } else {
@@ -2048,15 +2056,125 @@ impl Interpreter {
                 self.exec_contract(rest)?;
                 Ok(Flow::Normal)
             }
+            "pause" => Ok(Flow::Normal),
+            "timer" => {
+                let (sub, arg) = split_word(rest.trim());
+                let sub_low = sub.to_ascii_lowercase();
+                let arg_trim = arg.trim();
+                match sub_low.as_str() {
+                    "clear" => {
+                        if arg_trim.is_empty() {
+                            self.timers.clear();
+                        } else if let Ok(id) = arg_trim.parse::<usize>() {
+                            self.timers.remove(&id);
+                        } else {
+                            return Err(rc_err(198, format!("invalid timer number: {arg_trim}")));
+                        }
+                    }
+                    "on" => {
+                        let id: usize = arg_trim
+                            .parse()
+                            .map_err(|_| rc_err(198, format!("invalid timer number: {arg_trim}")))?;
+                        let entry = self.timers.entry(id).or_insert((0.0, 0, None));
+                        if entry.2.is_none() {
+                            entry.2 = Some(std::time::Instant::now());
+                        }
+                    }
+                    "off" => {
+                        let id: usize = arg_trim
+                            .parse()
+                            .map_err(|_| rc_err(198, format!("invalid timer number: {arg_trim}")))?;
+                        if let Some(entry) = self.timers.get_mut(&id) {
+                            if let Some(start) = entry.2.take() {
+                                entry.0 += start.elapsed().as_secs_f64();
+                                entry.1 += 1;
+                            }
+                        }
+                    }
+                    "list" | "l" | "li" | "lis" => {
+                        // Stata `[P] timer list` adds r(t#)/r(nt#) without clearing existing r().
+                        let ids: Vec<usize> = if arg_trim.is_empty() {
+                            let mut ks: Vec<usize> = self.timers.keys().copied().collect();
+                            ks.sort_unstable();
+                            ks
+                        } else {
+                            let id: usize = arg_trim.parse().map_err(|_| {
+                                rc_err(198, format!("invalid timer number: {arg_trim}"))
+                            })?;
+                            vec![id]
+                        };
+                        for id in ids {
+                            if let Some(&(elapsed, count, running)) = self.timers.get(&id) {
+                                let total = elapsed
+                                    + running.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0);
+                                self.r_results
+                                    .insert(format!("t{id}"), Cell::Number(total));
+                                self.r_results
+                                    .insert(format!("nt{id}"), Cell::Number(count as f64));
+                                if !quiet && !self.options.quiet {
+                                    println!("{id:>4}: {total:>10.2} / {count:>6}");
+                                }
+                            }
+                        }
+                    }
+                    other => {
+                        return Err(rc_err(
+                            198,
+                            format!("timer subcommand '{other}' is not implemented"),
+                        ));
+                    }
+                }
+                Ok(Flow::Normal)
+            }
             "_ms_omit_info" => {
-                let k_omit = self
-                    .last_regression
-                    .as_ref()
-                    .map(|reg| reg.coefs.len().saturating_sub(reg.rank))
-                    .unwrap_or(0);
+                let (main, _opts) = split_comma(rest.trim());
+                let mname = main.trim();
+                let target = if mname.is_empty() { "e(b)" } else { mname };
                 self.r_results.clear();
-                self.r_results
-                    .insert("k_omit".to_string(), Cell::Number(k_omit as f64));
+                self.r_matrices.clear();
+                if let Some(mat) = resolve_matrix(
+                    target,
+                    &self.matrices,
+                    &self.r_matrices,
+                    &self.e_matrices,
+                    self.last_regression.as_ref(),
+                ) {
+                    let k = mat.cols;
+                    let mut omit_flags = vec![0.0f64; k];
+                    let mut k_omit = 0usize;
+                    for (j, cn) in mat.col_names.iter().enumerate() {
+                        let is_omitted = cn.split('#').any(|part| {
+                            if let Some((op, _)) = part.rsplit_once('.') {
+                                let ol = op.to_ascii_lowercase();
+                                ol == "o"
+                                    || ol.ends_with("o")
+                                    || ol.ends_with("b")
+                                    || ol.contains(".o")
+                                    || ol.contains(".b")
+                            } else {
+                                false
+                            }
+                        });
+                        if is_omitted {
+                            omit_flags[j] = 1.0;
+                            k_omit += 1;
+                        }
+                    }
+                    let mut om = StataMatrix::new(1, k, omit_flags);
+                    om.set_col_names(&mat.col_names);
+                    om.set_col_eqs(&mat.col_eqs);
+                    self.r_matrices.insert("omit".to_string(), om);
+                    self.r_results
+                        .insert("k_omit".to_string(), Cell::Number(k_omit as f64));
+                } else {
+                    let k_omit = self
+                        .last_regression
+                        .as_ref()
+                        .map(|reg| reg.coefs.len().saturating_sub(reg.rank))
+                        .unwrap_or(0);
+                    self.r_results
+                        .insert("k_omit".to_string(), Cell::Number(k_omit as f64));
+                }
                 Ok(Flow::Normal)
             }
             "logit" => {
@@ -2793,7 +2911,9 @@ impl Interpreter {
                     .or_else(|| self.lookup_user_program(&eff_cmd))
                 {
                     self.call_user_program(&prog, eff_rest, quiet)
-                } else if self.try_load_ado(&eff_cmd)? {
+                } else if (raw_eff_cmd != eff_cmd && self.try_load_ado(&raw_eff_cmd)?)
+                    || self.try_load_ado(&eff_cmd)?
+                {
                     let prog = self
                         .programs
                         .get(&raw_eff_cmd)
@@ -3277,6 +3397,7 @@ impl Interpreter {
                 }
                 other => Err(format!("unsupported set type '{other}' (expected float or double)")),
             },
+            "maxiter" | "checksum" | "niceness" => Ok(()),
             other => Err(format!("set subcommand '{other}' is not implemented")),
         }
     }
