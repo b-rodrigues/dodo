@@ -1,0 +1,336 @@
+scripts = []
+
+[project]
+id = "fect_stata-xuyiqing"
+source = "github"
+repository = "https://github.com/xuyiqing/fect_stata.git"
+commit = "8b6aa9a7e39d131ba35fd5ff13d65815bf4662cc"
+license = "MIT"
+
+[summary]
+file_count = 11
+total_bytes = 2142167
+do_files = 0
+dta_files = 3
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = ".DS_Store"
+size = 6148
+sha256 = "d65165279105ca6773180500688df4bdc69a2c7b771752f0a46ef120b7fd8ec3"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 385
+sha256 = "9d3d7f7c39fe15b6c4b7d8e912cb4ca45be0368f73244cd7db2fe0e1a134350d"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1066
+sha256 = "4fee4c42b49c918ab606ab5eab955251772a0c256b504af431218cededeff1cc"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1228
+sha256 = "f4192f68b5fe7ff031b4cb68cce85465059d5b3281a1486fe97ded32cdbbef9d"
+kind = "file"
+
+[[files]]
+path = "fect.ado"
+size = 110226
+sha256 = "cb2bfb1e9198e5a422fa29b50e5024c8eb2c6d037dbb8d3ae384858c3e36862c"
+kind = "file"
+
+[[files]]
+path = "fect.pkg"
+size = 497
+sha256 = "d9a497a4883c9e621b6eb5302608bef959a3f5e1a53fdbfd03105687052b962b"
+kind = "file"
+
+[[files]]
+path = "fect.sthlp"
+size = 11355
+sha256 = "41b802de2e3f8074bf701cc735a4ffc030a9a8097e448dedfe576e52562694aa"
+kind = "file"
+
+[[files]]
+path = "simdata.dta"
+size = 1012162
+sha256 = "41f7daf7fae571657a0a990803f4d17b45f763e8dfd5f10ab3f96fb23f854704"
+kind = "dataset"
+
+[[files]]
+path = "simdata1.dta"
+size = 954870
+sha256 = "0a3d2a6bc50e5b04331eac75a587b37c6d013494538fa59e42eb5cff0ef510a7"
+kind = "dataset"
+
+[[files]]
+path = "stata.toc"
+size = 278
+sha256 = "453aedaa99707568ecb26e0984a9700edbf6fe7e706db439fe33fafd97234ceb"
+kind = "file"
+
+[[files]]
+path = "turnout.dta"
+size = 43952
+sha256 = "c129533871f9ac974ace9c7a393f6c32cd59b59926cdf0691c27b53de11fb75e"
+kind = "dataset"
+
+[[datasets]]
+path = "simdata.dta"
+sha256 = "41f7daf7fae571657a0a990803f4d17b45f763e8dfd5f10ab3f96fb23f854704"
+size = 1012162
+release = "117"
+observations = 7000
+dataset_label = "Written by R"
+
+[[datasets.variables]]
+name = "id"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "time"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Y"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "error"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "eff"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "tr_cum"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "tr_prob"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "D"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "X1"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "X2"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "alpha"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "xi"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "F1"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "F2"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "L1"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "L2"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "FL1"
+type = "double"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "FL2"
+type = "double"
+format = "%9.0g"
+
+[[datasets]]
+path = "simdata1.dta"
+sha256 = "0a3d2a6bc50e5b04331eac75a587b37c6d013494538fa59e42eb5cff0ef510a7"
+size = 954870
+release = "110"
+observations = 7000
+dataset_label = "Written by R.              "
+
+[[datasets.variables]]
+name = "id"
+type = "double"
+format = "%9.0g"
+label = "id"
+
+[[datasets.variables]]
+name = "time"
+type = "double"
+format = "%9.0g"
+label = "time"
+
+[[datasets.variables]]
+name = "Y"
+type = "double"
+format = "%9.0g"
+label = "Y"
+
+[[datasets.variables]]
+name = "error"
+type = "double"
+format = "%9.0g"
+label = "error"
+
+[[datasets.variables]]
+name = "eff"
+type = "double"
+format = "%9.0g"
+label = "eff"
+
+[[datasets.variables]]
+name = "T0"
+type = "double"
+format = "%9.0g"
+label = "T0"
+
+[[datasets.variables]]
+name = "D"
+type = "double"
+format = "%9.0g"
+label = "D"
+
+[[datasets.variables]]
+name = "X1"
+type = "double"
+format = "%9.0g"
+label = "X1"
+
+[[datasets.variables]]
+name = "X2"
+type = "double"
+format = "%9.0g"
+label = "X2"
+
+[[datasets.variables]]
+name = "alpha"
+type = "double"
+format = "%9.0g"
+label = "alpha"
+
+[[datasets.variables]]
+name = "xi"
+type = "double"
+format = "%9.0g"
+label = "xi"
+
+[[datasets.variables]]
+name = "F1"
+type = "double"
+format = "%9.0g"
+label = "F1"
+
+[[datasets.variables]]
+name = "F2"
+type = "double"
+format = "%9.0g"
+label = "F2"
+
+[[datasets.variables]]
+name = "L1"
+type = "double"
+format = "%9.0g"
+label = "L1"
+
+[[datasets.variables]]
+name = "L2"
+type = "double"
+format = "%9.0g"
+label = "L2"
+
+[[datasets.variables]]
+name = "FL1"
+type = "double"
+format = "%9.0g"
+label = "FL1"
+
+[[datasets.variables]]
+name = "FL2"
+type = "double"
+format = "%9.0g"
+label = "FL2"
+
+[[datasets]]
+path = "turnout.dta"
+sha256 = "c129533871f9ac974ace9c7a393f6c32cd59b59926cdf0691c27b53de11fb75e"
+size = 43952
+release = "110"
+observations = 1128
+dataset_label = "Written by R.              "
+
+[[datasets.variables]]
+name = "abb"
+type = "str2"
+format = "%2s"
+label = "abb"
+
+[[datasets.variables]]
+name = "year"
+type = "long"
+format = "%9.0g"
+label = "year"
+
+[[datasets.variables]]
+name = "turnout"
+type = "double"
+format = "%9.0g"
+label = "turnout"
+
+[[datasets.variables]]
+name = "policy_edr"
+type = "double"
+format = "%9.0g"
+label = "policy_edr"
+
+[[datasets.variables]]
+name = "policy_mail_in"
+type = "double"
+format = "%9.0g"
+label = "policy_mail_in"
+
+[[datasets.variables]]
+name = "policy_motor"
+type = "double"
+format = "%9.0g"
+label = "policy_motor"

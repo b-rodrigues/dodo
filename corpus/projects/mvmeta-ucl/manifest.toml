@@ -1,0 +1,1428 @@
+[project]
+id = "mvmeta-ucl"
+source = "github"
+repository = "https://github.com/UCL/mvmeta.git"
+commit = "d590cdf33733b1f9bbb029940dfca2f00e9fd336"
+license = "GPL-3.0"
+
+[summary]
+file_count = 60
+total_bytes = 1711233
+do_files = 9
+dta_files = 18
+smcl_files = 1
+markup_do_files = 0
+executable_scripts = 9
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 25
+sha256 = "1824ed5b7eb856d9a1251fd7a7d25f9979850d9815529e596ce2b5452fd5db45"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 296
+sha256 = "c0c4e9895c8210fa22824618a36c14433eea42a16e135a949f110236bd13c216"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35129
+sha256 = "605e9047a563c5c8396ffb18232aa4304ec56586aee537c45064c6fb425e44ad"
+kind = "file"
+
+[[files]]
+path = "MRCCTU_at_UCL_Logo.png"
+size = 124258
+sha256 = "7acc947549d0f60055ae8eb45374506fe14c153f4057ddbccd4fbfc765d0cd21"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 939
+sha256 = "d99bec49e0a924052db5efcc07c2dcd33145387361d9f346a184ad103f40e9e6"
+kind = "file"
+
+[[files]]
+path = "fragments/mvmeta_eb.do"
+size = 1112
+sha256 = "9eb42d2834f96c5cc1a66b773f2d93e09b7341e0ce3bd151f21cd11d166a00c1"
+kind = "script"
+
+[[files]]
+path = "fragments/mvmeta_forest.ado"
+size = 23359
+sha256 = "897123156f68b7c799b24bf4ea85dd09b0b3af891db9f2e4dfa25d00a0e68922"
+kind = "file"
+
+[[files]]
+path = "package/berkey.dta"
+size = 1649
+sha256 = "43d1bcdda910e4aa50ecd0c3d7df65f63268c67ab631948400fdc299e7d35d97"
+kind = "dataset"
+
+[[files]]
+path = "package/fsc2cigraph.gph"
+size = 7591
+sha256 = "ea0c7619a13ad6b2936ef63ecf673e43db8794d5c54a9f6a24b05a94cefd4248"
+kind = "file"
+
+[[files]]
+path = "package/fscfpama.dta"
+size = 3955
+sha256 = "9233538b35cdb747da20abaa68cb4f91a8261e78f92acb51f49bf9c714cb12ec"
+kind = "dataset"
+
+[[files]]
+path = "package/fscstage1.dta"
+size = 5930
+sha256 = "52fe5f883f66aaf3c3a6dfa61dc65ba0ee89f92cd72a6529e5b32f4cb6087791"
+kind = "dataset"
+
+[[files]]
+path = "package/mvmeta.ado"
+size = 129791
+sha256 = "5e8ef7d1a4e07be15bb85933fe24034b3f8e0bf807928a61f975194395494f08"
+kind = "file"
+
+[[files]]
+path = "package/mvmeta.pkg"
+size = 891
+sha256 = "a28ce27b59629920680f75716516d1ac23561b391859cda9442469597d0193af"
+kind = "file"
+
+[[files]]
+path = "package/mvmeta.sthlp"
+size = 35628
+sha256 = "9a3d4a6042533f218ae4432926e444bae5f0387a89ae7099f637ceabcc311c50"
+kind = "file"
+
+[[files]]
+path = "package/mvmeta_bscov_correlation.ado"
+size = 3707
+sha256 = "250ab8943f447b623ab677db536e732293b5c9433339a86a1274e485939dad20"
+kind = "file"
+
+[[files]]
+path = "package/mvmeta_bscov_equals.ado"
+size = 1551
+sha256 = "0cda8173d89d3b146799ae0441551c3255167084efb8f78a5a3fdc52ae9b9fc9"
+kind = "file"
+
+[[files]]
+path = "package/mvmeta_bscov_exchangeable.ado"
+size = 3092
+sha256 = "040e35c72835a2942a82847d0d924e1ae8fe8010f318e4936f372f23c8616f5c"
+kind = "file"
+
+[[files]]
+path = "package/mvmeta_bscov_proportional.ado"
+size = 3225
+sha256 = "c08a89940d3a1248456bfe468d32999cf8e4a70d5fa33a9e53dfb1eb6c2ab828"
+kind = "file"
+
+[[files]]
+path = "package/mvmeta_bscov_spec.txt"
+size = 717
+sha256 = "86421bcc3615110f201c0d04817f746b7a1ae06ad8b065257e73ae94191046c3"
+kind = "file"
+
+[[files]]
+path = "package/mvmeta_bscov_unstructured.ado"
+size = 13767
+sha256 = "6af59f5a6330e2780db9d0ba3ebbe6f2c820820520974e48c3ab97b270b90e22"
+kind = "file"
+
+[[files]]
+path = "package/mvmeta_lmata.ado"
+size = 5390
+sha256 = "dc3d84e7cabc4c88f021cb723cc80490338c26b1660f938de5b337176df92c9a"
+kind = "file"
+
+[[files]]
+path = "package/mvmeta_make.ado"
+size = 41404
+sha256 = "523f2f9d2f90a0e7e12f5fc35b69999e1a9d3addcf3d9695d5db648e6c4d20d9"
+kind = "file"
+
+[[files]]
+path = "package/mvmeta_make.sthlp"
+size = 16881
+sha256 = "32f6f894eb201675aead923566ebb9610acebff63b82cf1ce028fcb538e8088c"
+kind = "file"
+
+[[files]]
+path = "package/mvmeta_make_testdata_mi.dta"
+size = 27087
+sha256 = "5df81c7b0b3d3737066c498a54937844dff9d361f2c0aea26c925542f4097dc8"
+kind = "dataset"
+
+[[files]]
+path = "package/mvmeta_make_testdata_mixed.dta"
+size = 14510
+sha256 = "2f57647b9e1ce157c9271610dfb8470120974d202f23a8b663f63f1ff939baf0"
+kind = "dataset"
+
+[[files]]
+path = "package/mvmeta_make_testdata_reg.dta"
+size = 7111
+sha256 = "49c0a91ad1eca806c88577e72c8a79f45141de2c1cb0ec926af8d94254701514"
+kind = "dataset"
+
+[[files]]
+path = "package/mvmeta_make_testdata_surv.dta"
+size = 12991
+sha256 = "9c8d087604f0558fce32cbd0bffd415bc4b3561b9bac075af6a015cd1c9b622d"
+kind = "dataset"
+
+[[files]]
+path = "package/mvmeta_mufromsigma.ado"
+size = 8270
+sha256 = "86fd19b89156722ee810d27947de13fe6756e413bca725f14003071d1bf86eda"
+kind = "file"
+
+[[files]]
+path = "package/mvmetademo_run.sthlp"
+size = 12476
+sha256 = "483dec7e47576e217f55654443179d101030bd8b31841610058ae27408f7e6d6"
+kind = "file"
+
+[[files]]
+path = "package/mvmetademo_setup.sthlp"
+size = 3035
+sha256 = "fa03e50be2257b479792339b55b035cf78814b1822ede775c2d2bc542ff7b71b"
+kind = "file"
+
+[[files]]
+path = "package/p53.dta"
+size = 1231
+sha256 = "a8cc0bdac76fe6f7da79b690a3e34c8c465bfd52eeef39ef44d837f8ca2aacbe"
+kind = "dataset"
+
+[[files]]
+path = "package/stata.toc"
+size = 97
+sha256 = "2edf61fa44d542bb9188bf192d80305a340486ee28117e860993519756e1fcf3"
+kind = "file"
+
+[[files]]
+path = "package/testdata_mi.dta"
+size = 27087
+sha256 = "5b8f45d184decdb1122828aa6dd12834a1190b0c3219e897d1e6eabb3d07326b"
+kind = "dataset"
+
+[[files]]
+path = "package/testdata_mixed.dta"
+size = 11911
+sha256 = "39fc663d3f1dc230458d00782efcb8d5f0b571692af1c56eb2ce404fe202d6ce"
+kind = "dataset"
+
+[[files]]
+path = "scripts/MYCN.dta"
+size = 6698
+sha256 = "b208af840892e3e26571b26b9813c687092e76e272198c6aa4b6f99d49f5339a"
+kind = "dataset"
+
+[[files]]
+path = "scripts/fracpoly_results.dta"
+size = 3341
+sha256 = "58a2e9f5cebad67305b816b6a6498609ea7edee29abe2d05c2d9020d132f4004"
+kind = "dataset"
+
+[[files]]
+path = "scripts/mvmeta_bscov_tests.do"
+size = 587
+sha256 = "a32fc5da8953c9d094fa4a0a20a0fd2c3f026efd57b4583ea4369b0d6ecb77f6"
+kind = "script"
+
+[[files]]
+path = "scripts/mvmeta_cscript.do"
+size = 9184
+sha256 = "7ef04bcb107359a25890cb7f3f55ac63e69b4c59640767a6f18db89991ee3ab4"
+kind = "script"
+
+[[files]]
+path = "scripts/mvmeta_eyeball_script.do"
+size = 1418
+sha256 = "937d4e1c5726825a41a57a613683766dc7e2e3f003fcb6fe7e98c23422fcccf9"
+kind = "script"
+
+[[files]]
+path = "scripts/mvmeta_make_cscript.do"
+size = 5512
+sha256 = "5a0b8a2112c3af11b17616c1c8cfe447031a079c9bdf818dd9cf4f04d91d0962"
+kind = "script"
+
+[[files]]
+path = "scripts/mvmeta_make_cscript_more.do"
+size = 1990
+sha256 = "87ac274ce2957237a44dcb17b6bc4f889cbe175c1dcec986fb17956b7b2d3762"
+kind = "script"
+
+[[files]]
+path = "scripts/mvmeta_make_data.do"
+size = 1731
+sha256 = "59772974d69b0110d0bd08e4a3ef7556ebff68a12a0be8ed08d4148aae1b4783"
+kind = "script"
+
+[[files]]
+path = "scripts/mvmeta_make_testdata_mi.dta"
+size = 27087
+sha256 = "23dae5ecfc8e4f26d428669f16e5553e7dc4a0b93bb0f2015ebdb4cb3cbb8c7b"
+kind = "dataset"
+
+[[files]]
+path = "scripts/mvmeta_make_testdata_mixed.dta"
+size = 14510
+sha256 = "e526e4f7320e3172f0b2fde7db26181c103bd40b71c6748ea0551c82beaa451b"
+kind = "dataset"
+
+[[files]]
+path = "scripts/mvmeta_make_testdata_reg.dta"
+size = 7111
+sha256 = "33d1e5b3df6e004c054f753a5767ee8831834086cc1acd7dfa8c1c3167e3fd61"
+kind = "dataset"
+
+[[files]]
+path = "scripts/mvmeta_make_testdata_surv.dta"
+size = 12991
+sha256 = "76089471dcb727b72513347b9357e82f515c218f7547120e4c746fc590210529"
+kind = "dataset"
+
+[[files]]
+path = "scripts/mvmeta_vs_metamvregress.do"
+size = 743
+sha256 = "e6f6e449c26e46f0482d53c0724603b74f12a03229166e2fa08ecbeb54a74287"
+kind = "script"
+
+[[files]]
+path = "scripts/mvmeta_vs_metamvregress.smcl"
+size = 13095
+sha256 = "a79a20da618058bc447b7b324d781112903048747e3d8b5a90744e133b527b2f"
+kind = "smcl"
+
+[[files]]
+path = "scripts/runalltests.do"
+size = 1388
+sha256 = "6e99c15a451b34eca17465442e51c17b24e6127a3a9918655688af8a9484c093"
+kind = "script"
+
+[[files]]
+path = "scripts/runhelpfile.ado"
+size = 974
+sha256 = "7e202f8ecfa67e2ae0d2716a099b9f721019a31501596a57e5d227ea048456be"
+kind = "file"
+
+[[files]]
+path = "scripts/smoking_for_mvmeta.dta"
+size = 25513
+sha256 = "9b2132546a15f30867abc653c3f091bb84dafee2d1f53e05641ce972c4ca128f"
+kind = "dataset"
+
+[[files]]
+path = "scripts/telomerase2.dta"
+size = 1550
+sha256 = "ade25d6459fc1e59c67a78d5fa67fe4f3dd0f0437a568b902a48556c7c769f72"
+kind = "dataset"
+
+[[files]]
+path = "testlogs/mvmeta_bscov_tests.log"
+size = 2835
+sha256 = "801ddff5e45fdc964e3d2a2afa04f20038114b3675594445a0cb73940448a760"
+kind = "file"
+
+[[files]]
+path = "testlogs/mvmeta_cscript.log"
+size = 341444
+sha256 = "82dccbd70c9a4dee8c9b619e4c0a1246beb1860fdfa2d71bf3eff35dad68d0e1"
+kind = "file"
+
+[[files]]
+path = "testlogs/mvmeta_make_cscript.log"
+size = 88697
+sha256 = "df4a79689fb303aad72e14eda2192c14cb30fc41e18f729e911cf706b89d6068"
+kind = "file"
+
+[[files]]
+path = "testlogs/mvmeta_make_cscript_more.log"
+size = 155392
+sha256 = "da50748d141a5d7e6346885ad44b25dc807869dd37d66b9873fa5a29dad7957e"
+kind = "file"
+
+[[files]]
+path = "testlogsv12/mvmeta_Stata12.md"
+size = 933
+sha256 = "27c25106585f58e1d4cfc250568fc15ffdf16f2f200afd5c3906f8cb5264625d"
+kind = "file"
+
+[[files]]
+path = "testlogsv12/mvmeta_cscript.log"
+size = 324618
+sha256 = "a60df34ac0bc3f20e15eeed9a41bf0b8599061c079de6a66346ffe854ec0bd40"
+kind = "file"
+
+[[files]]
+path = "testlogsv12/mvmeta_make_cscript.log"
+size = 75732
+sha256 = "95e7b14a2b23bd06e6415d3f578e3e459348d716e1349be3b919e6c49798f3eb"
+kind = "file"
+
+[[datasets]]
+path = "package/berkey.dta"
+sha256 = "43d1bcdda910e4aa50ecd0c3d7df65f63268c67ab631948400fdc299e7d35d97"
+size = 1649
+release = "115"
+observations = 5
+
+[[datasets.variables]]
+name = "trial"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "pubyear"
+type = "float"
+format = "%9.0g"
+label = "Publication year - 1983"
+
+[[datasets.variables]]
+name = "y1"
+type = "float"
+format = "%6.2f"
+label = "Mean improvement in probing depth"
+
+[[datasets.variables]]
+name = "y2"
+type = "float"
+format = "%6.2f"
+label = "Mean improvement in attachment level"
+
+[[datasets.variables]]
+name = "V11"
+type = "float"
+format = "%6.4f"
+
+[[datasets.variables]]
+name = "V22"
+type = "float"
+format = "%6.4f"
+
+[[datasets.variables]]
+name = "V12"
+type = "float"
+format = "%6.4f"
+
+[[datasets]]
+path = "package/fscfpama.dta"
+sha256 = "9233538b35cdb747da20abaa68cb4f91a8261e78f92acb51f49bf9c714cb12ec"
+size = 3955
+release = "115"
+observations = 31
+dataset_label = "Fully & partly adjusted log hazard ratios of CHD on fibrinogen (FSC, 2009)"
+
+[[datasets.variables]]
+name = "cohort"
+type = "byte"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "betafa"
+type = "double"
+format = "%6.3f"
+label = "Fully adjusted"
+
+[[datasets.variables]]
+name = "sefa"
+type = "double"
+format = "%6.3f"
+label = "Std error of fully adjusted"
+
+[[datasets.variables]]
+name = "betapa"
+type = "double"
+format = "%6.3f"
+label = "Partly adjusted"
+
+[[datasets.variables]]
+name = "sepa"
+type = "double"
+format = "%6.3f"
+label = "Std error of partly adjusted"
+
+[[datasets.variables]]
+name = "corrb"
+type = "double"
+format = "%6.3f"
+label = "Correlation (bootstrap)"
+
+[[datasets.variables]]
+name = "corra"
+type = "double"
+format = "%6.3f"
+label = "Correlation (analytic)"
+
+[[datasets.variables]]
+name = "corrm"
+type = "double"
+format = "%6.3f"
+label = "Correlation (modified analytic)"
+
+[[datasets]]
+path = "package/fscstage1.dta"
+sha256 = "52fe5f883f66aaf3c3a6dfa61dc65ba0ee89f92cd72a6529e5b32f4cb6087791"
+size = 5930
+release = "115"
+observations = 31
+
+[[datasets.variables]]
+name = "cohort"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "b_Ifg_2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "b_Ifg_3"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "b_Ifg_4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "b_Ifg_5"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "V_Ifg_2_Ifg_2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "V_Ifg_2_Ifg_3"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "V_Ifg_2_Ifg_4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "V_Ifg_2_Ifg_5"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "V_Ifg_3_Ifg_3"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "V_Ifg_3_Ifg_4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "V_Ifg_3_Ifg_5"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "V_Ifg_4_Ifg_4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "V_Ifg_4_Ifg_5"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "V_Ifg_5_Ifg_5"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "_e_N"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "_ppfixed"
+type = "float"
+format = "%9.0g"
+label = "Perfect prediction fixed?"
+
+[[datasets.variables]]
+name = "_ppremains"
+type = "float"
+format = "%9.0g"
+label = "Perfect prediction remains in this result?"
+
+[[datasets]]
+path = "package/mvmeta_make_testdata_mi.dta"
+sha256 = "5df81c7b0b3d3737066c498a54937844dff9d361f2c0aea26c925542f4097dc8"
+size = 27087
+release = "115"
+observations = 1200
+
+[[datasets.variables]]
+name = "study"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "_mi_id"
+type = "int"
+format = "%8.0g"
+label = "Observation ID"
+
+[[datasets.variables]]
+name = "_mi_miss"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "_mi_m"
+type = "int"
+format = "%8.0g"
+
+[[datasets]]
+path = "package/mvmeta_make_testdata_mixed.dta"
+sha256 = "2f57647b9e1ce157c9271610dfb8470120974d202f23a8b663f63f1ff939baf0"
+size = 14510
+release = "115"
+observations = 600
+
+[[datasets.variables]]
+name = "study"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "time"
+type = "byte"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "yg"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "package/mvmeta_make_testdata_reg.dta"
+sha256 = "49c0a91ad1eca806c88577e72c8a79f45141de2c1cb0ec926af8d94254701514"
+size = 7111
+release = "115"
+observations = 300
+
+[[datasets.variables]]
+name = "study"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "yg"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "package/mvmeta_make_testdata_surv.dta"
+sha256 = "9c8d087604f0558fce32cbd0bffd415bc4b3561b9bac075af6a015cd1c9b622d"
+size = 12991
+release = "115"
+observations = 290
+
+[[datasets.variables]]
+name = "study"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "z"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "t"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "d"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "_st"
+type = "byte"
+format = "%8.0g"
+label = "1 if record is to be used; 0 otherwise"
+
+[[datasets.variables]]
+name = "_d"
+type = "byte"
+format = "%8.0g"
+label = "1 if failure; 0 if censored"
+
+[[datasets.variables]]
+name = "_t"
+type = "double"
+format = "%10.0g"
+label = "Analysis time when record ends"
+
+[[datasets.variables]]
+name = "_t0"
+type = "byte"
+format = "%10.0g"
+label = "Analysis time when record begins"
+
+[[datasets]]
+path = "package/p53.dta"
+sha256 = "a8cc0bdac76fe6f7da79b690a3e34c8c465bfd52eeef39ef44d837f8ca2aacbe"
+size = 1231
+release = "115"
+observations = 6
+dataset_label = "Mutant vs. normal p53 gene (Richard Riley's data). Unknown within-study corrs."
+
+[[datasets.variables]]
+name = "study"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnHRos"
+type = "float"
+format = "%9.0g"
+label = "Overall survival, log HR"
+
+[[datasets.variables]]
+name = "lnHRdfs"
+type = "float"
+format = "%9.0g"
+label = "Disease-free survival, log HR"
+
+[[datasets.variables]]
+name = "VlnHRosos"
+type = "float"
+format = "%9.0g"
+label = "var(lnHRos)"
+
+[[datasets.variables]]
+name = "VlnHRdfsdfs"
+type = "float"
+format = "%9.0g"
+label = "var(lnHRdfs)"
+
+[[datasets]]
+path = "package/testdata_mi.dta"
+sha256 = "5b8f45d184decdb1122828aa6dd12834a1190b0c3219e897d1e6eabb3d07326b"
+size = 27087
+release = "115"
+observations = 1200
+dataset_label = "Simulated data to illustrate mvmeta_make with mi estimate"
+
+[[datasets.variables]]
+name = "study"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "_mi_id"
+type = "int"
+format = "%8.0g"
+label = "Observation ID"
+
+[[datasets.variables]]
+name = "_mi_miss"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "_mi_m"
+type = "int"
+format = "%8.0g"
+
+[[datasets]]
+path = "package/testdata_mixed.dta"
+sha256 = "39fc663d3f1dc230458d00782efcb8d5f0b571692af1c56eb2ce404fe202d6ce"
+size = 11911
+release = "115"
+observations = 600
+dataset_label = "Simulated data to illustrate mvmeta_make with mixed"
+
+[[datasets.variables]]
+name = "study"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "time"
+type = "byte"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "z"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "scripts/MYCN.dta"
+sha256 = "b208af840892e3e26571b26b9813c687092e76e272198c6aa4b6f99d49f5339a"
+size = 6698
+release = "115"
+observations = 73
+dataset_label = "MYCN data as used in Jackson et al SiM/RSS paper"
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+label = "Year"
+
+[[datasets.variables]]
+name = "y1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y3"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "s1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "s2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "s3"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "s4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "S11"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "S22"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "S33"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "S44"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "scripts/fracpoly_results.dta"
+sha256 = "58a2e9f5cebad67305b816b6a6498609ea7edee29abe2d05c2d9020d132f4004"
+size = 3341
+release = "115"
+observations = 4
+
+[[datasets.variables]]
+name = "id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "bfp1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "bfp2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "bconf"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "bcons"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Vfp1fp1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Vfp1fp2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Vfp1conf"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Vfp1cons"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Vfp2fp2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Vfp2conf"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Vfp2cons"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Vconfconf"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Vconfcons"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Vconscons"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "scripts/mvmeta_make_testdata_mi.dta"
+sha256 = "23dae5ecfc8e4f26d428669f16e5553e7dc4a0b93bb0f2015ebdb4cb3cbb8c7b"
+size = 27087
+release = "115"
+observations = 1200
+
+[[datasets.variables]]
+name = "study"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "_mi_id"
+type = "int"
+format = "%8.0g"
+label = "Observation ID"
+
+[[datasets.variables]]
+name = "_mi_miss"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "_mi_m"
+type = "int"
+format = "%8.0g"
+
+[[datasets]]
+path = "scripts/mvmeta_make_testdata_mixed.dta"
+sha256 = "e526e4f7320e3172f0b2fde7db26181c103bd40b71c6748ea0551c82beaa451b"
+size = 14510
+release = "115"
+observations = 600
+
+[[datasets.variables]]
+name = "study"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "time"
+type = "byte"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "yg"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "scripts/mvmeta_make_testdata_reg.dta"
+sha256 = "33d1e5b3df6e004c054f753a5767ee8831834086cc1acd7dfa8c1c3167e3fd61"
+size = 7111
+release = "115"
+observations = 300
+
+[[datasets.variables]]
+name = "study"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "yg"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "scripts/mvmeta_make_testdata_surv.dta"
+sha256 = "76089471dcb727b72513347b9357e82f515c218f7547120e4c746fc590210529"
+size = 12991
+release = "115"
+observations = 290
+
+[[datasets.variables]]
+name = "study"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "id"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "z"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "t"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "d"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "_st"
+type = "byte"
+format = "%8.0g"
+label = "1 if record is to be used; 0 otherwise"
+
+[[datasets.variables]]
+name = "_d"
+type = "byte"
+format = "%8.0g"
+label = "1 if failure; 0 if censored"
+
+[[datasets.variables]]
+name = "_t"
+type = "double"
+format = "%10.0g"
+label = "Analysis time when record ends"
+
+[[datasets.variables]]
+name = "_t0"
+type = "byte"
+format = "%10.0g"
+label = "Analysis time when record begins"
+
+[[datasets]]
+path = "scripts/smoking_for_mvmeta.dta"
+sha256 = "9b2132546a15f30867abc653c3f091bb84dafee2d1f53e05641ce972c4ca128f"
+size = 25513
+release = "118"
+observations = 24
+dataset_label = "Smoking data from Lu & Ades (2006)"
+
+[[datasets.variables]]
+name = "study"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "dA"
+type = "float"
+format = "%9.0g"
+label = "d for No contact"
+
+[[datasets.variables]]
+name = "nA"
+type = "float"
+format = "%9.0g"
+label = "n for No contact"
+
+[[datasets.variables]]
+name = "dB"
+type = "int"
+format = "%9.0g"
+label = "d for Self help"
+
+[[datasets.variables]]
+name = "nB"
+type = "int"
+format = "%9.0g"
+label = "n for Self help"
+
+[[datasets.variables]]
+name = "dC"
+type = "float"
+format = "%9.0g"
+label = "d for Individual counselling"
+
+[[datasets.variables]]
+name = "nC"
+type = "int"
+format = "%9.0g"
+label = "n for Individual counselling"
+
+[[datasets.variables]]
+name = "dD"
+type = "float"
+format = "%9.0g"
+label = "d for Group counselling"
+
+[[datasets.variables]]
+name = "nD"
+type = "int"
+format = "%9.0g"
+label = "n for Group counselling"
+
+[[datasets.variables]]
+name = "_design"
+type = "str5"
+format = "%9s"
+
+[[datasets.variables]]
+name = "_y_B"
+type = "double"
+format = "%10.0g"
+label = "Log odds ratio B vs. A"
+
+[[datasets.variables]]
+name = "_y_C"
+type = "double"
+format = "%10.0g"
+label = "Log odds ratio C vs. A"
+
+[[datasets.variables]]
+name = "_y_D"
+type = "double"
+format = "%10.0g"
+label = "Log odds ratio D vs. A"
+
+[[datasets.variables]]
+name = "_S_B_B"
+type = "double"
+format = "%10.0g"
+label = "Variance of _y_B"
+
+[[datasets.variables]]
+name = "_S_B_C"
+type = "double"
+format = "%10.0g"
+label = "Covariance of _y_B and _y_C"
+
+[[datasets.variables]]
+name = "_S_B_D"
+type = "double"
+format = "%10.0g"
+label = "Covariance of _y_B and _y_D"
+
+[[datasets.variables]]
+name = "_S_C_C"
+type = "double"
+format = "%10.0g"
+label = "Variance of _y_C"
+
+[[datasets.variables]]
+name = "_S_C_D"
+type = "double"
+format = "%10.0g"
+label = "Covariance of _y_C and _y_D"
+
+[[datasets.variables]]
+name = "_S_D_D"
+type = "double"
+format = "%10.0g"
+label = "Variance of _y_D"
+
+[[datasets]]
+path = "scripts/telomerase2.dta"
+sha256 = "ade25d6459fc1e59c67a78d5fa67fe4f3dd0f0437a568b902a48556c7c769f72"
+size = 1550
+release = "115"
+observations = 10
+dataset_label = "Riley's telomerase data"
+
+[[datasets.variables]]
+name = "study"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "y2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "S11"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "S22"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "S12"
+type = "float"
+format = "%9.0g"
+
+[[scripts]]
+path = "fragments/mvmeta_eb.do"
+kind = "script"
+sha256 = "9eb42d2834f96c5cc1a66b773f2d93e09b7341e0ce3bd151f21cd11d166a00c1"
+inputs = ["FSCstage1"]
+
+[[scripts]]
+path = "scripts/mvmeta_bscov_tests.do"
+kind = "script"
+sha256 = "a32fc5da8953c9d094fa4a0a20a0fd2c3f026efd57b4583ea4369b0d6ecb77f6"
+
+[[scripts]]
+path = "scripts/mvmeta_cscript.do"
+kind = "script"
+sha256 = "7ef04bcb107359a25890cb7f3f55ac63e69b4c59640767a6f18db89991ee3ab4"
+inputs = [
+    "telomerase2",
+    "MYCN",
+    "fracpoly_results",
+    "smoking_for_mvmeta",
+]
+
+[[scripts]]
+path = "scripts/mvmeta_eyeball_script.do"
+kind = "script"
+sha256 = "937d4e1c5726825a41a57a613683766dc7e2e3f003fcb6fe7e98c23422fcccf9"
+
+[[scripts]]
+path = "scripts/mvmeta_make_cscript.do"
+kind = "script"
+sha256 = "5a0b8a2112c3af11b17616c1c8cfe447031a079c9bdf818dd9cf4f04d91d0962"
+inputs = [
+    "mvmeta_make_testdata_reg",
+    "z4",
+    "z5",
+    "mvmeta_make_testdata_mi",
+    "mvmeta_make_testdata_mixed",
+    "mvmeta_make_testdata_surv",
+    "z3",
+    "z1",
+    "z2",
+]
+
+[[scripts]]
+path = "scripts/mvmeta_make_cscript_more.do"
+kind = "script"
+sha256 = "87ac274ce2957237a44dcb17b6bc4f889cbe175c1dcec986fb17956b7b2d3762"
+inputs = [
+    "z1",
+    "z2",
+    "z3",
+]
+
+[[scripts]]
+path = "scripts/mvmeta_make_data.do"
+kind = "script"
+sha256 = "59772974d69b0110d0bd08e4a3ef7556ebff68a12a0be8ed08d4148aae1b4783"
+inputs = [
+    "mvmeta_make_testdata_reg",
+    "mvmeta_make_testdata_mixed",
+    "mvmeta_make_testdata_mi",
+]
+
+[[scripts]]
+path = "scripts/mvmeta_vs_metamvregress.do"
+kind = "script"
+sha256 = "e6f6e449c26e46f0482d53c0724603b74f12a03229166e2fa08ecbeb54a74287"
+inputs = ["telomerase2"]
+
+[[scripts]]
+path = "scripts/runalltests.do"
+kind = "script"
+sha256 = "6e99c15a451b34eca17465442e51c17b24e6127a3a9918655688af8a9484c093"

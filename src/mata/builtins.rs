@@ -2087,7 +2087,70 @@ impl Mata {
                 Ok(Value::Real(cross_mats(&xd, xc_flag, w, &zd, zc_flag)?))
             }
             "invsym" => Ok(Value::Real(invsym(real(name, v, 0)?)?)),
-            "luinv" | "cholinv" | "pinv" | "inv" => {
+            "cholinv" => {
+                // Stata [M-5] cholinv(A): returns A^{-1} via Cholesky for symmetric
+                // positive-definite A; returns a matrix of missing values (.) if A is
+                // not positive definite instead of aborting.
+                let m = real(name, v, 0)?;
+                if m.r != m.c {
+                    return Err(rc_err(3205, "cholinv(): square matrix expected"));
+                }
+                let n = m.r;
+                if n == 0 {
+                    return Ok(Value::Real(Mat::empty()));
+                }
+                let mut l = vec![0.0_f64; n * n];
+                let mut pd = true;
+                for i in 0..n {
+                    for j in 0..=i {
+                        let aij = 0.5 * (m.at(i, j) + m.at(j, i));
+                        let mut sum = aij;
+                        for k in 0..j {
+                            sum -= l[i * n + k] * l[j * n + k];
+                        }
+                        if i == j {
+                            if !sum.is_finite() || sum <= 0.0 {
+                                pd = false;
+                                break;
+                            }
+                            l[i * n + j] = sum.sqrt();
+                        } else {
+                            l[i * n + j] = sum / l[j * n + j];
+                        }
+                    }
+                    if !pd {
+                        break;
+                    }
+                }
+                if !pd {
+                    return Ok(Value::Real(Mat::filled(n, n, MISSING)));
+                }
+                // Solve L * L' * X = I column by column.
+                let mut out = vec![0.0_f64; n * n];
+                let mut y = vec![0.0_f64; n];
+                let mut x = vec![0.0_f64; n];
+                for col in 0..n {
+                    for i in 0..n {
+                        let mut sum = if i == col { 1.0 } else { 0.0 };
+                        for k in 0..i {
+                            sum -= l[i * n + k] * y[k];
+                        }
+                        y[i] = sum / l[i * n + i];
+                    }
+                    for i in (0..n).rev() {
+                        let mut sum = y[i];
+                        for k in (i + 1)..n {
+                            sum -= l[k * n + i] * x[k];
+                        }
+                        x[i] = sum / l[i * n + i];
+                    }
+                    for i in 0..n {
+                        out[i * n + col] = x[i];
+                    }
+                }
+                Ok(Value::Real(Mat { r: n, c: n, d: out }))
+            }
+            "luinv" | "pinv" | "inv" => {
                 let m = real(name, v, 0)?;
                 let rows: Vec<Vec<f64>> = (0..m.r).map(|i| m.row_vec(i).to_vec()).collect();
                 let inv = crate::regression::invert_matrix(&rows)

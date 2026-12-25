@@ -1476,6 +1476,40 @@ impl Interpreter {
         }
         let first_lower = first.to_ascii_lowercase();
         match first_lower.as_str() {
+            "symeigen" | "symeig" | "symei" => {
+                let (lhs, rhs) = after
+                    .split_once('=')
+                    .ok_or_else(|| rc_err(198, "matrix symeigen requires 'X v = A'"))?;
+                let names = split_names(lhs.trim());
+                if names.len() != 2 {
+                    return Err(rc_err(198, "matrix symeigen requires 2 output matrix names"));
+                }
+                let mat = self.eval_matrix_expr(rhs.trim())?;
+                if mat.rows != mat.cols {
+                    return Err(rc_err(505, "matrix symeigen requires a square matrix"));
+                }
+                let n = mat.rows;
+                let sym: Vec<Vec<f64>> = (0..n)
+                    .map(|i| (0..n).map(|j| 0.5 * (mat.get(i, j) + mat.get(j, i))).collect())
+                    .collect();
+                let (mut evals, evecs) = crate::regression::jacobi_eigen_symmetric(&sym);
+                // Sort descending to match Stata [P] matrix symeigen.
+                let mut order: Vec<usize> = (0..n).collect();
+                order.sort_by(|&a, &b| evals[b].partial_cmp(&evals[a]).unwrap_or(std::cmp::Ordering::Equal));
+                let sorted_evals: Vec<f64> = order.iter().map(|&k| evals[k]).collect();
+                let _ = &mut evals;
+                let mut vec_data = vec![0.0_f64; n * n];
+                for i in 0..n {
+                    for (new_col, &old_col) in order.iter().enumerate() {
+                        vec_data[i * n + new_col] = evecs[i][old_col];
+                    }
+                }
+                self.matrices
+                    .insert(names[0].clone(), StataMatrix::new(n, n, vec_data));
+                self.matrices
+                    .insert(names[1].clone(), StataMatrix::new(1, n, sorted_evals));
+                Ok(())
+            }
             "rename" | "ren" => {
                 let names = split_names(after.trim());
                 if names.len() != 2 {
@@ -1897,6 +1931,57 @@ impl Interpreter {
                     "syminv" | "invsym" | "inv" => {
                         let m = self.eval_matrix_expr(args_str)?;
                         return m.syminv();
+                    }
+                    "trace" => {
+                        let m = self.eval_matrix_expr(args_str)?;
+                        if m.rows != m.cols {
+                            return Err(rc_err(505, "trace() requires a square matrix"));
+                        }
+                        let tr: f64 = (0..m.rows).map(|i| m.get(i, i)).sum();
+                        return Ok(StataMatrix::new(1, 1, vec![tr]));
+                    }
+                    "det" => {
+                        let m = self.eval_matrix_expr(args_str)?;
+                        if m.rows != m.cols {
+                            return Err(rc_err(505, "det() requires a square matrix"));
+                        }
+                        let n = m.rows;
+                        let mut a: Vec<f64> = (0..n * n)
+                            .map(|idx| m.get(idx / n, idx % n))
+                            .collect();
+                        let mut sign = 1.0_f64;
+                        for k in 0..n {
+                            let mut piv = k;
+                            let mut max_v = a[k * n + k].abs();
+                            for i in (k + 1)..n {
+                                let v = a[i * n + k].abs();
+                                if v > max_v {
+                                    max_v = v;
+                                    piv = i;
+                                }
+                            }
+                            if max_v == 0.0 || !max_v.is_finite() {
+                                return Ok(StataMatrix::new(1, 1, vec![0.0]));
+                            }
+                            if piv != k {
+                                sign = -sign;
+                                for j in k..n {
+                                    a.swap(k * n + j, piv * n + j);
+                                }
+                            }
+                            let pk = a[k * n + k];
+                            for i in (k + 1)..n {
+                                let f = a[i * n + k] / pk;
+                                for j in (k + 1)..n {
+                                    a[i * n + j] -= f * a[k * n + j];
+                                }
+                            }
+                        }
+                        let mut d = sign;
+                        for i in 0..n {
+                            d *= a[i * n + i];
+                        }
+                        return Ok(StataMatrix::new(1, 1, vec![d]));
                     }
                     "corr" => {
                         let m = self.eval_matrix_expr(args_str)?;
@@ -2669,6 +2754,7 @@ impl Interpreter {
         let mut main_allow_fv_ts = false;
         let mut main_require_str = false;
         let mut main_require_num = false;
+        let mut main_generate = false;
         // Merge standalone parenthesized modifiers onto the preceding token so
         // `syntax varlist (fv ts)` parses identically to `syntax varlist(fv ts)`.
         let mut merged_tokens: Vec<String> = Vec::new();
@@ -2721,10 +2807,24 @@ impl Interpreter {
                 main_min = mn;
                 main_max = mx;
                 main_local_name = lname;
+                if let (Some(lp), Some(rp)) = (lower.find('('), lower.rfind(')')) {
+                    for w in lower[lp + 1..rp].split_whitespace() {
+                        if matches!(w, "gen" | "gene" | "gener" | "genera" | "generat" | "generate") {
+                            main_generate = true;
+                        }
+                    }
+                }
                 main_kind = Some(("newvarlist", opt, true));
             } else if lower.starts_with("newvarname") {
                 let (_, _, lname) = parse_main_parens(inner);
                 main_local_name = lname;
+                if let (Some(lp), Some(rp)) = (lower.find('('), lower.rfind(')')) {
+                    for w in lower[lp + 1..rp].split_whitespace() {
+                        if matches!(w, "gen" | "gene" | "gener" | "genera" | "generat" | "generate") {
+                            main_generate = true;
+                        }
+                    }
+                }
                 main_kind = Some(("newvarname", opt, true));
             } else if lower.starts_with("varlist") {
                 let default_none = lower.contains("default=none");
@@ -2969,6 +3069,37 @@ impl Interpreter {
                         if let Some(mx) = main_max {
                             if vars.len() > mx {
                                 return Err(rc_err(103, "too many variables specified"));
+                            }
+                        }
+                        if main_generate {
+                            let ds = self
+                                .dataset
+                                .as_mut()
+                                .ok_or_else(|| "no data in memory".to_string())?;
+                            let n = ds.row_count();
+                            for (vname, vty) in vars.iter().zip(types.iter()) {
+                                let low_ty = vty.to_ascii_lowercase();
+                                let stype = match low_ty.as_str() {
+                                    "byte" => VariableType::Byte,
+                                    "int" => VariableType::Int,
+                                    "long" => VariableType::Long,
+                                    "double" => VariableType::Double,
+                                    "strl" => VariableType::LongString,
+                                    s if s.starts_with("str") => {
+                                        let w = s[3..].parse::<u16>().unwrap_or(1).max(1);
+                                        VariableType::FixedString(w)
+                                    }
+                                    _ => VariableType::Float,
+                                };
+                                let fill = if matches!(
+                                    stype,
+                                    VariableType::FixedString(_) | VariableType::LongString
+                                ) {
+                                    Cell::String(String::new())
+                                } else {
+                                    Cell::Missing
+                                };
+                                ds.add_variable(vname.clone(), stype, vec![fill; n])?;
                             }
                         }
                         self.locals.insert("varlist".to_string(), vars.join(" "));
