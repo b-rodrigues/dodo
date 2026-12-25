@@ -1,0 +1,73 @@
+datasets = []
+scripts = []
+
+[project]
+id = "lnmor-benjann"
+source = "github"
+repository = "https://github.com/benjann/lnmor.git"
+commit = "733b83e5fb117716edc216cba9ed094b28c4e00a"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 89615
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 262
+sha256 = "91fee6c9aab5cf65be2e5c189ffa52678836d2fdc83975a1f095c3c07dad906b"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "f197e3a5db6949c639fcbf162f11b164e60c24a7c7520821987d334656490083"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 4185
+sha256 = "112f7f7329b6b30b8bbc70ec842f0a344967b4e7fa838c8fd46bfce0404b966c"
+kind = "file"
+
+[[files]]
+path = "_lnmor_svyb.ado"
+size = 254
+sha256 = "c10d99bf75e9f60ab78ea52f5cb3dcaef2e1b42d65afb6ff6b4aa4209e325f35"
+kind = "file"
+
+[[files]]
+path = "_lnmor_svyr.ado"
+size = 827
+sha256 = "9a8967c6641796d7c7249e5c34137057d0decafd6c5a288422efde47e6ceff05"
+kind = "file"
+
+[[files]]
+path = "lnmor.ado"
+size = 58752
+sha256 = "c8b320aa5f245872d0a43b7bf2aab049c693f462e51df0e09c8db7403371c196"
+kind = "file"
+
+[[files]]
+path = "lnmor.pkg"
+size = 236
+sha256 = "8753684d373733469327127dc0fe0f909e3c32c9b7d07fc699cb8152f9b4556f"
+kind = "file"
+
+[[files]]
+path = "lnmor.sthlp"
+size = 23954
+sha256 = "c4cb39749671e05a21e45eac444d60fe3198b5b7b9e5f8a59045d42dbd84345a"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 80
+sha256 = "7f0d650af2d438316fee69cdd2320cccb3df6174338969c50f357ef34665d805"
+kind = "file"

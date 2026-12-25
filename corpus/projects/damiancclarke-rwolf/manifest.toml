@@ -1,0 +1,61 @@
+datasets = []
+scripts = []
+
+[project]
+id = "damiancclarke-rwolf"
+source = "github"
+repository = "https://github.com/damiancclarke/rwolf"
+commit = "ce2fef10969fcd5746dd8c59813b20c5397583e4"
+license = "GPL-3.0"
+
+[summary]
+file_count = 7
+total_bytes = 100685
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 326
+sha256 = "c374738a03f72f067b62621d02fcd45aa454fcc6a4d5fb21d113fef80d7a5215"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 20220
+sha256 = "14cab1fbcb21c31768f91ea021057cf55259f84e1ce7e45d2921796a982b1c04"
+kind = "file"
+
+[[files]]
+path = "rwolf.ado"
+size = 24868
+sha256 = "aca0884e15e115cd2b816e632372fec7071e8ab579bafb00bbd9ac7726b21494"
+kind = "file"
+
+[[files]]
+path = "rwolf.pkg"
+size = 175
+sha256 = "aaa271e9fa1c578e9876f64e68069baa0c181d4f41065a5ccc4b7d835600d326"
+kind = "file"
+
+[[files]]
+path = "rwolf.sthlp"
+size = 19765
+sha256 = "2b94c34fd5b65f086cfceb7a2237a76d8741277823fa41bed83daa7d6f37ce8e"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 182
+sha256 = "25aa9ce6f0f2974256b8030523b6b51f76896676a0fc72c8d371e2656a14660e"
+kind = "file"

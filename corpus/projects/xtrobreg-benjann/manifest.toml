@@ -1,0 +1,61 @@
+datasets = []
+scripts = []
+
+[project]
+id = "xtrobreg-benjann"
+source = "github"
+repository = "https://github.com/benjann/xtrobreg.git"
+commit = "684253403670581e5e1f9289dfad454ef88f5ec1"
+license = "MIT"
+
+[summary]
+file_count = 7
+total_bytes = 39072
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 299
+sha256 = "711ec87ff1af607c408fee44975a8a59f4c149d362c94987689715764164ca68"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "288edc639f5c34173d148186f8254137b78c1d86f48f45400f509c0566fbb67f"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2100
+sha256 = "5a7c5aa7fe0a4c560a9dd7467e4553037ed59ca00ca7d6692dc53dc0f4a41d9a"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 110
+sha256 = "094c263f2ff097cb371e0462a1766e39d5b2062b231019a8c330f7082d163057"
+kind = "file"
+
+[[files]]
+path = "xtrobreg.ado"
+size = 20793
+sha256 = "19b8e6d0464dd792c20441202dce3198cef43d738edca04a3bfb84893ff3acee"
+kind = "file"
+
+[[files]]
+path = "xtrobreg.pkg"
+size = 236
+sha256 = "841d1283cec593599f7d858a98339478a2aa97a36e57a78936d3d77246033b31"
+kind = "file"
+
+[[files]]
+path = "xtrobreg.sthlp"
+size = 14469
+sha256 = "d6ba2438b8b057bc23987854d0eff46a7153b78fe656bae393c971bdcae48699"
+kind = "file"

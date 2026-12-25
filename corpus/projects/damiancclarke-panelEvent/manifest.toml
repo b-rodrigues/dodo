@@ -1,0 +1,134 @@
+scripts = []
+
+[project]
+id = "damiancclarke-panelEvent"
+source = "github"
+repository = "https://github.com/damiancclarke/panelEvent"
+commit = "67279a7091b81bee1194f4af3e3d0b7106e39299"
+license = "AGPL-3.0"
+
+[summary]
+file_count = 8
+total_bytes = 196539
+do_files = 0
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 337
+sha256 = "a111f66975b61f891b7cde0e7216df47f00a60c975261919009c90d60a145fa8"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 53
+sha256 = "813eea575a57efd4a23390e11bd428e95748a4184ea6f9b9547899a3218eaf3a"
+kind = "file"
+
+[[files]]
+path = "bacon_example.dta"
+size = 80668
+sha256 = "8b122baf19c04cc764261dde1d96c371ac1c9430e6ddb4dd251e51b261a33710"
+kind = "dataset"
+
+[[files]]
+path = "source/eventDD.ado"
+size = 23461
+sha256 = "f0d6db6dda9c448aa357d05dd19b908cb0d3c5f350e14512867c31a7938725d2"
+kind = "file"
+
+[[files]]
+path = "source/eventdd.ado"
+size = 29156
+sha256 = "5f97943680f2fbe670fd2e96b87432677106320c9a6bb2f0d464878797108bb8"
+kind = "file"
+
+[[files]]
+path = "source/eventdd.sthlp"
+size = 22888
+sha256 = "e006539f0a32c9136abc0b0778c3078e44578b2ab814cf6e2c95bec82e430e36"
+kind = "file"
+
+[[files]]
+path = "source/eventdd_estat.ado"
+size = 4827
+sha256 = "3090663cb51fcb239b2fb452c598c3ca23bc79b49bccf1a9e08e4b9d48ca64d5"
+kind = "file"
+
+[[datasets]]
+path = "bacon_example.dta"
+sha256 = "8b122baf19c04cc764261dde1d96c371ac1c9430e6ddb4dd251e51b261a33710"
+size = 80668
+release = "115"
+observations = 1617
+dataset_label = "Stevenson and Wolfers (2006) divorce example, provided by Goldring et al."
+
+[[datasets.variables]]
+name = "stfips"
+type = "byte"
+format = "%10.0g"
+label = "State FIPS code"
+
+[[datasets.variables]]
+name = "year"
+type = "float"
+format = "%9.0g"
+label = "Year"
+
+[[datasets.variables]]
+name = "_nfd"
+type = "int"
+format = "%10.0g"
+label = "No-fault divorce onset"
+
+[[datasets.variables]]
+name = "post"
+type = "float"
+format = "%9.0g"
+label = "Treatment dummy"
+
+[[datasets.variables]]
+name = "asmrs"
+type = "float"
+format = "%9.0g"
+label = "Suicide Mortality"
+
+[[datasets.variables]]
+name = "pcinc"
+type = "double"
+format = "%10.0g"
+label = "Per-Capita Income, BEA"
+
+[[datasets.variables]]
+name = "asmrh"
+type = "float"
+format = "%9.0g"
+label = "Homicide Mortality"
+
+[[datasets.variables]]
+name = "cases"
+type = "double"
+format = "%10.0g"
+label = "AFDC cases"
+
+[[datasets.variables]]
+name = "weight"
+type = "float"
+format = "%9.0g"
+label = "Population weight"
+
+[[datasets.variables]]
+name = "copop"
+type = "double"
+format = "%9.0g"
+label = "Population"

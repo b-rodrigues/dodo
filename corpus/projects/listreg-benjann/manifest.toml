@@ -1,0 +1,135 @@
+scripts = []
+
+[project]
+id = "listreg-benjann"
+source = "github"
+repository = "https://github.com/benjann/listreg.git"
+commit = "7b8df1945d9e82f5e11ab7c9d27ce6c4deebabb1"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 66520
+do_files = 0
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 286
+sha256 = "ec0b1c609b3f0ab36b7cc51d5d53ae72114399f6810d25e2e837f811cd49df86"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "4139b3823b83bcd9a049f4e8a339cc1414de771d3b26b2ccb89472cebc85a72c"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1304
+sha256 = "da9a08dbf7d945a30dfc90ca822e28f1155aa9cc7fbb321d6f859b66840d7280"
+kind = "file"
+
+[[files]]
+path = "_listreg_svy.ado"
+size = 1227
+sha256 = "d67b8d059210ba47aa56c89edfb622ca4a89733575a71ba28111b12ab9cfa10f"
+kind = "file"
+
+[[files]]
+path = "listreg.ado"
+size = 23815
+sha256 = "db9ec445828c62f82387ed8d164adf5445dbd108997291a81e92fcc6718d8b27"
+kind = "file"
+
+[[files]]
+path = "listreg.dta"
+size = 13279
+sha256 = "f0d0accc58f0aaeef7eb22ac9736ca9ccbe1f0031fae12deab1db5ccd365fc3d"
+kind = "dataset"
+
+[[files]]
+path = "listreg.pkg"
+size = 245
+sha256 = "cfd12a8007914b7377c138b39045e3e6e6bee779f0f534e5b63773b09432c1f6"
+kind = "file"
+
+[[files]]
+path = "listreg.sthlp"
+size = 25211
+sha256 = "787916f8d7ba69647e29b9d5c34199864369ceeb51cf1fe57e575f153fc576af"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 88
+sha256 = "5f547039a3b8f2f9e5ff8cc66de2ffc2f7c34a17b4964bf6227182f97507066b"
+kind = "file"
+
+[[datasets]]
+path = "listreg.dta"
+sha256 = "f0d0accc58f0aaeef7eb22ac9736ca9ccbe1f0031fae12deab1db5ccd365fc3d"
+size = 13279
+release = "117"
+observations = 1078
+dataset_label = "Student survey on plagiarism"
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%8.0g"
+label = "Identification number"
+
+[[datasets.variables]]
+name = "female"
+type = "byte"
+format = "%8.0g"
+label = "Is female"
+
+[[datasets.variables]]
+name = "year"
+type = "byte"
+format = "%8.0g"
+label = "Study year"
+
+[[datasets.variables]]
+name = "working"
+type = "byte"
+format = "%8.0g"
+label = "Is working"
+
+[[datasets.variables]]
+name = "papers"
+type = "byte"
+format = "%8.0g"
+label = "Number of papers written"
+value_label = "papers"
+
+[[datasets.variables]]
+name = "unaware"
+type = "byte"
+format = "%8.0g"
+label = "Is unaware of the university's plagiarism guidelines"
+
+[[datasets.variables]]
+name = "plagiarism_1"
+type = "byte"
+format = "%8.0g"
+label = "Response to list 1"
+
+[[datasets.variables]]
+name = "plagiarism_2"
+type = "byte"
+format = "%8.0g"
+label = "Response to list 2"
+
+[[datasets.variables]]
+name = "longlist"
+type = "byte"
+format = "%8.0g"
+label = "List containing sensitive item"

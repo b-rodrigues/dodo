@@ -1,0 +1,10 @@
+v 3
+d listreg: Stata module for the analysis of list experiments using linear regression
+d 
+d Author: Ben Jann, University of Bern, ben.jann@unibe.ch
+d
+d Distribution-Date: 20250426
+f _listreg_svy.ado
+f listreg.ado
+f listreg.dta
+f listreg.sthlp
