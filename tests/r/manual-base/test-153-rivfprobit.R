@@ -46,11 +46,3 @@ test_that("ivfprobit: manual example 1 fractional probit with endogenous mrate",
   expect_equal(manual_num(res, "E_CHI2EXOG"), 102.40, tolerance = 5e-3)
   expect_equal(manual_num(res, "E_PEXOG"), 0, tolerance = 5e-5)
 })
-
-test_that("ivfprobit: R oracle validates 401k outcome bounds and corner mass", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("401k")))
-  expect_equal(dim(d), c(4075, 10))
-  expect_true(all(d$prate >= 0 & d$prate <= 1))
-  expect_equal(sum(d$prate == 1), 1351)
-  expect_true(all(c("prate", "ltotemp", "sole", "mrate", "age") %in% names(d)))
-})

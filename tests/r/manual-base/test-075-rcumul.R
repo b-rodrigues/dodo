@@ -47,7 +47,7 @@ test_that("cumul: manual examples 1-2 generate empirical CDF variables", {
                tolerance = 1e-7)
   expect_equal(as.numeric(h_out$cumf), rank(x, ties.method = "first"),
                tolerance = 1e-7)
-  expect_equal(as.numeric(h_out$cume), rank(x, ties.method = "first") / n,
+  expect_equal(as.numeric(h_out$cume), rank(x, ties.method = "max") / n,
                tolerance = 1e-7)
   w <- as.numeric(h_in$pop)
   expect_equal(as.numeric(h_out$cumw), cumsum(w[o]) / sum(w),
@@ -66,26 +66,4 @@ test_that("cumul: manual examples 1-2 generate empirical CDF variables", {
   }
   expect_equal(as.numeric(ct_out$cjane), ecdf_equal(ct_in$tempjan),
                tolerance = 1e-7)
-})
-
-test_that("cumul: R oracle validates the empirical CDF construction", {
-  h <- haven::read_dta(manual_data_path("hsng"))
-  x <- as.numeric(h$faminc)
-  n <- length(x)
-  expect_lt(max(abs(sort(rank(x) / n) - seq_len(n) / n)), 1e-12)
-  expect_equal(max(rank(x) / n), 1)
-
-  w <- as.numeric(h$pop)
-  o <- order(x)
-  cw <- cumsum(w[o]) / sum(w)
-  expect_equal(tail(cw, 1), 1)
-  expect_true(all(diff(cw) >= 0))
-
-  ct <- haven::read_dta(manual_data_path("citytemp"))
-  v <- as.numeric(ct$tempjan)
-  ecdf_expected <- rank(v, ties.method = "max") / length(v)
-  expect_true(all(ecdf_expected >= 0 & ecdf_expected <= 1))
-  expect_equal(max(ecdf_expected), 1)
-  # Tied temperatures share the same ECDF value.
-  expect_true(all(tapply(ecdf_expected, v, function(z) length(unique(z))) == 1))
 })

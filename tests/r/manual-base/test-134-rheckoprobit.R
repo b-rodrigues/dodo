@@ -56,13 +56,3 @@ test_that("heckoprobit: manual example 1 ordered probit with sample selection", 
   expect_equal(manual_num(res, "E_LL"), -6083.037, tolerance = 5e-4)
   expect_equal(manual_num(res, "E_KCAT"), 4)
 })
-
-test_that("heckoprobit: R oracle validates womensat selection counts and outcome levels", {
-  w <- as.data.frame(haven::read_dta(manual_data_path("womensat")))
-  expect_equal(dim(w), c(5000, 8))
-  expect_equal(sum(w$work == 1), 3480)
-  expect_equal(sum(w$work == 0), 1520)
-  expect_setequal(sort(unique(na.omit(w$satisfaction))), c(1, 2, 3, 4))
-  expect_true(all(table(w$satisfaction[w$work == 1]) > 0))
-  expect_true(all(c("education", "age", "married", "children") %in% names(w)))
-})

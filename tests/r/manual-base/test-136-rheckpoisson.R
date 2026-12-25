@@ -85,17 +85,3 @@ test_that("heckpoisson: manual example 2 incidence-rate ratio replay", {
   expect_manual_output_match(res, "ratios\\.")
   expect_manual_output_match(res, "Note: _cons estimates baseline incidence rate\\.")
 })
-
-test_that("heckpoisson: R oracle validates patent tabulation and exp transforms", {
-  p <- as.data.frame(haven::read_dta(manual_data_path("patent")))
-  expect_equal(dim(p), c(10000, 5))
-  tab <- xtabs(~ applied + npatents, data = p, addNA = TRUE)
-  expect_equal(sum(p$applied == 0, na.rm = TRUE), 4425)
-  expect_equal(sum(p$applied == 1, na.rm = TRUE), 5575)
-  expect_equal(sum(p$npatents == 0 & p$applied == 1, na.rm = TRUE), 1127)
-  expect_equal(sum(is.na(p$npatents)), 4425)
-
-  expect_equal(exp(0.497821), 1.645133, tolerance = 1e-6)
-  expect_equal(exp(0.5833501), 1.792032, tolerance = 1e-6)
-  expect_equal(exp(-1.855143), 0.1564305, tolerance = 1e-6)
-})

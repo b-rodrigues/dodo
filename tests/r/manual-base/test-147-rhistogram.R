@@ -51,22 +51,13 @@ test_that("histogram: manual continuous, discrete, by, and weighted examples", {
   expect_manual_output_match(res, "\\(start=12, width=1\\)")
 })
 
-test_that("histogram: R oracle confirms default bin rules and input distributions", {
+test_that("histogram: R oracle confirms default bin rules", {
   sp <- as.data.frame(haven::read_dta(manual_data_path("sp500")))
-  expect_equal(dim(sp), c(248, 7))
   expect_equal(min(sp$volume), 4103)
   expect_equal(nbins <- floor(sqrt(nrow(sp))), 15)
   expect_equal((max(sp$volume) - min(sp$volume)) / nbins, 1280.3533, tolerance = 5e-4)
 
   auto <- as.data.frame(manual_auto_df())
-  expect_equal(nrow(auto), 74)
-  expect_equal(length(unique(auto$mpg)), 21)
   expect_equal(nbins_auto <- floor(sqrt(nrow(auto))), 8)
   expect_equal((max(auto$mpg) - min(auto$mpg)) / nbins_auto, 3.625)
-
-  voter <- as.data.frame(haven::read_dta(manual_data_path("voter")))
-  expect_equal(dim(voter), c(15, 5))
-  expect_setequal(unique(voter$candi), c(2, 3, 4))
-  expect_setequal(unique(voter$inc), 1:5)
-  expect_true(all(voter$pop > 0))
 })

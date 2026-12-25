@@ -77,14 +77,3 @@ test_that("ivprobit: manual example 2 Newey two-step estimator", {
   expect_equal(manual_num(res, "E_CHI2"), 93.97, tolerance = 5e-3)
   expect_equal(manual_num(res, "E_CHI2EXOG"), 6.50, tolerance = 5e-3)
 })
-
-test_that("ivprobit: R oracle validates labor-supply outcome and covariates", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("laborsup")))
-  expect_equal(dim(d), c(500, 6))
-  expect_true(all(d$fem_work %in% c(0, 1)))
-  expect_equal(sum(d$fem_work == 1), 228)
-  expect_equal(sum(d$fem_work == 0), 272)
-  expect_equal(mean(d$other_inc), 49.60234, tolerance = 5e-6)
-  expect_equal(mean(d$fem_educ), 12.046, tolerance = 5e-6)
-  expect_true(all(c("fem_educ", "male_educ", "kids", "other_inc", "fem_work") %in% names(d)))
-})

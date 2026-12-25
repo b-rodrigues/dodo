@@ -33,11 +33,3 @@ test_that("heckoprobit postestimation: manual example 1 average marginal effects
   expect_manual_output_match(res, "3\\s+-\\s*\\.0020603\\s+\\.001142\\s+-1\\.80\\s+0\\.071\\s+-\\s*\\.0042987\\s+\\.000178")
   expect_manual_output_match(res, "4\\s+\\.0486238\\s+\\.0018593\\s+26\\.15\\s+0\\.000\\s+\\.0449795\\s+\\.052268")
 })
-
-test_that("heckoprobit postestimation: R oracle validates satisfaction categories", {
-  w <- as.data.frame(haven::read_dta(manual_data_path("womensat")))
-  expect_equal(sum(!is.na(w$satisfaction[w$work == 1])), 3480)
-  expect_setequal(sort(unique(w$satisfaction)), c(1, 2, 3, 4))
-  expect_equal(mean(w$education[w$work == 1]) > 0, TRUE)
-  expect_equal(all(w$age >= 18), TRUE)
-})

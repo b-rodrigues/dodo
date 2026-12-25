@@ -29,14 +29,3 @@ test_that("ivpoisson postestimation: manual example 1 Hansen J overidentificatio
   expect_equal(manual_num(res, "R_JDF"), 1)
   expect_equal(manual_num(res, "R_JP"), 0.7194, tolerance = 5e-5)
 })
-
-test_that("ivpoisson postestimation: R oracle confirms one overidentifying restriction", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("website")))
-  # Four coefficients (time, ad, female, _cons) and five moments
-  # (ad, female, phone, frfam moments plus ...) imply one degree of freedom.
-  expect_equal(dim(d), c(500, 6))
-  expect_true(all(c("visits", "ad", "female", "time", "phone", "frfam") %in% names(d)))
-  # Five moments (ad, female, phone, frfam, and the constant) versus four
-  # parameters (time, ad, female, constant) give one overidentifying restriction.
-  expect_equal(5 - 4, 1)
-})

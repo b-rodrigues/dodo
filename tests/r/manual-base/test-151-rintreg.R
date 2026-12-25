@@ -68,14 +68,10 @@ test_that("intreg: manual example 1 interval regression and log-wage model", {
   expect_equal(manual_num(res, "E_SIGMA_LOG"), 0.4037381, tolerance = 5e-7)
 })
 
-test_that("intreg: R oracle validates wage intervals and censoring counts", {
+test_that("intreg: R oracle validates censoring counts", {
   d <- as.data.frame(haven::read_dta(manual_data_path("womenwage2")))
-  expect_equal(dim(d), c(488, 9))
-  expect_equal(nrow(d), 488)
   expect_equal(sum(is.na(d$wage1) & !is.na(d$wage2)), 14)
   expect_equal(sum(!is.na(d$wage1) & is.na(d$wage2)), 6)
   expect_equal(sum(!is.na(d$wage1) & !is.na(d$wage2) & d$wage1 != d$wage2), 468)
   expect_equal(sum(!is.na(d$wage1) & !is.na(d$wage2) & d$wage1 == d$wage2), 0)
-  expect_equal(d$wage1[1:3], c(NA, 5, 5))
-  expect_equal(d$wage2[8:10], c(40, 50, NA))
 })

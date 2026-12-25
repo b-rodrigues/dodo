@@ -5,22 +5,7 @@
 # Base Reference Manual and are expected to fail while Dodo lacks the command or
 # disagrees with the manual. Nothing here should be weakened to make Dodo pass.
 
-manual_repo_root <- local({
-  dir <- normalizePath(getwd(), mustWork = TRUE)
-  repeat {
-    if (file.exists(file.path(dir, "Cargo.toml"))) {
-      break
-    }
-    parent <- dirname(dir)
-    if (identical(parent, dir)) {
-      stop("Could not locate repository root (Cargo.toml not found).")
-    }
-    dir <- parent
-  }
-  dir
-})
-
-source(file.path(manual_repo_root, "tests", "r", "testthat", "helper-dodo.R"))
+suppressPackageStartupMessages(library(rhea))
 
 # Extract the value of a `display "TAG=value"` line emitted by Dodo.
 manual_tag <- function(res, tag) {
@@ -50,7 +35,7 @@ expect_manual_output_match <- function(res, pattern) {
 # Load one of the small datasets bundled with the repository.
 manual_auto_df <- function() {
   auto_path <- file.path(
-    manual_repo_root,
+    rhea::repo_root(),
     "corpus", "projects", "intro-stata-econ", "files",
     "stata_tutorial_files", "auto.dta"
   )
@@ -65,7 +50,7 @@ manual_auto_df <- function() {
 # tests/r/manual-base/data/ cache (see data/README.md for provenance).
 manual_data_path <- function(name) {
   file_name <- if (grepl("\\.dta$", name)) name else paste0(name, ".dta")
-  data_dir <- file.path(manual_repo_root, "tests", "r", "manual-base", "data")
+  data_dir <- file.path(rhea::repo_root(), "tests", "r", "manual-base", "data")
   path <- file.path(data_dir, file_name)
   if (!file.exists(path)) {
     dir.create(data_dir, recursive = TRUE, showWarnings = FALSE)
@@ -112,7 +97,7 @@ run_manual_example <- function(code, data = character(), quiet = FALSE) {
   dir.create(wd, recursive = TRUE)
   # The in-repo auto.dta fixture is used by many manual examples.
   auto_path <- file.path(
-    manual_repo_root,
+    rhea::repo_root(),
     "corpus", "projects", "intro-stata-econ", "files",
     "stata_tutorial_files", "auto.dta"
   )
@@ -125,7 +110,7 @@ run_manual_example <- function(code, data = character(), quiet = FALSE) {
   }
   script_path <- file.path(wd, "test.do")
   writeLines(code, script_path)
-  res <- run_dodo(script = script_path, workdir = wd, quiet = quiet)
+  res <- rhea::run_dodo(script = script_path, workdir = wd, quiet = quiet)
   res$workdir <- wd
   res
 }

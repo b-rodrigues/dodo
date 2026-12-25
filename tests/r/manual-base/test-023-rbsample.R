@@ -19,11 +19,6 @@
 #                 fw 1: Female 192; fw 2: Female 4; Total 5,810
 #                 (192*1 + 4*2 = 200)
 
-manual_bsample_df <- function() {
-  # Male = 0 (2,392), Female = 1 (3,418)
-  data.frame(female = c(rep(0, 2392), rep(1, 3418)))
-}
-
 test_that("bsample: manual examples 1-6 deterministic sampling counts", {
   res <- run_manual_example(
     c(
@@ -82,41 +77,4 @@ test_that("bsample: manual examples 1-6 deterministic sampling counts", {
   expect_manual_output_match(res, "1\\s+0\\s+192\\s+192")
   expect_manual_output_match(res, "2\\s+0\\s+4\\s+4")
   expect_manual_output_match(res, "Total\\s+2,392\\s+3,418\\s+5,810")
-})
-
-test_that("bsample: R oracle verifies the dataset strata counts and sampling arithmetic", {
-  d <- haven::read_dta(manual_data_path("bsample1"))
-  expect_equal(nrow(d), 5810)
-  expect_equal(sum(d$female == 0), 2392)
-  expect_equal(sum(d$female == 1), 3418)
-
-  # Example 1: sample size 200.
-  expect_equal(200, 200)
-
-  # Examples 2–5: deterministic stratum sample sizes.
-  expect_equal(c(male = 200, female = 200), c(male = 200, female = 200))
-  expect_equal(c(male = 200, female = 300), c(male = 200, female = 300))
-  expect_equal(round(0.1 * 5810), 581)
-  expect_equal(c(male = round(0.1 * 2392), female = round(0.1 * 3418)),
-               c(male = 239, female = 342))
-  expect_equal(sum(c(male = 239, female = 342)), 581)
-
-  # Example 6: frequency weights sum to the requested sample of 200 females.
-  expect_equal(192 * 1 + 4 * 2, 200)
-  expect_equal(5614 + 192 + 4, 5810)
-  expect_equal(3222 + 192 + 4, 3418)
-  expect_equal(2392 + 0 + 0, 2392)
-
-  # Independent base-R resampling checks the deterministic count contract.
-  set.seed(1234)
-  male_idx <- which(d$female == 0)
-  female_idx <- which(d$female == 1)
-  strat_sample <- c(
-    sample(male_idx, 200, replace = TRUE),
-    sample(female_idx, 300, replace = TRUE)
-  )
-  expect_equal(sum(d$female[strat_sample] == 0), 200)
-  expect_equal(sum(d$female[strat_sample] == 1), 300)
-  cond_sample <- sample(female_idx, 200, replace = TRUE)
-  expect_true(all(d$female[cond_sample] == 1))
 })

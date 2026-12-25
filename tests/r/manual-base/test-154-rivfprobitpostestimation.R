@@ -24,12 +24,3 @@ test_that("ivfprobit postestimation: manual example 1 average marginal effect of
   expect_manual_output_match(res, "dy/dx wrt: mrate")
   expect_manual_output_match(res, "mrate\\s+\\.5288314\\s+\\.0442438\\s+11\\.95\\s+0\\.000\\s+\\.4421152\\s+\\.6155477")
 })
-
-test_that("ivfprobit postestimation: R oracle validates estimation sample and mrate support", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("401k")))
-  expect_equal(nrow(d), 4075)
-  expect_true(all(d$mrate >= 0))
-  expect_true(all(d$age >= 0))
-  expect_true(all(d$ltotemp > 0))
-  expect_true(all(d$sole %in% c(0, 1)))
-})

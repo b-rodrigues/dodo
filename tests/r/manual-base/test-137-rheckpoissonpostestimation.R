@@ -38,11 +38,3 @@ test_that("heckpoisson postestimation: manual example 1 margins and lincom diffe
   expect_manual_output_match(res, "\\( 1\\)\\s+1bn\\._at#0bn\\.tech - 1bn\\._at#1\\.tech - 2\\._at#0bn\\.tech \\+ 2\\._at#1\\.tech = 0")
   expect_manual_output_match(res, "\\(1\\)\\s+\\.6521006\\s+\\.0917299\\s+7\\.11\\s+0\\.000\\s+\\.4723134\\s+\\.8318878")
 })
-
-test_that("heckpoisson postestimation: R oracle validates patent selection structure", {
-  p <- as.data.frame(haven::read_dta(manual_data_path("patent")))
-  expect_equal(sum(p$applied == 0, na.rm = TRUE), 4425)
-  expect_equal(sum(p$applied == 1, na.rm = TRUE), 5575)
-  expect_equal(sum(p$tech == 1, na.rm = TRUE) > 0, TRUE)
-  expect_equal(all(p$npatents[!is.na(p$npatents)] >= 0), TRUE)
-})

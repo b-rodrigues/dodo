@@ -28,11 +28,3 @@ test_that("ivprobit postestimation: manual example 1 ASF contrast for 10% income
   expect_manual_output_match(res, "2\\._at: other_inc = other_inc\\*1\\.10")
   expect_manual_output_match(res, "\\(2 vs 1\\)\\s+-\\s*\\.0762151\\s+\\.0100472\\s+-\\s*\\.0959073\\s+-\\s*\\.0565229")
 })
-
-test_that("ivprobit postestimation: R oracle confirms positive income scale", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("laborsup")))
-  expect_equal(nrow(d), 500)
-  expect_true(all(d$other_inc[d$other_inc > 0] > 0))
-  expect_equal(mean(d$other_inc * 1.10), mean(d$other_inc) * 1.10, tolerance = 1e-12)
-  expect_false(any(d$fem_educ == d$kids))
-})

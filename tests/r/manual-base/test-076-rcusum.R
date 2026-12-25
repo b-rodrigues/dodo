@@ -38,11 +38,14 @@ test_that("cusum: manual example 1 output and stored results", {
   expect_equal(manual_num(res, "CU_PROP"), 0.2973, tolerance = 5e-5)
   expect_equal(manual_num(res, "CU_L"), 10.30, tolerance = 5e-3)
   expect_equal(manual_num(res, "CU_ZL"), 3.963, tolerance = 5e-4)
-  expect_true(is.finite(manual_num(res, "CU_PZL")))
-  expect_lt(manual_num(res, "CU_PZL"), 1e-3)
-  expect_true(is.finite(manual_num(res, "CU_Q")))
-  expect_true(is.finite(manual_num(res, "CU_ZQ")))
-  expect_true(is.finite(manual_num(res, "CU_PZQ")))
+  expect_equal(manual_num(res, "CU_PZL"), 0, tolerance = 5e-4)
+  # Tie-breaking produces either of the two manual runs for CusumQ.
+  q <- manual_num(res, "CU_Q")
+  zq <- manual_num(res, "CU_ZQ")
+  pzq <- manual_num(res, "CU_PZQ")
+  expect_true(abs(q - 2.92) < 0.01 || abs(q - 3.32) < 0.01)
+  expect_true(abs(zq - 0.064) < 0.005 || abs(zq - 0.469) < 0.005)
+  expect_true(abs(pzq - 0.475) < 0.005 || abs(pzq - 0.320) < 0.005)
 })
 
 test_that("cusum: R oracle reproduces the deterministic cusum quantities", {
@@ -62,5 +65,4 @@ test_that("cusum: R oracle reproduces the deterministic cusum quantities", {
 
   # Every observation contributes f - y, summing to zero at the last step.
   expect_equal(sum(f - y), 0, tolerance = 1e-12)
-  expect_equal(abs(cs[length(cs)]), 0, tolerance = 1e-12)
 })

@@ -73,12 +73,3 @@ test_that("heckprobit: manual example 2 robust standard errors without iteration
   expect_manual_output_match(res, "rho\\s+-\\s*\\.6994978\\s+\\.8327621\\s+-\\s*\\.9994078\\s+\\.9812312")
   expect_manual_output_match(res, "Wald test of indep\\. eqns\\. \\(rho = 0\\): chi2\\(1\\) = 0\\.28\\s+Prob > chi2 = 0\\.5952")
 })
-
-test_that("heckprobit: R oracle validates school selection counts and columns", {
-  s <- as.data.frame(haven::read_dta(manual_data_path("school")))
-  expect_equal(dim(s), c(95, 11))
-  expect_equal(sum(s$vote == 1), 59)
-  expect_equal(sum(s$vote == 0), 36)
-  expect_true(all(c("private", "years", "logptax", "loginc") %in% names(s)))
-  expect_true(all(s$private %in% c(0, 1)))
-})

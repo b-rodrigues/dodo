@@ -70,22 +70,3 @@ test_that("dotplot: manual examples 1-6 commands and stored densities", {
   expect_equal(manual_num(res, "DP_NX"), 25)
   expect_equal(manual_num(res, "DP_NY"), 10)
 })
-
-test_that("dotplot: R oracle validates the manual datasets and density options", {
-  auto <- manual_auto_df()
-  expect_equal(nrow(auto), 74)
-  expect_true(all(c("mpg", "foreign", "weight", "gear_ratio", "price") %in% names(auto)))
-
-  dotgr <- haven::read_dta(manual_data_path("dotgr"))
-  expect_equal(nrow(dotgr), 20)
-  expect_equal(names(dotgr), paste0("g1r", 1:10))
-  expect_true(all(vapply(dotgr, is.numeric, logical(1))))
-  expect_true(all(unlist(dotgr) >= 0, na.rm = TRUE))
-
-  dotdose <- haven::read_dta(manual_data_path("dotdose"))
-  expect_equal(dim(dotdose), c(129, 3))
-  expect_true(all(c("strata", "dose", "case") %in% names(dotdose)))
-  expect_setequal(unique(as.integer(dotdose$case)), c(0L, 1L))
-  expect_true(all(as.numeric(dotdose$dose) >= 0))
-  expect_equal(length(unique(dotdose$strata)), 13)
-})

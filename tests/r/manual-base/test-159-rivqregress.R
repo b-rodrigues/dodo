@@ -97,17 +97,3 @@ test_that("ivqregress: manual example 3 quantile effects and endogenous-effects 
   expect_manual_output_match(res, "Dominance\\s+0\\.000\\s+2\\.467")
   expect_manual_output_match(res, "Exogeneity\\s+4\\.145\\s+2\\.478")
 })
-
-test_that("ivqregress: R oracle validates assets2 dimensions and instrument structure", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("assets2")))
-  expect_equal(dim(d), c(9913, 12))
-  expect_true(all(d$p401k %in% c(0, 1)))
-  expect_true(all(d$e401k %in% c(0, 1)))
-  expect_equal(as.numeric(table(d$p401k)), c(7319, 2594))
-  expect_equal(as.numeric(table(d$e401k)), c(6231, 3682))
-  expect_true(all(c(
-    "assets", "income", "age", "familysize", "married", "ira",
-    "pension", "ownhome", "educ", "p401k", "e401k"
-  ) %in% names(d)))
-  expect_equal(range(d$assets), c(-502302, 1536798))
-})

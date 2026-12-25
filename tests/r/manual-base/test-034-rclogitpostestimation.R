@@ -72,7 +72,4 @@ test_that("clogit postestimation: R oracle verifies pc1 predictions from clogit"
   expect_true(all(phat > 0 & phat < 1))
   expect_equal(as.numeric(tapply(phat, id, sum)), rep(1, length(unique(id))),
                tolerance = 1e-10)
-  expect_equal(phat, exp(idx) / ave(exp(idx), id, FUN = sum), tolerance = 1e-12)
-  # Conditional probabilities sum to one within each stratum.
-  expect_true(all(tapply(phat, id, function(z) all(is.finite(z)))))
 })

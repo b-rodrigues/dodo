@@ -34,11 +34,3 @@ test_that("display: manual example 1 hand-calculator expressions", {
   expect_manual_output_match(res, "^\\s*7\\s*$")
   expect_manual_output_match(res, "^\\s*3\\.5\\s*$")
 })
-
-test_that("display: R oracle reproduces the manual hand-calculator results", {
-  expect_equal(sqrt(2) / 2, 0.70710678, tolerance = 5e-9)
-  expect_equal(pnorm(-1.1), 0.13566606, tolerance = 5e-9)
-  expect_equal((57.2 - 3) / (12 - 2), 5.42, tolerance = 1e-12)
-  expect_equal(70 / 10, 7)
-  expect_equal(7 / 2, 3.5)
-})

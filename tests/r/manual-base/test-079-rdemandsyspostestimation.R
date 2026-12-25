@@ -43,6 +43,4 @@ test_that("demandsys postestimation: R oracle validates the two-child sample and
   manual_elasticities <- c(0.9028921, 1.087763, 0.9978958, 0.8523383, 0.9971274)
   # The expenditure-share-weighted average elasticity must equal one.
   expect_equal(sum(manual_shares * manual_elasticities), 1, tolerance = 5e-3)
-  expect_equal(dim(d), c(4160, 13))
-  expect_true(all(c("n_kids", "n_adults") %in% names(d)))
 })

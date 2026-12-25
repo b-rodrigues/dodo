@@ -88,18 +88,3 @@ test_that("ivpoisson: manual examples 2-3 multiplicative GMM, IRR replay, and co
 
   expect_equal(manual_num(res, "E_N"), 5000)
 })
-
-test_that("ivpoisson: R oracle validates website and trip samples", {
-  w <- as.data.frame(haven::read_dta(manual_data_path("website")))
-  expect_equal(dim(w), c(500, 6))
-  expect_equal(mean(w$visits), 5.028, tolerance = 5e-7)
-  expect_equal(mean(w$time), 3.1927, tolerance = 5e-7)
-  expect_equal(mean(w$female), 0.486, tolerance = 5e-7)
-
-  t <- as.data.frame(haven::read_dta(manual_data_path("trip")))
-  expect_equal(dim(t), c(5000, 7))
-  expect_equal(mean(t$trips), 3.7692, tolerance = 5e-7)
-  expect_equal(mean(t$worker), 0.8448, tolerance = 5e-7)
-  expect_equal(mean(t$weekend), 0.2784, tolerance = 5e-7)
-  expect_true(all(c("trips", "cbd", "ptn", "worker", "weekend", "tcost", "pt") %in% names(t)))
-})

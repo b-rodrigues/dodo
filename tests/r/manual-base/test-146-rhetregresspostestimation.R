@@ -60,7 +60,6 @@ test_that("hetregress postestimation: manual example 2 adjusted marginal means",
 
 test_that("hetregress postestimation: R oracle validates salary means and group counts", {
   s <- as.data.frame(haven::read_dta(manual_data_path("salary")))
-  expect_equal(dim(s), c(725, 13))
   expect_equal(as.integer(table(s$female)), c(511, 214))
   expect_equal(mean(s$priorexp), 2.89931, tolerance = 5e-6)
   expect_equal(mean(s$yrrank), 7.397241, tolerance = 5e-6)

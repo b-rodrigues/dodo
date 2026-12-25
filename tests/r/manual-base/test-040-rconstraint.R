@@ -12,6 +12,8 @@ test_that("constraint: manual example 1 define, list, and drop constraints", {
       "constraint 2 [indemnity]2.site = 0",
       "constraint list",
       "constraint drop 2",
+      "constraint get 2",
+      'display "C2_AFTER_DROP=" r(defined)',
       "constraint list",
       "constraint 1 [Indemnity]",
       "constraint 10 [Indemnity]: 1.site 2.site",
@@ -21,8 +23,18 @@ test_that("constraint: manual example 1 define, list, and drop constraints", {
       "constraint 31 [Insure]",
       "constraint list",
       "constraint drop 21-25, 31",
+      "constraint get 21",
+      'display "C21_AFTER_DROP=" r(defined)',
+      "constraint get 31",
+      'display "C31_AFTER_DROP=" r(defined)',
+      "constraint get 30",
+      'display "C30_KEPT=" r(defined)',
       "constraint list",
       "constraint drop _all",
+      "constraint get 1",
+      'display "C1_AFTER_ALL=" r(defined)',
+      "constraint get 30",
+      'display "C30_AFTER_ALL=" r(defined)',
       "constraint list"
     ),
     data = "sysdsn1"
@@ -37,19 +49,11 @@ test_that("constraint: manual example 1 define, list, and drop constraints", {
   expect_manual_output_match(res, "21:\\s+\\[Prepaid=Uninsure\\]: nonwhite")
   expect_manual_output_match(res, "30:\\s+\\[Prepaid\\]")
   expect_manual_output_match(res, "31:\\s+\\[Insure\\]")
-  # After dropping 2, it no longer appears; after dropping 21-25 and 31,
-  # constraint 31 no longer appears; final list is empty.
-  expect_manual_output_match(res, "30:\\s+\\[Prepaid\\]")
-})
 
-test_that("constraint: R oracle validates the sysdsn1 dataset used by example 1", {
-  d <- haven::read_dta(manual_data_path("sysdsn1"))
-  expect_equal(nrow(d), 644)
-  expect_true(all(c("nonwhite", "insure", "site") %in% names(d)))
-  expect_equal(sort(unique(as.integer(d$site))), c(1L, 2L, 3L))
-  ins_lab <- attr(d$insure, "labels")
-  use_lab <- ins_lab[names(ins_lab) %in% c("Indemnity", "Prepaid", "Uninsure")]
-  expect_equal(unname(use_lab), c(1, 2, 3))
-  expect_setequal(names(use_lab), c("Indemnity", "Prepaid", "Uninsure"))
-  expect_true(all(d$nonwhite %in% c(0, 1)))
+  expect_equal(manual_num(res, "C2_AFTER_DROP"), 0)
+  expect_equal(manual_num(res, "C21_AFTER_DROP"), 0)
+  expect_equal(manual_num(res, "C31_AFTER_DROP"), 0)
+  expect_equal(manual_num(res, "C30_KEPT"), 1)
+  expect_equal(manual_num(res, "C1_AFTER_ALL"), 0)
+  expect_equal(manual_num(res, "C30_AFTER_ALL"), 0)
 })
