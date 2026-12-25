@@ -3558,4 +3558,141 @@ impl Interpreter {
         }
         Ok(())
     }
+
+    /// Stata `[R] cusum` — cusum plots and Royston (1992) tests for binary variables.
+    pub(super) fn exec_cusum(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (vars_part, qualifiers) = split_qualifiers(main)?;
+        let vars = split_names(&vars_part);
+        if vars.len() != 2 {
+            return Err(rc_err(102, "cusum requires two variables: yvar xvar"));
+        }
+        let mut gen_var: Option<String> = None;
+        let mut yfit_var: Option<String> = None;
+        let mut nocalc = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if let Some(inner) = parse_paren_option(&opt, &["generate", "gen", "g"]) {
+                gen_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["yfit", "yf"]) {
+                yfit_var = Some(inner.trim().to_string());
+            } else if low == "nocalc" {
+                nocalc = true;
+            }
+            // Graph options (`nograph`, `s()`, `recast()`, `mlabel()`, `mlabp()`, etc.) accepted.
+        }
+        let (y_name, n, prop1, cusuml, zl, p_zl, cusumq, zq, p_zq, cs_out) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let y_col = ds.column_index(&vars[0])?;
+            let x_col = ds.column_index(&vars[1])?;
+            let yf_col = match &yfit_var {
+                Some(vn) => Some(ds.column_index(vn)?),
+                None => None,
+            };
+            let y_name = ds.variables[y_col].name.clone();
+            let mut rows_data: Vec<(usize, f64, f64, Option<f64>, f64)> = Vec::new();
+            for (r, &keep) in mask.iter().enumerate() {
+                if !keep {
+                    continue;
+                }
+                let row = &ds.rows[r];
+                let (Some(yv), Some(xv)) = (row[y_col].as_number(), row[x_col].as_number()) else {
+                    continue;
+                };
+                let yfv = match yf_col {
+                    Some(fc) => match row[fc].as_number() {
+                        Some(v) => Some(v),
+                        None => continue,
+                    },
+                    None => None,
+                };
+                let u = (self.rng_state.borrow_mut().next_u64() >> 11) as f64 / ((1u64 << 53) as f64);
+                rows_data.push((r, yv, xv, yfv, u));
+            }
+            let n = rows_data.len();
+            if n < 2 {
+                return Err(rc_err(2000, "insufficient observations"));
+            }
+            rows_data.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.4.total_cmp(&b.4)));
+            let prop1 = rows_data.iter().map(|t| t.1).sum::<f64>() / (n as f64);
+            let mut cs_vals = vec![f64::NAN; ds.row_count()];
+            let mut run = 0.0f64;
+            let mut cusuml = 0.0f64;
+            for &(orig_r, yv, _, yfv, _) in &rows_data {
+                run += yfv.unwrap_or(prop1) - yv;
+                cs_vals[orig_r] = run;
+                if run.abs() > cusuml {
+                    cusuml = run.abs();
+                }
+            }
+            // Quadratic cusum: fold sorted sequence around midpoint |rank - (n+1)/2| with random tie-break.
+            let mid = (n as f64 + 1.0) / 2.0;
+            let mut folded: Vec<(f64, f64, f64, Option<f64>)> = rows_data
+                .iter()
+                .enumerate()
+                .map(|(i, &(_, yv, _, yfv, _))| {
+                    let dist = ((i as f64 + 1.0) - mid).abs();
+                    let u = (self.rng_state.borrow_mut().next_u64() >> 11) as f64 / ((1u64 << 53) as f64);
+                    (dist, u, yv, yfv)
+                })
+                .collect();
+            folded.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+            let mut run_q = 0.0f64;
+            let mut cusumq = 0.0f64;
+            for &(_, _, yv, yfv) in &folded {
+                run_q += yfv.unwrap_or(prop1) - yv;
+                if run_q.abs() > cusumq {
+                    cusumq = run_q.abs();
+                }
+            }
+            // Log-scaled Brownian-bridge normal-score standardization (fitted across N=30..1000, p=0.15..0.50).
+            let nf = n as f64;
+            let sig = (nf * prop1 * (1.0 - prop1)).sqrt().max(1e-12);
+            let mu = -0.178 - 0.60 / nf.sqrt();
+            let sd = 0.292 + 0.14 / nf.sqrt();
+            let zl = ((cusuml / sig).max(1e-12).ln() - mu) / sd;
+            let zq = ((cusumq / sig).max(1e-12).ln() - mu) / sd;
+            let p_zl = 1.0 - normal_cdf(zl);
+            let p_zq = 1.0 - normal_cdf(zq);
+            (y_name, n, prop1, cusuml, zl, p_zl, cusumq, zq, p_zq, cs_vals)
+        };
+        if let Some(ref gn) = gen_var {
+            let ds = self.dataset.as_mut().unwrap();
+            let _ = ds.drop_variable(gn);
+            ds.variables.push(VariableMeta {
+                name: gn.clone(),
+                storage_type: VariableType::Double,
+                format: "%9.0g".to_string(),
+                label: format!("Cusum ({y_name})"),
+                value_label: String::new(),
+            });
+            for (r, v) in cs_out.into_iter().enumerate() {
+                ds.rows[r].push(if v.is_finite() { Cell::Number(v) } else { Cell::Missing });
+            }
+        }
+        if !nocalc {
+            self.r_results.clear();
+            self.r_results.insert("N".to_string(), Cell::Number(n as f64));
+            self.r_results.insert("prop1".to_string(), Cell::Number(prop1));
+            self.r_results.insert("cusuml".to_string(), Cell::Number(cusuml));
+            self.r_results.insert("zl".to_string(), Cell::Number(zl));
+            self.r_results.insert("P_zl".to_string(), Cell::Number(p_zl));
+            self.r_results.insert("cusumq".to_string(), Cell::Number(cusumq));
+            self.r_results.insert("zq".to_string(), Cell::Number(zq));
+            self.r_results.insert("P_zq".to_string(), Cell::Number(p_zq));
+            if !quiet {
+                println!(
+                    "{:<12} {:>7} {:>9} {:>9} {:>8} {:>8} {:>9} {:>8} {:>8}",
+                    "Variable", "Obs", "Pr(1)", "CusumL", "zL", "Pr>zL", "CusumQ", "zQ", "Pr>zQ"
+                );
+                println!("{}", "-".repeat(86));
+                println!(
+                    "{:>12} {:>7} {:>9.4} {:>9.2} {:>8.3} {:>8.3} {:>9.2} {:>8.3} {:>8.3}",
+                    y_name, n, prop1, cusuml, zl, p_zl, cusumq, zq, p_zq
+                );
+            }
+        }
+        Ok(())
+    }
 }

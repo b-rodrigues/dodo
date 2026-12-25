@@ -2105,6 +2105,10 @@ impl Interpreter {
                 self.exec_centile(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "cusum" | "cusu" => {
+                self.exec_cusum(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "dotplot" | "dotplo" | "dotpl" | "dotp" => {
                 self.exec_dotplot(rest, quiet)?;
                 Ok(Flow::Normal)

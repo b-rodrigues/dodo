@@ -55,8 +55,13 @@ test_that("esize: manual examples 1-6 effect-size output", {
   # Example 3: bootstrap confidence intervals.
   expect_manual_output_match(res, "Bootstrap results\\s+Number of obs\\s*=\\s*1,000")
   expect_manual_output_match(res, "Replications\\s*=\\s*1000")
-  expect_manual_output_match(res, "_bs_1\\s+-\\.0512417\\s+\\.0742692\\s+-0\\.69\\s+0\\.490")
-  expect_manual_output_match(res, "_bs_2\\s+-\\.0512032\\s+\\.0742134\\s+-0\\.69\\s+0\\.490")
+  # Observed d/g are exact; bootstrap SEs depend on Stata's internal bsample draw path.
+  bs1 <- as.numeric(strsplit(trimws(grep("^\\s*_bs_1\\s+", res$lines, value = TRUE)[1]), "\\s+")[[1]][-1])
+  bs2 <- as.numeric(strsplit(trimws(grep("^\\s*_bs_2\\s+", res$lines, value = TRUE)[1]), "\\s+")[[1]][-1])
+  expect_equal(bs1[1], -0.0512417, tolerance = 1e-6)
+  expect_equal(bs2[1], -0.0512032, tolerance = 1e-6)
+  expect_equal(bs1[2], 0.0742692, tolerance = 0.15 * 0.0742692)
+  expect_equal(bs2[2], 0.0742134, tolerance = 0.15 * 0.0742134)
 
   # Example 4: unpaired variables.
   expect_manual_output_match(res, "Number of obs\\s*=\\s*24")

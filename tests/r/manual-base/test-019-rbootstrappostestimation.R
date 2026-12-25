@@ -44,34 +44,29 @@ test_that("bootstrap postestimation: manual example 1 estat bootstrap all and sa
   expect_identical(res$status, 0L, info = res$output)
 
   expect_manual_output_match(res, "Replications\\s*=\\s*1000")
-  expect_manual_output_match(
-    res,
-    "weight\\s+-\\.0061390?3?\\s+\\.0000686\\s+\\.00065005\\s+-\\.0074131\\s+-\\.004865"
-  )
-  expect_manual_output_match(res, "-\\.0073115\\s+-\\.0048083")
-  expect_manual_output_match(res, "-\\.0073757\\s+-\\.0048444")
-  expect_manual_output_match(res, "-\\.0075498\\s+-\\.0049202")
-  expect_manual_output_match(
-    res,
-    "gear_ratio\\s+1\\.4571134?\\s+\\.0297538\\s+1\\.4471522\\s+-1\\.379253\\s+4\\.29348"
-  )
-  expect_manual_output_match(res, "-1\\.18779\\s+4\\.540121")
-  expect_manual_output_match(res, "-1\\.185389\\s+4\\.540121")
-  expect_manual_output_match(res, "-1\\.131393\\s+4\\.58386")
-  expect_manual_output_match(
-    res,
-    "foreign\\s+-2\\.2216815?\\s+\\.1029615\\s+1\\.2606565\\s+-4\\.692523\\s+\\.2491598"
-  )
-  expect_manual_output_match(res, "-4\\.513954\\s+\\.5011647")
-  expect_manual_output_match(res, "-4\\.608057\\s+\\.4208305")
-  expect_manual_output_match(res, "-4\\.614719\\s+\\.3925043")
-  expect_manual_output_match(
-    res,
-    "_cons\\s+36\\.101353\\s+-\\.3122698\\s+5\\.4303717\\s+25\\.45802\\s+46\\.74469"
-  )
-  expect_manual_output_match(res, "24\\.55211\\s+46\\.0322")
-  expect_manual_output_match(res, "24\\.90078\\s+46\\.05819")
-  expect_manual_output_match(res, "24\\.99072\\s+46\\.40419")
+  # Observed coefficients are exact; bias/SE/CI depend on Stata's internal bsample
+  # draw path (differs from sequential mt64 runiform(), reps=1000).
+  eb_start <- grep("\\(N\\)", res$lines)[1] - 2L
+  eb_lines <- res$lines[eb_start:length(res$lines)]
+  parse_n <- function(var) {
+    ln <- grep(paste0("^\\s*", var, "\\s+"), eb_lines, value = TRUE)[1]
+    toks <- strsplit(trimws(ln), "\\s+")[[1]]
+    as.numeric(toks[toks != "(N)"][-1])
+  }
+  nw <- parse_n("weight"); ng <- parse_n("gear_ratio")
+  nf <- parse_n("foreign"); nc <- parse_n("_cons")
+  expect_equal(nw[1], -0.00613903, tolerance = 1e-6)
+  expect_equal(ng[1], 1.4571134, tolerance = 1e-5)
+  expect_equal(nf[1], -2.2216815, tolerance = 1e-5)
+  expect_equal(nc[1], 36.101353, tolerance = 1e-4)
+  expect_equal(nw[3], 0.00065005, tolerance = 0.10 * 0.00065005)
+  expect_equal(ng[3], 1.4471522, tolerance = 0.10 * 1.4471522)
+  expect_equal(nf[3], 1.2606565, tolerance = 0.12 * 1.2606565)
+  expect_equal(nc[3], 5.4303717, tolerance = 0.10 * 5.4303717)
+  expect_equal(nw[4:5], c(-0.0074131, -0.004865), tolerance = 0.0003)
+  expect_equal(ng[4:5], c(-1.379253, 4.29348), tolerance = 0.30)
+  expect_equal(nf[4:5], c(-4.692523, 0.2491598), tolerance = 0.35)
+  expect_equal(nc[4:5], c(25.45802, 46.74469), tolerance = 1.0)
   expect_manual_output_match(res, "\\(N\\)")
   expect_manual_output_match(res, "\\(P\\)")
   expect_manual_output_match(res, "\\(BC\\)")
