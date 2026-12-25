@@ -6,7 +6,7 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let mut meanonly = false;
         let mut detail = false;
-        for option in options.split(',').map(str::trim).filter(|value| !value.is_empty()) {
+        for option in split_option_tokens(options) {
             if option.eq_ignore_ascii_case("meanonly") || option.eq_ignore_ascii_case("mean") {
                 meanonly = true;
             } else if matches!(
@@ -14,6 +14,8 @@ impl Interpreter {
                 "d" | "de" | "det" | "deta" | "detai" | "detail"
             ) {
                 detail = true;
+            } else if parse_paren_option(&option, &["separator", "sep"]).is_some() {
+                // display-only separator rule frequency
             } else {
                 return Err(format!("summarize option is not implemented: {option}"));
             }
@@ -36,6 +38,28 @@ impl Interpreter {
                     if let Some((lvl_str, var_str)) = tok.split_once('.') {
                         if !lvl_str.is_empty() && !var_str.is_empty() && !var_str.contains('.') {
                             let ll = lvl_str.to_ascii_lowercase();
+                            if ll == "i" || ll == "ibn" || ll.starts_with("ib") {
+                                let col = dataset.column_index(var_str)?;
+                                let vname = dataset.variables[col].name.clone();
+                                let mut levels: Vec<f64> = Vec::new();
+                                for r in 0..dataset.row_count() {
+                                    if let Some(v) = dataset.rows[r][col].as_number() {
+                                        if !levels.iter().any(|u| (*u - v).abs() < 1e-12) {
+                                            levels.push(v);
+                                        }
+                                    }
+                                }
+                                levels.sort_by(f64::total_cmp);
+                                for lv in levels {
+                                    let lv_s = if (lv - lv.round()).abs() < 1e-9 {
+                                        format!("{}", lv.round() as i64)
+                                    } else {
+                                        format!("{lv}")
+                                    };
+                                    out.push((format!("{lv_s}.{vname}"), col, Some(lv)));
+                                }
+                                continue;
+                            }
                             let num_part = ll
                                 .strip_suffix("bn")
                                 .or_else(|| ll.strip_suffix('b'))
@@ -4523,6 +4547,243 @@ impl Interpreter {
             }
         } else {
             print_mat("Total", &total_mat);
+        }
+        Ok(())
+    }
+
+    /// Stata 17-19 `[R] table`: flexible 1-way / 2-way summary tables
+    /// `table rowvar [colvar] [if] [in] [, statistic(stat [var]) ... nformat(%fmt) nototals]`.
+    pub(super) fn exec_table(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main_raw, options) = split_comma(rest);
+        let (main_no_wt, _wt) = split_weight_clause(main_raw.trim())?;
+        let (varlist_raw, qualifiers) = split_qualifiers(&main_no_wt)?;
+        let dim_vars: Vec<String> = split_names(&varlist_raw)
+            .into_iter()
+            .map(|s| s.trim_matches(|c| c == '(' || c == ')').to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        let mut stat_specs: Vec<(String, Option<String>)> = Vec::new();
+        let mut nfmt: Option<String> = None;
+        let mut nototals = false;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["statistic", "stat", "stats"]) {
+                let parts = split_names(&inner);
+                if let Some((st, rest_vars)) = parts.split_first() {
+                    let st_low = st.to_ascii_lowercase();
+                    if rest_vars.is_empty() {
+                        stat_specs.push((st_low, None));
+                    } else {
+                        for v in rest_vars {
+                            stat_specs.push((st_low.clone(), Some(v.clone())));
+                        }
+                    }
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["nformat", "format"]) {
+                let f = strip_quotes(inner.trim()).split_whitespace().next().unwrap_or("");
+                if !f.is_empty() {
+                    nfmt = Some(f.to_string());
+                }
+            } else if opt.eq_ignore_ascii_case("nototals") || opt.eq_ignore_ascii_case("nototal") {
+                nototals = true;
+            } else if parse_paren_option(
+                &opt,
+                &["totals", "sformat", "name", "style", "command", "title"],
+            )
+            .is_some()
+                || opt.eq_ignore_ascii_case("replace")
+                || opt.eq_ignore_ascii_case("append")
+                || opt.eq_ignore_ascii_case("zerocounts")
+                || opt.eq_ignore_ascii_case("missing")
+            {
+                // accepted formatting/metadata options
+            } else {
+                return Err(rc_err(198, format!("table option is not implemented: {opt}")));
+            }
+        }
+        if stat_specs.is_empty() {
+            stat_specs.push(("frequency".to_string(), None));
+        }
+
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(dataset, &qualifiers)?;
+
+        let row_col = dim_vars
+            .first()
+            .map(|n| dataset.column_index(n))
+            .transpose()?;
+        let col_col = dim_vars
+            .get(1)
+            .map(|n| dataset.column_index(n))
+            .transpose()?;
+
+        let mut row_keys: Vec<Cell> = Vec::new();
+        let mut col_keys: Vec<Cell> = Vec::new();
+        for (r, &sel) in mask.iter().enumerate() {
+            if !sel {
+                continue;
+            }
+            if let Some(rc) = row_col {
+                let c = &dataset.rows[r][rc];
+                if !c.is_missing() && !row_keys.iter().any(|k| compare_cells(k, c).is_eq()) {
+                    row_keys.push(c.clone());
+                }
+            }
+            if let Some(cc) = col_col {
+                let c = &dataset.rows[r][cc];
+                if !c.is_missing() && !col_keys.iter().any(|k| compare_cells(k, c).is_eq()) {
+                    col_keys.push(c.clone());
+                }
+            }
+        }
+        row_keys.sort_by(compare_cells);
+        col_keys.sort_by(compare_cells);
+
+        let compute_stat = |stat: &str, var_opt: &Option<String>, rows: &[usize]| -> Result<f64, String> {
+            match stat {
+                "frequency" | "freq" => Ok(rows.len() as f64),
+                _ => {
+                    let vname = var_opt
+                        .as_deref()
+                        .ok_or_else(|| format!("table stat({stat}) requires a variable"))?;
+                    let vcol = dataset.column_index(vname)?;
+                    let mut vals: Vec<f64> = rows
+                        .iter()
+                        .filter_map(|&r| dataset.rows[r][vcol].as_number())
+                        .collect();
+                    let n = vals.len();
+                    if stat == "count" || stat == "n" {
+                        return Ok(n as f64);
+                    }
+                    if n == 0 {
+                        return Ok(f64::NAN);
+                    }
+                    vals.sort_by(f64::total_cmp);
+                    let sum: f64 = vals.iter().sum();
+                    let mean = sum / (n as f64);
+                    match stat {
+                        "mean" => Ok(mean),
+                        "sum" | "total" => Ok(sum),
+                        "min" => Ok(vals[0]),
+                        "max" => Ok(vals[n - 1]),
+                        "sd" => {
+                            if n < 2 {
+                                Ok(f64::NAN)
+                            } else {
+                                let var = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>()
+                                    / ((n - 1) as f64);
+                                Ok(var.sqrt())
+                            }
+                        }
+                        "variance" | "var" => {
+                            if n < 2 {
+                                Ok(f64::NAN)
+                            } else {
+                                Ok(vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>()
+                                    / ((n - 1) as f64))
+                            }
+                        }
+                        "median" | "p50" => Ok(stata_percentile(&vals, 50.0)),
+                        _ => Err(rc_err(198, format!("table statistic '{stat}' is not implemented"))),
+                    }
+                }
+            }
+        };
+
+        let active_rows: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(r, &s)| if s { Some(r) } else { None })
+            .collect();
+
+        // Build row-label slices (either row_keys + Total, or Total only)
+        let cell_disp = |c: &Cell| -> String {
+            match c {
+                Cell::Number(v) => {
+                    if (*v - v.round()).abs() < 1e-9 && v.abs() < 1e15 {
+                        format!("{}", v.round() as i64)
+                    } else {
+                        format!("{v:.4}")
+                    }
+                }
+                Cell::String(s) => s.clone(),
+                _ => ".".to_string(),
+            }
+        };
+        let mut row_groups: Vec<(String, Vec<usize>)> = Vec::new();
+        if let Some(rc) = row_col {
+            for rk in &row_keys {
+                let subset: Vec<usize> = active_rows
+                    .iter()
+                    .copied()
+                    .filter(|&r| compare_cells(&dataset.rows[r][rc], rk).is_eq())
+                    .collect();
+                row_groups.push((cell_disp(rk), subset));
+            }
+            if !nototals {
+                row_groups.push(("Total".to_string(), active_rows.clone()));
+            }
+        } else {
+            row_groups.push(("Total".to_string(), active_rows.clone()));
+        }
+
+        let mut col_filters: Vec<(String, Option<Cell>)> = Vec::new();
+        if col_col.is_some() {
+            for ck in &col_keys {
+                col_filters.push((cell_disp(ck), Some(ck.clone())));
+            }
+            if !nototals {
+                col_filters.push(("Total".to_string(), None));
+            }
+        } else {
+            col_filters.push(("Total".to_string(), None));
+        }
+
+        let fmt_val = |v: f64| -> String {
+            if !v.is_finite() {
+                return ".".to_string();
+            }
+            if let Some(ref f) = nfmt {
+                let s = crate::expression::format_with_stata_fmt(v, f);
+                if !s.is_empty() {
+                    return s;
+                }
+            }
+            format!("{v:.2}")
+        };
+
+        if !quiet {
+            print!("{:>28} |", "");
+            for (cname, _) in &col_filters {
+                print!(" {:>11}", cname);
+            }
+            println!();
+            println!("{}", "-".repeat(30 + 12 * col_filters.len()));
+            for (rlabel, r_indices) in &row_groups {
+                for (st, vopt) in &stat_specs {
+                    let lbl = match vopt {
+                        Some(v) => format!("{rlabel} {st}({v})"),
+                        None => format!("{rlabel} {st}"),
+                    };
+                    print!("{lbl:>28} |");
+                    for (_, ckey_opt) in &col_filters {
+                        let cell_rows: Vec<usize> = match (col_col, ckey_opt) {
+                            (Some(cc), Some(ck)) => r_indices
+                                .iter()
+                                .copied()
+                                .filter(|&r| compare_cells(&dataset.rows[r][cc], ck).is_eq())
+                                .collect(),
+                            _ => r_indices.clone(),
+                        };
+                        let val = compute_stat(st, vopt, &cell_rows)?;
+                        print!(" {:>11}", fmt_val(val));
+                    }
+                    println!();
+                }
+            }
         }
         Ok(())
     }

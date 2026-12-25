@@ -1796,11 +1796,17 @@ impl Interpreter {
                 noreport = true;
             } else if opt.eq_ignore_ascii_case("nolabel") {
                 nolabel = true;
-            } else if opt.eq_ignore_ascii_case("uniqusing") {
+            } else if matches!(
+                opt.to_ascii_lowercase().as_str(),
+                "uniqus" | "uniqusi" | "uniqusin" | "uniqusing"
+            ) {
                 if is_legacy_merge {
                     merge_type = "m:1".to_string();
                 }
-            } else if opt.eq_ignore_ascii_case("uniqmaster") {
+            } else if matches!(
+                opt.to_ascii_lowercase().as_str(),
+                "uniqm" | "uniqma" | "uniqmas" | "uniqmast" | "uniqmaste" | "uniqmaster"
+            ) {
                 if is_legacy_merge {
                     merge_type = "1:m".to_string();
                 }
@@ -1808,6 +1814,8 @@ impl Interpreter {
                 || opt.eq_ignore_ascii_case("sorted")
                 || opt.eq_ignore_ascii_case("sort")
                 || opt.eq_ignore_ascii_case("unique")
+                || opt.eq_ignore_ascii_case("uniq")
+                || opt.eq_ignore_ascii_case("uniqu")
                 || opt.eq_ignore_ascii_case("force")
             {
                 // accepted compatibility options
@@ -1817,7 +1825,10 @@ impl Interpreter {
                 replace_opt = true;
             } else if let Some(inner) = parse_paren_option(
                 &opt,
-                &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
+                &[
+                    "g", "ge", "gen", "gene", "gener", "genera", "generat", "generate", "_merge",
+                    "_merg", "_mer", "_me", "_m",
+                ],
             ) {
                 merge_var_name = Some(inner);
             } else if let Some(inner) = parse_paren_option(&opt, &["keepusing", "keepus", "keepu"]) {
@@ -1825,7 +1836,12 @@ impl Interpreter {
             } else if let Some(inner) = parse_paren_option(&opt, &["assert", "asse", "ass"]) {
                 assert_codes = Some(parse_merge_result_codes(&inner)?);
             } else if let Some(inner) = parse_paren_option(&opt, &["keep", "kee"]) {
-                keep_codes = Some(parse_merge_result_codes(&inner)?);
+                if is_legacy_merge {
+                    // Legacy Stata 10 `merge keys using file, keep(varlist)` is equivalent to `keepusing(varlist)`.
+                    keepusing = Some(split_names(&inner));
+                } else {
+                    keep_codes = Some(parse_merge_result_codes(&inner)?);
+                }
             } else {
                 return Err(format!("merge option is not implemented: {opt}"));
             }

@@ -4199,6 +4199,40 @@ impl Mata {
                             *im = 0.0;
                         }
                     }
+                    // For real polynomials, symmetrize complex conjugate pairs so
+                    // Re(z_i) == Re(z_j) bit-for-bit (matching Stata/LAPACK Schur output).
+                    let all_real = coeffs.iter().all(|&(_, im)| im == 0.0);
+                    if all_real {
+                        let mut paired = vec![false; z.len()];
+                        for i in 0..z.len() {
+                            if paired[i] || z[i].1 == 0.0 {
+                                continue;
+                            }
+                            let mut best_j = None;
+                            let mut best_dist = f64::INFINITY;
+                            for j in (i + 1)..z.len() {
+                                if paired[j] || z[j].1 == 0.0 {
+                                    continue;
+                                }
+                                let d = (z[i].0 - z[j].0).hypot(z[i].1 + z[j].1);
+                                if d < best_dist {
+                                    best_dist = d;
+                                    best_j = Some(j);
+                                }
+                            }
+                            if let Some(j) = best_j {
+                                let scale = z[i].0.hypot(z[i].1).max(1.0);
+                                if best_dist < 1e-7 * scale {
+                                    let re = 0.5 * (z[i].0 + z[j].0);
+                                    let im = 0.5 * (z[i].1.abs() + z[j].1.abs());
+                                    z[i] = (re, im);
+                                    z[j] = (re, -im);
+                                    paired[i] = true;
+                                    paired[j] = true;
+                                }
+                            }
+                        }
+                    }
                     roots.extend(z);
                 }
                 Ok(Value::Complex(super::value::CMat {
@@ -4206,6 +4240,104 @@ impl Mata {
                     c: roots.len(),
                     d: roots,
                 }))
+            }
+            "polyadd" => {
+                nargs(name, v, 2, 2)?;
+                let a = real(name, v, 0)?;
+                let b = real(name, v, 1)?;
+                let n = a.d.len().max(b.d.len());
+                let mut d = Vec::with_capacity(n);
+                for i in 0..n {
+                    let av = a.d.get(i).copied().unwrap_or(0.0);
+                    let bv = b.d.get(i).copied().unwrap_or(0.0);
+                    d.push(if is_miss(av) || is_miss(bv) { MISSING } else { av + bv });
+                }
+                Ok(Value::Real(Mat::row(d)))
+            }
+            "polymult" => {
+                nargs(name, v, 2, 2)?;
+                let a = real(name, v, 0)?;
+                let b = real(name, v, 1)?;
+                if a.d.is_empty() || b.d.is_empty() {
+                    return Ok(Value::Real(Mat::row(Vec::new())));
+                }
+                let n = a.d.len() + b.d.len() - 1;
+                if a.d.iter().any(|&x| is_miss(x)) || b.d.iter().any(|&x| is_miss(x)) {
+                    return Ok(Value::Real(Mat::row(vec![MISSING; n])));
+                }
+                let mut d = vec![0.0; n];
+                for (i, &av) in a.d.iter().enumerate() {
+                    for (j, &bv) in b.d.iter().enumerate() {
+                        d[i + j] += av * bv;
+                    }
+                }
+                Ok(Value::Real(Mat::row(d)))
+            }
+            "polyderiv" => {
+                nargs(name, v, 2, 2)?;
+                let c = real(name, v, 0)?;
+                let k_f = v[1].num()?;
+                if is_miss(k_f) || k_f < 0.0 {
+                    return Err(rc_err(3300, "polyderiv(): derivative order must be >= 0"));
+                }
+                let k = k_f.trunc() as usize;
+                if k == 0 {
+                    return Ok(Value::Real(Mat::row(c.d.clone())));
+                }
+                if k >= c.d.len() {
+                    return Ok(Value::Real(Mat::scalar(0.0)));
+                }
+                let mut cur = c.d.clone();
+                for _ in 0..k {
+                    if cur.len() <= 1 {
+                        cur = vec![0.0];
+                        break;
+                    }
+                    let mut next = Vec::with_capacity(cur.len() - 1);
+                    for (i, &val) in cur.iter().enumerate().skip(1) {
+                        next.push(if is_miss(val) { MISSING } else { val * (i as f64) });
+                    }
+                    cur = next;
+                }
+                Ok(Value::Real(Mat::row(cur)))
+            }
+            "polyinteg" => {
+                nargs(name, v, 2, 2)?;
+                let c = real(name, v, 0)?;
+                let k_f = v[1].num()?;
+                if is_miss(k_f) || k_f < 0.0 {
+                    return Err(rc_err(3300, "polyinteg(): integration order must be >= 0"));
+                }
+                let k = k_f.trunc() as usize;
+                let mut cur = c.d.clone();
+                for _ in 0..k {
+                    let mut next = Vec::with_capacity(cur.len() + 1);
+                    next.push(0.0);
+                    for (i, &val) in cur.iter().enumerate() {
+                        next.push(if is_miss(val) { MISSING } else { val / ((i + 1) as f64) });
+                    }
+                    cur = next;
+                }
+                Ok(Value::Real(Mat::row(cur)))
+            }
+            "polyeval" => {
+                nargs(name, v, 2, 2)?;
+                let c = real(name, v, 0)?;
+                let x = real(name, v, 1)?;
+                let c_has_miss = c.d.iter().any(|&v| is_miss(v));
+                let mut d = Vec::with_capacity(x.d.len());
+                for &xv in &x.d {
+                    if c_has_miss || is_miss(xv) {
+                        d.push(MISSING);
+                    } else {
+                        let mut acc = 0.0;
+                        for &cv in c.d.iter().rev() {
+                            acc = acc * xv + cv;
+                        }
+                        d.push(acc);
+                    }
+                }
+                Ok(Value::Real(Mat { r: x.r, c: x.c, d }))
             }
             // Stata date & calendar functions in Mata (elementwise / broadcast)
             "year" | "month" | "day" | "dow" | "doy" | "quarter" | "halfyear" | "week"

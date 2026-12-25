@@ -994,7 +994,6 @@ fn review_result_changing_options_are_rejected_not_silently_ignored() {
     for (cmd, needle) in [
         ("_pctile y, percentiles(50) altdef", "altdef"),
         ("estat bgodfrey, lags(1) small", "small"),
-        ("estat bgodfrey, lags(1) nomiss0", "nomiss0"),
         ("estat durbinalt, small", "small"),
         ("estat durbinalt, robust", "robust"),
         ("var y x, lags(1) small", "small"),
@@ -3802,6 +3801,155 @@ end
             dir.display(),
             dir.display()
         ))
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wave18_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_wave18_parity_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+clear
+set scheme stcolor
+set obs 20
+gen m = tm(2018m1) + _n - 1
+tsset m, monthly
+gen x = mod(_n * 7, 11)
+gen y = 1 + 2 * x + cond(_n > 1, 0.5 * mod((_n - 1) * 5, 7), 0)
+
+* 1. tin() with monthly date literals and whitespace after comma
+count if tin(2018m8, 2018m10)
+assert r(N) == 3
+
+* 2. estat bgodfrey, lags(1) nomiss0 matches manual auxiliary regression N*R2 and populates r(p) matrix
+regress y x
+predict double res, residuals
+estat bgodfrey, lags(1) nomiss0
+scalar bg_chi2 = r(chi2)
+scalar bg_p = el(r(p), 1, 1)
+quietly regress res x L.res
+assert abs(bg_chi2 - e(N) * e(r2)) < 1e-8
+assert abs(bg_p - chi2tail(1, bg_chi2)) < 1e-8
+
+* 3. hausman m1 ., sigmamore using active estimation '.'
+clear
+set obs 40
+gen id = ceil(_n / 4)
+gen t = mod(_n - 1, 4) + 1
+xtset id t
+gen x = id * 0.5 + mod(_n * 3, 7)
+gen y = 2 * x + id * 1.5 + mod(_n * 5, 3)
+xtreg y x, fe
+estimates store fe_m
+xtreg y x, re
+hausman fe_m ., sigmamore
+assert r(df) == 1 & r(chi2) >= 0 & r(p) >= 0
+
+* 4. syntax varlist (fv ts) with whitespace before '(' + bare else on next line
+capture program drop _w18_fv_else
+program define _w18_fv_else, rclass
+    syntax varlist (fv ts)
+    if 0 ///
+        local ans 1
+    else
+        local ans 2
+    return local vl "`varlist'"
+    return scalar ans = `ans'
+end
+_w18_fv_else y i.id
+assert r(ans) == 2
+
+* 5. loca, table, mixed vce(robust), estat icc, _nostrl, Mata _symeigensystem
+loca k_val 42
+assert `k_val' == 42
+_nostrl y x
+table id, stat(count y) stat(mean y) nformat(%9.2f)
+mixed y x || id:, vce(robust)
+assert e(N) == 40 & e(N_g) == 10 & _se[x] > 0
+estat icc
+assert r(icc) >= 0 & r(icc) <= 1
+mata:
+    A = (4, 1 \ 1, 3)
+    _symeigensystem(A, V=., L=.)
+    assert(abs(L[1] + L[2] - 7) < 1e-10)
+end
+
+* 6. summarize ibn.var + separator(), :length loc, ds has(t strL), numlist missingokay, confirm new f, Mata struct-matrix .field
+local empty_m ""
+assert `:length loc empty_m' == 0
+numlist "0 .b", missingokay
+assert "`r(numlist)'" == "0 .b"
+ds id y x, has(t strL)
+assert "`r(varlist)'" == ""
+summarize ibn.id, separator(0)
+assert r(N) == 40
+confirm new f "w18_nonexistent_tmp.csv"
+regress y i.id
+contrast id
+assert r(df) == 9 & r(F) >= 0
+mata:
+    struct w18_s {
+        real scalar v
+    }
+    sp = w18_s(3)
+    sp[1].v = 10; sp[2].v = 20; sp[3].v = 30
+    assert(sp.v == 10 & sp[3].v == 30)
+end
+
+* 7. Stata matrix & scalar extended missings (.a-.z) round-trip through Mata st_matrix()/st_numscalar()
+matrix _w18_m = (1 \ . \ .a \ .b)
+assert matmissing(_w18_m) == 1
+assert _w18_m[2,1] == . & _w18_m[3,1] == .a & _w18_m[4,1] == .b
+assert !(_w18_m[4,1] < .b)
+mata:
+    M = st_matrix("_w18_m")
+    assert(M[2,1] == . & M[3,1] == .a & M[4,1] == .b)
+    assert(!(M[4,1] < .b))
+    st_matrix("_w18_m2", M)
+    st_numscalar("_w18_sc", .b)
+end
+assert _w18_m2[3,1] == .a & _w18_m2[4,1] == .b
+assert el(_w18_m2, 4, 1) == .b & scalar(_w18_sc) == .b
+
+* 8. Mata poly* functions, st_dropvar, st_matrixrowstripe space stripping, staged return() in expressions, nested compound quotes
+mata:
+    p = polymult((1, 2), (3, 4))
+    assert(p == (3, 10, 8))
+    assert(polyadd((1, 2), (3, 4, 5)) == (4, 6, 5))
+    assert(polyderiv((3, 10, 8), 1) == (10, 16))
+    assert(abs(polyeval((3, 10, 8), 2) - 55) < 1e-12)
+    st_matrix("_w18_st", (1 \ 2))
+    st_matrixrowstripe("_w18_st", (("", "Beta (short)") \ ("", "Beta (medium)")))
+end
+assert _w18_st["Beta(medium)", 1] == 2
+gen _w18_dropme = 1
+mata: st_dropvar("_w18_dropme")
+capture confirm variable _w18_dropme
+assert _rc != 0
+capture program drop _w18_ret_expr
+program define _w18_ret_expr, rclass
+    return scalar val = 7
+    if return(val) == 7 {
+        return scalar ok = 1
+    }
+end
+_w18_ret_expr
+assert r(ok) == 1
+local _w18_nested `"fn(`"abc"') opt(1)"'
+local _w18_wrapped "`_w18_nested'"
+assert `"`_w18_wrapped'"' == `"fn(`"abc"') opt(1)"'
+"#,
+        )
         .unwrap();
 
     let _ = fs::remove_dir_all(&dir);

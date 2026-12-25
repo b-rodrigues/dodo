@@ -1637,15 +1637,27 @@ impl Interpreter {
         let mut noconstant = false;
         let mut re_noconstant = false;
         let mut reml = false;
+        let mut robust = false;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("reml") {
                 reml = true;
+            } else if opt.eq_ignore_ascii_case("robust") || opt.eq_ignore_ascii_case("rob") {
+                robust = true;
+            } else if let Some(vspec) = parse_paren_option(&opt, &["vce"]) {
+                let vlow = vspec.trim().to_ascii_lowercase();
+                if vlow == "robust" || vlow == "rob" || vlow.starts_with("cluster ") || vlow.starts_with("cl ") {
+                    robust = true;
+                } else if vlow == "oim" || vlow == "conventional" {
+                    robust = false;
+                } else {
+                    return Err(rc_err(198, format!("mixed vce({vspec}) is not implemented")));
+                }
             } else if opt.eq_ignore_ascii_case("mle")
                 || opt.eq_ignore_ascii_case("ml")
                 || opt.eq_ignore_ascii_case("nolog")
                 || opt.eq_ignore_ascii_case("variance")
                 || opt.eq_ignore_ascii_case("stddeviations")
-                || parse_paren_option(&opt, &["cov", "covariance"]).is_some()
+                || parse_paren_option(&opt, &["cov", "covariance", "level"]).is_some()
             {
                 // accepted
             } else if opt.eq_ignore_ascii_case("noconstant") || opt.eq_ignore_ascii_case("nocons") {
@@ -1701,6 +1713,7 @@ impl Interpreter {
                 noconstant,
                 re_noconstant,
                 reml,
+                robust,
             )?
         };
         self.e_results = fitted.to_e_results();

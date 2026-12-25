@@ -107,9 +107,7 @@ impl Interpreter {
             let mut vals = vec![Cell::Missing; n_rows];
             for (r, cell) in vals.iter_mut().enumerate().take(mat.rows) {
                 let v = mat.data[r * mat.cols + c];
-                if !v.is_nan() {
-                    *cell = Cell::Number(v);
-                }
+                *cell = crate::matrix::mat_f64_to_cell(v);
             }
             ds.add_variable(var_name, storage_type, vals)?;
         }

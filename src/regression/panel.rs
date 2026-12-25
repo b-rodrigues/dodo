@@ -348,7 +348,7 @@ pub fn fit_xtreg_re(
         rss: rss_gls,
         r2: r2_o,
         r2_a: r2_o,
-        rmse: sigma_e,
+        rmse: (rss_gls / (n.saturating_sub(rank).max(1) as f64)).sqrt(),
         f_stat: None,
         ll: None,
         ll_0: None,
@@ -768,6 +768,7 @@ pub fn fit_mixed(
     noconstant: bool,
     re_noconstant: bool,
     reml: bool,
+    robust: bool,
 ) -> Result<FittedRegression, String> {
     let p = x_terms.len() + if noconstant { 0 } else { 1 };
     let q = z_terms.len() + if re_noconstant { 0 } else { 1 };
@@ -1058,12 +1059,89 @@ pub fn fit_mixed(
     let v_psi = invert_matrix(&neg_h_psi).unwrap_or_else(|_| vec![vec![0.0; d_psi]; d_psi]);
 
     let d_full = p + d_psi;
+    // If vce(robust) / cluster-robust requested, compute Liang-Zeger panel sandwich VCE on beta:
+    //   V_rob(beta) = V_beta * (sum_g s_g s_g') * V_beta
+    // where s_g = X_g' V_g^{-1} (y_g - X_g beta_hat) via Woodbury using group sufficient stats.
+    let v_beta_final = if robust {
+        let s2_e = (2.0 * psi_hat[q]).exp();
+        let inv_s2_e = 1.0 / s2_e;
+        let d_inv_diag: Vec<f64> = (0..q).map(|j| (-2.0 * psi_hat[j]).exp()).collect();
+        let mut meat = vec![vec![0.0; p]; p];
+        for g in 0..n_groups {
+            let mut m_g = vec![vec![0.0; q]; q];
+            for a in 0..q {
+                for b in 0..q {
+                    m_g[a][b] = inv_s2_e * g_ztz[g][a][b];
+                }
+                m_g[a][a] += d_inv_diag[a];
+            }
+            if let Ok(m_inv) = invert_matrix(&m_g) {
+                // X_g' e_g = X_g' y_g - (X_g' X_g) beta_hat
+                let mut xte = vec![0.0; p];
+                for a in 0..p {
+                    let mut xb = 0.0;
+                    for b in 0..p {
+                        xb += g_xtx[g][a][b] * beta_hat[b];
+                    }
+                    xte[a] = g_xty[g][a] - xb;
+                }
+                // Z_g' e_g = Z_g' y_g - (X_g' Z_g)' beta_hat
+                let mut zte = vec![0.0; q];
+                for c in 0..q {
+                    let mut zb = 0.0;
+                    for a in 0..p {
+                        zb += g_xtz[g][a][c] * beta_hat[a];
+                    }
+                    zte[c] = g_zty[g][c] - zb;
+                }
+                let mut minv_zte = vec![0.0; q];
+                for c in 0..q {
+                    for d in 0..q {
+                        minv_zte[c] += m_inv[c][d] * zte[d];
+                    }
+                }
+                let mut score = vec![0.0; p];
+                for a in 0..p {
+                    let mut corr = 0.0;
+                    for c in 0..q {
+                        corr += g_xtz[g][a][c] * minv_zte[c];
+                    }
+                    score[a] = inv_s2_e * xte[a] - inv_s2_e * inv_s2_e * corr;
+                }
+                for a in 0..p {
+                    for b in 0..p {
+                        meat[a][b] += score[a] * score[b];
+                    }
+                }
+            }
+        }
+        // V_rob = V_beta * meat * V_beta
+        let mut tmp = vec![vec![0.0; p]; p];
+        for a in 0..p {
+            for b in 0..p {
+                for c in 0..p {
+                    tmp[a][b] += v_beta[a][c] * meat[c][b];
+                }
+            }
+        }
+        let mut v_rob = vec![vec![0.0; p]; p];
+        for a in 0..p {
+            for b in 0..p {
+                for c in 0..p {
+                    v_rob[a][b] += tmp[a][c] * v_beta[c][b];
+                }
+            }
+        }
+        v_rob
+    } else {
+        v_beta
+    };
     let mut coefs = beta_hat;
     coefs.extend_from_slice(&psi_hat);
     let mut vcov = vec![vec![0.0; d_full]; d_full];
     for a in 0..p {
         for b in 0..p {
-            vcov[a][b] = v_beta[a][b];
+            vcov[a][b] = v_beta_final[a][b];
         }
     }
     for a in 0..d_psi {
@@ -1138,8 +1216,8 @@ pub fn fit_mixed(
         chi2: chi2_opt,
         r2_p: None,
         rank: p + d_psi,
-        vce: VceMode::Oim,
-        n_clust: None,
+        vce: if robust { VceMode::Robust } else { VceMode::Oim },
+        n_clust: if robust { Some(n_groups) } else { None },
         offset_col: None,
         offset_is_log: false,
         categories: Vec::new(),

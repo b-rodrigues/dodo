@@ -4,7 +4,53 @@ impl Interpreter {
 
     pub(super) fn eval_extended_macro_fn(&mut self, expr: &str) -> Result<String, String> {
         let trimmed = expr.trim();
-        let (func, rest) = split_word(trimmed);
+        let (mut func, mut rest) = split_word(trimmed);
+        // Support parenthesized matrix extended macro calls like `: rownames(e(sumstats))`
+        let owned_rest: String;
+        if let Some(lp) = func.find('(') {
+            let prefix = &func[..lp];
+            let p_low = prefix.to_ascii_lowercase();
+            if matches!(
+                p_low.as_str(),
+                "rownames"
+                    | "rowname"
+                    | "rownam"
+                    | "rowna"
+                    | "rown"
+                    | "colnames"
+                    | "colname"
+                    | "colnam"
+                    | "colna"
+                    | "coln"
+                    | "roweq"
+                    | "rowe"
+                    | "coleq"
+                    | "cole"
+                    | "rowfullnames"
+                    | "rowfullname"
+                    | "rowfulln"
+                    | "rowf"
+                    | "colfullnames"
+                    | "colfullname"
+                    | "colfulln"
+                    | "colf"
+                    | "rowsof"
+                    | "colsof"
+            ) {
+                let after_lp = &trimmed[lp + 1..];
+                if let Some(rp) = after_lp.rfind(')') {
+                    let inside = after_lp[..rp].trim();
+                    let trailing = after_lp[rp + 1..].trim();
+                    owned_rest = if trailing.is_empty() {
+                        inside.to_string()
+                    } else {
+                        format!("{inside} {trailing}")
+                    };
+                    func = prefix;
+                    rest = &owned_rest;
+                }
+            }
+        }
         match func.to_ascii_lowercase().as_str() {
             "di" | "dis" | "disp" | "display" => self.format_display(rest.trim()),
             "copy" => {
@@ -183,9 +229,10 @@ impl Interpreter {
             "list" => self.eval_macro_list_fn(rest.trim()),
             "length" => {
                 let (scope, after) = split_word(rest.trim());
-                let text = if scope.eq_ignore_ascii_case("local") {
+                let scope_low = scope.to_ascii_lowercase();
+                let text = if matches!(scope_low.as_str(), "local" | "loca" | "loc") {
                     self.locals.get(after.trim()).cloned().unwrap_or_default()
-                } else if scope.eq_ignore_ascii_case("global") {
+                } else if matches!(scope_low.as_str(), "global" | "globa" | "glob" | "glo" | "gl") {
                     self.globals.get(after.trim()).cloned().unwrap_or_default()
                 } else {
                     strip_quotes(rest.trim()).to_string()
@@ -1484,8 +1531,8 @@ impl Interpreter {
                         print!("{:>12}", mat.row_names[r]);
                         for c in 0..mat.cols {
                             let v = mat.get(r, c);
-                            if v.is_nan() {
-                                print!("{:>12}", ".");
+                            if crate::matrix::is_mat_missing(v) {
+                                print!("{:>12}", crate::mata::miss_str(v));
                             } else {
                                 print!("{v:>12.4}");
                             }
@@ -1828,7 +1875,7 @@ impl Interpreter {
                             .ok_or_else(|| "J() cols must be numeric".to_string())?
                             as usize;
                         let v_cell = evaluate(parts[2].trim(), &env)?;
-                        let v = v_cell.as_number().unwrap_or(f64::NAN);
+                        let v = crate::matrix::cell_to_mat_f64(&v_cell);
                         return Ok(StataMatrix::filled(r, c, v));
                     }
                     "i" => {
@@ -1898,7 +1945,7 @@ impl Interpreter {
         // 11. Fallback: scalar expression -> 1x1 matrix
         let env = self.scalar_env();
         let cell = evaluate(trimmed, &env)?;
-        let v = cell.as_number().unwrap_or(f64::NAN);
+        let v = crate::matrix::cell_to_mat_f64(&cell);
         Ok(StataMatrix::filled(1, 1, v))
     }
 
@@ -2229,7 +2276,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "local" | "loc" => {
+            "local" | "loc" | "loca" => {
                 let (raw_name, val_part) = split_word(after.trim());
                 let (name, colon_attached, eq_attached) = if let Some(s) = raw_name.strip_suffix(':') {
                     (s, true, false)
@@ -2364,7 +2411,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "local" | "loc" => {
+            "local" | "loc" | "loca" => {
                 let (raw_name, val_part) = split_word(after.trim());
                 let (name, colon_attached, eq_attached) = if let Some(s) = raw_name.strip_suffix(':') {
                     (s, true, false)
@@ -2535,7 +2582,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "local" | "loc" => {
+            "local" | "loc" | "loca" => {
                 let (raw_name, val_part) = split_word(after.trim());
                 let (name, colon_attached, eq_attached) = if let Some(s) = raw_name.strip_suffix(':') {
                     (s, true, false)
@@ -2622,7 +2669,20 @@ impl Interpreter {
         let mut main_allow_fv_ts = false;
         let mut main_require_str = false;
         let mut main_require_num = false;
+        // Merge standalone parenthesized modifiers onto the preceding token so
+        // `syntax varlist (fv ts)` parses identically to `syntax varlist(fv ts)`.
+        let mut merged_tokens: Vec<String> = Vec::new();
         for tok in split_syntax_tokens(spec_main) {
+            let trimmed = tok.trim();
+            if trimmed.starts_with('(') && trimmed.ends_with(')') {
+                if let Some(prev) = merged_tokens.last_mut() {
+                    prev.push_str(trimmed);
+                    continue;
+                }
+            }
+            merged_tokens.push(tok);
+        }
+        for tok in merged_tokens {
             let trimmed = tok.trim();
             let (opt, inner) = if trimmed.starts_with('[') && trimmed.ends_with(']') {
                 (true, trimmed[1..trimmed.len() - 1].trim())
@@ -3755,7 +3815,7 @@ impl Interpreter {
                     Err(crate::errors::rc_err(111, format!("frame {name} not found")))
                 }
             }
-            "file" => {
+            "file" | "fil" | "fi" | "f" => {
                 let raw = strip_quotes(after_first);
                 if raw.is_empty() {
                     return Err("confirm file requires a filename".to_string());
@@ -3782,7 +3842,7 @@ impl Interpreter {
             }
             "new" => {
                 let (second, after_second) = split_word(after_first);
-                if second.eq_ignore_ascii_case("file") {
+                if matches!(second.to_ascii_lowercase().as_str(), "file" | "fil" | "fi" | "f") {
                     let raw = strip_quotes(after_second.trim());
                     let path = self.resolve_path(raw)?;
                     if path.exists() {
@@ -5415,8 +5475,8 @@ impl Interpreter {
                 let mut line = format!("{:>14} |", lbl);
                 for c in 0..mat.cols {
                     let v = mat.data[r * mat.cols + c];
-                    if v.is_nan() {
-                        line.push_str(&format!(" {:>11}", "."));
+                    if crate::matrix::is_mat_missing(v) {
+                        line.push_str(&format!(" {:>11}", crate::mata::miss_str(v)));
                     } else {
                         line.push_str(&format!(" {:>11.6}", v));
                     }

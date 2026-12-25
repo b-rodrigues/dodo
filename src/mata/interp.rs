@@ -97,6 +97,7 @@ pub trait Host {
         m: &SMat,
     ) -> Result<(), String>;
     fn add_var(&mut self, ty: &str, name: &str) -> Result<usize, String>;
+    fn drop_vars(&mut self, _names: &[String]) -> Result<(), String> { Ok(()) }
     fn nobs(&self) -> usize;
     fn nvars(&self) -> usize;
     fn var_name(&self, idx: usize) -> Option<String>;
@@ -739,7 +740,11 @@ impl Mata {
             }
             Expr::Deref(ptr_e) => {
                 let p = self.eval(ptr_e, f, h)?;
-                match p {
+                let unwrapped = match p {
+                    Value::PMat(mut pm) if pm.d.len() == 1 => pm.d.remove(0),
+                    other => other,
+                };
+                match unwrapped {
                     Value::Ptr(Some(slot)) => {
                         *slot.borrow_mut() = v;
                         Ok(())
@@ -755,6 +760,13 @@ impl Mata {
                         r.borrow_mut().fields.insert(name.clone(), v);
                         Ok(())
                     }
+                    Value::PMat(pm) if !pm.d.is_empty() => match &pm.d[0] {
+                        Value::Obj(r) => {
+                            r.borrow_mut().fields.insert(name.clone(), v);
+                            Ok(())
+                        }
+                        _ => Err(rc_err(3250, format!("{name}: member of a non-class value"))),
+                    },
                     _ => Err(rc_err(3250, format!("{name}: member of a non-class value"))),
                 }
             }
@@ -1088,12 +1100,19 @@ impl Mata {
                     Ok(Value::Ptr(Some(Rc::new(RefCell::new(v)))))
                 }
             },
-            Expr::Deref(inner) => match self.eval(inner, f, h)? {
-                Value::Ptr(Some(slot)) => Ok(slot.borrow().clone()),
-                Value::Ptr(None) => Err(rc_err(3300, "dereference of NULL pointer")),
-                Value::Func(n) => Ok(Value::Func(n)),
-                other => Err(rc_err(3250, format!("pointer required, found {}", other.type_name()))),
-            },
+            Expr::Deref(inner) => {
+                let p = self.eval(inner, f, h)?;
+                let unwrapped = match p {
+                    Value::PMat(mut pm) if pm.d.len() == 1 => pm.d.remove(0),
+                    other => other,
+                };
+                match unwrapped {
+                    Value::Ptr(Some(slot)) => Ok(slot.borrow().clone()),
+                    Value::Ptr(None) => Err(rc_err(3300, "dereference of NULL pointer")),
+                    Value::Func(n) => Ok(Value::Func(n)),
+                    other => Err(rc_err(3250, format!("pointer required, found {}", other.type_name()))),
+                }
+            }
             Expr::IndCall(callee, args) => {
                 let target = self.eval(callee, f, h)?;
                 let fname = match target {
@@ -1115,6 +1134,21 @@ impl Mata {
                         .get(name)
                         .cloned()
                         .ok_or_else(|| rc_err(3499, format!("{name}: member not found"))),
+                    Value::PMat(pm) => {
+                        if pm.d.is_empty() {
+                            return Err(rc_err(3250, format!("{name}: member of an empty matrix")));
+                        }
+                        // In Stata Mata `[M-2] struct`, `S.field` on a struct matrix accesses `S[1,1].field`.
+                        match &pm.d[0] {
+                            Value::Obj(r) => r
+                                .borrow()
+                                .fields
+                                .get(name)
+                                .cloned()
+                                .ok_or_else(|| rc_err(3499, format!("{name}: member not found"))),
+                            _ => Err(rc_err(3250, format!("{name}: member of a non-class value"))),
+                        }
+                    }
                     _ => Err(rc_err(3250, format!("{name}: member of a non-class value"))),
                 }
             }
@@ -1308,8 +1342,10 @@ impl Mata {
 
     fn lvalue_of(e: &Expr) -> Option<&Expr> {
         match e {
-            Expr::Var(_) | Expr::Member(..) => Some(e),
-            Expr::Assign(t, _) if matches!(**t, Expr::Var(_) | Expr::Member(..)) => Some(t),
+            Expr::Var(_) | Expr::Member(..) | Expr::Deref(_) => Some(e),
+            Expr::Assign(t, _) if matches!(**t, Expr::Var(_) | Expr::Member(..) | Expr::Deref(_)) => {
+                Some(t)
+            }
             _ => None,
         }
     }
@@ -1587,7 +1623,7 @@ impl Mata {
                 }
                 return Ok(Value::Void);
             }
-            "symeigensystem" | "eigensystem" => {
+            "symeigensystem" | "_symeigensystem" | "eigensystem" | "_eigensystem" => {
                 if args.len() < 3 {
                     return Err(rc_err(3001, format!("{name}() requires 3 arguments")));
                 }
@@ -1595,7 +1631,7 @@ impl Mata {
                     Sub::E(e) => self.eval(e, f, h)?,
                     Sub::All => return Err(rc_err(3001, format!("{name}(): invalid matrix"))),
                 };
-                let (vecs, vals) = if name == "symeigensystem" {
+                let (vecs, vals) = if name == "symeigensystem" || name == "_symeigensystem" {
                     super::builtins::symeigen_decomp(a_v.mat()?)?
                 } else {
                     super::builtins::eigen_decomp(a_v.mat()?)?
@@ -1747,25 +1783,90 @@ impl Mata {
         h: &mut dyn Host,
     ) -> Result<Value, String> {
         let mut vals = Vec::with_capacity(args.len());
+        let mut arg_slots: Vec<Option<Rc<RefCell<Value>>>> = Vec::with_capacity(args.len());
         for a in args {
             match a {
-                Sub::All => vals.push(Value::scalar(super::value::MISSING)),
+                Sub::All => {
+                    vals.push(Value::scalar(super::value::MISSING));
+                    arg_slots.push(None);
+                }
                 Sub::E(Expr::Var(vname)) => {
-                    let exists = f.locals.contains_key(vname)
-                        || f.this
-                            .as_ref()
-                            .is_some_and(|o| o.borrow().fields.contains_key(vname))
-                        || self.globals.contains_key(vname)
-                        || (vname == "this" && f.this.is_some());
-                    if exists {
+                    let existing_slot = if !f.is_top_level {
+                        f.locals.get(vname).cloned()
+                    } else {
+                        self.globals.get(vname).cloned()
+                    };
+                    if let Some(slot) = existing_slot {
+                        vals.push(slot.borrow().clone());
+                        arg_slots.push(Some(slot));
+                    } else if f
+                        .this
+                        .as_ref()
+                        .is_some_and(|o| o.borrow().fields.contains_key(vname))
+                        || (vname == "this" && f.this.is_some())
+                    {
                         vals.push(self.eval(&Expr::Var(vname.clone()), f, h)?);
+                        arg_slots.push(None);
+                    } else if let Some(slot) = self.globals.get(vname).cloned() {
+                        vals.push(slot.borrow().clone());
+                        arg_slots.push(Some(slot));
                     } else {
                         // Mata passes undeclared bare identifiers to user functions as
-                        // uninitialized 0x0 out-parameters (copied out on return).
+                        // uninitialized 0x0 out-parameters aliased to the caller's frame.
+                        let slot = Rc::new(RefCell::new(Value::Real(super::value::Mat::empty())));
+                        if f.is_top_level {
+                            self.globals.insert(vname.clone(), Rc::clone(&slot));
+                        } else {
+                            f.locals.insert(vname.clone(), Rc::clone(&slot));
+                        }
                         vals.push(Value::Real(super::value::Mat::empty()));
+                        arg_slots.push(Some(slot));
                     }
                 }
-                Sub::E(e) => vals.push(self.eval(e, f, h)?),
+                Sub::E(Expr::Deref(ptr_e)) => {
+                    let p = self.eval(ptr_e, f, h)?;
+                    let unwrapped = match p {
+                        Value::PMat(mut pm) if pm.d.len() == 1 => pm.d.remove(0),
+                        other => other,
+                    };
+                    match unwrapped {
+                        Value::Ptr(Some(slot)) => {
+                            vals.push(slot.borrow().clone());
+                            arg_slots.push(Some(slot));
+                        }
+                        Value::Ptr(None) => {
+                            return Err(rc_err(3300, "dereference of NULL pointer"));
+                        }
+                        Value::Func(n) => {
+                            vals.push(Value::Func(n));
+                            arg_slots.push(None);
+                        }
+                        other => {
+                            return Err(rc_err(
+                                3250,
+                                format!("pointer required, found {}", other.type_name()),
+                            ));
+                        }
+                    }
+                }
+                Sub::E(e) => {
+                    let v = self.eval(e, f, h)?;
+                    let slot = if let Expr::Assign(t, _) = e {
+                        if let Expr::Var(vname) = &**t {
+                            if f.is_top_level {
+                                self.globals.get(vname).cloned()
+                            } else {
+                                f.locals.get(vname).cloned()
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    vals.push(v);
+                    arg_slots.push(slot);
+                }
             }
         }
         // Track caller view bindings for bare-variable arguments so in-place
@@ -1784,8 +1885,9 @@ impl Mata {
             })
             .collect();
         let (ret, finals, final_views) =
-            self.call_user_full_with_views(def, vals, &arg_views, this, h)?;
-        // copy-out: Mata passes arguments by reference
+            self.call_user_full_with_views(def, vals, &arg_slots, &arg_views, this, h)?;
+        // copy-out: aliased slots were already mutated in place; still sync view
+        // bindings and copy-out non-slotted lvalues (e.g. object fields).
         for (i, a) in args.iter().enumerate() {
             if let (Sub::E(e), Some(fin)) = (a, finals.get(i)) {
                 if let Some(lv) = Self::lvalue_of(e) {
@@ -1793,14 +1895,26 @@ impl Mata {
                         let lv = lv.clone();
                         if let Expr::Var(ref vname) = lv {
                             if let Some(Some(vb)) = final_views.get(i) {
-                                self.write_var(vname, v.clone(), f);
+                                if arg_slots.get(i).and_then(|s| s.as_ref()).is_none() {
+                                    self.write_var(vname, v.clone(), f);
+                                }
                                 if f.locals.contains_key(vname) && !f.is_top_level {
                                     f.views.insert(vname.clone(), vb.clone());
                                 } else {
                                     self.global_views.insert(vname.clone(), vb.clone());
                                 }
                                 continue;
+                            } else if arg_slots.get(i).and_then(|s| s.as_ref()).is_some() {
+                                // If callee replaced a view variable with a non-view, clear view binding.
+                                if arg_views.get(i).and_then(|v| v.as_ref()).is_some() {
+                                    f.views.remove(vname);
+                                    self.global_views.remove(vname);
+                                }
+                                continue;
                             }
+                        }
+                        if arg_slots.get(i).and_then(|s| s.as_ref()).is_some() {
+                            continue;
                         }
                         self.assign_to(&lv, v.clone(), f, h)?;
                     }
@@ -1828,7 +1942,7 @@ impl Mata {
         this: Option<super::value::ObjRef>,
         h: &mut dyn Host,
     ) -> Result<(Value, Vec<Option<Value>>), String> {
-        let (ret, finals, _) = self.call_user_full_with_views(def, vals, &[], this, h)?;
+        let (ret, finals, _) = self.call_user_full_with_views(def, vals, &[], &[], this, h)?;
         Ok((ret, finals))
     }
 
@@ -1837,6 +1951,7 @@ impl Mata {
         &mut self,
         def: &Rc<FuncDef>,
         vals: Vec<Value>,
+        arg_slots: &[Option<Rc<RefCell<Value>>>],
         arg_views: &[Option<ViewBinding>],
         this: Option<super::value::ObjRef>,
         h: &mut dyn Host,
@@ -1866,9 +1981,12 @@ impl Mata {
         let n_in = vals.len();
         for (i, p) in def.params.iter().enumerate() {
             if i < n_in {
-                frame
-                    .locals
-                    .insert(p.name.clone(), Rc::new(RefCell::new(vals[i].clone())));
+                let slot = arg_slots
+                    .get(i)
+                    .and_then(|s| s.as_ref())
+                    .map(Rc::clone)
+                    .unwrap_or_else(|| Rc::new(RefCell::new(vals[i].clone())));
+                frame.locals.insert(p.name.clone(), slot);
                 if let Some(Some(vb)) = arg_views.get(i) {
                     frame.views.insert(p.name.clone(), vb.clone());
                 }

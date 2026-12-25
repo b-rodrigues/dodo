@@ -12,4 +12,4 @@ mod stata_if;
 mod value;
 
 pub use interp::{Host, Mata};
-pub use value::{ext_missing, is_miss, Mat, SMat, Value, MISSING};
+pub use value::{ext_missing, is_miss, miss_str, Mat, SMat, Value, MISSING};

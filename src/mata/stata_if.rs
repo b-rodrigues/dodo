@@ -260,6 +260,14 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             }
             Ok(Value::Real(Mat::row(idxs)))
         }
+        "st_dropvar" | "_st_dropvar" => {
+            if v.len() != 1 {
+                return Err(rc_err(3001, format!("{name}(): 1 argument expected")));
+            }
+            let vars = vars_arg(h, &v[0])?;
+            h.drop_vars(&vars)?;
+            Ok(Value::Void)
+        }
         "st_matrix" | "st_replacematrix" => {
             if v.len() == 1 {
                 let n = v[0].text()?;
@@ -277,7 +285,7 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
                 let mut sm = StataMatrix::new(
                     src.r,
                     src.c,
-                    src.d.iter().map(|&x| if is_miss(x) { f64::NAN } else { x }).collect(),
+                    src.d.iter().map(|&x| if x.is_nan() { MISSING } else { x }).collect(),
                 );
                 if let Some(old) = h.matrix(&n) {
                     if old.rows == sm.rows && old.cols == sm.cols {
@@ -316,9 +324,10 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
                 }
                 let (mut names, mut eqs) = (Vec::new(), Vec::new());
                 for i in 0..k {
-                    let eq = s.d[i * 2].clone();
+                    let eq: String = s.d[i * 2].split_whitespace().collect();
                     eqs.push(if eq.is_empty() { "_".to_string() } else { eq });
-                    names.push(s.d[i * 2 + 1].clone());
+                    let nm: String = s.d[i * 2 + 1].split_whitespace().collect();
+                    names.push(nm);
                 }
                 if col {
                     m.col_names = names;
@@ -340,7 +349,7 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
                 }
             } else {
                 let x = v[1].num()?;
-                h.set_scalar(&n, if is_miss(x) { f64::NAN } else { x });
+                h.set_scalar(&n, if x.is_nan() { MISSING } else { x });
                 Ok(Value::Void)
             }
         }

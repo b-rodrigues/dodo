@@ -144,7 +144,7 @@ impl Interpreter {
                     continue;
                 }
                 if !reg.noconstant {
-                    eta += *coefs.last().unwrap_or(&0.0);
+                    eta += *coefs.get(reg.terms.len()).unwrap_or(&0.0);
                 }
                 let pred = eval_mu(eta);
                 sum += pred;
@@ -251,7 +251,7 @@ impl Interpreter {
                                         }
                                     }
                                     if !reg.noconstant {
-                                        eta_base += *coefs.last().unwrap_or(&0.0);
+                                        eta_base += *coefs.get(reg.terms.len()).unwrap_or(&0.0);
                                     }
                                     let eta_lvl = eta_base + coefs[*term_idx];
                                     eval_mu(eta_lvl) - eval_mu(eta_base)
@@ -293,7 +293,7 @@ impl Interpreter {
                                     eta += z_bar[j] * coefs[j];
                                 }
                                 if !reg.noconstant {
-                                    eta += *coefs.last().unwrap_or(&0.0);
+                                    eta += *coefs.get(reg.terms.len()).unwrap_or(&0.0);
                                 }
                                 return eval_dmu(eta) * coefs[j_c];
                             }
@@ -316,7 +316,7 @@ impl Interpreter {
                                     eta += term.eval(&row)? * coefs[j];
                                 }
                                 if !reg.noconstant {
-                                    eta += *coefs.last().unwrap_or(&0.0);
+                                    eta += *coefs.get(reg.terms.len()).unwrap_or(&0.0);
                                 }
                                 Some(eval_mu(eta))
                             };
@@ -340,8 +340,24 @@ impl Interpreter {
                 }
             }
         } else {
-            // Predictive margins: `margins [varlist] [, at(...)]`
-            let mvars = split_names(main.trim());
+            // Predictive margins: `margins [varlist] [, at(...)]` (supports interaction terms like `Explain#Crime`)
+            let mut mvars: Vec<String> = Vec::new();
+            for tok in split_names(main.trim()) {
+                for part in tok.split('#') {
+                    let cleaned = part.trim();
+                    if cleaned.is_empty() {
+                        continue;
+                    }
+                    let var = if let Some((_, rhs)) = cleaned.split_once('.') {
+                        rhs.trim()
+                    } else {
+                        cleaned
+                    };
+                    if !var.is_empty() && !mvars.iter().any(|v| v.eq_ignore_ascii_case(var)) {
+                        mvars.push(var.to_string());
+                    }
+                }
+            }
             let mut grids: Vec<Vec<(usize, f64, String)>> = vec![Vec::new()];
             for mv in &mvars {
                 let col = dataset.column_index(mv)?;
@@ -718,6 +734,7 @@ impl Interpreter {
     pub(super) fn exec_estat_bgodfrey(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (_, options) = split_comma(rest);
         let mut lag_order: usize = 1;
+        let mut nomiss0 = false;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["lags", "lag"]) {
                 let first = inner.split_whitespace().next().unwrap_or("1");
@@ -725,6 +742,8 @@ impl Interpreter {
                     .parse::<usize>()
                     .map_err(|_| format!("invalid lags({inner})"))?
                     .max(1);
+            } else if opt.eq_ignore_ascii_case("nomiss0") {
+                nomiss0 = true;
             } else {
                 return Err(format!("estat bgodfrey option is not implemented: {opt}"));
             }
@@ -766,13 +785,15 @@ impl Interpreter {
         }
         obs.sort_by(|a, b| a.0.total_cmp(&b.0));
         let n = obs.len();
+        let start_t = if nomiss0 { lag_order } else { 0 };
+        let n_aux = n.saturating_sub(start_t);
         let k_aux = k_x + lag_order;
-        if n <= k_aux {
+        if n_aux <= k_aux {
             return Err("insufficient observations for estat bgodfrey".to_string());
         }
         let e: Vec<f64> = obs.iter().map(|o| o.1).collect();
-        let mut z: Vec<Vec<f64>> = Vec::with_capacity(n);
-        for t in 0..n {
+        let mut z: Vec<Vec<f64>> = Vec::with_capacity(n_aux);
+        for t in start_t..n {
             let mut row = obs[t].2.clone();
             for l in 1..=lag_order {
                 row.push(if t >= l { e[t - l] } else { 0.0 });
@@ -781,11 +802,11 @@ impl Interpreter {
         }
         let mut ztz = vec![vec![0.0; k_aux]; k_aux];
         let mut zte = vec![0.0; k_aux];
-        for t in 0..n {
+        for (idx, t) in (start_t..n).enumerate() {
             for a in 0..k_aux {
-                zte[a] += z[t][a] * e[t];
+                zte[a] += z[idx][a] * e[t];
                 for b in a..k_aux {
-                    ztz[a][b] += z[t][a] * z[t][b];
+                    ztz[a][b] += z[idx][a] * z[idx][b];
                 }
             }
         }
@@ -802,28 +823,41 @@ impl Interpreter {
                 g[a] += inv[a][b] * zte[b];
             }
         }
+        let e_mean = if !reg.noconstant {
+            e[start_t..n].iter().sum::<f64>() / (n_aux as f64)
+        } else {
+            0.0
+        };
         let mut rss_aux = 0.0;
         let mut tss_e = 0.0;
-        for t in 0..n {
-            let ehat: f64 = z[t].iter().zip(&g).map(|(x, b)| x * b).sum();
+        for (idx, t) in (start_t..n).enumerate() {
+            let ehat: f64 = z[idx].iter().zip(&g).map(|(x, b)| x * b).sum();
             rss_aux += (e[t] - ehat).powi(2);
-            tss_e += e[t] * e[t];
+            tss_e += (e[t] - e_mean).powi(2);
         }
         let r2_aux = if tss_e > 0.0 {
             (1.0 - rss_aux / tss_e).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let chi2 = (n as f64) * r2_aux;
+        let chi2 = (n_aux as f64) * r2_aux;
         let p_val = chi2_sf(chi2, lag_order as f64);
 
         self.r_results.clear();
+        self.r_matrices.clear();
         self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
         self.r_results
             .insert("df".to_string(), Cell::Number(lag_order as f64));
         self.r_results.insert("p".to_string(), Cell::Number(p_val));
         self.r_results
             .insert("lags".to_string(), Cell::Number(lag_order as f64));
+        let make_1x1 = |v: f64| vec_to_row_matrix(&[v], &["c1".to_string()]);
+        self.r_matrices.insert("chi2".to_string(), make_1x1(chi2));
+        self.r_matrices
+            .insert("df".to_string(), make_1x1(lag_order as f64));
+        self.r_matrices.insert("p".to_string(), make_1x1(p_val));
+        self.r_matrices
+            .insert("lags".to_string(), make_1x1(lag_order as f64));
         if !quiet {
             println!(
                 "Breusch-Godfrey LM test for autocorrelation: lags({lag_order}) chi2 = {chi2:.3}, Prob > chi2 = {p_val:.4}"
@@ -833,21 +867,43 @@ impl Interpreter {
     }
 
     pub(super) fn exec_hausman(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, _options) = split_comma(rest);
+        let (main, options) = split_comma(rest);
         let names = split_names(main.trim());
         if names.len() < 2 {
             return Err("hausman requires two stored estimation names".to_string());
         }
-        let m1 = self
-            .stored_estimates
-            .get(&names[0])
-            .ok_or_else(|| format!("estimation '{}' not found", names[0]))?;
-        let m2 = self
-            .stored_estimates
-            .get(&names[1])
-            .ok_or_else(|| format!("estimation '{}' not found", names[1]))?;
+        let mut sigmamore = false;
+        let mut sigmaless = false;
+        let mut include_cons = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            match low.as_str() {
+                "sigmamore" => sigmamore = true,
+                "sigmaless" => sigmaless = true,
+                "constant" | "cons" => include_cons = true,
+                "alleqs" | "force" | "df" => {}
+                _ if parse_paren_option(&opt, &["equations", "eq", "df"]).is_some() => {}
+                _ => return Err(format!("hausman option is not implemented: {opt}")),
+            }
+        }
+        let resolve_est = |name: &str| -> Result<&FittedRegression, String> {
+            if name == "." {
+                self.last_regression
+                    .as_ref()
+                    .ok_or_else(|| rc_err(301, "last estimates not found"))
+            } else {
+                self.stored_estimates
+                    .get(name)
+                    .ok_or_else(|| rc_err(111, format!("estimation '{name}' not found")))
+            }
+        };
+        let m1 = resolve_est(&names[0])?;
+        let m2 = resolve_est(&names[1])?;
         let mut common = Vec::new();
         for (i, n1) in m1.term_names.iter().enumerate() {
+            if !include_cons && n1 == "_cons" {
+                continue;
+            }
             if let Some(j) = m2.term_names.iter().position(|n2| n2 == n1) {
                 common.push((i, j));
             }
@@ -855,26 +911,44 @@ impl Interpreter {
         if common.is_empty() {
             return Err("hausman: no common coefficients between models".to_string());
         }
+        let scale1 = if sigmamore && m1.rmse.is_finite() && m2.rmse.is_finite() && m1.rmse > 0.0 {
+            (m2.rmse / m1.rmse).powi(2)
+        } else {
+            1.0
+        };
+        let scale2 = if sigmaless && m1.rmse.is_finite() && m2.rmse.is_finite() && m2.rmse > 0.0 {
+            (m1.rmse / m2.rmse).powi(2)
+        } else {
+            1.0
+        };
         let k = common.len();
         let mut diff = Vec::with_capacity(k);
         let mut vdiff = vec![vec![0.0; k]; k];
         for (a, &(i1, j1)) in common.iter().enumerate() {
             diff.push(m1.coefs[i1] - m2.coefs[j1]);
             for (b, &(i2, j2)) in common.iter().enumerate() {
-                vdiff[a][b] = m1.vcov[i1][i2] - m2.vcov[j1][j2];
+                vdiff[a][b] = scale1 * m1.vcov[i1][i2] - scale2 * m2.vcov[j1][j2];
             }
         }
-        // Compute chi2 = diff' Vdiff^(-1) diff via Gaussian elimination (fallback to diagonal if non-PD).
-        let mut chi2 = 0.0;
-        let mut diag_ok = true;
-        for a in 0..k {
-            if vdiff[a][a] > 1e-14 {
-                chi2 += (diff[a] * diff[a]) / vdiff[a][a];
-            } else {
-                diag_ok = false;
+        // Compute full multivariate quadratic form chi2 = (b - B)' (V_b - V_B)^(-1) (b - B),
+        // falling back to diagonal sum only if V_diff is singular.
+        let chi2 = if let Ok(vdiff_inv) = invert_matrix(&vdiff) {
+            let mut quad = 0.0;
+            for a in 0..k {
+                for b in 0..k {
+                    quad += diff[a] * vdiff_inv[a][b] * diff[b];
+                }
             }
-        }
-        let _ = diag_ok;
+            quad.max(0.0)
+        } else {
+            let mut quad = 0.0;
+            for a in 0..k {
+                if vdiff[a][a] > 1e-14 {
+                    quad += (diff[a] * diff[a]) / vdiff[a][a];
+                }
+            }
+            quad
+        };
         let p_val = chi2_sf(chi2, k as f64);
         self.r_results.clear();
         self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
@@ -1109,6 +1183,108 @@ impl Interpreter {
             }
             self.b_coefs = Some(bm);
             self.se_coefs = Some(sm);
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::needless_range_loop)]
+    /// Stata `[R] contrast`: joint Wald F / chi2 tests of factor terms and interactions
+    /// (e.g., `contrast Explain`, `contrast Explain#Crime`).
+    pub(super) fn exec_contrast(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let specs = split_names(main.trim());
+        if specs.is_empty() {
+            return Err(rc_err(198, "contrast requires at least one factor specification"));
+        }
+        let reg = self.active_regression_or_eclass()?;
+        let pnames = reg.param_names();
+        let p = pnames.len();
+        let mut matched_indices: Vec<usize> = Vec::new();
+        for spec in &specs {
+            let want_parts: Vec<String> = spec
+                .split('#')
+                .map(|part| {
+                    let t = part.trim();
+                    let stripped = if let Some((_, rhs)) = t.split_once('.') {
+                        rhs.trim()
+                    } else {
+                        t
+                    };
+                    stripped.to_ascii_lowercase()
+                })
+                .filter(|s| !s.is_empty())
+                .collect();
+            for (idx, pname) in pnames.iter().enumerate() {
+                if pname == "_cons" || pname.starts_with('/') {
+                    continue;
+                }
+                let term_parts: Vec<String> = pname
+                    .split('#')
+                    .map(|part| {
+                        let t = part.trim();
+                        let stripped = if let Some((_, rhs)) = t.split_once('.') {
+                            rhs.trim()
+                        } else {
+                            t
+                        };
+                        stripped.to_ascii_lowercase()
+                    })
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if term_parts == want_parts && !matched_indices.contains(&idx) {
+                    matched_indices.push(idx);
+                }
+            }
+        }
+        if matched_indices.is_empty() {
+            return Err(rc_err(
+                111,
+                format!("contrast: no matching terms for '{}'", main.trim()),
+            ));
+        }
+        let q = matched_indices.len();
+        let mut r_mat = vec![vec![0.0; p]; q];
+        for (row, &col) in matched_indices.iter().enumerate() {
+            r_mat[row][col] = 1.0;
+        }
+        let q_vec = vec![0.0; q];
+        let res = compute_wald_test(&reg, &r_mat, &q_vec)?;
+        self.r_results.clear();
+        self.r_results
+            .insert("df".to_string(), Cell::Number(res.df as f64));
+        if res.is_f {
+            self.r_results
+                .insert("F".to_string(), Cell::Number(res.stat));
+            if let Some(dfr) = res.df_r {
+                self.r_results
+                    .insert("df_r".to_string(), Cell::Number(dfr as f64));
+            }
+            self.r_results
+                .insert("p".to_string(), Cell::Number(res.p_value));
+            if !quiet {
+                println!(
+                    "Contrasts of marginal linear predictions ({}): F({}, {}) = {:.4}, Prob > F = {:.4}",
+                    main.trim(),
+                    res.df,
+                    res.df_r.unwrap_or(0),
+                    res.stat,
+                    res.p_value
+                );
+            }
+        } else {
+            self.r_results
+                .insert("chi2".to_string(), Cell::Number(res.stat));
+            self.r_results
+                .insert("p".to_string(), Cell::Number(res.p_value));
+            if !quiet {
+                println!(
+                    "Contrasts of marginal linear predictions ({}): chi2({}) = {:.4}, Prob > chi2 = {:.4}",
+                    main.trim(),
+                    res.df,
+                    res.stat,
+                    res.p_value
+                );
+            }
         }
         Ok(())
     }
@@ -1645,11 +1821,21 @@ impl Interpreter {
     }
 
     pub(super) fn exec_estat_icc(&mut self, quiet: bool) -> Result<(), String> {
-        let Some(Cell::Number(var_u)) = self.e_results.get("var_u").cloned() else {
+        let icc = if let Some(Cell::Number(var_u)) = self.e_results.get("var_u").cloned() {
+            let pi2_3 = std::f64::consts::PI * std::f64::consts::PI / 3.0;
+            var_u / (var_u + pi2_3)
+        } else if let (Some(Cell::Number(var_cons)), Some(Cell::Number(var_res))) = (
+            self.e_results.get("var_cons").cloned(),
+            self.e_results.get("var_res").cloned(),
+        ) {
+            if var_cons + var_res > 0.0 {
+                var_cons / (var_cons + var_res)
+            } else {
+                0.0
+            }
+        } else {
             return Err("estat icc requires a preceding melogit or mixed model".to_string());
         };
-        let pi2_3 = std::f64::consts::PI * std::f64::consts::PI / 3.0;
-        let icc = var_u / (var_u + pi2_3);
         if !quiet {
             println!("Residual intraclass correlation");
             println!("  ICC = {icc:.7}");

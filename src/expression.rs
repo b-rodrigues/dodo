@@ -24,6 +24,9 @@ pub struct EvalEnv<'a> {
     pub r_results: Option<&'a HashMap<String, Cell>>,
     pub e_results: Option<&'a HashMap<String, Cell>>,
     pub s_results: Option<&'a HashMap<String, Cell>>,
+    pub staged_return: Option<&'a HashMap<String, Cell>>,
+    pub staged_ereturn: Option<&'a HashMap<String, Cell>>,
+    pub staged_sreturn: Option<&'a HashMap<String, Cell>>,
     pub e_sample: Option<&'a [bool]>,
     pub scalars: Option<&'a HashMap<String, Cell>>,
     pub b_coefs: Option<&'a HashMap<String, f64>>,
@@ -67,6 +70,9 @@ impl<'a> EvalEnv<'a> {
             r_results: None,
             e_results: None,
             s_results: None,
+            staged_return: None,
+            staged_ereturn: None,
+            staged_sreturn: None,
             e_sample: None,
             scalars: None,
             b_coefs: None,
@@ -103,6 +109,9 @@ impl<'a> EvalEnv<'a> {
             r_results: None,
             e_results: None,
             s_results: None,
+            staged_return: None,
+            staged_ereturn: None,
+            staged_sreturn: None,
             e_sample: None,
             scalars: None,
             b_coefs: None,
@@ -147,6 +156,9 @@ impl<'a> EvalEnv<'a> {
             r_results: None,
             e_results: None,
             s_results: None,
+            staged_return: None,
+            staged_ereturn: None,
+            staged_sreturn: None,
             e_sample: None,
             scalars: None,
             b_coefs: None,
@@ -503,6 +515,69 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                 index += 1;
             }
             let raw: String = chars[start..index].iter().collect();
+            // Stata time-range pseudo-functions: tin(2018m8, 2018m10), twithin(01jan2020, 31dec2020), tin(, 2019)
+            if matches!(raw.as_str(), "tin" | "twithin") && chars.get(index) == Some(&'(') {
+                let mut depth = 1usize;
+                let mut close_pos = None;
+                let mut comma_pos = None;
+                let mut k = index + 1;
+                while k < chars.len() {
+                    match chars[k] {
+                        '(' => depth += 1,
+                        ')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                close_pos = Some(k);
+                                break;
+                            }
+                        }
+                        ',' if depth == 1 && comma_pos.is_none() => {
+                            comma_pos = Some(k);
+                        }
+                        _ => {}
+                    }
+                    k += 1;
+                }
+                if let (Some(cp), Some(ep)) = (comma_pos, close_pos) {
+                    let lhs: String = chars[index + 1..cp].iter().collect();
+                    let rhs: String = chars[cp + 1..ep].iter().collect();
+                    tokens.push(Token::Ident(raw));
+                    tokens.push(Token::LParen);
+                    for (arg_idx, part) in [lhs.trim(), rhs.trim()].iter().enumerate() {
+                        if arg_idx == 1 {
+                            tokens.push(Token::Comma);
+                        }
+                        if part.is_empty() {
+                            tokens.push(Token::Dot);
+                        } else if part.chars().next().is_some_and(|c| c.is_ascii_digit())
+                            && part.chars().any(|c| c.is_ascii_alphabetic())
+                        {
+                            let low = part.to_ascii_lowercase();
+                            let fn_name = if low.contains('m') && !low.contains("mar") && !low.contains("may") {
+                                "tm"
+                            } else if low.contains('q') {
+                                "tq"
+                            } else if low.contains('w') {
+                                "tw"
+                            } else if low.contains('h') {
+                                "th"
+                            } else {
+                                "td"
+                            };
+                            tokens.push(Token::Ident(fn_name.to_string()));
+                            tokens.push(Token::LParen);
+                            tokens.push(Token::String((*part).to_string()));
+                            tokens.push(Token::RParen);
+                        } else {
+                            let sub = tokenize(part)?;
+                            tokens.extend(sub);
+                        }
+                    }
+                    tokens.push(Token::RParen);
+                    index = ep + 1;
+                    continue;
+                }
+            }
             // Stata date pseudo-function literals: d(13jul2021), d(15 Apr 2025), td(...), tm(2020m1), tq(2020q1), etc.
             if matches!(raw.as_str(), "d" | "td" | "tm" | "tq" | "tw" | "th")
                 && chars.get(index) == Some(&'(')
@@ -563,9 +638,17 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                 tokens.push(Token::Bang);
                 index += 1;
             }
+            ('&', Some('&')) => {
+                tokens.push(Token::Amp);
+                index += 2;
+            }
             ('&', _) => {
                 tokens.push(Token::Amp);
                 index += 1;
+            }
+            ('|', Some('|')) => {
+                tokens.push(Token::Pipe);
+                index += 2;
             }
             ('|', _) => {
                 tokens.push(Token::Pipe);
@@ -773,14 +856,24 @@ impl Parser {
                         }
                         return Ok(Expr::Characteristic(characteristic));
                     }
-                    if name == "r" || name == "e" || name == "s" {
-                        let class = name.chars().next().unwrap();
+                    if matches!(
+                        name.as_str(),
+                        "r" | "e" | "s" | "return" | "ereturn" | "sreturn"
+                    ) {
+                        let class = match name.as_str() {
+                            "r" => 'r',
+                            "e" => 'e',
+                            "s" => 's',
+                            "return" => 'R',
+                            "ereturn" => 'E',
+                            _ => 'S',
+                        };
                         self.next();
                         let Some(Token::Ident(result_name)) = self.next() else {
-                            return Err(format!("expected {class}(name)"));
+                            return Err(format!("expected {name}(name)"));
                         };
                         if !matches!(self.next(), Some(Token::RParen)) {
-                            return Err(format!("expected ')' after {class}(name"));
+                            return Err(format!("expected ')' after {name}(name"));
                         }
                         if (class == 'e' || class == 'r')
                             && matches!(self.peek(), Some(Token::LBracket))
@@ -991,6 +1084,8 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "dp" => Ok(Cell::String("period".to_string())),
                 "dirsep" => Ok(Cell::String("/".to_string())),
                 "max_macrolen" => Ok(Cell::Number(165200.0)),
+                "maxstrvarlen" => Ok(Cell::Number(2045.0)),
+                "maxstrlvarlen" => Ok(Cell::Number(2_000_000_000.0)),
                 "epsdouble" => Ok(Cell::Number(f64::EPSILON)),
                 "epsfloat" => Ok(Cell::Number(f32::EPSILON as f64)),
                 "maxdouble" => Ok(Cell::Number(8.988465674311579e307)),
@@ -1048,6 +1143,24 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                         .unwrap_or(Cell::Missing))
                 }
             }
+            'R' => Ok(env
+                .staged_return
+                .and_then(|map| map.get(name))
+                .or_else(|| env.r_results.and_then(|map| map.get(name)))
+                .cloned()
+                .unwrap_or(Cell::Missing)),
+            'E' => Ok(env
+                .staged_ereturn
+                .and_then(|map| map.get(name))
+                .or_else(|| env.e_results.and_then(|map| map.get(name)))
+                .cloned()
+                .unwrap_or(Cell::Missing)),
+            'S' => Ok(env
+                .staged_sreturn
+                .and_then(|map| map.get(name))
+                .or_else(|| env.s_results.and_then(|map| map.get(name)))
+                .cloned()
+                .unwrap_or(Cell::Missing)),
             's' => Ok(env
                 .s_results
                 .and_then(|map| map.get(name))
@@ -1149,11 +1262,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 _ => return Ok(Cell::Missing),
             };
             let v = mat.get(r_idx, c_idx);
-            if v.is_nan() {
-                Ok(Cell::Missing)
-            } else {
-                Ok(Cell::Number(v))
-            }
+            Ok(crate::matrix::mat_f64_to_cell(v))
         }
         Expr::Subscript { name, index } => {
             let dataset = env
@@ -1489,7 +1598,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                     return Err("matmissing() expects 1 argument".to_string());
                 }
                 let mat = resolve_arg_matrix(&args[0])?;
-                let has_miss = mat.data.iter().any(|v| v.is_nan());
+                let has_miss = mat.data.iter().any(|&v| crate::matrix::is_mat_missing(v));
                 return Ok(Cell::Number(if has_miss { 1.0 } else { 0.0 }));
             }
             "rownumb" | "colnumb" => {
@@ -1535,7 +1644,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                     _ => return Ok(Cell::Missing),
                 };
                 let v = mat.get(r_idx, c_idx);
-                return Ok(if v.is_nan() { Cell::Missing } else { Cell::Number(v) });
+                return Ok(crate::matrix::mat_f64_to_cell(v));
             }
             _ => unreachable!(),
         }

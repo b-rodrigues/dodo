@@ -169,15 +169,15 @@ impl<'a> crate::mata::Host for MataHost<'a> {
     }
     fn scalar(&self, name: &str) -> Option<f64> {
         if let Some(inner) = name.strip_prefix("r(").and_then(|s| s.strip_suffix(')')) {
-            return self.interp.r_results.get(inner).and_then(Cell::as_number);
+            return self.interp.r_results.get(inner).and_then(cell_num);
         }
         if let Some(inner) = name.strip_prefix("e(").and_then(|s| s.strip_suffix(')')) {
-            return self.interp.e_results.get(inner).and_then(Cell::as_number);
+            return self.interp.e_results.get(inner).and_then(cell_num);
         }
-        self.interp.scalars.get(name).and_then(Cell::as_number)
+        self.interp.scalars.get(name).and_then(cell_num)
     }
     fn set_scalar(&mut self, name: &str, v: f64) {
-        let cell = if v.is_nan() { Cell::Missing } else { Cell::Number(v) };
+        let cell = num_cell(v);
         if let Some(inner) = name.strip_prefix("r(").and_then(|s| s.strip_suffix(')')) {
             self.interp.r_results.insert(inner.to_string(), cell);
         } else if let Some(inner) = name.strip_prefix("e(").and_then(|s| s.strip_suffix(')')) {
@@ -562,6 +562,18 @@ impl<'a> crate::mata::Host for MataHost<'a> {
         let n = ds.row_count();
         ds.add_variable(name.to_string(), vt, vec![fill; n])?;
         Ok(ds.variables.len() - 1)
+    }
+    fn drop_vars(&mut self, names: &[String]) -> Result<(), String> {
+        let Some(ds) = self.interp.dataset.as_mut() else {
+            return Ok(());
+        };
+        let mut seen = std::collections::HashSet::new();
+        for name in names {
+            if seen.insert(name.as_str()) && ds.variable_index(name).is_some() {
+                ds.drop_variable(name)?;
+            }
+        }
+        Ok(())
     }
     fn nobs(&self) -> usize {
         self.interp.dataset.as_ref().map(|d| d.row_count()).unwrap_or(0)

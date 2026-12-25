@@ -681,6 +681,25 @@ pub(super) fn parse_else_chain(
     {
         *index = scan + 1;
         parse_statements(lines, index, true, depth + 1)
+    } else if next == "else" {
+        // Bare `else` followed by a command or `{` block on the next non-empty line
+        // (e.g. `if cond /// \n cmd1 \n else \n cmd2`).
+        let mut scan2 = scan + 1;
+        while scan2 < lines.len() && lines[scan2].trim().is_empty() {
+            scan2 += 1;
+        }
+        if scan2 >= lines.len() {
+            *index = scan + 1;
+            return Ok(Vec::new());
+        }
+        let body_line = lines[scan2].trim().to_string();
+        if body_line == "{" {
+            *index = scan2 + 1;
+            parse_statements(lines, index, true, depth + 1)
+        } else {
+            *index = scan2 + 1;
+            Ok(vec![Stmt::Command(body_line)])
+        }
     } else if let Some(after_else) = next
         .strip_prefix("else")
         .filter(|r| r.starts_with(char::is_whitespace))
@@ -1502,14 +1521,29 @@ fn format_numlist_elem(v: f64) -> String {
 }
 
 pub(super) fn parse_numlist(text: &str) -> Result<Vec<String>, String> {
-    parse_numlist_mode(text, true)
+    parse_numlist_mode(text, true, false)
+}
+
+pub(super) fn parse_numlist_with_missing(text: &str, missingok: bool) -> Result<Vec<String>, String> {
+    parse_numlist_mode(text, true, missingok)
 }
 
 pub(super) fn parse_forvalues_range(text: &str) -> Result<Vec<String>, String> {
-    parse_numlist_mode(text, false)
+    parse_numlist_mode(text, false, false)
 }
 
-fn parse_numlist_mode(text: &str, allow_reverse_slash: bool) -> Result<Vec<String>, String> {
+fn is_stata_missing_token(tok: &str) -> bool {
+    tok == "."
+        || (tok.len() == 2
+            && tok.starts_with('.')
+            && tok.as_bytes()[1].is_ascii_lowercase())
+}
+
+fn parse_numlist_mode(
+    text: &str,
+    allow_reverse_slash: bool,
+    missingok: bool,
+) -> Result<Vec<String>, String> {
     // Collapse whitespace around `/` so `1 / 4`, `1 /4`, `1/ 4` parse as `1/4`.
     let mut norm = String::with_capacity(text.len());
     let chars: Vec<char> = text.chars().collect();
@@ -1533,6 +1567,10 @@ fn parse_numlist_mode(text: &str, allow_reverse_slash: bool) -> Result<Vec<Strin
     for token in norm.split_whitespace() {
         let token = token.trim_matches(',');
         if token.is_empty() {
+            continue;
+        }
+        if missingok && is_stata_missing_token(token) {
+            values.push(token.to_string());
             continue;
         }
         if let Some((left, right)) = split_top_level_slash(token) {
@@ -1861,8 +1899,25 @@ pub(super) fn strip_quotes(text: &str) -> &str {
         return trimmed;
     }
     if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
-        // Only strip outer quotes if there is no closing quote before the end.
-        if !trimmed[1..trimmed.len() - 1].contains('"') {
+        // Strip outer double quotes when the opening quote matches the final quote,
+        // skipping balanced nested compound double quotes (`"..."').
+        let bytes = trimmed.as_bytes();
+        let mut i = 1;
+        let mut closed_early = false;
+        while i + 1 < bytes.len() {
+            if bytes[i] == b'`' && bytes[i + 1] == b'"' {
+                if let Some(next_i) = skip_compound_quote(bytes, i) {
+                    i = next_i;
+                    continue;
+                }
+            }
+            if bytes[i] == b'"' {
+                closed_early = true;
+                break;
+            }
+            i += 1;
+        }
+        if !closed_early && i == bytes.len() - 1 {
             return &trimmed[1..trimmed.len() - 1];
         }
         return trimmed;

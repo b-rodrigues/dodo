@@ -2,7 +2,46 @@
 
 use std::collections::HashMap;
 
+use dta::stata::missing_value::MissingValue;
+
+use crate::dataset::Cell;
+use crate::mata::{ext_missing, is_miss, MISSING};
 use crate::regression::FittedRegression;
+
+/// Returns true if a `StataMatrix` entry represents Stata `.` or `.a`..`.z`
+/// (accepting both legacy `f64::NAN` and Stata's IEEE-754 missing bit patterns).
+#[inline]
+pub fn is_mat_missing(x: f64) -> bool {
+    is_miss(x)
+}
+
+/// Convert a Stata `Cell` into a `StataMatrix` f64 preserving `.` and `.a`..`.z`.
+#[inline]
+pub fn cell_to_mat_f64(cell: &Cell) -> f64 {
+    match cell {
+        Cell::Number(x) => *x,
+        Cell::Missing => MISSING,
+        Cell::ExtendedMissing(mv) => ext_missing(mv.code()),
+        Cell::String(_) => MISSING,
+    }
+}
+
+/// Convert a `StataMatrix` f64 back into a Stata `Cell`, decoding `.` and `.a`..`.z`.
+#[inline]
+pub fn mat_f64_to_cell(x: f64) -> Cell {
+    if !is_mat_missing(x) {
+        return Cell::Number(x);
+    }
+    if !x.is_nan() && x >= MISSING {
+        let code = ((x.to_bits().wrapping_sub(0x7fe0_0000_0000_0000)) >> 40) as u8;
+        if (1..=26).contains(&code) {
+            if let Ok(mv) = MissingValue::try_from(0x65u8 + code) {
+                return Cell::from_missing_value(mv);
+            }
+        }
+    }
+    Cell::Missing
+}
 
 #[derive(Debug, Clone)]
 pub struct StataMatrix {
@@ -345,10 +384,17 @@ impl StataMatrix {
         for r in 0..a.rows {
             for c in 0..b.cols {
                 let mut sum = 0.0;
+                let mut has_miss = false;
                 for k in 0..a.cols {
-                    sum += a.get(r, k) * b.get(k, c);
+                    let av = a.get(r, k);
+                    let bv = b.get(k, c);
+                    if is_mat_missing(av) || is_mat_missing(bv) {
+                        has_miss = true;
+                        break;
+                    }
+                    sum += av * bv;
                 }
-                data[r * b.cols + c] = sum;
+                data[r * b.cols + c] = if has_miss { MISSING } else { sum };
             }
         }
         Ok(Self {
@@ -377,7 +423,15 @@ impl StataMatrix {
             .data
             .iter()
             .zip(b.data.iter())
-            .map(|(&x, &y)| if sub { x - y } else { x + y })
+            .map(|(&x, &y)| {
+                if is_mat_missing(x) || is_mat_missing(y) {
+                    MISSING
+                } else if sub {
+                    x - y
+                } else {
+                    x + y
+                }
+            })
             .collect();
         Ok(Self {
             rows: a.rows,
@@ -392,8 +446,13 @@ impl StataMatrix {
 
     pub fn scale(&self, factor: f64) -> Self {
         let mut out = self.clone();
+        let miss_f = is_mat_missing(factor);
         for v in &mut out.data {
-            *v *= factor;
+            if miss_f || is_mat_missing(*v) {
+                *v = MISSING;
+            } else {
+                *v *= factor;
+            }
         }
         out
     }

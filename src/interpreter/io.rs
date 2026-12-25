@@ -1309,13 +1309,37 @@ impl Interpreter {
         };
         let mut variables: Vec<VariableMeta> = Vec::with_capacity(ncols);
         let mut columns: Vec<Vec<Cell>> = Vec::with_capacity(ncols);
+        let parse_iso_ymd = |s: &str| -> Option<f64> {
+            let trimmed = s.trim();
+            let date_part = trimmed.split(['T', ' ']).next()?;
+            let mut it = date_part.split('-');
+            let y: i32 = it.next()?.parse().ok()?;
+            let m: i32 = it.next()?.parse().ok()?;
+            let d: i32 = it.next()?.parse().ok()?;
+            if it.next().is_some() {
+                return None;
+            }
+            crate::expression::stata_mdy(m, d, y)
+        };
         for (c, vname) in var_names.iter().enumerate() {
             let mut all_numeric = !allstring;
+            let mut has_excel_date = false;
+            let mut has_excel_time = false;
             let mut max_str_len = 1usize;
             for r in data_rows {
                 match r.get(c) {
                     None | Some(Data::Empty) => {}
                     Some(Data::Int(_)) | Some(Data::Float(_)) | Some(Data::Bool(_)) => {}
+                    Some(Data::DateTime(dt)) => {
+                        has_excel_date = true;
+                        let serial = dt.as_f64();
+                        if serial.is_finite() && (serial - serial.floor()).abs() > 1e-9 {
+                            has_excel_time = true;
+                        }
+                    }
+                    Some(Data::DateTimeIso(s)) if parse_iso_ymd(s).is_some() => {
+                        has_excel_date = true;
+                    }
                     Some(other) => {
                         let s = other.to_string();
                         let t = s.trim();
@@ -1340,6 +1364,25 @@ impl Interpreter {
                             }
                         }
                         Some(Data::Bool(b)) => Cell::Number(if *b { 1.0 } else { 0.0 }),
+                        Some(Data::DateTime(dt)) => {
+                            let serial = dt.as_f64();
+                            if !serial.is_finite() {
+                                Cell::Missing
+                            } else if has_excel_time {
+                                // Excel 1900 epoch: serial 21916 = 01jan1960 00:00:00
+                                Cell::Number((serial - 21916.0) * 86_400_000.0)
+                            } else {
+                                Cell::Number(serial.floor() - 21916.0)
+                            }
+                        }
+                        Some(Data::DateTimeIso(s)) => match parse_iso_ymd(s) {
+                            Some(days) => Cell::Number(if has_excel_time {
+                                days * 86_400_000.0
+                            } else {
+                                days
+                            }),
+                            None => Cell::Missing,
+                        },
                         Some(other) => {
                             let s = other.to_string();
                             let t = s.trim();
@@ -1367,10 +1410,19 @@ impl Interpreter {
                 } else {
                     String::new()
                 };
+                let col_fmt = if has_excel_date {
+                    if has_excel_time {
+                        "%tc".to_string()
+                    } else {
+                        "%td".to_string()
+                    }
+                } else {
+                    default_format(VariableType::Double).to_string()
+                };
                 variables.push(VariableMeta {
                     name: vname.clone(),
                     storage_type: VariableType::Double,
-                    format: default_format(VariableType::Double).to_string(),
+                    format: col_fmt,
                     label: var_label,
                     value_label: String::new(),
                 });

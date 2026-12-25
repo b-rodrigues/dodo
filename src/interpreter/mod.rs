@@ -1034,7 +1034,7 @@ impl Interpreter {
                 self.exec_xtset(rest, quiet, true)?;
                 Ok(Flow::Normal)
             }
-            "format" => {
+            "format" | "forma" | "form" | "for" | "fo" => {
                 self.exec_format(rest)?;
                 Ok(Flow::Normal)
             }
@@ -1243,8 +1243,12 @@ impl Interpreter {
                         alpha = true;
                     } else if let Some(inner) = parse_paren_option(&opt, &["has"]) {
                         let inner_low = inner.trim().to_ascii_lowercase();
-                        if let Some(after_t) = inner_low.strip_prefix("type") {
-                            has_type = Some(after_t.trim().to_string());
+                        let mut parts = inner_low.split_whitespace();
+                        if let Some(first) = parts.next() {
+                            if matches!(first, "t" | "ty" | "typ" | "type") {
+                                let rest_t: Vec<&str> = parts.collect();
+                                has_type = Some(rest_t.join(" "));
+                            }
                         }
                     }
                 }
@@ -1271,19 +1275,35 @@ impl Interpreter {
                     base_list
                 };
                 if let Some(ref ht) = has_type {
+                    let wanted: Vec<&str> = ht.split_whitespace().collect();
                     selected.retain(|name| {
                         let Some(idx) = ds.variable_index(name) else {
                             return false;
                         };
+                        let st = ds.variables[idx].storage_type;
                         let is_str = matches!(
-                            ds.variables[idx].storage_type,
+                            st,
                             VariableType::FixedString(_) | VariableType::LongString
                         );
-                        match ht.as_str() {
-                            "numeric" => !is_str,
-                            "string" => is_str,
+                        wanted.iter().any(|&w| match w {
+                            "numeric" | "num" => !is_str,
+                            "string" | "str" => is_str,
+                            "strl" => matches!(st, VariableType::LongString),
+                            "str#" => matches!(st, VariableType::FixedString(_)),
+                            "byte" => matches!(st, VariableType::Byte),
+                            "int" => matches!(st, VariableType::Int),
+                            "long" => matches!(st, VariableType::Long),
+                            "float" => matches!(st, VariableType::Float),
+                            "double" => matches!(st, VariableType::Double),
+                            other if other.starts_with("str") => {
+                                if let Ok(len) = other[3..].parse::<u16>() {
+                                    matches!(st, VariableType::FixedString(w) if w == len)
+                                } else {
+                                    false
+                                }
+                            }
                             _ => true,
-                        }
+                        })
                     });
                 }
                 if alpha {
@@ -1449,9 +1469,10 @@ impl Interpreter {
                         replace = true;
                     } else if option.eq_ignore_ascii_case("emptyok") {
                         emptyok = true;
-                    } else if option.eq_ignore_ascii_case("orphans")
-                        || option.eq_ignore_ascii_case("all")
-                    {
+                    } else if matches!(
+                        option.to_ascii_lowercase().as_str(),
+                        "o" | "or" | "orp" | "orph" | "orpha" | "orphan" | "orphans" | "all"
+                    ) {
                         // accepted
                     } else {
                         return Err(format!("save option is not implemented: {option}"));
@@ -1617,7 +1638,23 @@ impl Interpreter {
                 self.exec_mvdecode(rest)?;
                 Ok(Flow::Normal)
             }
-            "confirm" | "conf" => {
+            "_nostrl" => {
+                let (main, _) = split_comma(rest);
+                if let Some(ds) = self.dataset.as_ref() {
+                    for name in split_names(main.trim()) {
+                        if let Ok(idx) = ds.column_index(&name) {
+                            if ds.variables[idx].storage_type == VariableType::LongString {
+                                return Err(rc_err(
+                                    109,
+                                    format!("strL variable '{name}' not allowed"),
+                                ));
+                            }
+                        }
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+            "confirm" | "conf" | "confi" | "confir" => {
                 self.exec_confirm(rest)?;
                 Ok(Flow::Normal)
             }
@@ -2453,6 +2490,10 @@ impl Interpreter {
                 self.exec_testnl(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "contrast" => {
+                self.exec_contrast(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "ranksum" => {
                 self.exec_ranksum(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -2618,15 +2659,33 @@ impl Interpreter {
             }
             "numlist" => {
                 let (main, options) = split_comma(rest);
-                let mut items = parse_numlist(strip_quotes(main.trim()))?;
-                if split_option_tokens(options)
-                    .iter()
-                    .any(|o| o.eq_ignore_ascii_case("sort"))
-                {
+                let opt_toks = split_option_tokens(options);
+                let missingok = opt_toks.iter().any(|o| {
+                    let low = o.to_ascii_lowercase();
+                    low == "miss"
+                        || low == "missing"
+                        || low == "missingok"
+                        || low == "missingoka"
+                        || low == "missingokay"
+                });
+                let do_sort = opt_toks.iter().any(|o| o.eq_ignore_ascii_case("sort"));
+                let mut items = parse_numlist_with_missing(strip_quotes(main.trim()), missingok)?;
+                if do_sort {
                     items.sort_by(|a, b| {
-                        a.parse::<f64>()
-                            .unwrap_or(0.0)
-                            .total_cmp(&b.parse::<f64>().unwrap_or(0.0))
+                        let key = |s: &str| -> (u8, f64, String) {
+                            if s == "." {
+                                (1, 0.0, String::new())
+                            } else if let Some(ext) = s.strip_prefix('.') {
+                                (2, 0.0, ext.to_string())
+                            } else {
+                                (0, s.parse::<f64>().unwrap_or(0.0), String::new())
+                            }
+                        };
+                        let ka = key(a);
+                        let kb = key(b);
+                        ka.0.cmp(&kb.0)
+                            .then_with(|| ka.1.total_cmp(&kb.1))
+                            .then_with(|| ka.2.cmp(&kb.2))
                     });
                 }
                 self.r_results
@@ -2733,6 +2792,10 @@ impl Interpreter {
                 self.exec_tabstat(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "table" => {
+                self.exec_table(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "label" | "lab" | "la" => {
                 self.exec_label(rest)?;
                 Ok(Flow::Normal)
@@ -2781,7 +2844,7 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "local" | "loc" => {
+            "local" | "loc" | "loca" => {
                 let (raw_name, raw_value) = split_word(rest);
                 if raw_name.is_empty() {
                     return Err("local requires a name".to_string());
@@ -3260,6 +3323,9 @@ impl Interpreter {
             .with_rc(self.last_rc)
             .with_versions(self.options.stata_version.as_f64(), self.active_version);
         env.caller_version = self.caller_version;
+        env.staged_return = self.staged_return.as_ref();
+        env.staged_ereturn = self.staged_ereturn.as_ref();
+        env.staged_sreturn = self.staged_sreturn.as_ref();
         env.matrices = Some(&self.matrices);
         env.r_matrices = Some(&self.r_matrices);
         env.e_matrices = Some(&self.e_matrices);
@@ -3356,6 +3422,9 @@ impl Interpreter {
             .with_rc(self.last_rc)
             .with_versions(self.options.stata_version.as_f64(), self.active_version);
         env.caller_version = self.caller_version;
+        env.staged_return = self.staged_return.as_ref();
+        env.staged_ereturn = self.staged_ereturn.as_ref();
+        env.staged_sreturn = self.staged_sreturn.as_ref();
         env.matrices = Some(&self.matrices);
         env.r_matrices = Some(&self.r_matrices);
         env.e_matrices = Some(&self.e_matrices);
@@ -3403,23 +3472,29 @@ impl Interpreter {
 
     fn exec_which(&self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, _options) = split_comma(rest);
-        let cmd = strip_quotes(main.trim()).to_ascii_lowercase();
-        if cmd.is_empty() {
+        let raw_cmd = strip_quotes(main.trim()).to_ascii_lowercase();
+        if raw_cmd.is_empty() {
             return Err("which requires a command name".to_string());
         }
-        if is_builtin_command(&cmd) {
+        let stem = raw_cmd.strip_suffix(".ado").unwrap_or(&raw_cmd);
+        let has_ext = raw_cmd.contains('.');
+        if !has_ext && is_builtin_command(stem) {
             if !quiet {
-                println!("built-in command:  {cmd}");
+                println!("built-in command:  {stem}");
             }
             return Ok(());
         }
-        if self.programs.contains_key(&cmd) {
+        if !has_ext && self.programs.contains_key(stem) {
             if !quiet {
-                println!("program in memory: {cmd}");
+                println!("program in memory: {stem}");
             }
             return Ok(());
         }
-        let filename = format!("{cmd}.ado");
+        let filename = if has_ext {
+            raw_cmd.clone()
+        } else {
+            format!("{raw_cmd}.ado")
+        };
         for dir in &self.options.adopath {
             let direct = dir.join(&filename);
             if direct.is_file() {
@@ -3428,7 +3503,7 @@ impl Interpreter {
                 }
                 return Ok(());
             }
-            if let Some(first_ch) = cmd.chars().next() {
+            if let Some(first_ch) = stem.chars().next() {
                 let sub = dir.join(first_ch.to_string()).join(&filename);
                 if sub.is_file() {
                     if !quiet {
@@ -3438,8 +3513,9 @@ impl Interpreter {
                 }
             }
         }
-        Err(format!(
-            "command {cmd} not found as either built-in or ado-file"
+        Err(rc_err(
+            111,
+            format!("command {raw_cmd} not found as either built-in or ado-file"),
         ))
     }
 
@@ -3585,7 +3661,7 @@ impl Interpreter {
                 Ok(())
             }
             "more" | "linesize" | "trace" | "mem" | "memory" | "logtype"
-            | "rmsg" | "segmentsize" | "emptycells" | "sortseed" => {
+            | "rmsg" | "segmentsize" | "emptycells" | "sortseed" | "scheme" => {
                 Ok(())
             }
             "varabbrev" => {
@@ -3774,23 +3850,73 @@ impl Interpreter {
                         .strip_prefix("return(")
                         .and_then(|s| s.strip_suffix(')'))
                     {
-                        if let Some(cell) = self.r_results.get(ret_inner.trim()) {
-                            if !cell.is_missing() {
-                                output.push_str(&format_cell_for_display(cell));
-                            }
+                        let key = ret_inner.trim();
+                        let cell = self
+                            .staged_return
+                            .as_ref()
+                            .and_then(|m| m.get(key))
+                            .or_else(|| self.r_results.get(key));
+                        if let Some(cell) = cell {
+                            output.push_str(&format_cell_for_display(cell));
                         }
                         index = close + 1;
                         continue;
                     }
-                    if (inner.starts_with("c(")
-                        || inner.starts_with("e(")
-                        || inner.starts_with("r(")
-                        || inner.starts_with("s("))
+                    if let Some(ret_inner) = inner
+                        .strip_prefix("ereturn(")
+                        .and_then(|s| s.strip_suffix(')'))
+                    {
+                        let key = ret_inner.trim();
+                        let cell = self
+                            .staged_ereturn
+                            .as_ref()
+                            .and_then(|m| m.get(key))
+                            .or_else(|| self.e_results.get(key));
+                        if let Some(cell) = cell {
+                            output.push_str(&format_cell_for_display(cell));
+                        }
+                        index = close + 1;
+                        continue;
+                    }
+                    if let Some(ret_inner) = inner
+                        .strip_prefix("sreturn(")
+                        .and_then(|s| s.strip_suffix(')'))
+                    {
+                        let key = ret_inner.trim();
+                        let cell = self
+                            .staged_sreturn
+                            .as_ref()
+                            .and_then(|m| m.get(key))
+                            .or_else(|| self.s_results.get(key));
+                        if let Some(cell) = cell {
+                            output.push_str(&format_cell_for_display(cell));
+                        }
+                        index = close + 1;
+                        continue;
+                    }
+                    if let Some(k) = inner.strip_prefix("r(").and_then(|s| s.strip_suffix(')')) {
+                        if let Some(cell) = self.r_results.get(k.trim()) {
+                            output.push_str(&format_cell_for_display(cell));
+                        }
+                        index = close + 1;
+                        continue;
+                    }
+                    if let Some(k) = inner.strip_prefix("s(").and_then(|s| s.strip_suffix(')')) {
+                        if let Some(cell) = self.s_results.get(k.trim()) {
+                            output.push_str(&format_cell_for_display(cell));
+                        }
+                        index = close + 1;
+                        continue;
+                    }
+                    if (inner.starts_with("c(") || inner.starts_with("e("))
                         && inner.ends_with(')')
                     {
+                        let key = inner[2..inner.len() - 1].trim();
+                        let is_defined_e = inner.starts_with("e(")
+                            && self.e_results.contains_key(key);
                         let env = self.scalar_env();
                         if let Ok(cell) = evaluate(&inner, &env) {
-                            if !cell.is_missing() {
+                            if !cell.is_missing() || is_defined_e {
                                 output.push_str(&format_cell_for_display(&cell));
                             }
                         }

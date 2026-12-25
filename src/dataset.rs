@@ -636,6 +636,9 @@ impl Dataset {
                 *entry -= 1;
             }
         }
+        if self.variables.is_empty() {
+            self.rows.clear();
+        }
         Ok(())
     }
 
