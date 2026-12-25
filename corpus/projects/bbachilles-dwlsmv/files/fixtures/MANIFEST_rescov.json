@@ -1,0 +1,18 @@
+{
+    "generated_utc": "2026-11-23 19:34:31 UTC",
+    "r_version": "R version 4.6.0 (2026-04-24 ucrt)",
+    "platform": "x86_64-w64-mingw32",
+    "seeds": ["rescov_p9: 20261123 (RNGkind Mersenne-Twister, Inversion, Rejection; set.seed immediately before the draw)", "rescov_long: 20261127 (same RNGkind; chosen before measuring, owner 2026-11-23)", "real run"],
+    "files": {
+      "fixtures/data/rescov_p9.csv": "245b3866b6a95636f6f8a18d02d048cf",
+      "fixtures/data/rescov_long.csv": "e63fef32c2b2c902dd6b2773c7c5e3f7",
+      "fixtures/expected/lavaan_rescov_cells.csv": "faa9417edd0b89278276c7321426a97c",
+      "fixtures/expected/lavaan_rescov_parameters.csv": "ee4d416092f68c9a9a92f6f73df75565",
+      "fixtures/expected/lavaan_rescov_fit.csv": "1c340d631174c857da662f2a0c846596",
+      "fixtures/expected/lavaan_rescov_outcomes.txt": "d589ef7424967e7245c4bc124ac8c750",
+      "fixtures/expected/rescov_tier1_theta.csv": "f147b63e345e34a6ff4ed7edd59b6cfb",
+      "fixtures/expected/rescov_tier1_sigma.csv": "0c267ba0c662e653e1f0a0ac9c70a8cd",
+      "fixtures/expected/rescov_tier1_delta.csv": "831e8ef5983bf9ff39eb4489590703bf"
+    },
+    "packages": ["lavaan 0.7.2 (the default library; asserted == 0.7.2 at run time)", "generator: fixtures/generate/gen_rescov.R", "lavaan options, cells P2-P8: sem(model, data, ordered = <all items>, estimator = \"WLSMV\", parameterization = \"delta\", test = \"scaled.shifted\", zero.add = c(0.5, 0), zero.keep.margins = TRUE, std.lv = <TRUE; FALSE for P5>)", "P5 uses std.lv = FALSE (marker metric); P3 P4 P5 P6 factor covariance written f2 ~~ f1; P7a P8 structure f2 ~ f1", "P9 lavaan call exactly as prereg-p9.md section 5: WLSMV, delta, ordered all four, std.lv TRUE, no other option", "P1 and P9: outcome record only (lavaan_rescov_outcomes.txt); no estimate of either is a comparison target", "data md5 (committed input): case_E.csv 98c2f66b81d73718d5dcff7e40ec5359", "tier 1 (P4 P6 P8): sigma closed form, Delta complex step h = 1e-30 at the stated theta in rescov_tier1_theta.csv; Delta cs vs central difference printed, not asserted", "stop-the-line checks: unit diagonal, PD, Theta_jj > 0, threshold block identity, rescov columns unit vectors (1e-14); P2-P8 converged, df as by hand, estimates and SEs finite, scaled-shifted traces rebuilt 1e-12 relative where df > 0", "P9 population: theta12 = theta34 = 0.2 ADDED to lambda_j lambda_k (correlation 0.62), the checked population; erratum to the recipe line, prereg-p9.md section 6", "R version 4.6.0 (2026-04-24 ucrt)"]
+  }

@@ -1,0 +1,11122 @@
+[project]
+id = "keisukekondokk-moransi"
+source = "github"
+repository = "https://github.com/keisukekondokk/moransi"
+commit = "041f2278b28541f9a652072a442b5463e06de493"
+license = "MIT"
+
+[summary]
+file_count = 92
+total_bytes = 75666984
+do_files = 5
+dta_files = 20
+smcl_files = 4
+markup_do_files = 0
+executable_scripts = 5
+input_output_scripts = 5
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 0
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 329
+sha256 = "0fdba71d96b8eca73c9318d8e86bbe8dce9bbd3ae94fca66c94be302d21279dd"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "335de7c2f59bee73353a4e2c8b0f07e6a0f8485ccaa7445b388e56988eeca901"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 3115
+sha256 = "fb50a3ec11b8db086b919530743580d44d6f92571af0776a83f38199050bc918"
+kind = "file"
+
+[[files]]
+path = "ado/moransi.ado"
+size = 45761
+sha256 = "fe3160a18b94c104703519cd707648b5dd4bb06a1a80485b73917c530935ef43"
+kind = "file"
+
+[[files]]
+path = "ado/moransi.sthlp"
+size = 11180
+sha256 = "210edb045f1a82269124c773cd04afb09343da43de59a9b647892fd125af7ab7"
+kind = "file"
+
+[[files]]
+path = "demo/columbus/DO_moransi_columbus.do"
+size = 1623
+sha256 = "a4b15cc7003372bdcc19f4d8f58bf3b8ce12532f7333e7f08e31b80cdb592692"
+kind = "script"
+
+[[files]]
+path = "demo/columbus/data/columbus.dta"
+size = 7436
+sha256 = "a96ed99b865a2509fafe5b3558f0e25ca31446783ac91d9236ae18cacc31194c"
+kind = "dataset"
+
+[[files]]
+path = "demo/columbus/data/columbus.xlsx"
+size = 11799
+sha256 = "43b92b6f0b42c9ce7e5ee9542923c39e559d082c9ff278201bfd91da8d8b37af"
+kind = "file"
+
+[[files]]
+path = "demo/columbus/data/columbus_swm_dist8.dta"
+size = 41519
+sha256 = "aeac760cf84cb6a9dee990ed9ec1a47d0e56bbb3d8dedd36b99476284756aeee"
+kind = "dataset"
+
+[[files]]
+path = "demo/columbus/data/columbus_swm_dist8_std.dta"
+size = 41519
+sha256 = "7791cf912e4b613694c20c07fd2a6dc7d58391d1cad759e58a419d35d0329469"
+kind = "dataset"
+
+[[files]]
+path = "demo/columbus/data/columbusswm.dta"
+size = 8101
+sha256 = "8ba7dde70bd1db06359b429735a1cb68b4c84f13c09b3b08024ae624dd5d50bb"
+kind = "dataset"
+
+[[files]]
+path = "demo/columbus/data/columbusswm_dist8.dta"
+size = 41519
+sha256 = "b4f867cc2b9a338f360e58e8e4f5954e86c3a01b8d634d133654e315ba74a244"
+kind = "dataset"
+
+[[files]]
+path = "demo/columbus/log/LOG_moransi_columbus.log"
+size = 6594
+sha256 = "21587835e9e7771774011602ce2a01f7a828c0c51b2dfe35e5b60fbb423da8a0"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/DO_moransi_mesh_1km.do"
+size = 5298
+sha256 = "d38ff638cc1053199eed772eeba3c1234e5ef596aa9b01ac4cf76b6c067fd2d2"
+kind = "script"
+
+[[files]]
+path = "demo/japan_mesh_pop/DO_moransi_mesh_1km_for_log.do"
+size = 2990
+sha256 = "c645fef9365805cac90f6c46a89a14b958635a28f9e0a2488bdb9275244ef8b4"
+kind = "script"
+
+[[files]]
+path = "demo/japan_mesh_pop/SHP_line_railroad.dta"
+size = 368780
+sha256 = "a9ad7c9fa3fa7e35e0773785d92a184b37ef8423d4f66f96b201f52c9dcc5937"
+kind = "dataset"
+
+[[files]]
+path = "demo/japan_mesh_pop/SHP_line_railroad_shp.dta"
+size = 1877204
+sha256 = "03c41f6472e76ef04ca77d5dcf6dd300c37977cff49afe0509bb471c480b8c69"
+kind = "dataset"
+
+[[files]]
+path = "demo/japan_mesh_pop/SHP_mesh_1km_greater_tokyo.dta"
+size = 772256
+sha256 = "72d98751b77897a85421a188832347205b5e4838e2536c6739afa12abc21fe93"
+kind = "dataset"
+
+[[files]]
+path = "demo/japan_mesh_pop/SHP_mesh_1km_greater_tokyo_shp.dta"
+size = 3369969
+sha256 = "9849ef52b17fda43fe4b3404ebaa092109491bb83b4d62d1c23905f5215f52e1"
+kind = "dataset"
+
+[[files]]
+path = "demo/japan_mesh_pop/SHP_pref_greater_tokyo.dta"
+size = 6238
+sha256 = "8dcaca7044979f8c5dee55235511bb48bf42f08fee6082708a5810684f05ff89"
+kind = "dataset"
+
+[[files]]
+path = "demo/japan_mesh_pop/SHP_pref_greater_tokyo_shp.dta"
+size = 7397038
+sha256 = "4e4ea9e33629b75a3ce92667f5dec0cc1d63854582b7c8570eb12b2d51bd5b44"
+kind = "dataset"
+
+[[files]]
+path = "demo/japan_mesh_pop/data/CSV_mesh3_data_pc2015.csv"
+size = 4247302
+sha256 = "1f0f9b81d8f53eb733c9684c671c78851514d556d02c84de6742338dd85fcf43"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/data/DTA_id_pref.dta"
+size = 6886
+sha256 = "7b8e012b0f5cbed84c6182152294316ea249728d33f513b2a48ac59d32f33bc4"
+kind = "dataset"
+
+[[files]]
+path = "demo/japan_mesh_pop/data/DTA_mesh3_data_pc2015.dta"
+size = 2144519
+sha256 = "aaebad03f89513261326da13b1b75d4e23826a825e58ad9819beb28ba2f623d7"
+kind = "dataset"
+
+[[files]]
+path = "demo/japan_mesh_pop/fig/FIG_mesh_1km_localmoransi_category.png"
+size = 334014
+sha256 = "2c49c3b685fee0cc7c9cb0a577f7ff6c2565a75ce45914d6d8b7c2313f3c8fe8"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/fig/FIG_mesh_1km_localmoransi_significance.png"
+size = 267771
+sha256 = "a9ae0bfe14c5d2c00fdd8984660d4addbb32d15ca69bd6101ee3fd3fac80d0ca"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/fig/FIG_mesh_1km_pop.png"
+size = 386116
+sha256 = "6df7c24b7af4ba5af844ef2b90d50b1d53814467bfe91be5cf640810c918f3c0"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/fig/FIG_scatter_1km_pop.png"
+size = 304015
+sha256 = "dd995948f0f39cf2c77dffc8d534c6f01fcfa4c754db91ebdde48eaf67e644b0"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/log/LOG_moransi_mesh_1km.log"
+size = 11581
+sha256 = "441d113632cc634c576cc84cc20b70d5ea7f5ed5027fa102ccee3cfb62b3f32e"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/log/output_moransi_mesh_1km.log"
+size = 2279
+sha256 = "1cfbe4fe859ff328810079271b062931560b767f23036e1e2d05f78312e2d88c"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/log/output_moransi_mesh_1km.log.tex"
+size = 2224
+sha256 = "645d80c6ddfc385666727b024c1e7aace329197f772868c6baa01615fc7b03b1"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/log/output_moransi_mesh_1km.smcl"
+size = 2278
+sha256 = "3481e144e632574d6ff5472fe322041be0f5f10334d77d801d0fe7c0eb7f017f"
+kind = "smcl"
+
+[[files]]
+path = "demo/japan_mesh_pop/log/output_moransi_mesh_1km_grmap.log"
+size = 720
+sha256 = "595c089a83da3f7d715d5fcfdc1f13fbb4e7ee096540b7f3b84d8ce40bf520ac"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/log/output_moransi_mesh_1km_grmap.log.tex"
+size = 722
+sha256 = "3f837b14146889c1b3b67de50e064530c656ce7ffa6763c4f1368302987439be"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/log/output_moransi_mesh_1km_grmap.smcl"
+size = 725
+sha256 = "5e43d422000bf7cc9b1f9e3f24c367a72ea496af09384f0b9270279d395a4b20"
+kind = "smcl"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_line_railroad.cpg"
+size = 5
+sha256 = "3ad3031f5503a4404af825262ee8232cc04d4ea6683d42c5dd0a2f2a27ac9824"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_line_railroad.dbf"
+size = 306966
+sha256 = "729d02c0b86cb7a31727e67239e8677bb18ef4345f042bd6a40b616373834eca"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_line_railroad.prj"
+size = 145
+sha256 = "1761bb7f37f73fd0eb043175a78403ba37ff1066299987c116fd43bbd0057eae"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_line_railroad.qmd"
+size = 652
+sha256 = "5f0a7fea4af2fcfe9748e64d882addcda5111099e4c49e2ee5576dddea6f87e7"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_line_railroad.shp"
+size = 1062828
+sha256 = "af004fe83adb1482d32984a6ca61a9a32924b7740ec380087a6e4cf7d05a10f6"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_line_railroad.shx"
+size = 33268
+sha256 = "109ff9497c78b017cc9082f9942c9183ae2c5328270c009c79a085d712438ae9"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_mesh_1km_greater_tokyo.cpg"
+size = 5
+sha256 = "3ad3031f5503a4404af825262ee8232cc04d4ea6683d42c5dd0a2f2a27ac9824"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_mesh_1km_greater_tokyo.dbf"
+size = 5561480
+sha256 = "064b75a6cfda9c23d97181cfe31cb3cace06b9dde8c0fb8dcab83c997cdbfb84"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_mesh_1km_greater_tokyo.prj"
+size = 145
+sha256 = "1761bb7f37f73fd0eb043175a78403ba37ff1066299987c116fd43bbd0057eae"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_mesh_1km_greater_tokyo.shp"
+size = 1954420
+sha256 = "70c831e3a6ecfbfe666068899dd857e8e2af35e0b75b708f6142261c072c5c80"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_mesh_1km_greater_tokyo.shx"
+size = 115060
+sha256 = "7c559e1d6792160c9ab15536385f1edf3fd3c37bcaa0e115355482ef780332dc"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_pref_greater_tokyo.cpg"
+size = 5
+sha256 = "3ad3031f5503a4404af825262ee8232cc04d4ea6683d42c5dd0a2f2a27ac9824"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_pref_greater_tokyo.dbf"
+size = 390
+sha256 = "76753d1ab74a245fad40f446ccc06cd0456d650765aaa78e7e549fe78bd33d36"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_pref_greater_tokyo.prj"
+size = 145
+sha256 = "1761bb7f37f73fd0eb043175a78403ba37ff1066299987c116fd43bbd0057eae"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_pref_greater_tokyo.shp"
+size = 3688872
+sha256 = "2468c2b08f0f6f1e4c44f211f2866de99c3367465dec4f4c26012f3fe425ac71"
+kind = "file"
+
+[[files]]
+path = "demo/japan_mesh_pop/shp/SHP_pref_greater_tokyo.shx"
+size = 132
+sha256 = "91578240677162152fad96bb9393d4d001aac5ae74de19d48df662a124cdec4c"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/DO_moransi_unemp.do"
+size = 4218
+sha256 = "cccb6f1fd183ca0507a3ddb34dd774a9f126d2584eba8c394c6ad561275b47d3"
+kind = "script"
+
+[[files]]
+path = "demo/japan_muni_unemp/DO_moransi_unemp_log.do"
+size = 1964
+sha256 = "255c522664d8dd5fe344e1eba6d88a31dc97aa70f59d6990355ba295b47608a3"
+kind = "script"
+
+[[files]]
+path = "demo/japan_muni_unemp/FIG_moran_ur2005.svg"
+size = 183582
+sha256 = "81c5ae0eb9ee986116221f4ab1a4d8fe9f39c977847ad052914591e9a26368d8"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/SHP_poly_muni_seirei_pc2011.dta"
+size = 73910
+sha256 = "0eb91bb5ead1a85ca590978679b0d419140aa39ea41e13f689e1695f2b2afe6f"
+kind = "dataset"
+
+[[files]]
+path = "demo/japan_muni_unemp/SHP_poly_muni_seirei_pc2011_shp.dta"
+size = 4772149
+sha256 = "5107dee0fd8185626a4b96dad3cf7683a5d3e34c4c844ca0d4d3bf5e97006e34"
+kind = "dataset"
+
+[[files]]
+path = "demo/japan_muni_unemp/SHP_poly_pref_pc2011.dta"
+size = 9039
+sha256 = "9dee8f7d1e96daf4ad497128b111b1093ef4dd948e7c94bdb50a51e25ca85487"
+kind = "dataset"
+
+[[files]]
+path = "demo/japan_muni_unemp/SHP_poly_pref_pc2011_shp.dta"
+size = 1824148
+sha256 = "0e59e9a9375b91aca493ab589670bc73e4191248100951ae4fb45a579f98966d"
+kind = "dataset"
+
+[[files]]
+path = "demo/japan_muni_unemp/data/DTA_ur_1980_2005_all.dta"
+size = 230986
+sha256 = "1d1d1f908c30121588104b3e0064e1f5307656868ef06fdbc3a0c9e85c8a4e0d"
+kind = "dataset"
+
+[[files]]
+path = "demo/japan_muni_unemp/data/DTA_ur_1980_2005_all_export.dta"
+size = 269309
+sha256 = "4ce69649110493d9d4eecd30664292282fdc2f57e08efb4f5cf6aea19ef05549"
+kind = "dataset"
+
+[[files]]
+path = "demo/japan_muni_unemp/data/SWM_ur_dist2_std.dta"
+size = 13297455
+sha256 = "36344721e4edd833d3578fa4f3a28c6b922c0b48ed27455b8b029282e6c5624c"
+kind = "dataset"
+
+[[files]]
+path = "demo/japan_muni_unemp/fig/FIG_map_ur2005.png"
+size = 359702
+sha256 = "9ffb7401234a76cf520eee1d874b298d9f630aec273930e2a5493e86489d4eb1"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/fig/FIG_map_ur2005.svg"
+size = 5856171
+sha256 = "9f7f7a45c227a2b5d511b0809ab7d19b385b0798dc022926969c1d0fc66cbcc0"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/fig/FIG_map_ur2005_lmoransi_cluster.png"
+size = 228119
+sha256 = "d49f7f19cbd52443b62faf7be2add11c3d047eeffb05a791cb670f6cb5cdb2b0"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/fig/FIG_map_ur2005_lmoransi_cluster.svg"
+size = 2564949
+sha256 = "cf8b9d7faa93d8616973718572d0800a2b63fab2142208d09e6a9f06d4a1395d"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/fig/FIG_map_ur2005_lmoransi_significance.png"
+size = 252231
+sha256 = "1ba24382634932ee5a0108f9aeae8d30633523c2adff15f3d0b39af5a6417d73"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/fig/FIG_map_ur2005_lmoransi_significance.svg"
+size = 3643509
+sha256 = "c4f2bf0192244587db0385025de56bd6ba484164e75eeb0a8cd766f57f092a40"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/fig/FIG_moran_ur2005.svg"
+size = 183274
+sha256 = "20f89b1c2de0bb17331803bf8962e5be71ef7497b1e810ceb3e3d39b3821f369"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/log/LOG_moransi_unemp.log"
+size = 11489
+sha256 = "47ce60ff1ffb53edd7078dea4888f8b1da5ed04f3785355e06ac9d19e67981b7"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/log/output_moransi_unemp.log"
+size = 2870
+sha256 = "7111385a668db31b98af3e526c6f5c591d1ba1f9d721d94ddc029df4828afe6f"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/log/output_moransi_unemp.log.tex"
+size = 2588
+sha256 = "8dbe64a74d26ec5640b5e9009394ec40f381eebde20a9c2acedd148534573ad8"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/log/output_moransi_unemp.smcl"
+size = 2679
+sha256 = "c9b8300cab4336316490418eac626920b75d7738d6b2138e4c32465aaaca6803"
+kind = "smcl"
+
+[[files]]
+path = "demo/japan_muni_unemp/log/output_moransi_unemp_scatter.log"
+size = 1105
+sha256 = "d7ee04a22cd8a0d042b2238687440281edfc842eb567776842c6eee7c1fae3f6"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/log/output_moransi_unemp_scatter.log.tex"
+size = 1121
+sha256 = "13b001ffbe054acb35b99a89ebd1dc73f34432046c2d0aca9c3a73a3bcdc657a"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/log/output_moransi_unemp_scatter.smcl"
+size = 1130
+sha256 = "66533d4019ac7539c0f2cd8a8a612d922598bd9d89c6c220abb739b53f2c0e94"
+kind = "smcl"
+
+[[files]]
+path = "demo/japan_muni_unemp/shp/SHP_poly_muni_seirei_pc2011.cpg"
+size = 5
+sha256 = "3ad3031f5503a4404af825262ee8232cc04d4ea6683d42c5dd0a2f2a27ac9824"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/shp/SHP_poly_muni_seirei_pc2011.dbf"
+size = 101572
+sha256 = "6bff44cb4560287cc94b2e42c04e0b307d86163ab1f96bc74c2cf51aae32220d"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/shp/SHP_poly_muni_seirei_pc2011.prj"
+size = 145
+sha256 = "d1de156bb748892db7642d045767629921ea76cc06597e25cea2411b12e7b0b2"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/shp/SHP_poly_muni_seirei_pc2011.qmd"
+size = 678
+sha256 = "370b1467752924e64fa6967e9bd28d9da236fd4934894c8957d129ab5e50bbb9"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/shp/SHP_poly_muni_seirei_pc2011.shp"
+size = 2656864
+sha256 = "765e87205aa403c49c0ab7e0f5eb7f7af90c4983310fd44c682dfbe12c7969e0"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/shp/SHP_poly_muni_seirei_pc2011.shx"
+size = 14092
+sha256 = "6a12ef040775b398f09fc0038c00ddea1c1bd82ecbfddee3fef0281b8231ddfa"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/shp/SHP_poly_pref_pc2011.cpg"
+size = 5
+sha256 = "3ad3031f5503a4404af825262ee8232cc04d4ea6683d42c5dd0a2f2a27ac9824"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/shp/SHP_poly_pref_pc2011.dbf"
+size = 3561
+sha256 = "85c3576c5d972697a5fe79c60c940f8f5b8cdb10ddf0f2c06f706ec1cf5dc6da"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/shp/SHP_poly_pref_pc2011.prj"
+size = 145
+sha256 = "d1de156bb748892db7642d045767629921ea76cc06597e25cea2411b12e7b0b2"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/shp/SHP_poly_pref_pc2011.qmd"
+size = 678
+sha256 = "370b1467752924e64fa6967e9bd28d9da236fd4934894c8957d129ab5e50bbb9"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/shp/SHP_poly_pref_pc2011.shp"
+size = 1020300
+sha256 = "201a171f154a26828b64e1f6a9aca429bf2ed35f68e397a8314ecc1cfa9e51ff"
+kind = "file"
+
+[[files]]
+path = "demo/japan_muni_unemp/shp/SHP_poly_pref_pc2011.shx"
+size = 476
+sha256 = "ed9990f5d49392a6d93335295d9e9351a7a2bdd1cb820e16da0d8a1847e759b9"
+kind = "file"
+
+[[files]]
+path = "doc/moransi.pdf"
+size = 3633323
+sha256 = "10a4b1926b7f974deae06e1053c7ee734b0db73472234a845da04407627bfd24"
+kind = "file"
+
+[[files]]
+path = "moransi.pkg"
+size = 254
+sha256 = "53565dd3e418813fd771aa2e3e6ede313dea51809a688663e02c2f5a3e0f6514"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 115
+sha256 = "7e7c2e94dfbb42d435f56ff75098cb72437d0fd03ffc1c2f3af00324a61c649a"
+kind = "file"
+
+[[datasets]]
+path = "demo/columbus/data/columbus.dta"
+sha256 = "a96ed99b865a2509fafe5b3558f0e25ca31446783ac91d9236ae18cacc31194c"
+size = 7436
+release = "118"
+observations = 49
+
+[[datasets.variables]]
+name = "NEIG"
+type = "byte"
+format = "%10.0g"
+label = "NEIG"
+
+[[datasets.variables]]
+name = "CRIME"
+type = "double"
+format = "%10.0g"
+label = "CRIME"
+
+[[datasets.variables]]
+name = "INC"
+type = "double"
+format = "%10.0g"
+label = "INC"
+
+[[datasets.variables]]
+name = "HOVAL"
+type = "double"
+format = "%10.0g"
+label = "HOVAL"
+
+[[datasets.variables]]
+name = "x_cntrd"
+type = "double"
+format = "%10.0g"
+label = "x_cntrd"
+
+[[datasets.variables]]
+name = "y_cntrd"
+type = "double"
+format = "%10.0g"
+label = "y_cntrd"
+
+[[datasets.variables]]
+name = "area"
+type = "double"
+format = "%10.0g"
+label = "area"
+
+[[datasets]]
+path = "demo/columbus/data/columbus_swm_dist8.dta"
+sha256 = "aeac760cf84cb6a9dee990ed9ec1a47d0e56bbb3d8dedd36b99476284756aeee"
+size = 41519
+release = "118"
+observations = 49
+
+[[datasets.variables]]
+name = "mD1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD3"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD5"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD6"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD7"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD8"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD9"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD10"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD11"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD12"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD13"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD14"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD15"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD16"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD17"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD18"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD19"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD20"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD21"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD22"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD23"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD24"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD25"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD26"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD27"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD28"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD29"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD30"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD31"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD32"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD33"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD34"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD35"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD36"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD37"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD38"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD39"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD40"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD41"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD42"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD43"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD44"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD45"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD46"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD47"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD48"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mD49"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "demo/columbus/data/columbus_swm_dist8_std.dta"
+sha256 = "7791cf912e4b613694c20c07fd2a6dc7d58391d1cad759e58a419d35d0329469"
+size = 41519
+release = "118"
+observations = 49
+
+[[datasets.variables]]
+name = "mW1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW3"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW5"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW6"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW7"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW8"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW9"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW10"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW11"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW12"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW13"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW14"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW15"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW16"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW17"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW18"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW19"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW20"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW21"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW22"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW23"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW24"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW25"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW26"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW27"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW28"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW29"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW30"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW31"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW32"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW33"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW34"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW35"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW36"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW37"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW38"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW39"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW40"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW41"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW42"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW43"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW44"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW45"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW46"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW47"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW48"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW49"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "demo/columbus/data/columbusswm.dta"
+sha256 = "8ba7dde70bd1db06359b429735a1cb68b4c84f13c09b3b08024ae624dd5d50bb"
+size = 8101
+release = "108"
+observations = 49
+
+[[datasets.variables]]
+name = "a1"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a2"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a3"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a4"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a5"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a6"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a7"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a8"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a9"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a10"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a11"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a12"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a13"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a14"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a15"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a16"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a17"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a18"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a19"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a20"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a21"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a22"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a23"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a24"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a25"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a26"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a27"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a28"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a29"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a30"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a31"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a32"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a33"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a34"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a35"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a36"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a37"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a38"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a39"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a40"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a41"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a42"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a43"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a44"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a45"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a46"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a47"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a48"
+type = "byte"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "a49"
+type = "byte"
+format = "%9.0g"
+
+[[datasets]]
+path = "demo/columbus/data/columbusswm_dist8.dta"
+sha256 = "b4f867cc2b9a338f360e58e8e4f5954e86c3a01b8d634d133654e315ba74a244"
+size = 41519
+release = "118"
+observations = 49
+
+[[datasets.variables]]
+name = "mW1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW3"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW5"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW6"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW7"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW8"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW9"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW10"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW11"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW12"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW13"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW14"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW15"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW16"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW17"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW18"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW19"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW20"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW21"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW22"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW23"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW24"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW25"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW26"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW27"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW28"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW29"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW30"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW31"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW32"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW33"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW34"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW35"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW36"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW37"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW38"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW39"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW40"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW41"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW42"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW43"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW44"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW45"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW46"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW47"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW48"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW49"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "demo/japan_mesh_pop/SHP_line_railroad.dta"
+sha256 = "a9ad7c9fa3fa7e35e0773785d92a184b37ef8423d4f66f96b201f52c9dcc5937"
+size = 368780
+release = "118"
+observations = 4146
+
+[[datasets.variables]]
+name = "_ID"
+type = "int"
+format = "%12.0g"
+label = "Spatial-unit ID"
+
+[[datasets.variables]]
+name = "_CX"
+type = "double"
+format = "%10.0g"
+label = "x-coordinate of area centroid"
+
+[[datasets.variables]]
+name = "_CY"
+type = "double"
+format = "%10.0g"
+label = "y-coordinate of area centroid"
+
+[[datasets.variables]]
+name = "N02_001"
+type = "str2"
+format = "%9s"
+label = "N02_001"
+
+[[datasets.variables]]
+name = "N02_002"
+type = "str1"
+format = "%9s"
+label = "N02_002"
+
+[[datasets.variables]]
+name = "N02_003"
+type = "str36"
+format = "%36s"
+label = "N02_003"
+
+[[datasets.variables]]
+name = "N02_004"
+type = "str30"
+format = "%30s"
+label = "N02_004"
+
+[[datasets]]
+path = "demo/japan_mesh_pop/SHP_line_railroad_shp.dta"
+sha256 = "03c41f6472e76ef04ca77d5dcf6dd300c37977cff49afe0509bb471c480b8c69"
+size = 1877204
+release = "118"
+observations = 56108
+
+[[datasets.variables]]
+name = "_ID"
+type = "int"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "_X"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "_Y"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "rec_header"
+type = "strL"
+format = "%9s"
+
+[[datasets.variables]]
+name = "shape_order"
+type = "int"
+format = "%12.0g"
+
+[[datasets]]
+path = "demo/japan_mesh_pop/SHP_mesh_1km_greater_tokyo.dta"
+sha256 = "72d98751b77897a85421a188832347205b5e4838e2536c6739afa12abc21fe93"
+size = 772256
+release = "118"
+observations = 14370
+
+[[datasets.variables]]
+name = "_ID"
+type = "int"
+format = "%12.0g"
+label = "Spatial-unit ID"
+
+[[datasets.variables]]
+name = "_CX"
+type = "double"
+format = "%10.0g"
+label = "x-coordinate of area centroid"
+
+[[datasets.variables]]
+name = "_CY"
+type = "double"
+format = "%10.0g"
+label = "y-coordinate of area centroid"
+
+[[datasets.variables]]
+name = "KEY_CODE"
+type = "str8"
+format = "%9s"
+label = "KEY_CODE"
+
+[[datasets.variables]]
+name = "MESH1_ID"
+type = "str4"
+format = "%9s"
+label = "MESH1_ID"
+
+[[datasets.variables]]
+name = "MESH2_ID"
+type = "str2"
+format = "%9s"
+label = "MESH2_ID"
+
+[[datasets.variables]]
+name = "MESH3_ID"
+type = "str2"
+format = "%9s"
+label = "MESH3_ID"
+
+[[datasets.variables]]
+name = "OBJ_ID"
+type = "int"
+format = "%9.0f"
+label = "OBJ_ID"
+
+[[datasets.variables]]
+name = "lon"
+type = "double"
+format = "%24.15f"
+label = "lon"
+
+[[datasets.variables]]
+name = "lat"
+type = "double"
+format = "%24.15f"
+label = "lat"
+
+[[datasets.variables]]
+name = "id_pref"
+type = "byte"
+format = "%9.0f"
+label = "id_pref"
+
+[[datasets]]
+path = "demo/japan_mesh_pop/SHP_mesh_1km_greater_tokyo_shp.dta"
+sha256 = "9849ef52b17fda43fe4b3404ebaa092109491bb83b4d62d1c23905f5215f52e1"
+size = 3369969
+release = "118"
+observations = 86220
+
+[[datasets.variables]]
+name = "_ID"
+type = "int"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "_X"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "_Y"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "rec_header"
+type = "strL"
+format = "%9s"
+
+[[datasets.variables]]
+name = "shape_order"
+type = "byte"
+format = "%12.0g"
+
+[[datasets]]
+path = "demo/japan_mesh_pop/SHP_pref_greater_tokyo.dta"
+sha256 = "8dcaca7044979f8c5dee55235511bb48bf42f08fee6082708a5810684f05ff89"
+size = 6238
+release = "118"
+observations = 4
+
+[[datasets.variables]]
+name = "_ID"
+type = "byte"
+format = "%12.0g"
+label = "Spatial-unit ID"
+
+[[datasets.variables]]
+name = "_CX"
+type = "double"
+format = "%10.0g"
+label = "x-coordinate of area centroid"
+
+[[datasets.variables]]
+name = "_CY"
+type = "double"
+format = "%10.0g"
+label = "y-coordinate of area centroid"
+
+[[datasets.variables]]
+name = "prefCode"
+type = "str2"
+format = "%9s"
+label = "prefCode"
+
+[[datasets]]
+path = "demo/japan_mesh_pop/SHP_pref_greater_tokyo_shp.dta"
+sha256 = "4e4ea9e33629b75a3ce92667f5dec0cc1d63854582b7c8570eb12b2d51bd5b44"
+size = 7397038
+release = "118"
+observations = 230740
+
+[[datasets.variables]]
+name = "_ID"
+type = "byte"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "_X"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "_Y"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "rec_header"
+type = "strL"
+format = "%9s"
+
+[[datasets.variables]]
+name = "shape_order"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "id_pref"
+type = "str2"
+format = "%9s"
+
+[[datasets.variables]]
+name = "_merge"
+type = "byte"
+format = "%23.0g"
+value_label = "_merge"
+
+[[datasets]]
+path = "demo/japan_mesh_pop/data/DTA_id_pref.dta"
+sha256 = "7b8e012b0f5cbed84c6182152294316ea249728d33f513b2a48ac59d32f33bc4"
+size = 6886
+release = "118"
+observations = 4
+
+[[datasets.variables]]
+name = "_ID"
+type = "byte"
+format = "%12.0g"
+label = "Spatial-unit ID"
+
+[[datasets.variables]]
+name = "_CX"
+type = "double"
+format = "%10.0g"
+label = "x-coordinate of area centroid"
+
+[[datasets.variables]]
+name = "_CY"
+type = "double"
+format = "%10.0g"
+label = "y-coordinate of area centroid"
+
+[[datasets.variables]]
+name = "prefCode"
+type = "str2"
+format = "%9s"
+label = "prefCode"
+
+[[datasets.variables]]
+name = "id_pref"
+type = "str2"
+format = "%9s"
+
+[[datasets]]
+path = "demo/japan_mesh_pop/data/DTA_mesh3_data_pc2015.dta"
+sha256 = "aaebad03f89513261326da13b1b75d4e23826a825e58ad9819beb28ba2f623d7"
+size = 2144519
+release = "118"
+observations = 178397
+
+[[datasets.variables]]
+name = "id_mesh3"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "pop_total_all"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "pop_total_male"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "pop_total_female"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+
+[[datasets]]
+path = "demo/japan_muni_unemp/SHP_poly_muni_seirei_pc2011.dta"
+sha256 = "0eb91bb5ead1a85ca590978679b0d419140aa39ea41e13f689e1695f2b2afe6f"
+size = 73910
+release = "118"
+observations = 1749
+
+[[datasets.variables]]
+name = "_ID"
+type = "int"
+format = "%12.0g"
+label = "Spatial-unit ID"
+
+[[datasets.variables]]
+name = "_CX"
+type = "double"
+format = "%10.0g"
+label = "x-coordinate of area centroid"
+
+[[datasets.variables]]
+name = "_CY"
+type = "double"
+format = "%10.0g"
+label = "y-coordinate of area centroid"
+
+[[datasets.variables]]
+name = "cityCode"
+type = "long"
+format = "%9.0f"
+label = "cityCode"
+
+[[datasets.variables]]
+name = "lon"
+type = "double"
+format = "%24.15f"
+label = "lon"
+
+[[datasets.variables]]
+name = "lat"
+type = "double"
+format = "%24.15f"
+label = "lat"
+
+[[datasets]]
+path = "demo/japan_muni_unemp/SHP_poly_muni_seirei_pc2011_shp.dta"
+sha256 = "5107dee0fd8185626a4b96dad3cf7683a5d3e34c4c844ca0d4d3bf5e97006e34"
+size = 4772149
+release = "118"
+observations = 165033
+
+[[datasets.variables]]
+name = "_ID"
+type = "int"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "_X"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "_Y"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "rec_header"
+type = "strL"
+format = "%9s"
+
+[[datasets.variables]]
+name = "shape_order"
+type = "int"
+format = "%12.0g"
+
+[[datasets]]
+path = "demo/japan_muni_unemp/SHP_poly_pref_pc2011.dta"
+sha256 = "9dee8f7d1e96daf4ad497128b111b1093ef4dd948e7c94bdb50a51e25ca85487"
+size = 9039
+release = "118"
+observations = 47
+
+[[datasets.variables]]
+name = "_ID"
+type = "byte"
+format = "%12.0g"
+label = "Spatial-unit ID"
+
+[[datasets.variables]]
+name = "_CX"
+type = "double"
+format = "%10.0g"
+label = "x-coordinate of area centroid"
+
+[[datasets.variables]]
+name = "_CY"
+type = "double"
+format = "%10.0g"
+label = "y-coordinate of area centroid"
+
+[[datasets.variables]]
+name = "prefCode"
+type = "byte"
+format = "%24.15f"
+label = "prefCode"
+
+[[datasets.variables]]
+name = "lon"
+type = "double"
+format = "%24.15f"
+label = "lon"
+
+[[datasets.variables]]
+name = "lat"
+type = "double"
+format = "%24.15f"
+label = "lat"
+
+[[datasets]]
+path = "demo/japan_muni_unemp/SHP_poly_pref_pc2011_shp.dta"
+sha256 = "0e59e9a9375b91aca493ab589670bc73e4191248100951ae4fb45a579f98966d"
+size = 1824148
+release = "118"
+observations = 66582
+
+[[datasets.variables]]
+name = "_ID"
+type = "byte"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "_X"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "_Y"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "rec_header"
+type = "strL"
+format = "%9s"
+
+[[datasets.variables]]
+name = "shape_order"
+type = "int"
+format = "%12.0g"
+
+[[datasets]]
+path = "demo/japan_muni_unemp/data/DTA_ur_1980_2005_all.dta"
+sha256 = "1d1d1f908c30121588104b3e0064e1f5307656868ef06fdbc3a0c9e85c8a4e0d"
+size = 230986
+release = "118"
+observations = 1745
+
+[[datasets.variables]]
+name = "id_muni_new"
+type = "long"
+format = "%10.0g"
+label = "id_muni_new"
+
+[[datasets.variables]]
+name = "name_muni_new"
+type = "str33"
+format = "%33s"
+label = "name_muni_new"
+
+[[datasets.variables]]
+name = "name_pref_en"
+type = "str9"
+format = "%9s"
+label = "name_pref_en"
+
+[[datasets.variables]]
+name = "name_muni_en"
+type = "str32"
+format = "%32s"
+label = "name_muni_en"
+
+[[datasets.variables]]
+name = "area"
+type = "double"
+format = "%10.0g"
+label = "area"
+
+[[datasets.variables]]
+name = "lat"
+type = "double"
+format = "%10.0g"
+label = "lat"
+
+[[datasets.variables]]
+name = "lon"
+type = "double"
+format = "%10.0g"
+label = "lon"
+
+[[datasets.variables]]
+name = "ur1980"
+type = "float"
+format = "%9.0g"
+label = "1980 ur"
+
+[[datasets.variables]]
+name = "ur1985"
+type = "float"
+format = "%9.0g"
+label = "1985 ur"
+
+[[datasets.variables]]
+name = "ur1990"
+type = "float"
+format = "%9.0g"
+label = "1990 ur"
+
+[[datasets.variables]]
+name = "ur1995"
+type = "float"
+format = "%9.0g"
+label = "1995 ur"
+
+[[datasets.variables]]
+name = "ur2000"
+type = "float"
+format = "%9.0g"
+label = "2000 ur"
+
+[[datasets.variables]]
+name = "ur2005"
+type = "float"
+format = "%9.0g"
+label = "2005 ur"
+
+[[datasets]]
+path = "demo/japan_muni_unemp/data/DTA_ur_1980_2005_all_export.dta"
+sha256 = "4ce69649110493d9d4eecd30664292282fdc2f57e08efb4f5cf6aea19ef05549"
+size = 269309
+release = "118"
+observations = 1745
+
+[[datasets.variables]]
+name = "id_muni_new"
+type = "long"
+format = "%10.0g"
+label = "id_muni_new"
+
+[[datasets.variables]]
+name = "name_muni_new"
+type = "str33"
+format = "%33s"
+label = "name_muni_new"
+
+[[datasets.variables]]
+name = "name_pref_en"
+type = "str9"
+format = "%9s"
+label = "name_pref_en"
+
+[[datasets.variables]]
+name = "name_muni_en"
+type = "str32"
+format = "%32s"
+label = "name_muni_en"
+
+[[datasets.variables]]
+name = "area"
+type = "double"
+format = "%10.0g"
+label = "area"
+
+[[datasets.variables]]
+name = "lat"
+type = "double"
+format = "%10.0g"
+label = "lat"
+
+[[datasets.variables]]
+name = "lon"
+type = "double"
+format = "%10.0g"
+label = "lon"
+
+[[datasets.variables]]
+name = "ur1980"
+type = "float"
+format = "%9.0g"
+label = "1980 ur"
+
+[[datasets.variables]]
+name = "ur1985"
+type = "float"
+format = "%9.0g"
+label = "1985 ur"
+
+[[datasets.variables]]
+name = "ur1990"
+type = "float"
+format = "%9.0g"
+label = "1990 ur"
+
+[[datasets.variables]]
+name = "ur1995"
+type = "float"
+format = "%9.0g"
+label = "1995 ur"
+
+[[datasets.variables]]
+name = "ur2000"
+type = "float"
+format = "%9.0g"
+label = "2000 ur"
+
+[[datasets.variables]]
+name = "ur2005"
+type = "float"
+format = "%9.0g"
+label = "2005 ur"
+
+[[datasets.variables]]
+name = "std_ur2005"
+type = "float"
+format = "%9.0g"
+label = "Standardized values of (ur2005)     "
+
+[[datasets.variables]]
+name = "w_std_ur2005"
+type = "float"
+format = "%9.0g"
+label = "sptial lag, swm(pow 3), td=., row-standadized"
+
+[[datasets.variables]]
+name = "lmoran_z_std_ur2005_p"
+type = "float"
+format = "%9.0g"
+label = "local Morans I, z-value, swm(pow 3), td=., row-standadized"
+
+[[datasets.variables]]
+name = "lmoran_p_std_ur2005_p"
+type = "float"
+format = "%9.0g"
+label = "local Morans I, p-value, swm(pow 3), td=., row-standadized"
+
+[[datasets.variables]]
+name = "lmoran_cat_std_ur2005_p"
+type = "float"
+format = "%9.0g"
+label = "local Morans I, category"
+value_label = "category_lmoransi"
+
+[[datasets]]
+path = "demo/japan_muni_unemp/data/SWM_ur_dist2_std.dta"
+sha256 = "36344721e4edd833d3578fa4f3a28c6b922c0b48ed27455b8b029282e6c5624c"
+size = 13297455
+release = "118"
+observations = 1745
+
+[[datasets.variables]]
+name = "mW1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW3"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW5"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW6"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW7"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW8"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW9"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW10"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW11"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW12"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW13"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW14"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW15"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW16"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW17"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW18"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW19"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW20"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW21"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW22"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW23"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW24"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW25"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW26"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW27"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW28"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW29"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW30"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW31"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW32"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW33"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW34"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW35"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW36"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW37"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW38"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW39"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW40"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW41"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW42"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW43"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW44"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW45"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW46"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW47"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW48"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW49"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW50"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW51"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW52"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW53"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW54"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW55"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW56"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW57"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW58"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW59"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW60"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW61"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW62"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW63"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW64"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW65"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW66"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW67"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW68"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW69"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW70"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW71"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW72"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW73"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW74"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW75"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW76"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW77"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW78"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW79"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW80"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW81"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW82"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW83"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW84"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW85"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW86"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW87"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW88"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW89"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW90"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW91"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW92"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW93"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW94"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW95"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW96"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW97"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW98"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW99"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW100"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW101"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW102"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW103"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW104"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW105"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW106"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW107"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW108"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW109"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW110"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW111"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW112"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW113"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW114"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW115"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW116"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW117"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW118"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW119"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW120"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW121"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW122"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW123"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW124"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW125"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW126"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW127"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW128"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW129"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW130"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW131"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW132"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW133"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW134"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW135"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW136"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW137"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW138"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW139"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW140"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW141"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW142"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW143"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW144"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW145"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW146"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW147"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW148"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW149"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW150"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW151"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW152"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW153"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW154"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW155"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW156"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW157"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW158"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW159"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW160"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW161"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW162"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW163"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW164"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW165"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW166"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW167"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW168"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW169"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW170"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW171"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW172"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW173"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW174"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW175"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW176"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW177"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW178"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW179"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW180"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW181"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW182"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW183"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW184"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW185"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW186"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW187"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW188"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW189"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW190"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW191"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW192"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW193"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW194"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW195"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW196"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW197"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW198"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW199"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW200"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW201"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW202"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW203"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW204"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW205"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW206"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW207"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW208"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW209"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW210"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW211"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW212"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW213"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW214"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW215"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW216"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW217"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW218"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW219"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW220"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW221"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW222"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW223"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW224"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW225"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW226"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW227"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW228"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW229"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW230"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW231"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW232"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW233"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW234"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW235"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW236"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW237"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW238"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW239"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW240"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW241"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW242"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW243"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW244"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW245"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW246"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW247"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW248"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW249"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW250"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW251"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW252"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW253"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW254"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW255"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW256"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW257"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW258"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW259"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW260"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW261"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW262"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW263"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW264"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW265"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW266"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW267"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW268"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW269"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW270"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW271"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW272"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW273"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW274"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW275"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW276"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW277"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW278"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW279"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW280"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW281"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW282"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW283"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW284"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW285"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW286"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW287"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW288"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW289"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW290"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW291"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW292"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW293"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW294"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW295"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW296"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW297"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW298"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW299"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW300"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW301"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW302"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW303"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW304"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW305"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW306"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW307"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW308"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW309"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW310"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW311"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW312"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW313"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW314"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW315"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW316"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW317"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW318"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW319"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW320"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW321"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW322"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW323"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW324"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW325"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW326"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW327"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW328"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW329"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW330"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW331"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW332"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW333"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW334"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW335"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW336"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW337"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW338"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW339"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW340"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW341"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW342"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW343"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW344"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW345"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW346"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW347"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW348"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW349"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW350"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW351"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW352"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW353"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW354"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW355"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW356"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW357"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW358"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW359"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW360"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW361"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW362"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW363"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW364"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW365"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW366"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW367"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW368"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW369"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW370"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW371"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW372"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW373"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW374"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW375"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW376"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW377"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW378"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW379"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW380"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW381"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW382"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW383"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW384"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW385"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW386"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW387"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW388"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW389"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW390"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW391"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW392"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW393"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW394"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW395"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW396"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW397"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW398"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW399"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW400"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW401"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW402"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW403"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW404"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW405"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW406"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW407"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW408"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW409"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW410"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW411"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW412"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW413"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW414"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW415"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW416"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW417"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW418"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW419"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW420"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW421"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW422"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW423"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW424"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW425"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW426"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW427"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW428"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW429"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW430"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW431"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW432"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW433"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW434"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW435"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW436"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW437"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW438"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW439"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW440"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW441"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW442"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW443"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW444"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW445"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW446"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW447"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW448"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW449"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW450"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW451"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW452"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW453"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW454"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW455"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW456"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW457"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW458"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW459"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW460"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW461"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW462"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW463"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW464"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW465"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW466"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW467"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW468"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW469"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW470"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW471"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW472"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW473"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW474"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW475"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW476"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW477"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW478"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW479"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW480"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW481"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW482"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW483"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW484"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW485"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW486"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW487"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW488"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW489"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW490"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW491"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW492"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW493"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW494"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW495"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW496"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW497"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW498"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW499"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW500"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW501"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW502"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW503"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW504"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW505"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW506"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW507"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW508"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW509"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW510"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW511"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW512"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW513"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW514"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW515"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW516"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW517"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW518"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW519"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW520"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW521"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW522"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW523"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW524"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW525"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW526"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW527"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW528"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW529"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW530"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW531"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW532"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW533"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW534"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW535"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW536"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW537"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW538"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW539"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW540"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW541"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW542"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW543"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW544"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW545"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW546"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW547"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW548"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW549"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW550"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW551"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW552"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW553"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW554"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW555"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW556"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW557"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW558"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW559"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW560"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW561"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW562"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW563"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW564"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW565"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW566"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW567"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW568"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW569"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW570"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW571"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW572"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW573"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW574"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW575"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW576"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW577"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW578"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW579"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW580"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW581"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW582"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW583"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW584"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW585"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW586"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW587"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW588"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW589"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW590"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW591"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW592"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW593"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW594"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW595"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW596"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW597"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW598"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW599"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW600"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW601"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW602"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW603"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW604"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW605"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW606"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW607"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW608"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW609"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW610"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW611"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW612"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW613"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW614"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW615"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW616"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW617"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW618"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW619"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW620"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW621"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW622"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW623"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW624"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW625"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW626"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW627"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW628"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW629"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW630"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW631"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW632"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW633"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW634"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW635"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW636"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW637"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW638"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW639"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW640"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW641"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW642"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW643"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW644"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW645"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW646"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW647"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW648"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW649"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW650"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW651"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW652"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW653"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW654"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW655"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW656"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW657"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW658"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW659"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW660"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW661"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW662"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW663"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW664"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW665"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW666"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW667"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW668"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW669"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW670"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW671"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW672"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW673"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW674"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW675"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW676"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW677"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW678"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW679"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW680"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW681"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW682"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW683"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW684"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW685"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW686"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW687"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW688"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW689"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW690"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW691"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW692"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW693"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW694"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW695"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW696"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW697"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW698"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW699"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW700"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW701"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW702"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW703"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW704"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW705"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW706"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW707"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW708"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW709"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW710"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW711"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW712"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW713"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW714"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW715"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW716"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW717"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW718"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW719"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW720"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW721"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW722"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW723"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW724"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW725"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW726"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW727"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW728"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW729"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW730"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW731"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW732"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW733"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW734"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW735"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW736"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW737"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW738"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW739"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW740"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW741"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW742"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW743"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW744"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW745"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW746"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW747"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW748"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW749"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW750"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW751"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW752"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW753"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW754"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW755"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW756"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW757"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW758"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW759"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW760"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW761"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW762"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW763"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW764"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW765"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW766"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW767"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW768"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW769"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW770"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW771"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW772"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW773"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW774"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW775"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW776"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW777"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW778"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW779"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW780"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW781"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW782"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW783"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW784"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW785"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW786"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW787"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW788"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW789"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW790"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW791"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW792"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW793"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW794"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW795"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW796"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW797"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW798"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW799"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW800"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW801"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW802"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW803"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW804"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW805"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW806"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW807"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW808"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW809"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW810"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW811"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW812"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW813"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW814"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW815"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW816"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW817"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW818"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW819"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW820"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW821"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW822"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW823"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW824"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW825"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW826"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW827"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW828"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW829"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW830"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW831"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW832"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW833"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW834"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW835"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW836"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW837"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW838"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW839"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW840"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW841"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW842"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW843"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW844"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW845"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW846"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW847"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW848"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW849"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW850"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW851"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW852"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW853"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW854"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW855"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW856"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW857"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW858"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW859"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW860"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW861"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW862"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW863"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW864"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW865"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW866"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW867"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW868"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW869"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW870"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW871"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW872"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW873"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW874"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW875"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW876"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW877"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW878"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW879"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW880"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW881"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW882"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW883"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW884"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW885"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW886"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW887"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW888"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW889"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW890"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW891"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW892"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW893"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW894"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW895"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW896"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW897"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW898"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW899"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW900"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW901"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW902"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW903"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW904"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW905"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW906"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW907"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW908"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW909"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW910"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW911"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW912"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW913"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW914"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW915"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW916"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW917"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW918"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW919"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW920"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW921"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW922"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW923"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW924"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW925"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW926"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW927"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW928"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW929"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW930"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW931"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW932"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW933"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW934"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW935"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW936"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW937"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW938"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW939"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW940"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW941"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW942"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW943"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW944"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW945"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW946"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW947"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW948"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW949"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW950"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW951"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW952"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW953"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW954"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW955"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW956"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW957"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW958"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW959"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW960"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW961"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW962"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW963"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW964"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW965"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW966"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW967"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW968"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW969"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW970"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW971"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW972"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW973"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW974"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW975"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW976"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW977"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW978"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW979"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW980"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW981"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW982"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW983"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW984"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW985"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW986"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW987"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW988"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW989"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW990"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW991"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW992"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW993"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW994"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW995"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW996"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW997"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW998"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW999"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1000"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1001"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1002"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1003"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1004"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1005"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1006"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1007"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1008"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1009"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1010"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1011"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1012"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1013"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1014"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1015"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1016"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1017"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1018"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1019"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1020"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1021"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1022"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1023"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1024"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1025"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1026"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1027"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1028"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1029"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1030"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1031"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1032"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1033"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1034"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1035"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1036"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1037"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1038"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1039"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1040"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1041"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1042"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1043"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1044"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1045"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1046"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1047"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1048"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1049"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1050"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1051"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1052"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1053"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1054"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1055"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1056"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1057"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1058"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1059"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1060"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1061"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1062"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1063"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1064"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1065"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1066"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1067"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1068"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1069"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1070"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1071"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1072"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1073"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1074"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1075"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1076"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1077"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1078"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1079"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1080"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1081"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1082"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1083"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1084"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1085"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1086"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1087"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1088"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1089"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1090"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1091"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1092"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1093"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1094"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1095"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1096"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1097"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1098"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1099"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1100"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1101"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1102"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1103"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1104"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1105"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1106"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1107"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1108"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1109"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1110"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1111"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1112"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1113"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1114"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1115"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1116"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1117"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1118"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1119"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1120"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1121"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1122"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1123"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1124"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1125"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1126"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1127"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1128"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1129"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1130"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1131"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1132"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1133"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1134"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1135"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1136"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1137"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1138"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1139"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1140"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1141"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1142"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1143"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1144"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1145"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1146"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1147"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1148"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1149"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1150"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1151"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1152"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1153"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1154"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1155"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1156"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1157"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1158"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1159"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1160"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1161"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1162"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1163"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1164"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1165"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1166"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1167"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1168"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1169"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1170"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1171"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1172"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1173"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1174"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1175"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1176"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1177"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1178"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1179"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1180"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1181"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1182"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1183"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1184"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1185"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1186"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1187"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1188"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1189"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1190"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1191"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1192"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1193"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1194"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1195"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1196"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1197"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1198"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1199"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1200"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1201"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1202"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1203"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1204"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1205"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1206"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1207"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1208"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1209"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1210"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1211"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1212"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1213"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1214"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1215"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1216"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1217"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1218"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1219"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1220"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1221"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1222"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1223"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1224"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1225"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1226"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1227"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1228"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1229"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1230"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1231"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1232"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1233"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1234"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1235"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1236"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1237"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1238"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1239"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1240"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1241"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1242"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1243"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1244"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1245"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1246"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1247"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1248"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1249"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1250"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1251"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1252"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1253"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1254"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1255"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1256"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1257"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1258"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1259"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1260"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1261"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1262"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1263"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1264"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1265"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1266"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1267"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1268"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1269"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1270"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1271"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1272"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1273"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1274"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1275"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1276"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1277"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1278"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1279"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1280"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1281"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1282"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1283"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1284"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1285"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1286"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1287"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1288"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1289"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1290"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1291"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1292"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1293"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1294"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1295"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1296"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1297"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1298"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1299"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1300"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1301"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1302"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1303"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1304"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1305"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1306"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1307"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1308"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1309"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1310"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1311"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1312"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1313"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1314"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1315"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1316"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1317"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1318"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1319"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1320"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1321"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1322"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1323"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1324"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1325"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1326"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1327"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1328"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1329"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1330"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1331"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1332"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1333"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1334"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1335"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1336"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1337"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1338"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1339"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1340"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1341"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1342"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1343"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1344"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1345"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1346"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1347"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1348"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1349"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1350"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1351"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1352"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1353"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1354"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1355"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1356"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1357"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1358"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1359"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1360"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1361"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1362"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1363"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1364"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1365"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1366"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1367"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1368"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1369"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1370"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1371"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1372"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1373"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1374"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1375"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1376"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1377"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1378"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1379"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1380"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1381"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1382"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1383"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1384"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1385"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1386"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1387"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1388"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1389"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1390"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1391"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1392"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1393"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1394"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1395"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1396"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1397"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1398"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1399"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1400"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1401"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1402"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1403"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1404"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1405"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1406"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1407"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1408"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1409"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1410"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1411"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1412"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1413"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1414"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1415"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1416"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1417"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1418"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1419"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1420"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1421"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1422"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1423"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1424"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1425"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1426"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1427"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1428"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1429"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1430"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1431"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1432"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1433"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1434"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1435"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1436"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1437"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1438"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1439"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1440"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1441"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1442"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1443"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1444"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1445"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1446"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1447"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1448"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1449"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1450"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1451"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1452"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1453"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1454"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1455"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1456"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1457"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1458"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1459"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1460"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1461"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1462"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1463"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1464"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1465"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1466"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1467"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1468"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1469"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1470"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1471"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1472"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1473"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1474"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1475"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1476"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1477"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1478"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1479"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1480"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1481"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1482"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1483"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1484"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1485"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1486"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1487"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1488"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1489"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1490"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1491"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1492"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1493"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1494"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1495"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1496"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1497"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1498"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1499"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1500"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1501"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1502"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1503"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1504"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1505"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1506"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1507"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1508"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1509"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1510"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1511"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1512"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1513"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1514"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1515"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1516"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1517"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1518"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1519"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1520"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1521"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1522"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1523"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1524"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1525"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1526"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1527"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1528"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1529"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1530"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1531"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1532"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1533"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1534"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1535"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1536"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1537"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1538"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1539"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1540"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1541"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1542"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1543"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1544"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1545"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1546"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1547"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1548"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1549"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1550"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1551"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1552"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1553"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1554"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1555"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1556"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1557"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1558"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1559"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1560"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1561"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1562"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1563"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1564"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1565"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1566"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1567"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1568"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1569"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1570"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1571"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1572"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1573"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1574"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1575"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1576"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1577"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1578"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1579"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1580"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1581"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1582"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1583"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1584"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1585"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1586"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1587"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1588"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1589"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1590"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1591"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1592"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1593"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1594"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1595"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1596"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1597"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1598"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1599"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1600"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1601"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1602"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1603"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1604"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1605"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1606"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1607"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1608"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1609"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1610"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1611"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1612"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1613"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1614"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1615"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1616"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1617"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1618"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1619"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1620"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1621"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1622"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1623"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1624"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1625"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1626"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1627"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1628"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1629"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1630"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1631"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1632"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1633"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1634"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1635"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1636"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1637"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1638"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1639"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1640"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1641"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1642"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1643"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1644"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1645"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1646"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1647"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1648"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1649"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1650"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1651"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1652"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1653"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1654"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1655"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1656"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1657"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1658"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1659"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1660"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1661"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1662"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1663"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1664"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1665"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1666"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1667"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1668"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1669"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1670"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1671"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1672"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1673"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1674"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1675"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1676"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1677"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1678"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1679"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1680"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1681"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1682"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1683"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1684"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1685"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1686"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1687"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1688"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1689"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1690"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1691"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1692"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1693"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1694"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1695"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1696"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1697"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1698"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1699"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1700"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1701"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1702"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1703"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1704"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1705"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1706"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1707"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1708"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1709"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1710"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1711"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1712"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1713"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1714"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1715"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1716"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1717"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1718"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1719"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1720"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1721"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1722"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1723"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1724"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1725"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1726"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1727"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1728"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1729"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1730"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1731"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1732"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1733"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1734"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1735"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1736"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1737"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1738"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1739"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1740"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1741"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1742"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1743"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1744"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "mW1745"
+type = "float"
+format = "%9.0g"
+
+[[scripts]]
+path = "demo/columbus/DO_moransi_columbus.do"
+kind = "script"
+sha256 = "a4b15cc7003372bdcc19f4d8f58bf3b8ce12532f7333e7f08e31b80cdb592692"
+inputs = [
+    "data/columbus.xlsx",
+    "data/columbus.dta",
+]
+outputs = [
+    "log/LOG_moransi_columbus.log",
+    "data/columbus.dta",
+    "data/columbus_swm_dist8_std.dta",
+]
+
+[[scripts]]
+path = "demo/japan_mesh_pop/DO_moransi_mesh_1km.do"
+kind = "script"
+sha256 = "d38ff638cc1053199eed772eeba3c1234e5ef596aa9b01ac4cf76b6c067fd2d2"
+inputs = [
+    "SHP_pref_greater_tokyo.dta",
+    "SHP_pref_greater_tokyo_shp.dta",
+    "data/DTA_id_pref.dta",
+    "data/CSV_mesh3_data_pc2015.csv",
+    "SHP_mesh_1km_greater_tokyo.dta",
+    "data/DTA_mesh3_data_pc2015.dta",
+]
+outputs = [
+    "log/LOG_moransi_mesh_1km.log",
+    "data/DTA_id_pref.dta",
+    "SHP_pref_greater_tokyo_shp.dta",
+    "data/DTA_mesh3_data_pc2015.dta",
+    "fig/FIG_mesh_1km_pop.png",
+    "fig/FIG_mesh_1km_localmoransi_significance.png",
+    "fig/FIG_mesh_1km_localmoransi_category.png",
+    "fig/FIG_scatter_1km_pop.png",
+]
+
+[[scripts]]
+path = "demo/japan_mesh_pop/DO_moransi_mesh_1km_for_log.do"
+kind = "script"
+sha256 = "c645fef9365805cac90f6c46a89a14b958635a28f9e0a2488bdb9275244ef8b4"
+inputs = [
+    "SHP_pref_greater_tokyo.dta",
+    "SHP_pref_greater_tokyo_shp.dta",
+    "data/DTA_id_pref.dta",
+    "data/CSV_mesh3_data_pc2015.csv",
+    "SHP_mesh_1km_greater_tokyo.dta",
+    "data/DTA_mesh3_data_pc2015.dta",
+]
+outputs = [
+    "data/DTA_id_pref.dta",
+    "SHP_pref_greater_tokyo_shp.dta",
+    "data/DTA_mesh3_data_pc2015.dta",
+]
+
+[[scripts]]
+path = "demo/japan_muni_unemp/DO_moransi_unemp.do"
+kind = "script"
+sha256 = "cccb6f1fd183ca0507a3ddb34dd774a9f126d2584eba8c394c6ad561275b47d3"
+inputs = [
+    "data/DTA_ur_1980_2005_all.dta",
+    "SHP_poly_muni_seirei_pc2011",
+    "data/DTA_ur_1980_2005_all_export.dta",
+]
+outputs = [
+    "log/LOG_moransi_unemp.log",
+    "fig/FIG_moran_ur2005.svg",
+    "data/SWM_ur_dist2_std.dta",
+    "fig/FIG_map_ur2005.svg",
+    "fig/FIG_map_ur2005.png",
+    "fig/FIG_map_ur2005_lmoransi_significance.svg",
+    "fig/FIG_map_ur2005_lmoransi_significance.png",
+    "fig/FIG_map_ur2005_lmoransi_cluster.svg",
+    "fig/FIG_map_ur2005_lmoransi_cluster.png",
+]
+
+[[scripts]]
+path = "demo/japan_muni_unemp/DO_moransi_unemp_log.do"
+kind = "script"
+sha256 = "255c522664d8dd5fe344e1eba6d88a31dc97aa70f59d6990355ba295b47608a3"
+inputs = ["data/DTA_ur_1980_2005_all.dta"]
+outputs = [
+    "fig/FIG_moran_ur2005.svg",
+    "FIG_moran_ur2005.svg",
+]

@@ -1,0 +1,36 @@
+cell: P1
+data: case_E, columns y1-y3
+model: f =~ y1 + y2 + y3; y2 ~~ y1
+options: sem(model, data, ordered = <all items>, estimator = "WLSMV", parameterization = "delta", test = "scaled.shifted", zero.add = c(0.5, 0), zero.keep.margins = TRUE, std.lv = <TRUE; FALSE for P5>) with std.lv = TRUE
+fit_object: yes
+converged: yes
+df: -1
+ses_finite: no
+n_warnings: 1
+warning[1]: lavaan->lav_model_vcov():  
+       Could not compute standard errors! The information matrix could not be 
+       inverted. This may be a symptom that the model is not identified.
+n_messages: 0
+error: none
+note: expected-refusal cell (dwlsmv refuses at the count check, df -1). No estimate is a comparison target.
+
+cell: P9
+data: rescov_p9, columns y1-y4
+model: f =~ y1 + y2 + y3 + y4; y1 ~~ y2; y3 ~~ y4
+options: sem(model, data, ordered = <all four>, estimator = "WLSMV", parameterization = "delta", std.lv = TRUE); no other option
+fit_object: yes
+converged: yes
+df: 0
+ses_finite: no
+n_warnings: 2
+warning[1]: lavaan->lav_model_vcov():  
+       Could not compute standard errors! The information matrix could not be 
+       inverted. This may be a symptom that the model is not identified.
+warning[2]: lavaan->lav_test_sb():  
+       could not invert information matrix needed for robust test statistic
+n_messages: 0
+error: none
+parameterization_check: pass (y1~~y2 and y3~~y4 free off-diagonal Theta entries; psi_ff = 1 fixed; parameterization delta)
+rho_check: max |implied rho - (lambda_j psi lambda_k + theta_jk)| = 0.000e+00; criterion <= 1e-12: pass
+lclass: L2 (converges, df 0, a warning; its text is above)
+note: expected-refusal cell. No estimate is a comparison target and none is recorded here.

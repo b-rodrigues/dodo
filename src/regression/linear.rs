@@ -297,6 +297,41 @@ pub fn fit_ols(
         _ => df_r,
     };
 
+    // For robust/HC2/HC3/cluster VCE, Stata reports the Wald F-statistic
+    // F = (1 / df_m) * b_s' * V_ss^{-1} * b_s over non-constant, non-omitted terms.
+    let f_stat = if matches!(effective_vce, VceMode::Ols | VceMode::Oim) {
+        f_stat
+    } else {
+        let slope_idx: Vec<usize> = term_names
+            .iter()
+            .enumerate()
+            .filter(|(j, name)| {
+                (noconstant || name.as_str() != "_cons")
+                    && ses.get(*j).copied().is_some_and(|s| s > 0.0 && s.is_finite())
+            })
+            .map(|(j, _)| j)
+            .collect();
+        let m = slope_idx.len();
+        if m == 0 || reported_df_r == 0 {
+            None
+        } else {
+            let sub_v: Vec<Vec<f64>> = slope_idx
+                .iter()
+                .map(|&i| slope_idx.iter().map(|&j| vcov[i][j]).collect())
+                .collect();
+            let sub_b: Vec<f64> = slope_idx.iter().map(|&i| coefs[i]).collect();
+            invert_matrix(&sub_v).ok().map(|v_inv| {
+                let mut q = 0.0;
+                for i in 0..m {
+                    for j in 0..m {
+                        q += sub_b[i] * v_inv[i][j] * sub_b[j];
+                    }
+                }
+                (q / (m as f64)).max(0.0)
+            })
+        }
+    };
+
     Ok(FittedRegression {
         kind: ModelKind::Ols,
         depvar_col,

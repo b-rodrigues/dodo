@@ -1305,6 +1305,8 @@ pub(super) struct EgenOptions {
     pub(super) at: Option<String>,
     pub(super) icodes: bool,
     pub(super) group: Option<usize>,
+    pub(super) mean: Option<f64>,
+    pub(super) std: Option<f64>,
 }
 
 pub(super) fn parse_egen_options(text: &str) -> Result<EgenOptions, String> {
@@ -1334,6 +1336,21 @@ pub(super) fn parse_egen_options(text: &str) -> Result<EgenOptions, String> {
                 .parse::<usize>()
                 .map_err(|_| rc_err(198, format!("invalid egen group({inner})")))?;
             opts.group = Some(g);
+        } else if let Some(inner) = parse_paren_option(&tok, &["mean", "me", "mea"]) {
+            let m = inner
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| rc_err(198, format!("invalid egen mean({inner})")))?;
+            opts.mean = Some(m);
+        } else if let Some(inner) = parse_paren_option(&tok, &["std", "st"]) {
+            let s = inner
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| rc_err(198, format!("invalid egen std({inner})")))?;
+            if s <= 0.0 || !s.is_finite() {
+                return Err(rc_err(198, format!("egen std({inner}) must be positive")));
+            }
+            opts.std = Some(s);
         } else if let Some(inner) = parse_paren_option(&tok, &["lname"]) {
             opts.label = true;
             opts.lname = Some(inner.trim().to_string());
@@ -1551,16 +1568,26 @@ fn parse_numlist_mode(
     allow_reverse_slash: bool,
     missingok: bool,
 ) -> Result<Vec<String>, String> {
-    // Collapse whitespace around `/` so `1 / 4`, `1 /4`, `1/ 4` parse as `1/4`.
+    // Collapse whitespace around `/`, before `(`, and after `)` so
+    // `1 / 4`, `1 (-1) 1`, and `1 (2) 10` parse as single range tokens.
     let mut norm = String::with_capacity(text.len());
     let chars: Vec<char> = text.chars().collect();
     let mut ci = 0usize;
     while ci < chars.len() {
-        if chars[ci] == '/' {
+        if chars[ci] == '/' || chars[ci] == '(' {
             while norm.ends_with(|c: char| c.is_whitespace()) {
                 norm.pop();
             }
-            norm.push('/');
+            norm.push(chars[ci]);
+            ci += 1;
+            while ci < chars.len() && chars[ci].is_whitespace() {
+                ci += 1;
+            }
+        } else if chars[ci] == ')' {
+            while norm.ends_with(|c: char| c.is_whitespace()) {
+                norm.pop();
+            }
+            norm.push(')');
             ci += 1;
             while ci < chars.len() && chars[ci].is_whitespace() {
                 ci += 1;
@@ -1644,6 +1671,24 @@ fn parse_numlist_mode(
         values.push(format_numlist_elem(eval_numlist_real(token)?));
     }
     Ok(values)
+}
+
+#[cfg(test)]
+mod numlist_step_tests {
+    use super::*;
+
+    #[test]
+    fn parses_parenthesized_step_with_spaces() {
+        assert_eq!(parse_forvalues_range("1 (-1) 1").unwrap(), vec!["1"]);
+        assert_eq!(
+            parse_forvalues_range("1 (2) 7").unwrap(),
+            vec!["1", "3", "5", "7"]
+        );
+        assert_eq!(
+            parse_forvalues_range("5 (-2) 1").unwrap(),
+            vec!["5", "3", "1"]
+        );
+    }
 }
 
 pub(super) fn collect_rename_pairs(

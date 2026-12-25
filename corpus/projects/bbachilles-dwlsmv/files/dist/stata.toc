@@ -1,0 +1,5 @@
+v 3
+d dwlsmv: SEM/CFA for ordinal indicators (DWLS, WLSMV test)
+d Erik Ruzek
+d Distribution-Date: 20261211
+p dwlsmv

@@ -1,0 +1,21 @@
+dwlsmv release build provenance (written by tools/stage_release.ps1)
+Date:            20261211
+Built under:     StataMP 16.1, serial [milestone] (milestone machine, Windows ARM, x86 build under emulation)
+Checked out at:  8e6f0de1edf810d81f5048126dca85d508fbbb0b
+src/mata last changed in: fb18d908f3e4212460170c862011738d100b3e0c
+ldwlsmv.mlib:    1623256 bytes, MD5 B09FD78D2BF9867BE11A52F543E805F3, 328 functions, 168 source files
+
+dist/ file MD5s:
+  C88619B3E94FE435B52B7706D3651B0E  difftest.ado  7162 bytes
+  3480F441C1B2DE379AF9E672C24833A5  difftest.sthlp  7346 bytes
+  220C9C2F44F8F4A39634C61CEF248B9E  dwlsmv.ado  67656 bytes
+  2B7013B1AB303B3C3F734516D71704F5  dwlsmv.pkg  740 bytes
+  66A49B8AAD2DBC421674CE26EE5DE123  dwlsmv.sthlp  120137 bytes
+  55C5062D861B7F2F254595C975770112  dwlsmv_example.dta  38782 bytes
+  A5C03DA5A652BBA2205220DD7F33970E  dwlsmv_example_mg.dta  29257 bytes
+  31183EBEDD0BFE638D8BEAA1D0AC7088  dwlsmv_example_so.dta  30414 bytes
+  76E361601A1199CD0B9F371F8A0C50E9  efacompare.ado  17265 bytes
+  4CA002ADCACEFF5BADC247C973948879  efacompare.sthlp  15379 bytes
+  B09FD78D2BF9867BE11A52F543E805F3  ldwlsmv.mlib  1623256 bytes
+  2C5CB5DF16C2EF6F90A7CDD9F86D236F  stata.toc  116 bytes
+  D8FF821780CC6D8CE9505E4ACA1EB253  _dwlsmv_translate.ado  8691 bytes

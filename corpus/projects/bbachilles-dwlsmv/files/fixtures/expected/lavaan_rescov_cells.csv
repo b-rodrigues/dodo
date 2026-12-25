@@ -1,0 +1,10 @@
+cell,role,data,items,model,std_lv,attempted,fit_object,converged,df,N,npar,admissible,n_warnings,n_messages,ses_finite,lavaan_version
+P2,target,case_E,y1-y4,f =~ y1 + y2 + y3 + y4; y2 ~~ y1,1,1,1,1,1,5000,13,1,0,0,1,0.7.2
+P3,target,case_E,y1-y4,f1 =~ y1 + y2; f2 =~ y3 + y4; f2 ~~ f1; y3 ~~ y1,1,1,1,1,0,5000,14,1,0,0,1,0.7.2
+P4,target,rescov_long,y1-y6,f1 =~ y1 + y2 + y3; f2 =~ y4 + y5 + y6; f2 ~~ f1; y4 ~~ y1; y5 ~~ y2; y6 ~~ y3,1,1,1,1,5,1000,22,1,0,0,1,0.7.2
+P5,target,rescov_long,y1-y6,f1 =~ y1 + y2 + y3; f2 =~ y4 + y5 + y6; f2 ~~ f1; y4 ~~ y1; y5 ~~ y2; y6 ~~ y3,0,1,1,1,5,1000,22,1,0,0,1,0.7.2
+P6,target,rescov_long,y1-y6,f1 =~ y1 + y2 + y3 + y4; f2 =~ y4 + y5 + y6; f2 ~~ f1; y4 ~~ y1; y5 ~~ y2; y6 ~~ y3,1,1,1,1,4,1000,23,1,0,0,1,0.7.2
+P7a,target,case_E,y1-y6,f1 =~ y1 + y2 + y3; f2 =~ y4 + y5 + y6; f2 ~ f1; y2 ~~ y1,1,1,1,1,7,5000,20,1,0,0,1,0.7.2
+P8,target,case_E,y1-y6,f1 =~ y1 + y2 + y3; f2 =~ y4 + y5 + y6; f2 ~ f1; y5 ~~ y4,1,1,1,1,7,5000,20,1,0,0,1,0.7.2
+P1,outcome record only,case_E,y1-y3,f =~ y1 + y2 + y3; y2 ~~ y1,1,1,1,1,-1,5000,,,1,0,0,0.7.2
+P9,outcome record only,rescov_p9,y1-y4,f =~ y1 + y2 + y3 + y4; y1 ~~ y2; y3 ~~ y4,1,1,1,1,0,500,,,2,0,0,0.7.2

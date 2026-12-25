@@ -2744,6 +2744,39 @@ impl Mata {
                     }
                 })?))
             }
+            "nchi2" | "nchi2tail" | "invnchi2" | "invnchi2tail" => {
+                nargs(name, v, 3, 3)?;
+                let df = real(name, v, 0)?;
+                let np = real(name, v, 1)?;
+                let x = real(name, v, 2)?;
+                let is_inv = name.starts_with("inv");
+                let is_tail = name.ends_with("tail");
+                let r = df.r.max(np.r).max(x.r);
+                let c = df.c.max(np.c).max(x.c);
+                let mut out = Mat::filled(r, c, 0.0);
+                for i in 0..r {
+                    for j in 0..c {
+                        let d = df.d[if df.r == 1 { 0 } else { i } * df.c + if df.c == 1 { 0 } else { j }];
+                        let l = np.d[if np.r == 1 { 0 } else { i } * np.c + if np.c == 1 { 0 } else { j }];
+                        let z = x.d[if x.r == 1 { 0 } else { i } * x.c + if x.c == 1 { 0 } else { j }];
+                        let val = if is_miss(d) || is_miss(l) || is_miss(z) || d <= 0.0 || l < 0.0 {
+                            MISSING
+                        } else if is_inv {
+                            let p = if is_tail { 1.0 - z } else { z };
+                            let res = crate::regression::invnchi2(d, l, p);
+                            if res.is_finite() { res } else { MISSING }
+                        } else if is_tail {
+                            let res = crate::regression::nchi2_sf(d, l, z);
+                            if res.is_finite() { res } else { MISSING }
+                        } else {
+                            let res = crate::regression::nchi2_cdf(d, l, z);
+                            if res.is_finite() { res } else { MISSING }
+                        };
+                        out.set(i, j, val);
+                    }
+                }
+                Ok(Value::Real(out))
+            }
             "invchi2" | "invchi2tail" => {
                 nargs(name, v, 2, 2)?;
                 let is_tail = name == "invchi2tail";
@@ -3028,6 +3061,36 @@ impl Mata {
                     })
                     .collect();
                 Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
+            }
+            "abbrev" => {
+                nargs(name, v, 2, 2)?;
+                let sm = v[0].smat()?;
+                let nm = real(name, v, 1)?;
+                let r = sm.r.max(nm.r);
+                let c = sm.c.max(nm.c);
+                let mut d = Vec::with_capacity(r * c);
+                for i in 0..r {
+                    for j in 0..c {
+                        let s = &sm.d[if sm.r == 1 { 0 } else { i } * sm.c + if sm.c == 1 { 0 } else { j }];
+                        let n_raw = nm.d[if nm.r == 1 { 0 } else { i } * nm.c + if nm.c == 1 { 0 } else { j }];
+                        let n = if is_miss(n_raw) { 12usize } else { n_raw.max(1.0) as usize };
+                        let chars: Vec<char> = s.chars().collect();
+                        let res = if chars.len() <= n {
+                            s.clone()
+                        } else if n <= 5 {
+                            chars[..n].iter().collect()
+                        } else {
+                            let keep_end = 2usize.min(n - 3);
+                            let keep_start = n - 1 - keep_end;
+                            let mut out_s: String = chars[..keep_start].iter().collect();
+                            out_s.push('~');
+                            out_s.extend(&chars[chars.len() - keep_end..]);
+                            out_s
+                        };
+                        d.push(res);
+                    }
+                }
+                Ok(Value::Str(SMat { r, c, d }))
             }
             "strlower" | "strupper" | "strtrim" | "strltrim" | "strrtrim" | "stritrim"
             | "ustrlower" | "ustrupper" | "ustrtrim" | "ustrltrim" | "ustrrtrim" => {
@@ -4621,6 +4684,45 @@ impl Mata {
                     }
                     _ => Err(rc_err(3250, "colshape(): real or string matrix expected")),
                 }
+            }
+            "vech" => {
+                nargs(name, v, 1, 1)?;
+                let m = real(name, v, 0)?;
+                if m.r != m.c {
+                    return Err(rc_err(3205, "vech(): square matrix expected"));
+                }
+                let n = m.r;
+                let mut d = Vec::with_capacity(n * (n + 1) / 2);
+                for j in 0..n {
+                    for i in j..n {
+                        d.push(m.at(i, j));
+                    }
+                }
+                let len = d.len();
+                Ok(Value::Real(Mat { r: len, c: 1, d }))
+            }
+            "invvech" => {
+                nargs(name, v, 1, 1)?;
+                let vec = real(name, v, 0)?;
+                if vec.c != 1 && vec.r != 1 {
+                    return Err(rc_err(3201, "invvech(): vector expected"));
+                }
+                let len = vec.d.len();
+                let n = ((-1.0 + (1.0 + 8.0 * len as f64).sqrt()) / 2.0).round() as usize;
+                if n * (n + 1) / 2 != len {
+                    return Err(rc_err(3300, "invvech(): invalid vector length"));
+                }
+                let mut out = Mat::filled(n, n, 0.0);
+                let mut idx = 0;
+                for j in 0..n {
+                    for i in j..n {
+                        let val = vec.d[idx];
+                        out.set(i, j, val);
+                        out.set(j, i, val);
+                        idx += 1;
+                    }
+                }
+                Ok(Value::Real(out))
             }
             "lowertriangle" | "uppertriangle" => {
                 nargs(name, v, 1, 2)?;

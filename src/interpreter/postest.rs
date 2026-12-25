@@ -2746,6 +2746,57 @@ impl Interpreter {
                 }
                 Ok(())
             }
+            "replay" | "rep" | "repl" | "repla" => {
+                let (main, _options) = split_comma(after.trim());
+                let names = split_names(main.trim());
+                let replay_one = |reg: &crate::regression::FittedRegression, label: Option<&str>, level: f64| {
+                    if let Some(lbl) = label {
+                        println!("\nModel {lbl}");
+                    }
+                    let t_df = if reg.df_r > 0 && reg.f_stat.is_some() {
+                        Some(reg.df_r as f64)
+                    } else {
+                        None
+                    };
+                    print_coef_table(reg, &reg.depvar_name, t_df, None, level);
+                };
+                if names.is_empty() {
+                    if let Some(reg) = self.last_regression.as_ref() {
+                        if !quiet {
+                            replay_one(reg, None, self.level);
+                        }
+                    } else if self.e_results.contains_key("cmd") {
+                        // eclass program posted via ereturn post; silent replay if no FittedRegression
+                    } else {
+                        return Err(rc_err(301, "last estimates not found"));
+                    }
+                } else {
+                    for tname in names {
+                        if tname == "." {
+                            if let Some(reg) = self.last_regression.as_ref() {
+                                if !quiet {
+                                    replay_one(reg, None, self.level);
+                                }
+                            } else {
+                                return Err(rc_err(301, "last estimates not found"));
+                            }
+                        } else if let Some(reg) = self.stored_estimates.get(&tname) {
+                            if !quiet {
+                                replay_one(reg, Some(&tname), self.level);
+                            }
+                        } else if let Some(snap) = self.stored_eclass.get(&tname) {
+                            if let Some(reg) = snap.regression.as_ref() {
+                                if !quiet {
+                                    replay_one(reg, Some(&tname), self.level);
+                                }
+                            }
+                        } else {
+                            return Err(rc_err(111, format!("estimation result {tname} not found")));
+                        }
+                    }
+                }
+                Ok(())
+            }
             other => Err(format!("estimates subcommand '{other}' is not implemented")),
         }
     }

@@ -47,7 +47,11 @@ pub fn prepare_lines(text: &str) -> Vec<String> {
             current.clear();
             continue;
         }
-        if !in_mata && current.trim().is_empty() && cleaned.trim_start().starts_with('*') {
+        if !in_mata
+            && delimiter == Delimiter::Cr
+            && current.trim().is_empty()
+            && cleaned.trim_start().starts_with('*')
+        {
             current.clear();
             star_comment_continuation = continuation;
             continue;
@@ -90,7 +94,7 @@ pub fn prepare_lines(text: &str) -> Vec<String> {
                 let (completed, remainder) = split_semicolon_statements(&current);
                 for stmt in completed {
                     let s = stmt.trim().to_string();
-                    if !s.is_empty() {
+                    if !s.is_empty() && (in_mata || !s.starts_with('*')) {
                         statements.push(s);
                     }
                 }
@@ -101,7 +105,7 @@ pub fn prepare_lines(text: &str) -> Vec<String> {
 
     if !star_comment_continuation {
         let line = current.trim().to_string();
-        if !line.is_empty() {
+        if !line.is_empty() && (in_mata || !line.starts_with('*')) {
             statements.push(line);
         }
     }
@@ -109,14 +113,23 @@ pub fn prepare_lines(text: &str) -> Vec<String> {
 }
 
 fn parse_delimit_directive(trimmed: &str) -> Option<Delimiter> {
-    let rest = trimmed
-        .strip_prefix("#delimit")
-        .or_else(|| trimmed.strip_prefix("#d"))
-        .or_else(|| trimmed.strip_prefix("#DELIMIT"))?;
-    // Ensure "#d" is followed by whitespace, ";", or nothing (not "#define").
-    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) && !rest.starts_with(';') {
+    if !trimmed.starts_with('#') {
         return None;
     }
+    let after_hash = &trimmed[1..];
+    let cmd_end = after_hash
+        .find(|c: char| c.is_whitespace() || c == ';')
+        .unwrap_or(after_hash.len());
+    let cmd = &after_hash[..cmd_end];
+    if cmd.is_empty()
+        || !matches!(
+            cmd.to_ascii_lowercase().as_str(),
+            "d" | "de" | "del" | "deli" | "delim" | "delimi" | "delimit"
+        )
+    {
+        return None;
+    }
+    let rest = &after_hash[cmd_end..];
     let arg = rest.split_whitespace().next()?;
     if arg == ";" {
         Some(Delimiter::Semicolon)
@@ -290,6 +303,23 @@ fn split_semicolon_statements(buffer: &str) -> (Vec<String>, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handles_delim_abbrev_and_star_comments_in_semicolon_mode() {
+        let script = "\
+#delim ;
+*
+ multi-line star comment
+ *;
+local a = 1;
+* single line comment;
+local b = 2;
+#delimit cr
+display `a'
+";
+        let stmts = prepare_lines(script);
+        assert_eq!(stmts, vec!["local a = 1", "local b = 2", "display `a'"]);
+    }
 
     #[test]
     fn handles_delimit_semicolon_and_cr() {

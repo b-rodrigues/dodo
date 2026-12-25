@@ -4060,6 +4060,24 @@ impl Interpreter {
                         index = close + 1;
                         continue;
                     }
+                    // Stata [P] char: shorthand `_dta[cname]` and `varname[cname]` inside local macros.
+                    if let Some(lb) = inner.find('[') {
+                        if inner.ends_with(']') && lb > 0 {
+                            let target = inner[..lb].trim();
+                            let cname = inner[lb + 1..inner.len() - 1].trim();
+                            if !target.is_empty()
+                                && is_macro_name(target)
+                                && !cname.contains('[')
+                                && !cname.contains(']')
+                            {
+                                if let Ok(val) = self.eval_extended_macro_fn(&format!("char {inner}")) {
+                                    output.push_str(&val);
+                                    index = close + 1;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
                     if let Some(target) = inner.strip_prefix("++").filter(|s| is_macro_name(s)) {
                         let cur: i64 = self
                             .locals

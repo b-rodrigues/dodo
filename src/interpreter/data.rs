@@ -925,6 +925,46 @@ impl Interpreter {
                         group_labels = Some(lbls);
                     }
                 }
+                "std" => {
+                    if args.is_empty() {
+                        return Err("egen std() requires an argument".to_string());
+                    }
+                    let target_mean = opts.mean.unwrap_or(0.0);
+                    let target_sd = opts.std.unwrap_or(1.0);
+                    let mut per_group: Vec<Vec<(usize, f64)>> = vec![Vec::new(); grouping.groups.len()];
+                    for (row, &selected) in mask.iter().enumerate() {
+                        if !selected {
+                            continue;
+                        }
+                        let env = self.row_env(dataset, row);
+                        match evaluate(args, &env)? {
+                            Cell::Number(v) => per_group[grouping.group_of_row[row]].push((row, v)),
+                            Cell::Missing | Cell::ExtendedMissing(_) => {}
+                            Cell::String(_) => {
+                                return Err("egen std() requires a numeric expression".to_string())
+                            }
+                        }
+                    }
+                    for group_pairs in &per_group {
+                        if group_pairs.len() < 2 {
+                            continue;
+                        }
+                        let n = group_pairs.len() as f64;
+                        let mean = group_pairs.iter().map(|(_, x)| x).sum::<f64>() / n;
+                        let var = group_pairs
+                            .iter()
+                            .map(|(_, x)| (x - mean).powi(2))
+                            .sum::<f64>()
+                            / (n - 1.0);
+                        let sd = var.sqrt();
+                        if sd == 0.0 || !sd.is_finite() {
+                            continue;
+                        }
+                        for &(row, x) in group_pairs {
+                            values[row] = Cell::Number(((x - mean) / sd) * target_sd + target_mean);
+                        }
+                    }
+                }
                 "mean" | "median" | "sd" | "min" | "max" | "sum" | "total" | "count" => {
                     if args.is_empty() {
                         return Err(format!("egen {function}() requires an argument"));
@@ -3157,9 +3197,24 @@ impl Interpreter {
             .collect::<Vec<_>>()
             .join(" ");
 
+        let width: usize = dataset
+            .variables
+            .iter()
+            .map(|v| match v.storage_type {
+                VariableType::Byte => 1,
+                VariableType::Int => 2,
+                VariableType::Long | VariableType::Float => 4,
+                VariableType::Double => 8,
+                VariableType::FixedString(n) => n as usize,
+                VariableType::LongString => 8,
+            })
+            .sum();
+
         let mut r_map = HashMap::new();
         r_map.insert("N".to_string(), Cell::Number(n as f64));
         r_map.insert("k".to_string(), Cell::Number(k as f64));
+        r_map.insert("width".to_string(), Cell::Number(width as f64));
+        r_map.insert("widthmax".to_string(), Cell::Number(393_216.0));
         r_map.insert(
             "datalabel".to_string(),
             Cell::String(dataset.dataset_label.clone()),
@@ -3758,7 +3813,10 @@ impl Interpreter {
             let col = dataset.column_index(src_name)?;
             let lbl_name = &dataset.variables[col].value_label;
             if lbl_name.is_empty() {
-                return Err(format!("decode: '{src_name}' has no value label attached"));
+                return Err(rc_err(
+                    182,
+                    format!("decode: '{src_name}' has no value label attached"),
+                ));
             }
             let set = dataset
                 .value_labels

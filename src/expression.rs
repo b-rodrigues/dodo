@@ -2386,6 +2386,41 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             _ => Ok(Cell::Missing),
         },
+        "nchi2" | "nchi2tail" => match (
+            numeric_arg(&values, 0)?,
+            numeric_arg(&values, 1)?,
+            numeric_arg(&values, 2)?,
+        ) {
+            (Some(df), Some(np), Some(x)) if df > 0.0 && np >= 0.0 => {
+                let v = if name == "nchi2" {
+                    crate::regression::nchi2_cdf(df, np, x)
+                } else {
+                    crate::regression::nchi2_sf(df, np, x)
+                };
+                if v.is_finite() {
+                    Ok(Cell::Number(v))
+                } else {
+                    Ok(Cell::Missing)
+                }
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "invnchi2" | "invnchi2tail" => match (
+            numeric_arg(&values, 0)?,
+            numeric_arg(&values, 1)?,
+            numeric_arg(&values, 2)?,
+        ) {
+            (Some(df), Some(np), Some(p)) if df > 0.0 && np >= 0.0 && (0.0..=1.0).contains(&p) => {
+                let target_p = if name == "invnchi2tail" { 1.0 - p } else { p };
+                let v = crate::regression::invnchi2(df, np, target_p);
+                if v.is_finite() {
+                    Ok(Cell::Number(v))
+                } else {
+                    Ok(Cell::Missing)
+                }
+            }
+            _ => Ok(Cell::Missing),
+        },
         "invchi2" | "invchi2tail" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
             (Some(df), Some(p)) if df > 0.0 && (0.0..=1.0).contains(&p) => {
                 let cdf_target = if name == "invchi2tail" { 1.0 - p } else { p };
@@ -2614,6 +2649,44 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                     .unwrap_or(0)
             };
             Ok(Cell::Number(pos as f64))
+        }
+        "subinword" | "usubinword" => {
+            if values.len() < 4 {
+                return Err("subinword() requires 4 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let from = string_arg(&values, 1)?;
+            let to = string_arg(&values, 2)?;
+            if from.is_empty() {
+                return Ok(Cell::String(s.to_string()));
+            }
+            let max_repl = numeric_arg(&values, 3)?.map(|n| n.trunc().max(0.0) as usize);
+            let mut out = String::with_capacity(s.len());
+            let mut replaced = 0usize;
+            let bytes = s.as_bytes();
+            let mut i = 0usize;
+            while i < bytes.len() {
+                if bytes[i].is_ascii_whitespace() {
+                    let start = i;
+                    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                    out.push_str(&s[start..i]);
+                } else {
+                    let start = i;
+                    while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                    let word = &s[start..i];
+                    if word == from && max_repl.is_none_or(|m| replaced < m) {
+                        out.push_str(to);
+                        replaced += 1;
+                    } else {
+                        out.push_str(word);
+                    }
+                }
+            }
+            Ok(Cell::String(out))
         }
         "subinstr" => {
             if values.len() < 4 {
