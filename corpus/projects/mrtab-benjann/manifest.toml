@@ -1,0 +1,267 @@
+scripts = []
+
+[project]
+id = "mrtab-benjann"
+source = "github"
+repository = "https://github.com/benjann/mrtab.git"
+commit = "eacf00a1667086e9c23cbae822501b8ef223d7d8"
+license = "MIT"
+
+[summary]
+file_count = 12
+total_bytes = 435866
+do_files = 0
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 280
+sha256 = "6b4978a5ba0f641d7c2afc27590b4a2cb2e3c05cd1c1febfa856c35ab1ed2ac2"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "a1d281d076a69830224c7e8a78277004d39991deedb1462478800a003a52b728"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1055
+sha256 = "9a8958118a1b675505fec22f40b04f6ab86acaf927ec42a14ccbd6e39f709239"
+kind = "file"
+
+[[files]]
+path = "_mrsvmat.ado"
+size = 3235
+sha256 = "52a7ea6fa89bb24d982d10aaa772834993f62251d69cbf50432a337bfe00f9b0"
+kind = "file"
+
+[[files]]
+path = "_mrsvmat.hlp"
+size = 4065
+sha256 = "7778098283316ecfd5d808b1c214700dee25d95aa667ad4de24765ecdee92a9e"
+kind = "file"
+
+[[files]]
+path = "drugs.dta"
+size = 353152
+sha256 = "fcd3c2ba158c1c82796c51b96a5567dd6d6d7b0de5270c22c1ba558c8c2dff2f"
+kind = "dataset"
+
+[[files]]
+path = "mrgraph.ado"
+size = 6069
+sha256 = "a5c09a6cb6c2eba6d289800c03a2df4ea6d5577f937e734937c93080f5c0d939"
+kind = "file"
+
+[[files]]
+path = "mrgraph.hlp"
+size = 10087
+sha256 = "c0a46c618e42a14175e3af92d7ec2dc1cc8e43e1600579d610322dd60b7e0c11"
+kind = "file"
+
+[[files]]
+path = "mrtab.ado"
+size = 33305
+sha256 = "2db5f8aacf55fd5cde7041c6437655c9841021a795e270b34b90ffa1b8da78c0"
+kind = "file"
+
+[[files]]
+path = "mrtab.hlp"
+size = 23342
+sha256 = "107c33a410cabce63afdbdc6be9b4ce7f51471cc247b8ff5a0cbfe5fb8a5eea8"
+kind = "file"
+
+[[files]]
+path = "mrtab.pkg"
+size = 199
+sha256 = "1d4b61253c324a9c75868980e2effdd8450445ee306fc6cdfdeaf86c11c77e97"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 12
+sha256 = "aaf1907fd73d6cee9ed224bf20654b250d701dd921f9fb23fdce2e89f9bfcb5c"
+kind = "file"
+
+[[datasets]]
+path = "drugs.dta"
+sha256 = "fcd3c2ba158c1c82796c51b96a5567dd6d6d7b0de5270c22c1ba558c8c2dff2f"
+size = 353152
+release = "113"
+observations = 972
+dataset_label = "1997 Survey Data on Swiss Drug Addicts"
+
+[[datasets.variables]]
+name = "id"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "sex"
+type = "byte"
+format = "%8.0g"
+label = "Sex of respondent"
+value_label = "sex"
+
+[[datasets.variables]]
+name = "city"
+type = "byte"
+format = "%8.0g"
+label = "City in which the interview was conducted"
+value_label = "city"
+
+[[datasets.variables]]
+name = "inco1"
+type = "byte"
+format = "%8.0g"
+label = "private support (partner, family, friends)"
+value_label = "yesno"
+
+[[datasets.variables]]
+name = "inco2"
+type = "byte"
+format = "%8.0g"
+label = "public support (unemployment insurance, social benefits)"
+value_label = "yesno"
+
+[[datasets.variables]]
+name = "inco3"
+type = "byte"
+format = "%8.0g"
+label = "drug dealing"
+value_label = "yesno"
+
+[[datasets.variables]]
+name = "inco4"
+type = "byte"
+format = "%8.0g"
+label = "housebreaking, theft, robbery"
+value_label = "yesno"
+
+[[datasets.variables]]
+name = "inco5"
+type = "byte"
+format = "%8.0g"
+label = "prostitution"
+value_label = "yesno"
+
+[[datasets.variables]]
+name = "inco6"
+type = "byte"
+format = "%8.0g"
+label = '"mischeln"/begging'
+value_label = "yesno"
+
+[[datasets.variables]]
+name = "inco7"
+type = "byte"
+format = "%8.0g"
+label = "legal occupation"
+value_label = "yesno"
+
+[[datasets.variables]]
+name = "pinco1"
+type = "byte"
+format = "%56.0g"
+value_label = "inco"
+
+[[datasets.variables]]
+name = "pinco2"
+type = "byte"
+format = "%56.0g"
+value_label = "inco"
+
+[[datasets.variables]]
+name = "pinco3"
+type = "byte"
+format = "%56.0g"
+value_label = "inco"
+
+[[datasets.variables]]
+name = "pinco4"
+type = "byte"
+format = "%56.0g"
+value_label = "inco"
+
+[[datasets.variables]]
+name = "pinco5"
+type = "byte"
+format = "%56.0g"
+value_label = "inco"
+
+[[datasets.variables]]
+name = "pinco6"
+type = "byte"
+format = "%56.0g"
+value_label = "inco"
+
+[[datasets.variables]]
+name = "sinco1"
+type = "str56"
+format = "%56s"
+
+[[datasets.variables]]
+name = "sinco2"
+type = "str56"
+format = "%56s"
+
+[[datasets.variables]]
+name = "sinco3"
+type = "str56"
+format = "%56s"
+
+[[datasets.variables]]
+name = "sinco4"
+type = "str56"
+format = "%56s"
+
+[[datasets.variables]]
+name = "sinco5"
+type = "str56"
+format = "%56s"
+
+[[datasets.variables]]
+name = "sinco6"
+type = "str56"
+format = "%56s"
+
+[[datasets.variables]]
+name = "crime1"
+type = "byte"
+format = "%17.0g"
+label = "hit someone"
+value_label = "crime"
+
+[[datasets.variables]]
+name = "crime2"
+type = "byte"
+format = "%17.0g"
+label = "use a weapon against someone"
+value_label = "crime"
+
+[[datasets.variables]]
+name = "crime3"
+type = "byte"
+format = "%17.0g"
+label = "sexual harassment, rape"
+value_label = "crime"
+
+[[datasets.variables]]
+name = "crime4"
+type = "byte"
+format = "%17.0g"
+label = "robbery (including drug theft)"
+value_label = "crime"
+
+[[datasets.variables]]
+name = "crime5"
+type = "byte"
+format = "%17.0g"
+label = "blackmail"
+value_label = "crime"

@@ -1,0 +1,124 @@
+datasets = []
+
+[project]
+id = "ste-example-povertyaction"
+source = "github"
+repository = "https://github.com/PovertyAction/ste-example.git"
+commit = "c379cd798fd2a48dbdc3844a4e11362332695db6"
+license = "MIT"
+
+[summary]
+file_count = 15
+total_bytes = 12231
+do_files = 3
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = ".external"
+size = 61
+sha256 = "ed8e5a3d4ab2472a8936549775efb4ecf0d0c55d2915a0fd3dd6fe50bfa17840"
+kind = "file"
+
+[[files]]
+path = ".matamac"
+size = 129
+sha256 = "fefa295e2e215aa9eea4e9df73c937d417588e4867a203f5a447b33e7f0744e0"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 279
+sha256 = "55ddcff587fdce8a45fe02170368941cae6df981373acc4d24c62610617b25f0"
+kind = "file"
+
+[[files]]
+path = "LICENSE.txt"
+size = 1074
+sha256 = "bbeca8abd6c9904a1c2c162143be7a2686cdf3fc0c1a3de5b5676a1d13f4b619"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 491
+sha256 = "485c7196b71c18e66a244426fb26b88f787bd537ac62c5878b015e214686e529"
+kind = "file"
+
+[[files]]
+path = "src/build/randomdo.ado"
+size = 5908
+sha256 = "849f64f9a1d1a94637d358794543a02f554ad6b06cc2b42558c329ea904e829c"
+kind = "file"
+
+[[files]]
+path = "src/build/ste_randomdo.ado"
+size = 265
+sha256 = "028e7afd2fa19487fc82e1983eaa183845f9e35e355ed3ca526850c50199ec09"
+kind = "file"
+
+[[files]]
+path = "src/build/write_randomdo_ado.ado"
+size = 256
+sha256 = "32c1afa857f562d4102d8669991a371862a5dc6bb38c4b69c725e71a24cb6810"
+kind = "file"
+
+[[files]]
+path = "src/main/randomdo.do"
+size = 360
+sha256 = "1781c7490e68b1bc78e2c6cce933929d49d490a1e6dd08a6706324019ca66717"
+kind = "script"
+
+[[files]]
+path = "src/main/randomdo.mata"
+size = 598
+sha256 = "52e75227ea887e1d6ce305dc6e21141ce2860286615abbcb7407754a6e525be1"
+kind = "file"
+
+[[files]]
+path = "src/main/writer/BaseWriter.mata"
+size = 548
+sha256 = "0a603aff724a7ad8c1b13bbabed76208f98ad108c052cf08473471d47b76daa0"
+kind = "file"
+
+[[files]]
+path = "src/main/writer/Control.mata"
+size = 882
+sha256 = "6917a6920703c2edd15c57fe692affea883b04ac2d6e8ccb1d92d3074a487100"
+kind = "file"
+
+[[files]]
+path = "src/main/writer/RandomWriter.mata"
+size = 943
+sha256 = "fc1d32c8aeb9b7630c6a9e0857972d995d1c52a8901d397b9aad21526eef9f1b"
+kind = "file"
+
+[[files]]
+path = "src/main/writer/templates/write_orthog.do"
+size = 100
+sha256 = "a2fe27173f857db00b28db6098d93d845d9d86b7be9a1a9388afecf5608768c6"
+kind = "script"
+
+[[files]]
+path = "src/main/writer/templates/write_randomize.do"
+size = 337
+sha256 = "8e537fe70ff2b9c70412681e3b82d916c3a47776e80918e2d4fa68713760a687"
+kind = "script"
+
+[[scripts]]
+path = "src/main/randomdo.do"
+kind = "script"
+sha256 = "1781c7490e68b1bc78e2c6cce933929d49d490a1e6dd08a6706324019ca66717"
+
+[[scripts]]
+path = "src/main/writer/templates/write_orthog.do"
+kind = "script"
+sha256 = "a2fe27173f857db00b28db6098d93d845d9d86b7be9a1a9388afecf5608768c6"
+
+[[scripts]]
+path = "src/main/writer/templates/write_randomize.do"
+kind = "script"
+sha256 = "8e537fe70ff2b9c70412681e3b82d916c3a47776e80918e2d4fa68713760a687"
+inputs = ["<%= dataset %>"]

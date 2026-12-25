@@ -1,0 +1,30 @@
+v 3
+d Inference on counterfactual distributions
+d
+d The Stata commands counterfactual, cdeco and cdeco_jmp implement the estimators 
+d suggested in {browse "https://doi.org/10.3982/ECTA10582":Chernozhukov, Fernandez-Val
+d and Melly (2013)}. d These procedures provide point estimates as well as tools for 
+d pointwise and uniform inference. d The command counterfactual estimates the effects
+d of changes in the distribution of the d covariates on the distribution of the 
+d dependent variable. The cdeco command decomposes d the difference between two 
+d observable quantile functions into an explained and an unexplained (discriminatory) 
+d component. This is the quantile analog of the famous Oaxaca (1973) / Blinder (1973) 
+d decomposition. d The cdeco_jmp command implements a similar decomposition into three 
+d components: characteristics, median coefficients and residuals. This is the quantile
+d analog of the Juhn, Murphy and Pierce (1993) decomposition.
+d
+d Distribution-Date: 20220803
+d
+d {bf:Victor Chernozhukov, MIT}
+d {bf:Ivan Fernandez-Val, Boston University}
+d {bf:Blaise Melly, University of Bern}
+d Support: email mellyblaise@gmail.com
+f counterfactual.ado
+f counterfactual.hlp
+f cdeco.ado
+f cdeco.hlp
+f cdeco_jmp.ado
+f cdeco_jmp.hlp
+f plotdeco.ado
+f plotdeco.hlp
+f engel.dta

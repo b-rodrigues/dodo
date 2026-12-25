@@ -1,0 +1,13 @@
+v 3
+d mrtab
+d 
+d Author: Ben Jann, University of Bern, ben.jann@unibe.ch
+d
+d Distribution-Date: 20250704
+f _mrsvmat.ado
+f _mrsvmat.hlp
+f drugs.dta
+f mrgraph.ado
+f mrgraph.hlp
+f mrtab.ado
+f mrtab.hlp

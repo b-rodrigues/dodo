@@ -1,0 +1,88 @@
+datasets = []
+
+[project]
+id = "a-torgovitsky-ivcrc"
+source = "github"
+repository = "https://github.com/a-torgovitsky/ivcrc"
+commit = "805e5eb9abf3af913914748aca2d584be9a85ccc"
+license = "MIT"
+
+[summary]
+file_count = 10
+total_bytes = 48679
+do_files = 2
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 2
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 322
+sha256 = "ba9b5bfe62b59fa1b34078e35b91fb9ce30d4e7a7a1614e7c8d9d5cce5f77438"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1088
+sha256 = "6626d85a2bb4a089d653cbc9ce26ce40c3f1f1debb88e73a2860357a658f2054"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2040
+sha256 = "d4ec537f8b0a0f53d4916e6f6f94f86081b6ed4e842cdc6250c71e0df689d9fb"
+kind = "file"
+
+[[files]]
+path = "_ivcrc_estimator.ado"
+size = 28400
+sha256 = "5cb16ad1dbc55b2df70dfd30e892704fe1a5109741f3ca7643c405ce377a46ea"
+kind = "file"
+
+[[files]]
+path = "ivcrc.ado"
+size = 4269
+sha256 = "3991a01bb727fbec1ba44e4853a91cba9192c71f2fa6d3913967a58016c07bfc"
+kind = "file"
+
+[[files]]
+path = "ivcrc.pkg"
+size = 172
+sha256 = "b5dce8c81a22fe55ef1355338951846cb169f229043bde5fb9d8db03c05b6b94"
+kind = "file"
+
+[[files]]
+path = "ivcrc.sthlp"
+size = 8700
+sha256 = "6745c007e4b46735f2f7ac60dd6e5f39628c799e5632c1f4da18fd2217409ae9"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 117
+sha256 = "1a64cb6d72ba48c44fb79cd2e06f74638a33a3a7ed8029cecdaaf06c52ddde82"
+kind = "file"
+
+[[files]]
+path = "test/fastqr_benchmark.do"
+size = 2443
+sha256 = "bf14603356abe30eb922365323d345191cf2d4c5fea203ac43d2d2536f6a2ffb"
+kind = "script"
+
+[[files]]
+path = "test/qrprocess_objective.do"
+size = 1128
+sha256 = "f9654e873f8483814c6a832ca7e4592c49d11b6ae141ab87260a7efa3e0368db"
+kind = "script"
+
+[[scripts]]
+path = "test/fastqr_benchmark.do"
+kind = "script"
+sha256 = "bf14603356abe30eb922365323d345191cf2d4c5fea203ac43d2d2536f6a2ffb"
+
+[[scripts]]
+path = "test/qrprocess_objective.do"
+kind = "script"
+sha256 = "f9654e873f8483814c6a832ca7e4592c49d11b6ae141ab87260a7efa3e0368db"

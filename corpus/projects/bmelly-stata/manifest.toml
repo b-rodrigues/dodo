@@ -1,0 +1,490 @@
+[project]
+id = "bmelly-stata"
+source = "github"
+repository = "https://github.com/bmelly/Stata"
+commit = "10fbe54913d2ec3ac443015ab5bfaed3b075e689"
+license = "MIT"
+
+[summary]
+file_count = 57
+total_bytes = 975771
+do_files = 5
+dta_files = 2
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 5
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 309
+sha256 = "f0b287c6bd6c58dd24769a6de403a247abc9bde1d5f941711dfeb259ba56f9e4"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1063
+sha256 = "2caaf6300c589ea4aeec640a92ab669d91bc939e286c46517f243e196a3d5bb4"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 197
+sha256 = "0fb330ff3cd7a8cd3943e6708e0d87d780abc84867eb2cafab6779cc5fd0f0f4"
+kind = "file"
+
+[[files]]
+path = "cdeco.ado"
+size = 45599
+sha256 = "4e5d66701ec1e10410a88644c1429abcc7cebff87089f8968e3d6fe8bcad3316"
+kind = "file"
+
+[[files]]
+path = "cdeco.hlp"
+size = 24342
+sha256 = "176d6d1f638301deac2686ff96f73551fa1dc3ade7f29303445b8eab323a938d"
+kind = "file"
+
+[[files]]
+path = "cdeco_jmp.ado"
+size = 43598
+sha256 = "760feeba56d59e2733d29ebd6edb7c48a9222d0cb8e834ea651070459c880a91"
+kind = "file"
+
+[[files]]
+path = "cdeco_jmp.hlp"
+size = 24092
+sha256 = "db5b5b8106837d311002354908e0428904fcebc3df96e5779127535c50adb368"
+kind = "file"
+
+[[files]]
+path = "cic.ado"
+size = 15920
+sha256 = "dbc63c5653e74f2dcfbf9387368f3419f7aac74138d69e6e25fa529be0251820"
+kind = "file"
+
+[[files]]
+path = "cic.hlp"
+size = 10713
+sha256 = "b39359fe5aed70fc1d1d64e66b1ddd47048d13b10b3659df810e35686ab3643f"
+kind = "file"
+
+[[files]]
+path = "cic.pkg"
+size = 368
+sha256 = "d20a93958dcc3a12bf69d97dbb6f2f022ffb00f246221ebabcd4ff0cb3ec604f"
+kind = "file"
+
+[[files]]
+path = "counterfactual.ado"
+size = 40887
+sha256 = "fe8037fcd39d99300ab598dcdc882bf2dea910579a73922555729b688f62e81c"
+kind = "file"
+
+[[files]]
+path = "counterfactual.hlp"
+size = 26425
+sha256 = "dd05a8f47213745ec3c6386fc4b4df5f857725519383dba7ced601f706529b7c"
+kind = "file"
+
+[[files]]
+path = "counterfactual.pkg"
+size = 1325
+sha256 = "0101fe7adc549d02c009116f505e3286200ab36ba247613e991faae3d03d599d"
+kind = "file"
+
+[[files]]
+path = "drprocess.ado"
+size = 66352
+sha256 = "99eaf89c65ac9222af2cb34530a0dba71276130a97b282997bb34b1ca622f1f8"
+kind = "file"
+
+[[files]]
+path = "drprocess.hlp"
+size = 22959
+sha256 = "524f5a773426e3e188f16856a7ae28dc11319525f795f1914a773adb4849be65"
+kind = "file"
+
+[[files]]
+path = "drprocess.pkg"
+size = 420
+sha256 = "81772a6803031b09379a97481429d9b663fdf4589c7cf9d74050804900bcf8c3"
+kind = "file"
+
+[[files]]
+path = "drprocess_p.ado"
+size = 8192
+sha256 = "312e2d21b7403fdd3a3a93af1e74678f0209151be9d3a09674767a4916891dfc"
+kind = "file"
+
+[[files]]
+path = "drprocess_postestimation.hlp"
+size = 5592
+sha256 = "402c72300a9e059a40c7f65d98f678a5d4344e4ebdb131e56dc3ba38d8945a67"
+kind = "file"
+
+[[files]]
+path = "engel.dta"
+size = 4102
+sha256 = "991dca653409a6518ff5296a5a1ef5a8cc19bd6443010285de7652c4eb850b25"
+kind = "dataset"
+
+[[files]]
+path = "examples for help file.do"
+size = 3278
+sha256 = "0c359920b18705bcf9a2e634551a5eafbfbeb0edaf0b329e1f68d65c76377998"
+kind = "script"
+
+[[files]]
+path = "ivqte.ado"
+size = 54957
+sha256 = "cdc44d7247bf966eee17a9f366323c364abd55f6193a40b94680b3048444df9c"
+kind = "file"
+
+[[files]]
+path = "ivqte.hlp"
+size = 24242
+sha256 = "102b632994928b5e2d155f5a01a532c53f53811f7999998346a5ddf0b222c234"
+kind = "file"
+
+[[files]]
+path = "ivqte.pkg"
+size = 1165
+sha256 = "61847d0fdaf569a5fc20073e47f7ec563df093f48f42471c1c08389f59cf2840"
+kind = "file"
+
+[[files]]
+path = "ivqte_examples.do"
+size = 6021
+sha256 = "64355493fd034b658b411a2d7b3e8d4bbb713d7d9e1c21a04dc14e4eadabf703"
+kind = "script"
+
+[[files]]
+path = "jtpa.dta"
+size = 145564
+sha256 = "4e62617f386e41417fd18f4e68e57fc3103c1a591893d64472d473a37af435c6"
+kind = "dataset"
+
+[[files]]
+path = "locreg.ado"
+size = 18962
+sha256 = "2e6482ee19f00e46c5bd18df353c7a1551d77e15c5039cc229a46e20231d99a7"
+kind = "file"
+
+[[files]]
+path = "locreg.hlp"
+size = 10981
+sha256 = "7a33abe1e02715b5f6f4e1c8456a54b2ac6f64c30efe2a1f5b8318c619c36c03"
+kind = "file"
+
+[[files]]
+path = "locreg_examples.do"
+size = 1146
+sha256 = "524c435b4378faa5998ffb759376e1ff04d71e937decef9009b724821db04201"
+kind = "script"
+
+[[files]]
+path = "mdqr.ado"
+size = 20795
+sha256 = "0fd66f7488226cd2208fdbedcf36e0fffc8dcec037ad0e7bfabbdc1c7d7f4abe"
+kind = "file"
+
+[[files]]
+path = "mdqr.hlp"
+size = 21004
+sha256 = "6c59e18123c3de00a727272944ac07a7600261df1136b1073dcbd2ef839c7137"
+kind = "file"
+
+[[files]]
+path = "mdqr.pkg"
+size = 377
+sha256 = "e1f8a1e1031f37474af9ccb41714638fd3dae110aa3c83b76fdb0c26e493337b"
+kind = "file"
+
+[[files]]
+path = "nplate.ado"
+size = 24446
+sha256 = "81e59352fe211889ca4082a4af73744a3ae9aba7aaecf8b371b531c26be0a6a4"
+kind = "file"
+
+[[files]]
+path = "nplate.hlp"
+size = 8912
+sha256 = "56490e196e58c2ddf90d52744a20042176a0c55cd71587be81b9675ff0377cbf"
+kind = "file"
+
+[[files]]
+path = "nplate.pkg"
+size = 373
+sha256 = "b3efa6a6fc4cb1f1280345142b3ff6409cecec5a7fd80e66030885e326c0e292"
+kind = "file"
+
+[[files]]
+path = "par_qrprocess.ado"
+size = 4984
+sha256 = "33ef76d2bb6b65f4d4c0325307516903cb6f491fd45a98283fc6270ea561abb3"
+kind = "file"
+
+[[files]]
+path = "plotdeco.ado"
+size = 9083
+sha256 = "d0fe8841926699337e1db0be2443a93fe64edc6bbbf7807b41f4b35e18b8ff2f"
+kind = "file"
+
+[[files]]
+path = "plotdeco.hlp"
+size = 6316
+sha256 = "708498d55f8e80cdcf861fdbad4cb04944827900659a6f174656a79bea05784f"
+kind = "file"
+
+[[files]]
+path = "plotprocess.ado"
+size = 7876
+sha256 = "912b8d70548b33267e91e2e460bf6f8a473d7a93c362289dda7d6c466a9560ae"
+kind = "file"
+
+[[files]]
+path = "plotprocess.hlp"
+size = 7638
+sha256 = "a1e8af74608b6f07a62120e1c4eec5a04c54ef0c4eadfad180b12b2677d3abf2"
+kind = "file"
+
+[[files]]
+path = "qrprocess.ado"
+size = 93975
+sha256 = "2544210b07de41633662d6097afce40daa0668b2cf784e1a1cfec75d8007c740"
+kind = "file"
+
+[[files]]
+path = "qrprocess.hlp"
+size = 34738
+sha256 = "f24c6117ecad3280a27f3c1ec525e528f9be6886a864caf51c0f630285d5b0dc"
+kind = "file"
+
+[[files]]
+path = "qrprocess.pkg"
+size = 423
+sha256 = "0b2930f63288e3c17f153e867e5fc12926dbd79b3b3713e42e0d09813259c2c1"
+kind = "file"
+
+[[files]]
+path = "qrprocess_p.ado"
+size = 7036
+sha256 = "06474b2b44b9e92254fa5a97c187c61750716422a7721456b734d60f8fd3b628"
+kind = "file"
+
+[[files]]
+path = "qrprocess_postestimation.hlp"
+size = 5667
+sha256 = "d6f50a4db7e9858a8cc9a98fb31ee5fd29809cd710b9dd7e02d27a37f94be506"
+kind = "file"
+
+[[files]]
+path = "rddqte.ado"
+size = 24192
+sha256 = "0c377574b22b29f7403a1f02e01d2847e117705171773ac8a3277e4688a13c7f"
+kind = "file"
+
+[[files]]
+path = "rddqte.hlp"
+size = 7169
+sha256 = "facb0c5e2bd9335c95665109e9066d639a588c0b022fb89d411d27e295f63c72"
+kind = "file"
+
+[[files]]
+path = "rddqte.pkg"
+size = 457
+sha256 = "11fcd415a738b9f5e520e4fd372d50e2d3cb40907d35bd311edac38a1b5cab44"
+kind = "file"
+
+[[files]]
+path = "rqdeco.ado"
+size = 14432
+sha256 = "a37e0df9772e73a8bc1c4c764de2f8433e47fe0fbfaf24d54129ab83bb3b7a59"
+kind = "file"
+
+[[files]]
+path = "rqdeco.do"
+size = 5455
+sha256 = "34b3a297ac56fac101c455905d7b95f5ec55aab771e5eab14ef35382b996aa08"
+kind = "script"
+
+[[files]]
+path = "rqdeco.hlp"
+size = 15287
+sha256 = "4ea39c3c3e6e74a9eda8dbc51e33e1ed07c9c6aa57f404c888235a749ae83e42"
+kind = "file"
+
+[[files]]
+path = "rqdeco.pkg"
+size = 1390
+sha256 = "2a4931980f23363613371f7560b1251aa62ee806365336a2313bc53da800603b"
+kind = "file"
+
+[[files]]
+path = "rqdeco3.ado"
+size = 15982
+sha256 = "b4a3da5987530872af3d7445912cd408cf69c4a4114f26c2c35a2ae52b5fdfed"
+kind = "file"
+
+[[files]]
+path = "rqdeco3.do"
+size = 3347
+sha256 = "466e5f00957fcf0b525715affb68ea9ecee6af090e5fd009f9129873d22b583d"
+kind = "script"
+
+[[files]]
+path = "rqdeco3.hlp"
+size = 15412
+sha256 = "1f6c9269e5464c9600198bf0fd3e6b39064114addd3ed1548fd70bb5134290fa"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 603
+sha256 = "f02b870f0faf3226dad0ff611153bfffa57a6cfd7a83878f71b61a5d251641e8"
+kind = "file"
+
+[[files]]
+path = "xtmdqr.ado"
+size = 2107
+sha256 = "0b0f2ce1587fe6fed4e1c37e7dc333459d3e4c4ef230457f2c17dc22a1ef999e"
+kind = "file"
+
+[[files]]
+path = "xtmdqr.hlp"
+size = 7524
+sha256 = "0eb766a7da94163c2d9ade1d2e6be92cb2b9bd0ec53404674420da5c850a2e36"
+kind = "file"
+
+[[datasets]]
+path = "engel.dta"
+sha256 = "991dca653409a6518ff5296a5a1ef5a8cc19bd6443010285de7652c4eb850b25"
+size = 4102
+release = "108"
+observations = 235
+dataset_label = "Written by R.              "
+
+[[datasets.variables]]
+name = "income"
+type = "double"
+format = "%9.0g"
+label = "income"
+
+[[datasets.variables]]
+name = "foodexp"
+type = "double"
+format = "%9.0g"
+label = "foodexp"
+
+[[datasets]]
+path = "jtpa.dta"
+sha256 = "4e62617f386e41417fd18f4e68e57fc3103c1a591893d64472d473a37af435c6"
+size = 145564
+release = "113"
+observations = 5102
+
+[[datasets.variables]]
+name = "earnings"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "treatment"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "highschool"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "black"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "hispanic"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "married"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "part_time"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "classroom"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "OJT_JSA"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age5"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age4"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age3"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age2"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age1"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "second_follow"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "assignment"
+type = "byte"
+format = "%8.0g"
+
+[[scripts]]
+path = "examples for help file.do"
+kind = "script"
+sha256 = "0c359920b18705bcf9a2e634551a5eafbfbeb0edaf0b329e1f68d65c76377998"
+
+[[scripts]]
+path = "ivqte_examples.do"
+kind = "script"
+sha256 = "64355493fd034b658b411a2d7b3e8d4bbb713d7d9e1c21a04dc14e4eadabf703"
+
+[[scripts]]
+path = "locreg_examples.do"
+kind = "script"
+sha256 = "524c435b4378faa5998ffb759376e1ff04d71e937decef9009b724821db04201"
+
+[[scripts]]
+path = "rqdeco.do"
+kind = "script"
+sha256 = "34b3a297ac56fac101c455905d7b95f5ec55aab771e5eab14ef35382b996aa08"
+
+[[scripts]]
+path = "rqdeco3.do"
+kind = "script"
+sha256 = "466e5f00957fcf0b525715affb68ea9ecee6af090e5fd009f9129873d22b583d"

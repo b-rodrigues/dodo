@@ -1,0 +1,67 @@
+datasets = []
+scripts = []
+
+[project]
+id = "mgof-benjann"
+source = "github"
+repository = "https://github.com/benjann/mgof.git"
+commit = "8eb8daa351276cadb556fcabcedf00ddef5fde26"
+license = "MIT"
+
+[summary]
+file_count = 8
+total_bytes = 53116
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 258
+sha256 = "9036f163fdad95a4ea398f458a7a5e5fa39e7dc552d7c39b09313bb43e4fc9af"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "288edc639f5c34173d148186f8254137b78c1d86f48f45400f509c0566fbb67f"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1512
+sha256 = "603e424ef92fd2f3a480d60fedc3629bf654476e7300a0c71a6e4c0eec188b9f"
+kind = "file"
+
+[[files]]
+path = "mgof.ado"
+size = 17203
+sha256 = "e1b0fb2e5f914b61b2276f76d6d89e7f1b1956d252b74338fc089be4a105df7f"
+kind = "file"
+
+[[files]]
+path = "mgof.hlp"
+size = 32011
+sha256 = "33e2e8fffbe5d09941089f028e2fb760f0efe0fe402e555e3fce9dac3ba712bb"
+kind = "file"
+
+[[files]]
+path = "mgof.pkg"
+size = 210
+sha256 = "8e30515951b9d00a39445c8737d4f4782e95da037642a6a0b7a1d0da4527afb2"
+kind = "file"
+
+[[files]]
+path = "mgofi.ado"
+size = 779
+sha256 = "bc4c529b198b1c140fc026f9355e1ea1cf4e4f7fb02405f4d60a64eba1c6b2dc"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 78
+sha256 = "e8248f37f69f5c69e55284668e329cff4f48cbee2b3005c42b1c259f4164ae35"
+kind = "file"

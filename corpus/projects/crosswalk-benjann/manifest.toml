@@ -1,0 +1,577 @@
+datasets = []
+scripts = []
+
+[project]
+id = "crosswalk-benjann"
+source = "github"
+repository = "https://github.com/benjann/crosswalk.git"
+commit = "0d7b37fd3ef7882db458594fb1680568fa525d69"
+license = "MIT"
+
+[summary]
+file_count = 93
+total_bytes = 772258
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 308
+sha256 = "a38c105c4850f19ae55b528ae0f4beb9c3dda1a3c2a2c55e043bb66bf0da6014"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "e88d44fac36e5ac430a76a655d8acb6f1823da87406983ced30dd40e8f8eaf39"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 3353
+sha256 = "4229186712d1047fc436799a5f3ca6d6feda79b9a761116f0ce798a860968d72"
+kind = "file"
+
+[[files]]
+path = "_cwcasefcn_egp.sthlp"
+size = 2188
+sha256 = "d2a0316df2942b4dfdce2a08fa70329c5b7a75c6ab20da984284ba9d49dca3e2"
+kind = "file"
+
+[[files]]
+path = "_cwcasefcn_egp68.sthlp"
+size = 1986
+sha256 = "658fa4d9806827a9e5b58850efc76a6cd0a0586e870cbfd89de459d384edb362"
+kind = "file"
+
+[[files]]
+path = "_cwcasefcn_esec.sthlp"
+size = 2579
+sha256 = "6ebc97be70285d434bb2941563430e9e68602c58294964044f043bdab20afaf2"
+kind = "file"
+
+[[files]]
+path = "_cwcasefcn_esec88.sthlp"
+size = 2544
+sha256 = "5a9db3d3ebb35788b368186a5ade5a369f2b54eddebc774620fd646a99cc787b"
+kind = "file"
+
+[[files]]
+path = "_cwcasefcn_oesch.sthlp"
+size = 1788
+sha256 = "540a74b7733afac1212c60988b165d2d9f4537438cab66f67c70fa88fa095020"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_ilo_isco08_to_isco88.sthlp"
+size = 7712
+sha256 = "652580b9f2998332527dd6084d6850ea89eb0b1215f96568d5940e112c291422"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_ilo_isco88_to_isco08.sthlp"
+size = 907
+sha256 = "a43332568861532e08a1f53a3fbb4332bd8d088daafbf078e5aab4290fcf82c4"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_2_to_isco08_1.sthlp"
+size = 1040
+sha256 = "13f034cfd0bb12f1000764cdb57b083835c8adc20e96da20f2f152b71eeea478"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_3_to_esec.sthlp"
+size = 4803
+sha256 = "da08003a7d06360d30a00c2fea24962a11bed6f60544bd707c5d96f13f4dceee"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_3_to_isco08_1.sthlp"
+size = 717
+sha256 = "bfbf902fa6d04a82d23e171a35456d2a7668cf94ffd2bdc81d8d21d5c68aeb70"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_3_to_isco08_2.sthlp"
+size = 2056
+sha256 = "704f3b360a9726661d54a62c5761479575e51ff5d8d7006cce5b64d1e3db2143"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_to_esec.sthlp"
+size = 2079
+sha256 = "ca85ffb748b7d00bc90ca988f3a3cc6fa52993a96047078024123a66f3154a17"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_to_isco08_1.sthlp"
+size = 801
+sha256 = "1b5e514c6ad228cd690d445fc924a2395c802229f5c1eb03317f77ae804b1363"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_to_isco08_2.sthlp"
+size = 708
+sha256 = "6ef0d9c0bcb504a3d5ef0ab3e4e019d5bc5316b76e842288c76ca06bf97a823f"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_to_isco08_3.sthlp"
+size = 6076
+sha256 = "9b3eb21331fee8a2d9d8da18660b0d009e65744f73cedabb523cbcb5ad3824a7"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_to_isco88.sthlp"
+size = 6809
+sha256 = "fdcb6de12c9811c2cd45bcdc99aecc32615bb1c6b27a24b2478058af1705a7d1"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_to_isei.sthlp"
+size = 6146
+sha256 = "147f2c86e23a834008217a6fe428978056207acfa47a73afb5b042daf8526dee"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_to_iseisps.sthlp"
+size = 7745
+sha256 = "c86ef49d161a8c3fedd9e42dab062dc188e74da4a54ecc7f4dc0a26c5f7a44ef"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_to_oep.sthlp"
+size = 5882
+sha256 = "72f76f6a072e0e5220702519f9d31695f2d77b65789967f8da1007beb0e05c66"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_to_oesch.sthlp"
+size = 9850
+sha256 = "0326a2f93b5f07f1b579ea914ea29d739f9999be16ecf88331bff88a16b1c061"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_to_oesch5.sthlp"
+size = 1722
+sha256 = "64bd17e223f9ad17ecb0027e0d566e1750f991b4e931e51cd888ae44ab3251bc"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_to_oesch8.sthlp"
+size = 1722
+sha256 = "3ff477c1ad1361fd188032542cf0cf757b5ca3e0f5efaa9d93ead6ce33b157fa"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_to_siops.sthlp"
+size = 7303
+sha256 = "98aba4ae3fa80656bf93bf1488dac8a24d316bef097e2c41f503a2cf005535e6"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_to_soc10.sthlp"
+size = 14409
+sha256 = "9be6c92a17e02599d4947c659897ec0b32f5ac15cfd2d300ee0c62cfc6e91726"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco08_to_treiman.sthlp"
+size = 754
+sha256 = "26d2861c6bcdd0afdc9af5d21454d2c97441661aeba1d0bdc47059dfef7aebcb"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco68_to_egp.sthlp"
+size = 15339
+sha256 = "34150fb86e8f8d0ce34a9081903603080bf83a2b248175c2a13704c1c05e2b2d"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco68_to_egp11.sthlp"
+size = 15186
+sha256 = "ec5167caeee6d1814743dabc3cc64a664816aba82533a6ac4fd6e5970f4af075"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco68_to_isco08.sthlp"
+size = 8298
+sha256 = "55ab0fb3a619f6d5301c91dc83810a169de1179ca444eb0f1cb45cabeced557a"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco68_to_isco88.sthlp"
+size = 9014
+sha256 = "4ef1b4a8909d6523b4d100d3a715b1ccbb2f22dd556296819755d1f3c4de7304"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco68_to_isei.sthlp"
+size = 7714
+sha256 = "a886efbd6a8cfdb8b60b39877d8939bf2f23f9d6398253036e576b08298e832d"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco68_to_siops.sthlp"
+size = 7224
+sha256 = "d84120508a1938fb6d638c25291abe29c45d3c4537611864629240f2e9ff8feb"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco68_to_treiman.sthlp"
+size = 754
+sha256 = "e05c32cb02725cc3682386c12aba3523c762957b98c387d96c3339315ef3745f"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_2_to_isco88_1.sthlp"
+size = 787
+sha256 = "bc7a4955e3dc6c0890537377fada9e101b15d103bdc635fe27bedc82ff2b28e8"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_3_to_esec.sthlp"
+size = 4617
+sha256 = "33b44fe4ef932c6e43b1118cdf51d0e2b293efa1e015f28f24874a61cb9ea0ec"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_3_to_isco88_1.sthlp"
+size = 717
+sha256 = "6672ac2cac48813f13832a99f274aa9fb8446de607b5d4f80f03ae405b2aca7d"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_3_to_isco88_2.sthlp"
+size = 1730
+sha256 = "819ddf166f38a7fcc2e5542487d714065c2253939cb49557e659dfb27ec48b7c"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_egp.sthlp"
+size = 13938
+sha256 = "c557d194db3870d0d82ab65226082cbc853209a80cc5b25f8e02c07f5db01f33"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_egp11.sthlp"
+size = 13829
+sha256 = "1608a7e2b920f88c06d228a3f312d2045ae15ed074ff5996a2ea19b762fce83b"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_esec.sthlp"
+size = 2121
+sha256 = "80643f0a223ff039368f32beb6a5de27c83e99646c74deaa648e459893995cf4"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_isco08.sthlp"
+size = 5925
+sha256 = "df7a16f145630d19ff088e810e1e9ea9575b6685da43c14ded68318faca2e994"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_isco68.sthlp"
+size = 6163
+sha256 = "66a5858146458f04223b4d0645e7a5d033516ac3a850ef0330888e0fa2ec6f46"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_isco88_1.sthlp"
+size = 801
+sha256 = "a2bda5f0a5c38501d7daa793503f26ebd7bf7042ea8299f4d20145880dcadc61"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_isco88_2.sthlp"
+size = 708
+sha256 = "ca83a589b5e81366299a32993aee70dc4f23443010512d8e4da06cf6c861acbe"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_isco88_3.sthlp"
+size = 5334
+sha256 = "49b094aef8168c71364346545ce7a711df6ad0e3c90ae38d150649ba609cfc20"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_isco88com.sthlp"
+size = 6556
+sha256 = "c3efb2ed573627aac96f97656220a7665accbd39df8d552bb252ff18e68c0897"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_isei.sthlp"
+size = 6302
+sha256 = "08f43c606b62944c88880803f9964e20a7d164664e211c2cfe72914757b6756d"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_mps.sthlp"
+size = 5218
+sha256 = "8b1cc1786c78539ac1122f8fa0e96f1b49c8dcb169a6df8919ea3ee9f38cd367"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_oep.sthlp"
+size = 5322
+sha256 = "5450a54899a1119aece519c4159e9dfc9fa64c9b3fa5023b6246e96ebdda8dde"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_oesch.sthlp"
+size = 9133
+sha256 = "0f42ad73f9b650595a680883dbc88945116b8ea4be551e73bf672642d396d750"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_oesch5.sthlp"
+size = 1722
+sha256 = "ae392ec20dd89a68c0c55042984fc8e33862f6c28fe15945248470410345986f"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_oesch8.sthlp"
+size = 1722
+sha256 = "3db5ea2d84a591dc03b09917ede678ac20bc2a8930437b94027f7ef5de4fc8ce"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_siops.sthlp"
+size = 5844
+sha256 = "a9c8dca6b617bb1a692cd20c0033a4184ed7ffb91485767d823fb1af22fb018c"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_soc00.sthlp"
+size = 14968
+sha256 = "d81faabdc73a0db344cb5b2a6befc20a2fc270d8a9e22f8065b1049b94664720"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_isco88_to_treiman.sthlp"
+size = 754
+sha256 = "0e6d21180634c920bf3814c63b220840f15b39e058cbd38ef19db0f33ab25537"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_egp.sthlp"
+size = 769
+sha256 = "8ec17a6a5b8379c297676a5325de245b47cb7b714280628674767fbfa07bde5c"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_egp11.sthlp"
+size = 689
+sha256 = "d9403bfd20e2db743f27a795d26af4c8adb0240d263f8eb894952426d44fe0f5"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_esec.sthlp"
+size = 752
+sha256 = "b7b1cf13c212ef6613fb6422b7316f15b2afab4777f0d58fb9d398b7184204f5"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_isco08.sthlp"
+size = 25351
+sha256 = "da6905c84de0f0981800d8029f152ce8d421ec20c1b537b99c30f48bc208c615"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_isco08_1.sthlp"
+size = 914
+sha256 = "94c114f8f2da036c80327c081101ea2b332e9fa2f2c0ddc433b480ac2e9658a2"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_isco08_2.sthlp"
+size = 2960
+sha256 = "ee78652b12165dcdb3afda1d7943c412c6b6c77b9077f2eeceec9c208b00c802"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_isco08_3.sthlp"
+size = 8747
+sha256 = "7f6d33b8dc50117c95e5c9d4650fb684abce11e5b0457032f2e02ad667f72ed8"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_isco68.sthlp"
+size = 17396
+sha256 = "a4f240397395aa8f8ac45012dd46a53563a121cb48f959ee0f243934e773fe69"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_isco88.sthlp"
+size = 24217
+sha256 = "96275245061f30cee2ffdd640cfb3f9e38961aba5a4dfcb5aae4eebd04d652a6"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_isco88_1.sthlp"
+size = 862
+sha256 = "91ef6794d5629dfef53089bc2a13c81ba0208a430bb541dab874c79d4681accd"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_isco88_2.sthlp"
+size = 2162
+sha256 = "e6e8d23907757a25bd59e9f142d58596dc0a55521e9c1006d5665932068e8a94"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_isco88_3.sthlp"
+size = 7737
+sha256 = "136f8108eed35f0a03816f45aa555a40c8684c1302b554f5cec350b9ae909849"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_isco88a.sthlp"
+size = 22716
+sha256 = "bf2000138a58091aa70db719dbca14af5352556df9478e8c27779ac686e5adb2"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_isco88b.sthlp"
+size = 23047
+sha256 = "a287fac1046cb3384716cbedd83415e5f48ee0aa06824336aff86509ea733991"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_isco88com.sthlp"
+size = 23640
+sha256 = "3b643a0e060c7a27a3093f54db99387e9c2e3d6ec8f9680e7d1cda9a686615c2"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_isco88com_1.sthlp"
+size = 1225
+sha256 = "df0446ecc2d3d06253bb9c29fc403b1f43a212b2c0f0f63cfa3ab102663400d0"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_isco88com_2.sthlp"
+size = 2516
+sha256 = "1d3c7b1106dd3024aec72a8b46944a5b3fc40bbfb27686fadfb095426da8a1a3"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_isco88com_3.sthlp"
+size = 7839
+sha256 = "c2892b1bfb5a20079520b6f7ca3cdf2bb9f7b23a08a6775f505b906734a1aa32"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_oesch.sthlp"
+size = 1007
+sha256 = "2bd8734eca469509c7e0d8053b72c0c783778bf55772edcb46046616680c83c6"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_oesch5.sthlp"
+size = 657
+sha256 = "fa19b5484cb690084bd010dfce19e65842fb291d94bfd8002150530d253d5a7e"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_oesch8.sthlp"
+size = 760
+sha256 = "ae177531e41485bf7c7e3f10ae85cf5e6bfea3f4af67da3fb850f24a9c52900a"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_soc00.sthlp"
+size = 63035
+sha256 = "8a53a763295c4a04b9c2901477d4076903bd255b1c163dfb160368b1cbeb9e9b"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_soc10.sthlp"
+size = 64083
+sha256 = "a9a42ef119df473235302e8bc499722049f0d73b2a2690be10af0e093c710c65"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_labels_soc18.sthlp"
+size = 65738
+sha256 = "9e381b9f903859e818547eb99367d4ebf4f0146fadbeab6642f713f4e2e63840"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_oesch_to_oesch5.sthlp"
+size = 1160
+sha256 = "e27982be95012449f18dde7fcb59cce6e57b17ac2727a0d8a28d395af2eda113"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_oesch_to_oesch8.sthlp"
+size = 1160
+sha256 = "57d3f982a5cd1b9600a56f62d4207c3414cade5f341eca60b05693a57542903e"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_soc00_to_isco88.sthlp"
+size = 898
+sha256 = "5affcd78a655531147a912e09f58083217105ad8cd2c91fc0d61a26dbc5d385b"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_soc00_to_soc10.sthlp"
+size = 12955
+sha256 = "6cbcab59ab29287408a8cf65035488e54c325538e783863546a89a444f9dd6da"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_soc10_to_isco08.sthlp"
+size = 898
+sha256 = "dca84d8e83a439e058c5367297f0fb7cb4228d21a389b05a44d4c630f3624cfe"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_soc10_to_soc00.sthlp"
+size = 896
+sha256 = "4bf01335ce127e33df062c051311569a140e5aff06bf83e9677943ce1813abc3"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_soc10_to_soc18.sthlp"
+size = 13536
+sha256 = "ee0a416d979780e89d9c4a73e8b3a43d94269a28aacf26dfcb3ebb5ea8ccc212"
+kind = "file"
+
+[[files]]
+path = "_cwfcn_soc18_to_soc10.sthlp"
+size = 896
+sha256 = "621dcfbcb9e88b7d29d4f628396092f95a9f9a7f7616393b96d71d6402cef54f"
+kind = "file"
+
+[[files]]
+path = "crosswalk.ado"
+size = 46239
+sha256 = "41627219b4ee10c847a069ed8c291b90a5d6da26056009c3cfff534b1a8fdf72"
+kind = "file"
+
+[[files]]
+path = "crosswalk.pkg"
+size = 2881
+sha256 = "fd3ec697557ae9f6b945c21bf67408def8a2aa43093c6563e9b5267794784824"
+kind = "file"
+
+[[files]]
+path = "crosswalk.sthlp"
+size = 39045
+sha256 = "3a97fd10cc8244f43160785c4e613430fca9b4514ca5589f418d97ef84e88663"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 83
+sha256 = "84169a6ecb1c9a074dc72ac8a00d5ac4cd38d708aca41a5540aadd0df16c1aef"
+kind = "file"

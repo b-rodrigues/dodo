@@ -1,0 +1,61 @@
+datasets = []
+scripts = []
+
+[project]
+id = "gsample-benjann"
+source = "github"
+repository = "https://github.com/benjann/gsample.git"
+commit = "5819bbbb924f056e05fff5ad5df876398eb3724f"
+license = "MIT"
+
+[summary]
+file_count = 7
+total_bytes = 27183
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 240
+sha256 = "07b4566f22be29c1a549da0eb3a9e63de19752ac59e2e80b0788a28a60e317ab"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "af4ae25c5598b6b0a3be4511d3ec3218b2ed4dc598fe5464401e507df56a5f5b"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1915
+sha256 = "3b0363dd892a359c7be025e2836583d411990859348331acb9aeb72aa6680e16"
+kind = "file"
+
+[[files]]
+path = "gsample.ado"
+size = 12688
+sha256 = "7f4ba13d1c1c30d0878d41288804b10a545fc681466c341ed6d6e65cf2bd44c6"
+kind = "file"
+
+[[files]]
+path = "gsample.hlp"
+size = 11055
+sha256 = "f94ca46b8a11c6ed639e6ab51df05e102ba62ab9f2f729feb3748db521c8e740"
+kind = "file"
+
+[[files]]
+path = "gsample.pkg"
+size = 173
+sha256 = "b8fe8cb214dbcc28d7725d594cc4a5a85a9039da47047bf73bcad24d50a0f29b"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 47
+sha256 = "e105d2b642234382e6b43b228d5325de36182bdfdf541a7cfaf3f04e855ad8e0"
+kind = "file"
