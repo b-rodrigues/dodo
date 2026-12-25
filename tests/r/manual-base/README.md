@@ -12,9 +12,10 @@ topic by topic. Each topic gets one dedicated test file containing:
 
 These tests describe the manual specification, not Dodo's current behavior. A
 failing test marks a real gap or discrepancy and must not be weakened to pass.
-Datasets are either already in the repository (`auto.dta`), mirrored from the
-official Stata Press Stata 19 documentation datasets under `data/` (see
-`data/README.md`), or reconstructed in R from values printed in the manual;
+Datasets are either already in the repository (`auto.dta`), downloaded on demand
+from the official Stata Press Stata 19 documentation datasets into the
+gitignored `data/` directory (see `data/README.md`), or reconstructed in R from
+values printed in the manual;
 entries that require network access, platform-specific state, or no worked
 example are recorded as skipped with a reason.
 

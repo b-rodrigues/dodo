@@ -28,11 +28,9 @@
 - `webuse set url` normalizes the source: a missing `https://` scheme is added
   and a trailing `/` is appended when absent.
 - `webuse query` reports the current source URL.
-- Dodo implementation detail: before downloading, Dodo searches the current
-  working directory, `./data`, and configured adopaths for a local `.dta` with
-  the requested name. This keeps offline fixtures and existing corpus scripts
-  working deterministically while preserving the documented web behavior when
-  the dataset is not available locally.
+- `webuse` always loads the requested dataset from the configured source URL;
+  local `.dta` files in the working directory or adopaths are not treated as a
+  substitute for the source.
 - Downloads are performed with `curl` into a temporary file and loaded with the
   standard `.dta` reader; the temporary file is removed after loading.
 
@@ -42,8 +40,9 @@
 
 ## Verification test cases
 
-1. `webuse set file:///...` followed by `webuse <name>, clear` loads a local
-   dataset through the configured source URL.
+1. `webuse set file:///...` followed by `webuse <name>, clear` loads the
+   dataset from the configured source URL, even when a local file with the same
+   name exists in the working directory.
 2. `webuse <name>, clear` loads a dataset from the Stata Press Stata 19 URL
    when network access is available.
 3. `webuse query` prints the active URL; `webuse set` with no argument resets it

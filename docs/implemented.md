@@ -18,7 +18,7 @@ see `docs/specs/`.
 | --- | --- | --- | --- |
 | `use` (`u`, `us`) | `use [varlist] [if] [in] [using] file [, clear nolabel]`; auto-appends `.dta`; restores `_dta[_TStvar]`/`_dta[_TSpanel]` metadata; guards unsaved memory unless `, clear` | `use "data.dta" if age >= 18, clear` | — |
 | `sysuse` | Loads bundled/local/adopath `.dta` datasets (`[, clear]`) | `sysuse auto, clear` | — |
-| `webuse` | Loads a dataset from the Stata Press web source (default Stata 19 documentation datasets), falling back to local working-directory/data/adopath `.dta` files; supports `, clear`, `query`, and `set [url]` | `webuse bball, clear` | partial |
+| `webuse` | Loads a dataset from the configured Stata Press web source (default Stata 19 documentation datasets); supports `, clear`, `query`, and `set [url]` | `webuse bball, clear` | partial |
 | `save` (`sa`, `sav`) | `save file [, replace emptyok orphans]`; atomic temp-file + `sync_all()` + rename; preserves `.dta` metadata, characteristics, value labels, extended missings (`.a`–`.z`), and `strL` variables up to 2045 bytes | `save "cleaned.dta", replace` | — |
 | `import delimited` / `insheet` | RFC-4180 CSV/TSV reader (`clear`, `delimiters()`, `varnames()`, `rowrange()`, `colrange()`, `stringcols()`, `numericcols()`, `bindquote(strict\|loose)`, `encoding(utf-8\|latin1\|windows-1252)`, `case(preserve)`, ragged-row max-width, embedded CRLF); `insheet using file [, comma tab names clear]` | `import delimited "sales.csv", varnames(1) clear` | [delimited-io.md](specs/delimited-io.md) |
 | `export delimited` / `outsheet` | RFC-4180 CSV/TSV writer (`replace`, `delimiter()`, `novarnames`); legacy `outsheet` | `export delimited using "out.csv", replace` | [delimited-io.md](specs/delimited-io.md) |

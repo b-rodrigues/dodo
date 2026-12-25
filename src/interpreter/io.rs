@@ -1063,9 +1063,7 @@ impl Interpreter {
     }
 
     /// Stata `[D] webuse`: load a dataset from the configured web source
-    /// (default: the Stata Press Stata 19 documentation datasets). Local files
-    /// in the working directory/data/adopath are preferred when present so
-    /// offline fixtures continue to work.
+    /// (default: the Stata Press Stata 19 documentation datasets).
     pub(super) fn exec_webuse(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let main = main.trim();
@@ -1125,58 +1123,40 @@ impl Interpreter {
             format!("{raw_name}.dta")
         };
 
-        let mut found: Option<PathBuf> = None;
-        if !is_url {
-            let mut search_dirs: Vec<PathBuf> =
-                vec![self.cwd.clone(), self.cwd.join("data")];
-            search_dirs.extend(self.options.adopath.iter().cloned());
-            for dir in search_dirs {
-                let candidate = dir.join(&file_name);
-                if candidate.is_file() {
-                    found = Some(candidate);
-                    break;
-                }
-            }
-        }
-
-        let dataset = if let Some(path) = found {
-            Dataset::from_dta(&path)?
+        let url = if is_url {
+            file_name.clone()
         } else {
-            let url = if is_url {
-                file_name.clone()
-            } else {
-                format!("{}{}", self.webuse_url, file_name)
-            };
-            let tmp_path = std::env::temp_dir().join(format!(
-                "dodo-webuse-{}-{}.dta",
-                std::process::id(),
-                self.temp_counter
+            format!("{}{}", self.webuse_url, file_name)
+        };
+        let tmp_path = std::env::temp_dir().join(format!(
+            "dodo-webuse-{}-{}.dta",
+            std::process::id(),
+            self.temp_counter
+        ));
+        self.temp_counter += 1;
+        let output = std::process::Command::new("curl")
+            .args(["-fsSL", "-o"])
+            .arg(&tmp_path)
+            .arg(&url)
+            .output()
+            .map_err(|err| format!("webuse: failed to run curl for {url}: {err}"))?;
+        if !output.status.success() {
+            let _ = fs::remove_file(&tmp_path);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "webuse: failed to download {url} (exit {:?}): {}",
+                output.status.code(),
+                stderr.trim()
             ));
-            self.temp_counter += 1;
-            let output = std::process::Command::new("curl")
-                .args(["-fsSL", "-o"])
-                .arg(&tmp_path)
-                .arg(&url)
-                .output()
-                .map_err(|err| format!("webuse: failed to run curl for {url}: {err}"))?;
-            if !output.status.success() {
+        }
+        let dataset = match Dataset::from_dta(&tmp_path) {
+            Ok(ds) => {
                 let _ = fs::remove_file(&tmp_path);
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                return Err(format!(
-                    "webuse: failed to download {url} (exit {:?}): {}",
-                    output.status.code(),
-                    stderr.trim()
-                ));
+                ds
             }
-            match Dataset::from_dta(&tmp_path) {
-                Ok(ds) => {
-                    let _ = fs::remove_file(&tmp_path);
-                    ds
-                }
-                Err(err) => {
-                    let _ = fs::remove_file(&tmp_path);
-                    return Err(err);
-                }
+            Err(err) => {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(err);
             }
         };
         if !quiet {

@@ -60,18 +60,52 @@ manual_auto_df <- function() {
   haven::read_dta(auto_path)
 }
 
-# Path to a Stata Press Stata 19 documentation dataset mirrored under
-# tests/r/manual-base/data/ (see data/README.md for provenance).
+# Path to a Stata Press Stata 19 documentation dataset. Datasets are not
+# committed; missing files are downloaded on demand into the gitignored
+# tests/r/manual-base/data/ cache (see data/README.md for provenance).
 manual_data_path <- function(name) {
   file_name <- if (grepl("\\.dta$", name)) name else paste0(name, ".dta")
-  path <- file.path(manual_repo_root, "tests", "r", "manual-base", "data", file_name)
+  data_dir <- file.path(manual_repo_root, "tests", "r", "manual-base", "data")
+  path <- file.path(data_dir, file_name)
   if (!file.exists(path)) {
-    stop("Required manual example dataset not found: ", path)
+    dir.create(data_dir, recursive = TRUE, showWarnings = FALSE)
+    url <- paste0("https://www.stata-press.com/data/r19/", file_name)
+    tmp <- tempfile(pattern = "manual-dataset-", tmpdir = data_dir, fileext = ".dta")
+    old_timeout <- getOption("timeout")
+    options(timeout = max(old_timeout, 120))
+    on.exit(options(timeout = old_timeout), add = TRUE)
+    err <- NULL
+    ok <- tryCatch(
+      {
+        utils::download.file(url, destfile = tmp, mode = "wb", quiet = TRUE)
+        TRUE
+      },
+      error = function(e) {
+        err <<- conditionMessage(e)
+        FALSE
+      },
+      warning = function(w) {
+        err <<- conditionMessage(w)
+        FALSE
+      }
+    )
+    if (!ok || !file.exists(tmp) || file.info(tmp)$size == 0) {
+      unlink(tmp)
+      stop(
+        "Failed to download manual example dataset ", file_name, " from ", url,
+        if (!is.null(err)) paste0(": ", err) else "",
+        call. = FALSE
+      )
+    }
+    if (!file.rename(tmp, path)) {
+      unlink(tmp)
+      stop("Could not move downloaded dataset into ", path, call. = FALSE)
+    }
   }
   path
 }
 
-# Run a manual example in a fresh workdir with one or more mirrored .dta
+# Run a manual example in a fresh workdir with one or more downloaded .dta
 # datasets copied into it under their original names.
 run_manual_example <- function(code, data = character(), quiet = FALSE) {
   wd <- tempfile("dodo-manual-")

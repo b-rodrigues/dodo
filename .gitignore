@@ -10,6 +10,9 @@
 # Local Stata reference manuals and converted text/markdown (copyrighted, never commit)
 /references/
 
+# Stata Press manual example datasets are downloaded on demand, never commit
+/tests/r/manual-base/data/*.dta
+
 # Local downloaded community packages (synced on demand via `dodo pkg sync`)
 /.dodo/
 
