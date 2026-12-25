@@ -1,0 +1,586 @@
+[project]
+id = "bbieri-stataprojecttemplate"
+source = "github"
+repository = "https://github.com/BBieri/StataProjectTemplate"
+commit = "267f31873fa29365764dad2e0b775f8d1578dab4"
+license = "GPL-3.0"
+
+[summary]
+file_count = 22
+total_bytes = 1144235
+do_files = 5
+dta_files = 5
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 5
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 12
+sha256 = "7198abb26711e251f70732936c686c450b22a90bebfe855ed8d8c702e2cb4ce9"
+kind = "file"
+
+[[files]]
+path = "Code/0_Import/0_import.do"
+size = 1479
+sha256 = "a53647d69e7068a4b5bca49a833595d43ccc0a9c0c202a1fd2cdd9f60e7bad98"
+kind = "script"
+
+[[files]]
+path = "Code/1_Clean/0_clean.do"
+size = 1463
+sha256 = "bad0b43190ba04e99420408bb7ec984013fe59fb4d49c7b5ff3db59821da094d"
+kind = "script"
+
+[[files]]
+path = "Code/2_Analysis/0_analyze.do"
+size = 2145
+sha256 = "53fb5c73f5a2bd5ce44ade0ac9da84e5b1aa1f1f2c03d15db96fd5eb429f69e7"
+kind = "script"
+
+[[files]]
+path = "Code/global_setup.do"
+size = 3474
+sha256 = "8a332057c93f160c98d5b1307d02130bc2325af82c2e2a0835dd64512ac8a661"
+kind = "script"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 342
+sha256 = "b7d6c3d1ca2fdfa5c24d9d4d9c29adfc72c905286c736aec3c84e0595e83267d"
+kind = "file"
+
+[[files]]
+path = "Data/0_Raw/Income_Democracy_Description.pdf"
+size = 80089
+sha256 = "3ecf843bbbba12c7fe53093f624f4a2991f7ed9a6b543332fc2119a822615599"
+kind = "file"
+
+[[files]]
+path = "Data/0_Raw/income_democracy.dta"
+size = 107249
+sha256 = "2c73fface2fae3f2e75eecce00aab7d0dc8a7f14128040a7b34770561c29f98b"
+kind = "dataset"
+
+[[files]]
+path = "Data/0_Raw/income_democracy.xlsx"
+size = 155892
+sha256 = "eb658ab05611d97a1108c8c7f9515074dd00af5218961c733aa95bfe603ca7f5"
+kind = "file"
+
+[[files]]
+path = "Data/1_Intermediate/income_democracy_imported.dta"
+size = 164941
+sha256 = "7b81d6b4157087cc3955db8aab6ba4ce170cab7677c23178795cb066cb87b3ec"
+kind = "dataset"
+
+[[files]]
+path = "Data/2_Out/income_democracy_clean.dta"
+size = 164941
+sha256 = "97c43d80bd8e0af4f375cf7cb274d08f10a5837a28a4146f1560aaa89608ccb0"
+kind = "dataset"
+
+[[files]]
+path = "Data/99_Temp/income_democracy_out.dta"
+size = 164941
+sha256 = "4b5ad68bcf97631307ecaa675daddfaa5a391199946bba63a35111d1719d9788"
+kind = "dataset"
+
+[[files]]
+path = "Data/99_Temp/income_democracy_temp.dta"
+size = 164941
+sha256 = "148be158c919cfd454c86c0878056472f8e44c6c6556255929dedccd16157a28"
+kind = "dataset"
+
+[[files]]
+path = "Graphs/examplegraph.png"
+size = 80546
+sha256 = "f505abb3b1ba720488273e45d414b98a3aa7710aeb388369a5a83be65ea645dd"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35149
+sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+kind = "file"
+
+[[files]]
+path = "Logs/0_Import/log_import.log"
+size = 2662
+sha256 = "553c09d6bfa3749cd3fa04e526be319192869a2146239ae6b3769cfdedd122d9"
+kind = "file"
+
+[[files]]
+path = "Logs/1_Clean/log_clean.log"
+size = 2006
+sha256 = "004b6d4b7289c4628c661afd910b6d22ed8f7ca1f34743cf7b502bf62fab3b98"
+kind = "file"
+
+[[files]]
+path = "Logs/2_Analysis/log_analyze.log"
+size = 4436
+sha256 = "4bc7bfa2d2ae6c471e1800c8a170bfcb72a12e1b2ae2574baef6e265affcaedf"
+kind = "file"
+
+[[files]]
+path = "Master.do"
+size = 2660
+sha256 = "f52ffa60a359fb0be021a18bb3a4669083378c4ae602e90bd91d4a4434b4ae96"
+kind = "script"
+
+[[files]]
+path = "ProjectTemplate.stpr"
+size = 3060
+sha256 = "cc74023deab42537bbf0770501d0a1a8c9e887986ec78c4ad36043d69bf94a95"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 851
+sha256 = "c2961a6eabd139991142577dd8abedcf26ddfa343d964b32fb7366b85a36adb6"
+kind = "file"
+
+[[files]]
+path = "Tables/example.tex"
+size = 956
+sha256 = "7efa489ff97f639a243e43a0dc6a1703cf2733ab8b019570240a1163455b110c"
+kind = "file"
+
+[[datasets]]
+path = "Data/0_Raw/income_democracy.dta"
+sha256 = "2c73fface2fae3f2e75eecce00aab7d0dc8a7f14128040a7b34770561c29f98b"
+size = 107249
+release = "115"
+observations = 1369
+
+[[datasets.variables]]
+name = "country"
+type = "str30"
+format = "%30s"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "dem_ind"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "log_gdppc"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "log_pop"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "age_1"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "age_2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "age_3"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "age_4"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "age_5"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "educ"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "age_median"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "code"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "Data/1_Intermediate/income_democracy_imported.dta"
+sha256 = "7b81d6b4157087cc3955db8aab6ba4ce170cab7677c23178795cb066cb87b3ec"
+size = 164941
+release = "118"
+observations = 1369
+
+[[datasets.variables]]
+name = "country"
+type = "str30"
+format = "%30s"
+label = "country"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%10.0g"
+label = "year"
+
+[[datasets.variables]]
+name = "dem_ind"
+type = "double"
+format = "%10.0g"
+label = "dem_ind"
+
+[[datasets.variables]]
+name = "log_gdppc"
+type = "double"
+format = "%10.0g"
+label = "log_gdppc"
+
+[[datasets.variables]]
+name = "log_pop"
+type = "double"
+format = "%10.0g"
+label = "log_pop"
+
+[[datasets.variables]]
+name = "age_1"
+type = "double"
+format = "%10.0g"
+label = "age_1"
+
+[[datasets.variables]]
+name = "age_2"
+type = "double"
+format = "%10.0g"
+label = "age_2"
+
+[[datasets.variables]]
+name = "age_3"
+type = "double"
+format = "%10.0g"
+label = "age_3"
+
+[[datasets.variables]]
+name = "age_4"
+type = "double"
+format = "%10.0g"
+label = "age_4"
+
+[[datasets.variables]]
+name = "age_5"
+type = "double"
+format = "%10.0g"
+label = "age_5"
+
+[[datasets.variables]]
+name = "educ"
+type = "double"
+format = "%10.0g"
+label = "educ"
+
+[[datasets.variables]]
+name = "age_median"
+type = "double"
+format = "%10.0g"
+label = "age_median"
+
+[[datasets.variables]]
+name = "code"
+type = "int"
+format = "%10.0g"
+label = "code"
+
+[[datasets]]
+path = "Data/2_Out/income_democracy_clean.dta"
+sha256 = "97c43d80bd8e0af4f375cf7cb274d08f10a5837a28a4146f1560aaa89608ccb0"
+size = 164941
+release = "118"
+observations = 1369
+
+[[datasets.variables]]
+name = "country"
+type = "str30"
+format = "%30s"
+label = "country"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%10.0g"
+label = "year"
+
+[[datasets.variables]]
+name = "dem_ind"
+type = "double"
+format = "%10.0g"
+label = "dem_ind"
+
+[[datasets.variables]]
+name = "log_gdppc"
+type = "double"
+format = "%10.0g"
+label = "log_gdppc"
+
+[[datasets.variables]]
+name = "log_pop"
+type = "double"
+format = "%10.0g"
+label = "log_pop"
+
+[[datasets.variables]]
+name = "age_1"
+type = "double"
+format = "%10.0g"
+label = "age_1"
+
+[[datasets.variables]]
+name = "age_2"
+type = "double"
+format = "%10.0g"
+label = "age_2"
+
+[[datasets.variables]]
+name = "age_3"
+type = "double"
+format = "%10.0g"
+label = "age_3"
+
+[[datasets.variables]]
+name = "age_4"
+type = "double"
+format = "%10.0g"
+label = "age_4"
+
+[[datasets.variables]]
+name = "age_5"
+type = "double"
+format = "%10.0g"
+label = "age_5"
+
+[[datasets.variables]]
+name = "educ"
+type = "double"
+format = "%10.0g"
+label = "educ"
+
+[[datasets.variables]]
+name = "age_median"
+type = "double"
+format = "%10.0g"
+label = "age_median"
+
+[[datasets.variables]]
+name = "code"
+type = "int"
+format = "%10.0g"
+label = "code"
+
+[[datasets]]
+path = "Data/99_Temp/income_democracy_out.dta"
+sha256 = "4b5ad68bcf97631307ecaa675daddfaa5a391199946bba63a35111d1719d9788"
+size = 164941
+release = "118"
+observations = 1369
+
+[[datasets.variables]]
+name = "country"
+type = "str30"
+format = "%30s"
+label = "country"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%10.0g"
+label = "year"
+
+[[datasets.variables]]
+name = "dem_ind"
+type = "double"
+format = "%10.0g"
+label = "dem_ind"
+
+[[datasets.variables]]
+name = "log_gdppc"
+type = "double"
+format = "%10.0g"
+label = "log_gdppc"
+
+[[datasets.variables]]
+name = "log_pop"
+type = "double"
+format = "%10.0g"
+label = "log_pop"
+
+[[datasets.variables]]
+name = "age_1"
+type = "double"
+format = "%10.0g"
+label = "age_1"
+
+[[datasets.variables]]
+name = "age_2"
+type = "double"
+format = "%10.0g"
+label = "age_2"
+
+[[datasets.variables]]
+name = "age_3"
+type = "double"
+format = "%10.0g"
+label = "age_3"
+
+[[datasets.variables]]
+name = "age_4"
+type = "double"
+format = "%10.0g"
+label = "age_4"
+
+[[datasets.variables]]
+name = "age_5"
+type = "double"
+format = "%10.0g"
+label = "age_5"
+
+[[datasets.variables]]
+name = "educ"
+type = "double"
+format = "%10.0g"
+label = "educ"
+
+[[datasets.variables]]
+name = "age_median"
+type = "double"
+format = "%10.0g"
+label = "age_median"
+
+[[datasets.variables]]
+name = "code"
+type = "int"
+format = "%10.0g"
+label = "code"
+
+[[datasets]]
+path = "Data/99_Temp/income_democracy_temp.dta"
+sha256 = "148be158c919cfd454c86c0878056472f8e44c6c6556255929dedccd16157a28"
+size = 164941
+release = "118"
+observations = 1369
+
+[[datasets.variables]]
+name = "country"
+type = "str30"
+format = "%30s"
+label = "country"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%10.0g"
+label = "year"
+
+[[datasets.variables]]
+name = "dem_ind"
+type = "double"
+format = "%10.0g"
+label = "dem_ind"
+
+[[datasets.variables]]
+name = "log_gdppc"
+type = "double"
+format = "%10.0g"
+label = "log_gdppc"
+
+[[datasets.variables]]
+name = "log_pop"
+type = "double"
+format = "%10.0g"
+label = "log_pop"
+
+[[datasets.variables]]
+name = "age_1"
+type = "double"
+format = "%10.0g"
+label = "age_1"
+
+[[datasets.variables]]
+name = "age_2"
+type = "double"
+format = "%10.0g"
+label = "age_2"
+
+[[datasets.variables]]
+name = "age_3"
+type = "double"
+format = "%10.0g"
+label = "age_3"
+
+[[datasets.variables]]
+name = "age_4"
+type = "double"
+format = "%10.0g"
+label = "age_4"
+
+[[datasets.variables]]
+name = "age_5"
+type = "double"
+format = "%10.0g"
+label = "age_5"
+
+[[datasets.variables]]
+name = "educ"
+type = "double"
+format = "%10.0g"
+label = "educ"
+
+[[datasets.variables]]
+name = "age_median"
+type = "double"
+format = "%10.0g"
+label = "age_median"
+
+[[datasets.variables]]
+name = "code"
+type = "int"
+format = "%10.0g"
+label = "code"
+
+[[scripts]]
+path = "Code/0_Import/0_import.do"
+kind = "script"
+sha256 = "a53647d69e7068a4b5bca49a833595d43ccc0a9c0c202a1fd2cdd9f60e7bad98"
+
+[[scripts]]
+path = "Code/1_Clean/0_clean.do"
+kind = "script"
+sha256 = "bad0b43190ba04e99420408bb7ec984013fe59fb4d49c7b5ff3db59821da094d"
+
+[[scripts]]
+path = "Code/2_Analysis/0_analyze.do"
+kind = "script"
+sha256 = "53fb5c73f5a2bd5ce44ade0ac9da84e5b1aa1f1f2c03d15db96fd5eb429f69e7"
+
+[[scripts]]
+path = "Code/global_setup.do"
+kind = "script"
+sha256 = "8a332057c93f160c98d5b1307d02130bc2325af82c2e2a0835dd64512ac8a661"
+
+[[scripts]]
+path = "Master.do"
+kind = "script"
+sha256 = "f52ffa60a359fb0be021a18bb3a4669083378c4ae602e90bd91d4a4434b4ae96"
+packages = ["`command'"]

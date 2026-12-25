@@ -1,0 +1,1781 @@
+[project]
+id = "mrrobust-remlapmot"
+source = "github"
+repository = "https://github.com/remlapmot/mrrobust.git"
+commit = "30411a8c6243a72ab1859a5a7e9c855722282cd0"
+license = "GPL-3.0"
+
+[summary]
+file_count = 231
+total_bytes = 9146670
+do_files = 22
+dta_files = 2
+smcl_files = 0
+markup_do_files = 1
+executable_scripts = 21
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 452
+sha256 = "55fc6a13b08ed9e98001da1c8b26b4bc3cc35098535bb5bc9cfbe7692c050c87"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 87
+sha256 = "5f023169a80cda97bd6cfc9c4df5d08cb15398068a1428049bd8bc5ea94eaaed"
+kind = "file"
+
+[[files]]
+path = "CITATION.cff"
+size = 1361
+sha256 = "183fb5a17836a0c03f3a9cb1ba0773963b78f11f74fd2e75bf8ed0e618ac12ed"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 364
+sha256 = "de7ab1019c36dda0695d4b61b87476b6336cc3111563dc92c1c6177330170cc3"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35141
+sha256 = "589ed823e9a84c56feb95ac58e7cf384626b9cbf4fda2a907bc36e103de1bad2"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 17421
+sha256 = "9abaef63c8b9064c1a28d1ed3a19e557d37d731876f866263c9fff28ef4b3f9b"
+kind = "file"
+
+[[files]]
+path = "cscripts/README.md"
+size = 294
+sha256 = "db483f85321f11910525c505b4054f6354fbf80d7428c85e697dcc9e45203eaf"
+kind = "file"
+
+[[files]]
+path = "cscripts/helpfiles.do"
+size = 425
+sha256 = "f0f5e0b13ee55ee99c3b6fd056bff18251c18af27e8fd0ec1fc3d35df3ac929f"
+kind = "script"
+
+[[files]]
+path = "cscripts/helpfiles.log"
+size = 67416
+sha256 = "5555d0cfe9a955ac3f67f5e38a0d2f7c96129b1a1cc4f565950b64e441c4d3c7"
+kind = "file"
+
+[[files]]
+path = "cscripts/install.do"
+size = 498
+sha256 = "5dbc0856465c3bc75b3ec9e074ff5f78929cab8c4d1c1e2ba3c54501136d589a"
+kind = "script"
+
+[[files]]
+path = "cscripts/install.log"
+size = 5697
+sha256 = "9d003938a32e535a41c12e8de127caebbe96ae83a457c04684dcaadf1d1002ff"
+kind = "file"
+
+[[files]]
+path = "cscripts/master.do"
+size = 816
+sha256 = "7195af3e3af56a5da2869ed2e26bad600a422871812a7e4591fcebc1f4581b3e"
+kind = "script"
+
+[[files]]
+path = "cscripts/master.log"
+size = 845196
+sha256 = "8b32564c49efa822c7c78253928c36a3846d40f0ee672561358e61a4097e3794"
+kind = "file"
+
+[[files]]
+path = "cscripts/mr.do"
+size = 1604
+sha256 = "bfe31132052308723f6619ae97cf27e699f31e10b27de78cbd78042061e8f4d2"
+kind = "script"
+
+[[files]]
+path = "cscripts/mr.log"
+size = 27013
+sha256 = "f1109c46be0e8aa488f6b711fb4b85c774864f37ab811dae39507bc49edcd21e"
+kind = "file"
+
+[[files]]
+path = "cscripts/mrdeps.do"
+size = 94
+sha256 = "ede3e8703fc2b34d20c0de5ede381bcd6dea25d0042065e3bf30319c5ea67d50"
+kind = "script"
+
+[[files]]
+path = "cscripts/mrdeps.log"
+size = 1739
+sha256 = "95ab644ec177b4a36a755eceb5654cba6fd8effa85feda4fe131e77f3aa04542"
+kind = "file"
+
+[[files]]
+path = "cscripts/mregger.do"
+size = 9824
+sha256 = "2168a66cf33354d3902328b20d19d88e75d9cd92d5704bf702e6bdfc9781facc"
+kind = "script"
+
+[[files]]
+path = "cscripts/mregger.log"
+size = 91896
+sha256 = "c810e3ae652fd70137267a7f1c9364c28531f6caf9229ca6e52801eb983b2561"
+kind = "file"
+
+[[files]]
+path = "cscripts/mreggerplot.do"
+size = 6671
+sha256 = "8295f466787f999dcefac91d02e86229b41219ea7823ecbd0089a8dc6373f4e1"
+kind = "script"
+
+[[files]]
+path = "cscripts/mreggerplot.log"
+size = 9579
+sha256 = "3214c2ef0d35d096a8f611190289c95fe59f59d229d9ee186100cd40f0979e95"
+kind = "file"
+
+[[files]]
+path = "cscripts/mreggersimex.do"
+size = 850
+sha256 = "d1ca6915596aa9f7d1209c7b2219e2851167be4337f1103fdd4bc47c45532bff"
+kind = "script"
+
+[[files]]
+path = "cscripts/mreggersimex.log"
+size = 7699
+sha256 = "951ef7e90fe5d97b27ecde85a050544fd5d186a7ad0f81a5275ffc6d347150df"
+kind = "file"
+
+[[files]]
+path = "cscripts/mrforest.do"
+size = 3454
+sha256 = "9413b735359522c21fd7aab022e07924aac5336a965dc297d2459c43e14320a1"
+kind = "smcl_template"
+
+[[files]]
+path = "cscripts/mrforest.log"
+size = 4772
+sha256 = "c986406a5f7db88308119ef657d950d77f77ce91d55bf5f5bbb6cb6aa47efcd0"
+kind = "file"
+
+[[files]]
+path = "cscripts/mrfunnel.do"
+size = 1869
+sha256 = "da9afa5ef332a34666c18555da2fbfe47d1376513ed39ac32c84b19996798f70"
+kind = "script"
+
+[[files]]
+path = "cscripts/mrfunnel.log"
+size = 3015
+sha256 = "b0f40363b71c87e2a336c8214c745c79305f69b1d373bc6bafc790126ff986be"
+kind = "file"
+
+[[files]]
+path = "cscripts/mrivests.do"
+size = 1943
+sha256 = "0f9e92ae9688607394d1603d12c86255294282d37c7440d20996b9478681c572"
+kind = "script"
+
+[[files]]
+path = "cscripts/mrivests.log"
+size = 8325
+sha256 = "5e6b8fbfd91b17ca1745bd23066b9f662c5c89c8635d2abf756af02e1a52d865"
+kind = "file"
+
+[[files]]
+path = "cscripts/mrleaveoneout.do"
+size = 2201
+sha256 = "412ec32be80aca6ed36e43e5ed264d9bb59e23b2b16f0d09383a1ced0ed80304"
+kind = "script"
+
+[[files]]
+path = "cscripts/mrleaveoneout.log"
+size = 393402
+sha256 = "65127361077eec5503f15222fe1edb9253891f7bf20b43373a09bd65bcc742e6"
+kind = "file"
+
+[[files]]
+path = "cscripts/mrmedian.do"
+size = 3168
+sha256 = "ebb628540cfc9363237cc25dde7baa3f26e4c44db7b7d0160a5dce22c961c450"
+kind = "script"
+
+[[files]]
+path = "cscripts/mrmedian.log"
+size = 15189
+sha256 = "d4aa65c2c18855ab6cb10c81dfd7d37031bfd8cb649873437dbc6acc505e1ce8"
+kind = "file"
+
+[[files]]
+path = "cscripts/mrmedianobs.do"
+size = 1819
+sha256 = "1cb572a7247cd944dd32d391e476c65fdd19fcc09c59f95da3b392159a447dc3"
+kind = "script"
+
+[[files]]
+path = "cscripts/mrmedianobs.log"
+size = 15443
+sha256 = "66da1e01b8cc89dd3578f81eb1c1fdc41ae252b23c7d9c583dd3b4b5a5f3f9fe"
+kind = "file"
+
+[[files]]
+path = "cscripts/mrmodal.do"
+size = 5631
+sha256 = "a402f3d936e67c46b73012ddb41e8fc7cc7b3e9524a4b61c581aa914fed702e9"
+kind = "script"
+
+[[files]]
+path = "cscripts/mrmodal.log"
+size = 35428
+sha256 = "b4dcc0d7dffc48407409799c564ef190ca0ec59b11f856fd62bf14b46553cd76"
+kind = "file"
+
+[[files]]
+path = "cscripts/mrmodalplot.do"
+size = 4379
+sha256 = "3701dd63872e99acf2436022348ea6fec837c50a2a7ee3706bc775eb5b9dfa19"
+kind = "script"
+
+[[files]]
+path = "cscripts/mrmodalplot.log"
+size = 61417
+sha256 = "4159e640d69bb4e7e1c2400ec107296933f064e3dcd7b872dabe8c364945e9d8"
+kind = "file"
+
+[[files]]
+path = "cscripts/mrmvegger.do"
+size = 4724
+sha256 = "df7ae6a04e05ec89870ffbcbea04c6c4df781c5ce1962e6fced3e1cfb7ac83ed"
+kind = "script"
+
+[[files]]
+path = "cscripts/mrmvegger.log"
+size = 34881
+sha256 = "204392895ad7d0e34fe7716da91e85b18e8d7df15d1d9d44497f7070d3d248ae"
+kind = "file"
+
+[[files]]
+path = "cscripts/mrmvivw.do"
+size = 7727
+sha256 = "30d1a0276cbcfbd5279f7df1fb4a43289b1b85e58040b7925937b73cfc286780"
+kind = "script"
+
+[[files]]
+path = "cscripts/mrmvivw.log"
+size = 55777
+sha256 = "d80f5730ddcd79471556c29008fe3df2587102d22330ab96b72eae3732f3eaa9"
+kind = "file"
+
+[[files]]
+path = "cscripts/mrratio.do"
+size = 1674
+sha256 = "13dbd7f3cecad8b76a3ba97ce66bb76d44d184b079389ef5c4ca9019c40f8086"
+kind = "script"
+
+[[files]]
+path = "cscripts/mrratio.log"
+size = 11030
+sha256 = "d514dead45b0bd0c60bf7b4a053094b5ee1fef80f0e3b0a5cfc6718a493daf59"
+kind = "file"
+
+[[files]]
+path = "cscripts/single.do"
+size = 423
+sha256 = "c5cd27f136e3059138dbb8b749985a186a921e2707a19f32f895550280bc9669"
+kind = "script"
+
+[[files]]
+path = "dependency.do"
+size = 337
+sha256 = "cafb368897b70a509e0806c3953bfabecc9638075c2d0afdeef5cce3e2aeede2"
+kind = "script"
+
+[[files]]
+path = "developer.do"
+size = 1632
+sha256 = "a6493b4d79b75affd3b6af485881cee5ded003e7e83d10248f06da74144f48db"
+kind = "script"
+
+[[files]]
+path = "docs/about.html"
+size = 25034
+sha256 = "36e374e64378f361a7e62d83e2904c1bcaa79c77512e1adac7fd2a5db23d7912"
+kind = "file"
+
+[[files]]
+path = "docs/examples/markstat-call-R-example/index.html"
+size = 50945
+sha256 = "37d9feb39f386c36bf50cba54d1b07e44c3f9e2e613ba92817b15098772b6fd9"
+kind = "file"
+
+[[files]]
+path = "docs/examples/mrrobust-examples/index.html"
+size = 58510
+sha256 = "c4e518ac6ac49e4b640134a9d7a977772878daac3201995def2218ff6cca72af"
+kind = "file"
+
+[[files]]
+path = "docs/examples/mrrobust-examples/mreggerplot.svg"
+size = 95025
+sha256 = "c01ae53032dbf15ebd1d2b3199b5ce60884918c3e8853ebdea08c5f752e83265"
+kind = "file"
+
+[[files]]
+path = "docs/examples/mrrobust-examples/mreggersimex-plot.svg"
+size = 66891
+sha256 = "28aa287e412028ab11251892c57c16a796ea00b59cc12a359dd2e0e61d4bcb2e"
+kind = "file"
+
+[[files]]
+path = "docs/examples/mrrobust-examples/mrforest.svg"
+size = 112146
+sha256 = "82150abab9d5c245f4fbb104aaf05ed74b4724b4499e18180f8287b5601edee6"
+kind = "file"
+
+[[files]]
+path = "docs/examples/mrrobust-examples/mrfunnel.svg"
+size = 105900
+sha256 = "f1ba4683fe800500f555b15f0eb50e579f5bb5b92d7d0b7b5175c761e9b04b77"
+kind = "file"
+
+[[files]]
+path = "docs/examples/mrrobust-examples/mrleaveoneout-plot-01.svg"
+size = 34068
+sha256 = "0836721c5b351fd64d8387d53e66d77489f30386e6289020b85a095878bdfce2"
+kind = "file"
+
+[[files]]
+path = "docs/examples/mrrobust-examples/mrleaveoneout-plot-02.svg"
+size = 34071
+sha256 = "114049a8b25c85a5832254ce939e8bf314af173a060d94d52b96882e5c1f7dd8"
+kind = "file"
+
+[[files]]
+path = "docs/examples/mrrobust-examples/mrmodalplot.svg"
+size = 62789
+sha256 = "915d4473063c42d3ddde6e107492385d263bcdc29f906249399309558f28d024"
+kind = "file"
+
+[[files]]
+path = "docs/examples/mvcommands-example/index.html"
+size = 41506
+sha256 = "a9c878e2a82d10645825b05fc2a57753b7fba3709b2862893f2eb7c428f3f3bc"
+kind = "file"
+
+[[files]]
+path = "docs/examples/rmarkdown-call-stata-example/index.html"
+size = 48189
+sha256 = "b1101e80fff202370224d21bba753154a6ac9ad9575d525a80e324f49fad8abf"
+kind = "file"
+
+[[files]]
+path = "docs/examples/save-estimates/index.html"
+size = 44739
+sha256 = "c5a5118f88b879300e6d259cba9c1f40375bbef7e58971df28ae8f571477dbc4"
+kind = "file"
+
+[[files]]
+path = "docs/examples/spiller-ije-2018-examples/index.html"
+size = 55068
+sha256 = "d32d3e2a459d0664b964b014db7c7c55a143649449eb34f9926d149c1a6a01f8"
+kind = "file"
+
+[[files]]
+path = "docs/examples/spiller-ije-2018-examples/mreggerplot-bmi.svg"
+size = 92559
+sha256 = "080d56624802036a0bc28a0229ebdfba3a365f8eade21f7f06c21e8b3122d047"
+kind = "file"
+
+[[files]]
+path = "docs/examples/spiller-ije-2018-examples/mreggerplot-height.svg"
+size = 254906
+sha256 = "4e097a3fc696f9eb1d7b767340b57eedfac50fef4ee3a03c9b3d1a99469e97db"
+kind = "file"
+
+[[files]]
+path = "docs/examples/spiller-ije-2018-examples/mrmodalplot-bmi.svg"
+size = 65599
+sha256 = "cc03311aecc6deab88cba170f8c143656c61722af9b430f8675dac4e9e92148d"
+kind = "file"
+
+[[files]]
+path = "docs/examples/spiller-ije-2018-examples/mrmodalplot-height.svg"
+size = 62913
+sha256 = "04d6f5f2548442427909e1420c605c53096c929a2f598e96913a502afe012a7d"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mr-helpfile.html"
+size = 24828
+sha256 = "40a4c71822934a7633d5ccf01b66a3a1b0df4fc5b43fea22738dd58d27c0a034"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mr.html"
+size = 3103
+sha256 = "0431086163dc846e752379c8ed0cdd680cb0ba3132a2fedf68f98e74c680cc2e"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrdeps-helpfile.html"
+size = 24836
+sha256 = "4efb7d11bacc5fe79bc38cb3499a7dc6f9f485f502af555f43a49bcfd30a89ce"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrdeps.html"
+size = 1148
+sha256 = "1857c89bb1786ca35ab004f4f0357ef1a03de86c1304a8958b7fcbbeea1cdec6"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mregger-helpfile.html"
+size = 24838
+sha256 = "e6029c215b10948c04a4d6ae71b2adcf80e968442a02b57144af6534a63a1e18"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mregger.html"
+size = 12051
+sha256 = "efb82c70c827cb2d05a2cde06d317f7ab4edc77f63d6002460d9b83313d3bc7c"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mreggerplot-helpfile.html"
+size = 24846
+sha256 = "19a698e3e820a3b4a79534ae7d21c25a44ba803db8f52f77e3abc713fbb7b363"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mreggerplot.html"
+size = 8642
+sha256 = "914ef4a6f7f661b5dc298d6c6320257f61f67073f38d591827fe0249d607ce56"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mreggersimex-helpfile.html"
+size = 24848
+sha256 = "8e8091a75088ab6e8c96a169d1eebd58865da75da6eeb9d2dbc93b9c71630610"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mreggersimex.html"
+size = 4982
+sha256 = "494249b30e94dded533d54cd26a01f71732b6f3b2c3aa42eda59ae43faad4f6c"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrforest-helpfile.html"
+size = 24840
+sha256 = "5db3bb02b12eca3891fbd4507caf46bc1e66d21a2fccdd8edd8440a7f2900739"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrforest.html"
+size = 8379
+sha256 = "1d6afe187adbe1d7448abd8a74c215c58bfa127823966591e7b3efacff964178"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrfunnel-helpfile.html"
+size = 24840
+sha256 = "3efad308860800e9973a1b4c769fc59733405d4b9ba7019c1ae92330a053c6ca"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrfunnel.html"
+size = 6122
+sha256 = "b8289deeb684bd3d3796702531f12f3479be24548d9a3663f8e84d9e399b3f88"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrivests-helpfile.html"
+size = 24840
+sha256 = "edc1d30521f675051e925cab903c5264705c16338c328e54941290e36e271621"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrivests.html"
+size = 4398
+sha256 = "fb2ba26239b438461a661bbdd6762a2bc0b6e89c31bfa9feb1d739c16ca050f7"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrleaveoneout-helpfile.html"
+size = 24850
+sha256 = "41151f40843e16d241bf72b27da6680ebfe4c2d991d1b301a9b7e97f9cef3d27"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrleaveoneout.html"
+size = 5239
+sha256 = "655404e07d266f5066863a14f72199e33dd2ad9fa6f6669576f7f6330c8589d7"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrmedian-helpfile.html"
+size = 24840
+sha256 = "d69635f702b7fb401762b5d7a020631e1277acf39e2ae5d0cb76e51c99b95ac8"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrmedian.html"
+size = 6116
+sha256 = "f5ae1387a349c449c54318ae846d3fc50af5b6578dd6421495d9842d98061eea"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrmedianobs-helpfile.html"
+size = 24846
+sha256 = "bcef25f32601cab8e56d4941e2d80970e793ccab422e5db94bc09b6cab61d424"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrmedianobs.html"
+size = 5909
+sha256 = "1dc0dc7a1eba3abf401831442f8f43802483b1d323accc97d1c3f90b245b78e2"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrmodal-helpfile.html"
+size = 24838
+sha256 = "0fef160c534ce7aea52d9d47f1e2d2fb53cfc9f623008b326ab584c3fc447455"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrmodal.html"
+size = 7206
+sha256 = "db2b43e53023da80c15617d3d90797c772a51b909b95def3b5a2071dac31d116"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrmodalplot-helpfile.html"
+size = 24846
+sha256 = "6cf3518eac7324080171825cc92acbd5a2c2d56f648bae3471ce267879acac8a"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrmodalplot.html"
+size = 4838
+sha256 = "9ee008e959bd4eecd28a0aabc9339de1a4868def11198dcb47cd7a4bcfe007ae"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrmvegger-helpfile.html"
+size = 24842
+sha256 = "d2b3833fdc843e1bec86046f38d6a1a102ca069634d47629cca0028474bb684d"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrmvegger.html"
+size = 5934
+sha256 = "7524d6b9ebd74ebe7eab284e570475e91b691be3e48716af5a055b3822ca7907"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrmvivw-helpfile.html"
+size = 24838
+sha256 = "a5ccb5035add1e775051426e375803507993f88c70d29e5f07d8373df4f18822"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrmvivw.html"
+size = 8037
+sha256 = "250a2e4883a03eceb31955225f6b16dce175e0102b423b7ec278a748b56842d4"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrratio-helpfile.html"
+size = 24838
+sha256 = "d8cfe68587ddb9c483d6c44d5ce6fb2c80924376be980d9c5332054cdc85c408"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrratio.html"
+size = 5324
+sha256 = "83e6eabb08bf3d14e8a0d2a6a31e964862ad7490048675d03d1a8129ad294253"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrrobust-helpfile.html"
+size = 24840
+sha256 = "f79ec2300fdf8db28f4a2a3d27e2530de63fddb3a13c015423e7bb0411f4b936"
+kind = "file"
+
+[[files]]
+path = "docs/helpfiles/mrrobust.html"
+size = 3086
+sha256 = "190514e21d0eccd781f6e7f11cd444085af91a79c329fac66a9a8434a6d32cac"
+kind = "file"
+
+[[files]]
+path = "docs/img/mrconf2017_video_mrforest_screenshot.png"
+size = 929301
+sha256 = "ee6b6ecd8912f07569801a42c62a1466d403ddaad70e9ea313a985d3e90d76ed"
+kind = "file"
+
+[[files]]
+path = "docs/index.html"
+size = 55929
+sha256 = "32e54880bf5cc30a6b9e3b627aa93cbbace9843d8665d3ae3c896eba4bcc07fb"
+kind = "file"
+
+[[files]]
+path = "docs/search.json"
+size = 119410
+sha256 = "6e2c2f1bd8de5214c25793ac8ac0e346917f95b5e0724d60e3938fede1cadc5f"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/bootstrap/bootstrap-158031087360bce0ff56dc785ce39e06.min.css"
+size = 498305
+sha256 = "46761ad88171a955f48371b7a294f36bff20ef8cea1565d1a782b76e065b2096"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/bootstrap/bootstrap-icons.css"
+size = 99464
+sha256 = "01253947f506e030589e4f33fc7ec7ccdfb9505e2e596dedf16445f12e243c0a"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/bootstrap/bootstrap-icons.woff"
+size = 180288
+sha256 = "f55513b7b591cb84a3b87ff0e34ea24d4831d6fedc22e54b911ca64b5b544a15"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/bootstrap/bootstrap.min.js"
+size = 80668
+sha256 = "d2ea6c1e0cabca20d18e924b25a1cd0187c38ba7c33f60ab06e1b0402b9bcdb5"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/clipboard/clipboard.min.js"
+size = 9160
+sha256 = "e17a1d816e13c0826e0ed7febfabc3277f45571234bde0bf9120829a7169edc9"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-html/anchor.min.js"
+size = 5888
+sha256 = "69098e105d990f834cff1b7886d873444228ff63c590e5ff834d568f1115ed8b"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-html/popper.min.js"
+size = 20084
+sha256 = "4d50586b184724d39ddfe0f6582861664eddd5e806e5a79e0dbaa832361414d0"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-html/quarto-syntax-highlighting-15634bcf2e68342d4ad2dfa704d543f6.css"
+size = 3678
+sha256 = "34a771139d2d6c0740604b3afa6058dcbe1509743b19cb322147cdb2d57d343c"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-html/quarto.js"
+size = 26830
+sha256 = "4ecb60f215d96b2af0fe9d985c71e32863b1c993a64725a416ac18b5991c59c6"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-html/tabsets/tabsets.js"
+size = 2882
+sha256 = "a9c226bf70e82eaf5476f619cecfb70b4446b87ce4d1634d6404b0b2ba006d15"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-html/tippy.css"
+size = 1409
+sha256 = "5969f497d9158d7682f8219c6f13fa67269cdf5bf50a3931d95327151dee5678"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-html/tippy.umd.min.js"
+size = 24033
+sha256 = "41181eeec6d7ba64cb9165f0e95563e34e026bde79e7c13aeec83270429b6fae"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-nav/headroom.min.js"
+size = 4570
+sha256 = "5b80cc4165a661a3f2060d6bdb5ccff591f04c4f8e39a06c12d3c2544587cb17"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-nav/quarto-nav.js"
+size = 9636
+sha256 = "a3e9c8c52dd54d783a6d9294357ef104d17d03faf0a404b592216c0d71a9f717"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-search/autocomplete.umd.js"
+size = 96397
+sha256 = "cd9db3b7d812139a4679a2566ea8f01b2a80159490a60b9e9e813e81b5e00a05"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-search/fuse.min.js"
+size = 23539
+sha256 = "c57339c3fa16b1d69d9a6b46749a8139ef8d4fc9bbfe48144ff897aa7d4222ec"
+kind = "file"
+
+[[files]]
+path = "docs/site_libs/quarto-search/quarto-search.js"
+size = 43121
+sha256 = "1a23221f499b3993dc66ca5c8913e4e6602dfa4652337e9fbf75139ded5ece68"
+kind = "file"
+
+[[files]]
+path = "docs/styles.css"
+size = 488
+sha256 = "27622f356b57b71571c5763278f07b827616dce19496b6c580357accac4bc694"
+kind = "file"
+
+[[files]]
+path = "dodata.dta"
+size = 30898
+sha256 = "567e911683d04a29f06e574ecd29603c1a3932031d212240ee1cf3fb583e712b"
+kind = "dataset"
+
+[[files]]
+path = "img/mrconf2017_video_mrforest_screenshot.png"
+size = 929301
+sha256 = "ee6b6ecd8912f07569801a42c62a1466d403ddaad70e9ea313a985d3e90d76ed"
+kind = "file"
+
+[[files]]
+path = "justfile"
+size = 1105
+sha256 = "5a30aae0a4e5ebd911b214bbe6b2f46385b438236d6088b7a8afa345ccaaf28b"
+kind = "file"
+
+[[files]]
+path = "mr.ado"
+size = 1104
+sha256 = "e68fe443b2f0a33e74bab220a7011e5b4b9a6ed579612fdfa466ea616cf8b5c5"
+kind = "file"
+
+[[files]]
+path = "mr.sthlp"
+size = 2641
+sha256 = "c6bebabf91fbd506c6a53eda31f78ae42525fbc42e934e64f408c5cbd7125f4b"
+kind = "file"
+
+[[files]]
+path = "mrdeps.ado"
+size = 338
+sha256 = "e61bcf88a74f1babfce369946a6316b31390f448266f97f8c5002843a1e1e3da"
+kind = "file"
+
+[[files]]
+path = "mrdeps.sthlp"
+size = 786
+sha256 = "58e6972e58a2c762361d424255b9f8a6c709b27b6f419d7f49ebf12986f6704a"
+kind = "file"
+
+[[files]]
+path = "mregger.ado"
+size = 15422
+sha256 = "9f488c6a5a149f61162be500ec518294b100064986472b361131db83ff07d36c"
+kind = "file"
+
+[[files]]
+path = "mregger.sthlp"
+size = 10636
+sha256 = "01d3faea1dc7e24647951998e0287e090498e52bedabafc88d89087c1a55316f"
+kind = "file"
+
+[[files]]
+path = "mreggerplot.ado"
+size = 11235
+sha256 = "7967362f47ab03b4a99b8a4dd4f681b3121f1d49c18792b6fb6181b9bb828e16"
+kind = "file"
+
+[[files]]
+path = "mreggerplot.sthlp"
+size = 7217
+sha256 = "1edcd807e555527176095226aa1126bd2042f0e63c512fb6ad0d15885269bfc1"
+kind = "file"
+
+[[files]]
+path = "mreggersimex.ado"
+size = 3771
+sha256 = "6579dff434ab296238c30a0ccb5fa73cf9bd2b7eda0828e415e1670c4c4258fb"
+kind = "file"
+
+[[files]]
+path = "mreggersimex.sthlp"
+size = 4482
+sha256 = "e89aa5468f83645786dba5e7aae9fe3590c2a6a5f41afd4e9dc21279bd98d846"
+kind = "file"
+
+[[files]]
+path = "mreggersimexonce.ado"
+size = 2856
+sha256 = "dca1a2a4de0398004c1781df2a0fd1f2ae9c6ff474a155a7df588520deb881f2"
+kind = "file"
+
+[[files]]
+path = "mrforest.ado"
+size = 7988
+sha256 = "991f973ac814c44033cc195dd828524c6c57f344992a02540d2b7c753d1a497c"
+kind = "file"
+
+[[files]]
+path = "mrforest.sthlp"
+size = 6605
+sha256 = "1dc4d8525b0143f24a7dad8a2b23623f6f40106526d91bb59b3e6059616a8887"
+kind = "file"
+
+[[files]]
+path = "mrfunnel.ado"
+size = 2441
+sha256 = "a95f269bec43b1d91f0004078c9e519ad199670b427325a2c91ee9e0059a5606"
+kind = "file"
+
+[[files]]
+path = "mrfunnel.sthlp"
+size = 5040
+sha256 = "d3564c41a18fc3e15aa790a4db873b7323d9bab2163ed2a68b7e062ff934d2e7"
+kind = "file"
+
+[[files]]
+path = "mrivests.ado"
+size = 2628
+sha256 = "2db7646698915a43568fa6b26de0e913cb9009bb7510340bba88724deb73b306"
+kind = "file"
+
+[[files]]
+path = "mrivests.sthlp"
+size = 3461
+sha256 = "aa7f18b4191011f00760f39e4b2e882d7fe789161161bc81ffea9286d165966a"
+kind = "file"
+
+[[files]]
+path = "mrleaveoneout.ado"
+size = 4802
+sha256 = "d2618161951f766547bf5bb8bc329665090b37e8160427b3abcdc549c8ffbcfc"
+kind = "file"
+
+[[files]]
+path = "mrleaveoneout.sthlp"
+size = 3990
+sha256 = "97c23b76df658723bbb6a72e99bf8fd6e047cf7fed9b2c70a775d2a467d4a3ce"
+kind = "file"
+
+[[files]]
+path = "mrmedian.ado"
+size = 4652
+sha256 = "6f3b18826cede1bc43add44b6bb4a683184b93f264c7fa64599d6e2c4438f052"
+kind = "file"
+
+[[files]]
+path = "mrmedian.sthlp"
+size = 4927
+sha256 = "871898d53b75dde1407f5167ebeab7991fc9cec46abfec2e198de6fb06f5cfa3"
+kind = "file"
+
+[[files]]
+path = "mrmedianobs.ado"
+size = 2373
+sha256 = "c6b3b39ad15202437407b358edbfb553bdb09a032d7428ff21b214293be54651"
+kind = "file"
+
+[[files]]
+path = "mrmedianobs.sthlp"
+size = 4518
+sha256 = "a055ba85e6a873f27b1231bda2d6debc240a8a5f4d49ffbdc8dcffb961f63269"
+kind = "file"
+
+[[files]]
+path = "mrmedianobs_testdata.dta"
+size = 60494
+sha256 = "f06dedfa30134e6ebbcf4a1c120a3d3e55b32e0edff958611d11959b2ebb3c92"
+kind = "dataset"
+
+[[files]]
+path = "mrmedianobs_work.ado"
+size = 848
+sha256 = "153b0bce969270725c376d2af43488b712518db5c9efdfcee277dd0df3ab53d7"
+kind = "file"
+
+[[files]]
+path = "mrmodal.ado"
+size = 5029
+sha256 = "3532aca8f5ddedb041c72d57c7506e60342f4e302523f6062ece3e144ae2a27e"
+kind = "file"
+
+[[files]]
+path = "mrmodal.sthlp"
+size = 5795
+sha256 = "a24909e9dc2197eb6c5c33d85c367a6aaf6533411593e85d8c96572f27c81854"
+kind = "file"
+
+[[files]]
+path = "mrmodalplot.ado"
+size = 2529
+sha256 = "119f57dd757d3e2702a617629cf8ecf516c5f4f05f3fa6bffd15ae427b0d58bd"
+kind = "file"
+
+[[files]]
+path = "mrmodalplot.sthlp"
+size = 3947
+sha256 = "cedcfb74ccbfb7d5bee5b18c5becbb7d0599f3593dbc006f4a7fb390dc4bd345"
+kind = "file"
+
+[[files]]
+path = "mrmvegger.ado"
+size = 3386
+sha256 = "feb70f8870e53a4fedbb7e12c0e2cd2a08987145d6cba752c993db11ad633994"
+kind = "file"
+
+[[files]]
+path = "mrmvegger.sthlp"
+size = 4892
+sha256 = "7c233dd407559aed734afa8515613575b9f6e4f5ea4a13cf4bd83d7873416282"
+kind = "file"
+
+[[files]]
+path = "mrmvivw.ado"
+size = 7013
+sha256 = "01b70ec9bdc75ebdb55b486d90ae716b2279e6735f65b145521a1527310b915d"
+kind = "file"
+
+[[files]]
+path = "mrmvivw.sthlp"
+size = 6714
+sha256 = "86e14ba366eacccdbe1fc2be62fd73dc834e008bb8dbd01840eecbd270e6bbaf"
+kind = "file"
+
+[[files]]
+path = "mrratio.ado"
+size = 4273
+sha256 = "c64e1ce9711b70fa0f2c46e5d908007a4f55382f1b01853dd0bd33b894f9916e"
+kind = "file"
+
+[[files]]
+path = "mrratio.sthlp"
+size = 4262
+sha256 = "6520de2ba93ce9a2a0023cbea9e90987055a3fcea02748454a7135be3710769e"
+kind = "file"
+
+[[files]]
+path = "mrrobust-author.ihlp"
+size = 653
+sha256 = "7eefeda3e77aeeda7affa93664ad04df2cd8588a05ef7975adb43acb450b376d"
+kind = "file"
+
+[[files]]
+path = "mrrobust.pkg"
+size = 795
+sha256 = "48224daf4567fc1de10a826a8c2c48cb66a6fef8e79a2310e1606863bd390135"
+kind = "file"
+
+[[files]]
+path = "mrrobust.sthlp"
+size = 3428
+sha256 = "8821b5c310eedb78e8bf40d0a6aa4eab7c6778f45e0f1193d5a9b9f581eabd0c"
+kind = "file"
+
+[[files]]
+path = "mvivw.ado"
+size = 138
+sha256 = "3f784426d540c0dede6c17d56d4a19d4bc70951336e2f8617c1edc4d768c2e9f"
+kind = "file"
+
+[[files]]
+path = "mvivw.sthlp"
+size = 11
+sha256 = "5fb475e363e18152a93d4e92a084d72e7d151404b21278ff03f1cb889081f5c4"
+kind = "file"
+
+[[files]]
+path = "mvmr.ado"
+size = 135
+sha256 = "f60dd0f2ff6d3ec9dc9fe025950aa9dbe1c6250bea9447dc189f211ea74d56bb"
+kind = "file"
+
+[[files]]
+path = "mvmr.sthlp"
+size = 11
+sha256 = "5fb475e363e18152a93d4e92a084d72e7d151404b21278ff03f1cb889081f5c4"
+kind = "file"
+
+[[files]]
+path = "site/.gitignore"
+size = 29
+sha256 = "d389b2ac2ec29824307d2e6f1d3469ddef4e8a1f4ecb1b16ffb1e81e2501b371"
+kind = "file"
+
+[[files]]
+path = "site/README.md"
+size = 564
+sha256 = "53364509498fb3fb89f5f64fd44a465b5790363cfd5d7e9266e3bde587f1d873"
+kind = "file"
+
+[[files]]
+path = "site/_quarto.yml"
+size = 2773
+sha256 = "fb37b2c4e589bc3c0f537b52d311567c3530e1599547f9d4f0c3dffb5708791e"
+kind = "file"
+
+[[files]]
+path = "site/about.qmd"
+size = 136
+sha256 = "78e7a20d6ffdb6c838b8dc3a38fd2ceb76382a6e88c868f3fa80b8b6e9cb1f98"
+kind = "file"
+
+[[files]]
+path = "site/examples/markstat-call-R-example/index.qmd"
+size = 5472
+sha256 = "a316f593144470d4a19f8e89327157115b207c8b88cf8f40ca7a154e1b7f0918"
+kind = "file"
+
+[[files]]
+path = "site/examples/markstat-call-R-example/mrplots.R"
+size = 1981
+sha256 = "8ea633987b25caa2a252f4bb56e4cdde97d316f673e38beb4357a1ab81c9a2c2"
+kind = "file"
+
+[[files]]
+path = "site/examples/mrrobust-examples/index.qmd"
+size = 5539
+sha256 = "8c8bc6b6088878d91f05129bc6e66ec09aafd5196d6553fd3df858a56768c55f"
+kind = "file"
+
+[[files]]
+path = "site/examples/mrrobust-examples/mreggerplot.svg"
+size = 95025
+sha256 = "c01ae53032dbf15ebd1d2b3199b5ce60884918c3e8853ebdea08c5f752e83265"
+kind = "file"
+
+[[files]]
+path = "site/examples/mrrobust-examples/mreggersimex-plot.svg"
+size = 66891
+sha256 = "28aa287e412028ab11251892c57c16a796ea00b59cc12a359dd2e0e61d4bcb2e"
+kind = "file"
+
+[[files]]
+path = "site/examples/mrrobust-examples/mrforest.svg"
+size = 112146
+sha256 = "82150abab9d5c245f4fbb104aaf05ed74b4724b4499e18180f8287b5601edee6"
+kind = "file"
+
+[[files]]
+path = "site/examples/mrrobust-examples/mrfunnel.svg"
+size = 105900
+sha256 = "f1ba4683fe800500f555b15f0eb50e579f5bb5b92d7d0b7b5175c761e9b04b77"
+kind = "file"
+
+[[files]]
+path = "site/examples/mrrobust-examples/mrleaveoneout-plot-01.svg"
+size = 34068
+sha256 = "0836721c5b351fd64d8387d53e66d77489f30386e6289020b85a095878bdfce2"
+kind = "file"
+
+[[files]]
+path = "site/examples/mrrobust-examples/mrleaveoneout-plot-02.svg"
+size = 34071
+sha256 = "114049a8b25c85a5832254ce939e8bf314af173a060d94d52b96882e5c1f7dd8"
+kind = "file"
+
+[[files]]
+path = "site/examples/mrrobust-examples/mrmodalplot.svg"
+size = 62789
+sha256 = "915d4473063c42d3ddde6e107492385d263bcdc29f906249399309558f28d024"
+kind = "file"
+
+[[files]]
+path = "site/examples/mvcommands-example/index.qmd"
+size = 1834
+sha256 = "04ea67976ea23c0a0542ab23b0b167feccd085e2dd486918c2b375a41ffbadc5"
+kind = "file"
+
+[[files]]
+path = "site/examples/rmarkdown-call-stata-example/index.qmd"
+size = 5021
+sha256 = "585baf04897fb9be09e1e0edce45d52c4a8cd1e2f78cd3ba0132731fd14ebaa7"
+kind = "file"
+
+[[files]]
+path = "site/examples/save-estimates/index.qmd"
+size = 2431
+sha256 = "1803c8fc110ac49dc467236a6a928eb11166f3130846e70fb2601f3f573da7a9"
+kind = "file"
+
+[[files]]
+path = "site/examples/spiller-ije-2018-examples/BMI.csv"
+size = 3716
+sha256 = "f996783c34b7976c382aa1b81872621710de3d0ed57abe1c6286f1594cb5a604"
+kind = "file"
+
+[[files]]
+path = "site/examples/spiller-ije-2018-examples/Height.csv"
+size = 16601
+sha256 = "17da8b9acb1c7ee3841d3e9536e4391aadc0a1593bf55cf33bdaa4249b2ec573"
+kind = "file"
+
+[[files]]
+path = "site/examples/spiller-ije-2018-examples/index.qmd"
+size = 5503
+sha256 = "4a02dd05dca9b5b30c598d0df101edfa598368d5e650590ff75ae3e507d8897a"
+kind = "file"
+
+[[files]]
+path = "site/examples/spiller-ije-2018-examples/mreggerplot-bmi.svg"
+size = 92559
+sha256 = "080d56624802036a0bc28a0229ebdfba3a365f8eade21f7f06c21e8b3122d047"
+kind = "file"
+
+[[files]]
+path = "site/examples/spiller-ije-2018-examples/mreggerplot-height.svg"
+size = 254906
+sha256 = "4e097a3fc696f9eb1d7b767340b57eedfac50fef4ee3a03c9b3d1a99469e97db"
+kind = "file"
+
+[[files]]
+path = "site/examples/spiller-ije-2018-examples/mrmodalplot-bmi.svg"
+size = 65599
+sha256 = "cc03311aecc6deab88cba170f8c143656c61722af9b430f8675dac4e9e92148d"
+kind = "file"
+
+[[files]]
+path = "site/examples/spiller-ije-2018-examples/mrmodalplot-height.svg"
+size = 62913
+sha256 = "04d6f5f2548442427909e1420c605c53096c929a2f598e96913a502afe012a7d"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/.gitkeep"
+size = 0
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mr-helpfile.qmd"
+size = 93
+sha256 = "0b338db31fb27c1bf7698a28e647d5d55adcceec5d1a4a807049fb983b0fe838"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mr.html"
+size = 3103
+sha256 = "0431086163dc846e752379c8ed0cdd680cb0ba3132a2fedf68f98e74c680cc2e"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrdeps-helpfile.qmd"
+size = 97
+sha256 = "4312a863519dfe8ae80f1dba5216a77f31edc0d2f0fe9b84530e226522ee148c"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrdeps.html"
+size = 1148
+sha256 = "1857c89bb1786ca35ab004f4f0357ef1a03de86c1304a8958b7fcbbeea1cdec6"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mregger-helpfile.qmd"
+size = 98
+sha256 = "955e2f234a7c13b5db90a004680e36aa7b89d363a85ce7393a067fd0c9e318aa"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mregger.html"
+size = 12051
+sha256 = "efb82c70c827cb2d05a2cde06d317f7ab4edc77f63d6002460d9b83313d3bc7c"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mreggerplot-helpfile.qmd"
+size = 102
+sha256 = "f9814d0095097229cb60a6f4e3d0a488e38838b942a4cabfe10e43d0fcded6e4"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mreggerplot.html"
+size = 8642
+sha256 = "914ef4a6f7f661b5dc298d6c6320257f61f67073f38d591827fe0249d607ce56"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mreggersimex-helpfile.qmd"
+size = 103
+sha256 = "3a060bab871afd19cafe41077076e35be3934ede8dfee360caf536183bde5188"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mreggersimex.html"
+size = 4982
+sha256 = "494249b30e94dded533d54cd26a01f71732b6f3b2c3aa42eda59ae43faad4f6c"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrforest-helpfile.qmd"
+size = 99
+sha256 = "4b2ab64df9c1a9a256733e1b3afa7efafe82d99464e64ebf45de892787fd6590"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrforest.html"
+size = 8379
+sha256 = "1d6afe187adbe1d7448abd8a74c215c58bfa127823966591e7b3efacff964178"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrfunnel-helpfile.qmd"
+size = 99
+sha256 = "a21aff70161db09347cf32bd9419328d59d58acaa79e6dc3c4c1c0ccb38ff68c"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrfunnel.html"
+size = 6122
+sha256 = "b8289deeb684bd3d3796702531f12f3479be24548d9a3663f8e84d9e399b3f88"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrivests-helpfile.qmd"
+size = 99
+sha256 = "e7586c2bee9d48f9647c812225f2db6069cc75f9a559698c20acac9e3b69bfc3"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrivests.html"
+size = 4398
+sha256 = "fb2ba26239b438461a661bbdd6762a2bc0b6e89c31bfa9feb1d739c16ca050f7"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrleaveoneout-helpfile.qmd"
+size = 104
+sha256 = "72af2db52233cd02f73e99daddac03d4ed8dcc9f9004049d697920d75b331634"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrleaveoneout.html"
+size = 5239
+sha256 = "655404e07d266f5066863a14f72199e33dd2ad9fa6f6669576f7f6330c8589d7"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrmedian-helpfile.qmd"
+size = 99
+sha256 = "ca70c822a20acbfae3833b74882e320413f2759580adb7ed6141796e2756e931"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrmedian.html"
+size = 6116
+sha256 = "f5ae1387a349c449c54318ae846d3fc50af5b6578dd6421495d9842d98061eea"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrmedianobs-helpfile.qmd"
+size = 102
+sha256 = "9aeb82bc2a28f079d59e2632f8c2f6b369d4508db7ca17bd698a23bc8aedbe84"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrmedianobs.html"
+size = 5909
+sha256 = "1dc0dc7a1eba3abf401831442f8f43802483b1d323accc97d1c3f90b245b78e2"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrmodal-helpfile.qmd"
+size = 98
+sha256 = "1a85cd5f93ed52e80250b103e888fe0999d6ea7838241893dbd84d6b5d67f2b5"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrmodal.html"
+size = 7206
+sha256 = "db2b43e53023da80c15617d3d90797c772a51b909b95def3b5a2071dac31d116"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrmodalplot-helpfile.qmd"
+size = 102
+sha256 = "097d6d1fbf74fd6f627dcb7e5615733429851b6d507450c478c7c49281d28b1c"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrmodalplot.html"
+size = 4838
+sha256 = "9ee008e959bd4eecd28a0aabc9339de1a4868def11198dcb47cd7a4bcfe007ae"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrmvegger-helpfile.qmd"
+size = 100
+sha256 = "8decf4941316852b1484d494c67b7ff0981a610af0405c1298388b2c0ab34085"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrmvegger.html"
+size = 5934
+sha256 = "7524d6b9ebd74ebe7eab284e570475e91b691be3e48716af5a055b3822ca7907"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrmvivw-helpfile.qmd"
+size = 98
+sha256 = "b6d2e60b73d7fc03a40ed0e8e6d703814b1cff866ec177c802901869c5ce6b73"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrmvivw.html"
+size = 8037
+sha256 = "250a2e4883a03eceb31955225f6b16dce175e0102b423b7ec278a748b56842d4"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrratio-helpfile.qmd"
+size = 98
+sha256 = "f10f41c312d69d58950f17cc76585aef85825cd914bb16692776d266a75389e2"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrratio.html"
+size = 5324
+sha256 = "83e6eabb08bf3d14e8a0d2a6a31e964862ad7490048675d03d1a8129ad294253"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrrobust-helpfile.qmd"
+size = 99
+sha256 = "5c5332396fd4a104217700b72edd62c22487699b7f73f6027755753495cc3137"
+kind = "file"
+
+[[files]]
+path = "site/helpfiles/mrrobust.html"
+size = 3086
+sha256 = "190514e21d0eccd781f6e7f11cd444085af91a79c329fac66a9a8434a6d32cac"
+kind = "file"
+
+[[files]]
+path = "site/img/mrconf2017_video_mrforest_screenshot.png"
+size = 929301
+sha256 = "ee6b6ecd8912f07569801a42c62a1466d403ddaad70e9ea313a985d3e90d76ed"
+kind = "file"
+
+[[files]]
+path = "site/index.qmd"
+size = 782
+sha256 = "de7a72637896e0778e99e3bc3c51557845e8675c78ec48c94834a005e8eab5b6"
+kind = "file"
+
+[[files]]
+path = "site/refs.bib"
+size = 4932
+sha256 = "bfc2fa0c3fc77974ee0b9a2d9e62faf8e1967e62ddd606b9f79177fc6ab70a43"
+kind = "file"
+
+[[files]]
+path = "site/site.Rproj"
+size = 229
+sha256 = "943eb78f86d0d0469d92c266fb39b6c0f51b11ba6b43936c9ed22921dcb9daa3"
+kind = "file"
+
+[[files]]
+path = "site/styles.css"
+size = 488
+sha256 = "27622f356b57b71571c5763278f07b827616dce19496b6c580357accac4bc694"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 154
+sha256 = "f249596dae7f7c6c969e3567ac336e60d916831e06798d370680510e09f39cfd"
+kind = "file"
+
+[[datasets]]
+path = "dodata.dta"
+sha256 = "567e911683d04a29f06e574ecd29603c1a3932031d212240ee1cf3fb583e712b"
+size = 30898
+release = "113"
+observations = 185
+
+[[datasets.variables]]
+name = "rsid"
+type = "str10"
+format = "%10s"
+label = "rsid"
+
+[[datasets.variables]]
+name = "a1"
+type = "str1"
+format = "%1s"
+label = "a1"
+
+[[datasets.variables]]
+name = "a2"
+type = "str1"
+format = "%1s"
+label = "a2"
+
+[[datasets.variables]]
+name = "chr"
+type = "long"
+format = "%9.0g"
+label = "chr"
+
+[[datasets.variables]]
+name = "pos"
+type = "long"
+format = "%9.0g"
+label = "pos"
+
+[[datasets.variables]]
+name = "ldlcbeta"
+type = "double"
+format = "%9.0g"
+label = "ldlcbeta"
+
+[[datasets.variables]]
+name = "hdlcbeta"
+type = "double"
+format = "%9.0g"
+label = "hdlcbeta"
+
+[[datasets.variables]]
+name = "tgbeta"
+type = "double"
+format = "%9.0g"
+label = "tgbeta"
+
+[[datasets.variables]]
+name = "chdbeta"
+type = "double"
+format = "%9.0g"
+label = "chdbeta"
+
+[[datasets.variables]]
+name = "ldlcp2"
+type = "double"
+format = "%9.0g"
+label = "ldlcp2"
+
+[[datasets.variables]]
+name = "hdlcp2"
+type = "double"
+format = "%9.0g"
+label = "hdlcp2"
+
+[[datasets.variables]]
+name = "tgp2"
+type = "double"
+format = "%9.0g"
+label = "tgp2"
+
+[[datasets.variables]]
+name = "chdp2"
+type = "double"
+format = "%9.0g"
+label = "chdp2"
+
+[[datasets.variables]]
+name = "ldlcz"
+type = "double"
+format = "%9.0g"
+label = "ldlcz"
+
+[[datasets.variables]]
+name = "ldlcse"
+type = "double"
+format = "%9.0g"
+label = "ldlcse"
+
+[[datasets.variables]]
+name = "hdlcz"
+type = "double"
+format = "%9.0g"
+label = "hdlcz"
+
+[[datasets.variables]]
+name = "hdlcse"
+type = "double"
+format = "%9.0g"
+label = "hdlcse"
+
+[[datasets.variables]]
+name = "tgz"
+type = "double"
+format = "%9.0g"
+label = "tgz"
+
+[[datasets.variables]]
+name = "tgse"
+type = "double"
+format = "%9.0g"
+label = "tgse"
+
+[[datasets.variables]]
+name = "chdz"
+type = "double"
+format = "%9.0g"
+label = "chdz"
+
+[[datasets.variables]]
+name = "chdse"
+type = "double"
+format = "%9.0g"
+label = "chdse"
+
+[[datasets]]
+path = "mrmedianobs_testdata.dta"
+sha256 = "f06dedfa30134e6ebbcf4a1c120a3d3e55b32e0edff958611d11959b2ebb3c92"
+size = 60494
+release = "115"
+observations = 1000
+
+[[datasets.variables]]
+name = "z1"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z2"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z3"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z4"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z5"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z6"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z7"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z8"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z9"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z10"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z11"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z12"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z13"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z14"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z15"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z16"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z17"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z18"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z19"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "z20"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "x"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "y"
+type = "double"
+format = "%10.0g"
+
+[[scripts]]
+path = "cscripts/helpfiles.do"
+kind = "script"
+sha256 = "f0f5e0b13ee55ee99c3b6fd056bff18251c18af27e8fd0ec1fc3d35df3ac929f"
+
+[[scripts]]
+path = "cscripts/install.do"
+kind = "script"
+sha256 = "5dbc0856465c3bc75b3ec9e074ff5f78929cab8c4d1c1e2ba3c54501136d589a"
+outputs = ["install.log"]
+packages = [
+    "mrrobust",
+    "github",
+]
+
+[[scripts]]
+path = "cscripts/master.do"
+kind = "script"
+sha256 = "7195af3e3af56a5da2869ed2e26bad600a422871812a7e4591fcebc1f4581b3e"
+outputs = ["master.log"]
+
+[[scripts]]
+path = "cscripts/mr.do"
+kind = "script"
+sha256 = "bfe31132052308723f6619ae97cf27e699f31e10b27de78cbd78042061e8f4d2"
+
+[[scripts]]
+path = "cscripts/mrdeps.do"
+kind = "script"
+sha256 = "ede3e8703fc2b34d20c0de5ede381bcd6dea25d0042065e3bf30319c5ea67d50"
+
+[[scripts]]
+path = "cscripts/mregger.do"
+kind = "script"
+sha256 = "2168a66cf33354d3902328b20d19d88e75d9cd92d5704bf702e6bdfc9781facc"
+packages = ["tsci"]
+
+[[scripts]]
+path = "cscripts/mreggerplot.do"
+kind = "script"
+sha256 = "8295f466787f999dcefac91d02e86229b41219ea7823ecbd0089a8dc6373f4e1"
+
+[[scripts]]
+path = "cscripts/mreggersimex.do"
+kind = "script"
+sha256 = "d1ca6915596aa9f7d1209c7b2219e2851167be4337f1103fdd4bc47c45532bff"
+
+[[scripts]]
+path = "cscripts/mrforest.do"
+kind = "smcl_template"
+sha256 = "9413b735359522c21fd7aab022e07924aac5336a965dc297d2459c43e14320a1"
+
+[[scripts]]
+path = "cscripts/mrfunnel.do"
+kind = "script"
+sha256 = "da9afa5ef332a34666c18555da2fbfe47d1376513ed39ac32c84b19996798f70"
+
+[[scripts]]
+path = "cscripts/mrivests.do"
+kind = "script"
+sha256 = "0f9e92ae9688607394d1603d12c86255294282d37c7440d20996b9478681c572"
+
+[[scripts]]
+path = "cscripts/mrleaveoneout.do"
+kind = "script"
+sha256 = "412ec32be80aca6ed36e43e5ed264d9bb59e23b2b16f0d09383a1ced0ed80304"
+
+[[scripts]]
+path = "cscripts/mrmedian.do"
+kind = "script"
+sha256 = "ebb628540cfc9363237cc25dde7baa3f26e4c44db7b7d0160a5dce22c961c450"
+
+[[scripts]]
+path = "cscripts/mrmedianobs.do"
+kind = "script"
+sha256 = "1cb572a7247cd944dd32d391e476c65fdd19fcc09c59f95da3b392159a447dc3"
+
+[[scripts]]
+path = "cscripts/mrmodal.do"
+kind = "script"
+sha256 = "a402f3d936e67c46b73012ddb41e8fc7cc7b3e9524a4b61c581aa914fed702e9"
+
+[[scripts]]
+path = "cscripts/mrmodalplot.do"
+kind = "script"
+sha256 = "3701dd63872e99acf2436022348ea6fec837c50a2a7ee3706bc775eb5b9dfa19"
+
+[[scripts]]
+path = "cscripts/mrmvegger.do"
+kind = "script"
+sha256 = "df7ae6a04e05ec89870ffbcbea04c6c4df781c5ce1962e6fced3e1cfb7ac83ed"
+
+[[scripts]]
+path = "cscripts/mrmvivw.do"
+kind = "script"
+sha256 = "30d1a0276cbcfbd5279f7df1fb4a43289b1b85e58040b7925937b73cfc286780"
+
+[[scripts]]
+path = "cscripts/mrratio.do"
+kind = "script"
+sha256 = "13dbd7f3cecad8b76a3ba97ce66bb76d44d184b079389ef5c4ca9019c40f8086"
+
+[[scripts]]
+path = "cscripts/single.do"
+kind = "script"
+sha256 = "c5cd27f136e3059138dbb8b749985a186a921e2707a19f32f895550280bc9669"
+
+[[scripts]]
+path = "dependency.do"
+kind = "script"
+sha256 = "cafb368897b70a509e0806c3953bfabecc9638075c2d0afdeef5cce3e2aeede2"
+packages = [
+    "`prog'",
+    "grc1leg",
+]
+
+[[scripts]]
+path = "developer.do"
+kind = "script"
+sha256 = "a6493b4d79b75affd3b6af485881cee5ded003e7e83d10248f06da74144f48db"
+script_refs = ["dependency"]
+packages = [
+    "github",
+    "tsci",
+    "markstat",
+    "whereis",
+    "log2html",
+]

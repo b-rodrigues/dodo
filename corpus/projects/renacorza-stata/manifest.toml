@@ -1,0 +1,287 @@
+[project]
+id = "renacorza-stata"
+source = "github"
+repository = "https://github.com/renacorza/STATA"
+commit = "708c78a498e49f9336a2aa0143a9a1cb2118a344"
+license = "GPL-3.0"
+
+[summary]
+file_count = 19
+total_bytes = 128850
+do_files = 6
+dta_files = 2
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 6
+input_output_scripts = 4
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 671
+sha256 = "5748fdfee6509a429dc841563e14713907524ca919767160d51403c0a41b9d83"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 318
+sha256 = "77180cf4328fd3e01799e88ae9d4ea5cdba3b2f26cf299b54fc3aa5bb276bb85"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 35129
+sha256 = "605e9047a563c5c8396ffb18232aa4304ec56586aee537c45064c6fb425e44ad"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 14
+sha256 = "80d36af46da324f8386e4fc2084cffe45fc4e75662754aedc18e36d6b78baa99"
+kind = "file"
+
+[[files]]
+path = "data/processed/casen_limpio.dta"
+size = 8321
+sha256 = "ffa3e5f89f091442c26b9e02e24c97e899f045476f1594f13d26949f4a4f19f1"
+kind = "dataset"
+
+[[files]]
+path = "data/raw/casen.dta"
+size = 6375
+sha256 = "eb9ec2652d881beaa4c8ac9ed39fa78a6c0ba118bf8058854da90ca2711b4c1b"
+kind = "dataset"
+
+[[files]]
+path = "data/raw/casen_ingresos.csv"
+size = 3511
+sha256 = "0be85963913b526b7b286d9346548832122e79f7054d740809890767978cd543"
+kind = "file"
+
+[[files]]
+path = "data/raw/casen_reducido.csv"
+size = 2093
+sha256 = "d91be826263964c1fd83ab493035af32edb546e3c04fb4f628e5a03a3f73b8be"
+kind = "file"
+
+[[files]]
+path = "data/raw/casen_sucio.csv"
+size = 1754
+sha256 = "a6d5d5dcd0b6d0c2a32f1f14c1b21bb342b3d741c4273c66f51173996639739c"
+kind = "file"
+
+[[files]]
+path = "dofile1.do"
+size = 1269
+sha256 = "8affe73ca5e637c885df1881e37f17288303b9abce8412fafe2665b0126794f0"
+kind = "script"
+
+[[files]]
+path = "dofile2.do"
+size = 2300
+sha256 = "e5cde3cc52e8424f3a4b6e56d8a119099704cc0620a27791914e7bcf0ef04cd2"
+kind = "script"
+
+[[files]]
+path = "output/tarea_a5.log"
+size = 4998
+sha256 = "5da9efc7c3a2c532374481654b06634c661a811f0718d727eac9d9959cd60b80"
+kind = "file"
+
+[[files]]
+path = "scripts/tarea_a5.do"
+size = 1436
+sha256 = "2c1f60e62270fc8fbfa64743c2f929f4a7c500375c04112e52725c5b40e69eb0"
+kind = "script"
+
+[[files]]
+path = "scripts/~tarea_a5.do.stswp"
+size = 1436
+sha256 = "2c1f60e62270fc8fbfa64743c2f929f4a7c500375c04112e52725c5b40e69eb0"
+kind = "file"
+
+[[files]]
+path = "semana12_sesion1_guion.do"
+size = 22154
+sha256 = "c8134b0b571d41fd39e7ba3d41e711488bf09235c0bfdc9bacc9fb7d8041edc9"
+kind = "script"
+
+[[files]]
+path = "semana13_sesion1_guion.do"
+size = 17130
+sha256 = "3a5f77f6474f32b11d78233af9191d55705a90658f78d45cd19894dfa99b5818"
+kind = "script"
+
+[[files]]
+path = "semana13_sesion2_guion.do"
+size = 14391
+sha256 = "9eba397d31ea1ad87e825d89100395174074dc17549ce2b8b4a08aa6d806a305"
+kind = "script"
+
+[[files]]
+path = "tarea_semana12.md"
+size = 5484
+sha256 = "dfed61c542142cc95412f731a5f22cdc1a208011e6b2294e3b8623c95028a0c0"
+kind = "file"
+
+[[datasets]]
+path = "data/processed/casen_limpio.dta"
+sha256 = "ffa3e5f89f091442c26b9e02e24c97e899f045476f1594f13d26949f4a4f19f1"
+size = 8321
+release = "118"
+observations = 60
+
+[[datasets.variables]]
+name = "region"
+type = "str13"
+format = "%13s"
+
+[[datasets.variables]]
+name = "sector"
+type = "str13"
+format = "%13s"
+
+[[datasets.variables]]
+name = "educ"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "edad"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "ingreso"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "genero"
+type = "str1"
+format = "%9s"
+
+[[datasets.variables]]
+name = "experiencia"
+type = "float"
+format = "%9.0g"
+label = "Experiencia potencial (años)"
+
+[[datasets.variables]]
+name = "pobre"
+type = "float"
+format = "%9.0g"
+value_label = "sino"
+
+[[datasets]]
+path = "data/raw/casen.dta"
+sha256 = "eb9ec2652d881beaa4c8ac9ed39fa78a6c0ba118bf8058854da90ca2711b4c1b"
+size = 6375
+release = "118"
+observations = 60
+
+[[datasets.variables]]
+name = "region"
+type = "str13"
+format = "%13s"
+
+[[datasets.variables]]
+name = "sector"
+type = "str13"
+format = "%13s"
+
+[[datasets.variables]]
+name = "educ"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "edad"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "ingreso"
+type = "long"
+format = "%12.0g"
+
+[[datasets.variables]]
+name = "genero"
+type = "str1"
+format = "%9s"
+
+[[scripts]]
+path = "dofile1.do"
+kind = "script"
+sha256 = "8affe73ca5e637c885df1881e37f17288303b9abce8412fafe2665b0126794f0"
+inputs = [
+    "data/raw/casen.dta",
+    "data/raw/casen_reducido.csv",
+    "data/raw/casen_ingresos.csv",
+    "data/raw/casen_sucio.csv",
+]
+
+[[scripts]]
+path = "dofile2.do"
+kind = "script"
+sha256 = "e5cde3cc52e8424f3a4b6e56d8a119099704cc0620a27791914e7bcf0ef04cd2"
+inputs = [
+    "data/raw/casen.dta",
+    "data/raw/casen_reducido.csv",
+    "data/raw/casen_ingresos.csv",
+    "data/raw/casen_sucio.csv",
+]
+
+[[scripts]]
+path = "scripts/tarea_a5.do"
+kind = "script"
+sha256 = "2c1f60e62270fc8fbfa64743c2f929f4a7c500375c04112e52725c5b40e69eb0"
+inputs = ["data/raw/casen_reducido.csv"]
+outputs = ["output/tarea_a5.log"]
+
+[[scripts]]
+path = "semana12_sesion1_guion.do"
+kind = "script"
+sha256 = "c8134b0b571d41fd39e7ba3d41e711488bf09235c0bfdc9bacc9fb7d8041edc9"
+inputs = [
+    "data/processed/casen.dta",
+    "data/raw/casen_reducido.csv",
+    "data/raw/ene-2026-06-mjj.csv",
+    "output/casen.xlsx",
+    "data/raw/casen_ingresos.csv",
+    "data/raw/casen_sucio.csv",
+]
+outputs = [
+    "output/s12s1_prueba.log",
+    "output/casen.xlsx",
+    "output/s12s1_casen.log",
+]
+
+[[scripts]]
+path = "semana13_sesion1_guion.do"
+kind = "script"
+sha256 = "3a5f77f6474f32b11d78233af9191d55705a90658f78d45cd19894dfa99b5818"
+inputs = [
+    "data/raw/casen_reducido.csv",
+    "data/processed/casen_limpio.dta",
+]
+outputs = ["data/processed/casen_limpio.dta"]
+
+[[scripts]]
+path = "semana13_sesion2_guion.do"
+kind = "script"
+sha256 = "9eba397d31ea1ad87e825d89100395174074dc17549ce2b8b4a08aa6d806a305"
+inputs = [
+    "data/raw/casen_reducido.csv",
+    "data/processed/casen_limpio.dta",
+]
+outputs = [
+    "data/processed/casen_limpio.dta",
+    "output/s13_modelos.rtf",
+]
+packages = ["estout"]

@@ -1,0 +1,141 @@
+-------------------------------------------------------------------------------------------------
+      name:  <unnamed>
+       log:  C:\Users\rato2\OneDrive\Documentos\Programación\STATA\output/tarea_a5.log
+  log type:  text
+ opened on:  14 Nov 2026, 13:21:52
+
+. 
+. import delimited "data/raw/casen_reducido.csv", clear varnames(1) encoding("utf-8")
+(6 vars, 60 obs)
+
+. describe
+
+Contains data
+ Observations:            60                  
+    Variables:             6                  
+-------------------------------------------------------------------------------------------------
+Variable      Storage   Display    Value
+    name         type    format    label      Variable label
+-------------------------------------------------------------------------------------------------
+region          str13   %13s                  
+sector          str13   %13s                  
+educ            byte    %8.0g                 
+edad            byte    %8.0g                 
+ingreso         long    %12.0g                
+genero          str1    %9s                   
+-------------------------------------------------------------------------------------------------
+Sorted by: 
+     Note: Dataset has changed since last saved.
+
+. summarize
+
+    Variable |        Obs        Mean    Std. dev.       Min        Max
+-------------+---------------------------------------------------------
+      region |          0
+      sector |          0
+        educ |         60    12.73333    3.328697          6         20
+        edad |         60    44.51667    15.15959         20         70
+     ingreso |         55    655290.9    209912.4     180000    1093000
+-------------+---------------------------------------------------------
+      genero |          0
+
+. 
+. generate experiencia = max(edad - educ - 6, 0)
+
+. generate mujer = (genero == "F")
+
+. replace experiencia = 0 if experiencia < 0
+(0 real changes made)
+
+. 
+. label variable experiencia "Experiencia potencial (años)"
+
+. label variable mujer "Mujer (1 = sí)"
+
+. 
+. count if missing(ingreso)
+  5
+
+. 
+. summarize ingreso
+
+    Variable |        Obs        Mean    Std. dev.       Min        Max
+-------------+---------------------------------------------------------
+     ingreso |         55    655290.9    209912.4     180000    1093000
+
+. 
+. *summarize ingreso no consiera los missing, pero count if ingreso > 500000 sí lo hace, ya que l
+> os missing se consideran mayores que cualquier número.
+. 
+. summarize educ
+
+    Variable |        Obs        Mean    Std. dev.       Min        Max
+-------------+---------------------------------------------------------
+        educ |         60    12.73333    3.328697          6         20
+
+. summarize edad
+
+    Variable |        Obs        Mean    Std. dev.       Min        Max
+-------------+---------------------------------------------------------
+        edad |         60    44.51667    15.15959         20         70
+
+. summarize ingreso
+
+    Variable |        Obs        Mean    Std. dev.       Min        Max
+-------------+---------------------------------------------------------
+     ingreso |         55    655290.9    209912.4     180000    1093000
+
+. summarize experiencia
+
+    Variable |        Obs        Mean    Std. dev.       Min        Max
+-------------+---------------------------------------------------------
+ experiencia |         60    25.78333     15.3182          0         53
+
+. tabulate sector
+
+       sector |      Freq.     Percent        Cum.
+--------------+-----------------------------------
+  Agricultura |         13       21.67       21.67
+     Comercio |          6       10.00       31.67
+ Construcción |          5        8.33       40.00
+    Educación |          8       13.33       53.33
+    Industria |         11       18.33       71.67
+    Servicios |         17       28.33      100.00
+--------------+-----------------------------------
+        Total |         60      100.00
+
+. summarize ingreso if edad > 35
+
+    Variable |        Obs        Mean    Std. dev.       Min        Max
+-------------+---------------------------------------------------------
+     ingreso |         36    651944.4    216304.8     180000    1093000
+
+. correlate ingreso educ experiencia
+(obs=55)
+
+             |  ingreso     educ experi~a
+-------------+---------------------------
+     ingreso |   1.0000
+        educ |   0.6767   1.0000
+ experiencia |  -0.0875  -0.1171   1.0000
+
+
+. 
+. summarize ingreso
+
+    Variable |        Obs        Mean    Std. dev.       Min        Max
+-------------+---------------------------------------------------------
+     ingreso |         55    655290.9    209912.4     180000    1093000
+
+. scalar media_ingreso = r(mean)
+
+. display media_ingreso
+655290.91
+
+. 
+. log close
+      name:  <unnamed>
+       log:  C:\Users\rato2\OneDrive\Documentos\Programación\STATA\output/tarea_a5.log
+  log type:  text
+ closed on:  14 Nov 2026, 13:21:52
+-------------------------------------------------------------------------------------------------
