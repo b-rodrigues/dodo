@@ -106,3 +106,16 @@ The suite is also a blocking CI job (`.github/workflows/ci.yml`).
 | 74 | cpoisson postestimation | <https://www.stata.com/manuals/rcpoissonpostestimation.pdf> | `test-074-rcpoissonpostestimation.R` | Example 1 using mirrored `trips.dta` |
 | 75 | cumul | <https://www.stata.com/manuals/rcumul.pdf> | `test-075-rcumul.R` | Examples 1–2 using mirrored `hsng.dta`/`citytemp.dta`; `freq`, `equal`, and weighted variants |
 | 76 | cusum | <https://www.stata.com/manuals/rcusum.pdf> | `test-076-rcusum.R` | Example 1 using in-repo `auto.dta` |
+| 77 | db | <https://www.stata.com/manuals/rdb.pdf> | `test-077-rdb.R` | Skipped: launches an interactive dialog only |
+| 78 | demandsys | <https://www.stata.com/manuals/rdemandsys.pdf> | `test-078-rdemandsys.R` | Example 1 Cobb–Douglas fit and expenditure elasticities using mirrored `food_consumption.dta` |
+| 79 | demandsys postestimation | <https://www.stata.com/manuals/rdemandsyspostestimation.pdf> | `test-079-rdemandsyspostestimation.R` | Example 1 average expenditure elasticities using mirrored `food_consumption.dta` |
+| 80 | Diagnostic plots | <https://www.stata.com/manuals/rdiagnosticplots.pdf> | `test-080-rdiagnosticplots.R` | Skipped: graph-only commands with no stored results |
+| 81 | display | <https://www.stata.com/manuals/rdisplay.pdf> | `test-081-rdisplay.R` | Example 1 hand-calculator expressions with reconstructed `myvar` |
+| 82 | do | <https://www.stata.com/manuals/rdo.pdf> | `test-082-rdo.R` | Skipped: syntax-only entry, no standalone worked example |
+| 83 | doedit | <https://www.stata.com/manuals/rdoedit.pdf> | `test-083-rdoedit.R` | Skipped: opens the interactive Do-file Editor only |
+| 84 | dotplot | <https://www.stata.com/manuals/rdotplot.pdf> | `test-084-rdotplot.R` | Examples 1–6 using in-repo `auto.dta` and mirrored `dotgr.dta`/`dotdose.dta`; checks stored `r(nx)`/`r(ny)` |
+| 85 | dstdize | <https://www.stata.com/manuals/rdstdize.pdf> | `test-085-rdstdize.R` | Example 1 direct standardization using mirrored `mortality.dta`/`1962.dta` |
+| 86 | dtable | <https://www.stata.com/manuals/rdtable.pdf> | `test-086-rdtable.R` | Basic summary-table example using mirrored `nhanes2l.dta` |
+| 87 | dydx | <https://www.stata.com/manuals/rdydx.pdf> | `test-087-rdydx.R` | Example 1 numeric derivative and integral (`dydx`/`integ`) on generated data |
+| 88 | eivreg | <https://www.stata.com/manuals/reivreg.pdf> | `test-088-reivreg.R` | Examples 1–2 and reliability-too-small error using in-repo `auto.dta` |
+| 89 | eivreg postestimation | <https://www.stata.com/manuals/reivregpostestimation.pdf> | `test-089-reivregpostestimation.R` | Example 1 out-of-sample `predict` using in-repo `auto.dta` |

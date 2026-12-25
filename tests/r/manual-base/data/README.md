@@ -14,6 +14,7 @@ Reference Manual entries tested in `tests/r/manual-base/`.
   `promonone`, `peas_normdist`, `peas_tdist`, `clogitid`, `lowbirth2`, `union`,
   `sysdsn1`, `cholesterol`, `bpchange`, `cont3way`, `cholesterol2`, `sat`,
   `cholesterol3`, `census3`, `hospital`, `jaw`, `census13`, `auto1`, `trips`,
-  `citytemp`.
+  `citytemp`, `food_consumption`, `dotgr`, `dotdose`, `mortality`, `1962`,
+  `hbp`, `popkahn`, `nhanes2l`, `lbw`.
 - No StataCorp PDF/manual text is stored here; see the repository rules in
   `AGENTS.md` for the clean-room manual policy.
