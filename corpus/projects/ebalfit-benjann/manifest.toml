@@ -1,0 +1,67 @@
+datasets = []
+scripts = []
+
+[project]
+id = "ebalfit-benjann"
+source = "github"
+repository = "https://github.com/benjann/ebalfit.git"
+commit = "ac49ac5484b196bf94f795fb9fc31a7880a57c3e"
+license = "MIT"
+
+[summary]
+file_count = 8
+total_bytes = 65641
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 249
+sha256 = "da6020c40a23bb15e5a262f54a240c33340236f1cae8672b1f7480a4c165fb9f"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "288edc639f5c34173d148186f8254137b78c1d86f48f45400f509c0566fbb67f"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2899
+sha256 = "319a063f15fc6759db0d991750d95eff168ce2b39f07121379690582e00f90a6"
+kind = "file"
+
+[[files]]
+path = "ebalfit.ado"
+size = 28575
+sha256 = "dd9883b49a4a759e867a97dabe2a07633d87adf78053bf20dd5389d6144d09e4"
+kind = "file"
+
+[[files]]
+path = "ebalfit.pkg"
+size = 196
+sha256 = "8120c509bb669f2b9e91dcefcf9b2d768f14d82a7005d16ebfe38d9152e9114d"
+kind = "file"
+
+[[files]]
+path = "ebalfit.sthlp"
+size = 26870
+sha256 = "8a38aedca1998c7e56b5d1a1924c7973fcea9f2f9639248366f2394f9b54ed4d"
+kind = "file"
+
+[[files]]
+path = "ebalfit_p.ado"
+size = 5731
+sha256 = "bbe2847589af0629dfaaa7fcb3721eb25900ba2869b01a5b9e0815e14a5c17ea"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 56
+sha256 = "74384073c6c6c4af36f301f53de0a152e73be2646d61c8589f23e627b58c6468"
+kind = "file"

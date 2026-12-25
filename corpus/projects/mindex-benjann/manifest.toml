@@ -1,0 +1,67 @@
+datasets = []
+scripts = []
+
+[project]
+id = "mindex-benjann"
+source = "github"
+repository = "https://github.com/benjann/mindex.git"
+commit = "fe4774e214804ddc12b5c738bbe4e19469f3eba8"
+license = "MIT"
+
+[summary]
+file_count = 8
+total_bytes = 92658
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 279
+sha256 = "4d2bdbe91ad8503fcf9e38d4a68b3a5416add8c9c64a615c5ea274e493caa502"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "a1d281d076a69830224c7e8a78277004d39991deedb1462478800a003a52b728"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 212
+sha256 = "475fbe0e9451e025d1e1bbbbed204b4a1d03f8d6bc5222c64fe314a630911ff3"
+kind = "file"
+
+[[files]]
+path = "mindex.ado"
+size = 54721
+sha256 = "a3f9ae24274904292fd6e1497089b49b9dd7915f644b5b0dd87517ae5b466e1e"
+kind = "file"
+
+[[files]]
+path = "mindex.pkg"
+size = 225
+sha256 = "07d883892dc9d3a3c54a7b7b8a4f507316f6f5d7a44e6a96d07bc5eb74c1dbac"
+kind = "file"
+
+[[files]]
+path = "mindex.sthlp"
+size = 30441
+sha256 = "5afa3f526a7c64bb03b2417ebcee75d7865c81dfaef8b1dd93da0b3740570379"
+kind = "file"
+
+[[files]]
+path = "mindex_gmm.ado"
+size = 5633
+sha256 = "262708333f67a8f557a9f30aba2c623cef3bcc2a4228801914a216680685d94f"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 82
+sha256 = "bbb19256dc5669122eb741ecfa3acf98009b207c9a6b466f8c9333cfe5d88ab7"
+kind = "file"

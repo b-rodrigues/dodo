@@ -1,0 +1,67 @@
+datasets = []
+scripts = []
+
+[project]
+id = "digdis-benjann"
+source = "github"
+repository = "https://github.com/benjann/digdis.git"
+commit = "b8b6ff803a372a371c694a62d3178b78fb5534ed"
+license = "MIT"
+
+[summary]
+file_count = 8
+total_bytes = 49844
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 255
+sha256 = "9e45ae1587943cf5ea7b52eaa3119063b1371227cf86406517bd323bd022e6cb"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "288edc639f5c34173d148186f8254137b78c1d86f48f45400f509c0566fbb67f"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1170
+sha256 = "3b6535baf83e35c2fa3be906066631bfbd9bb2284c9ab8f8a6bddb09c6fae2f3"
+kind = "file"
+
+[[files]]
+path = "_digdis.ado"
+size = 22845
+sha256 = "c95d722109cde790900b37df2d976a110429d576947a515bcd31f9c0c9dfd30c"
+kind = "file"
+
+[[files]]
+path = "digdis.ado"
+size = 3039
+sha256 = "160172ebad298e04846a3e2b5596cdd293c481295dfd5632b80944313f23192d"
+kind = "file"
+
+[[files]]
+path = "digdis.hlp"
+size = 21204
+sha256 = "243a6f670a37dd64a7226cf409e01db5b9598ef543124607e8ae7b5f9cb27e27"
+kind = "file"
+
+[[files]]
+path = "digdis.pkg"
+size = 202
+sha256 = "aebd69371658e070f298ffdf5b7a102bebeab52211d27a18c9223bbb7897e806"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 64
+sha256 = "215f97964dc3a11af1bf6b300bc4062d414c046d89106c718c999141109e4b52"
+kind = "file"

@@ -1,0 +1,79 @@
+datasets = []
+scripts = []
+
+[project]
+id = "dstat-benjann"
+source = "github"
+repository = "https://github.com/benjann/dstat.git"
+commit = "f658cfde486fb4ee108ebf9d54170b989dbc2466"
+license = "MIT"
+
+[summary]
+file_count = 10
+total_bytes = 537636
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 321
+sha256 = "9d50338102b22449f8db53619b43b19c4a5e47064468fed415cc45d9ccc4f314"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "af4ae25c5598b6b0a3be4511d3ec3218b2ed4dc598fe5464401e507df56a5f5b"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 27064
+sha256 = "e107239b0a8e4b2982fcf4ad050c252665e8ae5231b9d2b648400e2aa43ad01a"
+kind = "file"
+
+[[files]]
+path = "dstat.ado"
+size = 361976
+sha256 = "0024ffaa663108c6631e52a9bbf4903f8b1e3ff8e31bed11a356de4ed73220d2"
+kind = "file"
+
+[[files]]
+path = "dstat.pkg"
+size = 326
+sha256 = "0bb8c6b4fd36ae1088c200c62c1ec55df454c3ad6f312082d8b6f3778f9a421c"
+kind = "file"
+
+[[files]]
+path = "dstat.sthlp"
+size = 120843
+sha256 = "092bece40047465c00b58b0041fbc012f2b4cc63652f6f238f081809901a7616"
+kind = "file"
+
+[[files]]
+path = "dstat_svyr.ado"
+size = 496
+sha256 = "085d0fb2274955c26c70036dedc8af2031eee646fffe5ef727ee34eb70f59c85"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 141
+sha256 = "cf80105179ae1ad06e3f04eef20fabef20aa9c0cedcfead6bde2456f2bea497c"
+kind = "file"
+
+[[files]]
+path = "twoway_dstat.sthlp"
+size = 10631
+sha256 = "16d64fe3350faf42fa64ae54d9c41920de970a72be93fbb8d3a112d728b7d9a4"
+kind = "file"
+
+[[files]]
+path = "twoway_dstat_parse.class"
+size = 14773
+sha256 = "76154d4d0468bda6d16f7adc54f6789ca44238f17ae1e0a7f52695b7aab3c813"
+kind = "file"

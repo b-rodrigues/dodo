@@ -1,0 +1,61 @@
+datasets = []
+scripts = []
+
+[project]
+id = "robstat-benjann"
+source = "github"
+repository = "https://github.com/benjann/robstat.git"
+commit = "348ff143a7ee1570525c4a8512c4d24a5f356d25"
+license = "MIT"
+
+[summary]
+file_count = 7
+total_bytes = 91439
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 258
+sha256 = "1a4c159b91fa4bf7a02e668d1fe39da4769e6b4635e647c25ca9e909e5ec4f6a"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "af4ae25c5598b6b0a3be4511d3ec3218b2ed4dc598fe5464401e507df56a5f5b"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2034
+sha256 = "b47e52b4260a8a655dcc7ea30bf04bad32adb451a44e27685f30b6daaea3dcb8"
+kind = "file"
+
+[[files]]
+path = "robstat.ado"
+size = 66239
+sha256 = "df86dbbc6b184b65033a66a12903ea6b69cbbcbabb180cc3a01cd253e0e473da"
+kind = "file"
+
+[[files]]
+path = "robstat.pkg"
+size = 192
+sha256 = "8242bf41ef8c607f86e4a1f870f8f4b4c2596fa60a78a7f7b72860e41821a826"
+kind = "file"
+
+[[files]]
+path = "robstat.sthlp"
+size = 21583
+sha256 = "543b7c3835fb0b618f0b4dc60912a9d65f59ad8a0851c6589b9f4a8657850b74"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 68
+sha256 = "e44d0cee1b920dc64f7ae6db5d1bca86010279f932a299142c217c1998cce0ea"
+kind = "file"

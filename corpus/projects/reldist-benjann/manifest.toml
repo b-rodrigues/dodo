@@ -1,0 +1,67 @@
+datasets = []
+scripts = []
+
+[project]
+id = "reldist-benjann"
+source = "github"
+repository = "https://github.com/benjann/reldist.git"
+commit = "4ca12f50503255b51563d358c601b3d93610928a"
+license = "MIT"
+
+[summary]
+file_count = 8
+total_bytes = 260967
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 255
+sha256 = "fb990f36e9b71aeb9c299261479f03c1c160996ebd056a9856e39fe04f603fc9"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "af4ae25c5598b6b0a3be4511d3ec3218b2ed4dc598fe5464401e507df56a5f5b"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 12344
+sha256 = "5fa2b1e4fe9b5bccc1a3e31fca8db6dee1e647dda3c3bdd23ff0507acb2587e6"
+kind = "file"
+
+[[files]]
+path = "reldist.ado"
+size = 174313
+sha256 = "4c7c824e1f31bedd72f9cecd1fe61e28997c38367461e6f417bb86164fed0dca"
+kind = "file"
+
+[[files]]
+path = "reldist.pkg"
+size = 205
+sha256 = "a8b91da0ca7c1b95c19c5aee0487d32d5984a0634c94d2318525a89e80153ed9"
+kind = "file"
+
+[[files]]
+path = "reldist.sthlp"
+size = 71975
+sha256 = "f992f331ad01f5a64ab31b059cef28d0db5f013c3e224ceb05e9594cd06edee3"
+kind = "file"
+
+[[files]]
+path = "reldist_svyr.ado"
+size = 748
+sha256 = "6bc4bbf747d2a951affb0f11438b17cf32fe7d539a36188d2c4f50340f34d719"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 62
+sha256 = "62b0ca5ef6c42c9e666e92d5bf792a36f6c4f8ae4ca7f69f78f46d81159a6556"
+kind = "file"

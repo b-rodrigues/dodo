@@ -1,0 +1,11 @@
+v 3
+d dstat: Stata module to compute summary statistics and distribution functions including standard errors and optional covariate balancing
+d 
+d Author: Ben Jann, University of Bern, ben.jann@unibe.ch
+d
+d Distribution-Date: 20260209
+f dstat.ado
+f dstat.sthlp
+f dstat_svyr.ado
+f twoway_dstat.sthlp
+f twoway_dstat_parse.class
