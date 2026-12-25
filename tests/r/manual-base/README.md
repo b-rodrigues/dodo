@@ -70,3 +70,39 @@ The suite is also a blocking CI job (`.github/workflows/ci.yml`).
 | 38 | cnsreg | <https://www.stata.com/manuals/rcnsreg.pdf> | `test-038-rcnsreg.R` | Examples 1–2 using in-repo `auto.dta` |
 | 39 | cnsreg postestimation | <https://www.stata.com/manuals/rcnsregpostestimation.pdf> | `test-039-rcnsregpostestimation.R` | Skipped: syntax-only entry, no worked example |
 | 40 | constraint | <https://www.stata.com/manuals/rconstraint.pdf> | `test-040-rconstraint.R` | Example 1 using mirrored `sysdsn1.dta` |
+| 41 | contrast | <https://www.stata.com/manuals/rcontrast.pdf> | `test-041-rcontrast.R` | Representative one-way and two-way examples using mirrored `cholesterol.dta`/`bpchange.dta` |
+| 42 | contrast postestimation | <https://www.stata.com/manuals/rcontrastpostestimation.pdf> | `test-042-rcontrastpostestimation.R` | Example 1 using mirrored `cholesterol.dta` |
+| 43 | copyright | <https://www.stata.com/manuals/rcopyright.pdf> | `test-043-copyright.R` | Skipped: copyright notice only, no runnable example |
+| 44 | Copyright Apache | <https://www.stata.com/manuals/rcopyrightapache.pdf> | `test-044-copyrightapache.R` | Skipped: copyright notice only, no runnable example |
+| 45 | Copyright autolink | <https://www.stata.com/manuals/rcopyrightautolink.pdf> | `test-045-copyrightautolink.R` | Skipped: copyright notice only, no runnable example |
+| 46 | Copyright Boost | <https://www.stata.com/manuals/rcopyrightboost.pdf> | `test-046-copyrightboost.R` | Skipped: copyright notice only, no runnable example |
+| 47 | Copyright cereal | <https://www.stata.com/manuals/rcopyrightcereal.pdf> | `test-047-copyrightcereal.R` | Skipped: copyright notice only, no runnable example |
+| 48 | Copyright flexmark | <https://www.stata.com/manuals/rcopyrightflexmark.pdf> | `test-048-copyrightflexmark.R` | Skipped: copyright notice only, no runnable example |
+| 49 | Copyright Hamcrest | <https://www.stata.com/manuals/rcopyrighthamcrest.pdf> | `test-049-copyrighthamcrest.R` | Skipped: copyright notice only, no runnable example |
+| 50 | Copyright H2O | <https://www.stata.com/manuals/rcopyrighth2o.pdf> | `test-050-copyrighth2o.R` | Skipped: copyright notice only, no runnable example |
+| 51 | Copyright ICD-10 | <https://www.stata.com/manuals/rcopyrighticd10.pdf> | `test-051-copyrighticd10.R` | Skipped: copyright notice only, no runnable example |
+| 52 | Copyright ICU | <https://www.stata.com/manuals/rcopyrighticu.pdf> | `test-052-copyrighticu.R` | Skipped: copyright notice only, no runnable example |
+| 53 | Copyright JAXB | <https://www.stata.com/manuals/rcopyrightjaxb.pdf> | `test-053-copyrightjaxb.R` | Skipped: copyright notice only, no runnable example |
+| 54 | Copyright JGoodies Common | <https://www.stata.com/manuals/rcopyrightjgoodiescommon.pdf> | `test-054-copyrightjgoodiescommon.R` | Skipped: copyright notice only, no runnable example |
+| 55 | Copyright JGoodies Forms | <https://www.stata.com/manuals/rcopyrightjgoodiesforms.pdf> | `test-055-copyrightjgoodiesforms.R` | Skipped: copyright notice only, no runnable example |
+| 56 | Copyright JSON | <https://www.stata.com/manuals/rcopyrightjson.pdf> | `test-056-copyrightjson.R` | Skipped: copyright notice only, no runnable example |
+| 57 | Copyright jsoup | <https://www.stata.com/manuals/rcopyrightjsoup.pdf> | `test-057-copyrightjsoup.R` | Skipped: copyright notice only, no runnable example |
+| 58 | Copyright LAPACK | <https://www.stata.com/manuals/rcopyrightlapack.pdf> | `test-058-copyrightlapack.R` | Skipped: copyright notice only, no runnable example |
+| 59 | Copyright libHaru | <https://www.stata.com/manuals/rcopyrightlibharu.pdf> | `test-059-copyrightlibharu.R` | Skipped: copyright notice only, no runnable example |
+| 60 | Copyright libpng | <https://www.stata.com/manuals/rcopyrightlibpng.pdf> | `test-060-copyrightlibpng.R` | Skipped: copyright notice only, no runnable example |
+| 61 | Copyright Mersenne Twister | <https://www.stata.com/manuals/rcopyrightmersennetwister.pdf> | `test-061-copyrightmersennetwister.R` | Skipped: copyright notice only, no runnable example |
+| 62 | Copyright MiG Layout | <https://www.stata.com/manuals/rcopyrightmiglayout.pdf> | `test-062-copyrightmiglayout.R` | Skipped: copyright notice only, no runnable example |
+| 63 | Copyright OpenBLAS | <https://www.stata.com/manuals/rcopyrightopenblas.pdf> | `test-063-copyrightopenblas.R` | Skipped: copyright notice only, no runnable example |
+| 64 | Copyright Parsington | <https://www.stata.com/manuals/rcopyrightparsington.pdf> | `test-064-copyrightparsington.R` | Skipped: copyright notice only, no runnable example |
+| 65 | Copyright PolyHook | <https://www.stata.com/manuals/rcopyrightpolyhook.pdf> | `test-065-copyrightpolyhook.R` | Skipped: copyright notice only, no runnable example |
+| 66 | Copyright ReadStat | <https://www.stata.com/manuals/rcopyrightreadstat.pdf> | `test-066-copyrightreadstat.R` | Skipped: copyright notice only, no runnable example |
+| 67 | Copyright Scintilla | <https://www.stata.com/manuals/rcopyrightscintilla.pdf> | `test-067-copyrightscintilla.R` | Skipped: copyright notice only, no runnable example |
+| 68 | Copyright slf4j | <https://www.stata.com/manuals/rcopyrightslf4j.pdf> | `test-068-copyrightslf4j.R` | Skipped: copyright notice only, no runnable example |
+| 69 | Copyright ttf2pt1 | <https://www.stata.com/manuals/rcopyrightttf2pt1.pdf> | `test-069-copyrightttf2pt1.R` | Skipped: copyright notice only, no runnable example |
+| 70 | Copyright Win32 Dark Mode | <https://www.stata.com/manuals/rcopyrightwin32darkmode.pdf> | `test-070-copyrightwin32darkmode.R` | Skipped: copyright notice only, no runnable example |
+| 71 | Copyright zlib | <https://www.stata.com/manuals/rcopyrightzlib.pdf> | `test-071-copyrightzlib.R` | Skipped: copyright notice only, no runnable example |
+| 72 | correlate | <https://www.stata.com/manuals/rcorrelate.pdf> | `test-072-rcorrelate.R` | Examples 1–4 using mirrored `census13.dta` and `auto1.dta` |
+| 73 | cpoisson | <https://www.stata.com/manuals/rcpoisson.pdf> | `test-073-rcpoisson.R` | Example 1 using mirrored `trips.dta` |
+| 74 | cpoisson postestimation | <https://www.stata.com/manuals/rcpoissonpostestimation.pdf> | `test-074-rcpoissonpostestimation.R` | Example 1 using mirrored `trips.dta` |
+| 75 | cumul | <https://www.stata.com/manuals/rcumul.pdf> | `test-075-rcumul.R` | Examples 1–2 using mirrored `hsng.dta`/`citytemp.dta`; `freq`, `equal`, and weighted variants |
+| 76 | cusum | <https://www.stata.com/manuals/rcusum.pdf> | `test-076-rcusum.R` | Example 1 using in-repo `auto.dta` |
