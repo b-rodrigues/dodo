@@ -37,11 +37,11 @@
     "rhea": {
       "flake": false,
       "locked": {
-        "lastModified": 1798222213,
-        "narHash": "sha256-47yep2W+Mj8hIqlsSeO0HUdkPTjcO17A/TnLTroshyU=",
+        "lastModified": 1798222404,
+        "narHash": "sha256-FcAXkJRBK/haQFHbIU/KF4ZbYQIzeKEqm82svRSRqUg=",
         "owner": "b-rodrigues",
         "repo": "rhea",
-        "rev": "7585245c39e269873ac648ae9c3fb42553d3c39b",
+        "rev": "82f1fe6b6b0c81f3018c284590ca7a9913069d85",
         "type": "github"
       },
       "original": {
