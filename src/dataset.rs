@@ -212,9 +212,32 @@ impl Dataset {
             .timestamp(self.timestamp)
             .build();
 
+        let mut effective_types = Vec::with_capacity(self.variables.len());
         let mut schema_builder = Schema::builder().sort_order(self.sort_order.clone());
-        for variable in &self.variables {
-            let mut builder = Variable::builder(variable.storage_type, &variable.name)
+        for (col_idx, variable) in self.variables.iter().enumerate() {
+            let eff_type = match variable.storage_type {
+                VariableType::LongString => {
+                    let max_len = self
+                        .rows
+                        .iter()
+                        .filter_map(|r| match r.get(col_idx) {
+                            Some(Cell::String(s)) => Some(s.len()),
+                            _ => None,
+                        })
+                        .max()
+                        .unwrap_or(1);
+                    if max_len > 2045 {
+                        return Err(format!(
+                            "writing strL variable '{}' exceeding 2045 bytes ({max_len} bytes) is not supported yet",
+                            variable.name
+                        ));
+                    }
+                    VariableType::FixedString(max_len.max(1) as u16)
+                }
+                other => other,
+            };
+            effective_types.push(eff_type);
+            let mut builder = Variable::builder(eff_type, &variable.name)
                 .format(&variable.format);
             if !variable.label.is_empty() {
                 builder = builder.label(&variable.label);
@@ -253,14 +276,14 @@ impl Dataset {
                 ));
             }
             let mut values = Vec::with_capacity(row.len());
-            for (variable, cell) in self.variables.iter().zip(row) {
-                let cell = match (cell, variable.storage_type) {
+            for (&eff_type, cell) in effective_types.iter().zip(row) {
+                let cell = match (cell, eff_type) {
                     (Cell::String(value), VariableType::FixedString(width)) => {
                         Cell::String(truncate_fixed_string(value, width, self.release))
                     }
-                    _ => coerce_cell(cell.clone(), variable.storage_type),
+                    _ => coerce_cell(cell.clone(), eff_type),
                 };
-                values.push(cell_to_value(&cell, variable.storage_type)?);
+                values.push(cell_to_value(&cell, eff_type)?);
             }
             record_writer
                 .write_record(&values)

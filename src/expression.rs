@@ -1197,10 +1197,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 if let Some(size) = env.group_size {
                     return Ok(Cell::Number(size as f64));
                 }
-                let count = env
-                    .dataset
-                    .map(Dataset::row_count)
-                    .ok_or_else(|| "_N is not available without data in memory".to_string())?;
+                let count = env.dataset.map(Dataset::row_count).unwrap_or(0);
                 return Ok(Cell::Number(count as f64));
             }
             if name == "_n" {
@@ -1407,6 +1404,9 @@ fn eval_arithmetic(op: &str, left: Cell, right: Cell) -> Result<Cell, String> {
         "^" => left.powf(right),
         _ => return Err(format!("unsupported operator '{op}'")),
     };
+    if !value.is_finite() || value.abs() >= crate::mata::MISSING {
+        return Ok(Cell::Missing);
+    }
     Ok(Cell::Number(value))
 }
 
@@ -3877,12 +3877,27 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
                         }
                     }
                 }
+            } else if val == 0.0 {
+                "0".to_string()
             } else {
-                let s = format!("{val:.decimals$}");
-                if s.contains('.') {
-                    s.trim_end_matches('0').trim_end_matches('.').to_string()
+                // Stata `%w.dg` (d > 0): `d` significant digits, using fixed notation when
+                // the integer part fits cleanly and scientific notation for very small/large values.
+                let e = val.abs().log10().floor() as i32;
+                let max_int_digits = width.saturating_sub(if val < 0.0 { 1 } else { 0 }).max(decimals);
+                if e < -4 || (e >= max_int_digits as i32) {
+                    let sci_dec = decimals.saturating_sub(1);
+                    let s = format!("{val:.*e}", sci_dec);
+                    let (m, ex) = s.split_at(s.find('e').unwrap());
+                    let exp: i32 = ex[1..].parse().unwrap_or(0);
+                    format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
                 } else {
-                    s
+                    let dp = (decimals as i32 - 1 - e).max(0) as usize;
+                    let s = format!("{val:.dp$}");
+                    if s.contains('.') {
+                        s.trim_end_matches('0').trim_end_matches('.').to_string()
+                    } else {
+                        s
+                    }
                 }
             }
         }

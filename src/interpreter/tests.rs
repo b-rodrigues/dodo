@@ -3955,4 +3955,67 @@ assert `"`_w18_wrapped'"' == `"fn(`"abc"') opt(1)"'
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave19_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_wave19_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::create_dir_all(&dir);
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+clear
+* 1. _N == 0 without dataset in memory & overflow-to-missing arithmetic
+assert _N == 0
+assert missing(1e200 * 1e200)
+assert missing(1 / 1e-310)
+
+* 2. Full double-precision invnormal()
+assert abs(invnormal(0.975) - 1.959963984540054) < 1e-13
+assert abs(invnormal(0.025) + 1.959963984540054) < 1e-13
+
+* 3. Saving and reloading a dataset containing a strL variable
+set obs 2
+gen strL note = "hello world"
+replace note = "second row" in 2
+save "strl_test.dta", replace
+use "strl_test.dta", clear
+assert _N == 2 & note[1] == "hello world" & note[2] == "second row"
+
+* 4. Mata rnormal(1, 1, mu_vec, sd_vec) matrix broadcasting
+mata:
+    rseed(12345)
+    z = rnormal(1, 1, (100 \ -50), (0.01 \ 0.01))
+    assert(rows(z) == 2 & cols(z) == 1)
+    assert(abs(z[1] - 100) < 0.5 & abs(z[2] + 50) < 0.5)
+end
+
+* 5. Stata %w.dg/%w.dgc significant digits and [D] move directional placement
+assert string(3019.459, "%9.3gc") == "3,019"
+assert string(21.297, "%9.3gc") == "21.3"
+assert string(5.786, "%9.3gc") == "5.79"
+clear
+set obs 1
+gen a = 1
+gen b = 2
+gen c = 3
+move a c
+ds
+assert "`r(varlist)'" == "b c a"
+move a b
+ds
+assert "`r(varlist)'" == "a b c"
+"#,
+        )
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 

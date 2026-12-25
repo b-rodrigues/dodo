@@ -3035,7 +3035,14 @@ impl Interpreter {
                 if parts.len() != 2 {
                     return Err("move requires exactly two variable names".to_string());
                 }
-                self.exec_order(&format!("{}, before({})", parts[0], parts[1]))?;
+                let place_after = self.dataset.as_ref().is_some_and(|ds| {
+                    matches!(
+                        (ds.column_index(&parts[0]), ds.column_index(&parts[1])),
+                        (Ok(i1), Ok(i2)) if i1 < i2
+                    )
+                });
+                let dir = if place_after { "after" } else { "before" };
+                self.exec_order(&format!("{}, {dir}({})", parts[0], parts[1]))?;
                 Ok(Flow::Normal)
             }
             "compress" => {

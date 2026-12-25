@@ -241,7 +241,8 @@ pub fn fit_xtreg_re(
                     }
                 }
             }
-            let scale = (g as f64) / ((g - 1) as f64);
+            let scale = ((n.saturating_sub(1) as f64) / (n.saturating_sub(rank).max(1) as f64))
+                * ((g as f64) / ((g - 1) as f64));
             let bread = compute_xtx_inv(&r_mat, p);
             (sandwich_matrix(&bread, &meat, scale), Some(g))
         }

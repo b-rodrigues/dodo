@@ -2809,12 +2809,34 @@ impl Mata {
                 nargs(name, v, 2, 4)?;
                 let r = dim(name, num(name, v, 0)?)?;
                 let c = dim(name, num(name, v, 1)?)?;
-                let mu = if v.len() > 2 { num(name, v, 2)? } else { 0.0 };
-                let sd = if v.len() > 3 { num(name, v, 3)? } else { 1.0 };
-                let d: Vec<f64> = (0..r * c)
-                    .map(|_| mu + sd * normal_inv_cdf(h.uniform().max(1e-300)))
-                    .collect();
-                Ok(Value::Real(Mat { r, c, d }))
+                let mu_default = Mat::scalar(0.0);
+                let sd_default = Mat::scalar(1.0);
+                let mu = if v.len() > 2 { real(name, v, 2)? } else { &mu_default };
+                let sd = if v.len() > 3 { real(name, v, 3)? } else { &sd_default };
+                let out_r = if r == 0 || mu.r == 0 || sd.r == 0 {
+                    0
+                } else {
+                    r.max(mu.r).max(sd.r)
+                };
+                let out_c = if c == 0 || mu.c == 0 || sd.c == 0 {
+                    0
+                } else {
+                    c.max(mu.c).max(sd.c)
+                };
+                let mut d = Vec::with_capacity(out_r * out_c);
+                for i in 0..out_r {
+                    for j in 0..out_c {
+                        let m_ij = mu.at(i % mu.r, j % mu.c);
+                        let s_ij = sd.at(i % sd.r, j % sd.c);
+                        if is_miss(m_ij) || is_miss(s_ij) || s_ij < 0.0 {
+                            d.push(MISSING);
+                        } else {
+                            let u = h.uniform().clamp(1e-15, 1.0 - 1e-15);
+                            d.push(m_ij + s_ij * normal_inv_cdf(u));
+                        }
+                    }
+                }
+                Ok(Value::Real(Mat { r: out_r, c: out_c, d }))
             }
             "rbinomial" => {
                 nargs(name, v, 4, 4)?;

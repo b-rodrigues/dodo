@@ -265,7 +265,7 @@ pub fn normal_inv_cdf(p: f64) -> f64 {
     ];
     let p_low = 0.02425;
     let p_high = 1.0 - p_low;
-    if p < p_low {
+    let mut z = if p < p_low {
         let q = (-2.0 * p.ln()).sqrt();
         (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
             / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
@@ -278,7 +278,14 @@ pub fn normal_inv_cdf(p: f64) -> f64 {
         let q = (-2.0 * (1.0 - p).ln()).sqrt();
         -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
             / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
+    };
+    // One Halley refinement step upgrades Acklam (~1e-9) to full IEEE-754 double precision (~1e-15).
+    let pdf = (-0.5 * z * z).exp() / (2.0 * std::f64::consts::PI).sqrt();
+    if pdf > 0.0 && pdf.is_finite() {
+        let u = (normal_cdf(z) - p) / pdf;
+        z -= u / (1.0 + 0.5 * z * u);
     }
+    z
 }
 
 pub(crate) fn ln_gamma(z: f64) -> f64 {
