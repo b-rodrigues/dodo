@@ -321,6 +321,27 @@ after the correctness, safety, and initial language/command passes.
   `svsolve()`, `st_sview()`, `st_frameexists()`, `_fopen()`/`_fput()`/`_fclose()`/
   `_unlink()`, `floatround()`, row-concatenating `char()`, numeric-index `st_var*()`,
   extended-missing `strofreal()`, and inline `mata: ...; mata: ...`.
+- Completed corpus-unlocking Waves 4–11, expanding the tracked, verified open-licensed
+  corpus to **125 projects** across **78 R/`testthat` oracle suites** and **94 `dodo`
+  Rust unit tests** (zero Clippy warnings):
+  - **Wave 9 (Ben Jann statistical suite, 8 MIT packages):** `robstat`, `reldist`, `dstat`,
+    `mindex`, `oaxaca`, `estout`/`esttab`/`eststo`, `digdis`, and `ebalfit` (via new
+    `[M-5] optimize()`, `[R] total`, `_vce_parserun`, `_get_eformopts`, `_nobs`,
+    `_fv_check_depvar`, case-sensitive program keys, `convolve()`, `st_subview()`, and
+    nested `tokeninit()`).
+  - **Wave 10 (HDFE & DiD ecosystem, 5 packages + `stata-require`):** `ftools`
+    (`fegen` + `fcollapse`), `reghdfe`, `sumhdfe`, `stackdid`, and `did_imputation`
+    (via `program ..., sortpreserve`, 0-based `: sortedby`, `mata rename`, Mata class
+    inheritance `super.method()`, `swap()`, `[|2x1|]` range indexing, ado-scoped private
+    Mata namespaces, `matrix accum`, class arrays, `c(adopath)`, `plural()`, `Ftail()`,
+    and lookahead regex).
+  - **Wave 11 (Econometrics & utility packages, 7 MIT packages):** `robreg` (`m` +
+    Frisch-Newton `q`), `robmv` (`classic` + Huber `m`), `riflogit`, `jmslab-xtevent`,
+    `stata-misc` (`switchcase`/`genfly`/`bench`/`head`/`tail`/`timestamp`), `smartmerge`,
+    and `cacheit` (via `[P] timer`, `pause`, `trunc()`, `ustrcompare()`, `scalar(expr)`,
+    `c(alpha)`/`c(ALPHA)`, standalone `{ ... }`, `_assert(...)`, case-preserving `.ado`
+    autoloading, `: results`, `_ms_omit_info` `r(omit)`, `regress, depname()`, and Mata
+    `meanvariance()`/`correlation()`/`chi2den()`/3-arg `hash1()`).
 
 ## What comes next (remaining fixes)
 
@@ -360,9 +381,8 @@ after the correctness, safety, and initial language/command passes.
 - **Control-flow completeness:** support remaining `exit` variants and
   advanced `#delimit` / program control-flow edge cases.
 - **Mata completeness:** non-symmetric `eigensystem()`, `.mlib` binaries,
-  general `optimize()`, `uniformseed()` (legacy KISS RNG), case-sensitive Stata
-  dataset variable names, remaining `moremata` functions (`mm_ebalance`,
-  `mm_density`, `mm_aqreg`), and multi-equation / `d0`/`d1`/`lf`/`gf`
+  `uniformseed()` (legacy KISS RNG), remaining `moremata` functions (`mm_density`,
+  `mm_aqreg`), and multi-equation / `d0`/`d1`/`lf`/`gf`
   evaluators in `moptimize()`.
 
 ### 4. Safety and deployment

@@ -2142,8 +2142,13 @@ impl Interpreter {
                     let k = mat.cols;
                     let mut omit_flags = vec![0.0f64; k];
                     let mut k_omit = 0usize;
+                    let reg_ref = if target.eq_ignore_ascii_case("e(b)") {
+                        self.last_regression.as_ref()
+                    } else {
+                        None
+                    };
                     for (j, cn) in mat.col_names.iter().enumerate() {
-                        let is_omitted = cn.split('#').any(|part| {
+                        let stripe_omitted = cn.split('#').any(|part| {
                             if let Some((op, _)) = part.rsplit_once('.') {
                                 let ol = op.to_ascii_lowercase();
                                 ol == "o"
@@ -2155,10 +2160,17 @@ impl Interpreter {
                                 false
                             }
                         });
-                        if is_omitted {
+                        let reg_omitted = reg_ref.is_some_and(|reg| {
+                            reg.coefs.get(j).copied().is_some_and(|b| b == 0.0)
+                                && reg.ses.get(j).copied().is_some_and(|s| s == 0.0 || s.is_nan())
+                        });
+                        if stripe_omitted || reg_omitted {
                             omit_flags[j] = 1.0;
                             k_omit += 1;
                         }
+                    }
+                    if let Some(reg) = reg_ref {
+                        k_omit = k_omit.max(reg.coefs.len().saturating_sub(reg.rank));
                     }
                     let mut om = StataMatrix::new(1, k, omit_flags);
                     om.set_col_names(&mat.col_names);

@@ -85,12 +85,13 @@ test_that("wave8: mgof-benjann multinomial goodness-of-fit matches exact R chi2/
     as.numeric(sub(paste0("^", tag, "="), "", ln[length(ln)]))
   }
   df <- haven::read_dta(auto)
-  obs <- c(as.numeric(table(df$rep78)), sum(is.na(df$rep78)))
+  # mgof marks out missing values of rep78 via `marksample touse` (N = 69, 5 categories, df = 4)
+  obs <- as.numeric(table(df$rep78))
   exp_v <- rep(sum(obs) / length(obs), length(obs))
   r_x2 <- sum((obs - exp_v)^2 / exp_v)
   r_lr <- 2 * sum(obs * log(obs / exp_v))
 
-  expect_equal(grab("MGOF_N"), nrow(df))
+  expect_equal(grab("MGOF_N"), sum(obs))
   expect_equal(grab("MGOF_DF"), length(obs) - 1)
   expect_equal(grab("MGOF_X2"), r_x2, tolerance = 1e-5)
   expect_equal(grab("MGOF_LR"), r_lr, tolerance = 1e-5)
