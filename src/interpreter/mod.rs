@@ -413,6 +413,34 @@ impl Interpreter {
         }
     }
 
+    /// Atomically write the current in-memory dataset to a `.dta` file without
+    /// modifying `data_changed`, `S_FN`, stored results, or open log files.
+    /// Returns `Ok(false)` when no dataset is loaded in memory.
+    pub fn snapshot_dta(&self, raw_path: &str) -> Result<bool, String> {
+        let Some(dataset) = self.dataset.as_ref() else {
+            return Ok(false);
+        };
+        let path = self.resolve_path(raw_path)?;
+        if let Some(parent) = path.parent() {
+            if !parent.exists() {
+                return Err(format!("directory not found: {}", parent.display()));
+            }
+        }
+        let temp_path = temp_save_path(&path);
+        if let Err(error) = dataset.to_dta(&temp_path) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(error);
+        }
+        if let Ok(file) = fs::File::open(&temp_path) {
+            let _ = file.sync_all();
+        }
+        if let Err(error) = fs::rename(&temp_path, &path) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(format!("{}: {error}", path.display()));
+        }
+        Ok(true)
+    }
+
     fn exec_block(&mut self, statements: &[Stmt]) -> Result<Flow, String> {
         for statement in statements {
             if let Some(dl) = self.deadline {
