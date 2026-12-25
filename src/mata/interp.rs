@@ -1255,6 +1255,39 @@ impl Mata {
                     return Ok(Value::Void);
                 }
             }
+            "pathsplit" => {
+                if args.len() != 3 {
+                    return Err(rc_err(3001, "pathsplit() requires 3 arguments"));
+                }
+                let raw = match &args[0] {
+                    Sub::E(e) => self.eval(e, f, h)?.text()?,
+                    Sub::All => return Err(rc_err(3001, "pathsplit(): invalid path")),
+                };
+                // Strip trailing slashes unless the entire path is just root "/" or "\"
+                let trimmed = if raw.len() > 1 {
+                    raw.trim_end_matches(['/', '\\'])
+                } else {
+                    raw.as_str()
+                };
+                let (dir, file) = match trimmed.rfind(['/', '\\']) {
+                    Some(0) => (trimmed[..1].to_string(), trimmed[1..].to_string()),
+                    Some(pos) => (trimmed[..pos].to_string(), trimmed[pos + 1..].to_string()),
+                    None => (String::new(), trimmed.to_string()),
+                };
+                if let Sub::E(de) = &args[1] {
+                    if let Some(t) = Self::lvalue_of(de) {
+                        let t = t.clone();
+                        self.assign_to(&t, Value::string(dir), f, h)?;
+                    }
+                }
+                if let Sub::E(fe) = &args[2] {
+                    if let Some(t) = Self::lvalue_of(fe) {
+                        let t = t.clone();
+                        self.assign_to(&t, Value::string(file), f, h)?;
+                    }
+                }
+                return Ok(Value::Void);
+            }
             "args" if args.is_empty() => return Ok(Value::scalar(f.argc as f64)),
             "minindex" | "maxindex" => {
                 if args.len() < 4 {
@@ -1419,7 +1452,28 @@ impl Mata {
         f: &mut Frame,
         h: &mut dyn Host,
     ) -> Result<Value, String> {
-        let vals = self.eval_args(args, f, h)?;
+        let mut vals = Vec::with_capacity(args.len());
+        for a in args {
+            match a {
+                Sub::All => vals.push(Value::scalar(super::value::MISSING)),
+                Sub::E(Expr::Var(vname)) => {
+                    let exists = f.locals.contains_key(vname)
+                        || f.this
+                            .as_ref()
+                            .is_some_and(|o| o.borrow().fields.contains_key(vname))
+                        || self.globals.contains_key(vname)
+                        || (vname == "this" && f.this.is_some());
+                    if exists {
+                        vals.push(self.eval(&Expr::Var(vname.clone()), f, h)?);
+                    } else {
+                        // Mata passes undeclared bare identifiers to user functions as
+                        // uninitialized 0x0 out-parameters (copied out on return).
+                        vals.push(Value::Real(super::value::Mat::empty()));
+                    }
+                }
+                Sub::E(e) => vals.push(self.eval(e, f, h)?),
+            }
+        }
         let (ret, finals) = self.call_user_full(def, vals, this, h)?;
         // copy-out: Mata passes arguments by reference
         for (i, a) in args.iter().enumerate() {

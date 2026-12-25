@@ -376,8 +376,20 @@ impl<'a> crate::mata::Host for MataHost<'a> {
     }
     fn varlist(&self, spec: &str) -> Result<Vec<String>, String> {
         let ds = self.ds()?;
-        let cols = expand_varlist_columns(ds, spec.trim())?;
-        Ok(cols.into_iter().map(|c| ds.variables[c].name.clone()).collect())
+        let trimmed = spec.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Preserve repeated variable names across tokens (e.g. `st_data(., "y id id t")`),
+        // matching Stata `[M-5] st_data()`.
+        let mut out = Vec::new();
+        for tok in trimmed.split_whitespace() {
+            let cols = expand_varlist_columns(ds, tok)?;
+            for c in cols {
+                out.push(ds.variables[c].name.clone());
+            }
+        }
+        Ok(out)
     }
     fn st_data(
         &self,

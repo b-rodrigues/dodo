@@ -214,12 +214,22 @@ impl Interpreter {
     /// `ereturn matrix name = matexp [, copy]`
     pub(super) fn exec_ereturn_matrix(&mut self, rest: &str) -> Result<(), String> {
         let (main, _opts) = split_comma(rest.trim());
-        let (name, after_name) = split_word(main.trim());
-        let rhs = after_name
-            .trim_start()
-            .strip_prefix('=')
-            .ok_or_else(|| rc_err(198, format!("ereturn matrix '{name}' requires '='")))?
-            .trim();
+        let main = main.trim();
+        let (name, rhs) = if let Some((lhs, rhs)) = main.split_once('=') {
+            (lhs.trim(), rhs.trim())
+        } else {
+            // Stata `[P] ereturn matrix name [=] matname`: `=` is optional.
+            let (n, rem) = split_word(main);
+            if n.is_empty() {
+                return Err(rc_err(198, format!("ereturn matrix '{main}' requires a matrix name")));
+            }
+            let rhs = rem.trim();
+            if rhs.is_empty() {
+                (n, n)
+            } else {
+                (n, rhs)
+            }
+        };
         let mat = self.eval_matrix_expr(rhs)?;
         self.set_e_matrix(name, mat);
         Ok(())

@@ -98,10 +98,17 @@ impl Interpreter {
                 }
             }
             "label" => {
-                let (raw_lbl, val_str) = split_word(rest.trim());
+                // Stata `[P] macro`: `: label {lblname|(varname)} # [#] [, strict]`
+                let (main, opts) = split_comma(rest.trim());
+                let strict = split_option_tokens(opts)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("strict"));
+                let (raw_lbl, after_lbl) = split_word(main.trim());
                 let is_var_lookup = raw_lbl.starts_with('(') && raw_lbl.ends_with(')');
                 let inner_name = raw_lbl.trim_matches(|c| c == '(' || c == ')');
+                let (val_str, maxlen_str) = split_word(after_lbl.trim());
                 let val_str = val_str.trim();
+                let maxlen: Option<usize> = maxlen_str.trim().parse::<usize>().ok();
                 if let Ok(code) = val_str.parse::<i32>() {
                     if let Some(ds) = &self.dataset {
                         let resolved_lbl: Option<&str> = if is_var_lookup {
@@ -114,13 +121,21 @@ impl Interpreter {
                         if let Some(lblname) = resolved_lbl {
                             if let Some(set) = ds.value_labels.iter().find(|s| s.name() == lblname) {
                                 if let Some(entry) = set.entries().iter().find(|e| e.value() == code) {
-                                    return Ok(entry.label().to_string());
+                                    let mut text = entry.label().to_string();
+                                    if let Some(ml) = maxlen {
+                                        text = text.chars().take(ml).collect();
+                                    }
+                                    return Ok(text);
                                 }
                             }
                         }
                     }
                 }
-                Ok(val_str.to_string())
+                if strict {
+                    Ok(String::new())
+                } else {
+                    Ok(val_str.to_string())
+                }
             }
             "word" => {
                 let (sub, after) = split_word(rest.trim());
@@ -1517,20 +1532,21 @@ impl Interpreter {
                 return Ok(m.transpose());
             }
         }
-        // 7. Postfix submatrix slice `base[rspec, cspec]`
+        // 7. Postfix submatrix slice `base[rspec, cspec]` or bracketed matrix literal `[ ... ]`
         if trimmed.ends_with(']') {
             if let Some(open) = find_matching_open_bracket(trimmed) {
                 let base_str = trimmed[..open].trim();
                 let inside = &trimmed[open + 1..trimmed.len() - 1];
-                if !base_str.is_empty() {
-                    if let Some(comma) = find_top_level_char(inside, ',') {
-                        let base = self.eval_matrix_expr(base_str)?;
-                        let (r1, r2) =
-                            self.eval_matrix_slice_bound(inside[..comma].trim(), base.rows, &base, true)?;
-                        let (c1, c2) =
-                            self.eval_matrix_slice_bound(inside[comma + 1..].trim(), base.cols, &base, false)?;
-                        return base.slice(r1, r2, c1, c2);
-                    }
+                if base_str.is_empty() {
+                    return self.eval_matrix_expr(inside);
+                }
+                if let Some(comma) = find_top_level_char(inside, ',') {
+                    let base = self.eval_matrix_expr(base_str)?;
+                    let (r1, r2) =
+                        self.eval_matrix_slice_bound(inside[..comma].trim(), base.rows, &base, true)?;
+                    let (c1, c2) =
+                        self.eval_matrix_slice_bound(inside[comma + 1..].trim(), base.cols, &base, false)?;
+                    return base.slice(r1, r2, c1, c2);
                 }
             }
         }
@@ -1885,12 +1901,12 @@ impl Interpreter {
                 Ok(())
             }
             "scalar" | "sca" => {
-                let (name, after_name) = split_word(after.trim());
-                let expr = after_name
-                    .trim_start()
-                    .strip_prefix('=')
-                    .ok_or_else(|| format!("return scalar '{name}' requires '='"))?
-                    .trim();
+                let (raw_name, raw_expr) = after
+                    .trim()
+                    .split_once('=')
+                    .ok_or_else(|| format!("return scalar '{}' requires '='", after.trim()))?;
+                let name = raw_name.trim();
+                let expr = raw_expr.trim();
                 let env = self.scalar_env();
                 let val = evaluate(expr, &env)?;
                 if let Some(staged) = self.staged_return.as_mut() {
@@ -1939,12 +1955,21 @@ impl Interpreter {
             }
             "matrix" | "mat" => {
                 let (main, _options) = split_comma(after.trim());
-                let (name, after_name) = split_word(main.trim());
-                let rhs = after_name
-                    .trim_start()
-                    .strip_prefix('=')
-                    .ok_or_else(|| format!("return matrix '{name}' requires '='"))?
-                    .trim();
+                let main = main.trim();
+                let (name, rhs) = if let Some((lhs, rhs)) = main.split_once('=') {
+                    (lhs.trim(), rhs.trim())
+                } else {
+                    let (n, rem) = split_word(main);
+                    if n.is_empty() {
+                        return Err(format!("return matrix '{main}' requires a matrix name"));
+                    }
+                    let rhs = rem.trim();
+                    if rhs.is_empty() {
+                        (n, n)
+                    } else {
+                        (n, rhs)
+                    }
+                };
                 let mat = self.eval_matrix_expr(rhs)?;
                 if let Some(staged) = self.staged_r_matrices.as_mut() {
                     staged.insert(name.to_string(), mat);
@@ -2008,12 +2033,12 @@ impl Interpreter {
                 Ok(())
             }
             "scalar" | "sca" => {
-                let (name, after_name) = split_word(after.trim());
-                let expr = after_name
-                    .trim_start()
-                    .strip_prefix('=')
-                    .ok_or_else(|| format!("ereturn scalar '{name}' requires '='"))?
-                    .trim();
+                let (raw_name, raw_expr) = after
+                    .trim()
+                    .split_once('=')
+                    .ok_or_else(|| format!("ereturn scalar '{}' requires '='", after.trim()))?;
+                let name = raw_name.trim();
+                let expr = raw_expr.trim();
                 let env = self.scalar_env();
                 let val = evaluate(expr, &env)?;
                 // results are visible through e() immediately, as in Stata

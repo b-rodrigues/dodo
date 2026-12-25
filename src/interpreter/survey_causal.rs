@@ -539,7 +539,20 @@ impl Interpreter {
     }
 
     pub(super) fn exec_unab(&mut self, rest: &str) -> Result<(), String> {
-        let (main, _options) = split_comma(rest);
+        let (main, options) = split_comma(rest);
+        let mut min_vars: usize = 1;
+        let mut max_vars: Option<usize> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["min"]) {
+                if let Ok(v) = inner.trim().parse::<usize>() {
+                    min_vars = v;
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["max"]) {
+                if let Ok(v) = inner.trim().parse::<usize>() {
+                    max_vars = Some(v);
+                }
+            }
+        }
         let (lmac, varlist) = main
             .split_once(':')
             .ok_or_else(|| "unab requires syntax: unab lmacname : varlist".to_string())?;
@@ -549,6 +562,17 @@ impl Interpreter {
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
         let cols = expand_varlist_columns(ds, varlist.trim())?;
+        if cols.len() < min_vars {
+            return Err(crate::errors::rc_err(
+                111,
+                format!("variable {} not found", varlist.trim()),
+            ));
+        }
+        if let Some(mx) = max_vars {
+            if cols.len() > mx {
+                return Err(crate::errors::rc_err(103, "too many variables specified"));
+            }
+        }
         let names: Vec<String> = cols
             .into_iter()
             .map(|c| ds.variables[c].name.clone())

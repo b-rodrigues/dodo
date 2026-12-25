@@ -254,6 +254,7 @@ enum Expr {
     Missing,
     MissingValue(MissingValue),
     String(String),
+    ValueLabelLookup(String, String),
     Variable(String),
     TimeSeriesOp {
         op: char,
@@ -663,7 +664,16 @@ impl Parser {
             Token::Number(value) => Ok(Expr::Number(value)),
             Token::Dot => Ok(Expr::Missing),
             Token::ExtendedMissing(value) => Ok(Expr::MissingValue(value)),
-            Token::String(value) => Ok(Expr::String(value)),
+            Token::String(value) => {
+                if matches!(self.peek(), Some(Token::Colon)) {
+                    self.next();
+                    if let Some(Token::Ident(lblname)) = self.next() {
+                        return Ok(Expr::ValueLabelLookup(value, lblname));
+                    }
+                    return Err("expected value label name after ':'".to_string());
+                }
+                Ok(Expr::String(value))
+            }
             Token::Ident(name) => {
                 if matches!(self.peek(), Some(Token::LBracket)) {
                     self.next();
@@ -852,6 +862,24 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
         Expr::Missing => Ok(Cell::Missing),
         Expr::MissingValue(value) => Ok(Cell::from_missing_value(*value)),
         Expr::String(value) => Ok(Cell::String(value.clone())),
+        Expr::ValueLabelLookup(label_text, lblname) => {
+            if let Some(ds) = env.dataset {
+                if let Some(code) = ds
+                    .value_labels
+                    .iter()
+                    .find(|s| s.name() == lblname)
+                    .and_then(|s| {
+                        s.entries()
+                            .iter()
+                            .find(|e| e.label() == label_text)
+                            .map(|e| e.value())
+                    })
+                {
+                    return Ok(Cell::Number(code as f64));
+                }
+            }
+            Ok(Cell::Missing)
+        }
         Expr::Characteristic(name) => {
             let lower = name.to_ascii_lowercase();
             match lower.as_str() {
@@ -859,7 +887,14 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "pwd" => Ok(Cell::String(env.cwd.display().to_string())),
                 "frame" => Ok(Cell::String(env.current_frame.to_string())),
                 "noisily" => Ok(Cell::Number(if env.noisily { 1.0 } else { 0.0 })),
-                "tmpdir" => Ok(Cell::String(std::env::temp_dir().display().to_string())),
+                "tmpdir" => {
+                    let dir = std::env::var("STATATMP")
+                        .ok()
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| std::env::var("TMPDIR").ok().filter(|s| !s.is_empty()))
+                        .unwrap_or_else(|| std::env::temp_dir().display().to_string());
+                    Ok(Cell::String(dir))
+                }
                 "rngstate" => Ok(Cell::String(
                     env.rng_state
                         .map(|r| r.borrow().to_state_string())
@@ -1688,9 +1723,9 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             Ok(parse_stata_td(&s).map(Cell::Number).unwrap_or(Cell::Missing))
         }
-        "date" => {
+        "date" | "daily" => {
             if values.len() < 2 {
-                return Err("date() requires at least 2 arguments".to_string());
+                return Err(format!("{name}() requires at least 2 arguments"));
             }
             let s = string_arg(&values, 0)?;
             let mask = string_arg(&values, 1)?;
@@ -1700,6 +1735,21 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 None
             };
             Ok(parse_stata_date_mask(s, mask, topyear)
+                .map(Cell::Number)
+                .unwrap_or(Cell::Missing))
+        }
+        "clock" => {
+            if values.len() < 2 {
+                return Err("clock() requires at least 2 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let mask = string_arg(&values, 1)?;
+            let topyear = if values.len() >= 3 {
+                numeric_arg(&values, 2)?.map(|v| v as i32)
+            } else {
+                None
+            };
+            Ok(parse_stata_clock_mask(s, mask, topyear)
                 .map(Cell::Number)
                 .unwrap_or(Cell::Missing))
         }
@@ -2699,6 +2749,124 @@ pub(crate) fn parse_stata_date_mask(s: &str, mask: &str, topyear: Option<i32>) -
     stata_mdy(month_v?, day_v?, year_v?)
 }
 
+/// Stata `[D] Datetime` `clock(s1, s2 [, Y])`: parses date and/or time-of-day string
+/// according to mask `s2` (`MDYhms`, `DMYhms`, `YMDhms`, `hms`, `hm`, etc.) and returns
+/// milliseconds since 01jan1960 00:00:00.000.
+pub(crate) fn parse_stata_clock_mask(s: &str, mask: &str, topyear: Option<i32>) -> Option<f64> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    // Separate mask into date-order letters (Y, M, D, century prefix) and time letters (h, m, s)
+    // Note: in Stata clock() masks, uppercase M = month, lowercase m = minute, h = hour, s = second.
+    let mut date_mask = String::new();
+    let mut time_slots: Vec<char> = Vec::new();
+    let m_bytes = mask.as_bytes();
+    let mut i = 0;
+    while i < m_bytes.len() {
+        let ch = m_bytes[i] as char;
+        if ch.is_ascii_digit()
+            && i + 2 < m_bytes.len()
+            && (m_bytes[i + 1] as char).is_ascii_digit()
+            && (m_bytes[i + 2] as char).eq_ignore_ascii_case(&'Y')
+        {
+            date_mask.push(ch);
+            date_mask.push(m_bytes[i + 1] as char);
+            date_mask.push('Y');
+            i += 3;
+            continue;
+        }
+        match ch {
+            'Y' | 'M' | 'D' => date_mask.push(ch),
+            'h' | 'H' => time_slots.push('h'),
+            'm' => time_slots.push('m'),
+            's' | 'S' => time_slots.push('s'),
+            _ => {}
+        }
+        i += 1;
+    }
+
+    // Tokenize input string: split on whitespace, `:`, `-`, `/`, `,`
+    let mut raw_tokens: Vec<&str> = Vec::new();
+    let mut start: Option<usize> = None;
+    for (idx, ch) in s.char_indices() {
+        let sep = ch.is_whitespace() || matches!(ch, ':' | '-' | '/' | ',');
+        if sep {
+            if let Some(st) = start.take() {
+                raw_tokens.push(&s[st..idx]);
+            }
+        } else if start.is_none() {
+            start = Some(idx);
+        }
+    }
+    if let Some(st) = start {
+        raw_tokens.push(&s[st..]);
+    }
+    if raw_tokens.is_empty() {
+        return None;
+    }
+
+    // Check optional trailing AM/PM marker
+    let mut am_pm: Option<bool> = None; // Some(true) = PM, Some(false) = AM
+    if let Some(&last) = raw_tokens.last() {
+        let low = last.to_ascii_lowercase();
+        if low == "am" || low == "a.m." {
+            am_pm = Some(false);
+            raw_tokens.pop();
+        } else if low == "pm" || low == "p.m." {
+            am_pm = Some(true);
+            raw_tokens.pop();
+        }
+    }
+
+    let n_date = date_mask
+        .chars()
+        .filter(|c| matches!(c, 'Y' | 'M' | 'D'))
+        .count();
+    let n_time = time_slots.len();
+    let (date_tokens, time_tokens) = if n_date == 0 {
+        (&raw_tokens[..0], &raw_tokens[..])
+    } else if n_time == 0 {
+        (&raw_tokens[..], &raw_tokens[raw_tokens.len()..])
+    } else {
+        if raw_tokens.len() <= n_time {
+            return None;
+        }
+        let split = raw_tokens.len() - n_time;
+        (&raw_tokens[..split], &raw_tokens[split..])
+    };
+    let days = if n_date > 0 {
+        let date_str = date_tokens.join(" ");
+        parse_stata_date_mask(&date_str, &date_mask, topyear)?
+    } else {
+        0.0
+    };
+    let mut hours = 0.0f64;
+    let mut mins = 0.0f64;
+    let mut secs = 0.0f64;
+    for (slot, tok) in time_slots.iter().zip(time_tokens.iter()) {
+        let v: f64 = tok.parse().ok()?;
+        match slot {
+            'h' => hours = v,
+            'm' => mins = v,
+            's' => secs = v,
+            _ => {}
+        }
+    }
+    if let Some(is_pm) = am_pm {
+        if is_pm && hours < 12.0 {
+            hours += 12.0;
+        } else if !is_pm && (hours - 12.0).abs() < 1e-9 {
+            hours = 0.0;
+        }
+    }
+    if !(0.0..24.0).contains(&hours) || !(0.0..60.0).contains(&mins) || !(0.0..60.0).contains(&secs)
+    {
+        return None;
+    }
+    Some(days * 86_400_000.0 + ((hours * 60.0 + mins) * 60.0 + secs) * 1000.0)
+}
+
 pub(crate) fn stata_mdy(m: i32, d: i32, y: i32) -> Option<f64> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
@@ -2920,7 +3088,20 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
     };
 
     let raw = match spec {
-        'f' => format!("{val:.decimals$}"),
+        'f' => {
+            let s = format!("{val:.decimals$}");
+            if leading_zero && s.len() < width {
+                if let Some(rest) = s.strip_prefix('-') {
+                    let pad = width - s.len();
+                    format!("-{}{rest}", "0".repeat(pad))
+                } else {
+                    let pad = width - s.len();
+                    format!("{}{s}", "0".repeat(pad))
+                }
+            } else {
+                s
+            }
+        }
         'e' => format!("{val:.decimals$e}"),
         _ => {
             // 'g': Stata `%w.0g` prints as many significant digits as fit cleanly (up to width);
@@ -2932,17 +3113,15 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
                     let sig = width.saturating_sub(2).clamp(6, 15);
                     let e = val.abs().log10().floor() as i32;
                     if e < -5 || e >= sig as i32 {
-                        let s = format!("{val:.*e}", sig - 1);
+                        // Stata `%w.0g` scientific notation reserves 7 chars (`-`, lead digit, `.`, `e±dd`)
+                        // so total width stays within `w` (e.g. `%12.0g` -> 5 decimals: `2.10470e-06`).
+                        let sci_dec = width.saturating_sub(7).clamp(1, 14);
+                        let s = format!("{val:.*e}", sci_dec);
                         let (m, ex) = s.split_at(s.find('e').unwrap());
-                        let m = if m.contains('.') {
-                            m.trim_end_matches('0').trim_end_matches('.')
-                        } else {
-                            m
-                        };
                         let exp: i32 = ex[1..].parse().unwrap_or(0);
                         format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
                     } else {
-                        let dp = (sig as i32 - 1 - e).max(0) as usize;
+                        let dp = ((sig as i32 - 1 - e).max(0) as usize).min(sig);
                         let s = format!("{val:.dp$}");
                         let trimmed = if s.contains('.') {
                             s.trim_end_matches('0').trim_end_matches('.')

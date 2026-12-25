@@ -1380,6 +1380,32 @@ impl Mata {
                 }
                 Ok(Value::Real(Mat { r: info.len() / 2, c: 2, d: info }))
             }
+            "panelstats" => {
+                nargs(name, v, 1, 1)?;
+                let info = real(name, v, 0)?;
+                if info.r == 0 || info.c < 2 {
+                    return Ok(Value::Real(Mat { r: 1, c: 4, d: vec![0.0, 0.0, 0.0, 0.0] }));
+                }
+                let n_panels = info.r as f64;
+                let mut total_obs = 0.0f64;
+                let mut min_obs = f64::INFINITY;
+                let mut max_obs = 0.0f64;
+                for i in 0..info.r {
+                    let len = (info.at(i, 1) - info.at(i, 0) + 1.0).max(0.0);
+                    total_obs += len;
+                    if len < min_obs {
+                        min_obs = len;
+                    }
+                    if len > max_obs {
+                        max_obs = len;
+                    }
+                }
+                Ok(Value::Real(Mat {
+                    r: 1,
+                    c: 4,
+                    d: vec![n_panels, total_obs, min_obs, max_obs],
+                }))
+            }
             "panelsum" => {
                 nargs(name, v, 2, 3)?;
                 let x = real(name, v, 0)?;
@@ -2912,6 +2938,24 @@ impl Mata {
                 let b = text(name, v, 1)?;
                 let p = std::path::Path::new(&a).join(&b);
                 Ok(Value::string(p.display().to_string()))
+            }
+            "pathisabs" => {
+                nargs(name, v, 1, 1)?;
+                let a = text(name, v, 0)?;
+                let bytes = a.as_bytes();
+                let is_abs = a.starts_with('/')
+                    || a.starts_with('\\')
+                    || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':');
+                Ok(Value::scalar(if is_abs { 1.0 } else { 0.0 }))
+            }
+            "pathisurl" => {
+                nargs(name, v, 1, 1)?;
+                let low = text(name, v, 0)?.trim().to_ascii_lowercase();
+                let is_url = low.starts_with("http://")
+                    || low.starts_with("https://")
+                    || low.starts_with("ftp://")
+                    || low.starts_with("file://");
+                Ok(Value::scalar(if is_url { 1.0 } else { 0.0 }))
             }
             "pathbasename" => {
                 let a = text(name, v, 0)?;

@@ -3250,6 +3250,11 @@ impl Interpreter {
                 use_display_fmt = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["format", "fmt", "f"]) {
                 fmt_opt = Some(strip_quotes(inner.trim()).to_string());
+            } else if matches!(
+                opt.trim().to_ascii_lowercase().as_str(),
+                "format()" | "fmt()" | "f()"
+            ) {
+                // empty format() is a no-op in Stata tostring
             } else if let Some(inner) = parse_paren_option(
                 &opt,
                 &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
@@ -3279,19 +3284,19 @@ impl Interpreter {
 
         let mut converted: Vec<(usize, Option<String>, u16, Vec<Cell>)> = Vec::new();
         for (pos, &col) in indices.iter().enumerate() {
-            let eff_fmt = fmt_opt.as_deref().or_else(|| {
+            let eff_fmt = fmt_opt.as_deref().unwrap_or_else(|| {
                 if use_display_fmt {
-                    Some(dataset.variables[col].format.as_str())
+                    dataset.variables[col].format.as_str()
                 } else {
-                    None
+                    "%12.0g"
                 }
             });
             let mut max_len = 1usize;
             let mut vals = Vec::with_capacity(dataset.row_count());
             for row in &dataset.rows {
-                let s = match (&row[col], eff_fmt) {
-                    (Cell::Number(v), Some(f)) => crate::expression::format_with_stata_fmt(*v, f),
-                    _ => format_cell_for_display(&row[col]),
+                let s = match &row[col] {
+                    Cell::Number(v) => crate::expression::format_with_stata_fmt(*v, eff_fmt),
+                    other => format_cell_for_display(other),
                 };
                 max_len = max_len.max(s.len());
                 vals.push(Cell::String(s));
@@ -4253,6 +4258,17 @@ impl Interpreter {
                             self.r_results.insert("tmin".to_string(), Cell::Number(tmin));
                             self.r_results.insert("tmax".to_string(), Cell::Number(tmax));
                         }
+                        if let Some(ref pv) = panel_name {
+                            if let Ok(pcol) = ds.column_index(pv) {
+                                let (bal, imin, imax) = compute_panel_balance(ds, pcol, tcol);
+                                self.r_results
+                                    .insert("balanced".to_string(), Cell::String(bal.to_string()));
+                                if imin.is_finite() {
+                                    self.r_results.insert("imin".to_string(), Cell::Number(imin));
+                                    self.r_results.insert("imax".to_string(), Cell::Number(imax));
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -4276,7 +4292,7 @@ impl Interpreter {
                 }
             }
         }
-        let (panel_name, time_name, time_unit1, tmin, tmax) = {
+        let (panel_name, time_name, time_unit1, tmin, tmax, panel_balance) = {
             let dataset = self
                 .dataset
                 .as_mut()
@@ -4317,12 +4333,17 @@ impl Interpreter {
                     }
                 }
             }
+            let bal_info = match (pcol, tcol) {
+                (Some(pc), Some(tc)) => Some(compute_panel_balance(dataset, pc, tc)),
+                _ => None,
+            };
             (
                 pcol.map(|c| dataset.variables[c].name.clone()),
                 tcol.map(|c| dataset.variables[c].name.clone()),
                 unit1.to_string(),
                 tmin,
                 tmax,
+                bal_info,
             )
         };
         self.r_results.clear();
@@ -4376,6 +4397,16 @@ impl Interpreter {
                 .insert("tmin".to_string(), Cell::Number(tmin));
             self.r_results
                 .insert("tmax".to_string(), Cell::Number(tmax));
+        }
+        if let Some((bal, imin, imax)) = panel_balance {
+            self.r_results
+                .insert("balanced".to_string(), Cell::String(bal.to_string()));
+            if imin.is_finite() {
+                self.r_results
+                    .insert("imin".to_string(), Cell::Number(imin));
+                self.r_results
+                    .insert("imax".to_string(), Cell::Number(imax));
+            }
         }
         if !quiet {
             if let (Some(pv), Some(tv)) = (&panel_name, &time_name) {
@@ -4957,7 +4988,16 @@ impl Interpreter {
                     .as_mut()
                     .ok_or_else(|| "no data in memory".to_string())?;
                 let index = dataset.column_index(name)?;
-                dataset.variables[index].label = strip_quotes(label.trim()).to_string();
+                let mut text = strip_quotes(label.trim()).to_string();
+                // Stata [D] label silently truncates variable labels to 80 bytes.
+                if text.len() > 80 {
+                    let mut end = 80;
+                    while end > 0 && !text.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    text.truncate(end);
+                }
+                dataset.variables[index].label = text;
                 Ok(())
             }
             "define" | "def" | "de" => {
@@ -5442,6 +5482,63 @@ impl Interpreter {
         }
         Ok(())
     }
+}
+
+/// Classify panel balance (`"strongly balanced"`, `"weakly balanced"`, `"unbalanced"`)
+/// and panel min/max matching Stata `[XT] xtset`.
+fn compute_panel_balance(ds: &Dataset, pcol: usize, tcol: usize) -> (&'static str, f64, f64) {
+    let mut by_panel: std::collections::BTreeMap<String, Vec<u64>> =
+        std::collections::BTreeMap::new();
+    let mut imin = f64::INFINITY;
+    let mut imax = f64::NEG_INFINITY;
+    for row in &ds.rows {
+        let pkey = match &row[pcol] {
+            Cell::Number(v) if v.is_finite() => {
+                if *v < imin {
+                    imin = *v;
+                }
+                if *v > imax {
+                    imax = *v;
+                }
+                format!("N:{:016x}", if *v == 0.0 { 0u64 } else { v.to_bits() })
+            }
+            Cell::String(s) if !s.is_empty() => format!("S:{s}"),
+            _ => continue,
+        };
+        let Some(tv) = row[tcol].as_number() else {
+            continue;
+        };
+        let tbits = if tv == 0.0 { 0u64 } else { tv.to_bits() };
+        by_panel.entry(pkey).or_default().push(tbits);
+    }
+    if by_panel.is_empty() {
+        return ("unbalanced", imin, imax);
+    }
+    let mut iter = by_panel.values_mut();
+    let first = iter.next().unwrap();
+    first.sort_unstable();
+    let first_len = first.len();
+    let mut same_len = true;
+    let mut same_times = true;
+    for times in iter {
+        times.sort_unstable();
+        if times.len() != first_len {
+            same_len = false;
+            same_times = false;
+            break;
+        }
+        if times.as_slice() != first.as_slice() {
+            same_times = false;
+        }
+    }
+    let bal = if same_times {
+        "strongly balanced"
+    } else if same_len {
+        "weakly balanced"
+    } else {
+        "unbalanced"
+    };
+    (bal, imin, imax)
 }
 
 /// Map a Stata time display format (e.g., `%tm`, `%tq`, `%td`, `%tw`, `%th`, `%ty`)

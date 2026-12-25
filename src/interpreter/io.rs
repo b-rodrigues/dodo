@@ -1350,11 +1350,24 @@ impl Interpreter {
                         }
                     })
                     .collect();
+                let var_label = if firstrow {
+                    let mut l = raw_headers[c].trim().to_string();
+                    if l.len() > 80 {
+                        let mut end = 80;
+                        while end > 0 && !l.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        l.truncate(end);
+                    }
+                    l
+                } else {
+                    String::new()
+                };
                 variables.push(VariableMeta {
                     name: vname.clone(),
                     storage_type: VariableType::Double,
                     format: default_format(VariableType::Double).to_string(),
-                    label: String::new(),
+                    label: var_label,
                     value_label: String::new(),
                 });
                 columns.push(vals);
@@ -1373,11 +1386,24 @@ impl Interpreter {
                 }
                 let width = max_str_len.clamp(1, 2045) as u16;
                 let stype = VariableType::FixedString(width);
+                let var_label = if firstrow {
+                    let mut l = raw_headers[c].trim().to_string();
+                    if l.len() > 80 {
+                        let mut end = 80;
+                        while end > 0 && !l.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        l.truncate(end);
+                    }
+                    l
+                } else {
+                    String::new()
+                };
                 variables.push(VariableMeta {
                     name: vname.clone(),
                     storage_type: stype,
                     format: default_format(stype).to_string(),
-                    label: String::new(),
+                    label: var_label,
                     value_label: String::new(),
                 });
                 columns.push(vals);

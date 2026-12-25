@@ -2561,3 +2561,119 @@ end
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave6_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo-wave6-parity-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::create_dir_all(&dir);
+
+    let mut interp = classroom_interpreter(dir.clone());
+
+    interp
+        .exec_snippet(
+            r#"
+* 1. %0w.df zero-padding, %w.0g scientific/decimal precision, clock(), value-label literals
+assert string(9, "%02.0f") == "09"
+assert string(-5, "%04.0f") == "-005"
+assert string(0.05142755061388016, "%12.0g") == ".0514275506"
+assert string(2.104702389e-6, "%12.0g") == "2.10470e-06"
+assert clock("01:02:03", "hms") == ((1 * 60 + 2) * 60 + 3) * 1000
+assert clock("01jan1960 00:00:05", "DMYhms") == 5000
+
+clear
+set obs 2
+gen int foreign = _n - 1
+label define origin 0 "Domestic" 1 "Foreign"
+label values foreign origin
+count if foreign == "Domestic":origin
+assert r(N) == 1
+count if foreign == "Foreign":origin
+assert r(N) == 1
+assert "`: label origin 0, strict'" == "Domestic"
+assert "`: label origin 99, strict'" == ""
+
+* 2. label variable 80-char truncation, import excel firstrow variable labels
+local longlbl = "a" * 100
+label variable foreign "`longlbl'"
+assert strlen("`: variable label foreign'") == 80
+export excel using "w6_lbl.xlsx", firstrow(variables) replace
+import excel using "w6_lbl.xlsx", firstrow clear
+assert "`: variable label foreign'" == "foreign"
+
+* 3. unab rc 111 on zero matches, tokenize parse(",") whitespace trimming, tostring default %12.0g & empty format()
+capture unab nope : _cx*
+assert _rc == 111
+tokenize "a, b c, d", parse(",")
+assert "`1'" == "a" & "`2'" == "," & "`3'" == "b c" & "`4'" == "," & "`5'" == "d"
+clear
+set obs 1
+gen double z = 0.05142755061388016
+tostring z, replace format()
+assert z[1] == ".0514275506"
+
+* 4. bracketed matrix literals, ereturn scalar name=val without spaces, ereturn matrix without '='
+matrix B = [1, 2 \ 3, 4]
+assert B[1, 1] == 1 & B[2, 2] == 4
+program define _w6_eret, eclass
+    matrix M = [10, 20]
+    ereturn post
+    ereturn scalar N_group= 7
+    ereturn matrix M M
+end
+_w6_eret
+assert e(N_group) == 7
+matrix E = e(M)
+assert E[1, 2] == 20
+
+* 5. xtset r(balanced) & r(imin)/r(imax), ex abbreviation, cls, cscript
+clear
+set obs 4
+gen int id = cond(_n <= 2, 1, 2)
+gen int t = cond(mod(_n, 2) == 1, 2000, 2001)
+xtset id t
+assert "`r(balanced)'" == "strongly balanced" & r(imin) == 1 & r(imax) == 2
+drop in 4
+xtset id t
+assert "`r(balanced)'" == "unbalanced"
+cls
+program define _w6_ex
+    ex 0
+end
+_w6_ex
+
+* 6. Mata: pathisabs, pathisurl, pathsplit, panelstats (1x4), st_data duplicate vars, uninitialized out-params
+clear
+set obs 4
+gen double y = _n
+gen double g = cond(_n <= 2, 1, 2)
+mata:
+    assert(pathisabs("/tmp/a.do") == 1 & pathisabs("rel/a.do") == 0)
+    assert(pathisurl("https://example.com") == 1 & pathisurl("/tmp/x") == 0)
+    pathsplit("/tmp/sub/file.do", d = "", f = "")
+    assert(d == "/tmp/sub" & f == "file.do")
+    D = st_data(., "y g g")
+    assert(cols(D) == 3 & D[1, 2] == D[1, 3])
+    info = panelsetup(D, 2)
+    ps = panelstats(info)
+    assert(rows(ps) == 1 & cols(ps) == 4 & ps[1, 1] == 2 & ps[1, 2] == 4 & ps[1, 3] == 2 & ps[1, 4] == 2)
+    void _w6_out(real scalar a, real scalar b) {
+        b = a * 3
+    }
+    _w6_out(7, out_uninit)
+    assert(out_uninit == 21)
+end
+cscript w6_cert
+"#,
+        )
+        .unwrap();
+    assert!(interp.dataset.is_none());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+

@@ -2272,3 +2272,34 @@ Eight additional open-licensed packages were unlocked and verified end-to-end in
   verified against `pyclsp 5.1.0` reference values to `< 1e-7`. (Note: upstream
   `clspl2.ado:443` writes `if "`x'" == ""` around a macro set to `,"x_upper"` in
   the `general` 1-column branch.)
+
+## Wave 6 unlocked & verified open-licensed corpus packages
+
+Nine additional open-licensed packages were unlocked and verified end-to-end in
+`tests/r/testthat/test-stata-enriched-wave6.R` (paired with unit test
+`wave6_stata_and_mata_parity_features` in `src/interpreter/tests.rs`):
+
+- `ericabooth-applyvarlabels-stata-public` (MIT): full unmodified 14-test
+  upstream `test_applyvarlabels.do` (`ALL TESTS PASSED`).
+- `ericabooth-cxchangelog-stata-public` (MIT): full unmodified upstream
+  `test_cxchangelog.do` (`test_cxchangelog.do: ALL TESTS PASSED`).
+- `stmutate-szabobarnaki` (MIT): full unmodified 6-test upstream
+  `test_mutdemo.do` (0 failed tests).
+- `matthieugomez-tidy` (MIT): full unmodified upstream `test.do` (`gather`,
+  `spread`, `unite` — `All tests passed.`).
+- `vijayshree-jayaraman-naam` (MIT): full unmodified upstream `example_naam.do`
+  (Excel variable/value-label export and reattachment verified with `haven`).
+- `goodfit-jphenson` (GPL-3.0): full unmodified `examples/example1.do` plus
+  exact independent R `glm(..., family = binomial)` oracle for TPR, TNR, PPV,
+  NPV, accuracy, and MCC (`< 1e-6`).
+- `seb-f-johansson-contdid-stata` (MIT): full unmodified
+  `examples/example_contdid.do` (Callaway–Goodman-Bacon–Sant'Anna continuous
+  DiD) with exported dose-response and event-study `.dta` tables verified in R.
+- `reifjulian-regsave` (MIT): 16 upstream `regsave_tests.do` comparisons
+  (`examp1`–`examp7`, `regsave_tbl_autoid`, `asterisk`, `asterisk_decimal`,
+  `ci`, `autoid1`–`autoid4`, `df`) verified bit-for-bit via `cf _all` against
+  real Stata-generated `compare/*.dta` ground-truth files.
+- `daniel-pailanir-sdid` (GPL-3.0): Synthetic Difference-in-Differences
+  (`sdid.ado`) on bundled `quota_example_cluster.dta` covering `method(did)`
+  (matched to exact independent R DiD oracle to `< 1e-6`), `method(sc)`,
+  `method(sdid)` with `vce(jackknife)`, and `covariates(lngdp, projected)`.

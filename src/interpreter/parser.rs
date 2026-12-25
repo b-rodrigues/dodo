@@ -4103,15 +4103,27 @@ pub(super) fn tokenize_with_parse(source: &str, pchars: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut in_quotes = false;
+    let mut had_quotes = false;
+    let flush = |cur: &mut String, had_quotes: &mut bool, out: &mut Vec<String>| {
+        if *had_quotes {
+            out.push(std::mem::take(cur));
+            *had_quotes = false;
+        } else {
+            let trimmed = cur.trim();
+            if !trimmed.is_empty() {
+                out.push(trimmed.to_string());
+            }
+            cur.clear();
+        }
+    };
     for ch in source.chars() {
         if ch == '"' {
             in_quotes = !in_quotes;
+            had_quotes = true;
             continue;
         }
         if !in_quotes && pchars.contains(ch) {
-            if !cur.is_empty() {
-                out.push(std::mem::take(&mut cur));
-            }
+            flush(&mut cur, &mut had_quotes, &mut out);
             if !ch.is_whitespace() {
                 out.push(ch.to_string());
             }
@@ -4119,9 +4131,7 @@ pub(super) fn tokenize_with_parse(source: &str, pchars: &str) -> Vec<String> {
             cur.push(ch);
         }
     }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
+    flush(&mut cur, &mut had_quotes, &mut out);
     out
 }
 

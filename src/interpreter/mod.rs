@@ -1016,6 +1016,31 @@ impl Interpreter {
                 self.dataset = None;
                 Ok(Flow::Normal)
             }
+            "cls" => Ok(Flow::Normal),
+            "cscript" => {
+                // `[P] cscript`: reset Stata state for certification scripts (preserving adopath).
+                self.dataset = None;
+                self.r_results.clear();
+                self.r_matrices.clear();
+                self.e_results.clear();
+                self.e_matrices.clear();
+                self.s_results.clear();
+                self.scalars.clear();
+                self.matrices.clear();
+                self.last_regression = None;
+                self.panel_var = None;
+                self.time_var = None;
+                for name in self.ado_loaded_programs.drain() {
+                    self.programs.remove(&name);
+                    self.mixed_case_programs.remove(&name);
+                }
+                self.ado_subroutines.clear();
+                if !quiet {
+                    let title = rest.trim();
+                    println!("--- BEGIN {title} ---");
+                }
+                Ok(Flow::Normal)
+            }
             "discard" => {
                 // In Stata [P] discard, drop automatically loaded ado programs,
                 // preserving user-defined programs defined in the active do-file.
@@ -2423,7 +2448,7 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "exit" => {
+            "exit" | "exi" | "ex" => {
                 let (main, opts) = split_comma(rest);
                 if opts.split_whitespace().any(|w| w.eq_ignore_ascii_case("clear")) {
                     self.dataset = None;
