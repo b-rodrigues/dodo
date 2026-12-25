@@ -1,8 +1,22 @@
 use std::borrow::Cow;
+use std::cell::Cell as StdCell;
+use std::io::Cursor;
 use std::path::Path;
 
+thread_local! {
+    static VARABBREV_ENABLED: StdCell<bool> = const { StdCell::new(true) };
+}
+
+pub fn set_varabbrev(enabled: bool) {
+    VARABBREV_ENABLED.with(|c| c.set(enabled));
+}
+
+pub fn varabbrev_enabled() -> bool {
+    VARABBREV_ENABLED.with(|c| c.get())
+}
+
 use dta::stata::dta::byte_order::ByteOrder;
-use dta::stata::dta::characteristic::Characteristic;
+use dta::stata::dta::characteristic::{Characteristic, CharacteristicTarget};
 use dta::stata::dta::dta_reader::DtaReader;
 use dta::stata::dta::dta_writer::DtaWriter;
 use dta::stata::dta::header::Header;
@@ -269,11 +283,21 @@ impl Dataset {
         self.variables
             .iter()
             .position(|variable| variable.name == name)
-            .or_else(|| {
-                self.variables
-                    .iter()
-                    .position(|variable| variable.name.eq_ignore_ascii_case(name))
-            })
+    }
+
+    pub fn set_characteristic(
+        &mut self,
+        target: CharacteristicTarget,
+        name: &str,
+        value: &str,
+    ) -> Result<(), String> {
+        self.characteristics
+            .retain(|c| !(c.target() == &target && c.name() == name));
+        if !value.is_empty() {
+            let ch = make_characteristic(target, name, value)?;
+            self.characteristics.push(ch);
+        }
+        Ok(())
     }
 
     pub fn column_index(&self, name: &str) -> Result<usize, String> {
@@ -282,13 +306,15 @@ impl Dataset {
         }
         // Stata variable abbreviations (`set varabbrev on`, the default): a name that is
         // a unique prefix of exactly one variable refers to that variable.
-        let lower = name.to_ascii_lowercase();
-        if !lower.is_empty() && lower.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        if varabbrev_enabled()
+            && !name.is_empty()
+            && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+        {
             let hits: Vec<usize> = self
                 .variables
                 .iter()
                 .enumerate()
-                .filter(|(_, v)| v.name.to_ascii_lowercase().starts_with(&lower))
+                .filter(|(_, v)| v.name.starts_with(name))
                 .map(|(i, _)| i)
                 .collect();
             match hits.len() {
@@ -356,8 +382,7 @@ impl Dataset {
             if !valid_variable_name(name) {
                 return Err(format!("invalid variable name '{name}'"));
             }
-            let lower = name.to_ascii_lowercase();
-            if !seen.insert(lower) {
+            if !seen.insert(name.clone()) {
                 return Err(format!("variable name '{name}' already defined"));
             }
         }
@@ -579,6 +604,71 @@ fn valid_variable_name(name: &str) -> bool {
         return false;
     }
     chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+/// Constructs a `dta::Characteristic` via an in-memory Stata V118 round-trip
+/// (since `dta 0.6.0` keeps `Characteristic::new` crate-private).
+pub fn make_characteristic(
+    target: CharacteristicTarget,
+    name: &str,
+    value: &str,
+) -> Result<Characteristic, String> {
+    let header = Header::builder(Release::V118, ByteOrder::LittleEndian).build();
+    let schema = Schema::builder().build().map_err(|e| e.to_string())?;
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let cw = DtaWriter::new()
+            .from_writer(&mut cursor)
+            .write_header(header)
+            .map_err(|e| e.to_string())?
+            .write_schema(schema)
+            .map_err(|e| e.to_string())?;
+        let rw = cw.into_record_writer().map_err(|e| e.to_string())?;
+        let vlw = rw
+            .into_long_string_writer()
+            .map_err(|e| e.to_string())?
+            .into_value_label_writer()
+            .map_err(|e| e.to_string())?;
+        vlw.finish().map_err(|e| e.to_string())?;
+    }
+    let mut bytes = cursor.into_inner();
+    let close_tag = b"</characteristics>";
+    let pos = bytes
+        .windows(close_tag.len())
+        .position(|w| w == close_tag)
+        .ok_or_else(|| "internal error: missing characteristics tag".to_string())?;
+    let var_name_len = 129usize; // Stata V118 fixed string length for var/char names
+    let mut var_buf = vec![0u8; var_name_len];
+    let target_bytes = target.as_variable_name().as_bytes();
+    let copy_t = target_bytes.len().min(var_name_len - 1);
+    var_buf[..copy_t].copy_from_slice(&target_bytes[..copy_t]);
+
+    let mut name_buf = vec![0u8; var_name_len];
+    let name_bytes = name.as_bytes();
+    let copy_n = name_bytes.len().min(var_name_len - 1);
+    name_buf[..copy_n].copy_from_slice(&name_bytes[..copy_n]);
+
+    let val_bytes = value.as_bytes();
+    let payload_len = (var_name_len + var_name_len + val_bytes.len() + 1) as u32;
+    let mut entry = Vec::with_capacity(4 + 4 + payload_len as usize + 5);
+    entry.extend_from_slice(b"<ch>");
+    entry.extend_from_slice(&payload_len.to_le_bytes());
+    entry.extend_from_slice(&var_buf);
+    entry.extend_from_slice(&name_buf);
+    entry.extend_from_slice(val_bytes);
+    entry.push(0);
+    entry.extend_from_slice(b"</ch>");
+
+    bytes.splice(pos..pos, entry);
+    let mut cr = DtaReader::new()
+        .from_reader(Cursor::new(bytes))
+        .read_header()
+        .map_err(|e| e.to_string())?
+        .read_schema()
+        .map_err(|e| e.to_string())?;
+    cr.read_characteristic()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "internal error: failed to decode characteristic".to_string())
 }
 
 pub fn default_format(storage_type: VariableType) -> &'static str {

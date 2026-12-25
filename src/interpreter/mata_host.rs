@@ -155,6 +155,18 @@ impl<'a> crate::mata::Host for MataHost<'a> {
     fn frame_exists(&self, name: &str) -> bool {
         name == self.interp.current_frame || self.interp.frames.contains_key(name)
     }
+    fn value_label_entries(&self, name: &str) -> Vec<(f64, String)> {
+        let Some(ds) = self.interp.dataset.as_ref() else {
+            return Vec::new();
+        };
+        let Some(set) = ds.value_labels.iter().find(|s| s.name() == name) else {
+            return Vec::new();
+        };
+        set.entries()
+            .iter()
+            .map(|e| (e.value() as f64, e.label().to_string()))
+            .collect()
+    }
     fn scalar(&self, name: &str) -> Option<f64> {
         if let Some(inner) = name.strip_prefix("r(").and_then(|s| s.strip_suffix(')')) {
             return self.interp.r_results.get(inner).and_then(Cell::as_number);
@@ -194,6 +206,69 @@ impl<'a> crate::mata::Host for MataHost<'a> {
         if let Some(inner) = name.strip_prefix("s(").and_then(|s| s.strip_suffix(')')) {
             return self.interp.s_results.get(inner).map(cell_str);
         }
+        // Stata [M-5] st_global(): `target[cname]` accesses dataset/variable characteristics.
+        if let (Some(lb), Some(rb)) = (name.find('['), name.rfind(']')) {
+            if rb > lb && rb + 1 == name.len() {
+                let target_raw = name[..lb].trim();
+                let cname = name[lb + 1..rb].trim();
+                if let Some(ds) = &self.interp.dataset {
+                    let is_dta = target_raw.eq_ignore_ascii_case("_dta");
+                    let resolved_var = if is_dta {
+                        None
+                    } else {
+                        Some(
+                            ds.column_index(target_raw)
+                                .map(|i| ds.variables[i].name.clone())
+                                .unwrap_or_else(|_| target_raw.to_string()),
+                        )
+                    };
+                    if cname.is_empty() {
+                        let names: Vec<&str> = ds
+                            .characteristics
+                            .iter()
+                            .filter(|c| match (is_dta, c.target()) {
+                                (
+                                    true,
+                                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
+                                ) => true,
+                                (
+                                    false,
+                                    dta::stata::dta::characteristic::CharacteristicTarget::Variable(
+                                        v,
+                                    ),
+                                ) => resolved_var.as_deref() == Some(v.as_str()),
+                                _ => false,
+                            })
+                            .map(|c| c.name())
+                            .collect();
+                        return Some(names.join(" "));
+                    }
+                    let val = ds
+                        .characteristics
+                        .iter()
+                        .find(|c| {
+                            c.name() == cname
+                                && match (is_dta, c.target()) {
+                                    (
+                                        true,
+                                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
+                                    ) => true,
+                                    (
+                                        false,
+                                        dta::stata::dta::characteristic::CharacteristicTarget::Variable(
+                                            v,
+                                        ),
+                                    ) => resolved_var.as_deref() == Some(v.as_str()),
+                                    _ => false,
+                                }
+                        })
+                        .map(|c| c.value().to_string())
+                        .unwrap_or_default();
+                    return Some(val);
+                }
+                return Some(String::new());
+            }
+        }
         self.interp.globals.get(name).cloned()
     }
     fn set_global_macro(&mut self, name: &str, v: &str) {
@@ -203,6 +278,23 @@ impl<'a> crate::mata::Host for MataHost<'a> {
             self.interp.e_results.insert(inner.to_string(), Cell::String(v.to_string()));
         } else if let Some(inner) = name.strip_prefix("s(").and_then(|s| s.strip_suffix(')')) {
             self.interp.s_results.insert(inner.to_string(), Cell::String(v.to_string()));
+        } else if let (Some(lb), Some(rb)) = (name.find('['), name.rfind(']')) {
+            if rb > lb && rb + 1 == name.len() {
+                let target_raw = name[..lb].trim();
+                let cname = name[lb + 1..rb].trim();
+                if let Some(ds) = self.interp.dataset.as_mut() {
+                    let target = if target_raw.eq_ignore_ascii_case("_dta") {
+                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                    } else {
+                        let resolved = ds
+                            .column_index(target_raw)
+                            .map(|i| ds.variables[i].name.clone())
+                            .unwrap_or_else(|_| target_raw.to_string());
+                        dta::stata::dta::characteristic::CharacteristicTarget::Variable(resolved)
+                    };
+                    let _ = ds.set_characteristic(target, cname, v);
+                }
+            }
         } else {
             self.interp.globals.insert(name.to_string(), v.to_string());
         }
@@ -229,6 +321,15 @@ impl<'a> crate::mata::Host for MataHost<'a> {
     }
     fn resolve_path(&self, raw: &str) -> Result<std::path::PathBuf, String> {
         self.interp.resolve_path(raw)
+    }
+    fn chdir(&mut self, raw: &str) -> Result<(), String> {
+        let p = self.interp.resolve_path(raw)?;
+        if p.is_dir() {
+            self.interp.cwd = fs::canonicalize(&p).unwrap_or(p);
+            Ok(())
+        } else {
+            Err(crate::errors::rc_err(170, format!("unable to chdir to {}", p.display())))
+        }
     }
     fn find_file(&self, name: &str) -> Option<String> {
         if let Ok(p) = self.interp.resolve_path(name) {

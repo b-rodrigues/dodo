@@ -28,6 +28,9 @@ pub trait Host {
     fn frame_exists(&self, name: &str) -> bool {
         name == "default"
     }
+    fn value_label_entries(&self, _name: &str) -> Vec<(f64, String)> {
+        Vec::new()
+    }
     fn scalar(&self, name: &str) -> Option<f64>;
     fn set_scalar(&mut self, name: &str, v: f64);
     fn local(&self, name: &str) -> Option<String>;
@@ -45,6 +48,9 @@ pub trait Host {
     }
     fn resolve_path(&self, raw: &str) -> Result<std::path::PathBuf, String> {
         Ok(std::path::PathBuf::from(raw))
+    }
+    fn chdir(&mut self, _raw: &str) -> Result<(), String> {
+        Err(rc_err(601, "chdir not supported"))
     }
     fn find_file(&self, name: &str) -> Option<String> {
         let p = std::path::Path::new(name);
@@ -1104,6 +1110,50 @@ impl Mata {
         match name {
             "st_view" => return self.st_view_call(args, f, h, false),
             "st_sview" => return self.st_view_call(args, f, h, true),
+            "st_select" => {
+                if args.len() != 3 {
+                    return Err(rc_err(3001, "st_select(): 3 arguments expected"));
+                }
+                let Some(Sub::E(target)) = args.first() else {
+                    return Err(rc_err(3001, "st_select(): invalid target"));
+                };
+                let target = Self::lvalue_of(target).unwrap_or(target).clone();
+                let rest = self.eval_args(&args[1..], f, h)?;
+                let val = self.call_builtin("select", rest, h)?;
+                self.assign_to(&target, val, f, h)?;
+                return Ok(Value::Void);
+            }
+            "st_vlload" => {
+                if args.len() != 3 {
+                    return Err(rc_err(3001, "st_vlload(): 3 arguments expected"));
+                }
+                let lname = match &args[0] {
+                    Sub::E(e) => self.eval(e, f, h)?.text()?,
+                    _ => return Err(rc_err(3001, "st_vlload(): missing label name")),
+                };
+                let entries = h.value_label_entries(lname.trim());
+                let vals: Vec<f64> = entries.iter().map(|(v, _)| *v).collect();
+                let texts: Vec<String> = entries.into_iter().map(|(_, t)| t).collect();
+                let vmat = if vals.is_empty() {
+                    Mat { r: 0, c: 1, d: Vec::new() }
+                } else {
+                    Mat::col(vals)
+                };
+                let smat = if texts.is_empty() {
+                    SMat { r: 0, c: 1, d: Vec::new() }
+                } else {
+                    SMat { r: texts.len(), c: 1, d: texts }
+                };
+                if let Sub::E(t1) = &args[1] {
+                    let t1 = Self::lvalue_of(t1).unwrap_or(t1).clone();
+                    self.assign_to(&t1, Value::Real(vmat), f, h)?;
+                }
+                if let Sub::E(t2) = &args[2] {
+                    let t2 = Self::lvalue_of(t2).unwrap_or(t2).clone();
+                    self.assign_to(&t2, Value::Str(smat), f, h)?;
+                }
+                return Ok(Value::Void);
+            }
             "_editmissing" => {
                 let Some(Sub::E(t)) = args.first() else {
                     return Err(rc_err(3001, "_editmissing(): invalid arguments"));
@@ -1254,7 +1304,7 @@ impl Mata {
                 }
                 return Ok(Value::Void);
             }
-            "fopen" | "_fopen" | "fclose" | "_fclose" | "fget" | "fput" | "_fput" | "fseek"
+            "fopen" | "_fopen" | "fclose" | "_fclose" | "fget" | "fread" | "fput" | "_fput" | "fseek"
             | "regexm" | "regexs" | "regexr"
             | "ustrregexm" | "ustrregexs" | "ustrregexrf" | "ustrregexra"
             | "tokeninit" | "tokenset" | "tokenget" | "tokenrest" | "tokengetall" | "tokenpchars" | "tokenwchars"
@@ -1499,6 +1549,22 @@ impl Mata {
                 }
                 Ok(Value::string(line))
             }
+            "fread" => {
+                use std::io::Read;
+                let fh = v.first().ok_or_else(|| rc_err(3001, "fread(): missing handle"))?.num()? as i64;
+                let len = v.get(1).ok_or_else(|| rc_err(3001, "fread(): missing length"))?.num()?.max(0.0) as usize;
+                let file = self
+                    .open_files
+                    .get_mut(&fh)
+                    .ok_or_else(|| rc_err(601, "fread(): file handle not open"))?;
+                let mut buf = vec![0u8; len];
+                let n = file.read(&mut buf).map_err(|e| rc_err(692, format!("fread(): {e}")))?;
+                if n == 0 {
+                    return Ok(Value::Str(SMat::empty()));
+                }
+                buf.truncate(n);
+                Ok(Value::string(super::builtins::mata_bytes_to_str(&buf)))
+            }
             "fput" | "_fput" => {
                 let fh = v.first().ok_or_else(|| rc_err(3001, format!("{name}(): missing handle")))?.num()? as i64;
                 let s = v.get(1).ok_or_else(|| rc_err(3001, format!("{name}(): missing text")))?.text()?;
@@ -1543,29 +1609,33 @@ impl Mata {
                 Ok(Value::Void)
             }
             "regexm" | "ustrregexm" => {
-                let s = v.first().ok_or_else(|| rc_err(3001, format!("{name}(): missing string")))?.text()?;
+                let sm = v.first().ok_or_else(|| rc_err(3001, format!("{name}(): missing string")))?.smat()?;
                 let pat = v.get(1).ok_or_else(|| rc_err(3001, format!("{name}(): missing pattern")))?.text()?;
                 let noc = v.get(2).and_then(|x| x.num().ok()).is_some_and(|n| n != 0.0);
                 let re = regex::RegexBuilder::new(&pat)
                     .case_insensitive(noc)
                     .build()
                     .map_err(|e| rc_err(198, format!("{name}(): {e}")))?;
-                if let Some(caps) = re.captures(&s) {
-                    self.regex_caps = (0..caps.len())
-                        .map(|i| caps.get(i).map(|m| m.as_str().to_string()).unwrap_or_default())
-                        .collect();
-                    Ok(Value::scalar(1.0))
-                } else {
-                    self.regex_caps.clear();
-                    Ok(Value::scalar(0.0))
+                let mut d = Vec::with_capacity(sm.d.len());
+                self.regex_caps.clear();
+                for s in &sm.d {
+                    if let Some(caps) = re.captures(s) {
+                        self.regex_caps = (0..caps.len())
+                            .map(|i| caps.get(i).map(|m| m.as_str().to_string()).unwrap_or_default())
+                            .collect();
+                        d.push(1.0);
+                    } else {
+                        d.push(0.0);
+                    }
                 }
+                Ok(Value::Real(Mat { r: sm.r, c: sm.c, d }))
             }
             "regexs" | "ustrregexs" => {
                 let i = v.first().ok_or_else(|| rc_err(3001, format!("{name}(): missing index")))?.num()? as usize;
                 Ok(Value::string(self.regex_caps.get(i).cloned().unwrap_or_default()))
             }
             "regexr" | "ustrregexrf" | "ustrregexra" => {
-                let s = v.first().ok_or_else(|| rc_err(3001, format!("{name}(): missing string")))?.text()?;
+                let sm = v.first().ok_or_else(|| rc_err(3001, format!("{name}(): missing string")))?.smat()?;
                 let pat = v.get(1).ok_or_else(|| rc_err(3001, format!("{name}(): missing pattern")))?.text()?;
                 let rep = v.get(2).ok_or_else(|| rc_err(3001, format!("{name}(): missing replacement")))?.text()?;
                 let noc = v.get(3).and_then(|x| x.num().ok()).is_some_and(|n| n != 0.0);
@@ -1573,12 +1643,18 @@ impl Mata {
                     .case_insensitive(noc)
                     .build()
                     .map_err(|e| rc_err(198, format!("{name}(): {e}")))?;
-                let out = if name == "ustrregexra" {
-                    re.replace_all(&s, rep.as_str()).into_owned()
-                } else {
-                    re.replace(&s, rep.as_str()).into_owned()
-                };
-                Ok(Value::string(out))
+                let d: Vec<String> = sm
+                    .d
+                    .iter()
+                    .map(|s| {
+                        if name == "ustrregexra" {
+                            re.replace_all(s, rep.as_str()).into_owned()
+                        } else {
+                            re.replace(s, rep.as_str()).into_owned()
+                        }
+                    })
+                    .collect();
+                Ok(Value::Str(SMat { r: sm.r, c: sm.c, d }))
             }
             "tokeninit" => {
                 let mut st = TokenState::new();

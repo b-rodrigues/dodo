@@ -138,7 +138,13 @@ impl Interpreter {
             .ok_or_else(|| "outsheet requires `using filename`".to_string())?;
         // Split filename from any trailing if/in after `using`
         let after_trim = after_using.trim();
-        let (raw_fname, trailing_qual) = if let Some(rest_q) = after_trim.strip_prefix('"') {
+        let (raw_fname, trailing_qual) = if let Some(rest_cq) = after_trim.strip_prefix("`\"") {
+            if let Some(end_cq) = rest_cq.find("\"'") {
+                (&rest_cq[..end_cq], rest_cq[end_cq + 2..].trim())
+            } else {
+                (strip_quotes(after_trim), "")
+            }
+        } else if let Some(rest_q) = after_trim.strip_prefix('"') {
             if let Some(end_q) = rest_q.find('"') {
                 (&rest_q[..end_q], rest_q[end_q + 1..].trim())
             } else {
@@ -146,7 +152,7 @@ impl Interpreter {
             }
         } else {
             let (f, r) = split_word(after_trim);
-            (f, r.trim())
+            (strip_quotes(f), r.trim())
         };
         let combined_main = if trailing_qual.is_empty() {
             before_using.trim().to_string()
@@ -397,13 +403,16 @@ impl Interpreter {
         let (main, options) = split_comma(after_sub.trim());
         let mut clear = false;
         let mut delim: Option<char> = None;
-        let mut varnames_first_row = true;
+        let mut varnames_opt: Option<bool> = None;
         let mut stringcols_all = false;
         let mut stringcols: std::collections::HashSet<usize> = std::collections::HashSet::new();
         let mut numericcols_all = false;
         let mut numericcols: std::collections::HashSet<usize> = std::collections::HashSet::new();
         let mut rowrange: Option<(usize, Option<usize>)> = None;
         let mut colrange: Option<(usize, Option<usize>)> = None;
+        let mut bindquote_strict = false;
+        let mut case_preserve = false;
+        let mut encoding_opt: Option<String> = None;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("clear") {
                 clear = true;
@@ -416,9 +425,9 @@ impl Interpreter {
                 };
             } else if let Some(inner) = parse_paren_option(&opt, &["varnames"]) {
                 if inner.eq_ignore_ascii_case("nonames") {
-                    varnames_first_row = false;
+                    varnames_opt = Some(false);
                 } else if inner.trim() == "1" {
-                    varnames_first_row = true;
+                    varnames_opt = Some(true);
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["rowrange", "rowr"]) {
                 let s = inner.trim();
@@ -500,7 +509,22 @@ impl Interpreter {
                         }
                     }
                 }
-            } else if parse_paren_option(&opt, &["encoding", "case"]).is_some()
+            } else if let Some(inner) =
+                parse_paren_option(&opt, &["bindquote", "bindquotes", "bindq"])
+            {
+                let v = inner.trim().to_ascii_lowercase();
+                bindquote_strict = v.starts_with("strict") || v == "s";
+            } else if let Some(inner) = parse_paren_option(&opt, &["case"]) {
+                if inner.trim().to_ascii_lowercase().starts_with("pres") {
+                    case_preserve = true;
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["encoding", "enc"]) {
+                encoding_opt = Some(strip_quotes(inner.trim()).to_ascii_lowercase());
+            } else if parse_paren_option(
+                &opt,
+                &["stripquote", "stripquotes", "maxquotedrows", "maxq"],
+            )
+            .is_some()
                 || opt.eq_ignore_ascii_case("asdouble")
                 || opt.eq_ignore_ascii_case("asfloat")
             {
@@ -509,7 +533,7 @@ impl Interpreter {
                 return Err(format!("import delimited option is not implemented: {opt}"));
             }
         }
-        if self.dataset.is_some() && !clear {
+        if self.dataset.is_some() && self.data_changed && !clear {
             return Err("data already in memory; specify , clear".to_string());
         }
 
@@ -523,17 +547,38 @@ impl Interpreter {
             return Err("import delimited requires a filename".to_string());
         }
         let path = self.resolve_path(raw_file)?;
-        let content = fs::read_to_string(&path)
+        let raw_bytes = fs::read(&path)
             .map_err(|err| format!("file not found: {}: {err}", path.display()))?;
+        let content = decode_delimited_bytes(&raw_bytes, encoding_opt.as_deref());
         let sep = delim.unwrap_or_else(|| {
-            if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("tsv")) {
+            let ext_is_tab = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("tsv") || e.eq_ignore_ascii_case("tab"));
+            if ext_is_tab {
                 '\t'
             } else {
-                ','
+                let first_line = content.lines().next().unwrap_or("");
+                if first_line.contains('\t') && !first_line.contains(',') {
+                    '\t'
+                } else {
+                    ','
+                }
             }
         });
 
-        let mut parsed_rows = parse_delimited_records(&content, sep);
+        let mut parsed_rows = if bindquote_strict {
+            parse_delimited_records(&content, sep)
+        } else {
+            let mut rows_loose = Vec::new();
+            for line in content.lines() {
+                if line.is_empty() {
+                    continue;
+                }
+                rows_loose.extend(parse_delimited_records(line, sep));
+            }
+            rows_loose
+        };
         if let Some((r_start, r_end)) = rowrange {
             let start_idx = r_start.saturating_sub(1);
             let end_idx = r_end.unwrap_or(parsed_rows.len()).min(parsed_rows.len());
@@ -558,6 +603,20 @@ impl Interpreter {
             return Err(format!("{}: empty delimited file", path.display()));
         }
 
+        let varnames_first_row = match varnames_opt {
+            Some(explicit) => explicit,
+            None => {
+                // Stata [D] import delimited auto-detection: an all-numeric first row is data.
+                let first = &parsed_rows[0];
+                let has_nonempty = first.iter().any(|s| !s.trim().is_empty());
+                let all_numeric = has_nonempty
+                    && first.iter().all(|s| {
+                        let t = s.trim();
+                        t.is_empty() || t == "." || t.parse::<f64>().is_ok_and(f64::is_finite)
+                    });
+                !all_numeric
+            }
+        };
         let (raw_headers, data_rows): (Vec<String>, &[Vec<String>]) = if varnames_first_row {
             (parsed_rows[0].clone(), &parsed_rows[1..])
         } else {
@@ -565,8 +624,35 @@ impl Interpreter {
             ((1..=ncols).map(|i| format!("v{i}")).collect(), &parsed_rows[..])
         };
         let ncols = raw_headers.len();
-        let var_names = sanitize_var_names(&raw_headers);
-
+        let var_names = if case_preserve {
+            let mut used = std::collections::HashSet::new();
+            raw_headers
+                .iter()
+                .enumerate()
+                .map(|(idx, raw)| {
+                    let mut clean: String = raw
+                        .trim()
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                        .collect();
+                    if clean.is_empty() || clean.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                        clean = format!("v{}", idx + 1);
+                    }
+                    if clean.len() > 32 {
+                        clean.truncate(32);
+                    }
+                    let mut candidate = clean.clone();
+                    let mut suffix = 1usize;
+                    while !used.insert(candidate.clone()) {
+                        suffix += 1;
+                        candidate = format!("{clean}_{suffix}");
+                    }
+                    candidate
+                })
+                .collect()
+        } else {
+            sanitize_var_names(&raw_headers)
+        };
         let mut variables: Vec<VariableMeta> = Vec::with_capacity(ncols);
         let mut columns: Vec<Vec<Cell>> = Vec::with_capacity(ncols);
         for (c, vname) in var_names.iter().enumerate() {
@@ -586,6 +672,16 @@ impl Interpreter {
                     all_numeric = false;
                 }
             }
+            let col_label = if varnames_first_row {
+                let raw_h = raw_headers.get(c).map(|s| s.trim()).unwrap_or("");
+                if !raw_h.is_empty() && raw_h != vname.as_str() {
+                    raw_h.to_string()
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            };
             if all_numeric || force_numeric {
                 let vals: Vec<Cell> = data_rows
                     .iter()
@@ -608,7 +704,7 @@ impl Interpreter {
                     name: vname.clone(),
                     storage_type: VariableType::Double,
                     format: default_format(VariableType::Double).to_string(),
-                    label: String::new(),
+                    label: col_label,
                     value_label: String::new(),
                 });
                 columns.push(vals);
@@ -623,7 +719,7 @@ impl Interpreter {
                     name: vname.clone(),
                     storage_type: stype,
                     format: default_format(stype).to_string(),
-                    label: String::new(),
+                    label: col_label,
                     value_label: String::new(),
                 });
                 columns.push(vals);
@@ -657,6 +753,308 @@ impl Interpreter {
         Ok(())
     }
 
+    /// `[D] infile`: read free-format ASCII/tab-delimited data either via a `.dct`
+    /// dictionary (`infile using dictfile [, using(datafile) clear]`) or directly
+    /// (`infile [type] varname ... using datafile [, clear]`).
+    pub(super) fn exec_infile(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut clear = false;
+        let mut override_data_file: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("clear") {
+                clear = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["using"]) {
+                override_data_file = Some(strip_quotes(inner.trim()).to_string());
+            } else if opt.eq_ignore_ascii_case("automatic") {
+                // accepted
+            } else {
+                return Err(rc_err(
+                    198,
+                    format!("infile option is not implemented: {opt}"),
+                ));
+            }
+        }
+        if self.dataset.is_some() && self.data_changed && !clear {
+            return Err("data already in memory; specify , clear".to_string());
+        }
+        let parse_type = |tok: &str| -> Option<VariableType> {
+            match tok.to_ascii_lowercase().as_str() {
+                "byte" => Some(VariableType::Byte),
+                "int" => Some(VariableType::Int),
+                "long" => Some(VariableType::Long),
+                "float" => Some(VariableType::Float),
+                "double" => Some(VariableType::Double),
+                "strl" => Some(VariableType::LongString),
+                "str" => Some(VariableType::FixedString(1)),
+                s if s.starts_with("str") => s[3..]
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|&n| n >= 1)
+                    .map(VariableType::FixedString),
+                _ => None,
+            }
+        };
+
+        let main_trimmed = main.trim();
+        let (variables, data_text, first_line) = if let Some(after_using) =
+            strip_prefix_word(main_trimmed, "using")
+        {
+            let raw_dct = strip_quotes(after_using.trim());
+            let mut dct_path = self.resolve_path(raw_dct)?;
+            if !dct_path.exists() && dct_path.extension().is_none() {
+                dct_path.set_extension("dct");
+            }
+            let dct_text = fs::read_to_string(&dct_path)
+                .map_err(|e| rc_err(601, format!("file {} not found: {e}", dct_path.display())))?;
+            let brace_open = dct_text
+                .find('{')
+                .ok_or_else(|| rc_err(613, "invalid infile dictionary: missing '{'"))?;
+            let brace_close = dct_text
+                .rfind('}')
+                .ok_or_else(|| rc_err(613, "invalid infile dictionary: missing '}'"))?;
+            let header = &dct_text[..brace_open];
+            let body = &dct_text[brace_open + 1..brace_close];
+            let trailing_data = &dct_text[brace_close + 1..];
+
+            let mut data_file_from_dct: Option<String> = None;
+            if let Some(idx) = header.to_ascii_lowercase().find("using") {
+                let after_u = header[idx + 5..].trim();
+                if !after_u.is_empty() {
+                    data_file_from_dct = Some(strip_quotes(after_u).to_string());
+                }
+            }
+
+            let mut first_line: usize = 1;
+            let mut variables: Vec<VariableMeta> = Vec::new();
+            for raw_line in body.lines() {
+                let line = raw_line.trim();
+                if line.is_empty() || line.starts_with('*') || line.starts_with("//") {
+                    continue;
+                }
+                let low = line.to_ascii_lowercase();
+                if let Some(arg) = low
+                    .strip_prefix("_first(")
+                    .and_then(|s| s.strip_suffix(')'))
+                {
+                    if let Ok(n) = arg.trim().parse::<usize>() {
+                        first_line = n.max(1);
+                    }
+                    continue;
+                }
+                let (first_tok, rest1) = split_word(line);
+                let (stype, rest_after_type) = if let Some(vt) = parse_type(first_tok) {
+                    (vt, rest1.trim())
+                } else {
+                    (VariableType::Float, line)
+                };
+                let (vname, rest_after_var) = split_word(rest_after_type);
+                if vname.is_empty() {
+                    continue;
+                }
+                let vlabel = if rest_after_var.trim().is_empty() {
+                    String::new()
+                } else {
+                    strip_quotes(rest_after_var.trim()).to_string()
+                };
+                variables.push(VariableMeta {
+                    name: vname.to_string(),
+                    storage_type: stype,
+                    format: default_format(stype).to_string(),
+                    label: vlabel,
+                    value_label: String::new(),
+                });
+            }
+            if variables.is_empty() {
+                return Err(rc_err(613, "infile dictionary defines no variables"));
+            }
+
+            let data_text = if let Some(data_file_raw) = override_data_file.or(data_file_from_dct) {
+                let data_path = {
+                    let p = Path::new(&data_file_raw);
+                    if p.is_absolute() {
+                        p.to_path_buf()
+                    } else if let Some(parent) = dct_path.parent() {
+                        let rel = parent.join(p);
+                        if rel.exists() {
+                            rel
+                        } else {
+                            self.resolve_path(&data_file_raw)?
+                        }
+                    } else {
+                        self.resolve_path(&data_file_raw)?
+                    }
+                };
+                fs::read_to_string(&data_path).map_err(|e| {
+                    rc_err(601, format!("file {} not found: {e}", data_path.display()))
+                })?
+            } else {
+                trailing_data.to_string()
+            };
+            (variables, data_text, first_line)
+        } else {
+            let (before_using, after_using) = split_using_clause(main_trimmed)
+                .map_err(|_| rc_err(198, "infile requires 'using <filename>'"))?;
+            let raw_file = strip_quotes(after_using.trim());
+            let mut data_path = self.resolve_path(raw_file)?;
+            if !data_path.exists() && data_path.extension().is_none() {
+                data_path.set_extension("raw");
+            }
+            let toks = split_names(before_using.trim());
+            let mut variables: Vec<VariableMeta> = Vec::new();
+            let mut cur_type = VariableType::Float;
+            for tok in toks {
+                if let Some(vt) = parse_type(&tok) {
+                    cur_type = vt;
+                } else {
+                    variables.push(VariableMeta {
+                        name: tok,
+                        storage_type: cur_type,
+                        format: default_format(cur_type).to_string(),
+                        label: String::new(),
+                        value_label: String::new(),
+                    });
+                }
+            }
+            if variables.is_empty() {
+                return Err(rc_err(198, "infile requires a varlist"));
+            }
+            let data_text = fs::read_to_string(&data_path).map_err(|e| {
+                rc_err(601, format!("file {} not found: {e}", data_path.display()))
+            })?;
+            (variables, data_text, 1usize)
+        };
+
+        let nvars = variables.len();
+        let mut rows: Vec<Vec<Cell>> = Vec::new();
+        for raw_line in data_text.lines().skip(first_line.saturating_sub(1)) {
+            if raw_line.trim().is_empty() {
+                continue;
+            }
+            let fields: Vec<String> = if raw_line.contains('\t') {
+                parse_delimited_records(raw_line, '\t')
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default()
+            } else {
+                split_quoted_tokens(raw_line)
+            };
+            let mut row = Vec::with_capacity(nvars);
+            for (c, vmeta) in variables.iter().enumerate() {
+                let raw = fields.get(c).map(String::as_str).unwrap_or("");
+                let cell = match vmeta.storage_type {
+                    VariableType::FixedString(_) | VariableType::LongString => {
+                        Cell::String(raw.to_string())
+                    }
+                    _ => {
+                        let t = raw.trim();
+                        if t.is_empty() || t == "." {
+                            Cell::Missing
+                        } else if let Ok(v) = t.parse::<f64>() {
+                            if v.is_finite() {
+                                Cell::Number(v)
+                            } else {
+                                Cell::Missing
+                            }
+                        } else {
+                            Cell::Missing
+                        }
+                    }
+                };
+                row.push(cell);
+            }
+            rows.push(row);
+        }
+
+        if !quiet {
+            println!("({} observations read)", rows.len());
+        }
+        self.dataset = Some(Dataset {
+            release: Release::V118,
+            byte_order: ByteOrder::LittleEndian,
+            dataset_label: String::new(),
+            timestamp: None,
+            variables,
+            rows,
+            value_labels: Vec::new(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// `[D] outfile`: write dataset to a free-format whitespace-delimited `.raw` file.
+    pub(super) fn exec_outfile(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut replace = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("replace") {
+                replace = true;
+            } else if opt.eq_ignore_ascii_case("nolabel")
+                || opt.eq_ignore_ascii_case("wide")
+                || opt.eq_ignore_ascii_case("noquote")
+                || opt.eq_ignore_ascii_case("comma")
+                || opt.eq_ignore_ascii_case("runtogether")
+            {
+                // accepted
+            } else {
+                return Err(rc_err(198, format!("outfile option is not implemented: {opt}")));
+            }
+        }
+        let (before_using, after_using) = split_using_clause(main.trim())
+            .map_err(|_| rc_err(198, "outfile requires 'using <filename>'"))?;
+        let (varlist_str, qualifiers) = split_qualifiers(&before_using)?;
+        let raw_file = strip_quotes(after_using.trim());
+        let mut path = self.resolve_path(raw_file)?;
+        if path.extension().is_none() {
+            path.set_extension("raw");
+        }
+        if path.exists() && !replace {
+            return Err(rc_err(602, format!("file {} already exists", path.display())));
+        }
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let cols = if varlist_str.trim().is_empty() {
+            (0..ds.variables.len()).collect::<Vec<_>>()
+        } else {
+            expand_varlist_columns(ds, &varlist_str)?
+        };
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let mut out = String::new();
+        for (r, &sel) in mask.iter().enumerate() {
+            if !sel {
+                continue;
+            }
+            for (pos, &c) in cols.iter().enumerate() {
+                if pos > 0 {
+                    out.push(' ');
+                }
+                match &ds.rows[r][c] {
+                    Cell::Number(v) => out.push_str(&format_stata_number(*v)),
+                    Cell::Missing => out.push('.'),
+                    Cell::ExtendedMissing(m) => out.push_str(&m.to_string()),
+                    Cell::String(s) => {
+                        out.push('"');
+                        out.push_str(s);
+                        out.push('"');
+                    }
+                }
+            }
+            out.push('\n');
+        }
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = fs::create_dir_all(parent);
+            }
+        }
+        fs::write(&path, out).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !quiet {
+            println!("file {} saved", path.display());
+        }
+        Ok(())
+    }
+
     pub(super) fn exec_sysuse(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let raw_name = strip_quotes(main.trim());
@@ -671,7 +1069,7 @@ impl Interpreter {
                 return Err(format!("sysuse option is not implemented: {option}"));
             }
         }
-        if self.dataset.is_some() && !clear {
+        if self.dataset.is_some() && self.data_changed && !clear {
             return Err("data already in memory; specify , clear".to_string());
         }
         let file_name = if raw_name.ends_with(".dta") {
@@ -709,6 +1107,8 @@ impl Interpreter {
         let mut clear = false;
         let mut firstrow = false;
         let mut allstring = false;
+        let mut describe_only = false;
+        let mut case_mode = "preserve".to_string();
         let mut sheet_name: Option<String> = None;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("clear") {
@@ -717,18 +1117,17 @@ impl Interpreter {
                 firstrow = true;
             } else if opt.eq_ignore_ascii_case("allstring") || opt.eq_ignore_ascii_case("allstr") {
                 allstring = true;
+            } else if opt.eq_ignore_ascii_case("describe") || opt.eq_ignore_ascii_case("desc") {
+                describe_only = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["sheet", "sh"]) {
                 sheet_name = Some(strip_quotes(&inner).to_string());
-            } else if parse_paren_option(&opt, &["cellrange", "cellra", "case"]).is_some()
-                || opt.eq_ignore_ascii_case("describe")
-            {
+            } else if let Some(inner) = parse_paren_option(&opt, &["case"]) {
+                case_mode = inner.trim().to_ascii_lowercase();
+            } else if parse_paren_option(&opt, &["cellrange", "cellra"]).is_some() {
                 // accepted compatibility options
             } else {
                 return Err(format!("import excel option is not implemented: {opt}"));
             }
-        }
-        if self.dataset.is_some() && !clear {
-            return Err("data already in memory; specify , clear".to_string());
         }
         let main_trimmed = main.trim();
         let raw_file = if let Some(after_using) = strip_prefix_word(main_trimmed, "using") {
@@ -740,8 +1139,42 @@ impl Interpreter {
             return Err("import excel requires a filename".to_string());
         }
         let path = self.resolve_path(raw_file)?;
-        let mut workbook = open_workbook_auto(&path)
-            .map_err(|err| format!("import excel failed to open {}: {err}", path.display()))?;
+        let mut workbook = open_excel_workbook(&path)?;
+        if describe_only {
+            let names = workbook.sheet_names().to_vec();
+            self.r_results.clear();
+            self.r_results
+                .insert("N_worksheet".to_string(), Cell::Number(names.len() as f64));
+            for (idx, sname) in names.iter().enumerate() {
+                let k = idx + 1;
+                self.r_results
+                    .insert(format!("worksheet_{k}"), Cell::String(sname.clone()));
+                let rng_str = if let Ok(r) = workbook.worksheet_range(sname) {
+                    if let (Some((r0, c0)), Some((r1, c1))) = (r.start(), r.end()) {
+                        format!(
+                            "{}{}:{}{}",
+                            excel_col_letters(c0),
+                            r0 + 1,
+                            excel_col_letters(c1),
+                            r1 + 1
+                        )
+                    } else {
+                        String::new()
+                    }
+                } else {
+                    String::new()
+                };
+                self.r_results
+                    .insert(format!("range_{k}"), Cell::String(rng_str.clone()));
+                if !quiet {
+                    println!("{sname:>20} | {rng_str}");
+                }
+            }
+            return Ok(());
+        }
+        if self.dataset.is_some() && self.data_changed && !clear {
+            return Err("data already in memory; specify , clear".to_string());
+        }
         let target_sheet = match sheet_name {
             Some(s) => s,
             None => workbook
@@ -785,7 +1218,37 @@ impl Interpreter {
                 .collect();
             (hdrs, &all_rows[..])
         };
-        let var_names = sanitize_var_names(&raw_headers);
+        let var_names: Vec<String> = if case_mode.starts_with("low") {
+            sanitize_var_names(&raw_headers)
+        } else {
+            let to_upper = case_mode.starts_with("up");
+            let mut used = std::collections::HashSet::new();
+            raw_headers
+                .iter()
+                .enumerate()
+                .map(|(idx, raw)| {
+                    let mut clean: String = raw
+                        .trim()
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                        .map(|c| if to_upper { c.to_ascii_uppercase() } else { c })
+                        .collect();
+                    if clean.is_empty() || clean.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                        clean = format!("v{}", idx + 1);
+                    }
+                    if clean.len() > 32 {
+                        clean.truncate(32);
+                    }
+                    let mut candidate = clean.clone();
+                    let mut suffix = 1usize;
+                    while !used.insert(candidate.clone()) {
+                        suffix += 1;
+                        candidate = format!("{clean}_{suffix}");
+                    }
+                    candidate
+                })
+                .collect()
+        };
         let mut variables: Vec<VariableMeta> = Vec::with_capacity(ncols);
         let mut columns: Vec<Vec<Cell>> = Vec::with_capacity(ncols);
         for (c, vname) in var_names.iter().enumerate() {
@@ -988,13 +1451,22 @@ impl Interpreter {
     pub(super) fn exec_export_excel(&self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut replace = false;
+        let mut sheet_replace = false;
+        let mut sheet_modify = false;
         let mut firstrow_vars = false;
         let mut firstrow_labels = false;
         let mut sheet_name: Option<String> = None;
+        let mut start_cell: Option<(u32, u16)> = None;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
             if low == "replace" {
                 replace = true;
+            } else if low == "sheetreplace" {
+                sheet_replace = true;
+            } else if low == "sheetmodify" {
+                sheet_modify = true;
+            } else if low == "nolabel" || low == "keepcellfmt" || low == "missing" {
+                // accepted
             } else if let Some(inner) = parse_paren_option(&opt, &["firstrow", "first"]) {
                 let ilow = inner.trim().to_ascii_lowercase();
                 if ilow.starts_with("varl") {
@@ -1003,8 +1475,17 @@ impl Interpreter {
                     firstrow_vars = true;
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["sheet"]) {
-                let (sname, _) = split_comma(&inner);
+                let (sname, sopt) = split_comma(&inner);
                 sheet_name = Some(strip_quotes(sname.trim()).to_string());
+                for so in split_option_tokens(sopt) {
+                    if so.eq_ignore_ascii_case("replace") {
+                        sheet_replace = true;
+                    } else if so.eq_ignore_ascii_case("modify") {
+                        sheet_modify = true;
+                    }
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["cell"]) {
+                start_cell = parse_excel_cell_ref(strip_quotes(inner.trim()));
             }
         }
         let (before_using, after_using) = main
@@ -1012,7 +1493,13 @@ impl Interpreter {
             .or_else(|| main.strip_prefix("using ").map(|r| ("", r)))
             .unwrap_or(("", main.trim()));
         let after_trim = after_using.trim();
-        let (raw_fname, trailing_qual) = if let Some(rest_q) = after_trim.strip_prefix('"') {
+        let (raw_fname, trailing_qual) = if let Some(rest_cq) = after_trim.strip_prefix("`\"") {
+            if let Some(end_cq) = rest_cq.find("\"'") {
+                (&rest_cq[..end_cq], rest_cq[end_cq + 2..].trim())
+            } else {
+                (strip_quotes(after_trim), "")
+            }
+        } else if let Some(rest_q) = after_trim.strip_prefix('"') {
             if let Some(end_q) = rest_q.find('"') {
                 (&rest_q[..end_q], rest_q[end_q + 1..].trim())
             } else {
@@ -1020,7 +1507,7 @@ impl Interpreter {
             }
         } else {
             let (f, r) = split_word(after_trim);
-            (f, r.trim())
+            (strip_quotes(f), r.trim())
         };
         let combined_main = if trailing_qual.is_empty() {
             before_using.trim().to_string()
@@ -1032,7 +1519,8 @@ impl Interpreter {
         if path.extension().is_none() {
             path.set_extension("xlsx");
         }
-        if path.exists() && !replace {
+        let modify_existing = (sheet_replace || sheet_modify) && path.exists() && !replace;
+        if path.exists() && !replace && !sheet_replace && !sheet_modify {
             return Err(format!(
                 "file {} already exists; specify replace",
                 path.display()
@@ -1049,21 +1537,41 @@ impl Interpreter {
         };
         let mask = self.selected_mask(ds, &qualifiers)?;
 
-        let mut wb = rust_xlsxwriter::Workbook::new();
-        let ws = wb.add_worksheet();
-        if let Some(ref sname) = sheet_name {
-            let _ = ws.set_name(sname);
-        }
-        let mut row_out: u32 = 0;
+        let target_sheet = sheet_name.unwrap_or_else(|| "Sheet1".to_string());
+        let mut sheets: ExcelSheetList = if modify_existing {
+            load_xlsx_sheets(&path).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let sheet_cells = if let Some((_, existing)) =
+            sheets.iter_mut().find(|(n, _)| n == &target_sheet)
+        {
+            if sheet_replace {
+                existing.clear();
+            }
+            existing
+        } else {
+            sheets.push((target_sheet, std::collections::BTreeMap::new()));
+            &mut sheets.last_mut().unwrap().1
+        };
+
+        let (start_r, start_c) = start_cell.unwrap_or((0, 0));
+        let mut row_out: u32 = start_r;
         if firstrow_vars || firstrow_labels {
             for (c_out, &c) in cols.iter().enumerate() {
                 let hdr = if firstrow_labels && !ds.variables[c].label.is_empty() {
-                    ds.variables[c].label.as_str()
+                    ds.variables[c].label.clone()
                 } else {
-                    ds.variables[c].name.as_str()
+                    ds.variables[c].name.clone()
                 };
-                ws.write_string(row_out, c_out as u16, hdr)
-                    .map_err(|e| e.to_string())?;
+                sheet_cells.insert(
+                    (row_out, start_c + c_out as u16),
+                    ExcelCell {
+                        val: ExcelVal::Str(hdr),
+                        bold: false,
+                        italic: false,
+                    },
+                );
             }
             row_out += 1;
         }
@@ -1074,28 +1582,460 @@ impl Interpreter {
             for (c_out, &c) in cols.iter().enumerate() {
                 match &ds.rows[r][c] {
                     Cell::Number(v) if v.is_finite() => {
-                        ws.write_number(row_out, c_out as u16, *v)
-                            .map_err(|e| e.to_string())?;
+                        sheet_cells.insert(
+                            (row_out, start_c + c_out as u16),
+                            ExcelCell {
+                                val: ExcelVal::Num(*v),
+                                bold: false,
+                                italic: false,
+                            },
+                        );
                     }
                     Cell::String(s) => {
-                        ws.write_string(row_out, c_out as u16, s)
-                            .map_err(|e| e.to_string())?;
+                        sheet_cells.insert(
+                            (row_out, start_c + c_out as u16),
+                            ExcelCell {
+                                val: ExcelVal::Str(s.clone()),
+                                bold: false,
+                                italic: false,
+                            },
+                        );
                     }
                     _ => {}
                 }
             }
             row_out += 1;
         }
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                let _ = fs::create_dir_all(parent);
-            }
-        }
-        wb.save(&path)
-            .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        save_xlsx_sheets(&path, &sheets)?;
         if !quiet {
             println!("file {} saved", path.display());
         }
         Ok(())
     }
+
+    /// `[D] type` / `cat`: display contents of a text file.
+    pub(super) fn exec_type(&self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let raw = strip_quotes(main.trim());
+        if raw.is_empty() {
+            return Err(rc_err(198, "type requires a filename"));
+        }
+        let mut max_lines: Option<usize> = None;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "asis" || low == "starbang" || low == "showtabs" || low == "smcl" {
+                // accepted
+            } else if let Some(inner) = parse_paren_option(&opt, &["lines"]) {
+                if let Ok(n) = inner.trim().parse::<usize>() {
+                    max_lines = Some(n);
+                }
+            }
+        }
+        let path = self.resolve_path(raw)?;
+        let bytes = fs::read(&path)
+            .map_err(|err| rc_err(601, format!("file {} not found: {err}", path.display())))?;
+        let text = String::from_utf8_lossy(&bytes);
+        if !quiet {
+            if let Some(limit) = max_lines {
+                for line in text.lines().take(limit) {
+                    println!("{line}");
+                }
+            } else {
+                for line in text.lines() {
+                    println!("{line}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `[RPT] putexcel`: write cells and formatting to an Excel `.xlsx` workbook.
+    pub(super) fn exec_putexcel(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let trimmed = rest.trim();
+        let (first_tok, after_first) = split_word(trimmed);
+        match first_tok.to_ascii_lowercase().as_str() {
+            "set" => {
+                let (file_part, options) = split_comma(after_first.trim());
+                let raw = strip_quotes(file_part.trim());
+                if raw.is_empty() {
+                    return Err(rc_err(198, "putexcel set requires a filename"));
+                }
+                let mut path = self.resolve_path(raw)?;
+                if path.extension().is_none() {
+                    path.set_extension("xlsx");
+                }
+                let mut replace = false;
+                let mut modify = false;
+                let mut open = false;
+                let mut sheet_name = "Sheet1".to_string();
+                let mut sheet_replace = false;
+                for opt in split_option_tokens(options) {
+                    let low = opt.to_ascii_lowercase();
+                    if low == "replace" {
+                        replace = true;
+                    } else if low == "modify" {
+                        modify = true;
+                    } else if low == "open" {
+                        open = true;
+                    } else if let Some(inner) = parse_paren_option(&opt, &["sheet", "sh"]) {
+                        let (sname, sopt) = split_comma(&inner);
+                        let cleaned = strip_quotes(sname.trim());
+                        if !cleaned.is_empty() {
+                            sheet_name = cleaned.to_string();
+                        }
+                        for so in split_option_tokens(sopt) {
+                            if so.eq_ignore_ascii_case("replace") {
+                                sheet_replace = true;
+                            }
+                        }
+                    }
+                }
+                if path.exists() && !replace && !modify {
+                    return Err(rc_err(
+                        602,
+                        format!("file {} already exists", path.display()),
+                    ));
+                }
+                let mut sheets = if modify && path.exists() && !replace {
+                    load_xlsx_sheets(&path).unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                if let Some((_, existing)) = sheets.iter_mut().find(|(n, _)| n == &sheet_name) {
+                    if sheet_replace {
+                        existing.clear();
+                    }
+                } else {
+                    sheets.push((sheet_name.clone(), std::collections::BTreeMap::new()));
+                }
+                self.putexcel_state = Some(PutExcelState {
+                    path: path.clone(),
+                    current_sheet: sheet_name,
+                    open,
+                    sheets,
+                });
+                if !open {
+                    if let Some(ref st) = self.putexcel_state {
+                        save_xlsx_sheets(&st.path, &st.sheets)?;
+                    }
+                }
+                if !quiet {
+                    println!("Note: file will be saved to {}", path.display());
+                }
+                Ok(())
+            }
+            "save" => {
+                let st = self
+                    .putexcel_state
+                    .take()
+                    .ok_or_else(|| rc_err(198, "putexcel file not set"))?;
+                save_xlsx_sheets(&st.path, &st.sheets)?;
+                if !quiet {
+                    println!("file {} saved", st.path.display());
+                }
+                Ok(())
+            }
+            "clear" => {
+                self.putexcel_state = None;
+                Ok(())
+            }
+            "describe" => {
+                if !quiet {
+                    if let Some(ref st) = self.putexcel_state {
+                        println!(
+                            "file: {}  sheet: {}",
+                            st.path.display(),
+                            st.current_sheet
+                        );
+                    } else {
+                        println!("putexcel file not set");
+                    }
+                }
+                Ok(())
+            }
+            _ => {
+                // Cell assignment(s): e.g. `putexcel A1 = "text", bold` or `putexcel B5 = 42`
+                let (main, options) = split_comma(trimmed);
+                let mut bold = false;
+                let mut italic = false;
+                for opt in split_option_tokens(options) {
+                    let low = opt.to_ascii_lowercase();
+                    if low == "bold" {
+                        bold = true;
+                    } else if low == "italic" {
+                        italic = true;
+                    }
+                }
+                let eq_pos = main
+                    .find('=')
+                    .ok_or_else(|| rc_err(198, format!("invalid putexcel syntax: {trimmed}")))?;
+                let lhs = main[..eq_pos].trim();
+                let rhs = main[eq_pos + 1..].trim();
+                let (cell_r, cell_c) = parse_excel_cell_ref(lhs)
+                    .ok_or_else(|| rc_err(198, format!("invalid Excel cell reference: {lhs}")))?;
+                let cell_val = if (rhs.starts_with('`') && rhs.ends_with('\''))
+                    || (rhs.starts_with('"') && rhs.ends_with('"'))
+                {
+                    ExcelVal::Str(strip_quotes(rhs).to_string())
+                } else {
+                    let env = self.scalar_env();
+                    match evaluate(rhs, &env) {
+                        Ok(Cell::Number(v)) if v.is_finite() => ExcelVal::Num(v),
+                        Ok(Cell::String(s)) => ExcelVal::Str(s),
+                        Ok(_) => ExcelVal::Str(String::new()),
+                        Err(_) => ExcelVal::Str(strip_quotes(rhs).to_string()),
+                    }
+                };
+                let st = self
+                    .putexcel_state
+                    .as_mut()
+                    .ok_or_else(|| rc_err(198, "putexcel file not set; run putexcel set first"))?;
+                let sheet_name = st.current_sheet.clone();
+                let sheet_cells =
+                    if let Some((_, cells)) = st.sheets.iter_mut().find(|(n, _)| n == &sheet_name) {
+                        cells
+                    } else {
+                        st.sheets
+                            .push((sheet_name, std::collections::BTreeMap::new()));
+                        &mut st.sheets.last_mut().unwrap().1
+                    };
+                sheet_cells.insert(
+                    (cell_r, cell_c),
+                    ExcelCell {
+                        val: cell_val,
+                        bold,
+                        italic,
+                    },
+                );
+                if !st.open {
+                    save_xlsx_sheets(&st.path, &st.sheets)?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum ExcelVal {
+    Num(f64),
+    Str(String),
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct ExcelCell {
+    pub(super) val: ExcelVal,
+    pub(super) bold: bool,
+    pub(super) italic: bool,
+}
+
+pub(super) type ExcelSheetMap = std::collections::BTreeMap<(u32, u16), ExcelCell>;
+pub(super) type ExcelSheetList = Vec<(String, ExcelSheetMap)>;
+
+#[derive(Clone, Debug)]
+pub(super) struct PutExcelState {
+    pub(super) path: PathBuf,
+    pub(super) current_sheet: String,
+    pub(super) open: bool,
+    pub(super) sheets: ExcelSheetList,
+}
+
+fn parse_excel_cell_ref(s: &str) -> Option<(u32, u16)> {
+    let s = s.trim();
+    let split_idx = s.find(|c: char| c.is_ascii_digit())?;
+    let col_part = &s[..split_idx];
+    let row_part = &s[split_idx..];
+    if col_part.is_empty()
+        || !col_part.chars().all(|c| c.is_ascii_alphabetic())
+        || !row_part.chars().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let mut col: u32 = 0;
+    for ch in col_part.chars() {
+        let d = (ch.to_ascii_uppercase() as u32) - ('A' as u32) + 1;
+        col = col * 26 + d;
+    }
+    let row: u32 = row_part.parse().ok()?;
+    if row == 0 || col == 0 || col > u16::MAX as u32 {
+        return None;
+    }
+    Some((row - 1, (col - 1) as u16))
+}
+
+fn decode_delimited_bytes(bytes: &[u8], enc: Option<&str>) -> String {
+    // Strip UTF-8 BOM if present
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    match enc.unwrap_or("") {
+        "latin1" | "iso-8859-1" | "iso8859-1" | "iso_8859_1" => {
+            bytes.iter().map(|&b| char::from(b)).collect()
+        }
+        "windows-1252" | "win1252" | "cp1252" | "ansi" => bytes
+            .iter()
+            .map(|&b| match b {
+                0x80 => '\u{20AC}',
+                0x82 => '\u{201A}',
+                0x83 => '\u{0192}',
+                0x84 => '\u{201E}',
+                0x85 => '\u{2026}',
+                0x86 => '\u{2020}',
+                0x87 => '\u{2021}',
+                0x88 => '\u{02C6}',
+                0x89 => '\u{2030}',
+                0x8A => '\u{0160}',
+                0x8B => '\u{2039}',
+                0x8C => '\u{0152}',
+                0x8E => '\u{017D}',
+                0x91 => '\u{2018}',
+                0x92 => '\u{2019}',
+                0x93 => '\u{201C}',
+                0x94 => '\u{201D}',
+                0x95 => '\u{2022}',
+                0x96 => '\u{2013}',
+                0x97 => '\u{2014}',
+                0x98 => '\u{02DC}',
+                0x99 => '\u{2122}',
+                0x9A => '\u{0161}',
+                0x9B => '\u{203A}',
+                0x9C => '\u{0153}',
+                0x9E => '\u{017E}',
+                0x9F => '\u{0178}',
+                _ => char::from(b),
+            })
+            .collect(),
+        _ => match std::str::from_utf8(bytes) {
+            Ok(s) => s.to_string(),
+            Err(_) => {
+                // Drop invalid UTF-8 byte sequences (Stata default import delimited utf-8 behavior)
+                let mut out = String::new();
+                let mut rem = bytes;
+                while !rem.is_empty() {
+                    match std::str::from_utf8(rem) {
+                        Ok(valid) => {
+                            out.push_str(valid);
+                            break;
+                        }
+                        Err(e) => {
+                            let valid_up_to = e.valid_up_to();
+                            out.push_str(std::str::from_utf8(&rem[..valid_up_to]).unwrap_or(""));
+                            let skip = e.error_len().unwrap_or(1);
+                            rem = &rem[(valid_up_to + skip).min(rem.len())..];
+                        }
+                    }
+                }
+                out
+            }
+        },
+    }
+}
+
+fn open_excel_workbook(
+    path: &Path,
+) -> Result<calamine::Sheets<std::io::BufReader<fs::File>>, String> {
+    match open_workbook_auto(path) {
+        Ok(wb) => Ok(wb),
+        Err(orig_err) => {
+            if let Ok(xlsx) = calamine::open_workbook::<calamine::Xlsx<_>, _>(path) {
+                Ok(calamine::Sheets::Xlsx(xlsx))
+            } else {
+                Err(format!(
+                    "import excel failed to open {}: {orig_err}",
+                    path.display()
+                ))
+            }
+        }
+    }
+}
+
+fn excel_col_letters(col_0: u32) -> String {
+    let mut n = col_0;
+    let mut out = String::new();
+    loop {
+        out.insert(0, (b'A' + (n % 26) as u8) as char);
+        if n < 26 {
+            break;
+        }
+        n = n / 26 - 1;
+    }
+    out
+}
+
+fn load_xlsx_sheets(path: &Path) -> Result<ExcelSheetList, String> {
+    let mut wb = open_excel_workbook(path)?;
+    let names = wb.sheet_names().to_vec();
+    let mut out = Vec::with_capacity(names.len());
+    for name in names {
+        let mut cells = std::collections::BTreeMap::new();
+        if let Ok(range) = wb.worksheet_range(&name) {
+            let (r0, c0) = range.start().unwrap_or((0, 0));
+            for (r, row) in range.rows().enumerate() {
+                for (c, cell) in row.iter().enumerate() {
+                    let val = match cell {
+                        Data::Int(i) => Some(ExcelVal::Num(*i as f64)),
+                        Data::Float(f) if f.is_finite() => Some(ExcelVal::Num(*f)),
+                        Data::String(s) => Some(ExcelVal::Str(s.clone())),
+                        Data::Bool(b) => Some(ExcelVal::Num(if *b { 1.0 } else { 0.0 })),
+                        Data::DateTime(dt) => Some(ExcelVal::Num(dt.as_f64())),
+                        Data::DateTimeIso(s) | Data::DurationIso(s) => Some(ExcelVal::Str(s.clone())),
+                        _ => None,
+                    };
+                    if let Some(val) = val {
+                        cells.insert(
+                            (r0 + r as u32, (c0 + c as u32) as u16),
+                            ExcelCell {
+                                val,
+                                bold: false,
+                                italic: false,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        out.push((name, cells));
+    }
+    Ok(out)
+}
+
+fn save_xlsx_sheets(path: &Path, sheets: &[(String, ExcelSheetMap)]) -> Result<(), String> {
+    let mut wb = rust_xlsxwriter::Workbook::new();
+    let fmt_bold = rust_xlsxwriter::Format::new().set_bold();
+    let fmt_italic = rust_xlsxwriter::Format::new().set_italic();
+    let fmt_bold_italic = rust_xlsxwriter::Format::new().set_bold().set_italic();
+    for (name, cells) in sheets {
+        let ws = wb.add_worksheet();
+        let _ = ws.set_name(name);
+        for (&(r, c), cell) in cells {
+            let fmt = match (cell.bold, cell.italic) {
+                (true, true) => Some(&fmt_bold_italic),
+                (true, false) => Some(&fmt_bold),
+                (false, true) => Some(&fmt_italic),
+                (false, false) => None,
+            };
+            match (&cell.val, fmt) {
+                (ExcelVal::Num(v), Some(f)) => {
+                    ws.write_number_with_format(r, c, *v, f)
+                        .map_err(|e| e.to_string())?;
+                }
+                (ExcelVal::Num(v), None) => {
+                    ws.write_number(r, c, *v).map_err(|e| e.to_string())?;
+                }
+                (ExcelVal::Str(s), Some(f)) => {
+                    ws.write_string_with_format(r, c, s, f)
+                        .map_err(|e| e.to_string())?;
+                }
+                (ExcelVal::Str(s), None) => {
+                    ws.write_string(r, c, s).map_err(|e| e.to_string())?;
+                }
+            }
+        }
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(parent);
+        }
+    }
+    wb.save(path)
+        .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+    Ok(())
 }

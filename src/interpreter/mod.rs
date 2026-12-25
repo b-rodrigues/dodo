@@ -45,6 +45,7 @@ mod mata_host;
 mod tab_object;
 mod options;
 mod parser;
+pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
 mod tests;
 
@@ -214,6 +215,7 @@ pub struct Interpreter {
     r_matrices: HashMap<String, StataMatrix>,
     e_matrices: HashMap<String, StataMatrix>,
     programs: HashMap<String, UserProgram>,
+    ado_loaded_programs: std::collections::HashSet<String>,
     ado_subroutines: HashMap<String, HashMap<String, UserProgram>>,
     active_ado_ns: Vec<Option<String>>,
     staged_return: Option<HashMap<String, Cell>>,
@@ -267,6 +269,8 @@ pub struct Interpreter {
     deadline: Option<Instant>,
     mata: Option<crate::mata::Mata>,
     tab_objects: HashMap<String, tab_object::TabObj>,
+    putexcel_state: Option<io::PutExcelState>,
+    data_changed: bool,
 }
 
 impl Drop for Interpreter {
@@ -279,6 +283,7 @@ impl Drop for Interpreter {
 
 impl Interpreter {
     pub fn new(options: RunOptions) -> Self {
+        crate::dataset::set_varabbrev(true);
         let cwd = options.workdir.clone();
         let active_version = options.stata_version.as_f64();
         let mut globals = HashMap::new();
@@ -297,6 +302,7 @@ impl Interpreter {
             r_matrices: HashMap::new(),
             e_matrices: HashMap::new(),
             programs: HashMap::new(),
+            ado_loaded_programs: std::collections::HashSet::new(),
             ado_subroutines: HashMap::new(),
             active_ado_ns: Vec::new(),
             staged_return: None,
@@ -346,6 +352,8 @@ impl Interpreter {
             deadline: None,
             mata: Some(crate::mata::Mata::new()),
             tab_objects: HashMap::new(),
+            putexcel_state: None,
+            data_changed: false,
         }
     }
 
@@ -765,10 +773,26 @@ impl Interpreter {
         let saved_quiet = self.options.quiet;
         self.level = level.unwrap_or(self.default_level);
         self.options.quiet = quiet;
+        if !quiet && self.active_ado_ns.is_empty() && !self.open_logs.is_empty() {
+            self.echo_to_open_logs(line);
+        }
         let result = self.exec_command_inner(line, quiet);
         self.options.quiet = saved_quiet;
         self.level = saved;
         result
+    }
+
+    #[inline(never)]
+    fn echo_to_open_logs(&self, line: &str) {
+        let trimmed_cmd = line.trim();
+        if !trimmed_cmd.is_empty() {
+            for path in self.open_logs.values() {
+                if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
+                    use std::io::Write;
+                    let _ = writeln!(f, ". {trimmed_cmd}");
+                }
+            }
+        }
     }
 
     fn exec_command_inner(&mut self, line: &str, quiet: bool) -> Result<Flow, String> {
@@ -809,8 +833,52 @@ impl Interpreter {
                 return self.call_user_program(&prog, rest, quiet);
             }
         }
+        // Handle recursive `do`/`run`/`include` before entering the large command
+        // dispatch match so deep do-file nesting keeps stack frames minimal.
+        if matches!(command.as_str(), "do" | "run" | "include") {
+            let raw = strip_quotes(rest.trim());
+            if raw.is_empty() {
+                return Err(format!("{command} requires a filename"));
+            }
+            let mut path = self.resolve_path(raw)?;
+            if !path.is_file() && path.extension().is_none() {
+                let with_do = self.resolve_path(&format!("{raw}.do"))?;
+                if with_do.is_file() {
+                    path = with_do;
+                }
+            }
+            self.run_nested(&path, quiet || command == "run", command == "include")?;
+            return Ok(Flow::Normal);
+        }
 
-        match command.as_str() {
+        let outcome = self.dispatch_command(&command, rest, quiet);
+        if outcome.is_ok() {
+            match command.as_str() {
+                "clear" | "use" | "u" | "us" | "sysuse" | "save" | "sa" | "sav" | "import"
+                | "infile" => {
+                    self.data_changed = false;
+                }
+                "generate" | "gen" | "ge" | "g" | "replace" | "egen" | "drop" | "keep"
+                | "rename" | "ren" | "sort" | "gsort" | "input" | "append" | "merge"
+                | "collapse" | "reshape" | "recode" | "destring" | "tostring" | "encode"
+                | "decode" | "label" | "la" | "lab" | "char" | "note" | "notes" | "note:"
+                | "notes:" | "compress" | "order" | "recast" | "mvencode" | "mvdecode"
+                | "expand" | "duplicates" | "fillin" | "tsfill" | "xtset" | "tsset"
+                | "svyset" => {
+                    self.data_changed = true;
+                }
+                "set" if rest.trim_start().to_ascii_lowercase().starts_with("obs") => {
+                    self.data_changed = true;
+                }
+                _ => {}
+            }
+        }
+        outcome
+    }
+
+    #[inline(never)]
+    fn dispatch_command(&mut self, command: &str, rest: &str, quiet: bool) -> Result<Flow, String> {
+        match command {
             "by" => {
                 self.exec_by(rest, false, quiet)?;
                 Ok(Flow::Normal)
@@ -949,9 +1017,13 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "discard" => {
-                self.programs.clear();
+                // In Stata [P] discard, drop automatically loaded ado programs,
+                // preserving user-defined programs defined in the active do-file.
+                for name in self.ado_loaded_programs.drain() {
+                    self.programs.remove(&name);
+                    self.mixed_case_programs.remove(&name);
+                }
                 self.ado_subroutines.clear();
-                self.mixed_case_programs.clear();
                 self.r_results.clear();
                 self.r_matrices.clear();
                 self.e_results.clear();
@@ -1050,11 +1122,45 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
+            "about" => {
+                if !quiet {
+                    println!(
+                        "Stata/SE {} (Dodo runtime)",
+                        format_stata_number(self.options.stata_version.as_f64())
+                    );
+                }
+                Ok(Flow::Normal)
+            }
+            "sysdir" => {
+                let (sub, after) = split_word(rest.trim());
+                match sub.to_ascii_lowercase().as_str() {
+                    "" | "list" => {
+                        if !quiet {
+                            println!("   STATA:  {}", self.cwd.display());
+                            println!("    BASE:  {}", self.cwd.display());
+                            println!("    SITE:  {}", self.cwd.display());
+                            println!("    PLUS:  {}", self.cwd.display());
+                            println!("PERSONAL:  {}", self.cwd.display());
+                        }
+                    }
+                    "set" => {
+                        let (_, path_part) = split_word(after.trim());
+                        let p = strip_quotes(path_part.trim());
+                        if !p.is_empty() {
+                            if let Ok(resolved) = self.resolve_path(p) {
+                                self.options.adopath.push(resolved);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                Ok(Flow::Normal)
+            }
             "sysuse" => {
                 self.exec_sysuse(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "use" => {
+            "use" | "u" | "us" => {
                 let (main, options) = split_comma(rest);
                 // Support both `use filename [if] [in] [, clear nolabel]`
                 // and `use [varlist] [if] [in] using filename [, clear nolabel]`.
@@ -1090,7 +1196,7 @@ impl Interpreter {
                         return Err(format!("use option is not implemented: {option}"));
                     }
                 }
-                if self.dataset.is_some() && !clear {
+                if self.dataset.is_some() && self.data_changed && !clear {
                     return Err("data already in memory; specify , clear".to_string());
                 }
                 let mut path = self.resolve_path(&raw_path)?;
@@ -1136,7 +1242,7 @@ impl Interpreter {
                 self.dataset = Some(dataset);
                 Ok(Flow::Normal)
             }
-            "save" => {
+            "save" | "sa" | "sav" => {
                 let (main, options) = split_comma(rest);
                 let raw_path = strip_quotes(main.trim());
                 if raw_path.is_empty() {
@@ -1365,6 +1471,22 @@ impl Interpreter {
                 fs::remove_file(&path).map_err(|err| format!("file not found: {}: {err}", path.display()))?;
                 Ok(Flow::Normal)
             }
+            "type" | "ty" | "typ" | "cat" => {
+                self.exec_type(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "putexcel" => {
+                self.exec_putexcel(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "infile" => {
+                self.exec_infile(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "outfile" => {
+                self.exec_outfile(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "append" => {
                 self.exec_append(rest)?;
                 Ok(Flow::Normal)
@@ -1508,11 +1630,15 @@ impl Interpreter {
                 self.exec_get_diopts(rest)?;
                 Ok(Flow::Normal)
             }
+            "_rmcoll" => {
+                self.exec_rmcoll(rest)?;
+                Ok(Flow::Normal)
+            }
             "_coef_table_header" => {
                 self.exec_coef_table_header(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "_coef_table" => {
+            "_coef_table" | "_prefix_display" => {
                 self.exec_coef_table(rest, quiet)?;
                 Ok(Flow::Normal)
             }
@@ -2135,8 +2261,16 @@ impl Interpreter {
                     return Err("local requires a name".to_string());
                 }
                 let owned_value: String;
-                let (name, colon_attached, value) = if let Some(stripped) = raw_name.strip_suffix(':') {
-                    (stripped, true, raw_value)
+                let (name, colon_attached, value) = if let Some(col_pos) = raw_name.find(':') {
+                    let after_col = &raw_name[col_pos + 1..];
+                    owned_value = if after_col.is_empty() {
+                        raw_value.trim().to_string()
+                    } else if raw_value.trim().is_empty() {
+                        after_col.to_string()
+                    } else {
+                        format!("{after_col} {}", raw_value.trim())
+                    };
+                    (&raw_name[..col_pos], true, owned_value.as_str())
                 } else if let Some(eq_pos) = raw_name.find('=') {
                     let after_eq_in_word = &raw_name[eq_pos + 1..];
                     owned_value = if after_eq_in_word.is_empty() {
@@ -2333,7 +2467,10 @@ impl Interpreter {
                 self.exec_log(rest)?;
                 Ok(Flow::Normal)
             }
-            "notes" | "note" | "notes:" | "note:" => Ok(Flow::Normal),
+            "notes" | "note" | "notes:" | "note:" => {
+                self.exec_notes(command, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "histogram" | "hist" => {
                 if let Err(err) = self.exec_histogram(rest, quiet) {
                     if self.options.allow_gui_noop {
@@ -2422,23 +2559,6 @@ impl Interpreter {
                     ))
                 }
             }
-            "do" | "run" | "include" => {
-                let raw = strip_quotes(rest.trim());
-                if raw.is_empty() {
-                    return Err(format!("{command} requires a filename"));
-                }
-                let mut path = self.resolve_path(raw)?;
-                if !path.is_file() && path.extension().is_none() {
-                    let with_do = self.resolve_path(&format!("{raw}.do"))?;
-                    if with_do.is_file() {
-                        path = with_do;
-                    }
-                }
-                // `run` is `do` without echoing output; it shares the whole session (data,
-                // matrices, scalars, Mata, programs) and only scopes local macros.
-                self.run_nested(&path, quiet || command == "run", command == "include")?;
-                Ok(Flow::Normal)
-            }
             _ => {
                 let (eff_cmd, eff_rest_owned);
                 let eff_rest = if let Some(stripped) = command.strip_suffix(':') {
@@ -2446,7 +2566,7 @@ impl Interpreter {
                     eff_rest_owned = format!(": {rest}");
                     eff_rest_owned.as_str()
                 } else {
-                    eff_cmd = command.clone();
+                    eff_cmd = command.to_string();
                     rest
                 };
                 if let Some(prog) = self.lookup_user_program(&eff_cmd) {
@@ -2488,7 +2608,12 @@ impl Interpreter {
         let run_res = self.run_nested(&ado_path, true, false);
         self.loading_ado = saved_loading_ado;
         run_res?;
-        Ok(self.programs.contains_key(command))
+        if self.programs.contains_key(command) {
+            self.ado_loaded_programs.insert(command.to_string());
+            Ok(true)
+        } else {
+            Ok(false)
+        }
     }
 
     fn lookup_user_program(&self, name: &str) -> Option<UserProgram> {
@@ -2575,6 +2700,7 @@ impl Interpreter {
         env.in_by = self.active_by_rows.is_some() || self.active_groups.is_some();
         env.current_frame = self.current_frame.as_str();
         env.noisily = !self.options.quiet;
+        env.data_changed = self.data_changed;
         env
     }
 
@@ -2670,6 +2796,7 @@ impl Interpreter {
         env.in_by = self.active_by_rows.is_some() || self.active_groups.is_some();
         env.current_frame = self.current_frame.as_str();
         env.noisily = !self.options.quiet;
+        env.data_changed = self.data_changed;
         env
     }
 
@@ -2873,8 +3000,16 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "more" | "linesize" | "trace" | "mem" | "memory" | "varabbrev" | "logtype"
+            "more" | "linesize" | "trace" | "mem" | "memory" | "logtype"
             | "rmsg" | "segmentsize" | "emptycells" | "sortseed" => {
+                Ok(())
+            }
+            "varabbrev" => {
+                match value.to_ascii_lowercase().as_str() {
+                    "on" => crate::dataset::set_varabbrev(true),
+                    "off" => crate::dataset::set_varabbrev(false),
+                    _ => return Err(rc_err(198, format!("invalid set varabbrev value '{value}'"))),
+                }
                 Ok(())
             }
             "type" => match value.to_ascii_lowercase().as_str() {

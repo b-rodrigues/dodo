@@ -208,14 +208,24 @@ impl StataMatrix {
                 data[r * cols + c] = self.get(r_start + r, c_start + c);
             }
         }
+        let slice_names = |src: &[String], start: usize, end: usize, prefix: &str| -> Vec<String> {
+            (start..=end)
+                .map(|i| src.get(i).cloned().unwrap_or_else(|| format!("{prefix}{}", i + 1)))
+                .collect()
+        };
+        let slice_eqs = |src: &[String], start: usize, end: usize| -> Vec<String> {
+            (start..=end)
+                .map(|i| src.get(i).cloned().unwrap_or_else(|| "_".to_string()))
+                .collect()
+        };
         Ok(Self {
             rows,
             cols,
             data,
-            row_names: self.row_names[r_start..=r_end].to_vec(),
-            row_eqs: self.row_eqs[r_start..=r_end].to_vec(),
-            col_names: self.col_names[c_start..=c_end].to_vec(),
-            col_eqs: self.col_eqs[c_start..=c_end].to_vec(),
+            row_names: slice_names(&self.row_names, r_start, r_end, "r"),
+            row_eqs: slice_eqs(&self.row_eqs, r_start, r_end),
+            col_names: slice_names(&self.col_names, c_start, c_end, "c"),
+            col_eqs: slice_eqs(&self.col_eqs, c_start, c_end),
         })
     }
 

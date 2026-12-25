@@ -38,10 +38,11 @@ test_that("use, save, clear, and replace/clear option guards work", {
   on.exit(unlink(res_replace$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res_replace$status, 0L, info = res_replace$output)
 
-  # Second use without , clear fails when data is in memory
+  # Second use without , clear fails when modified data is in memory (c(changed)==1)
   res_no_clear <- run_do_string(
     c(
       'use "input.dta"',
+      "gen __dirty = 1",
       'use "input.dta"'
     ),
     input_df = df

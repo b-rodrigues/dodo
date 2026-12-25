@@ -201,6 +201,9 @@ impl Interpreter {
         let is_twoway = names.len() == 2;
         let mut include_missing = false;
         let mut compute_chi2 = false;
+        let mut sort_freq = false;
+        let mut matcell_name: Option<String> = None;
+        let mut matrow_name: Option<String> = None;
         let mut summarize_var: Option<String> = None;
         let mut generate_stub: Option<String> = None;
         for option_owned in split_option_tokens(options) {
@@ -209,6 +212,14 @@ impl Interpreter {
                 include_missing = true;
             } else if option.eq_ignore_ascii_case("nolabel") {
                 // accepted for one-way and two-way
+            } else if option.eq_ignore_ascii_case("sort") {
+                sort_freq = true;
+            } else if let Some(inner) = parse_paren_option(option, &["matcell"]) {
+                matcell_name = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(option, &["matrow"]) {
+                matrow_name = Some(inner.trim().to_string());
+            } else if parse_paren_option(option, &["matcol"]).is_some() {
+                // accepted for two-way
             } else if !is_twoway
                 && parse_paren_option(
                     option,
@@ -292,6 +303,8 @@ impl Interpreter {
             (index, summarize_index, weight_index, mask, partitions, key_columns)
         };
 
+        let mut matcell_out: Option<(String, StataMatrix)> = None;
+        let mut matrow_out: Option<(String, StataMatrix)> = None;
         let mut last_r: Option<HashMap<String, Cell>> = None;
         let dataset = self
             .dataset
@@ -360,7 +373,7 @@ impl Interpreter {
             }
         } else {
             for rows_in_group in &partitions {
-                let mut counts: HashMap<String, usize> = HashMap::new();
+                let mut counts: Vec<(Cell, String, usize)> = Vec::new();
                 let mut total_obs = 0usize;
                 for &row_index in rows_in_group {
                     if !mask[row_index] {
@@ -383,8 +396,21 @@ impl Interpreter {
                         Cell::Number(value) => format_stata_number(*value),
                         Cell::String(value) => value.clone(),
                     };
-                    *counts.entry(key).or_insert(0) += w;
+                    if let Some(entry) = counts.iter_mut().find(|(_, k, _)| k == &key) {
+                        entry.2 += w;
+                    } else {
+                        counts.push((cell.clone(), key, w));
+                    }
                     total_obs += w;
+                }
+
+                if sort_freq {
+                    counts.sort_by(|a, b| {
+                        b.2.cmp(&a.2)
+                            .then_with(|| crate::dataset::compare_cells(&a.0, &b.0))
+                    });
+                } else {
+                    counts.sort_by(|a, b| crate::dataset::compare_cells(&a.0, &b.0));
                 }
 
                 let mut r_map = HashMap::new();
@@ -392,16 +418,65 @@ impl Interpreter {
                 r_map.insert("r".to_string(), Cell::Number(counts.len() as f64));
                 last_r = Some(r_map);
 
+                if let Some(ref mc_name) = matcell_name {
+                    let r_n = counts.len();
+                    if r_n > 0 {
+                        let data: Vec<f64> = counts.iter().map(|(_, _, c)| *c as f64).collect();
+                        matcell_out = Some((
+                            mc_name.clone(),
+                            StataMatrix {
+                                rows: r_n,
+                                cols: 1,
+                                data,
+                                row_names: (1..=r_n).map(|i| format!("r{i}")).collect(),
+                                col_names: vec!["c1".to_string()],
+                                row_eqs: vec![String::new(); r_n],
+                                col_eqs: vec![String::new()],
+                            },
+                        ));
+                    }
+                }
+                if let Some(ref mr_name) = matrow_name {
+                    let r_n = counts.len();
+                    if r_n > 0 {
+                        let data: Vec<f64> = counts
+                            .iter()
+                            .enumerate()
+                            .map(|(i, (cell, _, _))| match cell {
+                                Cell::Number(v) => *v,
+                                Cell::Missing | Cell::ExtendedMissing(_) => f64::NAN,
+                                Cell::String(_) => (i + 1) as f64,
+                            })
+                            .collect();
+                        matrow_out = Some((
+                            mr_name.clone(),
+                            StataMatrix {
+                                rows: r_n,
+                                cols: 1,
+                                data,
+                                row_names: (1..=r_n).map(|i| format!("r{i}")).collect(),
+                                col_names: vec!["c1".to_string()],
+                                row_eqs: vec![String::new(); r_n],
+                                col_eqs: vec![String::new()],
+                            },
+                        ));
+                    }
+                }
+
                 if !quiet {
                     print_group_header(dataset, &key_columns, rows_in_group);
-                    let mut entries: Vec<_> = counts.into_iter().collect();
-                    entries.sort_by(|left, right| left.0.cmp(&right.0));
                     println!("    {} |      Freq.", name);
-                    for (value, count) in entries {
+                    for (_, value, count) in counts {
                         println!("{value:>12} | {count:>10}");
                     }
                 }
             }
+        }
+        if let Some((mname, mat)) = matcell_out {
+            self.matrices.insert(mname, mat);
+        }
+        if let Some((mname, mat)) = matrow_out {
+            self.matrices.insert(mname, mat);
         }
 
         if let Some(stub) = generate_stub {
@@ -4158,10 +4233,13 @@ impl Interpreter {
         Ok(())
     }
 
-    pub(super) fn exec_tabstat(&self, rest: &str, quiet: bool) -> Result<(), String> {
+    pub(super) fn exec_tabstat(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut stats: Vec<String> = vec!["mean".to_string()];
         let mut by_var: Option<String> = None;
+        let mut nototal = false;
+        let mut include_missing = false;
+        let mut save_mats = false;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["statistics", "stats", "stat", "s"]) {
                 stats = split_names(&inner)
@@ -4170,68 +4248,129 @@ impl Interpreter {
                     .collect();
             } else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
                 by_var = Some(inner);
-            } else if opt.eq_ignore_ascii_case("nototal")
-                || parse_paren_option(&opt, &["format", "f", "fmt"]).is_some()
+            } else if opt.eq_ignore_ascii_case("nototal") {
+                nototal = true;
+            } else if opt.eq_ignore_ascii_case("missing") || opt.eq_ignore_ascii_case("miss") {
+                include_missing = true;
+            } else if opt.eq_ignore_ascii_case("save") {
+                save_mats = true;
+            } else if opt.eq_ignore_ascii_case("long")
+                || opt.eq_ignore_ascii_case("longstub")
+                || opt.eq_ignore_ascii_case("format")
+                || opt.eq_ignore_ascii_case("noseparator")
+                || opt.eq_ignore_ascii_case("casewise")
+                || parse_paren_option(&opt, &["format", "f", "fmt", "columns", "col", "c", "varwidth", "labelwidth"]).is_some()
             {
-                // accepted
+                // accepted display options
             } else {
                 return Err(format!("tabstat option is not implemented: {opt}"));
             }
         }
+        let _ = save_mats;
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
-        let names = split_names(&varlist_str);
-        if names.is_empty() {
-            return Err("tabstat requires a varlist".to_string());
+        let (cols, col_names, groups, all_rows) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let cols = expand_varlist_columns(dataset, varlist_str.trim())?;
+            if cols.is_empty() {
+                return Err("tabstat requires a varlist".to_string());
+            }
+            let col_names: Vec<String> = cols
+                .iter()
+                .map(|&c| dataset.variables[c].name.clone())
+                .collect();
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let all_rows: Vec<usize> = (0..dataset.row_count()).filter(|&r| mask[r]).collect();
+            let groups: Vec<(String, Vec<usize>)> = if let Some(ref gvar) = by_var {
+                let gcol = dataset.column_index(gvar)?;
+                let mut map: std::collections::BTreeMap<String, Vec<usize>> =
+                    std::collections::BTreeMap::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel || (!include_missing && dataset.rows[r][gcol].is_missing()) {
+                        continue;
+                    }
+                    let key = format_cell_for_display(&dataset.rows[r][gcol]);
+                    map.entry(key).or_default().push(r);
+                }
+                map.into_iter().collect()
+            } else {
+                Vec::new()
+            };
+            (cols, col_names, groups, all_rows)
+        };
+
+        let build_stat_matrix = |rows: &[usize]| -> Result<StataMatrix, String> {
+            let dataset = self.dataset.as_ref().unwrap();
+            let mut data = Vec::with_capacity(stats.len() * cols.len());
+            for stat in &stats {
+                for &c in &cols {
+                    let cells: Vec<&Cell> = rows.iter().map(|&r| &dataset.rows[r][c]).collect();
+                    let val = compute_tabstat_value(stat, &cells)?;
+                    data.push(val.as_number().unwrap_or(f64::NAN));
+                }
+            }
+            Ok(StataMatrix {
+                rows: stats.len(),
+                cols: cols.len(),
+                data,
+                row_names: stats.clone(),
+                col_names: col_names.clone(),
+                row_eqs: Vec::new(),
+                col_eqs: Vec::new(),
+            })
+        };
+
+        self.r_results.clear();
+        self.r_matrices.clear();
+        let total_mat = build_stat_matrix(&all_rows)?;
+        if !nototal || by_var.is_none() {
+            self.r_matrices.insert("StatTotal".to_string(), total_mat.clone());
         }
-        let dataset = self
-            .dataset
-            .as_ref()
-            .ok_or_else(|| "no data in memory".to_string())?;
-        let mut cols = Vec::with_capacity(names.len());
-        for name in &names {
-            cols.push(dataset.column_index(name)?);
+        let mut group_mats: Vec<(String, StataMatrix)> = Vec::with_capacity(groups.len());
+        for (idx, (glabel, rows)) in groups.iter().enumerate() {
+            let m = build_stat_matrix(rows)?;
+            self.r_matrices.insert(format!("Stat{}", idx + 1), m.clone());
+            self.r_results
+                .insert(format!("name{}", idx + 1), Cell::String(glabel.clone()));
+            group_mats.push((glabel.clone(), m));
         }
-        let mask = self.selected_mask(dataset, &qualifiers)?;
+
         if quiet {
             return Ok(());
         }
 
-        let groups: Vec<(String, Vec<usize>)> = if let Some(gvar) = by_var {
-            let gcol = dataset.column_index(&gvar)?;
-            let mut map: std::collections::BTreeMap<String, Vec<usize>> =
-                std::collections::BTreeMap::new();
-            for (r, &sel) in mask.iter().enumerate() {
-                if !sel || dataset.rows[r][gcol].is_missing() {
-                    continue;
-                }
-                let key = format_cell_for_display(&dataset.rows[r][gcol]);
-                map.entry(key).or_default().push(r);
-            }
-            map.into_iter().collect()
-        } else {
-            let rows: Vec<usize> = (0..dataset.row_count()).filter(|&r| mask[r]).collect();
-            vec![("Total".to_string(), rows)]
-        };
-
-        for (glabel, rows) in groups {
-            println!("{glabel}:");
+        let print_mat = |label: &str, mat: &StataMatrix| {
+            println!("{label}:");
             print!("{:>12} |", "stats");
-            for &c in &cols {
-                print!(" {:>11}", dataset.variables[c].name);
+            for cname in &mat.col_names {
+                print!(" {:>11}", cname);
             }
             println!();
-            for stat in &stats {
+            for (r, stat) in mat.row_names.iter().enumerate() {
                 print!("{stat:>12} |");
-                for &c in &cols {
-                    let cells: Vec<&Cell> = rows.iter().map(|&r| &dataset.rows[r][c]).collect();
-                    let val = compute_tabstat_value(stat, &cells)?;
-                    match val {
-                        Cell::Number(n) => print!(" {n:>11.4}"),
-                        _ => print!(" {:>11}", "."),
+                for c in 0..mat.cols {
+                    let v = mat.get(r, c);
+                    if v.is_finite() {
+                        print!(" {v:>11.4}");
+                    } else {
+                        print!(" {:>11}", ".");
                     }
                 }
                 println!();
             }
+        };
+
+        if by_var.is_some() {
+            for (glabel, m) in &group_mats {
+                print_mat(glabel, m);
+            }
+            if !nototal {
+                print_mat("Total", &total_mat);
+            }
+        } else {
+            print_mat("Total", &total_mat);
         }
         Ok(())
     }

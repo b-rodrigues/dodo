@@ -2215,3 +2215,28 @@ Blocked runtime work (tracked here):
   Stata estimation/graph/network runtime, Mata/ado execution, or external R/Python
   interoperability; their bundled `.dta`, `.ado`, `.sthlp`, `.do`, data, and
   documentation files are preserved and verified as ground truth above.
+
+## Wave 4 unlocked & verified open-licensed corpus packages
+
+Nine additional open-licensed packages were unlocked and verified end-to-end in
+`tests/r/testthat/test-stata-enriched-wave4.R` (paired with unit test
+`wave4_stata_and_mata_parity_features` in `src/interpreter/tests.rs`):
+
+- `ericabooth-roisim-stata-public` (MIT): full upstream `test_roisim.do`.
+- `avila-mat2tex` (MIT): `tabstat` + matrix stacking + LaTeX generation verified
+  against `auto.dta` via independent R oracle.
+- `ericabooth-combineall-stata-public` (MIT): full 704-line upstream
+  `test_combineall.do` (`all asserts passed`).
+- `ericabooth-datadictionary-stata-public` (MIT): full 775-line upstream
+  `test_datadictionary.do` (`ALL TESTS PASSED`).
+- `ericabooth-convertanything-stata-public` (MIT): full 884-line upstream
+  `test_convertanything.do` (`ALL TESTS PASSED: convertanything battery complete`).
+- `se-lang-wgtdistrim` (GPL-3.0): Beta-distribution weight trimming verified
+  against an independent R `qbeta()` iterative oracle + all 6 error-code contracts.
+- `markoledic-ineqrif` (MIT): S-Gini (`v=2`, `v=5`) & weighted RIF OLS verified
+  against an independent R oracle to `< 1e-8`.
+- `ericabooth-suppress-stata-public` (MIT): all 11 synthetic disclosure-control
+  tests (`ALL SUPPRESS TESTS PASSED`).
+- `cic-kkranker` (MIT): Athey–Imbens (2006) Changes-in-Changes (`continuous`,
+  `all`, `did`, `qdid`, `dci`, `bounds`) verified against an independent R
+  quantile-inversion oracle to `< 1e-8`.

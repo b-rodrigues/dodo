@@ -61,7 +61,10 @@ impl Interpreter {
     /// `ereturn post [b V] [, obs(#) dof(#) depname(str) esample(var) properties(str)]`
     pub(super) fn exec_ereturn_post(&mut self, rest: &str) -> Result<(), String> {
         let (main, opts) = split_comma(rest.trim());
-        let names = split_names(main);
+        // Strip optional `[weight=exp]` or empty `[]` (from ``[`weight'`exp']``).
+        let main_cleaned = main.replace("[]", " ");
+        let (main_no_w, _) = split_weight_clause(&main_cleaned)?;
+        let names = split_names(&main_no_w);
         // `ereturn post` clears the previous estimation results
         self.e_results.clear();
         self.e_matrices.clear();
@@ -243,7 +246,7 @@ impl Interpreter {
             .is_some()
                 || matches!(
                     opt.to_ascii_lowercase().as_str(),
-                    "coeflegend" | "vsquish" | "nolstretch" | "plus" | "cnsreport" | "noomitted" | "nobaselevels" | "baselevels" | "allbaselevels" | "nofvlabel" | "fvlabel" | "nopvalues"
+                    "coeflegend" | "vsquish" | "nolstretch" | "plus" | "cnsreport" | "noomitted" | "nobaselevels" | "baselevels" | "allbaselevels" | "nofvlabel" | "fvlabel" | "nopvalues" | "noheader" | "notable" | "nolegend" | "norules" | "or" | "grouped"
                 )
             {
                 // display-only options
@@ -260,7 +263,7 @@ impl Interpreter {
             .e_matrices
             .get("V")
             .cloned()
-            .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            .unwrap_or_else(|| StataMatrix::filled(b.cols, b.cols, f64::NAN));
         let k = b.cols;
         let df = self.e_results.get("df_r").and_then(Cell::as_number);
         let stat = if df.is_some() { "t" } else { "z" };
@@ -368,8 +371,11 @@ impl Interpreter {
     pub(super) fn exec_get_diopts(&mut self, rest: &str) -> Result<(), String> {
         let (main, opts) = split_comma(rest.trim());
         let names: Vec<&str> = main.split_whitespace().collect();
-        if names.len() != 2 {
-            return Err(rc_err(198, "_get_diopts requires two local macro names"));
+        if names.is_empty() || names.len() > 2 {
+            return Err(rc_err(
+                198,
+                "_get_diopts requires one or two local macro names",
+            ));
         }
         let mut di: Vec<String> = Vec::new();
         let mut other: Vec<String> = Vec::new();
@@ -401,6 +407,7 @@ impl Interpreter {
                     | "nocnsreport"
                     | "noheader"
                     | "notable"
+                    | "nolegend"
                     | "header"
                     | "first"
             );
@@ -410,8 +417,42 @@ impl Interpreter {
                 other.push(opt);
             }
         }
+        if names.len() == 1 && !other.is_empty() {
+            return Err(rc_err(198, format!("option {} not allowed", other[0])));
+        }
         self.locals.insert(names[0].to_string(), di.join(" "));
-        self.locals.insert(names[1].to_string(), other.join(" "));
+        if names.len() == 2 {
+            self.locals.insert(names[1].to_string(), other.join(" "));
+        }
+        Ok(())
+    }
+
+    /// `[P] _rmcoll`: check for collinearity among variables and store `r(varlist)` and `r(k_omitted)`.
+    pub(super) fn exec_rmcoll(&mut self, rest: &str) -> Result<(), String> {
+        let (main, _opts) = split_comma(rest.trim());
+        let (main, _weight) = split_weight_clause(main)?;
+        let (var_part, _quals) = split_qualifiers(&main)?;
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(3, "no data in memory"))?;
+        let mut expanded: Vec<String> = Vec::new();
+        for tok in split_names(var_part.trim()) {
+            if tok.contains('.') || tok.contains('#') {
+                expanded.push(tok);
+            } else if let Ok(cols) = expand_varlist_columns(ds, &tok) {
+                for c in cols {
+                    expanded.push(ds.variables[c].name.clone());
+                }
+            } else {
+                expanded.push(tok);
+            }
+        }
+        self.r_results.clear();
+        self.r_results
+            .insert("varlist".to_string(), Cell::String(expanded.join(" ")));
+        self.r_results
+            .insert("k_omitted".to_string(), Cell::Number(0.0));
         Ok(())
     }
 

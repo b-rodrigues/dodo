@@ -118,7 +118,12 @@ pub(super) fn parse_statements(
             }
             continue;
         }
-        if line.eq_ignore_ascii_case("mata:") || line.eq_ignore_ascii_case("mata") {
+        if line.eq_ignore_ascii_case("mata")
+            || (line.len() >= 5
+                && line.is_char_boundary(4)
+                && line[..4].eq_ignore_ascii_case("mata")
+                && line[4..].trim() == ":")
+        {
             *index += 1;
             let mut mata_lines = Vec::new();
             while *index < lines.len() {
@@ -1516,27 +1521,52 @@ pub(super) fn split_syntax_comma(text: &str) -> (&str, &str) {
 }
 
 pub(super) fn split_comma(text: &str) -> (&str, &str) {
+    let bytes = text.as_bytes();
     let mut in_string = false;
+    let mut comp_depth = 0usize;
     let mut paren_depth = 0usize;
     let mut bracket_depth = 0usize;
-    for (index, ch) in text.char_indices() {
-        if ch == '"' {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if comp_depth > 0 {
+            if bytes[i] == b'`' && bytes.get(i + 1) == Some(&b'"') {
+                comp_depth += 1;
+                i += 2;
+                continue;
+            }
+            if bytes[i] == b'"' && bytes.get(i + 1) == Some(&b'\'') {
+                comp_depth -= 1;
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if !in_string && bytes[i] == b'`' && bytes.get(i + 1) == Some(&b'"') {
+            comp_depth = 1;
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'"' {
             in_string = !in_string;
+            i += 1;
             continue;
         }
         if in_string {
+            i += 1;
             continue;
         }
-        match ch {
-            '(' => paren_depth += 1,
-            ')' => paren_depth = paren_depth.saturating_sub(1),
-            '[' => bracket_depth += 1,
-            ']' => bracket_depth = bracket_depth.saturating_sub(1),
-            ',' if paren_depth == 0 && bracket_depth == 0 => {
-                return (&text[..index], &text[index + 1..]);
+        match bytes[i] {
+            b'(' => paren_depth += 1,
+            b')' => paren_depth = paren_depth.saturating_sub(1),
+            b'[' => bracket_depth += 1,
+            b']' => bracket_depth = bracket_depth.saturating_sub(1),
+            b',' if paren_depth == 0 && bracket_depth == 0 => {
+                return (&text[..i], &text[i + 1..]);
             }
             _ => {}
         }
+        i += 1;
     }
     (text, "")
 }
@@ -2166,12 +2196,12 @@ pub(super) fn is_type_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     matches!(
         lower.as_str(),
-        "byte" | "int" | "long" | "float" | "double"
+        "byte" | "int" | "long" | "float" | "double" | "strl"
     ) || (lower.starts_with("str") && lower[3..].chars().all(|ch| ch.is_ascii_digit()))
 }
 
 /// Parse Stata's `%21x` hexadecimal floating-point literal (e.g. `+1.921fb54442d18X+001`).
-pub(super) fn parse_stata_hex_float(raw: &str) -> Option<f64> {
+pub(crate) fn parse_stata_hex_float(raw: &str) -> Option<f64> {
     let s = raw.trim();
     let (neg, rest) = if let Some(r) = s.strip_prefix('-') {
         (true, r)
@@ -2267,6 +2297,20 @@ pub(crate) fn render_smcl(input: &str) -> String {
                         | "bf" | "it" | "sf" | "ul" | "ul off" | "ul on" | "smcl" | "asis"
                         | "p_end" | "reset"
                 ) {
+                    i += rel_end + 2;
+                    continue;
+                }
+                if low == "p" || low.starts_with("p ") {
+                    // SMCL paragraph directive `{p #1 #2 #3}`: indent first line by #1 spaces.
+                    let indent: usize = low
+                        .split_whitespace()
+                        .nth(1)
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .unwrap_or(0)
+                        .min(40);
+                    for _ in 0..indent {
+                        out.push(' ');
+                    }
                     i += rel_end + 2;
                     continue;
                 }
@@ -2900,7 +2944,14 @@ pub(super) fn parse_syntax_option_specs(
             } else {
                 None
             };
-            (&tok[..open], Some(kind_lower), def)
+            let is_str_asis = matches!(kind_lower.as_str(), "string" | "str")
+                && rest_trimmed.eq_ignore_ascii_case("asis");
+            let eff_kind = if is_str_asis {
+                "string_asis".to_string()
+            } else {
+                kind_lower
+            };
+            (&tok[..open], Some(eff_kind), def)
         } else {
             (tok.as_str(), None, None)
         };
@@ -3188,7 +3239,10 @@ pub(super) fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<Strin
                 current.push(ch);
                 i += 1;
             }
-        } else if ch == '"' && current.is_empty() {
+        } else if ch == '"' {
+            if !current.is_empty() {
+                current.push('"');
+            }
             in_quotes = true;
             i += 1;
         } else if ch == sep {
@@ -3223,13 +3277,8 @@ pub(super) fn sanitize_var_names(headers: &[String]) -> Vec<String> {
         let mut clean: String = raw
             .trim()
             .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '_' {
-                    c.to_ascii_lowercase()
-                } else {
-                    '_'
-                }
-            })
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .map(|c| c.to_ascii_lowercase())
             .collect();
         if clean.is_empty() || clean.chars().next().is_some_and(|c| c.is_ascii_digit()) {
             clean = format!("v{}", idx + 1);

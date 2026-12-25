@@ -48,6 +48,8 @@ pub struct EvalEnv<'a> {
     pub current_frame: &'a str,
     /// Whether output is currently unquiet (`c(noisily)`).
     pub noisily: bool,
+    /// Whether the dataset in memory has unsaved modifications (`c(changed)`).
+    pub data_changed: bool,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -82,6 +84,7 @@ impl<'a> EvalEnv<'a> {
             in_by: false,
             current_frame: "default",
             noisily: true,
+            data_changed: false,
         }
     }
 
@@ -116,6 +119,7 @@ impl<'a> EvalEnv<'a> {
             in_by: false,
             current_frame: "default",
             noisily: true,
+            data_changed: false,
         }
     }
 
@@ -158,6 +162,7 @@ impl<'a> EvalEnv<'a> {
             in_by: false,
             current_frame: "default",
             noisily: true,
+            data_changed: false,
         }
     }
 
@@ -420,6 +425,32 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             continue;
         }
 
+        if (ch == '0' || ch == '1') && index + 2 < chars.len() && chars[index + 1] == '.' {
+            // Check for Stata IEEE-754 hex float literal: 1.<hex>X[+-]<hex>
+            let mut j = index + 2;
+            while j < chars.len() && chars[j].is_ascii_hexdigit() {
+                j += 1;
+            }
+            if j > index + 2 && j < chars.len() && (chars[j] == 'X' || chars[j] == 'x') {
+                let mut k = j + 1;
+                if k < chars.len() && (chars[k] == '+' || chars[k] == '-') {
+                    k += 1;
+                }
+                let exp_start = k;
+                while k < chars.len() && chars[k].is_ascii_hexdigit() {
+                    k += 1;
+                }
+                if k > exp_start {
+                    let raw: String = chars[index..k].iter().collect();
+                    if let Some(val) = crate::interpreter::parse_stata_hex_float(&raw) {
+                        tokens.push(Token::Number(val));
+                        index = k;
+                        continue;
+                    }
+                }
+            }
+        }
+
         if ch.is_ascii_digit() || (ch == '.' && index + 1 < chars.len() && chars[index + 1].is_ascii_digit()) {
             let start = index;
             let mut seen_dot = false;
@@ -473,7 +504,11 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             }
             ('!', Some('=')) | ('~', Some('=')) => {
                 tokens.push(Token::NotEq);
-                index += 2;
+                if chars.get(index + 2) == Some(&'=') {
+                    index += 3;
+                } else {
+                    index += 2;
+                }
             }
             ('<', Some('=')) => {
                 tokens.push(Token::LessEq);
@@ -843,10 +878,19 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "rc" => Ok(Cell::Number(env.last_rc as f64)),
                 "current_date" => Ok(Cell::String("24 Dec 2026".to_string())),
                 "current_time" => Ok(Cell::String("12:00:00".to_string())),
-                "changed" => Ok(Cell::Number(0.0)),
+                "changed" => Ok(Cell::Number(if env.data_changed { 1.0 } else { 0.0 })),
                 "filename" | "filedate" | "adopath" | "sysdir_plus" | "sysdir_personal"
                 | "sysdir_base" | "sysdir_stata" | "sysdir_site" => Ok(Cell::String(String::new())),
                 "linesize" => Ok(Cell::Number(80.0)),
+                "varabbrev" => Ok(Cell::String(
+                    if crate::dataset::varabbrev_enabled() {
+                        "on"
+                    } else {
+                        "off"
+                    }
+                    .to_string(),
+                )),
+                "more" => Ok(Cell::String("off".to_string())),
                 "dp" => Ok(Cell::String("period".to_string())),
                 "dirsep" => Ok(Cell::String("/".to_string())),
                 "max_macrolen" => Ok(Cell::Number(165200.0)),
@@ -1000,16 +1044,28 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 .dataset
                 .ok_or_else(|| format!("variable '{name}' used without data in memory"))?;
             let column = dataset.column_index(name)?;
+            let is_str = matches!(
+                dataset.variables[column].storage_type,
+                dta::stata::dta::variable_type::VariableType::FixedString(_)
+                    | dta::stata::dta::variable_type::VariableType::LongString
+            );
+            let out_of_range = || {
+                if is_str {
+                    Cell::String(String::new())
+                } else {
+                    Cell::Missing
+                }
+            };
             let index_value = eval_expr(index, env)?;
             let Some(index_value) = index_value.as_number() else {
-                return Ok(Cell::Missing);
+                return Ok(out_of_range());
             };
             if !index_value.is_finite() {
-                return Ok(Cell::Missing);
+                return Ok(out_of_range());
             }
             let index_value = index_value.trunc() as i64;
             if index_value == 0 {
-                return Ok(Cell::Missing);
+                return Ok(out_of_range());
             }
             let row = if let Some(group_rows) = env.group_rows {
                 let length = group_rows.len() as i64;
@@ -1019,7 +1075,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                     length + index_value
                 };
                 if local < 0 || local >= length {
-                    return Ok(Cell::Missing);
+                    return Ok(out_of_range());
                 }
                 group_rows[local as usize]
             } else {
@@ -1030,14 +1086,14 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                     length + index_value
                 };
                 if local < 0 || local >= length {
-                    return Ok(Cell::Missing);
+                    return Ok(out_of_range());
                 }
                 local as usize
             };
             Ok(dataset
                 .get_value(row, column)
                 .cloned()
-                .unwrap_or(Cell::Missing))
+                .unwrap_or_else(out_of_range))
         }
         Expr::Unary { op, expr } => {
             let value = eval_expr(expr, env)?;
@@ -1830,6 +1886,40 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let collapsed = s.split_whitespace().collect::<Vec<_>>().join(" ");
             Ok(Cell::String(collapsed))
         }
+        "strtoname" | "ustrtoname" => {
+            let s = string_arg(&values, 0)?;
+            let p = if values.len() > 1 {
+                numeric_arg(&values, 1)?.unwrap_or(1.0)
+            } else {
+                1.0
+            };
+            let is_uni = name == "ustrtoname";
+            let mut out = String::new();
+            for ch in s.chars() {
+                let ok = if is_uni {
+                    ch.is_alphanumeric() || ch == '_'
+                } else {
+                    ch.is_ascii_alphanumeric() || ch == '_'
+                };
+                if ok {
+                    out.push(ch);
+                } else {
+                    out.push('_');
+                }
+            }
+            if p != 0.0 && out.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                out.insert(0, '_');
+            }
+            // Truncate to at most 32 bytes on a UTF-8 char boundary (Stata name limit).
+            if out.len() > 32 {
+                let mut end = 32;
+                while end > 0 && !out.is_char_boundary(end) {
+                    end -= 1;
+                }
+                out.truncate(end);
+            }
+            Ok(Cell::String(out))
+        }
         "char" | "uchar" => {
             let Some(code_f) = numeric_arg(&values, 0)? else {
                 return Ok(Cell::String(String::new()));
@@ -1985,19 +2075,16 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let s = string_arg(&values, 0)?;
             let pat = string_arg(&values, 1)?;
             let noc = values.get(2).and_then(|c| c.as_number()).is_some_and(|n| n != 0.0);
-            let re = regex::RegexBuilder::new(pat)
-                .case_insensitive(noc)
-                .build()
-                .map_err(|e| format!("{name}(): invalid regular expression '{pat}': {e}"))?;
-            if let Some(caps) = re.captures(s) {
-                let captured: Vec<String> = (0..caps.len())
-                    .map(|i| caps.get(i).map(|m| m.as_str().to_string()).unwrap_or_default())
-                    .collect();
-                LAST_REGEX_CAPS.with(|c| *c.borrow_mut() = captured);
-                Ok(Cell::Number(1.0))
-            } else {
-                LAST_REGEX_CAPS.with(|c| c.borrow_mut().clear());
-                Ok(Cell::Number(0.0))
+            match regex_match_with_lookaround(s, pat, noc) {
+                Ok(Some(captured)) => {
+                    LAST_REGEX_CAPS.with(|c| *c.borrow_mut() = captured);
+                    Ok(Cell::Number(1.0))
+                }
+                Ok(None) => {
+                    LAST_REGEX_CAPS.with(|c| c.borrow_mut().clear());
+                    Ok(Cell::Number(0.0))
+                }
+                Err(e) => Err(format!("{name}(): invalid regular expression '{pat}': {e}")),
             }
         }
         "regexs" | "ustrregexs" => {
@@ -2781,6 +2868,7 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
         let q = q_total.rem_euclid(4) + 1;
         return format!("{year:04}q{q}");
     }
+    let leading_zero = body.starts_with('0');
     let body = body.strip_prefix('0').unwrap_or(body);
     let commas = body.ends_with('c') || body.ends_with('C');
     let body = if commas { &body[..body.len() - 1] } else { body };
@@ -2828,10 +2916,21 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
                     } else {
                         let dp = (sig as i32 - 1 - e).max(0) as usize;
                         let s = format!("{val:.dp$}");
-                        if s.contains('.') {
-                            s.trim_end_matches('0').trim_end_matches('.').to_string()
+                        let trimmed = if s.contains('.') {
+                            s.trim_end_matches('0').trim_end_matches('.')
                         } else {
-                            s
+                            s.as_str()
+                        };
+                        if !leading_zero {
+                            if let Some(after) = trimmed.strip_prefix("0.") {
+                                format!(".{after}")
+                            } else if let Some(after) = trimmed.strip_prefix("-0.") {
+                                format!("-.{after}")
+                            } else {
+                                trimmed.to_string()
+                            }
+                        } else {
+                            trimmed.to_string()
                         }
                     }
                 }
@@ -2869,6 +2968,164 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
         Some(fr) => format!("{sign}{with_commas}.{fr}"),
         None => format!("{sign}{with_commas}"),
     }
+}
+
+/// Matches `pat` against `s` using `regex::Regex`, adding support for leading
+/// lookbehind `(?<=...)` / `(?<!...)` and trailing lookahead `(?=...)` / `(?!...)`
+/// assertions used by Stata ICU `ustrregexm()` patterns.
+pub(crate) fn regex_match_with_lookaround(
+    s: &str,
+    pat: &str,
+    case_insensitive: bool,
+) -> Result<Option<Vec<String>>, String> {
+    let find_matching_paren = |text: &str, open_idx: usize| -> Option<usize> {
+        let bytes = text.as_bytes();
+        let mut depth = 0usize;
+        let mut in_class = false;
+        let mut i = open_idx;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' {
+                i += 2;
+                continue;
+            }
+            if in_class {
+                if bytes[i] == b']' {
+                    in_class = false;
+                }
+            } else {
+                match bytes[i] {
+                    b'[' => in_class = true,
+                    b'(' => depth += 1,
+                    b')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(i);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+        None
+    };
+
+    let mut core = pat;
+    // Parse optional leading lookbehind (?<=...) or (?<!...)
+    let mut lookbehind: Option<(bool, String)> = None;
+    if core.starts_with("(?<=") || core.starts_with("(?<!") {
+        let positive = core.starts_with("(?<=");
+        if let Some(close) = find_matching_paren(core, 0) {
+            lookbehind = Some((positive, core[4..close].to_string()));
+            core = &core[close + 1..];
+        }
+    }
+    // Parse optional trailing lookahead (?=...) or (?!...)
+    let mut lookahead: Option<(bool, String)> = None;
+    if core.ends_with(')') {
+        // Find matching '(' for the final ')'
+        let bytes = core.as_bytes();
+        let mut depth = 0usize;
+        let mut open_idx = None;
+        let mut i = bytes.len();
+        while i > 0 {
+            i -= 1;
+            // Count preceding backslashes to detect escaped parens
+            let mut bs = 0usize;
+            let mut k = i;
+            while k > 0 && bytes[k - 1] == b'\\' {
+                bs += 1;
+                k -= 1;
+            }
+            if bs % 2 == 1 {
+                continue;
+            }
+            if bytes[i] == b')' {
+                depth += 1;
+            } else if bytes[i] == b'(' {
+                depth -= 1;
+                if depth == 0 {
+                    open_idx = Some(i);
+                    break;
+                }
+            }
+        }
+        if let Some(oi) = open_idx {
+            let tail = &core[oi..];
+            if tail.starts_with("(?=") || tail.starts_with("(?!") {
+                let positive = tail.starts_with("(?=");
+                lookahead = Some((positive, tail[3..tail.len() - 1].to_string()));
+                core = &core[..oi];
+            }
+        }
+    }
+
+    let core_re = regex::RegexBuilder::new(core)
+        .case_insensitive(case_insensitive)
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    if lookbehind.is_none() && lookahead.is_none() {
+        return Ok(core_re.captures(s).map(|caps| {
+            (0..caps.len())
+                .map(|i| caps.get(i).map(|m| m.as_str().to_string()).unwrap_or_default())
+                .collect()
+        }));
+    }
+
+    let lb_re = match lookbehind {
+        Some((pos, ref p)) => {
+            let anchored = format!("(?:{p})$");
+            let re = regex::RegexBuilder::new(&anchored)
+                .case_insensitive(case_insensitive)
+                .build()
+                .map_err(|e| e.to_string())?;
+            Some((pos, re))
+        }
+        None => None,
+    };
+    let la_re = match lookahead {
+        Some((pos, ref p)) => {
+            let anchored = format!("^(?:{p})");
+            let re = regex::RegexBuilder::new(&anchored)
+                .case_insensitive(case_insensitive)
+                .build()
+                .map_err(|e| e.to_string())?;
+            Some((pos, re))
+        }
+        None => None,
+    };
+
+    // Scan from every char boundary so overlapping matches can satisfy look-around.
+    let mut start = 0usize;
+    while start <= s.len() {
+        let Some(caps) = core_re.captures_at(s, start) else {
+            break;
+        };
+        let m = caps.get(0).unwrap();
+        let lb_ok = match &lb_re {
+            Some((pos, re)) => re.is_match(&s[..m.start()]) == *pos,
+            None => true,
+        };
+        let la_ok = match &la_re {
+            Some((pos, re)) => re.is_match(&s[m.end()..]) == *pos,
+            None => true,
+        };
+        if lb_ok && la_ok {
+            return Ok(Some(
+                (0..caps.len())
+                    .map(|i| caps.get(i).map(|g| g.as_str().to_string()).unwrap_or_default())
+                    .collect(),
+            ));
+        }
+        // Advance past m.start() by one UTF-8 character
+        if m.start() >= s.len() {
+            break;
+        }
+        let next_ch = s[m.start()..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+        start = m.start() + next_ch;
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

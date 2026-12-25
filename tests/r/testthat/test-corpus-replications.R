@@ -270,10 +270,10 @@ test_that("corpus: stata-projects-wasonga reproduces all 4 included Stata logs",
   expect_equal(get_tagged_num(res$output, "H_GOF_DEV"), 5811.532, tolerance = 0.05)
   expect_equal(get_tagged_num(res$output, "H_GOF_PEAR"), 5247.69, tolerance = 0.05)
   expect_equal(get_tagged_num(res$output, "H_GOF_PP"), 0.2130, tolerance = 1e-3)
-  expect_true(grepl("1\\.sex\\s*\\|\\s*0\\.085088\\s+0\\.032297", res$output))
-  expect_true(grepl("1\\.hscore\\s*\\|\\s*0\\.487355\\s+0\\.045237", res$output))
-  expect_true(grepl("12\\.hscore\\s*\\|\\s*0\\.919991\\s+0\\.287412", res$output))
-  expect_true(grepl("1\\.chcond1\\s*\\|\\s*0\\.815702\\s+0\\.040914", res$output))
+  expect_true(grepl("1\\.SEX\\s*\\|\\s*0\\.085088\\s+0\\.032297", res$output))
+  expect_true(grepl("1\\.HSCORE\\s*\\|\\s*0\\.487355\\s+0\\.045237", res$output))
+  expect_true(grepl("12\\.HSCORE\\s*\\|\\s*0\\.919991\\s+0\\.287412", res$output))
+  expect_true(grepl("1\\.CHCOND1\\s*\\|\\s*0\\.815702\\s+0\\.040914", res$output))
 
   # D. Avocado Price (2_Modelling.log)
   expect_equal(get_tagged_num(res$output, "A_N"), 18249)
@@ -359,32 +359,32 @@ test_that("corpus: crime-inequality-2022 reproduces published PDF Tables 3, 4, a
   writeLines(c(
     'import delimited "data.csv", clear',
     'keep if country == "United States"',
-    'ipolate homicide_rate year, gen(h_new) epolate',
-    'drop homicide_rate',
-    'rename h_new homicide_rate',
-    'ipolate robbery_rate year, gen(r_new) epolate',
-    'drop robbery_rate',
-    'rename r_new robbery_rate',
-    'ipolate gini_index year, gen(g_new) epolate',
-    'drop gini_index',
-    'rename g_new gini_index',
-    'summarize gini_index',
+    'ipolate homiciderate year, gen(h_new) epolate',
+    'drop homiciderate',
+    'rename h_new homiciderate',
+    'ipolate robberyrate year, gen(r_new) epolate',
+    'drop robberyrate',
+    'rename r_new robberyrate',
+    'ipolate giniindex year, gen(g_new) epolate',
+    'drop giniindex',
+    'rename g_new giniindex',
+    'summarize giniindex',
     'display "GINI_M=" %8.4f r(mean) " GINI_SD=" %8.4f r(sd)',
-    'summarize robbery_rate',
+    'summarize robberyrate',
     'display "ROB_M=" %8.4f r(mean) " ROB_SD=" %8.4f r(sd)',
-    'gen loghomiciderate = log(homicide_rate)',
-    'gen logaverageschooling = log(average_schooling)',
-    'gen logginiindex = log(gini_index)',
+    'gen loghomiciderate = log(homiciderate)',
+    'gen logaverageschooling = log(averageschooling)',
+    'gen logginiindex = log(giniindex)',
     'reg loghomiciderate logginiindex',
     'display "H1_B=" %10.4f _b[logginiindex] " H1_CONS=" %10.4f _b[_cons] " H1_R2=" %10.4f e(r2)',
-    'reg loghomiciderate logginiindex gni_per_capita gdp_growth',
-    'display "H2_B=" %10.4f _b[logginiindex] " H2_GDP=" %10.5f _b[gdp_growth] " H2_CONS=" %10.4f _b[_cons] " H2_R2=" %10.4f e(r2)',
-    'reg loghomiciderate logginiindex gni_per_capita gdp_growth logaverageschooling urbanization',
-    'display "H3_B=" %10.4f _b[logginiindex] " H3_GDP=" %10.5f _b[gdp_growth] " H3_CONS=" %10.4f _b[_cons] " H3_R2=" %10.4f e(r2)',
-    'reg robbery_rate logginiindex',
+    'reg loghomiciderate logginiindex gnipercapita gdpgrowth',
+    'display "H2_B=" %10.4f _b[logginiindex] " H2_GDP=" %10.5f _b[gdpgrowth] " H2_CONS=" %10.4f _b[_cons] " H2_R2=" %10.4f e(r2)',
+    'reg loghomiciderate logginiindex gnipercapita gdpgrowth logaverageschooling urbanization',
+    'display "H3_B=" %10.4f _b[logginiindex] " H3_GDP=" %10.5f _b[gdpgrowth] " H3_CONS=" %10.4f _b[_cons] " H3_R2=" %10.4f e(r2)',
+    'reg robberyrate logginiindex',
     'display "R1_B=" %10.2f _b[logginiindex]',
-    'reg robbery_rate logginiindex gni_per_capita gdp_growth',
-    'display "R2_B=" %10.2f _b[logginiindex] " R2_GNI=" %10.5f _b[gni_per_capita]'
+    'reg robberyrate logginiindex gnipercapita gdpgrowth',
+    'display "R2_B=" %10.2f _b[logginiindex] " R2_GNI=" %10.5f _b[gnipercapita]'
   ), s)
 
   res <- run_dodo(s, workdir = workdir, quiet = FALSE)

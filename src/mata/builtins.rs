@@ -861,6 +861,33 @@ fn tokens_of(s: &str, delims: &str) -> Vec<String> {
         .collect()
 }
 
+fn mata_glob_match(pat: &str, text: &str) -> bool {
+    let p: Vec<char> = pat.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star, mut match_ti) = (None, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            match_ti = ti;
+            pi += 1;
+        } else if let Some(sp) = star {
+            pi = sp + 1;
+            match_ti += 1;
+            ti = match_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
 pub fn c_sprintf(fmt: &str, args: &[Value]) -> R<String> {
     // Mata printf processes \n \t \\ escapes in the format
     let fmt = fmt.replace("\\n", "\n").replace("\\t", "\t").replace("\\\\", "\\");
@@ -1888,6 +1915,50 @@ impl Mata {
                 }
                 Ok(Value::Real(Mat { r, c, d }))
             }
+            "invibeta" | "invibetatail" => {
+                nargs(name, v, 3, 3)?;
+                let is_tail = name == "invibetatail";
+                let a = real(name, v, 0)?;
+                let b = real(name, v, 1)?;
+                let p = real(name, v, 2)?;
+                let ab = ops::broadcast(a, b, |ai, bi| {
+                    if is_miss(ai) || is_miss(bi) { MISSING } else { ai }
+                })?;
+                let shape = ops::broadcast(&ab, p, |_, _| 0.0)?;
+                let (r, c) = (shape.r, shape.c);
+                let pick = |m: &Mat, i: usize, j: usize| m.at(if m.r == 1 { 0 } else { i }, if m.c == 1 { 0 } else { j });
+                let mut d = Vec::with_capacity(r * c);
+                for i in 0..r {
+                    for j in 0..c {
+                        let ai = pick(a, i, j);
+                        let bi = pick(b, i, j);
+                        let pi = pick(p, i, j);
+                        if is_miss(ai) || is_miss(bi) || is_miss(pi) || ai <= 0.0 || bi <= 0.0 || !(0.0..=1.0).contains(&pi) {
+                            d.push(MISSING);
+                            continue;
+                        }
+                        let target = if is_tail { 1.0 - pi } else { pi };
+                        if target <= 0.0 {
+                            d.push(0.0);
+                        } else if target >= 1.0 {
+                            d.push(1.0);
+                        } else {
+                            let mut lo = 0.0_f64;
+                            let mut hi = 1.0_f64;
+                            for _ in 0..80 {
+                                let mid = 0.5 * (lo + hi);
+                                if crate::regression::reg_incomplete_beta(mid, ai, bi) < target {
+                                    lo = mid;
+                                } else {
+                                    hi = mid;
+                                }
+                            }
+                            d.push(fix(0.5 * (lo + hi)));
+                        }
+                    }
+                }
+                Ok(Value::Real(Mat { r, c, d }))
+            }
             "binomial" | "binomialtail" | "binomialp" => {
                 nargs(name, v, 3, 3)?;
                 let n = real(name, v, 0)?;
@@ -2173,14 +2244,39 @@ impl Mata {
                 Ok(Value::Real(Mat { r, c, d }))
             }
             // ---------------------------------------------------------- strings
-            "strlen" | "ustrlen" => match &v[0] {
+            "strlen" => match &v[0] {
+                Value::Str(m) => Ok(Value::Real(Mat {
+                    r: m.r,
+                    c: m.c,
+                    d: m.d.iter().map(|s| mata_str_to_bytes(s).len() as f64).collect(),
+                })),
+                _ => Err(rc_err(3250, "strlen(): string expected")),
+            },
+            "ustrlen" => match &v[0] {
                 Value::Str(m) => Ok(Value::Real(Mat {
                     r: m.r,
                     c: m.c,
                     d: m.d.iter().map(|s| s.chars().count() as f64).collect(),
                 })),
-                _ => Err(rc_err(3250, "strlen(): string expected")),
+                _ => Err(rc_err(3250, "ustrlen(): string expected")),
             },
+            "ustrinvalidcnt" => {
+                nargs(name, v, 1, 1)?;
+                let m = v[0].smat()?;
+                let d: Vec<f64> = m
+                    .d
+                    .iter()
+                    .map(|s| {
+                        s.chars()
+                            .filter(|&ch| {
+                                ch == '\u{FFFD}'
+                                    || ((ch as u32) >= 0xE080 && (ch as u32) <= 0xE0FF)
+                            })
+                            .count() as f64
+                    })
+                    .collect();
+                Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
+            }
             "strlower" | "strupper" | "strtrim" | "strltrim" | "strrtrim" | "stritrim"
             | "ustrlower" | "ustrupper" | "ustrtrim" | "ustrltrim" | "ustrrtrim" => {
                 let m = v[0].smat()?;
@@ -2237,15 +2333,59 @@ impl Mata {
             }
             "ascii" => {
                 nargs(name, v, 1, 1)?;
-                let m = v[0].smat()?;
-                let d = m
-                    .d
-                    .iter()
-                    .map(|s| s.bytes().next().map_or(MISSING, |b| b as f64))
-                    .collect();
-                Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
+                let s = text(name, v, 0)?;
+                let bytes = mata_str_to_bytes(&s);
+                let c = bytes.len();
+                let d: Vec<f64> = bytes.into_iter().map(|b| b as f64).collect();
+                Ok(Value::Real(Mat { r: 1, c, d }))
             }
             "substr" => {
+                nargs(name, v, 2, 3)?;
+                let m = v[0].smat()?;
+                let st_m = real(name, v, 1)?;
+                let default_ln = Mat::scalar(MISSING);
+                let ln_m = if v.len() == 3 {
+                    real(name, v, 2)?
+                } else {
+                    &default_ln
+                };
+                let r = m.r.max(st_m.r).max(ln_m.r);
+                let c = m.c.max(st_m.c).max(ln_m.c);
+                let ok_dim = |dr: usize, dc: usize| (dr == 1 || dr == r) && (dc == 1 || dc == c);
+                if !ok_dim(m.r, m.c) || !ok_dim(st_m.r, st_m.c) || !ok_dim(ln_m.r, ln_m.c) {
+                    return Err(rc_err(3200, "substr(): arguments not conformable"));
+                }
+                let mut d = Vec::with_capacity(r * c);
+                for i in 0..r {
+                    for j in 0..c {
+                        let s = &m.d[(if m.r == 1 { 0 } else { i }) * m.c + if m.c == 1 { 0 } else { j }];
+                        let st = st_m.d[(if st_m.r == 1 { 0 } else { i }) * st_m.c + if st_m.c == 1 { 0 } else { j }];
+                        let ln = ln_m.d[(if ln_m.r == 1 { 0 } else { i }) * ln_m.c + if ln_m.c == 1 { 0 } else { j }];
+                        if is_miss(st) {
+                            d.push(String::new());
+                            continue;
+                        }
+                        let bytes = mata_str_to_bytes(s);
+                        let n = bytes.len() as isize;
+                        let st_i = st.trunc() as isize;
+                        let start = if st_i > 0 {
+                            (st_i - 1).clamp(0, n) as usize
+                        } else if st_i < 0 {
+                            (n + st_i).clamp(0, n) as usize
+                        } else {
+                            0
+                        };
+                        let take = if is_miss(ln) {
+                            bytes.len().saturating_sub(start)
+                        } else {
+                            (ln.trunc().max(0.0) as usize).min(bytes.len().saturating_sub(start))
+                        };
+                        d.push(mata_bytes_to_str(&bytes[start..start + take]));
+                    }
+                }
+                Ok(Value::Str(SMat { r, c, d }))
+            }
+            "usubstr" | "udsubstr" => {
                 nargs(name, v, 3, 3)?;
                 let m = v[0].smat()?;
                 let st_m = real(name, v, 1)?;
@@ -2317,6 +2457,82 @@ impl Mata {
                     }
                 }
                 Ok(Value::Real(Mat { r, c, d }))
+            }
+            "strrpos" | "ustrrpos" => {
+                nargs(name, v, 2, 2)?;
+                let m = v[0].smat()?;
+                let tm = v[1].smat()?;
+                let r = m.r.max(tm.r);
+                let c = m.c.max(tm.c);
+                let ok_dim = |dr: usize, dc: usize| (dr == 1 || dr == r) && (dc == 1 || dc == c);
+                if !ok_dim(m.r, m.c) || !ok_dim(tm.r, tm.c) {
+                    return Err(rc_err(3200, format!("{name}(): arguments not conformable")));
+                }
+                let is_uni = name == "ustrrpos";
+                let mut d = Vec::with_capacity(r * c);
+                for i in 0..r {
+                    for j in 0..c {
+                        let s = &m.d[(if m.r == 1 { 0 } else { i }) * m.c + if m.c == 1 { 0 } else { j }];
+                        let t = &tm.d[(if tm.r == 1 { 0 } else { i }) * tm.c + if tm.c == 1 { 0 } else { j }];
+                        d.push(if t.is_empty() {
+                            if is_uni {
+                                (s.chars().count() + 1) as f64
+                            } else {
+                                (s.len() + 1) as f64
+                            }
+                        } else {
+                            match s.rfind(t.as_str()) {
+                                Some(b) => {
+                                    if is_uni {
+                                        (s[..b].chars().count() + 1) as f64
+                                    } else {
+                                        (b + 1) as f64
+                                    }
+                                }
+                                None => 0.0,
+                            }
+                        });
+                    }
+                }
+                Ok(Value::Real(Mat { r, c, d }))
+            }
+            "strtoname" | "ustrtoname" => {
+                nargs(name, v, 1, 2)?;
+                let m = v[0].smat()?;
+                let p = if v.len() == 2 {
+                    let pm = real(name, v, 1)?;
+                    pm.d.first().copied().unwrap_or(1.0)
+                } else {
+                    1.0
+                };
+                let is_uni = name == "ustrtoname";
+                let d: Vec<String> = m
+                    .d
+                    .iter()
+                    .map(|s| {
+                        let mut out = String::new();
+                        for ch in s.chars() {
+                            let ok = if is_uni {
+                                ch.is_alphanumeric() || ch == '_'
+                            } else {
+                                ch.is_ascii_alphanumeric() || ch == '_'
+                            };
+                            out.push(if ok { ch } else { '_' });
+                        }
+                        if p != 0.0 && out.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                            out.insert(0, '_');
+                        }
+                        if out.len() > 32 {
+                            let mut end = 32;
+                            while end > 0 && !out.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            out.truncate(end);
+                        }
+                        out
+                    })
+                    .collect();
+                Ok(Value::Str(SMat { r: m.r, c: m.c, d }))
             }
             "strtoreal" => {
                 let m = v[0].smat()?;
@@ -2592,6 +2808,18 @@ impl Mata {
                 };
                 Ok(Value::scalar(code))
             }
+            "_rmdir" => {
+                nargs(name, v, 1, 1)?;
+                let raw = text(name, v, 0)?;
+                let code = match h.resolve_path(&raw) {
+                    Ok(p) => match std::fs::remove_dir(&p) {
+                        Ok(()) => 0.0,
+                        Err(_) => -693.0,
+                    },
+                    Err(_) => -693.0,
+                };
+                Ok(Value::scalar(code))
+            }
             "pathjoin" => {
                 nargs(name, v, 2, 2)?;
                 let a = text(name, v, 0)?;
@@ -2614,6 +2842,73 @@ impl Mata {
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
                 Ok(Value::string(parent))
+            }
+            "pathsuffix" => {
+                let a = text(name, v, 0)?;
+                let ext = std::path::Path::new(&a)
+                    .extension()
+                    .map(|e| format!(".{}", e.to_string_lossy()))
+                    .unwrap_or_default();
+                Ok(Value::string(ext))
+            }
+            "pwd" => h.c_value("pwd"),
+            "chdir" => {
+                nargs(name, v, 1, 1)?;
+                let raw = text(name, v, 0)?;
+                h.chdir(&raw)?;
+                Ok(Value::Void)
+            }
+            "_chdir" => {
+                nargs(name, v, 1, 1)?;
+                let raw = text(name, v, 0)?;
+                match h.chdir(&raw) {
+                    Ok(()) => Ok(Value::scalar(0.0)),
+                    Err(_) => Ok(Value::scalar(-170.0)),
+                }
+            }
+            "dir" => {
+                nargs(name, v, 3, 4)?;
+                let raw_dir = text(name, v, 0)?;
+                let kind = text(name, v, 1)?.trim().to_ascii_lowercase();
+                let pattern = text(name, v, 2)?;
+                let complete = if v.len() >= 4 {
+                    num(name, v, 3).unwrap_or(0.0) != 0.0
+                } else {
+                    false
+                };
+                let dir_path = h.resolve_path(&raw_dir)?;
+                let mut out: Vec<String> = Vec::new();
+                if let Ok(entries) = std::fs::read_dir(&dir_path) {
+                    let pat_low = pattern.to_ascii_lowercase();
+                    for entry in entries.flatten() {
+                        let fname = entry.file_name().to_string_lossy().into_owned();
+                        if fname == "." || fname == ".." {
+                            continue;
+                        }
+                        let Ok(ft) = entry.file_type() else {
+                            continue;
+                        };
+                        let kind_ok = match kind.as_str() {
+                            "files" | "file" => ft.is_file(),
+                            "dirs" | "dir" => ft.is_dir(),
+                            "other" => !ft.is_file() && !ft.is_dir(),
+                            _ => false,
+                        };
+                        if !kind_ok {
+                            continue;
+                        }
+                        if mata_glob_match(&pat_low, &fname.to_ascii_lowercase()) {
+                            if complete {
+                                out.push(dir_path.join(&fname).display().to_string());
+                            } else {
+                                out.push(fname);
+                            }
+                        }
+                    }
+                }
+                out.sort();
+                let r = out.len();
+                Ok(Value::Str(SMat { r, c: 1, d: out }))
             }
             "norm" => {
                 nargs(name, v, 1, 2)?;
@@ -3301,4 +3596,50 @@ fn trigamma_fn(mut x: f64) -> f64 {
                         - inv2
                             * (1.0 / 42.0
                                 - inv2 * (1.0 / 30.0 - inv2 * (5.0 / 66.0 - inv2 * (691.0 / 2730.0))))))
+}
+
+/// Losslessly encodes raw bytes into a Rust `String`: valid UTF-8 runs are kept
+/// verbatim, while invalid bytes `0x80..=0xFF` are stored as Private Use Area
+/// sentinels `U+E080..=U+E0FF` so Mata's `fread()`/`strlen()`/`ascii()`/`ustrinvalidcnt()`
+/// can inspect arbitrary binary or non-UTF-8 files identically to Stata.
+pub(crate) fn mata_bytes_to_str(bytes: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(bytes.len());
+    let mut rem = bytes;
+    while !rem.is_empty() {
+        match std::str::from_utf8(rem) {
+            Ok(valid) => {
+                out.push_str(valid);
+                break;
+            }
+            Err(e) => {
+                let n = e.valid_up_to();
+                if n > 0 {
+                    out.push_str(std::str::from_utf8(&rem[..n]).unwrap_or(""));
+                }
+                let bad = rem[n];
+                out.push(char::from_u32(0xE000 + bad as u32).unwrap_or('\u{FFFD}'));
+                rem = &rem[n + 1..];
+            }
+        }
+    }
+    out
+}
+
+/// Decodes a Mata string (possibly containing `U+E080..=U+E0FF` raw-byte sentinels)
+/// back to its raw byte sequence.
+pub(crate) fn mata_str_to_bytes(s: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut buf = [0u8; 4];
+    for ch in s.chars() {
+        let cp = ch as u32;
+        if (0xE080..=0xE0FF).contains(&cp) {
+            out.push((cp - 0xE000) as u8);
+        } else {
+            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+        }
+    }
+    out
 }

@@ -348,7 +348,7 @@ global ok yes
     let mut interpreter = classroom_interpreter(target.clone());
     interpreter.run_file(&script).unwrap();
     let dataset = interpreter.dataset.as_ref().unwrap();
-    assert!(dataset.variable_index("wage").is_some());
+    assert!(dataset.variable_index("wage").is_none());
     assert!(dataset.variable_index("WAGE").is_some());
     assert!(dataset.variable_index("prov").is_some());
     assert!(dataset.variable_index("age2").is_some());
@@ -1511,7 +1511,7 @@ fn corpus_parity_stata_and_mata_features() {
     interp
         .exec_snippet(&format!(
             r#"
-import delimited "{}", clear
+import delimited "{}", bindquote(strict) clear
 assert _N == 2
 assert val[1] == 10 & val[2] == 20
 
@@ -2112,6 +2112,7 @@ cf _all using "{base}"
 replace b = 999 in 1
 save "{diff}", replace
 rcof `"cf _all using "{base}""' == 9
+replace b = 777 in 2
 rcof `"use "{base}""' == 4
 
 * 6. Weighted collapse ([aw=w] & [fw=w]) matching official Stata [D] collapse formulas
@@ -2197,7 +2198,7 @@ input str12 s double d byte a
 end
 assert s[1] == "hi there" & abs(d[1] - _pi) < 1e-15 & a[1] == .a & a[2] == .z
 assert strrpos("a/b/c", "/") == 4
-assert string(0.5684520591, "%12.0g") == "0.5684520591"
+assert string(0.5684520591, "%12.0g") == ".5684520591"
 assert string(1, "banana") == ""
 
 program define _ret_w3, rclass
@@ -2241,6 +2242,183 @@ end
             base = data_dta.display(),
             diff = diff_dta.display()
         ))
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wave4_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!("dodo_wave4_test_{}", std::process::id()));
+    let _ = fs::create_dir_all(&dir);
+    let mut interp = classroom_interpreter(dir.clone());
+
+    interp
+        .exec_snippet(
+            r#"
+* 1. Case-sensitive variable names ([U] 11.3) and set varabbrev on/off
+clear
+set obs 3
+gen ID = _n
+gen id = _n * 10
+gen q4_manage = _n * 100
+assert ID[2] == 2 & id[2] == 20
+assert "`c(varabbrev)'" == "on"
+set varabbrev off
+assert "`c(varabbrev)'" == "off"
+capture label variable q4 "wrong"
+assert _rc == 111
+local vl : variable label q4_manage
+assert `"`vl'"' == ""
+set varabbrev on
+assert "`c(varabbrev)'" == "on"
+
+* 2. c(changed) tracking across save/use/replace/clear
+save "w4_base.dta", replace
+assert c(changed) == 0
+replace id = 99 in 1
+assert c(changed) == 1
+save "w4_base.dta", replace
+assert c(changed) == 0
+use "w4_base.dta"
+assert c(changed) == 0
+
+* 3. .dta-persisted char, notes, : char, and Mata st_global("target[cname]")
+char define id[source] "src_a.csv"
+char define _dta[tag] "wave4"
+note id: first note on id
+save "w4_chars.dta", replace
+use "w4_chars.dta", clear
+assert `"`: char id[source]'"' == "src_a.csv"
+assert `"`: char _dta[tag]'"' == "wave4"
+assert `"`: char id[note0]'"' == "1"
+assert `"`: char id[note1]'"' == "first note on id"
+mata:
+    assert(st_global("id[source]") == "src_a.csv")
+    assert(st_global("_dta[tag]") == "wave4")
+    st_global("_dta[tag]", "updated")
+end
+assert `"`: char _dta[tag]'"' == "updated"
+
+* 4. tabulate, sort matcell() matrow() and tabstat, save
+clear
+set obs 5
+gen byte grp = 1 in 1/2
+replace grp = 2 in 3/5
+gen double x = _n * 2
+qui tabulate grp, sort matcell(F) matrow(R)
+assert F[1, 1] == 3 & R[1, 1] == 2
+assert F[2, 1] == 2 & R[2, 1] == 1
+qui tabstat x, by(grp) stat(mean min max) save
+mat S1 = r(Stat1)
+mat S2 = r(Stat2)
+assert abs(S1[1, 1] - 3) < 1e-12 & abs(S2[1, 1] - 8) < 1e-12
+
+* 5. putexcel + multi-sheet export excel, sheetreplace + import excel, describe
+putexcel set "w4_book.xlsx", sheet("Overview") replace open
+putexcel A1 = "Title", bold
+putexcel B1 = 42
+putexcel save
+qui export excel using "w4_book.xlsx", sheet("Data") sheetreplace firstrow(variables)
+import excel using "w4_book.xlsx", describe
+assert r(N_worksheet) == 2
+assert "`r(worksheet_1)'" == "Overview" & "`r(worksheet_2)'" == "Data"
+
+* 6. merge storage-type widening (str1 + str5 -> str5)
+clear
+set obs 1
+gen str1 code = ""
+save "w4_m1.dta", replace
+clear
+set obs 2
+gen str5 code = "k" + string(_n)
+gen double val = _n * 5
+save "w4_m2.dta", replace
+u "w4_m1.dta", clear
+qui merge 1:1 code using "w4_m2.dta", gen(_m)
+sa "w4_merged.dta", replace
+u "w4_merged.dta", clear
+assert "`: type code'" == "str5"
+assert _N == 3
+
+* 7. destring percent/dpcomma, tostring usedisplayformat (u), %w.0g leading zero
+clear
+set obs 2
+gen str10 p = "45%" in 1
+replace p = "50%" in 2
+destring p, replace percent
+assert abs(p[1] - 0.45) < 1e-12 & abs(p[2] - 0.50) < 1e-12
+gen double third = _n / 3
+tostring third, replace force u
+assert third[1] == ".33333333" & third[2] == ".66666667"
+
+* 8. import delimited bindquote(strict|loose), encoding(latin1|windows-1252), auto-header, outfile/infile
+file open h using "w4_l1.csv", write replace
+file write h "name" _n "Pe" _char(241) "a" _n
+file close h
+import delimited using "w4_l1.csv", encoding(latin1) clear
+assert name[1] == "Pe" + uchar(241) + "a"
+file open h using "w4_ml.csv", write replace
+file write h "id,txt" _n `"1,"a"' _n `"b""' _n "2,c" _n
+file close h
+import delimited using "w4_ml.csv", clear
+assert _N == 3
+import delimited using "w4_ml.csv", bindquote(strict) clear
+assert _N == 2 & txt[1] == "a" + char(10) + "b"
+file open h using "w4_num.csv", write replace
+file write h "1,2" _n "3,4" _n
+file close h
+import delimited using "w4_num.csv", clear
+assert _N == 2 & v1[1] == 1 & v2[2] == 4
+outfile using "w4_out.raw", replace
+infile double a double b using "w4_out.raw", clear
+assert _N == 2 & a[1] == 1 & b[2] == 4
+
+* 9. ustrregexm look-around, ustrtoname, hex float literals, out-of-range string subscript, syntax string asis
+assert ustrregexm("enr_2021.csv", "(?<![0-9])((19|20)[0-9]{2})(?![0-9])") == 1
+assert ustrregexs(1) == "2021"
+assert ustrtoname("1st col!") == "_1st_col_"
+assert abs(+1.0000000000000X+002 - 4) < 1e-12
+clear
+set obs 2
+gen str5 s = "hi"
+assert s[0] == "" & s[3] == ""
+program define _w4_asis
+    syntax [, SKIP(string asis)]
+    assert `"`macval(skip)'"' == `""""'
+end
+_w4_asis, skip("")
+discard
+_w4_asis, skip("")
+
+* 10. Mata fread raw bytes, strlen vs ustrlen, ascii rowvector, ustrinvalidcnt, strrpos, strtoname, invibeta, st_vlload, st_select, elementwise ustrregexm
+clear
+set obs 4
+gen double x = _n
+label define lbl 1 "one" 2 "two"
+label values x lbl
+mata:
+    fh = fopen("w4_l1.csv", "r")
+    buf = fread(fh, 1024)
+    fclose(fh)
+    assert(ustrinvalidcnt(buf) == 1)
+    b = ascii(buf)
+    assert(cols(b) == strlen(buf) & any(b :== 241))
+    assert(strrpos("a/b/c", "/") == 4)
+    assert(strtoname("1a b") == "_1a_b")
+    assert(abs(invibeta(2, 3, 0.5) - 0.38572757) < 1e-5)
+    assert(abs(invibetatail(2, 3, 0.5) - 0.38572757) < 1e-5)
+    st_vlload("lbl", vals, txts)
+    assert(rows(vals) == 2 & vals[2] == 2 & txts[2] == "two")
+    st_view(X = ., ., "x")
+    st_select(S = ., X, X :> 2)
+    assert(rows(S) == 2 & S[1] == 3 & S[2] == 4)
+    sv = ("a1" \ "bb" \ "c9")
+    m = ustrregexm(sv, "[0-9]")
+    assert(rows(m) == 3 & m[1] == 1 & m[2] == 0 & m[3] == 1)
+end
+"#,
+        )
         .unwrap();
 
     let _ = fs::remove_dir_all(&dir);

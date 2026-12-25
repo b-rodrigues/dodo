@@ -339,6 +339,125 @@ impl Interpreter {
                 let var = strip_quotes(rest.trim());
                 Ok(std::env::var(var).unwrap_or_default())
             }
+            "pwd" => Ok(self.cwd.display().to_string()),
+            "char" => {
+                // `: char _dta[cname]`, `: char varname[cname]`, `: char _dta[]`, `: char varname[]`
+                let spec = rest.trim();
+                let Some(open) = spec.find('[') else {
+                    return Ok(String::new());
+                };
+                if !spec.ends_with(']') {
+                    return Ok(String::new());
+                }
+                let target = spec[..open].trim();
+                let cname = spec[open + 1..spec.len() - 1].trim();
+                let Some(ds) = &self.dataset else {
+                    return Ok(String::new());
+                };
+                let is_dta = target.eq_ignore_ascii_case("_dta");
+                let resolved_var = if is_dta {
+                    None
+                } else {
+                    ds.variable_index(target)
+                        .map(|idx| ds.variables[idx].name.as_str())
+                };
+                if !is_dta && resolved_var.is_none() {
+                    return Ok(String::new());
+                }
+                if cname.is_empty() {
+                    let mut names: Vec<String> = ds
+                        .characteristics
+                        .iter()
+                        .filter(|c| match (is_dta, c.target()) {
+                            (
+                                true,
+                                dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
+                            ) => true,
+                            (
+                                false,
+                                dta::stata::dta::characteristic::CharacteristicTarget::Variable(v),
+                            ) => Some(v.as_str()) == resolved_var,
+                            _ => false,
+                        })
+                        .map(|c| c.name().to_string())
+                        .collect();
+                    names.sort();
+                    names.dedup();
+                    return Ok(names.join(" "));
+                }
+                for c in ds.characteristics.iter().rev() {
+                    let matches_target = match (is_dta, c.target()) {
+                        (
+                            true,
+                            dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
+                        ) => true,
+                        (
+                            false,
+                            dta::stata::dta::characteristic::CharacteristicTarget::Variable(v),
+                        ) => Some(v.as_str()) == resolved_var,
+                        _ => false,
+                    };
+                    if matches_target && c.name() == cname {
+                        return Ok(c.value().to_string());
+                    }
+                }
+                Ok(String::new())
+            }
+            "dir" => {
+                // `: dir "<dirname>" files|dirs|other "<pattern>" [, respectcase nofail]`
+                let (main, opts) = split_comma(rest.trim());
+                let respectcase = split_option_tokens(opts)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("respectcase"));
+                let toks = split_quoted_tokens(main);
+                if toks.len() < 3 {
+                    return Err(format!("invalid dir extended macro function: {expr}"));
+                }
+                let dir_path = self.resolve_path(&toks[0])?;
+                let kind = toks[1].to_ascii_lowercase();
+                let pattern = &toks[2];
+                let Ok(entries) = fs::read_dir(&dir_path) else {
+                    return Ok(String::new());
+                };
+                let mut matched: Vec<String> = Vec::new();
+                for entry in entries.flatten() {
+                    let fname = entry.file_name().to_string_lossy().into_owned();
+                    if fname == "." || fname == ".." {
+                        continue;
+                    }
+                    let Ok(ft) = entry.file_type() else {
+                        continue;
+                    };
+                    let kind_ok = match kind.as_str() {
+                        "files" | "file" => ft.is_file(),
+                        "dirs" | "dir" => ft.is_dir(),
+                        "other" => !ft.is_file() && !ft.is_dir(),
+                        _ => false,
+                    };
+                    if !kind_ok {
+                        continue;
+                    }
+                    let name_cmp = if respectcase {
+                        fname.clone()
+                    } else {
+                        fname.to_ascii_lowercase()
+                    };
+                    let pat_cmp = if respectcase {
+                        pattern.clone()
+                    } else {
+                        pattern.to_ascii_lowercase()
+                    };
+                    if wildcard_match(&pat_cmp, &name_cmp) {
+                        matched.push(fname);
+                    }
+                }
+                matched.sort();
+                let formatted: Vec<String> = matched
+                    .into_iter()
+                    .map(|f| format!("\"{f}\""))
+                    .collect();
+                Ok(formatted.join(" "))
+            }
             other => Err(format!("extended macro function '{other}' is not implemented")),
         }
     }
@@ -908,7 +1027,7 @@ impl Interpreter {
                     .open_files
                     .get_mut(handle)
                     .ok_or_else(|| format!("file handle '{handle}' is not open"))?;
-                file.write_all(formatted.as_bytes())
+                file.write_all(&formatted)
                     .map_err(|err| format!("file write: {err}"))?;
                 Ok(())
             }
@@ -945,11 +1064,11 @@ impl Interpreter {
         }
     }
 
-    pub(super) fn format_file_write_items(&self, items: &str) -> Result<String, String> {
+    pub(super) fn format_file_write_items(&self, items: &str) -> Result<Vec<u8>, String> {
         let chars: Vec<char> = items.chars().collect();
         let len = chars.len();
         let mut i = 0usize;
-        let mut out = String::new();
+        let mut out: Vec<u8> = Vec::new();
         while i < len {
             while i < len && chars[i].is_whitespace() {
                 i += 1;
@@ -983,7 +1102,7 @@ impl Interpreter {
                 if depth > 0 {
                     return Err(rc_err(198, "unmatched compound quote in file write"));
                 }
-                out.push_str(&buf);
+                out.extend_from_slice(buf.as_bytes());
                 continue;
             }
             // Regular double-quoted string: "..."
@@ -1003,7 +1122,7 @@ impl Interpreter {
                 if !closed {
                     return Err(rc_err(198, "unmatched quote in file write"));
                 }
-                out.push_str(&buf);
+                out.extend_from_slice(buf.as_bytes());
                 continue;
             }
             // Optional display format %fmt followed by (expr) or quoted string
@@ -1080,13 +1199,13 @@ impl Interpreter {
                 let env = self.scalar_env();
                 let val = evaluate(expr_buf.trim(), &env)?;
                 if let Some(fmt) = fmt_spec {
-                    out.push_str(&format_cell_with_stata_fmt(&val, &fmt));
+                    out.extend_from_slice(format_cell_with_stata_fmt(&val, &fmt).as_bytes());
                 } else {
                     match val {
-                        Cell::Number(n) => out.push_str(&format_stata_number(n)),
-                        Cell::String(s) => out.push_str(&s),
-                        Cell::Missing => out.push('.'),
-                        Cell::ExtendedMissing(m) => out.push_str(&m.to_string()),
+                        Cell::Number(n) => out.extend_from_slice(format_stata_number(n).as_bytes()),
+                        Cell::String(s) => out.extend_from_slice(s.as_bytes()),
+                        Cell::Missing => out.push(b'.'),
+                        Cell::ExtendedMissing(m) => out.extend_from_slice(m.to_string().as_bytes()),
                     }
                 }
                 continue;
@@ -1094,7 +1213,7 @@ impl Interpreter {
             if fmt_spec.is_some() {
                 return Err(rc_err(198, "invalid item after format specification in file write"));
             }
-            // Directives: _n, _newline, _n(#), _tab, _tab(#), _skip(#), _col(#), _column(#), _page
+            // Directives: _n, _newline, _n(#), _tab, _tab(#), _skip(#), _col(#), _column(#), _page, _char(#)
             let start = i;
             while i < len && !chars[i].is_whitespace() {
                 i += 1;
@@ -1102,11 +1221,22 @@ impl Interpreter {
             let tok: String = chars[start..i].iter().collect();
             let low = tok.to_ascii_lowercase();
             if low == "_n" || low == "_newline" {
-                out.push('\n');
+                out.push(b'\n');
             } else if low == "_tab" {
-                out.push('\t');
+                out.push(b'\t');
             } else if low == "_page" {
-                out.push('\x0c');
+                out.push(0x0c);
+            } else if let Some(arg) = low
+                .strip_prefix("_char(")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                let code: u8 = arg
+                    .trim()
+                    .parse::<u16>()
+                    .ok()
+                    .and_then(|n| u8::try_from(n).ok())
+                    .ok_or_else(|| rc_err(198, format!("invalid file write directive: {tok}")))?;
+                out.push(code);
             } else if let Some(arg) = low
                 .strip_prefix("_n(")
                 .or_else(|| low.strip_prefix("_newline("))
@@ -1116,9 +1246,7 @@ impl Interpreter {
                     .trim()
                     .parse()
                     .map_err(|_| rc_err(198, format!("invalid file write directive: {tok}")))?;
-                for _ in 0..n {
-                    out.push('\n');
-                }
+                out.extend(std::iter::repeat_n(b'\n', n));
             } else if let Some(arg) = low
                 .strip_prefix("_tab(")
                 .and_then(|s| s.strip_suffix(')'))
@@ -1127,9 +1255,7 @@ impl Interpreter {
                     .trim()
                     .parse()
                     .map_err(|_| rc_err(198, format!("invalid file write directive: {tok}")))?;
-                for _ in 0..n {
-                    out.push('\t');
-                }
+                out.extend(std::iter::repeat_n(b'\t', n));
             } else if let Some(arg) = low
                 .strip_prefix("_skip(")
                 .and_then(|s| s.strip_suffix(')'))
@@ -1138,9 +1264,7 @@ impl Interpreter {
                     .trim()
                     .parse()
                     .map_err(|_| rc_err(198, format!("invalid file write directive: {tok}")))?;
-                for _ in 0..n {
-                    out.push(' ');
-                }
+                out.extend(std::iter::repeat_n(b' ', n));
             } else if let Some(arg) = low
                 .strip_prefix("_col(")
                 .or_else(|| low.strip_prefix("_column("))
@@ -1150,11 +1274,13 @@ impl Interpreter {
                     .trim()
                     .parse()
                     .map_err(|_| rc_err(198, format!("invalid file write directive: {tok}")))?;
-                let cur_col = out.rsplit('\n').next().map_or(0, |s| s.chars().count()) + 1;
+                let cur_col = out
+                    .rsplit(|&b| b == b'\n')
+                    .next()
+                    .map_or(0, |s| String::from_utf8_lossy(s).chars().count())
+                    + 1;
                 if target > cur_col {
-                    for _ in 0..(target - cur_col) {
-                        out.push(' ');
-                    }
+                    out.extend(std::iter::repeat_n(b' ', target - cur_col));
                 }
             } else if let Some(arg) = low
                 .strip_prefix("_page(")
@@ -1164,9 +1290,7 @@ impl Interpreter {
                     .trim()
                     .parse()
                     .map_err(|_| rc_err(198, format!("invalid file write directive: {tok}")))?;
-                for _ in 0..n {
-                    out.push('\x0c');
-                }
+                out.extend(std::iter::repeat_n(0x0c, n));
             } else {
                 return Err(rc_err(198, format!("invalid file write item: {tok}")));
             }
@@ -1928,6 +2052,60 @@ impl Interpreter {
                 }
                 Ok(())
             }
+            "display" | "displ" | "disp" | "dis" | "di" => {
+                if !self.options.quiet {
+                    if let (Some(b), Some(v)) = (
+                        resolve_matrix(
+                            "e(b)",
+                            &self.matrices,
+                            &self.r_matrices,
+                            &self.e_matrices,
+                            self.last_regression.as_ref(),
+                        ),
+                        resolve_matrix(
+                            "e(V)",
+                            &self.matrices,
+                            &self.r_matrices,
+                            &self.e_matrices,
+                            self.last_regression.as_ref(),
+                        ),
+                    ) {
+                        let zcrit = crate::regression::normal_inv_cdf(
+                            1.0 - (1.0 - self.level / 100.0) / 2.0,
+                        );
+                        println!(
+                            "{:>14} | {:>10} {:>10} {:>7} {:>6}   [{:.0}% conf. interval]",
+                            "", "Coef.", "Std. err.", "z", "P>|z|", self.level
+                        );
+                        for j in 0..b.cols {
+                            let cname = b
+                                .col_names
+                                .get(j)
+                                .cloned()
+                                .unwrap_or_else(|| format!("c{}", j + 1));
+                            let coef = b.get(0, j);
+                            let var = if j < v.rows && j < v.cols {
+                                v.get(j, j)
+                            } else {
+                                f64::NAN
+                            };
+                            let se = if var >= 0.0 { var.sqrt() } else { f64::NAN };
+                            let z = if se > 0.0 { coef / se } else { f64::NAN };
+                            let p = if z.is_finite() {
+                                2.0 * (1.0 - crate::regression::normal_cdf(z.abs()))
+                            } else {
+                                f64::NAN
+                            };
+                            let lo = coef - zcrit * se;
+                            let hi = coef + zcrit * se;
+                            println!(
+                                "{cname:>14} | {coef:>10.6} {se:>10.6} {z:>7.2} {p:>6.3}   {lo:>10.6} {hi:>10.6}"
+                            );
+                        }
+                    }
+                }
+                Ok(())
+            }
             "list" | "li" | "lis" | "l" => {
                 if !self.options.quiet {
                     let mut scalars: Vec<(&String, f64)> = self
@@ -2300,11 +2478,14 @@ impl Interpreter {
                     }
                 }
                 "varlist" | "varname" => {
-                    let dataset = self
-                        .dataset
-                        .as_ref()
-                        .ok_or_else(|| "no data in memory".to_string())?;
-                    let vars: Vec<String> = if body.is_empty() {
+                    if body.is_empty() && optional && default_none && self.dataset.is_none() {
+                        self.locals.insert("varlist".to_string(), String::new());
+                    } else {
+                        let dataset = self
+                            .dataset
+                            .as_ref()
+                            .ok_or_else(|| "no data in memory".to_string())?;
+                        let vars: Vec<String> = if body.is_empty() {
                         if !optional {
                             return Err(format!("{kind} required"));
                         } else if default_none {
@@ -2334,6 +2515,7 @@ impl Interpreter {
                         }
                     }
                     self.locals.insert("varlist".to_string(), vars.join(" "));
+                    }
                 }
                 "namelist" | "name" => {
                     if body.is_empty() && !optional {
@@ -2444,6 +2626,7 @@ impl Interpreter {
                             ds.variables[col].name.clone()
                         }
                         "passthru" => format!("{}({raw})", spec_entry.local_name),
+                        "string_asis" => raw.to_string(),
                         _ => strip_quotes(raw).to_string(),
                     };
                     self.locals
@@ -2618,37 +2801,165 @@ impl Interpreter {
             Err(_) => {}
         }
 
-        // Handle mixed string literals and expressions such as `display "result=" %9.3f 3 * 4`.
+        // Handle mixed string literals and expressions such as `display "result=" %9.3f 3 * 4`,
+        // including Stata display directives (`as txt`, `as res`, `_n`, `_col(#)`, `_skip(#)`)
+        // and compound double quotes (`"..."').
         let eval_seg = |seg: &str| -> Option<String> {
-            let s = seg.trim();
+            let mut s = seg.trim();
             if s.is_empty() {
                 return None;
             }
-            // Stata directives `_n` / `_newline` are case-sensitive (`_N` is observation count).
-            if s == "_n" || s == "_newline" {
-                return Some("\n".to_string());
-            }
-            if let Some(inner) = s.strip_prefix("_n(").and_then(|r| r.strip_suffix(')')) {
-                if let Ok(n) = inner.trim().parse::<usize>() {
-                    return Some("\n".repeat(n));
+            let mut prefix_out = String::new();
+            // Strip leading display directives (`as <style>`, `_n`, `_newline`, `_n(#)`, `_col(#)`, `_skip(#)`, `_c`, `_continue`)
+            loop {
+                let st = s.trim_start();
+                if st.is_empty() {
+                    s = "";
+                    break;
                 }
+                let (tok, after) = split_word(st);
+                let low = tok.to_ascii_lowercase();
+                if low == "as" {
+                    let (_, after_style) = split_word(after.trim_start());
+                    s = after_style;
+                    continue;
+                }
+                if tok == "_n" || tok == "_newline" {
+                    prefix_out.push('\n');
+                    s = after;
+                    continue;
+                }
+                if let Some(inner) = tok
+                    .strip_prefix("_n(")
+                    .or_else(|| tok.strip_prefix("_newline("))
+                    .and_then(|r| r.strip_suffix(')'))
+                {
+                    if let Ok(n) = inner.trim().parse::<usize>() {
+                        prefix_out.push_str(&"\n".repeat(n));
+                    }
+                    s = after;
+                    continue;
+                }
+                if low == "_c" || low == "_continue" {
+                    s = after;
+                    continue;
+                }
+                if let Some(inner) = low
+                    .strip_prefix("_skip(")
+                    .and_then(|r| r.strip_suffix(')'))
+                {
+                    if let Ok(n) = inner.trim().parse::<usize>() {
+                        prefix_out.push_str(&" ".repeat(n));
+                    }
+                    s = after;
+                    continue;
+                }
+                if low.starts_with("_col(") && low.ends_with(')') {
+                    s = after;
+                    continue;
+                }
+                s = st;
+                break;
+            }
+            // Strip trailing display directives (`as <style>`, `_c`, `_continue`, `_col(#)`)
+            loop {
+                let st = s.trim_end();
+                if st.is_empty() {
+                    s = "";
+                    break;
+                }
+                let toks: Vec<&str> = st.split_whitespace().collect();
+                if toks.len() >= 2 && toks[toks.len() - 2].eq_ignore_ascii_case("as") {
+                    let style = toks[toks.len() - 1].to_ascii_lowercase();
+                    if matches!(
+                        style.as_str(),
+                        "txt" | "text" | "res" | "result" | "err" | "error" | "inp" | "input"
+                            | "smcl" | "asis"
+                    ) {
+                        let cut1 = st.rfind(toks[toks.len() - 1]).unwrap_or(st.len());
+                        let before1 = st[..cut1].trim_end();
+                        let cut2 = before1.rfind(toks[toks.len() - 2]).unwrap_or(before1.len());
+                        s = before1[..cut2].trim_end();
+                        continue;
+                    }
+                }
+                if let Some(&last) = toks.last() {
+                    let llow = last.to_ascii_lowercase();
+                    if llow == "_c"
+                        || llow == "_continue"
+                        || (llow.starts_with("_col(") && llow.ends_with(')'))
+                    {
+                        let cut = st.rfind(last).unwrap_or(st.len());
+                        s = st[..cut].trim_end();
+                        continue;
+                    }
+                }
+                s = st;
+                break;
+            }
+            let s = s.trim();
+            if s.is_empty() {
+                return if prefix_out.is_empty() {
+                    None
+                } else {
+                    Some(prefix_out)
+                };
             }
             let (tok, after) = split_word(s);
             if tok.starts_with('%') && !after.trim().is_empty() {
                 if let Ok(cell) = evaluate(after.trim(), &env) {
-                    return Some(format_cell_with_stata_fmt(&cell, tok));
+                    return Some(format!(
+                        "{prefix_out}{}",
+                        format_cell_with_stata_fmt(&cell, tok)
+                    ));
                 }
             }
-            evaluate(s, &env).ok().map(|c| format_cell_for_display(&c))
+            if let Ok(c) = evaluate(s, &env) {
+                return Some(format!("{prefix_out}{}", format_cell_for_display(&c)));
+            }
+            if !prefix_out.is_empty() {
+                Some(prefix_out)
+            } else {
+                None
+            }
         };
         let mut output = String::new();
         let mut expr_buf = String::new();
         let mut str_buf = String::new();
         let mut in_string = false;
+        let mut comp_depth: usize = 0;
         let mut paren_depth: usize = 0;
         let mut matched_any = false;
         let mut pending_dup: Option<usize> = None;
-        for ch in trimmed.chars() {
+        let chars: Vec<char> = trimmed.chars().collect();
+        let mut idx = 0usize;
+        while idx < chars.len() {
+            let ch = chars[idx];
+            if comp_depth > 0 {
+                if ch == '`' && chars.get(idx + 1) == Some(&'"') {
+                    comp_depth += 1;
+                    str_buf.push('`');
+                    str_buf.push('"');
+                    idx += 2;
+                    continue;
+                }
+                if ch == '"' && chars.get(idx + 1) == Some(&'\'') {
+                    comp_depth -= 1;
+                    idx += 2;
+                    if comp_depth == 0 {
+                        let rep = pending_dup.take().unwrap_or(1);
+                        output.push_str(&str_buf.repeat(rep));
+                        str_buf.clear();
+                    } else {
+                        str_buf.push('"');
+                        str_buf.push('\'');
+                    }
+                    continue;
+                }
+                str_buf.push(ch);
+                idx += 1;
+                continue;
+            }
             if in_string {
                 if ch == '"' {
                     in_string = false;
@@ -2658,6 +2969,7 @@ impl Interpreter {
                 } else {
                     str_buf.push(ch);
                 }
+                idx += 1;
                 continue;
             }
             if paren_depth > 0 {
@@ -2667,6 +2979,26 @@ impl Interpreter {
                 } else if ch == ')' {
                     paren_depth -= 1;
                 }
+                idx += 1;
+                continue;
+            }
+            if ch == '`' && chars.get(idx + 1) == Some(&'"') {
+                let seg = expr_buf.trim();
+                if let Some(inner) = seg
+                    .strip_prefix("_dup(")
+                    .or_else(|| seg.strip_prefix("_d("))
+                    .and_then(|r| r.strip_suffix(')'))
+                {
+                    if let Ok(Cell::Number(v)) = evaluate(inner.trim(), &env) {
+                        pending_dup = Some(v.max(0.0).floor() as usize);
+                    }
+                } else if let Some(formatted) = eval_seg(&expr_buf) {
+                    output.push_str(&formatted);
+                }
+                expr_buf.clear();
+                comp_depth = 1;
+                matched_any = true;
+                idx += 2;
                 continue;
             }
             if ch == '"' {
@@ -2685,12 +3017,14 @@ impl Interpreter {
                 expr_buf.clear();
                 in_string = true;
                 matched_any = true;
-            } else {
-                if ch == '(' {
-                    paren_depth += 1;
-                }
-                expr_buf.push(ch);
+                idx += 1;
+                continue;
             }
+            if ch == '(' {
+                paren_depth += 1;
+            }
+            expr_buf.push(ch);
+            idx += 1;
         }
         if let Some(formatted) = eval_seg(&expr_buf) {
             output.push_str(&formatted);
@@ -2714,14 +3048,20 @@ impl Interpreter {
                 }
                 let mut replace = false;
                 let mut append = false;
+                let mut is_text = false;
                 let mut log_name = "default".to_string();
                 for opt in split_option_tokens(options) {
                     if opt.eq_ignore_ascii_case("replace") {
                         replace = true;
                     } else if opt.eq_ignore_ascii_case("append") {
                         append = true;
-                    } else if opt.eq_ignore_ascii_case("text") || opt.eq_ignore_ascii_case("smcl") {
-                        // format accepted
+                    } else if opt.eq_ignore_ascii_case("text") || opt.eq_ignore_ascii_case("t") {
+                        is_text = true;
+                    } else if opt.eq_ignore_ascii_case("smcl")
+                        || opt.eq_ignore_ascii_case("nomsg")
+                        || opt.eq_ignore_ascii_case("msg")
+                    {
+                        // format/message options accepted
                     } else if let Some(inner) = parse_paren_option(&opt, &["name"]) {
                         log_name = inner;
                     } else {
@@ -2731,7 +3071,10 @@ impl Interpreter {
                 if self.open_logs.contains_key(&log_name) {
                     return Err(format!("log '{log_name}' already open"));
                 }
-                let path = self.resolve_path(raw)?;
+                let mut path = self.resolve_path(raw)?;
+                if path.extension().is_none() {
+                    path.set_extension(if is_text { "log" } else { "smcl" });
+                }
                 if path.exists() && !replace && !append {
                     return Err(format!("file already exists: {}", path.display()));
                 }
@@ -3491,6 +3834,7 @@ impl Interpreter {
     }
 
     pub(super) fn exec_char(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        use dta::stata::dta::characteristic::CharacteristicTarget;
         let trimmed = rest.trim();
         let (first, after) = split_word(trimmed);
         let lower = first.to_ascii_lowercase();
@@ -3498,7 +3842,59 @@ impl Interpreter {
             let _ = quiet;
             return Ok(());
         }
-        if lower == "rename" || lower == "copy" {
+        if lower == "rename" {
+            let parts = split_quoted_tokens(after.trim());
+            if parts.len() == 2 {
+                if let Some(ds) = self.dataset.as_mut() {
+                    let old_t = if parts[0].eq_ignore_ascii_case("_dta") {
+                        CharacteristicTarget::Dataset
+                    } else {
+                        CharacteristicTarget::Variable(parts[0].clone())
+                    };
+                    let new_t = if parts[1].eq_ignore_ascii_case("_dta") {
+                        CharacteristicTarget::Dataset
+                    } else {
+                        CharacteristicTarget::Variable(parts[1].clone())
+                    };
+                    let moved: Vec<(String, String)> = ds
+                        .characteristics
+                        .iter()
+                        .filter(|c| c.target() == &old_t)
+                        .map(|c| (c.name().to_string(), c.value().to_string()))
+                        .collect();
+                    ds.characteristics.retain(|c| c.target() != &old_t);
+                    for (cname, val) in moved {
+                        ds.set_characteristic(new_t.clone(), &cname, &val)?;
+                    }
+                }
+            }
+            return Ok(());
+        }
+        if lower == "copy" {
+            let parts = split_quoted_tokens(after.trim());
+            if parts.len() == 2 {
+                if let Some(ds) = self.dataset.as_mut() {
+                    let old_t = if parts[0].eq_ignore_ascii_case("_dta") {
+                        CharacteristicTarget::Dataset
+                    } else {
+                        CharacteristicTarget::Variable(parts[0].clone())
+                    };
+                    let new_t = if parts[1].eq_ignore_ascii_case("_dta") {
+                        CharacteristicTarget::Dataset
+                    } else {
+                        CharacteristicTarget::Variable(parts[1].clone())
+                    };
+                    let copied: Vec<(String, String)> = ds
+                        .characteristics
+                        .iter()
+                        .filter(|c| c.target() == &old_t)
+                        .map(|c| (c.name().to_string(), c.value().to_string()))
+                        .collect();
+                    for (cname, val) in copied {
+                        ds.set_characteristic(new_t.clone(), &cname, &val)?;
+                    }
+                }
+            }
             return Ok(());
         }
         let spec = if lower == "define" || lower == "def" {
@@ -3512,13 +3908,119 @@ impl Interpreter {
                 let var = lhs[..lb].trim().to_string();
                 let cname = lhs[lb + 1..rb].trim().to_string();
                 let text = strip_quotes(val.trim()).to_string();
-                let key = format!("{var}[{cname}]");
-                if text.is_empty() {
-                    self.globals.remove(&format!("__char_{key}"));
-                } else {
-                    self.globals.insert(format!("__char_{key}"), text);
+                if let Some(ds) = self.dataset.as_mut() {
+                    let target = if var.eq_ignore_ascii_case("_dta") {
+                        CharacteristicTarget::Dataset
+                    } else {
+                        let resolved = ds
+                            .column_index(&var)
+                            .map(|i| ds.variables[i].name.clone())
+                            .unwrap_or(var);
+                        CharacteristicTarget::Variable(resolved)
+                    };
+                    ds.set_characteristic(target, &cname, &text)?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// `[D] notes` / `note`: attach, list, or drop dataset and variable notes
+    /// (stored as `note0`, `note1`, ... characteristics per Stata specification).
+    pub(super) fn exec_notes(
+        &mut self,
+        command: &str,
+        rest: &str,
+        quiet: bool,
+    ) -> Result<(), String> {
+        use dta::stata::dta::characteristic::CharacteristicTarget;
+        let cmd_low = command.to_ascii_lowercase();
+        // Handle `note: text` / `notes: text` (colon attached to command)
+        let (target_opt, text_opt) = if cmd_low.ends_with(':') {
+            (Some("_dta".to_string()), Some(rest.trim().to_string()))
+        } else {
+            let trimmed = rest.trim();
+            if trimmed.is_empty() {
+                (None, None)
+            } else if let Some(after_colon) = trimmed.strip_prefix(':') {
+                (Some("_dta".to_string()), Some(after_colon.trim().to_string()))
+            } else if let Some(colon_pos) = trimmed.find(':') {
+                let lhs = trimmed[..colon_pos].trim();
+                let rhs = trimmed[colon_pos + 1..].trim();
+                if !lhs.contains(' ') {
+                    (Some(lhs.to_string()), Some(rhs.to_string()))
+                } else {
+                    (None, None)
+                }
+            } else {
+                (None, None)
+            }
+        };
+
+        if let (Some(target_name), Some(note_text)) = (target_opt, text_opt) {
+            let ds = self
+                .dataset
+                .as_mut()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let target = if target_name.eq_ignore_ascii_case("_dta") {
+                CharacteristicTarget::Dataset
+            } else {
+                let idx = ds.column_index(&target_name)?;
+                CharacteristicTarget::Variable(ds.variables[idx].name.clone())
+            };
+            let current_n: usize = ds
+                .characteristics
+                .iter()
+                .find(|c| c.target() == &target && c.name() == "note0")
+                .and_then(|c| c.value().trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            let next_n = current_n + 1;
+            ds.set_characteristic(target.clone(), "note0", &next_n.to_string())?;
+            ds.set_characteristic(target, &format!("note{next_n}"), &note_text)?;
+            return Ok(());
+        }
+
+        let (sub, after_sub) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "drop" => {
+                if let Some(ds) = self.dataset.as_mut() {
+                    let arg = after_sub.trim();
+                    if arg.is_empty() || arg.eq_ignore_ascii_case("_all") {
+                        ds.characteristics
+                            .retain(|c| !c.name().starts_with("note"));
+                    } else {
+                        for tok in split_names(arg) {
+                            let target = if tok.eq_ignore_ascii_case("_dta") {
+                                CharacteristicTarget::Dataset
+                            } else {
+                                let resolved = ds
+                                    .column_index(&tok)
+                                    .map(|i| ds.variables[i].name.clone())
+                                    .unwrap_or(tok);
+                                CharacteristicTarget::Variable(resolved)
+                            };
+                            ds.characteristics.retain(|c| {
+                                !(c.target() == &target && c.name().starts_with("note"))
+                            });
+                        }
+                    }
+                }
+            }
+            "" | "list" | "l" if !quiet => {
+                if let Some(ds) = &self.dataset {
+                    for c in &ds.characteristics {
+                        if c.name().starts_with("note") && c.name() != "note0" {
+                            println!(
+                                "{}: {}: {}",
+                                c.target().as_variable_name(),
+                                c.name(),
+                                c.value()
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
         Ok(())
     }

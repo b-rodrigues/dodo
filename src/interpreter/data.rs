@@ -1734,7 +1734,34 @@ impl Interpreter {
         }
 
         // Build output schema: master vars + selected using-only vars + optional _merge.
+        // Widen storage types for shared key and overlap columns (e.g., str1 + str5 -> str5)
+        // matching Stata [D] merge semantics.
+        let widen_var_type = |a: VariableType, b: VariableType| -> VariableType {
+            match (a, b) {
+                (VariableType::LongString, _) | (_, VariableType::LongString) => {
+                    VariableType::LongString
+                }
+                (VariableType::FixedString(la), VariableType::FixedString(lb)) => {
+                    VariableType::FixedString(la.max(lb))
+                }
+                (VariableType::Double, _) | (_, VariableType::Double) => VariableType::Double,
+                (VariableType::Float, _) | (_, VariableType::Float) => VariableType::Float,
+                (VariableType::Long, _) | (_, VariableType::Long) => VariableType::Long,
+                (VariableType::Int, _) | (_, VariableType::Int) => VariableType::Int,
+                _ => a,
+            }
+        };
         let mut new_variables = master.variables.clone();
+        for (&mcol, &ucol) in master_key_cols.iter().zip(using_key_cols.iter()) {
+            let widened = widen_var_type(
+                new_variables[mcol].storage_type,
+                using_ds.variables[ucol].storage_type,
+            );
+            if widened != new_variables[mcol].storage_type {
+                new_variables[mcol].storage_type = widened;
+                new_variables[mcol].format = default_format(widened).to_string();
+            }
+        }
         let mut using_only_cols: Vec<usize> = Vec::new();
         let mut overlap_cols: Vec<(usize, usize)> = Vec::new();
         for (uidx, uvar) in using_ds.variables.iter().enumerate() {
@@ -1747,6 +1774,11 @@ impl Interpreter {
                 }
             }
             if let Some(mcol) = master.variable_index(&uvar.name) {
+                let widened = widen_var_type(new_variables[mcol].storage_type, uvar.storage_type);
+                if widened != new_variables[mcol].storage_type {
+                    new_variables[mcol].storage_type = widened;
+                    new_variables[mcol].format = default_format(widened).to_string();
+                }
                 overlap_cols.push((mcol, uidx));
             } else {
                 using_only_cols.push(uidx);
@@ -3081,6 +3113,9 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let mut replace = false;
         let mut force = false;
+        let mut percent = false;
+        let mut dpcomma = false;
+        let mut use_float = false;
         let mut gen_vars: Option<Vec<String>> = None;
         let mut ignore_chars = String::new();
         for opt in split_option_tokens(options) {
@@ -3088,6 +3123,12 @@ impl Interpreter {
                 replace = true;
             } else if opt.eq_ignore_ascii_case("force") {
                 force = true;
+            } else if opt.eq_ignore_ascii_case("percent") {
+                percent = true;
+            } else if opt.eq_ignore_ascii_case("dpcomma") {
+                dpcomma = true;
+            } else if opt.eq_ignore_ascii_case("float") {
+                use_float = true;
             } else if let Some(inner) = parse_paren_option(
                 &opt,
                 &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
@@ -3139,7 +3180,7 @@ impl Interpreter {
                         continue;
                     }
                 };
-                let cleaned: String = if ignore_chars.is_empty() {
+                let mut cleaned: String = if ignore_chars.is_empty() {
                     text.trim().to_string()
                 } else {
                     text.chars()
@@ -3148,10 +3189,19 @@ impl Interpreter {
                         .trim()
                         .to_string()
                 };
+                let mut had_pct = false;
+                if percent && cleaned.contains('%') {
+                    had_pct = true;
+                    cleaned = cleaned.replace('%', "").trim().to_string();
+                }
+                if dpcomma {
+                    cleaned = cleaned.replace(',', ".");
+                }
                 if cleaned.is_empty() || cleaned == "." {
                     vals.push(Cell::Missing);
                 } else if let Some(num) = cleaned.parse::<f64>().ok().filter(|v| v.is_finite()) {
-                    vals.push(Cell::Number(num));
+                    let final_num = if had_pct { num / 100.0 } else { num };
+                    vals.push(Cell::Number(final_num));
                 } else if force {
                     vals.push(Cell::Missing);
                 } else {
@@ -3165,12 +3215,17 @@ impl Interpreter {
             converted.push((col, target, vals));
         }
 
+        let target_type = if use_float {
+            VariableType::Float
+        } else {
+            VariableType::Double
+        };
         for (col, target, vals) in converted {
             if let Some(new_name) = target {
-                dataset.add_variable(new_name, VariableType::Double, vals)?;
+                dataset.add_variable(new_name, target_type, vals)?;
             } else {
-                dataset.variables[col].storage_type = VariableType::Double;
-                dataset.variables[col].format = default_format(VariableType::Double).to_string();
+                dataset.variables[col].storage_type = target_type;
+                dataset.variables[col].format = default_format(target_type).to_string();
                 for (row, val) in dataset.rows.iter_mut().zip(vals) {
                     row[col] = val;
                 }
@@ -3190,9 +3245,7 @@ impl Interpreter {
                 replace = true;
             } else if opt.eq_ignore_ascii_case("force") {
                 // accepted
-            } else if opt.eq_ignore_ascii_case("usedisplayformat")
-                || opt.eq_ignore_ascii_case("usedisplayf")
-            {
+            } else if "usedisplayformat".starts_with(&opt.to_ascii_lowercase()) && !opt.is_empty() {
                 use_display_fmt = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["format", "fmt", "f"]) {
                 fmt_opt = Some(strip_quotes(inner.trim()).to_string());
