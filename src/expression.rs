@@ -1962,6 +1962,43 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             Some(x) if x > 0.0 => Ok(Cell::Number(ln_gamma_scalar(x))),
             _ => Ok(Cell::Missing),
         },
+        "betaden" => {
+            if values.len() != 3 {
+                return Err("betaden() requires 3 arguments".to_string());
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+            ) {
+                (Some(a), Some(b), Some(x)) if a > 0.0 && b > 0.0 => {
+                    if !(0.0..=1.0).contains(&x) {
+                        Ok(Cell::Number(0.0))
+                    } else if x == 0.0 {
+                        Ok(Cell::Number(if a > 1.0 {
+                            0.0
+                        } else if (a - 1.0).abs() == 0.0 {
+                            b
+                        } else {
+                            f64::NAN
+                        }))
+                    } else if x == 1.0 {
+                        Ok(Cell::Number(if b > 1.0 {
+                            0.0
+                        } else if (b - 1.0).abs() == 0.0 {
+                            a
+                        } else {
+                            f64::NAN
+                        }))
+                    } else {
+                        let log_b = ln_gamma_scalar(a) + ln_gamma_scalar(b) - ln_gamma_scalar(a + b);
+                        let v = ((a - 1.0) * x.ln() + (b - 1.0) * (1.0 - x).ln() - log_b).exp();
+                        Ok(if v.is_finite() { Cell::Number(v) } else { Cell::Missing })
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
         "lnfactorial" => match numeric_arg(&values, 0)? {
             Some(x) if x >= 0.0 && x.fract() == 0.0 => Ok(Cell::Number(ln_gamma_scalar(x + 1.0))),
             _ => Ok(Cell::Missing),

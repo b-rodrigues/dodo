@@ -945,7 +945,7 @@ impl Interpreter {
         let coef_flag = opts.flag(&["coef"]);
         let or_display = if is_logistic { !coef_flag } else { or_flag };
         let noheader = opts.flag(&["noheader", "nohead"]);
-        let notable = opts.flag(&["notable", "notab"]);
+        let notable = opts.flag(&["notable", "notab", "nocoef"]);
         let asis = opts.flag(&["asis"]);
         opts.accept_value(&["level", "l", "iterate", "iter", "tolerance", "ltolerance", "nrtolerance", "from"]);
         opts.accept_flag(&["nolog", "difficult", "nonrtolerance"]);

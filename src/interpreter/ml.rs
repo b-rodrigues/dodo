@@ -605,7 +605,7 @@ impl Interpreter {
                 &[
                     "technique", "tech", "tolerance", "tol", "ltolerance", "ltol",
                     "nrtolerance", "nrtol", "gtolerance", "gtol", "search", "repeat",
-                    "waldtest", "diparm", "neq", "lf0", "crittype", "svy", "subpop",
+                    "waldtest", "wald", "diparm", "neq", "lf0", "crittype", "svy", "subpop",
                     "p", "deriv",
                 ],
             )

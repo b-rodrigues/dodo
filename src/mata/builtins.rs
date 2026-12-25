@@ -3732,6 +3732,7 @@ impl Mata {
                 Ok(Value::Void)
             }
             "stataversion" => Ok(Value::scalar(1900.0)),
+            "favorspeed" => Ok(Value::scalar(1.0)),
             "hasmissing" => {
                 nargs(name, v, 1, 1)?;
                 let m = real(name, v, 0)?;

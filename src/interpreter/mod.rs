@@ -1491,14 +1491,24 @@ impl Interpreter {
                     .find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Dataset) && c.name() == "_TSpanel")
                     .map(|c| c.value().trim().to_string())
                     .filter(|s| !s.is_empty());
+                self.globals
+                    .insert("S_FN".to_string(), path.display().to_string());
                 self.dataset = Some(dataset);
                 Ok(Flow::Normal)
             }
             "save" | "sa" | "sav" => {
                 let (main, options) = split_comma(rest);
-                let raw_path = strip_quotes(main.trim());
+                let raw_path_owned = {
+                    let p = strip_quotes(main.trim());
+                    if p.is_empty() {
+                        self.globals.get("S_FN").cloned().unwrap_or_default()
+                    } else {
+                        p.to_string()
+                    }
+                };
+                let raw_path = raw_path_owned.as_str();
                 if raw_path.is_empty() {
-                    return Err("save requires a filename".to_string());
+                    return Err(rc_err(198, "save requires a filename"));
                 }
                 let mut replace = false;
                 let mut emptyok = false;
@@ -2206,8 +2216,19 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "unab" => {
+            "unab" | "tsunab" | "fvunab" => {
                 self.exec_unab(rest)?;
+                Ok(Flow::Normal)
+            }
+            "query" | "qu" => {
+                if !quiet {
+                    let topic = rest.trim().to_ascii_lowercase();
+                    if topic.starts_with("born") {
+                        println!("19 Nov 2025 (Dodo runtime)");
+                    } else {
+                        println!("Dodo Stata 19-compatible runtime");
+                    }
+                }
                 Ok(Flow::Normal)
             }
             "xtlogit" => {

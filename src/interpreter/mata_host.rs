@@ -412,6 +412,12 @@ impl<'a> crate::mata::Host for MataHost<'a> {
         // matching Stata `[M-5] st_data()`.
         let mut out = Vec::new();
         for tok in trimmed.split_whitespace() {
+            if let Some((_, _, base)) = crate::dataset::parse_ts_op(tok) {
+                if ds.column_index(base).is_ok() {
+                    out.push(tok.to_string());
+                    continue;
+                }
+            }
             if let Some((op, base)) = tok.split_once('.') {
                 if !op.is_empty() && !base.is_empty() && !base.contains('.') {
                     let ol = op.to_ascii_lowercase();
@@ -446,6 +452,7 @@ impl<'a> crate::mata::Host for MataHost<'a> {
         enum ColSpec {
             Plain(usize),
             Indicator(usize, f64),
+            Ts(char, usize, usize),
             Zero,
         }
         let mut specs = Vec::with_capacity(vars.len());
@@ -453,6 +460,12 @@ impl<'a> crate::mata::Host for MataHost<'a> {
             if let Ok(c) = ds.column_index(v) {
                 specs.push(ColSpec::Plain(c));
                 continue;
+            }
+            if let Some((op, order, base)) = crate::dataset::parse_ts_op(v) {
+                if let Ok(c) = ds.column_index(base) {
+                    specs.push(ColSpec::Ts(op, order, c));
+                    continue;
+                }
             }
             if let Some((op, base)) = v.split_once('.') {
                 let ol = op.to_ascii_lowercase();
@@ -499,6 +512,18 @@ impl<'a> crate::mata::Host for MataHost<'a> {
                         } else {
                             d.push(0.0);
                         }
+                    }
+                    ColSpec::Ts(op, order, c) => {
+                        let cell = crate::dataset::eval_ts_op(
+                            ds,
+                            i,
+                            self.interp.panel_var.as_deref(),
+                            self.interp.time_var.as_deref(),
+                            c,
+                            op,
+                            order,
+                        )?;
+                        d.push(cell_num(&cell).unwrap_or(MISSING));
                     }
                     ColSpec::Zero => d.push(0.0),
                 }

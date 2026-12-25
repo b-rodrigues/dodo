@@ -1,0 +1,77 @@
+datasets = []
+
+[project]
+id = "saudiwin-ordbetareg-stata"
+source = "github"
+repository = "https://github.com/saudiwin/ordbetareg_stata"
+commit = "313b4bb2291652ec27411be0ed399e4412ec1af7"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 377096
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 334
+sha256 = "5bde19a99f0b36b0d9a0e217cdf99fb5964cdab78f04912161f9f1cf562ac176"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1071
+sha256 = "c252ac3ca167373dc34fa72764dcc73072923d6b02305f7947879911e64481a6"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 1070
+sha256 = "7386eb0bc054ff10e85e74e39c60dde57225e68059f554d6c6c1df91dda152cc"
+kind = "file"
+
+[[files]]
+path = "marginsplot.png"
+size = 365589
+sha256 = "5902fbfd3cf32ad7b5e9339f3b6a99ad57849c8d7a8cb2cae6060ab074d98c5c"
+kind = "file"
+
+[[files]]
+path = "ord_beta_ll.ado"
+size = 1386
+sha256 = "df5b63eb2f156ee8c1367b63d1287486e623b59b4e5c01d9a2c72c7196333dfc"
+kind = "file"
+
+[[files]]
+path = "ordbetareg.ado"
+size = 597
+sha256 = "485badbb9ed15c8e02001e78dfb9ac766267dbc59cc9ded19f1678a4615b9cf4"
+kind = "file"
+
+[[files]]
+path = "ordbetareg.sthlp"
+size = 4298
+sha256 = "a471f444059714b2293a201d7315861e37c31e85154e632f4f7f2f62d96801b5"
+kind = "file"
+
+[[files]]
+path = "ordbetareg_p.ado"
+size = 543
+sha256 = "3ad3d4e6d5a44b055a1b9096d52f8a338837c1cceddffd9158bedc5063b35e5d"
+kind = "file"
+
+[[files]]
+path = "sim_ordbeta_v2.do"
+size = 2208
+sha256 = "033e36ce0f9b1da722937288e87219b7e947ac9046d617817116066db7e639a3"
+kind = "script"
+
+[[scripts]]
+path = "sim_ordbeta_v2.do"
+kind = "script"
+sha256 = "033e36ce0f9b1da722937288e87219b7e947ac9046d617817116066db7e639a3"

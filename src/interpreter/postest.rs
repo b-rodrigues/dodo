@@ -2380,7 +2380,8 @@ impl Interpreter {
     }
 
     pub(super) fn exec_estimates(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (sub, after) = split_word(rest.trim());
+        let (sub_raw, after) = split_word(rest.trim());
+        let sub = sub_raw.trim_end_matches(',');
         match sub.to_ascii_lowercase().as_str() {
             "store" | "sto" => {
                 let (main, _options) = split_comma(after.trim());
@@ -2797,6 +2798,8 @@ impl Interpreter {
                 }
                 Ok(())
             }
+            "post" | "repost" | "local" | "loc" | "scalar" | "sca" | "matrix" | "mat"
+            | "display" | "di" => self.exec_ereturn(rest),
             other => Err(format!("estimates subcommand '{other}' is not implemented")),
         }
     }

@@ -576,7 +576,9 @@ impl Mata {
                             Rc::clone(g)
                         } else {
                             let v = if let Some(cn) = &spec.class_name {
-                                if spec.eltype == "class" {
+                                if spec.eltype == "class"
+                                    && (spec.org == "scalar" || spec.org.is_empty())
+                                {
                                     self.instantiate(cn, h)?
                                 } else {
                                     default_value(spec)
@@ -606,7 +608,9 @@ impl Mata {
                         continue;
                     }
                     let v = if let Some(cn) = &spec.class_name {
-                        if spec.eltype == "class" {
+                        if spec.eltype == "class"
+                            && (spec.org == "scalar" || spec.org.is_empty())
+                        {
                             self.instantiate(cn, h)?
                         } else {
                             default_value(spec)
@@ -872,6 +876,7 @@ impl Mata {
                     self.assign_to(base, newv, f, h)
                 }
             }
+            Expr::Assign(lhs, _) => self.assign_to(lhs, v, f, h),
             _ => Err(rc_err(3000, "invalid assignment target")),
         }
     }
@@ -981,14 +986,38 @@ impl Mata {
                 return Err(rc_err(3200, "range subscript matrix must be 1x2, 2x1, or 2x2"));
             }
         } else if b.is_empty() {
-            let v = scal(self, a, f, h)?;
-            if v.len() != 2 {
-                return Err(rc_err(3200, "range subscript needs two coordinates"));
+            if a.len() == 2 {
+                let m0 = match &a[0] {
+                    Sub::All => super::value::Mat::col(vec![MISSING, MISSING]),
+                    Sub::E(e) => self.eval(e, f, h)?.into_mat()?,
+                };
+                let m1 = match &a[1] {
+                    Sub::All => super::value::Mat::col(vec![MISSING, MISSING]),
+                    Sub::E(e) => self.eval(e, f, h)?.into_mat()?,
+                };
+                if m0.d.len() == 2 || m1.d.len() == 2 {
+                    r1 = m0.d[0];
+                    r2 = if m0.d.len() >= 2 { m0.d[1] } else { m0.d[0] };
+                    c1 = m1.d[0];
+                    c2 = if m1.d.len() >= 2 { m1.d[1] } else { m1.d[0] };
+                } else if m0.d.len() == 1 && m1.d.len() == 1 {
+                    r1 = m0.d[0];
+                    c1 = m1.d[0];
+                    r2 = r1;
+                    c2 = c1;
+                } else {
+                    return Err(rc_err(3200, "range subscript needs two coordinates"));
+                }
+            } else {
+                let v = scal(self, a, f, h)?;
+                if v.len() != 2 {
+                    return Err(rc_err(3200, "range subscript needs two coordinates"));
+                }
+                r1 = v[0];
+                c1 = v[1];
+                r2 = r1;
+                c2 = c1;
             }
-            r1 = v[0];
-            c1 = v[1];
-            r2 = r1;
-            c2 = c1;
         } else {
             let mut va = scal(self, a, f, h)?;
             let mut vb = scal(self, b, f, h)?;

@@ -1,0 +1,105 @@
+datasets = []
+
+[project]
+id = "xtabond2-droodman"
+source = "github"
+repository = "https://github.com/droodman/xtabond2"
+commit = "a694533e395b0277ee2fffbde00a7111357c524f"
+license = "GPL-3.0-or-later"
+
+[summary]
+file_count = 12
+total_bytes = 373987
+do_files = 3
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 66
+sha256 = "1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 313
+sha256 = "d7c096d471ba430b88a77bf164b6e339da090d54bddbc9079129c04b5b7009d6"
+kind = "file"
+
+[[files]]
+path = "Greene.do"
+size = 816
+sha256 = "62d89b29ec980d8be31361a2ab8a4e7f3d39571ff8192fc56b515363bf9f1101"
+kind = "script"
+
+[[files]]
+path = "abest.do"
+size = 1563
+sha256 = "62fce920e44b404bcff814293db981cfdc2cb637e7f138f3e1d9dbaed2c65192"
+kind = "script"
+
+[[files]]
+path = "bbest.do"
+size = 1407
+sha256 = "1f7562e393e68d4a3ce9458ca355cd5fb5a38773adab824661cc8be7d2430ff5"
+kind = "script"
+
+[[files]]
+path = "lxtabond2.mlib"
+size = 222892
+sha256 = "a67a36be25aeb1119a99c4fd1b70f9d731a23516328543c0b805f0ddebe79541"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 110
+sha256 = "1de5ac10284c7e2e7395565ad6839299ab4cfbf186a3cf03fb28b43bc0fb7d1e"
+kind = "file"
+
+[[files]]
+path = "xtab2_p.ado"
+size = 1244
+sha256 = "f8366e5a906387320451c1c1490d1f8a647772b591a8225cdbba3dbe3979bca3"
+kind = "file"
+
+[[files]]
+path = "xtabond2.ado"
+size = 40071
+sha256 = "96a18e5a541b223ed20edf9301eddc4f6688d15cd38385325d910da13abfa66e"
+kind = "file"
+
+[[files]]
+path = "xtabond2.hlp"
+size = 44341
+sha256 = "5e3f02ab31aa177003cf3a42d77c7b7f6218debcd229bfe3eee9ece58c3b81c1"
+kind = "file"
+
+[[files]]
+path = "xtabond2.mata"
+size = 58090
+sha256 = "2a97bd6bc9e5ae3ca1f9346f7093d9cd16497029bd16b2598cdc8401b9268ba9"
+kind = "file"
+
+[[files]]
+path = "xtabond2.pkg"
+size = 3074
+sha256 = "be39e7a04008fef0d7f633a0bc849cd7da96df61e1277bdacb875a4f4ec45bd2"
+kind = "file"
+
+[[scripts]]
+path = "Greene.do"
+kind = "script"
+sha256 = "62d89b29ec980d8be31361a2ab8a4e7f3d39571ff8192fc56b515363bf9f1101"
+
+[[scripts]]
+path = "abest.do"
+kind = "script"
+sha256 = "62fce920e44b404bcff814293db981cfdc2cb637e7f138f3e1d9dbaed2c65192"
+
+[[scripts]]
+path = "bbest.do"
+kind = "script"
+sha256 = "1f7562e393e68d4a3ce9458ca355cd5fb5a38773adab824661cc8be7d2430ff5"
