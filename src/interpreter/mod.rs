@@ -2699,6 +2699,22 @@ impl Interpreter {
                 self.exec_ttesti(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "ci" => {
+                self.exec_ci(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ztest" => {
+                self.exec_ztest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ztesti" => {
+                self.exec_ztesti(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "prtesti" => {
+                self.exec_prtesti(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "cii" => {
                 self.exec_cii(rest, quiet)?;
                 Ok(Flow::Normal)

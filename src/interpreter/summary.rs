@@ -3302,9 +3302,12 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let mut by_var: Option<String> = None;
         let mut unequal = false;
+        let mut unpaired = false;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("unequal") || opt.eq_ignore_ascii_case("welch") {
                 unequal = true;
+            } else if opt.eq_ignore_ascii_case("unpaired") {
+                unpaired = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
                 by_var = Some(inner);
             } else if parse_paren_option(&opt, &["level"]).is_some() {
@@ -3396,13 +3399,99 @@ impl Interpreter {
             return Ok(());
         }
 
-        // One-sample ttest varname == #
+        // One-sample or two-variable ttest: varname == # | var1 == var2
         let eq_pos = spec_str
             .find("==")
             .ok_or_else(|| "ttest requires 'varname == #' or ', by(groupvar)'".to_string())?;
         let var_name = spec_str[..eq_pos].trim();
-        let mu0: f64 = spec_str[eq_pos + 2..]
-            .trim()
+        let rhs = spec_str[eq_pos + 2..].trim();
+        if let Ok(rhs_col) = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?
+            .column_index(rhs)
+        {
+            let dataset = self.dataset.as_ref().unwrap();
+            let lhs_col = dataset.column_index(var_name)?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            if unpaired {
+                let mut g1_vals = Vec::new();
+                let mut g2_vals = Vec::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel { continue; }
+                    if let Some(v) = dataset.rows[r][lhs_col].as_number() { g1_vals.push(v); }
+                    if let Some(v) = dataset.rows[r][rhs_col].as_number() { g2_vals.push(v); }
+                }
+                let (n1, n2) = (g1_vals.len(), g2_vals.len());
+                if n1 < 2 || n2 < 2 {
+                    return Err("ttest requires at least 2 observations per group".to_string());
+                }
+                let mu1 = g1_vals.iter().sum::<f64>() / n1 as f64;
+                let mu2 = g2_vals.iter().sum::<f64>() / n2 as f64;
+                let var1 = g1_vals.iter().map(|v| (v - mu1).powi(2)).sum::<f64>() / (n1 - 1) as f64;
+                let var2 = g2_vals.iter().map(|v| (v - mu2).powi(2)).sum::<f64>() / (n2 - 1) as f64;
+                let (se, df_t) = if unequal {
+                    let s1_n1 = var1 / n1 as f64;
+                    let s2_n2 = var2 / n2 as f64;
+                    let se = (s1_n1 + s2_n2).sqrt();
+                    let df = (s1_n1 + s2_n2).powi(2)
+                        / (s1_n1.powi(2) / (n1 - 1) as f64 + s2_n2.powi(2) / (n2 - 1) as f64);
+                    (se, df)
+                } else {
+                    let df = (n1 + n2 - 2) as f64;
+                    let sp2 = ((n1 - 1) as f64 * var1 + (n2 - 1) as f64 * var2) / df;
+                    let se = (sp2 * (1.0 / n1 as f64 + 1.0 / n2 as f64)).sqrt();
+                    (se, df)
+                };
+                let t = (mu1 - mu2) / se;
+                let mut r_map = HashMap::new();
+                r_map.insert("N_1".to_string(), Cell::Number(n1 as f64));
+                r_map.insert("N_2".to_string(), Cell::Number(n2 as f64));
+                r_map.insert("N_combined".to_string(), Cell::Number((n1 + n2) as f64));
+                r_map.insert("mu_1".to_string(), Cell::Number(mu1));
+                r_map.insert("mu_2".to_string(), Cell::Number(mu2));
+                r_map.insert("sd_1".to_string(), Cell::Number(var1.sqrt()));
+                r_map.insert("sd_2".to_string(), Cell::Number(var2.sqrt()));
+                r_map.insert("se".to_string(), Cell::Number(se));
+                r_map.insert("t".to_string(), Cell::Number(t));
+                r_map.insert("df_t".to_string(), Cell::Number(df_t));
+                self.r_results = r_map;
+                if !quiet {
+                    println!("Two-sample t test: t = {t:.4}, df = {df_t:.2}, diff = {:.4}", mu1 - mu2);
+                }
+            } else {
+                let mut diffs = Vec::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel { continue; }
+                    if let (Some(a), Some(b)) = (dataset.rows[r][lhs_col].as_number(), dataset.rows[r][rhs_col].as_number()) {
+                        diffs.push(a - b);
+                    }
+                }
+                let n = diffs.len();
+                if n < 2 {
+                    return Err("ttest requires at least 2 observations".to_string());
+                }
+                let mu = diffs.iter().sum::<f64>() / n as f64;
+                let var = diffs.iter().map(|v| (v - mu).powi(2)).sum::<f64>() / (n - 1) as f64;
+                let sd = var.sqrt();
+                let se = sd / (n as f64).sqrt();
+                let df_t = (n - 1) as f64;
+                let t = mu / se;
+                let mut r_map = HashMap::new();
+                r_map.insert("N_1".to_string(), Cell::Number(n as f64));
+                r_map.insert("mu_1".to_string(), Cell::Number(mu));
+                r_map.insert("sd_1".to_string(), Cell::Number(sd));
+                r_map.insert("se".to_string(), Cell::Number(se));
+                r_map.insert("t".to_string(), Cell::Number(t));
+                r_map.insert("df_t".to_string(), Cell::Number(df_t));
+                self.r_results = r_map;
+                if !quiet {
+                    println!("Paired t test: mean diff = {mu:.4}, t = {t:.4}, df = {df_t:.0}");
+                }
+            }
+            return Ok(());
+        }
+        let mu0: f64 = rhs
             .parse::<f64>()
             .map_err(|_| "ttest requires a numeric null hypothesis value".to_string())?;
         let vals = {
@@ -5513,6 +5602,580 @@ impl Interpreter {
             Ok(())
         } else {
             Err(crate::errors::rc_err(198, "ttesti requires 4 or 6 numeric arguments"))
+        }
+    }
+
+    /// `[R] ci` (`ci means|proportions|variances [varlist] [if] [in] [, level(#) exact wald wilson agresti jeffreys]`).
+    pub(super) fn exec_ci(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut level = self.default_level;
+        let mut method = "exact".to_string();
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                let lv: f64 = inner
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid level({inner})")))?;
+                if !(10.0..=99.99).contains(&lv) {
+                    return Err(crate::errors::rc_err(198, "level() must be between 10 and 99.99"));
+                }
+                level = lv;
+            } else if matches!(
+                opt.to_ascii_lowercase().as_str(),
+                "exact" | "wald" | "wilson" | "agresti" | "jeffreys" | "binomial"
+            ) {
+                method = opt.to_ascii_lowercase();
+            } else {
+                return Err(crate::errors::rc_err(198, format!("ci option is not implemented: {opt}")));
+            }
+        }
+        let (vars_part, qualifiers) = split_qualifiers(main.trim())?;
+        let tokens: Vec<&str> = vars_part.split_whitespace().collect();
+        let (subcmd, var_raw) = if let Some(first) = tokens.first() {
+            let low = first.to_ascii_lowercase();
+            if low.starts_with("mean") {
+                ("means", tokens[1..].join(" "))
+            } else if low.starts_with("prop") {
+                ("proportions", tokens[1..].join(" "))
+            } else if low.starts_with("var") {
+                ("variances", tokens[1..].join(" "))
+            } else {
+                ("means", vars_part.to_string())
+            }
+        } else {
+            return Err(crate::errors::rc_err(198, "ci requires a subcommand or varlist"));
+        };
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let cols = if var_raw.trim().is_empty() {
+            (0..ds.variables.len())
+                .filter(|&i| {
+                    !matches!(
+                        ds.variables[i].storage_type,
+                        VariableType::FixedString(_) | VariableType::LongString
+                    )
+                })
+                .collect::<Vec<_>>()
+        } else {
+            expand_varlist_columns(ds, &var_raw)?
+        };
+        if cols.is_empty() {
+            return Err(crate::errors::rc_err(102, "varlist required"));
+        }
+        let alpha = 1.0 - level / 100.0;
+        let mut last_r = HashMap::new();
+        if !quiet {
+            let lbl = match subcmd {
+                "proportions" => "Proportion",
+                "variances" => "Variance",
+                _ => "Mean",
+            };
+            println!(
+                "{:>12} | {:>9} {:>11} {:>11}    [{:.0}% conf. interval]",
+                "Variable", "Obs", lbl, "Std. err.", level
+            );
+        }
+        let inv_beta = |prob: f64, a: f64, b: f64| -> f64 {
+            let mut lo = 0.0_f64;
+            let mut hi = 1.0_f64;
+            for _ in 0..80 {
+                let mid = 0.5 * (lo + hi);
+                if crate::regression::reg_incomplete_beta(mid, a, b) < prob {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            0.5 * (lo + hi)
+        };
+        for col in cols {
+            let vname = ds.variables[col].name.clone();
+            let vals: Vec<f64> = (0..ds.row_count())
+                .filter(|&r| mask[r])
+                .filter_map(|r| ds.rows[r][col].as_number())
+                .filter(|x| x.is_finite())
+                .collect();
+            let n = vals.len() as f64;
+            if n == 0.0 {
+                continue;
+            }
+            let mean = vals.iter().sum::<f64>() / n;
+            match subcmd {
+                "proportions" => {
+                    let k: f64 = vals.iter().filter(|&&x| x != 0.0).count() as f64;
+                    let p_hat = k / n;
+                    let se = (p_hat * (1.0 - p_hat) / n).sqrt();
+                    let z = crate::regression::normal_inv_cdf(1.0 - alpha / 2.0);
+                    let (lb, ub) = match method.as_str() {
+                        "wald" => ((p_hat - z * se).max(0.0), (p_hat + z * se).min(1.0)),
+                        "wilson" => {
+                            let z2 = z * z;
+                            let denom = 1.0 + z2 / n;
+                            let center = (p_hat + z2 / (2.0 * n)) / denom;
+                            let half = z * ((p_hat * (1.0 - p_hat) + z2 / (4.0 * n)) / n).sqrt() / denom;
+                            ((center - half).max(0.0), (center + half).min(1.0))
+                        }
+                        "agresti" => {
+                            let z2 = z * z;
+                            let nt = n + z2;
+                            let pt = (k + z2 / 2.0) / nt;
+                            let half = z * (pt * (1.0 - pt) / nt).sqrt();
+                            ((pt - half).max(0.0), (pt + half).min(1.0))
+                        }
+                        "jeffreys" => {
+                            let lb = if k <= 0.0 { 0.0 } else { inv_beta(alpha / 2.0, k + 0.5, n - k + 0.5) };
+                            let ub = if k >= n { 1.0 } else { inv_beta(1.0 - alpha / 2.0, k + 0.5, n - k + 0.5) };
+                            (lb, ub)
+                        }
+                        _ => {
+                            let lb = if k <= 0.0 { 0.0 } else { inv_beta(alpha / 2.0, k, n - k + 1.0) };
+                            let ub = if k >= n { 1.0 } else { inv_beta(1.0 - alpha / 2.0, k + 1.0, n - k) };
+                            (lb, ub)
+                        }
+                    };
+                    last_r.clear();
+                    last_r.insert("N".to_string(), Cell::Number(n));
+                    last_r.insert("proportion".to_string(), Cell::Number(p_hat));
+                    last_r.insert("mean".to_string(), Cell::Number(p_hat));
+                    last_r.insert("se".to_string(), Cell::Number(se));
+                    last_r.insert("lb".to_string(), Cell::Number(lb));
+                    last_r.insert("ub".to_string(), Cell::Number(ub));
+                    last_r.insert("level".to_string(), Cell::Number(level));
+                    if !quiet {
+                        println!("{vname:>12} | {n:>9.0} {p_hat:>11.7} {se:>11.7}   {lb:>10.7}  {ub:>10.7}");
+                    }
+                }
+                "variances" => {
+                    if n <= 1.0 {
+                        continue;
+                    }
+                    let var = vals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
+                    let df = n - 1.0;
+                    let inv_chi2 = |p: f64| -> f64 {
+                        let target_sf = 1.0 - p;
+                        let mut lo = 0.0_f64;
+                        let mut hi = (df + 10.0 * df.sqrt()).max(20.0);
+                        while crate::regression::chi2_sf(hi, df) > target_sf && hi < 1e150 {
+                            hi *= 2.0;
+                        }
+                        for _ in 0..100 {
+                            let mid = 0.5 * (lo + hi);
+                            if crate::regression::chi2_sf(mid, df) > target_sf {
+                                lo = mid;
+                            } else {
+                                hi = mid;
+                            }
+                        }
+                        0.5 * (lo + hi)
+                    };
+                    let lb = df * var / inv_chi2(1.0 - alpha / 2.0);
+                    let ub = df * var / inv_chi2(alpha / 2.0);
+                    last_r.clear();
+                    last_r.insert("N".to_string(), Cell::Number(n));
+                    last_r.insert("Var".to_string(), Cell::Number(var));
+                    last_r.insert("lb".to_string(), Cell::Number(lb));
+                    last_r.insert("ub".to_string(), Cell::Number(ub));
+                    last_r.insert("level".to_string(), Cell::Number(level));
+                    if !quiet {
+                        println!("{vname:>12} | {n:>9.0} {var:>11.7} {:>11}   {lb:>10.7}  {ub:>10.7}", "");
+                    }
+                }
+                _ => {
+                    let var = if n > 1.0 {
+                        vals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)
+                    } else {
+                        0.0
+                    };
+                    let se = (var / n).sqrt();
+                    let (lb, ub) = if n > 1.0 {
+                        let tcrit = crate::regression::t_inv_two_sided(alpha, n - 1.0);
+                        (mean - tcrit * se, mean + tcrit * se)
+                    } else {
+                        (f64::NAN, f64::NAN)
+                    };
+                    last_r.clear();
+                    last_r.insert("N".to_string(), Cell::Number(n));
+                    last_r.insert("mean".to_string(), Cell::Number(mean));
+                    last_r.insert("se".to_string(), Cell::Number(se));
+                    if lb.is_finite() {
+                        last_r.insert("lb".to_string(), Cell::Number(lb));
+                        last_r.insert("ub".to_string(), Cell::Number(ub));
+                    }
+                    last_r.insert("level".to_string(), Cell::Number(level));
+                    if !quiet {
+                        println!("{vname:>12} | {n:>9.0} {mean:>11.7} {se:>11.7}   {lb:>10.7}  {ub:>10.7}");
+                    }
+                }
+            }
+        }
+        self.r_results = last_r;
+        Ok(())
+    }
+
+    /// `[R] ztest` immediate `ztesti` (3/4-arg one-sample & 6-arg two-sample normal z-test).
+    pub(super) fn exec_ztesti(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut level = self.default_level;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                let lv: f64 = inner
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid level({inner})")))?;
+                if !(10.0..=99.99).contains(&lv) {
+                    return Err(crate::errors::rc_err(198, "level() must be between 10 and 99.99"));
+                }
+                level = lv;
+            } else {
+                return Err(crate::errors::rc_err(198, format!("ztesti option is not implemented: {opt}")));
+            }
+        }
+        let env = self.scalar_env();
+        let mut nums = Vec::new();
+        for tok in main.split_whitespace() {
+            match evaluate(tok, &env)? {
+                Cell::Number(v) if v.is_finite() => nums.push(v),
+                _ => return Err(crate::errors::rc_err(198, format!("ztesti invalid numeric argument '{tok}'"))),
+            }
+        }
+        let alpha = 1.0 - level / 100.0;
+        let zcrit = crate::regression::normal_inv_cdf(1.0 - alpha / 2.0);
+        if nums.len() == 4 {
+            let (n, mean, sd, mu0) = (nums[0], nums[1], nums[2], nums[3]);
+            if n <= 0.0 || sd <= 0.0 {
+                return Err(crate::errors::rc_err(198, "ztesti requires N > 0 and sd > 0"));
+            }
+            let se = sd / n.sqrt();
+            let z = (mean - mu0) / se;
+            let p_l = crate::regression::normal_cdf(z);
+            let p_u = 1.0 - p_l;
+            let p = 2.0 * p_l.min(p_u);
+            self.r_results.clear();
+            self.r_results.insert("N_1".to_string(), Cell::Number(n));
+            self.r_results.insert("mu_1".to_string(), Cell::Number(mean));
+            self.r_results.insert("se".to_string(), Cell::Number(se));
+            self.r_results.insert("z".to_string(), Cell::Number(z));
+            self.r_results.insert("p".to_string(), Cell::Number(p));
+            self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+            self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+            self.r_results.insert("level".to_string(), Cell::Number(level));
+            if !quiet {
+                println!(
+                    "One-sample z test: N = {:.0}, mean = {:.6}, SE = {:.6}, [{:.6}, {:.6}]",
+                    n, mean, se, mean - zcrit * se, mean + zcrit * se
+                );
+                println!("z = {:.4}, Pr(|Z| > |z|) = {:.4}, Pr(Z < z) = {:.4}, Pr(Z > z) = {:.4}", z, p, p_l, p_u);
+            }
+            Ok(())
+        } else if nums.len() == 6 {
+            let (n1, m1, sd1, n2, m2, sd2) = (nums[0], nums[1], nums[2], nums[3], nums[4], nums[5]);
+            if n1 <= 0.0 || n2 <= 0.0 || sd1 <= 0.0 || sd2 <= 0.0 {
+                return Err(crate::errors::rc_err(198, "ztesti requires positive N and sd"));
+            }
+            let se = (sd1 * sd1 / n1 + sd2 * sd2 / n2).sqrt();
+            let diff = m1 - m2;
+            let z = diff / se;
+            let p_l = crate::regression::normal_cdf(z);
+            let p_u = 1.0 - p_l;
+            let p = 2.0 * p_l.min(p_u);
+            self.r_results.clear();
+            self.r_results.insert("N_1".to_string(), Cell::Number(n1));
+            self.r_results.insert("N_2".to_string(), Cell::Number(n2));
+            self.r_results.insert("mu_1".to_string(), Cell::Number(m1));
+            self.r_results.insert("mu_2".to_string(), Cell::Number(m2));
+            self.r_results.insert("se".to_string(), Cell::Number(se));
+            self.r_results.insert("z".to_string(), Cell::Number(z));
+            self.r_results.insert("p".to_string(), Cell::Number(p));
+            self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+            self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+            self.r_results.insert("level".to_string(), Cell::Number(level));
+            if !quiet {
+                println!(
+                    "Two-sample z test: diff = {:.6}, SE = {:.6}, [{:.6}, {:.6}]",
+                    diff, se, diff - zcrit * se, diff + zcrit * se
+                );
+                println!("z = {:.4}, Pr(|Z| > |z|) = {:.4}, Pr(Z < z) = {:.4}, Pr(Z > z) = {:.4}", z, p, p_l, p_u);
+            }
+            Ok(())
+        } else {
+            Err(crate::errors::rc_err(198, "ztesti requires 4 or 6 numeric arguments"))
+        }
+    }
+
+    /// `[R] ztest` (`ztest var == # , sd(#)` or `ztest var1 == var2 , unpaired sd1(#) sd2(#)` or `ztest var, by(g) sd1(#) sd2(#)`).
+    pub(super) fn exec_ztest(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut level = self.default_level;
+        let mut sd_opt: Option<f64> = None;
+        let mut sd1_opt: Option<f64> = None;
+        let mut sd2_opt: Option<f64> = None;
+        let mut by_var: Option<String> = None;
+        let mut unpaired = false;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level = inner.trim().parse::<f64>().map_err(|_| crate::errors::rc_err(198, format!("invalid level({inner})")))?;
+            } else if let Some(inner) = parse_paren_option(&opt, &["sd"]) {
+                sd_opt = Some(inner.trim().parse::<f64>().map_err(|_| crate::errors::rc_err(198, format!("invalid sd({inner})")))?);
+            } else if let Some(inner) = parse_paren_option(&opt, &["sd1"]) {
+                sd1_opt = Some(inner.trim().parse::<f64>().map_err(|_| crate::errors::rc_err(198, format!("invalid sd1({inner})")))?);
+            } else if let Some(inner) = parse_paren_option(&opt, &["sd2"]) {
+                sd2_opt = Some(inner.trim().parse::<f64>().map_err(|_| crate::errors::rc_err(198, format!("invalid sd2({inner})")))?);
+            } else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_var = Some(inner.trim().to_string());
+            } else if opt.eq_ignore_ascii_case("unpaired") {
+                unpaired = true;
+            } else {
+                return Err(crate::errors::rc_err(198, format!("ztest option is not implemented: {opt}")));
+            }
+        }
+        let (expr_part, qualifiers) = split_qualifiers(main.trim())?;
+        let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let alpha = 1.0 - level / 100.0;
+        let zcrit = crate::regression::normal_inv_cdf(1.0 - alpha / 2.0);
+        if let Some(gname) = by_var {
+            let vcol = ds.column_index(expr_part.trim())?;
+            let gcol = ds.column_index(&gname)?;
+            let mut groups: std::collections::BTreeMap<String, Vec<f64>> = std::collections::BTreeMap::new();
+            for (r, &selected) in mask.iter().enumerate().take(ds.row_count()) {
+                if !selected { continue; }
+                let Some(val) = ds.rows[r][vcol].as_number() else { continue; };
+                if ds.rows[r][gcol].is_missing() { continue; }
+                groups.entry(format_cell_for_display(&ds.rows[r][gcol])).or_default().push(val);
+            }
+            if groups.len() != 2 {
+                return Err(crate::errors::rc_err(420, "ztest by() requires exactly 2 groups"));
+            }
+            let mut it = groups.into_values();
+            let g1 = it.next().unwrap();
+            let g2 = it.next().unwrap();
+            let (n1, n2) = (g1.len() as f64, g2.len() as f64);
+            let m1 = g1.iter().sum::<f64>() / n1;
+            let m2 = g2.iter().sum::<f64>() / n2;
+            let sd1 = sd1_opt.or(sd_opt).ok_or_else(|| crate::errors::rc_err(198, "ztest requires sd1() and sd2()"))?;
+            let sd2 = sd2_opt.or(sd_opt).ok_or_else(|| crate::errors::rc_err(198, "ztest requires sd1() and sd2()"))?;
+            let se = (sd1 * sd1 / n1 + sd2 * sd2 / n2).sqrt();
+            let diff = m1 - m2;
+            let z = diff / se;
+            let p_l = crate::regression::normal_cdf(z);
+            let p_u = 1.0 - p_l;
+            let p = 2.0 * p_l.min(p_u);
+            self.r_results.clear();
+            self.r_results.insert("N_1".to_string(), Cell::Number(n1));
+            self.r_results.insert("N_2".to_string(), Cell::Number(n2));
+            self.r_results.insert("mu_1".to_string(), Cell::Number(m1));
+            self.r_results.insert("mu_2".to_string(), Cell::Number(m2));
+            self.r_results.insert("se".to_string(), Cell::Number(se));
+            self.r_results.insert("z".to_string(), Cell::Number(z));
+            self.r_results.insert("p".to_string(), Cell::Number(p));
+            self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+            self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+            if !quiet {
+                println!("Two-sample z test: diff = {:.6}, SE = {:.6}, [{:.6}, {:.6}]", diff, se, diff - zcrit * se, diff + zcrit * se);
+                println!("z = {:.4}, Pr(|Z| > |z|) = {:.4}, Pr(Z < z) = {:.4}, Pr(Z > z) = {:.4}", z, p, p_l, p_u);
+            }
+            return Ok(());
+        }
+        let (lhs, rhs) = if let Some((l, r)) = expr_part.split_once("==") {
+            (l.trim(), r.trim())
+        } else if let Some((l, r)) = expr_part.split_once('=') {
+            (l.trim(), r.trim())
+        } else {
+            return Err(crate::errors::rc_err(198, "ztest requires var == # or var1 == var2"));
+        };
+        let col1 = ds.column_index(lhs)?;
+        if let Ok(col2) = ds.column_index(rhs) {
+            if unpaired {
+                let g1: Vec<f64> = (0..ds.row_count()).filter(|&r| mask[r]).filter_map(|r| ds.rows[r][col1].as_number()).collect();
+                let g2: Vec<f64> = (0..ds.row_count()).filter(|&r| mask[r]).filter_map(|r| ds.rows[r][col2].as_number()).collect();
+                let (n1, n2) = (g1.len() as f64, g2.len() as f64);
+                let m1 = g1.iter().sum::<f64>() / n1;
+                let m2 = g2.iter().sum::<f64>() / n2;
+                let sd1 = sd1_opt.or(sd_opt).ok_or_else(|| crate::errors::rc_err(198, "ztest requires sd1() and sd2()"))?;
+                let sd2 = sd2_opt.or(sd_opt).ok_or_else(|| crate::errors::rc_err(198, "ztest requires sd1() and sd2()"))?;
+                let se = (sd1 * sd1 / n1 + sd2 * sd2 / n2).sqrt();
+                let diff = m1 - m2;
+                let z = diff / se;
+                let p_l = crate::regression::normal_cdf(z);
+                let p_u = 1.0 - p_l;
+                let p = 2.0 * p_l.min(p_u);
+                self.r_results.clear();
+                self.r_results.insert("N_1".to_string(), Cell::Number(n1));
+                self.r_results.insert("N_2".to_string(), Cell::Number(n2));
+                self.r_results.insert("mu_1".to_string(), Cell::Number(m1));
+                self.r_results.insert("mu_2".to_string(), Cell::Number(m2));
+                self.r_results.insert("se".to_string(), Cell::Number(se));
+                self.r_results.insert("z".to_string(), Cell::Number(z));
+                self.r_results.insert("p".to_string(), Cell::Number(p));
+                self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+                self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+                if !quiet {
+                    println!("Two-sample z test: diff = {:.6}, SE = {:.6}, [{:.6}, {:.6}]", diff, se, diff - zcrit * se, diff + zcrit * se);
+                    println!("z = {:.4}, Pr(|Z| > |z|) = {:.4}, Pr(Z < z) = {:.4}, Pr(Z > z) = {:.4}", z, p, p_l, p_u);
+                }
+            } else {
+                let diffs: Vec<f64> = (0..ds.row_count())
+                    .filter(|&r| mask[r])
+                    .filter_map(|r| match (ds.rows[r][col1].as_number(), ds.rows[r][col2].as_number()) {
+                        (Some(a), Some(b)) => Some(a - b),
+                        _ => None,
+                    })
+                    .collect();
+                let n = diffs.len() as f64;
+                let mean = diffs.iter().sum::<f64>() / n;
+                let sd = sd_opt.ok_or_else(|| crate::errors::rc_err(198, "paired ztest requires sd()"))?;
+                let se = sd / n.sqrt();
+                let z = mean / se;
+                let p_l = crate::regression::normal_cdf(z);
+                let p_u = 1.0 - p_l;
+                let p = 2.0 * p_l.min(p_u);
+                self.r_results.clear();
+                self.r_results.insert("N_1".to_string(), Cell::Number(n));
+                self.r_results.insert("mu_1".to_string(), Cell::Number(mean));
+                self.r_results.insert("se".to_string(), Cell::Number(se));
+                self.r_results.insert("z".to_string(), Cell::Number(z));
+                self.r_results.insert("p".to_string(), Cell::Number(p));
+                self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+                self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+                if !quiet {
+                    println!("Paired z test: N = {:.0}, mean diff = {:.6}, SE = {:.6}, [{:.6}, {:.6}]", n, mean, se, mean - zcrit * se, mean + zcrit * se);
+                    println!("z = {:.4}, Pr(|Z| > |z|) = {:.4}, Pr(Z < z) = {:.4}, Pr(Z > z) = {:.4}", z, p, p_l, p_u);
+                }
+            }
+            Ok(())
+        } else {
+            let env = self.scalar_env();
+            let mu0 = match evaluate(rhs, &env)? {
+                Cell::Number(v) if v.is_finite() => v,
+                _ => return Err(crate::errors::rc_err(198, format!("ztest invalid hypothesized mean '{rhs}'"))),
+            };
+            let vals: Vec<f64> = (0..ds.row_count()).filter(|&r| mask[r]).filter_map(|r| ds.rows[r][col1].as_number()).collect();
+            let n = vals.len() as f64;
+            if n == 0.0 {
+                return Err(crate::errors::rc_err(2000, "no observations"));
+            }
+            let mean = vals.iter().sum::<f64>() / n;
+            let sd = sd_opt.ok_or_else(|| crate::errors::rc_err(198, "one-sample ztest requires sd()"))?;
+            let se = sd / n.sqrt();
+            let z = (mean - mu0) / se;
+            let p_l = crate::regression::normal_cdf(z);
+            let p_u = 1.0 - p_l;
+            let p = 2.0 * p_l.min(p_u);
+            self.r_results.clear();
+            self.r_results.insert("N_1".to_string(), Cell::Number(n));
+            self.r_results.insert("mu_1".to_string(), Cell::Number(mean));
+            self.r_results.insert("se".to_string(), Cell::Number(se));
+            self.r_results.insert("z".to_string(), Cell::Number(z));
+            self.r_results.insert("p".to_string(), Cell::Number(p));
+            self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+            self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+            if !quiet {
+                println!("One-sample z test: N = {:.0}, mean = {:.6}, SE = {:.6}, [{:.6}, {:.6}]", n, mean, se, mean - zcrit * se, mean + zcrit * se);
+                println!("z = {:.4}, Pr(|Z| > |z|) = {:.4}, Pr(Z < z) = {:.4}, Pr(Z > z) = {:.4}", z, p, p_l, p_u);
+            }
+            Ok(())
+        }
+    }
+
+    /// `[R] prtest` immediate `prtesti` (3-arg one-sample & 4-arg two-sample proportion z-test).
+    pub(super) fn exec_prtesti(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut level = self.default_level;
+        let mut count_mode = false;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                let lv: f64 = inner
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid level({inner})")))?;
+                if !(10.0..=99.99).contains(&lv) {
+                    return Err(crate::errors::rc_err(198, "level() must be between 10 and 99.99"));
+                }
+                level = lv;
+            } else if matches!(opt.to_ascii_lowercase().as_str(), "count" | "c" | "co" | "cou" | "coun") {
+                count_mode = true;
+            } else {
+                return Err(crate::errors::rc_err(198, format!("prtesti option is not implemented: {opt}")));
+            }
+        }
+        let env = self.scalar_env();
+        let mut nums = Vec::new();
+        for tok in main.split_whitespace() {
+            match evaluate(tok, &env)? {
+                Cell::Number(v) if v.is_finite() => nums.push(v),
+                _ => return Err(crate::errors::rc_err(198, format!("prtesti invalid numeric argument '{tok}'"))),
+            }
+        }
+        let alpha = 1.0 - level / 100.0;
+        let zcrit = crate::regression::normal_inv_cdf(1.0 - alpha / 2.0);
+        if nums.len() == 3 {
+            let (n, p_raw, p0) = (nums[0], nums[1], nums[2]);
+            let p_hat = if count_mode { p_raw / n } else { p_raw };
+            if n <= 0.0 || !(0.0..=1.0).contains(&p_hat) || !(0.0 < p0 && p0 < 1.0) {
+                return Err(crate::errors::rc_err(198, "prtesti invalid proportion or sample size"));
+            }
+            let se0 = (p0 * (1.0 - p0) / n).sqrt();
+            let se_ci = (p_hat * (1.0 - p_hat) / n).sqrt();
+            let z = (p_hat - p0) / se0;
+            let p_l = crate::regression::normal_cdf(z);
+            let p_u = 1.0 - p_l;
+            let p = 2.0 * p_l.min(p_u);
+            self.r_results.clear();
+            self.r_results.insert("N_1".to_string(), Cell::Number(n));
+            self.r_results.insert("P_1".to_string(), Cell::Number(p_hat));
+            self.r_results.insert("z".to_string(), Cell::Number(z));
+            self.r_results.insert("p".to_string(), Cell::Number(p));
+            self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+            self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+            self.r_results.insert("level".to_string(), Cell::Number(level));
+            if !quiet {
+                println!(
+                    "One-sample test of proportion: N = {:.0}, p = {:.6}, SE = {:.6}, [{:.6}, {:.6}]",
+                    n, p_hat, se_ci, p_hat - zcrit * se_ci, p_hat + zcrit * se_ci
+                );
+                println!("z = {:.4}, Pr(|Z| > |z|) = {:.4}, Pr(Z < z) = {:.4}, Pr(Z > z) = {:.4}", z, p, p_l, p_u);
+            }
+            Ok(())
+        } else if nums.len() == 4 {
+            let (n1, p1_raw, n2, p2_raw) = (nums[0], nums[1], nums[2], nums[3]);
+            let p1 = if count_mode { p1_raw / n1 } else { p1_raw };
+            let p2 = if count_mode { p2_raw / n2 } else { p2_raw };
+            if n1 <= 0.0 || n2 <= 0.0 || !(0.0..=1.0).contains(&p1) || !(0.0..=1.0).contains(&p2) {
+                return Err(crate::errors::rc_err(198, "prtesti invalid proportion or sample size"));
+            }
+            let diff = p1 - p2;
+            let p_pool = (n1 * p1 + n2 * p2) / (n1 + n2);
+            let se0 = (p_pool * (1.0 - p_pool) * (1.0 / n1 + 1.0 / n2)).sqrt();
+            let se_ci = (p1 * (1.0 - p1) / n1 + p2 * (1.0 - p2) / n2).sqrt();
+            let z = if se0 > 0.0 { diff / se0 } else { f64::NAN };
+            let p_l = if z.is_finite() { crate::regression::normal_cdf(z) } else { f64::NAN };
+            let p_u = if p_l.is_finite() { 1.0 - p_l } else { f64::NAN };
+            let p = if p_l.is_finite() { 2.0 * p_l.min(p_u) } else { f64::NAN };
+            self.r_results.clear();
+            self.r_results.insert("N_1".to_string(), Cell::Number(n1));
+            self.r_results.insert("N_2".to_string(), Cell::Number(n2));
+            self.r_results.insert("P_1".to_string(), Cell::Number(p1));
+            self.r_results.insert("P_2".to_string(), Cell::Number(p2));
+            if z.is_finite() {
+                self.r_results.insert("z".to_string(), Cell::Number(z));
+                self.r_results.insert("p".to_string(), Cell::Number(p));
+                self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+                self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+            }
+            self.r_results.insert("level".to_string(), Cell::Number(level));
+            if !quiet {
+                println!(
+                    "Two-sample test of proportions: diff = {:.6}, SE = {:.6}, [{:.6}, {:.6}]",
+                    diff, se_ci, diff - zcrit * se_ci, diff + zcrit * se_ci
+                );
+                println!("z = {:.4}, Pr(|Z| > |z|) = {:.4}, Pr(Z < z) = {:.4}, Pr(Z > z) = {:.4}", z, p, p_l, p_u);
+            }
+            Ok(())
+        } else {
+            Err(crate::errors::rc_err(198, "prtesti requires 3 or 4 numeric arguments"))
         }
     }
 
