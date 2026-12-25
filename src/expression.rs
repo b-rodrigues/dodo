@@ -2019,6 +2019,59 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             None => Ok(Cell::Missing),
         },
+        "dofc" => match numeric_arg(&values, 0)? {
+            Some(tc) => Ok(Cell::Number((tc / 86_400_000.0).floor())),
+            None => Ok(Cell::Missing),
+        },
+        "cofd" => match numeric_arg(&values, 0)? {
+            Some(td) => Ok(Cell::Number(td.floor() * 86_400_000.0)),
+            None => Ok(Cell::Missing),
+        },
+        "hours" => match numeric_arg(&values, 0)? {
+            Some(ms) => Ok(Cell::Number(ms / 3_600_000.0)),
+            None => Ok(Cell::Missing),
+        },
+        "minutes" => match numeric_arg(&values, 0)? {
+            Some(ms) => Ok(Cell::Number(ms / 60_000.0)),
+            None => Ok(Cell::Missing),
+        },
+        "seconds" => match numeric_arg(&values, 0)? {
+            Some(ms) => Ok(Cell::Number(ms / 1_000.0)),
+            None => Ok(Cell::Missing),
+        },
+        "msofhours" => match numeric_arg(&values, 0)? {
+            Some(h) => Ok(Cell::Number(h * 3_600_000.0)),
+            None => Ok(Cell::Missing),
+        },
+        "msofminutes" => match numeric_arg(&values, 0)? {
+            Some(m) => Ok(Cell::Number(m * 60_000.0)),
+            None => Ok(Cell::Missing),
+        },
+        "msofseconds" => match numeric_arg(&values, 0)? {
+            Some(s) => Ok(Cell::Number(s * 1_000.0)),
+            None => Ok(Cell::Missing),
+        },
+        "hh" => match numeric_arg(&values, 0)? {
+            Some(tc) => {
+                let day_ms = tc.rem_euclid(86_400_000.0);
+                Ok(Cell::Number((day_ms / 3_600_000.0).floor()))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "mm" => match numeric_arg(&values, 0)? {
+            Some(tc) => {
+                let hour_ms = tc.rem_euclid(3_600_000.0);
+                Ok(Cell::Number((hour_ms / 60_000.0).floor()))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "ss" => match numeric_arg(&values, 0)? {
+            Some(tc) => {
+                let min_ms = tc.rem_euclid(60_000.0);
+                Ok(Cell::Number(min_ms / 1_000.0))
+            }
+            None => Ok(Cell::Missing),
+        },
         "qofd" => match numeric_arg(&values, 0)? {
             Some(d) => {
                 let (y, m, _) = stata_days_to_ymd(d.floor() as i64);
@@ -2205,6 +2258,9 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         }
         "strlower" | "lower" | "ustrlower" => Ok(Cell::String(string_arg(&values, 0)?.to_lowercase())),
         "strupper" | "upper" | "ustrupper" => Ok(Cell::String(string_arg(&values, 0)?.to_uppercase())),
+        "strreverse" | "reverse" | "ustrreverse" => {
+            Ok(Cell::String(string_arg(&values, 0)?.chars().rev().collect()))
+        }
         "strtrim" | "trim" | "ustrtrim" => Ok(Cell::String(string_arg(&values, 0)?.trim().to_string())),
         "strltrim" | "ltrim" | "ustrltrim" => Ok(Cell::String(string_arg(&values, 0)?.trim_start().to_string())),
         "strrtrim" | "rtrim" | "ustrrtrim" => Ok(Cell::String(string_arg(&values, 0)?.trim_end().to_string())),
@@ -3181,17 +3237,28 @@ fn stata_ustrnormalize(s: &str, form: &str) -> Result<String, String> {
 }
 
 /// Stata `[D] Datetime` `clock(s1, s2 [, Y])`: parses date and/or time-of-day string
-/// according to mask `s2` (`MDYhms`, `DMYhms`, `YMDhms`, `hms`, `hm`, etc.) and returns
-/// milliseconds since 01jan1960 00:00:00.000.
+/// according to mask `s2` (`MDYhms`, `DMYhms`, `YMDhms`, `#MDhms#Y`, `hms#MDY`, `hms`, `hm`, etc.)
+/// and returns milliseconds since 01jan1960 00:00:00.000.
 pub(crate) fn parse_stata_clock_mask(s: &str, mask: &str, topyear: Option<i32>) -> Option<f64> {
     let s = s.trim();
     if s.is_empty() {
         return None;
     }
-    // Separate mask into date-order letters (Y, M, D, century prefix) and time letters (h, m, s)
-    // Note: in Stata clock() masks, uppercase M = month, lowercase m = minute, h = hour, s = second.
-    let mut date_mask = String::new();
-    let mut time_slots: Vec<char> = Vec::new();
+
+    #[derive(Clone, Copy)]
+    enum ClockSlot {
+        Year(Option<i32>),
+        Month,
+        Day,
+        Hour,
+        Minute,
+        Second,
+        Skip,
+    }
+
+    // Parse mask left-to-right preserving exact order of date, time, and `#` skip slots.
+    // Note: uppercase M = month, lowercase m = minute, h/H = hour, s/S = second, # = skip one token.
+    let mut slots: Vec<ClockSlot> = Vec::new();
     let m_bytes = mask.as_bytes();
     let mut i = 0;
     while i < m_bytes.len() {
@@ -3201,37 +3268,42 @@ pub(crate) fn parse_stata_clock_mask(s: &str, mask: &str, topyear: Option<i32>) 
             && (m_bytes[i + 1] as char).is_ascii_digit()
             && (m_bytes[i + 2] as char).eq_ignore_ascii_case(&'Y')
         {
-            date_mask.push(ch);
-            date_mask.push(m_bytes[i + 1] as char);
-            date_mask.push('Y');
+            let century = ((ch as u8 - b'0') as i32 * 10 + (m_bytes[i + 1] - b'0') as i32) * 100;
+            slots.push(ClockSlot::Year(Some(century)));
             i += 3;
             continue;
         }
         match ch {
-            'Y' | 'M' | 'D' => date_mask.push(ch),
-            'h' | 'H' => time_slots.push('h'),
-            'm' => time_slots.push('m'),
-            's' | 'S' => time_slots.push('s'),
+            'Y' => slots.push(ClockSlot::Year(None)),
+            'M' => slots.push(ClockSlot::Month),
+            'D' => slots.push(ClockSlot::Day),
+            'h' | 'H' => slots.push(ClockSlot::Hour),
+            'm' => slots.push(ClockSlot::Minute),
+            's' | 'S' => slots.push(ClockSlot::Second),
+            '#' => slots.push(ClockSlot::Skip),
             _ => {}
         }
         i += 1;
     }
+    if slots.is_empty() {
+        return None;
+    }
 
     // Tokenize input string: split on whitespace, `:`, `-`, `/`, `,`
-    let mut raw_tokens: Vec<&str> = Vec::new();
+    let mut raw_tokens: Vec<String> = Vec::new();
     let mut start: Option<usize> = None;
     for (idx, ch) in s.char_indices() {
         let sep = ch.is_whitespace() || matches!(ch, ':' | '-' | '/' | ',');
         if sep {
             if let Some(st) = start.take() {
-                raw_tokens.push(&s[st..idx]);
+                raw_tokens.push(s[st..idx].to_string());
             }
         } else if start.is_none() {
             start = Some(idx);
         }
     }
     if let Some(st) = start {
-        raw_tokens.push(&s[st..]);
+        raw_tokens.push(s[st..].to_string());
     }
     if raw_tokens.is_empty() {
         return None;
@@ -3239,7 +3311,7 @@ pub(crate) fn parse_stata_clock_mask(s: &str, mask: &str, topyear: Option<i32>) 
 
     // Check optional trailing AM/PM marker
     let mut am_pm: Option<bool> = None; // Some(true) = PM, Some(false) = AM
-    if let Some(&last) = raw_tokens.last() {
+    if let Some(last) = raw_tokens.last() {
         let low = last.to_ascii_lowercase();
         if low == "am" || low == "a.m." {
             am_pm = Some(false);
@@ -3250,40 +3322,164 @@ pub(crate) fn parse_stata_clock_mask(s: &str, mask: &str, topyear: Option<i32>) 
         }
     }
 
-    let n_date = date_mask
-        .chars()
-        .filter(|c| matches!(c, 'Y' | 'M' | 'D'))
-        .count();
-    let n_time = time_slots.len();
-    let (date_tokens, time_tokens) = if n_date == 0 {
-        (&raw_tokens[..0], &raw_tokens[..])
-    } else if n_time == 0 {
-        (&raw_tokens[..], &raw_tokens[raw_tokens.len()..])
-    } else {
-        if raw_tokens.len() <= n_time {
-            return None;
+    // If fewer tokens than slots (e.g. `"12may1998 14:35:15"`, `"2021.01.01 15:00"`, or
+    // `"08:30:25 UTC 01252016"`), expand glued alpha/digit, multi-dot, and 8-digit date tokens.
+    if raw_tokens.len() < slots.len() {
+        let mut expanded: Vec<String> = Vec::with_capacity(slots.len());
+        for tok in &raw_tokens {
+            let dot_count = tok.bytes().filter(|&b| b == b'.').count();
+            if dot_count >= 2 {
+                for part in tok.split('.').filter(|p| !p.is_empty()) {
+                    expanded.push(part.to_string());
+                }
+                continue;
+            }
+            let mut cur = String::new();
+            let mut cur_is_num = false;
+            for ch in tok.chars() {
+                let is_num = ch.is_ascii_digit() || ch == '.';
+                if !cur.is_empty() && is_num != cur_is_num {
+                    expanded.push(std::mem::take(&mut cur));
+                }
+                cur_is_num = is_num;
+                cur.push(ch);
+            }
+            if !cur.is_empty() {
+                expanded.push(cur);
+            }
         }
-        let split = raw_tokens.len() - n_time;
-        (&raw_tokens[..split], &raw_tokens[split..])
+        raw_tokens = expanded;
+    }
+
+    // Expand an 8-digit glued date token (e.g., `20160125` or `01252016`) when needed.
+    if raw_tokens.len() + 2 == slots.len() {
+        let mut expanded: Vec<String> = Vec::with_capacity(slots.len());
+        let mut split_done = false;
+        for (idx, tok) in raw_tokens.iter().enumerate() {
+            if !split_done
+                && tok.len() == 8
+                && tok.bytes().all(|b| b.is_ascii_digit())
+                && idx + 2 < slots.len()
+            {
+                let triple = (slots[idx], slots[idx + 1], slots[idx + 2]);
+                match triple {
+                    (ClockSlot::Year(_), ClockSlot::Month, ClockSlot::Day) => {
+                        expanded.push(tok[0..4].to_string());
+                        expanded.push(tok[4..6].to_string());
+                        expanded.push(tok[6..8].to_string());
+                        split_done = true;
+                        continue;
+                    }
+                    (ClockSlot::Month, ClockSlot::Day, ClockSlot::Year(_))
+                    | (ClockSlot::Day, ClockSlot::Month, ClockSlot::Year(_)) => {
+                        expanded.push(tok[0..2].to_string());
+                        expanded.push(tok[2..4].to_string());
+                        expanded.push(tok[4..8].to_string());
+                        split_done = true;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            expanded.push(tok.clone());
+        }
+        raw_tokens = expanded;
+    }
+
+    if raw_tokens.len() != slots.len() {
+        return None;
+    }
+
+    let parse_month = |tok: &str| -> Option<i32> {
+        if let Ok(m) = tok.parse::<i32>() {
+            return Some(m);
+        }
+        let low = tok.to_ascii_lowercase();
+        let m = if low.starts_with("jan") {
+            1
+        } else if low.starts_with("feb") {
+            2
+        } else if low.starts_with("mar") {
+            3
+        } else if low.starts_with("apr") {
+            4
+        } else if low.starts_with("may") {
+            5
+        } else if low.starts_with("jun") {
+            6
+        } else if low.starts_with("jul") {
+            7
+        } else if low.starts_with("aug") {
+            8
+        } else if low.starts_with("sep") {
+            9
+        } else if low.starts_with("oct") {
+            10
+        } else if low.starts_with("nov") {
+            11
+        } else if low.starts_with("dec") {
+            12
+        } else {
+            return None;
+        };
+        Some(m)
     };
-    let days = if n_date > 0 {
-        let date_str = date_tokens.join(" ");
-        parse_stata_date_mask(&date_str, &date_mask, topyear)?
-    } else {
-        0.0
-    };
+
+    let mut has_date = false;
+    let mut year_v: Option<i32> = None;
+    let mut month_v: Option<i32> = None;
+    let mut day_v: Option<i32> = None;
     let mut hours = 0.0f64;
     let mut mins = 0.0f64;
     let mut secs = 0.0f64;
-    for (slot, tok) in time_slots.iter().zip(time_tokens.iter()) {
-        let v: f64 = tok.parse().ok()?;
-        match slot {
-            'h' => hours = v,
-            'm' => mins = v,
-            's' => secs = v,
-            _ => {}
+
+    for (slot, tok) in slots.iter().zip(raw_tokens.iter()) {
+        match *slot {
+            ClockSlot::Skip => {}
+            ClockSlot::Year(century_prefix) => {
+                has_date = true;
+                let mut y = tok.parse::<i32>().ok()?;
+                if tok.len() <= 2 && y < 100 {
+                    if let Some(cp) = century_prefix {
+                        y += cp;
+                    } else {
+                        let ty = topyear?;
+                        let base = (ty / 100) * 100;
+                        y = if base + y <= ty {
+                            base + y
+                        } else {
+                            base - 100 + y
+                        };
+                    }
+                }
+                year_v = Some(y);
+            }
+            ClockSlot::Month => {
+                has_date = true;
+                month_v = Some(parse_month(tok)?);
+            }
+            ClockSlot::Day => {
+                has_date = true;
+                day_v = Some(tok.parse::<i32>().ok()?);
+            }
+            ClockSlot::Hour => {
+                hours = tok.parse::<f64>().ok()?;
+            }
+            ClockSlot::Minute => {
+                mins = tok.parse::<f64>().ok()?;
+            }
+            ClockSlot::Second => {
+                secs = tok.parse::<f64>().ok()?;
+            }
         }
     }
+
+    let days = if has_date {
+        stata_mdy(month_v?, day_v?, year_v?)?
+    } else {
+        0.0
+    };
+
     if let Some(is_pm) = am_pm {
         if is_pm && hours < 12.0 {
             hours += 12.0;

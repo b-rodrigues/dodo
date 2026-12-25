@@ -3713,4 +3713,83 @@ assert gm1[1] == 10 & gm2[2] == 40
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave17_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_wave17_parity_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let sig_file = dir.join("test_sig.dtasig");
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(&format!(
+            r##"
+clear
+set obs 4
+gen a = _n
+gen c = _n * 10
+
+* 1. generate ..., after(var) and before(var)
+gen b = _n * 2, after(a)
+gen z = 0, before(a)
+describe, varlist
+assert "`r(varlist)'" == "z a b c"
+
+* 2. reverse() / strreverse() and date-time conversion functions + # skip mask
+assert reverse("stata") == "atats" & strreverse("dodo") == "odod"
+assert hours(7200000) == 2 & minutes(180000) == 3 & seconds(5000) == 5
+assert msofhours(2) == 7200000 & msofminutes(3) == 180000 & msofseconds(5) == 5000
+local tc = clock("12may1998 14:35:15", "DMYhms")
+assert dofc(`tc') == date("12may1998", "DMY")
+assert hh(`tc') == 14 & mm(`tc') == 35 & abs(ss(`tc') - 15) < 1e-6
+local tc_skip = clock("Mon Nov 02 15:20:00 UTC 2020", "#MDhms#Y")
+assert dofc(`tc_skip') == mdy(11, 2, 2020)
+assert hh(`tc_skip') == 15 & mm(`tc_skip') == 20 & abs(ss(`tc_skip')) < 1e-6
+assert missing(clock("Mon Nov 02 15:20:00 UTC 2020", "MDhmsY"))
+local tc_rev = clock("08:30:25 UTC 01252016", "hms#MDY")
+assert dofc(`tc_rev') == mdy(1, 25, 2016) & hh(`tc_rev') == 8 & mm(`tc_rev') == 30
+
+* 3. datasignature set, saving(...) + confirm using ...
+datasignature set, saving("{}", replace) reset
+datasignature confirm using "{}", strict
+replace a = 999 in 1
+capture datasignature confirm using "{}", strict
+assert _rc == 9
+
+* 4. confirm file "<dir>/nul" directory existence idiom
+confirm file "{}/nul"
+capture confirm file "{}/definitely_missing_dir_w17/nul"
+assert _rc != 0
+
+* 5. xpose, clear varname and anova
+clear
+set obs 4
+gen g = cond(_n <= 2, 1, 2)
+gen y = _n * 2 + g * 5
+anova y g
+assert "`e(cmd)'" == "anova" & e(df_m) == 1 & e(df_r) == 2 & e(F) > 0
+xpose, clear varname
+assert _N == 2 & _varname[1] == "g" & _varname[2] == "y"
+assert v1[1] == 1 & v4[1] == 2 & v1[2] == 7 & v4[2] == 18
+
+* 6. Mata _unlink() returns 0 when file does not exist
+mata:
+    assert(_unlink("{}/nonexistent_w17.tmp") == 0)
+end
+"##,
+            sig_file.display(),
+            sig_file.display(),
+            sig_file.display(),
+            dir.display(),
+            dir.display(),
+            dir.display()
+        ))
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 

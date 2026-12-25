@@ -4645,6 +4645,8 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "rename"
             | "replace"
             | "reshape"
+            | "xpose"
+            | "anova"
             | "restore"
             | "return"
             | "rm"

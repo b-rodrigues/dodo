@@ -3691,6 +3691,7 @@ impl Mata {
                 let code = match h.resolve_path(&raw) {
                     Ok(p) => match std::fs::remove_file(&p) {
                         Ok(()) => 0.0,
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0.0,
                         Err(_) => -601.0,
                     },
                     Err(_) => -601.0,

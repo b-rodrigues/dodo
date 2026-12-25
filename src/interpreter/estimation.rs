@@ -1,6 +1,53 @@
 use super::*;
 
 impl Interpreter {
+    /// Stata `[R] anova`: analysis of variance and covariance (`anova depvar term [term ...]`).
+    /// Converts bare model terms to categorical `i.<term>` (preserving `c.`/`i.`/`#` specs)
+    /// and delegates to OLS estimation, tagging `e(cmd) = "anova"`.
+    pub(super) fn exec_anova(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (main_no_weight, weight_clause) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_weight)?;
+        let raw_tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = raw_tokens.split_first() else {
+            return Err("anova requires a dependent variable".to_string());
+        };
+        let mut reg_tokens: Vec<String> = Vec::with_capacity(raw_tokens.len());
+        reg_tokens.push(depvar.clone());
+        for tok in rhs_tokens {
+            if tok.contains('#') || tok.contains('.') {
+                reg_tokens.push(tok.clone());
+            } else {
+                reg_tokens.push(format!("i.{tok}"));
+            }
+        }
+        let mut reg_rest = reg_tokens.join(" ");
+        if let Some((wk, wv)) = &weight_clause {
+            let wname = match wk {
+                WeightKind::AWeight => "aweight",
+                WeightKind::FWeight => "fweight",
+                WeightKind::PWeight => "pweight",
+                WeightKind::IWeight => "iweight",
+            };
+            reg_rest.push_str(&format!(" [{wname}={wv}]"));
+        }
+        if let Some(cond) = &qualifiers.condition {
+            reg_rest.push_str(&format!(" if {cond}"));
+        }
+        if let Some(in_spec) = &qualifiers.in_range {
+            reg_rest.push_str(&format!(" in {in_spec}"));
+        }
+        if !options.trim().is_empty() {
+            reg_rest.push_str(", ");
+            reg_rest.push_str(options.trim());
+        }
+        self.exec_regress(&reg_rest, quiet)?;
+        self.e_results
+            .insert("cmd".to_string(), Cell::String("anova".to_string()));
+        self.e_results
+            .insert("cmdline".to_string(), Cell::String(format!("anova {rest}")));
+        Ok(())
+    }
 
     pub(super) fn exec_regress(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);

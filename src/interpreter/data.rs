@@ -3,7 +3,22 @@ use super::*;
 impl Interpreter {
 
     pub(super) fn exec_generate(&mut self, rest: &str) -> Result<(), String> {
-        let (type_name, name, expression, qualifiers) = parse_assignment(rest)?;
+        let (main_part, opts_part) = split_comma(rest);
+        let mut after_var: Option<String> = None;
+        let mut before_var: Option<String> = None;
+        for opt in split_option_tokens(opts_part) {
+            let low = opt.trim().to_ascii_lowercase();
+            if let Some(v) = parse_paren_option(&opt, &["after", "a"]) {
+                after_var = Some(v.trim().to_string());
+            } else if let Some(v) = parse_paren_option(&opt, &["before", "b"]) {
+                before_var = Some(v.trim().to_string());
+            } else if low == "nopromote" {
+                // accepted
+            } else if !low.is_empty() {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
+            }
+        }
+        let (type_name, name, expression, qualifiers) = parse_assignment(main_part)?;
         if !is_valid_stata_varname(&name) {
             return Err(rc_err(198, format!("{name} invalid name")));
         }
@@ -119,7 +134,13 @@ impl Interpreter {
         self.dataset
             .as_mut()
             .unwrap()
-            .add_variable(name, storage_type, values)
+            .add_variable(name.clone(), storage_type, values)?;
+        if let Some(ref target) = after_var {
+            self.exec_order(&format!("{name}, after({target})"))?;
+        } else if let Some(ref target) = before_var {
+            self.exec_order(&format!("{name}, before({target})"))?;
+        }
+        Ok(())
     }
 
     pub(super) fn exec_replace(&mut self, rest: &str) -> Result<(), String> {
@@ -4078,6 +4099,124 @@ impl Interpreter {
         Ok(())
     }
 
+    /// Stata `[D] xpose`: transposes the dataset in memory (`xpose, clear [format varname promote]`).
+    pub(super) fn exec_xpose(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        if !main.trim().is_empty() {
+            return Err("xpose does not accept a varlist".to_string());
+        }
+        let mut clear = false;
+        let mut add_varname = false;
+        let mut promote = false;
+        let mut preserve_fmt = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            match low.as_str() {
+                "clear" => clear = true,
+                "varname" | "var" | "varn" | "varna" | "varnam" => add_varname = true,
+                "promote" | "prom" | "promo" | "promot" => promote = true,
+                "format" | "fmt" | "form" | "forma" => preserve_fmt = true,
+                _ => return Err(format!("xpose option is not implemented: {opt}")),
+            }
+        }
+        if !clear {
+            return Err(crate::errors::rc_err(
+                198,
+                "xpose requires the clear option".to_string(),
+            ));
+        }
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let n_obs = dataset.row_count();
+        let n_vars = dataset.variables.len();
+
+        let storage_type = if promote
+            || dataset
+                .variables
+                .iter()
+                .any(|v| matches!(v.storage_type, VariableType::Double | VariableType::Long))
+        {
+            VariableType::Double
+        } else {
+            VariableType::Float
+        };
+        let display_fmt = if preserve_fmt {
+            dataset
+                .variables
+                .iter()
+                .find(|v| {
+                    !matches!(
+                        v.storage_type,
+                        VariableType::FixedString(_) | VariableType::LongString
+                    ) && !v.format.is_empty()
+                })
+                .map(|v| v.format.clone())
+                .unwrap_or_else(|| "%9.0g".to_string())
+        } else {
+            "%9.0g".to_string()
+        };
+
+        let mut new_variables = Vec::with_capacity(n_obs + usize::from(add_varname));
+        for i in 1..=n_obs {
+            new_variables.push(VariableMeta {
+                name: format!("v{i}"),
+                storage_type,
+                format: display_fmt.clone(),
+                label: String::new(),
+                value_label: String::new(),
+            });
+        }
+        if add_varname {
+            let max_len = dataset
+                .variables
+                .iter()
+                .map(|v| v.name.len())
+                .max()
+                .unwrap_or(1)
+                .clamp(1, 2045);
+            new_variables.push(VariableMeta {
+                name: "_varname".to_string(),
+                storage_type: VariableType::FixedString(max_len as u16),
+                format: format!("%{max_len}s"),
+                label: String::new(),
+                value_label: String::new(),
+            });
+        }
+
+        let mut new_rows = Vec::with_capacity(n_vars);
+        for (v_idx, var) in dataset.variables.iter().enumerate() {
+            let mut row = Vec::with_capacity(new_variables.len());
+            for obs_idx in 0..n_obs {
+                let cell = match &dataset.rows[obs_idx][v_idx] {
+                    Cell::Number(x) => Cell::Number(*x),
+                    Cell::ExtendedMissing(c) => Cell::ExtendedMissing(*c),
+                    Cell::Missing | Cell::String(_) => Cell::Missing,
+                };
+                row.push(cell);
+            }
+            if add_varname {
+                row.push(Cell::String(var.name.clone()));
+            }
+            new_rows.push(row);
+        }
+
+        self.dataset = Some(Dataset {
+            release: dataset.release,
+            byte_order: dataset.byte_order,
+            dataset_label: dataset.dataset_label.clone(),
+            timestamp: dataset.timestamp,
+            variables: new_variables,
+            rows: new_rows,
+            value_labels: Vec::new(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
+        });
+        Ok(())
+    }
+
     pub(super) fn exec_clonevar(&mut self, rest: &str) -> Result<(), String> {
         let (main, qualifiers) = split_qualifiers(rest.trim())?;
         let eq = main
@@ -5869,20 +6008,33 @@ impl Interpreter {
         let (main, opts) = split_comma(rest.trim());
         let mut nonames = false;
         let mut _reset = false;
+        let mut saving_path: Option<(String, bool)> = None;
         for opt in split_option_tokens(opts) {
             let low = opt.to_ascii_lowercase();
             if low == "nonames" || low == "noname" {
                 nonames = true;
-            } else if low == "reset" {
+            } else if low == "reset" || low == "strict" || low == "fast" {
                 _reset = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["saving"]) {
+                let (p_part, p_opts) = split_comma(&inner);
+                let rep = split_option_tokens(p_opts)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("replace"));
+                saving_path = Some((strip_quotes(p_part.trim()).to_string(), rep));
             }
         }
         let (first_tok, after_first) = split_word(main.trim());
         let sub_low = first_tok.to_ascii_lowercase();
-        let (subcmd, varlist_part) = match sub_low.as_str() {
+        let (subcmd, rest_after_sub) = match sub_low.as_str() {
             "set" | "confirm" | "report" | "clear" => (sub_low.as_str(), after_first.trim()),
             _ => ("", main.trim()),
         };
+        let (varlist_part, using_path): (&str, Option<String>) =
+            if let Some(after_u) = strip_prefix_word(rest_after_sub, "using") {
+                ("", Some(strip_quotes(after_u.trim()).to_string()))
+            } else {
+                (rest_after_sub, None)
+            };
         if subcmd == "clear" {
             if let Some(ds) = self.dataset.as_mut() {
                 let _ = ds.set_characteristic(dta::stata::dta::characteristic::CharacteristicTarget::Dataset, "_datasignature", "");
@@ -5942,7 +6094,20 @@ impl Interpreter {
             (h_data.rotate_left(17) ^ h_names) % 10_000_000_000
         );
         if subcmd == "set" {
-            if let Some(ds_mut) = self.dataset.as_mut() {
+            if let Some((ref spath, rep)) = saving_path {
+                let mut resolved = self.resolve_path(spath)?;
+                if resolved.extension().is_none() {
+                    resolved.set_extension("dtasig");
+                }
+                if resolved.exists() && !rep {
+                    return Err(crate::errors::rc_err(
+                        602,
+                        format!("file {} already exists", resolved.display()),
+                    ));
+                }
+                fs::write(&resolved, format!("{sig}\n"))
+                    .map_err(|e| crate::errors::rc_err(603, format!("datasignature saving failed: {e}")))?;
+            } else if let Some(ds_mut) = self.dataset.as_mut() {
                 let _ = ds_mut.set_characteristic(
                     dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
                     "_datasignature",
@@ -5950,19 +6115,32 @@ impl Interpreter {
                 );
             }
         } else if subcmd == "confirm" {
-            let stored = self
-                .dataset
-                .as_ref()
-                .and_then(|d| {
-                    d.characteristics
-                        .iter()
-                        .find(|c| {
-                            c.target() == &dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                                && c.name() == "_datasignature"
-                        })
-                        .map(|c| c.value().to_string())
-                })
-                .unwrap_or_default();
+            let stored = if let Some(ref upath) = using_path {
+                let mut resolved = self.resolve_path(upath)?;
+                if !resolved.exists() && resolved.extension().is_none() {
+                    resolved.set_extension("dtasig");
+                }
+                fs::read_to_string(&resolved)
+                    .map_err(|_| {
+                        crate::errors::rc_err(601, format!("file {} not found", resolved.display()))
+                    })?
+                    .trim()
+                    .to_string()
+            } else {
+                self.dataset
+                    .as_ref()
+                    .and_then(|d| {
+                        d.characteristics
+                            .iter()
+                            .find(|c| {
+                                c.target()
+                                    == &dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                                    && c.name() == "_datasignature"
+                            })
+                            .map(|c| c.value().to_string())
+                    })
+                    .unwrap_or_default()
+            };
             if stored.is_empty() || stored != sig {
                 return Err(crate::errors::rc_err(9, "data have changed since signature was set"));
             }

@@ -973,7 +973,7 @@ impl Interpreter {
                 }
                 "generate" | "gen" | "ge" | "g" | "replace" | "egen" | "drop" | "keep"
                 | "rename" | "ren" | "sort" | "gsort" | "input" | "append" | "merge"
-                | "collapse" | "reshape" | "recode" | "destring" | "tostring" | "encode"
+                | "collapse" | "reshape" | "xpose" | "recode" | "destring" | "tostring" | "encode"
                 | "decode" | "label" | "la" | "lab" | "char" | "note" | "notes" | "note:"
                 | "notes:" | "compress" | "order" | "recast" | "mvencode" | "mvdecode"
                 | "expand" | "duplicates" | "fillin" | "tsfill" | "tsappend" | "split"
@@ -1575,6 +1575,10 @@ impl Interpreter {
             }
             "reshape" => {
                 self.exec_reshape(rest)?;
+                Ok(Flow::Normal)
+            }
+            "xpose" => {
+                self.exec_xpose(rest)?;
                 Ok(Flow::Normal)
             }
             "import" => {
@@ -2459,6 +2463,10 @@ impl Interpreter {
             }
             "oneway" => {
                 self.exec_oneway(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "anova" | "anov" | "ano" => {
+                self.exec_anova(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "kwallis" => {
@@ -3606,11 +3614,25 @@ impl Interpreter {
 
     fn resolve_path(&self, raw: &str) -> Result<PathBuf, String> {
         let path = Path::new(raw);
-        let candidate = if path.is_absolute() {
+        let mut candidate = if path.is_absolute() {
             path.to_path_buf()
         } else {
             self.cwd.join(path)
         };
+        // Cross-platform compatibility: if a Windows-style backslash path doesn't exist
+        // literally on Unix, fall back to normalizing `\` to `/`.
+        if cfg!(unix) && raw.contains('\\') && !candidate.exists() {
+            let slash_raw = raw.replace('\\', "/");
+            let slash_path = Path::new(&slash_raw);
+            let slash_cand = if slash_path.is_absolute() {
+                slash_path.to_path_buf()
+            } else {
+                self.cwd.join(slash_path)
+            };
+            if slash_cand.exists() || slash_cand.parent().is_some_and(Path::exists) {
+                candidate = slash_cand;
+            }
+        }
         if !self.options.sandbox {
             return Ok(candidate);
         }

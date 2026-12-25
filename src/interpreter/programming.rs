@@ -3760,6 +3760,19 @@ impl Interpreter {
                 if raw.is_empty() {
                     return Err("confirm file requires a filename".to_string());
                 }
+                // Classic Windows Stata idiom: `confirm file "<dir>/nul"` tests directory existence.
+                let normalized = raw.replace('\\', "/");
+                if let Some((parent, tail)) = normalized.rsplit_once('/') {
+                    if tail.eq_ignore_ascii_case("nul") {
+                        let dir_raw = if parent.is_empty() { "/" } else { parent };
+                        let dir_path = self.resolve_path(dir_raw)?;
+                        if dir_path.is_dir() {
+                            return Ok(());
+                        } else {
+                            return Err(format!("file not found: {}", dir_path.display()));
+                        }
+                    }
+                }
                 let path = self.resolve_path(raw)?;
                 if path.is_file() {
                     Ok(())
