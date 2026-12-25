@@ -1244,12 +1244,18 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
         },
         Expr::EstCoef { is_se, term } => {
             let map = if *is_se { env.se_coefs } else { env.b_coefs };
-            let canon_target = canonicalize_est_term(term);
+            // Normalize Stata `/eqname` shorthand (e.g. `_b[/atanrho]`) to `eqname:_cons`.
+            let slash_norm = term
+                .trim()
+                .strip_prefix('/')
+                .map(|eq| format!("{eq}:_cons"));
+            let lookup = slash_norm.as_deref().unwrap_or(term.as_str());
+            let canon_target = canonicalize_est_term(lookup);
             let val = map.and_then(|m| {
-                m.get(term).copied().or_else(|| {
+                m.get(lookup).copied().or_else(|| {
                     m.iter()
                         .find(|(k, _)| {
-                            k.eq_ignore_ascii_case(term)
+                            k.eq_ignore_ascii_case(lookup)
                                 || canonicalize_est_term(k) == canon_target
                         })
                         .map(|(_, v)| *v)
@@ -1995,6 +2001,22 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                         let v = ((a - 1.0) * x.ln() + (b - 1.0) * (1.0 - x).ln() - log_b).exp();
                         Ok(if v.is_finite() { Cell::Number(v) } else { Cell::Missing })
                     }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "binormal" => {
+            if values.len() != 3 {
+                return Err("binormal() requires 3 arguments".to_string());
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+            ) {
+                (Some(h), Some(k), Some(r)) if (-1.0..=1.0).contains(&r) => {
+                    let v = crate::mata::bivariate_normal_cdf(h, k, r);
+                    Ok(if v.is_finite() { Cell::Number(v) } else { Cell::Missing })
                 }
                 _ => Ok(Cell::Missing),
             }

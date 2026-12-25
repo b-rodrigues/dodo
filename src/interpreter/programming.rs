@@ -2203,10 +2203,48 @@ impl Interpreter {
                 }
                 if let Some(comma) = find_top_level_char(inside, ',') {
                     let base = self.eval_matrix_expr(base_str)?;
+                    let r_spec = inside[..comma].trim();
+                    let c_spec = inside[comma + 1..].trim();
+                    let r_parts: Vec<&str> = r_spec.split("..").map(str::trim).collect();
+                    let c_parts: Vec<&str> = c_spec.split("..").map(str::trim).collect();
+                    if r_parts.len() > 2 || c_parts.len() > 2 {
+                        let r_idxs: Vec<usize> = if r_parts.len() > 2 {
+                            r_parts
+                                .iter()
+                                .filter(|p| !p.is_empty())
+                                .map(|p| self.resolve_single_mat_idx(p, base.rows, &base, true))
+                                .collect::<Result<_, _>>()?
+                        } else {
+                            let (r1, r2) = self.eval_matrix_slice_bound(r_spec, base.rows, &base, true)?;
+                            (r1..=r2).collect()
+                        };
+                        let c_idxs: Vec<usize> = if c_parts.len() > 2 {
+                            c_parts
+                                .iter()
+                                .filter(|p| !p.is_empty())
+                                .map(|p| self.resolve_single_mat_idx(p, base.cols, &base, false))
+                                .collect::<Result<_, _>>()?
+                        } else {
+                            let (c1, c2) = self.eval_matrix_slice_bound(c_spec, base.cols, &base, false)?;
+                            (c1..=c2).collect()
+                        };
+                        let mut data = Vec::with_capacity(r_idxs.len() * c_idxs.len());
+                        for &ri in &r_idxs {
+                            for &ci in &c_idxs {
+                                data.push(base.get(ri, ci));
+                            }
+                        }
+                        let mut out = StataMatrix::new(r_idxs.len(), c_idxs.len(), data);
+                        out.row_names = r_idxs.iter().map(|&i| base.row_names[i].clone()).collect();
+                        out.row_eqs = r_idxs.iter().map(|&i| base.row_eqs[i].clone()).collect();
+                        out.col_names = c_idxs.iter().map(|&i| base.col_names[i].clone()).collect();
+                        out.col_eqs = c_idxs.iter().map(|&i| base.col_eqs[i].clone()).collect();
+                        return Ok(out);
+                    }
                     let (r1, r2) =
-                        self.eval_matrix_slice_bound(inside[..comma].trim(), base.rows, &base, true)?;
+                        self.eval_matrix_slice_bound(r_spec, base.rows, &base, true)?;
                     let (c1, c2) =
-                        self.eval_matrix_slice_bound(inside[comma + 1..].trim(), base.cols, &base, false)?;
+                        self.eval_matrix_slice_bound(c_spec, base.cols, &base, false)?;
                     return base.slice(r1, r2, c1, c2);
                 }
             }

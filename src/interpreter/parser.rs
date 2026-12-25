@@ -3495,8 +3495,10 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         .and_then(|s| s.strip_suffix(']'))
         .unwrap_or(name)
         .trim();
-    // Normalize Stata `[eq]var` syntax into `eq:var`.
-    let normalized = if let Some(rest) = cleaned.strip_prefix('[') {
+    // Normalize Stata `[eq]var` and `/eq` syntax into `eq:var` / `eq:_cons`.
+    let normalized = if let Some(eq) = cleaned.strip_prefix('/') {
+        Some(format!("{eq}:_cons"))
+    } else if let Some(rest) = cleaned.strip_prefix('[') {
         if let Some(close) = rest.find(']') {
             let eq = rest[..close].trim();
             let var = rest[close + 1..].trim();

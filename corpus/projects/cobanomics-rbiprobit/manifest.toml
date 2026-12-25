@@ -1,0 +1,248 @@
+scripts = []
+
+[project]
+id = "cobanomics-rbiprobit"
+source = "github"
+repository = "https://github.com/cobanomics/rbiprobit"
+commit = "e2968f6c0a8626a99335bf39e68d4c8524968444"
+license = "MIT"
+
+[summary]
+file_count = 21
+total_bytes = 1368012
+do_files = 0
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 324
+sha256 = "a0f0f52871657e40a7600a7bfd7e4965d0e0902bc2a7f63efe0f6774c33412fd"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "4b46dcdc5db438941e0c7513f40c6d36c1dd1da0cfc88eb17bd0e0a29dc214df"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 29789
+sha256 = "16d5335eff596b00ff604512f225265a00d46df5bc949607c91533cf8d21be14"
+kind = "file"
+
+[[files]]
+path = "_config.yml"
+size = 163
+sha256 = "0d818ef7db2e1d6b3bd9b27ab016598d60a0243793782d10dd084b69f3298cdd"
+kind = "file"
+
+[[files]]
+path = "ado/rbiprobit.ado"
+size = 12785
+sha256 = "de3caab797e7987a512cce01c4d1572775df6a54a05edc0809b32dfd338d4a6b"
+kind = "file"
+
+[[files]]
+path = "ado/rbiprobit.sthlp"
+size = 10898
+sha256 = "7732579a32bec84c0bce304f1efe14a92646a6157dda88ef93cff5b838ba7cf4"
+kind = "file"
+
+[[files]]
+path = "ado/rbiprobit_lf1.ado"
+size = 2204
+sha256 = "3f395d3eebd493cc69773f7218944683b9c864b7acffe086062eb2a0813a1536"
+kind = "file"
+
+[[files]]
+path = "ado/rbiprobit_margdec.ado"
+size = 18922
+sha256 = "e094df2fb6c9c7e088ab7fd4ee87bdb91ede04036544faf65569d45ea4e3d762"
+kind = "file"
+
+[[files]]
+path = "ado/rbiprobit_margdec.sthlp"
+size = 20074
+sha256 = "e52b724b49b3341e607c436e7e597456759d664bc0cf12aa0ae00dc287b7c001"
+kind = "file"
+
+[[files]]
+path = "ado/rbiprobit_p.ado"
+size = 18874
+sha256 = "8c308de770c09e00aa1cb09572c4f3ea60a7effd28704a513912055b0d942c1c"
+kind = "file"
+
+[[files]]
+path = "ado/rbiprobit_postestimation.sthlp"
+size = 7212
+sha256 = "6bfc4bb6a1eeb75bd05b48580d68e0f1d4544a4b511031fac325af2d2b21a334"
+kind = "file"
+
+[[files]]
+path = "ado/rbiprobit_tmeffects.ado"
+size = 12003
+sha256 = "af3c35a5f839033ad4c0fc975276469e95ef8ab81f343970a8e1f2cbf7e074e9"
+kind = "file"
+
+[[files]]
+path = "ado/rbiprobit_tmeffects.sthlp"
+size = 16747
+sha256 = "d60762ac9209f6dcd2530239e1a7e360b041c3e652676c5c88ef48fc28b88a98"
+kind = "file"
+
+[[files]]
+path = "data/ess7_uk.dta"
+size = 56593
+sha256 = "e9133a6483e88aaaa6efd8d0ad07423b4b31297302496b161fe8974796739cb3"
+kind = "dataset"
+
+[[files]]
+path = "docs/_config.yml"
+size = 26
+sha256 = "91330137f6537697be5cf6f4f05651b945d920325cbea69601d95e3d06a68019"
+kind = "file"
+
+[[files]]
+path = "docs/index.md"
+size = 29778
+sha256 = "4025f769276a9988635f0974e52c9976a86e30d205c751095a8dc9c70628f250"
+kind = "file"
+
+[[files]]
+path = "docs/rbp_mplot.svg"
+size = 7189
+sha256 = "bcc57d9a8c7a335a42fd73ae902a2ac8b4ca23e22f488bbac6f7c66eec95ff62"
+kind = "file"
+
+[[files]]
+path = "examples/rbp_mplot.svg"
+size = 7189
+sha256 = "bcc57d9a8c7a335a42fd73ae902a2ac8b4ca23e22f488bbac6f7c66eec95ff62"
+kind = "file"
+
+[[files]]
+path = "presentation/us_stata21.pdf"
+size = 1115202
+sha256 = "81bbbeec8da270b33502321fd236236a997f7ab19aa1fa728534e7dd330ab4d0"
+kind = "file"
+
+[[files]]
+path = "rbiprobit.pkg"
+size = 810
+sha256 = "6a3515a985b746b19e1443172154e59b5600b3c49b20a25edf676e2a1f462960"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 160
+sha256 = "f6b276c8c074589eeeb0308b5f258ae03b3e50f24fc9e05a39027d939f119eb2"
+kind = "file"
+
+[[datasets]]
+path = "data/ess7_uk.dta"
+sha256 = "e9133a6483e88aaaa6efd8d0ad07423b4b31297302496b161fe8974796739cb3"
+size = 56593
+release = "118"
+observations = 1256
+dataset_label = "Modified excerpt from European Social Survey Wave 7 for United Kingdom"
+
+[[datasets.variables]]
+name = "idno"
+type = "long"
+format = "%12.0g"
+label = "Respondent's identification number"
+
+[[datasets.variables]]
+name = "dweight"
+type = "double"
+format = "%12.0g"
+label = "Design weight"
+
+[[datasets.variables]]
+name = "redist"
+type = "byte"
+format = "%26.0g"
+label = "Government should reduce differences in income levels"
+value_label = "redist"
+
+[[datasets.variables]]
+name = "age"
+type = "int"
+format = "%19.0g"
+label = "Age"
+value_label = "age"
+
+[[datasets.variables]]
+name = "female"
+type = "byte"
+format = "%19.0g"
+label = "Gender"
+value_label = "female"
+
+[[datasets.variables]]
+name = "urban"
+type = "float"
+format = "%28.0g"
+label = "Place of residence"
+value_label = "urban"
+
+[[datasets.variables]]
+name = "hhmemb"
+type = "byte"
+format = "%19.0g"
+label = "Number of people living regularly as member of household"
+value_label = "hhmemb"
+
+[[datasets.variables]]
+name = "educyrs"
+type = "byte"
+format = "%19.0g"
+label = "Years of full-time education completed"
+value_label = "educyrs"
+
+[[datasets.variables]]
+name = "lbf"
+type = "float"
+format = "%54.0g"
+label = "Main activity, last 7 days."
+value_label = "lbf"
+
+[[datasets.variables]]
+name = "hhincdec"
+type = "byte"
+format = "%19.0g"
+label = "Household's total net income"
+value_label = "hhincdec"
+
+[[datasets.variables]]
+name = "rigleft"
+type = "byte"
+format = "%19.0g"
+label = "Placement on left right scale"
+value_label = "rigleft"
+
+[[datasets.variables]]
+name = "imcult"
+type = "byte"
+format = "%29.0g"
+label = "Country's cultural life undermined or enriched by immigrants"
+value_label = "imcult"
+
+[[datasets.variables]]
+name = "imcont"
+type = "byte"
+format = "%22.0g"
+label = "Different race or ethnic group: contact, how often"
+value_label = "imcont"
+
+[[datasets.variables]]
+name = "pareduc"
+type = "float"
+format = "%19.0g"
+label = "At least 1 parent is academic"
+value_label = "pareduc"

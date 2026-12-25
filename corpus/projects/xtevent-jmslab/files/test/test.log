@@ -1,0 +1,13 @@
+log: /home/brodrigues/Documents/repos/dodo/corpus/projects/xtevent-jmslab/files/test/test.log
+. clear all
+. set seed 5674896
+. use "example31.dta", clear
+. graph drop _all
+. xtevent y eta , panelvar(i) timevar(t) policyvar(z) window(5)
+
+No proxy or instruments provided. Implementing OLS estimator
+. xtevent y eta, policyvar(z) window(5) plot
+
+Using options panelvar and timevar from {cmd:xtset}
+
+No proxy or instruments provided. Implementing OLS estimator

@@ -5697,7 +5697,7 @@ fn encode_str_with_encoding(s: &str, enc: &str, mode: i32) -> Vec<u8> {
 
 /// Exact double-precision bivariate normal CDF `P(X <= h, Y <= k)` with correlation `r`
 /// using Genz (2004) 20-point Gauss–Legendre quadrature.
-fn bivariate_normal_cdf(h: f64, k: f64, r: f64) -> f64 {
+pub(crate) fn bivariate_normal_cdf(h: f64, k: f64, r: f64) -> f64 {
     if r == 0.0 {
         return normal_cdf(h) * normal_cdf(k);
     }

@@ -1963,6 +1963,7 @@ impl Interpreter {
                 self.exec_prefix_expand(rest)?;
                 Ok(Flow::Normal)
             }
+            "_prefix_footnote" => Ok(Flow::Normal),
             "_get_eformopts" => {
                 self.exec_get_eformopts(rest)?;
                 Ok(Flow::Normal)
@@ -1977,6 +1978,10 @@ impl Interpreter {
             }
             "ml" => {
                 self.exec_ml(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mleval" => {
+                self.exec_mleval(rest)?;
                 Ok(Flow::Normal)
             }
             "_vce_parserun" => {
@@ -3097,7 +3102,12 @@ impl Interpreter {
                 } else {
                     (raw_name, false, raw_value)
                 };
-                if let Some(target) = name.strip_prefix("++") {
+                if let Some(target_raw) = name.strip_prefix("++") {
+                    let target = if target_raw.is_empty() {
+                        raw_value.trim()
+                    } else {
+                        target_raw
+                    };
                     let cur: i64 = self
                         .locals
                         .get(target)
@@ -3106,7 +3116,12 @@ impl Interpreter {
                     self.locals.insert(target.to_string(), (cur + 1).to_string());
                     return Ok(Flow::Normal);
                 }
-                if let Some(target) = name.strip_prefix("--") {
+                if let Some(target_raw) = name.strip_prefix("--") {
+                    let target = if target_raw.is_empty() {
+                        raw_value.trim()
+                    } else {
+                        target_raw
+                    };
                     let cur: i64 = self
                         .locals
                         .get(target)

@@ -178,6 +178,53 @@ fn finalize_ml_eqs(
     Ok((eqs, tail))
 }
 
+/// Evaluate a plain variable name, `c.var`, or factor indicator `#.<var>` at row `r`.
+fn ml_eval_term(ds: &Dataset, r: usize, term: &str) -> Option<f64> {
+    if let Ok(c) = ds.column_index(term) {
+        return match ds.rows[r][c] {
+            Cell::Number(x) if x.is_finite() => Some(x),
+            _ => None,
+        };
+    }
+    if let Some((op, base)) = term.split_once('.') {
+        let ol = op.to_ascii_lowercase();
+        let c = ds.column_index(base).ok()?;
+        let xv = match ds.rows[r][c] {
+            Cell::Number(x) if x.is_finite() => x,
+            _ => return None,
+        };
+        if ol == "c" {
+            return Some(xv);
+        }
+        if ol == "o" || ol.ends_with('o') || (ol.ends_with('b') && !ol.ends_with("bn")) {
+            return Some(0.0);
+        }
+        let num_part = ol.strip_suffix("bn").unwrap_or(ol.as_str());
+        if let Ok(lvl) = num_part.parse::<f64>() {
+            return Some(if (xv - lvl).abs() == 0.0 { 1.0 } else { 0.0 });
+        }
+    }
+    None
+}
+
+fn ml_base_var_col(ds: &Dataset, term: &str) -> Option<usize> {
+    if let Ok(c) = ds.column_index(term) {
+        return Some(c);
+    }
+    if let Some((_, base)) = term.split_once('.') {
+        return ds.column_index(base).ok();
+    }
+    None
+}
+
+fn is_ml_base_or_omitted(term: &str) -> bool {
+    if let Some((op, _)) = term.split_once('.') {
+        let ol = op.to_ascii_lowercase();
+        return ol == "o" || ol.ends_with('o') || (ol.ends_with('b') && !ol.ends_with("bn"));
+    }
+    false
+}
+
 fn parse_single_ml_eq(raw: &str, idx: usize, ds: Option<&Dataset>) -> Result<MlEq, String> {
     let s = raw.trim();
     if let Some(name) = s.strip_prefix('/') {
@@ -217,6 +264,41 @@ fn parse_single_ml_eq(raw: &str, idx: usize, ds: Option<&Dataset>) -> Result<MlE
         if let Some(d) = ds {
             let mut out = Vec::new();
             for t in toks {
+                let tl = t.to_ascii_lowercase();
+                if let Some(base) = tl.strip_prefix("i.") {
+                    let orig_base = &t[2..];
+                    if let Ok(col) = d.column_index(base) {
+                        let mut lvls: Vec<f64> = Vec::new();
+                        for row in &d.rows {
+                            if let Cell::Number(x) = row[col] {
+                                if x.is_finite() && !lvls.iter().any(|&l| (l - x).abs() == 0.0) {
+                                    lvls.push(x);
+                                }
+                            }
+                        }
+                        lvls.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                        // Skip first (base) level so the equation is full-rank.
+                        for &lvl in lvls.iter().skip(1) {
+                            let ls = if lvl.fract() == 0.0 {
+                                format!("{}", lvl as i64)
+                            } else {
+                                format!("{lvl}")
+                            };
+                            out.push(format!("{ls}.{orig_base}"));
+                        }
+                        continue;
+                    }
+                }
+                if let Some((op, base)) = t.split_once('.') {
+                    let ol = op.to_ascii_lowercase();
+                    if (ol.strip_suffix("bn").unwrap_or(ol.as_str()).parse::<f64>().is_ok()
+                        || ol == "c")
+                        && d.column_index(base).is_ok()
+                    {
+                        out.push(t.to_string());
+                        continue;
+                    }
+                }
                 if let Ok(cols) = expand_varlist_columns(d, t) {
                     for c in cols {
                         out.push(d.variables[c].name.clone());
@@ -430,6 +512,87 @@ impl Interpreter {
         Ok(())
     }
 
+    /// `[R] ml` helper: `mleval newvar = b [, eq(#) scalar]`
+    pub(super) fn exec_mleval(&mut self, rest: &str) -> Result<(), String> {
+        let (main, opts) = split_comma(rest.trim());
+        let (lhs, rhs) = main
+            .split_once('=')
+            .ok_or_else(|| rc_err(198, "mleval: '=' required"))?;
+        let target = lhs.trim();
+        let b_name = rhs.trim();
+        let mut eq1 = 1usize;
+        let mut is_scalar = false;
+        for tok in split_option_tokens(opts) {
+            let low = tok.to_ascii_lowercase();
+            if low == "scalar" || low == "sca" || low == "sc" {
+                is_scalar = true;
+            } else if let Some(es) = parse_paren_option(&tok, &["eq"]) {
+                let env = self.scalar_env();
+                if let Cell::Number(v) = evaluate(es.trim(), &env)? {
+                    eq1 = v.max(1.0) as usize;
+                }
+            }
+        }
+        let b_mat = resolve_matrix(
+            b_name,
+            &self.matrices,
+            &self.r_matrices,
+            &self.e_matrices,
+            self.last_regression.as_ref(),
+        )
+        .ok_or_else(|| rc_err(111, format!("matrix {b_name} not found")))?;
+        let st = self
+            .ml_state
+            .as_ref()
+            .ok_or_else(|| rc_err(119, "ml model not defined"))?
+            .clone();
+        if eq1 == 0 || eq1 > st.equations.len() {
+            return Err(rc_err(303, format!("equation {eq1} not found")));
+        }
+        let mut col_off = 0usize;
+        for eq in &st.equations[..eq1 - 1] {
+            col_off += eq.indepvars.len() + usize::from(!eq.noconst);
+        }
+        let eq = &st.equations[eq1 - 1];
+        if is_scalar {
+            let val = b_mat.data.get(col_off).copied().unwrap_or(0.0);
+            self.scalars.insert(target.to_string(), Cell::Number(val));
+            return Ok(());
+        }
+        let sample_idx = st.sample_indices();
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(2000, "no observations"))?;
+        let n_all = ds.row_count();
+        let mut cells = vec![Cell::Missing; n_all];
+        for &r in &sample_idx {
+            let mut val = 0.0;
+            for (j, v) in eq.indepvars.iter().enumerate() {
+                if let Some(xv) = ml_eval_term(ds, r, v) {
+                    val += xv * b_mat.data.get(col_off + j).copied().unwrap_or(0.0);
+                }
+            }
+            if !eq.noconst {
+                val += b_mat
+                    .data
+                    .get(col_off + eq.indepvars.len())
+                    .copied()
+                    .unwrap_or(0.0);
+            }
+            if let Some(off_expr) = &eq.offset {
+                if let Cell::Number(ov) = self.ml_eval_row_expr(ds, r, off_expr)? {
+                    val += ov;
+                }
+            }
+            cells[r] = Cell::Number(val);
+        }
+        let ds_mut = self.dataset.as_mut().unwrap();
+        let _ = ds_mut.drop_variable(target);
+        ds_mut.add_variable(target.to_string(), VariableType::Double, cells)?;
+        Ok(())
+    }
+
     pub(super) fn exec_ml(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let trimmed = rest.trim();
         let (sub_token, after_sub) = split_word(trimmed);
@@ -600,13 +763,15 @@ impl Interpreter {
                     | "shownrtolerance" | "shownrtol" | "nonrtolerance" | "nonrtol"
                     | "qtolerance" | "qtol" | "nodots" | "dots" | "waldtest"
                     | "constraints()" | "init()" | "vce()" | "title()"
+                    | "negh" | "continue" | "cont" | "lrtest" | "nolrtest"
+                    | "nofootnote" | "noheader" | "nocnsreport" | "cnsreport"
             ) || parse_paren_option(
                 &tok,
                 &[
                     "technique", "tech", "tolerance", "tol", "ltolerance", "ltol",
                     "nrtolerance", "nrtol", "gtolerance", "gtol", "search", "repeat",
                     "waldtest", "wald", "diparm", "neq", "lf0", "crittype", "svy", "subpop",
-                    "p", "deriv",
+                    "p", "deriv", "score", "scores", "moptobj", "cformat", "pformat", "sformat",
                 ],
             )
             .is_some()
@@ -654,7 +819,8 @@ impl Interpreter {
         if !missing_ok {
             for eq in &equations {
                 for v in eq.depvars.iter().chain(eq.indepvars.iter()) {
-                    let col = ds_ref.column_index(v)?;
+                    let col = ml_base_var_col(ds_ref, v)
+                        .ok_or_else(|| rc_err(111, format!("variable {v} not found")))?;
                     for (r, m) in mask.iter_mut().enumerate().take(n_all) {
                         if *m && !matches!(ds_ref.rows[r][col], Cell::Number(x) if x.is_finite()) {
                             *m = false;
@@ -816,21 +982,13 @@ impl Interpreter {
                 let indep = if eq.indepvars.is_empty() {
                     Some(Mat::filled(ns, 0, 0.0))
                 } else {
-                    let cols: Vec<usize> = eq
-                        .indepvars
-                        .iter()
-                        .map(|v| ds.column_index(v))
-                        .collect::<Result<_, _>>()?;
-                    let mut d = Vec::with_capacity(ns * cols.len());
+                    let mut d = Vec::with_capacity(ns * eq.indepvars.len());
                     for &r in &sample_idx {
-                        for &c in &cols {
-                            d.push(match ds.rows[r][c] {
-                                Cell::Number(x) => x,
-                                _ => MISSING,
-                            });
+                        for v in &eq.indepvars {
+                            d.push(ml_eval_term(ds, r, v).unwrap_or(MISSING));
                         }
                     }
-                    Some(Mat { r: ns, c: cols.len(), d })
+                    Some(Mat { r: ns, c: eq.indepvars.len(), d })
                 };
                 let offset = if let Some(off_expr) = &eq.offset {
                     let mut od = Vec::with_capacity(ns);
@@ -983,8 +1141,7 @@ impl Interpreter {
                     let cn = mat.col_names.get(j).map(|s| s.as_str()).unwrap_or("");
                     if let Some(idx) = st.param_index(eq, cn) {
                         st.b0[idx] = mat.data[j];
-                    } else if !skip && j < st.k() {
-                        // Fall back to matching without equation if unique? Otherwise error.
+                    } else if !skip && !is_ml_base_or_omitted(cn) && j < st.k() {
                         return Err(rc_err(111, format!("parameter {eq}:{cn} not found")));
                     }
                 }
@@ -1065,7 +1222,7 @@ impl Interpreter {
             cur.eval_count += 1;
         }
         let k = st.k();
-        if st.method.starts_with("lf") {
+        if st.method == "lf" || st.method == "lf0" {
             let lnf_var = self.ml_fresh_name("__ml_lnf");
             let mut xb_vars = Vec::with_capacity(st.equations.len());
             let sample_idx = st.sample_indices();
@@ -1088,20 +1245,15 @@ impl Interpreter {
                 let xb_var = self.ml_fresh_name(&format!("__ml_xb{}_", ei + 1));
                 let mut cells = vec![Cell::Missing; n_all];
                 let ds = self.dataset.as_ref().unwrap();
-                let x_cols: Vec<usize> = eq
-                    .indepvars
-                    .iter()
-                    .map(|v| ds.column_index(v))
-                    .collect::<Result<_, _>>()?;
                 for &r in &sample_idx {
                     let mut val = 0.0;
-                    for (j, &c) in x_cols.iter().enumerate() {
-                        if let Cell::Number(xv) = ds.rows[r][c] {
+                    for (j, v) in eq.indepvars.iter().enumerate() {
+                        if let Some(xv) = ml_eval_term(ds, r, v) {
                             val += xv * b[col_off + j];
                         }
                     }
                     if !eq.noconst {
-                        val += b[col_off + x_cols.len()];
+                        val += b[col_off + eq.indepvars.len()];
                     }
                     if let Some(off_expr) = &eq.offset {
                         if let Cell::Number(ov) = self.ml_eval_row_expr(ds, r, off_expr)? {
@@ -1110,7 +1262,7 @@ impl Interpreter {
                     }
                     cells[r] = Cell::Number(val);
                 }
-                col_off += x_cols.len() + usize::from(!eq.noconst);
+                col_off += eq.indepvars.len() + usize::from(!eq.noconst);
                 let ds_mut = self.dataset.as_mut().unwrap();
                 ds_mut.add_variable(xb_var.clone(), VariableType::Double, cells)?;
                 xb_vars.push(xb_var.clone());
@@ -1148,6 +1300,149 @@ impl Interpreter {
             }
             run_res?;
             Ok((if bad { MISSING } else { lnf }, None, None))
+        } else if st.method == "lf1" || st.method == "lf2" {
+            // Ado `lf1`/`lf2` evaluator: `<prog> todo b lnf g1 [g2 ...] H`
+            let b_name = self.ml_fresh_name("__ml_b");
+            let lnf_var = self.ml_fresh_name("__ml_lnf");
+            let h_name = self.ml_fresh_name("__ml_H");
+            let m_eq = st.equations.len();
+            let sample_idx = st.sample_indices();
+            let n_all = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(2000, "no observations"))?
+                .row_count();
+            let b_mat = StataMatrix {
+                rows: 1,
+                cols: k,
+                data: b.to_vec(),
+                row_names: vec!["y1".to_string()],
+                row_eqs: vec!["_".to_string()],
+                col_names: st.col_names.clone(),
+                col_eqs: st.col_eqs.clone(),
+            };
+            self.matrices.insert(b_name.clone(), b_mat);
+            let mut added_vars = Vec::with_capacity(1 + m_eq);
+            {
+                let ds_mut = self.dataset.as_mut().unwrap();
+                ds_mut.add_variable(
+                    lnf_var.clone(),
+                    VariableType::Double,
+                    vec![Cell::Missing; n_all],
+                )?;
+            }
+            added_vars.push(lnf_var.clone());
+            let mut g_vars = Vec::with_capacity(m_eq);
+            for ei in 0..m_eq {
+                let gv = self.ml_fresh_name(&format!("__ml_g{}_", ei + 1));
+                let ds_mut = self.dataset.as_mut().unwrap();
+                ds_mut.add_variable(
+                    gv.clone(),
+                    VariableType::Double,
+                    vec![Cell::Missing; n_all],
+                )?;
+                g_vars.push(gv.clone());
+                added_vars.push(gv);
+            }
+            let cmd = if st.method == "lf2" {
+                format!(
+                    "{} {} {} {} {} {}",
+                    st.evaluator,
+                    todo,
+                    b_name,
+                    lnf_var,
+                    g_vars.join(" "),
+                    h_name
+                )
+            } else {
+                format!(
+                    "{} {} {} {} {}",
+                    st.evaluator,
+                    todo,
+                    b_name,
+                    lnf_var,
+                    g_vars.join(" ")
+                )
+            };
+            let saved_r = std::mem::take(&mut self.r_results);
+            let saved_rm = std::mem::take(&mut self.r_matrices);
+            let run_res = self.exec_command_line(&cmd, true);
+            self.r_results = saved_r;
+            self.r_matrices = saved_rm;
+            let mut lnf = 0.0;
+            let mut bad = false;
+            let mut g_out: Option<Vec<f64>> = None;
+            if run_res.is_ok() {
+                let ds = self.dataset.as_ref().unwrap();
+                if let Ok(col) = ds.column_index(&lnf_var) {
+                    for &r in &sample_idx {
+                        let wi = st.weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0);
+                        match ds.rows[r][col] {
+                            Cell::Number(x) if x.is_finite() => lnf += wi * x,
+                            _ => {
+                                bad = true;
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    bad = true;
+                }
+                if !bad && todo >= 1 {
+                    let mut gv = vec![0.0; k];
+                    let mut col_off = 0usize;
+                    let mut g_ok = true;
+                    for (ei, eq) in st.equations.iter().enumerate() {
+                        let gcol = match ds.column_index(&g_vars[ei]) {
+                            Ok(c) => c,
+                            Err(_) => {
+                                g_ok = false;
+                                break;
+                            }
+                        };
+                        for &r in &sample_idx {
+                            let wi = st.weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0);
+                            let gi = match ds.rows[r][gcol] {
+                                Cell::Number(x) if x.is_finite() => x,
+                                _ => {
+                                    g_ok = false;
+                                    break;
+                                }
+                            };
+                            let wgi = wi * gi;
+                            for (j, v) in eq.indepvars.iter().enumerate() {
+                                if let Some(xv) = ml_eval_term(ds, r, v) {
+                                    gv[col_off + j] += wgi * xv;
+                                }
+                            }
+                            if !eq.noconst {
+                                gv[col_off + eq.indepvars.len()] += wgi;
+                            }
+                        }
+                        if !g_ok {
+                            break;
+                        }
+                        col_off += eq.indepvars.len() + usize::from(!eq.noconst);
+                    }
+                    if g_ok {
+                        g_out = Some(gv);
+                    }
+                }
+            }
+            let h_out = if todo == 2 && st.method == "lf2" {
+                self.matrices.remove(&h_name).map(|m| m.data)
+            } else {
+                self.matrices.remove(&h_name);
+                None
+            };
+            self.matrices.remove(&b_name);
+            if let Some(ds_mut) = self.dataset.as_mut() {
+                for vn in added_vars.iter().rev() {
+                    let _ = ds_mut.drop_variable(vn);
+                }
+            }
+            run_res?;
+            Ok((if bad { MISSING } else { lnf }, g_out, h_out))
         } else {
             // `d0` / `d1` / `d2` evaluator: `<prog> todo b lnf [g [H]]`
             let b_name = self.ml_fresh_name("__ml_b");
@@ -1207,7 +1502,17 @@ impl Interpreter {
         fixed: &[bool],
     ) -> Result<(f64, Vec<f64>, Mat), String> {
         let k = st.k();
-        let (lnf, g_opt, h_opt) = self.eval_ado_ml(st, b, if st.method == "d2" { 2 } else if st.method == "d1" { 1 } else { 0 })?;
+        let (lnf, g_opt, h_opt) = self.eval_ado_ml(
+            st,
+            b,
+            if st.method == "d2" || st.method == "lf2" {
+                2
+            } else if st.method == "d1" || st.method == "lf1" {
+                1
+            } else {
+                0
+            },
+        )?;
         if is_miss(lnf) || !lnf.is_finite() {
             return Ok((MISSING, vec![MISSING; k], Mat::filled(k, k, MISSING)));
         }
@@ -1236,7 +1541,7 @@ impl Interpreter {
             _ => {
                 let mut hd = vec![0.0; k * k];
                 let free: Vec<usize> = (0..k).filter(|&i| !fixed[i]).collect();
-                if st.method == "d1" {
+                if st.method == "d1" || st.method == "lf1" {
                     for &j in &free {
                         let eps = 1e-6 * b[j].abs().max(1.0);
                         let mut bp = b.to_vec();
