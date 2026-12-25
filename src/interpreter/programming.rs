@@ -26,7 +26,8 @@ impl Interpreter {
             }
             "var" | "vari" | "varia" | "variab" | "variabl" | "variable" => {
                 let (sub, vrest) = split_word(rest.trim());
-                if sub.to_ascii_lowercase().starts_with("lab") {
+                let sub_low = sub.to_ascii_lowercase();
+                if !sub_low.is_empty() && "label".starts_with(&sub_low) {
                     let vname = vrest.trim();
                     if let Some(ds) = &self.dataset {
                         if let Ok(col) = ds.column_index(vname) {
@@ -40,7 +41,8 @@ impl Interpreter {
             }
             "val" | "valu" | "value" => {
                 let (sub, vrest) = split_word(rest.trim());
-                if sub.to_ascii_lowercase().starts_with("lab") {
+                let sub_low = sub.to_ascii_lowercase();
+                if !sub_low.is_empty() && "label".starts_with(&sub_low) {
                     let vname = vrest.trim();
                     if let Some(ds) = &self.dataset {
                         if let Ok(col) = ds.column_index(vname) {
@@ -3436,7 +3438,7 @@ impl Interpreter {
                 sub.as_str(),
                 "clear" | "drop" | "mlib" | "set" | "describe" | "query" | "which" | "memory"
             ) && (was_prefixed || buf.is_empty() && lines.len() == 1)
-                && (!body.contains('(') || sub == "mlib" || sub == "drop");
+                && (!body.contains('(') || sub == "mlib" || sub == "drop" || sub == "which");
             if is_stata_level {
                 if !buf.is_empty() {
                     let src = buf.join("\n");
@@ -3456,6 +3458,23 @@ impl Interpreter {
                             m.drop_names(&names);
                         }
                     }
+                    "which" => {
+                        for tok in after.split_whitespace() {
+                            let found = self
+                                .mata
+                                .as_ref()
+                                .is_some_and(|m| m.has_function(tok));
+                            if !found {
+                                return Err(crate::errors::rc_err(
+                                    111,
+                                    format!("function {tok} not found"),
+                                ));
+                            }
+                            if !quiet && !self.options.quiet {
+                                println!("  {tok}:  in-memory");
+                            }
+                        }
+                    }
                     // library management / display-only subcommands: Mata sources are
                     // interpreted directly rather than compiled into .mlib files
                     _ => {}
@@ -3469,6 +3488,181 @@ impl Interpreter {
         }
         let src = buf.join("\n");
         self.run_mata_source(&src, quiet)
+    }
+
+    /// `[P] _iv_parse depvar [exog] (endog = inst) [if] [in] [weight] [, options]`:
+    /// parses an instrumental-variables equation into `s(lhs)`, `s(exog)`, `s(endog)`,
+    /// `s(inst)`, and `s(zero)`.
+    pub(super) fn exec_iv_parse(&mut self, rest: &str) -> Result<(), String> {
+        let trimmed = rest.trim();
+        let mut split_at = trimmed.len();
+        let bytes = trimmed.as_bytes();
+        let mut depth = 0usize;
+        let mut in_quotes = false;
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let ch = bytes[i] as char;
+            if ch == '"' {
+                in_quotes = !in_quotes;
+                i += 1;
+                continue;
+            }
+            if !in_quotes {
+                if ch == '(' {
+                    depth += 1;
+                } else if ch == ')' {
+                    depth = depth.saturating_sub(1);
+                } else if depth == 0 {
+                    if ch == ',' || ch == '[' {
+                        split_at = i;
+                        break;
+                    }
+                    let at_word_start = i == 0 || bytes[i - 1].is_ascii_whitespace();
+                    if at_word_start {
+                        let rem = &trimmed[i..];
+                        if rem.starts_with("if ")
+                            || rem.starts_with("if\t")
+                            || rem.starts_with("in ")
+                            || rem.starts_with("in\t")
+                        {
+                            split_at = i;
+                            break;
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        let eq_part = trimmed[..split_at].trim();
+        let zero_part = trimmed[split_at..].trim();
+
+        let mut before_paren = String::new();
+        let mut endog_list = Vec::new();
+        let mut inst_list = Vec::new();
+        let mut cur = eq_part;
+        while let Some(open) = cur.find('(') {
+            before_paren.push_str(&cur[..open]);
+            before_paren.push(' ');
+            let rest_after = &cur[open + 1..];
+            let Some(close) = rest_after.find(')') else {
+                return Err(crate::errors::rc_err(198, "_iv_parse: unmatched '('"));
+            };
+            let inside = rest_after[..close].trim();
+            if let Some((e_str, i_str)) = inside.split_once('=') {
+                if !e_str.trim().is_empty() {
+                    endog_list.push(e_str.trim().to_string());
+                }
+                if !i_str.trim().is_empty() {
+                    inst_list.push(i_str.trim().to_string());
+                }
+            } else if !inside.is_empty() {
+                inst_list.push(inside.to_string());
+            }
+            cur = &rest_after[close + 1..];
+        }
+        before_paren.push_str(cur);
+        let tokens: Vec<&str> = before_paren.split_whitespace().collect();
+        let lhs = tokens.first().copied().unwrap_or("").to_string();
+        let exog = if tokens.len() > 1 {
+            tokens[1..].join(" ")
+        } else {
+            String::new()
+        };
+        let endog = endog_list.join(" ");
+        let inst = inst_list.join(" ");
+
+        self.s_results.clear();
+        self.s_results.insert("lhs".to_string(), Cell::String(lhs));
+        self.s_results
+            .insert("exog".to_string(), Cell::String(exog));
+        self.s_results
+            .insert("endog".to_string(), Cell::String(endog));
+        self.s_results
+            .insert("inst".to_string(), Cell::String(inst));
+        self.s_results
+            .insert("zero".to_string(), Cell::String(zero_part.to_string()));
+        Ok(())
+    }
+
+    /// `[P] fvexpand varlist [if] [in]`: expand factor-variable / varlist notation into `r(varlist)`.
+    pub(super) fn exec_fvexpand(&mut self, rest: &str) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let (var_part, _qualifiers) = split_qualifiers(main.trim())?;
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mut expanded = Vec::new();
+        let mut fvops = false;
+        let mut tsops = false;
+        for tok in var_part.split_whitespace() {
+            let low = tok.to_ascii_lowercase();
+            if tok.contains('#') || low.starts_with("i.") || low.starts_with("c.")
+                || low.starts_with("ib") || low.starts_with("o.")
+            {
+                fvops = true;
+                expanded.push(tok.to_string());
+            } else if tok.contains('.') {
+                tsops = true;
+                expanded.push(tok.to_string());
+            } else {
+                let cols = expand_varlist_columns(ds, tok)?;
+                for c in cols {
+                    expanded.push(ds.variables[c].name.clone());
+                }
+            }
+        }
+        self.r_results.clear();
+        self.r_results
+            .insert("varlist".to_string(), Cell::String(expanded.join(" ")));
+        self.r_results.insert(
+            "fvops".to_string(),
+            Cell::String(if fvops { "true" } else { "false" }.to_string()),
+        );
+        self.r_results.insert(
+            "tsops".to_string(),
+            Cell::String(if tsops { "true" } else { "false" }.to_string()),
+        );
+        Ok(())
+    }
+
+    /// `[P] fvrevar varlist [if] [in] [, list stub(stub)]`:
+    /// resolves factor/time-series/varlist terms to concrete variable names in `r(varlist)`.
+    pub(super) fn exec_fvrevar(&mut self, rest: &str) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let list_only = split_option_tokens(options)
+            .iter()
+            .any(|o| o.eq_ignore_ascii_case("list"));
+        let (var_part, _qualifiers) = split_qualifiers(main.trim())?;
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mut out = Vec::new();
+        for tok in var_part.split_whitespace() {
+            // Strip simple `c.` / `o.` prefixes; for `list` mode strip operator prefixes.
+            let stripped = tok
+                .strip_prefix("c.")
+                .or_else(|| tok.strip_prefix("C."))
+                .unwrap_or(tok);
+            if list_only && stripped.contains('.') {
+                let base = stripped.rsplit('.').next().unwrap_or(stripped);
+                if let Ok(cols) = expand_varlist_columns(ds, base) {
+                    for c in cols {
+                        out.push(ds.variables[c].name.clone());
+                    }
+                    continue;
+                }
+            }
+            let cols = expand_varlist_columns(ds, stripped)?;
+            for c in cols {
+                out.push(ds.variables[c].name.clone());
+            }
+        }
+        self.r_results.clear();
+        self.r_results
+            .insert("varlist".to_string(), Cell::String(out.join(" ")));
+        Ok(())
     }
 
     pub(super) fn exec_frame_change(&mut self, target: &str) -> Result<(), String> {
@@ -4239,11 +4433,12 @@ impl Interpreter {
         let mut novarlist = false;
         let mut zeroweight = false;
         for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("strok") {
+            let low = opt.to_ascii_lowercase();
+            if low.len() >= 3 && "strok".starts_with(&low) {
                 strok = true;
-            } else if opt.eq_ignore_ascii_case("novarlist") {
+            } else if low.len() >= 3 && "novarlist".starts_with(&low) {
                 novarlist = true;
-            } else if opt.eq_ignore_ascii_case("zeroweight") {
+            } else if low.len() >= 5 && "zeroweight".starts_with(&low) {
                 zeroweight = true;
             } else {
                 return Err(format!("marksample option is not implemented: {opt}"));

@@ -283,6 +283,11 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             Ok(Value::string(h.var_name(k).unwrap_or_default()))
         }
         "st_varindex" | "_st_varindex" => {
+            if let Value::Str(s) = &v[0] {
+                if s.r == 1 && s.c == 1 && s.d[0].trim().is_empty() {
+                    return Ok(Value::scalar(MISSING));
+                }
+            }
             let names: Vec<String> = match &v[0] {
                 Value::Str(s) => s
                     .d

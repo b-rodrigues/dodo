@@ -1613,7 +1613,7 @@ impl Interpreter {
                 self.exec_rreg(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "qreg" => {
+            "qreg" | "_qreg" => {
                 self.exec_qreg(rest, quiet)?;
                 Ok(Flow::Normal)
             }
@@ -1732,8 +1732,16 @@ impl Interpreter {
                 self.exec_get_diopts(rest)?;
                 Ok(Flow::Normal)
             }
-            "_rmcoll" => {
+            "_rmcoll" | "_rmcollright" => {
                 self.exec_rmcoll(rest)?;
+                Ok(Flow::Normal)
+            }
+            "fvexpand" => {
+                self.exec_fvexpand(rest)?;
+                Ok(Flow::Normal)
+            }
+            "fvrevar" => {
+                self.exec_fvrevar(rest)?;
                 Ok(Flow::Normal)
             }
             "_coef_table_header" => {
@@ -1750,6 +1758,10 @@ impl Interpreter {
             }
             "_xtreg_chk_cl2" => {
                 self.exec_xtreg_chk_cl2(rest)?;
+                Ok(Flow::Normal)
+            }
+            "_iv_parse" => {
+                self.exec_iv_parse(rest)?;
                 Ok(Flow::Normal)
             }
             "mata:" | "mata" => {

@@ -2333,3 +2333,32 @@ Nine additional MIT-licensed packages were unlocked and verified end-to-end in
   verified against R `lm()` $R^2$ (`< 1e-5`).
 - `kleindaniel81-markobs` (MIT): observation-marking utility verified against
   exact R complete-case mask on `auto.dta`.
+
+## Wave 8 unlocked & verified open-licensed corpus packages
+
+Eight additional MIT-licensed packages — including Ben Jann's 90-file `moremata`
+scientific Mata library and its downstream ecosystem — were unlocked and
+verified end-to-end in `tests/r/testthat/test-stata-enriched-wave8.R` (paired
+with unit test `wave8_stata_and_mata_parity_features` in
+`src/interpreter/tests.rs`):
+
+- `moremata-benjann` (MIT): Ben Jann's `.mata` library (`mm_version`, `mm_gini`,
+  `mm_freq`, `mm_kern`, `mm_ecdf`, `mm_mgof`, `mm_sample`, `mm_crosswalk`, etc.)
+  verified against exact R oracles (`< 1e-8`).
+- `mgof-benjann` (MIT): multinomial goodness-of-fit (`Pearson's X2` and log
+  likelihood ratio `G2`, powered by `moremata`) verified against exact R
+  `chisq.test()` / $G^2$ oracle (`< 1e-5`).
+- `gsample-benjann` (MIT): without-replacement (`wor`) and `generate()` random
+  sampling (powered by `moremata`) verified for exact sample size and uniqueness
+  invariants.
+- `crosswalk-benjann` (MIT): bulk recoding/crosswalk (powered by `moremata`)
+  verified against exact R recode oracle via `haven::read_dta`.
+- `mrtab-benjann` (MIT): multiple-response tabulation on bundled `drugs.dta`
+  verified against exact R case/response counts (`N = 265`, `N_miss = 707`,
+  responses `[100, 189]`).
+- `bmelly-stata` (MIT): Blaise Melly's nonparametric local linear regression
+  (`locreg`, powered by `moremata`) on bundled `engel.dta` verified against R.
+- `a-torgovitsky-ivcrc` (MIT): Instrumental Variables Correlated Random
+  Coefficients (`_iv_parse`, `fvexpand`, `fvrevar`, `_qreg`) on `auto.dta`.
+- `ste-example-povertyaction` (MIT): Innovations for Poverty Action Stata
+  Template Engine (`randomdo.do` + 3 `.ado` builders) verified end-to-end.

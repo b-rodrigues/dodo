@@ -2598,6 +2598,30 @@ impl Mata {
                 }
                 Ok(Value::Real(Mat { r, c, d }))
             }
+            "strmatch" => {
+                nargs(name, v, 2, 2)?;
+                let m = v[0].smat()?;
+                let tm = v[1].smat()?;
+                let r = m.r.max(tm.r);
+                let c = m.c.max(tm.c);
+                let ok_dim = |dr: usize, dc: usize| (dr == 1 || dr == r) && (dc == 1 || dc == c);
+                if !ok_dim(m.r, m.c) || !ok_dim(tm.r, tm.c) {
+                    return Err(rc_err(3200, "strmatch(): arguments not conformable"));
+                }
+                let mut d = Vec::with_capacity(r * c);
+                for i in 0..r {
+                    for j in 0..c {
+                        let s = &m.d[(if m.r == 1 { 0 } else { i }) * m.c + if m.c == 1 { 0 } else { j }];
+                        let pat = &tm.d[(if tm.r == 1 { 0 } else { i }) * tm.c + if tm.c == 1 { 0 } else { j }];
+                        d.push(if crate::expression::stata_wildcard_match(s, pat) {
+                            1.0
+                        } else {
+                            0.0
+                        });
+                    }
+                }
+                Ok(Value::Real(Mat { r, c, d }))
+            }
             "strrpos" | "ustrrpos" => {
                 nargs(name, v, 2, 2)?;
                 let m = v[0].smat()?;

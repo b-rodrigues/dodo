@@ -297,6 +297,11 @@ impl Mata {
         }
     }
 
+    pub fn has_function(&self, raw: &str) -> bool {
+        let n = raw.trim().strip_suffix("()").unwrap_or(raw.trim());
+        self.funcs.contains_key(n) || self.classes.contains_key(n)
+    }
+
     /// Parse and run Mata source (a `mata:` block or a one-liner).
     pub fn run_source(&mut self, src: &str, host: &mut dyn Host) -> Result<(), String> {
         let items = parse_program(src)?;
@@ -1389,7 +1394,7 @@ impl Mata {
             | "fwrite" | "_fwrite" | "fseek"
             | "regexm" | "regexs" | "regexr"
             | "ustrregexm" | "ustrregexs" | "ustrregexrf" | "ustrregexra"
-            | "tokeninit" | "tokenset" | "tokenget" | "tokenrest" | "tokengetall" | "tokenpchars" | "tokenwchars"
+            | "tokeninit" | "tokenset" | "tokenget" | "tokenrest" | "tokengetall" | "tokenpchars" | "tokenwchars" | "tokenqchars"
             | "findexternal" | "crexternal" | "rmexternal" => {
                 let vals = self.eval_args(args, f, h)?;
                 return self.call_stateful_builtin(name, vals, h);
@@ -1858,6 +1863,34 @@ impl Mata {
                     Ok(Value::Void)
                 } else {
                     Ok(Value::Str(SMat::row(st.wchars.clone())))
+                }
+            }
+            "tokenqchars" => {
+                let id = v.first().ok_or_else(|| rc_err(3001, "tokenqchars(): missing handle"))?.num()? as i64;
+                let st = self.tokenizers.get_mut(&id).ok_or_else(|| rc_err(3300, "tokenqchars(): invalid handle"))?;
+                if let Some(val) = v.get(1) {
+                    let mut pairs = Vec::new();
+                    for s in &val.smat()?.d {
+                        if s.is_empty() {
+                            continue;
+                        }
+                        if let Some((l, r)) = s.split_once(' ') {
+                            pairs.push((l.to_string(), r.to_string()));
+                        } else if s.len() == 2 {
+                            pairs.push((s[..1].to_string(), s[1..].to_string()));
+                        } else {
+                            pairs.push((s.clone(), s.clone()));
+                        }
+                    }
+                    st.qchars = pairs;
+                    Ok(Value::Void)
+                } else {
+                    let out: Vec<String> = st
+                        .qchars
+                        .iter()
+                        .map(|(l, r)| format!("{l}{r}"))
+                        .collect();
+                    Ok(Value::Str(SMat::row(out)))
                 }
             }
             "findexternal" => {

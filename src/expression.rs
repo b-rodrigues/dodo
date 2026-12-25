@@ -2216,6 +2216,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         }
         "replay" => Ok(Cell::Number(if env.replay { 1.0 } else { 0.0 })),
         "_by" => Ok(Cell::Number(if env.in_by { 1.0 } else { 0.0 })),
+        "_bylastcall" | "_byindex" => Ok(Cell::Number(1.0)),
         "runiform" | "uniform" => {
             let u = next_uniform(env.rng_state);
             if values.is_empty() {
@@ -3119,7 +3120,7 @@ fn numeric_arg(values: &[Cell], index: usize) -> Result<Option<f64>, String> {
     }
 }
 
-fn stata_wildcard_match(text: &str, pattern: &str) -> bool {
+pub(crate) fn stata_wildcard_match(text: &str, pattern: &str) -> bool {
     let t: Vec<char> = text.chars().collect();
     let p: Vec<char> = pattern.chars().collect();
     let (mut ti, mut pi) = (0usize, 0usize);

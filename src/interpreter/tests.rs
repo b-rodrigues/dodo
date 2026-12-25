@@ -2778,3 +2778,76 @@ end
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave8_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo-wave8-parity-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::create_dir_all(&dir);
+
+    let mut interp = classroom_interpreter(dir.clone());
+
+    interp
+        .exec_snippet(
+            r#"
+* 1. mata which <fn>() (found -> rc 0, missing -> rc 111), _st_varindex("") -> missing scalar, strmatch(), tokenqchars()
+clear
+set obs 4
+gen double y = _n
+gen double x = _n * 2
+gen double z = _n * 3
+label define ylbl 1 "One" 2 "Two"
+label values y ylbl
+assert "`: value l y'" == "ylbl"
+assert _bylastcall() == 1 & _byindex() == 1
+
+mata:
+    real scalar _w8_fn(real scalar a) return(a + 1)
+end
+mata mata which _w8_fn()
+capture mata mata which _w8_does_not_exist()
+assert _rc == 111
+
+mata:
+    w = _st_varindex("")
+    assert(rows(w) == 1 & cols(w) == 1 & missing(w) == 1)
+    assert(strmatch("hello_world", "hello*") == 1 & strmatch("hello", "world*") == 0)
+    t = tokeninit(" ", ",", (`""""', "''"))
+    assert(cols(tokenqchars(t)) == 2)
+    tokenqchars(t, (`""""'))
+    assert(cols(tokenqchars(t)) == 1)
+end
+
+* 2. _iv_parse, fvexpand, fvrevar, _rmcollright, marksample nov, _qreg alias
+_iv_parse y x (z = x) if y > 0, robust
+assert "`s(lhs)'" == "y" & "`s(exog)'" == "x" & "`s(endog)'" == "z" & "`s(inst)'" == "x"
+fvexpand y c.x
+assert "`r(varlist)'" == "y c.x" & "`r(fvops)'" == "true"
+fvrevar c.x z
+assert "`r(varlist)'" == "x z"
+_rmcollright x z
+program define _w8_ms
+    syntax varlist
+    marksample touse, nov
+    assert `touse'[1] == 1
+end
+_w8_ms y x
+
+clear
+set obs 20
+gen double x = _n
+gen double y = 2 + 3 * x + cond(mod(_n, 2) == 0, 1, -1)
+_qreg y x, quantile(0.5)
+assert abs(_b[x] - 3) < 0.2
+"#,
+        )
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
