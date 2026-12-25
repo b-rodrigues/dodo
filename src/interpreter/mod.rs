@@ -79,6 +79,8 @@ impl StataVersion {
     }
 }
 
+const DEFAULT_WEBUSE_URL: &str = "https://www.stata-press.com/data/r19/";
+
 pub struct RunOptions {
     pub workdir: PathBuf,
     pub ignore_cd: bool,
@@ -281,6 +283,7 @@ pub struct Interpreter {
     class_arrays: HashMap<String, Vec<String>>,
     putexcel_state: Option<io::PutExcelState>,
     data_changed: bool,
+    webuse_url: String,
 }
 
 impl Drop for Interpreter {
@@ -367,6 +370,7 @@ impl Interpreter {
             class_arrays: HashMap::new(),
             putexcel_state: None,
             data_changed: false,
+            webuse_url: DEFAULT_WEBUSE_URL.to_string(),
         }
     }
 
@@ -1377,8 +1381,12 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "sysuse" | "webuse" => {
+            "sysuse" => {
                 self.exec_sysuse(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "webuse" => {
+                self.exec_webuse(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "lmbuild" => Ok(Flow::Normal),

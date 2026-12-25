@@ -1062,6 +1062,134 @@ impl Interpreter {
         Ok(())
     }
 
+    /// Stata `[D] webuse`: load a dataset from the configured web source
+    /// (default: the Stata Press Stata 19 documentation datasets). Local files
+    /// in the working directory/data/adopath are preferred when present so
+    /// offline fixtures continue to work.
+    pub(super) fn exec_webuse(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let main = main.trim();
+        if main.is_empty() {
+            return Err("webuse requires a dataset name, query, or set".to_string());
+        }
+        let (cmd_word, after_cmd) = split_word(main);
+        if cmd_word.eq_ignore_ascii_case("query") && after_cmd.trim().is_empty() {
+            if !quiet {
+                println!("{}", self.webuse_url);
+            }
+            return Ok(());
+        }
+        if cmd_word.eq_ignore_ascii_case("set") {
+            let raw = strip_quotes(after_cmd.trim());
+            if raw.is_empty() {
+                self.webuse_url = DEFAULT_WEBUSE_URL.to_string();
+            } else {
+                let mut url = raw.to_string();
+                if !url.starts_with("http://")
+                    && !url.starts_with("https://")
+                    && !url.starts_with("file://")
+                {
+                    url = format!("https://{url}");
+                }
+                if !url.ends_with('/') {
+                    url.push('/');
+                }
+                self.webuse_url = url;
+            }
+            return Ok(());
+        }
+
+        let mut clear = false;
+        for option in options
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            if option.eq_ignore_ascii_case("clear") {
+                clear = true;
+            } else {
+                return Err(format!("webuse option is not implemented: {option}"));
+            }
+        }
+        if self.dataset.is_some() && self.data_changed && !clear {
+            return Err("data already in memory; specify , clear".to_string());
+        }
+
+        let raw_name = strip_quotes(main);
+        let is_url = raw_name.starts_with("http://")
+            || raw_name.starts_with("https://")
+            || raw_name.starts_with("file://");
+        let file_name = if raw_name.ends_with(".dta") {
+            raw_name.to_string()
+        } else {
+            format!("{raw_name}.dta")
+        };
+
+        let mut found: Option<PathBuf> = None;
+        if !is_url {
+            let mut search_dirs: Vec<PathBuf> =
+                vec![self.cwd.clone(), self.cwd.join("data")];
+            search_dirs.extend(self.options.adopath.iter().cloned());
+            for dir in search_dirs {
+                let candidate = dir.join(&file_name);
+                if candidate.is_file() {
+                    found = Some(candidate);
+                    break;
+                }
+            }
+        }
+
+        let dataset = if let Some(path) = found {
+            Dataset::from_dta(&path)?
+        } else {
+            let url = if is_url {
+                file_name.clone()
+            } else {
+                format!("{}{}", self.webuse_url, file_name)
+            };
+            let tmp_path = std::env::temp_dir().join(format!(
+                "dodo-webuse-{}-{}.dta",
+                std::process::id(),
+                self.temp_counter
+            ));
+            self.temp_counter += 1;
+            let output = std::process::Command::new("curl")
+                .args(["-fsSL", "-o"])
+                .arg(&tmp_path)
+                .arg(&url)
+                .output()
+                .map_err(|err| format!("webuse: failed to run curl for {url}: {err}"))?;
+            if !output.status.success() {
+                let _ = fs::remove_file(&tmp_path);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                return Err(format!(
+                    "webuse: failed to download {url} (exit {:?}): {}",
+                    output.status.code(),
+                    stderr.trim()
+                ));
+            }
+            match Dataset::from_dta(&tmp_path) {
+                Ok(ds) => {
+                    let _ = fs::remove_file(&tmp_path);
+                    ds
+                }
+                Err(err) => {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(err);
+                }
+            }
+        };
+        if !quiet {
+            println!(
+                "({} observations, {} variables)",
+                dataset.row_count(),
+                dataset.variables.len()
+            );
+        }
+        self.dataset = Some(dataset);
+        Ok(())
+    }
+
     pub(super) fn exec_sysuse(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let raw_name = strip_quotes(main.trim());
