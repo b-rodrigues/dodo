@@ -1,0 +1,73 @@
+datasets = []
+scripts = []
+
+[project]
+id = "cbgoodman-countyfips"
+source = "github"
+repository = "https://github.com/cbgoodman/countyfips"
+commit = "f19fae8e01d88110fc457c2270d6c9f7ac685b2f"
+license = "MIT"
+
+[summary]
+file_count = 9
+total_bytes = 116963
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 15
+sha256 = "0b3b80f09fd52f6b13a2161ea692ed86ad521955aa29499accf6ee75fbbee6df"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 324
+sha256 = "7bb79b742dfed53a8abdf42293f19b8cbba142f816cca38ccd0fa2577cd74237"
+kind = "file"
+
+[[files]]
+path = "LICENSE.md"
+size = 1070
+sha256 = "a9f62a15a63dbd4bd08657984b0bc16f6d398718a5d9e649ced4c74b1553ef2a"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 5737
+sha256 = "0360a8ad2ad7da54347381b5d9ad86aa414155e8f5775014a00d705673a5a43c"
+kind = "file"
+
+[[files]]
+path = "countyfips.ado"
+size = 4961
+sha256 = "61394195f99cf39ce31a1ccb4fdb2b893c66429f74b1e4339224f428516f61c3"
+kind = "file"
+
+[[files]]
+path = "countyfips.pkg"
+size = 343
+sha256 = "9af06d9ecbe641d95e60a3f0a0da8801507962fbb7ea47bb58922853af03e27e"
+kind = "file"
+
+[[files]]
+path = "countyfips.sthlp"
+size = 6103
+sha256 = "0a1d50ef2ec9f309de1079e6e519c0b6e6b993904979dd6bed3951a1e7550d8a"
+kind = "file"
+
+[[files]]
+path = "countyfips_data.ado"
+size = 98146
+sha256 = "196b009156321cea5526ff11c15062eba6aae607c395f097a8e24fbeda96847b"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 264
+sha256 = "1ef8a7ec640b05d282cd01d3cff11dc58d8573fb811343f34d37208eafebc121"
+kind = "file"

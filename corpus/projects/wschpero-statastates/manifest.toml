@@ -1,0 +1,67 @@
+datasets = []
+scripts = []
+
+[project]
+id = "wschpero-statastates"
+source = "github"
+repository = "https://github.com/wschpero/statastates"
+commit = "4b058ee2eebdd438415986a5c38dfa0cf1b6f445"
+license = "MIT"
+
+[summary]
+file_count = 8
+total_bytes = 10577
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 324
+sha256 = "915c09e9b2330ae7109ca42de154e355d96b4bd3ee8eaa0a03ee33ae5ea16f1c"
+kind = "file"
+
+[[files]]
+path = "LICENSE.txt"
+size = 1085
+sha256 = "0e0401a1aec4d1a41258eb22ce0642e45c4524ca4f4724ca631505d6440563f1"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2800
+sha256 = "2c54368351b6c78a409fb7d43e476603374fcd423abbfb5675765f720a8d7bd8"
+kind = "file"
+
+[[files]]
+path = "stata.toc"
+size = 265
+sha256 = "58f62a9179417a7af7016704959cf3aa2332e912b43dc38c2c37750280985f0e"
+kind = "file"
+
+[[files]]
+path = "statastates.ado"
+size = 2107
+sha256 = "4829a8f9af1840fd8100ba40e8387b4d3e787e392862aecbaa3494f4b7364b6a"
+kind = "file"
+
+[[files]]
+path = "statastates.pkg"
+size = 258
+sha256 = "0dab49d005400a62cfcb065452650b0e7112c5d930690ee0a1ab7afd1725037b"
+kind = "file"
+
+[[files]]
+path = "statastates.sthlp"
+size = 2911
+sha256 = "bd177a64c73d76ff70a8185b506e8c4718a15e0dd5d9275b249b787f088a9bed"
+kind = "file"
+
+[[files]]
+path = "statastates_data.ado"
+size = 827
+sha256 = "341adb997e7d04b865d39c84a00e0a3ec2cf9e54e5e673770d00fc333bdb8e79"
+kind = "file"

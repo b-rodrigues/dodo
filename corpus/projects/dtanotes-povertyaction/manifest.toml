@@ -1,0 +1,84 @@
+datasets = []
+
+[project]
+id = "dtanotes-povertyaction"
+source = "github"
+repository = "https://github.com/PovertyAction/dtanotes.git"
+commit = "cb374fbe83cbe855067ba815b42354a491f31e5e"
+license = "MIT"
+
+[summary]
+file_count = 10
+total_bytes = 16486
+do_files = 1
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 7
+sha256 = "3999a5a911e2b9eda277eaab655a8515c2da46fabce9b1f5cccaa5c9be547fb9"
+kind = "file"
+
+[[files]]
+path = "CONTRIBUTING.md"
+size = 1588
+sha256 = "d5114ec68874bb67501588451cda17179690f7d92638d46dbf1950974ca340ce"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 279
+sha256 = "01e66d1ddd174408cb6f96f423bdacf8802adb572e4cb2f2b61f20b0e27e67a2"
+kind = "file"
+
+[[files]]
+path = "LICENSE.txt"
+size = 1097
+sha256 = "292bc1d802ae74026dee57f3ecb6dfb4a2a75c285966c16467b6829045413b04"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 2590
+sha256 = "ebbd971c0bb3c2c25add4bf25e93376cd458f38f1de36a0e7c47953bf23a344c"
+kind = "file"
+
+[[files]]
+path = "cscript/.gitignore"
+size = 14
+sha256 = "12d28e5db19d6c7df7628c2dc78c130f2d333caa92297f28e23e335d008f082a"
+kind = "file"
+
+[[files]]
+path = "cscript/dtanotes.do"
+size = 6650
+sha256 = "c5495a98a573c4cf84126b8df8dba363afe7c3bf0d8c16634b7ee218095ef66a"
+kind = "script"
+
+[[files]]
+path = "cscript/uncommitted/.gitkeep"
+size = 0
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+kind = "file"
+
+[[files]]
+path = "dtanotes.ado"
+size = 1976
+sha256 = "d7817ff8a28ffb67d1d70c904974c910513318b1649c7756039615604d2e8594"
+kind = "file"
+
+[[files]]
+path = "help/dtanotes.sthlp"
+size = 2285
+sha256 = "48322f2f10e43157204ae6b8e10898dd9bfa15e0d1d386f03f093326c8505312"
+kind = "file"
+
+[[scripts]]
+path = "cscript/dtanotes.do"
+kind = "script"
+sha256 = "c5495a98a573c4cf84126b8df8dba363afe7c3bf0d8c16634b7ee218095ef66a"
+outputs = ["dtanotes"]

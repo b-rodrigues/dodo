@@ -1,0 +1,240 @@
+[project]
+id = "aliye-nezhad-nordic-gdp-health-panel-stata"
+source = "github"
+repository = "https://github.com/aliye-nezhad/nordic-gdp-health-panel-Stata"
+commit = "0c6af73f0738b8d0ffae2858b9c21227e523bf70"
+license = "MIT"
+
+[summary]
+file_count = 20
+total_bytes = 210315
+do_files = 1
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".gitattributes"
+size = 401
+sha256 = "06a0a91b897e5e3e318380d5d0fc6a420c0266a3a301b701491cce2a8ecf4678"
+kind = "file"
+
+[[files]]
+path = ".github/workflows/reproducibility.yml"
+size = 5153
+sha256 = "e65e353ad8bfe624d62c42804e55e36fa0cc91b1efd62941de76a072359943ec"
+kind = "file"
+
+[[files]]
+path = ".gitignore"
+size = 200
+sha256 = "0c3ff8b5e7354e9a2cbb111263c3ff619f7a89653ac966232424a218c9e042c0"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 368
+sha256 = "3e53cb58e8ddf749848f4ec757f552c2c0b8a331c88332bc076d076875f3f825"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1070
+sha256 = "01e1a3e088af400d2742745fc0b3925637270219623b857ee49be6e3054f0d4f"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 5722
+sha256 = "fb343fb6375bc3fa55a810593ab730d250f3ed1ec1665a359cc1772a5382e089"
+kind = "file"
+
+[[files]]
+path = "data/README.md"
+size = 2113
+sha256 = "0197993b4f7885cb808bb50ea3eb2eab845663bb30a339b6772f36b88dd16504"
+kind = "file"
+
+[[files]]
+path = "data/processed/nordic_gdp_health_panel_2000_2018.dta"
+size = 16468
+sha256 = "537842d9e3b4cfc6401bae8cd3b81de306714f10be07222a7ed664a3ede6278e"
+kind = "dataset"
+
+[[files]]
+path = "data/raw/nordic_gdp_health_panel_2000_2018.xlsx"
+size = 24220
+sha256 = "e502515a42c64f1e127391041df6dbad461ea4675b6e5096451e69d386276e62"
+kind = "file"
+
+[[files]]
+path = "data/raw.sha256"
+size = 114
+sha256 = "dc26bc7f78d473944bd448643345820292e514353d30028ca7bb95466ef29168"
+kind = "file"
+
+[[files]]
+path = "docs/REPRODUCIBILITY.md"
+size = 4248
+sha256 = "e53f3cec3f18f2c44e46beb20ea95a9979a43c6ba4bc93aab0393a178df18dd6"
+kind = "file"
+
+[[files]]
+path = "outputs/README.md"
+size = 1733
+sha256 = "228a26227f1edc9c64b7f845f013dc43f9a322819568797f7f7471098cd21d58"
+kind = "file"
+
+[[files]]
+path = "outputs/figures/age_dependency_by_country.png"
+size = 44331
+sha256 = "1605e91096438b7bc893daa7920b4b1b37fef4f61ce4c089a16b2d21832f9a7a"
+kind = "file"
+
+[[files]]
+path = "outputs/figures/life_expectancy_by_country.png"
+size = 43996
+sha256 = "2783155c70565dd953161915f8c7ffaf44963a20445590b97caedd5f08b4feb2"
+kind = "file"
+
+[[files]]
+path = "outputs/figures/log_gdp_by_country.png"
+size = 41942
+sha256 = "ffa2456f887642c6958e4084eeef78ca51b6439e404c9b47441e31a4034eba4b"
+kind = "file"
+
+[[files]]
+path = "outputs/tables/correlation_matrix.txt"
+size = 838
+sha256 = "310707bd82cfb0ac657a764347e56a0975f4aa8d1d874a63f963a4f5466c71fe"
+kind = "file"
+
+[[files]]
+path = "outputs/tables/descriptive_statistics.txt"
+size = 1014
+sha256 = "61b93f5294efd517f41b6e3c361200a51f5b6954f2b0e598850319c342e15068"
+kind = "file"
+
+[[files]]
+path = "outputs/tables/hausman_test.txt"
+size = 1431
+sha256 = "ebeddf54010d71a5a2f98a48c8efe88c7dc1a84102db364ff6f7078b83de0355"
+kind = "file"
+
+[[files]]
+path = "outputs/tables/model_comparison.txt"
+size = 1566
+sha256 = "97710cf36e09226e153d50da0611f1766828598841351edaadfdcd8e58cf1d82"
+kind = "file"
+
+[[files]]
+path = "replication/run_analysis.do"
+size = 13387
+sha256 = "718d63b284f0311a43f1f0f4580707684702a962a590fdbeee6fe26d28960165"
+kind = "script"
+
+[[datasets]]
+path = "data/processed/nordic_gdp_health_panel_2000_2018.dta"
+sha256 = "537842d9e3b4cfc6401bae8cd3b81de306714f10be07222a7ed664a3ede6278e"
+size = 16468
+release = "118"
+observations = 76
+
+[[datasets.variables]]
+name = "country_name"
+type = "str7"
+format = "%9s"
+label = "id"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%10.0g"
+label = "yi"
+
+[[datasets.variables]]
+name = "country_id"
+type = "byte"
+format = "%10.0g"
+label = "id"
+
+[[datasets.variables]]
+name = "time_id"
+type = "byte"
+format = "%10.0g"
+label = "yi"
+
+[[datasets.variables]]
+name = "gdp"
+type = "double"
+format = "%10.0g"
+label = "GDP"
+
+[[datasets.variables]]
+name = "life_expectancy"
+type = "double"
+format = "%10.0g"
+label = "L"
+
+[[datasets.variables]]
+name = "age_dependency"
+type = "double"
+format = "%10.0g"
+label = "A"
+
+[[datasets.variables]]
+name = "population"
+type = "long"
+format = "%10.0g"
+label = "P"
+
+[[datasets.variables]]
+name = "lngdp"
+type = "double"
+format = "%10.0g"
+label = "lnGDP"
+
+[[datasets.variables]]
+name = "lnl"
+type = "double"
+format = "%10.0g"
+label = "lnL"
+
+[[datasets.variables]]
+name = "lna"
+type = "double"
+format = "%10.0g"
+label = "lnA"
+
+[[datasets.variables]]
+name = "lnp"
+type = "double"
+format = "%10.0g"
+label = "lnP"
+
+[[datasets.variables]]
+name = "country"
+type = "long"
+format = "%8.0g"
+label = "id"
+value_label = "country"
+
+[[scripts]]
+path = "replication/run_analysis.do"
+kind = "script"
+sha256 = "718d63b284f0311a43f1f0f4580707684702a962a590fdbeee6fe26d28960165"
+outputs = [
+    "outputs/logs/nordic_panel_analysis.log",
+    "data/processed/nordic_gdp_health_panel_2000_2018.dta",
+    "outputs/tables/descriptive_statistics.txt",
+    "outputs/tables/correlation_matrix.txt",
+    "outputs/tables/hausman_test.txt",
+    "outputs/tables/wooldridge_serial_correlation_test.txt",
+    "outputs/tables/model_comparison.txt",
+    "outputs/figures/log_gdp_by_country.png",
+    "outputs/figures/life_expectancy_by_country.png",
+    "outputs/figures/age_dependency_by_country.png",
+    "outputs/figures/fe_residuals_vs_fitted.png",
+]

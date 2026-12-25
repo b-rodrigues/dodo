@@ -1,0 +1,615 @@
+[project]
+id = "atar-hub-taxcomplexity"
+source = "github"
+repository = "https://github.com/ATAR-hub/ATAR-taxcomplexity"
+commit = "301fd594a8825fd8f8fd0b810f25443753ce1944"
+license = "MIT"
+
+[summary]
+file_count = 10
+total_bytes = 255824
+do_files = 3
+dta_files = 3
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = "CFC_regressions.do"
+size = 5838
+sha256 = "ae91aad0d79c999fa4e03f434a107ca24fb4ace17b2033fce9c10570c43f5330"
+kind = "script"
+
+[[files]]
+path = "CFCdata.dta"
+size = 71777
+sha256 = "94979c2dc3e58accedebe8215c2286567f3d40ba3f62e1bd368e5bbc4defc777"
+kind = "dataset"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 323
+sha256 = "92e2d42bc7aecdc361a25857bbc8054a97d7c1e9025858a4ccf7f9e5864dc1b7"
+kind = "file"
+
+[[files]]
+path = "GAAR_regressions.do"
+size = 5028
+sha256 = "c97b5f2371f6d802b2bc3abc14cac12197f3ca37228d33476e1e0d0429421b0e"
+kind = "script"
+
+[[files]]
+path = "GAARdata.dta"
+size = 70634
+sha256 = "5baa3ed466449425fa1a020a491db5069c11676bba4a8db1c6c1f9fe470b1734"
+kind = "dataset"
+
+[[files]]
+path = "IDL_regressions.do"
+size = 6430
+sha256 = "96620514be62f64e93a3edbe8c91882fe771e2c00ba499eefc529339b0797f49"
+kind = "script"
+
+[[files]]
+path = "IDLdata.dta"
+size = 80168
+sha256 = "d7f6c8d1085f0ff00d6eda1adf45950f916b29f7d43eff299d30b92d9967e7cf"
+kind = "dataset"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "1afd67926d884ed14555c6d99fdae68c91541d2f8418a1ea752d1630369344cf"
+kind = "file"
+
+[[files]]
+path = "Overview_Variables.xlsx"
+size = 14011
+sha256 = "a2880cfd61fa2056895528b3831dd3ef7eb28f17db77a2d48217bc70865e8d3f"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 550
+sha256 = "3ae60905b2b6fcd597c1416e2626d1c58c4c7869ce8e190a25480fc6e86306e9"
+kind = "file"
+
+[[datasets]]
+path = "CFCdata.dta"
+sha256 = "94979c2dc3e58accedebe8215c2286567f3d40ba3f62e1bd368e5bbc4defc777"
+size = 71777
+release = "118"
+observations = 171
+
+[[datasets.variables]]
+name = "country"
+type = "int"
+format = "%38.0g"
+label = "country"
+value_label = "countryname"
+
+[[datasets.variables]]
+name = "year"
+type = "float"
+format = "%9.0g"
+value_label = "years"
+
+[[datasets.variables]]
+name = "CountryCode3"
+type = "str12"
+format = "%15s"
+label = "Country code"
+
+[[datasets.variables]]
+name = "reg04_index_c"
+type = "float"
+format = "%9.0g"
+label = "country index cfc"
+
+[[datasets.variables]]
+name = "CountryCfcTresholdR"
+type = "double"
+format = "%10.0g"
+label = "CountryCfcTresholdR2016"
+
+[[datasets.variables]]
+name = "Cfc_A"
+type = "byte"
+format = "%10.0g"
+label = "Cfc_A"
+
+[[datasets.variables]]
+name = "Gdppc"
+type = "double"
+format = "%10.0g"
+label = "Gdppc2016"
+
+[[datasets.variables]]
+name = "ap_index_c"
+type = "float"
+format = "%9.0g"
+label = "country index appeals"
+
+[[datasets.variables]]
+name = "FTEpop"
+type = "double"
+format = "%10.0g"
+label = "IMF3A_1_16"
+
+[[datasets.variables]]
+name = "FTEmaster"
+type = "double"
+format = "%10.0g"
+label = "IMF3B_16"
+
+[[datasets.variables]]
+name = "AI"
+type = "byte"
+format = "%10.0g"
+label = "IMF2B_4_16"
+
+[[datasets.variables]]
+name = "CC"
+type = "byte"
+format = "%10.0g"
+label = "IMF9_1_16"
+
+[[datasets.variables]]
+name = "RPA"
+type = "byte"
+format = "%10.0g"
+label = "IMF2B_3_16"
+
+[[datasets.variables]]
+name = "vae"
+type = "float"
+format = "%9.0g"
+label = "Voice and Accountability, Estimate"
+
+[[datasets.variables]]
+name = "pve"
+type = "float"
+format = "%9.0g"
+label = "Political Stability and Absence of Violence/Terrorism, Estimate"
+
+[[datasets.variables]]
+name = "gee"
+type = "float"
+format = "%9.0g"
+label = "Government Effectiveness, Estimate"
+
+[[datasets.variables]]
+name = "rqe"
+type = "float"
+format = "%9.0g"
+label = "Regulatory Quality, Estimate"
+
+[[datasets.variables]]
+name = "rle"
+type = "float"
+format = "%9.0g"
+label = "Rule of Law, Estimate"
+
+[[datasets.variables]]
+name = "cce"
+type = "float"
+format = "%9.0g"
+label = "Control of Corruption, Estimate"
+
+[[datasets.variables]]
+name = "CountryTaxrate"
+type = "double"
+format = "%14.2fc"
+label = "CountryTaxrate2016"
+
+[[datasets.variables]]
+name = "CountryTaxhavendyreng"
+type = "byte"
+format = "%10.0g"
+label = "CountryTaxhavendyreng"
+
+[[datasets.variables]]
+name = "CountryTaxhaventjn"
+type = "byte"
+format = "%10.0g"
+label = "CountryTaxhaventjn"
+
+[[datasets.variables]]
+name = "CountryTaxhavenz"
+type = "byte"
+format = "%10.0g"
+label = "CountryTaxhavenz"
+
+[[datasets.variables]]
+name = "CountryTaxhavenconduit"
+type = "byte"
+format = "%10.0g"
+label = "CountryTaxhavenconduit"
+
+[[datasets.variables]]
+name = "CountryTaxhavensink"
+type = "byte"
+format = "%10.0g"
+label = "CountryTaxhavensink"
+
+[[datasets.variables]]
+name = "CountryEu"
+type = "byte"
+format = "%10.0g"
+label = "CountryEu"
+value_label = "member"
+
+[[datasets.variables]]
+name = "CFCintro"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "GAARdata.dta"
+sha256 = "5baa3ed466449425fa1a020a491db5069c11676bba4a8db1c6c1f9fe470b1734"
+size = 70634
+release = "118"
+observations = 171
+
+[[datasets.variables]]
+name = "country"
+type = "int"
+format = "%38.0g"
+label = "country"
+value_label = "countryname"
+
+[[datasets.variables]]
+name = "year"
+type = "float"
+format = "%9.0g"
+value_label = "years"
+
+[[datasets.variables]]
+name = "CountryCode3"
+type = "str12"
+format = "%15s"
+label = "Country code"
+
+[[datasets.variables]]
+name = "reg08_index_c"
+type = "float"
+format = "%9.0g"
+label = "country index general anti-avoidance"
+
+[[datasets.variables]]
+name = "Gdppc"
+type = "double"
+format = "%10.0g"
+label = "Gdppc2016"
+
+[[datasets.variables]]
+name = "ap_index_c"
+type = "float"
+format = "%9.0g"
+label = "country index appeals"
+
+[[datasets.variables]]
+name = "FTEpop"
+type = "double"
+format = "%10.0g"
+label = "IMF3A_1_16"
+
+[[datasets.variables]]
+name = "FTEmaster"
+type = "double"
+format = "%10.0g"
+label = "IMF3B_16"
+
+[[datasets.variables]]
+name = "AI"
+type = "byte"
+format = "%10.0g"
+label = "IMF2B_4_16"
+
+[[datasets.variables]]
+name = "CC"
+type = "byte"
+format = "%10.0g"
+label = "IMF9_1_16"
+
+[[datasets.variables]]
+name = "RPA"
+type = "byte"
+format = "%10.0g"
+label = "IMF2B_3_16"
+
+[[datasets.variables]]
+name = "vae"
+type = "float"
+format = "%9.0g"
+label = "Voice and Accountability, Estimate"
+
+[[datasets.variables]]
+name = "pve"
+type = "float"
+format = "%9.0g"
+label = "Political Stability and Absence of Violence/Terrorism, Estimate"
+
+[[datasets.variables]]
+name = "gee"
+type = "float"
+format = "%9.0g"
+label = "Government Effectiveness, Estimate"
+
+[[datasets.variables]]
+name = "rqe"
+type = "float"
+format = "%9.0g"
+label = "Regulatory Quality, Estimate"
+
+[[datasets.variables]]
+name = "rle"
+type = "float"
+format = "%9.0g"
+label = "Rule of Law, Estimate"
+
+[[datasets.variables]]
+name = "cce"
+type = "float"
+format = "%9.0g"
+label = "Control of Corruption, Estimate"
+
+[[datasets.variables]]
+name = "CountryTaxrate"
+type = "double"
+format = "%14.2fc"
+label = "CountryTaxrate2016"
+
+[[datasets.variables]]
+name = "CountryTaxhavendyreng"
+type = "byte"
+format = "%10.0g"
+label = "CountryTaxhavendyreng"
+
+[[datasets.variables]]
+name = "CountryTaxhaventjn"
+type = "byte"
+format = "%10.0g"
+label = "CountryTaxhaventjn"
+
+[[datasets.variables]]
+name = "CountryTaxhavenz"
+type = "byte"
+format = "%10.0g"
+label = "CountryTaxhavenz"
+
+[[datasets.variables]]
+name = "CountryTaxhavenconduit"
+type = "byte"
+format = "%10.0g"
+label = "CountryTaxhavenconduit"
+
+[[datasets.variables]]
+name = "CountryTaxhavensink"
+type = "byte"
+format = "%10.0g"
+label = "CountryTaxhavensink"
+
+[[datasets.variables]]
+name = "CountryEu"
+type = "byte"
+format = "%10.0g"
+label = "CountryEu"
+value_label = "member"
+
+[[datasets.variables]]
+name = "GAARintro"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "IDLdata.dta"
+sha256 = "d7f6c8d1085f0ff00d6eda1adf45950f916b29f7d43eff299d30b92d9967e7cf"
+size = 80168
+release = "118"
+observations = 171
+
+[[datasets.variables]]
+name = "country"
+type = "int"
+format = "%38.0g"
+label = "country"
+value_label = "countryname"
+
+[[datasets.variables]]
+name = "year"
+type = "float"
+format = "%9.0g"
+value_label = "years"
+
+[[datasets.variables]]
+name = "CountryCode3"
+type = "str12"
+format = "%15s"
+label = "Country code"
+
+[[datasets.variables]]
+name = "reg10_index_c"
+type = "float"
+format = "%9.0g"
+label = "country index interest"
+
+[[datasets.variables]]
+name = "Standalone"
+type = "byte"
+format = "%10.0g"
+label = "Int_Staex"
+
+[[datasets.variables]]
+name = "Groupescape"
+type = "byte"
+format = "%10.0g"
+label = "Int_Groupes"
+
+[[datasets.variables]]
+name = "UCFinterest"
+type = "byte"
+format = "%10.0g"
+label = "Int_CFu"
+
+[[datasets.variables]]
+name = "CFintcap"
+type = "double"
+format = "%10.0g"
+label = "AC4_7"
+
+[[datasets.variables]]
+name = "IDLborgroup"
+type = "double"
+format = "%10.0g"
+label = "AC4_2"
+
+[[datasets.variables]]
+name = "Gdppc"
+type = "double"
+format = "%10.0g"
+label = "Gdppc2016"
+
+[[datasets.variables]]
+name = "ap_index_c"
+type = "float"
+format = "%9.0g"
+label = "country index appeals"
+
+[[datasets.variables]]
+name = "FTEpop"
+type = "double"
+format = "%10.0g"
+label = "IMF3A_1_16"
+
+[[datasets.variables]]
+name = "FTEmaster"
+type = "double"
+format = "%10.0g"
+label = "IMF3B_16"
+
+[[datasets.variables]]
+name = "AI"
+type = "byte"
+format = "%10.0g"
+label = "IMF2B_4_16"
+
+[[datasets.variables]]
+name = "CC"
+type = "byte"
+format = "%10.0g"
+label = "IMF9_1_16"
+
+[[datasets.variables]]
+name = "RPA"
+type = "byte"
+format = "%10.0g"
+label = "IMF2B_3_16"
+
+[[datasets.variables]]
+name = "vae"
+type = "float"
+format = "%9.0g"
+label = "Voice and Accountability, Estimate"
+
+[[datasets.variables]]
+name = "pve"
+type = "float"
+format = "%9.0g"
+label = "Political Stability and Absence of Violence/Terrorism, Estimate"
+
+[[datasets.variables]]
+name = "gee"
+type = "float"
+format = "%9.0g"
+label = "Government Effectiveness, Estimate"
+
+[[datasets.variables]]
+name = "rqe"
+type = "float"
+format = "%9.0g"
+label = "Regulatory Quality, Estimate"
+
+[[datasets.variables]]
+name = "rle"
+type = "float"
+format = "%9.0g"
+label = "Rule of Law, Estimate"
+
+[[datasets.variables]]
+name = "cce"
+type = "float"
+format = "%9.0g"
+label = "Control of Corruption, Estimate"
+
+[[datasets.variables]]
+name = "CountryTaxrate"
+type = "double"
+format = "%14.2fc"
+label = "CountryTaxrate2016"
+
+[[datasets.variables]]
+name = "CountryTaxhavendyreng"
+type = "byte"
+format = "%10.0g"
+label = "CountryTaxhavendyreng"
+
+[[datasets.variables]]
+name = "CountryTaxhaventjn"
+type = "byte"
+format = "%10.0g"
+label = "CountryTaxhaventjn"
+
+[[datasets.variables]]
+name = "CountryTaxhavenz"
+type = "byte"
+format = "%10.0g"
+label = "CountryTaxhavenz"
+
+[[datasets.variables]]
+name = "CountryTaxhavenconduit"
+type = "byte"
+format = "%10.0g"
+label = "CountryTaxhavenconduit"
+
+[[datasets.variables]]
+name = "CountryTaxhavensink"
+type = "byte"
+format = "%10.0g"
+label = "CountryTaxhavensink"
+
+[[datasets.variables]]
+name = "CountryEu"
+type = "byte"
+format = "%10.0g"
+label = "CountryEu"
+value_label = "member"
+
+[[datasets.variables]]
+name = "IDLintro"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "IDLintro_nc"
+type = "float"
+format = "%9.0g"
+
+[[scripts]]
+path = "CFC_regressions.do"
+kind = "script"
+sha256 = "ae91aad0d79c999fa4e03f434a107ca24fb4ace17b2033fce9c10570c43f5330"
+inputs = ["CFCdata.dta"]
+
+[[scripts]]
+path = "GAAR_regressions.do"
+kind = "script"
+sha256 = "c97b5f2371f6d802b2bc3abc14cac12197f3ca37228d33476e1e0d0429421b0e"
+inputs = ["GAARdata.dta"]
+
+[[scripts]]
+path = "IDL_regressions.do"
+kind = "script"
+sha256 = "96620514be62f64e93a3edbe8c91882fe771e2c00ba499eefc529339b0797f49"
+inputs = ["IDLdata.dta"]

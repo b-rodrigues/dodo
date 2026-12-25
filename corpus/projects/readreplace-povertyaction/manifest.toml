@@ -1,0 +1,2900 @@
+[project]
+id = "readreplace-povertyaction"
+source = "github"
+repository = "https://github.com/PovertyAction/readreplace.git"
+commit = "c6287999dcd471946e30dc13859421a4b7e0ca7f"
+license = "MIT"
+
+[summary]
+file_count = 69
+total_bytes = 747894
+do_files = 4
+dta_files = 27
+smcl_files = 0
+markup_do_files = 1
+executable_scripts = 3
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 7
+sha256 = "3999a5a911e2b9eda277eaab655a8515c2da46fabce9b1f5cccaa5c9be547fb9"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 291
+sha256 = "1002152c2a882d54b170e43a234d3d8f33f7f23f2092f45ae26e59592342899e"
+kind = "file"
+
+[[files]]
+path = "LICENSE.txt"
+size = 1097
+sha256 = "2f35a98cece511d70705c2b30465cd38fe753784811d91213b632baec18acf33"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 9928
+sha256 = "d7d9ec847dd4a299ae57f5a6f2f43195511a487a71168961ce0b416b07b95653"
+kind = "file"
+
+[[files]]
+path = "cscript/.gitignore"
+size = 34
+sha256 = "ffde274244e895b767d89197255be29d6849a017f6ee40b7bc1f4e8aeab1af73"
+kind = "file"
+
+[[files]]
+path = "cscript/Tests.md"
+size = 4875
+sha256 = "620bcc5f9e39f50b6416e15b8237a039c9cde52f8a9db993cff7302dc4d8fa81"
+kind = "file"
+
+[[files]]
+path = "cscript/readreplace.do"
+size = 22912
+sha256 = "10f0a8a2a93efd57c95fe2ff279ceea3564e9c22cd2a4ac5e583503109c4930f"
+kind = "smcl_template"
+
+[[files]]
+path = "cscript/tests/1/correctedValues.csv"
+size = 765
+sha256 = "e72d9a9208f6be46bb6d0b28db43596add818b8d24a4f11d978e68a3e2fb3e4c"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/1/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/10/correct_num.csv"
+size = 765
+sha256 = "e72d9a9208f6be46bb6d0b28db43596add818b8d24a4f11d978e68a3e2fb3e4c"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/10/correct_str.csv"
+size = 76
+sha256 = "a73dacbc9506a70de46bf83ddd749de89c4f22b52e0984dc15affd58c5720589"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/10/firstEntry.dta"
+size = 33032
+sha256 = "b6d71490df981f6d4a73b59b70a96bf5a43e2e871d92dcd9ebca0f2c33fd0de4"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/11/correct_str.csv"
+size = 60
+sha256 = "4c926e493ddf4ab0268a0108f28ad4b79bcd4eb4d1ed45634a8de4943faa0345"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/11/firstEntry.dta"
+size = 33032
+sha256 = "b6d71490df981f6d4a73b59b70a96bf5a43e2e871d92dcd9ebca0f2c33fd0de4"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/12/correctedValues.csv"
+size = 796
+sha256 = "c22feb2cb97857ec97446a052578394fa2421cb2583ca069150b8451da214463"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/12/firstEntry.dta"
+size = 33032
+sha256 = "b6d71490df981f6d4a73b59b70a96bf5a43e2e871d92dcd9ebca0f2c33fd0de4"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/13/correctedValues.csv"
+size = 140
+sha256 = "67dab80c3b2635ef51cf2579f9c0d106b0140976461d93c8da98e656a6b76f34"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/13/firstEntry.dta"
+size = 33032
+sha256 = "b6d71490df981f6d4a73b59b70a96bf5a43e2e871d92dcd9ebca0f2c33fd0de4"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/14/correct_blank.csv"
+size = 66
+sha256 = "85343ed2c6e5302d8c26e0ddcd51f204b2a6656dbb514ce583f1f07993ad172f"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/14/correct_string.csv"
+size = 47
+sha256 = "48d5bc3f7a1b785911bff4ec893c48f48af3541ce2f5646a485cb52d8b2091a3"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/14/firstEntry.dta"
+size = 33032
+sha256 = "b6d71490df981f6d4a73b59b70a96bf5a43e2e871d92dcd9ebca0f2c33fd0de4"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/15/correctedValues.csv"
+size = 765
+sha256 = "e72d9a9208f6be46bb6d0b28db43596add818b8d24a4f11d978e68a3e2fb3e4c"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/15/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/16/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/16/no_id.csv"
+size = 586
+sha256 = "c5a9a0a84f38eaa2aa0f5be1fff6e758babc58463e455ddcef4b9747546dce78"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/16/no_val.csv"
+size = 644
+sha256 = "6324ed3f8f4d2c22b068ac8dfcbaeeb608e5460792a180e52b9d921e5d4e5d5d"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/16/no_var.csv"
+size = 300
+sha256 = "96c75a6971a9e7b61fcb284e552b8ea8b80012a9390777fb486f4384dc31b8fb"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/17/correct.csv"
+size = 56
+sha256 = "8eb5806847f17583eb8a3296b2abf055ed0a1c5a0e32d351567759646b62df13"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/17/firstEntry.dta"
+size = 33032
+sha256 = "b6d71490df981f6d4a73b59b70a96bf5a43e2e871d92dcd9ebca0f2c33fd0de4"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/18/correct.csv"
+size = 62
+sha256 = "c06bc950688df63f969181840973e0c2245e3c8c7faa5154752b4d3083da4d76"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/18/firstEntry.dta"
+size = 33032
+sha256 = "b6d71490df981f6d4a73b59b70a96bf5a43e2e871d92dcd9ebca0f2c33fd0de4"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/19/correctedValues.csv"
+size = 765
+sha256 = "e72d9a9208f6be46bb6d0b28db43596add818b8d24a4f11d978e68a3e2fb3e4c"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/19/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/2/correctedValues.csv"
+size = 756
+sha256 = "f0fc816371547297d99c03003bd41dac2e0c4fccd597f718e399f170a5cad5c3"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/2/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/20/correctedValues.csv"
+size = 765
+sha256 = "e72d9a9208f6be46bb6d0b28db43596add818b8d24a4f11d978e68a3e2fb3e4c"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/20/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/21/correctedValues.csv"
+size = 766
+sha256 = "f7d419e4516b8e0de17846797f83776a6dfce5ff6333a254a5b34e0e9fd26efa"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/21/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/22/gen.do"
+size = 4696
+sha256 = "9525abd5a5307f1cd65adfae5c81967cbc21355d1c07f0dc451971b17ed25e0c"
+kind = "script"
+
+[[files]]
+path = "cscript/tests/23/correctedValues.csv"
+size = 49
+sha256 = "53178237885c36199eed2f8f1d2c0191a7833fb01c691ea79755b119e42a77a0"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/23/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/25/correctedValues.csv"
+size = 765
+sha256 = "e72d9a9208f6be46bb6d0b28db43596add818b8d24a4f11d978e68a3e2fb3e4c"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/25/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/26/gen.do"
+size = 141
+sha256 = "149e044e00e4d9db2760ff339ea572b82708627f3a3a3a3ccdd6e41b963ffe7f"
+kind = "script"
+
+[[files]]
+path = "cscript/tests/27/gen.do"
+size = 176
+sha256 = "32123f4bafdc4f68bd575b2653c6378152873aeecb5870dec810c4e296b9c0bc"
+kind = "script"
+
+[[files]]
+path = "cscript/tests/3/correctedValues.csv"
+size = 765
+sha256 = "889625888c715e12c73ae93c05fd6a7c5de8f957d3aa20393f78eb151050b3bc"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/3/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/4/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/4/too_few.csv"
+size = 644
+sha256 = "6324ed3f8f4d2c22b068ac8dfcbaeeb608e5460792a180e52b9d921e5d4e5d5d"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/4/too_many.csv"
+size = 815
+sha256 = "28e93d92540c025b65dc738dcefda8ee74e0949eb9dffbf411713c07ade943b5"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/5/correctedValues.csv"
+size = 765
+sha256 = "e72d9a9208f6be46bb6d0b28db43596add818b8d24a4f11d978e68a3e2fb3e4c"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/5/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/6/correctedValues.csv"
+size = 765
+sha256 = "e72d9a9208f6be46bb6d0b28db43596add818b8d24a4f11d978e68a3e2fb3e4c"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/6/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/7/correctedValues.csv"
+size = 765
+sha256 = "e72d9a9208f6be46bb6d0b28db43596add818b8d24a4f11d978e68a3e2fb3e4c"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/7/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/8/correctedValues.csv"
+size = 765
+sha256 = "e72d9a9208f6be46bb6d0b28db43596add818b8d24a4f11d978e68a3e2fb3e4c"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/8/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "cscript/tests/9/correctedValues.csv"
+size = 765
+sha256 = "e72d9a9208f6be46bb6d0b28db43596add818b8d24a4f11d978e68a3e2fb3e4c"
+kind = "file"
+
+[[files]]
+path = "cscript/tests/9/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "help/example/1/correctedValues.csv"
+size = 765
+sha256 = "e72d9a9208f6be46bb6d0b28db43596add818b8d24a4f11d978e68a3e2fb3e4c"
+kind = "file"
+
+[[files]]
+path = "help/example/1/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "help/example/1/secondEntry.dta"
+size = 23499
+sha256 = "21e4529d1364cf7733c87abdb85cf0dd9585a8e7cb44b3893ff76a9a8ff69478"
+kind = "dataset"
+
+[[files]]
+path = "help/example/2.0.0/correctedValues.csv"
+size = 765
+sha256 = "e72d9a9208f6be46bb6d0b28db43596add818b8d24a4f11d978e68a3e2fb3e4c"
+kind = "file"
+
+[[files]]
+path = "help/example/2.0.0/correctedValues.dta"
+size = 1526
+sha256 = "d4bc462bf66886f1b7d3085994d96e3709f6ace526e778edb8530c5bec14b99c"
+kind = "dataset"
+
+[[files]]
+path = "help/example/2.0.0/firstEntry.dta"
+size = 22499
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+kind = "dataset"
+
+[[files]]
+path = "help/readreplace.sthlp"
+size = 8486
+sha256 = "4cb3e9259e0f91aa71df78ff925d9fa838e4c1455a676ed42bddbbbee45d5a81"
+kind = "file"
+
+[[files]]
+path = "readreplace.ado"
+size = 17447
+sha256 = "d948733be861f731683d178da6dedf3a7b14fd4126002ed50ea8d8b6ab5560a9"
+kind = "file"
+
+[[datasets]]
+path = "cscript/tests/1/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "cscript/tests/10/firstEntry.dta"
+sha256 = "b6d71490df981f6d4a73b59b70a96bf5a43e2e871d92dcd9ebca0f2c33fd0de4"
+size = 33032
+release = "113"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "firstname"
+type = "str11"
+format = "%11s"
+
+[[datasets]]
+path = "cscript/tests/11/firstEntry.dta"
+sha256 = "b6d71490df981f6d4a73b59b70a96bf5a43e2e871d92dcd9ebca0f2c33fd0de4"
+size = 33032
+release = "113"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "firstname"
+type = "str11"
+format = "%11s"
+
+[[datasets]]
+path = "cscript/tests/12/firstEntry.dta"
+sha256 = "b6d71490df981f6d4a73b59b70a96bf5a43e2e871d92dcd9ebca0f2c33fd0de4"
+size = 33032
+release = "113"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "firstname"
+type = "str11"
+format = "%11s"
+
+[[datasets]]
+path = "cscript/tests/13/firstEntry.dta"
+sha256 = "b6d71490df981f6d4a73b59b70a96bf5a43e2e871d92dcd9ebca0f2c33fd0de4"
+size = 33032
+release = "113"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "firstname"
+type = "str11"
+format = "%11s"
+
+[[datasets]]
+path = "cscript/tests/14/firstEntry.dta"
+sha256 = "b6d71490df981f6d4a73b59b70a96bf5a43e2e871d92dcd9ebca0f2c33fd0de4"
+size = 33032
+release = "113"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "firstname"
+type = "str11"
+format = "%11s"
+
+[[datasets]]
+path = "cscript/tests/15/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "cscript/tests/16/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "cscript/tests/17/firstEntry.dta"
+sha256 = "b6d71490df981f6d4a73b59b70a96bf5a43e2e871d92dcd9ebca0f2c33fd0de4"
+size = 33032
+release = "113"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "firstname"
+type = "str11"
+format = "%11s"
+
+[[datasets]]
+path = "cscript/tests/18/firstEntry.dta"
+sha256 = "b6d71490df981f6d4a73b59b70a96bf5a43e2e871d92dcd9ebca0f2c33fd0de4"
+size = 33032
+release = "113"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "firstname"
+type = "str11"
+format = "%11s"
+
+[[datasets]]
+path = "cscript/tests/19/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "cscript/tests/2/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "cscript/tests/20/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "cscript/tests/21/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "cscript/tests/23/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "cscript/tests/25/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "cscript/tests/3/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "cscript/tests/4/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "cscript/tests/5/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "cscript/tests/6/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "cscript/tests/7/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "cscript/tests/8/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "cscript/tests/9/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "help/example/1/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "help/example/1/secondEntry.dta"
+sha256 = "21e4529d1364cf7733c87abdb85cf0dd9585a8e7cb44b3893ff76a9a8ff69478"
+size = 23499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[datasets]]
+path = "help/example/2.0.0/correctedValues.dta"
+sha256 = "d4bc462bf66886f1b7d3085994d96e3709f6ace526e778edb8530c5bec14b99c"
+size = 1526
+release = "113"
+observations = 44
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "Question"
+type = "str17"
+format = "%17s"
+
+[[datasets.variables]]
+name = "CorrectValue"
+type = "int"
+format = "%8.0g"
+label = "Correct Value"
+
+[[datasets]]
+path = "help/example/2.0.0/firstEntry.dta"
+sha256 = "8638004a1408fe3894d1a18bd8ce280a7725e47ef142ba9044a5e4334fc11a8b"
+size = 22499
+release = "114"
+observations = 1000
+
+[[datasets.variables]]
+name = "uniqueid"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "deo"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "region"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "district"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "gender"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "age"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "income"
+type = "int"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "person_of_worth"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "good_qualities"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "am_failure"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "do_well"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "little_pride"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "positive_attitude"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "satisfied_w_self"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "want_selfrespect"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "feel_useless"
+type = "byte"
+format = "%8.0g"
+
+[[datasets.variables]]
+name = "no_good_at_all"
+type = "byte"
+format = "%8.0g"
+
+[[scripts]]
+path = "cscript/readreplace.do"
+kind = "smcl_template"
+sha256 = "10f0a8a2a93efd57c95fe2ff279ceea3564e9c22cd2a4ac5e583503109c4930f"
+
+[[scripts]]
+path = "cscript/tests/22/gen.do"
+kind = "script"
+sha256 = "9525abd5a5307f1cd65adfae5c81967cbc21355d1c07f0dc451971b17ed25e0c"
+
+[[scripts]]
+path = "cscript/tests/26/gen.do"
+kind = "script"
+sha256 = "149e044e00e4d9db2760ff339ea572b82708627f3a3a3a3ccdd6e41b963ffe7f"
+
+[[scripts]]
+path = "cscript/tests/27/gen.do"
+kind = "script"
+sha256 = "32123f4bafdc4f68bd575b2653c6378152873aeecb5870dec810c4e296b9c0bc"

@@ -1,0 +1,13 @@
+# Stata source files
+*.do text eol=lf linguist-language=Stata
+
+# Documentation and configuration
+*.md text eol=lf linguist-detectable=false
+*.yml text eol=lf linguist-detectable=false
+*.yaml text eol=lf linguist-detectable=false
+*.sha256 text eol=lf linguist-detectable=false
+LICENSE linguist-detectable=false
+
+# Data and results
+data/** linguist-detectable=false
+outputs/** linguist-detectable=false

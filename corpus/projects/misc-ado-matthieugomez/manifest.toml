@@ -1,0 +1,331 @@
+datasets = []
+scripts = []
+
+[project]
+id = "misc-ado-matthieugomez"
+source = "github"
+repository = "https://github.com/matthieugomez/misc.ado.git"
+commit = "27b779086d285fbc19cd5f3f5787fd93609b18e7"
+license = "MIT"
+
+[summary]
+file_count = 52
+total_bytes = 77948
+do_files = 0
+dta_files = 0
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 24
+sha256 = "1f8a3017016e8f43b63d862821ebe9fe384941528b863fe4551221999b0169eb"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 261
+sha256 = "6e1fa513a489b4509ca476e5dcbd28fd1d66943d3030560a3d5db1525aa21c33"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 733
+sha256 = "cff68a235f9bbd9c36c0d3de3948f2b008515ca2bbe495191aa676c897bfc4d8"
+kind = "file"
+
+[[files]]
+path = "TexAppend.ado"
+size = 888
+sha256 = "b8c1224a431e70ce712a5b1d91c0a12013127bbf36c0ba7917359eec0d7f668d"
+kind = "file"
+
+[[files]]
+path = "TexCompile.ado"
+size = 325
+sha256 = "067911c19d2dee7af3160bde3984296beb1cc83f2a4779ed3567d84c127cd787"
+kind = "file"
+
+[[files]]
+path = "TexFigure.ado"
+size = 1048
+sha256 = "8e739e7a28735ab6ee232536c8bcb803cdee596a88393e6bdd3c5f9c5b4372ac"
+kind = "file"
+
+[[files]]
+path = "TexList.ado"
+size = 1947
+sha256 = "cdba54d927378f03e134207cb5df8e6c2616363ef8e49e1858b092d1cd7077b5"
+kind = "file"
+
+[[files]]
+path = "TexSummary.ado"
+size = 1934
+sha256 = "35491f38cb97ea9a3c6b635a66f267d4dae2caa4a319e3160162ef646a0a054c"
+kind = "file"
+
+[[files]]
+path = "TexTable.ado"
+size = 3684
+sha256 = "2116163b803aebe65755c60eec73586000590decdd49ed91124c18ea62a8df44"
+kind = "file"
+
+[[files]]
+path = "TexTouch.ado"
+size = 3119
+sha256 = "ea7c5f958e024c6ddae28958db3b0c3173769290b6c09ad63c1f6f30fd9173ee"
+kind = "file"
+
+[[files]]
+path = "_gbin.ado"
+size = 723
+sha256 = "cb949f4dbd448e72106e83f870a57028c93a201d71b169faf1cebba726bcb240"
+kind = "file"
+
+[[files]]
+path = "_gcode.ado"
+size = 2568
+sha256 = "2fec1297f8e5367d3239fab941fad736cc8f6adc470be0902b8f743ef00ceba9"
+kind = "file"
+
+[[files]]
+path = "_gconnect.ado"
+size = 9861
+sha256 = "8ae82069534f3c98a0195bbda4740b353c3f1f0601e574f7b482beec53d90d02"
+kind = "file"
+
+[[files]]
+path = "_gfillmissing.ado"
+size = 3382
+sha256 = "e77c4b9c08fafc068ab17748bd995453ce3a3a3d20d4e318c12859c57da30db0"
+kind = "file"
+
+[[files]]
+path = "_gnamean.ado"
+size = 657
+sha256 = "eff15cdb84185b198990ffc329fb20191cb7184723ab350260dbf5d9eac6e9fd"
+kind = "file"
+
+[[files]]
+path = "_gnasum.ado"
+size = 523
+sha256 = "261f8e9517a6e693f695f0356fd2b04d371ea3aa8f2d30f87dc8aac08e2ee8cd"
+kind = "file"
+
+[[files]]
+path = "_gpick.ado"
+size = 842
+sha256 = "7dd6636816dd7ece4da7f4039fe7aed1ae702e27807b21d18bfe387968392459"
+kind = "file"
+
+[[files]]
+path = "_gsep.ado"
+size = 1383
+sha256 = "200695363490a1ff9db2a7a0b05c80043145f3d06b4d9195d814700aaed996dc"
+kind = "file"
+
+[[files]]
+path = "bea.ado"
+size = 1484
+sha256 = "75d133751e7553c379a4d6ca38f6d375c73f7909c451ccff1ffec41133839aad"
+kind = "file"
+
+[[files]]
+path = "bindensity.ado"
+size = 14352
+sha256 = "14e566ec8dc9a2658de372db11125edd00018e9c642d5a251035607f6a66bb9b"
+kind = "file"
+
+[[files]]
+path = "capdrop.ado"
+size = 125
+sha256 = "f0a5d86ea44744790461acec3e023e0078340d2819c54de0916f9a4850ae3c78"
+kind = "file"
+
+[[files]]
+path = "capdrop.sthlp"
+size = 384
+sha256 = "f1e2227b8a71d1db0cbab8ac88ddfee2323aefae102ae5a163e1ee391c6d317d"
+kind = "file"
+
+[[files]]
+path = "capds.ado"
+size = 757
+sha256 = "9a87ed006bfed043a0806a072c0745a1f06a8ffce7467d78ae5c80a1e52688e9"
+kind = "file"
+
+[[files]]
+path = "capkeep.ado"
+size = 148
+sha256 = "1ef44d56827011e7c7fc0165128593f575cb7a2f7c8db315a48da5c4c8ca928a"
+kind = "file"
+
+[[files]]
+path = "capkeep.sthlp"
+size = 380
+sha256 = "cc5032a6fa096e13f0ac7c4222439f114fac2c994967f5ca70227f1f5d63102f"
+kind = "file"
+
+[[files]]
+path = "checkthat.ado"
+size = 238
+sha256 = "f540d2cdbb507209e8f3290329cb3388137b8f6772ddd60dc22842a30c66ec3d"
+kind = "file"
+
+[[files]]
+path = "cleansas.ado"
+size = 662
+sha256 = "655d958c168a3489813d715fee02b78dbc2d7691a0a0a7591368ad8ed7bd381c"
+kind = "file"
+
+[[files]]
+path = "filesize.ado"
+size = 908
+sha256 = "fbda364f03bb2f656fd81bcd8c30b637e46859e807f21a381326cb5a03e05ea4"
+kind = "file"
+
+[[files]]
+path = "fillall.ado"
+size = 1015
+sha256 = "d3cf719552e908926aa89646080187cf7d3d8f26b5b640bc4dae74786e5e9d83"
+kind = "file"
+
+[[files]]
+path = "fof.ado"
+size = 1676
+sha256 = "6ee944b84e819958c54255d039c3c86f2b6b6fad284ae1870a6572b2986d7fcd"
+kind = "file"
+
+[[files]]
+path = "fred.ado"
+size = 1095
+sha256 = "392e9be86259fd7a0b441c846819d0da1d068ce1b16b110b79e8df4e1197bcb3"
+kind = "file"
+
+[[files]]
+path = "graphtopdf.ado"
+size = 628
+sha256 = "514959f82e81e6734952c4eca4fb1a6cac3dc553fc602818630540d83d16d6ff"
+kind = "file"
+
+[[files]]
+path = "license.txt"
+size = 1100
+sha256 = "cba3c94fc7528e661d62ed8b2338b9c86e7522e704298dcc60aa7f8569aea931"
+kind = "file"
+
+[[files]]
+path = "position.ado"
+size = 4667
+sha256 = "ab96bc8798c8f22df076919b1563734ad86cc1d9476ec5b272282db0ff179285"
+kind = "file"
+
+[[files]]
+path = "renamev.ado"
+size = 256
+sha256 = "9866342be2033d642a0caf743b1c4b7f672d59487352b8e181140c8abd1bb46e"
+kind = "file"
+
+[[files]]
+path = "reweight.ado"
+size = 2032
+sha256 = "a940574a9f2158e855d66876220faa2712e8eabd4ee7bd99230549a73fe6e089"
+kind = "file"
+
+[[files]]
+path = "scheme-mg.scheme"
+size = 2399
+sha256 = "7af97fd14677b678002c8efb8a1759cc2c7b0f191a2ce4392b2ee120aeac1b44"
+kind = "file"
+
+[[files]]
+path = "sorder.ado"
+size = 70
+sha256 = "b06461656d78a17ab0e9b117a7f651323f93fcd79e8118f63544631d154411c7"
+kind = "file"
+
+[[files]]
+path = "sorder.sthlp"
+size = 286
+sha256 = "f7f2fd1cc3223c70e8167106adda532f4c36065bc039950cf326023824e182d8"
+kind = "file"
+
+[[files]]
+path = "splitpath.ado"
+size = 887
+sha256 = "73c683f424057d8ce9e20288a162290a0b1026bdbe17740e208cacfdf911523e"
+kind = "file"
+
+[[files]]
+path = "tagduplicates.sthlp"
+size = 514
+sha256 = "8d3c48e1d7795a65b0479d909f64bd29953b98d4ed017368aefe61fc81924107"
+kind = "file"
+
+[[files]]
+path = "tscomplete.ado"
+size = 513
+sha256 = "310890662de17bb63db9fff0dbcb8ee4739856615f8e49bbfa313cb1e1b74c74"
+kind = "file"
+
+[[files]]
+path = "tsfillall.ado"
+size = 537
+sha256 = "0801c296c871b8cecb09ff7c6409b498e278739346dd86c13528bdd2c3fef90b"
+kind = "file"
+
+[[files]]
+path = "yahoo.ado"
+size = 890
+sha256 = "e1f9f3173b4d3a7d44501da1cae81e5248759299812fdd035e42aacf05c86897"
+kind = "file"
+
+[[files]]
+path = "year2d.ado"
+size = 268
+sha256 = "99bcaa49cb5a1bdf53bda4684d3502ac6cdd4b5fa741e263734b7ea15f71540f"
+kind = "file"
+
+[[files]]
+path = "year2d.sthlp"
+size = 334
+sha256 = "ac3af40202e274806484ed8489f31a88443c4c8bd24da01868bfbba3ec9414a2"
+kind = "file"
+
+[[files]]
+path = "zipappend.ado"
+size = 467
+sha256 = "0c6cef33f86a379dcda4842135c6b363639dd1f4545352e82fa0785821ced1b2"
+kind = "file"
+
+[[files]]
+path = "zipextract.ado"
+size = 1320
+sha256 = "dab0c888be6166f8c59a2863242ff6e3fbdc9cb7091f4a40dfd22bffedad35fa"
+kind = "file"
+
+[[files]]
+path = "zipjoinby.ado"
+size = 572
+sha256 = "d95e5cfe3849940489cc1a592772fe853f3b3231fa6d99255be66787fabed2b0"
+kind = "file"
+
+[[files]]
+path = "zipmerge.ado"
+size = 539
+sha256 = "1e03e14c97ff2d058833b4ce4b8fb3bb4e5a42f32d19b71178f1fe50d646f1f5"
+kind = "file"
+
+[[files]]
+path = "zipsave.ado"
+size = 1116
+sha256 = "90a497c21bc5ce37685ede435e7822f3927eff3b2f10773dcdd13a2d5ebd141f"
+kind = "file"
+
+[[files]]
+path = "zipuse.ado"
+size = 1427
+sha256 = "4e3554944dd29fb92dc0f38b36f6ef17fa577f0c555a5e415ddc7d71bd2fe0f5"
+kind = "file"
