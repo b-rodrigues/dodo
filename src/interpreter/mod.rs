@@ -1113,7 +1113,7 @@ impl Interpreter {
                     }
                     "mata" => {
                         if let Some(m) = self.mata.as_mut() {
-                            m.clear();
+                            m.clear_globals();
                         }
                     }
                     "results" => {
@@ -1150,7 +1150,7 @@ impl Interpreter {
                         self.ado_loaded_programs.clear();
                         self.ado_subroutines.clear();
                         if let Some(m) = self.mata.as_mut() {
-                            m.clear();
+                            m.clear_globals();
                         }
                     }
                     other => {

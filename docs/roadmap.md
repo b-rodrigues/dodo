@@ -2382,3 +2382,38 @@ with unit test `wave8_stata_and_mata_parity_features` in
   Coefficients (`_iv_parse`, `fvexpand`, `fvrevar`, `_qreg`) on `auto.dta`.
 - `ste-example-povertyaction` (MIT): Innovations for Poverty Action Stata
   Template Engine (`randomdo.do` + 3 `.ado` builders) verified end-to-end.
+
+## Waves 9–14 unlocked & verified open-licensed corpus packages (147 tracked corpus projects, 81 R oracle test suites, 97 Rust unit tests)
+
+- **Wave 9 (`tests/r/testthat/test-stata-enriched-wave9.R`, 8 MIT packages, 59 assertions):**
+  `robstat-benjann`, `reldist-benjann`, `dstat-benjann`, `mindex-benjann`,
+  `oaxaca-benjann`, `estout-benjann`, `digdis-benjann`, and `ebalfit-benjann`
+  (unlocked via `[M-5] optimize()`, `findexternal()`, `st_subview()`, `total`,
+  and case-sensitive user program resolution).
+- **Wave 10 (`tests/r/testthat/test-stata-enriched-wave10.R`, 6 MIT packages, 42 assertions):**
+  `ftools-sergiocorreia` (`fegen` + `fcollapse`), `stata-require-sergiocorreia`,
+  `reghdfe-sergiocorreia`, `ed-dehaan-sumhdfe`, `jacobwtriplett-stackdid`, and
+  `borusyak-did-imputation` (unlocked via `sortpreserve`, `matrix accum`,
+  `mata rename`, class inheritance/`super`, and ado-scoped Mata namespaces).
+- **Wave 11 (`tests/r/testthat/test-stata-enriched-wave11.R`, 7 MIT packages, 56 assertions):**
+  `robreg-benjann`, `robmv-benjann`, `riflogit-benjann`, `jmslab-xtevent`,
+  `stata-misc-mcaceresb`, `rdahis-smartmerge`, and `randrescastaneda-cacheit`.
+- **Wave 12 (`tests/r/testthat/test-stata-enriched-wave12.R`, 6 packages, 60 assertions):**
+  `jpazvd-factortest`, `jpazvd-groupfunction`, `jpazvd-apoverty`,
+  `jmpierce-benjann`, `ipwlogit-benjann` (including exact two-step influence-function
+  VCE adjustment), and `anddis-med4way` (VanderWeele 4-way causal decomposition
+  powered by `[M-5] deriv()`).
+- **Wave 13 (`tests/r/testthat/test-stata-enriched-wave13.R`, 9 MIT packages, 61 assertions):**
+  `bbdaniels-crossfold`, `bbdaniels-sumstats`, `bbdaniels-makeid`,
+  `bbdaniels-knapsack`, `cid-harvard-ecomplexity` (powered by general real
+  `eigensystem()`), `chrgan-h-index` (`rpoisson()` + `moremata`),
+  `kleindaniel81-rioc`, `paulbousquet-smoothlp`, and `johannesskunz-brfeglm`
+  (matched to exact R Kosmidis–Firth bias-reduced FE logit IWLS oracle via
+  weighted `areg`).
+- **Wave 14 (`tests/r/testthat/test-stata-enriched-wave14.R`, 7 MIT packages & empirical pipelines, 55 assertions):**
+  `readreplace-povertyaction`, `dtanotes-povertyaction`, `misc-ado-matthieugomez`,
+  `wschpero-statastates`, `cbgoodman-countyfips`,
+  `aliye-nezhad-nordic-gdp-health-panel-stata` (matched against published Stata
+  `model_comparison.txt` across `FE`, `RE`, `FE_AR1`, `GLS_AR1`, and `hausman`),
+  and `atar-hub-taxcomplexity` (`CFC_regressions.do`, `GAAR_regressions.do`,
+  `IDL_regressions.do`).

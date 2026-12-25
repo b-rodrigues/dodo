@@ -303,6 +303,14 @@ impl Mata {
         self.classes.clear();
     }
 
+    /// Clear interactive Mata globals and views while preserving loaded library
+    /// functions and classes (matching Stata `clear mata` / `clear all` behavior
+    /// for `.mlib` / preloaded `.mata` libraries).
+    pub fn clear_globals(&mut self) {
+        self.globals.clear();
+        self.global_views.clear();
+    }
+
     pub fn set_ado_ns(&mut self, ns: Option<String>) -> Option<String> {
         std::mem::replace(&mut self.current_ado_ns, ns)
     }
