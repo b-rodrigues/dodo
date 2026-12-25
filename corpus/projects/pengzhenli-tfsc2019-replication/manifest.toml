@@ -1,0 +1,736 @@
+[project]
+id = "pengzhenli-tfsc2019-replication"
+source = "github"
+repository = "https://github.com/PENGZHENLI/tfsc2019-replication"
+commit = "66ebb4985e7aaf953e0193b820572e6b725266dd"
+license = "MIT"
+
+[summary]
+file_count = 16
+total_bytes = 1362318
+do_files = 3
+dta_files = 2
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 3
+input_output_scripts = 1
+
+[[files]]
+path = ".gitignore"
+size = 22
+sha256 = "080190a16e36ae8e932564a2a6147e0136dfd55c5df2d73faf91ba27b9180487"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 320
+sha256 = "5e3a32f1c02b3c3a7893c8e45aba8427dfc621d72f0dfe6db216c0ff581fb091"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1068
+sha256 = "be872c51f29e65f7256d24180d531ecc19b6c644c387e13bb74237106d7e30e0"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 9792
+sha256 = "87afd18af39a86f8bbd4d4221e5e520cdf33a5f7cae9640e28d35998c1e7e9aa"
+kind = "file"
+
+[[files]]
+path = "data/panel71.dta"
+size = 253357
+sha256 = "ca3bd8bd2c87e44a9aec92db3ffa3f681e857b9041ea95faea7fdd4ebe23d38a"
+kind = "dataset"
+
+[[files]]
+path = "data/rawdata1.dta"
+size = 880224
+sha256 = "795a51df127a0c85da3a509dc21e0d7e615f0302a4de74bef6c93a439f93b5af"
+kind = "dataset"
+
+[[files]]
+path = "data/wb_NV.IND.MANF.ZS_201804.csv"
+size = 30212
+sha256 = "d0c4440308f8445a313407ea26a58a036413b9e5aefbf2f498c35e02fa9d95b6"
+kind = "file"
+
+[[files]]
+path = "data/wb_NV.IND.TOTL.ZS_201804.csv"
+size = 30747
+sha256 = "b307baec5abaf7e091445547e080caa654df4c4d8ee97bfe4dfd2f973fc10972"
+kind = "file"
+
+[[files]]
+path = "data/wb_manuf_share.csv"
+size = 39049
+sha256 = "80ec9e77235f005183c07e960c13ec61aad9ec1caf92f89c1ef56e9285030af5"
+kind = "file"
+
+[[files]]
+path = "data/wb_manuf_share_2025vintage.csv"
+size = 29630
+sha256 = "9e1a0a2439f87c8127b438a3a87fa187a47f440cd66c7817285be09f9c59362a"
+kind = "file"
+
+[[files]]
+path = "output/results.log"
+size = 50726
+sha256 = "62ac6a1f7c5fd60e4e586f58b6e57909a5de860a5a0438f50a48c9640e318bbe"
+kind = "file"
+
+[[files]]
+path = "output/table2.txt"
+size = 2403
+sha256 = "870bccb8cadde96379746f18b13017b10e13933bb1cb43c59a190b3b398af133"
+kind = "file"
+
+[[files]]
+path = "output/table3_results.log"
+size = 23788
+sha256 = "777b179932501f083347601459459f234846a355b1ef4dbacfd3e51eb93eecd6"
+kind = "file"
+
+[[files]]
+path = "replicate.do"
+size = 5386
+sha256 = "8ca31f9647e244042a4b5e23b87d3d7c5e5068d74ff06f573472616fed484ca0"
+kind = "script"
+
+[[files]]
+path = "run3.do"
+size = 140
+sha256 = "f429f0e965bf587c6a42ae10c0fe9daf0fcf6e9aa69b9cda3cca400518b3ef75"
+kind = "script"
+
+[[files]]
+path = "table3.do"
+size = 5454
+sha256 = "e74770353da482f13001a8fe285619e061fc608a4c3d700187c3d6e51ab1e05c"
+kind = "script"
+
+[[datasets]]
+path = "data/panel71.dta"
+sha256 = "ca3bd8bd2c87e44a9aec92db3ffa3f681e857b9041ea95faea7fdd4ebe23d38a"
+size = 253357
+release = "118"
+observations = 1207
+
+[[datasets.variables]]
+name = "countrycode"
+type = "str11"
+format = "%11s"
+label = "3-letter ISO country code"
+
+[[datasets.variables]]
+name = "country"
+type = "str34"
+format = "%34s"
+label = "Country name"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%9.0g"
+label = "Year"
+
+[[datasets.variables]]
+name = "rgdpe"
+type = "float"
+format = "%14.3g"
+label = "Expenditure-side real GDP at chained PPPs (in mil. 2011US$)"
+
+[[datasets.variables]]
+name = "rgdpo"
+type = "float"
+format = "%14.3g"
+label = "Output-side real GDP at chained PPPs (in mil. 2011US$)"
+
+[[datasets.variables]]
+name = "pop"
+type = "double"
+format = "%10.0g"
+label = "Population (in millions)"
+
+[[datasets.variables]]
+name = "CO2"
+type = "float"
+format = "%8.0g"
+label = "CO2 emissions (kt)"
+
+[[datasets.variables]]
+name = "indshare"
+type = "float"
+format = "%8.0g"
+label = "Industry, value added (% of GDP)"
+
+[[datasets.variables]]
+name = "urban"
+type = "float"
+format = "%8.0g"
+label = "Urban population (% of total)"
+
+[[datasets.variables]]
+name = "trade"
+type = "float"
+format = "%8.0g"
+label = "Trade (% of GDP)"
+
+[[datasets.variables]]
+name = "renewable"
+type = "float"
+format = "%8.0g"
+label = "可替代能源和核能（占能源使用总量的百分比）"
+
+[[datasets.variables]]
+name = "patentcounts"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "manuf"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "id"
+type = "float"
+format = "%9.0g"
+label = "group(countrycode)"
+
+[[datasets.variables]]
+name = "manuf_i"
+type = "double"
+format = "%10.0g"
+label = "Interpolation of manuf on year"
+
+[[datasets.variables]]
+name = "Per_CO2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Per_GDP"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnPerCO2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnPatent"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnPerGDP"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "lnPerGDP2"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Ratio_trade"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Ratio_urban"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Ratio_ind"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Ratio_ind_alt"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Ratio_renew"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "maxgdp"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "Ratio_gap"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "L_lnPatent"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "D"
+type = "float"
+format = "%9.0g"
+label = "High-income (World Bank)"
+
+[[datasets.variables]]
+name = "lnPatent_D"
+type = "float"
+format = "%9.0g"
+
+[[datasets.variables]]
+name = "L_lnPatent_D"
+type = "float"
+format = "%9.0g"
+
+[[datasets]]
+path = "data/rawdata1.dta"
+sha256 = "795a51df127a0c85da3a509dc21e0d7e615f0302a4de74bef6c93a439f93b5af"
+size = 880224
+release = "118"
+observations = 1633
+
+[[datasets.variables]]
+name = "countrycode"
+type = "str11"
+format = "%11s"
+label = "3-letter ISO country code"
+
+[[datasets.variables]]
+name = "country"
+type = "str34"
+format = "%34s"
+label = "Country name"
+
+[[datasets.variables]]
+name = "currency_unit"
+type = "str29"
+format = "%29s"
+label = "Currency unit"
+
+[[datasets.variables]]
+name = "year"
+type = "int"
+format = "%9.0g"
+label = "Year"
+
+[[datasets.variables]]
+name = "rgdpe"
+type = "float"
+format = "%14.3g"
+label = "Expenditure-side real GDP at chained PPPs (in mil. 2011US$)"
+
+[[datasets.variables]]
+name = "rgdpo"
+type = "float"
+format = "%14.3g"
+label = "Output-side real GDP at chained PPPs (in mil. 2011US$)"
+
+[[datasets.variables]]
+name = "pop"
+type = "double"
+format = "%10.0g"
+label = "Population (in millions)"
+
+[[datasets.variables]]
+name = "emp"
+type = "float"
+format = "%9.0g"
+label = "Number of persons engaged (in millions)"
+
+[[datasets.variables]]
+name = "avh"
+type = "double"
+format = "%10.0gc"
+label = "Average annual hours worked by persons engaged (source: The Conference Board)"
+
+[[datasets.variables]]
+name = "hc"
+type = "float"
+format = "%9.0g"
+label = "Human capital index, see note hc"
+
+[[datasets.variables]]
+name = "ccon"
+type = "float"
+format = "%14.3g"
+label = "Real consumption of households and government, at current PPPs (in mil. 2011US$)"
+
+[[datasets.variables]]
+name = "cda"
+type = "float"
+format = "%14.3g"
+label = "Real domestic absorption, see note cda"
+
+[[datasets.variables]]
+name = "cgdpe"
+type = "float"
+format = "%14.3g"
+label = "Expenditure-side real GDP at current PPPs (in mil. 2011US$)"
+
+[[datasets.variables]]
+name = "cgdpo"
+type = "float"
+format = "%14.3g"
+label = "Output-side real GDP at current PPPs (in mil. 2011US$)"
+
+[[datasets.variables]]
+name = "ck"
+type = "float"
+format = "%14.3g"
+label = "Capital stock at current PPPs (in mil. 2011US$)"
+
+[[datasets.variables]]
+name = "ctfp"
+type = "float"
+format = "%9.0g"
+label = "TFP level at current PPPs (USA=1)"
+
+[[datasets.variables]]
+name = "cwtfp"
+type = "float"
+format = "%9.0g"
+label = "Welfare-relevant TFP levels at current PPPs (USA=1)"
+
+[[datasets.variables]]
+name = "rgdpna"
+type = "float"
+format = "%14.3g"
+label = "Real GDP at constant 2011 national prices (in mil. 2011US$)"
+
+[[datasets.variables]]
+name = "rconna"
+type = "float"
+format = "%14.3g"
+label = "Real consumption at constant 2011 national prices (in mil. 2011US$)"
+
+[[datasets.variables]]
+name = "rdana"
+type = "float"
+format = "%14.3g"
+label = "Real domestic absorption at constant 2011 national prices (in mil. 2011US$)"
+
+[[datasets.variables]]
+name = "rkna"
+type = "float"
+format = "%14.3g"
+label = "Capital stock at constant 2011 national prices (in mil. 2011US$)"
+
+[[datasets.variables]]
+name = "rtfpna"
+type = "float"
+format = "%9.0g"
+label = "TFP at constant national prices (2011=1)"
+
+[[datasets.variables]]
+name = "rwtfpna"
+type = "float"
+format = "%9.0g"
+label = "Welfare-relevant TFP at constant national prices (2011=1)"
+
+[[datasets.variables]]
+name = "labsh"
+type = "float"
+format = "%9.0g"
+label = "Share of labour compensation in GDP at current national prices"
+
+[[datasets.variables]]
+name = "delta"
+type = "float"
+format = "%9.0g"
+label = "Average depreciation rate of the capital stock"
+
+[[datasets.variables]]
+name = "xr"
+type = "double"
+format = "%10.0g"
+label = "Exchange rate, national currency/USD (market+estimated)"
+
+[[datasets.variables]]
+name = "pl_con"
+type = "float"
+format = "%9.0g"
+label = "Price level of CCON (PPP/XR), price level of USA GDPo in 2011=1"
+
+[[datasets.variables]]
+name = "pl_da"
+type = "float"
+format = "%9.0g"
+label = "Price level of CDA (PPP/XR), price level of USA GDPo in 2011=1"
+
+[[datasets.variables]]
+name = "pl_gdpo"
+type = "float"
+format = "%9.0g"
+label = "Price level of CGDPo (PPP/XR),  price level of USA GDPo in 2011=1"
+
+[[datasets.variables]]
+name = "i_cig"
+type = "byte"
+format = "%12.0g"
+label = "0/1/2, see note i_cig"
+value_label = "i"
+
+[[datasets.variables]]
+name = "i_xm"
+type = "byte"
+format = "%12.0g"
+label = "0/1/2, see note i_xm"
+value_label = "i"
+
+[[datasets.variables]]
+name = "i_xr"
+type = "byte"
+format = "%9.0g"
+label = "0/1: the exchange rate is market-based (0) or estimated (1)"
+value_label = "x"
+
+[[datasets.variables]]
+name = "i_outlier"
+type = "byte"
+format = "%9.0g"
+label = "0/1, see note i_outlier"
+value_label = "y"
+
+[[datasets.variables]]
+name = "cor_exp"
+type = "double"
+format = "%10.0g"
+label = "Correlation between expenditure shares, see note cor_exp"
+
+[[datasets.variables]]
+name = "statcap"
+type = "double"
+format = "%10.0g"
+label = "Statistical capacity indicator (source: World Bank, developing countries only)"
+
+[[datasets.variables]]
+name = "csh_c"
+type = "float"
+format = "%9.0g"
+label = "Share of household consumption at current PPPs"
+
+[[datasets.variables]]
+name = "csh_i"
+type = "float"
+format = "%9.0g"
+label = "Share of gross capital formation at current PPPs"
+
+[[datasets.variables]]
+name = "csh_g"
+type = "float"
+format = "%9.0g"
+label = "Share of government consumption at current PPPs"
+
+[[datasets.variables]]
+name = "csh_x"
+type = "float"
+format = "%9.0g"
+label = "Share of merchandise exports at current PPPs"
+
+[[datasets.variables]]
+name = "csh_m"
+type = "float"
+format = "%9.0g"
+label = "Share of merchandise imports at current PPPs"
+
+[[datasets.variables]]
+name = "csh_r"
+type = "float"
+format = "%9.0g"
+label = "Share of residual trade and GDP statistical discrepancy at current PPPs"
+
+[[datasets.variables]]
+name = "pl_c"
+type = "double"
+format = "%10.0g"
+label = "Price level of household consumption,  price level of USA GDPo in 2011=1"
+
+[[datasets.variables]]
+name = "pl_i"
+type = "double"
+format = "%10.0g"
+label = "Price level of capital formation, price level of USA GDPo in 2011=1"
+
+[[datasets.variables]]
+name = "pl_g"
+type = "double"
+format = "%10.0g"
+label = "Price level of government consumption, price level of USA GDPo in 2011=1"
+
+[[datasets.variables]]
+name = "pl_x"
+type = "float"
+format = "%9.0g"
+label = "Price level of exports, price level of USA GDPo in 2011=1"
+
+[[datasets.variables]]
+name = "pl_m"
+type = "float"
+format = "%9.0g"
+label = "Price level of imports, price level of USA GDPo in 2011=1"
+
+[[datasets.variables]]
+name = "pl_k"
+type = "float"
+format = "%9.0g"
+label = "Price level of the capital stock, price level of USA 2011=1"
+
+[[datasets.variables]]
+name = "countryname"
+type = "str52"
+format = "%52s"
+label = "Country Name"
+
+[[datasets.variables]]
+name = "iso2code"
+type = "str2"
+format = "%9s"
+label = "Country Code (ISO 2 digits)"
+
+[[datasets.variables]]
+name = "region"
+type = "str46"
+format = "%46s"
+label = "Region"
+
+[[datasets.variables]]
+name = "regioncode"
+type = "str3"
+format = "%9s"
+label = "Region Code"
+
+[[datasets.variables]]
+name = "CO2"
+type = "float"
+format = "%8.0g"
+label = "CO2 emissions (kt)"
+
+[[datasets.variables]]
+name = "N0"
+type = "float"
+format = "%8.0g"
+label = "Nitrous oxide emissions (thousand metric tons of CO2 equivalent)"
+
+[[datasets.variables]]
+name = "indshare"
+type = "float"
+format = "%8.0g"
+label = "Industry, value added (% of GDP)"
+
+[[datasets.variables]]
+name = "argshare"
+type = "float"
+format = "%8.0g"
+label = "Agriculture, value added (% of GDP)"
+
+[[datasets.variables]]
+name = "gdpgrowth"
+type = "float"
+format = "%8.0g"
+label = "GDP per capita growth (annual %)"
+
+[[datasets.variables]]
+name = "urban"
+type = "float"
+format = "%8.0g"
+label = "Urban population (% of total)"
+
+[[datasets.variables]]
+name = "urbanpop"
+type = "double"
+format = "%8.0g"
+label = " Urban population"
+
+[[datasets.variables]]
+name = "trade"
+type = "float"
+format = "%8.0g"
+label = "Trade (% of GDP)"
+
+[[datasets.variables]]
+name = "Import"
+type = "float"
+format = "%8.0g"
+label = "Imports of goods and services (% of GDP)"
+
+[[datasets.variables]]
+name = "Export"
+type = "float"
+format = "%8.0g"
+label = "Exports of goods and services (% of GDP)"
+
+[[datasets.variables]]
+name = "desl_price"
+type = "float"
+format = "%8.0g"
+label = "Pump price for diesel fuel (US$ per liter)"
+
+[[datasets.variables]]
+name = "gas_price"
+type = "float"
+format = "%8.0g"
+label = "Pump price for gasoline (US$ per liter)"
+
+[[datasets.variables]]
+name = "fosil"
+type = "float"
+format = "%8.0g"
+label = "化石燃料能耗（占总量的百分比）"
+
+[[datasets.variables]]
+name = "renewable"
+type = "float"
+format = "%8.0g"
+label = "可替代能源和核能（占能源使用总量的百分比）"
+
+[[datasets.variables]]
+name = "economy"
+type = "str49"
+format = "%49s"
+
+[[datasets.variables]]
+name = "knowlegde"
+type = "double"
+format = "%10.0g"
+
+[[datasets.variables]]
+name = "patentcounts"
+type = "double"
+format = "%10.0g"
+
+[[scripts]]
+path = "replicate.do"
+kind = "script"
+sha256 = "8ca31f9647e244042a4b5e23b87d3d7c5e5068d74ff06f573472616fed484ca0"
+inputs = [
+    "data/rawdata1.dta",
+    "delimited",
+]
+outputs = [
+    "output/results.log",
+    "data/panel71.dta",
+    "Obs",
+]
+
+[[scripts]]
+path = "run3.do"
+kind = "script"
+sha256 = "f429f0e965bf587c6a42ae10c0fe9daf0fcf6e9aa69b9cda3cca400518b3ef75"
+outputs = ["output/table3_results.log"]
+script_refs = ["table3.do"]
+
+[[scripts]]
+path = "table3.do"
+kind = "script"
+sha256 = "e74770353da482f13001a8fe285619e061fc608a4c3d700187c3d6e51ab1e05c"
+inputs = ["data/panel71.dta"]

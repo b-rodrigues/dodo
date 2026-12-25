@@ -1,0 +1,244 @@
+[project]
+id = "msantos8-repeated-measures"
+source = "github"
+repository = "https://github.com/msantos8/RepeatedMeasures"
+commit = "b5b1418a6bae1aaadd35f0b0db9d6677eca1f9ee"
+license = "MIT"
+
+[summary]
+file_count = 4
+total_bytes = 49999
+do_files = 1
+dta_files = 1
+smcl_files = 0
+markup_do_files = 1
+executable_scripts = 0
+input_output_scripts = 0
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 283
+sha256 = "7614cf752351cf1eb84afbeb494ec6c8e115edf48895cb96f45445b5fc44b09c"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1065
+sha256 = "5951a1cb354bcbc9654bcc727f22715ec79b88a7d2fa05c19722a64f2726627e"
+kind = "file"
+
+[[files]]
+path = "Replication DoFile.do"
+size = 17378
+sha256 = "7d907cc2d80b9d8cd4d2ec5f37d681b45f35ae515a3e9e22f9224ceeec5ad2b7"
+kind = "smcl_template"
+
+[[files]]
+path = "Synthetic DataFile.dta"
+size = 31273
+sha256 = "791a2841c9bc536ff364526d8def452b9cee1eb46f1cf217e776687f789de6b0"
+kind = "dataset"
+
+[[datasets]]
+path = "Synthetic DataFile.dta"
+sha256 = "791a2841c9bc536ff364526d8def452b9cee1eb46f1cf217e776687f789de6b0"
+size = 31273
+release = "118"
+observations = 328
+dataset_label = "Synthetic data, simulated from aggregate statistics; no row is a real manager"
+
+[[datasets.variables]]
+name = "ID"
+type = "int"
+format = "%8.0g"
+label = "Manager (Identifier)"
+
+[[datasets.variables]]
+name = "Explanation1"
+type = "byte"
+format = "%8.0g"
+label = "Willingness to Call Back: Blank (0-100)"
+
+[[datasets.variables]]
+name = "Explanation2"
+type = "byte"
+format = "%8.0g"
+label = "Willingness to Call Back: Wrongly Convicted (0-100)"
+
+[[datasets.variables]]
+name = "Explanation3"
+type = "byte"
+format = "%8.0g"
+label = "Willingness to Call Back: Money (0-100)"
+
+[[datasets.variables]]
+name = "Explanation4"
+type = "byte"
+format = "%8.0g"
+label = "Willingness to Call Back: Drugs (0-100)"
+
+[[datasets.variables]]
+name = "Explanation5"
+type = "byte"
+format = "%8.0g"
+label = "Willingness to Call Back: Peers (0-100)"
+
+[[datasets.variables]]
+name = "Explanation6"
+type = "byte"
+format = "%8.0g"
+label = "Willingness to Call Back: Not Thinking (0-100)"
+
+[[datasets.variables]]
+name = "Explanation7"
+type = "byte"
+format = "%8.0g"
+label = "Willingness to Call Back: Young (0-100)"
+
+[[datasets.variables]]
+name = "Explanation8"
+type = "byte"
+format = "%8.0g"
+label = "Willingness to Call Back: Interview (0-100)"
+
+[[datasets.variables]]
+name = "DisplayOrder1"
+type = "byte"
+format = "%8.0g"
+label = "Display Order: Blank (1-8)"
+
+[[datasets.variables]]
+name = "DisplayOrder2"
+type = "byte"
+format = "%8.0g"
+label = "Display Order: Wrongly Convicted (1-8)"
+
+[[datasets.variables]]
+name = "DisplayOrder3"
+type = "byte"
+format = "%8.0g"
+label = "Display Order: Money (1-8)"
+
+[[datasets.variables]]
+name = "DisplayOrder4"
+type = "byte"
+format = "%8.0g"
+label = "Display Order: Drugs (1-8)"
+
+[[datasets.variables]]
+name = "DisplayOrder5"
+type = "byte"
+format = "%8.0g"
+label = "Display Order: Peers (1-8)"
+
+[[datasets.variables]]
+name = "DisplayOrder6"
+type = "byte"
+format = "%8.0g"
+label = "Display Order: Not Thinking (1-8)"
+
+[[datasets.variables]]
+name = "DisplayOrder7"
+type = "byte"
+format = "%8.0g"
+label = "Display Order: Young (1-8)"
+
+[[datasets.variables]]
+name = "DisplayOrder8"
+type = "byte"
+format = "%8.0g"
+label = "Display Order: Interview (1-8)"
+
+[[datasets.variables]]
+name = "Crime"
+type = "byte"
+format = "%15.0g"
+label = "Crime Type (Categorical)"
+value_label = "lab_Crime"
+
+[[datasets.variables]]
+name = "Years"
+type = "byte"
+format = "%8.0g"
+label = "Years Since Conviction (Years)"
+
+[[datasets.variables]]
+name = "Age"
+type = "byte"
+format = "%8.0g"
+label = "Age (Years)"
+
+[[datasets.variables]]
+name = "Male"
+type = "byte"
+format = "%8.0g"
+label = "Male (Indicator)"
+value_label = "lab_Male"
+
+[[datasets.variables]]
+name = "Education"
+type = "byte"
+format = "%20.0g"
+label = "Education (Categorical)"
+value_label = "lab_Education"
+
+[[datasets.variables]]
+name = "White"
+type = "byte"
+format = "%8.0g"
+label = "White (Indicator)"
+value_label = "lab_Yes"
+
+[[datasets.variables]]
+name = "Hispanic"
+type = "byte"
+format = "%8.0g"
+label = "Hispanic (Indicator)"
+value_label = "lab_Yes"
+
+[[datasets.variables]]
+name = "Black"
+type = "byte"
+format = "%8.0g"
+label = "Black (Indicator)"
+value_label = "lab_Yes"
+
+[[datasets.variables]]
+name = "Native"
+type = "byte"
+format = "%8.0g"
+label = "Native (Indicator)"
+value_label = "lab_Yes"
+
+[[datasets.variables]]
+name = "Asian"
+type = "byte"
+format = "%8.0g"
+label = "Asian (Indicator)"
+value_label = "lab_Yes"
+
+[[datasets.variables]]
+name = "Arrested"
+type = "byte"
+format = "%8.0g"
+label = "Arrested (Indicator)"
+value_label = "lab_Yes"
+
+[[datasets.variables]]
+name = "HiringDifficulty"
+type = "byte"
+format = "%8.0g"
+label = "Difficulty Hiring (Indicator)"
+value_label = "lab_Yes"
+
+[[datasets.variables]]
+name = "Industry"
+type = "byte"
+format = "%29.0g"
+label = "Industry (Categorical)"
+value_label = "lab_Industry"
+
+[[scripts]]
+path = "Replication DoFile.do"
+kind = "smcl_template"
+sha256 = "7d907cc2d80b9d8cd4d2ec5f37d681b45f35ae515a3e9e22f9224ceeec5ad2b7"

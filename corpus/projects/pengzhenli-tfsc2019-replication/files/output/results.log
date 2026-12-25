@@ -1,0 +1,1001 @@
+-------------------------------------------------------------------------------
+      name:  <unnamed>
+       log:  f:\Innovation\replication\results.log
+  log type:  text
+ opened on:  24 Aug 2026, 10:43:50
+
+. 
+. *---------- 1. Build the 71-economy, 1996-2012 balanced panel ----------
+. use "f:/Innovation/rawdata1.dta", clear
+
+. keep if inrange(year,1996,2012)
+(426 observations deleted)
+
+. keep countrycode country year rgdpe rgdpo pop CO2 patentcounts trade urban in
+> dshare renewable
+
+. 
+. * Ratio_ind: paper says "industrial sector share, from CSMAR", but its Table 
+> 1
+. * stats match WB NV.IND.MANF.ZS (manufacturing VA % GDP), WDI vintage 2017-12
+>  /
+. * 2018-04 (H group: 16.7/5.69/1.52/16.9/31.37 identical). Local indshare is
+. * NV.IND.TOTL.ZS (WDI 2015-12), total industry share -- NOT the paper's varia
+> ble.
+. * wb_manuf_share.csv = WDI-archive 2018-04, gaps filled from 2014-04 (BGR, CA
+> N,
+. * IDN, UZB). Remaining 20 cells (HKG 96-99, ISL 96, RUS 96-01, TKM 05-12, USA
+>  96)
+. * are interpolated/extrapolated below.
+. preserve
+
+.     import delimited wb_manuf_share.csv, clear varnames(1)
+(encoding automatically selected: ISO-8859-1)
+(4 vars, 1,187 obs)
+
+.     rename (cc v) (countrycode manuf)
+
+.     drop src
+
+.     tempfile m
+
+.     save `m'
+file C:\Users\lipen\AppData\Local\Temp\ST_aa6c_000002.tmp saved as .dta
+    format
+
+. restore
+
+. merge 1:1 countrycode year using `m', nogen keep(master match)
+
+    Result                      Number of obs
+    -----------------------------------------
+    Not matched                            20
+        from master                        20  
+        from using                          0  
+
+    Matched                             1,187  
+    -----------------------------------------
+
+. egen id = group(countrycode)
+
+. xtset id year
+
+Panel variable: id (strongly balanced)
+ Time variable: year, 1996 to 2012
+         Delta: 1 unit
+
+. * fill the few gaps in manuf by within-country linear interpolation/extrapola
+> tion
+. bysort id (year): ipolate manuf year, gen(manuf_i) epolate
+
+. replace manuf_i = 0 if manuf_i < 0
+(0 real changes made)
+
+. * ARM (1 obs) and BGR (0 obs) cannot be interpolated: impute from total
+. * industry share using the sample-wide median manuf/industry ratio
+. bysort id: egen nman = count(manuf)
+
+. gen ratio_mi = manuf/indshare
+(65 missing values generated)
+
+. egen medratio = median(ratio_mi)
+
+. replace manuf_i = indshare*medratio if nman < 2
+(0 real changes made)
+
+. drop nman ratio_mi medratio
+
+. 
+. * Variables as defined in the paper
+. gen Per_CO2  = CO2/pop/1000               // tons per person (CO2 in kt, pop 
+> in millions)
+
+. gen Per_GDP  = rgdpo/pop                  // 2011 US$ per person (PWT 9.0 rgd
+> po)
+
+. gen lnPerCO2 = ln(Per_CO2)
+
+. gen lnPatent = ln(1+patentcounts)         // footnote 1
+
+. gen lnPerGDP = ln(Per_GDP)
+
+. gen lnPerGDP2 = lnPerGDP^2
+
+. gen Ratio_trade = trade
+
+. gen Ratio_urban = urban
+
+. gen Ratio_ind   = manuf_i
+
+. gen Ratio_ind_alt = indshare              // alternative: total industry shar
+> e (local data)
+(53 missing values generated)
+
+. gen Ratio_renew = renewable
+
+. egen maxgdp = max(Per_GDP)
+
+. gen Ratio_gap = Per_GDP/maxgdp            // threshold variable
+
+. gen L_lnPatent = L.lnPatent
+(71 missing values generated)
+
+. 
+. * High-income dummy D (World Bank classification, Table A1)
+. gen D = inlist(countrycode,"AUS","AUT","BEL","CAN","CHE","CHL","CYP","CZE","D
+> EU") ///
+>       | inlist(countrycode,"DNK","ESP","EST","FIN","FRA","GBR","GRC","HKG","H
+> RV") ///
+>       | inlist(countrycode,"HUN","IRL","ISL","ISR","ITA","JPN","KOR","LTU","L
+> UX") ///
+>       | inlist(countrycode,"LVA","NLD","NOR","NZL","POL","PRT","SAU","SGP","S
+> VK") ///
+>       | inlist(countrycode,"SVN","SWE","USA")
+
+. gen lnPatent_D   = lnPatent*D
+
+. gen L_lnPatent_D = L_lnPatent*D
+(71 missing values generated)
+
+. label var D "High-income (World Bank)"
+
+. save panel71.dta, replace
+file panel71.dta saved
+
+. 
+. *---------- Table 1: summary statistics by group ----------
+. di _n "===== TABLE 1 ====="
+
+===== TABLE 1 =====
+
+. bysort D: tabstat patentcounts Per_CO2 Per_GDP Ratio_trade Ratio_urban Ratio_
+> ind Ratio_ind_alt Ratio_renew, ///
+>     stat(mean sd min p50 max) col(stat) format(%9.3f)
+
+-------------------------------------------------------------------------------
+-> D = 0
+
+    Variable |      Mean        SD       Min       p50       Max
+-------------+--------------------------------------------------
+patentcounts |   101.764   472.292     0.000     5.290  5581.920
+     Per_CO2 |     3.861     2.873     0.294     3.630    12.811
+     Per_GDP |  8154.931  4702.145  1427.320  7394.929 24065.332
+ Ratio_trade |    77.125    39.660     0.027    68.025   220.407
+ Ratio_urban |    57.115    18.854    18.297    56.778    91.295
+   Ratio_ind |    18.498     7.329     0.652    17.818    46.577
+Ratio_ind_~t |    33.702     9.505    14.938    32.086    70.222
+ Ratio_renew |     9.975    13.316     0.000     4.424    64.817
+----------------------------------------------------------------
+
+-------------------------------------------------------------------------------
+-> D = 1
+
+    Variable |      Mean        SD       Min       p50       Max
+-------------+--------------------------------------------------
+patentcounts |   626.070  1692.144     0.000    60.870 11292.070
+     Per_CO2 |     9.227     4.120     2.678     8.508    25.221
+     Per_GDP | 31078.911 12271.296  8617.783 31299.773 84270.289
+ Ratio_trade |   103.255    76.912    18.756    80.845   449.993
+ Ratio_urban |    76.582    12.303    49.856    77.889   100.000
+   Ratio_ind |    16.777     5.683     1.520    16.903    31.367
+Ratio_ind_~t |    28.987     7.816     6.967    28.619    66.757
+ Ratio_renew |    14.974    16.933     0.000    10.478    89.725
+----------------------------------------------------------------
+
+. 
+. *---------- Table 2: FE with exogenous group dummy ----------
+. di _n "===== TABLE 2 ====="
+
+===== TABLE 2 =====
+
+. local X lnPerGDP lnPerGDP2 Ratio_trade Ratio_urban Ratio_ind Ratio_renew
+
+. eststo clear
+
+. * Model I
+. xtreg lnPerCO2 lnPatent `X', fe
+
+Fixed-effects (within) regression               Number of obs     =      1,207
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3219                                         min =         17
+     Between = 0.5406                                         avg =       17.0
+     Overall = 0.5353                                         max =         17
+
+                                                F(7, 1129)        =      76.56
+corr(u_i, Xb) = 0.1719                          Prob > F          =     0.0000
+
+------------------------------------------------------------------------------
+    lnPerCO2 | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+    lnPatent |    -.00898   .0072408    -1.24   0.215     -.023187     .005227
+    lnPerGDP |   1.629537   .1710242     9.53   0.000     1.293976    1.965098
+   lnPerGDP2 |  -.0812113   .0095009    -8.55   0.000    -.0998528   -.0625698
+ Ratio_trade |  -.0005667   .0002044    -2.77   0.006    -.0009677   -.0001656
+ Ratio_urban |   .0250186   .0020863    11.99   0.000     .0209251     .029112
+   Ratio_ind |   .0089157   .0013895     6.42   0.000     .0061893     .011642
+ Ratio_renew |  -.0113548   .0013067    -8.69   0.000    -.0139187    -.008791
+       _cons |  -8.095891   .7851729   -10.31   0.000    -9.636454   -6.555329
+-------------+----------------------------------------------------------------
+     sigma_u |  .60050229
+     sigma_e |  .11372263
+         rho |  .96537725   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+F test that all u_i=0: F(70, 1129) = 280.63                  Prob > F = 0.0000
+
+. estimates store fe1
+
+. xtreg lnPerCO2 lnPatent `X', re
+
+Random-effects GLS regression                   Number of obs     =      1,207
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3211                                         min =         17
+     Between = 0.5544                                         avg =       17.0
+     Overall = 0.5487                                         max =         17
+
+                                                Wald chi2(7)      =     645.92
+corr(u_i, X) = 0 (assumed)                      Prob > chi2       =     0.0000
+
+------------------------------------------------------------------------------
+    lnPerCO2 | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+    lnPatent |  -.0079896   .0070394    -1.13   0.256    -.0217866    .0058074
+    lnPerGDP |   1.563338   .1729742     9.04   0.000     1.224315    1.902361
+   lnPerGDP2 |  -.0767377   .0096009    -7.99   0.000    -.0955551   -.0579204
+ Ratio_trade |   -.000609   .0002031    -3.00   0.003    -.0010071   -.0002109
+ Ratio_urban |   .0253111   .0018042    14.03   0.000     .0217749    .0288473
+   Ratio_ind |   .0096521   .0013943     6.92   0.000     .0069194    .0123848
+ Ratio_renew |  -.0112875   .0012502    -9.03   0.000    -.0137378   -.0088373
+       _cons |  -7.909487   .7949688    -9.95   0.000    -9.467597   -6.351377
+-------------+----------------------------------------------------------------
+     sigma_u |  .45645129
+     sigma_e |  .11372263
+         rho |  .94155459   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+
+. hausman fe1 ., sigmamore
+
+                 ---- Coefficients ----
+             |      (b)          (B)            (b-B)     sqrt(diag(V_b-V_B))
+             |      fe1           .          Difference       Std. err.
+-------------+----------------------------------------------------------------
+    lnPatent |     -.00898    -.0079896       -.0009904         .002237
+    lnPerGDP |    1.629537     1.563338        .0661986        .0227244
+   lnPerGDP2 |   -.0812113    -.0767377       -.0044736        .0013247
+ Ratio_trade |   -.0005667     -.000609        .0000423        .0000472
+ Ratio_urban |    .0250186     .0253111       -.0002926        .0011287
+   Ratio_ind |    .0089157     .0096521       -.0007364        .0002552
+ Ratio_renew |   -.0113548    -.0112875       -.0000673        .0004625
+------------------------------------------------------------------------------
+                          b = Consistent under H0 and Ha; obtained from xtreg.
+           B = Inconsistent under Ha, efficient under H0; obtained from xtreg.
+
+Test of H0: Difference in coefficients not systematic
+
+    chi2(7) = (b-B)'[(V_b-V_B)^(-1)](b-B)
+            =  53.49
+Prob > chi2 = 0.0000
+
+. xtreg lnPerCO2 lnPatent `X', fe vce(robust)
+
+Fixed-effects (within) regression               Number of obs     =      1,207
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3219                                         min =         17
+     Between = 0.5406                                         avg =       17.0
+     Overall = 0.5353                                         max =         17
+
+                                                F(7, 70)          =       7.27
+corr(u_i, Xb) = 0.1719                          Prob > F          =     0.0000
+
+                                    (Std. err. adjusted for 71 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+    lnPerCO2 | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+    lnPatent |    -.00898   .0137235    -0.65   0.515    -.0363507    .0183906
+    lnPerGDP |   1.629537   .5723128     2.85   0.006     .4880947    2.770979
+   lnPerGDP2 |  -.0812113   .0306962    -2.65   0.010     -.142433   -.0199896
+ Ratio_trade |  -.0005667      .0006    -0.94   0.348    -.0017633    .0006299
+ Ratio_urban |   .0250186   .0075882     3.30   0.002     .0098843    .0401528
+   Ratio_ind |   .0089157   .0033178     2.69   0.009     .0022986    .0155328
+ Ratio_renew |  -.0113548   .0042731    -2.66   0.010    -.0198773   -.0028323
+       _cons |  -8.095891    2.71556    -2.98   0.004    -13.51191   -2.679877
+-------------+----------------------------------------------------------------
+     sigma_u |  .60050229
+     sigma_e |  .11372263
+         rho |  .96537725   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+
+. eststo m1
+
+. * Model II
+. xtreg lnPerCO2 lnPatent lnPatent_D `X', fe
+
+Fixed-effects (within) regression               Number of obs     =      1,207
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3396                                         min =         17
+     Between = 0.4400                                         avg =       17.0
+     Overall = 0.4373                                         max =         17
+
+                                                F(8, 1128)        =      72.51
+corr(u_i, Xb) = 0.1563                          Prob > F          =     0.0000
+
+------------------------------------------------------------------------------
+    lnPerCO2 | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+    lnPatent |   .0172362   .0085916     2.01   0.045     .0003789    .0340935
+  lnPatent_D |  -.0659314   .0119849    -5.50   0.000    -.0894465   -.0424163
+    lnPerGDP |   1.153926   .1896967     6.08   0.000     .7817275    1.526124
+   lnPerGDP2 |  -.0550031   .0105206    -5.23   0.000    -.0756453    -.034361
+ Ratio_trade |  -.0004565   .0002028    -2.25   0.025    -.0008544   -.0000586
+ Ratio_urban |   .0234585   .0020792    11.28   0.000     .0193789     .027538
+   Ratio_ind |   .0080825   .0013802     5.86   0.000     .0053745    .0107905
+ Ratio_renew |  -.0111118   .0012909    -8.61   0.000    -.0136446   -.0085791
+       _cons |   -5.79161   .8811187    -6.57   0.000    -7.520426   -4.062794
+-------------+----------------------------------------------------------------
+     sigma_u |  .66130414
+     sigma_e |  .11227684
+         rho |  .97198207   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+F test that all u_i=0: F(70, 1128) = 288.23                  Prob > F = 0.0000
+
+. estimates store fe2
+
+. xtreg lnPerCO2 lnPatent lnPatent_D `X', re
+
+Random-effects GLS regression                   Number of obs     =      1,207
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3354                                         min =         17
+     Between = 0.5084                                         avg =       17.0
+     Overall = 0.5040                                         max =         17
+
+                                                Wald chi2(8)      =     661.74
+corr(u_i, X) = 0 (assumed)                      Prob > chi2       =     0.0000
+
+------------------------------------------------------------------------------
+    lnPerCO2 | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+    lnPatent |   .0072394    .008294     0.87   0.383    -.0090165    .0234953
+  lnPatent_D |   -.039139   .0113843    -3.44   0.001    -.0614517   -.0168263
+    lnPerGDP |   1.270617   .1921523     6.61   0.000     .8940052    1.647228
+   lnPerGDP2 |  -.0605583   .0106593    -5.68   0.000    -.0814501   -.0396665
+ Ratio_trade |  -.0005619   .0002025    -2.77   0.006    -.0009589    -.000165
+ Ratio_urban |   .0250341   .0018021    13.89   0.000     .0215022    .0285661
+   Ratio_ind |   .0092599   .0013912     6.66   0.000     .0065331    .0119866
+ Ratio_renew |  -.0110959   .0012462    -8.90   0.000    -.0135384   -.0086533
+       _cons |  -6.543324   .8855561    -7.39   0.000    -8.278982   -4.807666
+-------------+----------------------------------------------------------------
+     sigma_u |  .45643487
+     sigma_e |  .11227684
+         rho |   .9429431   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+
+. hausman fe2 ., sigmamore
+
+                 ---- Coefficients ----
+             |      (b)          (B)            (b-B)     sqrt(diag(V_b-V_B))
+             |      fe2           .          Difference       Std. err.
+-------------+----------------------------------------------------------------
+    lnPatent |    .0172362     .0072394        .0099968        .0030206
+  lnPatent_D |   -.0659314     -.039139       -.0267924        .0046916
+    lnPerGDP |    1.153926     1.270617       -.1166912        .0325645
+   lnPerGDP2 |   -.0550031    -.0605583        .0055552        .0017915
+ Ratio_trade |   -.0004565    -.0005619        .0001055        .0000489
+ Ratio_urban |    .0234585     .0250341       -.0015757         .001147
+   Ratio_ind |    .0080825     .0092599       -.0011774        .0002742
+ Ratio_renew |   -.0111118    -.0110959        -.000016        .0004536
+------------------------------------------------------------------------------
+                          b = Consistent under H0 and Ha; obtained from xtreg.
+           B = Inconsistent under Ha, efficient under H0; obtained from xtreg.
+
+Test of H0: Difference in coefficients not systematic
+
+    chi2(8) = (b-B)'[(V_b-V_B)^(-1)](b-B)
+            =  70.60
+Prob > chi2 = 0.0000
+
+. xtreg lnPerCO2 lnPatent lnPatent_D `X', fe vce(robust)
+
+Fixed-effects (within) regression               Number of obs     =      1,207
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3396                                         min =         17
+     Between = 0.4400                                         avg =       17.0
+     Overall = 0.4373                                         max =         17
+
+                                                F(8, 70)          =      11.87
+corr(u_i, Xb) = 0.1563                          Prob > F          =     0.0000
+
+                                    (Std. err. adjusted for 71 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+    lnPerCO2 | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+    lnPatent |   .0172362   .0138501     1.24   0.217     -.010387    .0448593
+  lnPatent_D |  -.0659314   .0255494    -2.58   0.012     -.116888   -.0149748
+    lnPerGDP |   1.153926   .5430313     2.12   0.037     .0708837    2.236967
+   lnPerGDP2 |  -.0550031   .0288563    -1.91   0.061    -.1125553     .002549
+ Ratio_trade |  -.0004565   .0005722    -0.80   0.428    -.0015977    .0006848
+ Ratio_urban |   .0234585   .0072378     3.24   0.002     .0090232    .0378937
+   Ratio_ind |   .0080825   .0035107     2.30   0.024     .0010806    .0150844
+ Ratio_renew |  -.0111118   .0041578    -2.67   0.009    -.0194044   -.0028193
+       _cons |   -5.79161   2.624724    -2.21   0.031    -11.02646   -.5567623
+-------------+----------------------------------------------------------------
+     sigma_u |  .66130414
+     sigma_e |  .11227684
+         rho |  .97198207   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+
+. eststo m2
+
+. * Model III
+. xtreg lnPerCO2 L_lnPatent `X', fe
+
+Fixed-effects (within) regression               Number of obs     =      1,136
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3326                                         min =         16
+     Between = 0.5397                                         avg =       16.0
+     Overall = 0.5350                                         max =         16
+
+                                                F(7, 1058)        =      75.31
+corr(u_i, Xb) = 0.1696                          Prob > F          =     0.0000
+
+------------------------------------------------------------------------------
+    lnPerCO2 | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+  L_lnPatent |  -.0110368   .0072327    -1.53   0.127     -.025229    .0031553
+    lnPerGDP |   1.602101   .1739013     9.21   0.000      1.26087    1.943332
+   lnPerGDP2 |  -.0794704   .0096718    -8.22   0.000    -.0984485   -.0604923
+ Ratio_trade |   -.000595   .0002069    -2.88   0.004     -.001001    -.000189
+ Ratio_urban |   .0250236   .0021659    11.55   0.000     .0207738    .0292735
+   Ratio_ind |   .0080684   .0013827     5.84   0.000     .0053552    .0107817
+ Ratio_renew |  -.0112074   .0013016    -8.61   0.000    -.0137614   -.0086534
+       _cons |  -7.973928   .7966012   -10.01   0.000    -9.537026   -6.410831
+-------------+----------------------------------------------------------------
+     sigma_u |  .59986301
+     sigma_e |  .10865413
+         rho |  .96823357   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+F test that all u_i=0: F(70, 1058) = 284.72                  Prob > F = 0.0000
+
+. estimates store fe3
+
+. xtreg lnPerCO2 L_lnPatent `X', re
+
+Random-effects GLS regression                   Number of obs     =      1,136
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3317                                         min =         16
+     Between = 0.5541                                         avg =       16.0
+     Overall = 0.5490                                         max =         16
+
+                                                Wald chi2(7)      =     636.87
+corr(u_i, X) = 0 (assumed)                      Prob > chi2       =     0.0000
+
+------------------------------------------------------------------------------
+    lnPerCO2 | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+  L_lnPatent |   -.010058   .0070366    -1.43   0.153    -.0238495    .0037334
+    lnPerGDP |   1.526549   .1760486     8.67   0.000       1.1815    1.871598
+   lnPerGDP2 |  -.0744679   .0097818    -7.61   0.000      -.09364   -.0552958
+ Ratio_trade |  -.0006334   .0002058    -3.08   0.002    -.0010368     -.00023
+ Ratio_urban |   .0252984   .0018512    13.67   0.000     .0216701    .0289268
+   Ratio_ind |   .0087919   .0013906     6.32   0.000     .0060664    .0115174
+ Ratio_renew |  -.0111491   .0012465    -8.94   0.000    -.0135923    -.008706
+       _cons |  -7.745884   .8075482    -9.59   0.000    -9.328649   -6.163119
+-------------+----------------------------------------------------------------
+     sigma_u |  .45215038
+     sigma_e |  .10865413
+         rho |  .94540598   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+
+. hausman fe3 ., sigmamore
+
+                 ---- Coefficients ----
+             |      (b)          (B)            (b-B)     sqrt(diag(V_b-V_B))
+             |      fe3           .          Difference       Std. err.
+-------------+----------------------------------------------------------------
+  L_lnPatent |   -.0110368     -.010058       -.0009788        .0022685
+    lnPerGDP |    1.602101     1.526549        .0755523        .0246078
+   lnPerGDP2 |   -.0794704    -.0744679       -.0050025        .0014341
+ Ratio_trade |    -.000595    -.0006334        .0000384        .0000487
+ Ratio_urban |    .0250236     .0252984       -.0002748        .0012143
+   Ratio_ind |    .0080684     .0087919       -.0007234        .0002531
+ Ratio_renew |   -.0112074    -.0111491       -.0000583        .0004651
+------------------------------------------------------------------------------
+                          b = Consistent under H0 and Ha; obtained from xtreg.
+           B = Inconsistent under Ha, efficient under H0; obtained from xtreg.
+
+Test of H0: Difference in coefficients not systematic
+
+    chi2(7) = (b-B)'[(V_b-V_B)^(-1)](b-B)
+            =  55.14
+Prob > chi2 = 0.0000
+
+. xtreg lnPerCO2 L_lnPatent `X', fe vce(robust)
+
+Fixed-effects (within) regression               Number of obs     =      1,136
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3326                                         min =         16
+     Between = 0.5397                                         avg =       16.0
+     Overall = 0.5350                                         max =         16
+
+                                                F(7, 70)          =       6.63
+corr(u_i, Xb) = 0.1696                          Prob > F          =     0.0000
+
+                                    (Std. err. adjusted for 71 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+    lnPerCO2 | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+  L_lnPatent |  -.0110368   .0124124    -0.89   0.377    -.0357926    .0137189
+    lnPerGDP |   1.602101   .5573427     2.87   0.005     .4905162    2.713686
+   lnPerGDP2 |  -.0794704   .0299459    -2.65   0.010    -.1391956   -.0197452
+ Ratio_trade |   -.000595   .0006038    -0.99   0.328    -.0017992    .0006092
+ Ratio_urban |   .0250236   .0078871     3.17   0.002     .0092932    .0407541
+   Ratio_ind |   .0080684    .002816     2.87   0.005     .0024521    .0136848
+ Ratio_renew |  -.0112074   .0041317    -2.71   0.008    -.0194479   -.0029669
+       _cons |  -7.973928   2.674545    -2.98   0.004    -13.30814   -2.639717
+-------------+----------------------------------------------------------------
+     sigma_u |  .59986301
+     sigma_e |  .10865413
+         rho |  .96823357   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+
+. eststo m3
+
+. * Model IV
+. xtreg lnPerCO2 L_lnPatent L_lnPatent_D `X', fe
+
+Fixed-effects (within) regression               Number of obs     =      1,136
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3535                                         min =         16
+     Between = 0.4303                                         avg =       16.0
+     Overall = 0.4283                                         max =         16
+
+                                                F(8, 1057)        =      72.25
+corr(u_i, Xb) = 0.1477                          Prob > F          =     0.0000
+
+------------------------------------------------------------------------------
+    lnPerCO2 | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+  L_lnPatent |    .017356    .008618     2.01   0.044     .0004457    .0342663
+L_lnPatent_D |  -.0696588    .011906    -5.85   0.000    -.0930209   -.0462967
+    lnPerGDP |    1.13725   .1887679     6.02   0.000     .7668478    1.507653
+   lnPerGDP2 |  -.0541066   .0104637    -5.17   0.000    -.0746386   -.0335747
+ Ratio_trade |  -.0004181    .000206    -2.03   0.043    -.0008223    -.000014
+ Ratio_urban |   .0234893   .0021487    10.93   0.000     .0192731    .0277055
+   Ratio_ind |   .0070146   .0013734     5.11   0.000     .0043197    .0097095
+ Ratio_renew |  -.0108045   .0012835    -8.42   0.000    -.0133229   -.0082861
+       _cons |  -5.699676   .8754121    -6.51   0.000     -7.41742   -3.981933
+-------------+----------------------------------------------------------------
+     sigma_u |  .66494578
+     sigma_e |  .10698693
+         rho |  .97476582   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+F test that all u_i=0: F(70, 1057) = 293.89                  Prob > F = 0.0000
+
+. estimates store fe4
+
+. xtreg lnPerCO2 L_lnPatent L_lnPatent_D `X', re
+
+Random-effects GLS regression                   Number of obs     =      1,136
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3487                                         min =         16
+     Between = 0.5032                                         avg =       16.0
+     Overall = 0.4995                                         max =         16
+
+                                                Wald chi2(8)      =     655.91
+corr(u_i, X) = 0 (assumed)                      Prob > chi2       =     0.0000
+
+------------------------------------------------------------------------------
+    lnPerCO2 | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+  L_lnPatent |   .0067258   .0083349     0.81   0.420    -.0096102    .0230618
+L_lnPatent_D |  -.0420884   .0113425    -3.71   0.000    -.0643193   -.0198575
+    lnPerGDP |   1.232264   .1922246     6.41   0.000      .855511    1.609018
+   lnPerGDP2 |  -.0583537   .0106568    -5.48   0.000    -.0792407   -.0374667
+ Ratio_trade |  -.0005471   .0002058    -2.66   0.008    -.0009505   -.0001437
+ Ratio_urban |   .0251032   .0018465    13.60   0.000     .0214842    .0287223
+   Ratio_ind |   .0082669   .0013882     5.96   0.000      .005546    .0109877
+ Ratio_renew |  -.0108607   .0012423    -8.74   0.000    -.0132956   -.0084258
+       _cons |  -6.365462   .8849418    -7.19   0.000    -8.099916   -4.631008
+-------------+----------------------------------------------------------------
+     sigma_u |  .45144309
+     sigma_e |  .10698693
+         rho |  .94682295   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+
+. hausman fe4 ., sigmamore
+
+                 ---- Coefficients ----
+             |      (b)          (B)            (b-B)     sqrt(diag(V_b-V_B))
+             |      fe4           .          Difference       Std. err.
+-------------+----------------------------------------------------------------
+  L_lnPatent |     .017356     .0067258        .0106302        .0030751
+L_lnPatent_D |   -.0696588    -.0420884       -.0275704        .0046891
+    lnPerGDP |     1.13725     1.232264       -.0950142        .0302833
+   lnPerGDP2 |   -.0541066    -.0583537        .0042471        .0016687
+ Ratio_trade |   -.0004181    -.0005471         .000129        .0000521
+ Ratio_urban |    .0234893     .0251032       -.0016139        .0012235
+   Ratio_ind |    .0070146     .0082669       -.0012522        .0002781
+ Ratio_renew |   -.0108045    -.0108607        .0000562        .0004552
+------------------------------------------------------------------------------
+                          b = Consistent under H0 and Ha; obtained from xtreg.
+           B = Inconsistent under Ha, efficient under H0; obtained from xtreg.
+
+Test of H0: Difference in coefficients not systematic
+
+    chi2(8) = (b-B)'[(V_b-V_B)^(-1)](b-B)
+            =  74.02
+Prob > chi2 = 0.0000
+
+. xtreg lnPerCO2 L_lnPatent L_lnPatent_D `X', fe vce(robust)
+
+Fixed-effects (within) regression               Number of obs     =      1,136
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3535                                         min =         16
+     Between = 0.4303                                         avg =       16.0
+     Overall = 0.4283                                         max =         16
+
+                                                F(8, 70)          =      11.59
+corr(u_i, Xb) = 0.1477                          Prob > F          =     0.0000
+
+                                    (Std. err. adjusted for 71 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+    lnPerCO2 | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+  L_lnPatent |    .017356   .0126178     1.38   0.173    -.0078093    .0425214
+L_lnPatent_D |  -.0696588    .024688    -2.82   0.006    -.1188974   -.0204202
+    lnPerGDP |    1.13725    .528342     2.15   0.035     .0835053    2.190995
+   lnPerGDP2 |  -.0541066   .0281438    -1.92   0.059    -.1102378    .0020245
+ Ratio_trade |  -.0004181   .0005761    -0.73   0.470    -.0015672    .0007309
+ Ratio_urban |   .0234893   .0074537     3.15   0.002     .0086233    .0383553
+   Ratio_ind |   .0070146   .0029636     2.37   0.021     .0011039    .0129254
+ Ratio_renew |  -.0108045   .0039622    -2.73   0.008    -.0187068   -.0029022
+       _cons |  -5.699676   2.572461    -2.22   0.030    -10.83029   -.5690652
+-------------+----------------------------------------------------------------
+     sigma_u |  .66494578
+     sigma_e |  .10698693
+         rho |  .97476582   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+
+. eststo m4
+
+. capture esttab m1 m2 m3 m4 using table2.txt, replace se star(* 0.10 ** 0.05 *
+> ** 0.01) ///
+>     b(%9.4f) se(%9.4f) stats(N N_g, labels("Obs" "Groups")) title("Table 2 re
+> plication")
+
+. capture esttab m1 m2 m3 m4, se star(* 0.10 ** 0.05 *** 0.01) b(%9.4f) se(%9.4
+> f)
+
+. 
+. * Table 2 with alternative Ratio_ind (total industry share)
+. di _n "===== TABLE 2 (alt Ratio_ind = indshare) ====="
+
+===== TABLE 2 (alt Ratio_ind = indshare) =====
+
+. local Xa lnPerGDP lnPerGDP2 Ratio_trade Ratio_urban Ratio_ind_alt Ratio_renew
+
+. xtreg lnPerCO2 lnPatent `Xa', fe vce(robust)
+
+Fixed-effects (within) regression               Number of obs     =      1,154
+Group variable: id                              Number of groups  =         69
+
+R-squared:                                      Obs per group:
+     Within  = 0.3362                                         min =          6
+     Between = 0.5103                                         avg =       16.7
+     Overall = 0.5099                                         max =         17
+
+                                                F(7, 68)          =       5.45
+corr(u_i, Xb) = 0.1454                          Prob > F          =     0.0001
+
+                                    (Std. err. adjusted for 69 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+    lnPerCO2 | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+    lnPatent |  -.0109281    .013959    -0.78   0.436    -.0387829    .0169266
+    lnPerGDP |   1.598009   .6033106     2.65   0.010     .3941219    2.801897
+   lnPerGDP2 |  -.0811907   .0312797    -2.60   0.012    -.1436082   -.0187731
+ Ratio_trade |  -.0008948   .0006204    -1.44   0.154    -.0021328    .0003433
+ Ratio_urban |   .0258286    .007566     3.41   0.001     .0107309    .0409263
+Ratio_ind_~t |   .0071155   .0045233     1.57   0.120    -.0019106    .0161417
+ Ratio_renew |  -.0115748   .0039244    -2.95   0.004    -.0194059   -.0037437
+       _cons |  -7.875956   2.981499    -2.64   0.010    -13.82544   -1.926468
+-------------+----------------------------------------------------------------
+     sigma_u |  .62186188
+     sigma_e |  .11280982
+         rho |  .96814012   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+
+. xtreg lnPerCO2 lnPatent lnPatent_D `Xa', fe vce(robust)
+
+Fixed-effects (within) regression               Number of obs     =      1,154
+Group variable: id                              Number of groups  =         69
+
+R-squared:                                      Obs per group:
+     Within  = 0.3507                                         min =          6
+     Between = 0.4123                                         avg =       16.7
+     Overall = 0.4173                                         max =         17
+
+                                                F(8, 68)          =       9.01
+corr(u_i, Xb) = 0.1195                          Prob > F          =     0.0000
+
+                                    (Std. err. adjusted for 69 clusters in id)
+------------------------------------------------------------------------------
+             |               Robust
+    lnPerCO2 | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+    lnPatent |   .0122742   .0161333     0.76   0.449    -.0199193    .0444676
+  lnPatent_D |  -.0600624   .0292037    -2.06   0.044    -.1183376   -.0017872
+    lnPerGDP |   1.165234   .6186292     1.88   0.064    -.0692214    2.399689
+   lnPerGDP2 |  -.0571896   .0319332    -1.79   0.078    -.1209114    .0065322
+ Ratio_trade |  -.0007741   .0006018    -1.29   0.203    -.0019749    .0004268
+ Ratio_urban |   .0244049   .0072701     3.36   0.001     .0098976    .0389122
+Ratio_ind_~t |   .0063342   .0045291     1.40   0.166    -.0027034    .0153718
+ Ratio_renew |  -.0113829   .0038581    -2.95   0.004    -.0190816   -.0036842
+       _cons |  -5.784324   3.096982    -1.87   0.066    -11.96426    .3956077
+-------------+----------------------------------------------------------------
+     sigma_u |  .67859645
+     sigma_e |  .11161954
+         rho |  .97365712   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+
+. 
+. *---------- Table 3: see table3.do (run separately) ----------
+. 
+. *---------- Table 4 / Figs 1-3: regime classification at c = 0.4117 ---------
+> -
+. di _n "===== TABLE 4 ====="
+
+===== TABLE 4 =====
+
+. gen upper = Ratio_gap > 0.4117
+
+. bysort countrycode: egen nup = total(upper)
+
+. gen regime = cond(nup==17,"Upper",cond(nup==0,"Lower","Transition"))
+
+. preserve
+
+.     collapse (first) regime, by(country)
+
+.     sort regime country
+
+.     list, sepby(regime) noobs
+
+  +-------------------------------------------------+
+  |                            country       regime |
+  |-------------------------------------------------|
+  |                          Argentina        Lower |
+  |                            Armenia        Lower |
+  |                         Azerbaijan        Lower |
+  |                            Belarus        Lower |
+  |                             Brazil        Lower |
+  |                           Bulgaria        Lower |
+  |                              Chile        Lower |
+  |                              China        Lower |
+  |                           Colombia        Lower |
+  |                            Croatia        Lower |
+  |                             Cyprus        Lower |
+  |                     Czech Republic        Lower |
+  |                            Estonia        Lower |
+  |                            Georgia        Lower |
+  |                             Greece        Lower |
+  |                            Hungary        Lower |
+  |                              India        Lower |
+  |                          Indonesia        Lower |
+  |         Iran (Islamic Republic of)        Lower |
+  |                               Iraq        Lower |
+  |                             Israel        Lower |
+  |                         Kyrgyzstan        Lower |
+  |                             Latvia        Lower |
+  |                            Lebanon        Lower |
+  |                          Lithuania        Lower |
+  |                           Malaysia        Lower |
+  |                             Mexico        Lower |
+  |                            Morocco        Lower |
+  |                        New Zealand        Lower |
+  |                           Pakistan        Lower |
+  |                        Philippines        Lower |
+  |                             Poland        Lower |
+  |                           Portugal        Lower |
+  |                  Republic of Korea        Lower |
+  |                Republic of Moldova        Lower |
+  |                            Romania        Lower |
+  |                 Russian Federation        Lower |
+  |                           Slovakia        Lower |
+  |                           Slovenia        Lower |
+  |                       South Africa        Lower |
+  |                              Spain        Lower |
+  |                          Sri Lanka        Lower |
+  |                         Tajikistan        Lower |
+  |                           Thailand        Lower |
+  |                             Turkey        Lower |
+  |                       Turkmenistan        Lower |
+  |                            Ukraine        Lower |
+  |                         Uzbekistan        Lower |
+  | Venezuela (Bolivarian Republic of)        Lower |
+  |-------------------------------------------------|
+  |                          Australia   Transition |
+  |                            Austria   Transition |
+  |                            Belgium   Transition |
+  |                             Canada   Transition |
+  |               China, Hong Kong SAR   Transition |
+  |                            Denmark   Transition |
+  |                            Finland   Transition |
+  |                             France   Transition |
+  |                            Germany   Transition |
+  |                            Iceland   Transition |
+  |                            Ireland   Transition |
+  |                              Italy   Transition |
+  |                              Japan   Transition |
+  |                        Netherlands   Transition |
+  |                       Saudi Arabia   Transition |
+  |                          Singapore   Transition |
+  |                             Sweden   Transition |
+  |                     United Kingdom   Transition |
+  |-------------------------------------------------|
+  |                         Luxembourg        Upper |
+  |                             Norway        Upper |
+  |                        Switzerland        Upper |
+  |                      United States        Upper |
+  +-------------------------------------------------+
+
+. restore
+
+. di _n "===== Fig 1-3 data: by year and regime ====="
+
+===== Fig 1-3 data: by year and regime =====
+
+. table year upper, stat(count Per_CO2) stat(mean Per_CO2) stat(mean patentcoun
+> ts) nformat(%9.2f)
+
+-------------------------------------------------------------
+                                |             upper          
+                                |       0         1     Total
+--------------------------------+----------------------------
+Year                            |                            
+  1996                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   67.00      4.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    6.43     13.29      6.82
+      patentcounts              |  113.92    862.27    156.08
+  1997                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   67.00      4.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    6.38     13.16      6.76
+      patentcounts              |  119.93    943.45    166.32
+  1998                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   67.00      4.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    6.31     12.81      6.68
+      patentcounts              |  134.31    995.62    182.84
+  1999                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   65.00      6.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    6.05     12.78      6.62
+      patentcounts              |  161.83    752.22    211.72
+  2000                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   59.00     12.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    5.56     12.04      6.66
+      patentcounts              |  192.93    499.93    244.81
+  2001                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   58.00     13.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    5.71     11.41      6.75
+      patentcounts              |  204.99    562.41    270.43
+  2002                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   57.00     14.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    5.60     11.45      6.75
+      patentcounts              |  213.94    567.11    283.58
+  2003                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   58.00     13.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    5.85     11.72      6.93
+      patentcounts              |  236.99    605.82    304.53
+  2004                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   54.00     17.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    5.69     11.11      6.98
+      patentcounts              |  139.11    968.93    337.80
+  2005                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   53.00     18.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    5.57     10.99      6.94
+      patentcounts              |  178.00    981.88    381.80
+  2006                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   54.00     17.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    5.68     11.26      7.01
+      patentcounts              |  228.04   1142.90    447.09
+  2007                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   51.00     20.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    5.62     10.33      6.95
+      patentcounts              |  251.58   1185.11    514.54
+  2008                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   49.00     22.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    5.43     10.56      7.02
+      patentcounts              |  263.71   1189.24    550.49
+  2009                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   52.00     19.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    5.41      9.92      6.62
+      patentcounts              |  385.39   1114.09    580.40
+  2010                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   50.00     21.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    5.28     10.56      6.84
+      patentcounts              |  288.67   1483.01    641.92
+  2011                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   49.00     22.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    5.33      9.78      6.71
+      patentcounts              |  302.91   1511.10    677.28
+  2012                          |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |   49.00     22.00     71.00
+    Mean                        |                            
+      Per_CO2                   |    5.35      9.72      6.70
+      patentcounts              |  321.92   1459.29    674.35
+  Total                         |                            
+    Number of nonmissing values |                            
+      Per_CO2                   |  959.00    248.00   1207.00
+    Mean                        |                            
+      Per_CO2                   |    5.76     10.87      6.81
+      patentcounts              |  213.24   1072.36    389.76
+-------------------------------------------------------------
+
+. di "Threshold in US$: " 0.4117*maxgdp[1]
+Threshold in US$: 34694.078
+
+. log close
+      name:  <unnamed>
+       log:  f:\Innovation\replication\results.log
+  log type:  text
+ closed on:  24 Aug 2026, 10:43:55
+-------------------------------------------------------------------------------

@@ -1,0 +1,233 @@
+[project]
+id = "mattmasten-regsensitivity"
+source = "github"
+repository = "https://github.com/mattmasten/regsensitivity"
+commit = "0ee0fef8d433328c020a2edb86a6ff744351c86a"
+license = "MIT"
+
+[summary]
+file_count = 20
+total_bytes = 1117487
+do_files = 1
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 1
+input_output_scripts = 0
+
+[[files]]
+path = ".DS_Store"
+size = 6148
+sha256 = "dcdd75c90ac4b328c47c7dfc75e1a1e97968619cc2f5c85a3f958cdd4e6be1e0"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 334
+sha256 = "797b8e854ccaf6b80f39848bf7b7b790ae5096c67e44f079a37e0d39e13a78f6"
+kind = "file"
+
+[[files]]
+path = "LICENSE.txt"
+size = 1089
+sha256 = "43ea3556b884f8eddcad549b2ba9f9946698bdf0cd49f09be99827d1b6425c58"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 4680
+sha256 = "7f2cc2b1115f7ceee0b3729e8acd3a6d1d773a94ef96e1a3d2f19ae557522aae"
+kind = "file"
+
+[[files]]
+path = "regsensitivityStataPackage/_regsen_breakfront_plot.ado"
+size = 3562
+sha256 = "feb009d48b5da7bf29ce2648d0e063958f29a7f2c6454657a5e558b85dcb495a"
+kind = "file"
+
+[[files]]
+path = "regsensitivityStataPackage/_regsen_display.ado"
+size = 9203
+sha256 = "3609ec75b6b322fa9db1522473480d08c97429be37182b9805017d5b18ae2366"
+kind = "file"
+
+[[files]]
+path = "regsensitivityStataPackage/_regsen_idset_plot.ado"
+size = 11660
+sha256 = "10ef1f529028d9b465d1c04c7415de09b70613d6bea2c7ff7e1d50821adccbaa"
+kind = "file"
+
+[[files]]
+path = "regsensitivityStataPackage/_regsen_write_scalar_table.ado"
+size = 2291
+sha256 = "98a01278ecaebcfbc3cc00d24c15a49f0416d981678b668f313713097c6bc352"
+kind = "file"
+
+[[files]]
+path = "regsensitivityStataPackage/_regsen_write_table_header.ado"
+size = 3135
+sha256 = "6c73bf5fc122e59ddd3637f5365912b3e1c94254200798986d253447dd9025f5"
+kind = "file"
+
+[[files]]
+path = "regsensitivityStataPackage/_regsen_write_tuples.ado"
+size = 5126
+sha256 = "472dfd2878b985c30b0cdb5e59c83aa37ab215f60fc91a52271f5fae0bb392b2"
+kind = "file"
+
+[[files]]
+path = "regsensitivityStataPackage/bfg2020.dta"
+size = 338713
+sha256 = "c4a7543e50428f53fe05717c7071044a088fd9789543ae6abddf540435c9b1cc"
+kind = "dataset"
+
+[[files]]
+path = "regsensitivityStataPackage/regsen.ado"
+size = 121
+sha256 = "6be11741dac2c3f506e680027fdf137f00d4c707844268b84d864e6010f88c3b"
+kind = "file"
+
+[[files]]
+path = "regsensitivityStataPackage/regsen.sthlp"
+size = 508
+sha256 = "729b55e5759da12c60127256f303ad44be501a609ae3967afde2ef29de93dda1"
+kind = "file"
+
+[[files]]
+path = "regsensitivityStataPackage/regsensitivity.ado"
+size = 102323
+sha256 = "be21b17eec346b076e27fc9a04feb61b2c76f8c030ff017d0759d5e0c135c986"
+kind = "file"
+
+[[files]]
+path = "regsensitivityStataPackage/regsensitivity.sthlp"
+size = 3855
+sha256 = "e85c2c9584e7492419f33dec780571d494512daabb118ca2d3ca7d1dc1e685c0"
+kind = "file"
+
+[[files]]
+path = "regsensitivityStataPackage/regsensitivity_bounds.sthlp"
+size = 17699
+sha256 = "18518943d1768d501e6849ed2cd01e0929e0a6ad571b0dcac9ceb1aa64148611"
+kind = "file"
+
+[[files]]
+path = "regsensitivityStataPackage/regsensitivity_breakdown.sthlp"
+size = 13642
+sha256 = "edf25e021bd14f26cf0b13626bc3fa4ff008d0ba7f9239b1a70d528f54712d3b"
+kind = "file"
+
+[[files]]
+path = "regsensitivityStataPackage/regsensitivity_plot.sthlp"
+size = 6714
+sha256 = "4c8aa6833f3f6d917614fdf91f053313040134ca9e986a9bcd98b213f1d1637f"
+kind = "file"
+
+[[files]]
+path = "vignette/vignette.do"
+size = 2770
+sha256 = "2d0c3757b5407ca33d065a13c667f29970af31db6fa90e5534a2744a39c50072"
+kind = "script"
+
+[[files]]
+path = "vignette/vignette.pdf"
+size = 583914
+sha256 = "a7e210804d8f9d573f97f9b3f9f1475b89c7064ccf4cf25df8112b3c753d2129"
+kind = "file"
+
+[[datasets]]
+path = "regsensitivityStataPackage/bfg2020.dta"
+sha256 = "c4a7543e50428f53fe05717c7071044a088fd9789543ae6abddf540435c9b1cc"
+size = 338713
+release = "118"
+observations = 2036
+
+[[datasets.variables]]
+name = "lat"
+type = "float"
+format = "%9.0g"
+label = "latitude"
+
+[[datasets.variables]]
+name = "lon"
+type = "float"
+format = "%9.0g"
+label = "longitude"
+
+[[datasets.variables]]
+name = "statea"
+type = "byte"
+format = "%8.0g"
+label = "state code"
+
+[[datasets.variables]]
+name = "avgrep2000to2016"
+type = "float"
+format = "%9.0g"
+label = "average Republican Presidential vote share, 2000 to 2016"
+
+[[datasets.variables]]
+name = "temp_mean"
+type = "float"
+format = "%9.0g"
+label = "mean temperature"
+
+[[datasets.variables]]
+name = "rain_mean"
+type = "float"
+format = "%9.0g"
+label = "mean rainfall"
+
+[[datasets.variables]]
+name = "elev_mean"
+type = "float"
+format = "%9.0g"
+label = "mean elevation"
+
+[[datasets.variables]]
+name = "d_coa"
+type = "float"
+format = "%9.0g"
+label = "distance to the coast"
+
+[[datasets.variables]]
+name = "d_riv"
+type = "float"
+format = "%9.0g"
+label = "distance to rivers"
+
+[[datasets.variables]]
+name = "d_lak"
+type = "float"
+format = "%9.0g"
+label = "distance to lakes"
+
+[[datasets.variables]]
+name = "ave_gyi"
+type = "float"
+format = "%9.0g"
+label = "potential agricultural productivity"
+
+[[datasets.variables]]
+name = "tye_tfe890_500kNI_100_l6"
+type = "float"
+format = "%9.0g"
+label = 'TFE: 100 km, $\leq 6$/mi$^2$, no inner island lines (baseline)'
+
+[[datasets.variables]]
+name = "log_area_2010"
+type = "float"
+format = "%9.0g"
+label = "log county area"
+
+[[datasets.variables]]
+name = "km_grid_cel_code"
+type = "int"
+format = "%9.0g"
+label = "arbitrary 60km grid cells for clustering"
+
+[[scripts]]
+path = "vignette/vignette.do"
+kind = "script"
+sha256 = "2d0c3757b5407ca33d065a13c667f29970af31db6fa90e5534a2744a39c50072"
+outputs = ["vignette"]

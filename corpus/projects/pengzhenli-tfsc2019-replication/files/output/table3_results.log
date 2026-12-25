@@ -1,0 +1,510 @@
+-------------------------------------------------------------------------------
+      name:  <unnamed>
+       log:  f:\Innovation\replication\table3_results.log
+  log type:  text
+ opened on:  24 Aug 2026, 10:44:10
+
+. do table3.do
+
+. * table3.do -- Hansen (1999) panel threshold model with manual bootstrap
+. * (xthreg's internal bootstrap crashes sporadically in bgrid(); we replicate
+. *  Hansen's residual bootstrap by individual with capture around each draw)
+. 
+. capture program drop hthresh
+
+. program define hthresh
+  1.     * syntax: hthresh depvar controls, rx() qx() [reps() grid() trim() nam
+> e()]
+.     syntax varlist(min=2) [if], rx(varname) qx(varname) [reps(integer 500) gr
+> id(integer 400) trim(real 0.01) name(string)]
+  2.     gettoken y X : varlist
+  3.     marksample touse
+  4.     tempvar xbu0 e1 xbu1 e2 ystar
+  5.     tempname S0 S1 S2 T1 T2a T2b F1 F2 F1b F2b Tb
+  6.     preserve
+  7.     qui keep if `touse'
+  8.     qui xtset
+  9.     local ivar = r(panelvar)
+ 10.     * keep a balanced panel: drop individuals with incomplete time series
+.     tempvar cnt maxT
+ 11.     bysort `ivar': gen `cnt' = _N
+ 12.     egen `maxT' = max(`cnt')
+ 13.     qui count if `cnt' < `maxT'
+ 14.     if r(N)>0 di as txt "note: dropping " r(N) " obs from individuals with
+>  incomplete series"
+ 15.     qui keep if `cnt' == `maxT'
+ 16.     sort `ivar' year
+ 17.     qui count
+ 18.     local N = r(N)
+ 19.     qui tab `ivar'
+ 20.     local n = r(r)
+ 21.     local T = `N'/`n'
+ 22.     local df = `n'*(`T'-1)
+ 23. 
+.     *--- actual sample ---
+.     qui xtreg `y' `rx' `X', fe
+ 24.     scalar `S0' = e(rss)
+ 25.     qui predict double `xbu0', xbu
+ 26.     xthreg `y' `X', rx(`rx') qx(`qx') thnum(2) grid(`grid') trim(`trim' `t
+> rim') bs(0 0)
+ 27.     matrix Thrss = e(Thrss)
+ 28.     scalar `S1'  = Thrss[1,2]
+ 29.     scalar `S2'  = Thrss[2,2]
+ 30.     scalar `T1'  = Thrss[1,1]
+ 31.     scalar `T2a' = Thrss[2,1]
+ 32.     scalar `T2b' = Thrss[3,1]
+ 33.     local ci1 "[`=string(Thrss[1,4],"%6.4f")', `=string(Thrss[1,5],"%6.4f"
+> )']"
+ 34.     qui predict double `e2', e                   // residuals, double-thre
+> shold model
+ 35.     qui xthreg `y' `X', rx(`rx') qx(`qx') thnum(1) grid(`grid') trim(`trim
+> ') bs(0)
+ 36.     qui predict double `e1', e                   // residuals, single-thre
+> shold model
+ 37.     qui predict double `xbu1', xbu               // fitted, single-thresho
+> ld model
+ 38.     scalar `F1' = (`S0'-`S1')/(`S1'/`df')
+ 39.     scalar `F2' = (`S1'-`S2')/(`S2'/`df')
+ 40. 
+.     *--- bootstrap ---
+.     matrix `F1b' = J(`reps',1,.)
+ 41.     matrix `F2b' = J(`reps',1,.)
+ 42.     qui gen double `ystar' = .
+ 43.     forvalues b = 1/`reps' {
+ 44.         * H0: linear.  y* = linear fitted + resampled (by individual) resi
+> duals of threshold model
+.         mata: hb_draw("`e1'", "`xbu0'", "`ystar'", `n', `T')
+ 45.         capture {
+ 46.             qui xtreg `ystar' `rx' `X', fe
+ 47.             local s0 = e(rss)
+ 48.             qui xthreg `ystar' `X', rx(`rx') qx(`qx') thnum(1) grid(`grid'
+> ) trim(`trim') bs(0)
+ 49.             matrix `Tb' = e(Thrss)
+ 50.             matrix `F1b'[`b',1] = (`s0'-`Tb'[1,2])/(`Tb'[1,2]/`df')
+ 51.         }
+ 52.         * H0: single threshold. y* = single-threshold fitted + resampled r
+> esiduals of double model
+.         mata: hb_draw("`e2'", "`xbu1'", "`ystar'", `n', `T')
+ 53.         capture {
+ 54.             qui xthreg `ystar' `X', rx(`rx') qx(`qx') thnum(2) grid(`grid'
+> ) trim(`trim' `trim') bs(0 0)
+ 55.             matrix `Tb' = e(Thrss)
+ 56.             matrix `F2b'[`b',1] = (`Tb'[1,2]-`Tb'[2,2])/(`Tb'[2,2]/`df')
+ 57.         }
+ 58.         if mod(`b',50)==0 di as txt "  bootstrap rep `b'/`reps' done"
+ 59.     }
+ 60.     mata: hb_summ("`F1b'", `=`F1'', "F1")
+ 61.     mata: hb_summ("`F2b'", `=`F2'', "F2")
+ 62. 
+.     di _n as res "===== `name' : Hansen (1999) panel threshold results ====="
+ 63.     di as txt "N = `N', n = `n', T = `T'"
+ 64.     di as txt "Single threshold estimate c = " as res %7.4f `T1' as txt " 
+>   95% CI `ci1'"
+ 65.     di as txt "Double threshold estimates : " as res %7.4f `T2a' "  " %7.4
+> f `T2b'
+ 66.     di as txt "RSS: linear " %8.4f `S0' "  single " %8.4f `S1' "  double "
+>  %8.4f `S2'
+ 67.     di as txt "H0 linearity      : F1 = " as res %7.2f `F1' as txt "  boot
+> strap p = " as res %6.4f F1_p ///
+>         as txt "  crit10/5/1 = " %6.2f F1_c10 " " %6.2f F1_c5 " " %6.2f F1_c1
+>  "  (valid reps " F1_nb ")"
+ 68.     di as txt "H0 one threshold  : F2 = " as res %7.2f `F2' as txt "  boot
+> strap p = " as res %6.4f F2_p ///
+>         as txt "  crit10/5/1 = " %6.2f F2_c10 " " %6.2f F2_c5 " " %6.2f F2_c1
+>  "  (valid reps " F2_nb ")"
+ 69.     di _n as txt "--- Single-threshold FE regression (coefficient table) -
+> --"
+ 70.     xthreg `y' `X', rx(`rx') qx(`qx') thnum(1) grid(`grid') trim(`trim') b
+> s(0)
+ 71.     restore
+ 72. end
+
+. 
+. mata:
+------------------------------------------------- mata (type end to exit) -----
+: void hb_draw(string scalar ev, string scalar fv, string scalar yv, real scala
+> r n, real scalar T)
+> {
+>     real colvector e, f, idx; real matrix E
+>     e = st_data(., ev); f = st_data(., fv)
+>     E = colshape(e, T)'            // T x n, column i = residual vector of in
+> dividual i
+>     idx = ceil(runiform(n,1)*n)
+>     st_store(., yv, f + vec(E[., idx]))
+> }
+
+: void hb_summ(string scalar Fb, real scalar F, string scalar nm)
+> {
+>     real colvector v
+>     v = st_matrix(Fb); v = select(v, v:!=.)
+>     v = sort(v,1)
+>     st_numscalar(nm+"_p", mean(v:>F))
+>     st_numscalar(nm+"_nb", rows(v))
+>     st_numscalar(nm+"_c10", v[ceil(0.90*rows(v))])
+>     st_numscalar(nm+"_c5",  v[ceil(0.95*rows(v))])
+>     st_numscalar(nm+"_c1",  v[ceil(0.99*rows(v))])
+> }
+
+: end
+-------------------------------------------------------------------------------
+
+. 
+. use panel71.dta, clear
+
+. xtset id year
+
+Panel variable: id (strongly balanced)
+ Time variable: year, 1996 to 2012
+         Delta: 1 unit
+
+. local X  lnPerGDP lnPerGDP2 Ratio_trade Ratio_urban Ratio_ind Ratio_renew
+
+. local Xa lnPerGDP lnPerGDP2 Ratio_trade Ratio_urban Ratio_ind_alt Ratio_renew
+
+. 
+. set seed 20190612
+
+. hthresh lnPerCO2 `X', rx(lnPatent) qx(Ratio_gap) reps(500) name("Model V")
+Estimating  the  threshold  parameters:   1st ......  2nd ......  Done
+
+Threshold estimator (level = 95):
+-----------------------------------------------------
+     model |    Threshold         Lower         Upper
+-----------+-----------------------------------------
+      Th-1 |       0.4104        0.4059        0.4120
+     Th-21 |       0.4104        0.4059        0.4120
+     Th-22 |       0.0593        0.0565        0.0596
+-----------------------------------------------------
+
+Fixed-effects (within) regression               Number of obs     =      1,207
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3586                                         min =         17
+     Between = 0.5413                                         avg =       17.0
+     Overall = 0.5367                                         max =         17
+
+                                                F(9, 1127)        =      70.02
+corr(u_i, Xb) = 0.1820                          Prob > F          =     0.0000
+
+------------------------------------------------------------------------------
+    lnPerCO2 | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+    lnPerGDP |   1.207614   .1753473     6.89   0.000     .8635698    1.551658
+   lnPerGDP2 |  -.0586001   .0097231    -6.03   0.000    -.0776775   -.0395227
+ Ratio_trade |  -.0004965   .0001995    -2.49   0.013    -.0008879   -.0001051
+ Ratio_urban |   .0240905   .0021146    11.39   0.000     .0199415    .0282395
+   Ratio_ind |   .0077814   .0013642     5.70   0.000     .0051047    .0104581
+ Ratio_renew |  -.0120769   .0012751    -9.47   0.000    -.0145788    -.009575
+             |
+        _cat#|
+  c.lnPatent |
+          0  |  -.0307909   .0088687    -3.47   0.001    -.0481919   -.0133898
+          1  |   .0001902   .0071788     0.03   0.979    -.0138952    .0142756
+          2  |  -.0173628    .007509    -2.31   0.021    -.0320959   -.0026297
+             |
+       _cons |  -6.066028   .8054018    -7.53   0.000    -7.646283   -4.485772
+-------------+----------------------------------------------------------------
+     sigma_u |  .60124613
+     sigma_e |  .11069665
+         rho |  .96721411   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+F test that all u_i=0: F(70, 1127) = 294.94                  Prob > F = 0.0000
+  bootstrap rep 50/500 done
+  bootstrap rep 100/500 done
+  bootstrap rep 150/500 done
+  bootstrap rep 200/500 done
+  bootstrap rep 250/500 done
+  bootstrap rep 300/500 done
+  bootstrap rep 350/500 done
+  bootstrap rep 400/500 done
+  bootstrap rep 450/500 done
+  bootstrap rep 500/500 done
+
+===== Model V : Hansen (1999) panel threshold results =====
+N = 1207, n = 71, T = 17
+Single threshold estimate c =  0.4104   95% CI [0.4059, 0.4120]
+Double threshold estimates :  0.4104   0.0593
+RSS: linear  14.6012  single  14.0681  double  13.8007
+H0 linearity      : F1 =   43.04  bootstrap p = 0.1194  crit10/5/1 =  44.59  52
+> .75  82.92  (valid reps 494)
+H0 one threshold  : F2 =   22.01  bootstrap p = 0.4130  crit10/5/1 =  37.08  47
+> .11  61.91  (valid reps 494)
+
+--- Single-threshold FE regression (coefficient table) ---
+Estimating  the  threshold  parameters:   1st ......  Done
+
+Threshold estimator (level = 95):
+-----------------------------------------------------
+     model |    Threshold         Lower         Upper
+-----------+-----------------------------------------
+      Th-1 |       0.4104        0.4059        0.4120
+-----------------------------------------------------
+
+Fixed-effects (within) regression               Number of obs     =      1,207
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3462                                         min =         17
+     Between = 0.5333                                         avg =       17.0
+     Overall = 0.5289                                         max =         17
+
+                                                F(8, 1128)        =      74.67
+corr(u_i, Xb) = 0.1196                          Prob > F          =     0.0000
+
+------------------------------------------------------------------------------
+    lnPerCO2 | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+    lnPerGDP |   1.287089   .1761242     7.31   0.000     .9415214    1.632657
+   lnPerGDP2 |  -.0622713   .0097804    -6.37   0.000    -.0814611   -.0430815
+ Ratio_trade |  -.0004759   .0002013    -2.36   0.018    -.0008708   -.0000809
+ Ratio_urban |   .0266015    .002064    12.89   0.000     .0225519    .0306511
+   Ratio_ind |   .0077519   .0013767     5.63   0.000     .0050506    .0104532
+ Ratio_renew |  -.0118654    .001286    -9.23   0.000    -.0143887   -.0093421
+             |
+        _cat#|
+  c.lnPatent |
+          0  |  -.0057464   .0071304    -0.81   0.420    -.0197368     .008244
+          1  |  -.0235398   .0074596    -3.16   0.002     -.038176   -.0089035
+             |
+       _cons |  -6.649395   .8029772    -8.28   0.000    -8.224892   -5.073898
+-------------+----------------------------------------------------------------
+     sigma_u |  .60047038
+     sigma_e |  .11171402
+         rho |   .9665455   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+F test that all u_i=0: F(70, 1128) = 290.21                  Prob > F = 0.0000
+
+. set seed 20190612
+
+. hthresh lnPerCO2 `X' if year>=1997, rx(L_lnPatent) qx(Ratio_gap) reps(500) na
+> me("Model VI")
+Estimating  the  threshold  parameters:   1st ......  2nd ......  Done
+
+Threshold estimator (level = 95):
+-----------------------------------------------------
+     model |    Threshold         Lower         Upper
+-----------+-----------------------------------------
+      Th-1 |       0.4104        0.4051        0.4120
+     Th-21 |       0.4104        0.4043        0.4120
+     Th-22 |       0.0593        0.0547        0.0603
+-----------------------------------------------------
+
+Fixed-effects (within) regression               Number of obs     =      1,136
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3704                                         min =         16
+     Between = 0.5393                                         avg =       16.0
+     Overall = 0.5353                                         max =         16
+
+                                                F(9, 1056)        =      69.03
+corr(u_i, Xb) = 0.1811                          Prob > F          =     0.0000
+
+------------------------------------------------------------------------------
+    lnPerCO2 | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+    lnPerGDP |   1.200424    .177097     6.78   0.000     .8529221    1.547926
+   lnPerGDP2 |  -.0579747   .0098288    -5.90   0.000    -.0772609   -.0386885
+ Ratio_trade |  -.0005289   .0002019    -2.62   0.009     -.000925   -.0001328
+ Ratio_urban |   .0240329    .002189    10.98   0.000     .0197376    .0283283
+   Ratio_ind |   .0070673   .0013563     5.21   0.000     .0044059    .0097287
+ Ratio_renew |  -.0119578   .0012689    -9.42   0.000    -.0144476    -.009468
+             |
+        _cat#|
+c.L_lnPatent |
+          0  |  -.0364662   .0091106    -4.00   0.000    -.0543432   -.0185892
+          1  |  -.0030366   .0071189    -0.43   0.670    -.0170054    .0109322
+          2  |  -.0198987   .0074634    -2.67   0.008    -.0345435   -.0052538
+             |
+       _cons |   -6.02808   .8123574    -7.42   0.000    -7.622098   -4.434062
+-------------+----------------------------------------------------------------
+     sigma_u |  .60140967
+     sigma_e |  .10562896
+         rho |  .97007524   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+F test that all u_i=0: F(70, 1056) = 299.89                  Prob > F = 0.0000
+  bootstrap rep 50/500 done
+  bootstrap rep 100/500 done
+  bootstrap rep 150/500 done
+  bootstrap rep 200/500 done
+  bootstrap rep 250/500 done
+  bootstrap rep 300/500 done
+  bootstrap rep 350/500 done
+  bootstrap rep 400/500 done
+  bootstrap rep 450/500 done
+  bootstrap rep 500/500 done
+
+===== Model VI : Hansen (1999) panel threshold results =====
+N = 1136, n = 71, T = 16
+Single threshold estimate c =  0.4104   95% CI [0.4051, 0.4120]
+Double threshold estimates :  0.4104   0.0593
+RSS: linear  12.4905  single  12.0467  double  11.7748
+H0 linearity      : F1 =   39.23  bootstrap p = 0.1255  crit10/5/1 =  42.51  53
+> .97  84.59  (valid reps 494)
+H0 one threshold  : F2 =   24.60  bootstrap p = 0.3112  crit10/5/1 =  36.97  44
+> .66  62.52  (valid reps 498)
+
+--- Single-threshold FE regression (coefficient table) ---
+Estimating  the  threshold  parameters:   1st ......  Done
+
+Threshold estimator (level = 95):
+-----------------------------------------------------
+     model |    Threshold         Lower         Upper
+-----------+-----------------------------------------
+      Th-1 |       0.4104        0.4051        0.4120
+-----------------------------------------------------
+
+Fixed-effects (within) regression               Number of obs     =      1,136
+Group variable: id                              Number of groups  =         71
+
+R-squared:                                      Obs per group:
+     Within  = 0.3559                                         min =         16
+     Between = 0.5309                                         avg =       16.0
+     Overall = 0.5270                                         max =         16
+
+                                                F(8, 1057)        =      73.00
+corr(u_i, Xb) = 0.1149                          Prob > F          =     0.0000
+
+------------------------------------------------------------------------------
+    lnPerCO2 | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+    lnPerGDP |   1.294623    .178002     7.27   0.000     .9453454      1.6439
+   lnPerGDP2 |  -.0625168   .0098932    -6.32   0.000    -.0819294   -.0431041
+ Ratio_trade |  -.0004974    .000204    -2.44   0.015    -.0008976   -.0000971
+ Ratio_urban |   .0266823   .0021455    12.44   0.000     .0224723    .0308924
+   Ratio_ind |   .0069497    .001371     5.07   0.000     .0042594    .0096399
+ Ratio_renew |  -.0116902   .0012816    -9.12   0.000    -.0142051   -.0091754
+             |
+        _cat#|
+c.L_lnPatent |
+          0  |  -.0079683    .007126    -1.12   0.264    -.0219509    .0060144
+          1  |  -.0251818   .0074675    -3.37   0.001    -.0398347    -.010529
+             |
+       _cons |  -6.685334    .810185    -8.25   0.000    -8.275088    -5.09558
+-------------+----------------------------------------------------------------
+     sigma_u |  .60067198
+     sigma_e |  .10679038
+         rho |  .96936097   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+F test that all u_i=0: F(70, 1057) = 294.00                  Prob > F = 0.0000
+
+. set seed 20190612
+
+. hthresh lnPerCO2 `Xa', rx(lnPatent) qx(Ratio_gap) reps(200) name("Model V alt
+>  (Ratio_ind = total industry share)")
+note: dropping 66 obs from individuals with incomplete series
+Estimating  the  threshold  parameters:   1st ......  2nd ......  Done
+
+Threshold estimator (level = 95):
+-----------------------------------------------------
+     model |    Threshold         Lower         Upper
+-----------+-----------------------------------------
+      Th-1 |       0.4088        0.4055        0.4104
+     Th-21 |       0.4088        0.4055        0.4104
+     Th-22 |       0.0590        0.0561        0.0593
+-----------------------------------------------------
+
+Fixed-effects (within) regression               Number of obs     =      1,088
+Group variable: id                              Number of groups  =         64
+
+R-squared:                                      Obs per group:
+     Within  = 0.3839                                         min =         17
+     Between = 0.5357                                         avg =       17.0
+     Overall = 0.5318                                         max =         17
+
+                                                F(9, 1015)        =      70.29
+corr(u_i, Xb) = 0.1701                          Prob > F          =     0.0000
+
+------------------------------------------------------------------------------
+    lnPerCO2 | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+    lnPerGDP |   1.162657   .1791798     6.49   0.000     .8110521    1.514262
+   lnPerGDP2 |  -.0586296   .0099274    -5.91   0.000    -.0781103    -.039149
+ Ratio_trade |  -.0010808   .0002438    -4.43   0.000    -.0015591   -.0006024
+ Ratio_urban |   .0248987   .0021237    11.72   0.000     .0207313    .0290661
+Ratio_ind_~t |   .0079992   .0012138     6.59   0.000     .0056174    .0103809
+ Ratio_renew |  -.0124638   .0013414    -9.29   0.000     -.015096   -.0098315
+             |
+        _cat#|
+  c.lnPatent |
+          0  |  -.0261625   .0090619    -2.89   0.004    -.0439447   -.0083802
+          1  |   .0064292   .0075257     0.85   0.393    -.0083385    .0211968
+          2  |  -.0116994   .0078869    -1.48   0.138     -.027176    .0037771
+             |
+       _cons |  -5.797842   .8183342    -7.08   0.000    -7.403662   -4.192022
+-------------+----------------------------------------------------------------
+     sigma_u |  .60965351
+     sigma_e |  .11018008
+         rho |  .96837126   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+F test that all u_i=0: F(63, 1015) = 250.75                  Prob > F = 0.0000
+  bootstrap rep 50/200 done
+  bootstrap rep 100/200 done
+  bootstrap rep 150/200 done
+  bootstrap rep 200/200 done
+
+===== Model V alt (Ratio_ind = total industry share) : Hansen (1999) panel thre
+> shold results =====
+N = 1088, n = 64, T = 17
+Single threshold estimate c =  0.4088   95% CI [0.4055, 0.4104]
+Double threshold estimates :  0.4088   0.0590
+RSS: linear  13.1392  single  12.6177  double  12.3240
+H0 linearity      : F1 =   42.33  bootstrap p = 0.1508  crit10/5/1 =  48.97  57
+> .75  80.60  (valid reps 199)
+H0 one threshold  : F2 =   24.40  bootstrap p = 0.2600  crit10/5/1 =  31.67  34
+> .69  58.90  (valid reps 200)
+
+--- Single-threshold FE regression (coefficient table) ---
+Estimating  the  threshold  parameters:   1st ......  Done
+
+Threshold estimator (level = 95):
+-----------------------------------------------------
+     model |    Threshold         Lower         Upper
+-----------+-----------------------------------------
+      Th-1 |       0.4088        0.4055        0.4104
+-----------------------------------------------------
+
+Fixed-effects (within) regression               Number of obs     =      1,088
+Group variable: id                              Number of groups  =         64
+
+R-squared:                                      Obs per group:
+     Within  = 0.3693                                         min =         17
+     Between = 0.5332                                         avg =       17.0
+     Overall = 0.5292                                         max =         17
+
+                                                F(8, 1016)        =      74.35
+corr(u_i, Xb) = 0.1116                          Prob > F          =     0.0000
+
+------------------------------------------------------------------------------
+    lnPerCO2 | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+    lnPerGDP |   1.248704   .1803476     6.92   0.000     .8948081    1.602601
+   lnPerGDP2 |  -.0624504   .0100093    -6.24   0.000    -.0820918   -.0428091
+ Ratio_trade |  -.0010803   .0002465    -4.38   0.000     -.001564   -.0005965
+ Ratio_urban |   .0275096   .0020797    13.23   0.000     .0234287    .0315906
+Ratio_ind_~t |   .0078774   .0012273     6.42   0.000     .0054691    .0102857
+ Ratio_renew |   -.012192   .0013555    -8.99   0.000    -.0148518   -.0095321
+             |
+        _cat#|
+  c.lnPatent |
+          0  |  -.0004086   .0074801    -0.05   0.956    -.0150868    .0142696
+          1  |  -.0188271   .0078406    -2.40   0.017    -.0342128   -.0034414
+             |
+       _cons |   -6.42685   .8174539    -7.86   0.000    -8.030941   -4.822759
+-------------+----------------------------------------------------------------
+     sigma_u |  .60607865
+     sigma_e |  .11143057
+         rho |  .96730261   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+F test that all u_i=0: F(63, 1016) = 245.52                  Prob > F = 0.0000
+
+. 
+end of do-file
+
+. log close
+      name:  <unnamed>
+       log:  f:\Innovation\replication\table3_results.log
+  log type:  text
+ closed on:  24 Aug 2026, 11:12:17
+-------------------------------------------------------------------------------

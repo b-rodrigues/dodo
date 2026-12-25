@@ -1,0 +1,166 @@
+[project]
+id = "atacankck-turkiye-macro-econometrics"
+source = "github"
+repository = "https://github.com/atacankck/turkiye-macro-econometrics"
+commit = "6abe6f4d4778c6e77baedfc8c23873b27c2461d0"
+license = "MIT"
+
+[summary]
+file_count = 16
+total_bytes = 2555344
+do_files = 2
+dta_files = 1
+smcl_files = 0
+markup_do_files = 0
+executable_scripts = 2
+input_output_scripts = 0
+
+[[files]]
+path = ".gitignore"
+size = 45
+sha256 = "194ed5f696f5681fec1be2cacb7cca21db6ef1cc3a155b2b9d6ceb85224adeeb"
+kind = "file"
+
+[[files]]
+path = "DODO_PROVENANCE.md"
+size = 356
+sha256 = "0d1714c9d482d16a504bb93f4e62ebb6b0fd116e36d84d16767d4742b87e118e"
+kind = "file"
+
+[[files]]
+path = "LICENSE"
+size = 1080
+sha256 = "052b674cc7a9bc97375d2c3435dc49693d24aa46f5062c8e7fbb57c1707aaa35"
+kind = "file"
+
+[[files]]
+path = "README.md"
+size = 6467
+sha256 = "19f575d080fd97d25a91ab73e75e0aec572bd423a7f74e44657646d80b8a06c5"
+kind = "file"
+
+[[files]]
+path = "cobb-douglas/data/AVHWPETRA065NRUG.xlsx"
+size = 7274
+sha256 = "d40a916c30357c05002ae452f9a72e439d6a1c5eac2448bb0bd77634429e4eba"
+kind = "file"
+
+[[files]]
+path = "cobb-douglas/data/EMPENGTRA148NRUG.xlsx"
+size = 8099
+sha256 = "6644bd053f50c5fae3e7314db54fa5a22777f63f76d4f67d0a90cd326cabe44b"
+kind = "file"
+
+[[files]]
+path = "cobb-douglas/data/IMFInvestmentandCapitalStockDataset2021.xlsx"
+size = 1926097
+sha256 = "6e2d02e5926a8472966000f4546e8fa9f7461ac5b84b1f63f3c3eb5bd52a5028"
+kind = "file"
+
+[[files]]
+path = "cobb-douglas/data/turkiye_cobb_douglas_1985_2019.csv"
+size = 5313
+sha256 = "a47e37ec9922dbb1af710c505f06521a7e70943721e6c63ad90cc922cb87f12c"
+kind = "file"
+
+[[files]]
+path = "cobb-douglas/outputs/scatter_inputs_output.png"
+size = 117651
+sha256 = "e96977a463a4e8ac9964bfa305ee3cd8b2584b955b1d0d72ea36408a130c7fdd"
+kind = "file"
+
+[[files]]
+path = "cobb-douglas/outputs/time_series_turkiye.png"
+size = 125965
+sha256 = "8da712cc4355277e47550e956f1896b0ff9faf018f87716f4227d4c1ffa66ac1"
+kind = "file"
+
+[[files]]
+path = "cobb-douglas/scripts/turkiye_cobb_douglas_analysis.do"
+size = 8676
+sha256 = "e0c1e3edea185f9541408d276c75dbf6e399b9644cf92404f8443c37a9ff79c2"
+kind = "script"
+
+[[files]]
+path = "phillips-curve/data/turkiye_phillips.csv"
+size = 1470
+sha256 = "c895063ac0a07079b4d0f52db9adbd11885cd51ebca05e0cdaf6518afeed79cb"
+kind = "file"
+
+[[files]]
+path = "phillips-curve/data/turkiye_phillips.dta"
+size = 2177
+sha256 = "0a59b654049d7eb9f56f87128d8a064251190c2fe7619cfff44831b622d535e8"
+kind = "dataset"
+
+[[files]]
+path = "phillips-curve/outputs/phillips_residuals.png"
+size = 174593
+sha256 = "20469e0b5076622467670ffff8cb41c9329fba7d91044ce2b9b5ac671974e024"
+kind = "file"
+
+[[files]]
+path = "phillips-curve/outputs/phillips_stability_2018.png"
+size = 161995
+sha256 = "2fa9de46702ef8fe72b73f7f86bddafeb640368e307ca4a25b474fa90cd2a6bc"
+kind = "file"
+
+[[files]]
+path = "phillips-curve/scripts/turkiye_phillips_analysis.do"
+size = 8086
+sha256 = "5c30ccd6ff1f6f5c017083b0cac417040f363ffbe03631ee3b57705e11288f2b"
+kind = "script"
+
+[[datasets]]
+path = "phillips-curve/data/turkiye_phillips.dta"
+sha256 = "0a59b654049d7eb9f56f87128d8a064251190c2fe7619cfff44831b622d535e8"
+size = 2177
+release = "114"
+observations = 61
+dataset_label = "Turkiye: monthly OECD data via FRED; 2014m12 to 2019m12"
+
+[[datasets.variables]]
+name = "month"
+type = "double"
+format = "%tm"
+label = "Monthly date; 2014m12 supplies the initial lag"
+
+[[datasets.variables]]
+name = "inflation"
+type = "double"
+format = "%10.0g"
+label = "All-items CPI, 12-month percentage change, not seasonally adjusted"
+
+[[datasets.variables]]
+name = "unemp"
+type = "double"
+format = "%10.0g"
+label = "Unemployment rate, age 15+, seasonally adjusted (% of labour force)"
+
+[[scripts]]
+path = "cobb-douglas/scripts/turkiye_cobb_douglas_analysis.do"
+kind = "script"
+sha256 = "e0c1e3edea185f9541408d276c75dbf6e399b9644cf92404f8443c37a9ff79c2"
+inputs = [
+    "data/IMFInvestmentandCapitalStockDataset2021.xlsx",
+    "data/EMPENGTRA148NRUG.xlsx",
+    "data/AVHWPETRA065NRUG.xlsx",
+]
+outputs = [
+    "outputs/turkiye_cobb_douglas_analysis.log",
+    "data/turkiye_cobb_douglas_1985_2019.csv",
+    "outputs/time_series_turkiye.png",
+    "outputs/scatter_inputs_output.png",
+]
+
+[[scripts]]
+path = "phillips-curve/scripts/turkiye_phillips_analysis.do"
+kind = "script"
+sha256 = "5c30ccd6ff1f6f5c017083b0cac417040f363ffbe03631ee3b57705e11288f2b"
+inputs = ["data/turkiye_phillips.dta"]
+outputs = [
+    "outputs/turkiye_phillips_analysis.log",
+    "data/turkiye_phillips.csv",
+    "outputs/phillips_residuals.png",
+    "outputs/phillips_stability_2018.png",
+]

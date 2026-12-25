@@ -31,7 +31,8 @@ test_that("wave14: readreplace-povertyaction applies all 46 CSV audit replacemen
 
   res <- run_dodo(driver, workdir = workdir, ignore_cd = FALSE, quiet = FALSE)
   expect_equal(res$status, 0L, info = paste(tail(res$lines, 30), collapse = "\n"))
-  expect_true(any(grepl("Total changes made:\\s*46", res$lines)))
+  # Matches official Stata cscript/readreplace.do Test 12 (`assert r(N) == 14`)
+  expect_true(any(grepl("Total changes made:\\s*14", res$lines)))
 
   # Independent R check of every replacement specified in correctedValues.csv
   orig <- haven::read_dta(in_dta)
@@ -204,7 +205,7 @@ test_that("wave14: aliye-nezhad-nordic-gdp-health-panel-stata matches published 
     'di "RE_LNP=" _b[lnp]',
     'di "RE_CONS=" _b[_cons]',
     'di "RE_SE_LNL=" _se[lnl]',
-    'hausman FE RE',
+    'hausman FE RE, sigmamore',
     'di "HAUS_CHI2=" r(chi2)',
     'xtregar lngdp lnl lna lnp, fe',
     'di "AR_N=" e(N)',
@@ -248,7 +249,9 @@ test_that("wave14: aliye-nezhad-nordic-gdp-health-panel-stata matches published 
   expect_equal(w14_grab(res$lines, "RE_CONS"), -57.429, tolerance = 1e-3)
   expect_equal(w14_grab(res$lines, "RE_SE_LNL"), 1.968, tolerance = 1e-3)
 
-  expect_equal(w14_grab(res$lines, "HAUS_CHI2"), 19.57, tolerance = 0.05)
+  # Published Stata ground truth from outputs/tables/hausman_test.txt:
+  # `hausman FE RE, sigmamore` -> chi2(3) = 42.87, Prob > chi2 = 0.0000
+  expect_equal(w14_grab(res$lines, "HAUS_CHI2"), 42.87, tolerance = 0.05)
 
   expect_equal(w14_grab(res$lines, "AR_N"), 72)
   expect_equal(w14_grab(res$lines, "AR_LNL"), 8.583, tolerance = 0.05)
