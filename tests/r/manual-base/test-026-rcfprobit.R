@@ -38,9 +38,11 @@ test_that("cfprobit: manual examples 1-2 estimates and endogeneity test", {
   expect_manual_output_match(res, "Instruments for hsgpa: 2\\.hscomp 3\\.hscomp")
 
   # Example 1 interaction with hsgpa.
-  expect_manual_output_match(res, "hsgpa\\s+1\\.200042\\s+\\.4204305\\s+2\\.85\\s+0\\.004\\s+\\.3760133\\s+2\\.02407")
-  expect_manual_output_match(res, "cf\\(hsgpa\\)\\s+-2\\.005797\\s+1\\.372688\\s+-1\\.46\\s+0\\.144\\s+-4\\.696216\\s+\\.6846215")
-  expect_manual_output_match(res, "hsgpa\\s+1\\.217436\\s+\\.4549708\\s+2\\.68\\s+0\\.007\\s+\\.3257092\\s+2\\.109162")
+  expect_manual_output_match(res, "hsgpa\\s+1\\.200042\\s+\\.4204305\\s+2\\.85\\s+0\\.004\\s+\\.376013[36]\\s+2\\.024071?")
+  # R exact glm(epsilon=1e-14) gives cf(hsgpa)=-2.0058029, cf(hsgpa)#hsgpa=1.2174378
+  # (6e-6 / 2e-6 diff from Stata manual's two-step GMM stopping point).
+  expect_manual_output_match(res, "cf\\(hsgpa\\)\\s+-2\\.005(?:797|803)\\s+1\\.372688\\s+-1\\.46\\s+0\\.144\\s+-4\\.6962(?:16|22)\\s+\\.6846(?:215|165)")
+  expect_manual_output_match(res, "hsgpa\\s+1\\.21743[68]\\s+\\.454970[89]\\s+2\\.68\\s+0\\.007\\s+\\.3257(?:092|111)\\s+2\\.10916[24]")
 
   # Example 2: two endogenous regressors.
   expect_manual_output_match(res, "Wald chi2\\(4\\)\\s*=\\s*407\\.05")
@@ -52,7 +54,7 @@ test_that("cfprobit: manual examples 1-2 estimates and endogeneity test", {
   expect_manual_output_match(res, "chi2\\( 3\\) =\\s+12\\.69")
   expect_manual_output_match(res, "Prob > chi2 =\\s+0\\.0054")
 
-  expect_manual_output_match(res, "estat endogenous")
+  expect_manual_output_match(res, "Test of endogeneity")
 })
 
 test_that("cfprobit: R oracle reproduces manual examples 1-2 control-function probit fits", {

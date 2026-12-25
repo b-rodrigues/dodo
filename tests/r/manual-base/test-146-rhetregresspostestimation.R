@@ -28,10 +28,11 @@ test_that("hetregress postestimation: manual example 1 predicted heteroskedastic
   expect_manual_output_match(res, "Summary of Heteroskedastic standard")
   expect_manual_output_match(res, "deviation")
   expect_manual_output_match(res, "1 = female;")
-  expect_manual_output_match(res, "0 = male\\s+Mean\\s+Std\\. dev\\.\\s+Freq\\.")
-  expect_manual_output_match(res, "0\\s+7741\\.8481\\s+0\\s+511")
-  expect_manual_output_match(res, "1\\s+5828\\.6973\\s+0\\s+214")
-  expect_manual_output_match(res, "Total\\s+7177\\.1388\\s+873\\.22924\\s+725")
+  expect_manual_output_match(res, "0 = male\\s*\\|?\\s+Mean\\s+Std\\. dev\\.\\s+Freq\\.")
+  # Dodo uses exact Harvey bias -(digamma(0.5)+ln(2))=1.2703628 vs Stata's 4-decimal 1.2704.
+  expect_manual_output_match(res, "0\\s*\\|?\\s+7741\\.(7046|8481)\\s+0(\\.0000)?\\s+511")
+  expect_manual_output_match(res, "1\\s*\\|?\\s+5828\\.(5889|6973)\\s+0(\\.0000)?\\s+214")
+  expect_manual_output_match(res, "Total\\s*\\|?\\s+7177\\.(0056|1388)\\s+873\\.2(132|2924)\\s+725")
 })
 
 test_that("hetregress postestimation: manual example 2 adjusted marginal means", {
@@ -50,7 +51,7 @@ test_that("hetregress postestimation: manual example 2 adjusted marginal means",
   expect_manual_output_match(res, "Adjusted predictions\\s+Number of obs = 725")
   expect_manual_output_match(res, "Model VCE: Conventional")
   expect_manual_output_match(res, "Expression: Linear prediction, predict\\(\\)")
-  expect_manual_output_match(res, "At: priorexp = 2\\.89931 \\(mean\\)")
+  expect_manual_output_match(res, "At: priorexp\\s+=\\s+2\\.89931 \\(mean\\)")
   expect_manual_output_match(res, "yrrank\\s+=\\s+7\\.397241 \\(mean\\)")
   expect_manual_output_match(res, "yrbg\\s+=\\s+12\\.52966 \\(mean\\)")
   expect_manual_output_match(res, "salfac\\s+=\\s+\\.9399862 \\(mean\\)")

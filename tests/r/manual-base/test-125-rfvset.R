@@ -96,7 +96,7 @@ test_that("fvset: R oracle confirms rep78 means and foreign margins", {
   d <- as.data.frame(haven::read_dta(manual_data_path("auto2")))
   rep <- as.integer(d$rep78)
   means <- tapply(as.numeric(d$mpg), rep, mean, na.rm = TRUE)
-  expect_equal(unname(means), c(21, 19.125, 19.433333, 21.666667, 27.363636),
+  expect_equal(as.numeric(means), c(21, 19.125, 19.433333, 21.666667, 27.363636),
                tolerance = 5e-6)
 
   f <- as.numeric(d$foreign)

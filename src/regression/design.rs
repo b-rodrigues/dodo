@@ -127,6 +127,35 @@ pub(super) fn expand_single_factor(
     if let Some((lvl_str, var_str)) = part.split_once('.') {
         if !lvl_str.is_empty() && !var_str.is_empty() && !var_str.contains('.') {
             let ll = lvl_str.to_ascii_lowercase();
+            // Support level-list syntax: `i(2,3).rep78`, `i(2 3)bn.rep78`, `i(1/3).x`
+            if let Some(after_i) = ll.strip_prefix("i(").or_else(|| ll.strip_prefix("ibn(")) {
+                if let Some(close) = after_i.find(')') {
+                    let list_str = after_i[..close].replace(',', " ");
+                    let col = dataset.column_index(var_str)?;
+                    let canon = dataset.variables[col].name.clone();
+                    let mut out = Vec::new();
+                    for tok in list_str.split_whitespace() {
+                        if let Some((a, b)) = tok.split_once('/') {
+                            if let (Ok(lo), Ok(hi)) = (a.parse::<i64>(), b.parse::<i64>()) {
+                                for v in lo..=hi {
+                                    out.push((
+                                        format!("{v}.{canon}"),
+                                        DesignTerm::Indicator { col, level: v as f64 },
+                                    ));
+                                }
+                            }
+                        } else if let Ok(v) = tok.parse::<f64>() {
+                            let label = if v.fract() == 0.0 {
+                                format!("{v:.0}.{canon}")
+                            } else {
+                                format!("{v}.{canon}")
+                            };
+                            out.push((label, DesignTerm::Indicator { col, level: v }));
+                        }
+                    }
+                    return Ok(out);
+                }
+            }
             if ll == "o" || ll.ends_with('o') || (ll.ends_with('b') && !ll.ends_with("bn")) {
                 // Omitted or base level indicator (`0b.x`, `o.x`): omit from design matrix
                 let _ = dataset.column_index(var_str)?;
@@ -145,12 +174,17 @@ pub(super) fn expand_single_factor(
             }
         }
     }
-    let (is_factor, base_spec, var_name) = strip_factor_prefix(part);
+    let (is_factor, raw_base_spec, var_name) = strip_factor_prefix(part);
     let col = dataset.column_index(var_name)?;
     let canon = dataset.variables[col].name.clone();
     if !is_factor {
         return Ok(vec![(canon, DesignTerm::Continuous(col))]);
     }
+    let base_spec = if raw_base_spec == FactorBase::DefaultFirst {
+        lookup_fvset_base(dataset, &canon).unwrap_or(FactorBase::DefaultFirst)
+    } else {
+        raw_base_spec
+    };
     let mut level_counts: BTreeMap<u64, (f64, usize)> = BTreeMap::new();
     for &row_idx in est_rows {
         if let Some(val) = dataset.rows[row_idx][col].as_number() {
@@ -190,6 +224,25 @@ pub(super) fn expand_single_factor(
         out.push((label, DesignTerm::Indicator { col, level }));
     }
     Ok(out)
+}
+
+pub(super) fn lookup_fvset_base(dataset: &Dataset, var_name: &str) -> Option<FactorBase> {
+    use dta::stata::dta::characteristic::CharacteristicTarget;
+    for ch in &dataset.characteristics {
+        if let CharacteristicTarget::Variable(v) = ch.target() {
+            if v == var_name && ch.name() == "fvset_base" {
+                let s = ch.value().trim().to_ascii_lowercase();
+                return match s.as_str() {
+                    "default" | "first" | "" => Some(FactorBase::DefaultFirst),
+                    "last" => Some(FactorBase::Last),
+                    "frequent" | "freq" => Some(FactorBase::Freq),
+                    "none" => Some(FactorBase::None),
+                    other => other.parse::<f64>().ok().map(FactorBase::Specific),
+                };
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn expand_rhs_token(
@@ -237,31 +290,59 @@ pub(super) fn expand_rhs_token(
     }
     if token.contains('#') {
         let parts: Vec<&str> = token.split('#').collect();
-        let mut acc: Vec<Vec<(String, DesignTerm)>> = vec![Vec::new()];
-        for part in parts {
-            let expanded = expand_single_factor(dataset, &as_interaction_part(part), est_rows)?;
-            let mut next = Vec::new();
-            for acc_pairs in &acc {
-                for (en, et) in &expanded {
-                    let mut combined = acc_pairs.clone();
-                    combined.push((en.clone(), et.clone()));
-                    next.push(combined);
-                }
-            }
-            acc = next;
-        }
-        return Ok(acc
-            .into_iter()
-            .map(|pairs| {
-                let refs: Vec<(&str, &DesignTerm)> =
-                    pairs.iter().map(|(n, t)| (n.as_str(), t)).collect();
-                let name = format_interaction_name(&refs);
-                let terms: Vec<DesignTerm> = pairs.into_iter().map(|(_, t)| t).collect();
-                (name, DesignTerm::Product(terms))
-            })
-            .collect());
+        let expand_all = false;
+        return expand_hash_token(dataset, &parts, est_rows, expand_all);
     }
     expand_single_factor(dataset, token, est_rows)
+}
+
+fn expand_hash_token(
+    dataset: &Dataset,
+    parts: &[&str],
+    est_rows: &[usize],
+    all_factor_levels: bool,
+) -> Result<Vec<(String, DesignTerm)>, String> {
+    let as_interaction_part = |part: &str| -> String {
+        if let Some(rest) = part.strip_prefix("i.").or_else(|| part.strip_prefix("I.")) {
+            if all_factor_levels {
+                return format!("ibn.{rest}");
+            }
+            return part.to_string();
+        }
+        if part.contains('.') {
+            if all_factor_levels && part.to_ascii_lowercase().starts_with("i(") {
+                return part.to_string();
+            }
+            part.to_string()
+        } else if all_factor_levels {
+            format!("ibn.{part}")
+        } else {
+            format!("i.{part}")
+        }
+    };
+    let mut acc: Vec<Vec<(String, DesignTerm)>> = vec![Vec::new()];
+    for part in parts {
+        let expanded = expand_single_factor(dataset, &as_interaction_part(part), est_rows)?;
+        let mut next = Vec::new();
+        for acc_pairs in &acc {
+            for (en, et) in &expanded {
+                let mut combined = acc_pairs.clone();
+                combined.push((en.clone(), et.clone()));
+                next.push(combined);
+            }
+        }
+        acc = next;
+    }
+    Ok(acc
+        .into_iter()
+        .map(|pairs| {
+            let refs: Vec<(&str, &DesignTerm)> =
+                pairs.iter().map(|(n, t)| (n.as_str(), t)).collect();
+            let name = format_interaction_name(&refs);
+            let terms: Vec<DesignTerm> = pairs.into_iter().map(|(_, t)| t).collect();
+            (name, DesignTerm::Product(terms))
+        })
+        .collect())
 }
 
 pub(super) fn format_interaction_name(parts: &[(&str, &DesignTerm)]) -> String {
@@ -290,10 +371,43 @@ pub fn expand_rhs_design(
     rhs_tokens: &[String],
     est_rows: &[usize],
 ) -> Result<(Vec<String>, Vec<DesignTerm>), String> {
+    // Collect continuous variables that appear as main effects (standalone or via `##`).
+    let mut main_cont_vars: Vec<String> = Vec::new();
+    for tok in rhs_tokens {
+        if tok.contains("##") {
+            for part in tok.split("##") {
+                if let Some(rest) = part.strip_prefix("c.").or_else(|| part.strip_prefix("C.")) {
+                    main_cont_vars.push(rest.to_ascii_lowercase());
+                }
+            }
+        } else if !tok.contains('#') {
+            if let Some(rest) = tok.strip_prefix("c.").or_else(|| tok.strip_prefix("C.")) {
+                main_cont_vars.push(rest.to_ascii_lowercase());
+            } else if !tok.contains('.') {
+                main_cont_vars.push(tok.to_ascii_lowercase());
+            }
+        }
+    }
+
     let mut terms: Vec<DesignTerm> = Vec::new();
     let mut term_names: Vec<String> = Vec::new();
     for token in rhs_tokens {
-        let expanded = expand_rhs_token(dataset, token, est_rows)?;
+        let expanded = if token.contains('#') && !token.contains("##") {
+            let parts: Vec<&str> = token.split('#').collect();
+            let cont_parts: Vec<String> = parts
+                .iter()
+                .filter_map(|p| {
+                    p.strip_prefix("c.")
+                        .or_else(|| p.strip_prefix("C."))
+                        .map(|r| r.to_ascii_lowercase())
+                })
+                .collect();
+            let all_levels = !cont_parts.is_empty()
+                && cont_parts.iter().any(|cv| !main_cont_vars.contains(cv));
+            expand_hash_token(dataset, &parts, est_rows, all_levels)?
+        } else {
+            expand_rhs_token(dataset, token, est_rows)?
+        };
         for (name, term) in expanded {
             if !term_names.contains(&name) {
                 term_names.push(name);

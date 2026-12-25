@@ -71,17 +71,7 @@ pub fn fit_ols(
         return Err("no observations".to_string());
     }
 
-    let mut terms: Vec<DesignTerm> = Vec::new();
-    let mut term_names: Vec<String> = Vec::new();
-    for token in rhs_tokens {
-        let expanded = expand_rhs_token(dataset, token, &est_rows)?;
-        for (name, term) in expanded {
-            if !term_names.contains(&name) {
-                term_names.push(name);
-                terms.push(term);
-            }
-        }
-    }
+    let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &est_rows)?;
 
     let p = terms.len() + if noconstant { 0 } else { 1 };
     if p == 0 {
@@ -439,17 +429,7 @@ pub(super) fn fit_areg_inner(
         return Err("no observations".to_string());
     }
 
-    let mut terms: Vec<DesignTerm> = Vec::new();
-    let mut term_names: Vec<String> = Vec::new();
-    for token in rhs_tokens {
-        let expanded = expand_rhs_token(dataset, token, &est_rows)?;
-        for (name, term) in expanded {
-            if !term_names.contains(&name) {
-                term_names.push(name);
-                terms.push(term);
-            }
-        }
-    }
+    let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &est_rows)?;
     let k = terms.len();
     if k == 0 {
         return Err("areg requires at least one independent variable".to_string());
@@ -631,15 +611,37 @@ pub(super) fn fit_areg_inner(
     }
     let mut var_cons = if is_xtreg && matches!(vce, VceMode::Cluster(_)) {
         0.0
+    } else if matches!(vce, VceMode::Robust | VceMode::Hc2 | VceMode::Hc3) {
+        let scale = (n as f64) / (df_r_ols as f64);
+        let w_sum: f64 = wt.iter().sum();
+        scale * (0..n).map(|i| (wt[i] * resids[i]).powi(2)).sum::<f64>() / (w_sum * w_sum)
     } else {
         (rmse * rmse) / (n as f64)
     };
+    let cov_slopes_ebar: Vec<f64> = if matches!(vce, VceMode::Robust | VceMode::Hc2 | VceMode::Hc3) {
+        let scale = (n as f64) / (df_r_ols as f64);
+        let w_sum: f64 = wt.iter().sum();
+        let bread = compute_xtx_inv(&r_mat, k);
+        let mut cross = vec![0.0; k];
+        for i in 0..n {
+            let w2e2 = (wt[i] * resids[i]).powi(2) / w_sum;
+            for j in 0..k {
+                cross[j] += x_dm[i][j] * w2e2;
+            }
+        }
+        (0..k)
+            .map(|j| scale * (0..k).map(|l| bread[j][l] * cross[l]).sum::<f64>())
+            .collect()
+    } else {
+        vec![0.0; k]
+    };
     for j in 0..k {
-        let mut cov_j_cons = 0.0;
+        let mut cov_j_cons = cov_slopes_ebar[j];
         for l in 0..k {
             cov_j_cons -= vcov_slopes[j][l] * x_grand[l];
             var_cons += x_grand[j] * vcov_slopes[j][l] * x_grand[l];
         }
+        var_cons -= 2.0 * x_grand[j] * cov_slopes_ebar[j];
         vcov[j][k] = cov_j_cons;
         vcov[k][j] = cov_j_cons;
     }
@@ -796,7 +798,7 @@ pub fn compute_wald_test(
     }
     let w = wald_stat(&reg.coefs, &reg.vcov, r_mat, q_vec)?;
     match reg.kind {
-        ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg
+        ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg | ModelKind::Qreg
             if reg.df_r > 0 =>
         {
             let f_val = w / (m as f64);
@@ -822,7 +824,7 @@ pub fn compute_wald_test(
     }
 }
 
-pub(super) fn wald_stat(
+pub fn wald_stat(
     coefs: &[f64],
     vcov: &[Vec<f64>],
     r_mat: &[Vec<f64>],
@@ -1180,16 +1182,7 @@ pub fn fit_rreg(
         return Err("no observations".to_string());
     }
 
-    let mut terms = Vec::new();
-    let mut term_names = Vec::new();
-    for tok in rhs_tokens {
-        for (name, term) in expand_rhs_token(dataset, tok, &est_rows)? {
-            if !term_names.contains(&name) {
-                term_names.push(name);
-                terms.push(term);
-            }
-        }
-    }
+    let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &est_rows)?;
     let p = terms.len() + 1;
     if n <= p {
         return Err(format!("insufficient observations ({n}) for rreg"));
@@ -1428,16 +1421,7 @@ pub fn fit_qreg(
     if n == 0 {
         return Err("no observations".to_string());
     }
-    let mut terms = Vec::new();
-    let mut term_names = Vec::new();
-    for tok in rhs_tokens {
-        for (name, term) in expand_rhs_token(dataset, tok, &est_rows)? {
-            if !term_names.contains(&name) {
-                term_names.push(name);
-                terms.push(term);
-            }
-        }
-    }
+    let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &est_rows)?;
     let p = terms.len() + 1;
     if n <= p {
         return Err(format!("insufficient observations ({n}) for qreg"));
@@ -1453,61 +1437,68 @@ pub fn fit_qreg(
         x[i][p - 1] = 1.0;
     }
 
-    let (mut coefs, r_unweighted, mut rank) = solve_ols_qr(x.clone(), y.clone());
-    let mut resids: Vec<f64> = (0..n)
-        .map(|i| y[i] - (0..p).map(|j| x[i][j] * coefs[j]).sum::<f64>())
-        .collect();
-    let y_scale = resids.iter().map(|e| e.abs()).sum::<f64>() / (n as f64);
-    let eps = (1e-6 * y_scale).max(1e-10);
-
-    for _ in 0..200 {
-        let mut x_w = vec![vec![0.0; p]; n];
-        let mut y_w = vec![0.0; n];
-        for i in 0..n {
-            let e = resids[i];
-            let w = if e >= 0.0 {
-                quantile / e.abs().max(eps)
-            } else {
-                (1.0 - quantile) / e.abs().max(eps)
-            };
-            let sw = w.sqrt();
-            y_w[i] = y[i] * sw;
-            for j in 0..p {
-                x_w[i][j] = x[i][j] * sw;
+    let (init_coefs, r_unweighted, _init_rank) = solve_ols_qr(x.clone(), y.clone());
+    let run_irls = |init_coefs: &[f64], tau: f64| -> (Vec<f64>, Vec<f64>, usize) {
+        let mut b = init_coefs.to_vec();
+        let mut r_vec: Vec<f64> = (0..n)
+            .map(|i| y[i] - (0..p).map(|j| x[i][j] * b[j]).sum::<f64>())
+            .collect();
+        let y_scale = r_vec.iter().map(|e| e.abs()).sum::<f64>() / (n as f64);
+        let eps = (1e-9 * y_scale).max(1e-12);
+        let mut rnk = p;
+        for _ in 0..500 {
+            let mut x_w = vec![vec![0.0; p]; n];
+            let mut y_w = vec![0.0; n];
+            for i in 0..n {
+                let e = r_vec[i];
+                let w = if e >= 0.0 {
+                    tau / e.abs().max(eps)
+                } else {
+                    (1.0 - tau) / e.abs().max(eps)
+                };
+                let sw = w.sqrt();
+                y_w[i] = y[i] * sw;
+                for j in 0..p {
+                    x_w[i][j] = x[i][j] * sw;
+                }
+            }
+            let (next_b, _, next_rnk) = solve_ols_qr(x_w, y_w);
+            let max_diff = b
+                .iter()
+                .zip(&next_b)
+                .map(|(a, c)| (a - c).abs())
+                .fold(0.0_f64, f64::max);
+            b = next_b;
+            rnk = next_rnk;
+            for i in 0..n {
+                r_vec[i] = y[i] - (0..p).map(|j| x[i][j] * b[j]).sum::<f64>();
+            }
+            if max_diff < 1e-10 {
+                break;
             }
         }
-        let (next_coefs, _, next_rank) = solve_ols_qr(x_w, y_w);
-        let max_diff = coefs
-            .iter()
-            .zip(&next_coefs)
-            .map(|(a, b)| (a - b).abs())
-            .fold(0.0_f64, f64::max);
-        coefs = next_coefs;
-        rank = next_rank;
-        for i in 0..n {
-            resids[i] = y[i] - (0..p).map(|j| x[i][j] * coefs[j]).sum::<f64>();
-        }
-        if max_diff < 1e-8 {
-            break;
-        }
-    }
+        (b, r_vec, rnk)
+    };
+    let (coefs, resids, rank) = run_irls(&init_coefs, quantile);
 
-    // Asymptotic IID variance: q*(1-q) / f_u(0)^2 * (X'X)^-1 using Hall-Sheather / Silverman density estimate.
-    let mut sorted_r = resids.clone();
-    sorted_r.sort_by(|a, b| a.total_cmp(b));
-    let iqr = (sorted_r[(3 * n / 4).min(n - 1)] - sorted_r[n / 4]).abs();
-    let sd_r = (resids.iter().map(|e| e * e).sum::<f64>() / ((n - p).max(1) as f64)).sqrt();
-    let h = (0.9 * sd_r.min(iqr / 1.34).max(1e-6) * (n as f64).powf(-0.2)).max(1e-6);
-    let f0 = (resids
-        .iter()
-        .map(|&e| {
-            let u = e / h;
-            (-0.5 * u * u).exp() / (2.0 * std::f64::consts::PI).sqrt()
-        })
-        .sum::<f64>()
-        / ((n as f64) * h))
-        .max(1e-6);
-    let scale = quantile * (1.0 - quantile) / (f0 * f0);
+    // Stata 19 default qreg VCE: vce(iid, fitted hsheather).
+    // Hall-Sheather bandwidth with alpha = 0.05 (95% level).
+    let z_tau = normal_inv_cdf(quantile);
+    let phi_tau = (-0.5 * z_tau * z_tau).exp() / (2.0 * std::f64::consts::PI).sqrt();
+    let z_alpha = normal_inv_cdf(0.975);
+    let hs = (n as f64).powf(-1.0 / 3.0)
+        * z_alpha.powf(2.0 / 3.0)
+        * (1.5 * phi_tau * phi_tau / (2.0 * z_tau * z_tau + 1.0)).powf(1.0 / 3.0);
+    let h = hs.min(quantile - 1e-4).min(1.0 - quantile - 1e-4).max(1e-4);
+    let (b_hi, _, _) = run_irls(&coefs, quantile + h);
+    let (b_lo, _, _) = run_irls(&coefs, quantile - h);
+    let x_bar: Vec<f64> = (0..p)
+        .map(|j| x.iter().map(|row| row[j]).sum::<f64>() / (n as f64))
+        .collect();
+    let q_hi: f64 = x_bar.iter().zip(&b_hi).map(|(a, b)| a * b).sum();
+    let q_lo: f64 = x_bar.iter().zip(&b_lo).map(|(a, b)| a * b).sum();
+    let sparsity = ((q_hi - q_lo) / (2.0 * h)).abs().max(1e-12);
+    let scale = sparsity * sparsity * quantile * (1.0 - quantile);
     let xtx_inv = compute_xtx_inv(&r_unweighted, p);
     let vcov = scale_matrix(&xtx_inv, scale);
     let ses = diag_sqrt(&vcov);
@@ -2248,7 +2239,7 @@ pub fn fit_sureg(
                 resids[i][r] = y_eqs[i][r] - yhat;
             }
         }
-        if max_diff < 1e-8 {
+        if max_diff < 1e-10 {
             break;
         }
     }

@@ -158,12 +158,12 @@ test_that("stataguide-accounting Ch5 bootstrap scripts run 100% unmodified", {
   r3 <- run_dodo(s3, workdir = ch5_dir, quiet = FALSE)
   expect_identical(r3$status, 0L, info = paste(r3$output, collapse = "\n"))
   out3 <- paste(r3$output, collapse = "\n")
-  expect_true(grepl("Bootstrap results \\(N = 1000, Replications = 1000\\)", out3))
+  expect_true(grepl("Bootstrap results", out3, fixed = TRUE) && grepl("1,000", out3, fixed = TRUE) && grepl("Replications\\s*=\\s*1000", out3))
 
   r4 <- run_dodo(s4, workdir = ch5_dir, quiet = FALSE)
   expect_identical(r4$status, 0L, info = paste(r4$output, collapse = "\n"))
   out4 <- paste(r4$output, collapse = "\n")
-  expect_true(grepl("Bootstrap results \\(N = 1000, Replications = 1000\\)", out4))
+  expect_true(grepl("Bootstrap results", out4, fixed = TRUE) && grepl("1,000", out4, fixed = TRUE) && grepl("Replications\\s*=\\s*1000", out4))
 })
 
 test_that("MI-making-up frame + MI simulation pipeline matches real Stata estimates.dta schema", {

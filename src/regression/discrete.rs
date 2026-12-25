@@ -107,17 +107,7 @@ fn fit_binary_mle_impl(
         .map(|&r| wt_col.and_then(|c| dataset.rows[r][c].as_number()).unwrap_or(1.0))
         .collect();
     let n_w: f64 = wt.iter().sum();
-    let mut terms: Vec<DesignTerm> = Vec::new();
-    let mut term_names: Vec<String> = Vec::new();
-    for token in rhs_tokens {
-        let expanded = expand_rhs_token(dataset, token, &est_rows)?;
-        for (name, term) in expanded {
-            if !term_names.contains(&name) {
-                term_names.push(name);
-                terms.push(term);
-            }
-        }
-    }
+    let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &est_rows)?;
 
     let p = terms.len() + if noconstant { 0 } else { 1 };
     if p == 0 {
@@ -320,8 +310,9 @@ fn fit_binary_mle_impl(
         let ll_diff = (next_ll - current_ll).abs();
         let ll_rel = ll_diff / (current_ll.abs() + 1.0);
         current_ll = next_ll;
-        if (max_step < 1e-7 && ll_rel < 1e-7)
-            || (max_step < 1e-5 && ll_rel < 1e-11)
+        if max_step < 1e-9
+            || (max_step < 1e-7 && ll_rel < 1e-12)
+            || (max_step < 1e-6 && ll_rel < 1e-14)
             || (asis && ll_diff < 1e-10)
         {
             converged = true;
@@ -349,7 +340,16 @@ fn fit_binary_mle_impl(
                 let pr = normal_cdf(eta).clamp(1e-15, 1.0 - 1e-15);
                 let phi = normal_pdf(eta);
                 let denom = (pr * (1.0 - pr)).max(1e-15);
-                ((y[i] - pr) * phi / denom, (phi * phi) / denom)
+                let score = (y[i] - pr) * phi / denom;
+                let w = if fractional {
+                    // Exact observed negative Hessian weight for quasi-MLE sandwich bread
+                    let r1 = phi / pr;
+                    let r0 = phi / (1.0 - pr);
+                    y[i] * r1 * (r1 + eta) + (1.0 - y[i]) * r0 * (r0 - eta)
+                } else {
+                    (phi * phi) / denom
+                };
+                (score, w)
             }
             ModelKind::Cloglog => {
                 let e = eta.clamp(-30.0, 10.0).exp();
@@ -1907,6 +1907,7 @@ pub fn fit_clogit(
     }
 
     let mut active_cols: Vec<usize> = Vec::new();
+    let mut omitted_within: Vec<String> = Vec::new();
     for j in 0..p_full {
         let mut varies = false;
         for g in &kept_groups {
@@ -1918,6 +1919,8 @@ pub fn fit_clogit(
         }
         if varies {
             active_cols.push(j);
+        } else if let Some(nm) = term_names.get(j) {
+            omitted_within.push(nm.clone());
         }
     }
     let p = active_cols.len();
@@ -2159,6 +2162,15 @@ pub fn fit_clogit(
     extra_e.insert("chi2type".to_string(), Cell::String(chi2type.to_string()));
     if has_multiple_pos {
         extra_e.insert("multiple".to_string(), Cell::String("multiple".to_string()));
+    }
+    if !omitted_within.is_empty() {
+        extra_e.insert(
+            "omitted_within".to_string(),
+            Cell::String(omitted_within.join(" ")),
+        );
+    }
+    if is_fweight {
+        extra_e.insert("wtype".to_string(), Cell::String("fweight".to_string()));
     }
 
     Ok(FittedRegression {

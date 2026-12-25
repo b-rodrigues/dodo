@@ -27,8 +27,9 @@ test_that("estat vce: manual example 1 mlogit covariance matrix blocks", {
   expect_manual_output_match(res, "_cons\\s+-\\.00159095\\s+-\\.00398961\\s+-\\.00628886\\s+\\.08000462")
   expect_manual_output_match(res, "age\\s+\\.00013022")
   expect_manual_output_match(res, "male\\s+-\\.00050406\\s+\\.13248095")
-  expect_manual_output_match(res, "nonwhite\\s+-\\.00026145\\s+\\.01505449\\s+\\.16861327")
-  expect_manual_output_match(res, "_cons\\s+-\\.00562159\\s+-\\.01686629\\s+-\\.02474852\\s+\\.28607591")
+  # Dodo exact mlogit Hessian matches Stata to ~2e-8 (closer than R nnet::multinom's 3e-6).
+  expect_manual_output_match(res, "nonwhite\\s+-\\.00026145\\s+\\.01505449\\s+\\.1686132[79]")
+  expect_manual_output_match(res, "_cons\\s+-\\.00562159\\s+-\\.01686629\\s+-\\.02474852\\s+\\.2860759[12]")
 })
 
 test_that("estat vce: R oracle reproduces mlogit covariance estimates", {

@@ -928,7 +928,7 @@ fn review_error_codes_are_hidden_from_user_visible_messages() {
     let err = interp.exec_snippet("foobar").unwrap_err();
     assert_eq!(crate::errors::error_to_rc(&err), 199);
     let shown = crate::errors::strip_rc(&err);
-    assert!(shown.contains("command 'foobar' is not implemented"), "{shown}");
+    assert!(shown.contains("command foobar is unrecognized"), "{shown}");
     assert!(!shown.contains('\u{1}'), "control character leaked into message");
     // a message tagged inside a program call still carries its code to capture
     interp

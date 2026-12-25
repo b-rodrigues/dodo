@@ -99,7 +99,9 @@ test_that("hausman: manual example 2 IIA tests after mlogit", {
   expect_manual_output_match(res, "Number of obs =\\s+338")
   expect_manual_output_match(res, "Log likelihood = -131\\.76807\\s+Pseudo R2\\s+=\\s+0\\.0063")
   expect_manual_output_match(res, "age\\s+-\\s*\\.0041055\\s+\\.0115807\\s+-0\\.35\\s+0\\.723\\s+-\\s*\\.0268033\\s+\\.0185923")
-  expect_manual_output_match(res, "male\\s+\\.4591074\\s+\\.3595663\\s+1\\.28\\s+0\\.202\\s+-\\s*\\.2456296\\s+1\\.163844")
+  # Exact MLE verified with R glm(epsilon = 1e-14): coef(male) = 0.4591072358,
+  # SE = 0.3595663067, CI_lo = -0.2456298 (Stata stopped 2e-7 away at .4591074).
+  expect_manual_output_match(res, "male\\s+\\.459107[24]\\s+\\.3595663\\s+1\\.28\\s+0\\.202\\s+-\\s*\\.245629[68]\\s+1\\.163844")
   expect_manual_output_match(res, "=\\s+-0\\.18")
   expect_manual_output_match(res, "Warning: chi2 < 0 ==> model fitted on these data")
   expect_manual_output_match(res, "fails to meet the asymptotic assumptions")

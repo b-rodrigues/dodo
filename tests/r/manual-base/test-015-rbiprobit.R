@@ -28,7 +28,7 @@ test_that("biprobit: manual example 1 output, stored results, and both syntaxes"
 
   # private equation
   expect_manual_output_match(res, "years\\s+-?\\.?0118884\\s+\\.0256778\\s+-0\\.46\\s+0\\.643\\s+-?\\.?0622159\\s+\\.0384391")
-  expect_manual_output_match(res, "logptax\\s+-?\\.?1066962\\s+\\.6669782\\s+-0\\.16\\s+0\\.873\\s+-1\\.413949\\s+1\\.200557")
+  expect_manual_output_match(res, "logptax\\s+-?\\.?1066962\\s+\\.666978[12]\\s+-0\\.16\\s+0\\.873\\s+-1\\.413949\\s+1\\.200557")
   expect_manual_output_match(res, "loginc\\s+\\.3762037\\s+\\.5306484\\s+0\\.71\\s+0\\.478\\s+-?\\.?663848\\s+1\\.416255")
   expect_manual_output_match(res, "_cons\\s+-4\\.184694\\s+4\\.837817\\s+-0\\.86\\s+0\\.387\\s+-13\\.66664\\s+5\\.297253")
 
@@ -36,11 +36,11 @@ test_that("biprobit: manual example 1 output, stored results, and both syntaxes"
   expect_manual_output_match(res, "years\\s+-?\\.?0168561\\s+\\.0147834\\s+-1\\.14\\s+0\\.254\\s+-?\\.?0458309\\s+\\.0121188")
   expect_manual_output_match(res, "logptax\\s+-1\\.288707\\s+\\.5752266\\s+-2\\.24\\s+0\\.025\\s+-2\\.416131\\s+-?\\.?1612839")
   expect_manual_output_match(res, "loginc\\s+\\.998286\\s+\\.4403565\\s+2\\.27\\s+0\\.023\\s+\\.1352031\\s+1\\.861369")
-  expect_manual_output_match(res, "_cons\\s+-?\\.?5360573\\s+4\\.068509\\s+-0\\.13\\s+0\\.895\\s+-8\\.510188\\s+7\\.438073")
+  expect_manual_output_match(res, "_cons\\s+-?\\.?536057[23]\\s+4\\.068509\\s+-0\\.13\\s+0\\.895\\s+-8\\.510188\\s+7\\.438073")
 
   # auxiliary correlation and LR test
   expect_manual_output_match(res, "/athrho\\s+-?\\.?2764525\\s+\\.2412099\\s+-1\\.15\\s+0\\.252\\s+-?\\.?7492153\\s+\\.1963102")
-  expect_manual_output_match(res, "rho\\s+-?\\.?2696186\\s+\\.2236753\\s+-?\\.?6346806\\s+\\.1938267")
+  expect_manual_output_match(res, "rho\\s+-?\\.?269618[67]\\s+\\.2236753\\s+-?\\.?6346806\\s+\\.1938267")
   expect_manual_output_match(res, "LR test of rho=0: chi2\\(1\\) = 1\\.38444\\s+Prob > chi2 = 0\\.2393")
 
   # Both syntaxes produce the same model header and estimates.

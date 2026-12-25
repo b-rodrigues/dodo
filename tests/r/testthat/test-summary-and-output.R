@@ -34,9 +34,9 @@ test_that("summarize / sum prints Obs, Mean, Std. dev., Min, Max and handles mis
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 
-  expect_match(res$output, "Variable\\s*\\|\\s*Obs\\s+Mean\\s+Std\\. dev\\.\\s+Min\\s+Max")
-  expect_match(res$output, "x\\s*\\|\\s*3\\s+20\\.0000\\s+10\\.0000\\s+10\\.0000\\s+30\\.0000")
-  expect_match(res$output, "all_miss\\s*\\|\\s*0\\s+\\.")
+  expect_match(res$output, "Variable\\s+Obs\\s+Mean\\s+Std\\. dev\\.\\s+Min\\s+Max")
+  expect_match(res$output, "x\\s+3\\s+20\\s+10\\s+10\\s+30")
+  expect_match(res$output, "(?m)all_miss\\s+0\\s*$", perl = TRUE)
 })
 
 test_that("tabulate / tab prints frequency counts including missing values", {
@@ -53,9 +53,9 @@ test_that("tabulate / tab prints frequency counts including missing values", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 
-  expect_match(res$output, "cat\\s*\\|\\s*Freq\\.")
-  expect_match(res$output, "a\\s*\\|\\s*2")
-  expect_match(res$output, "b\\s*\\|\\s*3")
+  expect_match(res$output, "cat\\s+Freq\\.")
+  expect_match(res$output, "a\\s+2\\s+40\\.00")
+  expect_match(res$output, "b\\s+3\\s+60\\.00")
 })
 
 test_that("tabulate, summarize(var) computes per-group Mean, Std. dev., Freq., Total, and r()", {
@@ -122,5 +122,5 @@ test_that("summarize respects if qualifier after in-range replace (rolled in fro
     'assert r(N) == 3'
   ), quiet = FALSE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_match(res$output, "hwage \\|\\s+3")
+  expect_match(res$output, "hwage\\s+3")
 })

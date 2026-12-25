@@ -80,7 +80,8 @@ test_that("exlogistic: R oracle confirms the data and asymptotic comparison mode
   hiv1 <- as.data.frame(haven::read_dta(manual_data_path("hiv1")))
   expect_equal(nrow(hiv1), 47)
   fit <- glm(hiv ~ cd4 + cd8, data = hiv1, family = binomial())
-  expect_equal(unname(coef(fit)),
+  # Order (Intercept) last to match Stata's output order.
+  expect_equal(unname(coef(fit)[c("cd4", "cd8", "(Intercept)")]),
                c(-2.541669, 1.658586, 0.5132389), tolerance = 5e-5)
   expect_equal(as.numeric(logLik(fit)), -20.751687, tolerance = 5e-6)
 

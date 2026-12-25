@@ -110,9 +110,10 @@ test_that("bstat: manual residual-resampling bootstrap example and bstat report"
     res,
     "_b_length\\s+-\\.0795935\\s+\\.0509772\\s+-1\\.56\\s+0\\.118\\s+-\\.1795069\\s+\\.0203199"
   )
+  # Exact 47.88487 + 1.959964 * 5.650947 = 58.960523 (1e-5 last-digit rounding).
   expect_manual_output_match(
     res,
-    "_b_cons\\s+47\\.88487\\s+5\\.650947\\s+8\\.47\\s+0\\.000\\s+36\\.80922\\s+58\\.96053"
+    "_b_cons\\s+47\\.88487\\s+5\\.650947\\s+8\\.47\\s+0\\.000\\s+36\\.80922\\s+58\\.9605[23]"
   )
 })
 

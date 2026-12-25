@@ -1166,6 +1166,7 @@ impl Interpreter {
                 dataset.variables.len()
             );
         }
+        self.hydrate_svy_from_characteristics(&dataset);
         self.dataset = Some(dataset);
         Ok(())
     }
@@ -1213,8 +1214,46 @@ impl Interpreter {
                 dataset.variables.len()
             );
         }
+        self.hydrate_svy_from_characteristics(&dataset);
         self.dataset = Some(dataset);
         Ok(())
+    }
+
+    pub(super) fn hydrate_svy_from_characteristics(&mut self, ds: &Dataset) {
+        let get = |name: &str| -> Option<String> {
+            let alt = name.strip_prefix('_').unwrap_or(name);
+            ds.characteristics
+                .iter()
+                .find(|c| {
+                    matches!(
+                        c.target(),
+                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                    ) && (c.name() == name || c.name() == alt)
+                })
+                .map(|c| c.value().trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
+        let psu = get("_svy_su1");
+        let strata = get("_svy_strata1");
+        let pweight = get("_svy_wvar");
+        let wtype = get("_svy_wtype");
+        let fpc = get("_svy_fpc1");
+        let vce = get("_svy_vce").unwrap_or_else(|| "linearized".to_string());
+        let singleunit = get("_svy_singleunit");
+        if psu.is_some() || strata.is_some() || pweight.is_some() {
+            self.svy_design = Some(SvyDesign {
+                psu,
+                strata,
+                pweight,
+                wtype,
+                fpc,
+                vce: Some(vce),
+                singleunit,
+                dof: None,
+            });
+        } else {
+            self.svy_design = None;
+        }
     }
 
     pub(super) fn exec_import_excel(&mut self, rest: &str, quiet: bool) -> Result<(), String> {

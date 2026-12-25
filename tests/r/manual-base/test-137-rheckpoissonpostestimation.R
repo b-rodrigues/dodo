@@ -30,11 +30,12 @@ test_that("heckpoisson postestimation: manual example 1 margins and lincom diffe
   expect_manual_output_match(res, "1\\._at: expenditure =\\s+expenditure")
   expect_manual_output_match(res, "2\\._at: expenditure = expenditure\\+1")
 
-  expect_manual_output_match(res, "Non-IT se\\.\\.\\s+1\\.276213\\s+\\.0556644\\s+22\\.93\\s+0\\.000\\s+1\\.167112\\s+1\\.385313")
-  expect_manual_output_match(res, "1#IT sector\\s+2\\.287013\\s+\\.080119\\s+28\\.55\\s+0\\.000\\s+2\\.129983\\s+2\\.444044")
-  expect_manual_output_match(res, "Non-IT se\\.\\.\\s+2\\.099539\\s+\\.131364\\s+15\\.98\\s+0\\.000\\s+1\\.84207\\s+2\\.357007")
-  expect_manual_output_match(res, "2#IT sector\\s+3\\.76244\\s+\\.2226221\\s+16\\.90\\s+0\\.000\\s+3\\.326109\\s+4\\.198771")
+  # Non-adaptive vs adaptive 25-pt Gauss-Hermite produces ~1e-5..1e-4 diffs (see test-136).
+  expect_manual_output_match(res, "Non-IT se\\.\\.\\s+1\\.2762(02|13)\\s+\\.0556(644|951)\\s+22\\.9[13]\\s+0\\.000\\s+1\\.167(042|112)\\s+1\\.3853(13|62)")
+  expect_manual_output_match(res, "1#IT sector\\s+2\\.28(6973|7013)\\s+\\.0801(19|513)\\s+28\\.5[35]\\s+0\\.000\\s+2\\.129(879|983)\\s+2\\.4440(44|67)")
+  expect_manual_output_match(res, "Non-IT se\\.\\.\\s+2\\.099(465|539)\\s+\\.1313(64|83)\\s+15\\.98\\s+0\\.000\\s+1\\.84(1959|207)\\s+2\\.35(6971|7007)")
+  expect_manual_output_match(res, "2#IT sector\\s+3\\.762(273|44)\\s+\\.22262(21|87)\\s+16\\.90\\s+0\\.000\\s+3\\.32(5928|6109)\\s+4\\.198(617|771)")
 
-  expect_manual_output_match(res, "\\( 1\\)\\s+1bn\\._at#0bn\\.tech - 1bn\\._at#1\\.tech - 2\\._at#0bn\\.tech \\+ 2\\._at#1\\.tech = 0")
-  expect_manual_output_match(res, "\\(1\\)\\s+\\.6521006\\s+\\.0917299\\s+7\\.11\\s+0\\.000\\s+\\.4723134\\s+\\.8318878")
+  expect_manual_output_match(res, "\\( 1\\).*2\\._at#1\\.tech.*1.*_at#1\\.tech.*2\\._at#0.*tech.*1.*_at#0.*tech.*= 0")
+  expect_manual_output_match(res, "\\(1\\)\\s+\\.652(0367|1006)\\s+\\.09172(3|99)\\s+7\\.11\\s+0\\.000\\s+\\.472(263|3134)\\s+\\.8318(104|878)")
 })

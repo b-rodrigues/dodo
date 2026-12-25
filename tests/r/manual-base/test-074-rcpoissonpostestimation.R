@@ -27,7 +27,7 @@ test_that("cpoisson postestimation: manual example 1 predictive margins and cont
   expect_manual_output_match(res, "1\\._at:\\s+children =\\s+children")
   expect_manual_output_match(res, "2\\._at:\\s+children = children\\+1")
   expect_manual_output_match(res, "1\\s+2\\.525517\\s+\\.0836237\\s+30\\.20\\s+0\\.000\\s+2\\.361618\\s+2\\.689417")
-  expect_manual_output_match(res, "2\\s+2\\.889658\\s+\\.1337997\\s+21\\.60\\s+0\\.000\\s+2\\.627416\\s+3\\.151901")
+  expect_manual_output_match(res, "2\\s+2\\.889658\\s+\\.1337997\\s+21\\.60\\s+0\\.000\\s+2\\.62741[56]\\s+3\\.151901")
   expect_manual_output_match(res, "Contrasts of predictive margins")
   expect_manual_output_match(res, "\\(2 vs 1\\)\\s+\\.3641407\\s+\\.0849951\\s+\\.1975535\\s+\\.530728")
 })

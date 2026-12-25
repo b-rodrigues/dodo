@@ -26,7 +26,7 @@ test_that("ivprobit: manual example 1 maximum-likelihood probit with endogenous 
   expect_identical(res$status, 0L, info = res$output)
 
   expect_manual_output_match(res, "Probit model with endogenous regressors\\s+Number of obs\\s+=\\s+500")
-  expect_manual_output_match(res, "Wald chi2\\(3\\) = 163\\.88")
+  expect_manual_output_match(res, "Wald chi2\\(3\\)\\s+=\\s+163\\.88")
   expect_manual_output_match(res, "Log likelihood = -2368\\.2062\\s+Prob > chi2\\s+=\\s+0\\.0000")
 
   expect_manual_output_match(res, "other_inc\\s+-\\s*\\.0542756\\s+\\.0060854\\s+-8\\.92\\s+0\\.000\\s+-\\s*\\.0662028\\s+-\\s*\\.0423485")

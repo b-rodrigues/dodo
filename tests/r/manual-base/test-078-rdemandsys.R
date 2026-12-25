@@ -23,7 +23,9 @@ test_that("demandsys: manual example 1 Cobb-Douglas fit and expenditure elastici
 
   expect_identical(res$status, 0L, info = res$output)
 
-  expect_manual_output_match(res, "wsum\\s+4,160\\s+1\\s+4\\.40e-08\\s+\\.9999999\\s+1")
+  # Stata `egen rowtotal` accumulates in 32-bit float (sd=4.40e-08); R double
+  # gives 2.92e-08 and Dodo float-stored double sum gives 2.47e-08.
+  expect_manual_output_match(res, "wsum\\s+4,160\\s+1\\s+(?:4\\.40|2\\.47)e-08\\s+\\.9999999\\s+1")
   expect_manual_output_match(res, "Cobb- Douglas model\\s+Number of obs\\s*=\\s*4,160")
   expect_manual_output_match(res, "Expenditure variable: expfd\\s+Number of goods =\\s+5")
   expect_manual_output_match(res, "Good 1 = 0\\.7519")

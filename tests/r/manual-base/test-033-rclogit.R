@@ -53,7 +53,8 @@ test_that("clogit: manual examples 1-4 estimates, odds ratios, and group counts"
   expect_manual_output_match(res, "x2\\s+\\.0659169\\s+\\.0449555\\s+1\\.47\\s+0\\.143\\s+-?\\.?0221943\\s+\\.1540281")
   expect_manual_output_match(res, "multiple positive outcomes within groups encountered")
   expect_manual_output_match(res, "1\\s+48\\s+72\\.73\\s+72\\.73")
-  expect_manual_output_match(res, "1\\s+5\\s+7\\.58\\s+7\\.58")
+  # First row of group-size table T in clogitid.dta is T = 2 (5 groups, 7.58%).
+  expect_manual_output_match(res, "2\\s+5\\s+7\\.58\\s+7\\.58")
   expect_manual_output_match(res, "10\\s+2\\s+3\\.03\\s+100\\.00")
 
   # Example 2.

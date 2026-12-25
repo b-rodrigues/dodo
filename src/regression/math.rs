@@ -91,7 +91,7 @@ pub(super) fn diag_sqrt(m: &[Vec<f64>]) -> Vec<f64> {
     (0..m.len()).map(|i| m[i][i].max(0.0).sqrt()).collect()
 }
 
-pub(super) fn sandwich_matrix(bread: &[Vec<f64>], meat: &[Vec<f64>], scale: f64) -> Vec<Vec<f64>> {
+pub fn sandwich_matrix(bread: &[Vec<f64>], meat: &[Vec<f64>], scale: f64) -> Vec<Vec<f64>> {
     let p = bread.len();
     let mut bm = vec![vec![0.0; p]; p];
     #[allow(clippy::needless_range_loop)]
@@ -118,7 +118,7 @@ pub(super) fn sandwich_matrix(bread: &[Vec<f64>], meat: &[Vec<f64>], scale: f64)
     out
 }
 
-pub(super) fn solve_linear_system(a: &[Vec<f64>], b: &[f64]) -> Result<Vec<f64>, String> {
+pub fn solve_linear_system(a: &[Vec<f64>], b: &[f64]) -> Result<Vec<f64>, String> {
     let n = a.len();
     let mut aug = vec![vec![0.0; n + 1]; n];
     for i in 0..n {
@@ -163,13 +163,31 @@ pub(super) fn solve_linear_system(a: &[Vec<f64>], b: &[f64]) -> Result<Vec<f64>,
 
 pub fn invert_matrix(a: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, String> {
     let n = a.len();
+    // Diagonal preconditioning D^-1 A D^-1 improves accuracy dramatically for
+    // ill-scaled Hessians (e.g. near-boundary Heckman MLE).
+    let d: Vec<f64> = (0..n)
+        .map(|i| {
+            let ad = a[i][i].abs();
+            if ad > 0.0 && ad.is_finite() {
+                1.0 / ad.sqrt()
+            } else {
+                1.0
+            }
+        })
+        .collect();
+    let mut scaled = vec![vec![0.0; n]; n];
+    for i in 0..n {
+        for j in 0..n {
+            scaled[i][j] = d[i] * a[i][j] * d[j];
+        }
+    }
     let mut inv = vec![vec![0.0; n]; n];
     for col in 0..n {
         let mut e = vec![0.0; n];
         e[col] = 1.0;
-        let sol = solve_linear_system(a, &e)?;
+        let sol = solve_linear_system(&scaled, &e)?;
         for row in 0..n {
-            inv[row][col] = sol[row];
+            inv[row][col] = d[row] * sol[row] * d[col];
         }
     }
     Ok(inv)
@@ -413,6 +431,37 @@ pub fn f_sf(f: f64, d1: f64, d2: f64) -> f64 {
     reg_incomplete_beta(x, 0.5 * d2, 0.5 * d1)
 }
 
+/// Inverse CDF (lower-tail quantile `p`) of the F(`d1`, `d2`) distribution.
+pub fn f_inv(d1: f64, d2: f64, p: f64) -> f64 {
+    if !d1.is_finite() || !d2.is_finite() || d1 <= 0.0 || d2 <= 0.0 || !(0.0..=1.0).contains(&p) {
+        return f64::NAN;
+    }
+    if p == 0.0 {
+        return 0.0;
+    }
+    if p == 1.0 {
+        return f64::INFINITY;
+    }
+    let target_sf = 1.0 - p;
+    let mut lo = 0.0_f64;
+    let mut hi = 1.0_f64;
+    while f_sf(hi, d1, d2) > target_sf && hi < 1e18 {
+        hi *= 2.0;
+    }
+    for _ in 0..120 {
+        let mid = 0.5 * (lo + hi);
+        if f_sf(mid, d1, d2) > target_sf {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        if (hi - lo) <= 1e-12 * hi.max(1.0) {
+            break;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
 // Regularized upper incomplete gamma Q(a, x) for chi2 survival function.
 pub fn chi2_sf(x: f64, df: f64) -> f64 {
     if !x.is_finite() || x < 0.0 || df <= 0.0 {
@@ -541,6 +590,166 @@ pub fn invnchi2(df: f64, np: f64, p: f64) -> f64 {
     for _ in 0..100 {
         let mid = 0.5 * (lo + hi);
         if nchi2_cdf(df, np, mid) < p {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        if (hi - lo) <= 1e-12 * hi.max(1.0) {
+            break;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+/// Noncentral Student's t CDF `P(T <= t)` with `df > 0` and noncentrality `ncp`.
+/// Uses the Poisson-weighted regularized incomplete beta series (Lenth 1989).
+pub fn nct_cdf(df: f64, ncp: f64, t: f64) -> f64 {
+    if !df.is_finite() || !ncp.is_finite() || !t.is_finite() || df <= 0.0 {
+        return f64::NAN;
+    }
+    if t < 0.0 {
+        return (1.0 - nct_cdf(df, -ncp, -t)).clamp(0.0, 1.0);
+    }
+    if t == 0.0 {
+        return normal_cdf(-ncp);
+    }
+    let y = (t * t) / (t * t + df);
+    let half_d2 = 0.5 * ncp * ncp;
+    let mut sum = 0.0;
+    let mut p_j = (-half_d2).exp();
+    let mut q_j = ncp * (-half_d2).exp() * (2.0 / std::f64::consts::PI).sqrt();
+    // Center around mode for large |ncp| to avoid underflow
+    let mode = half_d2.floor() as usize;
+    if half_d2 > 20.0 {
+        let log_base_p = mode as f64 * half_d2.ln() - half_d2 - ln_gamma(mode as f64 + 1.0);
+        let log_base_q =
+            mode as f64 * half_d2.ln() - half_d2 - ln_gamma(mode as f64 + 1.5);
+        let mut pw = log_base_p.exp();
+        let mut qw = ncp * (2.0_f64).sqrt() * log_base_q.exp();
+        // Forward from mode
+        let mut fwd_p = pw;
+        let mut fwd_q = qw;
+        for j in mode..mode + 500 {
+            let jf = j as f64;
+            let tp = fwd_p * reg_incomplete_beta(y, jf + 0.5, 0.5 * df);
+            let tq = fwd_q * reg_incomplete_beta(y, jf + 1.0, 0.5 * df);
+            sum += tp + tq;
+            if j > mode && tp.abs() + tq.abs() < 1e-15 * (sum.abs() + 1e-15) {
+                break;
+            }
+            fwd_p *= half_d2 / (jf + 1.0);
+            fwd_q *= half_d2 / (jf + 1.5);
+        }
+        // Backward from mode - 1
+        for j in (0..mode).rev() {
+            let jf = j as f64;
+            pw *= (jf + 1.0) / half_d2;
+            qw *= (jf + 1.5) / half_d2;
+            let tp = pw * reg_incomplete_beta(y, jf + 0.5, 0.5 * df);
+            let tq = qw * reg_incomplete_beta(y, jf + 1.0, 0.5 * df);
+            sum += tp + tq;
+            if tp.abs() + tq.abs() < 1e-15 * (sum.abs() + 1e-15) {
+                break;
+            }
+        }
+    } else {
+        for j in 0..500 {
+            let jf = j as f64;
+            let tp = p_j * reg_incomplete_beta(y, jf + 0.5, 0.5 * df);
+            let tq = q_j * reg_incomplete_beta(y, jf + 1.0, 0.5 * df);
+            sum += tp + tq;
+            if j > 2 && jf > half_d2 && tp.abs() + tq.abs() < 1e-15 * (sum.abs() + 1e-15) {
+                break;
+            }
+            p_j *= half_d2 / (jf + 1.0);
+            q_j *= half_d2 / (jf + 1.5);
+        }
+    }
+    (normal_cdf(-ncp) + 0.5 * sum).clamp(0.0, 1.0)
+}
+
+/// Noncentrality parameter `ncp` such that `nct_cdf(df, ncp, t) == p`.
+pub fn npnt(df: f64, t: f64, p: f64) -> f64 {
+    if !df.is_finite() || !t.is_finite() || !p.is_finite() || df <= 0.0 || p <= 0.0 || p >= 1.0 {
+        return f64::NAN;
+    }
+    let mut lo = t - 10.0;
+    let mut hi = t + 10.0;
+    // nct_cdf is strictly decreasing in ncp
+    while nct_cdf(df, lo, t) < p && lo > -1e6 {
+        lo = lo - (hi - lo).max(10.0);
+    }
+    while nct_cdf(df, hi, t) > p && hi < 1e6 {
+        hi = hi + (hi - lo).max(10.0);
+    }
+    for _ in 0..100 {
+        let mid = 0.5 * (lo + hi);
+        if nct_cdf(df, mid, t) > p {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        if (hi - lo) <= 1e-12 * hi.abs().max(1.0) {
+            break;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+/// Noncentral F CDF `P(F <= f)` with degrees of freedom `d1, d2 > 0` and noncentrality `ncp >= 0`.
+pub fn ncf_cdf(d1: f64, d2: f64, ncp: f64, f: f64) -> f64 {
+    if !d1.is_finite() || !d2.is_finite() || !ncp.is_finite() || !f.is_finite() || d1 <= 0.0 || d2 <= 0.0 || ncp < 0.0 {
+        return f64::NAN;
+    }
+    if f <= 0.0 {
+        return 0.0;
+    }
+    let y = (d1 * f) / (d1 * f + d2);
+    let half_lam = 0.5 * ncp;
+    if half_lam == 0.0 {
+        return reg_incomplete_beta(y, 0.5 * d1, 0.5 * d2);
+    }
+    let mode = half_lam.floor() as usize;
+    let log_w0 = mode as f64 * half_lam.ln() - half_lam - ln_gamma(mode as f64 + 1.0);
+    let w_mode = log_w0.exp();
+    let mut sum = 0.0;
+    let mut w = w_mode;
+    for j in mode..mode + 500 {
+        let term = w * reg_incomplete_beta(y, 0.5 * d1 + j as f64, 0.5 * d2);
+        sum += term;
+        if j > mode && term < 1e-15 * (sum + 1e-15) {
+            break;
+        }
+        w *= half_lam / (j as f64 + 1.0);
+    }
+    let mut w = w_mode;
+    for j in (0..mode).rev() {
+        w *= (j as f64 + 1.0) / half_lam;
+        let term = w * reg_incomplete_beta(y, 0.5 * d1 + j as f64, 0.5 * d2);
+        sum += term;
+        if term < 1e-15 * (sum + 1e-15) {
+            break;
+        }
+    }
+    sum.clamp(0.0, 1.0)
+}
+
+/// Noncentrality parameter `ncp >= 0` such that `ncf_cdf(d1, d2, ncp, f) == p`.
+pub fn npnf(d1: f64, d2: f64, f: f64, p: f64) -> f64 {
+    if !d1.is_finite() || !d2.is_finite() || !f.is_finite() || !p.is_finite() || d1 <= 0.0 || d2 <= 0.0 || f < 0.0 || p <= 0.0 || p >= 1.0 {
+        return f64::NAN;
+    }
+    if ncf_cdf(d1, d2, 0.0, f) <= p {
+        return 0.0;
+    }
+    let mut lo = 0.0_f64;
+    let mut hi = (d1 * f).max(10.0);
+    while ncf_cdf(d1, d2, hi, f) > p && hi < 1e12 {
+        hi *= 2.0;
+    }
+    for _ in 0..100 {
+        let mid = 0.5 * (lo + hi);
+        if ncf_cdf(d1, d2, mid, f) > p {
             lo = mid;
         } else {
             hi = mid;
@@ -706,7 +915,7 @@ pub(super) fn digamma(mut x: f64) -> f64 {
 }
 
 /// Numerically stable log(Phi(z)) = ln(normal_cdf(z)) for all finite z.
-pub(super) fn ln_normal_cdf(z: f64) -> f64 {
+pub fn ln_normal_cdf(z: f64) -> f64 {
     if z > -6.0 {
         normal_cdf(z).max(1e-300).ln()
     } else {
@@ -826,7 +1035,7 @@ where
         let ll_diff = (next_ll - current_ll).abs();
         theta = next_theta;
         current_ll = next_ll;
-        if max_step * alpha < 1e-9 || (ll_diff < 1e-12 && grad_norm < 1e-5) {
+        if max_step * alpha < 1e-11 || (ll_diff < 1e-14 && grad_norm < 1e-7) {
             break;
         }
     }

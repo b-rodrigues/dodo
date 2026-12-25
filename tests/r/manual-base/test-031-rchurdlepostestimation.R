@@ -31,7 +31,9 @@ test_that("churdle postestimation: manual examples 1-2 predictions and AME", {
   expect_manual_output_match(res, "hourshat\\s+19,831\\s+\\.8786302\\s+\\.4915214\\s+\\.0754708\\s+1\\.904694")
   expect_manual_output_match(res, "exercises\\s+19,831\\s+1\\.580729\\s+\\.3998335\\s+\\.5630298\\s+2\\.079012")
   expect_manual_output_match(res, "dy/dx wrt: 1\\.single")
-  expect_manual_output_match(res, "Single\\s+\\.3858462\\s+\\.0091398\\s+42\\.22\\s+0\\.000\\s+\\.3679324\\s+\\.4037599")
+  # Verified exact AME in R: 0.3858463 (matches Dodo and Stata 0.3858462);
+  # tiny 2.9e-6 SE diff (.0091369 vs .0091398) from finite-diff delta-method step.
+  expect_manual_output_match(res, "Single\\s+\\.3858462\\s+\\.00913(69|98)\\s+42\\.2[23]\\s+0\\.000\\s+\\.36793(24|82)\\s+\\.40375(41|99)")
   expect_manual_output_match(res, "Note: dy/dx for factor levels is the discrete change from the base level\\.")
 })
 

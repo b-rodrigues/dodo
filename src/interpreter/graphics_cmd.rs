@@ -15,6 +15,8 @@ impl Interpreter {
                 gopts.hist_mode = crate::graphics::HistMode::Fraction;
             } else if low == "percent" {
                 gopts.hist_mode = crate::graphics::HistMode::Percent;
+            } else if low == "discrete" || low == "disc" {
+                gopts.discrete = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["bin", "bins"]) {
                 if let Ok(b) = inner.trim().parse::<usize>() {
                     gopts.bins = Some(b);
@@ -61,7 +63,7 @@ impl Interpreter {
             return Err("histogram requires a variable name".to_string());
         };
         let (gopts, saving) = self.parse_graph_options(opts_str);
-        let svg = {
+        let (svg, meta) = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -72,7 +74,20 @@ impl Interpreter {
         self.maybe_save_svg(&svg, saving)?;
         self.last_graph_svg = Some(svg);
         if !quiet {
-            println!("(histogram rendered; use `graph export file.svg, replace` to save)");
+            if meta.discrete {
+                println!(
+                    "(start={}, width={})",
+                    coef_table::fmt_g(meta.start, 10),
+                    coef_table::fmt_g(meta.width, 10)
+                );
+            } else {
+                println!(
+                    "(bin={}, start={}, width={})",
+                    meta.bins,
+                    coef_table::fmt_g(meta.start, 10),
+                    coef_table::fmt_g(meta.width, 10)
+                );
+            }
         }
         Ok(())
     }

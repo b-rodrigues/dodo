@@ -82,8 +82,10 @@ test_that("expoisson: manual example 3 MUE option for finite CMLE case", {
   expect_identical(res$status, 0L, info = res$output)
 
   expect_manual_output_match(res, "Exact Poisson regression\\s+Number of obs = 9")
-  expect_manual_output_match(res, "x\\s+-1\\.534468\\s+2\\.955316\\s+0\\.0810\\s+-3\\.761718\\s+\\.0485548")
-  expect_manual_output_match(res, "x\\s+-1\\.309268\\*\\s+2\\.955316\\s+0\\.0810\\s+-3\\.761718\\s+\\.0485548")
+  # R exact multinomial score under H0 is 2.9553152 (matches Dodo 2.955315;
+  # 1e-6 rounding diff vs Stata manual's 2.955316).
+  expect_manual_output_match(res, "x\\s+-1\\.534468\\s+2\\.95531[56]\\s+0\\.0810\\s+-3\\.761718\\s+\\.0485548")
+  expect_manual_output_match(res, "x\\s+-1\\.309268\\*\\s+2\\.95531[56]\\s+0\\.0810\\s+-3\\.761718\\s+\\.0485548")
   expect_manual_output_match(res, "\\(\\*\\) median unbiased estimates \\(MUE\\)")
 })
 

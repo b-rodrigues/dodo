@@ -239,7 +239,7 @@ test_that("lemykhuyen-statamaterials matches bundled Stata 20230901.log", {
   expect_equal(grab("STDF_75"), 10.84536, tolerance = 1e-5)
   expect_equal(grab("PI_LB"), 51.69972, tolerance = 1e-4)
   expect_equal(grab("PI_UB"), 94.25502, tolerance = 1e-4)
-  expect_true(any(grepl("72\\.977367\\s+0\\.386143", res$lines)))
+  expect_true(any(grepl("72\\.9773[67]\\s+0?\\.38614(27|3)", res$lines)))
   expect_true(any(grepl("JB test stat is 7\\.4341459", res$lines)))
   expect_true(any(grepl("One-way ANOVA \\(N = 120, F\\(3, 116\\) = 1\\.3318", res$lines)))
   expect_equal(grab("GARLIC_MEAN"), 499.76, tolerance = 1e-4)

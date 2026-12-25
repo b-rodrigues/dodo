@@ -39,7 +39,7 @@ test_that("estimates stats: manual logistic model-selection tables and r(S)", {
   expect_identical(res$status, 0L, info = res$output)
 
   expect_manual_output_match(res, "Akaike.s information criterion and Bayesian information criterion")
-  expect_manual_output_match(res, "\\\\.\\s+74\\s+-45\\.03321\\s+-20\\.59083\\s+4\\s+49\\.18167\\s+58\\.39793")
+  expect_manual_output_match(res, "\\.\\s+74\\s+-45\\.03321\\s+-20\\.59083\\s+4\\s+49\\.18167\\s+58\\.39793")
   expect_manual_output_match(res, "Note: BIC uses N = number of observations\\.")
 
   expect_manual_output_match(res, "full\\s+74\\s+-45\\.03321\\s+-20\\.59083\\s+4\\s+49\\.18167\\s+58\\.39793")

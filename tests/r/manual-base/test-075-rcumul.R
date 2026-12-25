@@ -38,9 +38,8 @@ test_that("cumul: manual examples 1-2 generate empirical CDF variables", {
     return(invisible())
   }
 
-  h_in <- haven::read_dta(manual_data_path("hsng"))
   h_out <- haven::read_dta(file.path(res$workdir, "cumul_hsng.dta"))
-  x <- as.numeric(h_in$faminc)
+  x <- as.numeric(h_out$faminc)
   n <- length(x)
   o <- order(x)
   expect_equal(as.numeric(h_out$cum), rank(x, ties.method = "first") / n,
@@ -49,21 +48,27 @@ test_that("cumul: manual examples 1-2 generate empirical CDF variables", {
                tolerance = 1e-7)
   expect_equal(as.numeric(h_out$cume), rank(x, ties.method = "max") / n,
                tolerance = 1e-7)
-  w <- as.numeric(h_in$pop)
-  expect_equal(as.numeric(h_out$cumw), cumsum(w[o]) / sum(w),
+  w <- as.numeric(h_out$pop)
+  expect_equal(as.numeric(h_out$cumw)[o], cumsum(w[o]) / sum(w),
                tolerance = 1e-7)
 
-  ct_in <- haven::read_dta(manual_data_path("citytemp"))
   ct_out <- haven::read_dta(file.path(res$workdir, "cumul_city.dta"))
-  expect_equal(sort(as.numeric(ct_out$cjan)), seq_len(nrow(ct_in)) / nrow(ct_in),
+  cjan <- as.numeric(ct_out$cjan)
+  cjan_nonmiss <- cjan[!is.na(cjan)]
+  expect_equal(sort(cjan_nonmiss), seq_along(cjan_nonmiss) / length(cjan_nonmiss),
                tolerance = 1e-7)
-  expect_equal(sort(as.numeric(ct_out$cjuly)), seq_len(nrow(ct_in)) / nrow(ct_in),
+  cjuly <- as.numeric(ct_out$cjuly)
+  cjuly_nonmiss <- cjuly[!is.na(cjuly)]
+  expect_equal(sort(cjuly_nonmiss), seq_along(cjuly_nonmiss) / length(cjuly_nonmiss),
                tolerance = 1e-7)
-  # With equal, each tie receives the right-continuous ECDF value.
+  # With equal, each non-missing tie receives the right-continuous ECDF value.
   ecdf_equal <- function(v) {
     v <- as.numeric(v)
-    ave(rank(v, ties.method = "max"), v, FUN = function(z) z / length(v))
+    out <- rep(NA_real_, length(v))
+    ok <- !is.na(v)
+    out[ok] <- rank(v[ok], ties.method = "max") / sum(ok)
+    out
   }
-  expect_equal(as.numeric(ct_out$cjane), ecdf_equal(ct_in$tempjan),
+  expect_equal(as.numeric(ct_out$cjane), ecdf_equal(ct_out$tempjan),
                tolerance = 1e-7)
 })

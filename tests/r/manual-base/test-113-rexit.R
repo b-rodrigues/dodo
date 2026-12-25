@@ -11,7 +11,7 @@ test_that("exit: refuses unsaved changes and reports r(4)", {
     c(
       'use "auto.dta", clear',
       "replace mpg = mpg + 1",
-      "capture noisily exit",
+      "capture noisily exit, STATA",
       'display "EXIT_RC=" _rc'
     )
   )

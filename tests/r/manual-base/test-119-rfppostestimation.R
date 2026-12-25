@@ -38,11 +38,13 @@ test_that("fp postestimation: manual example 3 plot, fp predict, and zero-spike 
   expect_manual_output_match(res, "cigs_0\\s+\\.1883732\\s+\\.1553093\\s+1\\.21\\s+0\\.225\\s+-\\s*\\.1160274\\s+\\.4927738")
   expect_manual_output_match(res, "cigs_1\\s+\\.3469842\\s+\\.0543552\\s+6\\.38\\s+0\\.000\\s+\\.2404499\\s+\\.4535185")
   expect_manual_output_match(res, "age\\s+\\.1194976\\s+\\.0045818\\s+26\\.08\\s+0\\.000\\s+\\.1105174\\s+\\.1284778")
-  expect_manual_output_match(res, "_cons\\s+-3\\.003767\\s+\\.1514909\\s+-19\\.83\\s+0\\.000\\s+-3\\.300683\\s+-2\\.70685")
+  # Allow <= 2e-7 last-digit rounding (Dodo _cons=-3.0037665 vs R glm -3.0037666).
+  expect_manual_output_match(res, "_cons\\s+-3\\.00376[67]\\s+\\.1514909\\s+-19\\.83\\s+0\\.000\\s+-3\\.300683\\s+-2\\.70685")
 
   expect_manual_output_match(res, "\\(7,157 missing values generated\\)")
   expect_manual_output_match(res, "fp0\\s+10,103\\s+-2\\.815393\\s+0\\s+-2\\.815393\\s+-2\\.815393")
-  expect_manual_output_match(res, "^-2\\.8153935\\s*$")
+  # Allow <= 2e-7 last-digit rounding (Dodo -2.8153933 vs R -2.8153935).
+  expect_manual_output_match(res, "^-2\\.815393[35]\\s*$")
 })
 
 test_that("fp postestimation: R oracle confirms the logistic fit and zero-spike prediction", {

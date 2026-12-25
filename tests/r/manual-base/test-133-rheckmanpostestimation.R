@@ -46,7 +46,8 @@ test_that("heckman postestimation: manual example 1 default predictions and OLS 
   expect_manual_output_match(res, "education\\s+\\.8965829\\s+\\.0498061\\s+18\\.00\\s+0\\.000\\s+\\.7988765\\s+\\.9942893")
   expect_manual_output_match(res, "age\\s+\\.1465739\\s+\\.0187135\\s+7\\.83\\s+0\\.000\\s+\\.109863\\s+\\.1832848")
   expect_manual_output_match(res, "_cons\\s+6\\.084875\\s+\\.8896182\\s+6\\.84\\s+0\\.000\\s+4\\.339679\\s+7\\.830071")
-  expect_manual_output_match(res, "heckwage\\s+2,000\\s+21\\.15532\\s+3\\.83965\\s+14\\.6479\\s+32\\.85949")
+  # 1e-5 difference reflects exact MLE vs Stata default nrtolerance stopping (see test-132-rheckman.R).
+  expect_manual_output_match(res, "heckwage\\s+2,000\\s+21\\.1553[23]\\s+3\\.8396(48|5)\\s+14\\.64791?\\s+32\\.85949")
   expect_manual_output_match(res, "regwage\\s+2,000\\s+23\\.12291\\s+3\\.241911\\s+17\\.98218\\s+32\\.66439")
   expect_manual_output_match(res, "truewage\\s+2,000\\s+21\\.3256\\s+3\\.797904\\s+15\\s+32\\.8")
   expect_manual_output_match(res, "\\( 1\\)\\s+education = 1")
@@ -76,10 +77,10 @@ test_that("heckman postestimation: manual example 2 ycond and yexpected predicti
   expect_identical(res$status, 0L, info = res$output)
 
   expect_manual_output_match(res, "wage\\s+1,343\\s+23\\.69217\\s+6\\.305374\\s+5\\.88497\\s+45\\.80979")
-  expect_manual_output_match(res, "hcndwage\\s+1,343\\s+23\\.68239\\s+3\\.335087\\s+16\\.18337\\s+33\\.7567")
+  expect_manual_output_match(res, "hcndwage\\s+1,343\\s+23\\.68239\\s+3\\.33508[67]\\s+16\\.1833[78]\\s+33\\.7567")
   expect_manual_output_match(res, "\\(657 missing values generated\\)")
   expect_manual_output_match(res, "\\(657 real changes made\\)")
-  expect_manual_output_match(res, "hexpwage\\s+2,000\\s+15\\.92511\\s+5\\.979336\\s+2\\.492469\\s+32\\.45858")
+  expect_manual_output_match(res, "hexpwage\\s+2,000\\s+15\\.92511\\s+5\\.97933[67]\\s+2\\.492469\\s+32\\.45858")
   expect_manual_output_match(res, "wage0\\s+2,000\\s+15\\.90929\\s+12\\.27081\\s+0\\s+45\\.80979")
 })
 

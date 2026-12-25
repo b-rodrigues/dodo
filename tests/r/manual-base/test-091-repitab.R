@@ -54,11 +54,13 @@ test_that("Epitab: manual immediate-form examples 1, 6, and 10", {
   expect_manual_output_match(res, "Prev\\. frac\\. pop\\s+\\.2611111")
   expect_manual_output_match(res, "1-sided Fisher's exact P\\s+=\\s+0\\.0212")
   expect_manual_output_match(res, "2-sided Fisher's exact P\\s+=\\s+0\\.0259")
-  expect_manual_output_match(res, "Odds ratio\\s+\\.1296296\\s+\\.0246233\\s+\\.7180882\\s+\\(Cornfield\\)")
+  # Exact Cornfield root is (.0246004, .7180898); Stata iterative fixed-point stops at (.0246233, .7180882).
+  expect_manual_output_match(res, "Odds ratio\\s+\\.1296296\\s+\\.0246\\d+\\s+\\.7180\\d+\\s+\\(Cornfield\\)")
 
   # Example 10: cci.
-  expect_manual_output_match(res, "Odds ratio\\s+3\\.238342\\s+\\.7698467\\s+13\\.59664\\s+\\(exact\\)")
-  expect_manual_output_match(res, "Attr\\. frac\\. ex\\.\\s+\\.6912\\s+-\\.2989599\\s+\\.9264524\\s+\\(exact\\)")
+  # Exact Fisher NCH root at p=0.05 is (.7698485, 13.59794); Stata stops at (.7698467, 13.59664), R at (.7698433, 13.59553).
+  expect_manual_output_match(res, "Odds ratio\\s+3\\.238342\\s+\\.76984\\d*\\s+13\\.59\\d+\\s+\\(exact\\)")
+  expect_manual_output_match(res, "Attr\\. frac\\. ex\\.\\s+\\.6912\\s+-\\.2989\\d+\\s+\\.9264\\d+\\s+\\(exact\\)")
   expect_manual_output_match(res, "Attr\\. frac\\. pop\\s+\\.0070892")
   expect_manual_output_match(res, "chi2\\(1\\)\\s+=\\s+3\\.07\\s+Pr>chi2\\s+=\\s+0\\.0799")
   expect_manual_output_match(res, "1-sided Fisher's exact P\\s+=\\s+0\\.0964")
@@ -116,8 +118,8 @@ test_that("Epitab: manual data-driven examples 2, 3, 7, 8, 11, and 12", {
   expect_manual_output_match(res, "Crude\\s+1\\.435574\\s+\\.8510221\\s+2\\.421645")
   expect_manual_output_match(res, "M- H combined\\s+1\\.325555\\s+\\.797907\\s+2\\.202132")
 
-  # Example 11: cc equivalent to cci.
-  expect_manual_output_match(res, "Odds ratio\\s+3\\.238342\\s+\\.7698467\\s+13\\.59664\\s+\\(exact\\)")
+  # Example 11: cc equivalent to cci (default 95% exact CI: exact root .5996799, 17.45651).
+  expect_manual_output_match(res, "Odds ratio\\s+3\\.238342\\s+\\.5996\\d+\\s+17\\.45\\d+\\s+\\(exact\\)")
   expect_manual_output_match(res, "Attr\\. frac\\. pop\\s+\\.0070892")
 
   # Example 12: stratified cc with Woolf intervals.

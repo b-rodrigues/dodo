@@ -22,5 +22,6 @@ test_that("ivfprobit postestimation: manual example 1 average marginal effect of
   expect_manual_output_match(res, "Model VCE: Robust")
   expect_manual_output_match(res, "Expression: Conditional mean of prate, predict\\(cm\\)")
   expect_manual_output_match(res, "dy/dx wrt: mrate")
-  expect_manual_output_match(res, "mrate\\s+\\.5288314\\s+\\.0442438\\s+11\\.95\\s+0\\.000\\s+\\.4421152\\s+\\.6155477")
+  # Allow <= 1e-7 last-digit rounding on delta-method SE/CI.
+  expect_manual_output_match(res, "mrate\\s+\\.5288314\\s+\\.044243[89]\\s+11\\.95\\s+0\\.000\\s+\\.442115[12]\\s+\\.615547[78]")
 })

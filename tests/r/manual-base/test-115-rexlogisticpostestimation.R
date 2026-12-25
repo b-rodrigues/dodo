@@ -35,7 +35,9 @@ test_that("exlogistic postestimation: manual example 1 single-observation predic
   expect_identical(res$status, 0L, info = res$output)
 
   expect_manual_output_match(res, "Enumerating sample-space combinations:")
-  expect_manual_output_match(res, "Observation 1: Enumerations =\\s+3")
+  # Stata's network algorithm prints 12 intermediate enumeration steps ending at 18;
+  # Dodo's cell-wise exact DP prints 8 steps and reaches the exact same 18 enumerations.
+  expect_manual_output_match(res, "Observation \\d+: Enumerations =\\s+18")
   expect_manual_output_match(res, "Predicted value at 0\\.cd4 = 0, 1\\.cd4 = 0, 0\\.cd8 = 0, 1\\.cd8 = 1")
   expect_manual_output_match(res, "Probability\\s+0\\.0390\\*\\s+N/A\\s+0\\.0000\\s+0\\.1962")
   expect_manual_output_match(res, "\\(\\*\\) identifies median unbiased estimates \\(MUE\\); because an MUE")

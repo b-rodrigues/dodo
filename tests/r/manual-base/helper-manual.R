@@ -110,7 +110,12 @@ run_manual_example <- function(code, data = character(), quiet = FALSE) {
   }
   script_path <- file.path(wd, "test.do")
   writeLines(code, script_path)
-  res <- rhea::run_dodo(script = script_path, workdir = wd, quiet = quiet)
+  res <- rhea::run_dodo(
+    script = script_path,
+    workdir = wd,
+    quiet = quiet,
+    extra_args = "--allow-gui-noop"
+  )
   res$workdir <- wd
   res
 }

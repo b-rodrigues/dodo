@@ -49,25 +49,26 @@ test_that("contrast: one-way and two-way manual examples", {
   expect_identical(res$status, 0L, info = res$output)
 
   # One-way model: regress/anova and estimated cell means.
-  expect_manual_output_match(res, "10- 19\\s+180\\.5198\\s+2\\.666944\\s+67\\.69\\s+0\\.000")
-  expect_manual_output_match(res, "20- 29\\s+188\\.7233\\s+2\\.666944\\s+70\\.76\\s+0\\.000")
-  expect_manual_output_match(res, "60- 79\\s+219\\.282\\s+2\\.666944\\s+82\\.22\\s+0\\.000")
+  # Note: cholesterol.dta stores Unicode en-dash (–) in ages value labels.
+  expect_manual_output_match(res, "10(- |–)19\\s+180\\.5198\\s+2\\.666944\\s+67\\.69\\s+0\\.000")
+  expect_manual_output_match(res, "20(- |–)29\\s+188\\.7233\\s+2\\.666944\\s+70\\.76\\s+0\\.000")
+  expect_manual_output_match(res, "60(- |–)79\\s+219\\.282\\s+2\\.666944\\s+82\\.22\\s+0\\.000")
   expect_manual_output_match(res, "agegrp\\s+4\\s+35\\.02\\s+0\\.0000")
   expect_manual_output_match(res, "Denominator\\s+70")
   expect_manual_output_match(res, "agegrp\\s+14943\\.4\\s+4\\s+3735\\.8499\\s+35\\.02\\s+0\\.0000")
 
   # Reference-category contrasts.
-  expect_manual_output_match(res, "\\(20- 29 vs 10- 19\\)\\s+1\\s+4\\.73\\s+0\\.0330")
-  expect_manual_output_match(res, "\\(30- 39 vs 10- 19\\)\\s+1\\s+32\\.62\\s+0\\.0000")
-  expect_manual_output_match(res, "\\(40- 59 vs 10- 19\\)\\s+1\\s+63\\.91\\s+0\\.0000")
-  expect_manual_output_match(res, "\\(60- 79 vs 10- 19\\)\\s+1\\s+105\\.62\\s+0\\.0000")
-  expect_manual_output_match(res, "\\(20- 29 vs 10- 19\\)\\s+8\\.203575\\s+3\\.771628\\s+\\.6812991\\s+15\\.72585")
-  expect_manual_output_match(res, "\\(60- 79 vs 10- 19\\)\\s+38\\.76221\\s+3\\.771628\\s+31\\.23993\\s+46\\.28448")
+  expect_manual_output_match(res, "\\(20(- |–)29 vs 10(- |–)19\\)\\s+1\\s+4\\.73\\s+0\\.0330")
+  expect_manual_output_match(res, "\\(30(- |–)39 vs 10(- |–)19\\)\\s+1\\s+32\\.62\\s+0\\.0000")
+  expect_manual_output_match(res, "\\(40(- |–)59 vs 10(- |–)19\\)\\s+1\\s+63\\.91\\s+0\\.0000")
+  expect_manual_output_match(res, "\\(60(- |–)79 vs 10(- |–)19\\)\\s+1\\s+105\\.62\\s+0\\.0000")
+  expect_manual_output_match(res, "\\(20(- |–)29 vs 10(- |–)19\\)\\s+8\\.203575\\s+3\\.771628\\s+\\.6812991\\s+15\\.72585")
+  expect_manual_output_match(res, "\\(60(- |–)79 vs 10(- |–)19\\)\\s+38\\.76221\\s+3\\.771628\\s+31\\.23993\\s+46\\.28448")
 
   # Reverse-adjacent contrasts.
-  expect_manual_output_match(res, "\\(30- 39 vs 20- 29\\)\\s+1\\s+12\\.51\\s+0\\.0007")
-  expect_manual_output_match(res, "\\(30- 39 vs 20- 29\\)\\s+13\\.33748\\s+3\\.771628\\s+5\\.815204\\s+20\\.85976")
-  expect_manual_output_match(res, "\\(60- 79 vs 40- 59\\)\\s+8\\.611533\\s+3\\.771628\\s+1\\.089257\\s+16\\.13381")
+  expect_manual_output_match(res, "\\(30(- |–)39 vs 20(- |–)29\\)\\s+1\\s+12\\.51\\s+0\\.0007")
+  expect_manual_output_match(res, "\\(30(- |–)39 vs 20(- |–)29\\)\\s+13\\.33748\\s+3\\.771628\\s+5\\.815204\\s+20\\.85976")
+  expect_manual_output_match(res, "\\(60(- |–)79 vs 40(- |–)59\\)\\s+8\\.611533\\s+3\\.771628\\s+1\\.089257\\s+16\\.13381")
 
   # Orthogonal polynomial contrasts.
   expect_manual_output_match(res, "\\(linear\\)\\s+1\\s+139\\.11\\s+0\\.0000")

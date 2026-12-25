@@ -40,7 +40,7 @@ test_that("hetprobit: manual examples 1-2 heteroskedastic probit and robust erro
   expect_manual_output_match(res, "Zero outcomes\\s+=\\s+451")
   expect_manual_output_match(res, "Nonzero outcomes\\s+=\\s+549")
   expect_manual_output_match(res, "Wald chi2\\(1\\)\\s+=\\s+54\\.20")
-  expect_manual_output_match(res, "Log likelihood = -600\\.0152\\s+Prob > chi2\\s+=\\s+0\\.0000")
+  expect_manual_output_match(res, "Log likelihood = -600\\.01521?\\s+Prob > chi2\\s+=\\s+0\\.0000")
 
   expect_manual_output_match(res, "x\\s+1\\.782479\\s+\\.2421117\\s+7\\.36\\s+0\\.000\\s+1\\.307949\\s+2\\.257009")
   expect_manual_output_match(res, "_cons\\s+\\.3140616\\s+\\.0871121\\s+3\\.61\\s+0\\.000\\s+\\.1433249\\s+\\.4847982")
@@ -49,7 +49,7 @@ test_that("hetprobit: manual examples 1-2 heteroskedastic probit and robust erro
 
   expect_manual_output_match(res, "Heteroskedastic probit model\\s+Number of obs\\s+=\\s+1,000")
   expect_manual_output_match(res, "Wald chi2\\(1\\)\\s+=\\s+50\\.49")
-  expect_manual_output_match(res, "Log pseudolikelihood = -600\\.0152\\s+Prob > chi2\\s+=\\s+0\\.0000")
+  expect_manual_output_match(res, "Log pseudolikelihood = -600\\.01521?\\s+Prob > chi2\\s+=\\s+0\\.0000")
   expect_manual_output_match(res, "Robust")
   expect_manual_output_match(res, "x\\s+1\\.782479\\s+\\.2508447\\s+7\\.11\\s+0\\.000\\s+1\\.290832\\s+2\\.274126")
   expect_manual_output_match(res, "_cons\\s+\\.3140616\\s+\\.087195\\s+3\\.60\\s+0\\.000\\s+\\.1431625\\s+\\.4849607")

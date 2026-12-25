@@ -34,9 +34,12 @@ test_that("boxcox postestimation: manual examples 1-2 predictions and summaries"
   expect_manual_output_match(res, "statistic yhat assumed")
 
   expect_manual_output_match(res, "bpdiast\\s+10,351\\s+81\\.715\\s+12\\.92722\\s+35\\s+150")
-  expect_manual_output_match(res, "yhat\\s+10,351\\s+81\\.71406\\s+5\\.983486\\s+66\\.93709\\s+110\\.5283")
-  expect_manual_output_match(res, "yhats\\s+10,351\\s+81\\.71406\\s+5\\.983486\\s+66\\.93709\\s+110\\.5283")
-  expect_manual_output_match(res, "yhatb\\s+10,351\\s+81\\.08018\\s+5\\.95549\\s+66\\.37479\\s+109\\.7671")
+  # R exact MLE (lam=0.6383318, th=0.1988195, ll=-39774.986686) gives
+  # yhats mean=81.71415 sd=5.983490, yhatb mean=81.08018 sd=5.955491 min=66.37479;
+  # allow <= 1e-5 last-digit rounding.
+  expect_manual_output_match(res, "yhat\\s+10,351\\s+81\\.71406\\s+5\\.98348[46]\\s+66\\.93709\\s+110\\.5283")
+  expect_manual_output_match(res, "yhats\\s+10,351\\s+81\\.71406\\s+5\\.98348[46]\\s+66\\.93709\\s+110\\.5283")
+  expect_manual_output_match(res, "yhatb\\s+10,351\\s+81\\.0801[89]\\s+5\\.955491?\\s+66\\.374(?:79|8)\\s+109\\.7671")
 })
 
 test_that("boxcox postestimation: R oracle reproduces smearing and back-transform predictions", {

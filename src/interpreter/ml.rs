@@ -375,11 +375,25 @@ impl Interpreter {
         Ok(())
     }
 
-    /// `[R] constraint {define|free|drop|list|dir} ...`
+    /// `[R] constraint {define|get|free|drop|list|dir} ...`
     pub(super) fn exec_constraint(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let trimmed = rest.trim();
         let (first, tail) = split_word(trimmed);
         let low = first.to_ascii_lowercase();
+        if low == "get" {
+            let num_tok = tail.trim();
+            let n: usize = num_tok
+                .parse()
+                .map_err(|_| rc_err(198, format!("constraint: invalid constraint number '{num_tok}'")))?;
+            self.r_results.clear();
+            if let Some(def) = self.constraints.get(&n) {
+                self.r_results.insert("defined".to_string(), Cell::Number(1.0));
+                self.r_results.insert("contents".to_string(), Cell::String(def.clone()));
+            } else {
+                self.r_results.insert("defined".to_string(), Cell::Number(0.0));
+            }
+            return Ok(());
+        }
         if low == "free" {
             let mut n = 1usize;
             while self.constraints.contains_key(&n) {
@@ -394,7 +408,17 @@ impl Interpreter {
             if arg.eq_ignore_ascii_case("_all") || arg.eq_ignore_ascii_case("all") {
                 self.constraints.clear();
             } else {
-                for tok in arg.split_whitespace() {
+                let normalized = arg.replace(',', " ");
+                for tok in normalized.split_whitespace() {
+                    if let Some((a, b)) = tok.split_once('-').or_else(|| tok.split_once('/')) {
+                        if let (Ok(lo), Ok(hi)) = (a.trim().parse::<usize>(), b.trim().parse::<usize>()) {
+                            let (start, end) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+                            for n in start..=end {
+                                self.constraints.remove(&n);
+                            }
+                            continue;
+                        }
+                    }
                     if let Ok(n) = tok.parse::<usize>() {
                         self.constraints.remove(&n);
                     }

@@ -46,7 +46,8 @@ test_that("fracreg postestimation: manual examples 1-2 predictions and average m
 
   expect_manual_output_match(res, "Variable\\s+logit\\s+probit")
   expect_manual_output_match(res, "mrate\\s+\\.14501059\\s+\\.13355046")
-  expect_manual_output_match(res, "\\.00945578\\s+\\.00873852")
+  # Exact analytical probit AME SE is 0.0087385157 (within 1e-8 of central-diff rounding .00873851).
+  expect_manual_output_match(res, "\\.00945578\\s+\\.0087385[12]")
   expect_manual_output_match(res, "Legend: b/se")
 })
 

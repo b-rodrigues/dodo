@@ -20,8 +20,8 @@ test_that("dstdize: manual example 1 direct standardization of Sweden and Panama
 
   expect_manual_output_match(res, "Direct standardization")
   expect_manual_output_match(res, "-> nation = Panama")
-  expect_manual_output_match(res, "0- 29\\s+741,000\\s+3,904\\s+0\\.689\\s+0\\.0053\\s+0\\.350\\s+0\\.0018")
-  expect_manual_output_match(res, "30- 59\\s+275,000\\s+1,421\\s+0\\.256\\s+0\\.0052\\s+0\\.350\\s+0\\.0018")
+  expect_manual_output_match(res, "0[-–]\\s*29\\s+741,000\\s+3,904\\s+0\\.689\\s+0\\.0053\\s+0\\.350\\s+0\\.0018")
+  expect_manual_output_match(res, "30[-–]\\s*59\\s+275,000\\s+1,421\\s+0\\.256\\s+0\\.0052\\s+0\\.350\\s+0\\.0018")
   expect_manual_output_match(res, "60\\+\\s+59,000\\s+2,456\\s+0\\.055\\s+0\\.0416\\s+0\\.300\\s+0\\.0125")
   expect_manual_output_match(res, "Total:\\s+1,075,000\\s+7,781")
   expect_manual_output_match(res, "Adjusted cases =\\s+17,351\\.2")
@@ -49,7 +49,7 @@ test_that("dstdize: R oracle reproduces direct standardized rates and confidence
     deaths <- as.numeric(z$deaths)
     rate <- deaths / pop
     adj <- sum(ww * rate)
-    se <- sqrt(sum(ww^2 * rate / pop))
+    se <- sqrt(sum(ww^2 * rate * (1 - rate) / pop))
     zq <- qnorm(0.975)
     c(
       pop = sum(pop), cases = sum(deaths), crude = sum(deaths) / sum(pop),

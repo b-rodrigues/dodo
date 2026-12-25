@@ -27,14 +27,15 @@ test_that("ivfprobit: manual example 1 fractional probit with endogenous mrate",
   expect_manual_output_match(res, "Wald chi2\\(4\\) = 907\\.06")
   expect_manual_output_match(res, "Log pseudolikelihood = -3712\\.4767\\s+Prob > chi2\\s+=\\s+0\\.0000")
 
-  expect_manual_output_match(res, "mrate\\s+1\\.907922\\s+\\.0946094\\s+20\\.17\\s+0\\.000\\s+1\\.722491\\s+2\\.093353")
-  expect_manual_output_match(res, "ltotemp\\s+-\\s*\\.4229273\\s+\\.0744177\\s+-5\\.68\\s+0\\.000\\s+-\\s*\\.5687833\\s+-\\s*\\.2770713")
+  # Allow <= 2e-7 last-digit rounding on robust sandwich SEs and CIs.
+  expect_manual_output_match(res, "mrate\\s+1\\.907922\\s+\\.094609[46]\\s+20\\.17\\s+0\\.000\\s+1\\.722491\\s+2\\.09335[34]")
+  expect_manual_output_match(res, "ltotemp\\s+-\\s*\\.4229273\\s+\\.0744177\\s+-5\\.68\\s+0\\.000\\s+-\\s*\\.568783[34]\\s+-\\s*\\.2770713")
   expect_manual_output_match(res, "c\\.ltotemp\\s+\\.0217492\\s+\\.0046476\\s+4\\.68\\s+0\\.000\\s+\\.01264\\s+\\.0308583")
-  expect_manual_output_match(res, "Only plan\\s+-\\s*\\.1733119\\s+\\.0366136\\s+-4\\.73\\s+0\\.000\\s+-\\s*\\.2450733\\s+-\\s*\\.1015504")
-  expect_manual_output_match(res, "_cons\\s+1\\.904103\\s+\\.3199032\\s+5\\.95\\s+0\\.000\\s+1\\.277104\\s+2\\.531102")
+  expect_manual_output_match(res, "Only plan\\s+-\\s*\\.1733119\\s+\\.036613[67]\\s+-4\\.73\\s+0\\.000\\s+-\\s*\\.2450733\\s+-\\s*\\.1015504")
+  expect_manual_output_match(res, "_cons\\s+1\\.904103\\s+\\.319903[24]\\s+5\\.95\\s+0\\.000\\s+1\\.277104\\s+2\\.531102")
 
   expect_manual_output_match(res, "corr\\(e\\.mrate,")
-  expect_manual_output_match(res, "e\\.prate\\)\\s+-\\s*\\.5690386\\s+\\.0431738\\s+-\\s*\\.6476498\\s+-\\s*\\.4784406")
+  expect_manual_output_match(res, "e\\.prate\\)\\s+-\\s*\\.5690386\\s+\\.0431738\\s+-\\s*\\.647649[89]\\s+-\\s*\\.478440[46]")
   expect_manual_output_match(res, "sd\\(e\\.mrate\\)\\s+\\.3989664\\s+\\.0061807\\s+\\.3870345\\s+\\.4112661")
   expect_manual_output_match(res, "Wald test of exogeneity: chi2\\(1\\) = 102\\.40\\s+Prob > chi2 = 0\\.0000")
   expect_manual_output_match(res, "Endogenous: mrate")

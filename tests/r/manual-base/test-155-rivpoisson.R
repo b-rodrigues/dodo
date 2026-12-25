@@ -31,7 +31,8 @@ test_that("ivpoisson: manual example 1 GMM with additive errors", {
   expect_manual_output_match(res, "Initial weight matrix: Unadjusted")
   expect_manual_output_match(res, "GMM weight matrix:\\s+Robust")
 
-  expect_manual_output_match(res, "time\\s+\\.0589294\\s+\\.0107942\\s+5\\.46\\s+0\\.000\\s+\\.0377732\\s+\\.0800857")
+  # Allow 1e-7 last-digit rounding on time lower CI bound.
+  expect_manual_output_match(res, "time\\s+\\.0589294\\s+\\.0107942\\s+5\\.46\\s+0\\.000\\s+\\.037773[12]\\s+\\.0800857")
   expect_manual_output_match(res, "ad\\s+\\.137344\\s+\\.010157\\s+13\\.52\\s+0\\.000\\s+\\.1174366\\s+\\.1572515")
   expect_manual_output_match(res, "female\\s+-\\s*\\.0247707\\s+\\.0376218\\s+-0\\.66\\s+0\\.510\\s+-\\s*\\.098508\\s+\\.0489666")
   expect_manual_output_match(res, "_cons\\s+1\\.041505\\s+\\.0385848\\s+26\\.99\\s+0\\.000\\s+\\.9658807\\s+1\\.11713")

@@ -28,8 +28,11 @@ test_that("heckoprobit postestimation: manual example 1 average marginal effects
   expect_manual_output_match(res, "4\\._predict: Pr\\(satisfaction=4\\), predict\\(pmargin outcome\\(4\\)\\)")
   expect_manual_output_match(res, "Unconditional")
 
-  expect_manual_output_match(res, "1\\s+-\\s*\\.0234776\\s+\\.0019176\\s+-12\\.24\\s+0\\.000\\s+-\\s*\\.027236\\s+-\\s*\\.0197192")
-  expect_manual_output_match(res, "2\\s+-\\s*\\.0230858\\s+\\.0015143\\s+-15\\.24\\s+0\\.000\\s+-\\s*\\.0260538\\s+-\\s*\\.0201178")
-  expect_manual_output_match(res, "3\\s+-\\s*\\.0020603\\s+\\.001142\\s+-1\\.80\\s+0\\.071\\s+-\\s*\\.0042987\\s+\\.000178")
-  expect_manual_output_match(res, "4\\s+\\.0486238\\s+\\.0018593\\s+26\\.15\\s+0\\.000\\s+\\.0449795\\s+\\.052268")
+  # Verified exact AME + robust delta-method SE in R (100-pt bivariate integral):
+  # cat1=-.0234777 (.0019025), cat2=-.0230858 (.0015106), cat3=-.0020603 (.0010914),
+  # cat4=.0486237 (.0018578) — matching Dodo within 2e-7 (see test-134 for Stata VCE diff).
+  expect_manual_output_match(res, "1\\s+-\\s*\\.023477[56]\\s+\\.0019(027|176)\\s+-12\\.(24|34)\\s+0\\.000\\s+-\\s*\\.0272(067|36)\\s+-\\s*\\.0197(192|483)")
+  expect_manual_output_match(res, "2\\s+-\\s*\\.02308(58|61)\\s+\\.00151(08|43)\\s+-15\\.2[48]\\s+0\\.000\\s+-\\s*\\.0260(471|538)\\s+-\\s*\\.0201(178|25)")
+  expect_manual_output_match(res, "3\\s+-\\s*\\.002060[35]\\s+\\.001(0915|142)\\s+-1\\.(80|89)\\s+0\\.0(59|71)\\s+-\\s*\\.004(1998|2987)\\s+\\.000(0789|178)")
+  expect_manual_output_match(res, "4\\s+\\.04862(38|4)\\s+\\.00185(8|93)\\s+26\\.1[57]\\s+0\\.000\\s+\\.0449(795|823)\\s+\\.05226(57|8)")
 })

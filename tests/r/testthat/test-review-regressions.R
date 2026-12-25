@@ -54,12 +54,12 @@ test_that("logit, or prints odds ratios; logit/probit print _cons with z, p and 
   fit <- glm(y ~ x, data = d, family = binomial())
   b <- unname(coef(fit)["x"])
 
-  cons_lines <- grep("^\\s*_cons [|]", out, value = TRUE)
+  cons_lines <- grep("^\\s*_cons\\s+([|]\\s+)?-?[0-9.]", out, value = TRUE)
   expect_equal(length(cons_lines), 3L)  # logit, logit or, probit
 
-  coef_x_lines <- grep("^\\s*x [|]", out, value = TRUE)
+  coef_x_lines <- grep("^\\s*x\\s+([|]\\s+)?-?[0-9.]", out, value = TRUE)
   expect_equal(length(coef_x_lines), 3L)
-  first_num <- function(line) as.numeric(strsplit(trimws(sub("^[^|]*[|]", "", line)), "\\s+")[[1]][1])
+  first_num <- function(line) as.numeric(strsplit(trimws(sub("^\\s*\\S+\\s*([|]\\s*)?", "", line)), "\\s+")[[1]][1])
   expect_equal(first_num(coef_x_lines[1]), b, tolerance = 1e-5)         # raw coefficient
   expect_equal(first_num(coef_x_lines[2]), exp(b), tolerance = 1e-5)    # odds ratio
   expect_true(any(grepl("Odds ratio", out, fixed = TRUE)))
@@ -85,7 +85,7 @@ test_that("regress with robust/cluster VCE prints Linear regression header with 
   expect_true(grepl("Prob > F", out, fixed = TRUE))
   expect_true(grepl("P>|t|", out, fixed = TRUE))
   # classical OLS keeps the ANOVA block
-  expect_true(grepl("Residual |", out, fixed = TRUE))
+  expect_true(grepl("Residual", out, fixed = TRUE))
 })
 
 # ---------------------------------------------------------------------------
@@ -137,9 +137,9 @@ test_that("logit [fweight] and [pweight] match R glm and a hand-built sandwich",
   res <- run_snippet(c(weight_do, "logit y x [fweight=wt]", "logit y x [pweight=wt]"))
   expect_equal(res$status, 0L, info = paste(res$output, collapse = "\n"))
   out <- split_lines(res)
-  xr <- grep("^\\s*x [|]", out, value = TRUE)
+  xr <- grep("^\\s*x\\s+([|]\\s+)?-?[0-9.]", out, value = TRUE)
   expect_equal(length(xr), 2L)
-  parse <- function(line) as.numeric(strsplit(trimws(sub("^[^|]*[|]", "", line)), "\\s+")[[1]])
+  parse <- function(line) as.numeric(strsplit(trimws(sub("^\\s*\\S+\\s*([|]\\s*)?", "", line)), "\\s+")[[1]])
 
   fit <- glm(y ~ x, data = wd, family = binomial(), weights = wt)
   s <- summary(fit)$coefficients
@@ -176,7 +176,8 @@ test_that("variable abbreviations and wildcards resolve; ambiguity is an error",
   line <- split_lines(res)
   coef_start <- grep("Coefficient", line, fixed = TRUE)[1]
   expect_false(is.na(coef_start))
-  b <- table_row(line[seq.int(coef_start, length(line))], "annual_inc")
+  inc_line <- grep("^\\s*annual_inc\\s+", line[seq.int(coef_start, length(line))], value = TRUE)[1]
+  b <- as.numeric(strsplit(trimws(sub("^\\s*annual_inc\\s+", "", inc_line)), "\\s+")[[1]])
   expect_equal(b[1], unname(coef(fit)["annual_inc"]), tolerance = 1e-5)
 })
 
@@ -247,7 +248,7 @@ test_that("xtreg, areg and ologit print full coefficient tables with p-values an
   expect_equal(res$status, 0L, info = paste(res$output, collapse = "\n"))
   lines <- split_lines(res)
   out <- paste(lines, collapse = "\n")
-  expect_equal(length(grep("^\\s*x [|]", lines)), 4L)
+  expect_equal(length(grep("^\\s*x\\s+([|]\\s*)?[-.0-9]", lines)), 4L)
   expect_true(grepl("P>|t|", out, fixed = TRUE))
   expect_true(grepl("P>|z|", out, fixed = TRUE))
   expect_true(grepl("[90% conf. interval]", out, fixed = TRUE))

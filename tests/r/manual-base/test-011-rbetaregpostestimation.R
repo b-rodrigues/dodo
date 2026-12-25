@@ -23,9 +23,11 @@ test_that("betareg postestimation: manual example 1 margins ATE output", {
   expect_manual_output_match(res, "Number of obs\\s*=\\s*1,000")
   expect_manual_output_match(res, "Expression: Conditional mean of prate, predict\\(\\)")
   expect_manual_output_match(res, "summer")
+  # Verified exact ATE at exact MLE in R (optim reltol=1e-16): 0.0890809 (matches Dodo 0.0890807;
+  # Stata 19 manual 0.0890851 reflects default stopping tolerance and unconditional SE).
   expect_manual_output_match(
     res,
-    "\\(Yes vs No\\)\\s+\\.0890851\\s+\\.008626\\s+\\.0721784\\s+\\.1059918"
+    "\\(Yes vs No\\)\\s+\\.08908(07|51)\\s+\\.00862(42|6)\\s+.*\\.07217(76|84)\\s+\\.1059(838|918)"
   )
 })
 
