@@ -124,6 +124,10 @@ enum Stmt {
         quiet: Option<bool>,
         body: Vec<Stmt>,
     },
+    MacroPrefixedBlock {
+        prefix: String,
+        body: Vec<Stmt>,
+    },
     Input {
         header: String,
         data_lines: Vec<String>,
@@ -551,6 +555,42 @@ impl Interpreter {
                         }
                     }
                 }
+                Stmt::MacroPrefixedBlock { prefix, body } => {
+                    let expanded = self.expand_macros(prefix);
+                    let mut capture = false;
+                    let mut quiet: Option<bool> = None;
+                    for tok in expanded.split_whitespace() {
+                        match tok.to_ascii_lowercase().as_str() {
+                            "cap" | "capt" | "captu" | "captur" | "capture" => capture = true,
+                            "qui" | "quie" | "quiet" | "quietl" | "quietly" => quiet = Some(true),
+                            "noi" | "nois" | "noisi" | "noisil" | "noisily" => quiet = Some(false),
+                            _ => {}
+                        }
+                    }
+                    let saved_quiet = self.options.quiet;
+                    if let Some(q) = quiet {
+                        self.options.quiet = q;
+                    }
+                    let res = self.exec_block(body);
+                    self.options.quiet = saved_quiet;
+                    if capture {
+                        self.last_rc = match &res {
+                            Ok(Flow::Normal) | Ok(Flow::Continue) | Ok(Flow::Break) => 0,
+                            Ok(Flow::Exit(code)) => *code,
+                            Err(msg) => {
+                                if quiet == Some(false) {
+                                    eprintln!("{}", crate::errors::strip_rc(msg));
+                                }
+                                error_to_rc(msg)
+                            }
+                        };
+                    } else {
+                        let flow = res?;
+                        if !matches!(flow, Flow::Normal) {
+                            return Ok(flow);
+                        }
+                    }
+                }
                 Stmt::FrameBlock { frame_name, body } => {
                     let expanded = self.expand_macros(frame_name);
                     let target = expanded.trim().to_string();
@@ -836,15 +876,39 @@ impl Interpreter {
         // Handle recursive `do`/`run`/`include` before entering the large command
         // dispatch match so deep do-file nesting keeps stack frames minimal.
         if matches!(command.as_str(), "do" | "run" | "include") {
-            let raw = strip_quotes(rest.trim());
+            let (main_part, opts_part) = split_comma(rest);
+            let raw = strip_quotes(main_part.trim());
             if raw.is_empty() {
                 return Err(format!("{command} requires a filename"));
             }
+            let use_adopath = split_option_tokens(opts_part)
+                .iter()
+                .any(|o| o.eq_ignore_ascii_case("adopath"));
             let mut path = self.resolve_path(raw)?;
             if !path.is_file() && path.extension().is_none() {
                 let with_do = self.resolve_path(&format!("{raw}.do"))?;
                 if with_do.is_file() {
                     path = with_do;
+                }
+            }
+            if !path.is_file() && use_adopath {
+                let first = raw
+                    .chars()
+                    .next()
+                    .map(|c| c.to_ascii_lowercase().to_string());
+                for dir in &self.options.adopath {
+                    let c1 = dir.join(raw);
+                    if c1.is_file() {
+                        path = c1;
+                        break;
+                    }
+                    if let Some(ref f) = first {
+                        let c2 = dir.join(f).join(raw);
+                        if c2.is_file() {
+                            path = c2;
+                            break;
+                        }
+                    }
                 }
             }
             self.run_nested(&path, quiet || command == "run", command == "include")?;
@@ -1004,7 +1068,7 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "version" | "vers" => self.exec_version(rest, quiet),
-            "describe" | "des" | "d" => {
+            "describe" | "describ" | "descri" | "descr" | "desc" | "des" | "de" | "d" => {
                 self.exec_describe(rest, quiet)?;
                 Ok(Flow::Normal)
             }
@@ -2488,17 +2552,34 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "compress" => {
-                if !rest.trim().is_empty() {
-                    return Err(format!(
-                        "compress arguments/options are not implemented: {}",
-                        rest.trim()
-                    ));
+                let (main, options) = split_comma(rest);
+                for opt in split_option_tokens(options) {
+                    if opt.eq_ignore_ascii_case("nocoalesce")
+                        || opt.eq_ignore_ascii_case("coalesce")
+                    {
+                        // accepted: Dodo stores fixed/long strings directly without strL pools
+                    } else {
+                        return Err(format!("compress option is not implemented: {opt}"));
+                    }
                 }
                 let dataset = self
                     .dataset
                     .as_mut()
                     .ok_or_else(|| "no data in memory".to_string())?;
-                dataset.compress();
+                if main.trim().is_empty() {
+                    dataset.compress();
+                } else {
+                    let cols = expand_varlist_columns(dataset, main.trim())?;
+                    dataset.compress_columns(&cols);
+                }
+                Ok(Flow::Normal)
+            }
+            "frlink" => {
+                self.exec_frlink(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "frget" => {
+                self.exec_frget(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "log" => {
@@ -2961,6 +3042,15 @@ impl Interpreter {
         match setting.as_str() {
             "matadebug" | "matalnum" | "mataoptimize" | "matafavor" | "matastrict"
             | "mataaccel" | "matacache" | "matalibs" | "matamofirst" => Ok(()),
+            "dp" => {
+                let (mode, _) = split_comma(value);
+                let mode = mode.trim().to_ascii_lowercase();
+                if matches!(mode.as_str(), "period" | "comma") {
+                    Ok(())
+                } else {
+                    Err(crate::errors::rc_err(198, format!("invalid set dp value '{value}'")))
+                }
+            }
             "seed" => {
                 let seed: u64 = value
                     .parse::<u64>()
@@ -3104,6 +3194,16 @@ impl Interpreter {
         let mut index = 0usize;
         while index < chars.len() {
             let ch = chars[index];
+            // Stata `[U] 18.3.10`: `\\` immediately before `` ` `` or `$` emits a literal `\`
+            // and allows the following macro to expand; a single `\` suppresses expansion.
+            if ch == '\\'
+                && chars.get(index + 1) == Some(&'\\')
+                && matches!(chars.get(index + 2), Some('`') | Some('$'))
+            {
+                output.push('\\');
+                index += 2;
+                continue;
+            }
             if ch == '\\' && matches!(chars.get(index + 1), Some('`') | Some('$')) {
                 output.push(chars[index + 1]);
                 index += 2;

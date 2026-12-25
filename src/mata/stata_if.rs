@@ -346,6 +346,36 @@ pub(super) fn call(m: &mut Mata, name: &str, vals: Vec<Value>, h: &mut dyn Host)
             let n = v[0].text()?;
             Ok(Value::bool(h.vl_exists(&n)))
         }
+        "st_vlmap" => {
+            if v.len() != 2 {
+                return Err(rc_err(3001, "st_vlmap(): 2 arguments expected"));
+            }
+            let lname = v[0].text()?;
+            let vals = v[1].mat()?;
+            let entries = h.value_label_entries(lname.trim());
+            let mut map = std::collections::HashMap::with_capacity(entries.len());
+            for (val, label) in entries {
+                if !is_miss(val) {
+                    map.insert(val.round() as i64, label);
+                }
+            }
+            let d: Vec<String> = vals
+                .d
+                .iter()
+                .map(|&x| {
+                    if is_miss(x) {
+                        String::new()
+                    } else {
+                        map.get(&(x.round() as i64)).cloned().unwrap_or_default()
+                    }
+                })
+                .collect();
+            Ok(Value::Str(SMat {
+                r: vals.r,
+                c: vals.c,
+                d,
+            }))
+        }
         "st_addobs" => {
             let n = v[0].num()? as usize;
             h.add_obs(n)?;

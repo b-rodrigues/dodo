@@ -1072,6 +1072,21 @@ pub fn c_sprintf(fmt: &str, args: &[Value]) -> R<String> {
                     }
                 }
             }
+            'u' => {
+                // Stata `%#us` and `%#uds` Unicode string formats
+                if i < ch.len() && matches!(ch[i], 'd' | 'D') {
+                    i += 1;
+                }
+                if i < ch.len() && matches!(ch[i], 's' | 'S') {
+                    i += 1;
+                }
+                let s = arg.text()?;
+                if let Some(p) = prec {
+                    s.chars().take(p).collect()
+                } else {
+                    s
+                }
+            }
             c => return Err(rc_err(3300, format!("sprintf(): unsupported conversion %{c}"))),
         };
         let w: usize = width.parse().unwrap_or(0);
@@ -2344,6 +2359,48 @@ impl Mata {
                     d: m.d.iter().map(|s| s.chars().count() as f64).collect(),
                 })),
                 _ => Err(rc_err(3250, "ustrlen(): string expected")),
+            },
+            "udstrlen" => match &v[0] {
+                Value::Str(m) => Ok(Value::Real(Mat {
+                    r: m.r,
+                    c: m.c,
+                    d: m.d
+                        .iter()
+                        .map(|s| {
+                            let w: usize = s
+                                .chars()
+                                .map(|ch| {
+                                    let cp = ch as u32;
+                                    if matches!(
+                                        cp,
+                                        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F
+                                    ) {
+                                        0
+                                    } else if matches!(
+                                        cp,
+                                        0x1100..=0x115F
+                                            | 0x2E80..=0x303E
+                                            | 0x3041..=0x33FF
+                                            | 0x3400..=0x4DBF
+                                            | 0x4E00..=0x9FFF
+                                            | 0xAC00..=0xD7A3
+                                            | 0xF900..=0xFAFF
+                                            | 0xFE10..=0xFE19
+                                            | 0xFE30..=0xFE6F
+                                            | 0xFF00..=0xFF60
+                                            | 0xFFE0..=0xFFE6
+                                    ) {
+                                        2
+                                    } else {
+                                        1
+                                    }
+                                })
+                                .sum();
+                            w as f64
+                        })
+                        .collect(),
+                })),
+                _ => Err(rc_err(3250, "udstrlen(): string expected")),
             },
             "ustrinvalidcnt" => {
                 nargs(name, v, 1, 1)?;

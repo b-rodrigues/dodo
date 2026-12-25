@@ -32,7 +32,7 @@ test_that("generate / gen creates typed variables with and without if qualifiers
   expect_dta_matches_df(file.path(res$workdir, "out.dta"), expected)
 })
 
-test_that("generate fails on duplicate variable name or missing data in memory", {
+test_that("generate fails on duplicate variable name and creates 0-obs variable when memory is empty", {
   df <- data.frame(x = c(1, 2))
 
   res_dup <- run_do_string(
@@ -46,10 +46,10 @@ test_that("generate fails on duplicate variable name or missing data in memory",
   expect_true(res_dup$status != 0L)
   expect_match(res_dup$output, "already defined", ignore.case = TRUE)
 
-  res_nodata <- run_do_string("gen y = 1")
+  # In Stata [D] generate, `gen y = 1` with empty memory creates a 0-observation dataset.
+  res_nodata <- run_do_string(c("gen y = 1", "assert _N == 0 & c(k) == 1"))
   on.exit(unlink(res_nodata$workdir, recursive = TRUE), add = TRUE)
-  expect_true(res_nodata$status != 0L)
-  expect_match(res_nodata$output, "no data in memory", ignore.case = TRUE)
+  expect_equal(res_nodata$status, 0L)
 })
 
 test_that("replace modifies matching rows and preserves non-matching rows", {

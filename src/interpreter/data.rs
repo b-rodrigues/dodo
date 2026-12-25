@@ -8,10 +8,21 @@ impl Interpreter {
             None => self.default_type,
             Some(t) => storage_type_from_name(Some(t))?,
         };
-        let dataset = self
-            .dataset
-            .as_ref()
-            .ok_or_else(|| "no data in memory".to_string())?;
+        if self.dataset.is_none() {
+            // Stata `[D] generate` allows creating variables in a 0-observation dataset after `clear`.
+            self.dataset = Some(Dataset {
+                release: Release::V118,
+                byte_order: ByteOrder::LittleEndian,
+                dataset_label: String::new(),
+                timestamp: None,
+                variables: Vec::new(),
+                rows: Vec::new(),
+                value_labels: Vec::new(),
+                characteristics: Vec::new(),
+                sort_order: Vec::new(),
+            });
+        }
+        let dataset = self.dataset.as_ref().unwrap();
         let mask = self.selected_mask(dataset, &qualifiers)?;
         let row_count = dataset.row_count();
         let mut values = Vec::with_capacity(row_count);
@@ -2792,8 +2803,11 @@ impl Interpreter {
                 short_mode = true;
             } else if opt.eq_ignore_ascii_case("simple") {
                 simple_mode = true;
-            } else if opt.eq_ignore_ascii_case("fullnames") || opt.eq_ignore_ascii_case("numbers") {
-                // accepted formatting options
+            } else if opt.eq_ignore_ascii_case("fullnames")
+                || opt.eq_ignore_ascii_case("numbers")
+                || opt.eq_ignore_ascii_case("varlist")
+            {
+                // accepted formatting/return options (`varlist` populates r(varlist) below)
             } else {
                 return Err(format!("describe option is not implemented: {opt}"));
             }
@@ -2843,6 +2857,12 @@ impl Interpreter {
             Cell::String(dataset.dataset_label.clone()),
         );
         r_map.insert("sortlist".to_string(), Cell::String(sortlist.clone()));
+        let varlist_str: String = indices
+            .iter()
+            .map(|&i| dataset.variables[i].name.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        r_map.insert("varlist".to_string(), Cell::String(varlist_str));
         self.r_results = r_map;
 
         if !quiet {
@@ -4760,20 +4780,27 @@ impl Interpreter {
 
     pub(super) fn exec_format(&mut self, rest: &str) -> Result<(), String> {
         let tokens: Vec<&str> = rest.split_whitespace().collect();
+        let dataset = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        if tokens.is_empty() {
+            return Ok(());
+        }
+        let has_fmt = tokens[0].starts_with('%') || tokens.last().is_some_and(|t| t.starts_with('%'));
+        if !has_fmt {
+            // Stata `[D] format [varlist]` without a `%fmt` displays current formats.
+            let _cols = expand_varlist_columns(dataset, rest.trim())?;
+            return Ok(());
+        }
         if tokens.len() < 2 {
             return Err("format requires a format and variable list".to_string());
         }
         let (fmt, vars_str) = if tokens[0].starts_with('%') {
             (tokens[0], tokens[1..].join(" "))
-        } else if tokens.last().is_some_and(|t| t.starts_with('%')) {
-            (*tokens.last().unwrap(), tokens[..tokens.len() - 1].join(" "))
         } else {
-            return Err(format!("format requires a %fmt specification: {rest}"));
+            (*tokens.last().unwrap(), tokens[..tokens.len() - 1].join(" "))
         };
-        let dataset = self
-            .dataset
-            .as_mut()
-            .ok_or_else(|| "no data in memory".to_string())?;
         let cols = expand_varlist_columns(dataset, &vars_str)?;
         for col in cols {
             dataset.variables[col].format = fmt.to_string();
@@ -5281,14 +5308,11 @@ impl Interpreter {
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?;
         let (main, options) = split_comma(rest);
-        let mut listed = Vec::new();
-        for name in split_names(main) {
-            if name == "*" || name == "_all" {
-                listed.extend(0..dataset.variables.len());
-            } else {
-                listed.push(dataset.column_index(&name)?);
-            }
-        }
+        let listed = if main.trim().is_empty() {
+            Vec::new()
+        } else {
+            expand_varlist_columns(dataset, main.trim())?
+        };
         let option_text = options.trim().to_ascii_lowercase();
         let mut order = Vec::new();
         if option_text == "alphabetical" || option_text == "alpha" {

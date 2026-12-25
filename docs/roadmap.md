@@ -2303,3 +2303,33 @@ Nine additional open-licensed packages were unlocked and verified end-to-end in
   (`sdid.ado`) on bundled `quota_example_cluster.dta` covering `method(did)`
   (matched to exact independent R DiD oracle to `< 1e-6`), `method(sc)`,
   `method(sdid)` with `vce(jackknife)`, and `covariates(lngdp, projected)`.
+
+## Wave 7 unlocked & verified open-licensed corpus packages
+
+Nine additional MIT-licensed packages were unlocked and verified end-to-end in
+`tests/r/testthat/test-stata-enriched-wave7.R` (paired with unit test
+`wave7_stata_and_mata_parity_features` in `src/interpreter/tests.rs`):
+
+- `davnika-stringtocode` (MIT): full unmodified 24-test-group Stata 18
+  certification suite (`All 24 stringtocode test groups passed.`), exercising
+  `frame put`, `frlink`, `frget`, `compress, nocoalesce`, `ustrnormalize()`,
+  extended missings, and transactional rollback.
+- `janetmalzahn-megamerge` (MIT): full unmodified `tests/run_tests.do`
+  (`minimerge` + `megamerge` integration suite across 5 `.ado` files and 13
+  `.dta` fixtures — `ALL TESTS PASSED`).
+- `fre-benjann` (MIT): Ben Jann's frequency-table utility verified against an
+  exact R `table()` oracle on `auto.dta` (`foreign`, `rep78`).
+- `fairlie-benjann` (MIT): Ben Jann's Fairlie (2005) nonlinear Blinder–Oaxaca
+  decomposition on bundled `homecomp.dta` verified against an exact independent
+  R `glm(..., family = binomial)` oracle (`< 1e-6`).
+- `erepost-benjann` (MIT): Ben Jann's `erepost` utility (`b =`, `V =`, `drop()`)
+  verified against an independent R `lm()` oracle (`< 1e-6`).
+- `dearfh-twopartlog` (MIT): full unmodified `test_example_do.do` (`MASTER
+  REPLICATION COMPLETED SUCCESSFULLY!`) plus exact independent R `lm()` oracle
+  for GSLT `c = 1` coefficients and average elasticity (`< 1e-4`).
+- `reifjulian-texsave` (MIT): LaTeX table generation verified line-for-line
+  against bundled real Stata ground-truth `test/align1.tex` and `test/align2.tex`.
+- `reifjulian-svret` (MIT): `svret e` saving estimation results to dataset,
+  verified against R `lm()` $R^2$ (`< 1e-5`).
+- `kleindaniel81-markobs` (MIT): observation-marking utility verified against
+  exact R complete-case mask on `auto.dta`.

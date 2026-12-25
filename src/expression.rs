@@ -943,6 +943,25 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "minbyte" => Ok(Cell::Number(-127.0)),
                 "n" => Ok(Cell::Number(env.dataset.map_or(0, |d| d.row_count()) as f64)),
                 "k" => Ok(Cell::Number(env.dataset.map_or(0, |d| d.variables.len()) as f64)),
+                "width" => {
+                    let w: usize = env.dataset.map_or(0, |d| {
+                        d.variables
+                            .iter()
+                            .map(|v| match v.storage_type {
+                                dta::stata::dta::variable_type::VariableType::Byte => 1,
+                                dta::stata::dta::variable_type::VariableType::Int => 2,
+                                dta::stata::dta::variable_type::VariableType::Long
+                                | dta::stata::dta::variable_type::VariableType::Float => 4,
+                                dta::stata::dta::variable_type::VariableType::Double
+                                | dta::stata::dta::variable_type::VariableType::LongString => 8,
+                                dta::stata::dta::variable_type::VariableType::FixedString(n) => {
+                                    usize::from(n)
+                                }
+                            })
+                            .sum()
+                    });
+                    Ok(Cell::Number(w as f64))
+                }
                 other => Err(format!("characteristic c({other}) is not supported")),
             }
         }
@@ -1841,6 +1860,27 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             // ustrlen() counts Unicode code points ("é" has length 1)
             Ok(Cell::Number(s.chars().count() as f64))
         }
+        "ustrinvalidcnt" => {
+            let s = string_arg(&values, 0)?;
+            let count = s
+                .chars()
+                .filter(|&c| {
+                    let cp = c as u32;
+                    c == '\u{FFFD}' || (0xE080..=0xE0FF).contains(&cp)
+                })
+                .count();
+            Ok(Cell::Number(count as f64))
+        }
+        "maxbyte" => Ok(Cell::Number(100.0)),
+        "minbyte" => Ok(Cell::Number(-127.0)),
+        "maxint" => Ok(Cell::Number(32740.0)),
+        "minint" => Ok(Cell::Number(-32767.0)),
+        "maxlong" => Ok(Cell::Number(2147483620.0)),
+        "minlong" => Ok(Cell::Number(-2147483647.0)),
+        "maxfloat" => Ok(Cell::Number(1.7014117331926443e38)),
+        "minfloat" => Ok(Cell::Number(-1.7014117331926443e38)),
+        "maxdouble" => Ok(Cell::Number(8.988465674311579e307)),
+        "mindouble" => Ok(Cell::Number(-8.988465674311579e307)),
         "float" => match numeric_arg(&values, 0)? {
             Some(v) => Ok(Cell::Number(f64::from(v as f32))),
             None => Ok(Cell::Missing),
@@ -1925,6 +1965,14 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 }
             }
             Ok(Cell::String(out))
+        }
+        "ustrnormalize" => {
+            if values.len() != 2 {
+                return Err("ustrnormalize() requires 2 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let form = string_arg(&values, 1)?.trim().to_ascii_lowercase();
+            Ok(Cell::String(stata_ustrnormalize(s, &form)?))
         }
         "strlower" | "lower" | "ustrlower" => Ok(Cell::String(string_arg(&values, 0)?.to_lowercase())),
         "strupper" | "upper" | "ustrupper" => Ok(Cell::String(string_arg(&values, 0)?.to_uppercase())),
@@ -2747,6 +2795,136 @@ pub(crate) fn parse_stata_date_mask(s: &str, mask: &str, topyear: Option<i32>) -
         }
     }
     stata_mdy(month_v?, day_v?, year_v?)
+}
+
+/// Pure-Rust Unicode normalization (`nfc`, `nfd`, `nfkc`, `nfkd`, `nfkcc`) for
+/// Stata's `ustrnormalize(s, norm)` covering Latin-1 Supplement, Latin Extended-A,
+/// fullwidth ASCII, NBSP, and common typographic ligatures.
+fn stata_ustrnormalize(s: &str, form: &str) -> Result<String, String> {
+    const DECOMP: &[(char, char, char)] = &[
+        // Latin-1 Supplement uppercase
+        ('À', 'A', '\u{0300}'), ('Á', 'A', '\u{0301}'), ('Â', 'A', '\u{0302}'),
+        ('Ã', 'A', '\u{0303}'), ('Ä', 'A', '\u{0308}'), ('Å', 'A', '\u{030A}'),
+        ('Ç', 'C', '\u{0327}'), ('È', 'E', '\u{0300}'), ('É', 'E', '\u{0301}'),
+        ('Ê', 'E', '\u{0302}'), ('Ë', 'E', '\u{0308}'), ('Ì', 'I', '\u{0300}'),
+        ('Í', 'I', '\u{0301}'), ('Î', 'I', '\u{0302}'), ('Ï', 'I', '\u{0308}'),
+        ('Ñ', 'N', '\u{0303}'), ('Ò', 'O', '\u{0300}'), ('Ó', 'O', '\u{0301}'),
+        ('Ô', 'O', '\u{0302}'), ('Õ', 'O', '\u{0303}'), ('Ö', 'O', '\u{0308}'),
+        ('Ù', 'U', '\u{0300}'), ('Ú', 'U', '\u{0301}'), ('Û', 'U', '\u{0302}'),
+        ('Ü', 'U', '\u{0308}'), ('Ý', 'Y', '\u{0301}'),
+        // Latin-1 Supplement lowercase
+        ('à', 'a', '\u{0300}'), ('á', 'a', '\u{0301}'), ('â', 'a', '\u{0302}'),
+        ('ã', 'a', '\u{0303}'), ('ä', 'a', '\u{0308}'), ('å', 'a', '\u{030A}'),
+        ('ç', 'c', '\u{0327}'), ('è', 'e', '\u{0300}'), ('é', 'e', '\u{0301}'),
+        ('ê', 'e', '\u{0302}'), ('ë', 'e', '\u{0308}'), ('ì', 'i', '\u{0300}'),
+        ('í', 'i', '\u{0301}'), ('î', 'i', '\u{0302}'), ('ï', 'i', '\u{0308}'),
+        ('ñ', 'n', '\u{0303}'), ('ò', 'o', '\u{0300}'), ('ó', 'o', '\u{0301}'),
+        ('ô', 'o', '\u{0302}'), ('õ', 'o', '\u{0303}'), ('ö', 'o', '\u{0308}'),
+        ('ù', 'u', '\u{0300}'), ('ú', 'u', '\u{0301}'), ('û', 'u', '\u{0302}'),
+        ('ü', 'u', '\u{0308}'), ('ý', 'y', '\u{0301}'), ('ÿ', 'y', '\u{0308}'),
+        // Latin Extended-A common European letters
+        ('Ā', 'A', '\u{0304}'), ('ā', 'a', '\u{0304}'), ('Ă', 'A', '\u{0306}'),
+        ('ă', 'a', '\u{0306}'), ('Ą', 'A', '\u{0328}'), ('ą', 'a', '\u{0328}'),
+        ('Ć', 'C', '\u{0301}'), ('ć', 'c', '\u{0301}'), ('Ĉ', 'C', '\u{0302}'),
+        ('ĉ', 'c', '\u{0302}'), ('Ċ', 'C', '\u{0307}'), ('ċ', 'c', '\u{0307}'),
+        ('Č', 'C', '\u{030C}'), ('č', 'c', '\u{030C}'), ('Ď', 'D', '\u{030C}'),
+        ('ď', 'd', '\u{030C}'), ('Ē', 'E', '\u{0304}'), ('ē', 'e', '\u{0304}'),
+        ('Ĕ', 'E', '\u{0306}'), ('ĕ', 'e', '\u{0306}'), ('Ė', 'E', '\u{0307}'),
+        ('ė', 'e', '\u{0307}'), ('Ę', 'E', '\u{0328}'), ('ę', 'e', '\u{0328}'),
+        ('Ě', 'E', '\u{030C}'), ('ě', 'e', '\u{030C}'), ('Ĝ', 'G', '\u{0302}'),
+        ('ĝ', 'g', '\u{0302}'), ('Ğ', 'G', '\u{0306}'), ('ğ', 'g', '\u{0306}'),
+        ('Ġ', 'G', '\u{0307}'), ('ġ', 'g', '\u{0307}'), ('Ģ', 'G', '\u{0327}'),
+        ('ģ', 'g', '\u{0327}'), ('Ī', 'I', '\u{0304}'), ('ī', 'i', '\u{0304}'),
+        ('Ĭ', 'I', '\u{0306}'), ('ĭ', 'i', '\u{0306}'), ('Į', 'I', '\u{0328}'),
+        ('į', 'i', '\u{0328}'), ('İ', 'I', '\u{0307}'), ('Ķ', 'K', '\u{0327}'),
+        ('ķ', 'k', '\u{0327}'), ('Ĺ', 'L', '\u{0301}'), ('ĺ', 'l', '\u{0301}'),
+        ('Ļ', 'L', '\u{0327}'), ('ļ', 'l', '\u{0327}'), ('Ľ', 'L', '\u{030C}'),
+        ('ľ', 'l', '\u{030C}'), ('Ń', 'N', '\u{0301}'), ('ń', 'n', '\u{0301}'),
+        ('Ņ', 'N', '\u{0327}'), ('ņ', 'n', '\u{0327}'), ('Ň', 'N', '\u{030C}'),
+        ('ň', 'n', '\u{030C}'), ('Ō', 'O', '\u{0304}'), ('ō', 'o', '\u{0304}'),
+        ('Ŏ', 'O', '\u{0306}'), ('ŏ', 'o', '\u{0306}'), ('Ő', 'O', '\u{030B}'),
+        ('ő', 'o', '\u{030B}'), ('Ŕ', 'R', '\u{0301}'), ('ŕ', 'r', '\u{0301}'),
+        ('Ŗ', 'R', '\u{0327}'), ('ŗ', 'r', '\u{0327}'), ('Ř', 'R', '\u{030C}'),
+        ('ř', 'r', '\u{030C}'), ('Ś', 'S', '\u{0301}'), ('ś', 's', '\u{0301}'),
+        ('Ŝ', 'S', '\u{0302}'), ('ŝ', 's', '\u{0302}'), ('Ş', 'S', '\u{0327}'),
+        ('ş', 's', '\u{0327}'), ('Š', 'S', '\u{030C}'), ('š', 's', '\u{030C}'),
+        ('Ţ', 'T', '\u{0327}'), ('ţ', 't', '\u{0327}'), ('Ť', 'T', '\u{030C}'),
+        ('ť', 't', '\u{030C}'), ('Ū', 'U', '\u{0304}'), ('ū', 'u', '\u{0304}'),
+        ('Ŭ', 'U', '\u{0306}'), ('ŭ', 'u', '\u{0306}'), ('Ů', 'U', '\u{030A}'),
+        ('ů', 'u', '\u{030A}'), ('Ű', 'U', '\u{030B}'), ('ű', 'u', '\u{030B}'),
+        ('Ų', 'U', '\u{0328}'), ('ų', 'u', '\u{0328}'), ('Ŵ', 'W', '\u{0302}'),
+        ('ŵ', 'w', '\u{0302}'), ('Ŷ', 'Y', '\u{0302}'), ('ŷ', 'y', '\u{0302}'),
+        ('Ÿ', 'Y', '\u{0308}'), ('Ź', 'Z', '\u{0301}'), ('ź', 'z', '\u{0301}'),
+        ('Ż', 'Z', '\u{0307}'), ('ż', 'z', '\u{0307}'), ('Ž', 'Z', '\u{030C}'),
+        ('ž', 'z', '\u{030C}'),
+        // Romanian comma-below
+        ('Ș', 'S', '\u{0326}'), ('ș', 's', '\u{0326}'), ('Ț', 'T', '\u{0326}'),
+        ('ț', 't', '\u{0326}'),
+    ];
+    let compat = matches!(form, "nfkc" | "nfkd" | "nfkcc");
+    let compose = matches!(form, "nfc" | "nfkc" | "nfkcc");
+    if !matches!(form, "nfc" | "nfd" | "nfkc" | "nfkd" | "nfkcc") {
+        return Err(crate::errors::rc_err(
+            198,
+            format!("ustrnormalize(): invalid normalization form '{form}'"),
+        ));
+    }
+    // Step 1: decompose (plus compatibility expansions when compat=true)
+    let mut decomp: Vec<char> = Vec::with_capacity(s.len());
+    for ch in s.chars() {
+        if compat {
+            match ch {
+                '\u{00A0}' | '\u{2002}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}' => {
+                    decomp.push(' ');
+                    continue;
+                }
+                '\u{FB00}' => { decomp.extend(['f', 'f']); continue; }
+                '\u{FB01}' => { decomp.extend(['f', 'i']); continue; }
+                '\u{FB02}' => { decomp.extend(['f', 'l']); continue; }
+                '\u{FB03}' => { decomp.extend(['f', 'f', 'i']); continue; }
+                '\u{FB04}' => { decomp.extend(['f', 'f', 'l']); continue; }
+                '\u{FF01}'..='\u{FF5E}' => {
+                    if let Some(asc) = char::from_u32((ch as u32) - 0xFEE0) {
+                        decomp.push(asc);
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(&(_, base, comb)) = DECOMP.iter().find(|&&(pre, _, _)| pre == ch) {
+            decomp.push(base);
+            decomp.push(comb);
+        } else {
+            decomp.push(ch);
+        }
+    }
+    if !compose {
+        return Ok(decomp.into_iter().collect());
+    }
+    // Step 2: canonical composition
+    let mut out = String::with_capacity(decomp.len());
+    let mut i = 0;
+    while i < decomp.len() {
+        let ch = decomp[i];
+        if i + 1 < decomp.len() {
+            if let Some(&(pre, _, _)) = DECOMP
+                .iter()
+                .find(|&&(_, base, comb)| base == ch && comb == decomp[i + 1])
+            {
+                out.push(pre);
+                i += 2;
+                continue;
+            }
+        }
+        out.push(ch);
+        i += 1;
+    }
+    if form == "nfkcc" {
+        Ok(out.to_lowercase())
+    } else {
+        Ok(out)
+    }
 }
 
 /// Stata `[D] Datetime` `clock(s1, s2 [, Y])`: parses date and/or time-of-day string

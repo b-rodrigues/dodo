@@ -542,7 +542,15 @@ impl Dataset {
     }
 
     pub fn compress(&mut self) {
-        for column in 0..self.variables.len() {
+        let all: Vec<usize> = (0..self.variables.len()).collect();
+        self.compress_columns(&all);
+    }
+
+    pub fn compress_columns(&mut self, columns: &[usize]) {
+        for &column in columns {
+            if column >= self.variables.len() {
+                continue;
+            }
             let current = self.variables[column].storage_type;
             let target = match current {
                 VariableType::Byte

@@ -380,6 +380,75 @@ pub(super) fn parse_statements(
                     continue;
                 }
             }
+            // Handle macro-prefixed block openers such as `` `quiet_prefix' foreach ... { ``
+            // or `` `qui' if ... { `` or `` `qui' { ``.
+            if let Some((prefix_expr, inner_line)) = strip_macro_prefix_before_block(&line) {
+                let saved_idx = *index + 1;
+                let il = inner_line.as_str();
+                let mut inner_stmt_opt = None;
+                if il == "{" {
+                    *index = saved_idx;
+                    let body = parse_statements(lines, index, true, depth + 1)?;
+                    statements.push(Stmt::MacroPrefixedBlock {
+                        prefix: prefix_expr,
+                        body,
+                    });
+                    continue;
+                } else if il.starts_with("if ") || il.starts_with("if(") {
+                    *index = saved_idx;
+                    inner_stmt_opt = Some(parse_if_block(il, lines, index, depth + 1)?);
+                } else if il.starts_with("foreach ")
+                    || il.starts_with("forvalues ")
+                    || il.starts_with("forval ")
+                    || il.starts_with("forv ")
+                {
+                    let is_forvalues = il.starts_with("forvalues ")
+                        || il.starts_with("forval ")
+                        || il.starts_with("forv ");
+                    let open = il.rfind('{').unwrap();
+                    let header = il[..open].trim().to_string();
+                    *index = saved_idx;
+                    let body = parse_statements(lines, index, true, depth + 1)?;
+                    inner_stmt_opt = Some(if is_forvalues {
+                        Stmt::ForValues { header, body }
+                    } else {
+                        Stmt::ForEach { header, body }
+                    });
+                } else if il.starts_with("while ") {
+                    let open = il.rfind('{').unwrap();
+                    let condition = il[..open]
+                        .trim()
+                        .strip_prefix("while ")
+                        .unwrap()
+                        .trim()
+                        .to_string();
+                    *index = saved_idx;
+                    let body = parse_statements(lines, index, true, depth + 1)?;
+                    inner_stmt_opt = Some(Stmt::While { condition, body });
+                } else if il.starts_with("frame ") {
+                    let frame_name = if let Some(colon) = il.find(':') {
+                        if il[colon + 1..].trim() == "{" {
+                            il["frame ".len()..colon].trim().to_string()
+                        } else {
+                            String::new()
+                        }
+                    } else {
+                        il["frame ".len()..il.len() - 1].trim().to_string()
+                    };
+                    if !frame_name.is_empty() && !frame_name.contains(char::is_whitespace) {
+                        *index = saved_idx;
+                        let body = parse_statements(lines, index, true, depth + 1)?;
+                        inner_stmt_opt = Some(Stmt::FrameBlock { frame_name, body });
+                    }
+                }
+                if let Some(inner_stmt) = inner_stmt_opt {
+                    statements.push(Stmt::MacroPrefixedBlock {
+                        prefix: prefix_expr,
+                        body: vec![inner_stmt],
+                    });
+                    continue;
+                }
+            }
         }
         if (line.starts_with("if ") || line.starts_with("if(")) && line.ends_with('{') {
             // Handle `if <cond> foreach/forvalues/while ... {` (single-line if guarding a loop block).
@@ -2566,8 +2635,64 @@ pub(super) fn is_program_define_line(line: &str) -> bool {
         return false;
     }
     let (second, _) = split_word(rest.trim());
-    let second_lower = second.to_ascii_lowercase();
-    !second_lower.is_empty() && second_lower != "drop" && second_lower != "dir" && second_lower != "list"
+    // Stata subcommands `drop`/`dir`/`list` are strictly lowercase; capitalized
+    // names such as `program Drop` define a program named `Drop`.
+    !second.is_empty() && !matches!(second, "drop" | "dir" | "list" | "l")
+}
+
+/// Strip leading macro/prefix tokens (e.g. `` `quiet_prefix' ``, `` `qui' cap ``)
+/// before a `{`-terminated block opener (`foreach`, `forvalues`, `while`, `if`, `frame`, or `{`).
+pub(super) fn strip_macro_prefix_before_block(line: &str) -> Option<(String, String)> {
+    let trimmed = line.trim();
+    if !trimmed.ends_with('{') {
+        return None;
+    }
+    let mut cur = trimmed;
+    let mut prefix_tokens: Vec<&str> = Vec::new();
+    let mut saw_macro = false;
+    loop {
+        let (tok, rest) = split_word(cur);
+        if tok.is_empty() {
+            break;
+        }
+        let is_macro = (tok.starts_with('`') && tok.ends_with('\''))
+            || tok.starts_with('$');
+        let is_prefix_kw = matches!(
+            tok.to_ascii_lowercase().as_str(),
+            "cap" | "capt" | "captu" | "captur" | "capture"
+                | "qui" | "quie" | "quiet" | "quietl" | "quietly"
+                | "noi" | "nois" | "noisi" | "noisil" | "noisily"
+        );
+        if is_macro {
+            saw_macro = true;
+            prefix_tokens.push(tok);
+            cur = rest.trim_start();
+            continue;
+        }
+        if saw_macro && is_prefix_kw {
+            prefix_tokens.push(tok);
+            cur = rest.trim_start();
+            continue;
+        }
+        break;
+    }
+    if !saw_macro || cur.is_empty() {
+        return None;
+    }
+    let is_block = cur == "{"
+        || cur.starts_with("foreach ")
+        || cur.starts_with("forvalues ")
+        || cur.starts_with("forval ")
+        || cur.starts_with("forv ")
+        || cur.starts_with("while ")
+        || cur.starts_with("if ")
+        || cur.starts_with("if(")
+        || cur.starts_with("frame ");
+    if is_block {
+        Some((prefix_tokens.join(" "), cur.to_string()))
+    } else {
+        None
+    }
 }
 
 pub(super) fn split_single_line_if(line: &str) -> Option<(String, String)> {

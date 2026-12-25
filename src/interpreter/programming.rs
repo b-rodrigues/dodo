@@ -1434,12 +1434,8 @@ impl Interpreter {
                 let env = self.scalar_env();
                 let r_cell = evaluate(r_expr, &env)?;
                 let c_cell = evaluate(c_expr, &env)?;
-                let val_cell = evaluate(rhs, &env)?;
-                let val = match val_cell {
-                    Cell::Number(n) => n,
-                    Cell::Missing | Cell::ExtendedMissing(_) => f64::NAN,
-                    Cell::String(_) => return Err("matrix elements must be numeric".to_string()),
-                };
+                // Stata `[P] matrix define`: `A[r, c] = B` supports both scalar and submatrix RHS.
+                let sub = self.eval_matrix_expr(rhs)?;
                 let mat = self
                     .matrices
                     .get_mut(mname)
@@ -1458,7 +1454,17 @@ impl Interpreter {
                         .ok_or_else(|| format!("col '{s}' not found in matrix '{mname}'"))?,
                     _ => return Err(format!("invalid col subscript in {lhs}")),
                 };
-                mat.set(r_idx, c_idx, val);
+                if r_idx + sub.rows > mat.rows || c_idx + sub.cols > mat.cols {
+                    return Err(crate::errors::rc_err(
+                        503,
+                        format!("conformability error in {lhs}"),
+                    ));
+                }
+                for dr in 0..sub.rows {
+                    for dc in 0..sub.cols {
+                        mat.set(r_idx + dr, c_idx + dc, sub.get(dr, dc));
+                    }
+                }
                 return Ok(());
             }
         }
@@ -3656,6 +3662,92 @@ impl Interpreter {
                 }
                 Ok(())
             }
+            "put" => {
+                // `[D] frame put [varlist] [if] [in], into(newframename)`
+                let (main, options) = split_comma(after);
+                let mut into_name: Option<String> = None;
+                for opt in split_option_tokens(options) {
+                    if let Some(inner) = parse_paren_option(&opt, &["into"]) {
+                        into_name = Some(strip_quotes(inner.trim()).to_string());
+                    } else {
+                        return Err(format!("frame put option is not implemented: {opt}"));
+                    }
+                }
+                let target_name = into_name
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| crate::errors::rc_err(198, "frame put requires into(newframename)"))?;
+                if target_name == self.current_frame || self.frames.contains_key(&target_name) {
+                    return Err(crate::errors::rc_err(
+                        110,
+                        format!("frame {target_name} already exists"),
+                    ));
+                }
+                let (var_part, qualifiers) = split_qualifiers(main.trim())?;
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let cols: Vec<usize> = if var_part.trim().is_empty() {
+                    (0..ds.variables.len()).collect()
+                } else {
+                    expand_varlist_columns(ds, var_part.trim())?
+                };
+                let mask = self.selected_mask(ds, &qualifiers)?;
+                let row_indices: Vec<usize> = mask
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(i, keep)| keep.then_some(i))
+                    .collect();
+                let mut new_vars = Vec::with_capacity(cols.len());
+                let mut needed_vlbls = std::collections::HashSet::new();
+                let mut kept_names = std::collections::HashSet::new();
+                for &c in &cols {
+                    let vm = ds.variables[c].clone();
+                    if !vm.value_label.is_empty() {
+                        needed_vlbls.insert(vm.value_label.clone());
+                    }
+                    kept_names.insert(vm.name.clone());
+                    new_vars.push(vm);
+                }
+                let mut new_rows = Vec::with_capacity(row_indices.len());
+                for &r in &row_indices {
+                    let mut row = Vec::with_capacity(cols.len());
+                    for &c in &cols {
+                        row.push(ds.rows[r][c].clone());
+                    }
+                    new_rows.push(row);
+                }
+                let new_vlbls: Vec<_> = ds
+                    .value_labels
+                    .iter()
+                    .filter(|vl| needed_vlbls.contains(vl.name()))
+                    .cloned()
+                    .collect();
+                let new_chars: Vec<_> = ds
+                    .characteristics
+                    .iter()
+                    .filter(|ch| match ch.target() {
+                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset => true,
+                        dta::stata::dta::characteristic::CharacteristicTarget::Variable(v) => {
+                            kept_names.contains(v)
+                        }
+                    })
+                    .cloned()
+                    .collect();
+                let new_ds = Dataset {
+                    release: ds.release,
+                    byte_order: ds.byte_order,
+                    dataset_label: ds.dataset_label.clone(),
+                    timestamp: ds.timestamp,
+                    variables: new_vars,
+                    rows: new_rows,
+                    value_labels: new_vlbls,
+                    characteristics: new_chars,
+                    sort_order: Vec::new(),
+                };
+                self.frames.insert(target_name, Some(new_ds));
+                Ok(())
+            }
             "reset" => {
                 self.frames.clear();
                 self.current_frame = "default".to_string();
@@ -3675,6 +3767,330 @@ impl Interpreter {
             }
             other => Err(format!("frame subcommand is not implemented: {other}")),
         }
+    }
+
+    /// `[D] frlink`: link observations in the current frame to another frame without reordering.
+    pub(super) fn exec_frlink(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (sub, varlist_str) = split_word(main.trim());
+        let sub_low = sub.to_ascii_lowercase();
+        if !matches!(sub_low.as_str(), "1:1" | "m:1") {
+            return Err(crate::errors::rc_err(
+                198,
+                format!("frlink subcommand is not implemented: {sub}"),
+            ));
+        }
+        let is_one_to_one = sub_low == "1:1";
+
+        let mut target_frame: Option<String> = None;
+        let mut target_vars_spec: Option<String> = None;
+        let mut gen_name: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["frame", "fr"]) {
+                let (fname, rem) = split_word(inner.trim());
+                target_frame = Some(fname.to_string());
+                if !rem.trim().is_empty() {
+                    target_vars_spec = Some(rem.trim().to_string());
+                }
+            } else if let Some(inner) = parse_paren_option(
+                &opt,
+                &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
+            ) {
+                gen_name = Some(inner.trim().to_string());
+            } else {
+                return Err(format!("frlink option is not implemented: {opt}"));
+            }
+        }
+        let target_frame = target_frame
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| crate::errors::rc_err(198, "frlink requires frame(framename)"))?;
+        let link_var = gen_name
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| target_frame.clone());
+
+        let target_ds = if target_frame == self.current_frame {
+            self.dataset
+                .as_ref()
+                .ok_or_else(|| crate::errors::rc_err(111, format!("frame {target_frame} is empty")))?
+                .clone()
+        } else {
+            self.frames
+                .get(&target_frame)
+                .ok_or_else(|| {
+                    crate::errors::rc_err(111, format!("frame {target_frame} not found"))
+                })?
+                .as_ref()
+                .ok_or_else(|| crate::errors::rc_err(111, format!("frame {target_frame} is empty")))?
+                .clone()
+        };
+
+        let cur_ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        if cur_ds.variable_index(&link_var).is_some() {
+            return Err(crate::errors::rc_err(
+                110,
+                format!("variable {link_var} already defined"),
+            ));
+        }
+        let cur_cols = expand_varlist_columns(cur_ds, varlist_str.trim())?;
+        if cur_cols.is_empty() {
+            return Err(crate::errors::rc_err(100, "frlink requires a varlist"));
+        }
+        let tgt_spec = target_vars_spec.as_deref().unwrap_or(varlist_str.trim());
+        let tgt_cols = expand_varlist_columns(&target_ds, tgt_spec)?;
+        if cur_cols.len() != tgt_cols.len() {
+            return Err(crate::errors::rc_err(
+                198,
+                "frlink varlist and frame matchvarlist must have the same number of variables",
+            ));
+        }
+
+        let cell_key = |c: &Cell| -> String {
+            match c {
+                Cell::Number(v) => {
+                    let b = if *v == 0.0 { 0u64 } else { v.to_bits() };
+                    format!("N:{b:016x}")
+                }
+                Cell::String(s) => format!("S:{s}"),
+                Cell::Missing => "M:.".to_string(),
+                Cell::ExtendedMissing(mv) => format!("M:{}", mv.code()),
+            }
+        };
+
+        // Index target frame rows; enforce uniqueness in target frame (required by both 1:1 and m:1)
+        let mut tgt_map: HashMap<Vec<String>, usize> =
+            HashMap::with_capacity(target_ds.row_count());
+        for (r, row) in target_ds.rows.iter().enumerate() {
+            let key: Vec<String> = tgt_cols.iter().map(|&c| cell_key(&row[c])).collect();
+            if tgt_map.insert(key, r + 1).is_some() {
+                return Err(crate::errors::rc_err(
+                    459,
+                    format!(
+                        "variables do not uniquely identify observations in frame {target_frame}"
+                    ),
+                ));
+            }
+        }
+
+        let mut seen_cur: std::collections::HashSet<Vec<String>> = std::collections::HashSet::new();
+        let mut link_vals = Vec::with_capacity(cur_ds.row_count());
+        let mut unmatched = 0usize;
+        let mut matched = 0usize;
+        for row in &cur_ds.rows {
+            let key: Vec<String> = cur_cols.iter().map(|&c| cell_key(&row[c])).collect();
+            if is_one_to_one && !seen_cur.insert(key.clone()) {
+                return Err(crate::errors::rc_err(
+                    459,
+                    "variables do not uniquely identify observations in current frame",
+                ));
+            }
+            if let Some(&tgt_row_1based) = tgt_map.get(&key) {
+                link_vals.push(Cell::Number(tgt_row_1based as f64));
+                matched += 1;
+            } else {
+                link_vals.push(Cell::Missing);
+                unmatched += 1;
+            }
+        }
+
+        let ds = self.dataset.as_mut().unwrap();
+        ds.add_variable(link_var.clone(), VariableType::Long, link_vals)?;
+        let _ = ds.set_characteristic(
+            dta::stata::dta::characteristic::CharacteristicTarget::Variable(link_var.clone()),
+            "_frlink_frame",
+            &target_frame,
+        );
+        self.r_results.clear();
+        self.r_results
+            .insert("unmatched".to_string(), Cell::Number(unmatched as f64));
+        self.r_results
+            .insert("matched".to_string(), Cell::Number(matched as f64));
+        if !quiet && !self.options.quiet {
+            println!("  ({unmatched} observations in frame {} unmatched)", self.current_frame);
+        }
+        Ok(())
+    }
+
+    /// `[D] frget`: copy variables from a linked frame into the current frame.
+    pub(super) fn exec_frget(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut from_var: Option<String> = None;
+        let mut prefix = String::new();
+        let mut suffix = String::new();
+        let mut exclude_spec = String::new();
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["from"]) {
+                from_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["prefix", "pre"]) {
+                prefix = strip_quotes(inner.trim()).to_string();
+            } else if let Some(inner) = parse_paren_option(&opt, &["suffix", "suf"]) {
+                suffix = strip_quotes(inner.trim()).to_string();
+            } else if let Some(inner) = parse_paren_option(&opt, &["exclude", "excl"]) {
+                exclude_spec = inner.trim().to_string();
+            } else {
+                return Err(format!("frget option is not implemented: {opt}"));
+            }
+        }
+        let link_var = from_var
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| crate::errors::rc_err(198, "frget requires from(linkvar)"))?;
+
+        let (link_col, target_frame) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let col = ds.column_index(&link_var)?;
+            let canonical_link = ds.variables[col].name.clone();
+            let frame_name = ds
+                .characteristics
+                .iter()
+                .find(|c| {
+                    matches!(
+                        c.target(),
+                        dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
+                            if v == &canonical_link
+                    ) && c.name() == "_frlink_frame"
+                })
+                .map(|c| c.value().trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| canonical_link.clone());
+            (col, frame_name)
+        };
+
+        let target_ds = if target_frame == self.current_frame {
+            self.dataset
+                .as_ref()
+                .ok_or_else(|| crate::errors::rc_err(111, format!("frame {target_frame} is empty")))?
+                .clone()
+        } else {
+            self.frames
+                .get(&target_frame)
+                .ok_or_else(|| {
+                    crate::errors::rc_err(111, format!("frame {target_frame} not found"))
+                })?
+                .as_ref()
+                .ok_or_else(|| crate::errors::rc_err(111, format!("frame {target_frame} is empty")))?
+                .clone()
+        };
+
+        let excluded: std::collections::HashSet<usize> = if exclude_spec.trim().is_empty() {
+            std::collections::HashSet::new()
+        } else {
+            expand_varlist_columns(&target_ds, exclude_spec.trim())?
+                .into_iter()
+                .collect()
+        };
+
+        // Parse pairs: either `newvar=oldvar` or varlist tokens in target frame.
+        // Normalize spaces around `=` so `a = b` is treated as `a=b`.
+        let raw_tokens: Vec<&str> = main.split_whitespace().collect();
+        let mut combined: Vec<String> = Vec::new();
+        let mut idx = 0usize;
+        while idx < raw_tokens.len() {
+            if raw_tokens[idx] == "=" && !combined.is_empty() && idx + 1 < raw_tokens.len() {
+                let prev = combined.pop().unwrap();
+                combined.push(format!("{prev}={}", raw_tokens[idx + 1]));
+                idx += 2;
+            } else if raw_tokens[idx].ends_with('=') && idx + 1 < raw_tokens.len() {
+                combined.push(format!("{}{}", raw_tokens[idx], raw_tokens[idx + 1]));
+                idx += 2;
+            } else {
+                combined.push(raw_tokens[idx].to_string());
+                idx += 1;
+            }
+        }
+        if combined.is_empty() {
+            return Err(crate::errors::rc_err(100, "frget requires a varlist or newvar=oldvar"));
+        }
+
+        // Resolve (new_name, target_col_idx) pairs
+        let mut copy_plan: Vec<(String, usize)> = Vec::new();
+        for item in &combined {
+            if let Some((lhs, rhs)) = item.split_once('=') {
+                let new_name = lhs.trim().to_string();
+                let old_name = rhs.trim();
+                let tcol = target_ds.column_index(old_name)?;
+                copy_plan.push((new_name, tcol));
+            } else {
+                let cols = expand_varlist_columns(&target_ds, item)?;
+                for c in cols {
+                    let orig = &target_ds.variables[c].name;
+                    if orig.starts_with('_') || excluded.contains(&c) {
+                        continue;
+                    }
+                    let new_name = format!("{prefix}{orig}{suffix}");
+                    copy_plan.push((new_name, c));
+                }
+            }
+        }
+
+        let ds = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mut created: Vec<String> = Vec::new();
+        let nrows = ds.row_count();
+        for (new_name, tcol) in copy_plan {
+            if ds.variable_index(&new_name).is_some() {
+                return Err(crate::errors::rc_err(
+                    110,
+                    format!("variable {new_name} already defined"),
+                ));
+            }
+            let tmeta = &target_ds.variables[tcol];
+            let is_str = matches!(
+                tmeta.storage_type,
+                VariableType::FixedString(_) | VariableType::LongString
+            );
+            let mut vals = Vec::with_capacity(nrows);
+            for r in 0..nrows {
+                let cell = match ds.rows[r][link_col].as_number() {
+                    Some(pos) if pos >= 1.0 && (pos as usize) <= target_ds.row_count() => {
+                        target_ds.rows[(pos as usize) - 1][tcol].clone()
+                    }
+                    _ => {
+                        if is_str {
+                            Cell::String(String::new())
+                        } else {
+                            Cell::Missing
+                        }
+                    }
+                };
+                vals.push(cell);
+            }
+            ds.add_variable(new_name.clone(), tmeta.storage_type, vals)?;
+            let new_idx = ds.variables.len() - 1;
+            ds.variables[new_idx].format = tmeta.format.clone();
+            ds.variables[new_idx].label = tmeta.label.clone();
+            if !tmeta.value_label.is_empty() {
+                ds.variables[new_idx].value_label = tmeta.value_label.clone();
+                if !ds
+                    .value_labels
+                    .iter()
+                    .any(|vl| vl.name() == tmeta.value_label)
+                {
+                    if let Some(vl) = target_ds
+                        .value_labels
+                        .iter()
+                        .find(|vl| vl.name() == tmeta.value_label)
+                    {
+                        ds.value_labels.push(vl.clone());
+                    }
+                }
+            }
+            created.push(new_name);
+        }
+
+        self.r_results.clear();
+        self.r_results
+            .insert("newlist".to_string(), Cell::String(created.join(" ")));
+        if !quiet && !self.options.quiet {
+            println!("  ({} variables copied from linked frame)", created.len());
+        }
+        Ok(())
     }
 
     pub(super) fn exec_mark(&mut self, rest: &str) -> Result<(), String> {

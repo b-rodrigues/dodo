@@ -2677,3 +2677,104 @@ cscript w6_cert
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wave7_stata_and_mata_parity_features() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo-wave7-parity-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::create_dir_all(&dir);
+
+    let mut interp = classroom_interpreter(dir.clone());
+
+    interp
+        .exec_snippet(
+            r#"
+* 1. generate on 0-observation dataset after clear, compress [varlist], nocoalesce, order wildcards
+clear
+generate str20 text = ""
+generate double num = .
+assert _N == 0 & c(k) == 2 & c(width) == 28
+set obs 3
+replace text = "a" in 1
+replace text = "bb" in 2
+replace text = "ccc" in 3
+replace num = _n
+compress num, nocoalesce
+assert "`: type num'" == "byte"
+gen double key1 = _n
+gen double key2 = _n * 10
+order text key* num
+desc, varlist
+assert "`r(varlist)'" == "text key1 key2 num"
+
+* 2. Stata 16-19 frames: frame put, frlink (1:1 & m:1), frget (varlist & new=old)
+clear
+set obs 4
+gen int id = cond(_n <= 2, 1, 2)
+gen int obs_id = _n
+frame put id if _n == 1 | _n == 3, into(lookup)
+frame lookup: gen str10 lbl = cond(id == 1, "Alpha", "Beta")
+frame lookup: gen int _priv = id * 100
+frlink m:1 id, frame(lookup) generate(lnk)
+assert r(unmatched) == 0 & r(matched) == 4
+frget lbl, from(lnk)
+assert lbl[1] == "Alpha" & lbl[4] == "Beta"
+frget priv_copy = _priv, from(lnk)
+assert priv_copy[1] == 100 & priv_copy[3] == 200
+frame drop lookup
+
+* 3. matrix A[r, c] = B submatrix replacement
+matrix M = J(2, 3, 0)
+matrix M[2, 1] = (10, 20, 30)
+assert M[2, 1] == 10 & M[2, 2] == 20 & M[2, 3] == 30
+
+* 4. ustrnormalize (NFC/NFD/NFKC), ustrinvalidcnt, storage limit functions, set dp
+assert ustrnormalize("e" + uchar(769), "nfc") == "é"
+assert strlen(ustrnormalize("É", "nfd")) > strlen("É")
+assert ustrnormalize("ﬁ", "nfkc") == "fi"
+assert ustrinvalidcnt("ok") == 0
+assert maxbyte() == 100 & minbyte() == -127 & maxlong() == 2147483620
+set dp period
+assert "`c(dp)'" == "period"
+
+* 5. Case-sensitive `program Drop`, macro-prefixed blocks, `\\` macro escape ([U] 18.3.10)
+program Drop
+    args out
+    c_local `out' "from_Drop"
+end
+Drop res_drop
+assert "`res_drop'" == "from_Drop"
+local qprefix "quietly"
+local acc = 0
+`qprefix' foreach k in 1 2 3 {
+    local acc = `acc' + `k'
+}
+assert `acc' == 6
+local tag "footnotesize"
+local esc `"\\`tag' \`tag'"'
+assert `"`esc'"' == "\footnotesize `tag'"
+
+* 6. Mata: st_vlmap, udstrlen, %#uds sprintf
+clear
+set obs 2
+gen int f = _n - 1
+label define orig 0 "Dom" 1 "For"
+label values f orig
+mata:
+    m = st_vlmap("orig", (0 \ 1 \ 9))
+    assert(m[1] == "Dom" & m[2] == "For" & m[3] == "")
+    assert(udstrlen("abc") == 3)
+    assert(sprintf("%5uds", "hi") == "   hi")
+end
+"#,
+        )
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
