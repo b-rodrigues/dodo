@@ -34,10 +34,27 @@
         "type": "github"
       }
     },
+    "rhea": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798222213,
+        "narHash": "sha256-47yep2W+Mj8hIqlsSeO0HUdkPTjcO17A/TnLTroshyU=",
+        "owner": "b-rodrigues",
+        "repo": "rhea",
+        "rev": "7585245c39e269873ac648ae9c3fb42553d3c39b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "b-rodrigues",
+        "repo": "rhea",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "flake-utils": "flake-utils",
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "rhea": "rhea"
       }
     },
     "systems": {

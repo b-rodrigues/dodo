@@ -402,7 +402,6 @@ nix build .#stata-corpus
 │   └── r/
 │       ├── testthat.R
 │       └── testthat/
-│           ├── helper-dodo.R
 │           └── test-*.R
 ├── vendor/
 │   └── dta/

@@ -4,9 +4,13 @@
   inputs = {
     nixpkgs.url = "github:rstats-on-nix/nixpkgs/2026-11-30";
     flake-utils.url = "github:numtide/flake-utils";
+    rhea = {
+      url = "github:b-rodrigues/rhea";
+      flake = false;
+    };
   };
 
-  outputs = { self, nixpkgs, flake-utils }:
+  outputs = { self, nixpkgs, flake-utils, rhea }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
@@ -34,6 +38,18 @@
             };
           };
 
+        rheaR = pkgs.rPackages.buildRPackage {
+          name = "rhea";
+          src = rhea;
+          propagatedBuildInputs = with pkgs.rPackages; [
+            S7
+            haven
+            jsonlite
+            processx
+            testthat
+          ];
+        };
+
         rEnv = pkgs.rWrapper.override {
           packages = with pkgs.rPackages; [
             did
@@ -41,7 +57,7 @@
             jsonlite
             mice
             testthat
-          ];
+          ] ++ [ rheaR ];
         };
 
         dodo = mkRustPackage {
