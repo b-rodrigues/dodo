@@ -17,6 +17,12 @@ demand into this gitignored directory.
   `sysdsn1`, `cholesterol`, `bpchange`, `cont3way`, `cholesterol2`, `sat`,
   `cholesterol3`, `census3`, `hospital`, `jaw`, `census13`, `auto1`, `trips`,
   `citytemp`, `food_consumption`, `dotgr`, `dotdose`, `mortality`, `1962`,
-  `hbp`, `popkahn`, `nhanes2l`, `lbw`.
+  `hbp`, `popkahn`, `nhanes2l`, `lbw`, `nhanes2d`, `irxmpl`, `irxmpl2`, `rm`,
+  `csxmpl`, `ugdp`, `ccxmpl`, `downs`, `depression`, `fuel`, `supDem`,
+  `hiv1`, `hiv_n`, `schizophrenia`, `cerebacc`, `heartvalve`, `smokes`, `igg`,
+  `legulcer2`, `smoking`, `401k`, `auto2`, `greene9`, `frontier1`, `ldose`,
+  `beetle`, `hsng2`, `docvisits`, `nlswork4`, `sysdsn3`, `womenwk`, `twopart`,
+  `womensat`, `patent`, `eathealth15`, `foodexp`, `salary`, `sp500`, `voter`,
+  `judges`, `adoption`, `womenwage2`, `website`, `trip`, `laborsup`, `assets2`.
 - No StataCorp PDF/manual text is stored here; see the repository rules in
   `AGENTS.md` for the clean-room manual policy.
