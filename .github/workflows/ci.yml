@@ -41,3 +41,21 @@ jobs:
         run: nix develop --command cargo build --release -p dodo
       - name: Run Stata Base Reference Manual example tests
         run: nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r/manual-base/runner.R'
+
+  manual-tables:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Cache Stata Press manual example datasets
+        uses: actions/cache@v4
+        with:
+          path: tests/r/manual-tables/data
+          key: stata-press-r19-manual-tables-data-v1
+          restore-keys: |
+            stata-press-r19-manual-tables-data-
+      - name: Build release binary for Tables Reference Manual example tests
+        run: nix develop --command cargo build --release -p dodo
+      - name: Run Stata Tables Reference Manual example tests
+        run: nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r/manual-tables/runner.R'
