@@ -6084,7 +6084,7 @@ impl Interpreter {
                     }
                 }
             }
-            _ => return Err(rc_err(198, format!("unknown fvset subcommand: {sub}"))),
+            other => return Err(subcommand_err("fvset", other)),
         }
         Ok(())
     }

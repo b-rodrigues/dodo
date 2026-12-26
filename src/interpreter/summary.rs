@@ -2153,7 +2153,7 @@ impl Interpreter {
                     .add_variable(target_var, VariableType::Long, vals)?;
                 Ok(())
             }
-            other => Err(format!("cluster subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("cluster", other)),
         }
     }
 
@@ -5066,10 +5066,10 @@ impl Interpreter {
         let is_tree = sub_lc.len() >= 2 && "tree".starts_with(&sub_lc);
         let is_nest = sub_lc.len() >= 3 && "nested".starts_with(&sub_lc);
         if sub_lc.is_empty() {
-            return Err(crate::errors::rc_err(198, "misstable subcommand required"));
+            return Err(subcommand_err("misstable", ""));
         }
         if !is_sum && !is_pat && !is_tree && !is_nest {
-            return Err(format!("misstable {sub} is not implemented"));
+            return Err(subcommand_err("misstable", &sub));
         }
 
         let (varlist_str, qualifiers) = split_qualifiers(after.trim())?;
@@ -8195,7 +8195,7 @@ impl Interpreter {
         let (subcmd, after) = split_word(rest.trim());
         let sub_lower = subcmd.to_ascii_lowercase();
         if !matches!(sub_lower.as_str(), "twomeans" | "twomean" | "onemean" | "twoproportions") {
-            return Err(format!("power subcommand '{subcmd}' is not implemented"));
+            return Err(subcommand_err("power", &subcmd));
         }
         let (main, options) = split_comma(after.trim());
         let args: Vec<f64> = main

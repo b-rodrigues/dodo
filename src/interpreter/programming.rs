@@ -765,7 +765,7 @@ impl Interpreter {
                 self.held_returns.remove(&name);
                 Ok(())
             }
-            other => Err(format!("_return subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("_return", other)),
         }
     }
 
@@ -915,7 +915,7 @@ impl Interpreter {
                 self.locals.insert(format!("{lg}_wt"), wt_str);
                 Ok(())
             }
-            other => Err(format!("_parse subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("_parse", other)),
         }
     }
 
@@ -1418,7 +1418,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(format!("macro subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("macro", other)),
         }
     }
 
@@ -1566,7 +1566,7 @@ impl Interpreter {
                     .insert("loc".to_string(), Cell::Number(new_pos as f64));
                 Ok(())
             }
-            other => Err(format!("file subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("file", other)),
         }
     }
 
@@ -2803,7 +2803,7 @@ impl Interpreter {
                 Ok(())
             }
             "dir" => Ok(()),
-            other => Err(format!("program subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("program", other)),
         }
     }
 
@@ -2975,7 +2975,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(format!("return subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("return", other)),
         }
     }
 
@@ -3183,7 +3183,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(format!("ereturn subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("ereturn", other)),
         }
     }
 
@@ -3258,7 +3258,7 @@ impl Interpreter {
                 self.s_results.insert(name.to_string(), val);
                 Ok(())
             }
-            other => Err(format!("sreturn subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("sreturn", other)),
         }
     }
 
@@ -4607,7 +4607,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(format!("log subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("log", other)),
         }
     }
 
@@ -4810,7 +4810,7 @@ impl Interpreter {
                     Err(format!("confirm {other} {second} is not implemented"))
                 }
             }
-            other => Err(format!("confirm subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("confirm", other)),
         }
     }
 
@@ -5615,7 +5615,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(format!("frame subcommand is not implemented: {other}")),
+            other => Err(subcommand_err("frame", other)),
         }
     }
 
@@ -5625,10 +5625,7 @@ impl Interpreter {
         let (sub, varlist_str) = split_word(main.trim());
         let sub_low = sub.to_ascii_lowercase();
         if !matches!(sub_low.as_str(), "1:1" | "m:1") {
-            return Err(crate::errors::rc_err(
-                198,
-                format!("frlink subcommand is not implemented: {sub}"),
-            ));
+            return Err(subcommand_err("frlink", &sub));
         }
         let is_one_to_one = sub_low == "1:1";
 

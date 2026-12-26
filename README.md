@@ -165,21 +165,40 @@ dodo repl --workdir path/to/project
 ```
 
 The REPL keeps your active dataset, frames, macros, scalars, matrices, and
-estimation results alive across commands, supports multi-line `{ ... }` and
-`program define ... end` blocks, and automatically picks up `adopath` from any
-discovered `dodo-config.toml`:
+estimation results alive across commands, supports multi-line `///`, `{ ... }`,
+`program define ... end`, `mata ... end`, `input ... end`, and `/* ... */`
+blocks, and automatically picks up `adopath` from any discovered
+`dodo-config.toml`. It includes:
+
+- **Context-aware Tab completion** for Stata commands, user/ado programs,
+  subcommands, options (after `,`), dataset variables (including `i.`/`c.`/`L.`
+  prefixes), local/global macros (`` ` ``, `$`), stored results (`r(`, `e(`,
+  `s(`), frames, scalars, matrices, value labels, and file paths
+- **Inline history hints**, reverse search (`Ctrl-R`), **Stata syntax
+  highlighting**, and matching bracket highlights (respects `NO_COLOR`)
+- **Dynamic prompt** showing the active frame and dataset dimensions
+  (e.g., `dodo [74x12]> `), plus continuation prompts (`mata> `, `prog> `,
+  `data> `)
+- **Dot-commands**: `.help`, `.vars [filter]`, `.frames`, `.macros`, `.scalars`,
+  `.matrices`, `.programs`, `.results`, `.status`, `.run <file.do>`,
+  `.timing [on|off]`, `.color [on|off]`, `.quit`
 
 ```stata
 dodo> clear
 dodo> set obs 100
-dodo> gen x = rnormal()
-dodo> gen y = 2 + 3 * x + rnormal()
-dodo> regress y x
-dodo> exit
+dodo [100x0*]> gen x = rnormal()
+dodo [100x1*]> gen y = 2 + 3 * x + rnormal()
+dodo [100x2*]> regress y x
+dodo [100x2*]> exit
 ```
 
-Flags supported by `dodo repl`: `--workdir DIR`, `--stata-version 19`,
-`--allow-gui-noop`, and `--sandbox`.
+Flags supported by `dodo repl`: `--config FILE`, `--workdir DIR`,
+`--stata-version 19`, `--allow-gui-noop`, `--sandbox`, `--no-banner`,
+`--no-color`, `--timing`, `-e CODE`, `--history FILE`, and `--framed`.
+
+You can also run inline snippets (`dodo -e "di 2+2"`, `dodo run -e "..."`),
+pipe code from stdin (`dodo run -`), and generate shell completions
+(`dodo completions bash|zsh|fish`).
 
 ### 5. Command help & Stata 19 manual lookup (`dodo --help <cmd>` / `dodo help <cmd>`)
 
@@ -190,6 +209,8 @@ command directly from the CLI or inside `dodo repl`:
 dodo --help xtreg
 dodo help teffects
 dodo help svy --open        # opens the official Stata 19 manual page in your browser
+dodo help --list            # list all built-in help topics
+dodo help --search panel    # search built-in help entries
 ```
 
 For commands not in the built-in summary catalog, Dodo still provides the

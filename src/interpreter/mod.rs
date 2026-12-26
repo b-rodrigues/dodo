@@ -10,7 +10,7 @@ use dta::stata::dta::release::Release;
 use dta::stata::dta::variable_type::VariableType;
 
 use crate::dataset::{compare_cells, default_format, Cell, Dataset, VariableMeta};
-use crate::errors::{error_to_rc, rc_err};
+use crate::errors::{error_to_rc, rc_err, subcommand_err};
 use crate::expression::{evaluate, EvalEnv};
 use crate::lexer::prepare_lines;
 use crate::matrix::{resolve_matrix, StataMatrix};
@@ -102,6 +102,55 @@ pub struct RunOptions {
     pub max_loop_iters: usize,
     pub timeout_secs: Option<u64>,
     pub adopath: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ReplVarInfo {
+    pub name: String,
+    pub storage_type: String,
+    pub format: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ReplFrameInfo {
+    pub name: String,
+    pub active: bool,
+    pub n_obs: usize,
+    pub n_vars: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ReplSnapshot {
+    pub cwd: PathBuf,
+    pub sandbox: bool,
+    pub workdir: PathBuf,
+    pub stata_version: f64,
+    pub current_frame: String,
+    pub has_dataset: bool,
+    pub n_obs: usize,
+    pub n_vars: usize,
+    pub data_changed: bool,
+    pub last_rc: i32,
+    pub vars: Vec<ReplVarInfo>,
+    pub frames: Vec<ReplFrameInfo>,
+    pub value_labels: Vec<String>,
+    pub locals: Vec<(String, String)>,
+    pub globals: Vec<(String, String)>,
+    pub scalars: Vec<(String, String)>,
+    pub matrices: Vec<(String, usize, usize)>,
+    pub programs: Vec<String>,
+    pub r_names: Vec<String>,
+    pub e_names: Vec<String>,
+    pub s_names: Vec<String>,
+    pub r_scalars: Vec<(String, String)>,
+    pub e_scalars: Vec<(String, String)>,
+    pub s_scalars: Vec<(String, String)>,
+    pub panel_var: Option<String>,
+    pub time_var: Option<String>,
+    pub adopath_count: usize,
+    pub max_obs: usize,
+    pub max_loop_iters: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -571,6 +620,141 @@ impl Interpreter {
             return Err(format!("{}: {error}", path.display()));
         }
         Ok(true)
+    }
+
+    /// Read-only snapshot of live interpreter state for the interactive REPL
+    /// (prompt, tab completion, and dot-commands).
+    pub fn repl_snapshot(&self) -> ReplSnapshot {
+        let mut vars = Vec::new();
+        let mut value_labels = Vec::new();
+        let (has_dataset, n_obs, n_vars) = if let Some(ds) = self.dataset.as_ref() {
+            for v in &ds.variables {
+                vars.push(ReplVarInfo {
+                    name: v.name.clone(),
+                    storage_type: storage_type_label(v.storage_type),
+                    format: v.format.clone(),
+                    label: v.label.clone(),
+                });
+            }
+            for vl in &ds.value_labels {
+                value_labels.push(vl.name().to_string());
+            }
+            value_labels.sort();
+            (true, ds.row_count(), ds.variables.len())
+        } else {
+            (false, 0, 0)
+        };
+
+        let mut frames = Vec::with_capacity(self.frames.len() + 1);
+        frames.push(ReplFrameInfo {
+            name: self.current_frame.clone(),
+            active: true,
+            n_obs,
+            n_vars,
+        });
+        for (name, ds_opt) in &self.frames {
+            if name == &self.current_frame {
+                continue;
+            }
+            let (fo, fv) = ds_opt
+                .as_ref()
+                .map(|d| (d.row_count(), d.variables.len()))
+                .unwrap_or((0, 0));
+            frames.push(ReplFrameInfo {
+                name: name.clone(),
+                active: false,
+                n_obs: fo,
+                n_vars: fv,
+            });
+        }
+        frames.sort_by(|a, b| a.name.cmp(&b.name));
+
+        let mut locals: Vec<(String, String)> = self
+            .locals
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        locals.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mut globals: Vec<(String, String)> = self
+            .globals
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        globals.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mut scalars: Vec<(String, String)> = self
+            .scalars
+            .iter()
+            .map(|(k, v)| (k.clone(), format_cell_for_display(v)))
+            .collect();
+        scalars.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mut matrices: Vec<(String, usize, usize)> = self
+            .matrices
+            .iter()
+            .map(|(k, m)| (k.clone(), m.rows, m.cols))
+            .collect();
+        matrices.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mut programs: Vec<String> = self.programs.keys().cloned().collect();
+        programs.sort();
+
+        let collect_results = |scalars_map: &HashMap<String, Cell>,
+                               mats_map: Option<&HashMap<String, StataMatrix>>| {
+            let mut names: Vec<String> = scalars_map.keys().cloned().collect();
+            let mut items: Vec<(String, String)> = scalars_map
+                .iter()
+                .map(|(k, v)| (k.clone(), format_cell_for_display(v)))
+                .collect();
+            if let Some(mm) = mats_map {
+                for (k, m) in mm {
+                    if !names.contains(k) {
+                        names.push(k.clone());
+                    }
+                    items.push((k.clone(), format!("[{}x{}]", m.rows, m.cols)));
+                }
+            }
+            names.sort();
+            items.sort_by(|a, b| a.0.cmp(&b.0));
+            (names, items)
+        };
+
+        let (r_names, r_scalars) = collect_results(&self.r_results, Some(&self.r_matrices));
+        let (e_names, e_scalars) = collect_results(&self.e_results, Some(&self.e_matrices));
+        let (s_names, s_scalars) = collect_results(&self.s_results, None);
+
+        ReplSnapshot {
+            cwd: self.cwd.clone(),
+            sandbox: self.options.sandbox,
+            workdir: self.options.workdir.clone(),
+            stata_version: self.active_version,
+            current_frame: self.current_frame.clone(),
+            has_dataset,
+            n_obs,
+            n_vars,
+            data_changed: self.data_changed,
+            last_rc: self.last_rc,
+            vars,
+            frames,
+            value_labels,
+            locals,
+            globals,
+            scalars,
+            matrices,
+            programs,
+            r_names,
+            e_names,
+            s_names,
+            r_scalars,
+            e_scalars,
+            s_scalars,
+            panel_var: self.panel_var.clone(),
+            time_var: self.time_var.clone(),
+            adopath_count: self.options.adopath.len(),
+            max_obs: self.options.max_obs,
+            max_loop_iters: self.options.max_loop_iters,
+        }
     }
 
     fn exec_block(&mut self, statements: &[Stmt]) -> Result<Flow, String> {
@@ -2769,10 +2953,7 @@ impl Interpreter {
                         }
                     }
                     other => {
-                        return Err(rc_err(
-                            198,
-                            format!("timer subcommand '{other}' is not implemented"),
-                        ));
+                        return Err(subcommand_err("timer", other));
                     }
                 }
                 Ok(Flow::Normal)
@@ -5044,7 +5225,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(crate::errors::rc_err(198, format!("unknown transmap subcommand '{other}'"))),
+            other => Err(subcommand_err("transmap", other)),
         }
     }
 
@@ -5110,7 +5291,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(crate::errors::rc_err(198, format!("unknown translator subcommand '{other}'"))),
+            other => Err(subcommand_err("translator", other)),
         }
     }
 
@@ -5155,7 +5336,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(crate::errors::rc_err(198, format!("unknown printer subcommand '{other}'"))),
+            other => Err(subcommand_err("printer", other)),
         }
     }
 
@@ -5593,7 +5774,7 @@ impl Interpreter {
                 other => Err(format!("unsupported set type '{other}' (expected float or double)")),
             },
             "maxiter" | "checksum" | "niceness" => Ok(()),
-            other => Err(format!("set subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("set", other)),
         }
     }
 

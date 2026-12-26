@@ -13373,7 +13373,7 @@ impl Interpreter {
         match subcmd.to_ascii_lowercase().as_str() {
             "kernel" => self.exec_npregress_kernel(after, quiet),
             "series" => self.exec_npregress_series(after, quiet),
-            other => Err(rc_err(198, format!("npregress: unknown subcommand '{other}'"))),
+            other => Err(subcommand_err("npregress", other)),
         }
     }
 

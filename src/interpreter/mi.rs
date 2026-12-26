@@ -47,7 +47,7 @@ impl Interpreter {
             "passive" | "pas" => self.exec_mi_passive(rest_after_sub.trim(), quiet),
             "xeq" => self.exec_mi_xeq(rest_after_sub.trim(), quiet),
             "describe" | "des" | "d" => self.exec_mi_describe(quiet),
-            other => Err(format!("mi subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("mi", other)),
         }
     }
 
