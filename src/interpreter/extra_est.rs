@@ -7467,7 +7467,7 @@ impl Interpreter {
                 theta = th_new;
                 rss = rss_new;
                 lambda = (lambda * 0.3).max(1e-12);
-                if rel < 1e-14 && max_delta < 1e-10 {
+                if rel < 1e-16 && max_delta < 1e-12 {
                     break;
                 }
             } else {
@@ -7532,17 +7532,17 @@ impl Interpreter {
                 obs_s
             );
             println!(
-                "       Model | {:>12} {:>5} {:>12}   R-squared       = {:>7.4}",
-                coef_table::fmt_g(mss, 8),
+                "       Model | {:>12.6} {:>5} {:>12}   R-squared       = {:>7.4}",
+                mss,
                 df_m,
-                coef_table::fmt_g(mss / df_m.max(1) as f64, 9),
+                coef_table::fmt_g(mss / df_m.max(1) as f64, 11),
                 r2
             );
             println!(
-                "    Residual | {:>12} {:>5} {:>12}   Adj R-squared   = {:>7.4}",
-                coef_table::fmt_g(rss, 8),
+                "    Residual | {:>12.6} {:>5} {:>12}   Adj R-squared   = {:>7.4}",
+                rss,
                 df_r,
-                coef_table::fmt_g(mse, 9),
+                coef_table::fmt_g(mse, 11),
                 r2_a
             );
             println!(
@@ -7550,10 +7550,10 @@ impl Interpreter {
                 coef_table::fmt_g(rmse, 7)
             );
             println!(
-                "       Total | {:>12} {:>5} {:>12}",
-                coef_table::fmt_g(tss, 8),
+                "       Total | {:>12.6} {:>5} {:>12}",
+                tss,
                 n_obs - 1,
-                coef_table::fmt_g(tss / (n_obs - 1).max(1) as f64, 9)
+                coef_table::fmt_g(tss / (n_obs - 1).max(1) as f64, 11)
             );
             let tcrit = t_inv_two_sided(1.0 - self.level / 100.0, df_r.max(1) as f64);
             let lvl_txt = ee_fmt_level(self.level);
@@ -8336,8 +8336,26 @@ impl Interpreter {
             .collect();
         let depvar_col = ds.column_index(depvar)?;
         let depvar_name = ds.variables[depvar_col].name.clone();
-        let (term_names, terms) = expand_rhs_design(ds, rhs_tokens, &row_indices)?;
-        let k_x = terms.len();
+        // Keep each factor variable (e.g. `i.csize`) as a single Li-Racine discrete covariate.
+        let mut raw_cols = Vec::new();
+        let mut term_names = Vec::new();
+        let mut is_discrete = Vec::new();
+        for tok in rhs_tokens {
+            let t = tok.trim();
+            let low = t.to_ascii_lowercase();
+            let (disc, vname) = if let Some(rest_v) = low.strip_prefix("i.") {
+                (true, &t[2..rest_v.len() + 2])
+            } else if let Some(rest_v) = low.strip_prefix("c.") {
+                (false, &t[2..rest_v.len() + 2])
+            } else {
+                (false, t)
+            };
+            let cidx = ds.column_index(vname)?;
+            raw_cols.push(cidx);
+            term_names.push(ds.variables[cidx].name.clone());
+            is_discrete.push(disc);
+        }
+        let k_x = raw_cols.len();
         if k_x == 0 {
             return Err(rc_err(100, "npregress kernel requires at least one covariate"));
         }
@@ -8351,8 +8369,8 @@ impl Interpreter {
             };
             let mut x = Vec::with_capacity(k_x);
             let mut ok = true;
-            for t in &terms {
-                match t.eval(&ds.rows[r]) {
+            for &cidx in &raw_cols {
+                match ds.rows[r][cidx].as_number() {
                     Some(v) => x.push(v),
                     None => {
                         ok = false;
@@ -8402,21 +8420,21 @@ impl Interpreter {
             }
         };
 
-        // Silverman rule-of-thumb initial bandwidths
+        // Silverman rule-of-thumb initial bandwidths (continuous) and 0.4 (discrete Li-Racine)
         let mut bw_mean = vec![1.0; k_x];
-        let is_discrete: Vec<bool> = (0..k_x)
-            .map(|j| matches!(terms[j], DesignTerm::Indicator { .. }))
-            .collect();
+        let mut bw_init_cont = vec![1.0; k_x];
         for j in 0..k_x {
             if is_discrete[j] {
-                bw_mean[j] = 0.25;
+                bw_mean[j] = 0.4;
                 continue;
             }
             let m = x_mat.iter().map(|r| r[j]).sum::<f64>() / n_obs as f64;
             let sd = (x_mat.iter().map(|r| (r[j] - m) * (r[j] - m)).sum::<f64>()
                 / (n_obs - 1) as f64)
                 .sqrt();
-            bw_mean[j] = (1.06 * sd * (n_obs as f64).powf(-0.2)).max(1e-4);
+            let h0 = (1.06 * sd * (n_obs as f64).powf(-0.2)).max(1e-4);
+            bw_mean[j] = h0;
+            bw_init_cont[j] = h0;
         }
 
         // Local-linear evaluator at point x0 (optionally leaving out index `loo`)
@@ -8472,16 +8490,13 @@ impl Interpreter {
             Some((sol, n_wt))
         };
 
-        // 1D LOOCV bandwidth refinement for single continuous covariate (or scalar multiplier for multi-x)
+        // Coordinate-descent LOOCV bandwidth optimization (Li & Racine 2004)
         let all_idxs: Vec<usize> = (0..n_obs).collect();
-        let cv_score = |scale: f64| -> f64 {
-            let bw: Vec<f64> = (0..k_x)
-                .map(|j| if is_discrete[j] { (bw_mean[j] * scale).clamp(0.01, 0.99) } else { bw_mean[j] * scale })
-                .collect();
+        let cv_vec = |bw: &[f64]| -> f64 {
             let mut mse = 0.0;
             let mut cnt = 0usize;
             for i in 0..n_obs {
-                if let Some((g, _)) = ll_fit_at(&x_mat[i], &bw, Some(i), &all_idxs) {
+                if let Some((g, _)) = ll_fit_at(&x_mat[i], bw, Some(i), &all_idxs) {
                     let e = y_vec[i] - g[0];
                     if e.is_finite() {
                         mse += e * e;
@@ -8494,35 +8509,53 @@ impl Interpreter {
             }
             mse / cnt.max(1) as f64
         };
-        let mut best_s = 1.0_f64;
-        let mut best_cv = cv_score(1.0);
-        for &s in &[0.35, 0.5, 0.7, 0.85, 1.2, 1.5, 1.8, 2.1, 2.35, 2.6, 3.0, 3.5] {
-            let c = cv_score(s);
-            if c < best_cv {
-                best_cv = c;
-                best_s = s;
+        let n_passes = if k_x == 1 { 1 } else { 3 };
+        let mut best_cv = cv_vec(&bw_mean);
+        for _pass in 0..n_passes {
+            for j in 0..k_x {
+                let (mut lo, mut hi) = if is_discrete[j] {
+                    (0.05_f64, 0.99_f64)
+                } else {
+                    // Coarse grid first to avoid local minima on the first pass
+                    let base = bw_init_cont[j];
+                    let mut best_h = bw_mean[j];
+                    let mut cur_bw = bw_mean.clone();
+                    for &s in &[0.5, 0.8, 1.0, 1.3, 1.6, 2.0, 2.4, 2.8] {
+                        cur_bw[j] = (base * s).max(1e-4);
+                        let c = cv_vec(&cur_bw);
+                        if c < best_cv {
+                            best_cv = c;
+                            best_h = cur_bw[j];
+                        }
+                    }
+                    bw_mean[j] = best_h;
+                    ((best_h * 0.72).max(1e-4), best_h * 1.28)
+                };
+                let mut cur_bw = bw_mean.clone();
+                for _ in 0..20 {
+                    let m1 = lo + 0.381_966_011_25 * (hi - lo);
+                    let m2 = lo + 0.618_033_988_75 * (hi - lo);
+                    cur_bw[j] = m1;
+                    let c1 = cv_vec(&cur_bw);
+                    cur_bw[j] = m2;
+                    let c2 = cv_vec(&cur_bw);
+                    if c1 < c2 {
+                        hi = m2;
+                        if c1 < best_cv {
+                            best_cv = c1;
+                            bw_mean[j] = m1;
+                        }
+                    } else {
+                        lo = m1;
+                        if c2 < best_cv {
+                            best_cv = c2;
+                            bw_mean[j] = m2;
+                        }
+                    }
+                }
             }
         }
-        // Fine golden-section refinement around best_s
-        let (mut lo, mut hi) = (best_s * 0.82, best_s * 1.18);
-        for _ in 0..14 {
-            let m1 = lo + 0.382 * (hi - lo);
-            let m2 = lo + 0.618 * (hi - lo);
-            if cv_score(m1) < cv_score(m2) {
-                hi = m2;
-            } else {
-                lo = m1;
-            }
-        }
-        let s_opt = 0.5 * (lo + hi);
-        for j in 0..k_x {
-            if is_discrete[j] {
-                bw_mean[j] = (bw_mean[j] * s_opt).clamp(0.01, 0.99);
-            } else {
-                bw_mean[j] *= s_opt;
-            }
-        }
-        // Derivative bandwidth is slightly wider (h_deriv ≈ h_mean * n^(2/35) * 1.5 for 1D Epanechnikov)
+        // Derivative bandwidth (wider than mean bandwidth; discrete covariates reuse bw_mean)
         let bw_deriv: Vec<f64> = (0..k_x)
             .map(|j| {
                 if is_discrete[j] {
@@ -8692,6 +8725,12 @@ impl Interpreter {
         eres.insert("r2".to_string(), Cell::Number(r2));
         eres.insert("kernel".to_string(), Cell::String(kernel_opt));
         eres.insert("kobs".to_string(), Cell::Number(e_kobs));
+        let is_disc_str: String = is_discrete
+            .iter()
+            .map(|&d| if d { "1" } else { "0" })
+            .collect::<Vec<_>>()
+            .join(" ");
+        eres.insert("kernel_is_disc".to_string(), Cell::String(is_disc_str));
         let bw_mat = StataMatrix {
             rows: 2,
             cols: k_x,
@@ -8749,28 +8788,87 @@ impl Interpreter {
             .collect();
         let depvar_col = ds.column_index(depvar)?;
         let depvar_name = ds.variables[depvar_col].name.clone();
-        let x_col = ds.column_index(&rhs_tokens[0])?;
-        let x_name = ds.variables[x_col].name.clone();
+        // Parse continuous covariate (first non-i. token) and optional factor covariates (`i.var`)
+        let mut cont_col_opt: Option<usize> = None;
+        let mut cont_name = String::new();
+        let mut fac_cols: Vec<usize> = Vec::new();
+        let mut fac_names: Vec<String> = Vec::new();
+        for tok in rhs_tokens {
+            let t = tok.trim();
+            let low = t.to_ascii_lowercase();
+            if let Some(rest_v) = low.strip_prefix("i.") {
+                let vn = &t[2..rest_v.len() + 2];
+                let ci = ds.column_index(vn)?;
+                fac_cols.push(ci);
+                fac_names.push(ds.variables[ci].name.clone());
+            } else {
+                let vn = if let Some(rest_v) = low.strip_prefix("c.") {
+                    &t[2..rest_v.len() + 2]
+                } else {
+                    t
+                };
+                let ci = ds.column_index(vn)?;
+                if cont_col_opt.is_none() {
+                    cont_col_opt = Some(ci);
+                    cont_name = ds.variables[ci].name.clone();
+                } else {
+                    fac_cols.push(ci);
+                    fac_names.push(ds.variables[ci].name.clone());
+                }
+            }
+        }
+        let x_col = cont_col_opt.ok_or_else(|| rc_err(100, "npregress series requires a continuous covariate"))?;
+        let x_name = cont_name;
 
         let mut y_vec = Vec::new();
         let mut x_vec = Vec::new();
+        let mut f_rows: Vec<Vec<i64>> = Vec::new();
         let mut rows_idx = Vec::new();
         let mut sample_mask = vec![false; ds.row_count()];
         for &r in &row_indices {
-            if let (Some(yv), Some(xv)) = (
+            let (Some(yv), Some(xv)) = (
                 ds.rows[r][depvar_col].as_number(),
                 ds.rows[r][x_col].as_number(),
-            ) {
-                sample_mask[r] = true;
-                rows_idx.push(r);
-                y_vec.push(yv);
-                x_vec.push(xv);
+            ) else {
+                continue;
+            };
+            let mut fv = Vec::with_capacity(fac_cols.len());
+            let mut ok = true;
+            for &fc in &fac_cols {
+                match ds.rows[r][fc].as_number() {
+                    Some(v) => fv.push(v.round() as i64),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
             }
+            if !ok {
+                continue;
+            }
+            sample_mask[r] = true;
+            rows_idx.push(r);
+            y_vec.push(yv);
+            x_vec.push(xv);
+            f_rows.push(fv);
         }
         let n_obs = y_vec.len();
         if n_obs < degree + 4 {
             return Err(rc_err(2001, "insufficient observations for npregress series"));
         }
+
+        // Collect unique sorted factor-combination cells for full interaction `B * fac_cells`
+        let mut cell_keys: Vec<Vec<i64>> = f_rows.clone();
+        cell_keys.sort();
+        cell_keys.dedup();
+        if cell_keys.is_empty() {
+            cell_keys.push(Vec::new());
+        }
+        let n_cells = cell_keys.len();
+        let obs_cell: Vec<usize> = f_rows
+            .iter()
+            .map(|fv| cell_keys.binary_search(fv).unwrap_or(0))
+            .collect();
 
         let xmin = x_vec.iter().copied().fold(f64::INFINITY, f64::min);
         let xmax = x_vec.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -8850,24 +8948,43 @@ impl Interpreter {
             (b_vals, db)
         };
 
-        // Select number of interior knots by leave-one-out GCV / CV criterion
+        // Select number of interior knots by exact leave-one-out CV criterion.
+        // With factor covariates, build full interaction basis `B * cell` per [R] npregress series.
         let fit_for_knots = |n_int: usize| -> Option<(Vec<f64>, Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<Vec<f64>>, f64)> {
             let knots = make_knots(n_int);
-            let nb = knots.len() - degree - 1;
+            let m_spl = knots.len() - degree - 1;
+            let nb = m_spl * n_cells;
             let mut z_mat = Vec::with_capacity(n_obs);
             let mut dz_mat = Vec::with_capacity(n_obs);
-            for &u in &u_vec {
+            for (i, &u) in u_vec.iter().enumerate() {
                 let (b, db) = eval_bspline_and_deriv(u, &knots);
-                z_mat.push(b);
-                dz_mat.push(db);
+                if n_cells == 1 {
+                    z_mat.push(b);
+                    dz_mat.push(db);
+                } else {
+                    let mut zrow = vec![0.0; nb];
+                    let mut dzrow = vec![0.0; nb];
+                    let off = obs_cell[i] * m_spl;
+                    zrow[off..off + m_spl].copy_from_slice(&b);
+                    dzrow[off..off + m_spl].copy_from_slice(&db);
+                    z_mat.push(zrow);
+                    dz_mat.push(dzrow);
+                }
             }
             let mut ztz = vec![vec![0.0; nb]; nb];
             let mut zty = vec![0.0; nb];
             for i in 0..n_obs {
                 for a in 0..nb {
-                    zty[a] += z_mat[i][a] * y_vec[i];
+                    let za = z_mat[i][a];
+                    if za == 0.0 {
+                        continue;
+                    }
+                    zty[a] += za * y_vec[i];
                     for b in 0..nb {
-                        ztz[a][b] += z_mat[i][a] * z_mat[i][b];
+                        let zb = z_mat[i][b];
+                        if zb != 0.0 {
+                            ztz[a][b] += za * zb;
+                        }
                     }
                 }
             }
@@ -8879,8 +8996,15 @@ impl Interpreter {
                 let yhat: f64 = z_mat[i].iter().zip(&beta).map(|(z, b)| z * b).sum();
                 let mut hii = 0.0;
                 for a in 0..nb {
+                    let za = z_mat[i][a];
+                    if za == 0.0 {
+                        continue;
+                    }
                     for b in 0..nb {
-                        hii += z_mat[i][a] * inv[a][b] * z_mat[i][b];
+                        let zb = z_mat[i][b];
+                        if zb != 0.0 {
+                            hii += za * inv[a][b] * zb;
+                        }
                     }
                 }
                 let e = (y_vec[i] - yhat) / (1.0 - hii).max(1e-6);
@@ -9005,14 +9129,32 @@ impl Interpreter {
         eres.insert("series_degree".to_string(), Cell::Number(degree as f64));
         eres.insert("series_xmin".to_string(), Cell::Number(xmin));
         eres.insert("series_xmax".to_string(), Cell::Number(xmax));
+        eres.insert("series_ncells".to_string(), Cell::Number(n_cells as f64));
+        eres.insert("series_facvars".to_string(), Cell::String(fac_names.join(" ")));
+        let cell_counts_mat = {
+            let mut counts = vec![0.0_f64; n_cells];
+            for &ci in &obs_cell {
+                counts[ci] += 1.0;
+            }
+            StataMatrix {
+                rows: 1,
+                cols: n_cells,
+                data: counts,
+                row_names: vec!["w".to_string()],
+                row_eqs: vec!["_".to_string()],
+                col_names: (1..=n_cells).map(|i| format!("c{i}")).collect(),
+                col_eqs: vec!["_".to_string(); n_cells],
+            }
+        };
+        let k_len = knots.len();
         let k_mat = StataMatrix {
             rows: 1,
-            cols: knots.len(),
+            cols: k_len,
             data: knots,
             row_names: vec!["knots".to_string()],
             row_eqs: vec!["_".to_string()],
-            col_names: (1..=nb + degree + 1).map(|i| format!("k{i}")).collect(),
-            col_eqs: vec!["_".to_string(); nb + degree + 1],
+            col_names: (1..=k_len).map(|i| format!("k{i}")).collect(),
+            col_eqs: vec!["_".to_string(); k_len],
         };
         let b_spl = StataMatrix {
             rows: 1,
@@ -9048,6 +9190,7 @@ impl Interpreter {
                 ("knots_vec".to_string(), k_mat),
                 ("b_series".to_string(), b_spl),
                 ("V_series".to_string(), v_spl),
+                ("series_cell_counts".to_string(), cell_counts_mat),
             ],
         );
         Ok(())
@@ -9336,7 +9479,24 @@ impl Interpreter {
             })
         };
 
-        // Royston-Altman cycle selection algorithm
+        // Determine xorder(+) processing order: most significant linear term first
+        // using LR deviance difference against the full linear model.
+        let mut proc_order: Vec<usize> = (0..vars.len()).collect();
+        if let Some(dev_full) = fit_deviance(&vars) {
+            let mut pvals: Vec<(usize, f64)> = Vec::with_capacity(vars.len());
+            for vi in 0..vars.len() {
+                let mut sp_drop = vars.clone();
+                sp_drop[vi].active = false;
+                let pv = fit_deviance(&sp_drop)
+                    .map(|d| chi2_sf((d - dev_full).max(0.0), 1.0))
+                    .unwrap_or(1.0);
+                pvals.push((vi, pv));
+            }
+            pvals.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+            proc_order = pvals.into_iter().map(|(vi, _)| vi).collect();
+        }
+
+        // Royston-Altman / closed-test cycle selection algorithm
         let mut converged_cycle = 1usize;
         for cycle in 1..=max_cycles {
             converged_cycle = cycle;
@@ -9345,7 +9505,7 @@ impl Interpreter {
                 println!("Cycle {cycle}:");
                 println!("Variable    Model    Deviance   Dev diff.    P      Powers");
             }
-            for vi in 0..vars.len() {
+            for &vi in &proc_order {
                 if vars[vi].df <= 1 {
                     if vars[vi].sel_p >= 1.0 {
                         continue;
@@ -9504,7 +9664,7 @@ impl Interpreter {
             if !fv.active || fv.chosen_powers.is_empty() {
                 continue;
             }
-            if fv.chosen_powers.len() == 1 && (fv.chosen_powers[0] - 1.0).abs() < 1e-12 {
+            if fv.chosen_powers.len() == 1 && (fv.chosen_powers[0] - 1.0).abs() < 1e-12 && fv.df <= 1 {
                 final_rhs.push(fv.name.clone());
             } else {
                 let short: String = fv.name.chars().take(4).collect();

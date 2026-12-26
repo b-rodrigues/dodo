@@ -24,6 +24,7 @@ impl Interpreter {
 
         let mut dydx_vars: Option<Vec<String>> = None;
         let mut at_specs: Vec<(String, Vec<f64>)> = Vec::new();
+        let mut at_mean_vars: Vec<String> = Vec::new();
         let mut at_gen_specs: Vec<(String, String)> = Vec::new();
         let mut atmeans = false;
         let mut custom_expr: Option<String> = None;
@@ -64,6 +65,7 @@ impl Interpreter {
                 let s = inner.trim();
                 let mut pos = 0usize;
                 let sb = s.as_bytes();
+                let mut in_stat_mean = false;
                 while pos < sb.len() {
                     while pos < sb.len() && (sb[pos].is_ascii_whitespace() || sb[pos] == b',') {
                         pos += 1;
@@ -71,17 +73,32 @@ impl Interpreter {
                     if pos >= sb.len() {
                         break;
                     }
+                    if sb[pos] == b'(' {
+                        if let Some(rel) = s[pos..].find(')') {
+                            let tag = s[pos + 1..pos + rel].trim().to_ascii_lowercase();
+                            in_stat_mean = tag == "mean";
+                            pos += rel + 1;
+                            continue;
+                        }
+                    }
                     let name_start = pos;
-                    while pos < sb.len() && !sb[pos].is_ascii_whitespace() && sb[pos] != b'=' {
+                    while pos < sb.len() && !sb[pos].is_ascii_whitespace() && sb[pos] != b'=' && sb[pos] != b'(' {
                         pos += 1;
                     }
                     let vname = s[name_start..pos].trim().to_string();
+                    let save_pos = pos;
                     while pos < sb.len() && sb[pos].is_ascii_whitespace() {
                         pos += 1;
                     }
                     if pos >= sb.len() || sb[pos] != b'=' {
+                        if in_stat_mean && !vname.is_empty() {
+                            at_mean_vars.push(vname);
+                            pos = save_pos;
+                            continue;
+                        }
                         break;
                     }
+                    in_stat_mean = false;
                     pos += 1;
                     while pos < sb.len() && sb[pos].is_ascii_whitespace() {
                         pos += 1;
@@ -311,6 +328,32 @@ impl Interpreter {
         let predict_sigma = matches!(predict_opt_raw.as_deref(), Some(s) if s.eq_ignore_ascii_case("sigma"));
         let is_hetreg_ts = matches!(reg.extra_e.get("cmd"), Some(Cell::String(c)) if c == "hetregress")
             && matches!(reg.extra_e.get("method"), Some(Cell::String(m)) if m == "twostep");
+        let is_ivqregress = matches!(reg.extra_e.get("cmd"), Some(Cell::String(c)) if c == "ivqregress");
+        let mut at_fixed_legend: Vec<(String, f64, bool)> = Vec::new();
+        for mv in &at_mean_vars {
+            if let Ok(col) = dataset.column_index(mv) {
+                let mut s = 0.0;
+                let mut cnt = 0usize;
+                for &r in &est_rows {
+                    if let Some(v) = dataset.rows[r][col].as_number() {
+                        s += v;
+                        cnt += 1;
+                    }
+                }
+                if cnt > 0 {
+                    let mean_v = s / (cnt as f64);
+                    at_specs.push((mv.clone(), vec![mean_v]));
+                    at_fixed_legend.push((mv.clone(), mean_v, true));
+                }
+            }
+        }
+        if !at_mean_vars.is_empty() {
+            for (vn, vals) in &at_specs {
+                if vals.len() == 1 && !at_mean_vars.iter().any(|m| m.eq_ignore_ascii_case(vn)) {
+                    at_fixed_legend.push((vn.clone(), vals[0], false));
+                }
+            }
+        }
         let is_tpoisson = matches!(reg.extra_e.get("cmd"), Some(Cell::String(c)) if c == "tpoisson");
         let is_zinb = matches!(reg.extra_e.get("cmd"), Some(Cell::String(c)) if c == "zinb");
         let is_ziologit = matches!(reg.extra_e.get("cmd"), Some(Cell::String(c)) if c == "ziologit");
@@ -1268,6 +1311,12 @@ impl Interpreter {
                 let (grad, se) = delta_grad_se(&pred_fn);
                 let lbl = if pt.is_empty() {
                     "_cons".to_string()
+                } else if !at_fixed_legend.is_empty() && !mvars.is_empty() {
+                    pt.iter()
+                        .take(mvars.len())
+                        .map(|(_, _, s)| s.as_str())
+                        .collect::<Vec<_>>()
+                        .join("#")
                 } else {
                     pt.iter().map(|(_, _, s)| s.as_str()).collect::<Vec<_>>().join("#")
                 };
@@ -1539,7 +1588,7 @@ impl Interpreter {
                 "Average marginal effects"
             } else if contrast_nowald && !at_gen_specs.is_empty() {
                 "Contrasts of predictive margins"
-            } else if !balanced_vars.is_empty() || atmeans {
+            } else if !balanced_vars.is_empty() || atmeans || !at_mean_vars.is_empty() {
                 "Adjusted predictions"
             } else {
                 "Predictive margins"
@@ -1604,8 +1653,20 @@ impl Interpreter {
                 println!("Expression: Conditional mean of {}, predict()", reg.depvar_name);
             } else if matches!(reg.kind, ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog) {
                 println!("Expression: Pr({}), predict()", reg.depvar_name);
+            } else if is_ivqregress {
+                println!("Expression: Linear predictor, predict()");
             } else {
                 println!("Expression: Linear prediction, predict()");
+            }
+            if !at_fixed_legend.is_empty() {
+                for (idx, (vn, val, is_m)) in at_fixed_legend.iter().enumerate() {
+                    let pfx = if idx == 0 { "At:" } else { "   " };
+                    if *is_m {
+                        println!("{pfx} {vn:<12}= {} (mean)", coef_table::fmt_g(*val, 9));
+                    } else {
+                        println!("{pfx} {vn:<12}= {}", coef_table::fmt_g(*val, 9));
+                    }
+                }
             }
             if !atmeans_labels.is_empty() {
                 for (idx, (vn, mv)) in atmeans_labels.iter().enumerate() {
@@ -1627,7 +1688,9 @@ impl Interpreter {
                     println!("{pl}");
                 }
             }
-            let use_at_labels = (!at_specs.is_empty() || !at_gen_specs.is_empty()) && !has_mvars_with_atgen;
+            let use_at_labels = (!at_specs.is_empty() || !at_gen_specs.is_empty())
+                && !has_mvars_with_atgen
+                && at_fixed_legend.is_empty();
             if !at_gen_specs.is_empty() {
                 for (vi, (vn, expr)) in at_gen_specs.iter().enumerate() {
                     println!("{:>2}._at: {vn} = {expr}", vi + 1);
@@ -9380,6 +9443,7 @@ impl Interpreter {
         let mut eyex_var: Option<String> = None;
         let mut dydx_var: Option<String> = None;
         let mut at_specs: Vec<(String, Vec<f64>)> = Vec::new();
+        let mut at_points: Vec<Vec<(String, f64)>> = Vec::new();
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["eyex"]) {
                 eyex_var = Some(inner.trim().to_string());
@@ -9387,16 +9451,42 @@ impl Interpreter {
                 dydx_var = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["at"]) {
                 let s = inner.trim();
-                if let Some((vn, rhs_raw)) = s.split_once('=') {
-                    let rhs = rhs_raw.trim().trim_start_matches('(').trim_end_matches(')');
-                    let vals: Vec<f64> = rhs
-                        .split(|c: char| c.is_whitespace() || c == ',')
-                        .filter(|t| !t.is_empty())
-                        .filter_map(|t| t.parse::<f64>().ok())
-                        .collect();
-                    if !vals.is_empty() {
-                        at_specs.push((vn.trim().to_string(), vals));
+                // Parse one or more `var=val` or `var=(v1 v2 ...)` assignments inside `at(...)`
+                let mut pairs: Vec<(String, Vec<f64>)> = Vec::new();
+                let mut cur = s;
+                while let Some(eq_pos) = cur.find('=') {
+                    let lhs = cur[..eq_pos].trim();
+                    let vname = lhs.split_whitespace().last().unwrap_or(lhs).to_string();
+                    let after = cur[eq_pos + 1..].trim_start();
+                    if let Some(stripped) = after.strip_prefix('(') {
+                        if let Some(close_pos) = stripped.find(')') {
+                            let vals: Vec<f64> = stripped[..close_pos]
+                                .split(|c: char| c.is_whitespace() || c == ',')
+                                .filter(|t| !t.is_empty())
+                                .filter_map(|t| t.parse::<f64>().ok())
+                                .collect();
+                            if !vals.is_empty() {
+                                pairs.push((vname, vals));
+                            }
+                            cur = &stripped[close_pos + 1..];
+                            continue;
+                        }
                     }
+                    let tok_end = after.find(char::is_whitespace).unwrap_or(after.len());
+                    if let Ok(v) = after[..tok_end].trim_matches(',').parse::<f64>() {
+                        pairs.push((vname, vec![v]));
+                    }
+                    cur = &after[tok_end..];
+                }
+                if !pairs.is_empty() {
+                    if pairs.len() == 1 && pairs[0].1.len() > 1 {
+                        for &v in &pairs[0].1 {
+                            at_points.push(vec![(pairs[0].0.clone(), v)]);
+                        }
+                    } else if pairs.iter().all(|(_, vs)| vs.len() == 1) {
+                        at_points.push(pairs.iter().map(|(k, vs)| (k.clone(), vs[0])).collect());
+                    }
+                    at_specs.extend(pairs);
                 }
             }
         }
@@ -9410,6 +9500,186 @@ impl Interpreter {
                     _ => None,
                 })
                 .unwrap_or("");
+            if subcmd == "kernel" {
+                let bw_mat = self
+                    .e_matrices
+                    .get("bwidth")
+                    .ok_or_else(|| rc_err(301, "npregress kernel bandwidth not found"))?;
+                let depvar_name = self
+                    .e_results
+                    .get("depvar")
+                    .and_then(|c| match c {
+                        Cell::String(s) => Some(s.clone()),
+                        _ => None,
+                    })
+                    .ok_or_else(|| rc_err(301, "e(depvar) not found"))?;
+                let indep_str = self
+                    .e_results
+                    .get("indepvars")
+                    .and_then(|c| match c {
+                        Cell::String(s) => Some(s.clone()),
+                        _ => None,
+                    })
+                    .ok_or_else(|| rc_err(301, "e(indepvars) not found"))?;
+                let kernel_name = self
+                    .e_results
+                    .get("kernel")
+                    .and_then(|c| match c {
+                        Cell::String(s) => Some(s.to_ascii_lowercase()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| "epanechnikov".to_string());
+                let is_disc_flags: Vec<bool> = self
+                    .e_results
+                    .get("kernel_is_disc")
+                    .and_then(|c| match c {
+                        Cell::String(s) => Some(
+                            s.split_whitespace()
+                                .map(|tok| tok == "1")
+                                .collect(),
+                        ),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| vec![false; bw_mat.cols]);
+                let indep_names: Vec<String> = indep_str.split_whitespace().map(str::to_string).collect();
+                let k_x = indep_names.len();
+                let bw_mean: Vec<f64> = bw_mat.data.iter().take(k_x).copied().collect();
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                let dep_col = ds.column_index(&depvar_name)?;
+                let x_cols: Vec<usize> = indep_names
+                    .iter()
+                    .map(|vn| ds.column_index(vn))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut y_vec = Vec::new();
+                let mut x_mat = Vec::new();
+                for (r, row) in ds.rows.iter().enumerate() {
+                    if let Some(ref m) = self.e_sample {
+                        if !m.get(r).copied().unwrap_or(false) {
+                            continue;
+                        }
+                    }
+                    let Some(yv) = row[dep_col].as_number() else {
+                        continue;
+                    };
+                    let mut xv = Vec::with_capacity(k_x);
+                    let mut ok = true;
+                    for &c in &x_cols {
+                        match row[c].as_number() {
+                            Some(v) => xv.push(v),
+                            None => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if ok {
+                        y_vec.push(yv);
+                        x_mat.push(xv);
+                    }
+                }
+                let n_obs = y_vec.len();
+                if at_points.is_empty() {
+                    return Err(rc_err(198, "npregress kernel margins requires at()"));
+                }
+                let k_fn = |u: f64| -> f64 {
+                    match kernel_name.as_str() {
+                        "gaussian" | "normal" => (-0.5 * u * u).exp() / (2.0 * std::f64::consts::PI).sqrt(),
+                        "biweight" | "quartic" => {
+                            if u.abs() <= 1.0 { 0.9375 * (1.0 - u * u).powi(2) } else { 0.0 }
+                        }
+                        "triangle" | "triangular" => (1.0 - u.abs()).max(0.0),
+                        "rectangle" | "uniform" => {
+                            if u.abs() <= 1.0 { 0.5 } else { 0.0 }
+                        }
+                        _ => {
+                            const SQRT_5: f64 = 2.236_067_977_499_79;
+                            if u.abs() <= SQRT_5 { 0.75 * (1.0 - (u * u) / 5.0) / SQRT_5 } else { 0.0 }
+                        }
+                    }
+                };
+                let mut ests = Vec::with_capacity(at_points.len());
+                for pt in &at_points {
+                    let mut x0: Vec<f64> = (0..k_x)
+                        .map(|j| x_mat.iter().map(|r| r[j]).sum::<f64>() / n_obs.max(1) as f64)
+                        .collect();
+                    for (vn, val) in pt {
+                        if let Some(j) = indep_names.iter().position(|n| n.eq_ignore_ascii_case(vn)) {
+                            x0[j] = *val;
+                        }
+                    }
+                    let p = k_x + 1;
+                    let mut xwx = vec![vec![0.0; p]; p];
+                    let mut xwy = vec![0.0; p];
+                    let mut dx = vec![0.0; p];
+                    dx[0] = 1.0;
+                    for i in 0..n_obs {
+                        let mut w = 1.0;
+                        for j in 0..k_x {
+                            let d = x_mat[i][j] - x0[j];
+                            if is_disc_flags.get(j).copied().unwrap_or(false) {
+                                w *= if d.abs() < 1e-12 { 1.0 } else { bw_mean[j] };
+                            } else {
+                                let kv = k_fn(d / bw_mean[j]) / bw_mean[j];
+                                if kv == 0.0 {
+                                    w = 0.0;
+                                    break;
+                                }
+                                w *= kv;
+                            }
+                        }
+                        if w <= 0.0 {
+                            continue;
+                        }
+                        for j in 0..k_x {
+                            dx[j + 1] = x_mat[i][j] - x0[j];
+                        }
+                        let yi = y_vec[i];
+                        for a in 0..p {
+                            xwy[a] += w * dx[a] * yi;
+                            for b in a..p {
+                                xwx[a][b] += w * dx[a] * dx[b];
+                            }
+                        }
+                    }
+                    for a in 0..p {
+                        for b in 0..a {
+                            xwx[a][b] = xwx[b][a];
+                        }
+                    }
+                    let est = crate::regression::invert_matrix(&xwx)
+                        .map(|inv| (0..p).map(|c| inv[0][c] * xwy[c]).sum::<f64>())
+                        .unwrap_or(f64::NAN);
+                    ests.push(est);
+                }
+                if !quiet {
+                    println!(
+                        "{:<49}Number of obs = {:>6}",
+                        "Adjusted predictions",
+                        coef_table::fmt_int_commas(n_obs)
+                    );
+                    println!("Expression: Mean function, predict()");
+                    for (i, pt) in at_points.iter().enumerate() {
+                        let desc = pt
+                            .iter()
+                            .map(|(k, v)| format!("{k} = {}", coef_table::fmt_g(*v, 9)))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        println!("{:>2}._at: {desc}", i + 1);
+                    }
+                    println!("{}", "-".repeat(78));
+                    println!("{:>12}   {:>10}", "", "Margin");
+                    println!("{}", "-".repeat(78));
+                    for (i, &b) in ests.iter().enumerate() {
+                        let lbl = format!("{}", i + 1);
+                        println!("{lbl:>12}   {:>10}", coef_table::fmt_g(b, 9));
+                    }
+                    println!("{}", "-".repeat(78));
+                }
+                return Ok(true);
+            }
             if subcmd != "series" {
                 return Ok(false);
             }
@@ -9445,10 +9715,24 @@ impl Interpreter {
                 .get("N")
                 .and_then(Cell::as_number)
                 .unwrap_or(0.0) as usize;
+            let n_cells = self
+                .e_results
+                .get("series_ncells")
+                .and_then(Cell::as_number)
+                .unwrap_or(1.0) as usize;
+            let cell_weights: Vec<f64> = self
+                .e_matrices
+                .get("series_cell_counts")
+                .map(|m| {
+                    let tot: f64 = m.data.iter().sum::<f64>().max(1.0);
+                    m.data.iter().map(|&c| c / tot).collect()
+                })
+                .unwrap_or_else(|| vec![1.0; n_cells]);
             let span = (xmax - xmin).max(1e-15);
             let knots = &knots_mat.data;
             let beta = &b_mat.data;
             let nb = beta.len();
+            let m_spl = nb / n_cells.max(1);
             let v_data = &v_mat.data;
 
             let (vname, vals) = at_specs
@@ -9459,11 +9743,26 @@ impl Interpreter {
             for &xv in vals {
                 let u = ((xv - xmin) / span).clamp(0.0, 1.0);
                 let b_basis = eval_bspline_basis(u, knots, degree);
-                let est: f64 = b_basis.iter().zip(beta.iter()).map(|(z, b)| z * b).sum();
+                // Weighted average design row across factor cells (for n_cells == 1, just b_basis)
+                let mut row = vec![0.0_f64; nb];
+                for c in 0..n_cells {
+                    let w = cell_weights.get(c).copied().unwrap_or(1.0 / n_cells as f64);
+                    let off = c * m_spl;
+                    for j in 0..m_spl.min(b_basis.len()) {
+                        row[off + j] = w * b_basis[j];
+                    }
+                }
+                let est: f64 = row.iter().zip(beta.iter()).map(|(z, b)| z * b).sum();
                 let mut var = 0.0_f64;
-                for i in 0..nb.min(b_basis.len()) {
-                    for j in 0..nb.min(b_basis.len()) {
-                        var += b_basis[i] * v_data[i * nb + j] * b_basis[j];
+                for i in 0..nb {
+                    if row[i] == 0.0 {
+                        continue;
+                    }
+                    for j in 0..nb {
+                        if row[j] == 0.0 {
+                            continue;
+                        }
+                        var += row[i] * v_data[i * nb + j] * row[j];
                     }
                 }
                 ests.push(est);
@@ -9483,7 +9782,7 @@ impl Interpreter {
                 let zcrit = normal_inv_cdf(1.0 - (1.0 - lvl / 100.0) / 2.0);
                 println!("{}", "-".repeat(78));
                 println!(
-                    "{:>12} | {:>10} {:>10} {:>7} {:>8}   [{lvl:.0}% conf. interval]",
+                    "{:>12}   {:>10} {:>10} {:>7} {:>8}   [{lvl:.0}% conf. interval]",
                     "", "Margin", "std. err.", "z", "P>|z|"
                 );
                 println!("{}", "-".repeat(78));
@@ -9494,7 +9793,7 @@ impl Interpreter {
                     let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
                     let lbl = format!("{}", i + 1);
                     println!(
-                        "{lbl:>12} | {:>10} {:>10} {:>7.2} {:>8.3}   {:>10} {:>10}",
+                        "{lbl:>12}   {:>10} {:>10} {:>7.2} {:>8.3}   {:>10} {:>10}",
                         coef_table::fmt_g(b, 9),
                         coef_table::fmt_g(se, 9),
                         z,

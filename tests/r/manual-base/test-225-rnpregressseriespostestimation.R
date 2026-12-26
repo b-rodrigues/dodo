@@ -1,17 +1,17 @@
 # Stata 19 Base Reference Manual — npregress series postestimation
 # https://www.stata.com/manuals/rnpregressseriespostestimation.pdf
 #
-# Manual points to examples in [R] npregress series; this follows example 1 and
+# Manual points to examples in [R] npregress series; this follows example 2 and
 # example 3:
 #   use dui.dta
-#   npregress series citations fines
+#   npregress series citations fines i.csize i.college
 #   margins, at(fines=(8 9 10 11))
 
 test_that("npregress series postestimation: manual margins example", {
   res <- run_manual_example(
     c(
       'use "dui.dta", clear',
-      "npregress series citations fines",
+      "npregress series citations fines i.csize i.college",
       "margins, at(fines=(8 9 10 11))"
     ),
     data = "dui"

@@ -6256,6 +6256,23 @@ impl Interpreter {
         let wald_chi2 = crate::regression::wald_stat(&flat_coefs, &v_full, &r_mat, &vec![0.0; df_m]).unwrap_or(f64::NAN);
         let wald_p = crate::regression::chi2_sf(wald_chi2, df_m as f64);
 
+        let mut ivqr_terms: Vec<crate::regression::DesignTerm> = Vec::new();
+        if let Some(ds) = self.dataset.as_ref() {
+            for nm in &all_names {
+                if nm == "_cons" {
+                    continue;
+                }
+                if let Some((ls, vn)) = nm.split_once('.') {
+                    if let (Ok(lv), Ok(col)) = (ls.parse::<f64>(), ds.column_index(vn)) {
+                        ivqr_terms.push(crate::regression::DesignTerm::Indicator { col, level: lv });
+                        continue;
+                    }
+                }
+                if let Ok(col) = ds.column_index(nm) {
+                    ivqr_terms.push(crate::regression::DesignTerm::Continuous(col));
+                }
+            }
+        }
         let mut extra_e = HashMap::new();
         extra_e.insert("cmd".to_string(), Cell::String("ivqregress".to_string()));
         extra_e.insert("estimator".to_string(), Cell::String(est_low.clone()));
@@ -6264,7 +6281,7 @@ impl Interpreter {
             depvar_col: 0,
             depvar_name: dep_name.clone(),
             term_names: flat_names.clone(),
-            terms: Vec::new(),
+            terms: ivqr_terms,
             coefs: flat_coefs.clone(),
             ses: flat_ses.clone(),
             vcov: v_full.clone(),

@@ -227,13 +227,42 @@ impl Interpreter {
                     .unwrap_or(0.0) as usize,
                 fitted.ll.unwrap_or(0.0)
             );
-            print_coef_table(
-                &fitted,
-                &fitted.depvar_name,
-                None,
-                if !nohr { Some("Haz. ratio") } else { None },
-                self.level,
+            let lvl = self.level;
+            let zcrit = crate::regression::normal_inv_cdf(1.0 - (1.0 - lvl / 100.0) / 2.0);
+            let col_lbl = if !nohr { "Haz. ratio" } else { "Coefficient" };
+            println!("{}", "-".repeat(78));
+            println!(
+                "{:>12}   {:>11} {:>10} {:>7} {:>8}     [{lvl:.0}% conf. interval]",
+                fitted.depvar_name, col_lbl, "Std. err.", "z", "P>|z|"
             );
+            println!("{}", "-".repeat(78));
+            for i in 0..fitted.term_names.len() {
+                let raw_b = fitted.coefs[i];
+                let raw_se = fitted.ses[i];
+                let z = if raw_se > 0.0 && raw_se.is_finite() {
+                    raw_b / raw_se
+                } else {
+                    0.0
+                };
+                let pv = 2.0 * (1.0 - crate::regression::normal_cdf(z.abs()));
+                let (disp_b, disp_se, disp_lo, disp_hi) = if !nohr {
+                    let e = raw_b.exp();
+                    (e, e * raw_se, (raw_b - zcrit * raw_se).exp(), (raw_b + zcrit * raw_se).exp())
+                } else {
+                    (raw_b, raw_se, raw_b - zcrit * raw_se, raw_b + zcrit * raw_se)
+                };
+                println!(
+                    "{:>12}   {:>11} {:>10} {:>7.2} {:>8.3}   {:>10} {:>10}",
+                    fitted.term_names[i],
+                    super::coef_table::fmt_g(disp_b, 9),
+                    super::coef_table::fmt_g(disp_se, 9),
+                    z,
+                    pv,
+                    super::coef_table::fmt_g(disp_lo, 9),
+                    super::coef_table::fmt_g(disp_hi, 9),
+                );
+            }
+            println!("{}", "-".repeat(78));
         }
         self.store_fitted_regression(fitted);
         Ok(())

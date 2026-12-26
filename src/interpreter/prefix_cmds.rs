@@ -1372,6 +1372,7 @@ impl Interpreter {
                 final_ds.add_variable(vname.clone(), VariableType::Double, col_cells)?;
                 if let Some(meta) = final_ds.variables.last_mut() {
                     meta.label = format!("pseudovalues: {}", orig_expr_labels[m]);
+                    meta.format = "%9.0g".to_string();
                 }
                 pseudo_names.push(vname);
             }
@@ -1579,7 +1580,13 @@ impl Interpreter {
                         .get("title")
                         .map(format_cell_for_display)
                         .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| "Jackknife results".to_string())
+                        .unwrap_or_else(|| {
+                            if cmdname.eq_ignore_ascii_case("regress") {
+                                "Linear regression".to_string()
+                            } else {
+                                "Jackknife results".to_string()
+                            }
+                        })
                 } else {
                     "Jackknife results".to_string()
                 }

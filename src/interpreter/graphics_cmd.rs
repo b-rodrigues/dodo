@@ -700,16 +700,21 @@ impl Interpreter {
         let xmin = xs.iter().cloned().fold(f64::INFINITY, f64::min);
         let xmax = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
         let rng = (xmax - xmin).max(1e-12);
-        // Fan & Gijbels (1996) rule-of-thumb bandwidth using a global polynomial of degree p+2
+        // Fan & Gijbels (1996) rule-of-thumb bandwidth per [R] lpoly eq. (3):
+        // fit global polynomial of degree p_eff + 3 (using p_eff = p+1 when p is even)
+        // with trimming indicator w0 on [min + 0.05*range, max - 0.05*range].
         let bw = bw_opt.unwrap_or_else(|| {
-            let p = degree;
-            let q = (p + 4).min(n.saturating_sub(1)).min(5);
+            let p_eff = if degree % 2 == 0 { degree + 1 } else { degree };
+            let q = (p_eff + 3).min(n.saturating_sub(2)).max(p_eff + 1);
             let cols = q + 1;
             let mut xtx = vec![vec![0.0_f64; cols]; cols];
             let mut xty = vec![0.0_f64; cols];
             let xmean = xs.iter().sum::<f64>() / (n as f64);
+            let xvar = xs.iter().map(|x| (x - xmean) * (x - xmean)).sum::<f64>()
+                / (n.saturating_sub(1).max(1) as f64);
+            let xsd = xvar.sqrt().max(1e-12);
             for i in 0..n {
-                let z = (xs[i] - xmean) / rng;
+                let z = (xs[i] - xmean) / xsd;
                 let mut pw = vec![1.0_f64; cols];
                 for j in 1..cols {
                     pw[j] = pw[j - 1] * z;
@@ -730,11 +735,14 @@ impl Interpreter {
                 }
                 b
             }).unwrap_or_else(|_| vec![0.0; cols]);
+            let w0_lo = xmin + 0.05 * rng;
+            let w0_hi = xmax - 0.05 * rng;
             let mut rss = 0.0;
             let mut sum_d2 = 0.0;
-            let deriv_order = (p + 1).min(q);
+            let deriv_order = (p_eff + 1).min(q);
+            let sd_pow = xsd.powi(deriv_order as i32);
             for i in 0..n {
-                let z = (xs[i] - xmean) / rng;
+                let z = (xs[i] - xmean) / xsd;
                 let mut pred = 0.0;
                 let mut zp = 1.0;
                 for j in 0..cols {
@@ -742,27 +750,31 @@ impl Interpreter {
                     zp *= z;
                 }
                 rss += (ys[i] - pred).powi(2);
-                let mut d = 0.0;
-                for j in deriv_order..cols {
-                    let mut fac = 1.0;
-                    for k in 0..deriv_order {
-                        fac *= (j - k) as f64;
+                if xs[i] >= w0_lo && xs[i] <= w0_hi {
+                    let mut d = 0.0;
+                    for j in deriv_order..cols {
+                        let mut fac = 1.0;
+                        for k in 0..deriv_order {
+                            fac *= (j - k) as f64;
+                        }
+                        d += beta[j] * fac * z.powi((j - deriv_order) as i32);
                     }
-                    d += beta[j] * fac * z.powi((j - deriv_order) as i32);
+                    let d_orig = d / sd_pow;
+                    sum_d2 += d_orig * d_orig;
                 }
-                let d_orig = d / rng.powi(deriv_order as i32);
-                sum_d2 += d_orig * d_orig;
             }
             let sigma2 = (rss / ((n - cols).max(1) as f64)).max(1e-12);
-            let c_kp = match (kernel.as_str(), p) {
-                ("epanechnikov", 0) => 1.7188,
-                ("epanechnikov", 1) => 1.7188,
-                ("epanechnikov", 2) => 2.5231,
-                ("epanechnikov", 3) => 2.2750,
-                _ => 2.0,
+            let c_kp = match (kernel.as_str(), p_eff) {
+                ("epanechnikov" | "epan", 1) => 0.76866,
+                ("epanechnikov" | "epan", 3) => 1.45037,
+                ("epan2", 1) => 1.71877,
+                ("epan2", 3) => 3.24313,
+                ("gaussian" | "normal", 1) => 0.77639,
+                ("gaussian" | "normal", 3) => 1.16018,
+                _ => 1.0,
             };
             if sum_d2 > 1e-18 {
-                c_kp * (sigma2 * rng / sum_d2).powf(1.0 / ((2 * p + 3) as f64))
+                c_kp * (sigma2 * (w0_hi - w0_lo) / sum_d2).powf(1.0 / ((2 * p_eff + 3) as f64))
             } else {
                 0.2 * rng
             }
@@ -778,10 +790,18 @@ impl Interpreter {
                 let mut xty = vec![0.0_f64; p1];
                 for i in 0..n {
                     let u = (xs[i] - x0) / bw;
-                    let w = if u.abs() < 5.0_f64.sqrt() {
-                        0.75 * (1.0 - u * u / 5.0) / 5.0_f64.sqrt()
-                    } else {
-                        0.0
+                    let w = match kernel.as_str() {
+                        "epan2" => {
+                            if u.abs() < 1.0 { 0.75 * (1.0 - u * u) } else { 0.0 }
+                        }
+                        "gaussian" | "normal" => (-0.5 * u * u).exp() / (2.0 * std::f64::consts::PI).sqrt(),
+                        _ => {
+                            if u.abs() < 5.0_f64.sqrt() {
+                                0.75 * (1.0 - u * u / 5.0) / 5.0_f64.sqrt()
+                            } else {
+                                0.0
+                            }
+                        }
                     };
                     if w <= 0.0 {
                         continue;
@@ -1193,18 +1213,43 @@ impl Interpreter {
         let xmax = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
         let ymin = ys.iter().cloned().fold(f64::INFINITY, f64::min);
         let ymax = ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let median_of = |vals: &[f64]| -> f64 {
+            let mut s = vals.to_vec();
+            s.sort_by(f64::total_cmp);
+            let m = s.len() / 2;
+            if s.len() % 2 == 0 { 0.5 * (s[m - 1] + s[m]) } else { s[m] }
+        };
+        let xcenter = median_of(&xs);
+        let ycenter = median_of(&ys);
         let xrng = (xmax - xmin).max(1e-12);
         let yrng = (ymax - ymin).max(1e-12);
         let dx = if binwid > 0.0 { binwid } else { xrng / 40.0 };
-        let dy = dx * (yrng / xrng) * (3.0_f64.sqrt() / 2.0);
-        // Hexagonal binning matching Stata's sunflower plot (row step dy, shifted odd rows)
+        // Match Stata `sunflower` default binar(r): binheight = binwidth * aspect * 2 / sqrt(3)
+        let aspect = (yrng / xrng) * 1.1965;
+        let bh = dx * aspect * 2.0 / 3.0_f64.sqrt();
+        let dy = 0.75 * bh;
+        // Hexagonal Voronoi binning anchored at (xcenter, ycenter)
         let mut counts: std::collections::BTreeMap<(i64, i64), usize> = std::collections::BTreeMap::new();
         for (&x, &y) in xs.iter().zip(&ys) {
-            let row = ((y - ymin) / dy).round() as i64;
-            let shift = if row % 2 != 0 { 0.5 * dx } else { 0.0 };
-            let col = ((x - xmin - shift) / dx).round() as i64;
-            *counts.entry((row, col)).or_insert(0) += 1;
+            let row_c = ((y - ycenter) / dy).round() as i64;
+            let mut best = (row_c, 0i64);
+            let mut best_d = f64::INFINITY;
+            for rr in (row_c - 1)..=(row_c + 1) {
+                let cy = ycenter + (rr as f64) * dy;
+                let shift = if rr % 2 != 0 { 0.5 * dx } else { 0.0 };
+                let cc = ((x - xcenter - shift) / dx).round() as i64;
+                let cx = xcenter + shift + (cc as f64) * dx;
+                let ddx = (x - cx) / dx;
+                let ddy = (y - cy) / (0.5 * bh);
+                let dist = ddx * ddx + ddy * ddy;
+                if dist < best_d {
+                    best_d = dist;
+                    best = (rr, cc);
+                }
+            }
+            *counts.entry(best).or_insert(0) += 1;
         }
+        let _ = (xcenter, ycenter, aspect);
         let max_obs = counts.values().copied().max().unwrap_or(0);
         let mut by_type_petals: std::collections::BTreeMap<(u8, usize), (usize, usize, usize)> = std::collections::BTreeMap::new();
         for &c in counts.values() {
@@ -1236,11 +1281,13 @@ impl Interpreter {
         self.last_graph_svg = Some(svg);
         if !quiet {
             println!("Bin width          = {}", coef_table::fmt_g(dx, 9));
-            println!("Bin height         = {}", coef_table::fmt_g(dy, 9));
-            println!("Bin aspect ratio   = {}", coef_table::fmt_g(dy / dx, 9));
+            println!("Bin height         = {}", coef_table::fmt_g(bh, 9));
+            println!("Bin aspect ratio   = {}", coef_table::fmt_g(aspect, 9));
             println!("Max obs in a bin   = {max_obs}");
             println!("Light              = 3");
             println!("Dark               = {dark}");
+            println!("X-center           = {}", coef_table::fmt_g(xcenter, 9));
+            println!("Y-center           = {}", coef_table::fmt_g(ycenter, 9));
             println!("Petal weight       = {petalw}");
             println!();
             println!("  Flower   Petal  No. of    No. of   No. of   No. of");

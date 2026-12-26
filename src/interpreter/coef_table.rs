@@ -212,6 +212,33 @@ pub(super) fn print_stata_coef_table_opts(
                 last_factor_var.clear();
                 term_name.to_string()
             }
+        } else if term_name.contains('#') {
+            last_factor_var.clear();
+            let has_cont = term_name
+                .split('#')
+                .any(|pt| pt.starts_with("c.") || pt.starts_with("C."));
+            term_name
+                .split('#')
+                .map(|part| {
+                    if let Some((ls, vn)) = part.split_once('.') {
+                        if ls.eq_ignore_ascii_case("c") {
+                            part.to_string()
+                        } else {
+                            let code = ls.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o');
+                            lookup_value_label(dataset, vn, code).unwrap_or_else(|| {
+                                if has_cont {
+                                    part.to_string()
+                                } else {
+                                    code.to_string()
+                                }
+                            })
+                        }
+                    } else {
+                        part.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("#")
         } else {
             last_factor_var.clear();
             term_name.to_string()
