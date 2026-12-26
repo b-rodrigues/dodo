@@ -12,9 +12,27 @@ impl Interpreter {
         let Some((depvar, rhs_tokens)) = raw_tokens.split_first() else {
             return Err("anova requires a dependent variable".to_string());
         };
+        let mut rhs_tokens_eff: Vec<String> = Vec::with_capacity(rhs_tokens.len());
+        let mut nested_terms: Vec<(String, String)> = Vec::new(); // (child, parent)
+        for tok in rhs_tokens {
+            if let Some((child, parent)) = tok.split_once('|') {
+                nested_terms.push((child.trim().to_string(), parent.trim().to_string()));
+            }
+        }
+        for tok in rhs_tokens {
+            if let Some((child, _parent)) = tok.split_once('|') {
+                rhs_tokens_eff.push(child.trim().to_string());
+            } else if nested_terms.iter().any(|(_, pr)| pr.eq_ignore_ascii_case(tok.trim())) {
+                // Skip parent main effect in the design matrix: the nested child variable
+                // already spans both `parent` and `child|parent`, avoiding collinearity.
+                continue;
+            } else {
+                rhs_tokens_eff.push(tok.clone());
+            }
+        }
         let mut reg_tokens: Vec<String> = Vec::with_capacity(raw_tokens.len());
         reg_tokens.push(depvar.clone());
-        for tok in rhs_tokens {
+        for tok in &rhs_tokens_eff {
             if tok.contains('#') || tok.contains('.') {
                 reg_tokens.push(tok.clone());
             } else {
@@ -114,6 +132,148 @@ impl Interpreter {
                     }
                     for base_tok in &display_terms {
                         let base_tok = base_tok.as_str();
+                        // Nested term `child|parent`: H0 is equality of `child` effects within each `parent` level.
+                        if let Some((child_raw, parent_raw)) = base_tok.split_once('|') {
+                            let child = child_raw.trim();
+                            let parent = parent_raw.trim();
+                            if let Some(ds) = self.dataset.as_ref() {
+                                if let (Ok(cc), Ok(pc)) = (ds.column_index(child), ds.column_index(parent)) {
+                                    // Map each child value to its parent value using estimation sample
+                                    let mut child_parent: std::collections::BTreeMap<i64, i64> =
+                                        std::collections::BTreeMap::new();
+                                    for (r, &sel) in fitted.sample_mask.iter().enumerate() {
+                                        if !sel { continue; }
+                                        if let (Some(cv), Some(pv)) = (ds.rows[r][cc].as_number(), ds.rows[r][pc].as_number()) {
+                                            child_parent.entry(cv.round() as i64).or_insert(pv.round() as i64);
+                                        }
+                                    }
+                                    // Group columns (plus base level represented as None) by parent
+                                    let mut seen_children: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
+                                    let mut p_groups: std::collections::BTreeMap<i64, Vec<Option<usize>>> =
+                                        std::collections::BTreeMap::new();
+                                    let child_l = child.to_ascii_lowercase();
+                                    for (j, pn) in pnames.iter().enumerate() {
+                                        if pn == "_cons" || pn.contains('#') { continue; }
+                                        if let Some((lvl_s, vname)) = pn.split_once('.') {
+                                            if vname.to_ascii_lowercase() == child_l {
+                                                if let Ok(lv) = lvl_s.parse::<i64>() {
+                                                    seen_children.insert(lv);
+                                                    if let Some(&pv) = child_parent.get(&lv) {
+                                                        p_groups.entry(pv).or_default().push(Some(j));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    for (&lv, &pv) in &child_parent {
+                                        if !seen_children.contains(&lv) {
+                                            p_groups.entry(pv).or_default().push(None);
+                                        }
+                                    }
+                                    let mut r_mat: Vec<Vec<f64>> = Vec::new();
+                                    for members in p_groups.values() {
+                                        if members.len() < 2 { continue; }
+                                        let ref_col = members[0];
+                                        for &m_col in &members[1..] {
+                                            let mut row = vec![0.0; p];
+                                            if let Some(c) = m_col { row[c] += 1.0; }
+                                            if let Some(rc) = ref_col { row[rc] -= 1.0; }
+                                            r_mat.push(row);
+                                        }
+                                    }
+                                    if !r_mat.is_empty() {
+                                        let q_vec = vec![0.0; r_mat.len()];
+                                        if let Ok(w) = crate::regression::compute_wald_test(&fitted, &r_mat, &q_vec) {
+                                            let df_t_i = w.df;
+                                            let f_t = w.stat;
+                                            let p_t = w.p_value;
+                                            let ms_t_i = f_t * ms_r;
+                                            let ss_t_i = ms_t_i * (df_t_i as f64);
+                                            println!(
+                                                "{base_tok:>12}  {:>11} {:>10} {:>11} {:>8.2}     {:>6.4}",
+                                                coef_table::fmt_g(ss_t_i, 10),
+                                                df_t_i,
+                                                coef_table::fmt_g(ms_t_i, 10),
+                                                f_t,
+                                                p_t
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        // If `base_tok` is the parent of a nested term `child|parent`, test equality of
+                        // mean `child` effect across levels of `parent`!
+                        if let Some((child_name, _)) = nested_terms.iter().find(|(_, pr)| pr.eq_ignore_ascii_case(base_tok)) {
+                            if let Some(ds) = self.dataset.as_ref() {
+                                if let (Ok(cc), Ok(pc)) = (ds.column_index(child_name), ds.column_index(base_tok)) {
+                                    let mut child_parent: std::collections::BTreeMap<i64, i64> =
+                                        std::collections::BTreeMap::new();
+                                    for (r, &sel) in fitted.sample_mask.iter().enumerate() {
+                                        if !sel { continue; }
+                                        if let (Some(cv), Some(pv)) = (ds.rows[r][cc].as_number(), ds.rows[r][pc].as_number()) {
+                                            child_parent.entry(cv.round() as i64).or_insert(pv.round() as i64);
+                                        }
+                                    }
+                                    let mut seen_children: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
+                                    let mut p_groups: std::collections::BTreeMap<i64, Vec<Option<usize>>> =
+                                        std::collections::BTreeMap::new();
+                                    let child_l = child_name.to_ascii_lowercase();
+                                    for (j, pn) in pnames.iter().enumerate() {
+                                        if pn == "_cons" || pn.contains('#') { continue; }
+                                        if let Some((lvl_s, vname)) = pn.split_once('.') {
+                                            if vname.to_ascii_lowercase() == child_l {
+                                                if let Ok(lv) = lvl_s.parse::<i64>() {
+                                                    seen_children.insert(lv);
+                                                    if let Some(&pv) = child_parent.get(&lv) {
+                                                        p_groups.entry(pv).or_default().push(Some(j));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    for (&lv, &pv) in &child_parent {
+                                        if !seen_children.contains(&lv) {
+                                            p_groups.entry(pv).or_default().push(None);
+                                        }
+                                    }
+                                    let groups: Vec<&Vec<Option<usize>>> = p_groups.values().collect();
+                                    if groups.len() >= 2 {
+                                        let mut r_mat: Vec<Vec<f64>> = Vec::new();
+                                        let w0 = 1.0 / (groups[0].len() as f64);
+                                        for g in &groups[1..] {
+                                            let mut row = vec![0.0; p];
+                                            let wk = 1.0 / (g.len() as f64);
+                                            for &mc in g.iter() {
+                                                if let Some(c) = mc { row[c] += wk; }
+                                            }
+                                            for &mc in groups[0].iter() {
+                                                if let Some(c) = mc { row[c] -= w0; }
+                                            }
+                                            r_mat.push(row);
+                                        }
+                                        let q_vec = vec![0.0; r_mat.len()];
+                                        if let Ok(w) = crate::regression::compute_wald_test(&fitted, &r_mat, &q_vec) {
+                                            let df_t_i = w.df;
+                                            let f_t = w.stat;
+                                            let p_t = w.p_value;
+                                            let ms_t_i = f_t * ms_r;
+                                            let ss_t_i = ms_t_i * (df_t_i as f64);
+                                            println!(
+                                                "{base_tok:>12}  {:>11} {:>10} {:>11} {:>8.2}     {:>6.4}",
+                                                coef_table::fmt_g(ss_t_i, 10),
+                                                df_t_i,
+                                                coef_table::fmt_g(ms_t_i, 10),
+                                                f_t,
+                                                p_t
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            continue;
+                        }
                         let want_parts: Vec<String> = base_tok
                             .split('#')
                             .map(|pt| {
@@ -3363,6 +3523,38 @@ impl Interpreter {
         let (main_no_w, weight_raw) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
+        if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() && weight_raw.is_none() {
+            let Some(fitted) = self.last_regression.clone() else {
+                return Err(rc_err(301, "last estimates not found"));
+            };
+            if !matches!(self.e_results.get("cmd"), Some(Cell::String(s)) if s == "poisson") {
+                return Err(rc_err(301, "last estimates not found"));
+            }
+            if !quiet {
+                let obs_s = coef_table::fmt_int_commas(fitted.n_obs);
+                let chi2_v = fitted.chi2.unwrap_or(0.0);
+                let chi2_p = crate::regression::chi2_sf(chi2_v, fitted.df_m as f64);
+                let r2_p = fitted.r2_p.unwrap_or(0.0);
+                println!("{:<48}Number of obs = {obs_s}", "Poisson regression");
+                println!("{:<48}LR chi2({})   = {chi2_v:.2}", "", fitted.df_m);
+                println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
+                println!(
+                    "{:<48}Pseudo R2     = {r2_p:.4}",
+                    format!("Log likelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
+                );
+                coef_table::print_stata_coef_table_opts(
+                    &fitted,
+                    self.dataset.as_ref(),
+                    &fitted.depvar_name,
+                    None,
+                    if irr { Some("IRR") } else { None },
+                    irr,
+                    self.level,
+                    &[],
+                );
+            }
+            return Ok(());
+        }
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err("poisson requires a dependent variable".to_string());
         };

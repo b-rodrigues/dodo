@@ -3035,6 +3035,20 @@ impl Interpreter {
         let p_two_ex = (2.0 * pl_ex.min(pu_ex)).min(1.0);
         let p_two_mid = (2.0 * pl_mid.min(pu_mid)).min(1.0);
 
+        let (afe, lb_afe, ub_afe, afp) = if irr >= 1.0 {
+            let afe = 1.0 - 1.0 / irr;
+            let lb_afe = if lb_irr > 0.0 { 1.0 - 1.0 / lb_irr } else { f64::NEG_INFINITY };
+            let ub_afe = if ub_irr.is_finite() { 1.0 - 1.0 / ub_irr } else { 1.0 };
+            let afp = afe * (a / cases_tot);
+            (afe, lb_afe, ub_afe, afp)
+        } else {
+            let pfe = 1.0 - irr;
+            let lb_pfe = 1.0 - ub_irr;
+            let ub_pfe = 1.0 - lb_irr;
+            let pfp = pfe * (t1 / t_tot);
+            (pfe, lb_pfe, ub_pfe, pfp)
+        };
+
         if !quiet {
             println!("Incidence-rate comparison");
             println!("{:>18}   {:>11} {:>11} {:>11}", "", "Exposed", "Unexposed", "Total");
@@ -3063,10 +3077,6 @@ impl Interpreter {
                 coef_table::fmt_g(ub_irr, 9)
             );
             if irr >= 1.0 {
-                let afe = 1.0 - 1.0 / irr;
-                let lb_afe = if lb_irr > 0.0 { 1.0 - 1.0 / lb_irr } else { f64::NEG_INFINITY };
-                let ub_afe = if ub_irr.is_finite() { 1.0 - 1.0 / ub_irr } else { 1.0 };
-                let afp = afe * (a / cases_tot);
                 println!(
                     "{:>18}   {:>11} {:>11} {:>11}  (exact)",
                     "Attr. frac. ex.",
@@ -3076,18 +3086,14 @@ impl Interpreter {
                 );
                 println!("{:>18}   {:>11}", "Attr. frac. pop", coef_table::fmt_g(afp, 9));
             } else {
-                let pfe = 1.0 - irr;
-                let lb_pfe = 1.0 - ub_irr;
-                let ub_pfe = 1.0 - lb_irr;
-                let pfp = pfe * (t1 / t_tot);
                 println!(
                     "{:>18}   {:>11} {:>11} {:>11}  (exact)",
                     "Prev. frac. ex.",
-                    coef_table::fmt_g(pfe, 9),
-                    coef_table::fmt_g(lb_pfe, 9),
-                    coef_table::fmt_g(ub_pfe, 9)
+                    coef_table::fmt_g(afe, 9),
+                    coef_table::fmt_g(lb_afe, 9),
+                    coef_table::fmt_g(ub_afe, 9)
                 );
-                println!("{:>18}   {:>11}", "Prev. frac. pop", coef_table::fmt_g(pfp, 9));
+                println!("{:>18}   {:>11}", "Prev. frac. pop", coef_table::fmt_g(afp, 9));
             }
             if exact {
                 println!("  Pr(Exposed cases <= {:.0}) = {:>6.4} (lower one-sided)", a, pl_ex);
@@ -3106,6 +3112,16 @@ impl Interpreter {
         self.r_results.insert("ird".to_string(), Cell::Number(ird));
         self.r_results.insert("lb_ird".to_string(), Cell::Number(lb_ird));
         self.r_results.insert("ub_ird".to_string(), Cell::Number(ub_ird));
+        self.r_results.insert("afe".to_string(), Cell::Number(afe));
+        self.r_results.insert("lb_afe".to_string(), Cell::Number(lb_afe));
+        self.r_results.insert("ub_afe".to_string(), Cell::Number(ub_afe));
+        self.r_results.insert("afp".to_string(), Cell::Number(afp));
+        self.r_results.insert("p_lower_midp".to_string(), Cell::Number(pl_mid));
+        self.r_results.insert("p_upper_midp".to_string(), Cell::Number(pu_mid));
+        self.r_results.insert("p_twosided_midp".to_string(), Cell::Number(p_two_mid));
+        self.r_results.insert("p_lower_exact".to_string(), Cell::Number(pl_ex));
+        self.r_results.insert("p_upper_exact".to_string(), Cell::Number(pu_ex));
+        self.r_results.insert("p_twosided_exact".to_string(), Cell::Number(p_two_ex));
         self.r_results.insert("p_exact".to_string(), Cell::Number(p_two_ex));
         self.r_results.insert("p_midp".to_string(), Cell::Number(p_two_mid));
         Ok(())
@@ -3133,12 +3149,28 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let mut exact = false;
         let mut by_var: Option<String> = None;
+        let mut std_var: Option<String> = None;
+        let mut istandard = false;
+        let mut estandard = false;
+        let mut pool = false;
+        let mut ird_opt = false;
         let mut level = self.level;
         for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("exact") {
+            let low = opt.to_ascii_lowercase();
+            if low == "exact" {
                 exact = true;
+            } else if low == "istandard" || low == "istand" || low == "is" {
+                istandard = true;
+            } else if low == "estandard" || low == "estand" || low == "es" {
+                estandard = true;
+            } else if low == "pool" {
+                pool = true;
+            } else if low == "ird" {
+                ird_opt = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
                 by_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["standard", "stand"]) {
+                std_var = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
                 level = inner.trim().parse::<f64>().unwrap_or(self.level);
             }
@@ -3156,8 +3188,9 @@ impl Interpreter {
             let c_time = ds.column_index(&vars[2])?;
             let c_w = match &weight_clause { Some((_, wv)) => Some(ds.column_index(wv)?), None => None };
             let c_by = match &by_var { Some(bv) => Some(ds.column_index(bv)?), None => None };
+            let c_std = match &std_var { Some(sv) => Some(ds.column_index(sv)?), None => None };
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let mut strata_map: std::collections::BTreeMap<i64, (String, f64, f64, f64, f64)> =
+            let mut strata_map: std::collections::BTreeMap<i64, (String, f64, f64, f64, f64, Option<f64>)> =
                 std::collections::BTreeMap::new();
             let (mut at, mut bt, mut t1t, mut t0t) = (0.0, 0.0, 0.0, 0.0);
             for (r, &sel) in mask.iter().enumerate() {
@@ -3175,9 +3208,14 @@ impl Interpreter {
                         let code = sv.round() as i64;
                         let entry = strata_map.entry(code).or_insert_with(|| {
                             let lbl = value_label_text(ds, bc, sv).unwrap_or_else(|| code.to_string());
-                            (lbl, 0.0, 0.0, 0.0, 0.0)
+                            (lbl, 0.0, 0.0, 0.0, 0.0, None)
                         });
                         if is_exp { entry.1 += w * yv; entry.3 += w * tv; } else { entry.2 += w * yv; entry.4 += w * tv; }
+                        if entry.5.is_none() {
+                            if let Some(sc) = c_std {
+                                entry.5 = ds.rows[r][sc].as_number();
+                            }
+                        }
                     }
                 }
             }
@@ -3187,14 +3225,139 @@ impl Interpreter {
             return self.run_iri_core(a_tot, b_tot, t1_tot, t0_tot, exact, level, quiet);
         }
         let z = normal_inv_cdf(1.0 - (100.0 - level) / 200.0);
+        let has_std = istandard || estandard || std_var.is_some();
+        let std_label = if istandard {
+            "I. standardized"
+        } else if estandard {
+            "E. standardized"
+        } else {
+            "Standardized"
+        };
+        let df_hom = strata.len().saturating_sub(1);
+
+        if ird_opt {
+            if !quiet {
+                println!("Stratified incidence-rate analysis");
+                let wt_hdr = if has_std { "Weight" } else { "M-H weight" };
+                println!("{:>12}   {:>11} {:>11} {:>11} {:>11}", by_var.as_deref().unwrap_or(""), "IRD", &format!("[{level:.0}% conf."), "interval]", wt_hdr);
+            }
+            let (mut sw_sum, mut srd_num, mut srd_var) = (0.0, 0.0, 0.0);
+            let (mut wp_sum, mut wpd_sum) = (0.0, 0.0);
+            for (_, (lbl, a, b, t1, t0, sw_opt)) in &strata {
+                let r1 = a / t1;
+                let r0 = b / t0;
+                let rd_s = r1 - r0;
+                let var_s = a / (t1 * t1) + b / (t0 * t0);
+                let se_s = var_s.sqrt();
+                let wi = if istandard {
+                    *t1
+                } else if estandard {
+                    *t0
+                } else if std_var.is_some() {
+                    sw_opt.unwrap_or(1.0)
+                } else {
+                    (t1 * t0) / (t1 + t0)
+                };
+                sw_sum += wi;
+                srd_num += wi * rd_s;
+                srd_var += wi * wi * var_s;
+                if var_s > 0.0 {
+                    let wp = 1.0 / var_s;
+                    wp_sum += wp;
+                    wpd_sum += wp * rd_s;
+                }
+                if !quiet {
+                    println!(
+                        "{lbl:>12}   {:>11} {:>11} {:>11} {:>11}",
+                        coef_table::fmt_g(rd_s, 9),
+                        coef_table::fmt_g(rd_s - z * se_s, 9),
+                        coef_table::fmt_g(rd_s + z * se_s, 9),
+                        coef_table::fmt_g(wi, 9)
+                    );
+                }
+            }
+            let rd_crude = a_tot / t1_tot - b_tot / t0_tot;
+            let se_crude = (a_tot / (t1_tot * t1_tot) + b_tot / (t0_tot * t0_tot)).sqrt();
+            let lb_crude = rd_crude - z * se_crude;
+            let ub_crude = rd_crude + z * se_crude;
+            let srd = srd_num / sw_sum;
+            let se_srd = srd_var.sqrt() / sw_sum;
+            let lb_srd = srd - z * se_srd;
+            let ub_srd = srd + z * se_srd;
+            let pooled = if wp_sum > 0.0 { wpd_sum / wp_sum } else { f64::NAN };
+            let se_p = if wp_sum > 0.0 { (1.0 / wp_sum).sqrt() } else { f64::NAN };
+            let lb_p = pooled - z * se_p;
+            let ub_p = pooled + z * se_p;
+            let mut chi2_p = 0.0;
+            if wp_sum > 0.0 {
+                for (_, (_, a, b, t1, t0, _)) in &strata {
+                    let rd_s = a / t1 - b / t0;
+                    let var_s = a / (t1 * t1) + b / (t0 * t0);
+                    if var_s > 0.0 {
+                        chi2_p += (rd_s - pooled).powi(2) / var_s;
+                    }
+                }
+            }
+            let p_chi2_p = if df_hom > 0 { chi2_sf(chi2_p, df_hom as f64) } else { f64::NAN };
+            if !quiet {
+                println!(
+                    "{:>12}   {:>11} {:>11} {:>11}",
+                    "Crude",
+                    coef_table::fmt_g(rd_crude, 9),
+                    coef_table::fmt_g(lb_crude, 9),
+                    coef_table::fmt_g(ub_crude, 9)
+                );
+                if pool {
+                    println!(
+                        "{:>12}   {:>11} {:>11} {:>11}",
+                        "Pooled (direct)",
+                        coef_table::fmt_g(pooled, 9),
+                        coef_table::fmt_g(lb_p, 9),
+                        coef_table::fmt_g(ub_p, 9)
+                    );
+                }
+                let est_lbl = if has_std { std_label } else { "M- H combined" };
+                println!(
+                    "{:>12}   {:>11} {:>11} {:>11}",
+                    est_lbl,
+                    coef_table::fmt_g(srd, 9),
+                    coef_table::fmt_g(lb_srd, 9),
+                    coef_table::fmt_g(ub_srd, 9)
+                );
+                if pool {
+                    println!(
+                        "Test of homogeneity (direct): chi2({df_hom}) = {chi2_p:.2}  Pr>chi2 = {p_chi2_p:.4}"
+                    );
+                }
+            }
+            self.r_results.clear();
+            self.r_results.insert("ird".to_string(), Cell::Number(srd));
+            self.r_results.insert("lb_ird".to_string(), Cell::Number(lb_srd));
+            self.r_results.insert("ub_ird".to_string(), Cell::Number(ub_srd));
+            self.r_results.insert("crude".to_string(), Cell::Number(rd_crude));
+            self.r_results.insert("lb_crude".to_string(), Cell::Number(lb_crude));
+            self.r_results.insert("ub_crude".to_string(), Cell::Number(ub_crude));
+            self.r_results.insert("df".to_string(), Cell::Number(df_hom as f64));
+            if pool {
+                self.r_results.insert("pooled".to_string(), Cell::Number(pooled));
+                self.r_results.insert("lb_pooled".to_string(), Cell::Number(lb_p));
+                self.r_results.insert("ub_pooled".to_string(), Cell::Number(ub_p));
+                self.r_results.insert("chi2_p".to_string(), Cell::Number(chi2_p));
+            }
+            return Ok(());
+        }
+
         let mut mh_num = 0.0;
         let mut mh_den = 0.0;
         let mut mh_var_num = 0.0;
+        let (mut std_r1, mut std_r0, mut std_v1, mut std_v0) = (0.0, 0.0, 0.0, 0.0);
+        let (mut wp_sum, mut wpl_sum) = (0.0, 0.0);
         if !quiet {
             println!("Stratified incidence-rate analysis");
-            println!("{:>12}   {:>11} {:>11} {:>11} {:>11}", by_var.as_deref().unwrap_or(""), "IRR", &format!("[{level:.0}% conf."), "interval]", "M-H weight");
+            let wt_hdr = if has_std { "Weight" } else { "M-H weight" };
+            println!("{:>12}   {:>11} {:>11} {:>11} {:>11}", by_var.as_deref().unwrap_or(""), "IRR", &format!("[{level:.0}% conf."), "interval]", wt_hdr);
         }
-        for (_, (lbl, a, b, t1, t0)) in &strata {
+        for (_, (lbl, a, b, t1, t0, sw_opt)) in &strata {
             let irr_s = (a / t1) / (b / t0);
             let (pl, ph) = Self::exact_binom_ci(*a, a + b, level);
             let ratio_t = t1 / t0;
@@ -3205,75 +3368,144 @@ impl Interpreter {
             mh_num += a * t0 / tt;
             mh_den += w_mh;
             mh_var_num += (a + b) * t1 * t0 / (tt * tt);
+            let wi = if istandard {
+                *t1
+            } else if estandard {
+                *t0
+            } else if std_var.is_some() {
+                sw_opt.unwrap_or(1.0)
+            } else {
+                w_mh
+            };
+            if has_std {
+                let r1 = a / t1;
+                let r0 = b / t0;
+                std_r1 += wi * r1;
+                std_r0 += wi * r0;
+                std_v1 += wi * wi * a / (t1 * t1);
+                std_v0 += wi * wi * b / (t0 * t0);
+            }
+            if *a > 0.0 && *b > 0.0 && *t1 > 0.0 && *t0 > 0.0 {
+                let wp = 1.0 / (1.0 / a + 1.0 / b);
+                wp_sum += wp;
+                wpl_sum += wp * irr_s.ln();
+            }
             if !quiet {
                 println!(
                     "{lbl:>12}   {:>11} {:>11} {:>11} {:>11}  (exact)",
                     coef_table::fmt_g(irr_s, 9),
                     coef_table::fmt_g(lb, 9),
                     coef_table::fmt_g(ub, 9),
-                    coef_table::fmt_g(w_mh, 9)
+                    coef_table::fmt_g(wi, 9)
                 );
             }
         }
         let irr_crude = (a_tot / t1_tot) / (b_tot / t0_tot);
         let (plc, phc) = Self::exact_binom_ci(a_tot, a_tot + b_tot, level);
         let rtc = t1_tot / t0_tot;
-        let lb_crude = (plc / (1.0 - plc)) / rtc;
-        let ub_crude = (phc / (1.0 - phc)) / rtc;
+        let lb_crude = if plc <= 0.0 { 0.0 } else { (plc / (1.0 - plc)) / rtc };
+        let ub_crude = if phc >= 1.0 { f64::INFINITY } else { (phc / (1.0 - phc)) / rtc };
         let irr_mh = mh_num / mh_den;
         let se_log_mh = (mh_var_num / (mh_num * mh_den)).sqrt();
         let lb_mh = (irr_mh.ln() - z * se_log_mh).exp();
         let ub_mh = (irr_mh.ln() + z * se_log_mh).exp();
-        // M-H homogeneity test
-        let mut chi2_hom = 0.0;
-        for (_, (_, a, b, t1, t0)) in &strata {
-            let m = a + b;
-            let e1 = m * t1 / (t1 + t0);
-            let num_s = a * t0 - b * t1 * irr_mh;
-            let den_s = (t1 + t0) * t1 * t0 * m * irr_mh / (t1 + t0);
-            let _ = e1;
-            if den_s > 0.0 {
-                chi2_hom += (num_s * num_s) / ((t1 + t0) * m * t1 * t0 * irr_mh / (t1 + t0));
-            }
-        }
-        let df_hom = strata.len().saturating_sub(1);
-        // Better: Breslow-Day / MH score homogeneity: sum (a - m*p_mh)^2 / (m*p_mh*(1-p_mh))
+        // Wald homogeneity chi2 on log scale: sum((log(irr_i) - log(irr_mh))^2 / (1/a_i + 1/b_i))
         let mut chi2_mh_hom = 0.0;
-        for (_, (_, a, b, t1, t0)) in &strata {
-            let m = a + b;
-            let p_mh = (irr_mh * t1) / (irr_mh * t1 + t0);
-            let var = m * p_mh * (1.0 - p_mh);
-            if var > 0.0 {
-                chi2_mh_hom += (a - m * p_mh).powi(2) / var;
+        for (_, (_, a, b, t1, t0, _)) in &strata {
+            if *a > 0.0 && *b > 0.0 && *t1 > 0.0 && *t0 > 0.0 {
+                let irr_s = (a / t1) / (b / t0);
+                let var_s = 1.0 / a + 1.0 / b;
+                chi2_mh_hom += (irr_s.ln() - irr_mh.ln()).powi(2) / var_s;
             }
         }
         let p_hom = if df_hom > 0 { chi2_sf(chi2_mh_hom, df_hom as f64) } else { f64::NAN };
-        let _ = chi2_hom;
+        let (log_pooled, pooled, lb_pooled, ub_pooled, chi2_p, p_chi2_p) = if pool && wp_sum > 0.0 {
+            let lp = wpl_sum / wp_sum;
+            let p_val = lp.exp();
+            let se_p = (1.0 / wp_sum).sqrt();
+            let mut c2 = 0.0;
+            for (_, (_, a, b, t1, t0, _)) in &strata {
+                if *a > 0.0 && *b > 0.0 && *t1 > 0.0 && *t0 > 0.0 {
+                    let irr_s = (a / t1) / (b / t0);
+                    c2 += (irr_s.ln() - lp).powi(2) / (1.0 / a + 1.0 / b);
+                }
+            }
+            let pv = if df_hom > 0 { chi2_sf(c2, df_hom as f64) } else { f64::NAN };
+            (lp, p_val, (lp - z * se_p).exp(), (lp + z * se_p).exp(), c2, pv)
+        } else {
+            (f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN)
+        };
+        let _ = log_pooled;
+        let (srr, lb_srr, ub_srr) = if has_std {
+            let r = std_r1 / std_r0;
+            let se_ln = (std_v1 / (std_r1 * std_r1) + std_v0 / (std_r0 * std_r0)).sqrt();
+            (r, (r.ln() - z * se_ln).exp(), (r.ln() + z * se_ln).exp())
+        } else {
+            (irr_mh, lb_mh, ub_mh)
+        };
         if !quiet {
             println!(
-                "{:>12}   {:>11} {:>11} {:>11}",
+                "{:>12}   {:>11} {:>11} {:>11} {:>11}  (exact)",
                 "Crude",
                 coef_table::fmt_g(irr_crude, 9),
                 coef_table::fmt_g(lb_crude, 9),
-                coef_table::fmt_g(ub_crude, 9)
+                coef_table::fmt_g(ub_crude, 9),
+                ""
             );
-            println!(
-                "{:>12}   {:>11} {:>11} {:>11}",
-                "M- H combined",
-                coef_table::fmt_g(irr_mh, 9),
-                coef_table::fmt_g(lb_mh, 9),
-                coef_table::fmt_g(ub_mh, 9)
-            );
-            println!(
-                "Test of homogeneity (M- H): chi2({df_hom}) = {chi2_mh_hom:.2}  Pr>chi2 = {p_hom:.4}"
-            );
+            if pool && pooled.is_finite() {
+                println!(
+                    "{:>12}   {:>11} {:>11} {:>11}",
+                    "Pooled (direct)",
+                    coef_table::fmt_g(pooled, 9),
+                    coef_table::fmt_g(lb_pooled, 9),
+                    coef_table::fmt_g(ub_pooled, 9)
+                );
+            }
+            if has_std {
+                println!(
+                    "{:>12}   {:>11} {:>11} {:>11}",
+                    std_label,
+                    coef_table::fmt_g(srr, 9),
+                    coef_table::fmt_g(lb_srr, 9),
+                    coef_table::fmt_g(ub_srr, 9)
+                );
+            } else {
+                println!(
+                    "{:>12}   {:>11} {:>11} {:>11}",
+                    "M- H combined",
+                    coef_table::fmt_g(irr_mh, 9),
+                    coef_table::fmt_g(lb_mh, 9),
+                    coef_table::fmt_g(ub_mh, 9)
+                );
+                println!(
+                    "Test of homogeneity (M- H): chi2({df_hom}) = {chi2_mh_hom:.2}  Pr>chi2 = {p_hom:.4}"
+                );
+            }
+            if pool && chi2_p.is_finite() {
+                println!(
+                    "Test of homogeneity (direct): chi2({df_hom}) = {chi2_p:.2}  Pr>chi2 = {p_chi2_p:.4}"
+                );
+            }
         }
         self.r_results.clear();
-        self.r_results.insert("irr".to_string(), Cell::Number(irr_mh));
-        self.r_results.insert("lb_irr".to_string(), Cell::Number(lb_mh));
-        self.r_results.insert("ub_irr".to_string(), Cell::Number(ub_mh));
-        self.r_results.insert("chi2_hom".to_string(), Cell::Number(chi2_mh_hom));
-        self.r_results.insert("p_hom".to_string(), Cell::Number(p_hom));
+        self.r_results.insert("irr".to_string(), Cell::Number(if has_std { srr } else { irr_mh }));
+        self.r_results.insert("lb_irr".to_string(), Cell::Number(if has_std { lb_srr } else { lb_mh }));
+        self.r_results.insert("ub_irr".to_string(), Cell::Number(if has_std { ub_srr } else { ub_mh }));
+        self.r_results.insert("crude".to_string(), Cell::Number(irr_crude));
+        self.r_results.insert("lb_crude".to_string(), Cell::Number(lb_crude));
+        self.r_results.insert("ub_crude".to_string(), Cell::Number(ub_crude));
+        self.r_results.insert("df".to_string(), Cell::Number(df_hom as f64));
+        if !has_std {
+            self.r_results.insert("chi2_mh".to_string(), Cell::Number(chi2_mh_hom));
+            self.r_results.insert("chi2_hom".to_string(), Cell::Number(chi2_mh_hom));
+            self.r_results.insert("p_hom".to_string(), Cell::Number(p_hom));
+        }
+        if pool && pooled.is_finite() {
+            self.r_results.insert("pooled".to_string(), Cell::Number(pooled));
+            self.r_results.insert("lb_pooled".to_string(), Cell::Number(lb_pooled));
+            self.r_results.insert("ub_pooled".to_string(), Cell::Number(ub_pooled));
+            self.r_results.insert("chi2_p".to_string(), Cell::Number(chi2_p));
+        }
         Ok(())
     }
 
@@ -3296,6 +3528,31 @@ impl Interpreter {
         let chi2 = n * (a * d - b * c).powi(2) / (m1 * m0 * n1 * n0);
         let p_chi2 = chi2_sf(chi2, 1.0);
         let (p_one, p_two) = Self::fisher_exact_p(a, b, c, d);
+        let (afe, lb_afe, ub_afe, afp) = if rr >= 1.0 {
+            let afe = 1.0 - 1.0 / rr;
+            let lb_afe = 1.0 - 1.0 / lb_rr;
+            let ub_afe = 1.0 - 1.0 / ub_rr;
+            let afp = afe * (a / m1);
+            (afe, lb_afe, ub_afe, afp)
+        } else {
+            let pfe = 1.0 - rr;
+            let lb_pfe = 1.0 - ub_rr;
+            let ub_pfe = 1.0 - lb_rr;
+            let pfp = pfe * (n1 / n);
+            (pfe, lb_pfe, ub_pfe, pfp)
+        };
+        let or = (a * d) / (b * c);
+        let (lb_or, ub_or, or_lbl) = if show_or || (a > 0.0 && b > 0.0 && c > 0.0 && d > 0.0) {
+            if woolf {
+                let (l, u) = Self::woolf_or_ci(a, b, c, d, level);
+                (l, u, "Woolf")
+            } else {
+                let (l, u) = Self::cornfield_or_ci(a, b, c, d, level);
+                (l, u, "Cornfield")
+            }
+        } else {
+            (f64::NAN, f64::NAN, "Cornfield")
+        };
         if !quiet {
             println!("{:>18}   {:>11} {:>11} {:>11}", "", "Exposed", "Unexposed", "Total");
             println!("{:>18}   {:>11.0} {:>11.0} {:>11.0}", "Cases", a, b, m1);
@@ -3323,39 +3580,27 @@ impl Interpreter {
                 coef_table::fmt_g(ub_rr, 9)
             );
             if rr >= 1.0 {
-                let afe = 1.0 - 1.0 / rr;
-                let afp = afe * (a / m1);
                 println!(
                     "{:>18}   {:>11} {:>11} {:>11}",
                     "Attr. frac. ex.",
                     coef_table::fmt_g(afe, 9),
-                    coef_table::fmt_g(1.0 - 1.0 / lb_rr, 9),
-                    coef_table::fmt_g(1.0 - 1.0 / ub_rr, 9)
+                    coef_table::fmt_g(lb_afe, 9),
+                    coef_table::fmt_g(ub_afe, 9)
                 );
                 println!("{:>18}   {:>11}", "Attr. frac. pop", coef_table::fmt_g(afp, 9));
             } else {
-                let pfe = 1.0 - rr;
-                let pfp = pfe * (n1 / n);
                 println!(
                     "{:>18}   {:>11} {:>11} {:>11}",
                     "Prev. frac. ex.",
-                    coef_table::fmt_g(pfe, 9),
-                    coef_table::fmt_g(1.0 - ub_rr, 9),
-                    coef_table::fmt_g(1.0 - lb_rr, 9)
+                    coef_table::fmt_g(afe, 9),
+                    coef_table::fmt_g(lb_afe, 9),
+                    coef_table::fmt_g(ub_afe, 9)
                 );
-                println!("{:>18}   {:>11}", "Prev. frac. pop", coef_table::fmt_g(pfp, 9));
+                println!("{:>18}   {:>11}", "Prev. frac. pop", coef_table::fmt_g(afp, 9));
             }
             if show_or {
-                let or = (a * d) / (b * c);
-                let (lb_or, ub_or, lbl) = if woolf {
-                    let (l, u) = Self::woolf_or_ci(a, b, c, d, level);
-                    (l, u, "Woolf")
-                } else {
-                    let (l, u) = Self::cornfield_or_ci(a, b, c, d, level);
-                    (l, u, "Cornfield")
-                };
                 println!(
-                    "{:>18}   {:>11} {:>11} {:>11}  ({lbl})",
+                    "{:>18}   {:>11} {:>11} {:>11}  ({or_lbl})",
                     "Odds ratio",
                     coef_table::fmt_g(or, 9),
                     coef_table::fmt_g(lb_or, 9),
@@ -3370,10 +3615,28 @@ impl Interpreter {
         }
         self.r_results.clear();
         self.r_results.insert("rr".to_string(), Cell::Number(rr));
+        self.r_results.insert("lb_rr".to_string(), Cell::Number(lb_rr));
+        self.r_results.insert("ub_rr".to_string(), Cell::Number(ub_rr));
         self.r_results.insert("rd".to_string(), Cell::Number(rd));
+        self.r_results.insert("lb_rd".to_string(), Cell::Number(lb_rd));
+        self.r_results.insert("ub_rd".to_string(), Cell::Number(ub_rd));
+        self.r_results.insert("afe".to_string(), Cell::Number(afe));
+        self.r_results.insert("lb_afe".to_string(), Cell::Number(lb_afe));
+        self.r_results.insert("ub_afe".to_string(), Cell::Number(ub_afe));
+        self.r_results.insert("afp".to_string(), Cell::Number(afp));
         self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
         self.r_results.insert("p".to_string(), Cell::Number(p_chi2));
-        self.r_results.insert("p_exact".to_string(), Cell::Number(p_two));
+        if exact {
+            self.r_results.insert("p1_exact".to_string(), Cell::Number(p_one));
+            self.r_results.insert("p_exact".to_string(), Cell::Number(p_two));
+        } else {
+            self.r_results.insert("p_exact".to_string(), Cell::Number(p_two));
+        }
+        if show_or || or.is_finite() {
+            self.r_results.insert("or".to_string(), Cell::Number(or));
+            if lb_or.is_finite() { self.r_results.insert("lb_or".to_string(), Cell::Number(lb_or)); }
+            if ub_or.is_finite() { self.r_results.insert("ub_or".to_string(), Cell::Number(ub_or)); }
+        }
         Ok(())
     }
 
@@ -3402,17 +3665,28 @@ impl Interpreter {
     pub(super) fn exec_cs(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut show_or = false;
+        let mut show_rd = false;
         let mut woolf = false;
         let mut exact = false;
+        let mut istandard = false;
+        let mut estandard = false;
+        let mut pool = false;
         let mut by_var: Option<String> = None;
+        let mut std_var: Option<String> = None;
         let mut level = self.level;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
             if low == "or" { show_or = true; }
+            else if low == "rd" { show_rd = true; }
             else if low == "woolf" { woolf = true; }
             else if low == "exact" { exact = true; }
+            else if low == "istandard" || low == "istand" || low == "is" { istandard = true; }
+            else if low == "estandard" || low == "estand" || low == "es" { estandard = true; }
+            else if low == "pool" { pool = true; }
             else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
                 by_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["standard", "stand"]) {
+                std_var = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
                 level = inner.trim().parse::<f64>().unwrap_or(self.level);
             }
@@ -3429,8 +3703,9 @@ impl Interpreter {
             let c_exp = ds.column_index(&vars[1])?;
             let c_w = match &weight_clause { Some((_, wv)) => Some(ds.column_index(wv)?), None => None };
             let c_by = match &by_var { Some(bv) => Some(ds.column_index(bv)?), None => None };
+            let c_std = match &std_var { Some(sv) => Some(ds.column_index(sv)?), None => None };
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let mut smap: std::collections::BTreeMap<i64, (String, f64, f64, f64, f64)> =
+            let mut smap: std::collections::BTreeMap<i64, (String, f64, f64, f64, f64, Option<f64>)> =
                 std::collections::BTreeMap::new();
             let (mut a, mut b, mut c, mut d) = (0.0, 0.0, 0.0, 0.0);
             for (r, &sel) in mask.iter().enumerate() {
@@ -3449,13 +3724,18 @@ impl Interpreter {
                         let code = sv.round() as i64;
                         let entry = smap.entry(code).or_insert_with(|| {
                             let lbl = value_label_text(ds, bc, sv).unwrap_or_else(|| code.to_string());
-                            (lbl, 0.0, 0.0, 0.0, 0.0)
+                            (lbl, 0.0, 0.0, 0.0, 0.0, None)
                         });
                         match (is_c, is_e) {
                             (true, true) => entry.1 += w,
                             (true, false) => entry.2 += w,
                             (false, true) => entry.3 += w,
                             (false, false) => entry.4 += w,
+                        }
+                        if entry.5.is_none() {
+                            if let Some(sc) = c_std {
+                                entry.5 = ds.rows[r][sc].as_number();
+                            }
                         }
                     }
                 }
@@ -3466,52 +3746,306 @@ impl Interpreter {
             return self.run_csi_core(at, bt, ct, dt, show_or, woolf, exact, level, quiet);
         }
         let z = normal_inv_cdf(1.0 - (100.0 - level) / 200.0);
-        let (mut mh_num, mut mh_den, mut v_num) = (0.0, 0.0, 0.0);
-        if !quiet {
-            println!("{:>12}   {:>11} {:>11} {:>11} {:>11}", by_var.as_deref().unwrap_or(""), "RR", &format!("[{level:.0}% conf."), "interval]", "M-H weight");
+        let has_std = istandard || estandard || std_var.is_some();
+        let std_label = if istandard {
+            "I. Standardized"
+        } else if estandard {
+            "E. Standardized"
+        } else {
+            "Standardized"
+        };
+        let df_hom = strata.len().saturating_sub(1);
+        let n1t = at + ct; let n0t = bt + dt;
+
+        if show_or {
+            let (mut r_sum, mut s_sum) = (0.0, 0.0);
+            let (mut pr_sum, mut ps_qs_sum, mut qr_sum) = (0.0, 0.0, 0.0);
+            let (mut mh_chi_num, mut mh_chi_den) = (0.0, 0.0);
+            let (mut wp_sum, mut wpl_sum) = (0.0, 0.0);
+            let tag = if woolf { "Woolf" } else { "Cornfield" };
+            if !quiet {
+                println!("{:>12}   {:>11} {:>11} {:>11} {:>11}", by_var.as_deref().unwrap_or(""), "Odds ratio", &format!("[{level:.0}% conf."), "interval]", "M- H weight");
+            }
+            for (_, (lbl, a, b, c, d, _)) in &strata {
+                let n = a + b + c + d;
+                let or_s = (a * d) / (b * c);
+                let (lb, ub) = if woolf {
+                    Self::woolf_or_ci(*a, *b, *c, *d, level)
+                } else {
+                    Self::cornfield_or_ci(*a, *b, *c, *d, level)
+                };
+                let ri = a * d / n;
+                let si = b * c / n;
+                let pi = (a + d) / n;
+                let qi = (b + c) / n;
+                r_sum += ri;
+                s_sum += si;
+                pr_sum += pi * ri;
+                ps_qs_sum += pi * si + qi * ri;
+                qr_sum += qi * si;
+                let m1 = a + b; let m0 = c + d; let n1 = a + c; let n0 = b + d;
+                mh_chi_num += a - m1 * n1 / n;
+                mh_chi_den += m1 * m0 * n1 * n0 / (n * n * (n - 1.0));
+                if *a > 0.0 && *b > 0.0 && *c > 0.0 && *d > 0.0 {
+                    let wp = 1.0 / (1.0 / a + 1.0 / b + 1.0 / c + 1.0 / d);
+                    wp_sum += wp;
+                    wpl_sum += wp * or_s.ln();
+                }
+                if !quiet {
+                    println!(
+                        "{lbl:>12}   {:>11} {:>11} {:>11} {:>11} ({tag})",
+                        coef_table::fmt_g(or_s, 9),
+                        coef_table::fmt_g(lb, 9),
+                        coef_table::fmt_g(ub, 9),
+                        coef_table::fmt_g(si, 9)
+                    );
+                }
+            }
+            let or_crude = (at * dt) / (bt * ct);
+            let (lbc, ubc) = if woolf {
+                Self::woolf_or_ci(at, bt, ct, dt, level)
+            } else {
+                Self::cornfield_or_ci(at, bt, ct, dt, level)
+            };
+            let or_mh = r_sum / s_sum;
+            let var_log_mh = pr_sum / (2.0 * r_sum * r_sum)
+                + ps_qs_sum / (2.0 * r_sum * s_sum)
+                + qr_sum / (2.0 * s_sum * s_sum);
+            let se_mh = var_log_mh.max(0.0).sqrt();
+            let lb_mh = (or_mh.ln() - z * se_mh).exp();
+            let ub_mh = (or_mh.ln() + z * se_mh).exp();
+            let chi2_1 = (mh_chi_num * mh_chi_num) / mh_chi_den;
+            let p_1 = chi2_sf(chi2_1, 1.0);
+            let mut chi2_mh_hom = 0.0;
+            for (_, (_, a, b, c, d, _)) in &strata {
+                if *a > 0.0 && *b > 0.0 && *c > 0.0 && *d > 0.0 {
+                    let or_s = (a * d) / (b * c);
+                    let var_s = 1.0 / a + 1.0 / b + 1.0 / c + 1.0 / d;
+                    chi2_mh_hom += (or_s.ln() - or_mh.ln()).powi(2) / var_s;
+                }
+            }
+            let p_hom = if df_hom > 0 { chi2_sf(chi2_mh_hom, df_hom as f64) } else { f64::NAN };
+            let (pooled, lb_p, ub_p, chi2_p, p_chi2_p) = if pool && wp_sum > 0.0 {
+                let lp = wpl_sum / wp_sum;
+                let se_p = (1.0 / wp_sum).sqrt();
+                let mut c2 = 0.0;
+                for (_, (_, a, b, c, d, _)) in &strata {
+                    if *a > 0.0 && *b > 0.0 && *c > 0.0 && *d > 0.0 {
+                        let or_s = (a * d) / (b * c);
+                        c2 += (or_s.ln() - lp).powi(2) / (1.0 / a + 1.0 / b + 1.0 / c + 1.0 / d);
+                    }
+                }
+                let pv = if df_hom > 0 { chi2_sf(c2, df_hom as f64) } else { f64::NAN };
+                (lp.exp(), (lp - z * se_p).exp(), (lp + z * se_p).exp(), c2, pv)
+            } else {
+                (f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN)
+            };
+            if !quiet {
+                println!(
+                    "{:>12}   {:>11} {:>11} {:>11}",
+                    "Crude",
+                    coef_table::fmt_g(or_crude, 9),
+                    coef_table::fmt_g(lbc, 9),
+                    coef_table::fmt_g(ubc, 9)
+                );
+                if pool && pooled.is_finite() {
+                    println!(
+                        "{:>12}   {:>11} {:>11} {:>11}",
+                        "Pooled (direct)",
+                        coef_table::fmt_g(pooled, 9),
+                        coef_table::fmt_g(lb_p, 9),
+                        coef_table::fmt_g(ub_p, 9)
+                    );
+                }
+                println!(
+                    "{:>12}   {:>11} {:>11} {:>11}",
+                    "M- H combined",
+                    coef_table::fmt_g(or_mh, 9),
+                    coef_table::fmt_g(lb_mh, 9),
+                    coef_table::fmt_g(ub_mh, 9)
+                );
+                println!("Test of homogeneity (M- H)      chi2({df_hom}) = {chi2_mh_hom:>7.3}  Pr>chi2 = {p_hom:.4}");
+                if pool && chi2_p.is_finite() {
+                    println!("Test of homogeneity (direct)    chi2({df_hom}) = {chi2_p:>7.3}  Pr>chi2 = {p_chi2_p:.4}");
+                }
+                println!("                   Test that combined odds ratio = 1:");
+                println!("                                  Mantel- Haenszel chi2(1) = {chi2_1:>7.2}");
+                println!("                                                   Pr>chi2 = {p_1:>7.4}");
+            }
+            self.r_results.clear();
+            self.r_results.insert("or".to_string(), Cell::Number(or_mh));
+            self.r_results.insert("lb_or".to_string(), Cell::Number(lb_mh));
+            self.r_results.insert("ub_or".to_string(), Cell::Number(ub_mh));
+            self.r_results.insert("crude".to_string(), Cell::Number(or_crude));
+            self.r_results.insert("lb_crude".to_string(), Cell::Number(lbc));
+            self.r_results.insert("ub_crude".to_string(), Cell::Number(ubc));
+            self.r_results.insert("chi2_mh".to_string(), Cell::Number(chi2_mh_hom));
+            self.r_results.insert("df".to_string(), Cell::Number(df_hom as f64));
+            self.r_results.insert("chi2".to_string(), Cell::Number(chi2_1));
+            self.r_results.insert("p".to_string(), Cell::Number(p_1));
+            if pool && pooled.is_finite() {
+                self.r_results.insert("pooled".to_string(), Cell::Number(pooled));
+                self.r_results.insert("lb_pooled".to_string(), Cell::Number(lb_p));
+                self.r_results.insert("ub_pooled".to_string(), Cell::Number(ub_p));
+                self.r_results.insert("chi2_p".to_string(), Cell::Number(chi2_p));
+            }
+            return Ok(());
         }
-        for (_, (lbl, a, b, c, d)) in &strata {
+
+        if show_rd && has_std {
+            if !quiet {
+                println!("{:>12}   {:>11} {:>11} {:>11} {:>11}", by_var.as_deref().unwrap_or(""), "Risk diff.", &format!("[{level:.0}% conf."), "interval]", "Weight");
+            }
+            let (mut sw_sum, mut srd_num, mut srd_var) = (0.0, 0.0, 0.0);
+            for (_, (lbl, a, b, c, d, sw_opt)) in &strata {
+                let n1 = a + c; let n0 = b + d;
+                let r1 = a / n1; let r0 = b / n0;
+                let rd_s = r1 - r0;
+                let var_s = a * (n1 - a) / (n1 * n1 * n1) + b * (n0 - b) / (n0 * n0 * n0);
+                let se_s = var_s.sqrt();
+                let wi = if istandard { n1 } else if estandard { n0 } else { sw_opt.unwrap_or(1.0) };
+                sw_sum += wi;
+                srd_num += wi * rd_s;
+                srd_var += wi * wi * var_s;
+                if !quiet {
+                    println!(
+                        "{lbl:>12}   {:>11} {:>11} {:>11} {:>11}",
+                        coef_table::fmt_g(rd_s, 9),
+                        coef_table::fmt_g(rd_s - z * se_s, 9),
+                        coef_table::fmt_g(rd_s + z * se_s, 9),
+                        coef_table::fmt_g(wi, 9)
+                    );
+                }
+            }
+            let r1c = at / n1t; let r0c = bt / n0t;
+            let rd_c = r1c - r0c;
+            let se_c = (r1c * (1.0 - r1c) / n1t + r0c * (1.0 - r0c) / n0t).sqrt();
+            let srd = srd_num / sw_sum;
+            let se_srd = srd_var.sqrt() / sw_sum;
+            if !quiet {
+                println!(
+                    "{:>12}   {:>11} {:>11} {:>11}",
+                    "Crude",
+                    coef_table::fmt_g(rd_c, 9),
+                    coef_table::fmt_g(rd_c - z * se_c, 9),
+                    coef_table::fmt_g(rd_c + z * se_c, 9)
+                );
+                println!(
+                    "{:>12}   {:>11} {:>11} {:>11}",
+                    std_label,
+                    coef_table::fmt_g(srd, 9),
+                    coef_table::fmt_g(srd - z * se_srd, 9),
+                    coef_table::fmt_g(srd + z * se_srd, 9)
+                );
+            }
+            self.r_results.clear();
+            self.r_results.insert("rd".to_string(), Cell::Number(srd));
+            self.r_results.insert("lb_rd".to_string(), Cell::Number(srd - z * se_srd));
+            self.r_results.insert("ub_rd".to_string(), Cell::Number(srd + z * se_srd));
+            self.r_results.insert("crude".to_string(), Cell::Number(rd_c));
+            self.r_results.insert("lb_crude".to_string(), Cell::Number(rd_c - z * se_c));
+            self.r_results.insert("ub_crude".to_string(), Cell::Number(rd_c + z * se_c));
+            return Ok(());
+        }
+
+        let (mut mh_num, mut mh_den, mut v_num) = (0.0, 0.0, 0.0);
+        let (mut std_r1, mut std_r0, mut std_v1, mut std_v0) = (0.0, 0.0, 0.0, 0.0);
+        if !quiet {
+            let wt_hdr = if has_std { "Weight" } else { "M- H weight" };
+            println!("{:>12}   {:>11} {:>11} {:>11} {:>11}", by_var.as_deref().unwrap_or(""), "Risk ratio", &format!("[{level:.0}% conf."), "interval]", wt_hdr);
+        }
+        for (_, (lbl, a, b, c, d, sw_opt)) in &strata {
             let n1 = a + c; let n0 = b + d; let n = n1 + n0; let m1 = a + b;
-            let rr_s = (a / n1) / (b / n0);
+            let r1 = a / n1; let r0 = b / n0;
+            let rr_s = r1 / r0;
             let se_s = (c / (a * n1) + d / (b * n0)).sqrt();
             let (lb, ub) = ((rr_s.ln() - z * se_s).exp(), (rr_s.ln() + z * se_s).exp());
             let w_mh = b * n1 / n;
             mh_num += a * n0 / n;
             mh_den += w_mh;
             v_num += (m1 * n1 * n0 - a * b * n) / (n * n);
+            let wi = if istandard { n1 } else if estandard { n0 } else if std_var.is_some() { sw_opt.unwrap_or(1.0) } else { w_mh };
+            if has_std {
+                std_r1 += wi * r1;
+                std_r0 += wi * r0;
+                std_v1 += wi * wi * a * (n1 - a) / (n1 * n1 * n1);
+                std_v0 += wi * wi * b * (n0 - b) / (n0 * n0 * n0);
+            }
             if !quiet {
                 println!(
                     "{lbl:>12}   {:>11} {:>11} {:>11} {:>11}",
                     coef_table::fmt_g(rr_s, 9),
                     coef_table::fmt_g(lb, 9),
                     coef_table::fmt_g(ub, 9),
-                    coef_table::fmt_g(w_mh, 9)
+                    coef_table::fmt_g(wi, 9)
                 );
             }
         }
-        let n1t = at + ct; let n0t = bt + dt;
         let rr_crude = (at / n1t) / (bt / n0t);
         let se_c = (ct / (at * n1t) + dt / (bt * n0t)).sqrt();
+        let lb_crude = (rr_crude.ln() - z * se_c).exp();
+        let ub_crude = (rr_crude.ln() + z * se_c).exp();
         let rr_mh = mh_num / mh_den;
         let se_mh = (v_num / (mh_num * mh_den)).max(0.0).sqrt();
+        let lb_mh = (rr_mh.ln() - z * se_mh).exp();
+        let ub_mh = (rr_mh.ln() + z * se_mh).exp();
+        let mut chi2_mh_hom = 0.0;
+        for (_, (_, a, b, c, d, _)) in &strata {
+            let n1 = a + c; let n0 = b + d;
+            if *a > 0.0 && *b > 0.0 {
+                let rr_s = (a / n1) / (b / n0);
+                let var_s = c / (a * n1) + d / (b * n0);
+                if var_s > 0.0 {
+                    chi2_mh_hom += (rr_s.ln() - rr_mh.ln()).powi(2) / var_s;
+                }
+            }
+        }
+        let p_hom = if df_hom > 0 { chi2_sf(chi2_mh_hom, df_hom as f64) } else { f64::NAN };
+        let (srr, lb_srr, ub_srr) = if has_std {
+            let r = std_r1 / std_r0;
+            let se_ln = (std_v1 / (std_r1 * std_r1) + std_v0 / (std_r0 * std_r0)).sqrt();
+            (r, (r.ln() - z * se_ln).exp(), (r.ln() + z * se_ln).exp())
+        } else {
+            (rr_mh, lb_mh, ub_mh)
+        };
         if !quiet {
             println!(
                 "{:>12}   {:>11} {:>11} {:>11}",
                 "Crude",
                 coef_table::fmt_g(rr_crude, 9),
-                coef_table::fmt_g((rr_crude.ln() - z * se_c).exp(), 9),
-                coef_table::fmt_g((rr_crude.ln() + z * se_c).exp(), 9)
+                coef_table::fmt_g(lb_crude, 9),
+                coef_table::fmt_g(ub_crude, 9)
             );
-            println!(
-                "{:>12}   {:>11} {:>11} {:>11}",
-                "M- H combined",
-                coef_table::fmt_g(rr_mh, 9),
-                coef_table::fmt_g((rr_mh.ln() - z * se_mh).exp(), 9),
-                coef_table::fmt_g((rr_mh.ln() + z * se_mh).exp(), 9)
-            );
+            if has_std {
+                println!(
+                    "{:>12}   {:>11} {:>11} {:>11}",
+                    std_label,
+                    coef_table::fmt_g(srr, 9),
+                    coef_table::fmt_g(lb_srr, 9),
+                    coef_table::fmt_g(ub_srr, 9)
+                );
+            } else {
+                println!(
+                    "{:>12}   {:>11} {:>11} {:>11}",
+                    "M- H combined",
+                    coef_table::fmt_g(rr_mh, 9),
+                    coef_table::fmt_g(lb_mh, 9),
+                    coef_table::fmt_g(ub_mh, 9)
+                );
+                println!("Test of homogeneity (M- H)      chi2({df_hom}) = {chi2_mh_hom:>7.3}  Pr>chi2 = {p_hom:.4}");
+            }
         }
         self.r_results.clear();
-        self.r_results.insert("rr".to_string(), Cell::Number(rr_mh));
+        self.r_results.insert("rr".to_string(), Cell::Number(if has_std { srr } else { rr_mh }));
+        self.r_results.insert("lb_rr".to_string(), Cell::Number(if has_std { lb_srr } else { lb_mh }));
+        self.r_results.insert("ub_rr".to_string(), Cell::Number(if has_std { ub_srr } else { ub_mh }));
+        self.r_results.insert("crude".to_string(), Cell::Number(rr_crude));
+        self.r_results.insert("lb_crude".to_string(), Cell::Number(lb_crude));
+        self.r_results.insert("ub_crude".to_string(), Cell::Number(ub_crude));
+        if !has_std {
+            self.r_results.insert("chi2_mh".to_string(), Cell::Number(chi2_mh_hom));
+            self.r_results.insert("df".to_string(), Cell::Number(df_hom as f64));
+        }
         Ok(())
     }
 
@@ -3535,6 +4069,19 @@ impl Interpreter {
         let chi2 = n * (a * d - b * c).powi(2) / (m1 * m0 * n1 * n0);
         let p_chi2 = chi2_sf(chi2, 1.0);
         let (p_one, p_two) = Self::fisher_exact_p(a, b, c, d);
+        let (afe, lb_afe, ub_afe, afp) = if or >= 1.0 {
+            let afe = 1.0 - 1.0 / or;
+            let lb_afe = if lb_or > 0.0 { 1.0 - 1.0 / lb_or } else { f64::NEG_INFINITY };
+            let ub_afe = if ub_or.is_finite() { 1.0 - 1.0 / ub_or } else { 1.0 };
+            let afp = afe * (a / m1);
+            (afe, lb_afe, ub_afe, afp)
+        } else {
+            let pfe = 1.0 - or;
+            let lb_pfe = 1.0 - ub_or;
+            let ub_pfe = 1.0 - lb_or;
+            let pfp = ((a / m1) * pfe) / ((a / m1) * pfe + or);
+            (pfe, lb_pfe, ub_pfe, pfp)
+        };
         if !quiet {
             println!("{:>18}   {:>11} {:>11} {:>11}", "", "Exposed", "Unexposed", "Total");
             println!("{:>18}   {:>11.0} {:>11.0} {:>11.0}", "Cases", a, b, m1);
@@ -3548,27 +4095,23 @@ impl Interpreter {
                 coef_table::fmt_g(ub_or, 9)
             );
             if or >= 1.0 {
-                let afe = 1.0 - 1.0 / or;
-                let afp = afe * (a / m1);
                 println!(
                     "{:>18}   {:>11} {:>11} {:>11}  ({lbl})",
                     "Attr. frac. ex.",
                     coef_table::fmt_g(afe, 9),
-                    coef_table::fmt_g(1.0 - 1.0 / lb_or, 9),
-                    coef_table::fmt_g(1.0 - 1.0 / ub_or, 9)
+                    coef_table::fmt_g(lb_afe, 9),
+                    coef_table::fmt_g(ub_afe, 9)
                 );
                 println!("{:>18}   {:>11}", "Attr. frac. pop", coef_table::fmt_g(afp, 9));
             } else {
-                let pfe = 1.0 - or;
-                let pfp = pfe * (c / m0);
                 println!(
                     "{:>18}   {:>11} {:>11} {:>11}  ({lbl})",
                     "Prev. frac. ex.",
-                    coef_table::fmt_g(pfe, 9),
-                    coef_table::fmt_g(1.0 - ub_or, 9),
-                    coef_table::fmt_g(1.0 - lb_or, 9)
+                    coef_table::fmt_g(afe, 9),
+                    coef_table::fmt_g(lb_afe, 9),
+                    coef_table::fmt_g(ub_afe, 9)
                 );
-                println!("{:>18}   {:>11}", "Prev. frac. pop", coef_table::fmt_g(pfp, 9));
+                println!("{:>18}   {:>11}", "Prev. frac. pop", coef_table::fmt_g(afp, 9));
             }
             println!("               chi2(1) = {chi2:.2}  Pr>chi2 = {p_chi2:.4}");
             if exact {
@@ -3580,8 +4123,13 @@ impl Interpreter {
         self.r_results.insert("or".to_string(), Cell::Number(or));
         self.r_results.insert("lb_or".to_string(), Cell::Number(lb_or));
         self.r_results.insert("ub_or".to_string(), Cell::Number(ub_or));
+        self.r_results.insert("afe".to_string(), Cell::Number(afe));
+        self.r_results.insert("lb_afe".to_string(), Cell::Number(lb_afe));
+        self.r_results.insert("ub_afe".to_string(), Cell::Number(ub_afe));
+        self.r_results.insert("afp".to_string(), Cell::Number(afp));
         self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
         self.r_results.insert("p".to_string(), Cell::Number(p_chi2));
+        self.r_results.insert("p1_exact".to_string(), Cell::Number(p_one));
         self.r_results.insert("p_exact".to_string(), Cell::Number(p_two));
         Ok(())
     }
@@ -3613,15 +4161,28 @@ impl Interpreter {
         let mut cornfield = false;
         let mut woolf = false;
         let mut exact = false;
+        let mut tarone = false;
+        let mut bd = false;
+        let mut pool = false;
+        let mut istandard = false;
+        let mut estandard = false;
         let mut by_var: Option<String> = None;
+        let mut std_var: Option<String> = None;
         let mut level = self.level;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
             if low == "cornfield" || low == "corn" { cornfield = true; }
             else if low == "woolf" { woolf = true; }
             else if low == "exact" { exact = true; }
+            else if low == "tarone" || low == "tar" { tarone = true; }
+            else if low == "bd" { bd = true; }
+            else if low == "pool" { pool = true; }
+            else if low == "istandard" || low == "istand" || low == "is" { istandard = true; }
+            else if low == "estandard" || low == "estand" || low == "es" { estandard = true; }
             else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
                 by_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["standard", "stand"]) {
+                std_var = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
                 level = inner.trim().parse::<f64>().unwrap_or(self.level);
             }
@@ -3638,8 +4199,9 @@ impl Interpreter {
             let c_exp = ds.column_index(&vars[1])?;
             let c_w = match &weight_clause { Some((_, wv)) => Some(ds.column_index(wv)?), None => None };
             let c_by = match &by_var { Some(bv) => Some(ds.column_index(bv)?), None => None };
+            let c_std = match &std_var { Some(sv) => Some(ds.column_index(sv)?), None => None };
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let mut smap: std::collections::BTreeMap<i64, (String, f64, f64, f64, f64)> =
+            let mut smap: std::collections::BTreeMap<i64, (String, f64, f64, f64, f64, Option<f64>)> =
                 std::collections::BTreeMap::new();
             let (mut a, mut b, mut c, mut d) = (0.0, 0.0, 0.0, 0.0);
             for (r, &sel) in mask.iter().enumerate() {
@@ -3658,13 +4220,18 @@ impl Interpreter {
                         let code = sv.round() as i64;
                         let entry = smap.entry(code).or_insert_with(|| {
                             let lbl = value_label_text(ds, bc, sv).unwrap_or_else(|| code.to_string());
-                            (lbl, 0.0, 0.0, 0.0, 0.0)
+                            (lbl, 0.0, 0.0, 0.0, 0.0, None)
                         });
                         match (is_c, is_e) {
                             (true, true) => entry.1 += w,
                             (true, false) => entry.2 += w,
                             (false, true) => entry.3 += w,
                             (false, false) => entry.4 += w,
+                        }
+                        if entry.5.is_none() {
+                            if let Some(sc) = c_std {
+                                entry.5 = ds.rows[r][sc].as_number();
+                            }
                         }
                     }
                 }
@@ -3675,24 +4242,34 @@ impl Interpreter {
             return self.run_cci_core(at, bt, ct, dt, cornfield, woolf, exact, level, quiet);
         }
         let z = normal_inv_cdf(1.0 - (100.0 - level) / 200.0);
+        let has_std = istandard || estandard || std_var.is_some();
+        let std_label = if istandard {
+            "I. Standardized"
+        } else if estandard {
+            "E. Standardized"
+        } else {
+            "Standardized"
+        };
+        let df_hom = strata.len().saturating_sub(1);
         let (mut r_sum, mut s_sum) = (0.0, 0.0);
         let (mut pr_sum, mut ps_qs_sum, mut qr_sum) = (0.0, 0.0, 0.0);
         let (mut mh_chi_num, mut mh_chi_den) = (0.0, 0.0);
+        let (mut sor_num, mut sor_den, mut sor_var_num) = (0.0, 0.0, 0.0);
+        let (mut wp_sum, mut wpl_sum) = (0.0, 0.0);
+        let tag = if woolf { "Woolf" } else if cornfield { "Cornfield" } else { "exact" };
         if !quiet {
-            println!("{:>12}   {:>11} {:>11} {:>11} {:>11}", by_var.as_deref().unwrap_or(""), "OR", &format!("[{level:.0}% conf."), "interval]", "M-H weight");
+            let wt_hdr = if has_std { "Weight" } else { "M- H weight" };
+            println!("{:>12}   {:>11} {:>11} {:>11} {:>11}", by_var.as_deref().unwrap_or(""), "Odds ratio", &format!("[{level:.0}% conf."), "interval]", wt_hdr);
         }
-        for (_, (lbl, a, b, c, d)) in &strata {
+        for (_, (lbl, a, b, c, d, sw_opt)) in &strata {
             let n = a + b + c + d;
             let or_s = (a * d) / (b * c);
-            let (lb, ub, tag) = if woolf {
-                let (l, u) = Self::woolf_or_ci(*a, *b, *c, *d, level);
-                (l, u, "Woolf")
+            let (lb, ub) = if woolf {
+                Self::woolf_or_ci(*a, *b, *c, *d, level)
             } else if cornfield {
-                let (l, u) = Self::cornfield_or_ci(*a, *b, *c, *d, level);
-                (l, u, "Cornfield")
+                Self::cornfield_or_ci(*a, *b, *c, *d, level)
             } else {
-                let (l, u) = Self::exact_or_ci(*a, *b, *c, *d, level);
-                (l, u, "exact")
+                Self::exact_or_ci(*a, *b, *c, *d, level)
             };
             let ri = a * d / n;
             let si = b * c / n;
@@ -3706,46 +4283,298 @@ impl Interpreter {
             let m1 = a + b; let m0 = c + d; let n1 = a + c; let n0 = b + d;
             mh_chi_num += a - m1 * n1 / n;
             mh_chi_den += m1 * m0 * n1 * n0 / (n * n * (n - 1.0));
+            let wi = if istandard { *c } else if estandard { *d } else if std_var.is_some() { sw_opt.unwrap_or(1.0) } else { si };
+            if has_std && *a > 0.0 && *b > 0.0 && *c > 0.0 && *d > 0.0 {
+                let t_num = wi * a / c;
+                sor_num += t_num;
+                sor_den += wi * b / d;
+                sor_var_num += t_num * t_num * (1.0 / a + 1.0 / b + 1.0 / c + 1.0 / d);
+            }
+            if *a > 0.0 && *b > 0.0 && *c > 0.0 && *d > 0.0 {
+                let wp = 1.0 / (1.0 / a + 1.0 / b + 1.0 / c + 1.0 / d);
+                wp_sum += wp;
+                wpl_sum += wp * or_s.ln();
+            }
             if !quiet {
                 println!(
-                    "{lbl:>12}   {:>11} {:>11} {:>11} {:>11}  ({tag})",
+                    "{lbl:>12}   {:>11} {:>11} {:>11} {:>11} ({tag})",
                     coef_table::fmt_g(or_s, 9),
                     coef_table::fmt_g(lb, 9),
                     coef_table::fmt_g(ub, 9),
-                    coef_table::fmt_g(si, 9)
+                    coef_table::fmt_g(wi, 9)
                 );
             }
         }
         let or_crude = (at * dt) / (bt * ct);
-        let (lbc, ubc) = Self::woolf_or_ci(at, bt, ct, dt, level);
+        let (lbc, ubc) = if woolf {
+            Self::woolf_or_ci(at, bt, ct, dt, level)
+        } else if cornfield {
+            Self::cornfield_or_ci(at, bt, ct, dt, level)
+        } else {
+            Self::exact_or_ci(at, bt, ct, dt, level)
+        };
         let or_mh = r_sum / s_sum;
         let var_log_mh = pr_sum / (2.0 * r_sum * r_sum)
             + ps_qs_sum / (2.0 * r_sum * s_sum)
             + qr_sum / (2.0 * s_sum * s_sum);
         let se_mh = var_log_mh.max(0.0).sqrt();
+        let lb_mh = (or_mh.ln() - z * se_mh).exp();
+        let ub_mh = (or_mh.ln() + z * se_mh).exp();
         let chi2_mh = (mh_chi_num * mh_chi_num) / mh_chi_den;
         let p_mh = chi2_sf(chi2_mh, 1.0);
+        // M-H homogeneity chi2 (Wald on log scale)
+        let mut chi2_mh_hom = 0.0;
+        for (_, (_, a, b, c, d, _)) in &strata {
+            if *a > 0.0 && *b > 0.0 && *c > 0.0 && *d > 0.0 {
+                let or_s = (a * d) / (b * c);
+                let var_s = 1.0 / a + 1.0 / b + 1.0 / c + 1.0 / d;
+                chi2_mh_hom += (or_s.ln() - or_mh.ln()).powi(2) / var_s;
+            }
+        }
+        let p_mh_hom = if df_hom > 0 { chi2_sf(chi2_mh_hom, df_hom as f64) } else { f64::NAN };
+        // Breslow-Day and Tarone homogeneity tests
+        let (chi2_bd, chi2_t, p_bd, p_t) = if bd || tarone {
+            let mut bd_sum = 0.0;
+            let mut a_diff_sum = 0.0;
+            let mut var_sum = 0.0;
+            for (_, (_, a, b, c, d, _)) in &strata {
+                let m1 = a + b; let m0 = c + d; let n1 = a + c;
+                let lo = (n1 - m0).max(0.0);
+                let hi = m1.min(n1);
+                let a_hat = if (or_mh - 1.0).abs() < 1e-12 {
+                    m1 * n1 / (m1 + m0)
+                } else {
+                    let qa = 1.0 - or_mh;
+                    let qb = m0 - n1 + or_mh * (m1 + n1);
+                    let qc = -or_mh * m1 * n1;
+                    let disc = (qb * qb - 4.0 * qa * qc).max(0.0).sqrt();
+                    let r1 = (-qb + disc) / (2.0 * qa);
+                    let r2 = (-qb - disc) / (2.0 * qa);
+                    if r1 > lo && r1 < hi { r1 } else { r2 }
+                };
+                let inv_v = 1.0 / a_hat + 1.0 / (m1 - a_hat) + 1.0 / (n1 - a_hat) + 1.0 / (m0 - n1 + a_hat);
+                if inv_v.is_finite() && inv_v > 0.0 {
+                    let v = 1.0 / inv_v;
+                    let diff = a - a_hat;
+                    bd_sum += diff * diff / v;
+                    a_diff_sum += diff;
+                    var_sum += v;
+                }
+            }
+            let t_val = if var_sum > 0.0 { bd_sum - (a_diff_sum * a_diff_sum) / var_sum } else { f64::NAN };
+            let pb = if df_hom > 0 { chi2_sf(bd_sum, df_hom as f64) } else { f64::NAN };
+            let pt = if df_hom > 0 && t_val.is_finite() { chi2_sf(t_val, df_hom as f64) } else { f64::NAN };
+            (bd_sum, t_val, pb, pt)
+        } else {
+            (f64::NAN, f64::NAN, f64::NAN, f64::NAN)
+        };
+        let (pooled, lb_p, ub_p, chi2_p, p_chi2_p) = if pool && wp_sum > 0.0 {
+            let lp = wpl_sum / wp_sum;
+            let se_p = (1.0 / wp_sum).sqrt();
+            let mut c2 = 0.0;
+            for (_, (_, a, b, c, d, _)) in &strata {
+                if *a > 0.0 && *b > 0.0 && *c > 0.0 && *d > 0.0 {
+                    let or_s = (a * d) / (b * c);
+                    c2 += (or_s.ln() - lp).powi(2) / (1.0 / a + 1.0 / b + 1.0 / c + 1.0 / d);
+                }
+            }
+            let pv = if df_hom > 0 { chi2_sf(c2, df_hom as f64) } else { f64::NAN };
+            (lp.exp(), (lp - z * se_p).exp(), (lp + z * se_p).exp(), c2, pv)
+        } else {
+            (f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN)
+        };
+        let (sor, lb_sor, ub_sor) = if has_std {
+            let r = sor_num / sor_den;
+            let se_ln = (sor_var_num / (sor_num * sor_num)).sqrt();
+            (r, (r.ln() - z * se_ln).exp(), (r.ln() + z * se_ln).exp())
+        } else {
+            (or_mh, lb_mh, ub_mh)
+        };
         if !quiet {
             println!(
-                "{:>12}   {:>11} {:>11} {:>11}",
+                "{:>12}   {:>11} {:>11} {:>11} {:>11} ({tag})",
                 "Crude",
                 coef_table::fmt_g(or_crude, 9),
                 coef_table::fmt_g(lbc, 9),
-                coef_table::fmt_g(ubc, 9)
+                coef_table::fmt_g(ubc, 9),
+                ""
             );
-            println!(
-                "{:>12}   {:>11} {:>11} {:>11}",
-                "M- H combined",
-                coef_table::fmt_g(or_mh, 9),
-                coef_table::fmt_g((or_mh.ln() - z * se_mh).exp(), 9),
-                coef_table::fmt_g((or_mh.ln() + z * se_mh).exp(), 9)
-            );
-            println!("Mantel- Haenszel chi2(1) = {chi2_mh:.2}  Pr>chi2 = {p_mh:.4}");
+            if pool && pooled.is_finite() {
+                println!(
+                    "{:>12}   {:>11} {:>11} {:>11}",
+                    "Pooled (direct)",
+                    coef_table::fmt_g(pooled, 9),
+                    coef_table::fmt_g(lb_p, 9),
+                    coef_table::fmt_g(ub_p, 9)
+                );
+            }
+            if has_std {
+                println!(
+                    "{:>12}   {:>11} {:>11} {:>11}",
+                    std_label,
+                    coef_table::fmt_g(sor, 9),
+                    coef_table::fmt_g(lb_sor, 9),
+                    coef_table::fmt_g(ub_sor, 9)
+                );
+                if pool && chi2_p.is_finite() {
+                    println!("Test of homogeneity (direct)    chi2({df_hom}) = {chi2_p:>7.2}  Pr>chi2 = {p_chi2_p:.4}");
+                }
+            } else {
+                println!(
+                    "{:>12}   {:>11} {:>11} {:>11}",
+                    "M- H combined",
+                    coef_table::fmt_g(or_mh, 9),
+                    coef_table::fmt_g(lb_mh, 9),
+                    coef_table::fmt_g(ub_mh, 9)
+                );
+                println!("Test of homogeneity (M- H)      chi2({df_hom}) = {chi2_mh_hom:>7.2}  Pr>chi2 = {p_mh_hom:.4}");
+                if bd && chi2_bd.is_finite() {
+                    println!("Test of homogeneity (B- D)      chi2({df_hom}) = {chi2_bd:>7.2}  Pr>chi2 = {p_bd:.4}");
+                }
+                if tarone && chi2_t.is_finite() {
+                    println!("Test of homogeneity (Tarone)    chi2({df_hom}) = {chi2_t:>7.2}  Pr>chi2 = {p_t:.4}");
+                }
+                if pool && chi2_p.is_finite() {
+                    println!("Test of homogeneity (direct)    chi2({df_hom}) = {chi2_p:>7.2}  Pr>chi2 = {p_chi2_p:.4}");
+                }
+                println!("                   Test that combined odds ratio = 1:");
+                println!("                                  Mantel- Haenszel chi2(1) = {chi2_mh:>7.2}");
+                println!("                                                   Pr>chi2 = {p_mh:>7.4}");
+            }
         }
         self.r_results.clear();
-        self.r_results.insert("or".to_string(), Cell::Number(or_mh));
-        self.r_results.insert("chi2_mh".to_string(), Cell::Number(chi2_mh));
-        self.r_results.insert("p_mh".to_string(), Cell::Number(p_mh));
+        self.r_results.insert("or".to_string(), Cell::Number(if has_std { sor } else { or_mh }));
+        self.r_results.insert("lb_or".to_string(), Cell::Number(if has_std { lb_sor } else { lb_mh }));
+        self.r_results.insert("ub_or".to_string(), Cell::Number(if has_std { ub_sor } else { ub_mh }));
+        self.r_results.insert("crude".to_string(), Cell::Number(or_crude));
+        self.r_results.insert("lb_crude".to_string(), Cell::Number(lbc));
+        self.r_results.insert("ub_crude".to_string(), Cell::Number(ubc));
+        self.r_results.insert("df".to_string(), Cell::Number(df_hom as f64));
+        if !has_std {
+            self.r_results.insert("chi2".to_string(), Cell::Number(chi2_mh));
+            self.r_results.insert("p".to_string(), Cell::Number(p_mh));
+            self.r_results.insert("chi2_mh".to_string(), Cell::Number(chi2_mh));
+            self.r_results.insert("p_mh".to_string(), Cell::Number(p_mh));
+        }
+        if bd && chi2_bd.is_finite() {
+            self.r_results.insert("chi2_bd".to_string(), Cell::Number(chi2_bd));
+            self.r_results.insert("df_bd".to_string(), Cell::Number(df_hom as f64));
+        }
+        if tarone && chi2_t.is_finite() {
+            self.r_results.insert("chi2_t".to_string(), Cell::Number(chi2_t));
+            self.r_results.insert("df_t".to_string(), Cell::Number(df_hom as f64));
+        }
+        if pool && pooled.is_finite() {
+            self.r_results.insert("pooled".to_string(), Cell::Number(pooled));
+            self.r_results.insert("lb_pooled".to_string(), Cell::Number(lb_p));
+            self.r_results.insert("ub_pooled".to_string(), Cell::Number(ub_p));
+            self.r_results.insert("chi2_p".to_string(), Cell::Number(chi2_p));
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_mcci(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut level = self.level;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level = inner.trim().parse::<f64>().unwrap_or(self.level);
+            }
+        }
+        let nums: Vec<f64> = main.split_whitespace().filter_map(|s| s.parse::<f64>().ok()).collect();
+        if nums.len() != 4 {
+            return Err(rc_err(198, "mcci requires 4 numeric arguments: a b c d"));
+        }
+        let (a, b, c, d) = (nums[0], nums[1], nums[2], nums[3]);
+        let m1 = a + b;
+        let m0 = c + d;
+        let n1 = a + c;
+        let n0 = b + d;
+        let t = m1 + m0;
+        let chi2 = if b + c > 0.0 { (b - c).powi(2) / (b + c) } else { f64::NAN };
+        let p_chi2 = if chi2.is_finite() { chi2_sf(chi2, 1.0) } else { f64::NAN };
+        let min_bc = b.min(c).round() as isize;
+        let n_bc = (b + c).round() as usize;
+        let p_exact = (2.0 * binom_cdf(min_bc, n_bc, 0.5)).min(1.0);
+        let z = normal_inv_cdf(1.0 - (100.0 - level) / 200.0);
+        let p2 = m1 / t; // Cases
+        let p1 = n1 / t; // Controls
+        // Difference in proportions (with continuity correction per F-378 eq. 13.15)
+        let d_f = p2 - p1;
+        let se_df = ((a + d) * (b + c) + 4.0 * b * c).sqrt() / t.powf(1.5);
+        let cc = 1.0 / t;
+        let lb_df = d_f - z * se_df - cc;
+        let ub_df = d_f + z * se_df + cc;
+        // Ratio of proportions
+        let r_f = p2 / p1;
+        let se_ln_rf = ((b + c) / (m1 * n1)).sqrt();
+        let lb_rf = (r_f.ln() - z * se_ln_rf).exp();
+        let ub_rf = (r_f.ln() + z * se_ln_rf).exp();
+        // Relative difference in proportions
+        let rd_f = (b - c) / (b + d);
+        let se_rdf = ((b + c + d) * (b * c + b * d + c * d) - b * c * d).max(0.0).sqrt() / (b + d).powi(2);
+        let lb_rdf = rd_f - z * se_rdf;
+        let ub_rdf = rd_f + z * se_rdf;
+        // Matched odds ratio (exact binomial CI transformed)
+        let or = b / c;
+        let (pl, ph) = Self::exact_binom_ci(b, b + c, level);
+        let lb_or = if pl <= 0.0 { 0.0 } else { pl / (1.0 - pl) };
+        let ub_or = if ph >= 1.0 { f64::INFINITY } else { ph / (1.0 - ph) };
+        if !quiet {
+            println!("{:>18}   {:>11}", "", "Controls");
+            println!("{:>18}   {:>11} {:>11} {:>11}", "Cases", "Exposed", "Unexposed", "Total");
+            println!("{:>18}   {:>11.0} {:>11.0} {:>11.0}", "Exposed", a, b, m1);
+            println!("{:>18}   {:>11.0} {:>11.0} {:>11.0}", "Unexposed", c, d, m0);
+            println!("{:>18}   {:>11.0} {:>11.0} {:>11.0}", "Total", n1, n0, t);
+            println!("McNemar's chi2(1) = {chi2:>7.2}  Prob > chi2 = {p_chi2:.4}");
+            println!("Exact McNemar significance probability       = {p_exact:.4}");
+            println!("Proportion with factor");
+            println!("{:>18}   {:>11}", "Cases", coef_table::fmt_g(p2, 9));
+            println!("{:>18}   {:>11}   [{level:.0}% conf. interval]", "Controls", coef_table::fmt_g(p1, 9));
+            println!(
+                "{:>18}   {:>11} {:>11} {:>11}",
+                "difference",
+                coef_table::fmt_g(d_f, 9),
+                coef_table::fmt_g(lb_df, 9),
+                coef_table::fmt_g(ub_df, 9)
+            );
+            println!(
+                "{:>18}   {:>11} {:>11} {:>11}",
+                "ratio",
+                coef_table::fmt_g(r_f, 9),
+                coef_table::fmt_g(lb_rf, 9),
+                coef_table::fmt_g(ub_rf, 9)
+            );
+            println!(
+                "{:>18}   {:>11} {:>11} {:>11}",
+                "rel. diff.",
+                coef_table::fmt_g(rd_f, 9),
+                coef_table::fmt_g(lb_rdf, 9),
+                coef_table::fmt_g(ub_rdf, 9)
+            );
+            println!(
+                "{:>18}   {:>11} {:>11} {:>11}  (exact)",
+                "odds ratio",
+                coef_table::fmt_g(or, 9),
+                coef_table::fmt_g(lb_or, 9),
+                coef_table::fmt_g(ub_or, 9)
+            );
+        }
+        self.r_results.clear();
+        self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
+        self.r_results.insert("p_exact".to_string(), Cell::Number(p_exact));
+        self.r_results.insert("or".to_string(), Cell::Number(or));
+        self.r_results.insert("lb_or".to_string(), Cell::Number(lb_or));
+        self.r_results.insert("ub_or".to_string(), Cell::Number(ub_or));
+        self.r_results.insert("D_f".to_string(), Cell::Number(d_f));
+        self.r_results.insert("lb_D_f".to_string(), Cell::Number(lb_df));
+        self.r_results.insert("ub_D_f".to_string(), Cell::Number(ub_df));
+        self.r_results.insert("R_f".to_string(), Cell::Number(r_f));
+        self.r_results.insert("lb_R_f".to_string(), Cell::Number(lb_rf));
+        self.r_results.insert("ub_R_f".to_string(), Cell::Number(ub_rf));
+        self.r_results.insert("RD_f".to_string(), Cell::Number(rd_f));
+        self.r_results.insert("lb_RD_f".to_string(), Cell::Number(lb_rdf));
+        self.r_results.insert("ub_RD_f".to_string(), Cell::Number(ub_rdf));
         Ok(())
     }
 

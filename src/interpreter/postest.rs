@@ -3823,156 +3823,272 @@ impl Interpreter {
     pub(super) fn exec_nlcom(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut post = false;
-        let mut level = 95.0_f64;
+        let mut level = self.level;
+        let mut eform_label: Option<String> = None;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("post") {
                 post = true;
+            } else if opt.eq_ignore_ascii_case("eform") {
+                if eform_label.is_some() {
+                    return Err(rc_err(198, "only one of eform or eform() is allowed"));
+                }
+                eform_label = Some("exp(b)".to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["eform"]) {
+                if eform_label.is_some() {
+                    return Err(rc_err(198, "only one of eform or eform() is allowed"));
+                }
+                let lbl = inner.trim();
+                eform_label = Some(if lbl.is_empty() {
+                    "exp(b)".to_string()
+                } else {
+                    lbl.to_string()
+                });
             } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
-                level = inner.trim().parse::<f64>().unwrap_or(95.0);
+                level = inner.trim().parse::<f64>().unwrap_or(self.level);
             } else {
                 return Err(format!("nlcom option is not implemented: {opt}"));
             }
         }
         let reg = self.active_regression_or_eclass()?;
-        let param_names: Vec<String> = reg
-            .param_names()
-            .into_iter()
-            .map(|nm| {
-                if reg.kind == ModelKind::Mlogit {
-                    if let Some((eq, bare)) = nm.split_once(':') {
-                        if let Some(lbl) = coef_table::lookup_value_label(
-                            self.dataset.as_ref(),
-                            &reg.depvar_name,
-                            eq,
-                        ) {
-                            return format!("{lbl}:{bare}");
+        let is_replay = main.trim().is_empty();
+
+        let (specs_for_print, names, g_vals, v_g, se_g): (
+            Option<Vec<(String, String)>>,
+            Vec<String>,
+            Vec<f64>,
+            Vec<Vec<f64>>,
+            Vec<f64>,
+        ) = if is_replay {
+            let is_nlcom_post =
+                matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "nlcom");
+            if !is_nlcom_post {
+                return Err(rc_err(301, "last estimates not found"));
+            }
+            let names = reg.param_names();
+            let g_vals = reg.coefs.clone();
+            let v_g = reg.vcov.clone();
+            let se_g: Vec<f64> = (0..g_vals.len())
+                .map(|i| v_g.get(i).and_then(|r| r.get(i)).copied().unwrap_or(0.0).max(0.0).sqrt())
+                .collect();
+            (None, names, g_vals, v_g, se_g)
+        } else {
+            let param_names: Vec<String> = reg
+                .param_names()
+                .into_iter()
+                .map(|nm| {
+                    if reg.kind == ModelKind::Mlogit {
+                        if let Some((eq, bare)) = nm.split_once(':') {
+                            if let Some(lbl) = coef_table::lookup_value_label(
+                                self.dataset.as_ref(),
+                                &reg.depvar_name,
+                                eq,
+                            ) {
+                                return format!("{lbl}:{bare}");
+                            }
                         }
                     }
-                }
-                nm
-            })
-            .collect();
-        let p = param_names.len();
+                    nm
+                })
+                .collect();
+            let p = param_names.len();
 
-        // Parse one or more `(name: expr)` or `(expr)` or bare `name: expr`
-        let raw_items: Vec<String> = if main.trim().starts_with('(') && find_top_level_char(main.trim(), '=').is_none() {
-            split_parenthesized_exprs(main.trim())?
-        } else {
-            vec![main.trim().to_string()]
+            // Parse one or more `(name: expr)` or `(expr)` or bare `name: expr`
+            let raw_items: Vec<String> =
+                if main.trim().starts_with('(') && find_top_level_char(main.trim(), '=').is_none() {
+                    split_parenthesized_exprs(main.trim())?
+                } else {
+                    vec![main.trim().to_string()]
+                };
+            let mut specs: Vec<(String, String)> = Vec::new();
+            for (idx, item) in raw_items.iter().enumerate() {
+                if let Some(colon_pos) = find_top_level_char(item, ':') {
+                    let lbl = item[..colon_pos].trim().to_string();
+                    let expr = item[colon_pos + 1..].trim().to_string();
+                    specs.push((lbl, expr));
+                } else {
+                    specs.push((format!("_nl_{}", idx + 1), item.trim().to_string()));
+                }
+            }
+            let q = specs.len();
+            if q == 0 {
+                return Err("nlcom requires at least one expression".to_string());
+            }
+
+            let eval_at_b = |b_vals: &[f64], expr: &str| -> Result<f64, String> {
+                let mut bmap = HashMap::new();
+                for (j, name) in param_names.iter().enumerate() {
+                    bmap.insert(name.clone(), b_vals[j]);
+                }
+                let mut env = self.scalar_env();
+                env.b_coefs = Some(&bmap);
+                evaluate(expr, &env)?
+                    .as_number()
+                    .ok_or_else(|| format!("nlcom expression did not evaluate to a number: {expr}"))
+            };
+
+            let mut g_vals = Vec::with_capacity(q);
+            let mut jac = vec![vec![0.0; p]; q];
+            let mut b_tmp = reg.coefs.clone();
+            for (i, (_, expr)) in specs.iter().enumerate() {
+                g_vals.push(eval_at_b(&reg.coefs, expr)?);
+                for j in 0..p {
+                    let h = 1e-6 * reg.coefs[j].abs().max(1.0);
+                    b_tmp[j] = reg.coefs[j] + h;
+                    let fp = eval_at_b(&b_tmp, expr)?;
+                    b_tmp[j] = reg.coefs[j] - h;
+                    let fm = eval_at_b(&b_tmp, expr)?;
+                    b_tmp[j] = reg.coefs[j];
+                    jac[i][j] = (fp - fm) / (2.0 * h);
+                }
+            }
+
+            // V_g = J * V * J'
+            let mut jv = vec![vec![0.0; p]; q];
+            for i in 0..q {
+                for k in 0..p {
+                    let mut s = 0.0;
+                    for m in 0..p {
+                        s += jac[i][m] * reg.vcov[m][k];
+                    }
+                    jv[i][k] = s;
+                }
+            }
+            let mut v_g = vec![vec![0.0; q]; q];
+            for i in 0..q {
+                for k in 0..q {
+                    let mut s = 0.0;
+                    for m in 0..p {
+                        s += jv[i][m] * jac[k][m];
+                    }
+                    v_g[i][k] = s;
+                }
+            }
+            let se_g: Vec<f64> = (0..q).map(|i| v_g[i][i].max(0.0).sqrt()).collect();
+            let names: Vec<String> = specs.iter().map(|(n, _)| n.clone()).collect();
+            (Some(specs), names, g_vals, v_g, se_g)
         };
-        let mut specs: Vec<(String, String)> = Vec::new();
-        for (idx, item) in raw_items.iter().enumerate() {
-            if let Some(colon_pos) = find_top_level_char(item, ':') {
-                let lbl = item[..colon_pos].trim().to_string();
-                let expr = item[colon_pos + 1..].trim().to_string();
-                specs.push((lbl, expr));
+
+        let q = names.len();
+        let is_eform = eform_label.is_some();
+        let alpha = 1.0 - level / 100.0;
+        let crit = normal_inv_cdf(1.0 - alpha / 2.0);
+
+        let mut r_table = StataMatrix::filled(9, q, f64::NAN);
+        r_table.row_names = vec![
+            "b".into(),
+            "se".into(),
+            "z".into(),
+            "pvalue".into(),
+            "ll".into(),
+            "ul".into(),
+            "df".into(),
+            "crit".into(),
+            "eform".into(),
+        ];
+        r_table.col_names = names.clone();
+        for i in 0..q {
+            let b = g_vals[i];
+            let se = se_g[i];
+            let z = if se > 0.0 { b / se } else { f64::NAN };
+            let pv = if z.is_finite() {
+                2.0 * (1.0 - normal_cdf(z.abs()))
             } else {
-                specs.push((format!("_nl_{}", idx + 1), item.trim().to_string()));
-            }
+                f64::NAN
+            };
+            let ll_raw = b - crit * se;
+            let ul_raw = b + crit * se;
+            let (b_disp, se_disp, ll_disp, ul_disp) = if is_eform {
+                let eb = b.exp();
+                (eb, eb * se, ll_raw.exp(), ul_raw.exp())
+            } else {
+                (b, se, ll_raw, ul_raw)
+            };
+            r_table.data[i] = b_disp;
+            r_table.data[q + i] = se_disp;
+            r_table.data[2 * q + i] = z;
+            r_table.data[3 * q + i] = pv;
+            r_table.data[4 * q + i] = ll_disp;
+            r_table.data[5 * q + i] = ul_disp;
+            r_table.data[6 * q + i] = f64::NAN;
+            r_table.data[7 * q + i] = crit;
+            r_table.data[8 * q + i] = if is_eform { 1.0 } else { 0.0 };
         }
-        let q = specs.len();
-        if q == 0 {
-            return Err("nlcom requires at least one expression".to_string());
-        }
-
-        let eval_at_b = |b_vals: &[f64], expr: &str| -> Result<f64, String> {
-            let mut bmap = HashMap::new();
-            for (j, name) in param_names.iter().enumerate() {
-                bmap.insert(name.clone(), b_vals[j]);
-            }
-            let mut env = self.scalar_env();
-            env.b_coefs = Some(&bmap);
-            evaluate(expr, &env)?
-                .as_number()
-                .ok_or_else(|| format!("nlcom expression did not evaluate to a number: {expr}"))
-        };
-
-        let mut g_vals = Vec::with_capacity(q);
-        let mut jac = vec![vec![0.0; p]; q];
-        let mut b_tmp = reg.coefs.clone();
-        for (i, (_, expr)) in specs.iter().enumerate() {
-            g_vals.push(eval_at_b(&reg.coefs, expr)?);
-            for j in 0..p {
-                let h = 1e-6 * reg.coefs[j].abs().max(1.0);
-                b_tmp[j] = reg.coefs[j] + h;
-                let fp = eval_at_b(&b_tmp, expr)?;
-                b_tmp[j] = reg.coefs[j] - h;
-                let fm = eval_at_b(&b_tmp, expr)?;
-                b_tmp[j] = reg.coefs[j];
-                jac[i][j] = (fp - fm) / (2.0 * h);
-            }
-        }
-
-        // V_g = J * V * J'
-        let mut jv = vec![vec![0.0; p]; q];
-        for i in 0..q {
-            for k in 0..p {
-                let mut s = 0.0;
-                for m in 0..p {
-                    s += jac[i][m] * reg.vcov[m][k];
-                }
-                jv[i][k] = s;
-            }
-        }
-        let mut v_g = vec![vec![0.0; q]; q];
-        for i in 0..q {
-            for k in 0..q {
-                let mut s = 0.0;
-                for m in 0..p {
-                    s += jv[i][m] * jac[k][m];
-                }
-                v_g[i][k] = s;
-            }
-        }
-        let se_g: Vec<f64> = (0..q).map(|i| v_g[i][i].max(0.0).sqrt()).collect();
-        let names: Vec<String> = specs.iter().map(|(n, _)| n.clone()).collect();
 
         self.r_results.clear();
         self.r_results.insert("N".to_string(), Cell::Number(reg.n_obs as f64));
+        if reg.df_r > 0 {
+            self.r_results.insert("df_r".to_string(), Cell::Number(reg.df_r as f64));
+        }
+        self.r_matrices.clear();
         self.r_matrices.insert("b".to_string(), vec_to_row_matrix(&g_vals, &names));
         self.r_matrices.insert("V".to_string(), sq_to_matrix(&v_g, &names));
+        self.r_matrices.insert("table".to_string(), r_table.clone());
 
-        let alpha = 1.0 - level / 100.0;
-        let crit = normal_inv_cdf(1.0 - alpha / 2.0);
         if !quiet {
-            for (nm, expr) in &specs {
-                println!("  {nm}: {expr}");
+            if let Some(ref specs) = specs_for_print {
+                for (nm, expr) in specs {
+                    println!("  {nm}: {expr}");
+                }
             }
             println!("{}", "-".repeat(78));
             let dep = &reg.depvar_name;
+            let coef_hdr = eform_label.as_deref().unwrap_or("Coefficient");
             let ci_hdr = format!("[{}% conf. interval]", coef_table::fmt_level(level));
             println!(
                 "{dep:>12}   {:>11} {:>10} {:>7} {:>8}     {ci_hdr}",
-                "Coefficient", "Std. err.", "z", "P>|z|"
+                coef_hdr, "Std. err.", "z", "P>|z|"
             );
             println!("{}", "-".repeat(78));
             for i in 0..q {
-                let z = if se_g[i] > 0.0 { g_vals[i] / se_g[i] } else { f64::NAN };
-                let pv = if z.is_finite() { 2.0 * (1.0 - normal_cdf(z.abs())) } else { f64::NAN };
+                let b_disp = r_table.data[i];
+                let se_disp = r_table.data[q + i];
+                let z = r_table.data[2 * q + i];
+                let pv = r_table.data[3 * q + i];
+                let ll_disp = r_table.data[4 * q + i];
+                let ul_disp = r_table.data[5 * q + i];
                 println!(
                     "{:>12}   {:>11} {:>10} {:>7.2} {:>8.3} {:>11} {:>11}",
                     names[i],
-                    coef_table::fmt_g(g_vals[i], 9),
-                    coef_table::fmt_g(se_g[i], 9),
+                    coef_table::fmt_g(b_disp, 9),
+                    coef_table::fmt_g(se_disp, 9),
                     z,
                     pv,
-                    coef_table::fmt_g(g_vals[i] - crit * se_g[i], 9),
-                    coef_table::fmt_g(g_vals[i] + crit * se_g[i], 9)
+                    coef_table::fmt_g(ll_disp, 9),
+                    coef_table::fmt_g(ul_disp, 9)
                 );
             }
             println!("{}", "-".repeat(78));
         }
-        if post {
+        if post && !is_replay {
+            let mut posted = reg.clone();
+            // nlcom uses asymptotic delta-method Wald inference (chi2 / z) even when
+            // e(df_r) is preserved from the underlying estimation command.
+            posted.kind = ModelKind::Mixed;
+            posted.term_names = names.clone();
+            posted.terms.clear();
+            posted.coefs = g_vals.clone();
+            posted.ses = se_g.clone();
+            posted.vcov = v_g.clone();
+            posted.noconstant = true;
+            posted.rank = q;
+            posted.categories.clear();
+            posted.base_outcome = None;
+            posted.extra_e.clear();
+
+            self.e_results.insert("cmd".to_string(), Cell::String("nlcom".to_string()));
+            self.e_results.insert("properties".to_string(), Cell::String("b V".to_string()));
+            self.e_results.insert("N".to_string(), Cell::Number(reg.n_obs as f64));
+            if reg.df_r > 0 {
+                self.e_results.insert("df_r".to_string(), Cell::Number(reg.df_r as f64));
+            } else {
+                self.e_results.remove("df_r");
+            }
+            self.e_results.insert("rank".to_string(), Cell::Number(q as f64));
             self.e_matrices.insert("b".to_string(), vec_to_row_matrix(&g_vals, &names));
             self.e_matrices.insert("V".to_string(), sq_to_matrix(&v_g, &names));
-            let mut bm = HashMap::new();
-            let mut sm = HashMap::new();
-            for i in 0..q {
-                bm.insert(names[i].clone(), g_vals[i]);
-                sm.insert(names[i].clone(), se_g[i]);
-            }
-            self.b_coefs = Some(bm);
-            self.se_coefs = Some(sm);
+            self.b_coefs = Some(posted.coef_map());
+            self.se_coefs = Some(posted.se_map());
+            self.last_regression = Some(posted);
         }
         Ok(())
     }
@@ -7432,12 +7548,15 @@ impl Interpreter {
     pub(super) fn exec_estat_vce(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (_, opts_part) = split_comma(rest.trim());
         let mut block = false;
+        let mut correlation = false;
         for opt in split_option_tokens(opts_part) {
             let low = opt.to_ascii_lowercase();
-            if low == "block" || low == "blo" || low == "bl" {
+            if low == "block" || low == "bloc" || low == "blo" || low == "bl" {
                 block = true;
-            } else if low == "covariance" || low == "cov" || low == "correlation" || low == "corr" {
-                // accepted
+            } else if low.len() >= 3 && "covariance".starts_with(&low) {
+                correlation = false;
+            } else if low.len() >= 3 && "correlation".starts_with(&low) {
+                correlation = true;
             } else {
                 return Err(rc_err(198, format!("estat vce option not allowed: {opt}")));
             }
@@ -7503,16 +7622,56 @@ impl Interpreter {
                     .map(|r| format!("{:?}", r.kind).to_ascii_lowercase())
             })
             .unwrap_or_default();
+        let mat = if correlation {
+            let p = v_mat.rows;
+            let mut c_mat = v_mat.clone();
+            let diag_sd: Vec<f64> = (0..p)
+                .map(|i| {
+                    let v = v_mat.data[i * v_mat.cols + i];
+                    if v > 0.0 && v.is_finite() {
+                        v.sqrt()
+                    } else {
+                        f64::NAN
+                    }
+                })
+                .collect();
+            for i in 0..v_mat.rows {
+                for j in 0..v_mat.cols {
+                    let v = v_mat.data[i * v_mat.cols + j];
+                    let di = diag_sd.get(i).copied().unwrap_or(f64::NAN);
+                    let dj = diag_sd.get(j).copied().unwrap_or(f64::NAN);
+                    c_mat.data[i * v_mat.cols + j] = if i == j {
+                        if di.is_finite() { 1.0 } else { f64::NAN }
+                    } else if di.is_finite() && dj.is_finite() && di > 0.0 && dj > 0.0 {
+                        (v / (di * dj)).clamp(-1.0, 1.0)
+                    } else {
+                        f64::NAN
+                    };
+                }
+            }
+            c_mat
+        } else {
+            v_mat
+        };
         if !quiet {
-            println!("Covariance matrix of coefficients of {cmd_name} model");
-            let has_eqs = v_mat.col_eqs.iter().any(|e| !e.is_empty());
+            if correlation {
+                println!("Correlation matrix of coefficients of {cmd_name} model");
+            } else {
+                println!("Covariance matrix of coefficients of {cmd_name} model");
+            }
+            let has_eqs = mat.col_eqs.iter().any(|e| !e.is_empty());
             if block && has_eqs {
                 let mut eq_order: Vec<String> = Vec::new();
-                for eq in &v_mat.col_eqs {
+                for eq in &mat.col_eqs {
                     if !eq_order.contains(eq) {
                         eq_order.push(eq.clone());
                     }
                 }
+                let blk_kind = if correlation {
+                    "Correlations"
+                } else {
+                    "Covariances"
+                };
                 if let Some(reg) = self.last_regression.as_ref() {
                     if let (Some(base), Some(ds)) = (reg.base_outcome, self.dataset.as_ref()) {
                         let lname = ds.variables[reg.depvar_col].value_label.as_str();
@@ -7526,15 +7685,15 @@ impl Interpreter {
                             {
                                 let bname = lbl.label().to_string();
                                 if !eq_order.contains(&bname) {
-                                    println!("\nCovariances of equation {bname}\n  (base outcome)");
+                                    println!("\n{blk_kind} of equation {bname}\n  (base outcome)");
                                 }
                             }
                         }
                     }
                 }
                 for eq in &eq_order {
-                    println!("\nCovariances of equation {eq}");
-                    let idxs: Vec<usize> = v_mat
+                    println!("\n{blk_kind} of equation {eq}");
+                    let idxs: Vec<usize> = mat
                         .col_eqs
                         .iter()
                         .enumerate()
@@ -7542,14 +7701,20 @@ impl Interpreter {
                         .collect();
                     let header: String = idxs
                         .iter()
-                        .map(|&j| format!("{:>11}", v_mat.col_names[j]))
+                        .map(|&j| format!("{:>11}", mat.col_names[j]))
                         .collect();
-                    println!("{:>12} {}", "", header);
+                    println!("{:>12} {}", if correlation { "e(V)" } else { "" }, header);
                     for (ri, &i) in idxs.iter().enumerate() {
-                        let mut line = format!("{:>12} ", v_mat.row_names[i]);
+                        let mut line = format!("{:>12} ", mat.row_names[i]);
                         for &j in &idxs[..=ri] {
-                            let val = v_mat.data[i * v_mat.cols + j];
-                            let s = if !val.is_finite() {
+                            let val = mat.data[i * mat.cols + j];
+                            let s = if correlation {
+                                if val.is_finite() {
+                                    format!("{val:.4}")
+                                } else {
+                                    ".".to_string()
+                                }
+                            } else if !val.is_finite() {
                                 ".".to_string()
                             } else if val == 0.0 {
                                 "0".to_string()
@@ -7572,17 +7737,26 @@ impl Interpreter {
                     }
                 }
             } else {
-                let header: String = v_mat
+                let header: String = mat
                     .col_names
                     .iter()
                     .map(|n| format!("{:>11}", n))
                     .collect();
-                println!("{:>12} {}", "", header);
-                for i in 0..v_mat.rows {
-                    let mut line = format!("{:>12} ", v_mat.row_names[i]);
-                    for j in 0..=i.min(v_mat.cols.saturating_sub(1)) {
-                        let val = v_mat.data[i * v_mat.cols + j];
-                        line.push_str(&format!("{:>11}", coef_table::fmt_g(val, 9)));
+                println!("{:>12} {}", if correlation { "e(V)" } else { "" }, header);
+                for i in 0..mat.rows {
+                    let mut line = format!("{:>12} ", mat.row_names[i]);
+                    for j in 0..=i.min(mat.cols.saturating_sub(1)) {
+                        let val = mat.data[i * mat.cols + j];
+                        if correlation {
+                            let s = if val.is_finite() {
+                                format!("{val:.4}")
+                            } else {
+                                ".".to_string()
+                            };
+                            line.push_str(&format!("{s:>11}"));
+                        } else {
+                            line.push_str(&format!("{:>11}", coef_table::fmt_g(val, 9)));
+                        }
                     }
                     println!("{line}");
                 }

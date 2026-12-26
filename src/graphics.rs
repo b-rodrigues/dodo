@@ -34,6 +34,11 @@ pub struct GraphOptions {
     pub ytitle: Option<String>,
     pub ylabel_map: Vec<(f64, String)>,
     pub ylines: Vec<f64>,
+    pub yline_labels: Vec<(f64, String)>,
+    pub xticks: Option<Vec<f64>>,
+    pub xmticks: Option<Vec<f64>>,
+    pub yticks: Option<Vec<f64>>,
+    pub base: Option<f64>,
     pub bins: Option<usize>,
     pub discrete: bool,
     pub hist_mode: HistMode,
@@ -86,7 +91,7 @@ fn nice_ticks(min_v: f64, max_v: f64, target_ticks: usize) -> (f64, f64, Vec<f64
     let norm = rough_step / mag;
     let nice_norm = if norm <= 1.5 {
         1.0
-    } else if norm <= 3.0 {
+    } else if norm < 2.8 {
         2.0
     } else if norm <= 7.0 {
         5.0
@@ -353,7 +358,7 @@ pub fn render_twoway_svg(
             }
         }
         if s.kind == PlotKind::Bar {
-            y_min = y_min.min(0.0);
+            y_min = y_min.min(opts.base.unwrap_or(0.0));
         }
     }
     for &yl in &opts.ylines {
@@ -362,10 +367,45 @@ pub fn render_twoway_svg(
             y_max = y_max.max(yl);
         }
     }
-    let (x_lo, x_hi, x_ticks) = nice_ticks(x_min, x_max, 6);
-    let (y_lo, y_hi, y_ticks) = nice_ticks(y_min, y_max, 5);
+    let (mut x_lo, mut x_hi, mut x_ticks) = nice_ticks(x_min, x_max, 6);
+    if let Some(ref xt) = opts.xticks {
+        if !xt.is_empty() {
+            x_ticks = xt.clone();
+            let tmin = xt.iter().copied().fold(f64::INFINITY, f64::min);
+            let tmax = xt.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            x_lo = x_lo.min(tmin);
+            x_hi = x_hi.max(tmax);
+            if (x_hi - x_lo).abs() < 1e-12 {
+                x_lo -= 1.0;
+                x_hi += 1.0;
+            }
+        }
+    }
+    if let Some(ref xmt) = opts.xmticks {
+        for &xm in xmt {
+            if xm.is_finite() {
+                x_lo = x_lo.min(xm);
+                x_hi = x_hi.max(xm);
+            }
+        }
+    }
+    let (mut y_lo, mut y_hi, mut y_ticks) = nice_ticks(y_min, y_max, 5);
+    if let Some(ref yt) = opts.yticks {
+        if !yt.is_empty() {
+            y_ticks = yt.clone();
+            let tmin = yt.iter().copied().fold(f64::INFINITY, f64::min);
+            let tmax = yt.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            y_lo = y_lo.min(tmin);
+            y_hi = y_hi.max(tmax);
+            if (y_hi - y_lo).abs() < 1e-12 {
+                y_lo -= 1.0;
+                y_hi += 1.0;
+            }
+        }
+    }
 
     let show_legend = series_list.len() > 1;
+    let has_yline_labels = !opts.yline_labels.is_empty();
     let w = 720.0;
     let extra_top = (if opts.title.is_some() { 25.0 } else { 0.0 })
         + (if opts.subtitle.is_some() { 18.0 } else { 0.0 });
@@ -373,7 +413,7 @@ pub fn render_twoway_svg(
         + (if opts.note.is_some() { 18.0 } else { 0.0 });
     let h = 500.0 + extra_bot + if opts.subtitle.is_some() { 18.0 } else { 0.0 };
     let ml = 75.0;
-    let mr = 30.0;
+    let mr = if has_yline_labels { 82.0 } else { 30.0 };
     let mt = 30.0 + extra_top;
     let mb = 65.0 + extra_bot;
     let pw = w - ml - mr;
@@ -427,6 +467,20 @@ pub fn render_twoway_svg(
         ));
     }
 
+    // X minor ticks
+    if let Some(ref xmt) = opts.xmticks {
+        for &xm in xmt {
+            if xm.is_finite() {
+                let px = sx(xm);
+                svg.push_str(&format!(
+                    "<line x1=\"{px:.2}\" y1=\"{}\" x2=\"{px:.2}\" y2=\"{}\" stroke=\"#666666\" stroke-width=\"0.8\"/>\n",
+                    mt + ph,
+                    mt + ph + 3.0
+                ));
+            }
+        }
+    }
+
     // Reference ylines
     for &yl in &opts.ylines {
         if yl.is_finite() {
@@ -435,6 +489,17 @@ pub fn render_twoway_svg(
                 "<line data-yline=\"{}\" x1=\"{ml}\" y1=\"{py:.2}\" x2=\"{}\" y2=\"{py:.2}\" stroke=\"#c10534\" stroke-width=\"1.2\" stroke-dasharray=\"5,3\"/>\n",
                 format_tick(yl),
                 ml + pw
+            ));
+        }
+    }
+    for (yl, lbl) in &opts.yline_labels {
+        if yl.is_finite() {
+            let py = sy(*yl);
+            svg.push_str(&format!(
+                "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"start\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#222222\">{}</text>\n",
+                ml + pw + 6.0,
+                py + 3.5,
+                xml_escape(lbl)
             ));
         }
     }
@@ -481,7 +546,7 @@ pub fn render_twoway_svg(
             PlotKind::Bar => {
                 let n_bars = s.xs.len().max(1);
                 let bw = (pw / (n_bars as f64) * 0.65).clamp(2.0, 40.0);
-                let base_y = sy(0.0);
+                let base_y = sy(opts.base.unwrap_or(0.0));
                 for (&x, &y) in s.xs.iter().zip(s.ys.iter()) {
                     let px = sx(x) - bw / 2.0;
                     let py = sy(y);

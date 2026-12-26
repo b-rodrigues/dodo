@@ -38,6 +38,28 @@ impl Interpreter {
                         gopts.ylines.push(v);
                     }
                 }
+            } else if let Some(inner) = parse_paren_option(&opt, &["xlabel", "xlab", "xla"]) {
+                let (vals_part, _) = split_comma(&inner);
+                let parsed = Self::parse_graph_numlist(&vals_part);
+                if !parsed.is_empty() {
+                    gopts.xticks = Some(parsed);
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["xmtick", "xmti"]) {
+                let (vals_part, _) = split_comma(&inner);
+                let parsed = Self::parse_graph_numlist(&vals_part);
+                if !parsed.is_empty() {
+                    gopts.xmticks = Some(parsed);
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["ylabel", "ylab", "yla"]) {
+                let (vals_part, _) = split_comma(&inner);
+                let parsed = Self::parse_graph_numlist(&vals_part);
+                if !parsed.is_empty() {
+                    gopts.yticks = Some(parsed);
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["base"]) {
+                if let Ok(v) = inner.trim().parse::<f64>() {
+                    gopts.base = Some(v);
+                }
             } else if let Some(inner) = parse_paren_option(&opt, &["saving"]) {
                 let (fname, sopts) = split_comma(&inner);
                 let replace = sopts.to_ascii_lowercase().contains("replace");
@@ -1232,6 +1254,108 @@ impl Interpreter {
         Ok(())
     }
 
+    fn parse_graph_numlist(s: &str) -> Vec<f64> {
+        let mut out = Vec::new();
+        for tok in s.split_whitespace() {
+            if let (Some(lp), Some(rp)) = (tok.find('('), tok.find(')')) {
+                if lp < rp {
+                    if let (Ok(start), Ok(step), Ok(end)) = (
+                        tok[..lp].parse::<f64>(),
+                        tok[lp + 1..rp].parse::<f64>(),
+                        tok[rp + 1..].parse::<f64>(),
+                    ) {
+                        if step > 0.0 && start <= end + 1e-12 {
+                            let mut cur = start;
+                            let mut guard = 0;
+                            while cur <= end + 1e-9 * step.abs().max(1.0) && guard < 1000 {
+                                let cleaned = if cur.abs() < 1e-12 * step { 0.0 } else { cur };
+                                out.push(cleaned);
+                                cur += step;
+                                guard += 1;
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
+            if let Ok(v) = tok.parse::<f64>() {
+                out.push(v);
+            }
+        }
+        out
+    }
+
+    fn fmt_qc_num(v: f64, sig_or_dec: usize) -> String {
+        if !v.is_finite() {
+            return ".".to_string();
+        }
+        let s = if v.abs() >= 1.0 {
+            // Match Stata %9.0g: up to `sig_or_dec` significant digits
+            let int_digits = v.abs().log10().floor().max(0.0) as usize + 1;
+            let dec = sig_or_dec.saturating_sub(int_digits);
+            let raw = format!("{v:.dec$}");
+            if raw.contains('.') {
+                raw.trim_end_matches('0').trim_end_matches('.').to_string()
+            } else {
+                raw
+            }
+        } else if v == 0.0 {
+            "0".to_string()
+        } else {
+            let raw = format!("{v:.sig_or_dec$}");
+            raw.trim_end_matches('0').trim_end_matches('.').to_string()
+        };
+        if let Some(rest) = s.strip_prefix("0.") {
+            format!(".{rest}")
+        } else if let Some(rest) = s.strip_prefix("-0.") {
+            format!("-.{rest}")
+        } else {
+            s
+        }
+    }
+
+    fn qc_out_note(out_cnt: usize) -> String {
+        if out_cnt == 1 {
+            "1 unit is out of control.".to_string()
+        } else {
+            format!("{out_cnt} units are out of control.")
+        }
+    }
+
+    /// Beyer (1976) control-chart constants: (d2, d3, D1, D2, D4, A2) for subgroup size n.
+    fn qc_constants(n: usize) -> (f64, f64, f64, f64, f64, f64) {
+        let (d2, d3, d4, a2) = match n {
+            2 => (1.128, 0.853, 3.267, 1.880),
+            3 => (1.693, 0.888, 2.574, 1.023),
+            4 => (2.059, 0.880, 2.282, 0.729),
+            5 => (2.326, 0.864, 2.115, 0.577),
+            6 => (2.534, 0.848, 2.004, 0.483),
+            7 => (2.704, 0.833, 1.924, 0.419),
+            8 => (2.847, 0.820, 1.864, 0.373),
+            9 => (2.970, 0.808, 1.816, 0.337),
+            10 => (3.078, 0.797, 1.777, 0.308),
+            11 => (3.173, 0.787, 1.744, 0.285),
+            12 => (3.258, 0.778, 1.717, 0.266),
+            13 => (3.336, 0.770, 1.693, 0.249),
+            14 => (3.407, 0.763, 1.672, 0.235),
+            15 => (3.472, 0.756, 1.653, 0.223),
+            16 => (3.532, 0.750, 1.637, 0.212),
+            17 => (3.588, 0.744, 1.622, 0.203),
+            18 => (3.640, 0.739, 1.608, 0.194),
+            19 => (3.689, 0.734, 1.597, 0.187),
+            20 => (3.735, 0.729, 1.585, 0.180),
+            _ => {
+                let nf = n.max(2) as f64;
+                let d2 = 2.0 * (nf.ln().sqrt()) + 0.5;
+                let d3 = 0.70;
+                (d2, d3, (d2 + 3.0 * d3) / d2, 3.0 / (d2 * nf.sqrt()))
+            }
+        };
+        let d1 = (d2 - 3.0 * d3).max(0.0);
+        let d2_lim = d2 + 3.0 * d3;
+        (d2, d3, d1, d2_lim, d4, a2)
+    }
+
     pub(super) fn exec_cchart(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, opts_str) = split_comma(rest);
         let (var_str, qualifiers) = split_qualifiers(main)?;
@@ -1239,11 +1363,28 @@ impl Interpreter {
         if names.len() < 2 {
             return Err("cchart requires defect_var and unit_var".to_string());
         }
-        let (gopts, saving) = self.parse_graph_options(opts_str);
-        let (xs, ys) = {
+        let mut nograph = false;
+        for opt in split_option_tokens(opts_str) {
+            let low = opt.to_ascii_lowercase();
+            if low == "nograph" || low == "nogr" {
+                nograph = true;
+            }
+        }
+        let (mut gopts, saving) = self.parse_graph_options(opts_str);
+        let (xs, ys, y_label, x_label) = {
             let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
             let yc = ds.column_index(&names[0])?;
             let xc = ds.column_index(&names[1])?;
+            let y_lbl = if !ds.variables[yc].label.is_empty() {
+                ds.variables[yc].label.clone()
+            } else {
+                ds.variables[yc].name.clone()
+            };
+            let x_lbl = if !ds.variables[xc].label.is_empty() {
+                ds.variables[xc].label.clone()
+            } else {
+                ds.variables[xc].name.clone()
+            };
             let mask = self.selected_mask(ds, &qualifiers)?;
             let (mut xs, mut ys) = (Vec::new(), Vec::new());
             for (r, &sel) in mask.iter().enumerate() {
@@ -1254,7 +1395,7 @@ impl Interpreter {
                     }
                 }
             }
-            (xs, ys)
+            (xs, ys, y_lbl, x_lbl)
         };
         if ys.is_empty() {
             return Err("cchart: no observations".to_string());
@@ -1263,27 +1404,504 @@ impl Interpreter {
         let s = cbar.max(0.0).sqrt();
         let ucl = cbar + 3.0 * s;
         let lcl = (cbar - 3.0 * s).max(0.0);
-        let out_cnt = ys.iter().filter(|&&y| y > ucl || y < lcl).count();
+        let below_cnt = ys.iter().filter(|&&y| y < lcl).count();
+        let above_cnt = ys.iter().filter(|&&y| y > ucl).count();
+        let out_cnt = below_cnt + above_cnt;
         self.r_results.clear();
         self.r_results.insert("N".to_string(), Cell::Number(ys.len() as f64));
         self.r_results.insert("cbar".to_string(), Cell::Number(cbar));
+        self.r_results.insert("ucl_c".to_string(), Cell::Number(ucl));
+        self.r_results.insert("lcl_c".to_string(), Cell::Number(lcl));
+        self.r_results.insert("out_c".to_string(), Cell::Number(out_cnt as f64));
+        self.r_results.insert("below_c".to_string(), Cell::Number(below_cnt as f64));
+        self.r_results.insert("above_c".to_string(), Cell::Number(above_cnt as f64));
         self.r_results.insert("ucl".to_string(), Cell::Number(ucl));
         self.r_results.insert("lcl".to_string(), Cell::Number(lcl));
         self.r_results.insert("out".to_string(), Cell::Number(out_cnt as f64));
+        let note = Self::qc_out_note(out_cnt);
+        if !nograph {
+            if gopts.ytitle.is_none() {
+                gopts.ytitle = Some(y_label);
+            }
+            if gopts.xtitle.is_none() {
+                gopts.xtitle = Some(x_label.clone());
+            }
+            if gopts.note.is_none() {
+                gopts.note = Some(note.clone());
+            }
+            gopts.ylines = vec![lcl, cbar, ucl];
+            gopts.yline_labels = vec![
+                (ucl, Self::fmt_qc_num(ucl, 7)),
+                (cbar, Self::fmt_qc_num(cbar, 7)),
+                (lcl, Self::fmt_qc_num(lcl, 7)),
+            ];
+            let series = vec![crate::graphics::Series {
+                label: names[0].clone(),
+                kind: crate::graphics::PlotKind::Connected,
+                xs,
+                ys,
+            }];
+            let svg = crate::graphics::render_twoway_svg(&series, &x_label, &gopts)?;
+            self.maybe_save_svg(&svg, saving)?;
+            self.last_graph_svg = Some(svg);
+        }
+        if !quiet {
+            println!("UCL = {}", Self::fmt_qc_num(ucl, 7));
+            println!("CL  = {}", Self::fmt_qc_num(cbar, 7));
+            println!("LCL = {}", Self::fmt_qc_num(lcl, 7));
+            println!("{note}");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_pchart(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&var_str);
+        if names.len() < 3 {
+            return Err("pchart requires reject_var, unit_var, and ssize_var".to_string());
+        }
+        let mut stabilize = false;
+        let mut nograph = false;
+        let mut gen_vars: Option<Vec<String>> = None;
+        for opt in split_option_tokens(opts_str) {
+            let low = opt.to_ascii_lowercase();
+            if low == "stabilize" || low == "stabilized" || low == "stab" {
+                stabilize = true;
+            } else if low == "nograph" || low == "nogr" {
+                nograph = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["generate", "gen"]) {
+                gen_vars = Some(split_names(&inner));
+            }
+        }
+        let (mut gopts, saving) = self.parse_graph_options(opts_str);
+        let (rows, xs, ps, ns, x_label) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let rc = ds.column_index(&names[0])?;
+            let xc = ds.column_index(&names[1])?;
+            let sc = ds.column_index(&names[2])?;
+            let x_lbl = if !ds.variables[xc].label.is_empty() {
+                ds.variables[xc].label.clone()
+            } else {
+                ds.variables[xc].name.clone()
+            };
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let (mut rows, mut xs, mut ps, mut ns) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel {
+                    if let (Some(d), Some(x), Some(n)) = (
+                        ds.rows[r][rc].as_number(),
+                        ds.rows[r][xc].as_number(),
+                        ds.rows[r][sc].as_number(),
+                    ) {
+                        if n > 0.0 {
+                            rows.push(r);
+                            xs.push(x);
+                            ps.push(d / n);
+                            ns.push(n);
+                        }
+                    }
+                }
+            }
+            (rows, xs, ps, ns, x_lbl)
+        };
+        if ps.is_empty() {
+            return Err("pchart: no observations".to_string());
+        }
+        let k = ps.len();
+        let pbar = ps.iter().sum::<f64>() / (k as f64);
+        let lcls: Vec<f64> = ns.iter().map(|&n| pbar - 3.0 * (pbar * (1.0 - pbar) / n).max(0.0).sqrt()).collect();
+        let ucls: Vec<f64> = ns.iter().map(|&n| pbar + 3.0 * (pbar * (1.0 - pbar) / n).max(0.0).sqrt()).collect();
+        let below_cnt = (0..k).filter(|&i| ps[i] < lcls[i]).count();
+        let above_cnt = (0..k).filter(|&i| ps[i] > ucls[i]).count();
+        let out_cnt = below_cnt + above_cnt;
+        let same_n = ns.iter().all(|&n| (n - ns[0]).abs() < 1e-12);
+        let lcl_store = if same_n { lcls[0] } else { f64::NAN };
+        let ucl_store = if same_n { ucls[0] } else { f64::NAN };
+        if let Some(gv) = gen_vars {
+            let ds = self.dataset.as_mut().unwrap();
+            let nrows = ds.row_count();
+            let specs = [(0usize, &ps), (1usize, &lcls), (2usize, &ucls)];
+            for (gi, vals) in specs {
+                if let Some(vname) = gv.get(gi) {
+                    let mut col = vec![Cell::Missing; nrows];
+                    for (&r, &v) in rows.iter().zip(vals.iter()) {
+                        col[r] = Cell::Number(v);
+                    }
+                    if let Some(existing) = ds.variables.iter().position(|v| v.name.eq_ignore_ascii_case(vname)) {
+                        for (r, c) in col.into_iter().enumerate() {
+                            ds.rows[r][existing] = c;
+                        }
+                    } else {
+                        ds.variables.push(VariableMeta {
+                            name: vname.clone(),
+                            storage_type: VariableType::Float,
+                            format: "%9.0g".to_string(),
+                            value_label: String::new(),
+                            label: String::new(),
+                        });
+                        for (r, c) in col.into_iter().enumerate() {
+                            ds.rows[r].push(c);
+                        }
+                    }
+                }
+            }
+        }
+        self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(k as f64));
+        self.r_results.insert("pbar".to_string(), Cell::Number(pbar));
+        self.r_results.insert("lcl_p".to_string(), if lcl_store.is_finite() { Cell::Number(lcl_store) } else { Cell::Missing });
+        self.r_results.insert("ucl_p".to_string(), if ucl_store.is_finite() { Cell::Number(ucl_store) } else { Cell::Missing });
+        self.r_results.insert("out_p".to_string(), Cell::Number(out_cnt as f64));
+        self.r_results.insert("below_p".to_string(), Cell::Number(below_cnt as f64));
+        self.r_results.insert("above_p".to_string(), Cell::Number(above_cnt as f64));
+        let out_note = Self::qc_out_note(out_cnt);
+        if !nograph {
+            if gopts.xtitle.is_none() {
+                gopts.xtitle = Some(x_label.clone());
+            }
+            let ys_plot = if stabilize {
+                let zs: Vec<f64> = (0..k)
+                    .map(|i| {
+                        let se = (pbar * (1.0 - pbar) / ns[i]).max(1e-30).sqrt();
+                        (ps[i] - pbar) / se
+                    })
+                    .collect();
+                if gopts.ytitle.is_none() {
+                    gopts.ytitle = Some("Fraction defective — Standard Deviation units".to_string());
+                }
+                gopts.ylines = vec![-3.0, 0.0, 3.0];
+                gopts.yline_labels = vec![(3.0, "3".to_string()), (0.0, "0".to_string()), (-3.0, "-3".to_string())];
+                if gopts.note.is_none() {
+                    gopts.note = Some(format!(
+                        "Stabilized p Chart, average number of defects = {}.  {out_note}",
+                        Self::fmt_qc_num(pbar, 4)
+                    ));
+                }
+                zs
+            } else {
+                if gopts.ytitle.is_none() {
+                    gopts.ytitle = Some("Fraction defective".to_string());
+                }
+                if gopts.note.is_none() {
+                    gopts.note = Some(out_note.clone());
+                }
+                if same_n {
+                    gopts.ylines = vec![lcls[0], pbar, ucls[0]];
+                    gopts.yline_labels = vec![
+                        (ucls[0], Self::fmt_qc_num(ucls[0], 7)),
+                        (pbar, Self::fmt_qc_num(pbar, 7)),
+                        (lcls[0], Self::fmt_qc_num(lcls[0], 7)),
+                    ];
+                } else {
+                    gopts.ylines = vec![pbar];
+                    gopts.yline_labels = vec![(pbar, Self::fmt_qc_num(pbar, 7))];
+                }
+                ps.clone()
+            };
+            let mut series = vec![crate::graphics::Series {
+                label: names[0].clone(),
+                kind: crate::graphics::PlotKind::Connected,
+                xs: xs.clone(),
+                ys: ys_plot,
+            }];
+            if !stabilize && !same_n {
+                series.push(crate::graphics::Series {
+                    label: "UCL".to_string(),
+                    kind: crate::graphics::PlotKind::Line,
+                    xs: xs.clone(),
+                    ys: ucls.clone(),
+                });
+                series.push(crate::graphics::Series {
+                    label: "LCL".to_string(),
+                    kind: crate::graphics::PlotKind::Line,
+                    xs,
+                    ys: lcls.clone(),
+                });
+            }
+            let svg = crate::graphics::render_twoway_svg(&series, &x_label, &gopts)?;
+            self.maybe_save_svg(&svg, saving)?;
+            self.last_graph_svg = Some(svg);
+        }
+        if !quiet {
+            if stabilize {
+                println!(
+                    "Stabilized p Chart, average number of defects = {}.",
+                    Self::fmt_qc_num(pbar, 4)
+                );
+            } else {
+                if same_n {
+                    println!("UCL = {}", Self::fmt_qc_num(ucls[0], 7));
+                }
+                println!("CL  = {}", Self::fmt_qc_num(pbar, 7));
+                if same_n {
+                    println!("LCL = {}", Self::fmt_qc_num(lcls[0], 7));
+                }
+            }
+            println!("{out_note}");
+        }
+        Ok(())
+    }
+
+    fn compute_rchart_svg_and_stats(
+        &self,
+        var_str: &str,
+        qualifiers: &Qualifiers,
+        opts_str: &str,
+    ) -> Result<(String, usize, f64, f64, f64, usize, usize, usize), String> {
+        let mut std_opt: Option<f64> = None;
+        for opt in split_option_tokens(opts_str) {
+            if let Some(inner) = parse_paren_option(&opt, &["std", "stddev"]) {
+                std_opt = inner.trim().parse::<f64>().ok();
+            }
+        }
+        let (mut gopts, _) = self.parse_graph_options(opts_str);
+        let (xs, ranges, n_sub) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let cols = expand_varlist_columns(ds, var_str)?;
+            if cols.len() < 2 {
+                return Err("rchart requires at least 2 variables".to_string());
+            }
+            let mask = self.selected_mask(ds, qualifiers)?;
+            let mut xs = Vec::new();
+            let mut ranges = Vec::new();
+            let mut idx = 0usize;
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel { continue; }
+                let vals: Vec<f64> = cols.iter().filter_map(|&c| ds.rows[r][c].as_number()).collect();
+                if vals.len() < 2 { continue; }
+                idx += 1;
+                let mn = vals.iter().copied().fold(f64::INFINITY, f64::min);
+                let mx = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                xs.push(idx as f64);
+                ranges.push(mx - mn);
+            }
+            (xs, ranges, cols.len())
+        };
+        if ranges.is_empty() {
+            return Err("rchart: no observations".to_string());
+        }
+        let (d2, _d3, d1, d2_lim, d4, _a2) = Self::qc_constants(n_sub);
+        let rbar = ranges.iter().sum::<f64>() / (ranges.len() as f64);
+        let (cl, lcl, ucl) = if let Some(sig) = std_opt {
+            (d2 * sig, d1 * sig, d2_lim * sig)
+        } else {
+            (rbar, 0.0, d4 * rbar)
+        };
+        let below_cnt = ranges.iter().filter(|&&y| y < lcl).count();
+        let above_cnt = ranges.iter().filter(|&&y| y > ucl).count();
+        let out_cnt = below_cnt + above_cnt;
+        let note = Self::qc_out_note(out_cnt);
+        if gopts.ytitle.is_none() {
+            gopts.ytitle = Some("Range".to_string());
+        }
+        if gopts.xtitle.is_none() {
+            gopts.xtitle = Some("Sample".to_string());
+        }
+        if gopts.note.is_none() {
+            gopts.note = Some(note);
+        }
+        gopts.ylines = vec![lcl, cl, ucl];
+        gopts.yline_labels = vec![
+            (ucl, Self::fmt_qc_num(ucl, 7)),
+            (cl, Self::fmt_qc_num(cl, 7)),
+            (lcl, Self::fmt_qc_num(lcl, 7)),
+        ];
         let series = vec![crate::graphics::Series {
-            label: names[0].clone(),
+            label: "Range".to_string(),
             kind: crate::graphics::PlotKind::Connected,
             xs,
-            ys,
+            ys: ranges.clone(),
         }];
-        let svg = crate::graphics::render_twoway_svg(&series, &names[1], &gopts)?;
-        self.maybe_save_svg(&svg, saving)?;
-        self.last_graph_svg = Some(svg);
+        let svg = crate::graphics::render_twoway_svg(&series, "Sample", &gopts)?;
+        Ok((svg, ranges.len(), cl, lcl, ucl, out_cnt, below_cnt, above_cnt))
+    }
+
+    fn compute_xchart_svg_and_stats(
+        &self,
+        var_str: &str,
+        qualifiers: &Qualifiers,
+        opts_str: &str,
+    ) -> Result<(String, usize, f64, f64, f64, usize, usize, usize), String> {
+        let mut mean_opt: Option<f64> = None;
+        let mut std_opt: Option<f64> = None;
+        let mut lower_opt: Option<f64> = None;
+        let mut upper_opt: Option<f64> = None;
+        for opt in split_option_tokens(opts_str) {
+            if let Some(inner) = parse_paren_option(&opt, &["mean"]) {
+                mean_opt = inner.trim().parse::<f64>().ok();
+            } else if let Some(inner) = parse_paren_option(&opt, &["std", "stddev"]) {
+                std_opt = inner.trim().parse::<f64>().ok();
+            } else if let Some(inner) = parse_paren_option(&opt, &["lower"]) {
+                lower_opt = inner.trim().parse::<f64>().ok();
+            } else if let Some(inner) = parse_paren_option(&opt, &["upper"]) {
+                upper_opt = inner.trim().parse::<f64>().ok();
+            }
+        }
+        let (mut gopts, _) = self.parse_graph_options(opts_str);
+        let (xs, means, ranges, n_sub) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let cols = expand_varlist_columns(ds, var_str)?;
+            if cols.len() < 2 {
+                return Err("xchart requires at least 2 variables".to_string());
+            }
+            let mask = self.selected_mask(ds, qualifiers)?;
+            let mut xs = Vec::new();
+            let mut means = Vec::new();
+            let mut ranges = Vec::new();
+            let mut idx = 0usize;
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel { continue; }
+                let vals: Vec<f64> = cols.iter().filter_map(|&c| ds.rows[r][c].as_number()).collect();
+                if vals.is_empty() { continue; }
+                idx += 1;
+                let m = vals.iter().sum::<f64>() / (vals.len() as f64);
+                let mn = vals.iter().copied().fold(f64::INFINITY, f64::min);
+                let mx = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                xs.push(idx as f64);
+                means.push(m);
+                ranges.push(mx - mn);
+            }
+            (xs, means, ranges, cols.len())
+        };
+        if means.is_empty() {
+            return Err("xchart: no observations".to_string());
+        }
+        let (_d2, _d3, _d1, _d2_lim, _d4, a2) = Self::qc_constants(n_sub);
+        let xbar = mean_opt.unwrap_or_else(|| means.iter().sum::<f64>() / (means.len() as f64));
+        let rbar = ranges.iter().sum::<f64>() / (ranges.len() as f64);
+        let (def_lcl, def_ucl) = if let Some(sig) = std_opt {
+            let half = 3.0 * sig / (n_sub as f64).sqrt();
+            (xbar - half, xbar + half)
+        } else {
+            (xbar - a2 * rbar, xbar + a2 * rbar)
+        };
+        let lcl = lower_opt.unwrap_or(def_lcl);
+        let ucl = upper_opt.unwrap_or(def_ucl);
+        let below_cnt = means.iter().filter(|&&y| y < lcl).count();
+        let above_cnt = means.iter().filter(|&&y| y > ucl).count();
+        let out_cnt = below_cnt + above_cnt;
+        let note = Self::qc_out_note(out_cnt);
+        if gopts.ytitle.is_none() {
+            gopts.ytitle = Some("Average".to_string());
+        }
+        if gopts.xtitle.is_none() {
+            gopts.xtitle = Some("Sample".to_string());
+        }
+        if gopts.note.is_none() {
+            gopts.note = Some(note);
+        }
+        gopts.ylines = vec![lcl, xbar, ucl];
+        gopts.yline_labels = vec![
+            (ucl, Self::fmt_qc_num(ucl, 7)),
+            (xbar, Self::fmt_qc_num(xbar, 7)),
+            (lcl, Self::fmt_qc_num(lcl, 7)),
+        ];
+        let series = vec![crate::graphics::Series {
+            label: "Average".to_string(),
+            kind: crate::graphics::PlotKind::Connected,
+            xs,
+            ys: means.clone(),
+        }];
+        let svg = crate::graphics::render_twoway_svg(&series, "Sample", &gopts)?;
+        Ok((svg, means.len(), xbar, lcl, ucl, out_cnt, below_cnt, above_cnt))
+    }
+
+    pub(super) fn exec_rchart(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let nograph = split_option_tokens(opts_str).iter().any(|o| o.eq_ignore_ascii_case("nograph"));
+        let (_, saving) = self.parse_graph_options(opts_str);
+        let (svg, k, cl, lcl, ucl, out_cnt, below_cnt, above_cnt) =
+            self.compute_rchart_svg_and_stats(&var_str, &qualifiers, opts_str)?;
+        self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(k as f64));
+        self.r_results.insert("central_line".to_string(), Cell::Number(cl));
+        self.r_results.insert("lcl_r".to_string(), Cell::Number(lcl));
+        self.r_results.insert("ucl_r".to_string(), Cell::Number(ucl));
+        self.r_results.insert("out_r".to_string(), Cell::Number(out_cnt as f64));
+        self.r_results.insert("below_r".to_string(), Cell::Number(below_cnt as f64));
+        self.r_results.insert("above_r".to_string(), Cell::Number(above_cnt as f64));
+        if !nograph {
+            self.maybe_save_svg(&svg, saving)?;
+            self.last_graph_svg = Some(svg);
+        }
         if !quiet {
-            println!("UCL = {}", coef_table::fmt_g(ucl, 9));
-            println!("CL  = {}", coef_table::fmt_g(cbar, 9));
-            println!("LCL = {}", coef_table::fmt_g(lcl, 9));
-            println!("{out_cnt} units are out of control.");
+            println!("UCL = {}", Self::fmt_qc_num(ucl, 7));
+            println!("CL  = {}", Self::fmt_qc_num(cl, 7));
+            println!("LCL = {}", Self::fmt_qc_num(lcl, 7));
+            println!("{}", Self::qc_out_note(out_cnt));
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_xchart(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let nograph = split_option_tokens(opts_str).iter().any(|o| o.eq_ignore_ascii_case("nograph"));
+        let (_, saving) = self.parse_graph_options(opts_str);
+        let (svg, k, xbar, lcl, ucl, out_cnt, below_cnt, above_cnt) =
+            self.compute_xchart_svg_and_stats(&var_str, &qualifiers, opts_str)?;
+        self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(k as f64));
+        self.r_results.insert("xbar".to_string(), Cell::Number(xbar));
+        self.r_results.insert("lcl_x".to_string(), Cell::Number(lcl));
+        self.r_results.insert("ucl_x".to_string(), Cell::Number(ucl));
+        self.r_results.insert("out_x".to_string(), Cell::Number(out_cnt as f64));
+        self.r_results.insert("below_x".to_string(), Cell::Number(below_cnt as f64));
+        self.r_results.insert("above_x".to_string(), Cell::Number(above_cnt as f64));
+        if !nograph {
+            self.maybe_save_svg(&svg, saving)?;
+            self.last_graph_svg = Some(svg);
+        }
+        if !quiet {
+            println!("UCL = {}", Self::fmt_qc_num(ucl, 7));
+            println!("CL  = {}", Self::fmt_qc_num(xbar, 7));
+            println!("LCL = {}", Self::fmt_qc_num(lcl, 7));
+            println!("{}", Self::qc_out_note(out_cnt));
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_shewhart(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let nograph = split_option_tokens(opts_str).iter().any(|o| o.eq_ignore_ascii_case("nograph"));
+        let (_, saving) = self.parse_graph_options(opts_str);
+        let (x_svg, kx, xbar, lcl_x, ucl_x, out_x, below_x, above_x) =
+            self.compute_xchart_svg_and_stats(&var_str, &qualifiers, opts_str)?;
+        let (r_svg, _kr, cl_r, lcl_r, ucl_r, out_r, below_r, above_r) =
+            self.compute_rchart_svg_and_stats(&var_str, &qualifiers, opts_str)?;
+        self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(kx as f64));
+        self.r_results.insert("xbar".to_string(), Cell::Number(xbar));
+        self.r_results.insert("lcl_x".to_string(), Cell::Number(lcl_x));
+        self.r_results.insert("ucl_x".to_string(), Cell::Number(ucl_x));
+        self.r_results.insert("out_x".to_string(), Cell::Number(out_x as f64));
+        self.r_results.insert("below_x".to_string(), Cell::Number(below_x as f64));
+        self.r_results.insert("above_x".to_string(), Cell::Number(above_x as f64));
+        self.r_results.insert("central_line".to_string(), Cell::Number(cl_r));
+        self.r_results.insert("lcl_r".to_string(), Cell::Number(lcl_r));
+        self.r_results.insert("ucl_r".to_string(), Cell::Number(ucl_r));
+        self.r_results.insert("out_r".to_string(), Cell::Number(out_r as f64));
+        self.r_results.insert("below_r".to_string(), Cell::Number(below_r as f64));
+        self.r_results.insert("above_r".to_string(), Cell::Number(above_r as f64));
+        if !nograph {
+            let strip_svg = |s: &str| -> String {
+                let body = s.split_once('>').map(|(_, r)| r).unwrap_or(s);
+                body.strip_suffix("</svg>\n").or_else(|| body.strip_suffix("</svg>")).unwrap_or(body).to_string()
+            };
+            let combined = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"720\" height=\"1060\" viewBox=\"0 0 720 1060\">\n<g transform=\"translate(0,0)\">\n{}\n</g>\n<g transform=\"translate(0,530)\">\n{}\n</g>\n</svg>\n",
+                strip_svg(&x_svg),
+                strip_svg(&r_svg)
+            );
+            self.maybe_save_svg(&combined, saving)?;
+            self.last_graph_svg = Some(combined);
+        }
+        if !quiet {
+            println!("X chart: {}", Self::qc_out_note(out_x));
+            println!("R chart: {}", Self::qc_out_note(out_r));
         }
         Ok(())
     }
@@ -1468,10 +2086,31 @@ impl Interpreter {
         let Some(vname) = names.first() else {
             return Err("spikeplot requires a variable name".to_string());
         };
-        let (gopts, saving) = self.parse_graph_options(opts_str);
-        let (xs, ys) = {
+        let mut round_step: Option<f64> = None;
+        let mut root_mode = false;
+        let mut frac_mode = false;
+        for opt in split_option_tokens(opts_str) {
+            let low = opt.to_ascii_lowercase();
+            if low == "root" {
+                root_mode = true;
+            } else if low == "fraction" || low == "frac" {
+                frac_mode = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["round"]) {
+                round_step = inner.trim().parse::<f64>().ok().filter(|&v| v > 0.0);
+            }
+        }
+        if root_mode && frac_mode {
+            return Err(rc_err(198, "options root and fraction may not be combined"));
+        }
+        let (mut gopts, saving) = self.parse_graph_options(opts_str);
+        let (xs, mut ys, x_label) = {
             let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
             let vc = ds.column_index(vname)?;
+            let x_lbl = if !ds.variables[vc].label.is_empty() {
+                ds.variables[vc].label.clone()
+            } else {
+                ds.variables[vc].name.clone()
+            };
             let wc = match &weight_opt {
                 Some((_, wv)) => Some(ds.column_index(wv)?),
                 None => None,
@@ -1480,7 +2119,12 @@ impl Interpreter {
             let mut bins: std::collections::BTreeMap<i64, (f64, f64)> = std::collections::BTreeMap::new();
             for (r, &sel) in mask.iter().enumerate() {
                 if sel {
-                    if let Some(x) = ds.rows[r][vc].as_number() {
+                    if let Some(raw_x) = ds.rows[r][vc].as_number() {
+                        let x = if let Some(step) = round_step {
+                            (raw_x / step).round() * step
+                        } else {
+                            raw_x
+                        };
                         let w = wc.and_then(|c| ds.rows[r][c].as_number()).unwrap_or(1.0);
                         let key = (x * 1e6).round() as i64;
                         let entry = bins.entry(key).or_insert((x, 0.0));
@@ -1490,15 +2134,38 @@ impl Interpreter {
             }
             let xs: Vec<f64> = bins.values().map(|p| p.0).collect();
             let ys: Vec<f64> = bins.values().map(|p| p.1).collect();
-            (xs, ys)
+            (xs, ys, x_lbl)
         };
+        if root_mode {
+            for y in &mut ys {
+                *y = y.max(0.0).sqrt();
+            }
+            if gopts.ytitle.is_none() {
+                gopts.ytitle = Some("Root of frequency".to_string());
+            }
+        } else if frac_mode {
+            let total: f64 = ys.iter().sum();
+            if total > 0.0 {
+                for y in &mut ys {
+                    *y /= total;
+                }
+            }
+            if gopts.ytitle.is_none() {
+                gopts.ytitle = Some("Fraction".to_string());
+            }
+        } else if gopts.ytitle.is_none() {
+            gopts.ytitle = Some("Frequency".to_string());
+        }
+        if gopts.xtitle.is_none() {
+            gopts.xtitle = Some(x_label.clone());
+        }
         let series = vec![crate::graphics::Series {
             label: vname.clone(),
             kind: crate::graphics::PlotKind::Bar,
             xs,
             ys,
         }];
-        let svg = crate::graphics::render_twoway_svg(&series, vname, &gopts)?;
+        let svg = crate::graphics::render_twoway_svg(&series, &x_label, &gopts)?;
         self.maybe_save_svg(&svg, saving)?;
         self.last_graph_svg = Some(svg);
         if !quiet {

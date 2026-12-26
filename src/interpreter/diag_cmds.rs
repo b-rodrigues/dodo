@@ -3437,8 +3437,14 @@ impl Interpreter {
         let mut pairwise = false;
         let mut posdef = false;
         let mut edwards = false;
+        let mut notable = false;
+        let mut matrix_mode = false;
+        let mut zeroadjust = false;
         let mut stats_opts: Vec<String> = vec!["rho".to_string()];
         let mut bonferroni = false;
+        let mut sidak = false;
+        let mut star_level: Option<f64> = None;
+        let mut print_level: Option<f64> = None;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
             if low == "pw" || low == "pairwise" {
@@ -3447,21 +3453,34 @@ impl Interpreter {
                 posdef = true;
             } else if low == "edwards" {
                 edwards = true;
-            } else if low == "bonferroni" {
+            } else if low == "notable" {
+                notable = true;
+            } else if low == "matrix" {
+                matrix_mode = true;
+            } else if low == "zeroadjust" {
+                zeroadjust = true;
+            } else if low == "bonferroni" || low == "bonf" {
                 bonferroni = true;
+            } else if low == "sidak" || low == "sid" {
+                sidak = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["stats"]) {
                 stats_opts = inner
                     .split_whitespace()
                     .map(|s| s.to_ascii_lowercase())
                     .collect();
-            } else if parse_paren_option(&opt, &["format", "star", "print"]).is_some() {
-                // tolerated formatting options
+            } else if let Some(inner) = parse_paren_option(&opt, &["star"]) {
+                star_level = inner.trim().parse::<f64>().ok();
+            } else if let Some(inner) = parse_paren_option(&opt, &["print"]) {
+                print_level = inner.trim().parse::<f64>().ok();
+            } else if parse_paren_option(&opt, &["format"]).is_some() {
+                // tolerated formatting option
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let (var_str, qualifiers) = split_qualifiers(main)?;
-        let (names, data_cols): (Vec<String>, Vec<Vec<Option<f64>>>) = {
+        let (main_no_w, weight_opt) = split_weight_clause(main)?;
+        let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let (names, data_cols, weight_col): (Vec<String>, Vec<Vec<Option<f64>>>, Vec<f64>) = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -3470,6 +3489,10 @@ impl Interpreter {
             if cols.len() < 2 {
                 return Err(rc_err(198, "tetrachoric requires at least two variables"));
             }
+            let wc = match &weight_opt {
+                Some((_, wv)) => Some(ds.column_index(wv)?),
+                None => None,
+            };
             let mask = self.selected_mask(ds, &qualifiers)?;
             let mut nms = Vec::with_capacity(cols.len());
             let mut dcols = Vec::with_capacity(cols.len());
@@ -3484,15 +3507,30 @@ impl Interpreter {
                     .collect();
                 dcols.push(vals);
             }
-            (nms, dcols)
+            let wvals: Vec<f64> = ds
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|&(r, _)| mask[r])
+                .map(|(_, row)| match wc {
+                    Some(c) => row[c].as_number().unwrap_or(0.0),
+                    None => 1.0,
+                })
+                .collect();
+            (nms, dcols, wvals)
         };
         let p = names.len();
         let nrows = data_cols[0].len();
 
         let listwise_rows: Vec<bool> = (0..nrows)
-            .map(|r| data_cols.iter().all(|c| c[r].is_some()))
+            .map(|r| data_cols.iter().all(|c| c[r].is_some()) && weight_col[r] > 0.0)
             .collect();
-        let n_listwise = listwise_rows.iter().filter(|&&b| b).count();
+        let n_listwise: usize = listwise_rows
+            .iter()
+            .enumerate()
+            .filter(|&(_r, &b)| b)
+            .map(|(r, _)| weight_col[r].round() as usize)
+            .sum();
 
         let mut rho_mat = vec![vec![1.0_f64; p]; p];
         let mut se_mat = vec![vec![0.0_f64; p]; p];
@@ -3508,20 +3546,33 @@ impl Interpreter {
                 if !pairwise && !listwise_rows[r] {
                     continue;
                 }
+                let w = weight_col[r];
+                if w <= 0.0 {
+                    continue;
+                }
                 if let (Some(a), Some(b)) = (data_cols[ci][r], data_cols[cj][r]) {
                     let ab = a != 0.0;
                     let bb = b != 0.0;
                     match (ab, bb) {
-                        (false, false) => n00 += 1.0,
-                        (false, true) => n01 += 1.0,
-                        (true, false) => n10 += 1.0,
-                        (true, true) => n11 += 1.0,
+                        (false, false) => n00 += w,
+                        (false, true) => n01 += w,
+                        (true, false) => n10 += w,
+                        (true, true) => n11 += w,
                     }
                 }
             }
             let n = n00 + n01 + n10 + n11;
             if n == 0.0 {
                 return (f64::NAN, f64::NAN, f64::NAN, 0);
+            }
+            if zeroadjust {
+                let n_zeros = [n00, n01, n10, n11].iter().filter(|&&v| v == 0.0).count();
+                if n_zeros == 1 {
+                    if n00 == 0.0 { n00 += 0.5; n01 -= 0.5; n10 -= 0.5; n11 += 0.5; }
+                    else if n01 == 0.0 { n00 -= 0.5; n01 += 0.5; n10 += 0.5; n11 -= 0.5; }
+                    else if n10 == 0.0 { n00 -= 0.5; n01 += 0.5; n10 += 0.5; n11 -= 0.5; }
+                    else if n11 == 0.0 { n00 += 0.5; n01 -= 0.5; n10 -= 0.5; n11 += 0.5; }
+                }
             }
             let p1 = (n10 + n11) / n;
             let p2 = (n01 + n11) / n;
@@ -3570,8 +3621,17 @@ impl Interpreter {
                 }
                 0.5 * (a + b)
             };
-            // Asymptotic SE via Fisher information of bivariate normal
-            let se = if rho.is_finite() && p1 > 0.0 && p1 < 1.0 && p2 > 0.0 && p2 < 1.0 {
+            // Asymptotic SE: Edwards & Edwards (1984) formula or bivariate normal Fisher info
+            let se = if edwards {
+                if n00 > 0.0 && n01 > 0.0 && n10 > 0.0 && n11 > 0.0 {
+                    let alpha = (n00 * n11 / (n01 * n10)).powf(std::f64::consts::FRAC_PI_4);
+                    let fac = std::f64::consts::PI * alpha / (2.0 * (1.0 + alpha) * (1.0 + alpha));
+                    let var = fac * fac * (1.0 / n00 + 1.0 / n01 + 1.0 / n10 + 1.0 / n11);
+                    var.sqrt()
+                } else {
+                    f64::NAN
+                }
+            } else if rho.is_finite() && p1 > 0.0 && p1 < 1.0 && p2 > 0.0 && p2 < 1.0 {
                 let h = normal_inv_cdf(p1);
                 let k = normal_inv_cdf(p2);
                 let omr2 = (1.0 - rho * rho).max(1e-12);
@@ -3616,69 +3676,116 @@ impl Interpreter {
                     }
                 }
             }
+        } else if sidak {
+            let m = (p * (p - 1) / 2) as f64;
+            for i in 0..p {
+                for j in 0..p {
+                    if i != j {
+                        p_mat[i][j] = (1.0 - (1.0 - p_mat[i][j]).powf(m)).clamp(0.0, 1.0);
+                    }
+                }
+            }
         }
+        let mut nneg_count = 0usize;
+        let mut max_diff = 0.0_f64;
         if posdef {
+            let orig_rho = rho_mat.clone();
             let (mut evals, evecs) = jacobi_eigen_symmetric(&rho_mat);
             for ev in &mut evals {
-                if *ev < 0.0 {
+                if *ev < -1e-12 {
+                    nneg_count += 1;
+                    *ev = 0.0;
+                } else if *ev < 0.0 {
                     *ev = 0.0;
                 }
             }
-            let mut adj = vec![vec![0.0; p]; p];
-            for i in 0..p {
-                for j in 0..p {
-                    let mut s = 0.0;
-                    for k in 0..p {
-                        s += evecs[i][k] * evals[k] * evecs[j][k];
+            if nneg_count > 0 {
+                let mut adj = vec![vec![0.0; p]; p];
+                for i in 0..p {
+                    for j in 0..p {
+                        let mut s = 0.0;
+                        for k in 0..p {
+                            s += evecs[i][k] * evals[k] * evecs[j][k];
+                        }
+                        adj[i][j] = s;
                     }
-                    adj[i][j] = s;
                 }
-            }
-            for i in 0..p {
-                let di = adj[i][i].sqrt().max(1e-12);
-                for j in 0..p {
-                    let dj = adj[j][j].sqrt().max(1e-12);
-                    rho_mat[i][j] = adj[i][j] / (di * dj);
+                for i in 0..p {
+                    let di = adj[i][i].sqrt().max(1e-12);
+                    for j in 0..p {
+                        let dj = adj[j][j].sqrt().max(1e-12);
+                        rho_mat[i][j] = adj[i][j] / (di * dj);
+                        max_diff = max_diff.max((rho_mat[i][j] - orig_rho[i][j]).abs());
+                    }
                 }
             }
         }
 
-        if !quiet {
-            if !pairwise {
-                println!("(obs={n_listwise})");
-            }
-            println!();
-            print!("{:>13}", "");
-            for nm in &names {
-                print!("  {nm:>8}");
-            }
-            println!();
-            println!("{}", "-".repeat(13 + p * 10));
-            for i in 0..p {
-                for st in &stats_opts {
-                    let row_lbl = if st == "rho" { names[i].as_str() } else { "" };
-                    print!("{row_lbl:>12}  ");
-                    for j in 0..=i {
-                        match st.as_str() {
-                            "se" => {
-                                if i == j {
-                                    print!("          ");
-                                } else {
-                                    print!("   {:>7.4}", se_mat[i][j]);
+        if !quiet && !notable {
+            if p == 2 && !matrix_mode && !pairwise {
+                println!("Number of obs = {}", coef_table::fmt_int_commas(n_listwise));
+                println!("Tetrachoric rho = {:>7.4}", rho_mat[1][0]);
+                println!("Std error       = {:>7.4}", se_mat[1][0]);
+                println!();
+                println!("Test of Ho: {} and {} are independent", names[0], names[1]);
+                println!("2-sided exact P = {:>7.4}", p_mat[1][0]);
+            } else {
+                if posdef && nneg_count > 0 {
+                    println!("correlation matrix is not positive semidefinite;");
+                    println!("it has {nneg_count} negative eigenvalues");
+                    println!("maxdiff(corr,adj-corr) = {max_diff:.4}");
+                }
+                if !pairwise {
+                    println!("(obs={n_listwise})");
+                }
+                println!();
+                print!("{:>13}", "");
+                for nm in &names {
+                    print!("  {nm:>8}");
+                }
+                println!();
+                println!("{}", "-".repeat(13 + p * 10));
+                for i in 0..p {
+                    for st in &stats_opts {
+                        let row_lbl = if st == "rho" { names[i].as_str() } else { "" };
+                        print!("{row_lbl:>12}  ");
+                        for j in 0..=i {
+                            match st.as_str() {
+                                "se" => {
+                                    if i == j {
+                                        print!("          ");
+                                    } else {
+                                        print!("   {:>7.4}", se_mat[i][j]);
+                                    }
+                                }
+                                "p" => {
+                                    if i == j {
+                                        print!("          ");
+                                    } else {
+                                        print!("   {:>7.4}", p_mat[i][j]);
+                                    }
+                                }
+                                "obs" => print!("   {:>7.0}", n_mat[i][j]),
+                                _ => {
+                                    if i != j {
+                                        if let Some(pl) = print_level {
+                                            if p_mat[i][j] > pl {
+                                                print!("          ");
+                                                continue;
+                                            }
+                                        }
+                                    }
+                                    let star = if i != j {
+                                        star_level.filter(|&sl| p_mat[i][j] <= sl).map(|_| "*").unwrap_or(" ")
+                                    } else {
+                                        " "
+                                    };
+                                    print!("   {:>6.4}{star}", rho_mat[i][j]);
                                 }
                             }
-                            "p" => {
-                                if i == j {
-                                    print!("          ");
-                                } else {
-                                    print!("   {:>7.4}", p_mat[i][j]);
-                                }
-                            }
-                            "obs" => print!("   {:>7.0}", n_mat[i][j]),
-                            _ => print!("   {:>7.4}", rho_mat[i][j]),
                         }
+                        println!();
                     }
-                    println!();
                 }
             }
         }
@@ -3696,19 +3803,29 @@ impl Interpreter {
         self.r_results.clear();
         self.r_results
             .insert("N".to_string(), Cell::Number(n_listwise as f64));
-        if p == 2 {
+        self.r_results
+            .insert("rho".to_string(), Cell::Number(rho_mat[1][0]));
+        self.r_results
+            .insert("se_rho".to_string(), Cell::Number(se_mat[1][0]));
+        self.r_results
+            .insert("p".to_string(), Cell::Number(p_mat[1][0]));
+        if posdef {
             self.r_results
-                .insert("rho".to_string(), Cell::Number(rho_mat[1][0]));
-            self.r_results
-                .insert("se_rho".to_string(), Cell::Number(se_mat[1][0]));
-            self.r_results
-                .insert("p".to_string(), Cell::Number(p_mat[1][0]));
+                .insert("nneg".to_string(), Cell::Number(nneg_count as f64));
         }
+        self.r_results.insert(
+            "method".to_string(),
+            Cell::String(if edwards { "edwards" } else { "bivariate normal" }.to_string()),
+        );
         self.r_matrices.clear();
         self.r_matrices
             .insert("Rho".to_string(), flatten(&rho_mat));
+        self.r_matrices
+            .insert("Se_Rho".to_string(), flatten(&se_mat));
         self.r_matrices.insert("SE".to_string(), flatten(&se_mat));
         self.r_matrices.insert("P".to_string(), flatten(&p_mat));
+        self.r_matrices
+            .insert("Nobs".to_string(), flatten(&n_mat));
         self.r_matrices.insert("N".to_string(), flatten(&n_mat));
         Ok(())
     }

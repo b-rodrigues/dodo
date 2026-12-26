@@ -1797,6 +1797,14 @@ impl Interpreter {
                 self.exec_tab1(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "tab2" => {
+                self.exec_tab2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "tabi" => {
+                self.exec_tabi(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "list" | "li" | "l" => {
                 self.exec_list(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -2164,6 +2172,10 @@ impl Interpreter {
             }
             "cci" => {
                 self.exec_cci(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mcci" => {
+                self.exec_mcci(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "cc" => {
@@ -4150,6 +4162,22 @@ impl Interpreter {
             }
             "cchart" => {
                 self.exec_cchart(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pchart" => {
+                self.exec_pchart(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rchart" => {
+                self.exec_rchart(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xchart" => {
+                self.exec_xchart(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "shewhart" => {
+                self.exec_shewhart(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "serrbar" => {
