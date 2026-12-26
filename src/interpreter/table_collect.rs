@@ -291,7 +291,7 @@ fn default_result_label(stat: &str) -> String {
         "mean" => "Mean".to_string(),
         "semean" => "Std. err.".to_string(),
         "variance" => "Variance".to_string(),
-        "sd" => "Std. dev.".to_string(),
+        "sd" => "Standard deviation".to_string(),
         "skewness" => "Skewness".to_string(),
         "kurtosis" => "Kurtosis".to_string(),
         "cv" => "CV".to_string(),
@@ -1903,7 +1903,7 @@ impl Interpreter {
             seen
         };
         if !has_result_in_layout && distinct_stats.len() > 1 && cmd_specs.is_empty() {
-            if row_factors.is_empty() {
+            if row_factors.is_empty() || !col_factors.is_empty() {
                 row_factors.push(DimFactor {
                     dim: "result".to_string(),
                     levels: None,

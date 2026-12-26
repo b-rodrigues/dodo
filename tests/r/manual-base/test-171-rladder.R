@@ -73,3 +73,49 @@ test_that("ladder: R oracle validates chi2(2) p-value relation and sample moment
   city_p <- c(0.000, 0.000, 0.147, 0.400, 0.067, 0.001, 0.000, 0.000, 0.000)
   expect_true(all(abs(exp(-city_chi / 2) - city_p) < 0.001))
 })
+
+test_that("ladder: manual example 2 gladder mpg with fraction SVG output", {
+  res <- run_manual_example(
+    c(
+      'use "auto.dta", clear',
+      "gladder mpg, fraction",
+      "graph export gladder_mpg.svg, replace"
+    )
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_plot_saved(res, "gladder_mpg.svg")
+
+  svg_path <- file.path(res$workdir, "gladder_mpg.svg")
+  if (file.exists(svg_path)) {
+    svg <- paste(readLines(svg_path, warn = FALSE), collapse = "\n")
+    expect_true(grepl("<svg\\b", svg), info = "gladder_mpg.svg missing <svg> root")
+    expect_true(grepl("</svg>", svg, fixed = TRUE), info = "gladder_mpg.svg missing closing </svg>")
+    expect_true(grepl("Fraction", svg, fixed = TRUE), info = "gladder_mpg.svg missing Fraction y-axis label")
+    expect_true(grepl("Mileage (mpg)", svg, fixed = TRUE), info = "gladder_mpg.svg missing x-axis title 'Mileage (mpg)'")
+    expect_true(
+      grepl("Histograms by transformation", svg, fixed = TRUE),
+      info = "gladder_mpg.svg missing manual caption 'Histograms by transformation'"
+    )
+
+    panels <- c(
+      "Cubic", "Square", "Identity",
+      "Square root", "Log", "1/Square root",
+      "Inverse", "1/Square", "1/Cubic"
+    )
+    for (panel in panels) {
+      expect_true(
+        grepl(panel, svg, fixed = TRUE),
+        info = paste("gladder_mpg.svg missing transformation panel title:", panel)
+      )
+    }
+
+    # Expect histogram bars across all 9 transformation panels and overlaid
+    # normal density curves (default in gladder unless nonormal is given).
+    rects <- regmatches(svg, gregexpr("<rect\\b", svg))[[1]]
+    expect_true(length(rects) >= 9L, info = "gladder_mpg.svg expected histogram bar rectangles")
+    paths <- regmatches(svg, gregexpr("<path\\b", svg))[[1]]
+    expect_true(length(paths) >= 9L, info = "gladder_mpg.svg expected 9 overlaid normal density curves")
+  }
+})

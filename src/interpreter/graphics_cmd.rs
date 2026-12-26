@@ -1,5 +1,94 @@
 use super::*;
 
+// Fan & Gijbels (1996) rule-of-thumb bandwidth per [R] lpoly eq. (3):
+// fit global polynomial of degree p_eff + 3 (using p_eff = p+1 when p is even)
+// with trimming indicator w0 on [min + 0.05*range, max - 0.05*range].
+fn lpoly_rot_bandwidth(
+    xs: &[f64],
+    ys: &[f64],
+    degree: usize,
+    kernel: &str,
+    xmin: f64,
+    xmax: f64,
+    rng: f64,
+) -> f64 {
+    let n = xs.len();
+    let p_eff = if degree % 2 == 0 { degree + 1 } else { degree };
+    let q = (p_eff + 3).min(n.saturating_sub(2)).max(p_eff + 1);
+    let cols = q + 1;
+    let mut xtx = vec![vec![0.0_f64; cols]; cols];
+    let mut xty = vec![0.0_f64; cols];
+    let xmean = xs.iter().sum::<f64>() / (n as f64);
+    let xvar = xs.iter().map(|x| (x - xmean) * (x - xmean)).sum::<f64>()
+        / (n.saturating_sub(1).max(1) as f64);
+    let xsd = xvar.sqrt().max(1e-12);
+    for i in 0..n {
+        let z = (xs[i] - xmean) / xsd;
+        let mut pw = vec![1.0_f64; cols];
+        for j in 1..cols {
+            pw[j] = pw[j - 1] * z;
+        }
+        for a in 0..cols {
+            xty[a] += pw[a] * ys[i];
+            for b in 0..cols {
+                xtx[a][b] += pw[a] * pw[b];
+            }
+        }
+    }
+    let beta = crate::regression::invert_matrix(&xtx).map(|inv| {
+        let mut b = vec![0.0_f64; cols];
+        for a in 0..cols {
+            for c in 0..cols {
+                b[a] += inv[a][c] * xty[c];
+            }
+        }
+        b
+    }).unwrap_or_else(|_| vec![0.0; cols]);
+    let w0_lo = xmin + 0.05 * rng;
+    let w0_hi = xmax - 0.05 * rng;
+    let mut rss = 0.0;
+    let mut sum_d2 = 0.0;
+    let deriv_order = (p_eff + 1).min(q);
+    let sd_pow = xsd.powi(deriv_order as i32);
+    for i in 0..n {
+        let z = (xs[i] - xmean) / xsd;
+        let mut pred = 0.0;
+        let mut zp = 1.0;
+        for j in 0..cols {
+            pred += beta[j] * zp;
+            zp *= z;
+        }
+        rss += (ys[i] - pred).powi(2);
+        if xs[i] >= w0_lo && xs[i] <= w0_hi {
+            let mut d = 0.0;
+            for j in deriv_order..cols {
+                let mut fac = 1.0;
+                for k in 0..deriv_order {
+                    fac *= (j - k) as f64;
+                }
+                d += beta[j] * fac * z.powi((j - deriv_order) as i32);
+            }
+            let d_orig = d / sd_pow;
+            sum_d2 += d_orig * d_orig;
+        }
+    }
+    let sigma2 = (rss / (n.saturating_sub(cols).max(1) as f64)).max(1e-12);
+    let c_kp = match (kernel, p_eff) {
+        ("epanechnikov" | "epan", 1) => 0.76866,
+        ("epanechnikov" | "epan", 3) => 1.45037,
+        ("epan2", 1) => 1.71877,
+        ("epan2", 3) => 3.24313,
+        ("gaussian" | "normal", 1) => 0.77639,
+        ("gaussian" | "normal", 3) => 1.16018,
+        _ => 1.0,
+    };
+    if sum_d2 > 1e-18 {
+        c_kp * (sigma2 * (w0_hi - w0_lo) / sum_d2).powf(1.0 / ((2 * p_eff + 3) as f64))
+    } else {
+        0.2 * rng
+    }
+}
+
 fn normalize_kdensity_kernel(raw: &str) -> String {
     let kl = raw.trim().to_ascii_lowercase();
     match kl.as_str() {
@@ -504,6 +593,7 @@ impl Interpreter {
                 let mut deg: usize = 0;
                 let mut bw_opt: Option<f64> = None;
                 let mut kern = "epanechnikov".to_string();
+                let mut style = crate::graphics::SeriesStyle::default();
                 for opt in split_option_tokens(l_opts) {
                     if let Some(inner) = parse_paren_option(&opt, &["degree", "deg"]) {
                         deg = inner.trim().parse::<usize>().unwrap_or(0);
@@ -511,6 +601,14 @@ impl Interpreter {
                         bw_opt = inner.trim().parse::<f64>().ok();
                     } else if let Some(inner) = parse_paren_option(&opt, &["kernel", "k"]) {
                         kern = inner.trim().to_ascii_lowercase();
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lcolor", "lc", "color"]) {
+                        style.color = crate::graphics::parse_stata_color(&inner);
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lpattern", "lp"]) {
+                        if let Some(da) = crate::graphics::parse_stata_lpattern(&inner) {
+                            style.dasharray = da;
+                        }
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lwidth", "lw"]) {
+                        style.stroke_width = crate::graphics::parse_stata_lwidth(&inner);
                     }
                 }
                 let (xs, ys, xn) = {
@@ -536,7 +634,9 @@ impl Interpreter {
                     let xmin = xs.iter().cloned().fold(f64::INFINITY, f64::min);
                     let xmax = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
                     let rng = (xmax - xmin).max(1e-12);
-                    let bw = bw_opt.unwrap_or(0.2 * rng);
+                    let bw = bw_opt.unwrap_or_else(|| {
+                        lpoly_rot_bandwidth(&xs, &ys, deg, &kern, xmin, xmax, rng)
+                    });
                     let ng = xs.len().min(50).max(2);
                     let step = rng / ((ng - 1) as f64);
                     let gxs: Vec<f64> = (0..ng).map(|i| xmin + i as f64 * step).collect();
@@ -563,12 +663,16 @@ impl Interpreter {
                             .map(|inv| (0..p1).map(|c| inv[0][c] * xty[c]).sum::<f64>())
                             .unwrap_or(0.0)
                     }).collect();
+                    while gopts.series_styles.len() < all_series.len() {
+                        gopts.series_styles.push(crate::graphics::SeriesStyle::default());
+                    }
                     all_series.push(crate::graphics::Series {
                         label: "lpoly smooth".to_string(),
                         kind: crate::graphics::PlotKind::Line,
                         xs: gxs,
                         ys: gys,
                     });
+                    gopts.series_styles.push(style);
                 }
                 continue;
             }
@@ -1158,84 +1262,8 @@ impl Interpreter {
         let xmin = xs.iter().cloned().fold(f64::INFINITY, f64::min);
         let xmax = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
         let rng = (xmax - xmin).max(1e-12);
-        // Fan & Gijbels (1996) rule-of-thumb bandwidth per [R] lpoly eq. (3):
-        // fit global polynomial of degree p_eff + 3 (using p_eff = p+1 when p is even)
-        // with trimming indicator w0 on [min + 0.05*range, max - 0.05*range].
         let bw = bw_opt.unwrap_or_else(|| {
-            let p_eff = if degree % 2 == 0 { degree + 1 } else { degree };
-            let q = (p_eff + 3).min(n.saturating_sub(2)).max(p_eff + 1);
-            let cols = q + 1;
-            let mut xtx = vec![vec![0.0_f64; cols]; cols];
-            let mut xty = vec![0.0_f64; cols];
-            let xmean = xs.iter().sum::<f64>() / (n as f64);
-            let xvar = xs.iter().map(|x| (x - xmean) * (x - xmean)).sum::<f64>()
-                / (n.saturating_sub(1).max(1) as f64);
-            let xsd = xvar.sqrt().max(1e-12);
-            for i in 0..n {
-                let z = (xs[i] - xmean) / xsd;
-                let mut pw = vec![1.0_f64; cols];
-                for j in 1..cols {
-                    pw[j] = pw[j - 1] * z;
-                }
-                for a in 0..cols {
-                    xty[a] += pw[a] * ys[i];
-                    for b in 0..cols {
-                        xtx[a][b] += pw[a] * pw[b];
-                    }
-                }
-            }
-            let beta = crate::regression::invert_matrix(&xtx).map(|inv| {
-                let mut b = vec![0.0_f64; cols];
-                for a in 0..cols {
-                    for c in 0..cols {
-                        b[a] += inv[a][c] * xty[c];
-                    }
-                }
-                b
-            }).unwrap_or_else(|_| vec![0.0; cols]);
-            let w0_lo = xmin + 0.05 * rng;
-            let w0_hi = xmax - 0.05 * rng;
-            let mut rss = 0.0;
-            let mut sum_d2 = 0.0;
-            let deriv_order = (p_eff + 1).min(q);
-            let sd_pow = xsd.powi(deriv_order as i32);
-            for i in 0..n {
-                let z = (xs[i] - xmean) / xsd;
-                let mut pred = 0.0;
-                let mut zp = 1.0;
-                for j in 0..cols {
-                    pred += beta[j] * zp;
-                    zp *= z;
-                }
-                rss += (ys[i] - pred).powi(2);
-                if xs[i] >= w0_lo && xs[i] <= w0_hi {
-                    let mut d = 0.0;
-                    for j in deriv_order..cols {
-                        let mut fac = 1.0;
-                        for k in 0..deriv_order {
-                            fac *= (j - k) as f64;
-                        }
-                        d += beta[j] * fac * z.powi((j - deriv_order) as i32);
-                    }
-                    let d_orig = d / sd_pow;
-                    sum_d2 += d_orig * d_orig;
-                }
-            }
-            let sigma2 = (rss / ((n - cols).max(1) as f64)).max(1e-12);
-            let c_kp = match (kernel.as_str(), p_eff) {
-                ("epanechnikov" | "epan", 1) => 0.76866,
-                ("epanechnikov" | "epan", 3) => 1.45037,
-                ("epan2", 1) => 1.71877,
-                ("epan2", 3) => 3.24313,
-                ("gaussian" | "normal", 1) => 0.77639,
-                ("gaussian" | "normal", 3) => 1.16018,
-                _ => 1.0,
-            };
-            if sum_d2 > 1e-18 {
-                c_kp * (sigma2 * (w0_hi - w0_lo) / sum_d2).powf(1.0 / ((2 * p_eff + 3) as f64))
-            } else {
-                0.2 * rng
-            }
+            lpoly_rot_bandwidth(&xs, &ys, degree, &kernel, xmin, xmax, rng)
         });
         let gxs: Vec<f64> = if let Some(av) = at_vals {
             av

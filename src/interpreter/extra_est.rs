@@ -1001,15 +1001,40 @@ where
     G: Fn(&[f64]) -> Vec<f64>,
     H: Fn(&[f64]) -> Vec<Vec<f64>>,
 {
+    ee_nr_maximize_opts(f, grad, hess, x0, max_iter, tol, tol, None)
+}
+
+/// Damped Newton-Raphson maximizer with Levenberg-Marquardt ridge fallback and
+/// optional scaled-gradient `nrtol` (`g' (-H)^{-1} g < nrtol`) stopping check.
+#[allow(clippy::too_many_arguments)]
+fn ee_nr_maximize_opts<F, G, H>(
+    f: &F,
+    grad: &G,
+    hess: &H,
+    x0: &[f64],
+    max_iter: usize,
+    tol: f64,
+    nrtol_step_tol: f64,
+    nrtol: Option<f64>,
+) -> (Vec<f64>, f64, Vec<Vec<f64>>, usize)
+where
+    F: Fn(&[f64]) -> f64,
+    G: Fn(&[f64]) -> Vec<f64>,
+    H: Fn(&[f64]) -> Vec<Vec<f64>>,
+{
     let p = x0.len();
     let mut x = x0.to_vec();
     let mut fx = f(&x);
     let mut iters = 0;
+    let g_break_tol = match nrtol {
+        Some(nt) => tol.min(nt),
+        None => tol,
+    };
     for iter in 0..max_iter {
         iters = iter;
         let g = grad(&x);
         let g_inf = g.iter().copied().fold(0.0_f64, |a, b| a.max(b.abs()));
-        if g_inf < tol {
+        if g_inf < g_break_tol {
             break;
         }
         let h_mat = hess(&x);
@@ -1021,6 +1046,7 @@ where
         }
         // Try solving (-H) d = g, adding increasing ridge if not positive definite / ascent.
         let mut d_opt = None;
+        let mut exact_gtd = None;
         for ridge in [0.0, 1e-8, 1e-6, 1e-4, 1e-2, 1e-1, 1.0, 10.0, 100.0] {
             let mut a = neg_h.clone();
             if ridge > 0.0 {
@@ -1032,6 +1058,9 @@ where
             if let Ok(d) = solve_linear_system(&a, &g) {
                 let gtd: f64 = g.iter().zip(&d).map(|(gi, di)| gi * di).sum();
                 if gtd.is_finite() && gtd > 0.0 {
+                    if ridge == 0.0 {
+                        exact_gtd = Some(gtd);
+                    }
                     d_opt = Some(d);
                     break;
                 }
@@ -1064,7 +1093,16 @@ where
         let df = (f_new - fx).abs();
         x = x_new;
         fx = f_new;
-        if step_inf < tol && df < tol * (1.0 + fx.abs()) {
+        let step_ok = step_inf < tol && df < tol * (1.0 + fx.abs());
+        let converged = match nrtol {
+            Some(nt) => {
+                let gtd_ok = exact_gtd.is_some_and(|q| q < nt);
+                (gtd_ok && step_inf < nrtol_step_tol)
+                    || (step_ok && (exact_gtd.is_none() || gtd_ok))
+            }
+            None => step_ok,
+        };
+        if converged {
             break;
         }
     }
@@ -3465,6 +3503,10 @@ impl Interpreter {
             VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
             _ => None,
         };
+        let vce = match (vce, cl_col) {
+            (VceMode::Cluster(_), Some(cc)) => VceMode::Cluster(ds.variables[cc].name.clone()),
+            (v, _) => v,
+        };
 
         // Truncation point (constant or variable)
         let (ll_const, ll_col): (Option<i64>, Option<usize>) = match &ll_opt {
@@ -3890,6 +3932,10 @@ impl Interpreter {
             VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
             _ => None,
         };
+        let vce = match (vce, cl_col) {
+            (VceMode::Cluster(_), Some(cc)) => VceMode::Cluster(ds.variables[cc].name.clone()),
+            (v, _) => v,
+        };
 
         let (ll_const, ll_col): (Option<i64>, Option<usize>) = match (&ll_opt, &ul_opt) {
             (None, None) => (Some(0), None),
@@ -4296,8 +4342,29 @@ impl Interpreter {
         let or_mode = opts.flag(&["or"]);
         let offset_var = opts.value(&["offset", "off"]);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        let iterate_opt = match opts.value(&["iterate", "iter"]) {
+            Some(s) => match s.trim().parse::<usize>() {
+                Ok(v) => Some(v),
+                Err(_) => return Err(rc_err(198, format!("invalid iterate({s})"))),
+            },
+            None => None,
+        };
+        let nrtol_opt = match opts.value(&["nrtolerance", "nrtol"]) {
+            Some(s) => match s.trim().parse::<f64>() {
+                Ok(v) if v.is_finite() && v >= 0.0 => Some(v),
+                _ => return Err(rc_err(198, format!("invalid nrtolerance({s})"))),
+            },
+            None => None,
+        };
+        let tol_opt = match opts.value(&["tolerance", "tol"]) {
+            Some(s) => match s.trim().parse::<f64>() {
+                Ok(v) if v.is_finite() && v >= 0.0 => Some(v),
+                _ => return Err(rc_err(198, format!("invalid tolerance({s})"))),
+            },
+            None => None,
+        };
         opts.accept_flag(&["nolog", "coef", "nocnsreport"]);
-        opts.accept_value(&["level", "l", "iterate", "iter", "nrtolerance", "nrtol", "tolerance", "tol"]);
+        opts.accept_value(&["level", "l"]);
         opts.finish()?;
 
         let (main_no_w, weight_raw) = split_weight_clause(main)?;
@@ -4334,6 +4401,10 @@ impl Interpreter {
         let cl_col = match &vce {
             VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
             _ => None,
+        };
+        let vce = match (vce, cl_col) {
+            (VceMode::Cluster(_), Some(cc)) => VceMode::Cluster(ds.variables[cc].name.clone()),
+            (v, _) => v,
         };
 
         let k_x = terms.len();
@@ -4427,14 +4498,13 @@ impl Interpreter {
                 eta += x_mat[i][j] * theta[j];
             }
             let sp = ee_softplus(eta.clamp(-40.0, 40.0));
-            let alpha = theta[k_beta].clamp(-12.0, 12.0).exp();
+            let alpha = theta[k_beta].clamp(-20.0, 20.0).exp();
             let log_p0 = -alpha * sp;
             let li = if y_vec[i] == 0.0 {
                 log_p0
             } else {
-                // ln(1 - exp(log_p0))
-                let p0 = log_p0.exp();
-                (1.0 - p0).max(1e-300).ln()
+                // ln(1 - exp(log_p0)) without cancellation when |log_p0| is small
+                (-log_p0.exp_m1()).max(1e-300).ln()
             };
             w_vec[i] * li
         };
@@ -4451,7 +4521,7 @@ impl Interpreter {
         };
         let grad_fn = |theta: &[f64]| -> Vec<f64> {
             let mut g = vec![0.0; p];
-            let alpha = theta[k_beta].clamp(-12.0, 12.0).exp();
+            let alpha = theta[k_beta].clamp(-20.0, 20.0).exp();
             for i in 0..n_obs {
                 let mut eta = off_vec[i];
                 for j in 0..k_beta {
@@ -4463,8 +4533,9 @@ impl Interpreter {
                 let (d_eta, d_lna) = if y_vec[i] == 0.0 {
                     (-alpha * sig, -alpha * sp)
                 } else {
-                    let p0 = (-alpha * sp).exp();
-                    let p1 = (1.0 - p0).max(1e-300);
+                    let log_p0 = -alpha * sp;
+                    let p0 = log_p0.exp();
+                    let p1 = (-log_p0.exp_m1()).max(1e-300);
                     let ratio = p0 / p1;
                     (ratio * alpha * sig, ratio * alpha * sp)
                 };
@@ -4478,14 +4549,36 @@ impl Interpreter {
         };
         let hess_fn = |theta: &[f64]| ee_num_hess_from_grad(&grad_fn, theta);
 
-        let (x_b, _, _) = ee_bfgs_maximize(&total_ll, &grad_fn, &x0, 200, 1e-6);
-        let (coefs, ll, bread, _) = ee_nr_maximize(&total_ll, &grad_fn, &hess_fn, &x_b, 40, 1e-8);
+        let bfgs_max_iter = iterate_opt.unwrap_or(200);
+        let bfgs_tol = tol_opt.unwrap_or(1e-6);
+        let (x_b, _, bfgs_iters) =
+            ee_bfgs_maximize(&total_ll, &grad_fn, &x0, bfgs_max_iter, bfgs_tol);
+        let nr_max_iter = match iterate_opt {
+            Some(m) => m.saturating_sub(if m == 0 {
+                0
+            } else {
+                bfgs_iters.saturating_add(1)
+            }),
+            None => 40,
+        };
+        let nr_tol = tol_opt.unwrap_or(1e-8);
+        let nrtol_step_tol = tol_opt.unwrap_or(1e-6);
+        let (coefs, ll, bread, _) = ee_nr_maximize_opts(
+            &total_ll,
+            &grad_fn,
+            &hess_fn,
+            &x_b,
+            nr_max_iter,
+            nr_tol,
+            nrtol_step_tol,
+            nrtol_opt,
+        );
 
         let (vcov, n_clust) = match &vce {
             VceMode::Oim => (bread, None),
             _ => {
                 let mut scores = vec![vec![0.0; p]; n_obs];
-                let alpha = coefs[k_beta].clamp(-12.0, 12.0).exp();
+                let alpha = coefs[k_beta].clamp(-20.0, 20.0).exp();
                 for i in 0..n_obs {
                     let mut eta = off_vec[i];
                     for j in 0..k_beta {
@@ -4497,8 +4590,9 @@ impl Interpreter {
                     let (d_eta, d_lna) = if y_vec[i] == 0.0 {
                         (-alpha * sig, -alpha * sp)
                     } else {
-                        let p0 = (-alpha * sp).exp();
-                        let ratio = p0 / (1.0 - p0).max(1e-300);
+                        let log_p0 = -alpha * sp;
+                        let p0 = log_p0.exp();
+                        let ratio = p0 / (-log_p0.exp_m1()).max(1e-300);
                         (ratio * alpha * sig, ratio * alpha * sp)
                     };
                     let wi = w_vec[i];
@@ -4525,10 +4619,11 @@ impl Interpreter {
         let chi2_c = 2.0 * (ll - ll_c).max(0.0);
         let p_c = chi2_sf(chi2_c, 1.0);
 
-        let mut full_names = term_names;
+        let mut main_names = term_names;
         if !noconstant {
-            full_names.push("_cons".to_string());
+            main_names.push("_cons".to_string());
         }
+        let mut full_names = main_names.clone();
         full_names.push("lnalpha:_cons".to_string());
 
         let slope_idxs: Vec<usize> = (0..k_x).collect();
@@ -4579,10 +4674,11 @@ impl Interpreter {
             let obs_s = coef_table::fmt_int_commas(n_obs);
             let z_s = coef_table::fmt_int_commas(n_zero);
             let p_s = coef_table::fmt_int_commas(n_pos);
-            let ll_lbl = if matches!(vce, VceMode::Oim) {
-                "Log likelihood"
-            } else {
+            let is_robust = !matches!(vce, VceMode::Oim);
+            let ll_lbl = if is_robust {
                 "Log pseudolikelihood"
+            } else {
+                "Log likelihood"
             };
             println!(
                 "{:<48}Number of obs    = {:>7}",
@@ -4594,8 +4690,19 @@ impl Interpreter {
                 coef_table::fmt_g(ll, 10),
                 p_s
             );
+            if let (Some(g), VceMode::Cluster(ref cv)) = (n_clust, &vce) {
+                let g_s = coef_table::fmt_int_commas(g);
+                println!("{:>35}(Std. err. adjusted for {g_s} clusters in {cv})", "");
+            }
+            if is_robust {
+                println!("{:>38}", "Robust");
+            }
+            let mut main_fitted = fitted.clone();
+            main_fitted.term_names = main_names;
+            main_fitted.coefs = coefs[..k_beta].to_vec();
+            main_fitted.ses = ses[..k_beta].to_vec();
             coef_table::print_stata_coef_table_opts(
-                &fitted,
+                &main_fitted,
                 Some(ds),
                 &depvar_name,
                 None,
@@ -4606,17 +4713,49 @@ impl Interpreter {
             );
             let lna = coefs[k_beta];
             let se_lna = ses[k_beta];
-            let alpha_v = lna.exp();
-            let se_alpha = alpha_v * se_lna;
+            let z_lna = if se_lna > 0.0 && se_lna.is_finite() {
+                lna / se_lna
+            } else {
+                f64::NAN
+            };
+            let p_lna = if z_lna.is_finite() {
+                2.0 * (1.0 - normal_cdf(z_lna.abs()))
+            } else {
+                f64::NAN
+            };
+            let z_lna_s = if z_lna.is_finite() {
+                format!("{z_lna:.2}")
+            } else {
+                ".".to_string()
+            };
+            let p_lna_s = if p_lna.is_finite() {
+                format!("{p_lna:.3}")
+            } else {
+                ".".to_string()
+            };
             let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
             println!(
-                "{:>12}   {} {}                         {} {}",
-                "alpha",
-                ee_fmt_num_col(alpha_v, 11),
-                ee_fmt_num_col(se_alpha, 10),
-                ee_fmt_num_col((lna - zcrit * se_lna).exp(), 10),
-                ee_fmt_num_col((lna + zcrit * se_lna).exp(), 10)
+                "{:>12}   {:>11} {:>10} {z_lna_s:>7} {p_lna_s:>8} {:>11} {:>11}",
+                "/lnalpha",
+                coef_table::fmt_with_cformat(lna, 9, None),
+                coef_table::fmt_with_cformat(se_lna, 9, None),
+                coef_table::fmt_with_cformat(lna - zcrit * se_lna, 9, None),
+                coef_table::fmt_with_cformat(lna + zcrit * se_lna, 9, None)
             );
+            println!("{}", "-".repeat(78));
+            let alpha_v = lna.exp();
+            let se_alpha = alpha_v * se_lna;
+            println!(
+                "{:>12}   {:>11} {:>10} {:>7} {:>8} {:>11} {:>11}",
+                "alpha",
+                coef_table::fmt_with_cformat(alpha_v, 9, None),
+                coef_table::fmt_with_cformat(se_alpha, 9, None),
+                "",
+                "",
+                coef_table::fmt_with_cformat((lna - zcrit * se_lna).exp(), 9, None),
+                coef_table::fmt_with_cformat((lna + zcrit * se_lna).exp(), 9, None)
+            );
+            println!("{}", "-".repeat(78));
             if matches!(vce, VceMode::Oim) {
                 println!(
                     "LR test of alpha=1: chi2(1) = {:>5.2}{:<24}Prob > chi2 = {:>6.4}",
@@ -4690,6 +4829,10 @@ impl Interpreter {
         let cl_col = match &vce {
             VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
             _ => None,
+        };
+        let vce = match (vce, cl_col) {
+            (VceMode::Cluster(_), Some(cc)) => VceMode::Cluster(ds.variables[cc].name.clone()),
+            (v, _) => v,
         };
 
         let k_x = terms.len();
@@ -5180,6 +5323,16 @@ impl Interpreter {
         let n_phi = dim * n_nb;
         let p = n_beta + n_phi + n_nb;
 
+        let cat_tag = |ci: usize, fallback: usize| -> String {
+            let v = categories[ci];
+            if v.is_finite() && v.fract().abs() < 1e-9 {
+                format!("{}", v.round() as i64)
+            } else {
+                format!("{fallback}")
+            }
+        };
+        let base_tag = cat_tag(base_idx, base_idx + 1);
+
         let mut full_names = Vec::with_capacity(p);
         for d in 0..dim {
             for tn in &term_names {
@@ -5191,23 +5344,30 @@ impl Interpreter {
             }
         }
         for d in 0..dim {
-            for k in 0..n_nb {
-                full_names.push(format!("phi{}_{}:_cons", d + 1, k + 1));
+            for (k, &ci) in non_base.iter().enumerate() {
+                full_names.push(format!("phi{}_{}:_cons", d + 1, cat_tag(ci, k + 1)));
             }
         }
-        for k in 0..n_nb {
-            full_names.push(format!("theta{}:_cons", k + 1));
+        for (k, &ci) in non_base.iter().enumerate() {
+            full_names.push(format!("theta{}:_cons", cat_tag(ci, k + 1)));
         }
 
         // Corner constraints + optional user equality constraints from `constraints()`
         let mut is_fixed = vec![false; p];
         let mut fixed_val = vec![0.0; p];
+        let mut is_corner_zero = vec![false; p];
         let mut alias_to: Vec<Option<usize>> = vec![None; p];
+        let mut corner_cns: Vec<(usize, bool)> = Vec::new();
         for r in 0..dim {
             for k in 0..dim.min(n_nb) {
                 let pi = n_beta + r * n_nb + k;
                 is_fixed[pi] = true;
-                fixed_val[pi] = if r == k { 1.0 } else { 0.0 };
+                let is_diag = r == k;
+                fixed_val[pi] = if is_diag { 1.0 } else { 0.0 };
+                if !is_diag {
+                    is_corner_zero[pi] = true;
+                }
+                corner_cns.push((pi, is_diag));
             }
         }
 
@@ -5504,7 +5664,11 @@ impl Interpreter {
                 println!(" ({cid:>2})  {def}");
             }
             if cns_lines.is_empty() {
-                println!(" ( 1)  [phi1_1]_cons = 1");
+                for (idx, &(pi, is_diag)) in corner_cns.iter().enumerate() {
+                    let (eq, cn) = ee_split_eq_name(&full_names[pi]);
+                    let rhs_s = if is_diag { "1" } else { "0" };
+                    println!(" ({:>2})  [{eq}]{cn} = {rhs_s}", idx + 1);
+                }
             }
             let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
             let lvl_txt = ee_fmt_level(self.level);
@@ -5514,21 +5678,14 @@ impl Interpreter {
                 "Coefficient", "Std. err.", "z", "P>|z|"
             );
             println!("{}", "-".repeat(78));
-            for i in 0..p {
-                let lbl = if let Some((eq, cn)) = full_names[i].split_once(':') {
-                    if cn == "_cons" {
-                        format!("/{eq}")
-                    } else {
-                        full_names[i].clone()
-                    }
-                } else {
-                    full_names[i].clone()
-                };
+            let print_row = |lbl: &str, i: usize| {
                 if is_fixed[i] {
-                    println!(
-                        "{lbl:>12}   {}  (constrained)",
-                        ee_fmt_num_col(coefs[i], 11)
-                    );
+                    let tag = if is_corner_zero[i] {
+                        "(omitted)"
+                    } else {
+                        "(constrained)"
+                    };
+                    println!("{lbl:>12}   {}  {tag}", ee_fmt_num_col(coefs[i], 11));
                 } else {
                     let b = coefs[i];
                     let se = ses[i];
@@ -5544,13 +5701,80 @@ impl Interpreter {
                         ee_fmt_num_col(b + zcrit * se, 10)
                     );
                 }
+            };
+            // Coefficient equations (standalone dim1/dim2 headers when dim > 1)
+            for d in 0..dim {
+                if d > 0 {
+                    println!();
+                }
+                if dim > 1 {
+                    println!("dim{}", d + 1);
+                }
+                let mut last_factor_var = String::new();
+                for j in 0..k_x {
+                    let tn = term_names[j].as_str();
+                    let is_simple_factor = tn.contains('.')
+                        && !tn.contains('#')
+                        && !tn.contains('(')
+                        && crate::dataset::parse_ts_op(tn).is_none();
+                    let lbl = if is_simple_factor {
+                        if let Some((lvl_part, vname)) = tn.split_once('.') {
+                            let code_part = lvl_part
+                                .trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o');
+                            if vname != last_factor_var {
+                                println!();
+                                println!("{vname:>12}");
+                                last_factor_var = vname.to_string();
+                            }
+                            coef_table::lookup_value_label(Some(ds), vname, code_part)
+                                .unwrap_or_else(|| code_part.to_string())
+                        } else {
+                            last_factor_var.clear();
+                            tn.to_string()
+                        }
+                    } else {
+                        last_factor_var.clear();
+                        tn.to_string()
+                    };
+                    print_row(&lbl, d * k_x + j);
+                }
             }
-            println!(
-                "{:>12}   {}  (base outcome)",
-                format!("/phi1_{m_cat}"),
-                ee_fmt_num_col(0.0, 11)
-            );
+            // Scale parameters (/phi{d}_{cat}) in sorted category order including base outcome
+            for d in 0..dim {
+                println!();
+                for ci in 0..m_cat {
+                    if ci == base_idx {
+                        println!(
+                            "{:>12}   {}  (base outcome)",
+                            format!("/phi{}_{}", d + 1, base_tag),
+                            ee_fmt_num_col(0.0, 11)
+                        );
+                    } else if let Some(k) = non_base.iter().position(|&nb| nb == ci) {
+                        let pi = n_beta + d * n_nb + k;
+                        let eq = ee_split_eq_name(&full_names[pi]).0;
+                        print_row(&format!("/{eq}"), pi);
+                    }
+                }
+            }
+            // Intercept parameters (/theta{cat}) in sorted category order including base outcome
+            println!();
+            for ci in 0..m_cat {
+                if ci == base_idx {
+                    println!(
+                        "{:>12}   {}  (base outcome)",
+                        format!("/theta{base_tag}"),
+                        ee_fmt_num_col(0.0, 11)
+                    );
+                } else if let Some(k) = non_base.iter().position(|&nb| nb == ci) {
+                    let pi = n_beta + n_phi + k;
+                    let eq = ee_split_eq_name(&full_names[pi]).0;
+                    print_row(&format!("/{eq}"), pi);
+                }
+            }
             println!("{}", "-".repeat(78));
+            let base_lbl = ee_extract_value_label(Some(ds), &depvar_name, base_outcome)
+                .unwrap_or_else(|| ee_fmt_cat_val(base_outcome));
+            println!("({depvar_name}={base_lbl} is the base outcome)");
         }
 
         let extra = vec![
@@ -5671,6 +5895,10 @@ impl Interpreter {
         let cl_col = match &vce {
             VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
             _ => None,
+        };
+        let vce = match (vce, cl_col) {
+            (VceMode::Cluster(_), Some(cc)) => VceMode::Cluster(ds.variables[cc].name.clone()),
+            (v, _) => v,
         };
 
         let k_x = x_terms.len();
@@ -10235,24 +10463,30 @@ impl Interpreter {
         }
 
         let parsed = if trimmed.starts_with('(') {
-            let eqs = split_parenthesized_exprs(trimmed)?;
+            let mut depth = 0usize;
+            let mut in_str = false;
+            let mut end_pos = None;
+            for (idx, ch) in trimmed.char_indices() {
+                if ch == '"' {
+                    in_str = !in_str;
+                } else if !in_str {
+                    if ch == '(' {
+                        depth += 1;
+                    } else if ch == ')' {
+                        depth -= 1;
+                        if depth == 0 {
+                            end_pos = Some(idx + ch.len_utf8());
+                            break;
+                        }
+                    }
+                }
+            }
+            let end_pos = end_pos.ok_or_else(|| rc_err(198, "unclosed '(' in nl equation"))?;
+            let eqs = split_parenthesized_exprs(&trimmed[..end_pos])?;
             let eq0 = eqs
                 .into_iter()
                 .next()
                 .ok_or_else(|| rc_err(198, "nl requires an equation"))?;
-            let mut depth = 0usize;
-            let mut end_pos = 0usize;
-            for (idx, ch) in trimmed.char_indices() {
-                if ch == '(' {
-                    depth += 1;
-                } else if ch == ')' {
-                    depth -= 1;
-                    if depth == 0 {
-                        end_pos = idx + 1;
-                        break;
-                    }
-                }
-            }
             let (tail_no_w, weight_spec) = split_weight_clause(&trimmed[end_pos..])?;
             let (_, q) = split_qualifiers(&tail_no_w)?;
             NlParsed::Expr {
@@ -10512,7 +10746,7 @@ impl Interpreter {
             depvar_col,
             depvar_name,
             param_names,
-            mut theta,
+            theta,
             theta_check,
             const_param,
             sample_mask,
@@ -10529,6 +10763,7 @@ impl Interpreter {
             funcprog_meta,
             expr_opt,
             func_ctx,
+            lc_params,
         ) = match parsed {
             NlParsed::Expr {
                 eq_str,
@@ -10547,6 +10782,7 @@ impl Interpreter {
                     param_inits,
                     power_params,
                     log_params,
+                    lc_params,
                     expr,
                 ) = {
                     let ds = self
@@ -10576,6 +10812,14 @@ impl Interpreter {
                         };
                         parser.parse_expr()?
                     };
+                    let mut lc_params = Vec::new();
+                    for terms in lincombs.values() {
+                        for &(pi, _) in terms {
+                            if !lc_params.contains(&pi) {
+                                lc_params.push(pi);
+                            }
+                        }
+                    }
                     (
                         depvar_col,
                         depvar_name,
@@ -10583,6 +10827,7 @@ impl Interpreter {
                         param_inits,
                         power_params,
                         log_params,
+                        lc_params,
                         expr,
                     )
                 };
@@ -10679,6 +10924,7 @@ impl Interpreter {
                     None,
                     Some(expr),
                     None,
+                    lc_params,
                 )
             }
             NlParsed::Func {
@@ -10751,6 +10997,7 @@ impl Interpreter {
                     Some(full_prog_name),
                     None,
                     Some((prog, rhs_canon, weight_spec, param_raw_names)),
+                    Vec::new(),
                 )
             }
         };
@@ -10945,83 +11192,133 @@ impl Interpreter {
                     "starting values invalid or some RHS variables have missing values",
                 ));
             }
-            let mut cur_preds = eval_batch(self, &theta)?;
-            let mut rss_fit = calc_rss_from_preds(&cur_preds);
-            if !rss_fit.is_finite() {
+
+            let run_lm = |interp: &mut Interpreter,
+                          mut th: Vec<f64>|
+             -> Result<(Vec<f64>, Vec<Vec<f64>>, Vec<f64>, f64, bool, usize, bool), String> {
+                let mut cur_preds = eval_batch(interp, &th)?;
+                let mut rss_fit = calc_rss_from_preds(&cur_preds);
+                if !rss_fit.is_finite() {
+                    return Ok((th, Vec::new(), Vec::new(), f64::INFINITY, false, 0, false));
+                }
+
+                let mut lambda = 1e-3_f64;
+                let mut res_vec = vec![0.0; n_obs];
+                let mut jtj = vec![vec![0.0; p]; p];
+                let mut jtr = vec![0.0; p];
+                let mut converged = false;
+                let mut ic = 0usize;
+                let mut init_zero_jac = false;
+
+                for iter in 0..max_iter {
+                    ic = iter + 1;
+                    for k in 0..n_obs {
+                        res_vec[k] = y_fit[k] - cur_preds[k];
+                    }
+                    let j_mat = compute_jac(interp, &th, &cur_preds)?;
+                    if iter == 0 {
+                        init_zero_jac = (0..p)
+                            .any(|j| j_mat.iter().all(|row| row[j].abs() <= 1e-15));
+                    }
+                    jtj.iter_mut().for_each(|r| r.fill(0.0));
+                    jtr.fill(0.0);
+                    for k in 0..n_obs {
+                        let wk = w_tilde[k];
+                        for a in 0..p {
+                            let wja = wk * j_mat[k][a];
+                            jtr[a] += wja * res_vec[k];
+                            for b in 0..p {
+                                jtj[a][b] += wja * j_mat[k][b];
+                            }
+                        }
+                    }
+                    let mut a_mat = jtj.clone();
+                    for i in 0..p {
+                        a_mat[i][i] += lambda * a_mat[i][i].abs().max(1.0);
+                    }
+                    let Ok(delta) = solve_linear_system(&a_mat, &jtr) else {
+                        lambda *= 10.0;
+                        continue;
+                    };
+                    let th_new: Vec<f64> = (0..p).map(|j| th[j] + delta[j]).collect();
+                    let max_delta = delta.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+                    let new_preds = eval_batch(interp, &th_new)?;
+                    let rss_new = calc_rss_from_preds(&new_preds);
+                    if rss_new.is_finite() && rss_new < rss_fit {
+                        let rel = (rss_fit - rss_new) / rss_fit.max(1e-12);
+                        th = th_new;
+                        cur_preds = new_preds;
+                        rss_fit = rss_new;
+                        lambda = (lambda * 0.3).max(1e-12);
+                        if rel < 1e-16 && max_delta < 1e-12 {
+                            converged = true;
+                            break;
+                        }
+                    } else {
+                        lambda *= 5.0;
+                        if lambda > 1e14 {
+                            let rss_sqrt = rss_fit.max(1e-12).sqrt();
+                            let ortho_max = (0..p)
+                                .map(|j| jtr[j].abs() / (rss_sqrt * jtj[j][j].max(1e-12).sqrt()))
+                                .fold(0.0_f64, f64::max);
+                            if ortho_max < 1e-4 {
+                                converged = true;
+                            }
+                            break;
+                        }
+                    }
+                }
+
+                // Final residuals & Jacobian
+                for k in 0..n_obs {
+                    res_vec[k] = y_fit[k] - cur_preds[k];
+                }
+                let j_mat = compute_jac(interp, &th, &cur_preds)?;
+                Ok((th, j_mat, res_vec, rss_fit, converged, ic, init_zero_jac))
+            };
+
+            let (
+                mut best_th,
+                mut best_j,
+                mut best_res,
+                mut best_rss,
+                mut best_conv,
+                mut best_ic,
+                init_zero_jac,
+            ) = run_lm(self, theta.clone())?;
+            if !best_rss.is_finite() {
                 return Err(rc_err(
                     480,
                     "starting values invalid or some RHS variables have missing values",
                 ));
             }
-
-            let mut lambda = 1e-3_f64;
-            let mut res_vec = vec![0.0; n_obs];
-            let mut jtj = vec![vec![0.0; p]; p];
-            let mut jtr = vec![0.0; p];
-            let mut converged = false;
-            let mut ic = 0usize;
-
-            for iter in 0..max_iter {
-                ic = iter + 1;
-                for k in 0..n_obs {
-                    res_vec[k] = y_fit[k] - cur_preds[k];
+            // When linear-combination terms start at 0.0 and leave another parameter's
+            // initial Jacobian column identically zero (e.g., d/db0 = 1 - exp(0) = 0),
+            // LM can jump into a suboptimal local minimum on step 1.
+            // Retry from nonzero linear-combination starts (0.1) and keep the lower RSS.
+            if init_zero_jac && from_opt.is_none() && !lc_params.is_empty() {
+                let mut alt_theta = theta.clone();
+                let mut nudged = false;
+                for &pi in &lc_params {
+                    if alt_theta[pi] == 0.0 {
+                        alt_theta[pi] = 0.1;
+                        nudged = true;
+                    }
                 }
-                let j_mat = compute_jac(self, &theta, &cur_preds)?;
-                jtj.iter_mut().for_each(|r| r.fill(0.0));
-                jtr.fill(0.0);
-                for k in 0..n_obs {
-                    let wk = w_tilde[k];
-                    for a in 0..p {
-                        let wja = wk * j_mat[k][a];
-                        jtr[a] += wja * res_vec[k];
-                        for b in 0..p {
-                            jtj[a][b] += wja * j_mat[k][b];
+                if nudged {
+                    if let Ok((ath, aj, ares, arss, aconv, aic, _)) = run_lm(self, alt_theta) {
+                        if arss.is_finite() && arss < best_rss {
+                            best_th = ath;
+                            best_j = aj;
+                            best_res = ares;
+                            best_rss = arss;
+                            best_conv = aconv;
+                            best_ic = aic;
                         }
                     }
                 }
-                let mut a_mat = jtj.clone();
-                for i in 0..p {
-                    a_mat[i][i] += lambda * a_mat[i][i].abs().max(1.0);
-                }
-                let Ok(delta) = solve_linear_system(&a_mat, &jtr) else {
-                    lambda *= 10.0;
-                    continue;
-                };
-                let th_new: Vec<f64> = (0..p).map(|j| theta[j] + delta[j]).collect();
-                let max_delta = delta.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
-                let new_preds = eval_batch(self, &th_new)?;
-                let rss_new = calc_rss_from_preds(&new_preds);
-                if rss_new.is_finite() && rss_new < rss_fit {
-                    let rel = (rss_fit - rss_new) / rss_fit.max(1e-12);
-                    theta = th_new;
-                    cur_preds = new_preds;
-                    rss_fit = rss_new;
-                    lambda = (lambda * 0.3).max(1e-12);
-                    if rel < 1e-16 && max_delta < 1e-12 {
-                        converged = true;
-                        break;
-                    }
-                } else {
-                    lambda *= 5.0;
-                    if lambda > 1e14 {
-                        let rss_sqrt = rss_fit.max(1e-12).sqrt();
-                        let ortho_max = (0..p)
-                            .map(|j| jtr[j].abs() / (rss_sqrt * jtj[j][j].max(1e-12).sqrt()))
-                            .fold(0.0_f64, f64::max);
-                        if ortho_max < 1e-4 {
-                            converged = true;
-                        }
-                        break;
-                    }
-                }
             }
-
-            // Final residuals & Jacobian
-            for k in 0..n_obs {
-                res_vec[k] = y_fit[k] - cur_preds[k];
-            }
-            let j_mat = compute_jac(self, &theta, &cur_preds)?;
-            Ok((theta, j_mat, res_vec, rss_fit, converged, ic))
+            Ok((best_th, best_j, best_res, best_rss, best_conv, best_ic))
         })();
 
         // Always clean up tempvars & `at` matrix for function evaluator programs
@@ -12577,6 +12874,10 @@ impl Interpreter {
         let cl_col = match &vce {
             VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
             _ => None,
+        };
+        let vce = match (vce, cl_col) {
+            (VceMode::Cluster(_), Some(cc)) => VceMode::Cluster(ds.variables[cc].name.clone()),
+            (v, _) => v,
         };
 
         let mut param_names = Vec::new();
@@ -14504,6 +14805,8 @@ impl Interpreter {
         let mut df_default: usize = 4;
         let mut xpowers_map: HashMap<String, Vec<f64>> = HashMap::new();
         let mut default_powers: Vec<f64> = vec![-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0, 3.0];
+        let mut zero_vars: Vec<String> = Vec::new();
+        let mut catzero_vars: Vec<String> = Vec::new();
         let mut max_cycles = 5usize;
 
         for opt in split_option_tokens(mfp_opts) {
@@ -14548,6 +14851,14 @@ impl Interpreter {
                 if !pvals.is_empty() {
                     default_powers = pvals;
                 }
+            } else if let Some(inner) = parse_paren_option(&opt, &["zero"]) {
+                for tok in inner.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()) {
+                    zero_vars.push(tok.trim().to_string());
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["catzero"]) {
+                for tok in inner.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()) {
+                    catzero_vars.push(tok.trim().to_string());
+                }
             } else if let Some(inner) = parse_paren_option(&opt, &["cycles"]) {
                 max_cycles = inner.trim().parse::<usize>().unwrap_or(5).max(1);
             }
@@ -14587,6 +14898,35 @@ impl Interpreter {
             None => None,
         };
 
+        // Resolve zero() / catzero() variable lists canonically and verify membership in varlist
+        let mut zero_set: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for tok in &zero_vars {
+            let c = ds.column_index(tok)?;
+            zero_set.insert(ds.variables[c].name.to_ascii_lowercase());
+        }
+        let mut catzero_set: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for tok in &catzero_vars {
+            let c = ds.column_index(tok)?;
+            let low = ds.variables[c].name.to_ascii_lowercase();
+            zero_set.insert(low.clone());
+            catzero_set.insert(low);
+        }
+        if !zero_set.is_empty() {
+            let rhs_lows: std::collections::HashSet<String> = rhs_vars
+                .iter()
+                .filter_map(|vn| ds.column_index(vn).ok())
+                .map(|c| ds.variables[c].name.to_ascii_lowercase())
+                .collect();
+            for vn in &zero_set {
+                if !rhs_lows.contains(vn) {
+                    return Err(rc_err(
+                        198,
+                        format!("variable {vn} in zero()/catzero() not found in varlist"),
+                    ));
+                }
+            }
+        }
+
         // Determine variable scaling, shifts, df, select_p, and allowed power sets
         #[derive(Clone)]
         struct FpVar {
@@ -14598,6 +14938,8 @@ impl Interpreter {
             shift: f64,
             scale: f64,
             mean_scaled: f64,
+            zero: bool,
+            catzero: bool,
             active: bool,
             chosen_powers: Vec<f64>, // empty = omitted, [1.0] = linear, [p] = FP1, [p1, p2] = FP2
         }
@@ -14607,6 +14949,8 @@ impl Interpreter {
             let col = ds.column_index(vn)?;
             let canon = ds.variables[col].name.clone();
             let low = canon.to_ascii_lowercase();
+            let is_catzero = catzero_set.contains(&low);
+            let is_zero = is_catzero || zero_set.contains(&low);
             let mut vals: Vec<f64> = row_indices
                 .iter()
                 .filter_map(|&r| ds.rows[r][col].as_number())
@@ -14621,14 +14965,30 @@ impl Interpreter {
                 .get(&low)
                 .cloned()
                 .unwrap_or_else(|| default_powers.clone());
-            vals.sort_by(f64::total_cmp);
-            let min_v = vals.first().copied().unwrap_or(1.0);
-            let max_v = vals.last().copied().unwrap_or(1.0);
-            let shift = if min_v <= 0.0 { 1.0 - min_v } else { 0.0 };
-            let range = (max_v - min_v).max(1.0);
-            let scale = 10_f64.powi(range.log10().floor() as i32).max(1e-6);
-            let mean_s = vals.iter().map(|&v| (v + shift) / scale).sum::<f64>()
-                / vals.len().max(1) as f64;
+            let (shift, scale, mean_s) = if is_zero {
+                let mut pos_vals: Vec<f64> = vals.iter().copied().filter(|&v| v > 0.0).collect();
+                pos_vals.sort_by(f64::total_cmp);
+                let min_p = pos_vals.first().copied().unwrap_or(1.0);
+                let max_p = pos_vals.last().copied().unwrap_or(1.0);
+                let range = (max_p - min_p).max(1.0);
+                let scale = 10_f64.powi(range.log10().floor() as i32).max(1e-6);
+                let mean_s = if pos_vals.is_empty() {
+                    1.0
+                } else {
+                    pos_vals.iter().map(|&v| v / scale).sum::<f64>() / pos_vals.len() as f64
+                };
+                (0.0, scale, mean_s)
+            } else {
+                vals.sort_by(f64::total_cmp);
+                let min_v = vals.first().copied().unwrap_or(1.0);
+                let max_v = vals.last().copied().unwrap_or(1.0);
+                let shift = if min_v <= 0.0 { 1.0 - min_v } else { 0.0 };
+                let range = (max_v - min_v).max(1.0);
+                let scale = 10_f64.powi(range.log10().floor() as i32).max(1e-6);
+                let mean_s = vals.iter().map(|&v| (v + shift) / scale).sum::<f64>()
+                    / vals.len().max(1) as f64;
+                (shift, scale, mean_s)
+            };
             vars.push(FpVar {
                 name: canon,
                 col,
@@ -14638,6 +14998,8 @@ impl Interpreter {
                 shift,
                 scale,
                 mean_scaled: mean_s.max(1e-12),
+                zero: is_zero,
+                catzero: is_catzero,
                 active: true,
                 chosen_powers: vec![1.0],
             });
@@ -14646,6 +15008,9 @@ impl Interpreter {
         // Helper to compute deviance = -2 * ll for a given vector of (var, powers)
         let eval_fp_col = |fv: &FpVar, r: usize, p: f64, is_repeat: bool| -> Option<f64> {
             let x = ds.rows[r][fv.col].as_number()?;
+            if fv.zero && x <= 0.0 {
+                return Some(0.0);
+            }
             let xs = ((x + fv.shift) / fv.scale).max(1e-12);
             let xm = fv.mean_scaled;
             let base = if p == 0.0 {
@@ -14673,7 +15038,18 @@ impl Interpreter {
                 if !fv.active || fv.chosen_powers.is_empty() {
                     continue;
                 }
-                if fv.chosen_powers.len() == 1 && (fv.chosen_powers[0] - 1.0).abs() < 1e-12 {
+                if fv.catzero {
+                    let zname = format!("__mfp_{}_z", fv.name);
+                    let mut zvals = vec![Cell::Missing; nr];
+                    for &r in &row_indices {
+                        if let Some(x) = ds.rows[r][fv.col].as_number() {
+                            zvals[r] = Cell::Number(if x <= 0.0 { 1.0 } else { 0.0 });
+                        }
+                    }
+                    let _ = work_ds.add_variable(zname.clone(), VariableType::Byte, zvals);
+                    rhs_names.push(zname);
+                }
+                if !fv.zero && fv.chosen_powers.len() == 1 && (fv.chosen_powers[0] - 1.0).abs() < 1e-12 {
                     rhs_names.push(fv.name.clone());
                 } else {
                     for (pi, &pw) in fv.chosen_powers.iter().enumerate() {
@@ -14769,13 +15145,16 @@ impl Interpreter {
             })
         };
 
-        let fp_df = |active: bool, pws: &[f64]| -> usize {
+        let fp_df = |active: bool, pws: &[f64], is_catzero: bool| -> usize {
             if !active || pws.is_empty() {
                 0
-            } else if pws.len() == 1 && (pws[0] - 1.0).abs() < 1e-12 {
-                1
             } else {
-                pws.len() * 2
+                let base = if pws.len() == 1 && (pws[0] - 1.0).abs() < 1e-12 {
+                    1
+                } else {
+                    pws.len() * 2
+                };
+                base + if is_catzero { 1 } else { 0 }
             }
         };
         let fmt_pow = |p: f64| -> String { coef_table::fmt_g(p, 6) };
@@ -14792,8 +15171,9 @@ impl Interpreter {
             for vi in 0..vars.len() {
                 let mut sp_drop = vars.clone();
                 sp_drop[vi].active = false;
+                let df_drop = if vars[vi].catzero { 2.0 } else { 1.0 };
                 let pv = fit_deviance(&sp_drop)
-                    .map(|d| chi2_sf((d - dev_full).max(0.0), 1.0))
+                    .map(|d| chi2_sf((d - dev_full).max(0.0), df_drop))
                     .unwrap_or(1.0);
                 pvals.push((vi, pv));
             }
@@ -14822,7 +15202,8 @@ impl Interpreter {
             for &vi in &proc_order {
                 let prev_active = vars[vi].active;
                 let prev_pws = vars[vi].chosen_powers.clone();
-                let prev_df = fp_df(prev_active, &prev_pws);
+                let prev_df = fp_df(prev_active, &prev_pws, vars[vi].catzero);
+                let extra_df = if vars[vi].catzero { 1.0 } else { 0.0 };
 
                 if vars[vi].df <= 1 {
                     if vars[vi].sel_p >= 1.0 {
@@ -14841,7 +15222,7 @@ impl Interpreter {
                     sp_out[vi].active = false;
                     if let (Some(d_in), Some(d_out)) = (fit_deviance(&sp_in), fit_deviance(&sp_out)) {
                         let diff = (d_out - d_in).max(0.0);
-                        let pv = chi2_sf(diff, 1.0);
+                        let pv = chi2_sf(diff, 1.0 + extra_df);
                         let keep = pv <= vars[vi].sel_p;
                         vars[vi].active = keep;
                         vars[vi].chosen_powers = if keep { vec![1.0] } else { Vec::new() };
@@ -14861,7 +15242,7 @@ impl Interpreter {
                     if vars[vi].active != prev_active || vars[vi].chosen_powers != prev_pws {
                         pws_changed = true;
                     }
-                    if fp_df(vars[vi].active, &vars[vi].chosen_powers) != prev_df {
+                    if fp_df(vars[vi].active, &vars[vi].chosen_powers, vars[vi].catzero) != prev_df {
                         df_changed = true;
                     }
                     continue;
@@ -14912,7 +15293,7 @@ impl Interpreter {
                 // Closed-test procedure (RA2)
                 if vars[vi].df >= 4 && best_fp2.0.is_finite() {
                     let d_vs_null = (dev_null - best_fp2.0).max(0.0);
-                    let p_null = chi2_sf(d_vs_null, 4.0);
+                    let p_null = chi2_sf(d_vs_null, 4.0 + extra_df);
                     let d_vs_lin = (dev_lin - best_fp2.0).max(0.0);
                     let p_lin = chi2_sf(d_vs_lin, 3.0);
                     let d_vs_fp1 = (best_fp1.0 - best_fp2.0).max(0.0);
@@ -14964,7 +15345,7 @@ impl Interpreter {
                 } else {
                     // df == 2: FP1 vs linear vs null
                     let d_vs_null = (dev_null - best_fp1.0).max(0.0);
-                    let p_null = chi2_sf(d_vs_null, 2.0);
+                    let p_null = chi2_sf(d_vs_null, 2.0 + extra_df);
                     let d_vs_lin = (dev_lin - best_fp1.0).max(0.0);
                     let p_lin = chi2_sf(d_vs_lin, 1.0);
                     if !quiet {
@@ -15022,7 +15403,7 @@ impl Interpreter {
                 if vars[vi].active != prev_active || vars[vi].chosen_powers != prev_pws {
                     pws_changed = true;
                 }
-                if fp_df(vars[vi].active, &vars[vi].chosen_powers) != prev_df {
+                if fp_df(vars[vi].active, &vars[vi].chosen_powers, vars[vi].catzero) != prev_df {
                     df_changed = true;
                 }
             }
@@ -15051,15 +15432,35 @@ impl Interpreter {
         let mut gen_vars = Vec::new();
         let mut transform_lines: Vec<String> = Vec::new();
         let nr = ds.row_count();
-        let mut to_add: Vec<(String, Vec<Cell>)> = Vec::new();
+        let mut to_add: Vec<(String, VariableType, Vec<Cell>)> = Vec::new();
         for fv in &vars {
             if !fv.active || fv.chosen_powers.is_empty() {
                 continue;
             }
-            if fv.chosen_powers.len() == 1 && (fv.chosen_powers[0] - 1.0).abs() < 1e-12 && fv.df <= 1 {
+            let short: String = fv.name.chars().take(4).collect();
+            if fv.catzero {
+                let zname = format!("I{short}__0");
+                let mut zvals = vec![Cell::Missing; nr];
+                for &r in &row_indices {
+                    if let Some(x) = ds.rows[r][fv.col].as_number() {
+                        zvals[r] = Cell::Number(if x <= 0.0 { 1.0 } else { 0.0 });
+                    }
+                }
+                transform_lines.push(format!(
+                    "-> gen byte {zname} = ({}<=0) if e(sample)",
+                    fv.name
+                ));
+                to_add.push((zname.clone(), VariableType::Byte, zvals));
+                final_rhs.push(zname.clone());
+                gen_vars.push(zname);
+            }
+            if !fv.zero
+                && fv.chosen_powers.len() == 1
+                && (fv.chosen_powers[0] - 1.0).abs() < 1e-12
+                && fv.df <= 1
+            {
                 final_rhs.push(fv.name.clone());
             } else {
-                let short: String = fv.name.chars().take(4).collect();
                 let xm = fv.mean_scaled;
                 for (pi, &pw) in fv.chosen_powers.iter().enumerate() {
                     let is_rep = pi == 1 && (pw - fv.chosen_powers[0]).abs() < 1e-12;
@@ -15089,10 +15490,17 @@ impl Interpreter {
                     } else {
                         format!("+{}", coef_table::fmt_g(-center_val, 12))
                     };
-                    transform_lines.push(format!(
-                        "-> gen double {gname} = {term_expr}{c_expr} if e(sample)"
-                    ));
-                    to_add.push((gname.clone(), cvals));
+                    if fv.zero {
+                        transform_lines.push(format!(
+                            "-> gen double {gname} = cond({}<=0, 0, {term_expr}{c_expr}) if e(sample)",
+                            fv.name
+                        ));
+                    } else {
+                        transform_lines.push(format!(
+                            "-> gen double {gname} = {term_expr}{c_expr} if e(sample)"
+                        ));
+                    }
+                    to_add.push((gname.clone(), VariableType::Double, cvals));
                     final_rhs.push(gname.clone());
                     gen_vars.push(gname);
                 }
@@ -15112,8 +15520,8 @@ impl Interpreter {
         }
 
         if let Some(ds_mut) = self.dataset.as_mut() {
-            for (gname, cvals) in to_add {
-                let _ = ds_mut.add_variable(gname, VariableType::Double, cvals);
+            for (gname, vtype, cvals) in to_add {
+                let _ = ds_mut.add_variable(gname, vtype, cvals);
             }
         }
 
@@ -15146,7 +15554,7 @@ impl Interpreter {
                 } else {
                     "out"
                 };
-                let fdf = fp_df(fv.active, &fv.chosen_powers);
+                let fdf = fp_df(fv.active, &fv.chosen_powers, fv.catzero);
                 let pstr = if status == "in" {
                     fmt_pow_list(&fv.chosen_powers)
                 } else {
@@ -15241,7 +15649,7 @@ impl Interpreter {
                 .insert(format!("Fp_id{idx}"), Cell::Number(fv.df as f64));
             self.e_results.insert(
                 format!("Fp_fd{idx}"),
-                Cell::Number(fp_df(fv.active, &fv.chosen_powers) as f64),
+                Cell::Number(fp_df(fv.active, &fv.chosen_powers, fv.catzero) as f64),
             );
             self.e_results
                 .insert(format!("Fp_al{idx}"), Cell::Number(alpha));

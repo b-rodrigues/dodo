@@ -4,6 +4,7 @@
 #   use "laborsub.dta"
 #   describe
 #   summarize, sep(0)
+#   regress whrs kl6 k618 wa we if whrs > 0
 #   truncreg whrs kl6 k618 wa we, ll(0)
 #   tobit whrs kl6 k618 wa we, ll(0)
 
@@ -13,6 +14,7 @@ test_that("truncreg: manual example output", {
       "use \"laborsub.dta\"",
       "describe",
       "summarize, sep(0)",
+      "regress whrs kl6 k618 wa we if whrs > 0",
       "truncreg whrs kl6 k618 wa we, ll(0)",
       "tobit whrs kl6 k618 wa we, ll(0)"
     )
@@ -25,6 +27,19 @@ test_that("truncreg: manual example output", {
   expect_manual_output_match(res, "whrs\\s+250\\s+799\\.84\\s+915\\.6035\\s+0\\s+4950")
   expect_manual_output_match(res, "kl6\\s+250\\s+\\.236\\s+\\.5112234\\s+0\\s+3")
   expect_manual_output_match(res, "k618\\s+250\\s+1\\.364\\s+1\\.370774\\s+0\\s+8")
+  # Exact Stata 19 manual output ([R] truncreg p. 4): regress on whrs > 0.
+  expect_manual_output_match(res, "Source\\s+SS\\s+df\\s+MS\\s+Number of obs\\s*=\\s*150")
+  expect_manual_output_match(res, "F\\(\\s*4,\\s*145\\)\\s*=\\s*2\\.80")
+  expect_manual_output_match(res, "Model\\s+7326995\\.15\\s+4\\s+1831748\\.79\\s+Prob > F\\s*=\\s*0\\.0281")
+  expect_manual_output_match(res, "Residual\\s+94793104\\.2\\s+145\\s+653745\\.546\\s+R-squared\\s*=\\s*0\\.0717")
+  expect_manual_output_match(res, "Adj R-squared\\s*=\\s*0\\.0461")
+  expect_manual_output_match(res, "Total\\s+102120099\\s+149\\s+685369\\.794\\s+Root MSE\\s*=\\s*808\\.55")
+  expect_manual_output_match(res, "whrs\\s+Coefficient\\s+Std\\. err\\.\\s+t\\s+P>\\|t\\|\\s+\\[95% conf\\. interval\\]")
+  expect_manual_output_match(res, "kl6\\s+-421\\.4822\\s+167\\.9734\\s+-2\\.51\\s+0\\.013\\s+-753\\.4748\\s+-89\\.48953")
+  expect_manual_output_match(res, "k618\\s+-104\\.4571\\s+54\\.18616\\s+-1\\.93\\s+0\\.056\\s+-211\\.5538\\s+2\\.639668")
+  expect_manual_output_match(res, "wa\\s+-4\\.784917\\s+9\\.690502\\s+-0\\.49\\s+0\\.622\\s+-23\\.9378\\s+14\\.36797")
+  expect_manual_output_match(res, "we\\s+9\\.353195\\s+31\\.23793\\s+0\\.30\\s+0\\.765\\s+-52\\.38731\\s+71\\.0937")
+  expect_manual_output_match(res, "_cons\\s+1629\\.817\\s+615\\.1301\\s+2\\.65\\s+0\\.009\\s+414\\.0371\\s+2845\\.597")
   expect_manual_output_match(res, "\\(100 obs truncated\\)")
   expect_manual_output_match(res, "Truncated regression")
   expect_manual_output_match(res, "Limit: Lower =\\s*0\\s+Number of obs\\s*=\\s*150")

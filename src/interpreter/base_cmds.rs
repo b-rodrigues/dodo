@@ -2968,36 +2968,42 @@ impl Interpreter {
         let n1 = a + c;
         let m1 = a + b;
         let m0 = c + d;
-        let inv_sd = |al: f64| -> f64 {
-            let bl = m1 - al;
-            let cl = n1 - al;
-            let dl = m0 - cl;
-            (1.0 / al + 1.0 / bl + 1.0 / cl + 1.0 / dl).sqrt()
-        };
-        let lo_lim = (n1 - m0).max(0.0);
-        let hi_lim = m1.min(n1);
-        let lb_a = {
-            let mut lo = lo_lim + 1e-12;
-            let mut hi = a;
-            for _ in 0..80 {
-                let mid = 0.5 * (lo + hi);
-                let f = mid - a + z / inv_sd(mid);
-                if f < 0.0 { lo = mid; } else { hi = mid; }
+        // Follow Stata's documented Cornfield fixed-point iteration ([R] epitab,
+        // Methods and formulas) with step tolerance 1e-3 and a0 restart
+        // (decrementing for the lower bound, incrementing for the upper bound)
+        // when iterations leave the valid cell range or fail to converge.
+        let solve = |sgn: f64| -> f64 {
+            let mut a0 = a;
+            while a0 >= 0.0 && a0 <= m1 {
+                let mut al = a0;
+                for _ in 0..1000 {
+                    let bl = m1 - al;
+                    let cl = n1 - al;
+                    let dl = m0 - cl;
+                    if al <= 0.0 || bl <= 0.0 || cl <= 0.0 || dl <= 0.0 {
+                        break;
+                    }
+                    let inv_sd = (1.0 / al + 1.0 / bl + 1.0 / cl + 1.0 / dl).sqrt();
+                    let next = a + sgn * z / inv_sd;
+                    if !next.is_finite() {
+                        break;
+                    }
+                    if (next - al).abs() < 1e-3 {
+                        let bn = m1 - next;
+                        let cn = n1 - next;
+                        let dn = m0 - cn;
+                        if next > 0.0 && bn > 0.0 && cn > 0.0 && dn > 0.0 {
+                            return ((next * dn) / (bn * cn)).max(0.0);
+                        }
+                        break;
+                    }
+                    al = next;
+                }
+                a0 += sgn;
             }
-            0.5 * (lo + hi)
+            f64::NAN
         };
-        let ub_a = {
-            let mut lo = a;
-            let mut hi = hi_lim - 1e-12;
-            for _ in 0..80 {
-                let mid = 0.5 * (lo + hi);
-                let f = mid - a - z / inv_sd(mid);
-                if f < 0.0 { lo = mid; } else { hi = mid; }
-            }
-            0.5 * (lo + hi)
-        };
-        let to_or = |al: f64| (al * (m0 - n1 + al)) / ((m1 - al) * (n1 - al));
-        (to_or(lb_a).max(0.0), to_or(ub_a).max(0.0))
+        (solve(-1.0), solve(1.0))
     }
 
     fn woolf_or_ci(a: f64, b: f64, c: f64, d: f64, level: f64) -> (f64, f64) {

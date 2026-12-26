@@ -4170,8 +4170,10 @@ impl Interpreter {
         let mut last_pchi2 = 1.0;
 
         if !quiet {
+            let chi2_hdr = if noadjust { "    chi2(2)" } else { "Adj chi2(2)" };
             println!("Skewness and kurtosis tests for normality");
-            println!("    Variable |   Obs  Pr(skewness)  Pr(kurtosis)   chi2(2)  Prob>chi2");
+            println!("                                                          Joint test");
+            println!("    Variable       Obs  Pr(skewness)  Pr(kurtosis)  {chi2_hdr}  Prob>chi2");
         }
         for (name, vals) in &series {
             let n = vals.len();
@@ -4268,7 +4270,7 @@ impl Interpreter {
 
             if !quiet {
                 println!(
-                    "{name:>12}   {:>7}        {p_skew:>6.4}        {p_kurt:>6.4}    {chi2:>6.2}     {p_chi2:>6.4}",
+                    "{name:>12}   {:>7}        {p_skew:>6.4}        {p_kurt:>6.4}       {chi2:>6.2}     {p_chi2:>6.4}",
                     coef_table::fmt_int_commas(n)
                 );
             }

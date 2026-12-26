@@ -59,6 +59,35 @@ test_that("lpoly: example 1 local cubic smooth", {
     expect_true(grepl("Local polynomial smooth", svg, fixed = TRUE), info = "lpoly.svg missing title")
     expect_true(grepl("Acceleration (g)", svg, fixed = TRUE), info = "lpoly.svg missing ytitle")
     expect_true(grepl("Time (msec)", svg, fixed = TRUE), info = "lpoly.svg missing xtitle")
+    expect_true(grepl("kernel = epanechnikov, degree = 3, bandwidth =", svg, fixed = TRUE), info = "lpoly.svg missing note")
+    expect_equal(length(regmatches(svg, gregexpr("<circle ", svg, fixed = TRUE))[[1]]), 133L, info = "lpoly.svg expected 133 scatter points")
+    expect_equal(length(regmatches(svg, gregexpr("<path ", svg, fixed = TRUE))[[1]]), 1L, info = "lpoly.svg expected 1 smooth line path")
+  }
+})
+
+test_that("lpoly: example 1 bare manual command matches Stata 19 bandwidth", {
+  res <- run_manual_example(
+    c(
+      'use "motorcycle.dta", clear',
+      "lpoly accel time, degree(3)",
+      "graph export lpoly_bare.svg, replace"
+    ),
+    data = c("motorcycle")
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  # Exact Stata 19 manual note (p. 6): kernel = epanechnikov, degree = 3, bandwidth = 3.08
+  expect_manual_output_match(res, "kernel = epanechnikov, degree = 3, bandwidth =\\s*3\\.08")
+  expect_manual_plot_saved(res, "lpoly_bare.svg")
+  if (file.exists(file.path(res$workdir, "lpoly_bare.svg"))) {
+    svg <- paste(readLines(file.path(res$workdir, "lpoly_bare.svg"), warn = FALSE), collapse = "\n")
+    expect_true(grepl("Local polynomial smooth", svg, fixed = TRUE), info = "lpoly_bare.svg missing title")
+    expect_true(grepl("Acceleration (g)", svg, fixed = TRUE), info = "lpoly_bare.svg missing ytitle")
+    expect_true(grepl("Time (msec)", svg, fixed = TRUE), info = "lpoly_bare.svg missing xtitle")
+    expect_true(grepl("kernel = epanechnikov, degree = 3, bandwidth = 3.08", svg, fixed = TRUE), info = "lpoly_bare.svg missing manual note")
+    expect_equal(length(regmatches(svg, gregexpr("<circle ", svg, fixed = TRUE))[[1]]), 133L, info = "lpoly_bare.svg expected 133 scatter points")
+    expect_equal(length(regmatches(svg, gregexpr("<path ", svg, fixed = TRUE))[[1]]), 1L, info = "lpoly_bare.svg expected 1 smooth line path")
   }
 })
 
@@ -139,6 +168,13 @@ test_that("lpoly: example 2 twoway overlay", {
     svg <- paste(readLines(file.path(res$workdir, "ex2_twoway.svg"), warn = FALSE), collapse = "\n")
     expect_true(grepl("Local polynomial smooth", svg, fixed = TRUE), info = "ex2_twoway.svg missing title")
     expect_true(grepl("kernel = epan2, degree = 1", svg, fixed = TRUE), info = "ex2_twoway.svg missing note")
+    expect_true(grepl("Time (msec)", svg, fixed = TRUE), info = "ex2_twoway.svg missing xtitle")
+    expect_true(grepl("Acceleration (g)", svg, fixed = TRUE), info = "ex2_twoway.svg missing ytitle/scatter legend")
+    expect_true(grepl("Smooth: width = 3.42 (ROT)", svg, fixed = TRUE), info = "ex2_twoway.svg missing legend label 'Smooth: width = 3.42 (ROT)'")
+    expect_true(grepl("Smooth: width = 1", svg, fixed = TRUE), info = "ex2_twoway.svg missing legend label 'Smooth: width = 1'")
+    expect_true(grepl("Smooth: width = 7", svg, fixed = TRUE), info = "ex2_twoway.svg missing legend label 'Smooth: width = 7'")
+    expect_equal(length(regmatches(svg, gregexpr("<circle ", svg, fixed = TRUE))[[1]]), 133L, info = "ex2_twoway.svg expected 133 scatter points")
+    expect_equal(length(regmatches(svg, gregexpr("<path ", svg, fixed = TRUE))[[1]]), 3L, info = "ex2_twoway.svg expected 3 lpoly curve paths")
   }
 })
 

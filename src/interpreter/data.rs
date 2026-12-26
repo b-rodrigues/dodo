@@ -4467,11 +4467,14 @@ impl Interpreter {
         let (var_str, qualifiers) = split_qualifiers(main)?;
         let mut into_vars: Vec<String> = Vec::new();
         let mut clear = false;
+        let mut wide = false;
         let mut group_opt: Option<usize> = None;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
             if low == "clear" {
                 clear = true;
+            } else if low == "wide" {
+                wide = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["into"]) {
                 into_vars = split_names(&inner);
             } else if let Some(inner) = parse_paren_option(&opt, &["group", "g"]) {
@@ -4549,16 +4552,34 @@ impl Interpreter {
                 label: src_meta.label.clone(),
             });
         }
+        let mut wide_cols: Vec<usize> = Vec::new();
+        if wide {
+            for &col in &src_cols {
+                let col_name = &ds.variables[col].name;
+                if !out_names.iter().any(|nm| nm == col_name) && !wide_cols.contains(&col) {
+                    wide_cols.push(col);
+                    new_vars.push(ds.variables[col].clone());
+                }
+            }
+        }
         let mut new_rows = Vec::new();
         for g in 0..n_groups {
+            let group_slice = &src_cols[g * k..(g + 1) * k];
             for (r, row) in ds.rows.iter().enumerate() {
                 if !mask[r] {
                     continue;
                 }
-                let mut nr = Vec::with_capacity(k + 1);
+                let mut nr = Vec::with_capacity(1 + k + wide_cols.len());
                 nr.push(Cell::Number((g + 1) as f64));
-                for j in 0..k {
-                    nr.push(row[src_cols[g * k + j]].clone());
+                for &col in group_slice {
+                    nr.push(row[col].clone());
+                }
+                for &col in &wide_cols {
+                    if group_slice.contains(&col) {
+                        nr.push(row[col].clone());
+                    } else {
+                        nr.push(default_missing_cell(ds.variables[col].storage_type));
+                    }
                 }
                 new_rows.push(nr);
             }

@@ -1868,7 +1868,12 @@ impl Interpreter {
                 println!("{:<52}{lbl:<16}= {:>10.2}", "", chi2);
                 println!("{:<52}Prob > chi2     = {:>10.4}", "", p_model);
             }
-            println!("{:<52}R-squared       = {:>10.4}", "", r2);
+            if r2.is_finite()
+                && r2 >= 0.0
+                && !(estimator == "gmm" && cluster_var.is_some())
+            {
+                println!("{:<52}R-squared       = {:>10.4}", "", r2);
+            }
             let left_wmat = if estimator == "gmm" {
                 match &wtype {
                     IvWeightType::Unadjusted => "GMM weight matrix: Unadjusted".to_string(),
@@ -1882,6 +1887,13 @@ impl Interpreter {
                 "{left_wmat:<52}Root MSE        = {:>10}",
                 coef_table::fmt_g(rmse, 7)
             );
+            if let (Some(cv), Some(g)) = (cluster_var, n_clust) {
+                println!(
+                    "{:>32}(Std. err. adjusted for {} clusters in {cv})",
+                    "",
+                    coef_table::fmt_int_commas(g)
+                );
+            }
             println!();
             let vce_banner = if !matches!(vce, VceMode::Ols | VceMode::Oim) {
                 Some("Robust")

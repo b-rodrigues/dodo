@@ -2,6 +2,7 @@
 # https://www.stata.com/manuals/rcfprobit.pdf
 #
 # Example 1 uses the fictional class10 dataset (2,500 students):
+#   cfprobit graduate income i.roommate (hsgpa = i.hscomp)
 #   cfprobit graduate income (hsgpa = i.hscomp), mainonly(i.roommate) vce(robust)
 #   cfprobit graduate income (hsgpa = i.hscomp, interact(hsgpa)),
 #     mainonly(i.roommate) vce(robust)
@@ -117,4 +118,39 @@ test_that("cfprobit: R oracle reproduces manual examples 1-2 control-function pr
   expect_equal(o2$par[7], 0.3197215, tolerance = 5e-2)
   expect_equal(o2$par[8], 1.442845, tolerance = 5e-2)
   expect_equal(o2$par[10], 0.1701306, tolerance = 5e-2)
+})
+
+test_that("cfprobit: manual example 1 default conventional form with roommate in first stage", {
+  # Note: [R] cfprobit p. 6 shows this command in prose without a printed table;
+  # only structural header, term labels, instrument summary, and e() metadata
+  # are asserted without inventing unpublished coefficient estimates.
+  res <- run_manual_example(
+    c(
+      'use "class10.dta", clear',
+      "cfprobit graduate income i.roommate (hsgpa = i.hscomp)",
+      'display "E_N=" e(N)',
+      'display "E_DFM=" e(df_m)',
+      'display "E_CMD=" e(cmd)'
+    ),
+    data = "class10"
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+
+  expect_manual_output_match(res, "Control-function probit regression\\s+Number of obs\\s*=\\s*2,500")
+  expect_manual_output_match(res, "Wald chi2\\(3\\)\\s*=\\s*\\d+\\.\\d+")
+  expect_manual_output_match(res, "Prob > chi2\\s*=\\s*0?\\.\\d{4}")
+  expect_manual_output_match(res, "Endogenous variable model:")
+  expect_manual_output_match(res, "Linear:\\s+hsgpa")
+  expect_manual_output_match(res, "hsgpa\\s+-?(?:\\d+\\.\\d*|\\.\\d+)")
+  expect_manual_output_match(res, "(?:Yes|1\\.roommate)\\s+-?(?:\\d+\\.\\d*|\\.\\d+)")
+  expect_manual_output_match(res, "income\\s+-?(?:\\d+\\.\\d*|\\.\\d+)")
+  expect_manual_output_match(res, "_cons\\s+-?(?:\\d+\\.\\d*|\\.\\d+)")
+  expect_manual_output_match(res, "cf\\(hsgpa\\)\\s+-?(?:\\d+\\.\\d*|\\.\\d+)")
+  expect_manual_output_match(res, "Instruments for hsgpa: 2\\.hscomp 3\\.hscomp")
+
+  expect_equal(manual_num(res, "E_N"), 2500)
+  expect_equal(manual_num(res, "E_DFM"), 3)
+  expect_identical(manual_tag(res, "E_CMD"), "cfprobit")
 })

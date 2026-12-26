@@ -4036,8 +4036,16 @@ impl Interpreter {
                 self.exec_qladder(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "lnskew0" | "bcskew0" => {
+            "pnorm" => {
+                self.exec_pnorm(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lnskew0" => {
                 self.exec_lnskew0(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bcskew0" => {
+                self.exec_bcskew0(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "pcorr" => {
@@ -4655,20 +4663,26 @@ impl Interpreter {
         };
         for dir in &self.options.adopath {
             let direct = dir.join(&filename);
-            if direct.is_file() {
+            let found = if direct.is_file() {
+                Some(direct)
+            } else if let Some(first_ch) = stem.chars().next() {
+                let sub = dir.join(first_ch.to_string()).join(&filename);
+                sub.is_file().then_some(sub)
+            } else {
+                None
+            };
+            if let Some(path) = found {
                 if !quiet {
-                    println!("{}", direct.display());
+                    println!("{}", path.display());
+                    if let Ok(content) = fs::read_to_string(&path) {
+                        for line in content.lines() {
+                            if line.starts_with("*!") {
+                                println!("{line}");
+                            }
+                        }
+                    }
                 }
                 return Ok(());
-            }
-            if let Some(first_ch) = stem.chars().next() {
-                let sub = dir.join(first_ch.to_string()).join(&filename);
-                if sub.is_file() {
-                    if !quiet {
-                        println!("{}", sub.display());
-                    }
-                    return Ok(());
-                }
             }
         }
         if !quiet {
@@ -4807,11 +4821,17 @@ impl Interpreter {
                 1 => "on",
                 _ => "off",
             };
+            let fvl_s = if coef_table::get_fvlabel() { "on" } else { "off" };
+            let fvw = coef_table::get_fvwrap();
+            let fvwo_s = coef_table::get_fvwrapon();
             println!("Other settings");
             println!("    set emptycells      {ec_s}");
             println!("    set showemptycells  {sec_s}");
             println!("    set showomitted     {so_s}");
             println!("    set showbaselevels  {sb_s}");
+            println!("    set fvlabel         {fvl_s}");
+            println!("    set fvwrap          {fvw}");
+            println!("    set fvwrapon        {fvwo_s}");
             println!("    set varabbrev       {}", if crate::dataset::varabbrev_enabled() { "on" } else { "off" });
             let proxy_s = if self.httpproxy { "on" } else { "off" };
             println!("    set httpproxy       {proxy_s}");
@@ -5255,6 +5275,15 @@ impl Interpreter {
             self.exec_query("", self.options.quiet);
             return Ok(());
         }
+        fn validate_permanently_opt(opts: &str) -> Result<(), String> {
+            for tok in split_option_tokens(opts) {
+                let low = tok.to_ascii_lowercase();
+                if !(low.len() >= 4 && "permanently".starts_with(&low)) {
+                    return Err(rc_err(198, format!("option {tok} not allowed")));
+                }
+            }
+            Ok(())
+        }
         let (setting, value) = split_word(trimmed);
         let setting = setting.to_ascii_lowercase();
         let value = strip_quotes(value.trim());
@@ -5392,7 +5421,9 @@ impl Interpreter {
                 Ok(())
             }
             "emptycells" => {
-                match value.trim().to_ascii_lowercase().as_str() {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                match val.trim().to_ascii_lowercase().as_str() {
                     "keep" => coef_table::set_emptycells_drop(false),
                     "drop" => coef_table::set_emptycells_drop(true),
                     _ => return Err(rc_err(198, format!("invalid set emptycells value '{value}'"))),
@@ -5423,6 +5454,39 @@ impl Interpreter {
                     "on" => coef_table::set_show_baselevels(1),
                     "off" | "" => coef_table::set_show_baselevels(0),
                     _ => return Err(rc_err(198, format!("invalid set showbaselevels value '{value}'"))),
+                }
+                Ok(())
+            }
+            "fvlabel" => {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                match val.trim().to_ascii_lowercase().as_str() {
+                    "on" => coef_table::set_fvlabel(true),
+                    "off" => coef_table::set_fvlabel(false),
+                    _ => return Err(rc_err(198, format!("invalid set fvlabel value '{value}'"))),
+                }
+                Ok(())
+            }
+            "fvwrap" => {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                let n: usize = val
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid set fvwrap value '{value}'")))?;
+                if n == 0 {
+                    return Err(rc_err(198, "fvwrap must be an integer >= 1"));
+                }
+                coef_table::set_fvwrap(n);
+                Ok(())
+            }
+            "fvwrapon" => {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                match val.trim().to_ascii_lowercase().as_str() {
+                    "word" => coef_table::set_fvwrapon("word"),
+                    "width" => coef_table::set_fvwrapon("width"),
+                    _ => return Err(rc_err(198, format!("invalid set fvwrapon value '{value}'"))),
                 }
                 Ok(())
             }

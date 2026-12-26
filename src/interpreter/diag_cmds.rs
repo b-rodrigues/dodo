@@ -1,5 +1,5 @@
 //! Diagnostic, nonparametric, agreement, spline, and ROC commands:
-//! `lv`, `stem`, `ladder`, `gladder`, `qladder`, `lnskew0`, `pcorr`, `median`,
+//! `lv`, `stem`, `ladder`, `gladder`, `qladder`, `pnorm`, `lnskew0`, `pcorr`, `median`,
 //! `symmetry`, `runtest`, `nptrend`, `kap`, `kapwgt`, `tetrachoric`, `orthog`,
 //! `makespline`, `mkspline`, `linktest`, `lroc`, `lsens`, `roctab`, `roccomp`.
 
@@ -1441,6 +1441,120 @@ impl Interpreter {
         Ok(())
     }
 
+    pub(super) fn exec_pnorm(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let (mut gopts, saving) = self.parse_graph_options(opts);
+        for opt in split_option_tokens(opts) {
+            if opt.eq_ignore_ascii_case("grid") {
+                for gv in [0.05_f64, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95] {
+                    if !gopts.xlines.contains(&gv) {
+                        gopts.xlines.push(gv);
+                    }
+                    if !gopts.ylines.contains(&gv) {
+                        gopts.ylines.push(gv);
+                    }
+                }
+            }
+        }
+        let svg = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let cols = expand_varlist_columns(ds, &var_str)?;
+            if cols.is_empty() {
+                return Err(rc_err(102, "varlist required"));
+            }
+            if cols.len() > 1 {
+                return Err(rc_err(103, "too many variables specified"));
+            }
+            let col = cols[0];
+            if is_string_type(ds.variables[col].storage_type) {
+                return Err(rc_err(109, "type mismatch"));
+            }
+            let vname = ds.variables[col].name.clone();
+            let mut vals: Vec<f64> = ds
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|&(r, _)| mask[r])
+                .filter_map(|(_, row)| row[col].as_number())
+                .filter(|v| v.is_finite())
+                .collect();
+            if vals.is_empty() {
+                return Err(rc_err(2000, "no observations"));
+            }
+            let n = vals.len();
+            if n < 2 {
+                return Err(rc_err(2001, "insufficient observations"));
+            }
+            vals.sort_by(|a, b| a.total_cmp(b));
+            let nf = n as f64;
+            let mean = vals.iter().sum::<f64>() / nf;
+            let ss: f64 = vals
+                .iter()
+                .map(|&x| {
+                    let d = x - mean;
+                    d * d
+                })
+                .sum();
+            let sd = (ss / (nf - 1.0)).sqrt();
+            if sd == 0.0 || !sd.is_finite() {
+                return Err(rc_err(2000, "no observations: variable is constant"));
+            }
+            let mut xs = Vec::with_capacity(n);
+            let mut ys = Vec::with_capacity(n);
+            for (i, &x) in vals.iter().enumerate() {
+                let z = (x - mean) / sd;
+                xs.push(normal_cdf(z).clamp(0.0, 1.0));
+                ys.push((i + 1) as f64 / (nf + 1.0));
+            }
+            let default_xtitle = format!("Normal F[({vname} - m)/s]");
+            if gopts.xtitle.is_none() {
+                gopts.xtitle = Some(default_xtitle.clone());
+            }
+            if gopts.ytitle.is_none() {
+                gopts.ytitle = Some("Empirical P[i] = i/(N+1)".to_string());
+            }
+            let x_label = gopts.xtitle.clone().unwrap_or(default_xtitle);
+            let series = vec![
+                crate::graphics::Series {
+                    label: "Reference".to_string(),
+                    kind: crate::graphics::PlotKind::Line,
+                    xs: vec![0.0, 1.0],
+                    ys: vec![0.0, 1.0],
+                },
+                crate::graphics::Series {
+                    label: vname,
+                    kind: crate::graphics::PlotKind::Scatter,
+                    xs,
+                    ys,
+                },
+            ];
+            gopts.series_styles = vec![
+                crate::graphics::SeriesStyle {
+                    color: Some("#90353b".to_string()),
+                    dasharray: None,
+                    stroke_width: Some(1.5),
+                },
+                crate::graphics::SeriesStyle {
+                    color: Some("#1a476f".to_string()),
+                    dasharray: None,
+                    stroke_width: Some(1.0),
+                },
+            ];
+            crate::graphics::render_twoway_svg(&series, &x_label, &gopts)?
+        };
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            println!("(pnorm plot rendered; use `graph export file.svg, replace` to save)");
+        }
+        Ok(())
+    }
+
     // =======================================================================
     // 4. lnskew0 — Zero-skewness log transform
     // =======================================================================
@@ -1694,6 +1808,276 @@ impl Interpreter {
             }
             if let Some(ku) = ku_opt {
                 self.r_results.insert("ub".to_string(), Cell::Number(ku));
+            }
+        }
+        Ok(())
+    }
+
+    // =======================================================================
+    // 4b. bcskew0 — Zero-skewness Box–Cox transform
+    // =======================================================================
+    pub(super) fn exec_bcskew0(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut delta = 0.01_f64;
+        let mut zero = 0.001_f64;
+        let mut level_opt: Option<f64> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["delta"]) {
+                delta = inner
+                    .trim()
+                    .parse()
+                    .map_err(|_| rc_err(198, format!("invalid delta({inner})")))?;
+                if !delta.is_finite() || delta <= 0.0 {
+                    return Err(rc_err(198, "delta() must be positive"));
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["zero"]) {
+                zero = inner
+                    .trim()
+                    .parse()
+                    .map_err(|_| rc_err(198, format!("invalid zero({inner})")))?;
+                if !zero.is_finite() || zero <= 0.0 {
+                    return Err(rc_err(198, "zero() must be positive"));
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["level"]) {
+                let lv: f64 = inner
+                    .trim()
+                    .parse()
+                    .map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
+                if !(10.0..=99.99).contains(&lv) {
+                    return Err(rc_err(198, "level() must be between 10 and 99.99"));
+                }
+                level_opt = Some(lv);
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
+            }
+        }
+
+        let (lhs, rhs_full) = main
+            .split_once('=')
+            .ok_or_else(|| rc_err(198, "bcskew0 requires newvar = exp"))?;
+        let newvar = lhs.trim().to_string();
+        if newvar.is_empty() {
+            return Err(rc_err(198, "bcskew0 requires a new variable name"));
+        }
+        let (exp_str, qualifiers) = split_qualifiers(rhs_full)?;
+        let exp_str = exp_str.trim().to_string();
+
+        let (row_vals, n_obs): (Vec<Option<f64>>, usize) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            if ds.variable_index(&newvar).is_some() {
+                return Err(rc_err(110, format!("variable {newvar} already defined")));
+            }
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut vals = Vec::with_capacity(ds.row_count());
+            let mut cnt = 0usize;
+            for r in 0..ds.row_count() {
+                if !mask[r] {
+                    vals.push(None);
+                    continue;
+                }
+                let env = self.row_env(ds, r);
+                match evaluate(&exp_str, &env)?.as_number() {
+                    Some(v) if v.is_finite() => {
+                        if v <= 0.0 {
+                            return Err(rc_err(
+                                411,
+                                format!("{exp_str} must be strictly positive"),
+                            ));
+                        }
+                        vals.push(Some(v));
+                        cnt += 1;
+                    }
+                    _ => vals.push(None),
+                }
+            }
+            (vals, cnt)
+        };
+        if n_obs < 3 {
+            return Err(rc_err(2000, "insufficient observations"));
+        }
+        let xs: Vec<f64> = row_vals.iter().filter_map(|&v| v).collect();
+
+        let bc_val = |x: f64, lam: f64| -> f64 {
+            if lam.abs() < 1e-8 {
+                x.ln()
+            } else {
+                (x.powf(lam) - 1.0) / lam
+            }
+        };
+        let eval_skew = |lam: f64| -> Option<f64> {
+            let mut ys = Vec::with_capacity(xs.len());
+            for &x in &xs {
+                let y = bc_val(x, lam);
+                if !y.is_finite() {
+                    return None;
+                }
+                ys.push(y);
+            }
+            diag_skewness_pop(&ys)
+        };
+
+        // Match Stata's [R] bcskew0 Newton solver with uncentered forward difference `delta`
+        // and stopping tolerance `|skewness - target| <= zero`, with bisection fallback.
+        let solve_for_target = |target: f64, lam_init: f64| -> Option<f64> {
+            let mut lam = lam_init;
+            for _ in 0..80 {
+                let f = eval_skew(lam)? - target;
+                if !f.is_finite() {
+                    break;
+                }
+                if f.abs() <= zero {
+                    return Some(lam);
+                }
+                let f2 = eval_skew(lam + delta)? - target;
+                let df = (f2 - f) / delta;
+                if !df.is_finite() || df.abs() < 1e-14 {
+                    break;
+                }
+                let step = (f / df).clamp(-5.0, 5.0);
+                lam -= step;
+                if !lam.is_finite() {
+                    break;
+                }
+            }
+            // Fallback bisection bracket search around lam_init
+            let mut lo = lam_init - 1.0;
+            let mut hi = lam_init + 1.0;
+            let mut f_lo = eval_skew(lo).map(|s| s - target);
+            let mut f_hi = eval_skew(hi).map(|s| s - target);
+            for _ in 0..20 {
+                match (f_lo, f_hi) {
+                    (Some(fl), Some(fh)) if fl * fh <= 0.0 => break,
+                    _ => {
+                        let span = (hi - lo).min(50.0);
+                        lo = (lo - span).max(-200.0);
+                        hi = (hi + span).min(200.0);
+                        f_lo = eval_skew(lo).map(|s| s - target);
+                        f_hi = eval_skew(hi).map(|s| s - target);
+                    }
+                }
+            }
+            let mut fl = f_lo?;
+            let fh = f_hi?;
+            if fl * fh > 0.0 {
+                return None;
+            }
+            for _ in 0..100 {
+                let mid = 0.5 * (lo + hi);
+                let fm = eval_skew(mid)? - target;
+                if fm.abs() <= zero {
+                    return Some(mid);
+                }
+                if fm * fl < 0.0 {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                    fl = fm;
+                }
+            }
+            Some(0.5 * (lo + hi))
+        };
+
+        let lam_hat = solve_for_target(0.0, 1.0)
+            .ok_or_else(|| "bcskew0 failed to converge".to_string())?;
+        let final_skew = eval_skew(lam_hat).unwrap_or(0.0);
+
+        let ci_bounds: Option<(Option<f64>, Option<f64>, f64)> = if let Some(lv) = level_opt {
+            if n_obs > 7 {
+                let alpha = 1.0 - lv / 100.0;
+                let zc = normal_inv_cdf(1.0 - alpha / 2.0);
+                let g_hi = diag_dagostino_g1_for_z(n_obs as f64, zc);
+                let g_lo = diag_dagostino_g1_for_z(n_obs as f64, -zc);
+                let lb = solve_for_target(g_lo, lam_hat);
+                let ub = solve_for_target(g_hi, lam_hat);
+                Some((lb, ub, lv))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let l_str = coef_table::fmt_g(lam_hat, 9);
+        let trans_hdr = format!("({exp_str}^L-1)/L");
+        let var_label = format!("({exp_str}^{l_str}-1)/{l_str}");
+
+        let new_vals: Vec<Cell> = row_vals
+            .into_iter()
+            .map(|opt| match opt {
+                Some(v) => {
+                    let y = bc_val(v, lam_hat);
+                    if y.is_finite() {
+                        Cell::Number(y)
+                    } else {
+                        Cell::Missing
+                    }
+                }
+                None => Cell::Missing,
+            })
+            .collect();
+        {
+            let ds = self
+                .dataset
+                .as_mut()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            diag_set_or_add_var(
+                ds,
+                &newvar,
+                VariableType::Float,
+                new_vals,
+                Some("%9.0g"),
+                Some(&var_label),
+                false,
+            )?;
+        }
+
+        if !quiet {
+            let lv_disp = level_opt.unwrap_or(self.level);
+            println!(
+                "        Transform               L      [{}% conf. interval]         Skewness",
+                coef_table::fmt_level(lv_disp)
+            );
+            println!("{}", "-".repeat(78));
+            let skew_str = coef_table::fmt_g(final_skew, 9);
+            match &ci_bounds {
+                Some((lb_opt, ub_opt, _)) => {
+                    let lb_s = lb_opt
+                        .map(|v| coef_table::fmt_g(v, 9))
+                        .unwrap_or_else(|| ".".to_string());
+                    let ub_s = ub_opt
+                        .map(|v| coef_table::fmt_g(v, 9))
+                        .unwrap_or_else(|| ".".to_string());
+                    println!(
+                        "{trans_hdr:>17}  {:>14}   {lb_s:>11} {ub_s:>11}   {skew_str:>12}",
+                        coef_table::fmt_g(lam_hat, 9)
+                    );
+                }
+                None => {
+                    println!(
+                        "{trans_hdr:>17}  {:>14}      (not calculated)     {skew_str:>12}",
+                        coef_table::fmt_g(lam_hat, 9)
+                    );
+                }
+            }
+        }
+
+        self.r_results.clear();
+        self.r_results
+            .insert("lambda".to_string(), Cell::Number(lam_hat));
+        self.r_results
+            .insert("skewness".to_string(), Cell::Number(final_skew));
+        if let Some(lv) = level_opt {
+            self.r_results.insert("level".to_string(), Cell::Number(lv));
+        }
+        if let Some((lb_opt, ub_opt, _)) = ci_bounds {
+            if let Some(lb) = lb_opt {
+                self.r_results.insert("lb".to_string(), Cell::Number(lb));
+            }
+            if let Some(ub) = ub_opt {
+                self.r_results.insert("ub".to_string(), Cell::Number(ub));
             }
         }
         Ok(())
