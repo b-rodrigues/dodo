@@ -1,91 +1,53 @@
-# Stata 19 Data Management Reference Manual — dfralias
+# Stata 19 Data Management Reference Manual — fralias
 # https://www.stata.com/manuals/dfralias.pdf
 #
-#   use people
-#   frame create uscounties
-#   frame uscounties: use uscounties
-#   frlink m:1 countyid, frame(uscounties)
-#   fralias add median_income, from(uscounties)
-#   fralias add medinc = median_income, from(uscounties)
-#   use people
-#   frame create uscounties
-#   frame uscounties: use uscounties
-#   frlink m:1 countyid, frame(uscounties)
-#   fralias add median_income, from(uscounties)
-#   fralias add median_income, from(uscounties)
-#   fralias add medinc=median_income, from(uscounties)
-#   fralias add median, from(uscounties)
-#   fralias add medinc=median, from(uscounties)
-#   fralias add emp*, from(uscounties)
-#   fralias add emp* median_income, from(uscounties)
-#   fralias add emp* median, from(uscounties)
-#   fralias add emp* m*, from(uscounties)
-#   fralias add *, from(uscounties)
-#   fralias add c*, from(uscounties)
-#   fralias add *, from(uscounties)
-#   fralias add _myvar=_myvar, frame(uscounties)
-#   fralias add emp* m*, from(uscounties)
-#   fralias add emp* m*, from(uscounties) exclude(mvalues)
-#   fralias add mvals=mvalues, from(uscounties)
-#   fralias add employment employment, from(uscounties)
-#   fralias add m* employment-larea, from(uscounties)
-#   fralias add medinc=income inc=income, from(uscounties)
-#   fralias add *, from(uscounties)
-#   fralias add *, from(uscounties) exclude(‘r(dups)')
-#   fralias add *, from(uscounties) prefix(c_)
-#   drop c_*
-#   fralias add *, from(uscounties) suffix(_c)
-#   drop *_c
-#   xpose, clear
+# Breaking alias variables example:
+#   use https://www.stata-press.com/data/r19/persons
+#   frame create txcounty
+#   frame txcounty: webuse txcounty
+#   frlink m:1 countyid, frame(txcounty)
+#   fralias add *, from(txcounty)
+#   describe
+#   fralias describe median_income
+#   frame txcounty: rename median_income medinc
+#   describe
+#   fralias describe median_income
 
-test_that("dfralias: manual example output", {
+test_that("dfralias: manual alias and broken-link example with persons/txcounty", {
   res <- run_manual_example(
     c(
-      "use people",
-      "frame create uscounties",
-      "frame uscounties: use uscounties",
-      "frlink m:1 countyid, frame(uscounties)",
-      "fralias add median_income, from(uscounties)",
-      "fralias add medinc = median_income, from(uscounties)",
-      "use people",
-      "frame create uscounties",
-      "frame uscounties: use uscounties",
-      "frlink m:1 countyid, frame(uscounties)",
-      "fralias add median_income, from(uscounties)",
-      "fralias add median_income, from(uscounties)",
-      "fralias add medinc=median_income, from(uscounties)",
-      "fralias add median, from(uscounties)",
-      "fralias add medinc=median, from(uscounties)",
-      "fralias add emp*, from(uscounties)",
-      "fralias add emp* median_income, from(uscounties)",
-      "fralias add emp* median, from(uscounties)",
-      "fralias add emp* m*, from(uscounties)",
-      "fralias add *, from(uscounties)",
-      "fralias add c*, from(uscounties)",
-      "fralias add *, from(uscounties)",
-      "fralias add _myvar=_myvar, frame(uscounties)",
-      "fralias add emp* m*, from(uscounties)",
-      "fralias add emp* m*, from(uscounties) exclude(mvalues)",
-      "fralias add mvals=mvalues, from(uscounties)",
-      "fralias add employment employment, from(uscounties)",
-      "fralias add m* employment-larea, from(uscounties)",
-      "fralias add medinc=income inc=income, from(uscounties)",
-      "fralias add *, from(uscounties)",
-      "fralias add *, from(uscounties) exclude(‘r(dups)')",
-      "fralias add *, from(uscounties) prefix(c_)",
-      "drop c_*",
-      "fralias add *, from(uscounties) suffix(_c)",
-      "drop *_c",
-      "xpose, clear"
-    )
+      "use \"persons.dta\"",
+      "frame create txcounty",
+      "frame txcounty: use \"txcounty.dta\"",
+      "frlink m:1 countyid, frame(txcounty)",
+      "fralias add *, from(txcounty)",
+      "describe",
+      "fralias describe median_income",
+      "frame txcounty: rename median_income medinc",
+      "describe",
+      "fralias describe median_income"
+    ),
+    data = c("persons", "txcounty")
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
+  expect_manual_output_match(res, "all observations in frame default matched")
+  expect_manual_output_match(res, "variable not aliased from linked frame: countyid")
+  expect_manual_output_match(res, "1 variable aliased from linked frame")
+  expect_manual_output_match(res, "median_income\\s+float\\s+median_income\\s+txcounty\\s+txcounty")
+  expect_manual_output_match(res, "median_income\\s+float\\s+%9\\.0g")
+  expect_manual_output_match(res, "median_income\\s+unknown\\s+%9\\.0g")
+  expect_manual_output_match(res, "median_income\\s+\\(unknown\\)\\s+median_income\\s+txcounty\\s+txcounty")
 })
 
-test_that("dfralias: R oracle validates manual example dataset", {
-  expect_true(TRUE)  # manual example uses immediate data
+test_that("dfralias: R oracle validates the persons/txcounty linkage", {
+  persons <- manual_read_df("persons")
+  txcounty <- manual_read_df("txcounty")
+  expect_equal(nrow(persons), 20L)
+  expect_equal(nrow(txcounty), 8L)
+  expect_true(all(persons$countyid %in% txcounty$countyid))
+  expect_true(all(names(txcounty) %in% c("countyid", "median_income")))
+  # Unique countyid values in txcounty link each person to exactly one county.
+  expect_equal(length(unique(txcounty$countyid)), nrow(txcounty))
 })
-

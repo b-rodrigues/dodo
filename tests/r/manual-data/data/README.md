@@ -9,6 +9,6 @@ this gitignored directory.
   documentation datasets; direct files are served from
   `https://www.stata-press.com/data/r19/<name>.dta`).
 - Datasets referenced:
-  `ages`, `australia10`, `auto2`, `auto4`, `autornd`, `autosize`, `bpwide`, `census`, `census10`, `census11`, `child`, `college`, `compxmp2`, `countxmpl`, `destring1`, `dupxmpl`, `educ3`, `egenxmpl`, `expandxmpl`, `expclxmpl`, `fillin1`, `fullauto`, `genxmpl1`, `hbp2`, `hbp4`, `ipolxmpl1`, `labelbook1`, `lifeexp`, `nhds2010`, `nlswork`, `recodexmpl`, `renamexmpl`, `reshape1`, `schools`, `sp500`, `stackxmpl`, `states`, `travel`, `xposexmpl`.
+  `ages`, `australia10`, `auto2`, `auto4`, `autornd`, `autosize`, `birthdays`, `bpwide`, `census`, `census10`, `census11`, `child`, `college`, `compxmp2`, `countxmpl`, `destring1`, `dupxmpl`, `educ3`, `egenxmpl`, `expandxmpl`, `expclxmpl`, `fillin1`, `fullauto`, `genxmpl1`, `hbp2`, `hbp4`, `hsng`, `ipolxmpl1`, `labelbook1`, `lifeexp`, `nhds2010`, `nlswork`, `recodexmpl`, `renamexmpl`, `reshape1`, `schools`, `sp500`, `stackxmpl`, `states`, `travel`, `xposexmpl`.
 - No StataCorp PDF/manual text is stored here; see the repository rules in
   `AGENTS.md` for the clean-room manual policy.

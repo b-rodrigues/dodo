@@ -1,8 +1,10 @@
-# Stata 19 Data Management Reference Manual — dunicode
+# Stata 19 Data Management Reference Manual — unicode
 # https://www.stata.com/manuals/dunicode.pdf
 #
-#   (no self-contained worked example captured)
+# This is an overview entry that points to unicode translate, unicode encoding,
+# unicode locale, unicode collator, and unicode convertfile. It contains no
+# worked example of its own; those subcommands have dedicated tests.
 
-test_that("dunicode: manual example block", {
-  skip("No self-contained worked example in the manual entry")
+test_that("dunicode: overview entry has no standalone worked example", {
+  skip("unicode is an overview entry; subcommand manuals contain the worked examples")
 })
