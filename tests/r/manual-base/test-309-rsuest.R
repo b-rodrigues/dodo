@@ -27,6 +27,7 @@
 #     suest m1 m2, vce(cluster cityid) noomitted
 #     test [m1_Prepaid = m2_Prepaid], cons
 #     suest replay (no arguments) and suest . (technical note, p. 4)
+#     predict sc*, scores (p. 3)
 #     suest stored results e() (p. 16)
 #   Example 2 — Testing proportionality on income.dta (pp. 11–13):
 #     use "income.dta", clear
@@ -37,10 +38,20 @@
 #     suest Inc Promo, vce(cluster famid)
 #     testnl [Inc_mean]edu/[Promo_promo]edu = [Inc_mean]exp/[Promo_promo]exp = [Inc_mean]male/[Promo_promo]male
 #     testnl ([Inc_mean]edu*[Promo_promo]exp = [Inc_mean]exp*[Promo_promo]edu) ([Inc_mean]edu*[Promo_promo]male = [Inc_mean]male*[Promo_promo]edu)
+#   Example 3 — Stacked logit vs suest equivalence (pp. 14–15, synthetic dataset):
+#     generate zero = 0
+#     generate one = 1
+#     generate two = 2
+#     stack id y1 x1 zero one id y2 zero x2 two, into(id y z1 z2 model)
+#     generate model2 = (model==2)
+#     logit y model2 z1 z2, vce(cluster id)
+#     test _b[z1] = _b[z2]
+#     logit y1 x1, vce(robust)
+#     logit y1 x1 / estimates store M1 / logit y2 x2 / estimates store M2 / suest M1 M2 / test [M1]x1=[M2]x2
 #
 # Not runnable verbatim (no dataset/output given in rsuest.txt):
+#   - p. 4 syntax template: suest name1 [ name2 ... ] [ , vce(cluster clustvar) ]
 #   - p. 11 clogit IIA fragment (dataset from [CM] cmclogit, no printed output)
-#   - pp. 14–15 Example 3 stacked-logit fragment (abstract y1/y2/x1/x2, no dataset/output)
 
 # Helper: extract output lines starting at a command marker until the next marker.
 section_res <- function(res, start_tag, end_tag = NULL) {
@@ -460,4 +471,87 @@ test_that("suest: replay (no args) and suest . match vce(robust) (pp. 1, 4)", {
   s_rep <- section_res(res, "===SEC_REPLAY===", "===SEC_END===")
   expect_manual_output_match(s_rep, "Simultaneous\\s+results")
   expect_manual_row_approx(s_rep, "^\\s*edu\\s+", c(0.4593002), tol = 1e-4, label = "replay edu")
+})
+
+test_that("suest: predict sc*, scores after mlogit creates zero-sum equation-level scores (p. 3)", {
+  res <- run_manual_example(
+    c(
+      'use "sysdsn4.dta", clear',
+      "mlogit insure age male",
+      "predict sc*, scores",
+      "summarize sc*"
+    ),
+    data = c("sysdsn4")
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  # mlogit with 3 outcomes (1 base) produces score variables; at the MLE, mean(score) = 0
+  expect_manual_output_match(res, "sc1")
+  expect_manual_row_approx(res, "^\\s*sc1\\s+", c(615, 0), tol = 1e-4, label = "sc1 obs and zero mean")
+})
+
+test_that("suest: Example 3 — stacked logit with vce(cluster id) matches suest M1 M2 (pp. 14–15)", {
+  res <- run_manual_example(
+    c(
+      "clear",
+      "set obs 120",
+      "set seed 20250101",
+      "generate id = _n",
+      "generate x1 = rnormal()",
+      "generate x2 = rnormal()",
+      "generate u = rnormal()",
+      "generate y1 = (0.4 + 0.8*x1 + 0.5*u + rnormal() > 0)",
+      "generate y2 = (-0.2 + 0.3*x2 + 0.5*u + rnormal() > 0)",
+      "preserve",
+      "generate zero = 0                  // a variable that is always 0",
+      "generate one     = 1               // a variable that is always 1",
+      "generate two     = 2               // a variable that is always 2",
+      "stack    id y1 x1 zero one         id y2 zero x2 two, into(id y z1 z2 model) clear",
+      "generate model2 = (model==2)",
+      "logit y model2 z1 z2, vce(cluster id)",
+      'display "STK_B1=" _b[z1]',
+      'display "STK_SE1=" _se[z1]',
+      'display "STK_B2=" _b[z2]',
+      'display "STK_SE2=" _se[z2]',
+      "test _b[z1] = _b[z2]",
+      'display "STK_CHI2=" r(chi2)',
+      'display "STK_DF=" r(df)',
+      'display "STK_P=" r(p)',
+      "restore",
+      "logit y1 x1, vce(robust)",
+      'display "ROB_B1=" _b[x1]',
+      'display "ROB_SE1=" _se[x1]',
+      "logit y1 x1",
+      "estimates store M1",
+      "logit y2 x2",
+      "estimates store M2",
+      "suest M1 M2",
+      'display "SU_B1=" _b[M1_y1:x1]',
+      'display "SU_SE1=" _se[M1_y1:x1]',
+      'display "SU_B2=" _b[M2_y2:x2]',
+      'display "SU_SE2=" _se[M2_y2:x2]',
+      "test [M1]x1=[M2]x2",
+      'display "SU_CHI2=" r(chi2)',
+      'display "SU_DF=" r(df)',
+      'display "SU_P=" r(p)'
+    )
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+
+  # Coefficients and SEs must match between stacked logit, standalone robust logit, and suest
+  expect_equal(manual_num(res, "STK_B1"), manual_num(res, "ROB_B1"), tolerance = 1e-6)
+  expect_equal(manual_num(res, "STK_SE1"), manual_num(res, "ROB_SE1"), tolerance = 1e-5)
+  expect_equal(manual_num(res, "STK_B1"), manual_num(res, "SU_B1"), tolerance = 1e-6)
+  expect_equal(manual_num(res, "STK_SE1"), manual_num(res, "SU_SE1"), tolerance = 1e-5)
+  expect_equal(manual_num(res, "STK_B2"), manual_num(res, "SU_B2"), tolerance = 1e-6)
+  expect_equal(manual_num(res, "STK_SE2"), manual_num(res, "SU_SE2"), tolerance = 1e-5)
+
+  # Wald test statistics must match between stacked logit and suest
+  expect_equal(manual_num(res, "STK_DF"), 1)
+  expect_equal(manual_num(res, "SU_DF"), 1)
+  expect_equal(manual_num(res, "STK_CHI2"), manual_num(res, "SU_CHI2"), tolerance = 1e-4)
+  expect_equal(manual_num(res, "STK_P"), manual_num(res, "SU_P"), tolerance = 1e-4)
 })

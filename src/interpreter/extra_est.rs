@@ -13345,26 +13345,73 @@ impl Interpreter {
         }
         let se_ame = var_ame.max(0.0).sqrt();
 
-        // Optionally add basis() / rescale() variables to dataset
-        if let Some(ref bpref) = basis_prefix {
+        // Collect factor value labels before mutating dataset
+        let fac_val_labels: Vec<HashMap<i64, String>> = fac_cols
+            .iter()
+            .map(|&fc| {
+                let mut map = HashMap::new();
+                let vl_name = &ds.variables[fc].value_label;
+                if !vl_name.is_empty() {
+                    if let Some(set) = ds.value_labels.iter().find(|s| s.name() == vl_name) {
+                        for entry in set.entries() {
+                            map.insert(entry.value() as i64, entry.label().to_string());
+                        }
+                    }
+                }
+                map
+            })
+            .collect();
+
+        // Persist default system variables (`__x1rs`, `_x1__b1..`) or custom `basis(stub)` / `rescale(stub)`
+        {
+            let use_defaults = basis_prefix.is_none() && rescale_prefix.is_none();
+            let b_stub = basis_prefix.as_deref().or(if use_defaults { Some("_x1__b") } else { None });
+            let r_var_name = if let Some(ref rpref) = rescale_prefix {
+                Some(format!("{rpref}1"))
+            } else if use_defaults {
+                Some("__x1rs".to_string())
+            } else {
+                None
+            };
             let ds_mut = self.dataset.as_mut().unwrap();
             let nr = ds_mut.row_count();
-            for j in 0..nb {
+            let set_or_add = |ds_m: &mut Dataset, name: String, label: String, vals: Vec<Cell>| {
+                if let Some(ci) = ds_m.variable_index(&name) {
+                    for (row, val) in ds_m.rows.iter_mut().zip(vals) {
+                        row[ci] = val;
+                    }
+                    ds_m.variables[ci].storage_type = VariableType::Double;
+                    ds_m.variables[ci].format = "%10.0g".to_string();
+                    ds_m.variables[ci].label = label;
+                } else {
+                    if ds_m.add_variable(name, VariableType::Double, vals).is_ok() {
+                        if let Some(meta) = ds_m.variables.last_mut() {
+                            meta.label = label;
+                        }
+                    }
+                }
+            };
+            if let Some(rname) = r_var_name {
                 let mut col_vals = vec![Cell::Missing; nr];
                 for (i, &r) in rows_idx.iter().enumerate() {
-                    col_vals[r] = Cell::Number(z_mat[i][j]);
+                    col_vals[r] = Cell::Number(u_vec[i]);
                 }
-                let _ = ds_mut.add_variable(format!("{bpref}_{}", j + 1), VariableType::Double, col_vals);
+                set_or_add(ds_mut, rname, format!("{x_name} rescaled to [0,1]"), col_vals);
             }
-        }
-        if let Some(ref rpref) = rescale_prefix {
-            let ds_mut = self.dataset.as_mut().unwrap();
-            let nr = ds_mut.row_count();
-            let mut col_vals = vec![Cell::Missing; nr];
-            for (i, &r) in rows_idx.iter().enumerate() {
-                col_vals[r] = Cell::Number(u_vec[i]);
+            if let Some(bpref) = b_stub {
+                for j in 0..nb {
+                    let mut col_vals = vec![Cell::Missing; nr];
+                    for (i, &r) in rows_idx.iter().enumerate() {
+                        col_vals[r] = Cell::Number(z_mat[i][j]);
+                    }
+                    set_or_add(
+                        ds_mut,
+                        format!("{bpref}{}", j + 1),
+                        format!("Basis term {} for {x_name}", j + 1),
+                        col_vals,
+                    );
+                }
             }
-            let _ = ds_mut.add_variable(format!("{rpref}_1"), VariableType::Double, col_vals);
         }
 
         if !quiet {
@@ -13396,6 +13443,89 @@ impl Interpreter {
                 ee_fmt_num_col(ame - zcrit * se_ame, 10),
                 ee_fmt_num_col(ame + zcrit * se_ame, 10)
             );
+            // Print factor covariate average contrast rows (level vs base level)
+            let m_spl = knots.len() - degree - 1;
+            let trunc_label = |s: &str, max_len: usize| -> String {
+                if s.chars().count() <= max_len {
+                    s.to_string()
+                } else {
+                    let take = max_len.saturating_sub(2);
+                    let mut out: String = s.chars().take(take).collect();
+                    out.push_str("..");
+                    out
+                }
+            };
+            for (fk, fname) in fac_names.iter().enumerate() {
+                let mut levels: Vec<i64> = f_rows.iter().map(|r| r[fk]).collect();
+                levels.sort();
+                levels.dedup();
+                if levels.len() < 2 {
+                    continue;
+                }
+                let base_lv = levels[0];
+                let vl_map = &fac_val_labels[fk];
+                let lbl_for = |lv: i64| -> String {
+                    vl_map.get(&lv).cloned().unwrap_or_else(|| lv.to_string())
+                };
+                let base_lbl = trunc_label(&lbl_for(base_lv), 10);
+                println!("{:>12} |", fname);
+                for &lv in &levels[1..] {
+                    let mut g = vec![0.0_f64; nb];
+                    let mut count_valid = 0usize;
+                    for i in 0..n_obs {
+                        let mut key_v = f_rows[i].clone();
+                        key_v[fk] = lv;
+                        let mut key_0 = f_rows[i].clone();
+                        key_0[fk] = base_lv;
+                        if let (Ok(cv), Ok(c0)) = (cell_keys.binary_search(&key_v), cell_keys.binary_search(&key_0)) {
+                            let src_off = obs_cell[i] * m_spl;
+                            let off_v = cv * m_spl;
+                            let off_0 = c0 * m_spl;
+                            for j in 0..m_spl {
+                                let bj = z_mat[i][src_off + j];
+                                g[off_v + j] += bj;
+                                g[off_0 + j] -= bj;
+                            }
+                            count_valid += 1;
+                        }
+                    }
+                    if count_valid == 0 {
+                        continue;
+                    }
+                    let denom = count_valid as f64;
+                    for gj in &mut g {
+                        *gj /= denom;
+                    }
+                    let est: f64 = g.iter().zip(&beta).map(|(a, b)| a * b).sum();
+                    let mut var_e = 0.0;
+                    for a in 0..nb {
+                        if g[a] == 0.0 {
+                            continue;
+                        }
+                        for b in 0..nb {
+                            if g[b] != 0.0 {
+                                var_e += g[a] * v_beta[a][b] * g[b];
+                            }
+                        }
+                    }
+                    let se_e = var_e.max(0.0).sqrt();
+                    let z_e = if se_e > 0.0 { est / se_e } else { 0.0 };
+                    let pv_e = 2.0 * (1.0 - normal_cdf(z_e.abs()));
+                    let lv_lbl = trunc_label(&lbl_for(lv), 10);
+                    let line1 = format!("({lv_lbl} vs ");
+                    let line2 = format!("{base_lbl})");
+                    println!("{line1:>12} |");
+                    println!(
+                        "{line2:>12}   {} {} {:>7.2} {:>8.3}   {} {}",
+                        ee_fmt_num_col(est, 11),
+                        ee_fmt_num_col(se_e, 10),
+                        z_e,
+                        pv_e,
+                        ee_fmt_num_col(est - zcrit * se_e, 10),
+                        ee_fmt_num_col(est + zcrit * se_e, 10)
+                    );
+                }
+            }
             println!("{}", "-".repeat(78));
         }
 

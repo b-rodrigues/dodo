@@ -10527,6 +10527,13 @@ impl Interpreter {
         let mut extra_e = HashMap::new();
         extra_e.insert("cmd".to_string(), Cell::String("ivqregress".to_string()));
         extra_e.insert("estimator".to_string(), Cell::String(est_low.clone()));
+        extra_e.insert("n_q".to_string(), Cell::Number(nq as f64));
+        if wald_chi2.is_finite() {
+            extra_e.insert("chi2".to_string(), Cell::Number(wald_chi2));
+            if df_m > 0 {
+                extra_e.insert("p".to_string(), Cell::Number(wald_p));
+            }
+        }
         let fitted = FittedRegression {
             kind: ModelKind::IvRegress,
             depvar_col: 0,

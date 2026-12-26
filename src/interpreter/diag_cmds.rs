@@ -6335,7 +6335,13 @@ impl Interpreter {
         if !show_graph {
             show_summary = true;
         }
-        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_w, weight_spec) = split_weight_clause(main)?;
+        if let Some((wkind, _)) = &weight_spec {
+            if *wkind != WeightKind::FWeight {
+                return Err(rc_err(101, "only fweights are allowed"));
+            }
+        }
+        let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
 
         let (names, obs_counts, aucs, cov_mat, graph_curves): (
             Vec<String>,
@@ -6349,6 +6355,25 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let cols = expand_varlist_columns(ds, &var_str)?;
+            let w_col = match &weight_spec {
+                Some((_, wvar)) => Some(ds.column_index(wvar)?),
+                None => None,
+            };
+            let row_weight = |r: usize| -> Result<Option<usize>, String> {
+                match w_col {
+                    None => Ok(Some(1usize)),
+                    Some(wc) => match ds.rows[r][wc].as_number() {
+                        Some(w) => {
+                            if !w.is_finite() || w < 0.0 || (w - w.round()).abs() > 1e-9 {
+                                return Err(rc_err(401, "may not use noninteger frequency weights"));
+                            }
+                            let wi = w.round() as usize;
+                            if wi == 0 { Ok(None) } else { Ok(Some(wi)) }
+                        }
+                        None => Ok(None),
+                    },
+                }
+            };
             let mask = self.selected_mask(ds, &qualifiers)?;
             if let Some(ref gvar) = by_var {
                 if cols.len() != 2 {
@@ -6379,6 +6404,7 @@ impl Interpreter {
                         if !sel {
                             continue;
                         }
+                        let Some(w) = row_weight(r)? else { continue };
                         if let (Some(rv), Some(cv), Some(g)) = (
                             ds.rows[r][rc].as_number(),
                             ds.rows[r][cc].as_number(),
@@ -6386,9 +6412,9 @@ impl Interpreter {
                         ) {
                             if (g - gv).abs() == 0.0 {
                                 if rv != 0.0 {
-                                    pos.push(cv);
+                                    pos.extend(std::iter::repeat_n(cv, w));
                                 } else {
-                                    neg.push(cv);
+                                    neg.extend(std::iter::repeat_n(cv, w));
                                 }
                             }
                         }
@@ -6420,6 +6446,7 @@ impl Interpreter {
                     if !sel {
                         continue;
                     }
+                    let Some(w) = row_weight(r)? else { continue };
                     let Some(rv) = ds.rows[r][rc].as_number() else {
                         continue;
                     };
@@ -6439,9 +6466,9 @@ impl Interpreter {
                     }
                     for j in 0..k {
                         if rv != 0.0 {
-                            pos_mods[j].push(vals[j]);
+                            pos_mods[j].extend(std::iter::repeat_n(vals[j], w));
                         } else {
-                            neg_mods[j].push(vals[j]);
+                            neg_mods[j].extend(std::iter::repeat_n(vals[j], w));
                         }
                     }
                 }
@@ -6589,11 +6616,15 @@ impl Interpreter {
                 }
                 println!("{}", "-".repeat(69));
             }
-            println!(
-                "Ho: area({}) = area({})",
-                names[0],
-                names[1..].join(") = area(")
-            );
+            if let Some(ref mname) = test_mat {
+                println!("H0: Comparison as defined by contrast matrix: {mname}");
+            } else {
+                println!(
+                    "H0: area({}) = area({})",
+                    names[0],
+                    names[1..].join(") = area(")
+                );
+            }
             println!("    chi2({df}) = {chi2:>8.2}       Prob>chi2 = {p_val:>6.4}");
         }
 
@@ -6609,6 +6640,8 @@ impl Interpreter {
         v_mat.col_names = names;
 
         self.r_results.clear();
+        self.r_results
+            .insert("N_g".to_string(), Cell::Number(k as f64));
         self.r_results
             .insert("N_groups".to_string(), Cell::Number(k as f64));
         self.r_results.insert("chi2".to_string(), Cell::Number(chi2));

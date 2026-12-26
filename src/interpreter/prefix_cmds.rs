@@ -1106,7 +1106,8 @@ fn compute_suest_model_scores(
                 x_rows.push(xr);
                 e_vec.push(ei);
             }
-            let sigma2 = (rss / (n as f64)).max(1e-30);
+            let df = n.saturating_sub(k).max(1) as f64;
+            let sigma2 = (rss / df).max(1e-30);
             let lnvar = sigma2.ln();
 
             let mut xtx = vec![vec![0.0; k]; k];
@@ -1186,7 +1187,7 @@ fn compute_suest_model_scores(
                         let phi = pc_normal_pdf(eta);
                         let cdf = normal_cdf(eta).clamp(1e-15, 1.0 - 1e-15);
                         let g = if yi != 0.0 { phi / cdf } else { -phi / (1.0 - cdf) };
-                        let h = (phi * phi) / (cdf * (1.0 - cdf));
+                        let h = g * (g + eta);
                         (g, h)
                     }
                     ModelKind::Cloglog => {

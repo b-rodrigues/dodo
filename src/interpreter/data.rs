@@ -4483,7 +4483,33 @@ impl Interpreter {
             return Err(rc_err(4, "no; data in memory would be lost"));
         }
         let mask = self.selected_mask(ds, &qualifiers)?;
-        let src_cols = expand_varlist_columns(ds, &var_str)?;
+        // Expand varlist without deduplicating: `stack` allows repeating variables across groups
+        // (e.g. `stack id y1 x1 zero one id y2 zero x2 two, into(id y z1 z2 model) clear`).
+        let mut src_cols = Vec::new();
+        for name in split_names(&var_str) {
+            if name == "_all" || name == "*" {
+                src_cols.extend(0..ds.variables.len());
+            } else if let Some((start_name, end_name)) = name.split_once('-') {
+                if !start_name.is_empty() && !end_name.is_empty() && !end_name.contains('-') {
+                    let start_idx = ds.column_index(start_name)?;
+                    let end_idx = ds.column_index(end_name)?;
+                    if start_idx > end_idx {
+                        return Err(format!("variables out of order in varlist range: {name}"));
+                    }
+                    src_cols.extend(start_idx..=end_idx);
+                } else {
+                    src_cols.push(ds.column_index(&name)?);
+                }
+            } else if name.contains('*') || name.contains('?') {
+                for (index, variable) in ds.variables.iter().enumerate() {
+                    if wildcard_match(&name, &variable.name) {
+                        src_cols.push(index);
+                    }
+                }
+            } else {
+                src_cols.push(ds.column_index(&name)?);
+            }
+        }
         if src_cols.is_empty() {
             return Err(rc_err(100, "varlist required"));
         }

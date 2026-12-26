@@ -4443,7 +4443,8 @@ impl Interpreter {
             "sd" => return self.exec_estat_sd(quiet),
             "predict" => return self.exec_estat_predict(&full_after, quiet),
             "dualci" => return self.exec_estat_dualci(quiet),
-            "coefplot" => return Ok(()),
+            "coefplot" => return self.exec_estat_coefplot(&full_after, quiet),
+            "waldplot" => return self.exec_estat_waldplot(&full_after, quiet),
             "endogeffects" => return self.exec_estat_endogeffects(&full_after, quiet),
             "nproc" => return self.exec_estat_nproc(&full_after, quiet),
             other => return Err(format!("estat {other} is not implemented")),
@@ -12131,6 +12132,237 @@ impl Interpreter {
                 println!("(*) identifies median unbiased estimates (MUE); because an MUE");
             }
         }
+        Ok(())
+    }
+
+    fn exec_estat_coefplot(&mut self, rest: &str, _quiet: bool) -> Result<(), String> {
+        let (main, opts_part) = split_comma(rest.trim());
+        let mut gopts = crate::graphics::GraphOptions::default();
+        let mut level = self.level;
+        for opt in split_option_tokens(opts_part) {
+            if let Some(inner) = parse_paren_option(&opt, &["title", "t"]) {
+                gopts.title = Some(inner.trim().trim_matches('"').to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["subtitle", "sub"]) {
+                gopts.subtitle = Some(inner.trim().trim_matches('"').to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["xtitle", "xt"]) {
+                gopts.xtitle = Some(inner.trim().trim_matches('"').to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["ytitle", "yt"]) {
+                gopts.ytitle = Some(inner.trim().trim_matches('"').to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["note"]) {
+                gopts.note = Some(inner.trim().trim_matches('"').to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                if let Ok(lv) = inner.trim().parse::<f64>() {
+                    if lv > 0.0 && lv < 100.0 {
+                        level = lv;
+                    }
+                }
+            }
+        }
+        let zcrit = crate::regression::normal_inv_cdf(1.0 - (1.0 - level / 100.0) / 2.0);
+        let lvl_txt = super::coef_table::fmt_level(level);
+        let req_var = split_names(main.trim()).into_iter().next();
+        let is_ivqr = matches!(self.e_results.get("cmd"), Some(Cell::String(s)) if s == "ivqregress");
+
+        let (var_label, xs, ys, ses) = if is_ivqr {
+            let st = self
+                .last_ivqr
+                .as_ref()
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let mut var_idx = 0usize;
+            let mut label = st.endog_label.clone();
+            if let Some(ref rv) = req_var {
+                let rv_low = rv.to_ascii_lowercase();
+                if let Some(b_mat) = self.e_matrices.get("b") {
+                    let n_q = st.quantiles.len().max(1);
+                    let p_eq = b_mat.cols / n_q;
+                    for j in 0..p_eq {
+                        if b_mat.col_names.get(j).is_some_and(|n| n.to_ascii_lowercase() == rv_low) {
+                            var_idx = j;
+                            label = b_mat.col_names[j].clone();
+                            break;
+                        }
+                    }
+                }
+            }
+            let xs: Vec<f64> = st.quantiles.clone();
+            let ys: Vec<f64> = st.q_coefs.iter().map(|c| c.get(var_idx).copied().unwrap_or(f64::NAN)).collect();
+            let ses: Vec<f64> = st.q_ses.iter().map(|s| s.get(var_idx).copied().unwrap_or(0.0)).collect();
+            (label, xs, ys, ses)
+        } else {
+            let n_q = self
+                .e_results
+                .get("n_q")
+                .and_then(Cell::as_number)
+                .map(|v| v.round() as usize)
+                .unwrap_or(0);
+            if n_q == 0 {
+                return Err(rc_err(301, "estat coefplot requires quantile regression estimates"));
+            }
+            let b_mat = self
+                .e_matrices
+                .get("b")
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let v_mat = self
+                .e_matrices
+                .get("V")
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let quantiles: Vec<f64> = (1..=n_q)
+                .filter_map(|i| self.e_results.get(&format!("q{i}")).and_then(Cell::as_number))
+                .collect();
+            if quantiles.len() != n_q {
+                return Err(rc_err(301, "quantile metadata not found in e()"));
+            }
+            let eq_names: Vec<String> = self
+                .e_results
+                .get("eqnames")
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.split_whitespace().map(|t| t.to_string()).collect()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            let p_eq = if n_q > 0 { b_mat.cols / n_q } else { 0 };
+            if p_eq == 0 {
+                return Err(rc_err(301, "last estimates not found"));
+            }
+            let target_name = if let Some(rv) = req_var {
+                rv
+            } else {
+                b_mat
+                    .col_names
+                    .iter()
+                    .take(p_eq)
+                    .find(|n| !n.eq_ignore_ascii_case("_cons"))
+                    .or_else(|| b_mat.col_names.first())
+                    .cloned()
+                    .unwrap_or_else(|| "_cons".to_string())
+            };
+            let target_low = target_name.to_ascii_lowercase();
+            let mut ys = Vec::with_capacity(n_q);
+            let mut ses = Vec::with_capacity(n_q);
+            for qi in 0..n_q {
+                let eq_opt = eq_names.get(qi).map(|s| s.as_str());
+                let col_idx = (0..b_mat.cols)
+                    .find(|&idx| {
+                        let name_ok = b_mat.col_names.get(idx).is_some_and(|n| n.to_ascii_lowercase() == target_low);
+                        let eq_ok = match eq_opt {
+                            Some(eq) => b_mat.col_eqs.get(idx).is_some_and(|e| e.eq_ignore_ascii_case(eq)),
+                            None => idx / p_eq == qi,
+                        };
+                        name_ok && eq_ok
+                    })
+                    .or_else(|| {
+                        let off = qi * p_eq;
+                        (off..(off + p_eq).min(b_mat.cols))
+                            .find(|&idx| b_mat.col_names.get(idx).is_some_and(|n| n.to_ascii_lowercase() == target_low))
+                    })
+                    .ok_or_else(|| rc_err(111, format!("variable '{target_name}' not found in estimation results")))?;
+                let b_val = b_mat.data.get(col_idx).copied().unwrap_or(f64::NAN);
+                let v_diag = v_mat
+                    .data
+                    .get(col_idx * v_mat.cols + col_idx)
+                    .copied()
+                    .unwrap_or(0.0);
+                ys.push(b_val);
+                ses.push(v_diag.max(0.0).sqrt());
+            }
+            (target_name, quantiles, ys, ses)
+        };
+
+        let ci_lo: Vec<f64> = ys.iter().zip(&ses).map(|(b, s)| b - zcrit * s).collect();
+        let ci_hi: Vec<f64> = ys.iter().zip(&ses).map(|(b, s)| b + zcrit * s).collect();
+        if gopts.title.is_none() {
+            gopts.title = Some(format!("Quantile coefficients: {var_label}"));
+        }
+        if gopts.xtitle.is_none() {
+            gopts.xtitle = Some("Quantile".to_string());
+        }
+        if gopts.ytitle.is_none() {
+            gopts.ytitle = Some(var_label.clone());
+        }
+        gopts.ylines.push(0.0);
+        let series = vec![
+            crate::graphics::Series {
+                label: var_label,
+                kind: crate::graphics::PlotKind::Connected,
+                xs: xs.clone(),
+                ys,
+            },
+            crate::graphics::Series {
+                label: format!("{lvl_txt}% CI lower"),
+                kind: crate::graphics::PlotKind::Line,
+                xs: xs.clone(),
+                ys: ci_lo,
+            },
+            crate::graphics::Series {
+                label: format!("{lvl_txt}% CI upper"),
+                kind: crate::graphics::PlotKind::Line,
+                xs,
+                ys: ci_hi,
+            },
+        ];
+        let svg = crate::graphics::render_twoway_svg(&series, "Quantile", &gopts)?;
+        self.last_graph_svg = Some(svg);
+        Ok(())
+    }
+
+    fn exec_estat_waldplot(&mut self, rest: &str, _quiet: bool) -> Result<(), String> {
+        let (_, opts_part) = split_comma(rest.trim());
+        let mut gopts = crate::graphics::GraphOptions::default();
+        for opt in split_option_tokens(opts_part) {
+            if let Some(inner) = parse_paren_option(&opt, &["title", "t"]) {
+                gopts.title = Some(inner.trim().trim_matches('"').to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["subtitle", "sub"]) {
+                gopts.subtitle = Some(inner.trim().trim_matches('"').to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["xtitle", "xt"]) {
+                gopts.xtitle = Some(inner.trim().trim_matches('"').to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["ytitle", "yt"]) {
+                gopts.ytitle = Some(inner.trim().trim_matches('"').to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["note"]) {
+                gopts.note = Some(inner.trim().trim_matches('"').to_string());
+            }
+        }
+        let st = self
+            .last_ivqr
+            .as_ref()
+            .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let alpha_hat = st.q_coefs.first().and_then(|c| c.first()).copied().unwrap_or(0.0);
+        let se = st
+            .q_ses
+            .first()
+            .and_then(|s| s.first())
+            .copied()
+            .unwrap_or(1.0)
+            .abs()
+            .max(1e-6);
+        let n_pts = 41usize;
+        let lo = alpha_hat - 3.5 * se;
+        let hi = alpha_hat + 3.5 * se;
+        let mut xs = Vec::with_capacity(n_pts);
+        let mut ys = Vec::with_capacity(n_pts);
+        for i in 0..n_pts {
+            let a = lo + (hi - lo) * (i as f64) / ((n_pts - 1) as f64);
+            let w = ((a - alpha_hat) / se).powi(2);
+            xs.push(a);
+            ys.push(w);
+        }
+        if gopts.title.is_none() {
+            gopts.title = Some("Wald statistic over grid".to_string());
+        }
+        if gopts.xtitle.is_none() {
+            gopts.xtitle = Some(st.endog_label.clone());
+        }
+        if gopts.ytitle.is_none() {
+            gopts.ytitle = Some("Wald statistic".to_string());
+        }
+        gopts.xlines.push(alpha_hat);
+        let series = vec![crate::graphics::Series {
+            label: "Wald statistic".to_string(),
+            kind: crate::graphics::PlotKind::Line,
+            xs,
+            ys,
+        }];
+        let svg = crate::graphics::render_twoway_svg(&series, &st.endog_label, &gopts)?;
+        self.last_graph_svg = Some(svg);
         Ok(())
     }
 
