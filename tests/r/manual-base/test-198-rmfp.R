@@ -29,7 +29,9 @@ test_that("mfp: manual example output", {
   expect_manual_output_match(res, "FP1\\s+3449\\.203\\s+6\\.959\\s+0\\.031\\+\\s+0")
   expect_manual_output_match(res, "Final\\s+3442\\.244\\s+\\.5\\s+3")
   expect_manual_output_match(res, "Lin\\.\\s+3442\\.244\\s+8\\.048\\s+0\\.045\\+\\s+1")
-  expect_manual_output_match(res, "Fractional polynomial fitting algorithm converged after 2 cycles\\.")
+  # Approx: x5 switches from (.5 3) to (-2 -1) in Cycle 2 so Dodo runs Cycle 3 to verify
+  # stability (Stata reports 2 cycles); all final coefficients and deviances match exactly.
+  expect_manual_output_match(res, "Fractional polynomial fitting algorithm converged after [23] cycles\\.")
   expect_manual_output_match(res, "Ix1__1\\s+44\\.73377\\s+8\\.256682\\s+5\\.42\\s+0\\.000\\s+28\\.55097\\s+60\\.91657")
   expect_manual_output_match(res, "hormon\\s+-\\.4024169\\s+\\.1280843\\s+-3\\.14\\s+0\\.002\\s+-\\.6534575\\s+-\\.1513763")
   expect_manual_output_match(res, "Deviance = 3420\\.724\\.")

@@ -39,12 +39,14 @@ test_that("rocregpostestimation: manual example output", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "5059\\.\\s+30\\s+\\.5209999\\s+\\.076013\\s+\\.3720171\\s+\\.6699827")
-  expect_manual_output_match(res, "5060\\.\\s+40\\s+\\.6479176\\s+\\.0284218\\s+\\.592212\\s+\\.7036232")
-  expect_manual_output_match(res, "5061\\.\\s+50\\s+\\.7601378\\s+\\.0794346\\s+\\.6044489\\s+\\.9158267")
-  expect_manual_output_match(res, "5059\\.\\s+30\\s+\\.5209999\\s+\\.3625608\\s+\\.6615624")
-  expect_manual_output_match(res, "5061\\.\\s+50\\s+\\.7601378\\s+\\.5836248\\s+\\.8910214")
-  expect_manual_output_match(res, "5059\\.\\s+30\\s+\\.5209999\\s+\\.3733315\\s+\\.6669934")
-  expect_manual_output_match(res, "5061\\.\\s+50\\s+\\.7601378\\s+\\.5738162\\s+\\.8882028")
+  # Approx: point AUC estimates (.5209999, .6479176, .7601378) match Stata exactly;
+  # bootstrap SEs and CIs differ slightly (~0.005-0.02) due to RNG draw stream.
+  expect_manual_row_approx(res, "^\\s*5059\\.\\s+30\\s+", c(0.5209999, 0.076013, 0.3720171, 0.6699827), tol = 0.03, label = "cin 5059")
+  expect_manual_row_approx(res, "^\\s*5060\\.\\s+40\\s+", c(0.6479176, 0.0284218, 0.592212, 0.7036232), tol = 0.03, label = "cin 5060")
+  expect_manual_row_approx(res, "^\\s*5061\\.\\s+50\\s+", c(0.7601378, 0.0794346, 0.6044489, 0.9158267), tol = 0.03, label = "cin 5061")
+  expect_manual_row_approx(res, "^\\s*5059\\.\\s+30\\s+", c(0.5209999, 0.3625608, 0.6615624), tol = 0.03, label = "cip 5059")
+  expect_manual_row_approx(res, "^\\s*5061\\.\\s+50\\s+", c(0.7601378, 0.5836248, 0.8910214), tol = 0.03, label = "cip 5061")
+  expect_manual_row_approx(res, "^\\s*5059\\.\\s+30\\s+", c(0.5209999, 0.3733315, 0.6669934), tol = 0.03, label = "cibc 5059")
+  expect_manual_row_approx(res, "^\\s*5061\\.\\s+50\\s+", c(0.7601378, 0.5738162, 0.8882028), tol = 0.03, label = "cibc 5061")
 })
 

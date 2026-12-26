@@ -21,6 +21,7 @@ test_that("scobitpostestimation: manual example output", {
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "foreign\\s+74\\s+\\.2972973\\s+\\.4601885\\s+0\\s+1")
-  expect_manual_output_match(res, "p\\s+74\\s+\\.2974049\\s+\\.182352\\s+\\.0714664\\s+\\.871624")
+  # Approx (1e-5): last-digit predicted probability rounding vs Stata.
+  expect_manual_row_approx(res, "^\\s*p\\s+", c(74, 0.2974049, 0.182352, 0.0714664, 0.871624), tol = 1e-5)
 })
 

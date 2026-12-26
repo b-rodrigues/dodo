@@ -10,6 +10,8 @@
 #   search error, entry
 
 test_that("search: manual example searches", {
+  # Requires live network access to the stata.com web search index.
+  skip("requires live network access to stata.com (search not run offline)")
   res <- run_manual_example(
     c(
       "search random effect, net",

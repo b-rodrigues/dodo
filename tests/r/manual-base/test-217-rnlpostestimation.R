@@ -29,5 +29,6 @@ test_that("nlpostestimation: manual example output", {
   expect_manual_plot_saved(res, "nl_fit.svg")
   expect_manual_output_match(res, "Conditional\\s+marginal\\s+effects\\s+Number\\s+of\\s+obs\\s+=\\s+74")
   expect_manual_output_match(res, "ey/ex\\s+wrt:\\s+weight")
-  expect_manual_output_match(res, "weight\\s+-\\.8408143\\s+\\.0804327\\s+-10\\.45\\s+0\\.000\\s+-\\.9984596\\s+-\\.683169")
+  # Approx (1e-4 coef/SE/CI, 0.02 on z which rounds -10.455 -> -10.46 vs -10.45).
+  expect_manual_row_approx(res, "^\\s*weight\\s*\\|\\s*", c(-0.8408143, 0.0804327, -10.45, 0.000, -0.9984596, -0.683169), tol = c(1e-4, 1e-4, 0.02, 1e-4, 1e-4, 1e-4))
 })

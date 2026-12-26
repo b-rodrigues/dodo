@@ -9,6 +9,8 @@
 #   net search kursus, file
 
 test_that("netsearch: manual example commands", {
+  # Requires live network access to the stata.com web package index.
+  skip("requires live network access to stata.com (net search not run offline)")
   res <- run_manual_example(
     c(
       "net search random effect",

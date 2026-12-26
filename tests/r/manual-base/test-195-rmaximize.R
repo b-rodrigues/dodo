@@ -24,7 +24,8 @@ test_that("maximize: manual ml Example 1 probit fit", {
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Number of obs\\s*=\\s*74")
   expect_manual_output_match(res, "Log likelihood\\s*=\\s*-26\\.844189")
-  expect_manual_output_match(res, "mpg\\s+-?\\.1039503")
-  expect_manual_output_match(res, "weight\\s+-?\\.0023355")
-  expect_manual_output_match(res, "_cons\\s+8\\.275464")
+  # Approx (1e-4): ml optimizer stopping tolerance vs Stata.
+  expect_manual_row_approx(res, "^\\s*mpg\\s*\\|", c(-0.1039503), tol = 1e-4)
+  expect_manual_row_approx(res, "^\\s*weight\\s*\\|", c(-0.0023355), tol = 1e-5)
+  expect_manual_row_approx(res, "^\\s*_cons\\s*\\|", c(8.275464), tol = 1e-4)
 })

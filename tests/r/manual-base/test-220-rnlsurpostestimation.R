@@ -26,5 +26,6 @@ test_that("nlsurpostestimation: manual example output", {
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "s_k\\s+25\\s+\\.053488\\s+\\.0044795\\s+\\.04602\\s+\\.06185")
-  expect_manual_output_match(res, "_nl_1\\s+-\\.3952986\\s+\\.1083535\\s+-3\\.65\\s+0\\.000\\s+-\\.6076676\\s+-\\.1829295")
+  # Approx (1e-5): last-digit delta-method rounding vs Stata.
+  expect_manual_row_approx(res, "^\\s*_nl_1\\s+", c(-0.3952986, 0.1083535, -3.65, 0.000, -0.6076676, -0.1829295), tol = 1e-5)
 })

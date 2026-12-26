@@ -27,9 +27,11 @@ test_that("nptrend: manual example output", {
   expect_manual_output_match(res, "Prob > \\|z\\|\\s+=\\s+0\\.0526")
   expect_manual_output_match(res, "chi2\\(2\\)\\s+=\\s+5\\.45")
   expect_manual_output_match(res, "Prob > chi2\\s+=\\s+0\\.0656")
-  expect_manual_output_match(res, "_pm_1\\s+\\.003\\s+lower\\s+97435\\s+100000\\s+\\.9744\\s+\\.0005\\s+\\.9734\\s+\\.9753")
-  expect_manual_output_match(res, "upper\\s+2959\\s+100000\\s+\\.0296\\s+\\.0005\\s+\\.0285\\s+\\.0307")
-  expect_manual_output_match(res, "two-sided\\s+\\.0592\\s+\\.0007\\s+\\.0577\\s+\\.0606")
-  expect_manual_output_match(res, "Exact prob\\s+=\\s+0\\.0592\\s+\\(100,000 Monte Carlo permutations\\)")
+  # Approx: exact deterministic Cochran-Armitage stats match above; Monte Carlo permutation
+  # counts/p-values differ slightly due to Stata's proprietary RNG stream.
+  expect_manual_row_approx(res, "^\\s*_pm_1\\s+\\.003\\s+lower\\s+", c(97435, 100000, 0.9744, 0.0005, 0.9734, 0.9753), rel_tol = 0.05, tol = 0.02, label = "MC lower")
+  expect_manual_row_approx(res, "^\\s*upper\\s+", c(2959, 100000, 0.0296, 0.0005, 0.0285, 0.0307), rel_tol = 0.10, tol = 0.02, label = "MC upper")
+  expect_manual_row_approx(res, "^\\s*two-sided\\s+", c(0.0592, 0.0007, 0.0577, 0.0606), tol = 0.02, label = "MC two-sided")
+  expect_manual_row_approx(res, "Exact prob\\s+=\\s*", c(0.0592), tol = 0.02, label = "MC exact prob")
 })
 

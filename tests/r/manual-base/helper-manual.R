@@ -32,6 +32,52 @@ expect_manual_output_match <- function(res, pattern) {
   )
 }
 
+# Assert that at least one line matching `row_pattern` contains numeric tokens
+# matching `expected` within absolute tolerance `tol` (or relative tolerance `rel_tol`).
+expect_manual_row_approx <- function(res, row_pattern, expected, tol = 1e-4, rel_tol = 0, label = NULL) {
+  hits <- grep(row_pattern, res$lines, value = TRUE, perl = TRUE)
+  expect_true(
+    length(hits) > 0L,
+    info = paste(
+      "No line matched row pattern:", row_pattern,
+      if (!is.null(label)) paste0(" (", label, ")") else "",
+      "\n--- Dodo output ---\n", res$output
+    )
+  )
+  if (length(hits) == 0L) return(invisible(NULL))
+  num_re <- "-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?"
+  best_ok <- FALSE
+  best_msg <- ""
+  for (ln in hits) {
+    # Strip leading row label before extracting numbers so labels like `1.` or `c1` don't shift indices.
+    rhs <- sub(row_pattern, "", ln, perl = TRUE)
+    rhs <- gsub("(?<=\\d),(?=\\d{3}\\b)", "", rhs, perl = TRUE)
+    m <- gregexpr(num_re, rhs, perl = TRUE)
+    vals <- as.numeric(regmatches(rhs, m)[[1]])
+    if (length(vals) < length(expected)) {
+      best_msg <- paste("Expected", length(expected), "numbers after", row_pattern, "but got", length(vals), "in:", ln)
+      next
+    }
+    got <- vals[seq_along(expected)]
+    diffs <- abs(got - expected)
+    limits <- pmax(tol, rel_tol * abs(expected))
+    if (all(is.finite(got) & diffs <= limits)) {
+      best_ok <- TRUE
+      break
+    }
+    best_msg <- sprintf(
+      "Approx mismatch for %s%s\n  line: %s\n  got:  %s\n  exp:  %s\n  diff: %s (lim: %s)",
+      row_pattern, if (!is.null(label)) paste0(" [", label, "]") else "",
+      ln,
+      paste(format(got, digits = 8), collapse = ", "),
+      paste(format(expected, digits = 8), collapse = ", "),
+      paste(format(diffs, digits = 3), collapse = ", "),
+      paste(format(limits, digits = 3), collapse = ", ")
+    )
+  }
+  expect_true(best_ok, info = best_msg)
+}
+
 # Assert that a graph-producing manual example actually wrote the expected
 # exported graph file.
 expect_manual_plot_saved <- function(res, filename) {

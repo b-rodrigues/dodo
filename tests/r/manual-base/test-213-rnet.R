@@ -8,6 +8,8 @@
 #   net cd sj7-1
 
 test_that("net: manual content-page examples", {
+  # Requires live network access to https://www.stata.com and stata-journal.com.
+  skip("requires live network access to stata.com (net command not run offline)")
   res <- run_manual_example(
     c(
       "net from https://www.stata.com",

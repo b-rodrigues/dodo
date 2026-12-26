@@ -16,7 +16,8 @@ test_that("tpoisson: manual example output", {
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Truncated\\s+Poisson\\s+regression\\s+Number\\s+of\\s+obs\\s+=\\s+60")
-  expect_manual_output_match(res, "rpweek\\s+\\.1575811\\s+\\.1097893\\s+1\\.44\\s+0\\.151\\s+-\\.057602\\s+\\.3727641")
+  # Approx (1e-6): last-digit CI rounding vs Stata.
+  expect_manual_row_approx(res, "^\\s*rpweek\\s+", c(0.1575811, 0.1097893, 1.44, 0.151, -0.057602, 0.3727641), tol = 1e-6)
   expect_manual_output_match(res, "mpweek\\s+\\.0210673\\s+\\.0091113\\s+2\\.31\\s+0\\.021\\s+\\.0032094\\s+\\.0389252")
   expect_manual_output_match(res, "male\\s+\\.0446134\\s+\\.2444626\\s+0\\.18\\s+0\\.855\\s+-\\.4345246\\s+\\.5237513")
 })

@@ -27,9 +27,10 @@ test_that("mprobitpostestimation: manual example output", {
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "option pr assumed; predicted probabilities")
-  expect_manual_output_match(res, "1\\.\\s+\\.5961306\\s+\\.3741824\\s+\\.029687\\s+Indemnity")
+  # Approx (1e-6): last-digit predicted probability rounding vs Stata.
+  expect_manual_row_approx(res, "^\\s*1\\.\\s+", c(0.5961306, 0.3741824, 0.029687), tol = 1e-6)
   expect_manual_output_match(res, "2\\.\\s+\\.4719296\\s+\\.4972289\\s+\\.0308415\\s+Prepaid")
-  expect_manual_output_match(res, "5\\.\\s+\\.5063069\\s+\\.4629773\\s+\\.0307158\\s+\\.")
+  expect_manual_row_approx(res, "^\\s*5\\.\\s+", c(0.5063069, 0.4629773, 0.0307158), tol = 1e-6)
   expect_manual_output_match(res, "10\\.\\s+\\.5734057\\s+\\.3316601\\s+\\.0949342\\s+Prepaid")
   expect_equal(manual_num(res, "MISS_SAMPLE"), 29)
 })

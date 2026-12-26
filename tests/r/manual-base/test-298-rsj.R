@@ -7,6 +7,8 @@
 #   net describe st0274
 
 test_that("sj: manual Stata Journal package query", {
+  # Requires live network access to https://www.stata-journal.com/software/sj12-4.
+  skip("requires live network access to stata-journal.com (net query not run offline)")
   res <- run_manual_example(
     c(
       "net from https://www.stata-journal.com/software/sj12-4",

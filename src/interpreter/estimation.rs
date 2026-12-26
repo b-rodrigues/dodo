@@ -1492,17 +1492,44 @@ impl Interpreter {
         self.r_matrices
             .insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
+            let n_bf = fitted
+                .extra_e
+                .get("N_bf")
+                .and_then(Cell::as_number)
+                .unwrap_or(fitted.n_obs as f64) as usize;
+            let n_trunc = n_bf.saturating_sub(fitted.n_obs);
+            if n_trunc > 0 {
+                println!("({n_trunc} obs truncated)");
+            }
+            let obs_s = coef_table::fmt_int_commas(fitted.n_obs);
+            println!("Truncated regression");
+            let limit_lbl = match (ll_limit, ul_limit) {
+                (Some(ll), Some(ul)) => format!(
+                    "Limit: Lower = {} Upper = {}",
+                    coef_table::fmt_g(ll, 9),
+                    coef_table::fmt_g(ul, 9)
+                ),
+                (Some(ll), None) => format!("Limit: Lower = {}", coef_table::fmt_g(ll, 9)),
+                (None, Some(ul)) => format!("Limit: Upper = {}", coef_table::fmt_g(ul, 9)),
+                (None, None) => String::new(),
+            };
+            println!("{limit_lbl:<49}Number of obs   = {:>7}", obs_s);
+            let chi2_v = fitted.chi2.unwrap_or(0.0);
+            let df_m = fitted.df_m;
+            let p_chi2 = if df_m > 0 {
+                crate::regression::chi2_sf(chi2_v, df_m as f64)
+            } else {
+                0.0
+            };
             println!(
-                "Truncated regression                             Number of obs = {:>9}",
-                coef_table::fmt_int_commas(fitted.n_obs)
+                "{:<49}Wald chi2({df_m})    = {:>7.2}",
+                "", chi2_v
             );
-            if let Some(ll) = ll_limit {
-                println!("Limit: Lower = {}", coef_table::fmt_g(ll, 9));
-            }
-            if let Some(ul) = ul_limit {
-                println!("Limit: Upper = {}", coef_table::fmt_g(ul, 9));
-            }
-            println!("Log likelihood = {:.4}", fitted.ll.unwrap_or(0.0));
+            println!(
+                "Log likelihood = {:<32}Prob > chi2     = {:>7.4}",
+                format!("{:.4}", fitted.ll.unwrap_or(0.0)),
+                p_chi2
+            );
             coef_table::print_stata_coef_table(
                 &fitted,
                 self.dataset.as_ref(),
@@ -3493,8 +3520,8 @@ impl Interpreter {
                 coef_table::fmt_int_commas(fitted.n_obs)
             );
             println!(
-                "Log likelihood = {:<24.6} Pseudo R2     = {:>9.4}",
-                fitted.ll.unwrap_or(0.0),
+                "Log likelihood = {:<24} Pseudo R2     = {:>9.4}",
+                coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10),
                 fitted.r2_p.unwrap_or(0.0)
             );
             coef_table::print_stata_coef_table(
@@ -3506,6 +3533,18 @@ impl Interpreter {
                 self.level,
                 &[],
             );
+            if let Some(idx) = fitted.term_names.iter().position(|n| n == "/sigma") {
+                let sig = fitted.coefs[idx];
+                let se_sig = fitted.ses[idx];
+                let var_e = sig * sig;
+                let se_var_e = 2.0 * sig.abs() * se_sig;
+                let var_lbl = format!("var(e.{})", fitted.depvar_name);
+                println!(
+                    "{var_lbl:>12}   {:>11} {:>10}",
+                    coef_table::fmt_g(var_e, 9),
+                    coef_table::fmt_g(se_var_e, 9),
+                );
+            }
         }
         self.store_fitted_regression(fitted);
         Ok(())

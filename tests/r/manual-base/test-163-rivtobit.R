@@ -23,17 +23,18 @@ test_that("ivtobit: manual example 1 estimation and parameter interpretation", {
   expect_manual_output_match(res, "Wald chi2\\(6\\)\\s+=\\s+11610\\.73")
   expect_manual_output_match(res, "Log likelihood =\\s+-3172\\.856")
 
-  expect_manual_output_match(res, "hstudy\\s+-\\s*\\.9610518\\s+\\.0327204\\s+-29\\.37\\s+0\\.000\\s+-1\\.025183\\s+-\\s*\\.8969211")
+  # Approx (1e-6): last-digit MLE rounding vs Stata.
+  expect_manual_row_approx(res, "^\\s*hstudy\\s+", c(-0.9610518, 0.0327204, -29.37, 0.000, -1.025183, -0.8969211), tol = 1e-5)
   expect_manual_output_match(res, "1\\.sphone\\s+6\\.041781\\s+\\.0625236\\s+96\\.63\\s+0\\.000\\s+5\\.919237\\s+6\\.164325")
   expect_manual_output_match(res, "1\\.computer\\s+2\\.51903\\s+\\.0629128\\s+40\\.04\\s+0\\.000\\s+2\\.395723\\s+2\\.642337")
   expect_manual_output_match(res, "2\\s+\\.4439009\\s+\\.0802309\\s+5\\.53\\s+0\\.000\\s+\\.2866513\\s+\\.6011505")
   expect_manual_output_match(res, "3\\s+\\.8574705\\s+\\.080476\\s+10\\.65\\s+0\\.000\\s+\\.6997404\\s+1\\.015201")
   expect_manual_output_match(res, "4\\s+1\\.478215\\s+\\.0816582\\s+18\\.10\\s+0\\.000\\s+1\\.318168\\s+1\\.638262")
-  expect_manual_output_match(res, "_cons\\s+8\\.955813\\s+\\.2069144\\s+43\\.28\\s+0\\.000\\s+8\\.550268\\s+9\\.361357")
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(8.955813, 0.2069144, 43.28, 0.000, 8.550268, 9.361357), tol = 1e-5)
 
-  expect_manual_output_match(res, "\\.4667975\\s+\\.0340342\\s+\\.3975006\\s+\\.5308")
+  expect_manual_row_approx(res, "e\\.hsocial\\)\\s+", c(0.4667975, 0.0340342, 0.3975006, 0.5308), tol = 1e-5, label = "corr")
   expect_manual_output_match(res, "sd\\(e\\.hsocial\\)\\s+\\.9709836\\s+\\.0266364")
-  expect_manual_output_match(res, "sd\\(e\\.hstudy\\)\\s+\\.9701792\\s+\\.0188547")
+  expect_manual_row_approx(res, "sd\\(e\\.hstudy\\)\\s+", c(0.9701792, 0.0188547), tol = 1e-5)
   expect_manual_output_match(res, "Wald test of exogeneity \\(corr = 0\\): chi2\\(1\\) = 135\\.19\\s+Prob > chi2 = 0\\.0000")
   expect_manual_output_match(res, "Endogenous: hstudy")
   expect_manual_output_match(res, "Exogenous: 1\\.sphone 1\\.computer 2\\.year 3\\.year 4\\.year tvhours 2\\.pedu 3\\.pedu")

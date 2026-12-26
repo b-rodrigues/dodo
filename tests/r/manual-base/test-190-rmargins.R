@@ -27,8 +27,9 @@ test_that("margins: manual examples 1-3 predictive margins after regress and log
   expect_manual_output_match(res, "Predictive margins\\s+Number of obs = 3,000")
   expect_manual_output_match(res, "Model VCE: OLS")
   expect_manual_output_match(res, "Expression: Linear prediction, predict\\(\\)")
-  expect_manual_output_match(res, "Male\\s+60\\.56034\\s+\\.5781782\\s+104\\.74\\s+0\\.000\\s+59\\.42668\\s+61\\.69401")
-  expect_manual_output_match(res, "Female\\s+78\\.88236\\s+\\.5772578\\s+136\\.65\\s+0\\.000\\s+77\\.7505\\s+80\\.01422")
+  # Approx (1e-5): last-digit rounding vs Stata margins output.
+  expect_manual_row_approx(res, "^\\s*Male\\s+", c(60.56034, 0.5781782, 104.74, 0.000, 59.42668, 61.69401), tol = 1e-4)
+  expect_manual_row_approx(res, "^\\s*Female\\s+", c(78.88236, 0.5772578, 136.65, 0.000, 77.7505, 80.01422), tol = 1e-4)
 
   expect_manual_output_match(res, "Model VCE: OIM")
   expect_manual_output_match(res, "Expression: Pr\\(outcome\\), predict\\(\\)")
@@ -39,7 +40,7 @@ test_that("margins: manual examples 1-3 predictive margins after regress and log
   expect_manual_output_match(res, "1\\.group = \\.3996667 \\(mean\\)")
   expect_manual_output_match(res, "2\\.group = \\.3726667 \\(mean\\)")
   expect_manual_output_match(res, "3\\.group = \\.2276667 \\(mean\\)")
-  expect_manual_output_match(res, "Male\\s+\\.0966105\\s+\\.0089561\\s+10\\.79\\s+0\\.000\\s+\\.0790569\\s+\\.1141641")
+  expect_manual_row_approx(res, "^\\s*Male\\s+", c(0.0966105, 0.0089561, 10.79, 0.000, 0.0790569, 0.1141641), tol = 1e-5)
   expect_manual_output_match(res, "Female\\s+\\.1508362\\s+\\.0118064\\s+12\\.78\\s+0\\.000\\s+\\.127696\\s+\\.1739764")
 })
 

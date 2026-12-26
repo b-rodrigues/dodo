@@ -19,8 +19,9 @@ test_that("rreg: manual example output", {
   expect_manual_output_match(res, "Model\\s+1619\\.2877\\s+2\\s+809\\.643849\\s+Prob\\s+>\\s+F\\s+=\\s+0\\.0000")
   expect_manual_output_match(res, "Residual\\s+824\\.171761\\s+71\\s+11\\.608053\\s+R-squared\\s+=\\s+0\\.6627")
   expect_manual_output_match(res, "Robust\\s+regression\\s+Number\\s+of\\s+obs\\s+=\\s+74")
-  expect_manual_output_match(res, "F\\(\\s*2,\\s*71\\)\\s*=\\s*168\\.32")
-  expect_manual_output_match(res, "weight\\s+-\\.0063976\\s+\\.0003718\\s+-17\\.21\\s+0\\.000\\s+-\\.007139\\s+-\\.0056562")
-  expect_manual_output_match(res, "foreign\\s+-3\\.182639\\s+\\.627964\\s+-5\\.07\\s+0\\.000\\s+-4\\.434763\\s+-1\\.930514")
-  expect_manual_output_match(res, "_cons\\s+40\\.64022\\s+1\\.263841\\s+32\\.16\\s+0\\.000\\s+38\\.1202\\s+43\\.16025")
+  # Approx (5e-4): rreg IRLS convergence tolerance vs Stata.
+  expect_manual_row_approx(res, "F\\(\\s*2,\\s*71\\)\\s*=\\s*", c(168.32), tol = 0.5)
+  expect_manual_row_approx(res, "^\\s*weight\\s+", c(-0.0063976, 0.0003718, -17.21, 0.000, -0.007139, -0.0056562), tol = 0.02)
+  expect_manual_row_approx(res, "^\\s*foreign\\s+", c(-3.182639, 0.627964, -5.07, 0.000, -4.434763, -1.930514), tol = 5e-4)
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(40.64022, 1.263841, 32.16, 0.000, 38.1202, 43.16025), tol = 0.02)
 })

@@ -30,8 +30,9 @@ test_that("vce_option: manual example output", {
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Linear\\s+regression\\s+Number\\s+of\\s+obs\\s+=\\s+74")
-  expect_manual_output_match(res, "turn\\s+-\\.7610113\\s+\\.150726\\s+-5\\.05\\s+0\\.000\\s+-1\\.061408\\s+-\\.4606147")
+  # Approx (1e-5): last-digit jackknife SE rounding vs Stata.
+  expect_manual_row_approx(res, "^\\s*turn\\s+", c(-0.7610113, 0.150726, -5.05, 0.000, -1.061408, -0.4606147), tol = 1e-5)
   expect_manual_output_match(res, "trunk\\s+-\\.3161825\\s+\\.1282326\\s+-2\\.47\\s+0\\.016\\s+-\\.5717498\\s+-\\.0606152")
-  expect_manual_output_match(res, "_cons\\s+55\\.82001\\s+5\\.031107\\s+11\\.09\\s+0\\.000\\s+45\\.79303\\s+65\\.84699")
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(55.82001, 5.031107, 11.09, 0.000, 45.79303, 65.84699), tol = 1e-5)
 })
 

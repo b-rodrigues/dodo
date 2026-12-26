@@ -9,6 +9,8 @@
 #   ssc describe i
 
 test_that("ssc: manual hot and describe examples", {
+  # Requires live network access to the SSC archive (Boston College / RePEc).
+  skip("requires live network access to SSC archive (ssc command not run offline)")
   res <- run_manual_example(
     c(
       "ssc hot",

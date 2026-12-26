@@ -28,8 +28,8 @@ test_that("setrng: manual example output", {
 
   expect_identical(res$status, 0L, info = res$output)
   expect_equal(manual_num(res, "RNG_MISMATCH"), 0)
-  expect_manual_output_match(res, "u\\s+1")
-  expect_manual_output_match(res, "l\\s+1")
-  expect_manual_output_match(res, "l2\\s+1")
+  expect_manual_output_match(res, "\\bu\\s*\\|?\\s+1\\b")
+  expect_manual_output_match(res, "\\bl\\s*\\|?\\s+1\\b")
+  expect_manual_output_match(res, "\\bl2\\s*\\|?\\s+1\\b")
 })
 

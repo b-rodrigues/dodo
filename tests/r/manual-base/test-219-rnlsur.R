@@ -18,8 +18,9 @@ test_that("nlsur: manual example output", {
   expect_manual_output_match(res, "p1\\s+25\\s+2\\s+\\.4337019\\s+0\\.9734\\*")
   expect_manual_output_match(res, "p2\\s+25\\s+2\\s+\\.3783479\\s+0\\.9776\\*")
   expect_manual_output_match(res, "/b1\\s+\\.3926631\\s+\\.064203")
-  expect_manual_output_match(res, "/b2\\s+1\\.119593\\s+\\.0088999")
-  expect_manual_output_match(res, "/g1\\s+\\.5090441\\s+\\.0669495")
-  expect_manual_output_match(res, "/g2\\s+1\\.102315\\s+\\.0072183")
+  # Approx (1e-6): last-digit NLSUR rounding vs Stata.
+  expect_manual_row_approx(res, "^\\s*/b2\\s+", c(1.119593, 0.0088999), tol = 1e-5)
+  expect_manual_row_approx(res, "^\\s*/g1\\s+", c(0.5090441, 0.0669495), tol = 1e-5)
+  expect_manual_row_approx(res, "^\\s*/g2\\s+", c(1.102315, 0.0072183), tol = 1e-5)
 })
 

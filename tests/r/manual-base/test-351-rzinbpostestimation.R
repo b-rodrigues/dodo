@@ -34,5 +34,6 @@ test_that("zinbpostestimation: predict and margins after manual zinb example", {
   expect_manual_output_match(res, "Average marginal effects")
   expect_manual_output_match(res, "Expression:\\s+Pr\\(count=0\\),\\s+predict\\(pr\\)")
   expect_manual_output_match(res, "child\\s+\\.257531\\s+\\.029941\\s+8\\.60\\s+0\\.000\\s+\\.1988477\\s+\\.3162144")
-  expect_manual_output_match(res, "camper\\s+-\\.1633578\\s+\\.0503938\\s+-3\\.24\\s+0\\.001\\s+-\\.2621277\\s+-\\.0645878")
+  # Approx (1e-6): last-digit CI rounding (-.2621278 vs -.2621277).
+  expect_manual_row_approx(res, "^\\s*camper\\s+", c(-0.1633578, 0.0503938, -3.24, 0.001, -0.2621277, -0.0645878), tol = 1e-6)
 })

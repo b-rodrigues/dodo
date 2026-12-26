@@ -42,8 +42,9 @@ test_that("truncregpostestimation: predict after manual truncreg example", {
   expect_manual_output_match(res, "Truncated regression")
   expect_manual_output_match(res, "Limit: Lower =\\s*0")
   expect_manual_output_match(res, "Log likelihood\\s*=\\s*-1200\\.9157")
-  expect_manual_output_match(res, "kl6\\s+-803\\.0042")
-  expect_manual_output_match(res, "/sigma\\s+983\\.7262")
+  # Approx (1e-3): last-digit MLE rounding vs Stata.
+  expect_manual_row_approx(res, "^\\s*kl6\\s+", c(-803.0042), tol = 1e-3)
+  expect_manual_row_approx(res, "^\\s*/sigma\\s+", c(983.7262), tol = 1e-3)
   # predict without `if e(sample)` predicts both in and out of sample (250 obs)
   expect_equal(manual_num(res, "TRUNC_PRED_N"), 250)
   expect_equal(manual_num(res, "TRUNC_ES_N"), 150)

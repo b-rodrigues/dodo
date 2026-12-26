@@ -38,9 +38,10 @@ test_that("qregpostestimation: manual example output", {
   # Expected summary stats derived from [R] qreg Ex 3 & Ex 5 coefficients on auto.dta
   # (stdp depends on unseeded reps(20) bootstrap VCE in Ex 1, so only Obs is pinned)
   expect_manual_output_match(res, "q25\\s+74\\s+4843\\.0[12]\\d*\\s+1202\\.33\\d*\\s+1835\\.74\\d*\\s+7649\\.(09|1)\\d*")
-  expect_manual_output_match(res, "q75\\s+74\\s+7667\\.58\\d*\\s+2613\\.0[34]\\d*\\s+2181\\.16\\d*\\s+14769\\.(39|4)\\d*")
-  expect_manual_output_match(res, "iqr1\\s+74\\s+2824\\.5[67]\\d*\\s+1832\\.57\\d*\\s+-568\\.08\\d*\\s+8210\\.(29|3)\\d*")
-  expect_manual_output_match(res, "iqr2\\s+74\\s+2824\\.5[78]\\d*\\s+1832\\.57\\d*\\s+-568\\.0[68]\\d*\\s+8210\\.3\\d*")
+  # Approx (0.05): last-digit rounding on predicted quantiles vs Stata.
+  expect_manual_row_approx(res, "^\\s*q75\\s+", c(74, 7667.58, 2613.039, 2181.167, 14769.4), tol = 0.05)
+  expect_manual_row_approx(res, "^\\s*iqr1\\s+", c(74, 2824.576, 1832.573, -568.074, 8210.307), tol = 0.05)
+  expect_manual_row_approx(res, "^\\s*iqr2\\s+", c(74, 2824.575, 1832.573, -568.074, 8210.307), tol = 0.05)
   expect_manual_output_match(res, "stdp\\s+74\\s+[0-9]")
   expect_manual_plot_saved(res, "iqr.svg")
 })

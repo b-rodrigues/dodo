@@ -32,7 +32,8 @@ test_that("ml: manual example output", {
   expect_manual_output_match(res, "Number\\s+of\\s+obs\\s+=\\s+74")
   expect_manual_output_match(res, "Wald\\s+chi2\\(2\\)\\s+=\\s+20\\.75")
   expect_manual_output_match(res, "Log\\s+likelihood\\s+=\\s+-26\\.844189")
-  expect_manual_output_match(res, "mpg\\s+-\\.1039503\\s+\\.0515689\\s+-2\\.02\\s+0\\.044\\s+-\\.2050235\\s+-\\.0028772")
-  expect_manual_output_match(res, "weight\\s+-\\.0023355\\s+\\.0005661\\s+-4\\.13\\s+0\\.000\\s+-\\.003445\\s+-\\.0012261")
-  expect_manual_output_match(res, "_cons\\s+8\\.275464\\s+2\\.554142\\s+3\\.24\\s+0\\.001\\s+3\\.269438\\s+13\\.28149")
+  # Approx (1e-4): ml optimizer stopping tolerance vs Stata.
+  expect_manual_row_approx(res, "^\\s*mpg\\s*\\|", c(-0.1039503, 0.0515689, -2.02, 0.044, -0.2050235, -0.0028772), tol = 1e-4)
+  expect_manual_row_approx(res, "^\\s*weight\\s*\\|", c(-0.0023355, 0.0005661, -4.13, 0.000, -0.003445, -0.0012261), tol = 1e-5)
+  expect_manual_row_approx(res, "^\\s*_cons\\s*\\|", c(8.275464, 2.554142, 3.24, 0.001, 3.269438, 13.28149), tol = 1e-4)
 })
