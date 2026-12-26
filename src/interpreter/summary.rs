@@ -304,6 +304,38 @@ impl Interpreter {
         Ok(())
     }
 
+    pub(super) fn exec_tab1(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (main_no_w, weight_clause) = split_weight_clause(main)?;
+        let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let vars = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let cols = expand_varlist_columns(ds, &var_str)?;
+            cols.into_iter().map(|c| ds.variables[c].name.clone()).collect::<Vec<_>>()
+        };
+        let w_sfx = match weight_clause {
+            Some((WeightKind::FWeight, w)) => format!(" [fw={w}]"),
+            Some((WeightKind::AWeight, w)) => format!(" [aw={w}]"),
+            Some((WeightKind::PWeight, w)) => format!(" [pw={w}]"),
+            Some((WeightKind::IWeight, w)) => format!(" [iw={w}]"),
+            None => String::new(),
+        };
+        let q_sfx = {
+            let mut s = String::new();
+            if let Some(ref e) = qualifiers.condition { s.push_str(&format!(" if {e}")); }
+            if let Some(ref e) = qualifiers.in_range { s.push_str(&format!(" in {e}")); }
+            s
+        };
+        let o_sfx = if options.trim().is_empty() { String::new() } else { format!(", {}", options.trim()) };
+        for v in vars {
+            if !quiet {
+                println!("\n-> tabulation of {v}");
+            }
+            self.exec_tabulate(&format!("{v}{w_sfx}{q_sfx}{o_sfx}"), quiet)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn exec_tabulate(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let (main, weight_opt) = split_weight_clause(main)?;
@@ -334,6 +366,8 @@ impl Interpreter {
         let mut show_cell = false;
         let mut nofreq = false;
         let mut nolabel = false;
+        let mut plot_opt = false;
+        let mut subpop_var: Option<String> = None;
         let mut matcell_name: Option<String> = None;
         let mut matrow_name: Option<String> = None;
         let mut matcol_name: Option<String> = None;
@@ -346,10 +380,14 @@ impl Interpreter {
                 "m" | "mi" | "mis" | "miss" | "missi" | "missin" | "missing"
             ) {
                 include_missing = true;
-            } else if option.eq_ignore_ascii_case("nolabel") {
+            } else if option.eq_ignore_ascii_case("nolabel") || option.eq_ignore_ascii_case("nol") {
                 nolabel = true;
+            } else if option.eq_ignore_ascii_case("nofreq") || option.eq_ignore_ascii_case("nof") {
+                nofreq = true;
             } else if option.eq_ignore_ascii_case("sort") {
                 sort_freq = true;
+            } else if let Some(inner) = parse_paren_option(option, &["subpop"]) {
+                subpop_var = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(option, &["matcell"]) {
                 matcell_name = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(option, &["matrow"]) {
@@ -389,7 +427,7 @@ impl Interpreter {
             {
                 compute_chi2 = true;
             } else if option.eq_ignore_ascii_case("plot") || option.eq_ignore_ascii_case("pl") {
-                // accepted display option
+                plot_opt = true;
             } else if let Some(inner) = parse_tab_summarize_option(option) {
                 summarize_var = Some(inner);
             } else if option.eq_ignore_ascii_case("means")
@@ -427,7 +465,7 @@ impl Interpreter {
                 quiet,
             );
         }
-        let (index, summarize_index, weight_index, mask, partitions, key_columns) = {
+        let (index, summarize_index, weight_index, subpop_index, mask, partitions, key_columns) = {
             let dataset = self
                 .dataset
                 .as_ref()
@@ -441,6 +479,10 @@ impl Interpreter {
                 Some(wvar) => Some(dataset.column_index(wvar)?),
                 None => None,
             };
+            let subpop_index = match &subpop_var {
+                Some(svar) => Some(dataset.column_index(svar)?),
+                None => None,
+            };
             let mask = self.selected_mask(dataset, &qualifiers)?;
             let grouping = self.active_groups.clone();
             let partitions: Vec<Vec<usize>> = grouping
@@ -451,7 +493,7 @@ impl Interpreter {
                 .as_ref()
                 .map(|grouping| grouping.key_columns.clone())
                 .unwrap_or_default();
-            (index, summarize_index, weight_index, mask, partitions, key_columns)
+            (index, summarize_index, weight_index, subpop_index, mask, partitions, key_columns)
         };
 
         let mut matcell_out: Option<(String, StataMatrix)> = None;
@@ -562,18 +604,23 @@ impl Interpreter {
                     if w == 0 {
                         continue;
                     }
+                    let in_subpop = match subpop_index {
+                        Some(scol) => dataset.rows[row_index][scol].as_number().is_some_and(|v| v != 0.0),
+                        None => true,
+                    };
                     let key = match cell {
                         Cell::Missing => ".".to_string(),
                         Cell::ExtendedMissing(value) => value.to_string(),
                         Cell::Number(value) => format_stata_number(*value),
                         Cell::String(value) => value.clone(),
                     };
+                    let add_w = if in_subpop { w } else { 0 };
                     if let Some(entry) = counts.iter_mut().find(|(_, k, _)| k == &key) {
-                        entry.2 += w;
+                        entry.2 += add_w;
                     } else {
-                        counts.push((cell.clone(), key, w));
+                        counts.push((cell.clone(), key, add_w));
                     }
-                    total_obs += w;
+                    total_obs += add_w;
                 }
 
                 if sort_freq {
@@ -637,26 +684,99 @@ impl Interpreter {
 
                 if !quiet {
                     print_group_header(dataset, &key_columns, rows_in_group);
-                    println!("{:>12}        Freq.     Percent        Cum.", name);
-                    println!("{}", "-".repeat(49));
-                    let mut cum_pct = 0.0;
-                    for (_, value, count) in counts {
-                        let pct = if total_obs > 0 {
-                            (count as f64) * 100.0 / (total_obs as f64)
+                    let raw_lbl = dataset.variables[index].label.trim();
+                    let hdr_lines: Vec<String> = if raw_lbl.is_empty() || raw_lbl.len() <= 12 {
+                        vec![if raw_lbl.is_empty() { name.to_string() } else { raw_lbl.to_string() }]
+                    } else {
+                        let mut lines = Vec::new();
+                        let mut cur = String::new();
+                        for word in raw_lbl.split_whitespace() {
+                            if !cur.is_empty() && cur.len() + 1 + word.len() > 12 {
+                                lines.push(cur);
+                                cur = word.to_string();
+                            } else {
+                                if !cur.is_empty() { cur.push(' '); }
+                                cur.push_str(word);
+                            }
+                        }
+                        if !cur.is_empty() { lines.push(cur); }
+                        lines
+                    };
+                    if plot_opt {
+                        for (li, line) in hdr_lines.iter().enumerate() {
+                            if li + 1 == hdr_lines.len() {
+                                println!("{line:>12}        Freq.");
+                            } else {
+                                println!("{line:>12}");
+                            }
+                        }
+                        println!("{}", "-".repeat(49));
+                        let max_c = counts.iter().map(|(_, _, c)| *c).max().unwrap_or(1).max(1);
+                        let max_stars = 32usize;
+                        for (_, value, count) in counts {
+                            let disp_val = if nolabel {
+                                value.clone()
+                            } else {
+                                super::coef_table::lookup_value_label(Some(dataset), name, &value)
+                                    .unwrap_or_else(|| value.clone())
+                            };
+                            let n_stars = if max_c <= max_stars {
+                                count
+                            } else {
+                                ((count as f64 / max_c as f64) * max_stars as f64).round() as usize
+                            };
+                            println!("{disp_val:>12}   {count:>10}  {}", "*".repeat(n_stars));
+                        }
+                        println!("{}", "-".repeat(49));
+                        println!("{:>12}   {total_obs:>10}", "Total");
+                    } else {
+                        for (li, line) in hdr_lines.iter().enumerate() {
+                            if li + 1 == hdr_lines.len() {
+                                if nofreq {
+                                    println!("{line:>12}     Percent        Cum.");
+                                } else {
+                                    println!("{line:>12}        Freq.     Percent        Cum.");
+                                }
+                            } else {
+                                println!("{line:>12}");
+                            }
+                        }
+                        println!("{}", "-".repeat(if nofreq { 36 } else { 49 }));
+                        let mut cum_pct = 0.0;
+                        for (_, value, count) in counts {
+                            let pct = if total_obs > 0 {
+                                (count as f64) * 100.0 / (total_obs as f64)
+                            } else {
+                                0.0
+                            };
+                            cum_pct += pct;
+                            let disp_val = if nolabel {
+                                value.clone()
+                            } else {
+                                super::coef_table::lookup_value_label(Some(dataset), name, &value)
+                                    .unwrap_or_else(|| value.clone())
+                            };
+                            if nofreq {
+                                println!("{disp_val:>12}   {pct:>10.2} {cum_pct:>10.2}");
+                            } else {
+                                println!("{disp_val:>12}   {count:>10} {pct:>10.2} {cum_pct:>10.2}");
+                            }
+                        }
+                        println!("{}", "-".repeat(if nofreq { 36 } else { 49 }));
+                        if nofreq {
+                            println!(
+                                "{:>12}   {:>10.2}",
+                                "Total",
+                                if total_obs > 0 { 100.0 } else { 0.0 }
+                            );
                         } else {
-                            0.0
-                        };
-                        cum_pct += pct;
-                        let disp_val = super::coef_table::lookup_value_label(Some(dataset), name, &value)
-                            .unwrap_or_else(|| value.clone());
-                        println!("{disp_val:>12}   {count:>10} {pct:>10.2} {cum_pct:>10.2}");
+                            println!(
+                                "{:>12}   {total_obs:>10} {:>10.2}",
+                                "Total",
+                                if total_obs > 0 { 100.0 } else { 0.0 }
+                            );
+                        }
                     }
-                    println!("{}", "-".repeat(49));
-                    println!(
-                        "{:>12}   {total_obs:>10} {:>10.2}",
-                        "Total",
-                        if total_obs > 0 { 100.0 } else { 0.0 }
-                    );
                 }
             }
         }

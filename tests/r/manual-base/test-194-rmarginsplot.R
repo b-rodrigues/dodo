@@ -48,9 +48,7 @@ test_that("marginsplot: manual example output", {
   expect_true(grepl("<path d=\"M ", prof_svg, fixed = TRUE), info = "profile.svg missing connected line path")
   expect_equal(count_matches("<circle ", int_svg), 12L, info = "interaction.svg should plot 12 agegrp#sex margins")
   expect_true(grepl("<path d=\"M ", int_svg, fixed = TRUE), info = "interaction.svg missing connected line path")
-  # Dodo's `margins r.sex@agegrp` currently computes the 12 cell margins (sex#agegrp)
-  # rather than the 6 `Female vs Male` contrasts; verify the plotted marker count and yline(0).
-  expect_equal(count_matches("<circle ", con_svg), 12L, info = "contrast.svg should plot margins points")
+  expect_equal(count_matches("<circle ", con_svg), 6L, info = "contrast.svg should plot 6 r.sex@agegrp contrasts")
   expect_true(grepl('data-yline="0"', con_svg, fixed = TRUE), info = "contrast.svg missing yline(0) reference line")
   expect_true(grepl("stroke-dasharray=", con_svg, fixed = TRUE), info = "contrast.svg yline(0) should be dashed")
 })

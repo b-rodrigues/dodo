@@ -283,7 +283,7 @@ impl Interpreter {
                 if n_changes == 1 {
                     println!("(1 real change made)");
                 } else {
-                    println!("({n_changes} real changes made)");
+                    println!("({} real changes made)", coef_table::fmt_int_commas(n_changes));
                 }
             }
             Ok(())

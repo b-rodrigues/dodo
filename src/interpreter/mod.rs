@@ -1793,6 +1793,10 @@ impl Interpreter {
                 self.exec_tabulate(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "tab1" => {
+                self.exec_tab1(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "list" | "li" | "l" => {
                 self.exec_list(rest, quiet)?;
                 Ok(Flow::Normal)

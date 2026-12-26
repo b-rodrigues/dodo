@@ -3237,17 +3237,72 @@ impl Interpreter {
     // 6. stepwise — [R] stepwise
     // =========================================================================
     #[allow(clippy::needless_range_loop)]
+    fn print_regress_anova_header(fitted: &FittedRegression) {
+        let f_str = format!("F({}, {})", fitted.df_m, fitted.df_r);
+        let f_val = fitted
+            .f_stat
+            .map(|f| format!("{:>9.2}", f))
+            .unwrap_or_else(|| "        .".to_string());
+        let p_val = fitted
+            .f_stat
+            .map(|f| format!("{:>9.4}", crate::regression::f_sf(f, fitted.df_m as f64, fitted.df_r as f64)))
+            .unwrap_or_else(|| "        .".to_string());
+        println!(
+            "      Source         SS           df       MS      Number of obs   = {:>9}",
+            coef_table::fmt_int_commas(fitted.n_obs)
+        );
+        println!("             ----------------------------------   {f_str:<16}= {f_val}");
+        println!(
+            "       Model   {:>11} {:>8} {:>11}   Prob > F        = {p_val}",
+            coef_table::fmt_g(fitted.mss, 11),
+            fitted.df_m,
+            coef_table::fmt_g(if fitted.df_m > 0 { fitted.mss / fitted.df_m as f64 } else { 0.0 }, 11),
+        );
+        println!(
+            "    Residual   {:>11} {:>8} {:>11}   R-squared       = {:>9.4}",
+            coef_table::fmt_g(fitted.rss, 11),
+            fitted.df_r,
+            coef_table::fmt_g(if fitted.df_r > 0 { fitted.rss / fitted.df_r as f64 } else { 0.0 }, 11),
+            fitted.r2
+        );
+        println!(
+            "             ----------------------------------   Adj R-squared   = {:>9.4}",
+            fitted.r2_a
+        );
+        println!(
+            "       Total   {:>11} {:>8} {:>11}   Root MSE        = {:>9}",
+            coef_table::fmt_g(fitted.mss + fitted.rss, 11),
+            fitted.df_m + fitted.df_r,
+            coef_table::fmt_g(if fitted.df_m + fitted.df_r > 0 {
+                (fitted.mss + fitted.rss) / (fitted.df_m + fitted.df_r) as f64
+            } else {
+                0.0
+            }, 11),
+            coef_table::fmt_g(fitted.rmse, 7)
+        );
+    }
+
     pub(super) fn exec_stepwise(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let trimmed = rest.trim();
         if trimmed.is_empty() {
             if let Some(ref reg) = self.last_regression.clone() {
                 if !quiet {
-                    print_coef_table(
+                    let cmd = self
+                        .e_results
+                        .get("cmd")
+                        .and_then(|c| if let Cell::String(s) = c { Some(s.clone()) } else { None })
+                        .unwrap_or_default();
+                    if cmd == "regress" {
+                        Self::print_regress_anova_header(reg);
+                    }
+                    coef_table::print_stata_coef_table(
                         reg,
+                        self.dataset.as_ref(),
                         &reg.depvar_name,
                         if reg.df_r > 0 { Some(reg.df_r as f64) } else { None },
                         None,
                         self.level,
+                        &[],
                     );
                 }
                 return Ok(());
@@ -3266,6 +3321,8 @@ impl Interpreter {
         let mut hierarchical = false;
         let mut lockterm1 = false;
         let mut use_lr = false;
+        let mut noci = false;
+        let mut nopvalues = false;
 
         for opt in split_option_tokens(sw_opts) {
             let low = opt.to_ascii_lowercase();
@@ -3291,9 +3348,11 @@ impl Interpreter {
                 lockterm1 = true;
             } else if low == "lr" {
                 use_lr = true;
+            } else if low == "noci" {
+                noci = true;
+            } else if low == "nopvalues" || low == "nopv" {
+                nopvalues = true;
             } else if parse_paren_option(&opt, &["level", "l", "cformat", "pformat", "sformat"]).is_some()
-                || low == "noci"
-                || low == "nopvalues"
                 || low == "nolstretch"
             {
                 // accepted
@@ -3308,12 +3367,30 @@ impl Interpreter {
         let (cmd_main, cmd_opts) = split_comma(cmd_line);
         let (est_cmd, after_cmd) = split_word(cmd_main.trim());
         let (depvar, after_dep) = split_word(after_cmd.trim());
-        let (terms, tail) = parse_model_blocks(after_dep);
-        if terms.is_empty() {
+        let (raw_terms, tail) = parse_model_blocks(after_dep);
+        if raw_terms.is_empty() {
             return Err("stepwise requires at least one candidate term".to_string());
         }
-        let n_terms = terms.len();
         let orig_ds = self.dataset.clone().ok_or_else(|| rc_err(3, "no data in memory"))?;
+        // Expand unparenthesized factor variables `i.var` into individual level terms
+        // (while keeping parenthesized `(i.var)` grouped as a single term).
+        let mut terms: Vec<Vec<String>> = Vec::new();
+        let all_rows_idx: Vec<usize> = (0..orig_ds.row_count()).collect();
+        for blk in raw_terms {
+            let was_parens = blk.len() == 1 && after_dep.contains(&format!("({})", blk[0]));
+            if !was_parens && blk.len() == 1 && blk[0].to_ascii_lowercase().starts_with("i.") && !blk[0].contains('#') {
+                if let Ok((tnames, _)) = expand_rhs_design(&orig_ds, &blk, &all_rows_idx) {
+                    if tnames.len() > 1 {
+                        for tn in tnames {
+                            terms.push(vec![tn]);
+                        }
+                        continue;
+                    }
+                }
+            }
+            terms.push(blk);
+        }
+        let n_terms = terms.len();
         let term_labels: Vec<String> = terms.iter().map(|t| block_display_label(&orig_ds, t)).collect();
         let opts_suffix = if cmd_opts.trim().is_empty() {
             String::new()
@@ -3542,20 +3619,85 @@ impl Interpreter {
             (None, None, _) => unreachable!(),
         }
 
-        // Restore original dataset and fit final selected model
-        self.dataset = Some(orig_ds);
+        // Fit final selected model on the CONSTANT estimation sample (`sub_ds`),
+        // then restore `orig_ds` and remap `sample_mask` / `e(sample)` back to original rows.
         let mut final_rhs: Vec<String> = Vec::new();
         for (i, &on) in active.iter().enumerate() {
             if on {
                 final_rhs.extend(terms[i].iter().cloned());
             }
         }
-        let final_cmd = if final_rhs.is_empty() {
-            format!("{est_cmd} {depvar}{tail_suffix}{opts_suffix}")
+        let final_opts_sfx = if cmd_opts.trim().is_empty() {
+            String::new()
         } else {
-            format!("{est_cmd} {depvar} {}{tail_suffix}{opts_suffix}", final_rhs.join(" "))
+            format!(", {}", cmd_opts.trim())
         };
-        self.exec_command(&final_cmd, quiet)?;
+        let final_cmd = if final_rhs.is_empty() {
+            format!("{est_cmd} {depvar}{final_opts_sfx}")
+        } else {
+            format!("{est_cmd} {depvar} {}{final_opts_sfx}", final_rhs.join(" "))
+        };
+        self.exec_command(&final_cmd, quiet || noci || nopvalues)?;
+        // Restore original dataset and remap e(sample) back to original row indices.
+        self.dataset = Some(orig_ds.clone());
+        let orig_indices: Vec<usize> = full_mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        if let Some(ref mut fit) = self.last_regression {
+            let mut remapped = vec![false; orig_ds.row_count()];
+            for (sub_i, &orig_i) in orig_indices.iter().enumerate() {
+                if fit.sample_mask.get(sub_i).copied().unwrap_or(false) {
+                    remapped[orig_i] = true;
+                }
+            }
+            fit.sample_mask = remapped.clone();
+            self.e_sample = Some(remapped);
+        }
+        if !quiet && (noci || nopvalues) {
+            if let Some(ref reg) = self.last_regression.clone() {
+                if est_cmd.eq_ignore_ascii_case("regress") || est_cmd.eq_ignore_ascii_case("reg") {
+                    Self::print_regress_anova_header(reg);
+                }
+                let pnames = reg.param_names();
+                println!("{}", "-".repeat(78));
+                let mut hdr = format!("{:>12} {:>12} {:>10} {:>8}", reg.depvar_name, "Coefficient", "Std. err.", if reg.df_r > 0 { "t" } else { "z" });
+                if !nopvalues {
+                    hdr.push_str(&format!(" {:>8}", if reg.df_r > 0 { "P>|t|" } else { "P>|z|" }));
+                }
+                if !noci {
+                    hdr.push_str(&format!("     [{}% conf. interval]", coef_table::fmt_level(self.level)));
+                }
+                println!("{hdr}");
+                println!("{}", "-".repeat(78));
+                let zcrit = if reg.df_r > 0 {
+                    crate::regression::t_inv_cdf(0.5 + self.level / 200.0, reg.df_r as f64)
+                } else {
+                    crate::regression::normal_inv_cdf(0.5 + self.level / 200.0)
+                };
+                for j in 0..reg.coefs.len().min(pnames.len()) {
+                    let b = reg.coefs[j];
+                    let se = reg.ses[j];
+                    let stat = if se > 0.0 { b / se } else { 0.0 };
+                    let pv = if reg.df_r > 0 {
+                        crate::regression::t_two_sided_p(stat.abs(), reg.df_r as f64)
+                    } else {
+                        2.0 * (1.0 - crate::regression::normal_cdf(stat.abs()))
+                    };
+                    let mut line = format!("{:>12} {:>12} {:>10} {:>8.2}", pnames[j], coef_table::fmt_g(b, 9), coef_table::fmt_g(se, 9), stat);
+                    if !nopvalues {
+                        line.push_str(&format!(" {:>8.3}", pv));
+                    }
+                    if !noci {
+                        line.push_str(&format!("   {:>10} {:>10}", coef_table::fmt_g(b - zcrit * se, 9), coef_table::fmt_g(b + zcrit * se, 9)));
+                    }
+                    println!("{line}");
+                }
+                println!("{}", "-".repeat(78));
+            }
+        }
+        self.e_results.insert("stepwise".to_string(), Cell::String("stepwise".to_string()));
         Ok(())
     }
 
