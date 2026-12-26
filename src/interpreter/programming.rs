@@ -5385,15 +5385,59 @@ impl Interpreter {
             }
             "change" => self.exec_frame_change(after.trim()),
             "drop" => {
-                let fname = after.trim();
-                if fname.is_empty() {
-                    return Err("frame drop requires a frame name".to_string());
+                let raw = after.trim();
+                if raw.is_empty() {
+                    return Err(rc_err(198, "frame drop requires a frame name"));
                 }
-                if fname == self.current_frame {
-                    return Err(format!("cannot drop current frame {fname}"));
+                let tokens = split_names(raw);
+                let mut to_drop: Vec<String> = Vec::new();
+                for tok in &tokens {
+                    if tok.contains('*') || tok.contains('?') {
+                        let mut matched = false;
+                        let mut keys: Vec<String> = self.frames.keys().cloned().collect();
+                        keys.sort();
+                        for k in keys {
+                            if dm_utils::glob_match(tok, &k) && k != self.current_frame {
+                                to_drop.push(k);
+                                matched = true;
+                            }
+                        }
+                        if !matched {
+                            return Err(rc_err(111, format!("frame {tok} not found")));
+                        }
+                    } else {
+                        if tok == &self.current_frame {
+                            return Err(rc_err(198, format!("cannot drop current frame {tok}")));
+                        }
+                        if !self.frames.contains_key(tok) {
+                            return Err(rc_err(111, format!("frame {tok} not found")));
+                        }
+                        to_drop.push(tok.clone());
+                    }
                 }
-                if self.frames.remove(fname).is_none() {
-                    return Err(format!("frame {fname} not found"));
+                for name in to_drop {
+                    self.frames.remove(&name);
+                }
+                Ok(())
+            }
+            "rename" => {
+                let toks = split_names(after.trim());
+                if toks.len() != 2 {
+                    return Err(rc_err(198, "frame rename requires <old> <new>"));
+                }
+                let (old_name, new_name) = (&toks[0], &toks[1]);
+                if old_name == new_name {
+                    return Ok(());
+                }
+                if new_name == &self.current_frame || self.frames.contains_key(new_name) {
+                    return Err(rc_err(110, format!("frame {new_name} already exists")));
+                }
+                if old_name == &self.current_frame {
+                    self.current_frame = new_name.clone();
+                } else if let Some(ds_opt) = self.frames.remove(old_name) {
+                    self.frames.insert(new_name.clone(), ds_opt);
+                } else {
+                    return Err(rc_err(111, format!("frame {old_name} not found")));
                 }
                 Ok(())
             }
@@ -5512,6 +5556,8 @@ impl Interpreter {
                             println!("  {star} {name:<16} {r} x {c}; {label}");
                         }
                     }
+                    println!();
+                    println!("Note: Frames marked with * contain unsaved data.");
                 }
                 Ok(())
             }

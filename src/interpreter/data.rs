@@ -4957,10 +4957,18 @@ impl Interpreter {
             }
             let key: Vec<KeyVal> = cols.iter().map(|&c| KeyVal::from_cell(&row[c])).collect();
             if !seen.insert(key) {
-                return Err(format!(
-                    "variable(s) {} do not uniquely identify the observations",
-                    names.join(" ")
-                ));
+                let msg = if names.len() == 1 {
+                    format!(
+                        "variable {} does not uniquely identify the observations",
+                        names[0]
+                    )
+                } else {
+                    format!(
+                        "variables {} do not uniquely identify the observations",
+                        names.join(" ")
+                    )
+                };
+                return Err(rc_err(459, msg));
             }
         }
         if do_sort {
@@ -5360,7 +5368,7 @@ impl Interpreter {
             self.r_results
                 .insert("tdelta".to_string(), Cell::Number(tdelta_val));
             self.r_results
-                .insert("unit1".to_string(), Cell::String(time_unit1));
+                .insert("unit1".to_string(), Cell::String(time_unit1.clone()));
         }
         if tmin.is_finite() {
             self.r_results
@@ -5379,12 +5387,35 @@ impl Interpreter {
             }
         }
         if !quiet {
-            if let (Some(pv), Some(tv)) = (&panel_name, &time_name) {
-                println!("Panel variable: {pv}, Time variable: {tv}");
-            } else if let Some(pv) = &panel_name {
-                println!("Panel variable: {pv}");
-            } else if let Some(tv) = &time_name {
-                println!("Time variable: {tv}");
+            let bal_str = panel_balance
+                .map(|(b, _, _)| format!(" ({b})"))
+                .unwrap_or_default();
+            if let Some(pv) = &panel_name {
+                println!("Panel variable: {pv}{bal_str}");
+            }
+            if let Some(tv) = &time_name {
+                if tmin.is_finite() && tmax.is_finite() {
+                    println!(
+                        "Time variable: {tv}, {} to {}",
+                        format_cell_for_display(&Cell::Number(tmin)),
+                        format_cell_for_display(&Cell::Number(tmax))
+                    );
+                } else {
+                    println!("Time variable: {tv}");
+                }
+                let unit_word = match time_unit1.as_str() {
+                    "y" => "year",
+                    "q" => "quarter",
+                    "m" => "month",
+                    "w" => "week",
+                    "d" => "day",
+                    _ => "unit",
+                };
+                let plural = if (tdelta_val - 1.0).abs() < 1e-12 { "" } else { "s" };
+                println!(
+                    "Delta: {} {unit_word}{plural}",
+                    format_cell_for_display(&Cell::Number(tdelta_val))
+                );
             }
         }
         Ok(())

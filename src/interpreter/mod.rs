@@ -1608,6 +1608,11 @@ impl Interpreter {
                     "matrix" => {
                         self.matrices.clear();
                     }
+                    "frames" => {
+                        self.frames.clear();
+                        self.current_frame = "default".to_string();
+                        self.dataset = None;
+                    }
                     "programs" => {
                         self.programs.clear();
                         self.mixed_case_programs.clear();
@@ -4090,11 +4095,50 @@ impl Interpreter {
                     .dataset
                     .as_mut()
                     .ok_or_else(|| "no data in memory".to_string())?;
-                if main.trim().is_empty() {
-                    dataset.compress();
+                let cols: Vec<usize> = if main.trim().is_empty() {
+                    (0..dataset.variables.len()).collect()
                 } else {
-                    let cols = expand_varlist_columns(dataset, main.trim())?;
-                    dataset.compress_columns(&cols);
+                    expand_varlist_columns(dataset, main.trim())?
+                };
+                let type_bytes = |t: VariableType| -> usize {
+                    match t {
+                        VariableType::Byte => 1,
+                        VariableType::Int => 2,
+                        VariableType::Long | VariableType::Float => 4,
+                        VariableType::Double => 8,
+                        VariableType::FixedString(w) => w as usize,
+                        VariableType::LongString => 8,
+                    }
+                };
+                let before_types: Vec<(String, VariableType)> = cols
+                    .iter()
+                    .map(|&c| (dataset.variables[c].name.clone(), dataset.variables[c].storage_type))
+                    .collect();
+                let n_rows = dataset.row_count();
+                dataset.compress_columns(&cols);
+                let mut bytes_saved: usize = 0;
+                for (&c, (vname, old_t)) in cols.iter().zip(before_types.iter()) {
+                    let new_t = dataset.variables[c].storage_type;
+                    if new_t != *old_t {
+                        let old_b = type_bytes(*old_t);
+                        let new_b = type_bytes(new_t);
+                        if old_b > new_b {
+                            bytes_saved += (old_b - new_b) * n_rows;
+                        }
+                        if !quiet {
+                            println!(
+                                "  variable {vname} was {} now {}",
+                                storage_type_label(*old_t),
+                                storage_type_label(new_t)
+                            );
+                        }
+                    }
+                }
+                if !quiet {
+                    println!(
+                        "  ({} bytes saved)",
+                        coef_table::fmt_int_commas(bytes_saved)
+                    );
                 }
                 Ok(Flow::Normal)
             }
