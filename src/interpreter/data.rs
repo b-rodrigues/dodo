@@ -596,6 +596,83 @@ impl Interpreter {
             }
         }
 
+        if function == "ends" {
+            let mut mode = "head";
+            let mut punct = " ".to_string();
+            let mut do_trim = false;
+            for tok in split_option_tokens(options_text) {
+                let low = tok.to_ascii_lowercase();
+                if low == "head" || low == "h" {
+                    mode = "head";
+                } else if low == "tail" || low == "ta" || low == "tai" {
+                    mode = "tail";
+                } else if low == "last" || low == "l" || low == "la" || low == "las" {
+                    mode = "last";
+                } else if low == "trim" || low == "tr" || low == "tri" {
+                    do_trim = true;
+                } else if let Some(inner) = parse_paren_option(&tok, &["punct", "punc", "pun", "pu", "p"]) {
+                    punct = strip_quotes(&inner).to_string();
+                } else {
+                    return Err(format!("egen option is not implemented: {tok}"));
+                }
+            }
+            let (trailing_rem, qualifiers) = if trailing.is_empty() {
+                (String::new(), Qualifiers::default())
+            } else {
+                split_qualifiers(trailing)?
+            };
+            if !trailing_rem.trim().is_empty() {
+                return Err(format!("unexpected text after egen function: {expression_text}"));
+            }
+            let (values, max_len) = {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let col = ds.column_index(args.trim())?;
+                let mask = self.selected_mask(ds, &qualifiers)?;
+                let mut out = Vec::with_capacity(ds.row_count());
+                let mut mlen = 1usize;
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        out.push(Cell::String(String::new()));
+                        continue;
+                    }
+                    let s = match &ds.rows[r][col] {
+                        Cell::String(v) => v.as_str(),
+                        _ => "",
+                    };
+                    let mut res = match mode {
+                        "head" => match s.find(&punct) {
+                            Some(pos) => &s[..pos],
+                            None => s,
+                        },
+                        "tail" => match s.find(&punct) {
+                            Some(pos) => &s[pos + punct.len()..],
+                            None => "",
+                        },
+                        "last" => match s.rfind(&punct) {
+                            Some(pos) => &s[pos + punct.len()..],
+                            None => "",
+                        },
+                        _ => s,
+                    };
+                    if do_trim {
+                        res = res.trim();
+                    }
+                    mlen = mlen.max(res.len());
+                    out.push(Cell::String(res.to_string()));
+                }
+                (out, mlen.clamp(1, 2045))
+            };
+            let ds = self
+                .dataset
+                .as_mut()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            ds.add_variable(name.to_string(), VariableType::FixedString(max_len as u16), values)?;
+            return Ok(());
+        }
+
         let opts = parse_egen_options(options_text)?;
         let (trailing_rem, qualifiers) = if trailing.is_empty() {
             (String::new(), Qualifiers::default())
@@ -1287,6 +1364,9 @@ impl Interpreter {
         if let Some(n) = n_obs {
             if self.dataset.is_none() || self.dataset.as_ref().is_some_and(|d| d.row_count() == 0) {
                 self.exec_set(&format!("obs {n}"))?;
+                if !self.options.quiet {
+                    println!("(obs {})", coef_table::fmt_int_commas(n));
+                }
             }
         }
         let target_n = self
@@ -1522,12 +1602,22 @@ impl Interpreter {
                 self.selected_mask(dataset, &qualifiers)?
             };
             let dataset = self.dataset.as_mut().unwrap();
+            let before = dataset.rows.len();
             let mut index = 0usize;
             dataset.rows.retain(|_| {
                 let keep = !mask[index];
                 index += 1;
                 keep
             });
+            let deleted = before - dataset.rows.len();
+            if !self.options.quiet {
+                let noun = if deleted == 1 {
+                    "observation"
+                } else {
+                    "observations"
+                };
+                println!("({deleted} {noun} deleted)");
+            }
             return Ok(());
         }
         if main.trim() == "_all" || main.trim() == "*" {
@@ -1600,14 +1690,13 @@ impl Interpreter {
     }
 
     pub(super) fn count_rows(&mut self, rest: &str) -> Result<usize, String> {
-        let dataset = self
-            .dataset
-            .as_ref()
-            .ok_or_else(|| "no data in memory".to_string())?;
         let (main, qualifiers) = split_qualifiers(rest.trim())?;
         if !main.trim().is_empty() {
             return Err("count does not accept a variable list".to_string());
         }
+        let Some(dataset) = self.dataset.as_ref() else {
+            return Ok(0);
+        };
         let mask = self.selected_mask(dataset, &qualifiers)?;
         Ok(mask.into_iter().filter(|selected| *selected).count())
     }
@@ -3299,14 +3388,16 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let mut short_mode = false;
         let mut simple_mode = false;
+        let mut numbers_mode = false;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
             if opt.eq_ignore_ascii_case("short") || opt.eq_ignore_ascii_case("s") {
                 short_mode = true;
             } else if low.len() >= 2 && "simple".starts_with(&low) {
                 simple_mode = true;
+            } else if !low.is_empty() && "numbers".starts_with(&low) {
+                numbers_mode = true;
             } else if (low.len() >= 4 && "fullnames".starts_with(&low))
-                || (!low.is_empty() && "numbers".starts_with(&low))
                 || (low.len() >= 4 && "varlist".starts_with(&low))
             {
                 // accepted formatting/return options (`varlist` populates r(varlist) below)
@@ -3410,14 +3501,31 @@ impl Interpreter {
                     );
                     for &i in &indices {
                         let v = &dataset.variables[i];
-                        println!(
-                            "{:<16} {:<8} {:<10} {:<12} {}",
-                            v.name,
-                            storage_type_label(v.storage_type),
-                            v.format,
-                            v.value_label,
-                            v.label
-                        );
+                        if numbers_mode {
+                            let disp_name = if v.name.len() > 8 {
+                                format!("{}~{}", &v.name[..6], &v.name[v.name.len() - 1..])
+                            } else {
+                                v.name.clone()
+                            };
+                            println!(
+                                "{:>4}. {:<10} {:<8} {:<10} {:<12} {}",
+                                i + 1,
+                                disp_name,
+                                storage_type_label(v.storage_type),
+                                v.format,
+                                v.value_label,
+                                v.label
+                            );
+                        } else {
+                            println!(
+                                "{:<16} {:<8} {:<10} {:<12} {}",
+                                v.name,
+                                storage_type_label(v.storage_type),
+                                v.format,
+                                v.value_label,
+                                v.label
+                            );
+                        }
                     }
                 }
                 println!("Sorted by: {sortlist}");
@@ -3895,17 +4003,54 @@ impl Interpreter {
             converted.push((col, target, vals));
         }
 
-        let target_type = if use_float {
-            VariableType::Float
-        } else {
-            VariableType::Double
-        };
         for (col, target, vals) in converted {
+            let target_type = if use_float {
+                VariableType::Float
+            } else {
+                let mut all_int = true;
+                let mut min_v = f64::INFINITY;
+                let mut max_v = f64::NEG_INFINITY;
+                let mut has_num = false;
+                for c in &vals {
+                    if let Cell::Number(x) = c {
+                        has_num = true;
+                        if x.fract() != 0.0 || !x.is_finite() {
+                            all_int = false;
+                            break;
+                        }
+                        if *x < min_v {
+                            min_v = *x;
+                        }
+                        if *x > max_v {
+                            max_v = *x;
+                        }
+                    }
+                }
+                if !has_num {
+                    VariableType::Byte
+                } else if all_int && min_v >= -127.0 && max_v <= 100.0 {
+                    VariableType::Byte
+                } else if all_int && min_v >= -32767.0 && max_v <= 32740.0 {
+                    VariableType::Int
+                } else if all_int && min_v >= -2_147_483_647.0 && max_v <= 2_147_483_620.0 {
+                    VariableType::Long
+                } else {
+                    VariableType::Double
+                }
+            };
+            let src_name = dataset.variables[col].name.clone();
+            let tlabel = storage_type_label(target_type);
             if let Some(new_name) = target {
+                if !self.options.quiet {
+                    println!("{src_name}: all characters numeric; {new_name} generated as {tlabel}");
+                }
                 dataset.add_variable(new_name, target_type, vals)?;
             } else {
+                if !self.options.quiet {
+                    println!("{src_name}: all characters numeric; replaced as {tlabel}");
+                }
                 dataset.variables[col].storage_type = target_type;
-                dataset.variables[col].format = default_format(target_type).to_string();
+                dataset.variables[col].format = "%10.0g".to_string();
                 for (row, val) in dataset.rows.iter_mut().zip(vals) {
                     row[col] = val;
                 }
@@ -4820,10 +4965,30 @@ impl Interpreter {
             "%9.0g".to_string()
         };
 
+        let varname_col = dataset
+            .variables
+            .iter()
+            .position(|v| v.name == "_varname" && is_string_type(v.storage_type));
+        let custom_names: Option<Vec<String>> = varname_col.map(|vc| {
+            (0..n_obs)
+                .map(|r| match &dataset.rows[r][vc] {
+                    Cell::String(s) if !s.trim().is_empty() => s.trim().to_string(),
+                    _ => format!("v{}", r + 1),
+                })
+                .collect()
+        });
+        let kept_var_indices: Vec<usize> = (0..n_vars)
+            .filter(|&i| Some(i) != varname_col)
+            .collect();
+
         let mut new_variables = Vec::with_capacity(n_obs + usize::from(add_varname));
         for i in 1..=n_obs {
+            let vname = custom_names
+                .as_ref()
+                .map(|ns| ns[i - 1].clone())
+                .unwrap_or_else(|| format!("v{i}"));
             new_variables.push(VariableMeta {
-                name: format!("v{i}"),
+                name: vname,
                 storage_type,
                 format: display_fmt.clone(),
                 label: String::new(),
@@ -4831,10 +4996,9 @@ impl Interpreter {
             });
         }
         if add_varname {
-            let max_len = dataset
-                .variables
+            let max_len = kept_var_indices
                 .iter()
-                .map(|v| v.name.len())
+                .map(|&i| dataset.variables[i].name.len())
                 .max()
                 .unwrap_or(1)
                 .clamp(1, 2045);
@@ -4847,8 +5011,9 @@ impl Interpreter {
             });
         }
 
-        let mut new_rows = Vec::with_capacity(n_vars);
-        for (v_idx, var) in dataset.variables.iter().enumerate() {
+        let mut new_rows = Vec::with_capacity(kept_var_indices.len());
+        for v_idx in kept_var_indices {
+            let var = &dataset.variables[v_idx];
             let mut row = Vec::with_capacity(new_variables.len());
             for obs_idx in 0..n_obs {
                 let cell = match &dataset.rows[obs_idx][v_idx] {
@@ -4889,7 +5054,7 @@ impl Interpreter {
         if newvar.is_empty() || src_name.is_empty() {
             return Err("clonevar requires 'newvar = varname'".to_string());
         }
-        let (meta, values) = {
+        let (meta, values, miss_count) = {
             let dataset = self
                 .dataset
                 .as_ref()
@@ -4902,14 +5067,16 @@ impl Interpreter {
             meta.name = newvar.clone();
             let mask = self.selected_mask(dataset, &qualifiers)?;
             let mut vals = Vec::with_capacity(dataset.row_count());
+            let mut miss_count = 0usize;
             for (r, &sel) in mask.iter().enumerate() {
                 if sel {
                     vals.push(dataset.rows[r][src_col].clone());
                 } else {
                     vals.push(default_missing_cell(meta.storage_type));
+                    miss_count += 1;
                 }
             }
-            (meta, vals)
+            (meta, vals, miss_count)
         };
         let dataset = self
             .dataset
@@ -4918,6 +5085,14 @@ impl Interpreter {
         dataset.variables.push(meta);
         for (row, val) in dataset.rows.iter_mut().zip(values) {
             row.push(val);
+        }
+        if miss_count > 0 && !self.options.quiet {
+            let noun = if miss_count == 1 {
+                "missing value"
+            } else {
+                "missing values"
+            };
+            println!("({miss_count} {noun} generated)");
         }
         Ok(())
     }
@@ -5608,14 +5783,25 @@ impl Interpreter {
         let mut ds_ignore = String::new();
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
-            if let Some(inner) = parse_paren_option(&opt, &["parse", "p"]) {
-                let toks = split_quoted_tokens(&inner);
-                if toks.is_empty() {
-                    parse_delims = Some(vec![strip_quotes(&inner).to_string()]);
-                } else {
-                    parse_delims = Some(toks);
+            if let Some(open) = opt.find('(') {
+                let oname = opt[..open].trim().to_ascii_lowercase();
+                if (oname == "parse" || oname == "p") && opt.ends_with(')') {
+                    let inner = &opt[open + 1..opt.len() - 1];
+                    let toks = split_quoted_tokens(inner);
+                    if toks.is_empty() || inner.trim().is_empty() {
+                        let raw_d = if inner.len() >= 2 && inner.starts_with('"') && inner.ends_with('"') {
+                            &inner[1..inner.len() - 1]
+                        } else {
+                            inner
+                        };
+                        parse_delims = Some(vec![raw_d.to_string()]);
+                    } else {
+                        parse_delims = Some(toks);
+                    }
+                    continue;
                 }
-            } else if let Some(inner) =
+            }
+            if let Some(inner) =
                 parse_paren_option(&opt, &["generate", "generat", "genera", "gener", "gene", "gen", "g"])
             {
                 gen_stub = Some(strip_quotes(inner.trim()).to_string());
@@ -6638,6 +6824,14 @@ impl Interpreter {
                     }
                     out
                 };
+                if !self.options.quiet {
+                    for set in &sets {
+                        println!("{}:", set.name());
+                        for entry in set.entries() {
+                            println!("{:>12} {}", entry.value(), entry.label());
+                        }
+                    }
+                }
                 self.r_results.clear();
                 if let Some(last_set) = sets.last() {
                     let entries = last_set.entries();
@@ -7096,14 +7290,25 @@ impl Interpreter {
                 if resolved.extension().is_none() {
                     resolved.set_extension("dtasig");
                 }
+                let display_name = resolved
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| spath.clone());
                 if resolved.exists() && !rep {
                     return Err(crate::errors::rc_err(
                         602,
-                        format!("file {} already exists", resolved.display()),
+                        format!("file {display_name} already exists"),
                     ));
                 }
                 fs::write(&resolved, format!("{sig}\n"))
                     .map_err(|e| crate::errors::rc_err(603, format!("datasignature saving failed: {e}")))?;
+                if !quiet && !self.options.quiet {
+                    println!("  {sig}");
+                    println!("  file {display_name} saved");
+                }
+                self.r_results
+                    .insert("datasignature".to_string(), Cell::String(sig));
+                return Ok(());
             } else if let Some(ds_mut) = self.dataset.as_mut() {
                 let _ = ds_mut.set_characteristic(
                     dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
@@ -7111,6 +7316,12 @@ impl Interpreter {
                     &sig,
                 );
             }
+            if !quiet && !self.options.quiet {
+                println!("  {sig}       (data signature set)");
+            }
+            self.r_results
+                .insert("datasignature".to_string(), Cell::String(sig));
+            return Ok(());
         } else if subcmd == "confirm" {
             let stored = if let Some(ref upath) = using_path {
                 let mut resolved = self.resolve_path(upath)?;
@@ -7141,6 +7352,12 @@ impl Interpreter {
             if stored.is_empty() || stored != sig {
                 return Err(crate::errors::rc_err(9, "data have changed since signature was set"));
             }
+            if !quiet && !self.options.quiet {
+                println!("  (data unchanged since signature was set)");
+            }
+            self.r_results
+                .insert("datasignature".to_string(), Cell::String(sig));
+            return Ok(());
         }
         self.r_results
             .insert("datasignature".to_string(), Cell::String(sig.clone()));

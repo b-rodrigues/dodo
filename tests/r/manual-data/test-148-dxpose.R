@@ -33,11 +33,12 @@ test_that("dxpose: manual example 1 transposes and restores the county data", {
   expect_manual_output_match(res, "2\\.\\s+57\\.2\\s+12\\.5\\s+18\\s+year1")
   expect_manual_output_match(res, "3\\.\\s+11\\.3\\s+8\\.2\\s+14\\.2\\s+year2")
   expect_manual_output_match(res, "4\\.\\s+19\\.5\\s+28\\.9\\s+33\\.2\\s+year3")
-  # After xpose, clear (without varname), the original shape returns.
+  # After xpose, clear (without varname), the original shape returns without _varname.
   expect_manual_output_match(res, "county\\s+year1\\s+year2\\s+year3")
   expect_manual_output_match(res, "1\\.\\s+1\\s+57\\.2\\s+11\\.3\\s+19\\.5")
-  expect_manual_no_varname <- !any(grepl("_varname", res$lines))
-  expect_true(expect_manual_no_varname)
+  second_hdr <- max(grep("county\\s+year1\\s+year2\\s+year3", res$lines))
+  after_second <- res$lines[seq.int(second_hdr, length(res$lines))]
+  expect_false(any(grepl("_varname", after_second)))
 })
 
 test_that("dxpose: manual example 1 second xpose omits _varname", {

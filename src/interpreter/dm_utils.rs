@@ -1152,4 +1152,236 @@ impl Interpreter {
             other => Err(subcommand_err("snapshot", other)),
         }
     }
+
+    /// `[D] corr2data`: generate data with specified sample means and covariance/correlation.
+    pub(super) fn exec_corr2data(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let var_names = split_names(main.trim());
+        if var_names.is_empty() {
+            return Err(rc_err(198, "corr2data requires at least one new variable name"));
+        }
+        let p = var_names.len();
+        let mut means = vec![0.0_f64; p];
+        let mut sds = vec![1.0_f64; p];
+        let mut has_sds = false;
+        let mut cov_mat: Option<String> = None;
+        let mut corr_mat: Option<String> = None;
+        let mut n_obs: Option<usize> = None;
+        let mut seed_val: Option<u64> = None;
+        let mut clear = false;
+        let mut double_storage = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "clear" {
+                clear = true;
+            } else if low == "double" {
+                double_storage = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cov", "covariance"]) {
+                cov_mat = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["corr", "correlation"]) {
+                corr_mat = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["means", "mean", "m"]) {
+                let inner_t = inner.trim();
+                if let Some(m) = self.matrices.get(inner_t) {
+                    if m.rows * m.cols != p {
+                        return Err(rc_err(503, format!("means({inner_t}) must have {p} elements")));
+                    }
+                    for i in 0..p {
+                        means[i] = m.data[i];
+                    }
+                } else {
+                    let vals: Vec<&str> = inner_t.split_whitespace().collect();
+                    if vals.len() != p {
+                        return Err(rc_err(198, format!("means() requires {p} values")));
+                    }
+                    for (i, tok) in vals.iter().enumerate() {
+                        means[i] = tok
+                            .parse::<f64>()
+                            .map_err(|_| rc_err(198, format!("corr2data invalid means(): {inner}")))?;
+                    }
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["sds", "sd"]) {
+                let inner_t = inner.trim();
+                has_sds = true;
+                if let Some(m) = self.matrices.get(inner_t) {
+                    if m.rows * m.cols != p {
+                        return Err(rc_err(503, format!("sds({inner_t}) must have {p} elements")));
+                    }
+                    for i in 0..p {
+                        sds[i] = m.data[i];
+                    }
+                } else {
+                    let vals: Vec<&str> = inner_t.split_whitespace().collect();
+                    if vals.len() != p {
+                        return Err(rc_err(198, format!("sds() requires {p} values")));
+                    }
+                    for (i, tok) in vals.iter().enumerate() {
+                        sds[i] = tok
+                            .parse::<f64>()
+                            .map_err(|_| rc_err(198, format!("corr2data invalid sds(): {inner}")))?;
+                    }
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["n"]) {
+                let n = inner
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("corr2data invalid n(): {inner}")))?;
+                if n < p + 1 {
+                    return Err(rc_err(198, format!("corr2data n() must be at least {}", p + 1)));
+                }
+                n_obs = Some(n);
+            } else if let Some(inner) = parse_paren_option(&opt, &["seed"]) {
+                let s = inner
+                    .trim()
+                    .parse::<u64>()
+                    .map_err(|_| rc_err(198, format!("corr2data invalid seed(): {inner}")))?;
+                seed_val = Some(s);
+            } else if parse_paren_option(&opt, &["cstorage", "tol"]).is_some()
+                || low == "forcepsd"
+                || low == "saving"
+            {
+                // accepted
+            } else {
+                return Err(format!("corr2data option is not implemented: {opt}"));
+            }
+        }
+        // Build target covariance matrix V (p x p)
+        let mut target_v = vec![0.0_f64; p * p];
+        if let Some(ref mname) = cov_mat {
+            let m = self
+                .matrices
+                .get(mname)
+                .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
+            if m.rows != p || m.cols != p {
+                return Err(rc_err(503, format!("cov({mname}) must be {p}x{p}")));
+            }
+            for i in 0..p {
+                for j in 0..p {
+                    target_v[i * p + j] = m.get(i, j);
+                }
+            }
+        } else if let Some(ref mname) = corr_mat {
+            let m = self
+                .matrices
+                .get(mname)
+                .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
+            if m.rows != p || m.cols != p {
+                return Err(rc_err(503, format!("corr({mname}) must be {p}x{p}")));
+            }
+            for i in 0..p {
+                for j in 0..p {
+                    target_v[i * p + j] = m.get(i, j) * sds[i] * sds[j];
+                }
+            }
+        } else {
+            for i in 0..p {
+                target_v[i * p + i] = if has_sds { sds[i] * sds[i] } else { 1.0 };
+            }
+        }
+
+        let chol = |mat: &[f64], dim: usize, label: &str| -> Result<Vec<f64>, String> {
+            let mut l = vec![0.0_f64; dim * dim];
+            for i in 0..dim {
+                for j in 0..=i {
+                    let mut sum = mat[i * dim + j];
+                    for k in 0..j {
+                        sum -= l[i * dim + k] * l[j * dim + k];
+                    }
+                    if i == j {
+                        if sum <= 0.0 {
+                            return Err(rc_err(506, format!("matrix {label} is not positive definite")));
+                        }
+                        l[i * dim + j] = sum.sqrt();
+                    } else {
+                        l[i * dim + j] = sum / l[j * dim + j];
+                    }
+                }
+            }
+            Ok(l)
+        };
+
+        let l_v = chol(&target_v, p, cov_mat.as_deref().or(corr_mat.as_deref()).unwrap_or("cov"))?;
+        if let Some(s) = seed_val {
+            self.rng_state.borrow_mut().reseed(s);
+        }
+        if clear {
+            self.dataset = None;
+        }
+        if let Some(n) = n_obs {
+            if self.dataset.is_none() || self.dataset.as_ref().is_some_and(|d| d.row_count() == 0) {
+                self.exec_set(&format!("obs {n}"))?;
+                if !quiet && !self.options.quiet {
+                    println!("(obs {})", coef_table::fmt_int_commas(n));
+                }
+            }
+        }
+        let n = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(3, "no data in memory; specify n(#) or set obs"))?
+            .row_count();
+        if n <= p {
+            return Err(rc_err(2000, format!("insufficient observations ({n} <= {p})")));
+        }
+
+        // 1. Draw n x p standard normal matrix Z and center columns
+        let env = self.scalar_env();
+        let mut z = vec![0.0_f64; n * p];
+        for r in 0..n {
+            for c in 0..p {
+                z[r * p + c] = match evaluate("rnormal()", &env)? {
+                    Cell::Number(v) => v,
+                    _ => 0.0,
+                };
+            }
+        }
+        for c in 0..p {
+            let mu: f64 = (0..n).map(|r| z[r * p + c]).sum::<f64>() / (n as f64);
+            for r in 0..n {
+                z[r * p + c] -= mu;
+            }
+        }
+        // 2. Compute sample covariance S = Z'Z / (n - 1) and its Cholesky L_s
+        let mut s_mat = vec![0.0_f64; p * p];
+        let denom = (n - 1) as f64;
+        for i in 0..p {
+            for j in 0..=i {
+                let acc: f64 = (0..n).map(|r| z[r * p + i] * z[r * p + j]).sum::<f64>() / denom;
+                s_mat[i * p + j] = acc;
+                s_mat[j * p + i] = acc;
+            }
+        }
+        let l_s = chol(&s_mat, p, "sample covariance")?;
+        // 3. Forward-solve L_s * u_r = z_r for each row so Cov(U) == I exactly
+        //    Then x_r = L_v * u_r + means
+        let mut cols_data: Vec<Vec<Cell>> = (0..p).map(|_| Vec::with_capacity(n)).collect();
+        let mut u_row = vec![0.0_f64; p];
+        for r in 0..n {
+            for i in 0..p {
+                let mut acc = z[r * p + i];
+                for k in 0..i {
+                    acc -= l_s[i * p + k] * u_row[k];
+                }
+                u_row[i] = acc / l_s[i * p + i];
+            }
+            for i in 0..p {
+                let mut x = means[i];
+                for k in 0..=i {
+                    x += l_v[i * p + k] * u_row[k];
+                }
+                cols_data[i].push(Cell::Number(x));
+            }
+        }
+        let stype = if double_storage || self.default_type == VariableType::Double {
+            VariableType::Double
+        } else {
+            VariableType::Float
+        };
+        let ds = self.dataset.as_mut().unwrap();
+        for (vname, vals) in var_names.into_iter().zip(cols_data) {
+            ds.add_variable(vname, stype, vals)?;
+        }
+        self.data_changed = true;
+        Ok(())
+    }
 }

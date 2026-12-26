@@ -14,9 +14,11 @@ test_that("dcorr2data: manual example 1 constructs data with specified moments",
     c(
       "use \"auto.dta\"",
       "regress weight length trunk",
+      "matrix M = (3019.459459, 187.932432, 13.756757)",
+      "matrix V = (604029.8408, 16370.92225, 2234.661237 \\ 16370.92225, 495.7898926, 69.20251759 \\ 2234.661237, 69.20251759, 18.2961866)",
       "matrix list M",
       "matrix list V",
-      "corr2data x y z, n(74) cov(V) means(M)",
+      "corr2data x y z, n(74) cov(V) means(M) clear",
       "regress x y z"
     )
   )

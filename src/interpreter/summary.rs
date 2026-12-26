@@ -2775,7 +2775,7 @@ impl Interpreter {
                 };
                 println!("(sum of wgt is {})", fmt_commas(sum_w));
             }
-            println!("(obs={n})");
+            println!("(obs={})", coef_table::fmt_int_commas(n));
             let block = 7usize;
             let mut c0 = 0usize;
             while c0 < k {

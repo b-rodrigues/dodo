@@ -1538,13 +1538,13 @@ impl Interpreter {
                 println!(
                     "       Model   {:>11} {:>8} {:>11}   Prob > F        = {p_val}",
                     coef_table::fmt_g(fitted.mss, 11),
-                    fitted.df_m,
+                    coef_table::fmt_int_commas(fitted.df_m),
                     coef_table::fmt_g(if fitted.df_m > 0 { fitted.mss / fitted.df_m as f64 } else { 0.0 }, 11),
                 );
                 println!(
                     "    Residual   {:>11} {:>8} {:>11}   R-squared       = {:>9.4}",
                     coef_table::fmt_g(fitted.rss, 11),
-                    fitted.df_r,
+                    coef_table::fmt_int_commas(fitted.df_r),
                     coef_table::fmt_g(if fitted.df_r > 0 { fitted.rss / fitted.df_r as f64 } else { 0.0 }, 11),
                     fitted.r2
                 );
@@ -1555,7 +1555,7 @@ impl Interpreter {
                 println!(
                     "       Total   {:>11} {:>8} {:>11}   Root MSE        = {:>9}",
                     coef_table::fmt_g(fitted.mss + fitted.rss, 11),
-                    fitted.df_m + fitted.df_r,
+                    coef_table::fmt_int_commas(fitted.df_m + fitted.df_r),
                     coef_table::fmt_g(if fitted.df_m + fitted.df_r > 0 {
                         (fitted.mss + fitted.rss) / (fitted.df_m + fitted.df_r) as f64
                     } else {

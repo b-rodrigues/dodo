@@ -2003,7 +2003,20 @@ impl Interpreter {
                 )
                 .ok_or_else(|| format!("matrix '{name}' not found"))?;
                 if !quiet {
-                    println!("{name}[{},{}]", mat.rows, mat.cols);
+                    let is_sym = mat.rows == mat.cols
+                        && mat.rows > 0
+                        && (0..mat.rows).all(|r| {
+                            (r + 1..mat.cols).all(|c| {
+                                let a = mat.get(r, c);
+                                let b = mat.get(c, r);
+                                (a.is_nan() && b.is_nan()) || a == b
+                            })
+                        });
+                    if is_sym {
+                        println!("symmetric {name}[{},{}]", mat.rows, mat.cols);
+                    } else {
+                        println!("{name}[{},{}]", mat.rows, mat.cols);
+                    }
                     print!("{:>12}", "");
                     for c in &mat.col_names {
                         print!("{c:>12}");
@@ -2016,7 +2029,8 @@ impl Interpreter {
                             _ => rn.to_string(),
                         };
                         print!("{r_lbl:>12}");
-                        for c in 0..mat.cols {
+                        let c_end = if is_sym { r + 1 } else { mat.cols };
+                        for c in 0..c_end {
                             let v = mat.get(r, c);
                             if crate::matrix::is_mat_missing(v) {
                                 print!("{:>12}", crate::mata::miss_str(v));
@@ -5654,7 +5668,7 @@ impl Interpreter {
                 self.dataset = None;
                 Ok(())
             }
-            "pwf" => {
+            "" | "pwf" => {
                 self.r_results.clear();
                 self.r_results.insert(
                     "currentframe".to_string(),

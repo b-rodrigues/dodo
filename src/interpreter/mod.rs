@@ -1462,6 +1462,10 @@ impl Interpreter {
                 self.exec_drawnorm(rest)?;
                 Ok(Flow::Normal)
             }
+            "corr2data" => {
+                self.exec_corr2data(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "recast" => {
                 self.exec_recast(rest)?;
                 Ok(Flow::Normal)
@@ -1831,6 +1835,7 @@ impl Interpreter {
                             println!("    SITE:  {}", self.cwd.display());
                             println!("    PLUS:  {}", self.cwd.display());
                             println!("PERSONAL:  {}", self.cwd.display());
+                            println!("OLDPLACE:  {}", self.cwd.display());
                         }
                     }
                     "set" => {
