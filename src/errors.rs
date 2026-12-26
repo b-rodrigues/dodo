@@ -36,6 +36,37 @@ pub fn error_to_rc(msg: &str) -> i32 {
     code.unwrap_or_else(|| classify_message(text))
 }
 
+/// Consistent Stata `r(198)` error for a missing or unrecognized/unimplemented
+/// subcommand. Reuses [`crate::help::subcommands_for`] so CLI error hints and
+/// REPL autocomplete share a single source of truth.
+pub fn subcommand_err(cmd: &str, sub: &str) -> String {
+    let clean_sub = sub.trim();
+    let valid = crate::help::subcommands_for(cmd);
+    if clean_sub.is_empty() {
+        match valid {
+            Some(list) if !list.is_empty() => rc_err(
+                198,
+                format!("{cmd}: subcommand required ({})", list.join(", ")),
+            ),
+            _ => rc_err(198, format!("{cmd}: subcommand required")),
+        }
+    } else {
+        match valid {
+            Some(list) if !list.is_empty() => rc_err(
+                198,
+                format!(
+                    "{cmd}: subcommand '{clean_sub}' is not implemented (valid: {})",
+                    list.join(", ")
+                ),
+            ),
+            _ => rc_err(
+                198,
+                format!("{cmd}: subcommand '{clean_sub}' is not implemented"),
+            ),
+        }
+    }
+}
+
 /// Best-effort mapping of an untagged message to the Stata return code that
 /// Stata itself would produce for the same failure.
 pub fn classify_message(msg: &str) -> i32 {
@@ -114,5 +145,22 @@ mod tests {
         assert_eq!(classify_message("function 'bogus()' is not supported"), 133);
         assert_eq!(classify_message("regress option is not implemented: foo"), 198);
         assert_eq!(classify_message("something unexpected"), 198);
+    }
+
+    #[test]
+    fn subcommand_err_formats_empty_and_unknown_with_rc_198() {
+        let empty = subcommand_err("duplicates", "");
+        assert_eq!(error_to_rc(&empty), 198);
+        assert!(strip_rc(&empty).starts_with("duplicates: subcommand required ("));
+        assert!(strip_rc(&empty).contains("report"));
+
+        let unknown = subcommand_err("reshape", "diagonal");
+        assert_eq!(error_to_rc(&unknown), 198);
+        assert!(strip_rc(&unknown).contains("reshape: subcommand 'diagonal' is not implemented"));
+        assert!(strip_rc(&unknown).contains("long, wide"));
+
+        let uncataloged = subcommand_err("customcmd", "");
+        assert_eq!(error_to_rc(&uncataloged), 198);
+        assert_eq!(strip_rc(&uncataloged), "customcmd: subcommand required");
     }
 }

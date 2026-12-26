@@ -18,7 +18,7 @@ use rustyline::validate::{ValidationContext, ValidationResult, Validator};
 use rustyline::{CompletionType, Config, Context, Editor, Helper};
 
 use crate::errors::{error_to_rc, strip_rc};
-use crate::help::all_topic_names;
+use crate::help::{all_topic_names, subcommands_for};
 use crate::interpreter::{Interpreter, ReplSnapshot};
 
 pub struct ReplOptions {
@@ -111,80 +111,6 @@ const PREFIX_COMMANDS: &[&str] = &[
 const KEYWORDS: &[&str] = &[
     "if", "in", "using", "by", "bysort", "of", "forvalues", "foreach", "while", "else", "end",
 ];
-
-fn subcommands_for(cmd: &str) -> Option<&'static [&'static str]> {
-    match cmd {
-        "estat" => Some(&[
-            "bgodfrey", "classification", "dualci", "durbina", "dwatson", "elasticities",
-            "endogenous", "endogeffects", "firststage", "gof", "hettest", "ic", "icc", "lroc",
-            "lsens", "nproc", "overid", "predict", "se", "summarize", "vce", "vif",
-        ]),
-        "frame" | "frames" => Some(&[
-            "change", "copy", "create", "dir", "drop", "list", "post", "put", "rename", "reset",
-        ]),
-        "label" | "lab" | "la" => Some(&[
-            "copy", "data", "define", "dir", "drop", "language", "list", "save", "values",
-            "variable",
-        ]),
-        "mi" => Some(&[
-            "add", "append", "convert", "describe", "estimate", "export", "extract", "import",
-            "impute", "merge", "passive", "query", "register", "reshape", "set", "stset", "test",
-            "unregister", "update", "xeq",
-        ]),
-        "estimates" | "esti" | "est" => Some(&[
-            "change", "clear", "describe", "dir", "drop", "hold", "notes", "query", "replay",
-            "restore", "save", "stats", "store", "table", "title", "unhold", "use",
-        ]),
-        "duplicates" => Some(&["browse", "drop", "examples", "list", "report", "tag"]),
-        "collect" => Some(&[
-            "clear", "composite", "copy", "create", "dims", "dir", "drop", "export", "get",
-            "label", "layout", "levelsof", "notes", "preview", "query", "recode", "remap",
-            "rename", "save", "set", "stars", "style", "title", "use",
-        ]),
-        "import" => Some(&["dbase", "delimited", "excel", "sasxport5"]),
-        "export" => Some(&["delimited", "excel"]),
-        "graph" | "gr" => Some(&[
-            "combine", "describe", "dir", "display", "drop", "export", "query", "rename", "save",
-            "use",
-        ]),
-        "set" => Some(&[
-            "cformat", "checksum", "collect", "dp", "emptycells", "fvlabel", "fvwrap", "fvwrapon",
-            "graphics", "level", "linesize", "matafavor", "matadebug", "matalnum", "mataoptimize",
-            "matastrict", "matsize", "maxiter", "mem", "more", "niceness", "obs", "pagesize",
-            "pformat", "processors", "rmsg", "rng", "rngstate", "rngstream", "scheme", "seed",
-            "sformat", "showbaselevels", "showemptycells", "showomitted", "sortseed", "trace",
-            "type", "varabbrev",
-        ]),
-        "clear" => Some(&[
-            "all", "frames", "label", "mata", "matrix", "programs", "results", "rngstream",
-        ]),
-        "confirm" | "confir" | "confi" | "conf" | "con" => Some(&[
-            "existence", "file", "frame", "int", "integer", "matrix", "name", "new", "number",
-            "numeric", "scalar", "str", "string", "variable",
-        ]),
-        "matrix" | "mat" => Some(&[
-            "accumulate", "coleq", "colnames", "define", "dir", "drop", "eigenvalues", "input",
-            "list", "rename", "roweq", "rownames", "score", "svd", "symeigen", "vecaccum",
-        ]),
-        "program" | "prog" => Some(&["define", "dir", "drop", "list"]),
-        "return" | "ret" | "ereturn" | "eret" | "sreturn" | "sret" => {
-            Some(&["add", "clear", "display", "list", "local", "matrix", "post", "scalar"])
-        }
-        "datasignature" | "datasig" => Some(&["clear", "confirm", "report", "set"]),
-        "misstable" => Some(&["nested", "patterns", "summarize", "tree"]),
-        "file" => Some(&["close", "open", "read", "seek", "write"]),
-        "putexcel" => Some(&["clear", "close", "describe", "save", "set"]),
-        "translator" => Some(&["query", "reset", "set"]),
-        "timer" => Some(&["clear", "list", "off", "on"]),
-        "notes" | "note" => Some(&["drop", "list", "renumber", "replace", "search"]),
-        "power" => Some(&["onemean", "oneproportion", "twomeans", "twoproportions"]),
-        "teffects" => Some(&["aipw", "ipw", "ipwra", "nnmatch", "psmatch", "ra"]),
-        "sts" => Some(&["generate", "graph", "list", "test"]),
-        "log" => Some(&["close", "off", "on", "query", "using"]),
-        "adopath" => Some(&["+", "++", "-", "describe"]),
-        _ => None,
-    }
-}
 
 fn options_for(cmd: &str) -> &'static [&'static str] {
     match cmd {
@@ -1731,6 +1657,11 @@ mod tests {
         let (_, pairs) = compute_completions("estat vi", 8, &snap);
         assert_eq!(pairs.len(), 1);
         assert_eq!(pairs[0].replacement, "vif");
+
+        // duplicates subcommands match Stata 19 (no invalid `browse`)
+        let (_, dup_pairs) = compute_completions("duplicates ", 11, &snap);
+        let dup_names: Vec<&str> = dup_pairs.iter().map(|p| p.replacement.as_str()).collect();
+        assert_eq!(dup_names, vec!["drop", "examples", "list", "report", "tag"]);
     }
 
     #[test]

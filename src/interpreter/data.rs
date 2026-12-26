@@ -3478,6 +3478,9 @@ impl Interpreter {
     pub(super) fn exec_duplicates(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (subcmd, after_sub) = split_word(rest.trim());
         let sub_lower = subcmd.to_ascii_lowercase();
+        if sub_lower.is_empty() {
+            return Err(subcommand_err("duplicates", ""));
+        }
         let (main, options) = split_comma(after_sub.trim());
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
         let names = split_names(&varlist_str);
@@ -3625,7 +3628,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(format!("duplicates subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("duplicates", other)),
         }
     }
 
@@ -4064,6 +4067,9 @@ impl Interpreter {
     pub(super) fn exec_reshape(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (subcmd, after_sub) = split_word(rest.trim());
         let sub_lower = subcmd.to_ascii_lowercase();
+        if sub_lower.is_empty() {
+            return Err(subcommand_err("reshape", ""));
+        }
         let (main, options) = split_comma(after_sub.trim());
         let stubs = split_names(main.trim());
         if stubs.is_empty() {
@@ -4093,7 +4099,7 @@ impl Interpreter {
         match sub_lower.as_str() {
             "wide" => self.exec_reshape_wide(&stubs, &i_vars, &j_name),
             "long" => self.exec_reshape_long(&stubs, &i_vars, &j_name, j_string, quiet),
-            other => Err(format!("reshape subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("reshape", other)),
         }
     }
 
@@ -6494,7 +6500,7 @@ impl Interpreter {
                 ds.define_value_label(&names[1], &entries, replace);
                 Ok(())
             }
-            other => Err(format!("label subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("label", other)),
         }
     }
 

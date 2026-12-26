@@ -10,7 +10,7 @@ use dta::stata::dta::release::Release;
 use dta::stata::dta::variable_type::VariableType;
 
 use crate::dataset::{compare_cells, default_format, Cell, Dataset, VariableMeta};
-use crate::errors::{error_to_rc, rc_err};
+use crate::errors::{error_to_rc, rc_err, subcommand_err};
 use crate::expression::{evaluate, EvalEnv};
 use crate::lexer::prepare_lines;
 use crate::matrix::{resolve_matrix, StataMatrix};
@@ -2953,10 +2953,7 @@ impl Interpreter {
                         }
                     }
                     other => {
-                        return Err(rc_err(
-                            198,
-                            format!("timer subcommand '{other}' is not implemented"),
-                        ));
+                        return Err(subcommand_err("timer", other));
                     }
                 }
                 Ok(Flow::Normal)
@@ -5228,7 +5225,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(crate::errors::rc_err(198, format!("unknown transmap subcommand '{other}'"))),
+            other => Err(subcommand_err("transmap", other)),
         }
     }
 
@@ -5294,7 +5291,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(crate::errors::rc_err(198, format!("unknown translator subcommand '{other}'"))),
+            other => Err(subcommand_err("translator", other)),
         }
     }
 
@@ -5339,7 +5336,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(crate::errors::rc_err(198, format!("unknown printer subcommand '{other}'"))),
+            other => Err(subcommand_err("printer", other)),
         }
     }
 
@@ -5777,7 +5774,7 @@ impl Interpreter {
                 other => Err(format!("unsupported set type '{other}' (expected float or double)")),
             },
             "maxiter" | "checksum" | "niceness" => Ok(()),
-            other => Err(format!("set subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("set", other)),
         }
     }
 

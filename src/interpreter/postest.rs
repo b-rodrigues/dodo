@@ -18994,7 +18994,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(format!("estimates subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("estimates", other)),
         }
     }
 

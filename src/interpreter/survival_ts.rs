@@ -599,7 +599,7 @@ impl Interpreter {
                     ))
                 }
             }
-            other => Err(format!("sts subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("sts", other)),
         }
     }
 

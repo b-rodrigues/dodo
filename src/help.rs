@@ -534,6 +534,94 @@ pub fn all_topic_names() -> Vec<&'static str> {
     names
 }
 
+/// Canonical subcommand lists shared by REPL tab completion and `errors::subcommand_err`.
+pub fn subcommands_for(cmd: &str) -> Option<&'static [&'static str]> {
+    match cmd.trim().to_ascii_lowercase().as_str() {
+        "estat" => Some(&[
+            "bgodfrey", "classification", "dualci", "durbina", "dwatson", "elasticities",
+            "endogenous", "endogeffects", "firststage", "gof", "hettest", "ic", "icc", "lroc",
+            "lsens", "nproc", "overid", "predict", "se", "summarize", "vce", "vif",
+        ]),
+        "frame" | "frames" => Some(&[
+            "change", "copy", "create", "dir", "drop", "list", "post", "put", "rename", "reset",
+        ]),
+        "frlink" => Some(&["1:1", "m:1"]),
+        "label" | "lab" | "la" => Some(&[
+            "copy", "data", "define", "dir", "drop", "language", "list", "save", "values",
+            "variable",
+        ]),
+        "mi" => Some(&[
+            "add", "append", "convert", "describe", "estimate", "export", "extract", "import",
+            "impute", "merge", "passive", "query", "register", "reshape", "set", "stset", "test",
+            "unregister", "update", "xeq",
+        ]),
+        "ml" => Some(&[
+            "check", "clear", "count", "display", "graph", "init", "maximize", "model", "plot",
+            "query", "report", "search", "trace",
+        ]),
+        "estimates" | "esti" | "est" => Some(&[
+            "change", "clear", "describe", "dir", "drop", "hold", "notes", "query", "replay",
+            "restore", "save", "stats", "store", "table", "title", "unhold", "use",
+        ]),
+        "duplicates" => Some(&["drop", "examples", "list", "report", "tag"]),
+        "reshape" => Some(&["long", "wide"]),
+        "cluster" => Some(&["kmeans", "kmedians"]),
+        "fvset" => Some(&["base", "clear", "design", "report"]),
+        "npregress" => Some(&["kernel", "series"]),
+        "collect" => Some(&[
+            "clear", "composite", "copy", "create", "dims", "dir", "drop", "export", "get",
+            "label", "layout", "levelsof", "notes", "preview", "query", "recode", "remap",
+            "rename", "save", "set", "stars", "style", "title", "use",
+        ]),
+        "import" => Some(&["dbase", "delimited", "excel", "sasxport5"]),
+        "export" => Some(&["delimited", "excel"]),
+        "graph" | "gr" => Some(&[
+            "combine", "describe", "dir", "display", "drop", "export", "query", "rename", "save",
+            "use",
+        ]),
+        "set" => Some(&[
+            "cformat", "checksum", "collect", "dp", "emptycells", "fvlabel", "fvwrap", "fvwrapon",
+            "graphics", "level", "linesize", "matafavor", "matadebug", "matalnum", "mataoptimize",
+            "matastrict", "matsize", "maxiter", "mem", "more", "niceness", "obs", "pagesize",
+            "pformat", "processors", "rmsg", "rng", "rngstate", "rngstream", "scheme", "seed",
+            "sformat", "showbaselevels", "showemptycells", "showomitted", "sortseed", "trace",
+            "type", "varabbrev",
+        ]),
+        "clear" => Some(&[
+            "all", "frames", "label", "mata", "matrix", "programs", "results", "rngstream",
+        ]),
+        "confirm" | "confir" | "confi" | "conf" | "con" => Some(&[
+            "existence", "file", "frame", "int", "integer", "matrix", "name", "new", "number",
+            "numeric", "scalar", "str", "string", "variable",
+        ]),
+        "macro" | "mac" => Some(&["dir", "drop", "list", "shift"]),
+        "matrix" | "mat" => Some(&[
+            "accumulate", "coleq", "colnames", "define", "dir", "drop", "eigenvalues", "input",
+            "list", "rename", "roweq", "rownames", "score", "svd", "symeigen", "vecaccum",
+        ]),
+        "program" | "prog" => Some(&["define", "dir", "drop", "list"]),
+        "return" | "ret" | "ereturn" | "eret" | "sreturn" | "sret" => {
+            Some(&["add", "clear", "display", "list", "local", "matrix", "post", "scalar"])
+        }
+        "_return" => Some(&["drop", "hold", "restore"]),
+        "datasignature" | "datasig" => Some(&["clear", "confirm", "report", "set"]),
+        "misstable" => Some(&["nested", "patterns", "summarize", "tree"]),
+        "file" => Some(&["close", "open", "read", "seek", "write"]),
+        "putexcel" => Some(&["clear", "close", "describe", "save", "set"]),
+        "transmap" => Some(&["define", "query"]),
+        "translator" => Some(&["query", "reset", "set"]),
+        "printer" => Some(&["define", "query"]),
+        "timer" => Some(&["clear", "list", "off", "on"]),
+        "notes" | "note" => Some(&["drop", "list", "renumber", "replace", "search"]),
+        "power" => Some(&["onemean", "oneproportion", "twomeans", "twoproportions"]),
+        "teffects" => Some(&["aipw", "ipw", "ipwra", "nnmatch", "psmatch", "ra"]),
+        "sts" => Some(&["generate", "graph", "list", "test"]),
+        "log" => Some(&["close", "off", "on", "query", "using"]),
+        "adopath" => Some(&["+", "++", "-", "describe"]),
+        _ => None,
+    }
+}
+
 pub fn format_list() -> String {
     let mut out = String::from("Built-in Dodo help topics (run `dodo help <topic>` for syntax & manual URL):\n\n");
     for entry in HELP_ENTRIES {
