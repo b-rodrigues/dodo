@@ -867,7 +867,7 @@ pub fn t_inv_cdf(p: f64, df: f64) -> f64 {
     }
 }
 
-pub(super) fn compute_xtx_inv(r_mat: &[Vec<f64>], p: usize) -> Vec<Vec<f64>> {
+pub fn compute_xtx_inv(r_mat: &[Vec<f64>], p: usize) -> Vec<Vec<f64>> {
     let mut r_inv = vec![vec![0.0; p]; p];
     #[allow(clippy::needless_range_loop)]
     for col in 0..p {
@@ -1113,9 +1113,9 @@ pub fn tukeyprob(k: f64, df: Option<f64>, q: f64) -> Option<f64> {
     let half_nu = 0.5 * nu;
     let log_c = 2.0_f64.ln() + half_nu * half_nu.ln() - ln_gamma(half_nu);
     let sigma_t = 1.0 / (2.0 * nu).sqrt();
-    let t_lo = -(8.5 * sigma_t).clamp(2.0, 14.0);
-    let t_hi = (7.5 * sigma_t).clamp(1.2, 4.0);
-    let n_steps = 80usize;
+    let t_lo = -(8.5 * sigma_t).max(16.0 / nu).min(20.0);
+    let t_hi = (7.5 * sigma_t).min(3.5);
+    let n_steps = 128usize;
     let h = (t_hi - t_lo) / (n_steps as f64);
     let mut sum = 0.0_f64;
     for i in 0..n_steps {

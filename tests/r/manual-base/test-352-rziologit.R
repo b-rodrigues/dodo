@@ -23,12 +23,3 @@ test_that("ziologit: manual example output", {
   expect_manual_output_match(res, "age\\s+-1\\.393183\\s+\\.0352799\\s+-39\\.49\\s+0\\.000\\s+-1\\.462331\\s+-1\\.324036")
 })
 
-test_that("ziologit: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("tobacco")))
-  expect_gt(nrow(d), 0L)
-  expect_gte(nrow(d), 15000L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

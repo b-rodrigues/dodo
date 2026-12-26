@@ -16,7 +16,21 @@ test_that("clogit postestimation: manual example 1 predict pc1 and xb", {
       "predict idx, xb",
       "predict phat",
       "predict phat2 if e(sample)",
-      "summarize idx phat phat2"
+      "predict phat_pc1, pc1",
+      "summarize idx phat phat2 phat_pc1",
+      "bysort id: egen double gsum = total(phat)",
+      "bysort id: egen double gsum2 = total(phat2)",
+      "bysort id: egen double gsum_pc1 = total(phat_pc1)",
+      "quietly summarize gsum",
+      'display "GSUM_MIN=" r(min)',
+      'display "GSUM_MAX=" r(max)',
+      "quietly summarize gsum2",
+      'display "GSUM2_MIN=" r(min)',
+      'display "GSUM2_MAX=" r(max)',
+      "quietly summarize gsum_pc1",
+      'display "GSUM_PC1_MIN=" r(min)',
+      'display "GSUM_PC1_MAX=" r(max)',
+      'save "out.dta", replace'
     ),
     data = "clogitid"
   )
@@ -34,6 +48,26 @@ test_that("clogit postestimation: manual example 1 predict pc1 and xb", {
   expect_manual_output_match(res, "idx\\s+369")
   expect_manual_output_match(res, "phat\\s+369")
   expect_manual_output_match(res, "phat2\\s+369")
+
+  expect_equal(manual_num(res, "GSUM_MIN"), 1, tolerance = 1e-6)
+  expect_equal(manual_num(res, "GSUM_MAX"), 1, tolerance = 1e-6)
+  expect_equal(manual_num(res, "GSUM2_MIN"), 1, tolerance = 1e-6)
+  expect_equal(manual_num(res, "GSUM2_MAX"), 1, tolerance = 1e-6)
+  expect_equal(manual_num(res, "GSUM_PC1_MIN"), 1, tolerance = 1e-6)
+  expect_equal(manual_num(res, "GSUM_PC1_MAX"), 1, tolerance = 1e-6)
+
+  out <- haven::read_dta(file.path(res$workdir, "out.dta"))
+  gs <- tapply(out$phat, out$id, sum)
+  gs2 <- tapply(out$phat2, out$id, sum)
+  gs_pc1 <- tapply(out$phat_pc1, out$id, sum)
+  expect_equal(as.numeric(gs), rep(1, length(gs)), tolerance = 1e-6)
+  expect_equal(as.numeric(gs2), rep(1, length(gs2)), tolerance = 1e-6)
+  expect_equal(as.numeric(gs_pc1), rep(1, length(gs_pc1)), tolerance = 1e-6)
+  # Match R oracle softmax within each group.
+  p_oracle <- ave(exp(out$idx), out$id, FUN = function(z) z / sum(z))
+  expect_equal(as.numeric(out$phat), as.numeric(p_oracle), tolerance = 1e-6)
+  expect_equal(as.numeric(out$phat2), as.numeric(p_oracle), tolerance = 1e-6)
+  expect_equal(as.numeric(out$phat_pc1), as.numeric(p_oracle), tolerance = 1e-6)
 })
 
 test_that("clogit postestimation: R oracle verifies pc1 predictions from clogit", {

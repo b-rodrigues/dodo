@@ -57,6 +57,11 @@ pub struct EvalEnv<'a> {
     pub adopath: &'a [std::path::PathBuf],
     /// Currently loaded dataset filename (`c(filename)`).
     pub filename: &'a str,
+    /// Default confidence level set by `set level` (`c(level)`).
+    pub level: f64,
+    pub rng_kind: &'a str,
+    pub rngstream: u32,
+    pub rngseed_mt64s: &'a str,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -80,6 +85,9 @@ impl<'a> EvalEnv<'a> {
             b_coefs: None,
             se_coefs: None,
             rng_state: None,
+            rng_kind: "mt64",
+            rngstream: 1,
+            rngseed_mt64s: "",
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -97,6 +105,7 @@ impl<'a> EvalEnv<'a> {
             data_changed: false,
             adopath: &[],
             filename: "",
+            level: 95.0,
         }
     }
 
@@ -120,6 +129,9 @@ impl<'a> EvalEnv<'a> {
             b_coefs: None,
             se_coefs: None,
             rng_state: None,
+            rng_kind: "mt64",
+            rngstream: 1,
+            rngseed_mt64s: "",
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -137,6 +149,7 @@ impl<'a> EvalEnv<'a> {
             data_changed: false,
             adopath: &[],
             filename: "",
+            level: 95.0,
         }
     }
 
@@ -168,6 +181,9 @@ impl<'a> EvalEnv<'a> {
             b_coefs: None,
             se_coefs: None,
             rng_state: None,
+            rng_kind: "mt64",
+            rngstream: 1,
+            rngseed_mt64s: "",
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -185,6 +201,7 @@ impl<'a> EvalEnv<'a> {
             data_changed: false,
             adopath: &[],
             filename: "",
+            level: 95.0,
         }
     }
 
@@ -247,6 +264,7 @@ enum Token {
     Ident(String),
     Dot,
     Hash,
+    At,
     Apostrophe,
     ExtendedMissing(MissingValue),
     LParen,
@@ -712,6 +730,10 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                 tokens.push(Token::Hash);
                 index += 1;
             }
+            ('@', _) => {
+                tokens.push(Token::At);
+                index += 1;
+            }
             ('\'', _) => {
                 tokens.push(Token::Apostrophe);
                 index += 1;
@@ -802,7 +824,7 @@ impl Parser {
             Token::Ident(name) => {
                 if matches!(self.peek(), Some(Token::LBracket)) {
                     self.next();
-                    if name == "_b" || name == "_se" {
+                    if name == "_b" || name == "_se" || name == "_coef" {
                         let is_se = name == "_se";
                         let mut term_parts = String::new();
                         while let Some(tok) = self.next() {
@@ -811,6 +833,7 @@ impl Parser {
                                 Token::Ident(s) => term_parts.push_str(&s),
                                 Token::Dot => term_parts.push('.'),
                                 Token::Hash => term_parts.push('#'),
+                                Token::At => term_parts.push('@'),
                                 Token::Slash => term_parts.push('/'),
                                 Token::Colon => term_parts.push(':'),
                                 Token::Minus => term_parts.push('-'),
@@ -1008,7 +1031,7 @@ impl Parser {
                 if closed && !eq_parts.is_empty() {
                     let eq_name = eq_parts.join("");
                     if let Some(Token::Ident(ref next_id)) = self.peek().cloned() {
-                        if (next_id == "_b" || next_id == "_se")
+                        if (next_id == "_b" || next_id == "_se" || next_id == "_coef")
                             && matches!(self.tokens.get(self.pos + 1), Some(Token::LBracket))
                         {
                             let is_se = next_id == "_se";
@@ -1022,6 +1045,7 @@ impl Parser {
                                     Token::Number(n) => var_parts.push(format!("{n}")),
                                     Token::Dot => var_parts.push(".".to_string()),
                                     Token::Hash => var_parts.push("#".to_string()),
+                                    Token::At => var_parts.push("@".to_string()),
                                     Token::Colon => var_parts.push(":".to_string()),
                                     Token::Minus => var_parts.push("-".to_string()),
                                     _ => {}
@@ -1107,16 +1131,18 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                         .unwrap_or_else(|| std::env::temp_dir().display().to_string());
                     Ok(Cell::String(dir))
                 }
-                "rngstate" => Ok(Cell::String(
+                "rngstate" | "rngstate_mt64" | "rngstate_mt64s" => Ok(Cell::String(
                     env.rng_state
                         .map(|r| r.borrow().to_state_string())
                         .unwrap_or_default(),
                 )),
-                "rng" | "rng_current" => Ok(Cell::String("mt64".to_string())),
+                "rng" | "rng_current" => Ok(Cell::String(env.rng_kind.to_string())),
+                "rngstream" => Ok(Cell::Number(env.rngstream as f64)),
+                "rngseed_mt64s" => Ok(Cell::String(env.rngseed_mt64s.to_string())),
                 "stata_version" => Ok(Cell::Number(env.stata_version)),
                 "version" => Ok(Cell::Number(env.active_version)),
                 "os" => Ok(Cell::String("Unix".to_string())),
-                "level" => Ok(Cell::Number(95.0)),
+                "level" => Ok(Cell::Number(env.level)),
                 "SE" | "se" => Ok(Cell::Number(1.0)),
                 "MP" | "mp" => Ok(Cell::Number(0.0)),
                 "flavor" => Ok(Cell::String("SE".to_string())),
@@ -1251,21 +1277,25 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
         Expr::EstCoef { is_se, term } => {
             let map = if *is_se { env.se_coefs } else { env.b_coefs };
             // Normalize Stata `/eqname` shorthand (e.g. `_b[/atanrho]`) to `eqname:_cons`.
-            let slash_norm = term
-                .trim()
+            let raw_term = term.trim();
+            let slash_norm = raw_term
                 .strip_prefix('/')
                 .map(|eq| format!("{eq}:_cons"));
-            let lookup = slash_norm.as_deref().unwrap_or(term.as_str());
+            let lookup = slash_norm.as_deref().unwrap_or(raw_term);
             let canon_target = canonicalize_est_term(lookup);
             let val = map.and_then(|m| {
-                m.get(lookup).copied().or_else(|| {
-                    m.iter()
-                        .find(|(k, _)| {
-                            k.eq_ignore_ascii_case(lookup)
-                                || canonicalize_est_term(k) == canon_target
-                        })
-                        .map(|(_, v)| *v)
-                })
+                m.get(raw_term)
+                    .copied()
+                    .or_else(|| m.get(lookup).copied())
+                    .or_else(|| {
+                        m.iter()
+                            .find(|(k, _)| {
+                                k.eq_ignore_ascii_case(raw_term)
+                                    || k.eq_ignore_ascii_case(lookup)
+                                    || canonicalize_est_term(k) == canon_target
+                            })
+                            .map(|(_, v)| *v)
+                    })
             });
             match val {
                 Some(v) => Ok(Cell::Number(v)),
@@ -2178,6 +2208,28 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             Ok(if last.is_finite() { Cell::Number(last) } else { Cell::Missing })
         }
+        "autocode" => {
+            if values.len() != 4 {
+                return Err("autocode() requires 4 arguments".to_string());
+            }
+            let (Some(x), Some(n_raw), Some(x0), Some(x1)) = (
+                values[0].as_number(),
+                values[1].as_number(),
+                values[2].as_number(),
+                values[3].as_number(),
+            ) else {
+                return Ok(Cell::Missing);
+            };
+            let n = n_raw.floor() as i64;
+            if n <= 0 || x1 <= x0 {
+                return Ok(Cell::Missing);
+            }
+            let step = (x1 - x0) / (n as f64);
+            let mut k = ((x - x0) / step).ceil() as i64;
+            if k < 1 { k = 1; }
+            if k > n { k = n; }
+            Ok(Cell::Number(x0 + (k as f64) * step))
+        }
         "inrange" => {
             if values.len() != 3 {
                 return Err("inrange() requires 3 arguments".to_string());
@@ -2905,7 +2957,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         "replay" => Ok(Cell::Number(if env.replay { 1.0 } else { 0.0 })),
         "_by" => Ok(Cell::Number(if env.in_by { 1.0 } else { 0.0 })),
         "_bylastcall" | "_byindex" => Ok(Cell::Number(1.0)),
-        "runiform" | "uniform" => {
+        "runiform" | "uniform" | "runiform_mt64" => {
             let u = next_uniform(env.rng_state);
             if values.is_empty() {
                 Ok(Cell::Number(u))
@@ -2916,6 +2968,22 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 }
             } else {
                 Err("runiform() expects 0 or 2 arguments".to_string())
+            }
+        }
+        "rlogistic" | "rlogistic_mt64" => {
+            let u = next_uniform(env.rng_state).clamp(1e-300, 1.0 - 1e-16);
+            let z = (u / (1.0 - u)).ln();
+            match values.len() {
+                0 => Ok(Cell::Number(z)),
+                1 => match numeric_arg(&values, 0)? {
+                    Some(s) if s > 0.0 => Ok(Cell::Number(s * z)),
+                    _ => Ok(Cell::Missing),
+                },
+                2 => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                    (Some(m), Some(s)) if s > 0.0 => Ok(Cell::Number(m + s * z)),
+                    _ => Ok(Cell::Missing),
+                },
+                _ => Err("rlogistic() expects 0, 1, or 2 arguments".to_string()),
             }
         }
         "runiformint" => {
@@ -2945,6 +3013,17 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
                 (Some(a), Some(b)) if a > 0.0 && b > 0.0 => {
                     Ok(Cell::Number(sample_gamma(env.rng_state, a) * b))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rchi2" => {
+            if values.len() != 1 {
+                return Err("rchi2() expects 1 argument".to_string());
+            }
+            match numeric_arg(&values, 0)? {
+                Some(df) if df > 0.0 => {
+                    Ok(Cell::Number(sample_gamma(env.rng_state, 0.5 * df) * 2.0))
                 }
                 _ => Ok(Cell::Missing),
             }

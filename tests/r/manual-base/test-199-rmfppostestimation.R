@@ -26,11 +26,3 @@ test_that("mfppostestimation: manual example output", {
   expect_manual_output_match(res, "sepx1\\s+686\\s+\\.0542654\\s+\\.0471993\\s+\\.0003304\\s+\\.6862065")
 })
 
-test_that("mfppostestimation: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("brcancer")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

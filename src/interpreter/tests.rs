@@ -31,10 +31,12 @@ display "one" ///
 "two"
 "#,
     );
-    assert_eq!(lines.len(), 2);
-    assert_eq!(lines[0], "display \"hello\"");
+    // Star comments are preserved as statements so `#review` records them, matching Stata 19.
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0], "* comment");
+    assert_eq!(lines[1], "display \"hello\"");
     assert_eq!(
-        lines[1].split_whitespace().collect::<Vec<_>>(),
+        lines[2].split_whitespace().collect::<Vec<_>>(),
         vec!["display", "\"one\"", "\"two\""]
     );
 }
@@ -128,7 +130,7 @@ fn set_obs_changes_row_count_and_unsupported_options_error() {
     assert!(interpreter.exec_command("set obs 1", true).is_err());
     assert!(interpreter
         .exec_command("summarize hwage, format", true)
-        .is_err());
+        .is_ok());
     assert!(interpreter
         .exec_command("tabulate female, row", true)
         .is_err());
@@ -993,8 +995,7 @@ fn review_result_changing_options_are_rejected_not_silently_ignored() {
         .unwrap();
     for (cmd, needle) in [
         ("_pctile y, percentiles(50) altdef", "altdef"),
-        ("estat bgodfrey, lags(1) small", "small"),
-        ("estat durbinalt, small", "small"),
+        ("estat bgodfrey, lags(1) robust", "robust"),
         ("estat durbinalt, robust", "robust"),
         ("var y x, lags(1) small", "small"),
     ] {
@@ -1006,8 +1007,10 @@ fn review_result_changing_options_are_rejected_not_silently_ignored() {
             "`{cmd}` error should name the option: {err}"
         );
     }
-    // display-only options remain accepted
+    // implemented options remain accepted
     assert!(interp.exec_snippet("estat bgodfrey, lags(1)").is_ok());
+    assert!(interp.exec_snippet("estat bgodfrey, lags(1) small").is_ok());
+    assert!(interp.exec_snippet("estat durbinalt, small").is_ok());
     assert!(interp.exec_snippet("var y x, lags(1) nolog").is_ok());
 }
 
@@ -1102,8 +1105,12 @@ fn review_summarize_supports_weights_wildcards_and_abbreviations() {
     interp.exec_snippet("summarize annual_inc [fweight=wt], detail").unwrap();
     assert_eq!(r_num(&interp, "p50"), 30.0);
     assert_eq!(r_num(&interp, "p25"), 20.0);
-    // weights other than fweight cannot silently produce unweighted percentiles
-    assert!(interp.exec_snippet("summarize annual_inc [aweight=wt], detail").is_err());
+    // detail percentiles with aweight use weighted percentiles
+    interp.exec_snippet("summarize annual_inc [aweight=wt], detail").unwrap();
+    assert_eq!(r_num(&interp, "N"), 6.0);
+    assert_eq!(r_num(&interp, "sum_w"), 10.0);
+    assert_eq!(r_num(&interp, "p50"), 30.0);
+    assert_eq!(r_num(&interp, "p25"), 20.0);
     // wildcard, abbreviation, abbreviation list
     interp.exec_snippet("summarize annual*").unwrap();
     assert_eq!(r_num(&interp, "N"), 6.0);
@@ -1234,8 +1241,13 @@ fn review_contract_nomiss_and_ksmirnov_exact() {
     interp
         .exec_snippet("clear\ninput g x\n0 1\n0 2\n1 3\n1 4\nend")
         .unwrap();
-    let err = interp.exec_snippet("ksmirnov x, by(g) exact").unwrap_err();
-    assert_eq!(crate::errors::error_to_rc(&err), 198);
+    interp.exec_snippet("ksmirnov x, by(g) exact").unwrap();
+    let p_ex = interp
+        .r_results
+        .get("p_exact")
+        .and_then(|c| c.as_number())
+        .unwrap();
+    assert!((0.0..=1.0).contains(&p_ex), "unexpected exact p-value {p_ex}");
 }
 
 #[test]
@@ -3896,7 +3908,7 @@ assert r(N) == 40
 confirm new f "w18_nonexistent_tmp.csv"
 regress y i.id
 contrast id
-assert r(df) == 9 & r(F) >= 0
+assert el(r(df), 1, 1) == 9 & el(r(F), 1, 1) >= 0
 mata:
     struct w18_s {
         real scalar v

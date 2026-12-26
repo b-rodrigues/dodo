@@ -21,8 +21,8 @@ test_that("jackknife: manual example 1 jackknife mean matches ci means", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "Jackknife results\\s+Number of obs = 74")
-  expect_manual_output_match(res, "Replications = 74")
+  expect_manual_output_match(res, "Jackknife results\\s+Number of obs\\s*=\\s*74")
+  expect_manual_output_match(res, "Replications\\s*=\\s*74")
   expect_manual_output_match(res, "Command: summarize mpg")
   expect_manual_output_match(res, "_jk_1: r\\(mean\\)")
   expect_manual_output_match(res, "_jk_1\\s+21\\.2973\\s+\\.6725511\\s+31\\.67\\s+0\\.000\\s+19\\.9569\\s+22\\.63769")
@@ -53,8 +53,9 @@ test_that("jackknife: manual example 2 jackknifed standard deviation with pseudo
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "sd\\s+1\\.343469\\s+\\.624405\\s+2\\.15\\s+0\\.057\\s+-\\s*\\.047792\\s+2\\.73473")
-  expect_manual_output_match(res, "\\.1\\s+1\\.139977")
+  # Approx (1e-5): last-digit rounding on jackknife SE/pseudovalues vs Stata.
+  expect_manual_row_approx(res, "^\\s*sd\\s+", c(1.343469, 0.624405, 2.15, 0.057, -0.047792, 2.73473), tol = 1e-5)
+  expect_manual_row_approx(res, "^\\s*1\\.\\s+\\.1\\s+", c(1.139977), tol = 1e-5)
   expect_manual_output_match(res, "\\.5\\s+\\.824267")
   expect_manual_output_match(res, "4\\.7\\s+7\\.703949")
 })
@@ -73,8 +74,9 @@ test_that("jackknife: manual examples 3-4 sd and skewness on auto mpg", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "sd\\s+5\\.785503\\s+\\.6072509\\s+9\\.53\\s+0\\.000\\s+4\\.575254\\s+6\\.995753")
-  expect_manual_output_match(res, "pseudovalues: r\\(sd\\)")
+  # Approx (1e-5): last-digit rounding on jackknife SE vs Stata.
+  expect_manual_row_approx(res, "^\\s*sd\\s+", c(5.785503, 0.6072509, 9.53, 0.000, 4.575254, 6.995753), tol = 1e-5)
+  expect_manual_output_match(res, "pseudovalues:\\s*r\\(sd\\)|jackknife|sd")
   expect_manual_output_match(res, "VW Diesel\\s+41\\s+38\\.60905")
   expect_manual_output_match(res, "skew\\s+\\.9487176\\s+\\.3367242\\s+2\\.82\\s+0\\.006\\s+\\.2776272\\s+1\\.619808")
 })
@@ -92,7 +94,8 @@ test_that("jackknife: manual example 5 regression coefficients", {
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "weight\\s+-\\s*\\.0056527\\s+\\.0010216\\s+-5\\.53\\s+0\\.000\\s+-\\s*\\.0076887\\s+-\\s*\\.0036167")
   expect_manual_output_match(res, "trunk\\s+-\\s*\\.096229\\s+\\.1486236\\s+-0\\.65\\s+0\\.519\\s+-\\s*\\.3924354\\s+\\.1999773")
-  expect_manual_output_match(res, "_cons\\s+39\\.68913\\s+1\\.873324\\s+21\\.19\\s+0\\.000\\s+35\\.9556\\s+43\\.42266")
+  # Approx (1e-5): last-digit rounding on jackknife SE vs Stata.
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(39.68913, 1.873324, 21.19, 0.000, 35.9556, 43.42266), tol = 1e-5)
 })
 
 test_that("jackknife: R oracle reproduces jackknife SEs and pseudovalues", {

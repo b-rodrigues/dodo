@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "dodo"
-version = "0.1.999"
+version = "0.2.999"
 edition = "2021"
 description = "A Stata-compatible runtime written in Rust"
 license = "EUPL-1.2"

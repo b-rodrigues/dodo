@@ -2,6 +2,176 @@
 //! `_coef_table`, `_coef_table_header`, and `ereturn post/matrix`.
 
 use super::*;
+use std::cell::RefCell;
+
+thread_local! {
+    static CFORMAT: RefCell<Option<String>> = const { RefCell::new(None) };
+    static SHOW_EMPTYCELLS: RefCell<bool> = const { RefCell::new(true) };
+    static SHOW_OMITTED: RefCell<bool> = const { RefCell::new(true) };
+    static SHOW_BASELEVELS: RefCell<u8> = const { RefCell::new(0) }; // 0=default/off, 1=baselevels, 2=all
+    static EMPTYCELLS_DROP: RefCell<bool> = const { RefCell::new(false) };
+    static FVLABEL: RefCell<bool> = const { RefCell::new(true) };
+    static FVWRAP: RefCell<usize> = const { RefCell::new(1) };
+    static FVWRAPON: RefCell<&'static str> = const { RefCell::new("word") };
+}
+
+pub(super) fn reset_display_settings() {
+    CFORMAT.with(|c| *c.borrow_mut() = None);
+    SHOW_EMPTYCELLS.with(|c| *c.borrow_mut() = true);
+    SHOW_OMITTED.with(|c| *c.borrow_mut() = true);
+    SHOW_BASELEVELS.with(|c| *c.borrow_mut() = 0);
+    EMPTYCELLS_DROP.with(|c| *c.borrow_mut() = false);
+    FVLABEL.with(|c| *c.borrow_mut() = true);
+    FVWRAP.with(|c| *c.borrow_mut() = 1);
+    FVWRAPON.with(|c| *c.borrow_mut() = "word");
+}
+
+pub(super) fn set_cformat(fmt: Option<String>) {
+    CFORMAT.with(|c| *c.borrow_mut() = fmt);
+}
+
+pub(super) fn get_cformat() -> Option<String> {
+    CFORMAT.with(|c| c.borrow().clone())
+}
+
+pub(super) fn set_show_emptycells(on: bool) {
+    SHOW_EMPTYCELLS.with(|c| *c.borrow_mut() = on);
+}
+
+pub(super) fn get_show_emptycells() -> bool {
+    SHOW_EMPTYCELLS.with(|c| *c.borrow())
+}
+
+pub(super) fn set_show_omitted(on: bool) {
+    SHOW_OMITTED.with(|c| *c.borrow_mut() = on);
+}
+
+pub(super) fn get_show_omitted() -> bool {
+    SHOW_OMITTED.with(|c| *c.borrow())
+}
+
+pub(super) fn set_show_baselevels(mode: u8) {
+    SHOW_BASELEVELS.with(|c| *c.borrow_mut() = mode);
+}
+
+pub(super) fn get_show_baselevels() -> u8 {
+    SHOW_BASELEVELS.with(|c| *c.borrow())
+}
+
+pub(super) fn set_emptycells_drop(drop: bool) {
+    EMPTYCELLS_DROP.with(|c| *c.borrow_mut() = drop);
+}
+
+pub(super) fn get_emptycells_drop() -> bool {
+    EMPTYCELLS_DROP.with(|c| *c.borrow())
+}
+
+pub(super) fn set_fvlabel(on: bool) {
+    FVLABEL.with(|c| *c.borrow_mut() = on);
+}
+
+pub(super) fn get_fvlabel() -> bool {
+    FVLABEL.with(|c| *c.borrow())
+}
+
+pub(super) fn set_fvwrap(n: usize) {
+    FVWRAP.with(|c| *c.borrow_mut() = n.max(1));
+}
+
+pub(super) fn get_fvwrap() -> usize {
+    FVWRAP.with(|c| *c.borrow())
+}
+
+pub(super) fn set_fvwrapon(mode: &str) {
+    let val = if mode.eq_ignore_ascii_case("width") {
+        "width"
+    } else {
+        "word"
+    };
+    FVWRAPON.with(|c| *c.borrow_mut() = val);
+}
+
+pub(super) fn get_fvwrapon() -> &'static str {
+    FVWRAPON.with(|c| *c.borrow())
+}
+
+/// Wrap or truncate a factor-variable value label to fit within `max_width` columns
+/// across at most `max_lines` lines, breaking on whitespace when `!by_width` or
+/// strictly at `max_width` characters when `by_width`.
+fn wrap_fv_label(label: &str, max_width: usize, max_lines: usize, by_width: bool) -> Vec<String> {
+    let max_lines = max_lines.max(1);
+    let chars: Vec<char> = label.chars().collect();
+    if chars.len() <= max_width {
+        return vec![label.to_string()];
+    }
+    if max_lines == 1 {
+        let keep = max_width.saturating_sub(2);
+        let prefix: String = chars[..keep].iter().collect();
+        return vec![format!("{prefix}..")];
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut rest = label;
+    while !rest.is_empty() {
+        let rest_chars: Vec<char> = rest.chars().collect();
+        if rest_chars.len() <= max_width {
+            lines.push(rest.to_string());
+            break;
+        }
+        if lines.len() + 1 == max_lines {
+            let keep = max_width.saturating_sub(2);
+            let prefix: String = rest_chars[..keep].iter().collect();
+            lines.push(format!("{prefix}.."));
+            break;
+        }
+        if by_width {
+            let line: String = rest_chars[..max_width].iter().collect();
+            lines.push(line);
+            let byte_idx: usize = rest_chars[..max_width].iter().map(|c| c.len_utf8()).sum();
+            rest = rest[byte_idx..].trim_start();
+        } else {
+            let limit = max_width.min(rest_chars.len() - 1);
+            let break_pos = (0..=limit)
+                .rev()
+                .find(|&idx| rest_chars[idx].is_whitespace());
+            if let Some(pos) = break_pos {
+                let line: String = rest_chars[..pos].iter().collect();
+                lines.push(line.trim_end().to_string());
+                let byte_idx: usize = rest_chars[..pos].iter().map(|c| c.len_utf8()).sum();
+                rest = rest[byte_idx..].trim_start();
+            } else {
+                let line: String = rest_chars[..max_width].iter().collect();
+                lines.push(line);
+                let byte_idx: usize = rest_chars[..max_width].iter().map(|c| c.len_utf8()).sum();
+                rest = rest[byte_idx..].trim_start();
+            }
+        }
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+pub(super) fn fmt_with_cformat(x: f64, width: usize, fmt_override: Option<&str>) -> String {
+    if !x.is_finite() || x >= 8.98e307 {
+        return ".".to_string();
+    }
+    let active = fmt_override
+        .map(str::to_string)
+        .or_else(get_cformat);
+    if let Some(ref f) = active {
+        let s = f.trim().trim_start_matches('%');
+        if let Some(core) = s.strip_suffix('f').or_else(|| s.strip_suffix('F')) {
+            if let Some((_, dec_s)) = core.split_once('.') {
+                if let Ok(dec) = dec_s.parse::<usize>() {
+                    let v = if x == 0.0 { 0.0 } else { x };
+                    return format!("{v:.dec$}");
+                }
+            }
+        }
+    }
+    fmt_g(x, width)
+}
 
 /// Format a non-negative integer with thousands commas (e.g., `28494` -> `"28,494"`).
 pub(super) fn fmt_int_commas(x: usize) -> String {
@@ -79,6 +249,14 @@ pub(super) fn print_stata_coef_table_opts(
 
     let mut last_eq = String::new();
     let mut last_factor_var = String::new();
+    if fitted.kind == crate::regression::ModelKind::Mlogit {
+        if let Some(base_code) = fitted.base_outcome {
+            let base_str = format!("{}", base_code as i64);
+            let base_label = lookup_value_label(dataset, depvar, &base_str)
+                .unwrap_or(base_str);
+            println!("{base_label:<12}  (base outcome)");
+        }
+    }
     for (i, raw_name) in names.iter().enumerate().take(n) {
         let (eq_raw, term_name) = match raw_name.split_once(':') {
             Some((eq, nm)) => (Some(eq), nm),
@@ -96,23 +274,96 @@ pub(super) fn print_stata_coef_table_opts(
 
         // Handle simple factor terms like `2.race` -> header `race` + label `Black`
         let is_simple_factor = term_name.contains('.') && !term_name.contains('#') && !term_name.contains('(');
+        let mut is_fv_label = false;
         let display_name = if is_simple_factor {
             if let Some((lvl_part, vname)) = term_name.split_once('.') {
-                let code_part = lvl_part.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o');
+                let is_ts = crate::dataset::parse_ts_op(term_name).is_some();
+                let code_part = if is_ts {
+                    if lvl_part.eq_ignore_ascii_case("L") {
+                        "L1.".to_string()
+                    } else if lvl_part.eq_ignore_ascii_case("F") {
+                        "F1.".to_string()
+                    } else if lvl_part.eq_ignore_ascii_case("D") {
+                        "D1.".to_string()
+                    } else {
+                        format!("{lvl_part}.")
+                    }
+                } else {
+                    lvl_part.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o').to_string()
+                };
                 if vname != last_factor_var {
                     println!("{vname:>12}");
                     last_factor_var = vname.to_string();
                 }
-                lookup_value_label(dataset, vname, code_part)
-                    .unwrap_or_else(|| code_part.to_string())
+                if is_ts {
+                    code_part
+                } else if get_fvlabel() {
+                    if let Some(lbl) = lookup_value_label(dataset, vname, &code_part) {
+                        is_fv_label = true;
+                        lbl
+                    } else {
+                        code_part
+                    }
+                } else {
+                    code_part
+                }
             } else {
                 last_factor_var.clear();
                 term_name.to_string()
             }
+        } else if term_name.contains('#') {
+            last_factor_var.clear();
+            let has_cont = term_name
+                .split('#')
+                .any(|pt| pt.starts_with("c.") || pt.starts_with("C."));
+            let use_fvlabel = get_fvlabel();
+            term_name
+                .split('#')
+                .map(|part| {
+                    if let Some((ls, vn)) = part.split_once('.') {
+                        if ls.eq_ignore_ascii_case("c") {
+                            part.to_string()
+                        } else {
+                            let code = ls.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o');
+                            let lbl_opt = if use_fvlabel {
+                                lookup_value_label(dataset, vn, code)
+                            } else {
+                                None
+                            };
+                            lbl_opt.unwrap_or_else(|| {
+                                if has_cont {
+                                    part.to_string()
+                                } else {
+                                    code.to_string()
+                                }
+                            })
+                        }
+                    } else {
+                        part.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("#")
         } else {
             last_factor_var.clear();
             term_name.to_string()
         };
+
+        let (prefix_lines, display_stub) = if is_fv_label {
+            let wrapped = wrap_fv_label(
+                &display_name,
+                12,
+                get_fvwrap(),
+                get_fvwrapon() == "width",
+            );
+            let (last, init) = wrapped.split_last().expect("wrap_fv_label returns non-empty");
+            (init.to_vec(), last.clone())
+        } else {
+            (Vec::new(), display_name)
+        };
+        for pline in &prefix_lines {
+            println!("{pline:>12}");
+        }
 
         let is_omitted = omitted_names.iter().any(|o| o == term_name || o == raw_name)
             || (fitted.coefs[i] == 0.0
@@ -120,7 +371,7 @@ pub(super) fn print_stata_coef_table_opts(
                 && !term_name.starts_with("0b.")
                 && !term_name.contains("b."));
         if is_omitted {
-            println!("{display_name:>12}            0  (omitted)");
+            println!("{display_stub:>12}            0  (omitted)");
             continue;
         }
 
@@ -160,13 +411,31 @@ pub(super) fn print_stata_coef_table_opts(
             format!("{s:.2}")
         };
         let p_str = if p.is_finite() { format!("{p:.3}") } else { ".".to_string() };
-        println!(
-            "{display_name:>12}   {:>11} {:>10} {s_str:>7} {p_str:>8} {:>11} {:>11}",
-            fmt_g(c, 9),
-            fmt_g(e, 9),
-            fmt_g(l, 9),
-            fmt_g(h, 9)
-        );
+        if term_name.starts_with("/cut")
+            && matches!(
+                fitted.kind,
+                crate::regression::ModelKind::Ologit | crate::regression::ModelKind::Oprobit
+            )
+            && !matches!(fitted.extra_e.get("cmd"), Some(Cell::String(c)) if c == "heckoprobit")
+        {
+            println!(
+                "{display_stub:>12}   {:>11} {:>10} {:>7} {:>8} {:>11} {:>11}",
+                fmt_with_cformat(c, 9, None),
+                fmt_with_cformat(e, 9, None),
+                "",
+                "",
+                fmt_with_cformat(l, 9, None),
+                fmt_with_cformat(h, 9, None)
+            );
+        } else {
+            println!(
+                "{display_stub:>12}   {:>11} {:>10} {s_str:>7} {p_str:>8} {:>11} {:>11}",
+                fmt_with_cformat(c, 9, None),
+                fmt_with_cformat(e, 9, None),
+                fmt_with_cformat(l, 9, None),
+                fmt_with_cformat(h, 9, None)
+            );
+        }
     }
     println!("{}", "-".repeat(78));
 }

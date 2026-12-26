@@ -30,6 +30,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Cache Stata Press manual example datasets
+        uses: actions/cache@v4
+        with:
+          path: tests/r/manual-base/data
+          key: stata-press-r19-manual-base-data-v1
+          restore-keys: |
+            stata-press-r19-manual-base-data-
       - name: Build release binary for Base Reference Manual example tests
         run: nix develop --command cargo build --release -p dodo
       - name: Run Stata Base Reference Manual example tests

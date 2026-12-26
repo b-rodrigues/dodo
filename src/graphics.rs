@@ -26,13 +26,108 @@ pub struct Series {
 }
 
 #[derive(Debug, Clone, Default)]
+pub struct SeriesStyle {
+    pub color: Option<String>,
+    pub dasharray: Option<String>,
+    pub stroke_width: Option<f64>,
+}
+
+pub fn parse_stata_color(raw: &str) -> Option<String> {
+    let t = raw.trim().to_ascii_lowercase();
+    if t.starts_with('#') && (t.len() == 4 || t.len() == 7) {
+        return Some(t);
+    }
+    let hex = match t.as_str() {
+        "navy" => "#1a476f",
+        "maroon" => "#90353b",
+        "forest_green" | "forestgreen" => "#55752f",
+        "dkorange" | "darkorange" => "#e37e00",
+        "teal" => "#6e8e84",
+        "cranberry" => "#c10534",
+        "red" => "#d62728",
+        "blue" => "#1f77b4",
+        "green" => "#2ca02c",
+        "black" => "#000000",
+        "white" => "#ffffff",
+        "gray" | "grey" | "gs8" => "#808080",
+        "dkgray" | "dkgrey" | "gs4" => "#404040",
+        "ltgray" | "ltgrey" | "gs12" => "#c0c0c0",
+        "orange" => "#ff7f0e",
+        "purple" => "#9467bd",
+        "gold" => "#ffd200",
+        "olive" | "olive_teal" => "#6e8e84",
+        "emerald" => "#008000",
+        "brown" | "sienna" => "#a0522d",
+        "magenta" => "#ff00ff",
+        "cyan" | "ltblue" => "#add8e6",
+        "midblue" => "#4169e1",
+        "dknavy" => "#0f2c4c",
+        "sand" => "#b8a060",
+        "none" => "none",
+        _ => return None,
+    };
+    Some(hex.to_string())
+}
+
+pub fn parse_stata_lpattern(raw: &str) -> Option<Option<String>> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "solid" | "l" => Some(None),
+        "dash" | "-" => Some(Some("8,4".to_string())),
+        "dot" | "." => Some(Some("2,3".to_string())),
+        "dash_dot" | "-." => Some(Some("8,3,2,3".to_string())),
+        "shortdash" | "--" => Some(Some("4,3".to_string())),
+        "shortdash_dot" => Some(Some("4,3,2,3".to_string())),
+        "longdash" => Some(Some("12,4".to_string())),
+        "longdash_dot" => Some(Some("12,3,2,3".to_string())),
+        "blank" => Some(Some("0,10000".to_string())),
+        _ => None,
+    }
+}
+
+pub fn parse_stata_lwidth(raw: &str) -> Option<f64> {
+    let t = raw.trim().to_ascii_lowercase();
+    if let Ok(v) = t.parse::<f64>() {
+        if v.is_finite() && v > 0.0 {
+            return Some(v * 2.0);
+        }
+    }
+    let w = match t.as_str() {
+        "none" => 0.0,
+        "vvthin" => 0.5,
+        "vthin" => 0.8,
+        "thin" => 1.0,
+        "medthin" => 1.5,
+        "medium" => 2.0,
+        "medthick" => 2.6,
+        "thick" => 3.2,
+        "vthick" => 4.2,
+        "vvthick" => 5.5,
+        _ => return None,
+    };
+    Some(w)
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct GraphOptions {
     pub title: Option<String>,
+    pub subtitle: Option<String>,
+    pub note: Option<String>,
     pub xtitle: Option<String>,
     pub ytitle: Option<String>,
+    pub ylabel_map: Vec<(f64, String)>,
+    pub ylines: Vec<f64>,
+    pub yline_labels: Vec<(f64, String)>,
+    pub xlines: Vec<f64>,
+    pub point_labels: Vec<(f64, f64, String)>,
+    pub hide_markers: bool,
+    pub xticks: Option<Vec<f64>>,
+    pub xmticks: Option<Vec<f64>>,
+    pub yticks: Option<Vec<f64>>,
+    pub base: Option<f64>,
     pub bins: Option<usize>,
     pub discrete: bool,
     pub hist_mode: HistMode,
+    pub series_styles: Vec<SeriesStyle>,
 }
 
 #[derive(Debug, Clone)]
@@ -82,7 +177,7 @@ fn nice_ticks(min_v: f64, max_v: f64, target_ticks: usize) -> (f64, f64, Vec<f64
     let norm = rough_step / mag;
     let nice_norm = if norm <= 1.5 {
         1.0
-    } else if norm <= 3.0 {
+    } else if norm < 2.8 {
         2.0
     } else if norm <= 7.0 {
         5.0
@@ -259,6 +354,18 @@ pub fn render_histogram_svg(
         ));
     }
 
+    // Optional marker text labels
+    for (lx, ly, text) in &opts.point_labels {
+        if lx.is_finite() && ly.is_finite() {
+            svg.push_str(&format!(
+                "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#222222\">{}</text>\n",
+                sx(*lx),
+                sy(*ly) - (if opts.hide_markers { 0.0 } else { 5.0 }),
+                xml_escape(text)
+            ));
+        }
+    }
+
     // Axes lines
     svg.push_str(&format!(
         "<line x1=\"{ml}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"#222222\" stroke-width=\"1.2\"/>\n",
@@ -274,9 +381,24 @@ pub fn render_histogram_svg(
     // Titles
     if let Some(ref title) = opts.title {
         svg.push_str(&format!(
-            "<text x=\"{:.2}\" y=\"28\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"bold\" fill=\"#1e2d53\">{}</text>\n",
+            "<text x=\"{:.2}\" y=\"26\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"bold\" fill=\"#1e2d53\">{}</text>\n",
             w / 2.0,
             xml_escape(title)
+        ));
+    }
+    if let Some(ref sub) = opts.subtitle {
+        let sy_sub = if opts.title.is_some() { 44.0 } else { 24.0 };
+        svg.push_str(&format!(
+            "<text x=\"{:.2}\" y=\"{sy_sub:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#333333\">{}</text>\n",
+            w / 2.0,
+            xml_escape(sub)
+        ));
+    }
+    if let Some(ref note) = opts.note {
+        svg.push_str(&format!(
+            "<text x=\"{ml:.2}\" y=\"{:.2}\" text-anchor=\"start\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#555555\">{}</text>\n",
+            h - 6.0,
+            xml_escape(note)
         ));
     }
     let xt = opts.xtitle.as_deref().unwrap_or(vname);
@@ -312,6 +434,320 @@ pub fn render_histogram_svg(
     ))
 }
 
+#[derive(Debug, Clone)]
+pub struct GladderOptions {
+    pub title: Option<String>,
+    pub xtitle: String,
+    pub ytitle: String,
+    pub caption: String,
+    pub hist_mode: HistMode,
+    pub bins: Option<usize>,
+    pub show_normal: bool,
+    pub hide_xlabels: bool,
+    pub hide_ylabels: bool,
+}
+
+pub fn render_gladder_svg(vals: &[f64], opts: &GladderOptions) -> Result<String, String> {
+    if vals.is_empty() {
+        return Err("gladder: no non-missing observations".to_string());
+    }
+
+    type TransFn = fn(f64) -> Option<f64>;
+    let transforms: [(&str, TransFn); 9] = [
+        ("Cubic", |x| {
+            let v = x * x * x;
+            v.is_finite().then_some(v)
+        }),
+        ("Square", |x| {
+            let v = x * x;
+            v.is_finite().then_some(v)
+        }),
+        ("Identity", |x| x.is_finite().then_some(x)),
+        ("Square root", |x| {
+            (x >= 0.0).then(|| x.sqrt()).filter(|v| v.is_finite())
+        }),
+        ("Log", |x| {
+            (x > 0.0).then(|| x.ln()).filter(|v| v.is_finite())
+        }),
+        ("1/Square root", |x| {
+            (x > 0.0).then(|| -1.0 / x.sqrt()).filter(|v| v.is_finite())
+        }),
+        ("Inverse", |x| {
+            (x != 0.0).then(|| -1.0 / x).filter(|v| v.is_finite())
+        }),
+        ("1/Square", |x| {
+            (x != 0.0).then(|| -1.0 / (x * x)).filter(|v| v.is_finite())
+        }),
+        ("1/Cubic", |x| {
+            (x != 0.0)
+                .then(|| -1.0 / (x * x * x))
+                .filter(|v| v.is_finite())
+        }),
+    ];
+
+    let w = 900.0;
+    let h = 720.0;
+    let ml = if opts.ytitle.is_empty() { 26.0 } else { 44.0 };
+    let mr = 22.0;
+    let mt = if opts.title.is_some() { 50.0 } else { 22.0 };
+    let mb = 56.0;
+    let col_gap = 16.0;
+    let row_gap = 18.0;
+    let cell_w = (w - ml - mr - 2.0 * col_gap) / 3.0;
+    let cell_h = (h - mt - mb - 2.0 * row_gap) / 3.0;
+
+    let mut svg = String::new();
+    svg.push_str(&format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n"
+    ));
+    svg.push_str("<rect width=\"100%\" height=\"100%\" fill=\"#eaf2f3\"/>\n");
+
+    if let Some(ref title) = opts.title {
+        if !title.is_empty() {
+            svg.push_str(&format!(
+                "<text x=\"{:.2}\" y=\"28\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"bold\" fill=\"#1e2d53\">{}</text>\n",
+                w / 2.0,
+                xml_escape(title)
+            ));
+        }
+    }
+
+    let inv_sqrt_2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
+
+    for (idx, (label, tf)) in transforms.iter().enumerate() {
+        let row = idx / 3;
+        let col = idx % 3;
+        let cx = ml + (col as f64) * (cell_w + col_gap);
+        let cy = mt + (row as f64) * (cell_h + row_gap);
+
+        let pml = if opts.hide_ylabels { 10.0 } else { 42.0 };
+        let pmr = 10.0;
+        let pmt = 24.0;
+        let pmb = if opts.hide_xlabels { 10.0 } else { 22.0 };
+        let px = cx + pml;
+        let py = cy + pmt;
+        let pw = (cell_w - pml - pmr).max(20.0);
+        let ph = (cell_h - pmt - pmb).max(20.0);
+
+        // Panel title
+        svg.push_str(&format!(
+            "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#1e2d53\">{}</text>\n",
+            px + pw / 2.0,
+            cy + 16.0,
+            xml_escape(label)
+        ));
+
+        // Panel plot box
+        svg.push_str(&format!(
+            "<rect x=\"{px:.2}\" y=\"{py:.2}\" width=\"{pw:.2}\" height=\"{ph:.2}\" fill=\"#ffffff\" stroke=\"#cccccc\" stroke-width=\"1\"/>\n"
+        ));
+
+        // Transform values; leave panel blank if undefined for any observation
+        let tvals: Vec<f64> = vals.iter().filter_map(|&x| tf(x)).collect();
+        if tvals.len() != vals.len() || tvals.is_empty() {
+            continue;
+        }
+
+        let n = tvals.len();
+        let nf = n as f64;
+        let min_v = tvals.iter().copied().fold(f64::INFINITY, f64::min);
+        let max_v = tvals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let n_bins = opts
+            .bins
+            .unwrap_or_else(|| {
+                let mut uniq = tvals.clone();
+                uniq.sort_by(|a, b| a.total_cmp(b));
+                uniq.dedup_by(|a, b| (*a - *b).abs() == 0.0);
+                let nu = uniq.len().max(1) as f64;
+                if nu <= 1.0 {
+                    1
+                } else {
+                    nu.sqrt()
+                        .min(10.0 * nu.log10())
+                        .round()
+                        .clamp(1.0, 1000.0) as usize
+                }
+            })
+            .max(1);
+        let span = if (max_v - min_v).abs() < 1e-12 {
+            1.0
+        } else {
+            max_v - min_v
+        };
+        let width = span / (n_bins as f64);
+
+        let mut counts = vec![0usize; n_bins];
+        for &v in &tvals {
+            let mut b = ((v - min_v) / width).floor() as usize;
+            if b >= n_bins {
+                b = n_bins - 1;
+            }
+            counts[b] += 1;
+        }
+
+        let heights: Vec<f64> = counts
+            .iter()
+            .map(|&c| match opts.hist_mode {
+                HistMode::Frequency => c as f64,
+                HistMode::Fraction => (c as f64) / nf,
+                HistMode::Percent => 100.0 * (c as f64) / nf,
+                HistMode::Density => (c as f64) / (nf * width),
+            })
+            .collect();
+
+        let scale_factor = match opts.hist_mode {
+            HistMode::Density => 1.0,
+            HistMode::Fraction => width,
+            HistMode::Percent => 100.0 * width,
+            HistMode::Frequency => nf * width,
+        };
+
+        let normal_params = if opts.show_normal && n >= 2 {
+            let mean = tvals.iter().sum::<f64>() / nf;
+            let var = tvals
+                .iter()
+                .map(|&x| {
+                    let d = x - mean;
+                    d * d
+                })
+                .sum::<f64>()
+                / (nf - 1.0);
+            let sd = var.sqrt();
+            if sd.is_finite() && sd > 0.0 {
+                Some((mean, sd))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let max_bar = heights.iter().copied().fold(0.0_f64, f64::max);
+        let max_norm = normal_params
+            .map(|(_, sd)| scale_factor * inv_sqrt_2pi / sd)
+            .unwrap_or(0.0);
+        let max_y = max_bar.max(max_norm).max(1e-9);
+
+        let (x_lo, x_hi, x_ticks) = nice_ticks(min_v, min_v + span, 4);
+        let (y_lo, y_hi, y_ticks) = nice_ticks(0.0, max_y * 1.05, 4);
+
+        let sx = |x: f64| px + (x - x_lo) / (x_hi - x_lo) * pw;
+        let sy = |y: f64| py + ph - (y - y_lo) / (y_hi - y_lo) * ph;
+
+        // Horizontal gridlines and y ticks
+        for &yt in &y_ticks {
+            let gy = sy(yt);
+            svg.push_str(&format!(
+                "<line x1=\"{px:.2}\" y1=\"{gy:.2}\" x2=\"{:.2}\" y2=\"{gy:.2}\" stroke=\"#e6ecec\" stroke-width=\"0.8\"/>\n",
+                px + pw
+            ));
+            if !opts.hide_ylabels {
+                svg.push_str(&format!(
+                    "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#222222\">{}</text>\n",
+                    px - 5.0,
+                    gy + 3.0,
+                    xml_escape(&format_tick(yt))
+                ));
+            }
+        }
+
+        // X ticks
+        if !opts.hide_xlabels {
+            for &xt in &x_ticks {
+                let gx = sx(xt);
+                svg.push_str(&format!(
+                    "<line x1=\"{gx:.2}\" y1=\"{:.2}\" x2=\"{gx:.2}\" y2=\"{:.2}\" stroke=\"#444444\" stroke-width=\"0.8\"/>\n",
+                    py + ph,
+                    py + ph + 3.5
+                ));
+                svg.push_str(&format!(
+                    "<text x=\"{gx:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#222222\">{}</text>\n",
+                    py + ph + 13.0,
+                    xml_escape(&format_tick(xt))
+                ));
+            }
+        }
+
+        // Histogram bars
+        let base_y = sy(0.0);
+        for (b, &bh) in heights.iter().enumerate() {
+            let bx0 = sx(min_v + (b as f64) * width);
+            let bx1 = sx(min_v + ((b + 1) as f64) * width);
+            let by = sy(bh);
+            let rect_h = (base_y - by).max(0.0);
+            let rect_w = (bx1 - bx0).max(1.0);
+            svg.push_str(&format!(
+                "<rect x=\"{bx0:.2}\" y=\"{by:.2}\" width=\"{rect_w:.2}\" height=\"{rect_h:.2}\" fill=\"#cac27e\" stroke=\"#d7d29e\" stroke-width=\"0.8\"/>\n"
+            ));
+        }
+
+        // Overlaid fitted normal density curve
+        if let Some((mean, sd)) = normal_params {
+            let steps = 80usize;
+            let mut d = String::new();
+            for i in 0..=steps {
+                let frac = (i as f64) / (steps as f64);
+                let x = x_lo + frac * (x_hi - x_lo);
+                let z = (x - mean) / sd;
+                let y = scale_factor * (inv_sqrt_2pi / sd) * (-0.5 * z * z).exp();
+                let gx = sx(x);
+                let gy = sy(y);
+                if i == 0 {
+                    d.push_str(&format!("M {gx:.2} {gy:.2}"));
+                } else {
+                    d.push_str(&format!(" L {gx:.2} {gy:.2}"));
+                }
+            }
+            svg.push_str(&format!(
+                "<path d=\"{d}\" fill=\"none\" stroke=\"#1a476f\" stroke-width=\"1.5\"/>\n"
+            ));
+        }
+
+        // Panel axes
+        svg.push_str(&format!(
+            "<line x1=\"{px:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#222222\" stroke-width=\"1\"/>\n",
+            py + ph,
+            px + pw,
+            py + ph
+        ));
+        svg.push_str(&format!(
+            "<line x1=\"{px:.2}\" y1=\"{py:.2}\" x2=\"{px:.2}\" y2=\"{:.2}\" stroke=\"#222222\" stroke-width=\"1\"/>\n",
+            py + ph
+        ));
+    }
+
+    // Overall y-axis label
+    if !opts.ytitle.is_empty() {
+        let mid_y = mt + (h - mt - mb) / 2.0;
+        svg.push_str(&format!(
+            "<text x=\"18\" y=\"{mid_y:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#222222\" transform=\"rotate(-90 18 {mid_y:.2})\">{}</text>\n",
+            xml_escape(&opts.ytitle)
+        ));
+    }
+
+    // Overall x-axis title
+    if !opts.xtitle.is_empty() {
+        let mid_x = ml + (w - ml - mr) / 2.0;
+        svg.push_str(&format!(
+            "<text x=\"{mid_x:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#222222\">{}</text>\n",
+            h - 30.0,
+            xml_escape(&opts.xtitle)
+        ));
+    }
+
+    // Caption
+    if !opts.caption.is_empty() {
+        svg.push_str(&format!(
+            "<text x=\"{ml:.2}\" y=\"{:.2}\" text-anchor=\"start\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#333333\">{}</text>\n",
+            h - 10.0,
+            xml_escape(&opts.caption)
+        ));
+    }
+
+    svg.push_str("</svg>\n");
+    Ok(svg)
+}
+
 pub fn render_twoway_svg(
     series_list: &[Series],
     x_label: &str,
@@ -334,19 +770,70 @@ pub fn render_twoway_svg(
             }
         }
         if s.kind == PlotKind::Bar {
-            y_min = y_min.min(0.0);
+            y_min = y_min.min(opts.base.unwrap_or(0.0));
         }
     }
-    let (x_lo, x_hi, x_ticks) = nice_ticks(x_min, x_max, 6);
-    let (y_lo, y_hi, y_ticks) = nice_ticks(y_min, y_max, 5);
+    for &yl in &opts.ylines {
+        if yl.is_finite() {
+            y_min = y_min.min(yl);
+            y_max = y_max.max(yl);
+        }
+    }
+    for &xl in &opts.xlines {
+        if xl.is_finite() {
+            x_min = x_min.min(xl);
+            x_max = x_max.max(xl);
+        }
+    }
+    let (mut x_lo, mut x_hi, mut x_ticks) = nice_ticks(x_min, x_max, 6);
+    if let Some(ref xt) = opts.xticks {
+        if !xt.is_empty() {
+            x_ticks = xt.clone();
+            let tmin = xt.iter().copied().fold(f64::INFINITY, f64::min);
+            let tmax = xt.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            x_lo = x_lo.min(tmin);
+            x_hi = x_hi.max(tmax);
+            if (x_hi - x_lo).abs() < 1e-12 {
+                x_lo -= 1.0;
+                x_hi += 1.0;
+            }
+        }
+    }
+    if let Some(ref xmt) = opts.xmticks {
+        for &xm in xmt {
+            if xm.is_finite() {
+                x_lo = x_lo.min(xm);
+                x_hi = x_hi.max(xm);
+            }
+        }
+    }
+    let (mut y_lo, mut y_hi, mut y_ticks) = nice_ticks(y_min, y_max, 5);
+    if let Some(ref yt) = opts.yticks {
+        if !yt.is_empty() {
+            y_ticks = yt.clone();
+            let tmin = yt.iter().copied().fold(f64::INFINITY, f64::min);
+            let tmax = yt.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            y_lo = y_lo.min(tmin);
+            y_hi = y_hi.max(tmax);
+            if (y_hi - y_lo).abs() < 1e-12 {
+                y_lo -= 1.0;
+                y_hi += 1.0;
+            }
+        }
+    }
 
     let show_legend = series_list.len() > 1;
+    let has_yline_labels = !opts.yline_labels.is_empty();
     let w = 720.0;
-    let h = if show_legend { 530.0 } else { 500.0 };
+    let extra_top = (if opts.title.is_some() { 25.0 } else { 0.0 })
+        + (if opts.subtitle.is_some() { 18.0 } else { 0.0 });
+    let extra_bot = (if show_legend { 30.0 } else { 0.0 })
+        + (if opts.note.is_some() { 18.0 } else { 0.0 });
+    let h = 500.0 + extra_bot + if opts.subtitle.is_some() { 18.0 } else { 0.0 };
     let ml = 75.0;
-    let mr = 30.0;
-    let mt = if opts.title.is_some() { 55.0 } else { 30.0 };
-    let mb = if show_legend { 95.0 } else { 65.0 };
+    let mr = if has_yline_labels { 82.0 } else { 30.0 };
+    let mt = 30.0 + extra_top;
+    let mb = 65.0 + extra_bot;
     let pw = w - ml - mr;
     let ph = h - mt - mb;
 
@@ -365,6 +852,12 @@ pub fn render_twoway_svg(
     // Gridlines and y ticks
     for &yt in &y_ticks {
         let py = sy(yt);
+        let y_lbl = opts
+            .ylabel_map
+            .iter()
+            .find(|(v, _)| (*v - yt).abs() < 1e-6)
+            .map(|(_, s)| s.clone())
+            .unwrap_or_else(|| format_tick(yt));
         svg.push_str(&format!(
             "<line x1=\"{ml}\" y1=\"{py:.2}\" x2=\"{}\" y2=\"{py:.2}\" stroke=\"#e6ecec\" stroke-width=\"1\"/>\n",
             ml + pw
@@ -373,7 +866,7 @@ pub fn render_twoway_svg(
             "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#222222\">{}</text>\n",
             ml - 8.0,
             py + 4.0,
-            xml_escape(&format_tick(yt))
+            xml_escape(&y_lbl)
         ));
     }
 
@@ -392,17 +885,76 @@ pub fn render_twoway_svg(
         ));
     }
 
+    // X minor ticks
+    if let Some(ref xmt) = opts.xmticks {
+        for &xm in xmt {
+            if xm.is_finite() {
+                let px = sx(xm);
+                svg.push_str(&format!(
+                    "<line x1=\"{px:.2}\" y1=\"{}\" x2=\"{px:.2}\" y2=\"{}\" stroke=\"#666666\" stroke-width=\"0.8\"/>\n",
+                    mt + ph,
+                    mt + ph + 3.0
+                ));
+            }
+        }
+    }
+
+    // Reference ylines
+    for &yl in &opts.ylines {
+        if yl.is_finite() {
+            let py = sy(yl);
+            svg.push_str(&format!(
+                "<line data-yline=\"{}\" x1=\"{ml}\" y1=\"{py:.2}\" x2=\"{}\" y2=\"{py:.2}\" stroke=\"#c10534\" stroke-width=\"1.2\" stroke-dasharray=\"5,3\"/>\n",
+                format_tick(yl),
+                ml + pw
+            ));
+        }
+    }
+    for (yl, lbl) in &opts.yline_labels {
+        if yl.is_finite() {
+            let py = sy(*yl);
+            svg.push_str(&format!(
+                "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"start\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#222222\">{}</text>\n",
+                ml + pw + 6.0,
+                py + 3.5,
+                xml_escape(lbl)
+            ));
+        }
+    }
+
+    // Reference xlines
+    for &xl in &opts.xlines {
+        if xl.is_finite() {
+            let px = sx(xl);
+            svg.push_str(&format!(
+                "<line data-xline=\"{}\" x1=\"{px:.2}\" y1=\"{mt}\" x2=\"{px:.2}\" y2=\"{}\" stroke=\"#c10534\" stroke-width=\"1.2\" stroke-dasharray=\"5,3\"/>\n",
+                format_tick(xl),
+                mt + ph
+            ));
+        }
+    }
+
     // Series
     for (idx, s) in series_list.iter().enumerate() {
-        let color = PALETTE[idx % PALETTE.len()];
+        let st = opts.series_styles.get(idx);
+        let color = st
+            .and_then(|x| x.color.as_deref())
+            .unwrap_or(PALETTE[idx % PALETTE.len()]);
+        let sw = st.and_then(|x| x.stroke_width).unwrap_or(2.0);
+        let dash_attr = match st.and_then(|x| x.dasharray.as_deref()) {
+            Some(da) if !da.is_empty() => format!(" stroke-dasharray=\"{da}\""),
+            _ => String::new(),
+        };
         match s.kind {
             PlotKind::Scatter => {
-                for (&x, &y) in s.xs.iter().zip(s.ys.iter()) {
-                    svg.push_str(&format!(
-                        "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"3.2\" fill=\"{color}\" fill-opacity=\"0.85\"/>\n",
-                        sx(x),
-                        sy(y)
-                    ));
+                if !opts.hide_markers {
+                    for (&x, &y) in s.xs.iter().zip(s.ys.iter()) {
+                        svg.push_str(&format!(
+                            "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"3.2\" fill=\"{color}\" fill-opacity=\"0.85\"/>\n",
+                            sx(x),
+                            sy(y)
+                        ));
+                    }
                 }
             }
             PlotKind::Line | PlotKind::Connected => {
@@ -418,7 +970,7 @@ pub fn render_twoway_svg(
                         }
                     }
                     svg.push_str(&format!(
-                        "<path d=\"{d}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"2\"/>\n"
+                        "<path d=\"{d}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{sw:.2}\"{dash_attr}/>\n"
                     ));
                     if s.kind == PlotKind::Connected {
                         for &(x, y) in &pts {
@@ -434,7 +986,7 @@ pub fn render_twoway_svg(
             PlotKind::Bar => {
                 let n_bars = s.xs.len().max(1);
                 let bw = (pw / (n_bars as f64) * 0.65).clamp(2.0, 40.0);
-                let base_y = sy(0.0);
+                let base_y = sy(opts.base.unwrap_or(0.0));
                 for (&x, &y) in s.xs.iter().zip(s.ys.iter()) {
                     let px = sx(x) - bw / 2.0;
                     let py = sy(y);
@@ -445,6 +997,18 @@ pub fn render_twoway_svg(
                     ));
                 }
             }
+        }
+    }
+
+    // Optional marker text labels
+    for (lx, ly, text) in &opts.point_labels {
+        if lx.is_finite() && ly.is_finite() {
+            svg.push_str(&format!(
+                "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#222222\">{}</text>\n",
+                sx(*lx),
+                sy(*ly) - (if opts.hide_markers { 0.0 } else { 5.0 }),
+                xml_escape(text)
+            ));
         }
     }
 
@@ -463,9 +1027,24 @@ pub fn render_twoway_svg(
     // Titles
     if let Some(ref title) = opts.title {
         svg.push_str(&format!(
-            "<text x=\"{:.2}\" y=\"28\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"bold\" fill=\"#1e2d53\">{}</text>\n",
+            "<text x=\"{:.2}\" y=\"26\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"bold\" fill=\"#1e2d53\">{}</text>\n",
             w / 2.0,
             xml_escape(title)
+        ));
+    }
+    if let Some(ref sub) = opts.subtitle {
+        let sy_sub = if opts.title.is_some() { 44.0 } else { 24.0 };
+        svg.push_str(&format!(
+            "<text x=\"{:.2}\" y=\"{sy_sub:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#333333\">{}</text>\n",
+            w / 2.0,
+            xml_escape(sub)
+        ));
+    }
+    if let Some(ref note) = opts.note {
+        svg.push_str(&format!(
+            "<text x=\"{ml:.2}\" y=\"{:.2}\" text-anchor=\"start\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#555555\">{}</text>\n",
+            h - 6.0,
+            xml_escape(note)
         ));
     }
     let xt = opts.xtitle.as_deref().unwrap_or(x_label);
@@ -495,12 +1074,25 @@ pub fn render_twoway_svg(
         let ly = h - 18.0;
         let step_x = (pw / (series_list.len() as f64)).min(150.0);
         for (idx, s) in series_list.iter().enumerate() {
-            let color = PALETTE[idx % PALETTE.len()];
+            let st = opts.series_styles.get(idx);
+            let color = st
+                .and_then(|x| x.color.as_deref())
+                .unwrap_or(PALETTE[idx % PALETTE.len()]);
             let lx = ml + (idx as f64) * step_x;
-            svg.push_str(&format!(
-                "<rect x=\"{lx:.2}\" y=\"{:.2}\" width=\"12\" height=\"10\" fill=\"{color}\"/>\n",
-                ly - 9.0
-            ));
+            if let Some(da) = st.and_then(|x| x.dasharray.as_deref()).filter(|d| !d.is_empty()) {
+                let sw = st.and_then(|x| x.stroke_width).unwrap_or(2.0);
+                svg.push_str(&format!(
+                    "<line x1=\"{lx:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"{color}\" stroke-width=\"{sw:.2}\" stroke-dasharray=\"{da}\"/>\n",
+                    ly - 4.0,
+                    lx + 12.0,
+                    ly - 4.0
+                ));
+            } else {
+                svg.push_str(&format!(
+                    "<rect x=\"{lx:.2}\" y=\"{:.2}\" width=\"12\" height=\"10\" fill=\"{color}\"/>\n",
+                    ly - 9.0
+                ));
+            }
             svg.push_str(&format!(
                 "<text x=\"{:.2}\" y=\"{ly:.2}\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#222222\">{}</text>\n",
                 lx + 16.0,
