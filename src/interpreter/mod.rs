@@ -416,6 +416,7 @@ pub struct Interpreter {
     active_groups: Option<Grouping>,
     active_by_rows: Option<Vec<bool>>,
     preserves: Vec<(Option<Dataset>, Option<SvyDesign>)>,
+    snapshots: Vec<(usize, String, String, Option<Dataset>, Option<SvyDesign>)>,
     mi: MiState,
     frames: HashMap<String, Option<Dataset>>,
     current_frame: String,
@@ -533,6 +534,7 @@ impl Interpreter {
             active_groups: None,
             active_by_rows: None,
             preserves: Vec::new(),
+            snapshots: Vec::new(),
             mi: MiState::default(),
             frames: HashMap::new(),
             current_frame: "default".to_string(),
@@ -1506,6 +1508,14 @@ impl Interpreter {
             }
             "splitsample" => {
                 self.exec_splitsample(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cross" => {
+                self.exec_cross(rest)?;
+                Ok(Flow::Normal)
+            }
+            "snapshot" => {
+                self.exec_snapshot(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "cap" | "capt" | "captu" | "captur" | "capture" => {

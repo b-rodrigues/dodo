@@ -962,4 +962,194 @@ impl Interpreter {
         }
         Ok(())
     }
+
+    /// `[D] cross using filename`: form every pairwise combination of observations
+    /// between the dataset in memory and `filename` (using-outer, master-inner order).
+    pub(super) fn exec_cross(&mut self, rest: &str) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let (_, using_raw) = split_using_clause(main.trim())
+            .map_err(|_| rc_err(198, "cross requires 'using filename'"))?;
+        let raw_path = strip_quotes(using_raw.trim());
+        if raw_path.is_empty() {
+            return Err(rc_err(198, "cross requires a filename after 'using'"));
+        }
+        let mut using_path = self.resolve_path(raw_path)?;
+        if using_path.extension().is_none() {
+            using_path.set_extension("dta");
+        }
+        let using_ds = Dataset::from_dta(&using_path)?;
+        let master = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(3, "no data in memory"))?;
+        let mut new_vars = master.variables.clone();
+        let mut u_col_map: Vec<usize> = Vec::with_capacity(using_ds.variables.len());
+        let mut keep_u_cols: Vec<usize> = Vec::new();
+        for (ui, uv) in using_ds.variables.iter().enumerate() {
+            if let Some(mi) = master.variable_index(&uv.name) {
+                u_col_map.push(mi);
+            } else {
+                u_col_map.push(new_vars.len());
+                keep_u_cols.push(ui);
+                new_vars.push(uv.clone());
+            }
+        }
+        let mut new_rows: Vec<Vec<Cell>> =
+            Vec::with_capacity(master.row_count().saturating_mul(using_ds.row_count()));
+        for urow in &using_ds.rows {
+            for mrow in &master.rows {
+                let mut combined = mrow.clone();
+                for &ui in &keep_u_cols {
+                    combined.push(urow[ui].clone());
+                }
+                new_rows.push(combined);
+            }
+        }
+        let mut new_vlbls = master.value_labels.clone();
+        for vl in using_ds.value_labels {
+            if !new_vlbls.iter().any(|existing| existing.name() == vl.name()) {
+                new_vlbls.push(vl);
+            }
+        }
+        let ds = self.dataset.as_mut().unwrap();
+        ds.variables = new_vars;
+        ds.rows = new_rows;
+        ds.value_labels = new_vlbls;
+        ds.sort_order.clear();
+        self.data_changed = true;
+        Ok(())
+    }
+
+    /// `[D] snapshot save|list|restore|label|erase`
+    pub(super) fn exec_snapshot(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (raw_sub, raw_after) = split_word(rest.trim());
+        let (sub, after_owned) = if let Some(stripped) = raw_sub.strip_suffix(',') {
+            (stripped, format!(",{raw_after}"))
+        } else {
+            (raw_sub, raw_after.to_string())
+        };
+        let after = after_owned.as_str();
+        let sub_low = sub.to_ascii_lowercase();
+        let format_now = || -> String {
+            // Best-effort Stata-style timestamp `DD Mon YYYY HH:MM` in UTC
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let days = secs / 86_400;
+            let sod = secs % 86_400;
+            let hour = sod / 3_600;
+            let min = (sod % 3_600) / 60;
+            // Civil date from days since 1970-01-01 (Howard Hinnant algorithm)
+            let z = days as i64 + 719_468;
+            let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+            let doe = (z - era * 146_097) as u64;
+            let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+            let y = yoe as i64 + era * 400;
+            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+            let mp = (5 * doy + 2) / 153;
+            let d = doy - (153 * mp + 2) / 5 + 1;
+            let m = if mp < 10 { mp + 3 } else { mp - 9 };
+            let year = if m <= 2 { y + 1 } else { y };
+            const MONTHS: [&str; 12] = [
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+            ];
+            let mon = MONTHS[(m as usize).saturating_sub(1).min(11)];
+            format!("{d:02} {mon} {year:04} {hour:02}:{min:02}")
+        };
+        match sub_low.as_str() {
+            "save" => {
+                let (_main, options) = split_comma(after);
+                let mut label = String::new();
+                for opt in split_option_tokens(options) {
+                    if let Some(inner) = parse_paren_option(&opt, &["label", "lab", "l"]) {
+                        label = strip_quotes(inner.trim()).to_string();
+                    }
+                }
+                let id = self.snapshots.last().map(|s| s.0 + 1).unwrap_or(1);
+                let ts = format_now();
+                self.snapshots.push((
+                    id,
+                    label.clone(),
+                    ts.clone(),
+                    self.dataset.clone(),
+                    self.svy_design.clone(),
+                ));
+                self.r_results.clear();
+                self.r_results
+                    .insert("snapshot".to_string(), Cell::Number(id as f64));
+                if !quiet {
+                    if label.is_empty() {
+                        println!("snapshot {id} created at {ts}");
+                    } else {
+                        println!("snapshot {id} ({label}) created at {ts}");
+                    }
+                }
+                Ok(())
+            }
+            "list" => {
+                if !quiet {
+                    if self.snapshots.is_empty() {
+                        println!("(no snapshots saved)");
+                    } else {
+                        for (id, label, ts, _, _) in &self.snapshots {
+                            if label.is_empty() {
+                                println!("snapshot {id} created at {ts}");
+                            } else {
+                                println!("snapshot {id} ({label}) created at {ts}");
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
+            "restore" => {
+                let id: usize = after
+                    .trim()
+                    .parse()
+                    .map_err(|_| rc_err(198, "snapshot restore requires a snapshot number"))?;
+                let found = self
+                    .snapshots
+                    .iter()
+                    .find(|s| s.0 == id)
+                    .cloned()
+                    .ok_or_else(|| rc_err(198, format!("snapshot {id} not found")))?;
+                self.dataset = found.3;
+                self.svy_design = found.4;
+                self.data_changed = true;
+                Ok(())
+            }
+            "label" => {
+                let (id_tok, lbl_raw) = split_word(after.trim());
+                let id: usize = id_tok
+                    .parse()
+                    .map_err(|_| rc_err(198, "snapshot label requires a snapshot number"))?;
+                let new_lbl = strip_quotes(lbl_raw.trim()).to_string();
+                let entry = self
+                    .snapshots
+                    .iter_mut()
+                    .find(|s| s.0 == id)
+                    .ok_or_else(|| rc_err(198, format!("snapshot {id} not found")))?;
+                entry.1 = new_lbl;
+                Ok(())
+            }
+            "erase" => {
+                let arg = after.trim();
+                if arg == "_all" {
+                    self.snapshots.clear();
+                    return Ok(());
+                }
+                let id: usize = arg
+                    .parse()
+                    .map_err(|_| rc_err(198, "snapshot erase requires a snapshot number or _all"))?;
+                let before = self.snapshots.len();
+                self.snapshots.retain(|s| s.0 != id);
+                if self.snapshots.len() == before {
+                    return Err(rc_err(198, format!("snapshot {id} not found")));
+                }
+                Ok(())
+            }
+            other => Err(subcommand_err("snapshot", other)),
+        }
+    }
 }

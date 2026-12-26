@@ -6319,12 +6319,17 @@ impl Interpreter {
             return Err(rc_err(198, "range syntax: range varname #first #last [#obs]"));
         }
         let vname = tokens[0].to_string();
+        let env = self.scalar_env();
         let first: f64 = tokens[1]
             .parse()
-            .map_err(|_| rc_err(198, format!("invalid range start: {}", tokens[1])))?;
+            .ok()
+            .or_else(|| evaluate(tokens[1], &env).ok()?.as_number())
+            .ok_or_else(|| rc_err(198, format!("invalid range start: {}", tokens[1])))?;
         let last: f64 = tokens[2]
             .parse()
-            .map_err(|_| rc_err(198, format!("invalid range end: {}", tokens[2])))?;
+            .ok()
+            .or_else(|| evaluate(tokens[2], &env).ok()?.as_number())
+            .ok_or_else(|| rc_err(198, format!("invalid range end: {}", tokens[2])))?;
         let cur_n = self.dataset.as_ref().map(|d| d.row_count()).unwrap_or(0);
         let n_obs: usize = if let Some(n_tok) = tokens.get(3) {
             n_tok
@@ -6356,11 +6361,15 @@ impl Interpreter {
         }
         // Extend dataset rows if n_obs > cur_n
         if n_obs > ds.row_count() {
-            let need = n_obs - ds.row_count();
+            let old_n = ds.row_count();
+            let need = n_obs - old_n;
             let col_types: Vec<VariableType> = ds.variables.iter().map(|v| v.storage_type).collect();
             for _ in 0..need {
                 let empty_row: Vec<Cell> = col_types.iter().map(|&t| default_missing_cell(t)).collect();
                 ds.rows.push(empty_row);
+            }
+            if !self.options.quiet {
+                println!("Number of observations (_N) was {old_n}, now {n_obs}.");
             }
         }
         let total_rows = ds.row_count();

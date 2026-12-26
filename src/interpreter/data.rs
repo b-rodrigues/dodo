@@ -6875,7 +6875,7 @@ impl Interpreter {
         };
         let option_text = options.trim().to_ascii_lowercase();
         let mut order = Vec::new();
-        if option_text == "alphabetical" || option_text == "alpha" {
+        if option_text == "alphabetical" || option_text == "alphabetic" || option_text == "alpha" {
             let mut indices: Vec<usize> = (0..dataset.variables.len()).collect();
             indices.sort_by_key(|&index| dataset.variables[index].name.to_ascii_lowercase());
             order = indices;

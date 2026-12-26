@@ -613,6 +613,7 @@ pub fn subcommands_for(cmd: &str) -> Option<&'static [&'static str]> {
         "printer" => Some(&["define", "query"]),
         "timer" => Some(&["clear", "list", "off", "on"]),
         "notes" | "note" => Some(&["drop", "list", "renumber", "replace", "search"]),
+        "snapshot" => Some(&["erase", "label", "list", "restore", "save"]),
         "power" => Some(&["onemean", "oneproportion", "twomeans", "twoproportions"]),
         "teffects" => Some(&["aipw", "ipw", "ipwra", "nnmatch", "psmatch", "ra"]),
         "sts" => Some(&["generate", "graph", "list", "test"]),

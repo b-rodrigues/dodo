@@ -13,8 +13,8 @@
 
 describe_var_names <- function(res) {
   lines <- res$lines
-  hits <- grep("^\\s+(make|mpg|price|weight|length|rep78)\\s{2,}", lines, value = TRUE)
-  trimws(sub("^\\s+(\\S+).*", "\\1", hits))
+  hits <- grep("^\\s*(make|mpg|price|weight|length|rep78)\\s{2,}", lines, value = TRUE)
+  trimws(sub("^\\s*(\\S+).*", "\\1", hits))
 }
 
 test_that("dorder: manual example starts with auto4 in its original order", {
@@ -40,7 +40,7 @@ test_that("dorder: manual example starts with auto4 in its original order", {
 
 test_that("dorder: manual example moves length last", {
   res <- run_manual_example(
-    c("use \"auto4.dta\"", "order length, last", "describe"),
+    c("use \"auto4.dta\"", "order make mpg", "order length, last", "describe"),
     data = c("auto4")
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
