@@ -2010,7 +2010,12 @@ impl Interpreter {
                     }
                     println!();
                     for r in 0..mat.rows {
-                        print!("{:>12}", mat.row_names[r]);
+                        let rn = mat.row_names[r].as_str();
+                        let r_lbl = match mat.row_eqs.get(r).map(String::as_str) {
+                            Some(eq) if !eq.is_empty() && eq != "_" => format!("{eq}:{rn}"),
+                            _ => rn.to_string(),
+                        };
+                        print!("{r_lbl:>12}");
                         for c in 0..mat.cols {
                             let v = mat.get(r, c);
                             if crate::matrix::is_mat_missing(v) {

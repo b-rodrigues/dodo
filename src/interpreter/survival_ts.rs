@@ -217,16 +217,40 @@ impl Interpreter {
         self.se_coefs = Some(fitted.se_map());
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
-            println!(
-                "Cox regression (N = {}, Failures = {}, Log likelihood = {:.6})",
-                fitted.n_obs,
-                fitted
-                    .extra_e
-                    .get("N_fail")
-                    .and_then(Cell::as_number)
-                    .unwrap_or(0.0) as usize,
-                fitted.ll.unwrap_or(0.0)
-            );
+            let n_fail = fitted
+                .extra_e
+                .get("N_fail")
+                .and_then(Cell::as_number)
+                .unwrap_or(0.0) as usize;
+            let ll = fitted.ll.unwrap_or(0.0);
+            let ll_0 = fitted.ll_0.unwrap_or(ll);
+            let df_m = fitted.df_m;
+            let lr_chi2 = fitted.chi2.unwrap_or((2.0 * (ll - ll_0)).max(0.0));
+            let p_chi2 = if df_m > 0 {
+                1.0 - crate::regression::nchi2_cdf(df_m as f64, 0.0, lr_chi2)
+            } else {
+                f64::NAN
+            };
+            let r2_p = if ll_0 < 0.0 { 1.0 - ll / ll_0 } else { f64::NAN };
+            let title = if fitted.extra_e.get("ties").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None }) == Some("efron") {
+                "Cox regression -- Efron method for ties"
+            } else {
+                "Cox regression -- Breslow method for ties"
+            };
+            println!();
+            println!("{title}");
+            println!();
+            println!("{:<48}Number of obs     = {:>10}", "No. of subjects = ".to_string() + &crate::interpreter::coef_table::fmt_int_commas(fitted.n_obs), crate::interpreter::coef_table::fmt_int_commas(fitted.n_obs));
+            println!("{:<48}", format!("No. of failures = {}", crate::interpreter::coef_table::fmt_int_commas(n_fail)));
+            println!("{:<48}LR chi2({df_m})        = {:>10.2}", "Entry time _t0", lr_chi2);
+            if p_chi2.is_finite() {
+                println!("{:<48}Prob > chi2       = {:>10.4}", "", p_chi2);
+            }
+            if r2_p.is_finite() {
+                println!("{:<48}Pseudo R2         = {:>10.4}", format!("Log likelihood = {:>11.4}", ll), r2_p);
+            } else {
+                println!("Log likelihood = {:>11.4}", ll);
+            }
             let lvl = self.level;
             let zcrit = crate::regression::normal_inv_cdf(1.0 - (1.0 - lvl / 100.0) / 2.0);
             let col_lbl = if !nohr { "Haz. ratio" } else { "Coefficient" };

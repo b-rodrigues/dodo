@@ -521,9 +521,32 @@ impl Interpreter {
                 println!("{}", "-".repeat(78));
                 println!("{:>12}   {:>11}  Legend", "", "Margin");
                 println!("{}", "-".repeat(78));
+                let mut seen_bn_vars: std::collections::HashSet<String> = std::collections::HashSet::new();
+                for nm in &reg.term_names {
+                    if let Some((pfx, var)) = nm.split_once('.') {
+                        if !nm.contains('#') && (pfx.ends_with("bn") || pfx.ends_with('b')) {
+                            seen_bn_vars.insert(var.to_ascii_lowercase());
+                        }
+                    }
+                }
                 for (nm, &est) in reg.term_names.iter().zip(&reg.coefs) {
+                    let leg_nm = if !nm.contains('#') {
+                        if let Some((pfx, var)) = nm.split_once('.') {
+                            let is_plain_num = !pfx.is_empty()
+                                && pfx.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+                            if is_plain_num && seen_bn_vars.insert(var.to_ascii_lowercase()) {
+                                format!("{pfx}bn.{var}")
+                            } else {
+                                nm.clone()
+                            }
+                        } else {
+                            nm.clone()
+                        }
+                    } else {
+                        nm.clone()
+                    };
                     println!(
-                        "{nm:>12}   {:>11}  _b[{nm}]",
+                        "{nm:>12}   {:>11}  _b[{leg_nm}]",
                         coef_table::fmt_g(est, 9)
                     );
                 }
@@ -773,6 +796,8 @@ impl Interpreter {
             }
         }
         let mut balanced_grids: Vec<Vec<(usize, f64)>> = vec![Vec::new()];
+        let mut balanced_factor_weights: std::collections::HashMap<(usize, u64), f64> =
+            std::collections::HashMap::new();
         for bv in &balanced_vars {
             if let Ok(bcol) = dataset.column_index(bv) {
                 let mut lvls: Vec<f64> = Vec::new();
@@ -785,6 +810,11 @@ impl Interpreter {
                 }
                 lvls.sort_by(|a, b| a.total_cmp(b));
                 if !lvls.is_empty() {
+                    let w = 1.0 / (lvls.len() as f64);
+                    for &lv in &lvls {
+                        let canon_lv = if lv == 0.0 { 0.0 } else { lv };
+                        balanced_factor_weights.insert((bcol, canon_lv.to_bits()), w);
+                    }
                     let mut next = Vec::new();
                     for g in &balanced_grids {
                         for &lv in &lvls {
@@ -1700,7 +1730,28 @@ impl Interpreter {
             if cell_has_empty_strict(overrides) {
                 return f64::NAN;
             }
-            let active_balanced: Vec<Vec<(usize, f64)>> = if balanced_vars.is_empty() {
+            let use_balanced_weights = !emptycells_reweight
+                && !balanced_factor_weights.is_empty()
+                && custom_expr.is_none()
+                && !is_sureg
+                && !is_mlogit
+                && !is_special_predict
+                && !is_churdle
+                && !(is_hetoprobit && (predict_sigma || hetoprobit_cat_idx.is_some()));
+            let eff_factor_map_owned: Option<std::collections::HashMap<(usize, u64), f64>> =
+                if use_balanced_weights {
+                    let mut m = at_factor_map.clone();
+                    for (&(c, lv_bits), &w) in &balanced_factor_weights {
+                        if !overrides.iter().any(|&(oc, _)| oc == c) {
+                            m.entry((c, lv_bits)).or_insert(w);
+                        }
+                    }
+                    Some(m)
+                } else {
+                    None
+                };
+            let eff_factor_map = eff_factor_map_owned.as_ref().unwrap_or(&at_factor_map);
+            let active_balanced: Vec<Vec<(usize, f64)>> = if balanced_vars.is_empty() || use_balanced_weights {
                 vec![Vec::new()]
             } else {
                 // Deduplicate after removing overridden columns so weights stay uniform.
@@ -1746,7 +1797,7 @@ impl Interpreter {
                                     Some(if (ov - *level).abs() < 1e-9 { 1.0 } else { 0.0 })
                                 } else if let Some(&(_, bv)) = b_ov.iter().find(|&&(bc, _)| bc == *col) {
                                     Some(if (bv - *level).abs() < 1e-9 { 1.0 } else { 0.0 })
-                                } else if let Some(&w) = at_factor_map.get(&(
+                                } else if let Some(&w) = eff_factor_map.get(&(
                                     *col,
                                     (if *level == 0.0 { 0.0 } else { *level }).to_bits(),
                                 )) {
@@ -1852,7 +1903,7 @@ impl Interpreter {
                     let mut eta = 0.0;
                     let mut ok = true;
                     for (j, term) in reg.terms.iter().enumerate() {
-                        if let Some(v) = eval_term_with_factors(term, &row, overrides, &at_factor_map) {
+                        if let Some(v) = eval_term_with_factors(term, &row, overrides, eff_factor_map) {
                             eta += v * coefs[j];
                         } else {
                             ok = false;
@@ -19262,22 +19313,24 @@ impl Interpreter {
                 RocPredStat::Pauc => {
                     if !at_val.is_finite() || at_val <= 0.0 || at_val > 1.0 {
                         f64::NAN
+                    } else if at_val >= 1.0 {
+                        normal_cdf(a / (1.0 + s * s).sqrt())
                     } else {
-                        let n = intpts;
-                        let h = at_val / n as f64;
-                        let f_end = if s > 0.0 { 0.0 } else if s < 0.0 { 1.0 } else { normal_cdf(a) };
-                        let mut sum = 0.5 * f_end;
+                        // Substitute t = Phi(z), dt = phi(z) dz to eliminate the
+                        // singularity of Phi^{-1}(t) at t = 0 and integrate with
+                        // composite Simpson's rule.
+                        let z_hi = normal_inv_cdf(at_val);
+                        let z_lo = (z_hi - 10.0).min(-10.0);
+                        let n = (intpts.max(200) + 1) & !1;
+                        let h = (z_hi - z_lo) / n as f64;
+                        let integrand = |z: f64| normal_cdf(a + s * z) * norm_pdf(z);
+                        let mut sum = integrand(z_lo) + integrand(z_hi);
                         for m in 1..n {
-                            let t = m as f64 * h;
-                            sum += normal_cdf(a + s * normal_inv_cdf(t));
+                            let z = z_lo + m as f64 * h;
+                            let w = if m % 2 == 1 { 4.0 } else { 2.0 };
+                            sum += w * integrand(z);
                         }
-                        if at_val < 1.0 {
-                            sum += 0.5 * normal_cdf(a + s * normal_inv_cdf(at_val));
-                        } else {
-                            let f1 = if s > 0.0 { 1.0 } else if s < 0.0 { 0.0 } else { normal_cdf(a) };
-                            sum += 0.5 * f1;
-                        }
-                        sum * h
+                        sum * h / 3.0
                     }
                 }
             }
@@ -19319,25 +19372,27 @@ impl Interpreter {
                     g[k_rc + 1] = -ph * z / s;
                 }
                 RocPredStat::Pauc => {
-                    let n = intpts;
-                    let h = at_val / n as f64;
+                    let z_hi = if at_val < 1.0 { normal_inv_cdf(at_val) } else { 10.0 };
+                    let z_lo = (z_hi - 10.0).min(-10.0);
+                    let n = (intpts.max(200) + 1) & !1;
+                    let h = (z_hi - z_lo) / n as f64;
                     let mut int_b0 = 0.0;
                     let mut int_s = 0.0;
-                    for m in 1..n {
-                        let t = m as f64 * h;
-                        let zt = normal_inv_cdf(t);
-                        let ph = norm_pdf(a + s * zt);
-                        int_b0 += ph;
-                        int_s += ph * zt;
+                    for m in 0..=n {
+                        let z = z_lo + m as f64 * h;
+                        let w = if m == 0 || m == n {
+                            1.0
+                        } else if m % 2 == 1 {
+                            4.0
+                        } else {
+                            2.0
+                        };
+                        let ph = norm_pdf(a + s * z) * norm_pdf(z);
+                        int_b0 += w * ph;
+                        int_s += w * ph * z;
                     }
-                    if at_val < 1.0 {
-                        let zt = normal_inv_cdf(at_val);
-                        let ph = norm_pdf(a + s * zt);
-                        int_b0 += 0.5 * ph;
-                        int_s += 0.5 * ph * zt;
-                    }
-                    int_b0 *= h;
-                    int_s *= h;
+                    int_b0 *= h / 3.0;
+                    int_s *= h / 3.0;
                     for j in 0..k_rc {
                         g[j] = x_rc[j] * int_b0;
                     }

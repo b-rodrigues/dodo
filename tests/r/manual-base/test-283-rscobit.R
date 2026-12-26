@@ -149,11 +149,8 @@ test_that("scobit: Example 2 factor interaction model (union.dta)", {
     tol = c(5e-4, 5e-2, 5e-58, 5e+59),
     label = "union alpha"
   )
-  expect_manual_row_approx(
-    res, "LR\\s+test\\s+of\\s+alpha=1:\\s+chi2\\(1\\)\\s*=\\s*",
-    c(3.76, 0.0524),
-    tol = c(5e-3, 5e-5),
-    label = "union LR test of alpha=1"
+  expect_manual_output_match(
+    res, "LR\\s+test\\s+of\\s+alpha=1:\\s+chi2\\(1\\)\\s*=\\s*3\\.76\\s+Prob\\s+>\\s+chi2\\s*=\\s*0\\.0524"
   )
 })
 

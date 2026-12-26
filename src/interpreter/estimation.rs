@@ -14984,7 +14984,7 @@ impl Interpreter {
             let (mut z_names, z_terms) = if inst_spec.is_empty() {
                 (Vec::new(), Vec::new())
             } else {
-                let itoks = Self::split_fv_tokens(&inst_spec);
+                let itoks = Self::expand_fv_paren_tokens(&inst_spec);
                 expand_rhs_design(dataset, &itoks, &row_indices)?
             };
             if !inst_nocons {
@@ -15458,10 +15458,9 @@ impl Interpreter {
     ) -> Result<(), String> {
         let n_eq = eq_specs.len();
         let mut eq_names: Vec<String> = Vec::with_capacity(n_eq);
-        let mut eq_deps: Vec<String> = Vec::with_capacity(n_eq);
-        let mut eq_terms: Vec<Vec<(String, GmmIndexTerm)>> = Vec::with_capacity(n_eq);
-        let mut param_labels: Vec<String> = Vec::new();
-        let mut param_index: HashMap<String, usize> = HashMap::new();
+        let mut eq_deps: Vec<Option<String>> = Vec::with_capacity(n_eq);
+        let mut eq_lc_prefixes: Vec<Option<String>> = Vec::with_capacity(n_eq);
+        let mut eq_raw_terms: Vec<Vec<GmmIndexTerm>> = Vec::with_capacity(n_eq);
 
         for (ei, raw_eq) in eq_specs.iter().enumerate() {
             let (nm_opt, body_raw) = Self::split_gmm_eq_prefix(raw_eq.trim());
@@ -15469,15 +15468,20 @@ impl Interpreter {
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| format!("{}", ei + 1));
             let body_exp = Self::expand_gmm_lc_backrefs(body_raw);
-            let Some((dep_s, rhs_s)) = body_exp.split_once('-') else {
-                return Err(format!("gmm: equation {eq_name} must be of the form (y - ...)"));
-            };
-            let dep_tok = dep_s.trim().to_string();
-            let rhs_trim = rhs_s.trim();
-            let (inner_expr, std_signs) = if rhs_trim.starts_with('(') && rhs_trim.ends_with(')') {
-                (rhs_trim[1..rhs_trim.len() - 1].trim(), true)
+            let body_trim = body_exp.trim();
+            let (dep_tok_opt, inner_expr, std_signs, negate_all) = if body_trim.starts_with('{') {
+                (None, body_trim, true, true)
+            } else if let Some((dep_s, rhs_s)) = body_exp.split_once('-') {
+                let dep_tok = dep_s.trim().to_string();
+                let rhs_trim = rhs_s.trim();
+                let (inner, ss) = if rhs_trim.starts_with('(') && rhs_trim.ends_with(')') {
+                    (rhs_trim[1..rhs_trim.len() - 1].trim(), true)
+                } else {
+                    (rhs_trim, false)
+                };
+                (Some(dep_tok), inner, ss, false)
             } else {
-                (rhs_trim, false)
+                return Err(format!("gmm: equation {eq_name} must be of the form (y - ...)"));
             };
             // Determine optional linear-combination equation prefix (e.g. `xb` in `{xb: a b _cons}`)
             let lc_eq_prefix = if inner_expr.starts_with('{') && inner_expr.ends_with('}') {
@@ -15488,29 +15492,19 @@ impl Interpreter {
             } else {
                 None
             };
-            let terms = Self::parse_gmm_index_terms(inner_expr, std_signs)?;
+            let mut terms = Self::parse_gmm_index_terms(inner_expr, std_signs)?;
             if terms.is_empty() {
                 return Err(format!("gmm: could not parse parameters from equation {eq_name}"));
             }
-            let mut labeled = Vec::with_capacity(terms.len());
-            for t in terms {
-                let full_lbl = if t.label.starts_with('/') || t.label.contains(':') {
-                    t.label.clone()
-                } else if let Some(ref lp) = lc_eq_prefix {
-                    format!("{lp}:{}", t.label)
-                } else {
-                    format!("{eq_name}:{}", t.label)
-                };
-                if !param_index.contains_key(&full_lbl) {
-                    let id = param_labels.len();
-                    param_labels.push(full_lbl.clone());
-                    param_index.insert(full_lbl.clone(), id);
+            if negate_all {
+                for t in &mut terms {
+                    t.sign = -t.sign;
                 }
-                labeled.push((full_lbl, t));
             }
             eq_names.push(eq_name);
-            eq_deps.push(dep_tok);
-            eq_terms.push(labeled);
+            eq_deps.push(dep_tok_opt);
+            eq_lc_prefixes.push(lc_eq_prefix);
+            eq_raw_terms.push(terms);
         }
 
         // Map instruments(...) options to each equation
@@ -15547,10 +15541,15 @@ impl Interpreter {
         }
         let _ = any_inst;
 
-        let px = param_labels.len();
+        let mut param_labels: Vec<String> = Vec::new();
+        let mut param_index: HashMap<String, usize> = HashMap::new();
+        let mut norm_param_index: HashMap<String, usize> = HashMap::new();
+        let mut legend_labels: Vec<String> = Vec::new();
+
         let (
             n,
             pz,
+            px,
             dep_col_0,
             dep_name_0,
             inst_strs,
@@ -15571,23 +15570,193 @@ impl Interpreter {
                 .enumerate()
                 .filter_map(|(i, &k)| if k { Some(i) } else { None })
                 .collect();
-            let dep_cols: Vec<usize> = eq_deps
+            let dep_cols: Vec<Option<usize>> = eq_deps
                 .iter()
-                .map(|d| ds.column_index(d))
-                .collect::<Result<_, _>>()?;
-            let mut x_col_map: Vec<Vec<(usize, Option<usize>, f64)>> = Vec::with_capacity(n_eq);
-            for eq_t in &eq_terms {
-                let mut m = Vec::with_capacity(eq_t.len());
-                for (lbl, t) in eq_t {
-                    let pid = param_index[lbl];
-                    let col = match &t.var_name {
-                        Some(v) => Some(ds.column_index(v)?),
-                        None => None,
-                    };
-                    m.push((pid, col, t.sign));
+                .map(|d_opt| match d_opt {
+                    Some(d) => Ok(Some(ds.column_index(d)?)),
+                    None => Ok(None),
+                })
+                .collect::<Result<_, String>>()?;
+            let mut x_col_map: Vec<Vec<(usize, Option<crate::regression::DesignTerm>, f64)>> =
+                Vec::with_capacity(n_eq);
+            for ei in 0..n_eq {
+                let eq_name = &eq_names[ei];
+                let lc_eq_prefix = &eq_lc_prefixes[ei];
+                let terms = &eq_raw_terms[ei];
+                let mut m: Vec<(usize, Option<crate::regression::DesignTerm>, f64)> =
+                    Vec::with_capacity(terms.len());
+                let mut idx_t = 0usize;
+                while idx_t < terms.len() {
+                    let t = &terms[idx_t];
+                    // Explicit parameter back-reference `{eq:pname}*var` (label already contains `:`)
+                    if t.label.contains(':') {
+                        let norm_k = Self::normalize_fv_param_key(&t.label);
+                        let pid = if let Some(&id) = param_index
+                            .get(&t.label)
+                            .or_else(|| norm_param_index.get(&norm_k))
+                        {
+                            id
+                        } else {
+                            let id = param_labels.len();
+                            param_labels.push(t.label.clone());
+                            legend_labels.push(t.label.clone());
+                            param_index.insert(t.label.clone(), id);
+                            norm_param_index.insert(norm_k, id);
+                            id
+                        };
+                        let dt_opt = match &t.var_name {
+                            None => None,
+                            Some(v) if Self::gmm_is_fv_token(v) => {
+                                let (_, mut et) =
+                                    expand_rhs_design(ds, std::slice::from_ref(v), &row_indices)?;
+                                et.pop()
+                            }
+                            Some(v) => {
+                                Some(crate::regression::DesignTerm::Continuous(ds.column_index(v)?))
+                            }
+                        };
+                        m.push((pid, dt_opt, t.sign));
+                        idx_t += 1;
+                        continue;
+                    }
+                    // Standalone parameter back-reference `{eq:pname}` matching an already-defined param
+                    if let (Some(ref ep), Some(_)) = (&t.eq_prefix, &t.var_name) {
+                        let cand = format!("{ep}:{}", t.label);
+                        let norm_k = Self::normalize_fv_param_key(&cand);
+                        if let Some(&id) = param_index
+                            .get(&cand)
+                            .or_else(|| norm_param_index.get(&norm_k))
+                        {
+                            m.push((id, None, t.sign));
+                            idx_t += 1;
+                            continue;
+                        }
+                    }
+                    match &t.var_name {
+                        None => {
+                            let full_lbl = if t.label.starts_with('/') || t.label.contains(':') {
+                                t.label.clone()
+                            } else if let Some(ref lp) = t.eq_prefix.as_ref().or(lc_eq_prefix.as_ref())
+                            {
+                                format!("{lp}:{}", t.label)
+                            } else {
+                                format!("{eq_name}:{}", t.label)
+                            };
+                            let norm_k = Self::normalize_fv_param_key(&full_lbl);
+                            let pid = if let Some(&id) = param_index
+                                .get(&full_lbl)
+                                .or_else(|| norm_param_index.get(&norm_k))
+                            {
+                                id
+                            } else {
+                                let id = param_labels.len();
+                                param_labels.push(full_lbl.clone());
+                                legend_labels.push(full_lbl.clone());
+                                param_index.insert(full_lbl.clone(), id);
+                                norm_param_index.insert(norm_k, id);
+                                id
+                            };
+                            m.push((pid, None, t.sign));
+                            idx_t += 1;
+                        }
+                        Some(v) if Self::gmm_is_fv_token(v) => {
+                            let eqp = t.eq_prefix.clone().or_else(|| lc_eq_prefix.clone());
+                            let sgn = t.sign;
+                            let mut group_toks = Vec::new();
+                            let mut ibn_vars: std::collections::HashSet<String> =
+                                std::collections::HashSet::new();
+                            while idx_t < terms.len() {
+                                let tt = &terms[idx_t];
+                                let tt_eqp =
+                                    tt.eq_prefix.clone().or_else(|| lc_eq_prefix.clone());
+                                if tt_eqp == eqp && tt.sign == sgn && !tt.label.contains(':') {
+                                    if let Some(ref vv) = tt.var_name {
+                                        if Self::gmm_is_fv_token(vv) {
+                                            let vl = vv.to_ascii_lowercase();
+                                            if let Some(rest) = vl.strip_prefix("ibn.") {
+                                                let base = rest.split('#').next().unwrap_or(rest);
+                                                ibn_vars.insert(base.to_string());
+                                            }
+                                            group_toks.push(vv.clone());
+                                            idx_t += 1;
+                                            continue;
+                                        }
+                                    }
+                                }
+                                break;
+                            }
+                            let (exp_names, exp_terms) =
+                                expand_rhs_design(ds, &group_toks, &row_indices)?;
+                            let mut ibn_first: HashMap<String, String> = HashMap::new();
+                            for nm in &exp_names {
+                                let head = nm.split('#').next().unwrap_or(nm);
+                                if let Some((lv, vn)) = head.split_once('.') {
+                                    let vlow = vn.to_ascii_lowercase();
+                                    if ibn_vars.contains(&vlow) && !ibn_first.contains_key(&vlow) {
+                                        ibn_first.insert(vlow, lv.to_string());
+                                    }
+                                }
+                            }
+                            for (en, et) in exp_names.into_iter().zip(exp_terms) {
+                                let full_lbl = if let Some(ref ep) = eqp {
+                                    format!("{ep}:{en}")
+                                } else {
+                                    format!("{eq_name}:{en}")
+                                };
+                                let norm_k = Self::normalize_fv_param_key(&full_lbl);
+                                let pid = if let Some(&id) = param_index
+                                    .get(&full_lbl)
+                                    .or_else(|| norm_param_index.get(&norm_k))
+                                {
+                                    id
+                                } else {
+                                    let leg = Self::gmm_format_bn_legend(&en, &ibn_first);
+                                    let id = param_labels.len();
+                                    param_labels.push(full_lbl.clone());
+                                    legend_labels.push(leg);
+                                    param_index.insert(full_lbl.clone(), id);
+                                    norm_param_index.insert(norm_k, id);
+                                    id
+                                };
+                                m.push((pid, Some(et), sgn));
+                            }
+                        }
+                        Some(v) => {
+                            let full_lbl = if t.label.starts_with('/') || t.label.contains(':') {
+                                t.label.clone()
+                            } else if let Some(ref lp) = t.eq_prefix.as_ref().or(lc_eq_prefix.as_ref())
+                            {
+                                format!("{lp}:{}", t.label)
+                            } else {
+                                format!("{eq_name}:{}", t.label)
+                            };
+                            let norm_k = Self::normalize_fv_param_key(&full_lbl);
+                            let pid = if let Some(&id) = param_index
+                                .get(&full_lbl)
+                                .or_else(|| norm_param_index.get(&norm_k))
+                            {
+                                id
+                            } else {
+                                let id = param_labels.len();
+                                param_labels.push(full_lbl.clone());
+                                legend_labels.push(full_lbl.clone());
+                                param_index.insert(full_lbl.clone(), id);
+                                norm_param_index.insert(norm_k, id);
+                                id
+                            };
+                            let col = ds.column_index(v)?;
+                            m.push((
+                                pid,
+                                Some(crate::regression::DesignTerm::Continuous(col)),
+                                t.sign,
+                            ));
+                            idx_t += 1;
+                        }
+                    }
                 }
                 x_col_map.push(m);
             }
+            let px = param_labels.len();
             let mut z_terms_eq: Vec<Vec<crate::regression::DesignTerm>> = Vec::with_capacity(n_eq);
             let mut z_names_eq: Vec<Vec<String>> = Vec::with_capacity(n_eq);
             let mut pz_offsets: Vec<usize> = Vec::with_capacity(n_eq + 1);
@@ -15596,7 +15765,7 @@ impl Interpreter {
                 let (mut names, terms_z) = if spec.is_empty() {
                     (Vec::new(), Vec::new())
                 } else {
-                    let itoks = Self::split_fv_tokens(spec);
+                    let itoks = Self::expand_fv_paren_tokens(spec);
                     expand_rhs_design(ds, &itoks, &row_indices)?
                 };
                 if !nocons {
@@ -15639,16 +15808,22 @@ impl Interpreter {
                 let mut x_tmp = Vec::with_capacity(n_eq);
                 let mut z_tmp = Vec::with_capacity(n_eq);
                 for ei in 0..n_eq {
-                    let Some(yv) = row[dep_cols[ei]].as_number() else {
-                        ok = false;
-                        break;
+                    let yv = match dep_cols[ei] {
+                        Some(dc) => {
+                            let Some(v) = row[dc].as_number() else {
+                                ok = false;
+                                break;
+                            };
+                            v
+                        }
+                        None => 0.0,
                     };
                     y_tmp.push(yv);
                     let mut xr = Vec::with_capacity(x_col_map[ei].len());
-                    for &(pid, col_opt, sgn) in &x_col_map[ei] {
-                        match col_opt {
-                            Some(c) => {
-                                if let Some(v) = row[c].as_number() {
+                    for &(pid, ref dt_opt, sgn) in &x_col_map[ei] {
+                        match dt_opt {
+                            Some(dt) => {
+                                if let Some(v) = dt.eval(row) {
                                     xr.push((pid, sgn * v));
                                 } else {
                                     ok = false;
@@ -16019,11 +16194,13 @@ impl Interpreter {
             } else {
                 None
             };
+            let first_dep_col = dep_cols.iter().find_map(|&c| c).unwrap_or(0);
             (
                 n,
                 pz,
-                dep_cols[0],
-                ds.variables[dep_cols[0]].name.clone(),
+                px,
+                first_dep_col,
+                ds.variables[first_dep_col].name.clone(),
                 inst_strs,
                 b_hat,
                 vcov,
@@ -16149,7 +16326,8 @@ impl Interpreter {
                 println!("{:>lbl_w$} | Coefficient  Legend", "");
                 println!("{}+{}", "-".repeat(lbl_w + 1), "-".repeat(64));
                 for (j, lbl) in param_labels.iter().enumerate() {
-                    println!("{lbl:>lbl_w$} | {:>11}  _b[{lbl}]", fmt_g(coefs[j], 9));
+                    let leg = legend_labels.get(j).map(String::as_str).unwrap_or(lbl.as_str());
+                    println!("{lbl:>lbl_w$} | {:>11}  _b[{leg}]", fmt_g(coefs[j], 9));
                 }
             } else {
                 if !matches!(vce_mode, GmmWType::Unadjusted) {
@@ -16181,9 +16359,20 @@ impl Interpreter {
                     let (b, se) = (coefs[j], vcov[j][j].max(0.0).sqrt());
                     let z = if se > 0.0 { b / se } else { f64::NAN };
                     let p = 2.0 * (1.0 - crate::regression::normal_cdf(z.abs()));
+                    let disp_var = if !var_p.contains('#') {
+                        if let Some((lv, vn)) = var_p.split_once('.') {
+                            let lv_clean = lv.trim_end_matches("bn").trim_end_matches('b');
+                            coef_table::lookup_value_label(self.dataset.as_ref(), vn, lv_clean)
+                                .unwrap_or_else(|| var_p.to_string())
+                        } else {
+                            var_p.to_string()
+                        }
+                    } else {
+                        var_p.to_string()
+                    };
                     println!(
                         "{:>lbl_w$}   {:>11} {:>10} {:>7.2} {:>8.3} {:>11} {:>11}",
-                        var_p,
+                        disp_var,
                         fmt_g(b, 9),
                         fmt_g(se, 9),
                         z,
@@ -19187,6 +19376,123 @@ impl Interpreter {
         out
     }
 
+    fn expand_fv_paren_tokens(s: &str) -> Vec<String> {
+        fn expand_one(tok: &str) -> Vec<String> {
+            if !tok.contains('(') || !tok.contains(')') {
+                return vec![tok.to_string()];
+            }
+            // Split on `#` or `##` at paren depth 0, preserving the operator.
+            let mut parts: Vec<String> = Vec::new();
+            let mut ops: Vec<&str> = Vec::new();
+            let mut cur = String::new();
+            let mut pdepth = 0usize;
+            let bytes = tok.as_bytes();
+            let mut i = 0usize;
+            while i < bytes.len() {
+                let ch = tok[i..].chars().next().unwrap();
+                match ch {
+                    '(' => {
+                        pdepth += 1;
+                        cur.push(ch);
+                        i += 1;
+                    }
+                    ')' => {
+                        pdepth = pdepth.saturating_sub(1);
+                        cur.push(ch);
+                        i += 1;
+                    }
+                    '#' if pdepth == 0 => {
+                        parts.push(std::mem::take(&mut cur));
+                        if i + 1 < bytes.len() && bytes[i + 1] == b'#' {
+                            ops.push("##");
+                            i += 2;
+                        } else {
+                            ops.push("#");
+                            i += 1;
+                        }
+                    }
+                    _ => {
+                        cur.push(ch);
+                        i += ch.len_utf8();
+                    }
+                }
+            }
+            parts.push(cur);
+
+            let expand_part = |p: &str| -> Vec<String> {
+                let pt = p.trim();
+                if let Some(inner) = pt.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
+                    let mut out = Vec::new();
+                    for sub in Interpreter::split_fv_tokens(inner) {
+                        out.extend(expand_one(&sub));
+                    }
+                    return out;
+                }
+                if let Some((pfx, rest)) = pt.split_once(".(") {
+                    if let Some(inner) = rest.strip_suffix(')') {
+                        let mut out = Vec::new();
+                        for sub in Interpreter::split_fv_tokens(inner) {
+                            for e in expand_one(&sub) {
+                                out.push(format!("{pfx}.{e}"));
+                            }
+                        }
+                        return out;
+                    }
+                }
+                vec![pt.to_string()]
+            };
+
+            let mut acc = expand_part(&parts[0]);
+            for (op, part) in ops.iter().zip(parts.iter().skip(1)) {
+                let rhs = expand_part(part);
+                let mut next = Vec::with_capacity(acc.len() * rhs.len());
+                for a in &acc {
+                    for b in &rhs {
+                        next.push(format!("{a}{op}{b}"));
+                    }
+                }
+                acc = next;
+            }
+            acc
+        }
+
+        let mut out = Vec::new();
+        for tok in Self::split_fv_tokens(s) {
+            out.extend(expand_one(&tok));
+        }
+        out
+    }
+
+    fn normalize_fv_param_key(lbl: &str) -> String {
+        let (eq_opt, body) = match lbl.split_once(':') {
+            Some((e, b)) => (Some(e.trim().to_ascii_lowercase()), b.trim()),
+            None => (None, lbl.trim()),
+        };
+        let norm_body: String = body
+            .split('#')
+            .map(|part| {
+                let p = part.trim();
+                if let Some((lv, vn)) = p.split_once('.') {
+                    let lv_low = lv.to_ascii_lowercase();
+                    let lv_clean = lv_low
+                        .strip_suffix("bn")
+                        .or_else(|| lv_low.strip_suffix('b'))
+                        .or_else(|| lv_low.strip_suffix('o'))
+                        .unwrap_or(&lv_low);
+                    if !lv_clean.is_empty() && lv_clean.parse::<f64>().is_ok() {
+                        return format!("{lv_clean}.{}", vn.to_ascii_lowercase());
+                    }
+                }
+                p.to_ascii_lowercase()
+            })
+            .collect::<Vec<_>>()
+            .join("#");
+        match eq_opt {
+            Some(eq) => format!("{eq}:{norm_body}"),
+            None => norm_body,
+        }
+    }
+
     fn gmm_is_fv_token(tok: &str) -> bool {
         if tok.contains('#') || tok.contains('(') {
             return true;
@@ -19304,7 +19610,7 @@ impl Interpreter {
                         let t = eq_s.trim();
                         if t.is_empty() { None } else { Some(t.to_string()) }
                     };
-                    for tok in Self::split_fv_tokens(vars_s.trim()) {
+                    for tok in Self::expand_fv_paren_tokens(vars_s.trim()) {
                         if tok == "_cons" {
                             terms.push(GmmIndexTerm {
                                 var_name: None,
@@ -19353,6 +19659,16 @@ impl Interpreter {
             if let Some(sp) = star_pos {
                 let lhs = part[..sp].trim();
                 let rhs = part[sp + 1..].trim();
+                let parse_eq_param = |raw: &str| -> Option<(String, String)> {
+                    let inner = raw.trim().strip_prefix('{')?.strip_suffix('}')?;
+                    let (eq_s, nm_s) = inner.split_once(':')?;
+                    let eq_t = eq_s.trim();
+                    let nm_t = nm_s.trim();
+                    if eq_t.is_empty() || nm_t.is_empty() || nm_t.contains(char::is_whitespace) {
+                        return None;
+                    }
+                    Some((eq_t.to_string(), nm_t.to_string()))
+                };
                 if let Some((pname, init_val)) = Self::parse_gmm_brace_param(lhs) {
                     terms.push(GmmIndexTerm {
                         var_name: Some(rhs.to_string()),
@@ -19363,6 +19679,16 @@ impl Interpreter {
                     });
                     continue;
                 }
+                if let Some((eq_t, nm_t)) = parse_eq_param(lhs) {
+                    terms.push(GmmIndexTerm {
+                        var_name: Some(rhs.to_string()),
+                        sign,
+                        label: format!("{eq_t}:{nm_t}"),
+                        init_val: None,
+                        eq_prefix: Some(eq_t),
+                    });
+                    continue;
+                }
                 if let Some((pname, init_val)) = Self::parse_gmm_brace_param(rhs) {
                     terms.push(GmmIndexTerm {
                         var_name: Some(lhs.to_string()),
@@ -19370,6 +19696,16 @@ impl Interpreter {
                         label: format!("/{pname}"),
                         init_val,
                         eq_prefix: None,
+                    });
+                    continue;
+                }
+                if let Some((eq_t, nm_t)) = parse_eq_param(rhs) {
+                    terms.push(GmmIndexTerm {
+                        var_name: Some(lhs.to_string()),
+                        sign,
+                        label: format!("{eq_t}:{nm_t}"),
+                        init_val: None,
+                        eq_prefix: Some(eq_t),
                     });
                     continue;
                 }

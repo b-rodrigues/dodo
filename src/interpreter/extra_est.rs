@@ -1094,10 +1094,11 @@ where
         x = x_new;
         fx = f_new;
         let step_ok = step_inf < tol && df < tol * (1.0 + fx.abs());
+        let ltol_ok = df < tol.max(1e-7) * (1.0 + fx.abs());
         let converged = match nrtol {
             Some(nt) => {
                 let gtd_ok = exact_gtd.is_some_and(|q| q < nt);
-                (gtd_ok && step_inf < nrtol_step_tol)
+                (gtd_ok && (step_inf < nrtol_step_tol || ltol_ok))
                     || (step_ok && (exact_gtd.is_none() || gtd_ok))
             }
             None => step_ok,
@@ -4547,7 +4548,49 @@ impl Interpreter {
             }
             g
         };
-        let hess_fn = |theta: &[f64]| ee_num_hess_from_grad(&grad_fn, theta);
+        let hess_fn = |theta: &[f64]| -> Vec<Vec<f64>> {
+            let mut h = vec![vec![0.0; p]; p];
+            let alpha = theta[k_beta].clamp(-20.0, 20.0).exp();
+            for i in 0..n_obs {
+                let mut eta = off_vec[i];
+                for j in 0..k_beta {
+                    eta += x_mat[i][j] * theta[j];
+                }
+                let ec = eta.clamp(-40.0, 40.0);
+                let sp = ee_softplus(ec);
+                let sig = ee_logistic(ec);
+                let dsig = sig * (1.0 - sig);
+                let u = alpha * sp;
+                let du_deta = alpha * sig;
+                let (lp, lpp) = if y_vec[i] == 0.0 {
+                    (-1.0, 0.0)
+                } else {
+                    let log_p0 = -u;
+                    let p0 = log_p0.exp();
+                    let p1 = (-log_p0.exp_m1()).max(1e-300);
+                    let r = p0 / p1;
+                    (r, -r * (1.0 + r))
+                };
+                let wi = w_vec[i];
+                let h_ee = wi * (lpp * du_deta * du_deta + lp * alpha * dsig);
+                let h_eg = wi * (lpp * du_deta * u + lp * du_deta);
+                let h_gg = wi * (lpp * u * u + lp * u);
+                for a in 0..k_beta {
+                    let xa = x_mat[i][a];
+                    for b in a..k_beta {
+                        h[a][b] += h_ee * xa * x_mat[i][b];
+                    }
+                    h[a][k_beta] += h_eg * xa;
+                }
+                h[k_beta][k_beta] += h_gg;
+            }
+            for a in 0..p {
+                for b in (a + 1)..p {
+                    h[b][a] = h[a][b];
+                }
+            }
+            h
+        };
 
         let (x_b, bfgs_iters) = if nrtol_opt.is_some() {
             // Run NR directly from the logit starting point so Stata's scaled-gradient
