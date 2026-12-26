@@ -390,6 +390,7 @@ pub struct Interpreter {
     rng_stream_base_seed: u64,
     rngseed_mt64s: String,
     command_history: Vec<String>,
+    results_buffer: Vec<String>,
     forecast_models: forecast::ForecastState,
 }
 
@@ -506,6 +507,7 @@ impl Interpreter {
             rng_stream_base_seed: crate::rng::DEFAULT_SEED,
             rngseed_mt64s: String::new(),
             command_history: Vec::new(),
+            results_buffer: Vec::new(),
             forecast_models: forecast::ForecastState::default(),
         }
     }
@@ -1049,8 +1051,14 @@ impl Interpreter {
         let saved_quiet = self.options.quiet;
         self.level = level.unwrap_or(self.default_level);
         self.options.quiet = quiet;
-        if !quiet && self.active_ado_ns.is_empty() && !self.open_logs.is_empty() {
-            self.echo_to_open_logs(line);
+        if !quiet && self.active_ado_ns.is_empty() {
+            let trimmed_cmd = line.trim();
+            if !trimmed_cmd.is_empty() {
+                self.results_buffer.push(format!(". {trimmed_cmd}"));
+            }
+            if !self.open_logs.is_empty() {
+                self.echo_to_open_logs(line);
+            }
         }
         let result = self.exec_command_inner(line, quiet);
         self.options.quiet = saved_quiet;
@@ -3717,6 +3725,7 @@ impl Interpreter {
                 if !quiet {
                     let line = render_smcl(&rendered);
                     println!("{line}");
+                    self.results_buffer.push(line.clone());
                     for path in self.open_logs.values() {
                         if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
                             use std::io::Write;
@@ -4879,6 +4888,37 @@ impl Interpreter {
                 opts.insert("tmargin".to_string(), "1.00".to_string());
                 opts.insert("bmargin".to_string(), "1.00".to_string());
                 opts.insert("scheme".to_string(), "monochrome".to_string());
+                if name.ends_with("2ps") {
+                    // Documented smcl2ps/log2ps/txt2ps defaults (Stata 19 [R] translate, p. 10)
+                    opts.insert("cust1_result_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust1_standard_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust1_error_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust1_input_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust1_link_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust1_hilite_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust2_result_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust2_standard_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust2_error_color".to_string(), "255    0   0".to_string());
+                    opts.insert("cust2_input_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust2_link_color".to_string(), "0   0 255".to_string());
+                    opts.insert("cust2_hilite_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust1_result_bold".to_string(), "on".to_string());
+                    opts.insert("cust1_standard_bold".to_string(), "off".to_string());
+                    opts.insert("cust1_error_bold".to_string(), "on".to_string());
+                    opts.insert("cust1_input_bold".to_string(), "off".to_string());
+                    opts.insert("cust1_link_bold".to_string(), "off".to_string());
+                    opts.insert("cust1_hilite_bold".to_string(), "on".to_string());
+                    opts.insert("cust2_result_bold".to_string(), "on".to_string());
+                    opts.insert("cust2_standard_bold".to_string(), "off".to_string());
+                    opts.insert("cust2_error_bold".to_string(), "on".to_string());
+                    opts.insert("cust2_input_bold".to_string(), "off".to_string());
+                    opts.insert("cust2_link_bold".to_string(), "off".to_string());
+                    opts.insert("cust2_hilite_bold".to_string(), "on".to_string());
+                    opts.insert("cust1_link_underline".to_string(), "on".to_string());
+                    opts.insert("cust1_hilite_underline".to_string(), "off".to_string());
+                    opts.insert("cust2_link_underline".to_string(), "on".to_string());
+                    opts.insert("cust2_hilite_underline".to_string(), "off".to_string());
+                }
             }
             all.insert(name.to_string(), opts);
         }
@@ -5090,26 +5130,38 @@ impl Interpreter {
             .unwrap_or("")
             .to_ascii_lowercase();
         let tname = forced_translator.unwrap_or_else(|| format!("{src_ext}2{dst_ext}"));
-        if self.canonical_translator_name(&tname).is_none() {
-            return Err(crate::errors::rc_err(111, format!("translator {tname} not found")));
-        }
+        let canon_tname = self
+            .canonical_translator_name(&tname)
+            .ok_or_else(|| crate::errors::rc_err(111, format!("translator {tname} not found")))?;
         let dst = self.resolve_path(dst_raw)?;
         if dst.exists() && !replace {
             return Err(format!("file {} already exists", dst.display()));
         }
-        let content = if src_raw.starts_with('@') {
+        let content = if src_raw.eq_ignore_ascii_case("@results") {
+            self.results_buffer.join("\n")
+        } else if src_raw.starts_with('@') {
             String::new()
         } else {
             let src = self.resolve_path(src_raw)?;
             fs::read_to_string(&src).map_err(|e| format!("{}: {e}", src.display()))?
         };
-        let mut out_lines = Vec::new();
-        for line in content.lines() {
-            let stripped = render_smcl(line);
-            out_lines.push(stripped);
+        let canon_low = canon_tname.to_ascii_lowercase();
+        let is_smcl = canon_low.starts_with("smcl");
+        let out_lines: Vec<String> = content
+            .lines()
+            .map(|line| if is_smcl { render_smcl(line) } else { line.to_string() })
+            .collect();
+        let settings = self.translator_settings.get(&canon_tname);
+        if canon_low.ends_with("2ps") {
+            let ps = render_simple_ps(&out_lines, settings);
+            fs::write(&dst, ps).map_err(|e| format!("{}: {e}", dst.display()))?;
+        } else if canon_low.ends_with("2pdf") {
+            let pdf = render_simple_pdf(&out_lines, settings);
+            fs::write(&dst, pdf).map_err(|e| format!("{}: {e}", dst.display()))?;
+        } else {
+            fs::write(&dst, format!("{}\n", out_lines.join("\n")))
+                .map_err(|e| format!("{}: {e}", dst.display()))?;
         }
-        fs::write(&dst, format!("{}\n", out_lines.join("\n")))
-            .map_err(|e| format!("{}: {e}", dst.display()))?;
         if !quiet {
             println!("(file {} written)", dst.display());
         }
@@ -5128,8 +5180,10 @@ impl Interpreter {
                 like_ext = Some(inner.trim().trim_start_matches('.').to_ascii_lowercase());
             }
         }
-        if !raw.starts_with('@') {
-            let eff_ext = if let Some(lk) = like_ext {
+        let eff_ext = if raw.starts_with('@') {
+            None
+        } else {
+            let ext = if let Some(lk) = like_ext {
                 lk
             } else {
                 let raw_ext = std::path::Path::new(raw)
@@ -5138,20 +5192,30 @@ impl Interpreter {
                     .unwrap_or("");
                 self.resolve_transmap_ext(raw_ext)
             };
-            let tname = format!("{eff_ext}2prn");
+            let tname = format!("{ext}2prn");
             if self.canonical_translator_name(&tname).is_none() {
                 return Err(crate::errors::rc_err(111, format!("translator {tname} not found")));
             }
-        }
-        let content = if raw.starts_with('@') {
+            Some(ext)
+        };
+        let content = if raw.eq_ignore_ascii_case("@results") {
+            self.results_buffer.join("\n")
+        } else if raw.starts_with('@') {
             String::new()
         } else {
             let path = self.resolve_path(raw)?;
             fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?
         };
         if !quiet {
+            // Per [R] translate p. 3, like(txt) (and plain .txt/.log files) print raw lines
+            // without rendering SMCL directives.
+            let as_plain = matches!(eff_ext.as_deref(), Some("txt" | "log"));
             for line in content.lines() {
-                println!("{}", render_smcl(line));
+                if as_plain {
+                    println!("{line}");
+                } else {
+                    println!("{}", render_smcl(line));
+                }
             }
         }
         Ok(())
@@ -5817,4 +5881,172 @@ impl Interpreter {
         }
         output
     }
+}
+
+fn escape_ps_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '(' => out.push_str("\\("),
+            ')' => out.push_str("\\)"),
+            '\t' => out.push(' '),
+            c if (' '..='~').contains(&c) => out.push(c),
+            _ => out.push('?'),
+        }
+    }
+    out
+}
+
+fn page_layout_params(
+    settings: Option<&std::collections::BTreeMap<String, String>>,
+) -> (f64, f64, f64, f64, f64, f64, usize) {
+    let get_f64 = |key: &str, default: f64| -> f64 {
+        settings
+            .and_then(|m| m.get(key))
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(default)
+    };
+    let page_w = get_f64("pagewidth", 8.5) * 72.0;
+    let page_h = get_f64("pageheight", 11.0) * 72.0;
+    let lmargin = get_f64("lmargin", 1.0) * 72.0;
+    let tmargin = get_f64("tmargin", 1.0) * 72.0;
+    let bmargin = get_f64("bmargin", 1.0) * 72.0;
+    let font_size = get_f64("fontsize", 9.0);
+    let leading = font_size * 1.2;
+    let top_y = (page_h - tmargin - font_size).max(bmargin);
+    let usable_h = (top_y - bmargin).max(leading);
+    let lines_per_page = ((usable_h / leading).floor() as usize + 1).max(1);
+    (page_w, page_h, lmargin, top_y, font_size, leading, lines_per_page)
+}
+
+fn render_simple_ps(
+    lines: &[String],
+    settings: Option<&std::collections::BTreeMap<String, String>>,
+) -> String {
+    let (page_w, page_h, lmargin, top_y, font_size, leading, lines_per_page) =
+        page_layout_params(settings);
+    let pages: Vec<&[String]> = if lines.is_empty() {
+        vec![&[][..]]
+    } else {
+        lines.chunks(lines_per_page).collect()
+    };
+
+    let mut out = String::new();
+    out.push_str("%!PS-Adobe-3.0\n");
+    out.push_str(&format!(
+        "%%BoundingBox: 0 0 {} {}\n",
+        page_w.round() as i64,
+        page_h.round() as i64
+    ));
+    out.push_str(&format!("%%Pages: {}\n", pages.len()));
+    out.push_str("%%EndComments\n");
+    for (p_idx, page_lines) in pages.iter().enumerate() {
+        let p_num = p_idx + 1;
+        out.push_str(&format!("%%Page: {p_num} {p_num}\n"));
+        out.push_str(&format!(
+            "/Courier findfont {font_size:.2} scalefont setfont\n"
+        ));
+        for (l_idx, line) in page_lines.iter().enumerate() {
+            let y = top_y - (l_idx as f64) * leading;
+            let esc = escape_ps_string(line);
+            out.push_str(&format!("{lmargin:.2} {y:.2} moveto ({esc}) show\n"));
+        }
+        out.push_str("showpage\n");
+    }
+    out.push_str("%%EOF\n");
+    out
+}
+
+fn render_simple_pdf(
+    lines: &[String],
+    settings: Option<&std::collections::BTreeMap<String, String>>,
+) -> Vec<u8> {
+    let (page_w, page_h, lmargin, top_y, font_size, leading, lines_per_page) =
+        page_layout_params(settings);
+    let pages: Vec<&[String]> = if lines.is_empty() {
+        vec![&[][..]]
+    } else {
+        lines.chunks(lines_per_page).collect()
+    };
+
+    let n_pages = pages.len();
+    let total_objs = 3 + 2 * n_pages;
+    let mut out: Vec<u8> = Vec::new();
+    let mut offsets: Vec<usize> = vec![0; total_objs + 1];
+
+    out.extend_from_slice(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n");
+
+    offsets[1] = out.len();
+    out.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+    let kids: String = (0..n_pages)
+        .map(|i| format!("{} 0 R", 5 + 2 * i))
+        .collect::<Vec<_>>()
+        .join(" ");
+    offsets[2] = out.len();
+    out.extend_from_slice(
+        format!("2 0 obj\n<< /Type /Pages /Kids [ {kids} ] /Count {n_pages} >>\nendobj\n")
+            .as_bytes(),
+    );
+
+    offsets[3] = out.len();
+    out.extend_from_slice(
+        b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n",
+    );
+
+    for (i, page_lines) in pages.iter().enumerate() {
+        let content_id = 4 + 2 * i;
+        let page_id = 5 + 2 * i;
+
+        let mut stream = String::new();
+        stream.push_str(&format!(
+            "BT\n/F1 {font_size:.2} Tf\n{lmargin:.2} {top_y:.2} Td\n{leading:.2} TL\n"
+        ));
+        for (idx, line) in page_lines.iter().enumerate() {
+            let esc = escape_ps_string(line);
+            if idx == 0 {
+                stream.push_str(&format!("({esc}) Tj\n"));
+            } else {
+                stream.push_str(&format!("T* ({esc}) Tj\n"));
+            }
+        }
+        stream.push_str("ET\n");
+        let stream_bytes = stream.as_bytes();
+
+        offsets[content_id] = out.len();
+        out.extend_from_slice(
+            format!(
+                "{content_id} 0 obj\n<< /Length {} >>\nstream\n",
+                stream_bytes.len()
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(stream_bytes);
+        out.extend_from_slice(b"endstream\nendobj\n");
+
+        offsets[page_id] = out.len();
+        out.extend_from_slice(
+            format!(
+                "{page_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2} {page_h:.2}] /Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>\nendobj\n"
+            )
+            .as_bytes(),
+        );
+    }
+
+    let xref_offset = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n", total_objs + 1).as_bytes());
+    out.extend_from_slice(b"0000000000 65535 f \n");
+    for &off in &offsets[1..=total_objs] {
+        out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
+            total_objs + 1
+        )
+        .as_bytes(),
+    );
+    out
 }

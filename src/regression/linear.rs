@@ -855,7 +855,7 @@ pub fn compute_lincom(
     let stat = if se > 0.0 { est / se } else { f64::NAN };
     let alpha = 1.0 - level / 100.0;
     let (is_t, df, p_value, crit) = match reg.kind {
-        ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg
+        ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg | ModelKind::Qreg
             if reg.df_r > 0 =>
         {
             let pval = t_two_sided_p(stat.abs(), reg.df_r as f64);
@@ -906,7 +906,7 @@ pub fn compute_wald_test(
     }
     let w = wald_stat(&reg.coefs, &reg.vcov, r_mat, q_vec)?;
     match reg.kind {
-        ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg | ModelKind::Qreg
+        ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg | ModelKind::Qreg | ModelKind::Qreg
             if reg.df_r > 0 =>
         {
             let f_val = w / (m as f64);

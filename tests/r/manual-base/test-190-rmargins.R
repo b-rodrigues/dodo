@@ -820,3 +820,371 @@ test_that("margins: R oracle reproduces predictive margins, atmeans, and at() pr
   expect_equal(round(at_preds, 7), c(0.0499999, 0.0760050, 0.1133603, 0.1647365, 0.2315390))
   expect_equal(round(mean(predict(m_int, type = "response")), 7), 0.1696667)
 })
+
+# =============================================================================
+# Expanded manual examples (Ex 4/7/10 variants, Ex 12-15, Ex 19-20,
+# asbalanced / emptycells / predict(pr()) / manipulability)
+# =============================================================================
+
+test_that("margins: standalone Example 4/7/10 command forms", {
+  res <- run_manual_example(
+    c(
+      'use "margex.dta", clear',
+      "logistic outcome i.sex i.group",
+      "margins group",
+      "logistic outcome i.sex i.group sex#group age",
+      "margins, at(age=(30 35 40 45 50))",
+      "margins, over(sex) at(sex=(0 1))",
+      "tobit ycn i.sex i.group sex#group age, ul(90)",
+      "margins sex, expression(predict(ystar(.,90))/predict(xb))",
+      "count"
+    ),
+    data = "margex"
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  # Ex 4 standalone margins group
+  expect_manual_row_approx(
+    res, "^\\s*1\\s+",
+    c(0.2826207, 0.0146234, 19.33, 0.000, 0.2539593, 0.311282),
+    tol = tol_marg_mle, label = "Ex 4 standalone group 1"
+  )
+  # Ex 7 explicit numlist age=(30 35 40 45 50)
+  expect_manual_row_approx(res, "^\\s*1\\s+", c(0.0499999), tol = 1e-6, label = "Ex 7 explicit age=30")
+  expect_manual_row_approx(res, "^\\s*5\\s+", c(0.2315390), tol = 1e-6, label = "Ex 7 explicit age=50")
+  # Ex 10 without post
+  expect_manual_row_approx(
+    res, "^\\s*1#Male\\s+",
+    c(0.0794393, 0.0062147, 12.78, 0.000, 0.0672586, 0.0916199),
+    tol = tol_marg_mle, label = "Ex 10 no-post 1#Male"
+  )
+  expect_manual_row_approx(
+    res, "^\\s*2#Female\\s+",
+    c(0.2596538, 0.0104756, 24.79, 0.000, 0.2391219, 0.2801857),
+    tol = tol_marg_mle, label = "Ex 10 no-post 2#Female"
+  )
+  # Ex 12 margins sex, expression(predict(ystar(.,90))/predict(xb)) — R MLE oracle
+  expect_manual_row_approx(res, "^\\s*Male\\s+", c(0.9852690), tol = 1e-5, label = "Ex 12 sex=0 ratio")
+  expect_manual_row_approx(res, "^\\s*Female\\s+", c(0.9376665), tol = 1e-5, label = "Ex 12 sex=1 ratio")
+  expect_manual_output_match(res, "^\\s*3,000\\s*$")
+})
+
+test_that("margins: Example 13 multiple outcomes after mlogit", {
+  res <- run_manual_example(
+    c(
+      'use "margex.dta", clear',
+      "mlogit group i.sex age",
+      "margins sex, predict(outcome(1))",
+      "margins sex, predict(outcome(3))",
+      "margins sex, predict(outcome(1)) predict(outcome(3))"
+    ),
+    data = "margex"
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  # R BFGS MLE oracle for mlogit group i.sex age
+  expect_manual_row_approx(res, "^\\s*Male\\s+", c(0.1939527), tol = 1e-5, label = "Ex 13 outcome(1) Male")
+  expect_manual_row_approx(res, "^\\s*Female\\s+", c(0.5863304), tol = 1e-5, label = "Ex 13 outcome(1) Female")
+  expect_manual_row_approx(res, "^\\s*Male\\s+", c(0.3455275), tol = 1e-5, label = "Ex 13 outcome(3) Male")
+  expect_manual_row_approx(res, "^\\s*Female\\s+", c(0.0635369), tol = 1e-5, label = "Ex 13 outcome(3) Female")
+})
+
+test_that("margins: Example 14 multiple equations after sureg", {
+  res <- run_manual_example(
+    c(
+      'use "margex.dta", clear',
+      "sureg (y = i.sex age) (distance = i.sex i.group)",
+      "margins sex, predict(equation(y))",
+      "margins sex, predict(equation(distance))",
+      "margins sex, expression(predict(equation(y)) - predict(equation(distance)))"
+    ),
+    data = "margex"
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_row_approx(res, "^\\s*Male\\s+", c(62.70786), tol = 1e-3, label = "Ex 14 eq(y) Male")
+  expect_manual_row_approx(res, "^\\s*Female\\s+", c(76.74056), tol = 1e-3, label = "Ex 14 eq(y) Female")
+  expect_manual_row_approx(res, "^\\s*Male\\s+", c(63.32107), tol = 1e-3, label = "Ex 14 eq(distance) Male")
+  expect_manual_row_approx(res, "^\\s*Female\\s+", c(53.86287), tol = 1e-3, label = "Ex 14 eq(distance) Female")
+  expect_manual_row_approx(res, "^\\s*Male\\s+", c(-0.61322), tol = 1e-3, label = "Ex 14 diff Male")
+  expect_manual_row_approx(res, "^\\s*Female\\s+", c(22.87770), tol = 1e-3, label = "Ex 14 diff Female")
+})
+
+test_that("margins: Example 15 out-of-sample margins with noesample (peach.dta)", {
+  res <- run_manual_example(
+    c(
+      'use "margex.dta", clear',
+      "tobit ycn i.sex i.group sex#group age, ul(90)",
+      'use "peach.dta", clear',
+      "margins sex, predict(ystar(.,90)) noesample",
+      "count",
+      "margins, exp(2727*(predict(xb)-predict(ystar(.,90)))) noesample"
+    ),
+    data = c("margex", "peach")
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "Predictive margins\\s+Number of obs = 2,727")
+  expect_manual_output_match(res, "Expression: E\\(ycn\\*\\|ycn<90\\), predict\\(ystar\\(\\.,90\\)\\)")
+  expect_manual_row_approx(
+    res, "^\\s*0\\s+",
+    c(56.79774, 1.003731, 56.59, 0.000, 54.83046, 58.76502),
+    tol = tol_marg_mle, label = "Ex 15 peach sex=0"
+  )
+  expect_manual_row_approx(
+    res, "^\\s*1\\s+",
+    c(75.02146, 0.6437446, 116.54, 0.000, 73.75974, 76.28317),
+    tol = tol_marg_mle, label = "Ex 15 peach sex=1"
+  )
+  expect_manual_output_match(res, "^\\s*2,727\\s*$")
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(6408.3158), tol = 1.0, label = "Ex 15 peaches saved")
+})
+
+test_that("margins: Example 19 and 20 unconditional SEs after vce(robust)", {
+  res19 <- run_manual_example(
+    c(
+      'use "margex.dta", clear',
+      "logistic outcome i.sex i.group sex#group age, vce(robust)",
+      "margins sex group, vce(unconditional)"
+    ),
+    data = "margex"
+  )
+  on.exit(unlink(res19$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res19$status, 0L, info = res19$output)
+  expect_manual_output_match(res19, "Unconditional")
+  expect_manual_row_approx(
+    res19, "^\\s*Male\\s+",
+    c(0.1600644, 0.0131685, 12.16, 0.000, 0.1342546, 0.1858743),
+    tol = tol_marg_mle, label = "Ex 19 Male"
+  )
+  expect_manual_row_approx(
+    res19, "^\\s*Female\\s+",
+    c(0.1966902, 0.0104563, 18.81, 0.000, 0.1761963, 0.2171841),
+    tol = tol_marg_mle, label = "Ex 19 Female"
+  )
+  expect_manual_row_approx(
+    res19, "^\\s*1\\s+",
+    c(0.2251302, 0.0127069, 17.72, 0.000, 0.200225, 0.2500354),
+    tol = tol_marg_mle, label = "Ex 19 group 1"
+  )
+  expect_manual_row_approx(
+    res19, "^\\s*2\\s+",
+    c(0.150603, 0.0118399, 12.72, 0.000, 0.1273972, 0.1738088),
+    tol = tol_marg_mle, label = "Ex 19 group 2"
+  )
+  expect_manual_row_approx(
+    res19, "^\\s*3\\s+",
+    c(0.0736157, 0.0343188, 2.15, 0.032, 0.0063522, 0.1408793),
+    tol = tol_marg_mle, label = "Ex 19 group 3"
+  )
+
+  res20 <- run_manual_example(
+    c(
+      'use "margex.dta", clear',
+      "logistic outcome treatment##group age c.age#c.age treatment#c.age, vce(robust)",
+      "margins, dydx(*) vce(unconditional)"
+    ),
+    data = "margex"
+  )
+  on.exit(unlink(res20$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res20$status, 0L, info = res20$output)
+  expect_manual_output_match(res20, "Unconditional")
+  expect_manual_row_approx(
+    res20, "^\\s*1\\.treatment\\s+",
+    c(0.0385625, 0.0163872, 2.35, 0.019, 0.0064442, 0.0706808),
+    tol = tol_marg_mle, label = "Ex 20 1.treatment"
+  )
+  expect_manual_row_approx(
+    res20, "^\\s*2(?:\\.group)?\\s+",
+    c(-0.0776906, 0.0179573, -4.33, 0.000, -0.1128863, -0.0424949),
+    tol = tol_marg_mle, label = "Ex 20 2.group"
+  )
+  expect_manual_row_approx(
+    res20, "^\\s*3(?:\\.group)?\\s+",
+    c(-0.1505652, 0.0411842, -3.66, 0.000, -0.2312848, -0.0698456),
+    tol = tol_marg_mle, label = "Ex 20 3.group"
+  )
+  expect_manual_row_approx(
+    res20, "^\\s*age\\s+",
+    c(0.0095868, 0.0007814, 12.27, 0.000, 0.0080553, 0.0111183),
+    tol = tol_marg_mle, label = "Ex 20 age"
+  )
+})
+
+test_that("margins: balancing with asbalanced, at(level=#), and standardization (acmemanuf.dta)", {
+  res <- run_manual_example(
+    c(
+      'use "acmemanuf.dta", clear',
+      "regress y pressure##temp",
+      "margins, asbalanced",
+      "margins",
+      "margins, at(1.pressure=0.5 2.pressure=0.5 1.temp=0.333333 2.temp=0.333333 3.temp=0.333333)",
+      "drop _all",
+      "input pressure temp",
+      "1 1",
+      "1 2",
+      "1 3",
+      "2 1",
+      "2 2",
+      "2 3",
+      "end",
+      "margins, noesample"
+    ),
+    data = "acmemanuf"
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "Adjusted predictions\\s+Number of obs = 49")
+  expect_manual_row_approx(
+    res, "^\\s*_cons\\s+",
+    c(115.3758, 1.530199, 75.40, 0.000, 112.2899, 118.4618),
+    tol = c(1e-4, 1e-5, 1e-2, 1e-3, 1e-4, 1e-4), label = "acmemanuf asbalanced"
+  )
+  expect_manual_row_approx(
+    res, "^\\s*_cons\\s+",
+    c(109.9214, 1.422629, 77.27, 0.000, 107.0524, 112.7904),
+    tol = c(1e-4, 1e-5, 1e-2, 1e-3, 1e-4, 1e-4), label = "acmemanuf unbalanced"
+  )
+  expect_manual_output_match(res, "Predictive margins\\s+Number of obs = 6")
+
+  res_l <- run_manual_example(
+    c(
+      'use "acmemanuf.dta", clear',
+      "logistic acceptable pressure##temp",
+      "margins, asbalanced",
+      "drop _all",
+      "input pressure temp",
+      "1 1",
+      "1 2",
+      "1 3",
+      "2 1",
+      "2 2",
+      "2 3",
+      "end",
+      "margins, noesample"
+    ),
+    data = "acmemanuf"
+  )
+  on.exit(unlink(res_l$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res_l$status, 0L, info = res_l$output)
+  # Manual p. 38: asbalanced = 0.680 (0.67992), standardization = 0.672 (0.67222)
+  expect_manual_row_approx(res_l, "^\\s*_cons\\s+", c(0.67992), tol = 1e-4, label = "acmemanuf logit asbalanced")
+  expect_manual_row_approx(res_l, "^\\s*_cons\\s+", c(0.67222), tol = 1e-4, label = "acmemanuf logit noesample")
+})
+
+test_that("margins: subset asbalanced, continuous covariates, and fvset design", {
+  res <- run_manual_example(
+    c(
+      'use "margex.dta", clear',
+      "regress y arm##sex sex##agegroup",
+      "margins, at((asbalanced) arm)",
+      "margins, at((asbalanced) arm agegroup)",
+      "margins, at((asbalanced) arm agegroup sex)",
+      "margins, at((asbalanced) _factor)",
+      "logistic outcome i.arm i.sex c.distance c.ycn",
+      "margins, asbalanced atmeans",
+      "margins, at((asbalanced) _factor       (mean) _continuous)",
+      "margins, at((asbalanced) arm sex)",
+      "fvset design asbalanced arm sex",
+      "regress y arm##sex sex##agegroup",
+      "margins",
+      "fvset clear arm sex"
+    ),
+    data = "margex"
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(68.62919), tol = 1e-4, label = "asbal(arm)")
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(70.23644), tol = 1e-4, label = "asbal(arm agegroup)")
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(70.22494), tol = 1e-4, label = "asbal(all)")
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(0.110288), tol = 1e-5, label = "logit asbal atmeans")
+})
+
+test_that("margins: empty cells and emptycells(reweight) on estimability.dta", {
+  res <- run_manual_example(
+    c(
+      'use "estimability.dta", clear',
+      "regress y sex##group",
+      "margins sex",
+      "table sex group, nototals",
+      "margins sex, asbalanced",
+      "margins sex, asbalanced emptycells(reweight)"
+    ),
+    data = "estimability"
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "Number of obs = 69")
+  expect_manual_row_approx(
+    res, "^\\s*Male\\s+",
+    c(21, 0.8500245, 24.71, 0.000, 19.30027, 22.69973),
+    tol = c(1e-4, 1e-5, 1e-2, 1e-3, 1e-4, 1e-4), label = "estimability Male"
+  )
+  expect_manual_output_match(res, "Female\\s+\\.\\s+\\(not estimable\\)")
+  expect_manual_row_approx(
+    res, "^\\s*Male\\s+",
+    c(21.91389, 1.119295, 19.58, 0.000, 19.67572, 24.15206),
+    tol = c(1e-4, 1e-5, 1e-2, 1e-3, 1e-4, 1e-4), label = "estimability Male asbalanced"
+  )
+  expect_manual_output_match(res, "Empty cells:\\s+reweight")
+  expect_manual_row_approx(
+    res, "^\\s*Female\\s+",
+    c(24.85185, 1.232304, 20.17, 0.000, 22.38771, 27.316),
+    tol = c(1e-4, 1e-5, 1e-2, 1e-3, 1e-4, 1e-4), label = "estimability Female reweight"
+  )
+})
+
+test_that("margins: predict(pr(10,20)) error r(498) and nose after regress", {
+  res <- run_manual_example(
+    c(
+      'use "margex.dta", clear',
+      "regress y i.sex i.group",
+      "capture noisily margins sex, predict(pr(10,20))",
+      'display "PR_RC=" _rc',
+      "margins sex, predict(pr(10,20)) nose"
+    ),
+    data = "margex"
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_equal(manual_num(res, "PR_RC"), 498)
+  expect_manual_output_match(res, "prediction is a function of possibly stochastic quantities other than e\\(b\\)")
+})
+
+test_that("margins: manipulability of Wald tests with df(.) and expression(predict(xb)^2)", {
+  res <- run_manual_example(
+    c(
+      'use "margex.dta", clear',
+      "replace y = y - 65",
+      "regress y sex##group",
+      "margins, df(.)",
+      "margins, expression(predict(xb)^2)"
+    ),
+    data = "margex"
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  # Manual p. 47: z = 12.93 vs z = 12.57 (R oracle: 4.733567, 0.366204; 84.706053, 6.740783)
+  expect_manual_row_approx(
+    res, "^\\s*_cons\\s+",
+    c(4.733567, 0.366204, 12.93),
+    tol = c(1e-4, 1e-5, 1e-2), label = "manip df(.)"
+  )
+  expect_manual_row_approx(
+    res, "^\\s*_cons\\s+",
+    c(84.706053, 6.740783, 12.57),
+    tol = c(1e-3, 1e-4, 1e-2), label = "manip xb^2"
+  )
+})

@@ -3170,8 +3170,10 @@ impl Interpreter {
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
         let mask = self.selected_mask(ds, &qualifiers)?;
-        let fit1 = crate::regression::fit_qreg(ds, depvar, rhs_tokens, &mask, q1)?;
-        let fit2 = crate::regression::fit_qreg(ds, depvar, rhs_tokens, &mask, q2)?;
+        let mut fit1 = crate::regression::fit_qreg(ds, depvar, rhs_tokens, &mask, q1)?;
+        let mut fit2 = crate::regression::fit_qreg(ds, depvar, rhs_tokens, &mask, q2)?;
+        Self::qreg_enrich_stats(ds, &mut fit1, q1);
+        Self::qreg_enrich_stats(ds, &mut fit2, q2);
         let p = fit2.coefs.len();
         let coefs: Vec<f64> = (0..p).map(|j| fit2.coefs[j] - fit1.coefs[j]).collect();
 
@@ -3275,15 +3277,24 @@ impl Interpreter {
 
         if !quiet {
             let obs_s = coef_table::fmt_int_commas(n_obs);
+            let q2s = format!("{q2:.2}");
+            let q1s = format!("{q1:.2}");
             println!(
                 "{:<48}Number of obs = {:>6}",
                 format!("{q2}-{q1} Interquantile regression"),
                 obs_s
             );
             println!(
-                "  bootstrap({reps}) SEs{:<29}Bootstrap reps = {:>5}",
-                "",
-                boot_draws.len()
+                "{:<48}{} Pseudo R2 = {:>7.4}",
+                format!("  bootstrap({reps}) SEs"),
+                q2s.trim_start_matches('0'),
+                fit2.r2_p.unwrap_or(0.0),
+            );
+            println!(
+                "{:<48}{} Pseudo R2 = {:>7.4}",
+                format!("  Bootstrap reps = {:>5}", boot_draws.len()),
+                q1s.trim_start_matches('0'),
+                fit1.r2_p.unwrap_or(0.0),
             );
             coef_table::print_stata_coef_table(
                 &fitted,
@@ -3300,6 +3311,25 @@ impl Interpreter {
             ("q0".to_string(), Cell::Number(q1)),
             ("q1".to_string(), Cell::Number(q2)),
             ("reps".to_string(), Cell::Number(boot_draws.len() as f64)),
+            ("convcode".to_string(), Cell::Number(0.0)),
+            ("r2_p_q0".to_string(), Cell::Number(fit1.r2_p.unwrap_or(0.0))),
+            ("r2_p_q1".to_string(), Cell::Number(fit2.r2_p.unwrap_or(0.0))),
+            (
+                "sumrdev0".to_string(),
+                Cell::Number(fit1.extra_e.get("sum_rdev").and_then(Cell::as_number).unwrap_or(0.0)),
+            ),
+            (
+                "sumrdev1".to_string(),
+                Cell::Number(fit2.extra_e.get("sum_rdev").and_then(Cell::as_number).unwrap_or(0.0)),
+            ),
+            (
+                "sumadev0".to_string(),
+                Cell::Number(fit1.extra_e.get("sum_adev").and_then(Cell::as_number).unwrap_or(0.0)),
+            ),
+            (
+                "sumadev1".to_string(),
+                Cell::Number(fit2.extra_e.get("sum_adev").and_then(Cell::as_number).unwrap_or(0.0)),
+            ),
             ("vce".to_string(), Cell::String("bootstrap".to_string())),
             ("vcetype".to_string(), Cell::String("Bootstrap".to_string())),
         ];

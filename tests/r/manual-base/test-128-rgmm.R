@@ -2,10 +2,12 @@
 # https://www.stata.com/manuals/rgmm.pdf
 #
 # Examples covered:
-#   Example 1: OLS regression (+ linear combination, factor-variable, coeflegend)
+#   Example 1: OLS regression (+ regress comparison, linear combination,
+#              factor-variable + regress comparison, replay/coeflegend, from())
 #   Example 2: Instrumental-variables regression (2SLS)
-#   Example 3: Two-step linear GMM estimator (+ igmm, winitial(identity), from())
-#   Example 4: Means of linear combinations of factor variables (multi-eq)
+#   Example 3: Two-step linear GMM estimator (+ igmm, winitial(identity))
+#   Example 4: Means of linear combinations of factor variables (regress, margins,
+#              coeflegend, mean mean0, multi-eq simultaneous GMM)
 #   Example 5: Predicting treatment effects after estimation (margins)
 #   Example 6: Exponential (Poisson) regression
 #   Example 7: Comparison of GMM and maximum likelihood (probit)
@@ -13,25 +15,30 @@
 #   Example 9: Derivatives for a single-equation model
 #   Example 10: Derivatives with a linear combination
 #   Example 11: Panel Poisson with strictly exogenous regressors
-#   Example 12: Panel Poisson using matrix score
+#   Example 12: Panel Poisson using matrix score (+ subset refit y:x1 y:x3)
 #   Example 13: Panel Poisson with predetermined regressors
 #   Example 14: Panel Poisson with endogenous regressors
 #   Example 15: Fitting a Euler equation (time-series F./L., HAC NW 4)
 #   Example 16: 3SLS estimation (multi-eq system, klein)
 #   Example 17: Arellano-Bond estimator (xtinstruments, winitial(xt D))
 #   Example 18: Two-step Arellano-Bond estimator
-#   Example 19: Arellano-Bond estimator with constant term (winitial(xt DL))
+#   Example 19: Arellano-Bond estimator with constant term (with & without deriv())
 #   Example 20: Arellano-Bover/Blundell-Bond estimator (winitial(xt LD))
-#   Example 21: Moment-evaluator derivatives with simple parameter names (hasderivatives)
+#   Example 21: Moment-evaluator derivatives (with & without hasderivatives)
 #   Example 22: Moment-evaluator linear-form derivatives (haslfderivatives)
-#   Example 23: Panel Poisson with derivatives and frequency weights (+ expand fwt)
+#   Example 23: Panel Poisson with derivatives and frequency weights (+ expand fw)
 #   Stored results e() and R oracle checks
+#
+# Note: 8 ellipsis/placeholder snippets in Technical notes (lines 1559, 1790,
+# 1800, 1803, 1810, 1813, 2544, 2812 of rgmm.txt) are syntax illustrations
+# rather than standalone runnable commands and are intentionally excluded.
 
-test_that("gmm: manual example 1 OLS regression moment conditions", {
+test_that("gmm: manual example 1 OLS regression moment conditions and regress comparison", {
   res <- run_manual_example(
     c(
       'use "auto.dta", clear',
-      "gmm (mpg - {b1}*weight - {b2}*length - {b0}), instruments(weight length)"
+      "gmm (mpg - {b1}*weight - {b2}*length - {b0}), instruments(weight length)",
+      "regress mpg weight length, vce(robust)"
     )
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
@@ -50,6 +57,11 @@ test_that("gmm: manual example 1 OLS regression moment conditions", {
   expect_manual_output_match(res, "/b2\\s+-\\s*\\.0795935\\s+\\.06775(?:28|32)\\s+-1\\.17\\s+0\\.240\\s+-\\s*\\.21238(?:66|72)\\s+\\.053(?:1996|2003)")
   expect_manual_output_match(res, "/b0\\s+47\\.88487\\s+7\\.50(?:599|6021)\\s+6\\.38\\s+0\\.000\\s+33\\.173(?:4|34)\\s+62\\.596(?:34|4)")
   expect_manual_output_match(res, "Instruments for equation 1: weight length _cons")
+
+  # regress mpg weight length, vce(robust) (R oracle HC1: SE = sqrt(74/71) * HC0)
+  expect_manual_row_approx(res, "^\\s*weight\\s+", c(-0.0038515, 0.0019879, -1.94), tol = 1e-4, label = "reg_weight")
+  expect_manual_row_approx(res, "^\\s*length\\s+", c(-0.0795935, 0.0691697, -1.15), tol = 1e-4, label = "reg_length")
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(47.88487, 7.662958, 6.25), tol = 1e-3, label = "reg_cons")
 })
 
 test_that("gmm: manual example 2 instrumental-variables regression", {
@@ -148,10 +160,11 @@ test_that("gmm: manual example 1 replay and coeflegend", {
   expect_manual_output_match(res, "_b\\[_cons\\]|_b\\[xb:_cons\\]")
 })
 
-test_that("gmm: manual example 1 factor-variable syntax", {
+test_that("gmm: manual example 1 factor-variable syntax and regress comparison", {
   res <- run_manual_example(
     c(
       'use "auto.dta", clear',
+      "regress mpg i.foreign i.foreign#c.weight, vce(robust)",
       "gmm (mpg - {xb:i.foreign i.foreign#c.weight _cons}), instruments(i.foreign i.foreign#c.weight)"
     )
   )
@@ -161,6 +174,10 @@ test_that("gmm: manual example 1 factor-variable syntax", {
   expect_manual_output_match(res, "Number of parameters =\\s+4")
   expect_manual_output_match(res, "Number of moments\\s+=\\s+4")
   expect_manual_output_match(res, "1\\.foreign|Foreign")
+  # R oracle HC1 (regress) and HC0 (gmm) for mpg ~ i.foreign * c.weight
+  expect_manual_row_approx(res, "^\\s*1\\.foreign|Foreign\\s+", c(9.271333, 4.969406), tol = 1e-3, label = "reg_foreign")
+  expect_manual_row_approx(res, "^\\s*1\\.foreign|Foreign\\s+", c(9.271333, 4.833232), tol = 1e-3, label = "gmm_foreign")
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(39.64696, 1.773467), tol = 1e-3, label = "gmm_cons")
 })
 
 test_that("gmm: manual example 1 initial values in braces and from()", {
@@ -173,9 +190,9 @@ test_that("gmm: manual example 1 initial values in braces and from()", {
   on.exit(unlink(res_brace$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res_brace$status, 0L, info = res_brace$output)
-  expect_manual_output_match(res_brace, "^\\s*/b1\\s+")
-  expect_manual_output_match(res_brace, "^\\s*/b2\\s+")
-  expect_manual_output_match(res_brace, "^\\s*/b0\\s+")
+  expect_manual_row_approx(res_brace, "^\\s*/b1\\s+", c(-0.0038515, 0.0019472, -1.98, 0.048, -0.0076678, -0.0000351), tol = 5e-5)
+  expect_manual_row_approx(res_brace, "^\\s*/b2\\s+", c(-0.0795935, 0.0677528, -1.17, 0.240, -0.2123866, 0.0531996), tol = 5e-5)
+  expect_manual_row_approx(res_brace, "^\\s*/b0\\s+", c(47.88487, 7.50599, 6.38, 0.000, 33.1734, 62.59634), tol = 1e-4)
 
   res_from <- run_manual_example(
     c(
@@ -232,6 +249,10 @@ test_that("gmm: manual example 3 winitial(identity) option", {
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Initial weight matrix: Identity")
   expect_identical(manual_tag(res, "WINIT_ID"), "identity")
+  # R oracle (QR-whitened exact two-step GMM from W0 = I)
+  expect_manual_row_approx(res, "^\\s*hsngval\\s+", c(0.0013730, 0.0004257), tol = 1e-5)
+  expect_manual_row_approx(res, "^\\s*pcturban\\s+", c(0.6793222, 0.3025295), tol = 1e-4)
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(122.1067, 11.46205), tol = 1e-3)
 })
 
 test_that("gmm: manual example 3 iterative GMM (igmm)", {
@@ -277,13 +298,37 @@ test_that("gmm: manual example 3 iterative GMM (igmm)", {
   expect_equal(manual_num(res, "IGMM_B0"), b[3], tolerance = 1e-4)
 })
 
-test_that("gmm: manual example 4 single-equation factor variables with coeflegend", {
+test_that("gmm: manual example 4 regress and margins unconditional baseline", {
   res <- run_manual_example(
     c(
       'use "cattaneo2.dta", clear',
-      "gmm (eq1: bweight - {xb:ibn.mbsmoke ibn.mbsmoke#(c.mage i.prenatal1)}), ///",
-      "    instruments(eq1: ibn.mbsmoke ibn.mbsmoke#(c.mage i.prenatal1), noconstant) ///",
-      "    coeflegend onestep"
+      "regress bweight ibn.mbsmoke ibn.mbsmoke#(c.mage i.prenatal1), noconstant vce(robust)",
+      "margins i.mbsmoke, vce(unconditional)"
+    ),
+    data = "cattaneo2"
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "Linear regression\\s+Number of obs\\s*=\\s*4,642")
+  expect_manual_row_approx(res, "^\\s*Nonsmoker\\s+", c(3073.201, 48.68899, 63.12, 0.000, 2977.748, 3168.655), tol = 1e-3, label = "reg_nonsmoker")
+  expect_manual_row_approx(res, "^\\s*Smoker\\s+", c(3217.973, 93.637, 34.37, 0.000, 3034.4, 3401.546), tol = 1e-3, label = "reg_smoker")
+  expect_manual_row_approx(res, "^\\s*(?:Nonsmoker|Nonsmoker#c\\.mage)\\s+", c(9.737189, 1.825552, 5.33, 0.000, 6.158237, 13.31614), tol = 1e-3, label = "reg_nonsmoker_mage")
+  expect_manual_row_approx(res, "^\\s*(?:Smoker|Smoker#c\\.mage)\\s+", c(-4.962403, 3.852613, -1.29, 0.198, -12.51536, 2.590552), tol = 1e-3, label = "reg_smoker_mage")
+  expect_manual_row_approx(res, "^\\s*(?:Yes|Nonsmoker#Yes)\\s+", c(95.11727, 26.82039, 3.55, 0.000, 42.53654, 147.698), tol = 1e-3, label = "reg_nonsmoker_pren")
+  expect_manual_row_approx(res, "^\\s*Smoker#Yes\\s+", c(64.61752, 39.72317, 1.63, 0.104, -13.25879, 142.4938), tol = 1e-3, label = "reg_smoker_pren")
+  # margins after regress
+  expect_manual_row_approx(res, "^\\s*Nonsmoker\\s+", c(3407.506, 9.346894, 364.56, 0.000, 3389.181, 3425.83), tol = 1e-3, label = "marg_nonsmoker")
+  expect_manual_row_approx(res, "^\\s*Smoker\\s+", c(3138.23, 21.20463, 148.00, 0.000, 3096.659, 3179.801), tol = 1e-3, label = "marg_smoker")
+})
+
+test_that("gmm: manual example 4 single-equation factor variables, coeflegend, and naive mean", {
+  res <- run_manual_example(
+    c(
+      'use "cattaneo2.dta", clear',
+      "gmm (eq1: bweight - {xb:ibn.mbsmoke ibn.mbsmoke#(c.mage i.prenatal1)}), instruments(eq1: ibn.mbsmoke ibn.mbsmoke#(c.mage i.prenatal1), noconstant) coeflegend onestep",
+      "generate mean0 = _b[xb:0.mbsmoke] + _b[xb:0.mbsmoke#c.mage]*mage + _b[xb:0.mbsmoke#1.prenatal1]*prenatal1",
+      "mean mean0"
     ),
     data = "cattaneo2"
   )
@@ -299,19 +344,14 @@ test_that("gmm: manual example 4 single-equation factor variables with coeflegen
   expect_manual_output_match(res, "_b\\[1\\.mbsmoke#c\\.mage\\]")
   expect_manual_output_match(res, "_b\\[0bn\\.mbsmoke#1\\.prenatal1\\]")
   expect_manual_output_match(res, "_b\\[1\\.mbsmoke#1\\.prenatal1\\]")
+  expect_manual_row_approx(res, "^\\s*mean0\\s+", c(3407.506, 1.085503, 3405.378, 3409.634), tol = 1e-3, label = "mean0")
 })
 
 test_that("gmm: manual example 4 factor-variable coefficients in multiple residual functions", {
   res <- run_manual_example(
     c(
       'use "cattaneo2.dta", clear',
-      "gmm (eq1: bweight - {xb:ibn.mbsmoke ibn.mbsmoke#(c.mage i.prenatal1)}) ///",
-      "    (eq2: {xb:0.mbsmoke} + {xb:0bn.mbsmoke#c.mage}*mage ///",
-      "        + {xb:0bn.mbsmoke#1.prenatal1}*1.prenatal1 - {m0}) ///",
-      "    (eq3: {xb:1.mbsmoke} + {xb:1.mbsmoke#c.mage}*mage ///",
-      "        + {xb:1.mbsmoke#1.prenatal1}*1.prenatal1 - {m1}), ///",
-      "    instruments(eq1: ibn.mbsmoke ibn.mbsmoke#(c.mage i.prenatal1), noconstant) ///",
-      "    instruments(eq2 eq3:) winitial(identity) onestep"
+      "gmm (eq1: bweight - {xb:ibn.mbsmoke ibn.mbsmoke#(c.mage i.prenatal1)}) (eq2: {xb:0.mbsmoke} + {xb:0bn.mbsmoke#c.mage}*mage + {xb:0bn.mbsmoke#1.prenatal1}*1.prenatal1 - {m0}) (eq3: {xb:1.mbsmoke} + {xb:1.mbsmoke#c.mage}*mage + {xb:1.mbsmoke#1.prenatal1}*1.prenatal1 - {m1}), instruments(eq1: ibn.mbsmoke ibn.mbsmoke#(c.mage i.prenatal1), noconstant) instruments(eq2 eq3:) winitial(identity) onestep"
     ),
     data = "cattaneo2"
   )
@@ -333,8 +373,7 @@ test_that("gmm: manual example 5 margins after gmm with unconditional VCE", {
   res <- run_manual_example(
     c(
       'use "cattaneo2.dta", clear',
-      "gmm (eq1: bweight - {xb:ibn.mbsmoke ibn.mbsmoke#(c.mage i.prenatal1)}), ///",
-      "    instruments(eq1: ibn.mbsmoke ibn.mbsmoke#(c.mage i.prenatal1), noconstant) onestep",
+      "gmm (eq1: bweight - {xb:ibn.mbsmoke ibn.mbsmoke#(c.mage i.prenatal1)}), instruments(eq1: ibn.mbsmoke ibn.mbsmoke#(c.mage i.prenatal1), noconstant) onestep",
       "margins i.mbsmoke, vce(unconditional)",
       "margins r.mbsmoke, vce(unconditional) contrast(nowald)"
     ),
@@ -354,8 +393,7 @@ test_that("gmm: manual example 6 exponential (Poisson) regression", {
   res <- run_manual_example(
     c(
       'use "docvisits.dta", clear',
-      "gmm (docvis - exp({xb:private chronic female income _cons})), ///",
-      "    instruments(private chronic female income) onestep"
+      "gmm (docvis - exp({xb:private chronic female income _cons})), instruments(private chronic female income) onestep"
     ),
     data = "docvisits"
   )
@@ -378,12 +416,9 @@ test_that("gmm: manual example 7 comparison of GMM and maximum likelihood probit
   res <- run_manual_example(
     c(
       'use "auto.dta", clear',
-      "gmm (foreign*normalden({xb:gear_ratio length headroom _cons})/ ///",
-      "    normal({xb:}) - (1-foreign)*normalden({xb:})/(1-normal({xb:}))), ///",
-      "    instruments(gear_ratio length headroom) onestep",
+      "gmm (foreign*normalden({xb:gear_ratio length headroom _cons})/ normal({xb:}) - (1-foreign)*normalden({xb:})/(1-normal({xb:}))), instruments(gear_ratio length headroom) onestep",
       "estimates store ml",
-      "gmm (foreign - normal({xb:gear_ratio length headroom _cons})), ///",
-      "    instruments(gear_ratio length headroom) onestep",
+      "gmm (foreign - normal({xb:gear_ratio length headroom _cons})), instruments(gear_ratio length headroom) onestep",
       "estimates store gmm",
       "estimates table ml gmm, b se"
     )
@@ -403,8 +438,7 @@ test_that("gmm: manual example 7 GMM probit moment equation", {
   res <- run_manual_example(
     c(
       'use "auto.dta", clear',
-      "gmm (foreign - normal({xb:gear_ratio length headroom _cons})), ///",
-      "    instruments(gear_ratio length headroom) onestep"
+      "gmm (foreign - normal({xb:gear_ratio length headroom _cons})), instruments(gear_ratio length headroom) onestep"
     )
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
@@ -422,8 +456,7 @@ test_that("gmm: manual example 8 exponential regression with endogenous regresso
   res <- run_manual_example(
     c(
       'use "docvisits.dta", clear',
-      "gmm (docvis - exp({xb:private chronic female income _cons})), ///",
-      "    instruments(private chronic female age black hispanic) twostep"
+      "gmm (docvis - exp({xb:private chronic female income _cons})), instruments(private chronic female age black hispanic) twostep"
     ),
     data = "docvisits"
   )
@@ -446,9 +479,7 @@ test_that("gmm: manual example 9 analytic derivatives for single-equation model"
   res <- run_manual_example(
     c(
       'use "docvisits.dta", clear',
-      "gmm (docvis - exp({b0} + {b1}*income)), instruments(income) ///",
-      "    deriv(/b0 = -1*exp({b0} + {b1}*income)) ///",
-      "    deriv(/b1 = -1*income*exp({b0}+{b1}*income)) onestep"
+      "gmm (docvis - exp({b0} + {b1}*income)), instruments(income) deriv(/b0 = -1*exp({b0} + {b1}*income)) deriv(/b1 = -1*income*exp({b0}+{b1}*income)) onestep"
     ),
     data = "docvisits"
   )
@@ -484,9 +515,7 @@ test_that("gmm: manual example 10 analytic derivatives with linear combination",
   res <- run_manual_example(
     c(
       'use "docvisits.dta", clear',
-      "gmm (docvis - exp({xb:private chronic female income _cons})), ///",
-      "    instruments(private chronic female age black hispanic) ///",
-      "    derivative(/xb = -1*exp({xb:}))"
+      "gmm (docvis - exp({xb:private chronic female income _cons})), instruments(private chronic female age black hispanic) derivative(/xb = -1*exp({xb:}))"
     ),
     data = "docvisits"
   )
@@ -519,8 +548,7 @@ test_that("gmm: manual example 11 panel Poisson with strictly exogenous regresso
       "    }",
       "end",
       'use "poisson1.dta", clear',
-      "gmm gmm_poi, nequations(1) parameters(b1 b2 b3) ///",
-      "    instruments(x1 x2 x3, noconstant) vce(cluster id) onestep"
+      "gmm gmm_poi, nequations(1) parameters(b1 b2 b3) instruments(x1 x2 x3, noconstant) vce(cluster id) onestep"
     ),
     data = "poisson1"
   )
@@ -537,7 +565,7 @@ test_that("gmm: manual example 11 panel Poisson with strictly exogenous regresso
   expect_manual_output_match(res, "Instruments for equation 1: x1 x2 x3")
 })
 
-test_that("gmm: manual example 12 panel Poisson using matrix score", {
+test_that("gmm: manual example 12 panel Poisson using matrix score and subset refit", {
   res <- run_manual_example(
     c(
       "program define gmm_poieq",
@@ -553,8 +581,8 @@ test_that("gmm: manual example 12 panel Poisson using matrix score", {
       "    }",
       "end",
       'use "poisson1.dta", clear',
-      "gmm gmm_poieq, nequations(1) parameters({y:x1 x2 x3}) ///",
-      "    instruments(x1 x2 x3, noconstant) vce(cluster id) onestep"
+      "gmm gmm_poieq, nequations(1) parameters({y:x1 x2 x3}) instruments(x1 x2 x3, noconstant) vce(cluster id) onestep",
+      "gmm gmm_poieq, nequations(1) parameters(y:x1 y:x3) instruments(x1 x3, noconstant) vce(cluster id) onestep"
     ),
     data = "poisson1"
   )
@@ -563,9 +591,12 @@ test_that("gmm: manual example 12 panel Poisson using matrix score", {
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Number of obs\\s+=\\s+409")
   expect_manual_output_match(res, "45 clusters in id")
-  expect_manual_row_approx(res, "^\\s*x1\\s+", c(1.94866, 0.1000265, 19.48, 0.000, 1.752612, 2.144709), tol = 1e-4)
-  expect_manual_row_approx(res, "^\\s*x2\\s+", c(-2.966119, 0.0923592, -32.12, 0.000, -3.14714, -2.785099), tol = 1e-4)
-  expect_manual_row_approx(res, "^\\s*x3\\s+", c(1.008634, 0.1156561, 8.72, 0.000, 0.781952, 1.235315), tol = 1e-4)
+  expect_manual_row_approx(res, "^\\s*x1\\s+", c(1.94866, 0.1000265, 19.48, 0.000, 1.752612, 2.144709), tol = 1e-4, label = "full_x1")
+  expect_manual_row_approx(res, "^\\s*x2\\s+", c(-2.966119, 0.0923592, -32.12, 0.000, -3.14714, -2.785099), tol = 1e-4, label = "full_x2")
+  expect_manual_row_approx(res, "^\\s*x3\\s+", c(1.008634, 0.1156561, 8.72, 0.000, 0.781952, 1.235315), tol = 1e-4, label = "full_x3")
+  # Subset refit y:x1 y:x3 (R oracle analytic Jacobian + cluster sandwich)
+  expect_manual_row_approx(res, "^\\s*x1\\s+", c(1.916336, 0.1810034), tol = 1e-4, label = "sub_x1")
+  expect_manual_row_approx(res, "^\\s*x3\\s+", c(1.081414, 0.2278901), tol = 1e-4, label = "sub_x3")
 })
 
 test_that("gmm: manual example 13 panel Poisson with predetermined regressors", {
@@ -582,8 +613,7 @@ test_that("gmm: manual example 13 panel Poisson with predetermined regressors", 
       "    }",
       "end",
       'use "poisson1.dta", clear',
-      "gmm gmm_poipre, mylhs(y) nequations(1) vce(cluster id) onestep ///",
-      "    parameters({y:x1 x2 x3}) instruments(L.(x1 x2 x3), noconstant)"
+      "gmm gmm_poipre, mylhs(y) nequations(1) vce(cluster id) onestep parameters({y:x1 x2 x3}) instruments(L.(x1 x2 x3), noconstant)"
     ),
     data = "poisson1"
   )
@@ -614,8 +644,7 @@ test_that("gmm: manual example 14 panel Poisson with endogenous regressors", {
       "    }",
       "end",
       'use "poisson2.dta", clear',
-      "gmm gmm_poiend, nequations(1) vce(cluster id) onestep ///",
-      "    parameters(y:x1 y:x2 y:x3) instruments(x1 x2 L2.x3, noconstant)"
+      "gmm gmm_poiend, nequations(1) vce(cluster id) onestep parameters(y:x1 y:x2 y:x3) instruments(x1 x2 L2.x3, noconstant)"
     ),
     data = "poisson2"
   )
@@ -635,8 +664,7 @@ test_that("gmm: manual example 15 Euler equation with time-series operators and 
     c(
       'use "cr.dta", clear',
       "generate cgrowth = c / L.c",
-      "gmm (1 - {b=1}*(1+F.r)*(F.c/c)^(-1*{gamma=1})), ///",
-      "    inst(L.r L2.r cgrowth L.cgrowth) wmat(hac nw 4) twostep"
+      "gmm (1 - {b=1}*(1+F.r)*(F.c/c)^(-1*{gamma=1})), inst(L.r L2.r cgrowth L.cgrowth) wmat(hac nw 4) twostep"
     ),
     data = "cr"
   )
@@ -657,11 +685,7 @@ test_that("gmm: manual example 16 3SLS two-equation system estimation", {
   res <- run_manual_example(
     c(
       'use "klein.dta", clear',
-      "gmm (eq1: consump - {xb: wagepriv wagegovt _cons}) ///",
-      "    (eq2: wagepriv - {xc: consump govt capital1 _cons}), ///",
-      "    instruments(eq1: wagegovt govt capital1) ///",
-      "    instruments(eq2: wagegovt govt capital1) ///",
-      "    winitial(unadjusted, independent) wmatrix(unadjusted) twostep"
+      "gmm (eq1: consump - {xb: wagepriv wagegovt _cons}) (eq2: wagepriv - {xc: consump govt capital1 _cons}), instruments(eq1: wagegovt govt capital1) instruments(eq2: wagegovt govt capital1) winitial(unadjusted, independent) wmatrix(unadjusted) twostep"
     ),
     data = "klein"
   )
@@ -674,10 +698,11 @@ test_that("gmm: manual example 16 3SLS two-equation system estimation", {
   expect_manual_output_match(res, "GMM weight matrix:\\s+Unadjusted")
   expect_manual_row_approx(res, "^\\s*wagepriv\\s+", c(0.8012754, 0.1279329, 6.26, 0.000, 0.5505314, 1.052019), tol = 1e-4)
   expect_manual_row_approx(res, "^\\s*wagegovt\\s+", c(1.029531, 0.3048424, 3.38, 0.001, 0.432051, 1.627011), tol = 1e-4)
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(19.3559, 3.583772, 5.40, 0.000, 12.33184, 26.37996), tol = 1e-3, label = "xb_cons")
   expect_manual_row_approx(res, "^\\s*consump\\s+", c(0.4026076, 0.2567312, 1.57, 0.117, -0.1005764, 0.9057916), tol = 1e-4)
   expect_manual_row_approx(res, "^\\s*govt\\s+", c(1.177792, 0.5421253, 2.17, 0.030, 0.1152461, 2.240338), tol = 1e-4)
   expect_manual_row_approx(res, "^\\s*capital1\\s+", c(-0.0281145, 0.0572111, -0.49, 0.623, -0.1402462, 0.0840173), tol = 1e-4)
-  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(19.3559, 3.583772, 5.40, 0.000, 12.33184, 26.37996), tol = 1e-3)
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(14.63026, 10.26693, 1.42, 0.154, -5.492552, 34.75306), tol = 1e-3, label = "xc_cons")
   expect_manual_output_match(res, "Instruments for equation eq1: wagegovt govt capital1 _cons")
   expect_manual_output_match(res, "Instruments for equation eq2: wagegovt govt capital1 _cons")
 })
@@ -686,9 +711,7 @@ test_that("gmm: manual example 17 Arellano-Bond one-step estimator", {
   res <- run_manual_example(
     c(
       'use "abdata.dta", clear',
-      "gmm (D.n - {rho}*LD.n - {xb:D.w LD.w D.k LD.k}), ///",
-      "    xtinstruments(n, lags(2/.)) instruments(D.w LD.w D.k LD.k, noconstant) ///",
-      "    deriv(/rho = -1*LD.n) deriv(/xb = -1) winitial(xt D) onestep"
+      "gmm (D.n - {rho}*LD.n - {xb:D.w LD.w D.k LD.k}), xtinstruments(n, lags(2/.)) instruments(D.w LD.w D.k LD.k, noconstant) deriv(/rho = -1*LD.n) deriv(/xb = -1) winitial(xt D) onestep"
     ),
     data = "abdata"
   )
@@ -699,9 +722,11 @@ test_that("gmm: manual example 17 Arellano-Bond one-step estimator", {
   expect_manual_output_match(res, "Number of moments\\s+=\\s+32")
   expect_manual_output_match(res, "Initial weight matrix: XT D\\s+Number of obs\\s+=\\s+751")
   expect_manual_output_match(res, "140 clusters in id")
-  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(0.8041712, 0.1199819, 6.70, 0.000, 0.5690111, 1.039331), tol = 1e-4)
-  expect_manual_row_approx(res, "^\\s*D1\\.\\s+", c(-0.5600476, 0.1619472, -3.46, 0.001, -0.8774583, -0.242637), tol = 1e-4)
-  expect_manual_row_approx(res, "^\\s*LD\\.\\s+", c(0.3946699, 0.1092229, 3.61, 0.000, 0.1805969, 0.6087429), tol = 1e-4)
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(0.8041712, 0.1199819, 6.70, 0.000, 0.5690111, 1.039331), tol = 1e-4, label = "rho")
+  expect_manual_row_approx(res, "^\\s*D1\\.\\s+", c(-0.5600476, 0.1619472, -3.46, 0.001, -0.8774583, -0.242637), tol = 1e-4, label = "D_w")
+  expect_manual_row_approx(res, "^\\s*LD\\.\\s+", c(0.3946699, 0.1092229, 3.61, 0.000, 0.1805969, 0.6087429), tol = 1e-4, label = "LD_w")
+  expect_manual_row_approx(res, "^\\s*D1\\.\\s+", c(0.3520286, 0.0536546, 6.56, 0.000, 0.2468676, 0.4571897), tol = 1e-4, label = "D_k")
+  expect_manual_row_approx(res, "^\\s*LD\\.\\s+", c(-0.2160435, 0.0679689, -3.18, 0.001, -0.3492601, -0.0828269), tol = 1e-4, label = "LD_k")
   expect_manual_output_match(res, "XT-style: L\\(2/\\.\\)\\.n")
   expect_manual_output_match(res, "Standard: D\\.w LD\\.w D\\.k LD\\.k")
 })
@@ -710,9 +735,7 @@ test_that("gmm: manual example 18 two-step Arellano-Bond estimator", {
   res <- run_manual_example(
     c(
       'use "abdata.dta", clear',
-      "gmm (D.n - {rho}*LD.n - {xb:D.w LD.w D.k LD.k}), ///",
-      "    xtinstruments(n, lags(2/.)) instruments(D.w LD.w D.k LD.k, noconstant) ///",
-      "    deriv(/rho = -1*LD.n) deriv(/xb = -1) winitial(xt D) wmatrix(robust) vce(unadjusted)"
+      "gmm (D.n - {rho}*LD.n - {xb:D.w LD.w D.k LD.k}), xtinstruments(n, lags(2/.)) instruments(D.w LD.w D.k LD.k, noconstant) deriv(/rho = -1*LD.n) deriv(/xb = -1) winitial(xt D) wmatrix(robust) vce(unadjusted)"
     ),
     data = "abdata"
   )
@@ -723,19 +746,19 @@ test_that("gmm: manual example 18 two-step Arellano-Bond estimator", {
   expect_manual_output_match(res, "Number of moments\\s+=\\s+32")
   expect_manual_output_match(res, "Initial weight matrix: XT D\\s+Number of obs\\s+=\\s+751")
   expect_manual_output_match(res, "GMM weight matrix:\\s+Robust")
-  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(0.8044783, 0.0534763, 15.04, 0.000, 0.6996667, 0.90929), tol = 1e-4)
-  expect_manual_row_approx(res, "^\\s*D1\\.\\s+", c(-0.5154978, 0.0335506, -15.36, 0.000, -0.5812557, -0.4497399), tol = 1e-4)
-  expect_manual_row_approx(res, "^\\s*LD\\.\\s+", c(0.4059309, 0.0637294, 6.37, 0.000, 0.2810235, 0.5308384), tol = 1e-4)
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(0.8044783, 0.0534763, 15.04, 0.000, 0.6996667, 0.90929), tol = 1e-4, label = "rho")
+  expect_manual_row_approx(res, "^\\s*D1\\.\\s+", c(-0.5154978, 0.0335506, -15.36, 0.000, -0.5812557, -0.4497399), tol = 1e-4, label = "D_w")
+  expect_manual_row_approx(res, "^\\s*LD\\.\\s+", c(0.4059309, 0.0637294, 6.37, 0.000, 0.2810235, 0.5308384), tol = 1e-4, label = "LD_w")
+  expect_manual_row_approx(res, "^\\s*D1\\.\\s+", c(0.3556204, 0.0390892, 9.10, 0.000, 0.2790071, 0.4322337), tol = 1e-4, label = "D_k")
+  expect_manual_row_approx(res, "^\\s*LD\\.\\s+", c(-0.2204521, 0.046439, -4.75, 0.000, -0.3114709, -0.1294332), tol = 1e-4, label = "LD_k")
 })
 
-test_that("gmm: manual example 19 Arellano-Bond estimator with constant term", {
+test_that("gmm: manual example 19 Arellano-Bond estimator with constant term (with and without deriv)", {
   res <- run_manual_example(
     c(
       'use "abdata.dta", clear',
-      "gmm (D.n - {rho}*LD.n) (n - {alpha} - {rho}*L.n), ///",
-      "    xtinstruments(1: n, lags(2/.)) instruments(1:, noconstant) ///",
-      "    derivative(1/rho = -1*LD.n) derivative(2/alpha = -1) ///",
-      "    derivative(2/rho = -1*L.n) winitial(xt DL) vce(unadj) nocommonesample onestep"
+      "gmm (D.n - {rho}*LD.n) (n - {alpha} - {rho}*L.n), xtinstruments(1: n, lags(2/.)) instruments(1:, noconstant) onestep winitial(xt DL) vce(unadj) nocommonesample",
+      "gmm (D.n - {rho}*LD.n) (n - {alpha} - {rho}*L.n), xtinstruments(1: n, lags(2/.)) instruments(1:, noconstant) derivative(1/rho = -1*LD.n) derivative(2/alpha = -1) derivative(2/rho = -1*L.n) winitial(xt DL) vce(unadj) nocommonesample onestep"
     ),
     data = "abdata"
   )
@@ -755,15 +778,7 @@ test_that("gmm: manual example 20 Arellano-Bover/Blundell-Bond estimator", {
   res <- run_manual_example(
     c(
       'use "abdata.dta", clear',
-      "gmm (n - {rho}*L.n - {w}*w - {lagw}*L.w - {c}) ///",
-      "    (D.n - {rho}*LD.n - {w}*D.w - {lagw}*LD.w), ///",
-      "    xtinst(1: D.n, lags(1/1)) xtinst(2: n, lags(2/.)) ///",
-      "    inst(2: D.w LD.w, noconstant) ///",
-      "    deriv(1/rho = -1*L.n) deriv(1/w = -1*w) ///",
-      "    deriv(1/lagw = -1*L.w) deriv(1/c = -1) ///",
-      "    deriv(2/rho = -1*LD.n) deriv(2/w = -1*D.w) ///",
-      "    deriv(2/lagw = -1*LD.w) ///",
-      "    winit(xt LD) wmatrix(robust) vce(unadjusted) nocommonesample"
+      "gmm (n - {rho}*L.n - {w}*w - {lagw}*L.w - {c}) (D.n - {rho}*LD.n - {w}*D.w - {lagw}*LD.w), xtinst(1: D.n, lags(1/1)) xtinst(2: n, lags(2/.)) inst(2: D.w LD.w, noconstant) deriv(1/rho = -1*L.n) deriv(1/w = -1*w) deriv(1/lagw = -1*L.w) deriv(1/c = -1) deriv(2/rho = -1*LD.n) deriv(2/w = -1*D.w) deriv(2/lagw = -1*LD.w) winit(xt LD) wmatrix(robust) vce(unadjusted) nocommonesample"
     ),
     data = "abdata"
   )
@@ -782,7 +797,7 @@ test_that("gmm: manual example 20 Arellano-Bover/Blundell-Bond estimator", {
   expect_manual_output_match(res, "Number of observations for equation 2: 751")
 })
 
-test_that("gmm: manual example 21 moment-evaluator hasderivatives", {
+test_that("gmm: manual example 21 moment-evaluator hasderivatives and numeric comparison", {
   res <- run_manual_example(
     c(
       "program define gmm_poideriv",
@@ -813,8 +828,8 @@ test_that("gmm: manual example 21 moment-evaluator hasderivatives", {
       "    }",
       "end",
       'use "poisson1.dta", clear',
-      "gmm gmm_poideriv, nequations(1) parameters(b1 b2 b3) ///",
-      "    instruments(x1 x2 x3, noconstant) vce(cluster id) onestep hasderivatives"
+      "gmm gmm_poideriv, nequations(1) parameters(b1 b2 b3) instruments(x1 x2 x3, noconstant) vce(cluster id) onestep hasderivatives",
+      "gmm gmm_poideriv, nequations(1) parameters(b1 b2 b3) instruments(x1 x2 x3, noconstant) vce(cluster id) onestep"
     ),
     data = "poisson1"
   )
@@ -848,9 +863,7 @@ test_that("gmm: manual example 22 moment-evaluator haslfderivatives", {
       "    }",
       "end",
       'use "docvisits.dta", clear',
-      "gmm gmm_poideriv2, nequations(1) ///",
-      "    instruments(private chronic female age black hispanic) ///",
-      "    parameters({docvis:private chronic female income _cons}) haslfderivatives"
+      "gmm gmm_poideriv2, nequations(1) instruments(private chronic female age black hispanic) parameters({docvis:private chronic female income _cons}) haslfderivatives"
     ),
     data = "docvisits"
   )
@@ -907,11 +920,9 @@ test_that("gmm: manual example 23 panel Poisson with derivatives and frequency w
       "    }",
       "end",
       'use "poissonwts.dta", clear',
-      "gmm gmm_poiderivfw [fw=fwt], nequations(1) parameters(b1 b2 b3) ///",
-      "    instruments(x1 x2 x3, noconstant) vce(cluster id) onestep hasderivatives",
-      "expand fwt",
-      "gmm gmm_poiderivfw, nequations(1) parameters(b1 b2 b3) ///",
-      "    instruments(x1 x2 x3, noconstant) vce(cluster id) onestep"
+      "gmm gmm_poiderivfw [fw=fwt], nequations(1) parameters(b1 b2 b3) instruments(x1 x2 x3, noconstant) vce(cluster id) onestep hasderivatives",
+      "expand fw",
+      "gmm gmm_poiderivfw, nequations(1) parameters(b1 b2 b3) instruments(x1 x2 x3, noconstant) vce(cluster id) onestep"
     ),
     data = "poissonwts"
   )

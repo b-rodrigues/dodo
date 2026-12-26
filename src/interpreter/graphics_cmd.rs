@@ -3022,31 +3022,1663 @@ impl Interpreter {
     }
 
     pub(super) fn exec_marginsplot(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        const MP_PALETTE: [&str; 6] = [
+            "#1a476f", // Stata navy
+            "#90353b", // Stata maroon
+            "#55752f", // Stata forest green
+            "#e37e00", // Stata dark orange
+            "#6e8e84", // Stata teal
+            "#c10534", // Stata cranberry
+        ];
+
+        fn mp_xml_escape(s: &str) -> String {
+            let mut out = String::with_capacity(s.len());
+            for ch in s.chars() {
+                match ch {
+                    '&' => out.push_str("&amp;"),
+                    '<' => out.push_str("&lt;"),
+                    '>' => out.push_str("&gt;"),
+                    '"' => out.push_str("&quot;"),
+                    '\'' => out.push_str("&apos;"),
+                    _ => out.push(ch),
+                }
+            }
+            out
+        }
+
+        fn mp_nice_ticks(min_v: f64, max_v: f64, target_ticks: usize) -> (f64, f64, Vec<f64>) {
+            if !min_v.is_finite() || !max_v.is_finite() {
+                return (0.0, 1.0, vec![0.0, 0.5, 1.0]);
+            }
+            let (lo, hi) = if (max_v - min_v).abs() < 1e-12 {
+                (min_v - 1.0, max_v + 1.0)
+            } else {
+                (min_v, max_v)
+            };
+            let range = hi - lo;
+            let rough_step = range / (target_ticks.max(2) as f64);
+            let mag = 10.0_f64.powf(rough_step.log10().floor());
+            let norm = rough_step / mag;
+            let nice_norm = if norm <= 1.5 {
+                1.0
+            } else if norm < 2.8 {
+                2.0
+            } else if norm <= 7.0 {
+                5.0
+            } else {
+                10.0
+            };
+            let step = nice_norm * mag;
+            let nice_min = (lo / step).floor() * step;
+            let nice_max = (hi / step).ceil() * step;
+            let mut ticks = Vec::new();
+            let mut cur = nice_min;
+            let mut guard = 0;
+            while cur <= nice_max + 0.5 * step && guard < 30 {
+                let cleaned = if cur.abs() < 1e-12 * step { 0.0 } else { cur };
+                ticks.push(cleaned);
+                cur += step;
+                guard += 1;
+            }
+            (nice_min, nice_max, ticks)
+        }
+
+        fn mp_fmt_tick(v: f64) -> String {
+            if v.abs() >= 1e6 || (v != 0.0 && v.abs() < 1e-3) {
+                format!("{v:.2e}")
+            } else if (v - v.round()).abs() < 1e-9 {
+                format!("{}", v.round() as i64)
+            } else {
+                let s = format!("{v:.4}");
+                s.trim_end_matches('0').trim_end_matches('.').to_string()
+            }
+        }
+
+        fn mp_strip_fv_prefix(raw: &str) -> &str {
+            let t = raw.trim();
+            if let Some((_, rhs)) = t.split_once('.') {
+                rhs.trim()
+            } else {
+                t
+            }
+        }
+
+        fn mp_parse_angle(opts_str: &str, allowed: &[&str]) -> Option<f64> {
+            for opt in split_option_tokens(opts_str) {
+                if let Some(inner) = parse_paren_option(&opt, allowed) {
+                    let (_, sub) = split_comma(&inner);
+                    for sopt in split_option_tokens(sub) {
+                        if let Some(ang_s) = parse_paren_option(&sopt, &["angle", "ang"]) {
+                            let low = ang_s.trim().to_ascii_lowercase();
+                            return match low.as_str() {
+                                "horizontal" | "horiz" | "0" => Some(0.0),
+                                "vertical" | "vert" | "90" => Some(90.0),
+                                "forty_five" | "45" => Some(45.0),
+                                "rvertical" => Some(-90.0),
+                                _ => ang_s.trim().parse::<f64>().ok().filter(|v| v.is_finite()),
+                            };
+                        }
+                    }
+                }
+            }
+            None
+        }
+
+        fn mp_parse_legend_overrides(opts_str: &str) -> Vec<(usize, String)> {
+            let mut out = Vec::new();
+            for opt in split_option_tokens(opts_str) {
+                if let Some(leg_inner) = parse_paren_option(&opt, &["legend", "leg"]) {
+                    for lopt in split_option_tokens(&leg_inner) {
+                        if let Some(lbl_inner) = parse_paren_option(&lopt, &["lastlabel", "lastlab", "label", "lab"]) {
+                            let (idx_tok, text_rest) = split_word(lbl_inner.trim());
+                            if let Ok(idx) = idx_tok.parse::<usize>() {
+                                let text = strip_quotes(text_rest.trim()).to_string();
+                                if idx >= 1 && !text.is_empty() {
+                                    out.push((idx, text));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            out
+        }
+
+        fn mp_parse_series_style(inner: &str) -> crate::graphics::SeriesStyle {
+            let mut st = crate::graphics::SeriesStyle::default();
+            for tok in split_option_tokens(inner) {
+                if let Some(v) = parse_paren_option(&tok, &["lcolor", "lc", "color", "col"]) {
+                    if let Some(c) = crate::graphics::parse_stata_color(&v) {
+                        st.color = Some(c);
+                    }
+                } else if let Some(v) = parse_paren_option(&tok, &["lpattern", "lp"]) {
+                    if let Some(da) = crate::graphics::parse_stata_lpattern(&v) {
+                        st.dasharray = da;
+                    }
+                } else if let Some(v) = parse_paren_option(&tok, &["lwidth", "lw"]) {
+                    if let Some(w) = crate::graphics::parse_stata_lwidth(&v) {
+                        st.stroke_width = Some(w);
+                    }
+                }
+            }
+            st
+        }
+
+        fn mp_match_dim(req: &str, dim_names: &[String], used: &[usize]) -> Option<usize> {
+            let rl = req.trim().to_ascii_lowercase();
+            let rl_bare = mp_strip_fv_prefix(&rl);
+            // Exact match
+            for (i, dn) in dim_names.iter().enumerate() {
+                if !used.contains(&i) && dn.eq_ignore_ascii_case(rl_bare) {
+                    return Some(i);
+                }
+            }
+            // Prefix match
+            let cands: Vec<usize> = dim_names
+                .iter()
+                .enumerate()
+                .filter(|(i, dn)| !used.contains(i) && dn.to_ascii_lowercase().starts_with(rl_bare))
+                .map(|(i, _)| i)
+                .collect();
+            if cands.len() == 1 {
+                return Some(cands[0]);
+            }
+            None
+        }
+
+        #[derive(Clone)]
+        struct MpPoint {
+            dims: Vec<String>,
+            y: f64,
+            ll: f64,
+            ul: f64,
+            has_ci: bool,
+        }
+
+        #[derive(Clone)]
+        struct MpAddPlot {
+            kind: String, // "scatter", "line", "connected"
+            xs: Vec<f64>,
+            ys: Vec<f64>,
+            color: Option<String>,
+        }
+
         let (_, opts_str) = split_comma(rest);
         let (gopts, saving) = self.parse_graph_options(opts_str);
-        let (xs, ys): (Vec<f64>, Vec<f64>) = if let Some(b) = self.r_matrices.get("b") {
-            ((1..=b.cols).map(|i| i as f64).collect(), b.data.clone())
-        } else if let Some(ref fit) = self.last_regression {
-            ((1..=fit.coefs.len()).map(|i| i as f64).collect(), fit.coefs.clone())
-        } else if let Some(b) = self.e_matrices.get("b") {
-            ((1..=b.cols).map(|i| i as f64).collect(), b.data.clone())
-        } else {
-            return Err(crate::errors::rc_err(301, "previous command was not margins"));
-        };
-        let series = vec![crate::graphics::Series {
-            label: "Margins".to_string(),
-            kind: crate::graphics::PlotKind::Connected,
-            xs,
-            ys,
-        }];
-        let svg = crate::graphics::render_twoway_svg(&series, "Factor", &gopts)?;
-        if !quiet {
-            if let Some(Cell::String(mv)) = self.r_results.get("margin_vars") {
-                if !mv.is_empty() {
-                    println!("Variables that uniquely identify margins: {mv}");
+
+        // Parse marginsplot-specific options
+        let mut noci = false;
+        let mut horizontal = false;
+        let mut unique_pw = false;
+        let mut yscale_reverse = false;
+        let mut allxlabels = false;
+        let mut recast = "connected".to_string();
+        let mut recastci = "rcap".to_string();
+        let mut xdim_req: Vec<String> = Vec::new();
+        let mut plotdim_req: Vec<String> = Vec::new();
+        let mut bydim_req: Vec<String> = Vec::new();
+        let mut separator = ", ".to_string();
+        let mut addplot_raw: Option<String> = None;
+        let mut level_override: Option<f64> = None;
+        let mut global_plot_style = crate::graphics::SeriesStyle::default();
+        let mut per_plot_styles: std::collections::BTreeMap<usize, crate::graphics::SeriesStyle> =
+            std::collections::BTreeMap::new();
+
+        for opt in split_option_tokens(opts_str) {
+            let low = opt.to_ascii_lowercase();
+            if low == "noci" {
+                noci = true;
+            } else if low == "horizontal" || low == "horiz" {
+                horizontal = true;
+            } else if low == "unique" {
+                unique_pw = true;
+            } else if low == "allxlabels" || low == "allxlab" {
+                allxlabels = true;
+            } else if low == "noseparator" || low == "nosep" {
+                separator.clear();
+            } else if let Some(inner) = parse_paren_option(&opt, &["separator", "sep"]) {
+                separator = strip_quotes(&inner).to_string();
+            } else if let Some(inner) = parse_paren_option(&opt, &["recast"]) {
+                let r = inner.trim().to_ascii_lowercase();
+                recast = match r.as_str() {
+                    "line" | "l" => "line".to_string(),
+                    "scatter" | "sc" => "scatter".to_string(),
+                    "connected" | "conn" => "connected".to_string(),
+                    "bar" => "bar".to_string(),
+                    other => other.to_string(),
+                };
+            } else if let Some(inner) = parse_paren_option(&opt, &["recastci"]) {
+                let r = inner.trim().to_ascii_lowercase();
+                recastci = match r.as_str() {
+                    "rarea" => "rarea".to_string(),
+                    "rspike" => "rspike".to_string(),
+                    "rcap" | "rcapsym" => "rcap".to_string(),
+                    "rline" => "rline".to_string(),
+                    other => other.to_string(),
+                };
+            } else if let Some(inner) = parse_paren_option(&opt, &["xdimension", "xdim"]) {
+                let (vars_part, _) = split_comma(&inner);
+                xdim_req.extend(split_names(&vars_part));
+            } else if let Some(inner) = parse_paren_option(&opt, &["plotdimension", "plotdim"]) {
+                let (vars_part, _) = split_comma(&inner);
+                plotdim_req.extend(split_names(&vars_part));
+            } else if let Some(inner) = parse_paren_option(&opt, &["bydimension", "bydim", "by"]) {
+                let (vars_part, _) = split_comma(&inner);
+                bydim_req.extend(split_names(&vars_part));
+            } else if let Some(inner) = parse_paren_option(&opt, &["yscale", "ysc"]) {
+                if inner.to_ascii_lowercase().contains("reverse") || inner.to_ascii_lowercase().contains("rev") {
+                    yscale_reverse = true;
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["addplot"]) {
+                addplot_raw = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                if let Ok(lv) = inner.trim().parse::<f64>() {
+                    if lv > 0.0 && lv < 100.0 {
+                        level_override = Some(lv);
+                    }
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["plotopts"]) {
+                global_plot_style = mp_parse_series_style(&inner);
+            } else if let Some(open) = opt.find('(') {
+                if opt.ends_with(')') {
+                    let name = opt[..open].trim().to_ascii_lowercase();
+                    if let Some(rest_n) = name.strip_prefix("plot") {
+                        if let Some(num_s) = rest_n.strip_suffix("opts") {
+                            if let Ok(idx) = num_s.parse::<usize>() {
+                                let inner = &opt[open + 1..opt.len() - 1];
+                                if idx >= 1 {
+                                    per_plot_styles.insert(idx - 1, mp_parse_series_style(inner));
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
+
+        let x_angle = mp_parse_angle(opts_str, &["xlabel", "xlab", "xla"]);
+        let legend_overrides = mp_parse_legend_overrides(opts_str);
+
+        // Extract margins estimates, SEs, CIs, and labels
+        let is_margins_r = matches!(self.r_results.get("cmd"), Some(Cell::String(s)) if s == "margins")
+            || matches!(self.r_results.get("cmd2"), Some(Cell::String(s)) if s == "margins");
+        let e_cmd = self
+            .e_results
+            .get("cmd")
+            .and_then(|c| match c {
+                Cell::String(s) => Some(s.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let is_after_proportion = !is_margins_r && e_cmd.eq_ignore_ascii_case("proportion");
+
+        let (raw_labels, estimates, ses, lls, uls): (Vec<String>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) =
+            if let Some(b) = self.r_matrices.get("b") {
+                let m = b.cols;
+                let lbls: Vec<String> = if b.col_names.len() == m {
+                    b.col_names.clone()
+                } else {
+                    (1..=m).map(|i| i.to_string()).collect()
+                };
+                let ests = b.data.clone();
+                let mut ses_v = vec![f64::NAN; m];
+                let mut lls_v = ests.clone();
+                let mut uls_v = ests.clone();
+                let level = level_override
+                    .or_else(|| self.r_results.get("level").and_then(Cell::as_number))
+                    .unwrap_or(self.level);
+                let zcrit = crate::regression::normal_inv_cdf(0.5 + 0.5 * (level / 100.0));
+                if let Some(tbl) = self.r_matrices.get("table") {
+                    if tbl.rows >= 6 && tbl.cols == m {
+                        for i in 0..m {
+                            let se = tbl.data[tbl.cols + i];
+                            let ll = tbl.data[4 * tbl.cols + i];
+                            let ul = tbl.data[5 * tbl.cols + i];
+                            ses_v[i] = se;
+                            if level_override.is_some() && se.is_finite() {
+                                lls_v[i] = ests[i] - zcrit * se;
+                                uls_v[i] = ests[i] + zcrit * se;
+                            } else if ll.is_finite() && ul.is_finite() {
+                                lls_v[i] = ll;
+                                uls_v[i] = ul;
+                            } else if se.is_finite() {
+                                lls_v[i] = ests[i] - zcrit * se;
+                                uls_v[i] = ests[i] + zcrit * se;
+                            }
+                        }
+                    }
+                } else if let Some(vm) = self.r_matrices.get("V") {
+                    if vm.rows == m && vm.cols == m {
+                        for i in 0..m {
+                            let se = vm.data[i * m + i].max(0.0).sqrt();
+                            ses_v[i] = se;
+                            if se.is_finite() {
+                                lls_v[i] = ests[i] - zcrit * se;
+                                uls_v[i] = ests[i] + zcrit * se;
+                            }
+                        }
+                    }
+                }
+                (lbls, ests, ses_v, lls_v, uls_v)
+            } else if let Some(b) = self.e_matrices.get("b") {
+                let m = b.cols;
+                let lbls: Vec<String> = if b.col_names.len() == m {
+                    b.col_names.clone()
+                } else {
+                    (1..=m).map(|i| i.to_string()).collect()
+                };
+                let ests = b.data.clone();
+                let mut ses_v = vec![f64::NAN; m];
+                let mut lls_v = ests.clone();
+                let mut uls_v = ests.clone();
+                let level = level_override.unwrap_or(self.level);
+                let zcrit = crate::regression::normal_inv_cdf(0.5 + 0.5 * (level / 100.0));
+                if let Some(vm) = self.e_matrices.get("V") {
+                    if vm.rows == m && vm.cols == m {
+                        for i in 0..m {
+                            let se = vm.data[i * m + i].max(0.0).sqrt();
+                            ses_v[i] = se;
+                            if se.is_finite() {
+                                lls_v[i] = ests[i] - zcrit * se;
+                                uls_v[i] = ests[i] + zcrit * se;
+                            }
+                        }
+                    }
+                }
+                (lbls, ests, ses_v, lls_v, uls_v)
+            } else if let Some(ref fit) = self.last_regression {
+                let m = fit.coefs.len();
+                let lbls = if fit.term_names.len() == m {
+                    fit.term_names.clone()
+                } else {
+                    (1..=m).map(|i| i.to_string()).collect()
+                };
+                let level = level_override.unwrap_or(self.level);
+                let zcrit = crate::regression::normal_inv_cdf(0.5 + 0.5 * (level / 100.0));
+                let lls_v: Vec<f64> = fit.coefs.iter().zip(&fit.ses).map(|(b, s)| b - zcrit * s).collect();
+                let uls_v: Vec<f64> = fit.coefs.iter().zip(&fit.ses).map(|(b, s)| b + zcrit * s).collect();
+                (lbls, fit.coefs.clone(), fit.ses.clone(), lls_v, uls_v)
+            } else {
+                return Err(crate::errors::rc_err(301, "previous command was not margins"));
+            };
+
+        if estimates.is_empty() {
+            return Err(crate::errors::rc_err(301, "no margins results to plot"));
+        }
+
+        // Metadata from r() / e()
+        let r_title = self.r_results.get("title").and_then(|c| match c {
+            Cell::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+            _ => None,
+        });
+        let r_margins_raw = self
+            .r_results
+            .get("margins")
+            .and_then(|c| match c {
+                Cell::String(s) => Some(s.trim().to_string()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let r_margin_vars = self
+            .r_results
+            .get("margin_vars")
+            .and_then(|c| match c {
+                Cell::String(s) => Some(s.trim().to_string()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let est_cmd = self
+            .r_results
+            .get("est_cmd")
+            .or_else(|| self.e_results.get("est_cmd"))
+            .or_else(|| self.e_results.get("cmd"))
+            .and_then(|c| match c {
+                Cell::String(s) if !s.is_empty() && s != "margins" => Some(s.to_ascii_lowercase()),
+                _ => None,
+            })
+            .unwrap_or_else(|| {
+                if let Some(ref fit) = self.last_regression {
+                    match fit.kind {
+                        ModelKind::Logit => "logit",
+                        ModelKind::Probit => "probit",
+                        ModelKind::Cloglog => "cloglog",
+                        ModelKind::Poisson => "poisson",
+                        ModelKind::Nbreg => "nbreg",
+                        _ => "regress",
+                    }
+                    .to_string()
+                } else {
+                    "regress".to_string()
+                }
+            });
+        let depvar = self
+            .e_results
+            .get("depvar")
+            .and_then(|c| match c {
+                Cell::String(s) if !s.is_empty() => Some(s.clone()),
+                _ => None,
+            })
+            .or_else(|| self.last_regression.as_ref().map(|r| r.depvar_name.clone()))
+            .unwrap_or_default();
+        let is_dydx = self.r_results.contains_key("derivatives")
+            || r_title
+                .as_deref()
+                .is_some_and(|t| t.to_ascii_lowercase().contains("marginal effect"));
+        let is_contrast = matches!(self.r_results.get("cmd"), Some(Cell::String(s)) if s == "contrast")
+            || r_title
+                .as_deref()
+                .is_some_and(|t| t.to_ascii_lowercase().starts_with("contrast"))
+            || r_margins_raw.to_ascii_lowercase().contains("r.")
+            || raw_labels.iter().any(|l| l.contains(" vs "));
+
+        // Varying at() columns from r(at)
+        let mut varying_at_cols: Vec<(String, Vec<f64>)> = Vec::new();
+        if let Some(at_m) = self.r_matrices.get("at") {
+            for ci in 0..at_m.cols {
+                let mut uniq: Vec<f64> = Vec::new();
+                let mut all_vals: Vec<f64> = Vec::with_capacity(at_m.rows);
+                for ri in 0..at_m.rows {
+                    let v = at_m.data[ri * at_m.cols + ci];
+                    all_vals.push(v);
+                    if v.is_finite() && !uniq.iter().any(|&u| (u - v).abs() < 1e-12) {
+                        uniq.push(v);
+                    }
+                }
+                if uniq.len() > 1 {
+                    let cn = at_m
+                        .col_names
+                        .get(ci)
+                        .cloned()
+                        .unwrap_or_else(|| format!("at{ci}"));
+                    varying_at_cols.push((cn, all_vals));
+                }
+            }
+        }
+        let varying_at_names: Vec<String> = varying_at_cols.iter().map(|(n, _)| n.clone()).collect();
+
+        // Parse main variable names from r(margins) / r(margin_vars)
+        let mut parsed_main_vars: Vec<String> = Vec::new();
+        let mut contrast_lhs_var: Option<String> = None;
+        let mut at_rhs_vars: Vec<String> = Vec::new();
+        if let Some((lhs, rhs)) = r_margins_raw.split_once('@') {
+            let lv = mp_strip_fv_prefix(lhs).to_string();
+            if !lv.is_empty() {
+                contrast_lhs_var = Some(lv.clone());
+                parsed_main_vars.push(lv);
+            }
+            for part in rhs.split('#') {
+                let rv = mp_strip_fv_prefix(part).to_string();
+                if !rv.is_empty() {
+                    at_rhs_vars.push(rv.clone());
+                    parsed_main_vars.push(rv);
+                }
+            }
+        } else {
+            let src = if !r_margin_vars.is_empty() {
+                r_margin_vars.as_str()
+            } else {
+                r_margins_raw.as_str()
+            };
+            for tok in split_names(src) {
+                for part in tok.split(|c| c == '#' || c == '@') {
+                    let v = mp_strip_fv_prefix(part).to_string();
+                    if !v.is_empty() && !parsed_main_vars.iter().any(|x| x.eq_ignore_ascii_case(&v)) {
+                        parsed_main_vars.push(v);
+                    }
+                }
+            }
+        }
+
+        // Compose unique identifying variable list for results-window message
+        let mut id_vars: Vec<String> = Vec::new();
+        for av in &varying_at_names {
+            if !id_vars.iter().any(|x| x.eq_ignore_ascii_case(av)) {
+                id_vars.push(av.clone());
+            }
+        }
+        for mv in split_names(&r_margin_vars) {
+            if !id_vars.iter().any(|x| x.eq_ignore_ascii_case(&mv)) {
+                id_vars.push(mv);
+            }
+        }
+        if id_vars.is_empty() && self.r_matrices.contains_key("at") {
+            id_vars.push("_at".to_string());
+        }
+        if id_vars.is_empty() && is_after_proportion {
+            if let Some(Cell::String(vl)) = self.e_results.get("varlist") {
+                id_vars.extend(split_names(vl));
+            }
+            if let Some(Cell::String(ov)) = self.e_results.get("over") {
+                for v in split_names(ov) {
+                    if !id_vars.iter().any(|x| x.eq_ignore_ascii_case(&v)) {
+                        id_vars.push(v);
+                    }
+                }
+            }
+        }
+
+        // Emit results-window identifying-variables message
+        if !quiet && !id_vars.is_empty() {
+            if is_after_proportion {
+                println!("Variables that uniquely identify proportions: {}", id_vars.join(" "));
+            } else {
+                println!("Variables that uniquely identify margins: {}", id_vars.join(" "));
+            }
+        }
+
+        // Build structured MpPoint rows & dimension names
+        let m_len = estimates.len();
+        let all_have_at = raw_labels.iter().all(|l| l.contains('@'));
+        let any_has_hash = raw_labels.iter().any(|l| l.contains('#'));
+        let all_dot_at = raw_labels.iter().all(|l| l.ends_with("._at"));
+
+        let mut dim_names: Vec<String> = Vec::new();
+        let mut points: Vec<MpPoint> = Vec::with_capacity(m_len);
+
+        if all_have_at {
+            // e.g. "(Female vs Male)@20–29" or "(Diabetic vs Not diabetic)@20–29#Male"
+            let first_rhs_len = raw_labels[0]
+                .split_once('@')
+                .map(|(_, r)| r.split('#').count())
+                .unwrap_or(1);
+            dim_names.push(contrast_lhs_var.clone().unwrap_or_else(|| "_contrast".to_string()));
+            for j in 0..first_rhs_len {
+                let name = at_rhs_vars
+                    .get(j)
+                    .cloned()
+                    .or_else(|| parsed_main_vars.get(j + 1).cloned())
+                    .unwrap_or_else(|| format!("_d{}", j + 1));
+                dim_names.push(name);
+            }
+            for i in 0..m_len {
+                let mut dims = Vec::with_capacity(dim_names.len());
+                if let Some((lhs, rhs)) = raw_labels[i].split_once('@') {
+                    dims.push(lhs.trim().to_string());
+                    for p in rhs.split('#') {
+                        dims.push(p.trim().to_string());
+                    }
+                } else {
+                    dims.push(raw_labels[i].clone());
+                }
+                while dims.len() < dim_names.len() {
+                    dims.push(String::new());
+                }
+                let has_ci = !noci
+                    && lls[i].is_finite()
+                    && uls[i].is_finite()
+                    && (ses[i].is_finite() && ses[i] > 0.0 || (uls[i] - lls[i]).abs() > 1e-15);
+                points.push(MpPoint {
+                    dims,
+                    y: estimates[i],
+                    ll: lls[i],
+                    ul: uls[i],
+                    has_ci,
+                });
+            }
+        } else if any_has_hash {
+            let split_rows: Vec<Vec<String>> = raw_labels
+                .iter()
+                .map(|l| l.split('#').map(|p| p.trim().to_string()).collect())
+                .collect();
+            let n_dims = split_rows.iter().map(|r| r.len()).max().unwrap_or(1);
+            let mut used_mv: Vec<String> = Vec::new();
+            let mut kv_cols: Vec<Option<String>> = vec![None; n_dims];
+            for d in 0..n_dims {
+                let mut var_opt: Option<String> = None;
+                let mut all_kv = true;
+                for r in &split_rows {
+                    if let Some(tok) = r.get(d) {
+                        if let Some((k, _)) = tok.split_once('=') {
+                            let kt = k.trim();
+                            if !kt.is_empty() && !kt.contains(' ') {
+                                match &var_opt {
+                                    None => var_opt = Some(kt.to_string()),
+                                    Some(prev) if prev.eq_ignore_ascii_case(kt) => {}
+                                    _ => {
+                                        all_kv = false;
+                                        break;
+                                    }
+                                }
+                            } else {
+                                all_kv = false;
+                                break;
+                            }
+                        } else {
+                            all_kv = false;
+                            break;
+                        }
+                    } else {
+                        all_kv = false;
+                        break;
+                    }
+                }
+                if all_kv {
+                    if let Some(vname) = var_opt {
+                        used_mv.push(vname.clone());
+                        kv_cols[d] = Some(vname);
+                    }
+                }
+            }
+            for d in 0..n_dims {
+                if let Some(ref kv) = kv_cols[d] {
+                    dim_names.push(kv.clone());
+                } else {
+                    // Check if looks like `_at` index (1, 2, ... when there is a main var and k_at > 1)
+                    let all_small_int = split_rows.iter().all(|r| {
+                        r.get(d)
+                            .and_then(|s| s.parse::<usize>().ok())
+                            .is_some()
+                    });
+                    let has_non_at_mv = parsed_main_vars
+                        .iter()
+                        .any(|mv| !used_mv.iter().any(|u| u.eq_ignore_ascii_case(mv)));
+                    if d == 0
+                        && all_small_int
+                        && n_dims > 1
+                        && has_non_at_mv
+                        && self.r_results.get("k_at").and_then(Cell::as_number).unwrap_or(0.0) > 1.0
+                    {
+                        dim_names.push("_at".to_string());
+                    } else if let Some(next_mv) = parsed_main_vars
+                        .iter()
+                        .find(|mv| !used_mv.iter().any(|u| u.eq_ignore_ascii_case(mv)))
+                        .cloned()
+                    {
+                        used_mv.push(next_mv.clone());
+                        dim_names.push(next_mv);
+                    } else {
+                        dim_names.push(format!("_d{}", d + 1));
+                    }
+                }
+            }
+            for i in 0..m_len {
+                let mut dims = Vec::with_capacity(n_dims);
+                for d in 0..n_dims {
+                    let raw_tok = split_rows[i].get(d).cloned().unwrap_or_default();
+                    let val = if kv_cols[d].is_some() {
+                        raw_tok
+                            .split_once('=')
+                            .map(|(_, v)| v.trim().to_string())
+                            .unwrap_or(raw_tok)
+                    } else {
+                        // Look up value label if numeric code exists in dataset
+                        let vname = &dim_names[d];
+                        coef_table::lookup_value_label(self.dataset.as_ref(), vname, &raw_tok)
+                            .unwrap_or(raw_tok)
+                    };
+                    dims.push(val);
+                }
+                let has_ci = !noci
+                    && lls[i].is_finite()
+                    && uls[i].is_finite()
+                    && (ses[i].is_finite() && ses[i] > 0.0 || (uls[i] - lls[i]).abs() > 1e-15);
+                points.push(MpPoint {
+                    dims,
+                    y: estimates[i],
+                    ll: lls[i],
+                    ul: uls[i],
+                    has_ci,
+                });
+            }
+        } else if all_dot_at && varying_at_cols.len() == 1 && varying_at_cols[0].1.len() == m_len {
+            let (ref av_name, ref av_vals) = varying_at_cols[0];
+            dim_names.push(av_name.clone());
+            for i in 0..m_len {
+                let has_ci = !noci
+                    && lls[i].is_finite()
+                    && uls[i].is_finite()
+                    && (ses[i].is_finite() && ses[i] > 0.0 || (uls[i] - lls[i]).abs() > 1e-15);
+                points.push(MpPoint {
+                    dims: vec![mp_fmt_tick(av_vals[i])],
+                    y: estimates[i],
+                    ll: lls[i],
+                    ul: uls[i],
+                    has_ci,
+                });
+            }
+        } else {
+            let dname = if parsed_main_vars.len() == 1 {
+                parsed_main_vars[0].clone()
+            } else if !r_margin_vars.is_empty() {
+                r_margin_vars.clone()
+            } else if all_dot_at {
+                "_at".to_string()
+            } else {
+                "Factor".to_string()
+            };
+            dim_names.push(dname.clone());
+            for i in 0..m_len {
+                let val = if parsed_main_vars.len() == 1 {
+                    coef_table::lookup_value_label(self.dataset.as_ref(), &dname, &raw_labels[i])
+                        .unwrap_or_else(|| raw_labels[i].clone())
+                } else {
+                    raw_labels[i].clone()
+                };
+                let has_ci = !noci
+                    && lls[i].is_finite()
+                    && uls[i].is_finite()
+                    && (ses[i].is_finite() && ses[i] > 0.0 || (uls[i] - lls[i]).abs() > 1e-15);
+                points.push(MpPoint {
+                    dims: vec![val],
+                    y: estimates[i],
+                    ll: lls[i],
+                    ul: uls[i],
+                    has_ci,
+                });
+            }
+        }
+
+        // Optional `unique` filter for pairwise comparisons (`a vs b`)
+        if unique_pw && points.iter().any(|p| p.dims.iter().any(|s| s.contains(" vs "))) {
+            let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+            points.retain(|p| {
+                let lbl = p.dims.join(" ");
+                if let Some((a, b)) = lbl.split_once(" vs ") {
+                    let (at, bt) = (a.trim().to_string(), b.trim().to_string());
+                    let key = if at <= bt { (at, bt) } else { (bt, at) };
+                    seen.insert(key)
+                } else {
+                    true
+                }
+            });
+        }
+
+        if points.is_empty() {
+            return Err(crate::errors::rc_err(301, "no margins points to plot"));
+        }
+
+        let n_dims = dim_names.len();
+        let unique_vals_for_dim = |d: usize| -> Vec<String> {
+            let mut u = Vec::new();
+            for p in &points {
+                if let Some(v) = p.dims.get(d) {
+                    if !u.contains(v) {
+                        u.push(v.clone());
+                    }
+                }
+            }
+            u
+        };
+        let dim_is_numeric = |d: usize| -> bool {
+            let u = unique_vals_for_dim(d);
+            if u.len() < 2 {
+                return false;
+            }
+            let all_f64 = u.iter().all(|s| s.parse::<f64>().is_ok_and(|v| v.is_finite()));
+            if !all_f64 {
+                return false;
+            }
+            let dn = &dim_names[d];
+            if varying_at_names.iter().any(|a| a.eq_ignore_ascii_case(dn)) {
+                return true;
+            }
+            // Don't treat a variable with dataset value labels as continuous
+            if let Some(tok) = u.first() {
+                if coef_table::lookup_value_label(self.dataset.as_ref(), dn, tok).is_some() {
+                    return false;
+                }
+            }
+            true
+        };
+
+        // Assign dimensions: by, x, plot
+        let mut used_dims: Vec<usize> = Vec::new();
+        let mut by_dims: Vec<usize> = Vec::new();
+        for req in &bydim_req {
+            if let Some(d) = mp_match_dim(req, &dim_names, &used_dims) {
+                by_dims.push(d);
+                used_dims.push(d);
+            }
+        }
+        let mut x_dims: Vec<usize> = Vec::new();
+        for req in &xdim_req {
+            if let Some(d) = mp_match_dim(req, &dim_names, &used_dims) {
+                x_dims.push(d);
+                used_dims.push(d);
+            }
+        }
+        if x_dims.is_empty() {
+            // Default: first varying continuous at() dimension, else first non-_at/_contrast dim with >1 level, else first dim
+            let at_cand = (0..n_dims).find(|&d| {
+                !used_dims.contains(&d)
+                    && varying_at_names.iter().any(|a| a.eq_ignore_ascii_case(&dim_names[d]))
+                    && unique_vals_for_dim(d).len() > 1
+            });
+            let main_cand = (0..n_dims).find(|&d| {
+                !used_dims.contains(&d)
+                    && dim_names[d] != "_at"
+                    && dim_names[d] != "_contrast"
+                    && unique_vals_for_dim(d).len() > 1
+            });
+            let any_cand = (0..n_dims)
+                .find(|&d| !used_dims.contains(&d) && unique_vals_for_dim(d).len() > 1)
+                .or_else(|| (0..n_dims).find(|&d| !used_dims.contains(&d)));
+            if let Some(d) = at_cand.or(main_cand).or(any_cand) {
+                x_dims.push(d);
+                used_dims.push(d);
+            }
+        }
+        let mut plot_dims: Vec<usize> = Vec::new();
+        for req in &plotdim_req {
+            if let Some(d) = mp_match_dim(req, &dim_names, &used_dims) {
+                plot_dims.push(d);
+                used_dims.push(d);
+            }
+        }
+        if plot_dims.is_empty() {
+            for d in 0..n_dims {
+                if !used_dims.contains(&d) && unique_vals_for_dim(d).len() > 1 {
+                    plot_dims.push(d);
+                    used_dims.push(d);
+                }
+            }
+        }
+
+        let x_is_continuous = x_dims.len() == 1 && dim_is_numeric(x_dims[0]);
+
+        let join_dims = |p: &MpPoint, ds: &[usize], sep: &str| -> String {
+            ds.iter()
+                .filter_map(|&d| p.dims.get(d).map(String::as_str))
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(sep)
+        };
+
+        // Ordered unique categories for x (if categorical), panels (by), and series (plot)
+        let mut x_cats: Vec<String> = Vec::new();
+        let mut panel_keys: Vec<String> = Vec::new();
+        let mut series_keys: Vec<String> = Vec::new();
+        for p in &points {
+            if !x_is_continuous {
+                let xk = join_dims(p, &x_dims, &separator);
+                if !x_cats.contains(&xk) {
+                    x_cats.push(xk);
+                }
+            }
+            let bk = if by_dims.is_empty() {
+                String::new()
+            } else {
+                join_dims(p, &by_dims, &separator)
+            };
+            if !panel_keys.contains(&bk) {
+                panel_keys.push(bk);
+            }
+            let sk = if plot_dims.is_empty() {
+                String::new()
+            } else {
+                join_dims(p, &plot_dims, &separator)
+            };
+            if !series_keys.contains(&sk) {
+                series_keys.push(sk);
+            }
+        }
+        if panel_keys.is_empty() {
+            panel_keys.push(String::new());
+        }
+        if series_keys.is_empty() {
+            series_keys.push(String::new());
+        }
+
+        // Apply legend(lastlabel(...)) / legend(label(...)) overrides
+        let mut series_labels: Vec<String> = series_keys.clone();
+        for (idx, txt) in &legend_overrides {
+            if *idx >= 1 && *idx <= series_labels.len() {
+                series_labels[*idx - 1] = txt.clone();
+            }
+        }
+
+        // Parse optional addplot(scatter y x || ...)
+        let mut addplots: Vec<MpAddPlot> = Vec::new();
+        if let Some(ref ap_raw) = addplot_raw {
+            if let Some(ds) = self.dataset.as_ref() {
+                for chunk in ap_raw.split("||") {
+                    let (cmd_part, ap_opts) = split_comma(chunk.trim());
+                    let toks = split_names(cmd_part.trim());
+                    if toks.len() < 3 {
+                        continue;
+                    }
+                    let kind_low = toks[0].to_ascii_lowercase();
+                    let kind = if kind_low.starts_with("sc") {
+                        "scatter"
+                    } else if kind_low.starts_with("li") {
+                        "line"
+                    } else if kind_low.starts_with("conn") {
+                        "connected"
+                    } else {
+                        continue;
+                    };
+                    let yname = &toks[1];
+                    let xname = &toks[2];
+                    let (Ok(yc), Ok(xc)) = (ds.column_index(yname), ds.column_index(xname)) else {
+                        continue;
+                    };
+                    let mut xs = Vec::new();
+                    let mut ys = Vec::new();
+                    for r in 0..ds.row_count() {
+                        if let (Some(xv), Some(yv)) =
+                            (ds.rows[r][xc].as_number(), ds.rows[r][yc].as_number())
+                        {
+                            if xv.is_finite() && yv.is_finite() {
+                                xs.push(xv);
+                                ys.push(yv);
+                            }
+                        }
+                    }
+                    let mut col_opt = None;
+                    for aopt in split_option_tokens(ap_opts) {
+                        if let Some(cv) = parse_paren_option(&aopt, &["mcolor", "mc", "lcolor", "lc", "color"]) {
+                            col_opt = crate::graphics::parse_stata_color(&cv);
+                        }
+                    }
+                    if !xs.is_empty() {
+                        addplots.push(MpAddPlot {
+                            kind: kind.to_string(),
+                            xs,
+                            ys,
+                            color: col_opt,
+                        });
+                    }
+                }
+            }
+        }
+
+        // Compute default title & axis titles
+        let pred_expr = match est_cmd.as_str() {
+            "logit" | "logistic" | "probit" | "cloglog" => {
+                if !depvar.is_empty() {
+                    format!("Pr({depvar})")
+                } else {
+                    "Probability".to_string()
+                }
+            }
+            "poisson" | "nbreg" => "Predicted number of events".to_string(),
+            "proportion" => "Proportion".to_string(),
+            _ => "Linear prediction".to_string(),
+        };
+        let default_title = r_title.clone().unwrap_or_else(|| {
+            if is_dydx {
+                "Average marginal effects".to_string()
+            } else if is_contrast {
+                "Contrasts of predictive margins".to_string()
+            } else {
+                "Predictive margins".to_string()
+            }
+        });
+        let title_str = gopts.title.clone().unwrap_or(default_title);
+
+        let default_val_title = if is_dydx {
+            format!("Effects on {pred_expr}")
+        } else if is_contrast {
+            let expr_lc = if pred_expr == "Linear prediction" {
+                "linear prediction".to_string()
+            } else {
+                pred_expr.clone()
+            };
+            format!("Contrasts of {expr_lc}")
+        } else {
+            pred_expr
+        };
+        let var_label_of = |name: &str| -> String {
+            if let Some(ds) = self.dataset.as_ref() {
+                if let Ok(col) = ds.column_index(name) {
+                    let lbl = ds.variables[col].label.trim();
+                    if !lbl.is_empty() {
+                        return lbl.to_string();
+                    }
+                }
+            }
+            name.to_string()
+        };
+        let default_dim_title = if x_dims.len() == 1 {
+            var_label_of(&dim_names[x_dims[0]])
+        } else {
+            x_dims
+                .iter()
+                .map(|&d| var_label_of(&dim_names[d]))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let (x_axis_title, y_axis_title) = if horizontal {
+            (
+                gopts.xtitle.clone().unwrap_or(default_val_title),
+                gopts.ytitle.clone().unwrap_or(default_dim_title),
+            )
+        } else {
+            (
+                gopts.xtitle.clone().unwrap_or(default_dim_title),
+                gopts.ytitle.clone().unwrap_or(default_val_title),
+            )
+        };
+
+        // Compute global data bounds (shared across panels)
+        let mut val_min = f64::INFINITY;
+        let mut val_max = f64::NEG_INFINITY;
+        let mut dim_min = f64::INFINITY;
+        let mut dim_max = f64::NEG_INFINITY;
+        for p in &points {
+            if p.y.is_finite() {
+                val_min = val_min.min(p.y);
+                val_max = val_max.max(p.y);
+            }
+            if p.has_ci {
+                if p.ll.is_finite() {
+                    val_min = val_min.min(p.ll);
+                }
+                if p.ul.is_finite() {
+                    val_max = val_max.max(p.ul);
+                }
+            }
+            if x_is_continuous {
+                if let Ok(xv) = p.dims[x_dims[0]].parse::<f64>() {
+                    if xv.is_finite() {
+                        dim_min = dim_min.min(xv);
+                        dim_max = dim_max.max(xv);
+                    }
+                }
+            }
+        }
+        for ap in &addplots {
+            for (&xv, &yv) in ap.xs.iter().zip(&ap.ys) {
+                if x_is_continuous {
+                    dim_min = dim_min.min(xv);
+                    dim_max = dim_max.max(xv);
+                }
+                val_min = val_min.min(yv);
+                val_max = val_max.max(yv);
+            }
+        }
+        if horizontal {
+            for &xl in &gopts.xlines {
+                if xl.is_finite() {
+                    val_min = val_min.min(xl);
+                    val_max = val_max.max(xl);
+                }
+            }
+        } else {
+            for &yl in &gopts.ylines {
+                if yl.is_finite() {
+                    val_min = val_min.min(yl);
+                    val_max = val_max.max(yl);
+                }
+            }
+            if x_is_continuous {
+                for &xl in &gopts.xlines {
+                    if xl.is_finite() {
+                        dim_min = dim_min.min(xl);
+                        dim_max = dim_max.max(xl);
+                    }
+                }
+            }
+        }
+        if !val_min.is_finite() || !val_max.is_finite() {
+            val_min = 0.0;
+            val_max = 1.0;
+        }
+        let (mut v_lo, mut v_hi, mut v_ticks) = mp_nice_ticks(val_min, val_max, 5);
+        if !horizontal {
+            if let Some(ref yt) = gopts.yticks {
+                if !yt.is_empty() {
+                    v_ticks = yt.clone();
+                    for &t in yt {
+                        v_lo = v_lo.min(t);
+                        v_hi = v_hi.max(t);
+                    }
+                }
+            }
+        } else if let Some(ref xt) = gopts.xticks {
+            if !xt.is_empty() {
+                v_ticks = xt.clone();
+                for &t in xt {
+                    v_lo = v_lo.min(t);
+                    v_hi = v_hi.max(t);
+                }
+            }
+        }
+        if (v_hi - v_lo).abs() < 1e-12 {
+            v_lo -= 1.0;
+            v_hi += 1.0;
+        }
+
+        let (d_lo, d_hi, d_num_ticks) = if x_is_continuous {
+            let (mut lo, mut hi, mut ticks) = mp_nice_ticks(dim_min, dim_max, 6);
+            if !horizontal {
+                if let Some(ref xt) = gopts.xticks {
+                    if !xt.is_empty() {
+                        ticks = xt.clone();
+                        for &t in xt {
+                            lo = lo.min(t);
+                            hi = hi.max(t);
+                        }
+                    }
+                }
+            } else if let Some(ref yt) = gopts.yticks {
+                if !yt.is_empty() {
+                    ticks = yt.clone();
+                    for &t in yt {
+                        lo = lo.min(t);
+                        hi = hi.max(t);
+                    }
+                }
+            }
+            let pad = (hi - lo).abs() * 0.03;
+            (lo - pad, hi + pad, ticks)
+        } else {
+            let n = x_cats.len().max(1) as f64;
+            (0.5, n + 0.5, (1..=x_cats.len()).map(|i| i as f64).collect())
+        };
+
+        // Determine layout geometry
+        let n_panels = panel_keys.len();
+        let has_by = !by_dims.is_empty() && n_panels > 1;
+        let show_legend = !plot_dims.is_empty() && series_keys.len() > 1
+            || !legend_overrides.is_empty() && series_keys.len() > 1;
+        let has_angled_x = !horizontal && x_angle.is_some_and(|a| a.abs() > 1.0);
+
+        let cols = if !has_by {
+            1
+        } else if n_panels <= 2 {
+            n_panels
+        } else if n_panels <= 4 {
+            2
+        } else {
+            3
+        };
+        let rows = (n_panels + cols - 1) / cols;
+
+        let ml = if horizontal { 120.0 } else { 72.0 };
+        let mr = 28.0;
+        let top_title_h = 34.0 + if gopts.subtitle.is_some() { 18.0 } else { 0.0 };
+        let mt = 18.0 + top_title_h;
+        let legend_h = if show_legend { 32.0 } else { 0.0 };
+        let note_h = if gopts.note.is_some() { 18.0 } else { 0.0 };
+        let ang_extra = if has_angled_x { 22.0 } else { 0.0 };
+        let mb = 52.0 + ang_extra + legend_h + note_h;
+        let header_h = if has_by { 22.0 } else { 0.0 };
+        let gap_x = if cols > 1 { 24.0 } else { 0.0 };
+        let gap_y = if rows > 1 { 34.0 } else { 0.0 };
+
+        let svg_w: f64 = if cols == 1 {
+            720.0
+        } else if cols == 2 {
+            860.0
+        } else {
+            980.0
+        };
+        let per_panel_h: f64 = if rows == 1 {
+            360.0
+        } else if rows == 2 {
+            240.0
+        } else {
+            200.0
+        };
+        let total_plot_w = svg_w - ml - mr;
+        let pw = (total_plot_w - gap_x * ((cols - 1) as f64)) / (cols as f64);
+        let ph = per_panel_h;
+        let svg_h = mt + (rows as f64) * (header_h + ph) + ((rows - 1) as f64) * gap_y + mb;
+
+        let draw_line = recast != "scatter";
+        let draw_markers = recast != "line" && !gopts.hide_markers;
+
+        let mut svg = String::new();
+        svg.push_str(&format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{svg_w}\" height=\"{svg_h}\" viewBox=\"0 0 {svg_w} {svg_h}\">\n"
+        ));
+        svg.push_str("<rect width=\"100%\" height=\"100%\" fill=\"#eaf2f3\"/>\n");
+
+        // Overall title & subtitle
+        svg.push_str(&format!(
+            "<text x=\"{:.2}\" y=\"26\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"15\" font-weight=\"bold\" fill=\"#1e2d53\">{}</text>\n",
+            svg_w / 2.0,
+            mp_xml_escape(&title_str)
+        ));
+        if let Some(ref sub) = gopts.subtitle {
+            svg.push_str(&format!(
+                "<text x=\"{:.2}\" y=\"44\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#333333\">{}</text>\n",
+                svg_w / 2.0,
+                mp_xml_escape(sub)
+            ));
+        }
+
+        // Render each panel
+        for (pidx, pkey) in panel_keys.iter().enumerate() {
+            let col_i = pidx % cols;
+            let row_i = pidx / cols;
+            let pl = ml + (col_i as f64) * (pw + gap_x);
+            let pt_outer = mt + (row_i as f64) * (header_h + ph + gap_y);
+            let pt = pt_outer + header_h;
+
+            // Panel header strip for by() / bydimension()
+            if has_by {
+                svg.push_str(&format!(
+                    "<rect x=\"{pl:.2}\" y=\"{pt_outer:.2}\" width=\"{pw:.2}\" height=\"{header_h:.2}\" fill=\"#c8d6dc\" stroke=\"#99abb4\" stroke-width=\"1\"/>\n"
+                ));
+                svg.push_str(&format!(
+                    "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"bold\" fill=\"#1e2d53\">{}</text>\n",
+                    pl + pw / 2.0,
+                    pt_outer + 15.0,
+                    mp_xml_escape(pkey)
+                ));
+            }
+
+            // White panel background + frame (use <rect> so vertical edges aren't mistaken for CI <line>s)
+            svg.push_str(&format!(
+                "<rect x=\"{pl:.2}\" y=\"{pt:.2}\" width=\"{pw:.2}\" height=\"{ph:.2}\" fill=\"#ffffff\" stroke=\"#888888\" stroke-width=\"1\"/>\n"
+            ));
+
+            // Coordinate transforms
+            let sd_h = |d: f64| -> f64 {
+                if yscale_reverse {
+                    pt + (d - d_lo) / (d_hi - d_lo) * ph
+                } else {
+                    pt + ph - (d - d_lo) / (d_hi - d_lo) * ph
+                }
+            };
+            let sv_h = |v: f64| -> f64 { pl + (v - v_lo) / (v_hi - v_lo) * pw };
+            let sd_v = |d: f64| -> f64 { pl + (d - d_lo) / (d_hi - d_lo) * pw };
+            let sv_v = |v: f64| -> f64 { pt + ph - (v - v_lo) / (v_hi - v_lo) * ph };
+
+            let to_px = |d: f64, v: f64| -> (f64, f64) {
+                if horizontal {
+                    (sv_h(v), sd_h(d))
+                } else {
+                    (sd_v(d), sv_v(v))
+                }
+            };
+
+            // Gridlines & ticks
+            if !horizontal {
+                // Horizontal gridlines & y ticks (left column only for multi-column)
+                for &vt in &v_ticks {
+                    let py = sv_v(vt);
+                    svg.push_str(&format!(
+                        "<line x1=\"{pl:.2}\" y1=\"{py:.2}\" x2=\"{:.2}\" y2=\"{py:.2}\" stroke=\"#e6ecec\" stroke-width=\"1\"/>\n",
+                        pl + pw
+                    ));
+                    if col_i == 0 {
+                        svg.push_str(&format!(
+                            "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"10.5\" fill=\"#222222\">{}</text>\n",
+                            pl - 7.0,
+                            py + 3.5,
+                            mp_xml_escape(&mp_fmt_tick(vt))
+                        ));
+                    }
+                }
+                // X ticks (bottom row only, or all rows if single row)
+                if row_i == rows - 1 || pidx + cols >= n_panels {
+                    if x_is_continuous {
+                        for &dt in &d_num_ticks {
+                            let px = sd_v(dt);
+                            svg.push_str(&format!(
+                                "<line x1=\"{px:.2}\" y1=\"{:.2}\" x2=\"{px:.2}\" y2=\"{:.2}\" stroke=\"#444444\" stroke-width=\"1\"/>\n",
+                                pt + ph,
+                                pt + ph + 4.5
+                            ));
+                            let lbl = mp_fmt_tick(dt);
+                            if let Some(ang) = x_angle.filter(|a| a.abs() > 1.0) {
+                                let rot = -ang;
+                                let anchor = if ang > 0.0 { "end" } else { "start" };
+                                let ty = pt + ph + 14.0;
+                                svg.push_str(&format!(
+                                    "<text x=\"{px:.2}\" y=\"{ty:.2}\" text-anchor=\"{anchor}\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#222222\" transform=\"rotate({rot:.1} {px:.2} {ty:.2})\">{}</text>\n",
+                                    mp_xml_escape(&lbl)
+                                ));
+                            } else {
+                                svg.push_str(&format!(
+                                    "<text x=\"{px:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10.5\" fill=\"#222222\">{}</text>\n",
+                                    pt + ph + 18.0,
+                                    mp_xml_escape(&lbl)
+                                ));
+                            }
+                        }
+                    } else {
+                        let k = x_cats.len();
+                        let step = if allxlabels || k <= 12 {
+                            1
+                        } else {
+                            ((k as f64) / 10.0).ceil() as usize
+                        };
+                        for (ci, clbl) in x_cats.iter().enumerate() {
+                            if step > 1 && ci % step != 0 && ci != k - 1 {
+                                continue;
+                            }
+                            let px = sd_v((ci + 1) as f64);
+                            svg.push_str(&format!(
+                                "<line x1=\"{px:.2}\" y1=\"{:.2}\" x2=\"{px:.2}\" y2=\"{:.2}\" stroke=\"#444444\" stroke-width=\"1\"/>\n",
+                                pt + ph,
+                                pt + ph + 4.5
+                            ));
+                            if let Some(ang) = x_angle.filter(|a| a.abs() > 1.0) {
+                                let rot = -ang;
+                                let anchor = if ang > 0.0 { "end" } else { "start" };
+                                let ty = pt + ph + 14.0;
+                                svg.push_str(&format!(
+                                    "<text x=\"{px:.2}\" y=\"{ty:.2}\" text-anchor=\"{anchor}\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#222222\" transform=\"rotate({rot:.1} {px:.2} {ty:.2})\">{}</text>\n",
+                                    mp_xml_escape(clbl)
+                                ));
+                            } else {
+                                svg.push_str(&format!(
+                                    "<text x=\"{px:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#222222\">{}</text>\n",
+                                    pt + ph + 18.0,
+                                    mp_xml_escape(clbl)
+                                ));
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Horizontal mode: value ticks on x-axis, category/dim ticks on y-axis
+                for &vt in &v_ticks {
+                    let px = sv_h(vt);
+                    svg.push_str(&format!(
+                        "<line x1=\"{px:.2}\" y1=\"{:.2}\" x2=\"{px:.2}\" y2=\"{:.2}\" stroke=\"#444444\" stroke-width=\"1\"/>\n",
+                        pt + ph,
+                        pt + ph + 4.5
+                    ));
+                    svg.push_str(&format!(
+                        "<text x=\"{px:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10.5\" fill=\"#222222\">{}</text>\n",
+                        pt + ph + 18.0,
+                        mp_xml_escape(&mp_fmt_tick(vt))
+                    ));
+                }
+                if x_is_continuous {
+                    for &dt in &d_num_ticks {
+                        let py = sd_h(dt);
+                        svg.push_str(&format!(
+                            "<line x1=\"{pl:.2}\" y1=\"{py:.2}\" x2=\"{:.2}\" y2=\"{py:.2}\" stroke=\"#e6ecec\" stroke-width=\"1\"/>\n",
+                            pl + pw
+                        ));
+                        svg.push_str(&format!(
+                            "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#222222\">{}</text>\n",
+                            pl - 7.0,
+                            py + 3.5,
+                            mp_xml_escape(&mp_fmt_tick(dt))
+                        ));
+                    }
+                } else {
+                    for (ci, clbl) in x_cats.iter().enumerate() {
+                        let py = sd_h((ci + 1) as f64);
+                        svg.push_str(&format!(
+                            "<line x1=\"{pl:.2}\" y1=\"{py:.2}\" x2=\"{:.2}\" y2=\"{py:.2}\" stroke=\"#e6ecec\" stroke-width=\"1\"/>\n",
+                            pl + pw
+                        ));
+                        svg.push_str(&format!(
+                            "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#222222\">{}</text>\n",
+                            pl - 7.0,
+                            py + 3.5,
+                            mp_xml_escape(clbl)
+                        ));
+                    }
+                }
+            }
+
+            // Reference yline() / xline()
+            for &yl in &gopts.ylines {
+                if yl.is_finite() {
+                    let py = if horizontal { sd_h(yl) } else { sv_v(yl) };
+                    svg.push_str(&format!(
+                        "<line data-yline=\"{}\" x1=\"{pl:.2}\" y1=\"{py:.2}\" x2=\"{:.2}\" y2=\"{py:.2}\" stroke=\"#c10534\" stroke-width=\"1.2\" stroke-dasharray=\"5,3\"/>\n",
+                        mp_fmt_tick(yl),
+                        pl + pw
+                    ));
+                }
+            }
+            for &xl in &gopts.xlines {
+                if xl.is_finite() {
+                    let px = if horizontal { sv_h(xl) } else { sd_v(xl) };
+                    svg.push_str(&format!(
+                        "<line data-xline=\"{}\" x1=\"{px:.2}\" y1=\"{pt:.2}\" x2=\"{px:.2}\" y2=\"{:.2}\" stroke=\"#c10534\" stroke-width=\"1.2\" stroke-dasharray=\"5,3\"/>\n",
+                        mp_fmt_tick(xl),
+                        pt + ph
+                    ));
+                }
+            }
+
+            // Optional addplot() layers (drawn behind margin curves)
+            for (ap_idx, ap) in addplots.iter().enumerate() {
+                let ap_color = ap
+                    .color
+                    .as_deref()
+                    .unwrap_or(MP_PALETTE[(series_keys.len() + ap_idx) % MP_PALETTE.len()]);
+                if ap.kind == "line" || ap.kind == "connected" {
+                    let mut ap_pts: Vec<(f64, f64)> =
+                        ap.xs.iter().copied().zip(ap.ys.iter().copied()).collect();
+                    ap_pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    let mut d = String::new();
+                    for (k, &(xv, yv)) in ap_pts.iter().enumerate() {
+                        let (px, py) = to_px(xv, yv);
+                        if k == 0 {
+                            d.push_str(&format!("M {px:.2} {py:.2}"));
+                        } else {
+                            d.push_str(&format!(" L {px:.2} {py:.2}"));
+                        }
+                    }
+                    if !d.is_empty() {
+                        svg.push_str(&format!(
+                            "<path d=\"{d}\" fill=\"none\" stroke=\"{ap_color}\" stroke-width=\"1.4\"/>\n"
+                        ));
+                    }
+                }
+                if ap.kind == "scatter" || ap.kind == "connected" {
+                    for (&xv, &yv) in ap.xs.iter().zip(&ap.ys) {
+                        let (px, py) = to_px(xv, yv);
+                        svg.push_str(&format!(
+                            "<circle cx=\"{px:.2}\" cy=\"{py:.2}\" r=\"2.5\" fill=\"{ap_color}\" fill-opacity=\"0.65\"/>\n"
+                        ));
+                    }
+                }
+            }
+
+            // Collect per-series points inside this panel
+            let mut panel_series: Vec<(usize, Vec<(f64, f64, f64, f64, bool)>)> = Vec::new();
+            for (sidx, skey) in series_keys.iter().enumerate() {
+                let mut spts: Vec<(f64, f64, f64, f64, bool)> = Vec::new();
+                for p in &points {
+                    let pbk = if by_dims.is_empty() {
+                        String::new()
+                    } else {
+                        join_dims(p, &by_dims, &separator)
+                    };
+                    if pbk != *pkey {
+                        continue;
+                    }
+                    let psk = if plot_dims.is_empty() {
+                        String::new()
+                    } else {
+                        join_dims(p, &plot_dims, &separator)
+                    };
+                    if psk != *skey {
+                        continue;
+                    }
+                    let d_coord = if x_is_continuous {
+                        match p.dims[x_dims[0]].parse::<f64>() {
+                            Ok(v) if v.is_finite() => v,
+                            _ => continue,
+                        }
+                    } else {
+                        let xk = join_dims(p, &x_dims, &separator);
+                        match x_cats.iter().position(|c| c == &xk) {
+                            Some(ci) => (ci + 1) as f64,
+                            None => continue,
+                        }
+                    };
+                    if p.y.is_finite() {
+                        spts.push((d_coord, p.y, p.ll, p.ul, p.has_ci));
+                    }
+                }
+                if !spts.is_empty() {
+                    spts.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    panel_series.push((sidx, spts));
+                }
+            }
+
+            let style_for = |sidx: usize| -> (String, f64, String) {
+                let st = per_plot_styles.get(&sidx).unwrap_or(&global_plot_style);
+                let color = st
+                    .color
+                    .clone()
+                    .unwrap_or_else(|| MP_PALETTE[sidx % MP_PALETTE.len()].to_string());
+                let sw = st.stroke_width.unwrap_or(1.8);
+                let dash = match st.dasharray.as_deref() {
+                    Some(da) if !da.is_empty() => format!(" stroke-dasharray=\"{da}\""),
+                    _ => String::new(),
+                };
+                (color, sw, dash)
+            };
+
+            // Pass 1: Shaded confidence bands (recastci(rarea))
+            if !noci && recastci == "rarea" {
+                for (sidx, spts) in &panel_series {
+                    let ci_pts: Vec<_> = spts.iter().filter(|t| t.4).collect();
+                    if ci_pts.len() >= 2 {
+                        let (color, _, _) = style_for(*sidx);
+                        let mut d = String::new();
+                        for (k, &&(dc, _, _, ul, _)) in ci_pts.iter().enumerate() {
+                            let (px, py) = to_px(dc, ul);
+                            if k == 0 {
+                                d.push_str(&format!("M {px:.2} {py:.2}"));
+                            } else {
+                                d.push_str(&format!(" L {px:.2} {py:.2}"));
+                            }
+                        }
+                        for &&(dc, _, ll, _, _) in ci_pts.iter().rev() {
+                            let (px, py) = to_px(dc, ll);
+                            d.push_str(&format!(" L {px:.2} {py:.2}"));
+                        }
+                        d.push_str(" Z");
+                        svg.push_str(&format!(
+                            "<path d=\"{d}\" fill=\"{color}\" fill-opacity=\"0.18\" stroke=\"none\"/>\n"
+                        ));
+                    }
+                }
+            }
+
+            // Pass 2: Confidence interval stems + caps (rcap/rspike)
+            if !noci && recastci != "rarea" {
+                let draw_caps = recastci == "rcap";
+                let cap = 3.5;
+                for (sidx, spts) in &panel_series {
+                    let (color, _, _) = style_for(*sidx);
+                    for &(dc, _, ll, ul, has_ci) in spts {
+                        if !has_ci || !ll.is_finite() || !ul.is_finite() {
+                            continue;
+                        }
+                        let (px1, py1) = to_px(dc, ll);
+                        let (px2, py2) = to_px(dc, ul);
+                        svg.push_str(&format!(
+                            "<line x1=\"{px1:.2}\" y1=\"{py1:.2}\" x2=\"{px2:.2}\" y2=\"{py2:.2}\" stroke=\"{color}\" stroke-width=\"1.2\"/>\n"
+                        ));
+                        if draw_caps {
+                            if horizontal {
+                                svg.push_str(&format!(
+                                    "<line x1=\"{px1:.2}\" y1=\"{:.2}\" x2=\"{px1:.2}\" y2=\"{:.2}\" stroke=\"{color}\" stroke-width=\"1.2\"/>\n",
+                                    py1 - cap,
+                                    py1 + cap
+                                ));
+                                svg.push_str(&format!(
+                                    "<line x1=\"{px2:.2}\" y1=\"{:.2}\" x2=\"{px2:.2}\" y2=\"{:.2}\" stroke=\"{color}\" stroke-width=\"1.2\"/>\n",
+                                    py2 - cap,
+                                    py2 + cap
+                                ));
+                            } else {
+                                svg.push_str(&format!(
+                                    "<line x1=\"{:.2}\" y1=\"{py1:.2}\" x2=\"{:.2}\" y2=\"{py1:.2}\" stroke=\"{color}\" stroke-width=\"1.2\"/>\n",
+                                    px1 - cap,
+                                    px1 + cap
+                                ));
+                                svg.push_str(&format!(
+                                    "<line x1=\"{:.2}\" y1=\"{py2:.2}\" x2=\"{:.2}\" y2=\"{py2:.2}\" stroke=\"{color}\" stroke-width=\"1.2\"/>\n",
+                                    px2 - cap,
+                                    px2 + cap
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Pass 3: Connected lines / curves
+            if draw_line {
+                for (sidx, spts) in &panel_series {
+                    let (color, sw, dash) = style_for(*sidx);
+                    if !spts.is_empty() {
+                        let mut d = String::new();
+                        for (k, &(dc, yv, _, _, _)) in spts.iter().enumerate() {
+                            let (px, py) = to_px(dc, yv);
+                            if k == 0 {
+                                d.push_str(&format!("M {px:.2} {py:.2}"));
+                            } else {
+                                d.push_str(&format!(" L {px:.2} {py:.2}"));
+                            }
+                        }
+                        svg.push_str(&format!(
+                            "<path d=\"{d}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{sw:.2}\"{dash}/>\n"
+                        ));
+                    }
+                }
+            }
+
+            // Pass 4: Markers
+            if draw_markers {
+                for (sidx, spts) in &panel_series {
+                    let (color, _, _) = style_for(*sidx);
+                    for &(dc, yv, _, _, _) in spts {
+                        let (px, py) = to_px(dc, yv);
+                        svg.push_str(&format!(
+                            "<circle cx=\"{px:.2}\" cy=\"{py:.2}\" r=\"3.2\" fill=\"{color}\"/>\n"
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Axis titles
+        let x_title_y = svg_h - legend_h - note_h - 10.0;
+        svg.push_str(&format!(
+            "<text x=\"{:.2}\" y=\"{x_title_y:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#222222\">{}</text>\n",
+            ml + total_plot_w / 2.0,
+            mp_xml_escape(&x_axis_title)
+        ));
+        let y_title_cy = mt + (svg_h - mt - mb) / 2.0;
+        svg.push_str(&format!(
+            "<text x=\"18\" y=\"{y_title_cy:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#222222\" transform=\"rotate(-90 18 {y_title_cy:.2})\">{}</text>\n",
+            mp_xml_escape(&y_axis_title)
+        ));
+
+        // Legend
+        if show_legend {
+            let n_leg = series_labels.len();
+            let ly = svg_h - note_h - 14.0;
+            let step_x = (total_plot_w / (n_leg as f64)).min(180.0);
+            for (sidx, lbl) in series_labels.iter().enumerate() {
+                let st = per_plot_styles.get(&sidx).unwrap_or(&global_plot_style);
+                let color = st
+                    .color
+                    .as_deref()
+                    .unwrap_or(MP_PALETTE[sidx % MP_PALETTE.len()]);
+                let lx = ml + (sidx as f64) * step_x;
+                svg.push_str(&format!(
+                    "<rect x=\"{lx:.2}\" y=\"{:.2}\" width=\"12\" height=\"10\" fill=\"{color}\"/>\n",
+                    ly - 9.0
+                ));
+                svg.push_str(&format!(
+                    "<text x=\"{:.2}\" y=\"{ly:.2}\" font-family=\"sans-serif\" font-size=\"10.5\" fill=\"#222222\">{}</text>\n",
+                    lx + 16.0,
+                    mp_xml_escape(lbl)
+                ));
+            }
+        }
+
+        // Note
+        if let Some(ref note) = gopts.note {
+            svg.push_str(&format!(
+                "<text x=\"{ml:.2}\" y=\"{:.2}\" text-anchor=\"start\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#555555\">{}</text>\n",
+                svg_h - 6.0,
+                mp_xml_escape(note)
+            ));
+        }
+
+        svg.push_str("</svg>\n");
+
         self.maybe_save_svg(&svg, saving)?;
         self.last_graph_svg = Some(svg);
         if !quiet {
