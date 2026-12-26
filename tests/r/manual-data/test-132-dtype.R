@@ -9,13 +9,13 @@
 #   type myres.smcl   (a log saved in a previous session)
 
 sunspots_lines <- c(
-  "1902 -10\t5\t1903 13 24\t1904\t18 42",
-  "1905 15 63\t1906 29 54\t1907\t21 62",
-  "1908 10 49\t1909 8 44\t1910\t1 19",
-  "1911 -7\t6\t1912 -11 4\t1913\t-3 1",
-  "1914 -2 10\t1915 4 47\t1916\t15 57",
-  "1917 35 104\t1918 27 81\t1919\t8 64",
-  "1920 3 38\t1921 -5 25"
+  "1902 -10   5\t1903 13 24\t1904   18 42",
+  "1905 15 63\t1906 29 54\t1907   21 62",
+  "1908 10 49\t1909   8 44\t1910    1 19",
+  "1911 -7    6\t1912 -11 4\t1913   -3 1",
+  "1914 -2 10\t1915   4 47\t1916   15 57",
+  "1917 35 104\t1918 27 81\t1919    8 64",
+  "1920   3 38\t1921 -5 25"
 )
 
 test_that("dtype: manual example 1 displays sunspots.raw plainly and with tabs", {
@@ -31,7 +31,7 @@ test_that("dtype: manual example 1 displays sunspots.raw plainly and with tabs",
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "1902 -10\\s+5\\s+1903 13 24\\s+1904\\s+18 42")
   expect_manual_output_match(res, "1905 15 63\\s+1906 29 54\\s+1907\\s+21 62")
-  expect_manual_output_match(res, "1920 3 38\\s+1921 -5 25")
+  expect_manual_output_match(res, "1920\\s+3 38\\s+1921 -5 25")
   expect_manual_output_match(res, "1902 -10\\s+5<T>1903 13 24<T>1904\\s+18 42")
   expect_manual_output_match(res, "1917 35 104<T>1918 27 81<T>1919\\s+8 64")
 })

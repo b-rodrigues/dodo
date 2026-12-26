@@ -5493,20 +5493,24 @@ impl Interpreter {
                     .insert("frames".to_string(), Cell::String(names.join(" ")));
                 if !quiet {
                     for name in &names {
-                        let (r, c) = if name == &self.current_frame {
+                        let (r, c, label) = if name == &self.current_frame {
                             self.dataset
                                 .as_ref()
-                                .map(|d| (d.row_count(), d.variables.len()))
-                                .unwrap_or((0, 0))
+                                .map(|d| (d.row_count(), d.variables.len(), d.dataset_label.as_str()))
+                                .unwrap_or((0, 0, ""))
                         } else {
                             self.frames
                                 .get(name)
                                 .and_then(|o| o.as_ref())
-                                .map(|d| (d.row_count(), d.variables.len()))
-                                .unwrap_or((0, 0))
+                                .map(|d| (d.row_count(), d.variables.len(), d.dataset_label.as_str()))
+                                .unwrap_or((0, 0, ""))
                         };
                         let star = if name == &self.current_frame { "*" } else { " " };
-                        println!("  {star} {name:<16} {r} x {c}");
+                        if label.is_empty() {
+                            println!("  {star} {name:<16} {r} x {c}");
+                        } else {
+                            println!("  {star} {name:<16} {r} x {c}; {label}");
+                        }
                     }
                 }
                 Ok(())
@@ -6336,6 +6340,7 @@ impl Interpreter {
         let (main_part, opts_part) = split_comma(rest);
         let mut custom_rc: i32 = 9;
         let mut custom_msg: Option<String> = None;
+        let mut fast = false;
         for opt in split_option_tokens(opts_part) {
             if let Some(inner) = parse_paren_option(&opt, &["rc"]) {
                 if let Ok(code) = inner.trim().parse::<i32>() {
@@ -6343,6 +6348,8 @@ impl Interpreter {
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["msg", "message"]) {
                 custom_msg = Some(strip_quotes(inner.trim()).to_string());
+            } else if opt.eq_ignore_ascii_case("fast") {
+                fast = true;
             }
         }
         let trimmed = main_part.trim();
@@ -6377,11 +6384,24 @@ impl Interpreter {
                 let env = self.row_env(dataset, row);
                 if !evaluate(condition, &env)?.truthy() {
                     failures += 1;
+                    if fast {
+                        let msg = custom_msg.unwrap_or_else(|| "assertion is false".to_string());
+                        return Err(rc_err(custom_rc, msg));
+                    }
                 }
             }
             if failures > 0 {
                 let msg = custom_msg.unwrap_or_else(|| {
-                    format!("assertion is false; {failures} of {checked} observations failed")
+                    let word = if failures == 1 {
+                        "contradiction"
+                    } else {
+                        "contradictions"
+                    };
+                    format!(
+                        "{} {word} in {} observations\nassertion is false",
+                        coef_table::fmt_int_commas(failures),
+                        coef_table::fmt_int_commas(checked)
+                    )
                 });
                 return Err(rc_err(custom_rc, msg));
             }

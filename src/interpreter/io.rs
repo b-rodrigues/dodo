@@ -1160,6 +1160,9 @@ impl Interpreter {
             }
         };
         if !quiet {
+            if !dataset.dataset_label.is_empty() {
+                println!("({})", dataset.dataset_label);
+            }
             println!(
                 "({} observations, {} variables)",
                 dataset.row_count(),
@@ -1208,6 +1211,9 @@ impl Interpreter {
         })?;
         let dataset = Dataset::from_dta(&path)?;
         if !quiet {
+            if !dataset.dataset_label.is_empty() {
+                println!("({})", dataset.dataset_label);
+            }
             println!(
                 "({} observations, {} variables)",
                 dataset.row_count(),
@@ -1905,9 +1911,12 @@ impl Interpreter {
             return Err(rc_err(198, "type requires a filename"));
         }
         let mut max_lines: Option<usize> = None;
+        let mut showtabs = false;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
-            if low == "asis" || low == "starbang" || low == "showtabs" || low == "smcl" {
+            if low == "showtabs" {
+                showtabs = true;
+            } else if low == "asis" || low == "starbang" || low == "smcl" {
                 // accepted
             } else if let Some(inner) = parse_paren_option(&opt, &["lines"]) {
                 if let Ok(n) = inner.trim().parse::<usize>() {
@@ -1920,13 +1929,20 @@ impl Interpreter {
             .map_err(|err| rc_err(601, format!("file {} not found: {err}", path.display())))?;
         let text = String::from_utf8_lossy(&bytes);
         if !quiet {
+            let render = |line: &str| {
+                if showtabs {
+                    line.replace('\t', "<T>")
+                } else {
+                    line.to_string()
+                }
+            };
             if let Some(limit) = max_lines {
                 for line in text.lines().take(limit) {
-                    println!("{line}");
+                    println!("{}", render(line));
                 }
             } else {
                 for line in text.lines() {
-                    println!("{line}");
+                    println!("{}", render(line));
                 }
             }
         }

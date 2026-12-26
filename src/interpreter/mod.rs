@@ -1337,9 +1337,9 @@ impl Interpreter {
             if raw.is_empty() {
                 return Err(format!("{command} requires a filename"));
             }
-            let use_adopath = split_option_tokens(opts_part)
-                .iter()
-                .any(|o| o.eq_ignore_ascii_case("adopath"));
+            let opts = split_option_tokens(opts_part);
+            let use_adopath = opts.iter().any(|o| o.eq_ignore_ascii_case("adopath"));
+            let nostop = opts.iter().any(|o| o.eq_ignore_ascii_case("nostop"));
             let mut path = self.resolve_path(raw)?;
             if !path.is_file() && path.extension().is_none() {
                 let with_do = self.resolve_path(&format!("{raw}.do"))?;
@@ -1367,7 +1367,7 @@ impl Interpreter {
                     }
                 }
             }
-            self.run_nested(&path, quiet || command == "run", command == "include")?;
+            self.run_nested(&path, quiet || command == "run", command == "include", nostop)?;
             return Ok(Flow::Normal);
         }
 
@@ -1866,6 +1866,9 @@ impl Interpreter {
                     }
                 }
                 if !quiet {
+                    if !dataset.dataset_label.is_empty() {
+                        println!("({})", dataset.dataset_label);
+                    }
                     println!("({} observations, {} variables)", dataset.row_count(), dataset.variables.len());
                 }
                 self.globals
@@ -2146,7 +2149,13 @@ impl Interpreter {
                     .iter()
                     .any(|o| o.eq_ignore_ascii_case("replace"));
                 let src = self.resolve_path(&args[0])?;
-                let dst = self.resolve_path(&args[1])?;
+                let mut dst = self.resolve_path(&args[1])?;
+                if dst.is_dir() {
+                    let fname = src
+                        .file_name()
+                        .ok_or_else(|| rc_err(601, format!("invalid source path: {}", src.display())))?;
+                    dst = dst.join(fname);
+                }
                 if dst.exists() && !replace {
                     return Err(rc_err(602, format!("file {} already exists", dst.display())));
                 }
@@ -2160,7 +2169,7 @@ impl Interpreter {
                     return Err("erase requires a filename".to_string());
                 }
                 let path = self.resolve_path(raw)?;
-                fs::remove_file(&path).map_err(|err| format!("file not found: {}: {err}", path.display()))?;
+                fs::remove_file(&path).map_err(|_| rc_err(601, format!("file {raw} not found")))?;
                 Ok(Flow::Normal)
             }
             "type" | "ty" | "typ" | "cat" => {
@@ -4503,7 +4512,7 @@ impl Interpreter {
                 self.exec_rocplot(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "browse" | "br" | "edit" | "ed" => {
+            "browse" | "br" | "edit" | "ed" | "qqplot" => {
                 if self.options.allow_gui_noop {
                     if !quiet {
                         println!("[dodo] skipping GUI/graph command: {command}");
@@ -4574,7 +4583,7 @@ impl Interpreter {
         };
         let saved_loading_ado = self.loading_ado.replace(command.to_string());
         self.active_ado_ns.push(Some(command.to_string()));
-        let run_res = self.run_nested(&ado_path, true, false);
+        let run_res = self.run_nested(&ado_path, true, false, false);
         self.active_ado_ns.pop();
         self.loading_ado = saved_loading_ado;
         run_res?;
@@ -4609,7 +4618,13 @@ impl Interpreter {
         None
     }
 
-    fn run_nested(&mut self, path: &Path, quiet: bool, share_locals: bool) -> Result<(), String> {
+    fn run_nested(
+        &mut self,
+        path: &Path,
+        quiet: bool,
+        share_locals: bool,
+        nostop: bool,
+    ) -> Result<(), String> {
         if self.depth >= MAX_NESTING_DEPTH {
             return Err(format!(
                 "do-file nesting limit ({MAX_NESTING_DEPTH}) exceeded while running {}",
@@ -4630,7 +4645,30 @@ impl Interpreter {
             };
             let saved_quiet = self.options.quiet;
             self.options.quiet = quiet || self.options.quiet;
-            let outcome = self.exec_block(&statements);
+            let outcome = if nostop {
+                let mut flow = Flow::Normal;
+                for stmt in &statements {
+                    match self.exec_block(std::slice::from_ref(stmt)) {
+                        Ok(Flow::Normal) => {}
+                        Ok(other) => {
+                            flow = other;
+                            break;
+                        }
+                        Err(err) => {
+                            let rc = error_to_rc(&err);
+                            let msg = crate::errors::strip_rc(&err);
+                            if !self.options.quiet {
+                                println!("{msg}");
+                                println!("r({rc});");
+                            }
+                            self.last_rc = rc;
+                        }
+                    }
+                }
+                Ok(flow)
+            } else {
+                self.exec_block(&statements)
+            };
             self.options.quiet = saved_quiet;
             if let Some(prev) = saved_locals {
                 self.locals = prev;
@@ -5744,8 +5782,12 @@ impl Interpreter {
                         _ => Cell::Missing,
                     })
                     .collect();
+                let old_n = dataset.rows.len();
                 while dataset.rows.len() < target {
                     dataset.rows.push(blank_row.clone());
+                }
+                if !self.options.quiet && target != old_n {
+                    println!("Number of observations (_N) was {old_n}, now {target}.");
                 }
                 Ok(())
             }

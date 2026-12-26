@@ -1495,7 +1495,14 @@ impl Interpreter {
                 row[col] = val;
             }
             dataset.variables[col].storage_type = target_type;
-            dataset.variables[col].format = default_format(target_type).to_string();
+            if let VariableType::FixedString(w) = target_type {
+                let left = dataset.variables[col].format.starts_with("%-");
+                dataset.variables[col].format = if left {
+                    format!("%-{w}s")
+                } else {
+                    format!("%{w}s")
+                };
+            }
         }
         Ok(())
     }
@@ -2715,10 +2722,16 @@ impl Interpreter {
             }
             out
         };
+        let n_miss = values.iter().filter(|c| c.is_missing()).count();
         self.dataset
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?
-            .add_variable(newvar, VariableType::Float, values)
+            .add_variable(newvar, VariableType::Float, values)?;
+        if n_miss > 0 && !self.options.quiet {
+            let word = if n_miss == 1 { "value" } else { "values" };
+            println!("({n_miss} missing {word} generated)");
+        }
+        Ok(())
     }
 
     pub(super) fn exec_pctile(&mut self, rest: &str) -> Result<(), String> {
@@ -3159,11 +3172,14 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let mut freq_name = "_freq".to_string();
         let mut nomiss = false;
+        let mut zero = false;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["freq", "f"]) {
                 freq_name = inner;
             } else if opt.eq_ignore_ascii_case("nomiss") {
                 nomiss = true;
+            } else if opt.eq_ignore_ascii_case("zero") || opt.eq_ignore_ascii_case("z") {
+                zero = true;
             } else {
                 return Err(format!("contract option is not implemented: {opt}"));
             }
@@ -3196,6 +3212,52 @@ impl Interpreter {
                     entry.1 += 1;
                 } else {
                     groups.push((key, 1));
+                }
+            }
+            if zero {
+                let mut distinct_per_col: Vec<Vec<Cell>> = Vec::with_capacity(cols.len());
+                for &c in &cols {
+                    let mut vals: Vec<Cell> = Vec::new();
+                    for (r, &sel) in mask.iter().enumerate() {
+                        if !sel {
+                            continue;
+                        }
+                        let cell = &dataset.rows[r][c];
+                        if nomiss && cell.is_missing() {
+                            continue;
+                        }
+                        if !vals
+                            .iter()
+                            .any(|existing| compare_cells(existing, cell) == std::cmp::Ordering::Equal)
+                        {
+                            vals.push(cell.clone());
+                        }
+                    }
+                    vals.sort_by(compare_cells);
+                    distinct_per_col.push(vals);
+                }
+                if distinct_per_col.iter().all(|v| !v.is_empty()) {
+                    let mut combos: Vec<Vec<Cell>> = vec![Vec::with_capacity(cols.len())];
+                    for vals in &distinct_per_col {
+                        let mut next = Vec::with_capacity(combos.len() * vals.len());
+                        for combo in &combos {
+                            for v in vals {
+                                let mut row = combo.clone();
+                                row.push(v.clone());
+                                next.push(row);
+                            }
+                        }
+                        combos = next;
+                    }
+                    for key in combos {
+                        if !groups.iter().any(|(k, _)| {
+                            k.iter()
+                                .zip(&key)
+                                .all(|(a, b)| compare_cells(a, b) == std::cmp::Ordering::Equal)
+                        }) {
+                            groups.push((key, 0));
+                        }
+                    }
                 }
             }
             groups.sort_by(|(a, _), (b, _)| {
@@ -3476,7 +3538,13 @@ impl Interpreter {
     }
 
     pub(super) fn exec_duplicates(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (subcmd, after_sub) = split_word(rest.trim());
+        let trimmed = rest.trim();
+        let (raw_sub, raw_after) = split_word(trimmed);
+        let (subcmd, after_sub) = if let Some(stripped) = raw_sub.strip_suffix(',') {
+            (stripped, format!(",{raw_after}"))
+        } else {
+            (raw_sub, raw_after.to_string())
+        };
         let sub_lower = subcmd.to_ascii_lowercase();
         if sub_lower.is_empty() {
             return Err(subcommand_err("duplicates", ""));
@@ -3545,10 +3613,85 @@ impl Interpreter {
                         *by_copies.entry(c).or_insert(0) += c;
                     }
                     println!("Duplicates in terms of {}", if names.is_empty() { "all variables".to_string() } else { names.join(" ") });
-                    println!("{:>10} | {:>12} {:>10}", "Copies", "Observations", "Surplus");
+                    println!("{:>10}  {:>12}  {:>10}", "Copies", "Observations", "Surplus");
                     for (copies, obs) in by_copies {
                         let surplus = obs - (obs / copies);
-                        println!("{copies:>10} | {obs:>12} {surplus:>10}");
+                        println!("{copies:>10}  {obs:>12}  {surplus:>10}");
+                    }
+                }
+                Ok(())
+            }
+            "list" | "l" | "examples" | "example" | "ex" | "e" => {
+                let examples_only = sub_lower.starts_with('e');
+                let dataset = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                // Group duplicate observation indices preserving first-seen key order.
+                let mut groups_map: std::collections::HashMap<Vec<KeyVal>, Vec<usize>> =
+                    std::collections::HashMap::new();
+                let mut key_order: Vec<Vec<KeyVal>> = Vec::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    let key: Vec<KeyVal> = indices
+                        .iter()
+                        .map(|&c| KeyVal::from_cell(&dataset.rows[r][c]))
+                        .collect();
+                    let entry = groups_map.entry(key.clone()).or_insert_with(|| {
+                        key_order.push(key);
+                        Vec::new()
+                    });
+                    entry.push(r);
+                }
+                let dup_groups: Vec<Vec<usize>> = key_order
+                    .into_iter()
+                    .filter_map(|k| {
+                        let rows = groups_map.remove(&k)?;
+                        (rows.len() > 1).then_some(rows)
+                    })
+                    .collect();
+                let mut r_map = HashMap::new();
+                r_map.insert("N".to_string(), Cell::Number(n_selected as f64));
+                self.r_results = r_map;
+                if !quiet {
+                    println!(
+                        "Duplicates in terms of {}",
+                        if names.is_empty() {
+                            "all variables".to_string()
+                        } else {
+                            names.join(" ")
+                        }
+                    );
+                    if dup_groups.is_empty() {
+                        println!("(0 observations are duplicates)");
+                    } else {
+                        let display_cols: Vec<usize> = if names.is_empty() {
+                            (0..dataset.variables.len()).collect()
+                        } else {
+                            indices.clone()
+                        };
+                        print!("{:>7} {:>7}", "Group", "Obs");
+                        for &c in &display_cols {
+                            print!(" {:>10}", dataset.variables[c].name);
+                        }
+                        println!();
+                        for (gi, rows) in dup_groups.iter().enumerate() {
+                            let group_id = gi + 1;
+                            let iter_rows = if examples_only {
+                                &rows[..1]
+                            } else {
+                                rows.as_slice()
+                            };
+                            for &r in iter_rows {
+                                print!("{group_id:>7} {:>7}", r + 1);
+                                for &c in &display_cols {
+                                    print!(" {:>10}", format_cell_for_display(&dataset.rows[r][c]));
+                                }
+                                println!();
+                            }
+                        }
                     }
                 }
                 Ok(())
@@ -3583,6 +3726,16 @@ impl Interpreter {
                 let mut r_map = HashMap::new();
                 r_map.insert("N".to_string(), Cell::Number(n_selected as f64));
                 self.r_results = r_map;
+                if !quiet {
+                    println!(
+                        "Duplicates in terms of {}",
+                        if names.is_empty() {
+                            "all variables".to_string()
+                        } else {
+                            names.join(" ")
+                        }
+                    );
+                }
                 Ok(())
             }
             "drop" => {
@@ -5809,6 +5962,7 @@ impl Interpreter {
                     ds.variables[nc].format = src_meta.format.clone();
                     ds.variables[nc].value_label = src_meta.value_label.clone();
                     ds.variables[nc].label = var_label;
+                    ds.compress_columns(&[nc]);
                 }
                 created.push(new_name);
             }
@@ -6649,7 +6803,7 @@ impl Interpreter {
                     mismatches += 1;
                     if verbose && !quiet {
                         println!(
-                            "obs {}: {} != {}",
+                            "obs {}. {} in master; {} in using",
                             r + 1,
                             format_cell_for_display(&master.rows[r][col]),
                             format_cell_for_display(&using_ds.rows[r][ucol])
