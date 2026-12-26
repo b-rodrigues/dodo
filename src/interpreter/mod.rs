@@ -1792,8 +1792,26 @@ impl Interpreter {
                 }
                 let joined = selected.join(" ");
                 self.r_results.insert("varlist".to_string(), Cell::String(joined.clone()));
-                if !quiet && !joined.is_empty() {
-                    println!("{joined}");
+                if !quiet && !selected.is_empty() {
+                    let max_w = selected.iter().map(|s| s.len()).max().unwrap_or(1);
+                    let col_w = max_w + 2;
+                    let ncols = (80 / col_w).max(1);
+                    let nrows = selected.len().div_ceil(ncols);
+                    for r in 0..nrows {
+                        let mut line = String::new();
+                        for c in 0..ncols {
+                            let idx = c * nrows + r;
+                            if idx >= selected.len() {
+                                break;
+                            }
+                            if c + 1 == ncols || (c + 1) * nrows + r >= selected.len() {
+                                line.push_str(&selected[idx]);
+                            } else {
+                                line.push_str(&format!("{:<width$}", selected[idx], width = col_w));
+                            }
+                        }
+                        println!("{line}");
+                    }
                 }
                 Ok(Flow::Normal)
             }
@@ -1896,7 +1914,11 @@ impl Interpreter {
                         return Err(format!("use option is not implemented: {option}"));
                     }
                 }
-                if self.dataset.is_some() && self.data_changed && !clear {
+                let has_data = self
+                    .dataset
+                    .as_ref()
+                    .is_some_and(|d| !d.variables.is_empty() || !d.rows.is_empty());
+                if has_data && self.data_changed && !clear {
                     return Err("data already in memory; specify , clear".to_string());
                 }
                 let mut path = self.resolve_path(&raw_path)?;

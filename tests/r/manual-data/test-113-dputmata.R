@@ -30,8 +30,8 @@ test_that("dputmata: manual example posts y and X and checks pinv(X)*y", {
     "regress mpg weight displacement",
     "putmata y=mpg X=(weight displacement 1)",
     "mata",
-    ": pinv(X)*y",
-    ": end",
+    "pinv(X)*y",
+    "end",
     "mata: pinv(X)*X"
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)

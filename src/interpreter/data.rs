@@ -1626,6 +1626,7 @@ impl Interpreter {
                 dataset.rows.clear();
                 dataset.sort_order.clear();
             }
+            self.data_changed = false;
             return Ok(());
         }
         let dataset = self

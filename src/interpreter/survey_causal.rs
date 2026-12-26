@@ -350,7 +350,12 @@ impl Interpreter {
             }
         }
         // Parse specs: either `M=(varlist)` / `M = (varlist)` or bare `varname` / `varlist`.
-        let mut specs: Vec<(String, Vec<usize>)> = Vec::new();
+        // Inside `(...)`, numeric literals like `1` produce a constant column.
+        enum PutCol {
+            Col(usize),
+            Const(f64),
+        }
+        let mut specs: Vec<(String, Vec<PutCol>)> = Vec::new();
         let ds = self
             .dataset
             .as_ref()
@@ -397,7 +402,18 @@ impl Interpreter {
                     if i < bytes.len() && bytes[i] == b')' {
                         i += 1;
                     }
-                    let cols = expand_varlist_columns(ds, inner.trim())?;
+                    let mut cols: Vec<PutCol> = Vec::new();
+                    for part in inner.split_whitespace() {
+                        if let Ok(num) = part.parse::<f64>() {
+                            if num.is_finite() {
+                                cols.push(PutCol::Const(num));
+                                continue;
+                            }
+                        }
+                        for c in expand_varlist_columns(ds, part)? {
+                            cols.push(PutCol::Col(c));
+                        }
+                    }
                     specs.push((tok.to_string(), cols));
                 } else {
                     let rhs_start = i;
@@ -405,14 +421,17 @@ impl Interpreter {
                         i += 1;
                     }
                     let rhs = s[rhs_start..i].trim();
-                    let cols = expand_varlist_columns(ds, rhs)?;
+                    let cols = expand_varlist_columns(ds, rhs)?
+                        .into_iter()
+                        .map(PutCol::Col)
+                        .collect();
                     specs.push((tok.to_string(), cols));
                 }
             } else if !tok.is_empty() {
                 let cols = expand_varlist_columns(ds, tok)?;
                 for c in cols {
                     let vname = ds.variables[c].name.clone();
-                    specs.push((vname, vec![c]));
+                    specs.push((vname, vec![PutCol::Col(c)]));
                 }
             }
         }
@@ -430,15 +449,20 @@ impl Interpreter {
         }
         let mask = self.selected_mask(ds, &qualifiers)?;
         let mut all_cols: Vec<usize> = Vec::new();
-        let mut resolved: Vec<(String, Vec<usize>, bool)> = Vec::new();
+        let mut resolved: Vec<(String, Vec<PutCol>, bool)> = Vec::new();
         for (mname, cols) in specs {
-            let is_str = cols.iter().any(|&ci| {
-                matches!(
-                    ds.variables[ci].storage_type,
+            let is_str = cols.iter().any(|pc| match pc {
+                PutCol::Col(ci) => matches!(
+                    ds.variables[*ci].storage_type,
                     VariableType::FixedString(_) | VariableType::LongString
-                )
+                ),
+                PutCol::Const(_) => false,
             });
-            all_cols.extend(&cols);
+            for pc in &cols {
+                if let PutCol::Col(ci) = pc {
+                    all_cols.push(*ci);
+                }
+            }
             resolved.push((mname, cols, is_str));
         }
         let mut kept_rows = Vec::new();
@@ -464,10 +488,13 @@ impl Interpreter {
             let val = if is_str {
                 let mut d = Vec::with_capacity(nr * nc);
                 for &r in &kept_rows {
-                    for &c in &cols {
-                        d.push(match &ds.rows[r][c] {
-                            Cell::String(st) => st.clone(),
-                            other => format_cell_for_display(other),
+                    for pc in &cols {
+                        d.push(match pc {
+                            PutCol::Col(c) => match &ds.rows[r][*c] {
+                                Cell::String(st) => st.clone(),
+                                other => format_cell_for_display(other),
+                            },
+                            PutCol::Const(v) => format_stata_number(*v),
                         });
                     }
                 }
@@ -475,8 +502,11 @@ impl Interpreter {
             } else {
                 let mut d = Vec::with_capacity(nr * nc);
                 for &r in &kept_rows {
-                    for &c in &cols {
-                        d.push(ds.rows[r][c].as_number().unwrap_or(crate::mata::MISSING));
+                    for pc in &cols {
+                        d.push(match pc {
+                            PutCol::Col(c) => ds.rows[r][*c].as_number().unwrap_or(crate::mata::MISSING),
+                            PutCol::Const(v) => *v,
+                        });
                     }
                 }
                 crate::mata::Value::Real(crate::mata::Mat { r: nr, c: nc, d })

@@ -6305,63 +6305,155 @@ impl Interpreter {
         quiet: bool,
     ) -> Result<(), String> {
         use dta::stata::dta::characteristic::CharacteristicTarget;
-        let cmd_low = command.to_ascii_lowercase();
-        // Handle `note: text` / `notes: text` (colon attached to command)
-        let (target_opt, text_opt) = if cmd_low.ends_with(':') {
-            (Some("_dta".to_string()), Some(rest.trim().to_string()))
-        } else {
-            let trimmed = rest.trim();
-            if trimmed.is_empty() {
-                (None, None)
-            } else if let Some(after_colon) = trimmed.strip_prefix(':') {
-                (Some("_dta".to_string()), Some(after_colon.trim().to_string()))
-            } else if let Some(colon_pos) = trimmed.find(':') {
-                let lhs = trimmed[..colon_pos].trim();
-                let rhs = trimmed[colon_pos + 1..].trim();
-                if !lhs.contains(' ') {
-                    (Some(lhs.to_string()), Some(rhs.to_string()))
+        let strip_smcl = |s: &str| -> String {
+            let mut out = String::with_capacity(s.len());
+            let mut chars = s.chars().peekable();
+            while let Some(ch) = chars.next() {
+                if ch == '{' {
+                    let mut buf = String::new();
+                    let mut found_close = false;
+                    for c in chars.by_ref() {
+                        if c == '}' {
+                            found_close = true;
+                            break;
+                        }
+                        buf.push(c);
+                    }
+                    if found_close {
+                        if let Some(colon) = buf.find(':') {
+                            out.push_str(buf[colon + 1..].trim());
+                        }
+                    } else {
+                        out.push('{');
+                        out.push_str(&buf);
+                    }
                 } else {
-                    (None, None)
+                    out.push(ch);
+                }
+            }
+            out
+        };
+        let expand_ts = |s: &str| -> String {
+            if s.starts_with("TS ") || s == "TS" {
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let days = secs / 86_400;
+                let sod = secs % 86_400;
+                let hour = sod / 3_600;
+                let min = (sod % 3_600) / 60;
+                let z = days as i64 + 719_468;
+                let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+                let doe = (z - era * 146_097) as u64;
+                let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+                let y = yoe as i64 + era * 400;
+                let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+                let mp = (5 * doy + 2) / 153;
+                let d = doy - (153 * mp + 2) / 5 + 1;
+                let m = if mp < 10 { mp + 3 } else { mp - 9 };
+                let y = if m <= 2 { y + 1 } else { y };
+                const MONTHS: [&str; 12] = [
+                    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+                ];
+                let ts = format!("{d} {} {y} {hour:02}:{min:02}", MONTHS[(m - 1) as usize]);
+                if s == "TS" {
+                    ts
+                } else {
+                    format!("{ts} {}", &s[3..])
                 }
             } else {
-                (None, None)
+                s.to_string()
             }
         };
+        let resolve_target = |ds: &Dataset, tok: &str| -> Result<CharacteristicTarget, String> {
+            if tok.eq_ignore_ascii_case("_dta") || tok.eq_ignore_ascii_case("dta") {
+                Ok(CharacteristicTarget::Dataset)
+            } else {
+                let idx = ds.column_index(tok)?;
+                Ok(CharacteristicTarget::Variable(ds.variables[idx].name.clone()))
+            }
+        };
+        let collect_notes = |ds: &Dataset, filter_target: Option<&CharacteristicTarget>| -> Vec<(String, Vec<(usize, String)>)> {
+            let mut order: Vec<String> = Vec::new();
+            let mut map: HashMap<String, Vec<(usize, String)>> = HashMap::new();
+            for c in &ds.characteristics {
+                if !c.name().starts_with("note") || c.name() == "note0" {
+                    continue;
+                }
+                if let Some(ft) = filter_target {
+                    if c.target() != ft {
+                        continue;
+                    }
+                }
+                if let Ok(num) = c.name()[4..].parse::<usize>() {
+                    let tname = c.target().as_variable_name().to_string();
+                    if !map.contains_key(&tname) {
+                        order.push(tname.clone());
+                    }
+                    map.entry(tname).or_default().push((num, c.value().to_string()));
+                }
+            }
+            let mut out = Vec::with_capacity(order.len());
+            for t in order {
+                let mut items = map.remove(&t).unwrap_or_default();
+                items.sort_by_key(|(n, _)| *n);
+                out.push((t, items));
+            }
+            out
+        };
 
-        if let (Some(target_name), Some(note_text)) = (target_opt, text_opt) {
+        let cmd_low = command.to_ascii_lowercase();
+        let trimmed = rest.trim();
+        let (sub, after_sub) = split_word(trimmed);
+        let sub_low = sub.to_ascii_lowercase();
+
+        // Handle `notes replace <target> in <num>: <text>`
+        if sub_low == "replace" || sub_low == "repl" || sub_low == "rep" {
+            let colon_pos = after_sub
+                .find(':')
+                .ok_or_else(|| rc_err(198, "notes replace requires ':'"))?;
+            let lhs = after_sub[..colon_pos].trim();
+            let rhs = expand_ts(&strip_smcl(after_sub[colon_pos + 1..].trim()));
+            let parts: Vec<&str> = lhs.split_whitespace().collect();
+            if parts.len() != 3 || !parts[1].eq_ignore_ascii_case("in") {
+                return Err(rc_err(198, "notes replace syntax: notes replace <var|_dta> in <#> : <text>"));
+            }
+            let num: usize = parts[2]
+                .parse()
+                .map_err(|_| rc_err(198, format!("invalid note number: {}", parts[2])))?;
             let ds = self
                 .dataset
                 .as_mut()
                 .ok_or_else(|| rc_err(3, "no data in memory"))?;
-            let target = if target_name.eq_ignore_ascii_case("_dta") {
-                CharacteristicTarget::Dataset
-            } else {
-                let idx = ds.column_index(&target_name)?;
-                CharacteristicTarget::Variable(ds.variables[idx].name.clone())
-            };
-            let current_n: usize = ds
-                .characteristics
-                .iter()
-                .find(|c| c.target() == &target && c.name() == "note0")
-                .and_then(|c| c.value().trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            let next_n = current_n + 1;
-            ds.set_characteristic(target.clone(), "note0", &next_n.to_string())?;
-            ds.set_characteristic(target, &format!("note{next_n}"), &note_text)?;
+            let target = resolve_target(ds, parts[0])?;
+            let tlabel = target.as_variable_name().to_string();
+            ds.set_characteristic(target, &format!("note{num}"), &rhs)?;
+            if !quiet {
+                println!("  (note {num} for {tlabel} replaced)");
+            }
             return Ok(());
         }
 
-        let (sub, after_sub) = split_word(rest.trim());
-        match sub.to_ascii_lowercase().as_str() {
-            "drop" => {
-                if let Some(ds) = self.dataset.as_mut() {
-                    let arg = after_sub.trim();
-                    if arg.is_empty() || arg.eq_ignore_ascii_case("_all") {
-                        ds.characteristics
-                            .retain(|c| !c.name().starts_with("note"));
+        // Handle `notes drop <target> [in <num>]`
+        if sub_low == "drop" {
+            if let Some(ds) = self.dataset.as_mut() {
+                let arg = after_sub.trim();
+                if arg.is_empty() || arg.eq_ignore_ascii_case("_all") {
+                    ds.characteristics
+                        .retain(|c| !c.name().starts_with("note"));
+                } else {
+                    let parts: Vec<&str> = arg.split_whitespace().collect();
+                    if parts.len() == 3 && parts[1].eq_ignore_ascii_case("in") {
+                        let target = resolve_target(ds, parts[0])?;
+                        let note_name = format!("note{}", parts[2]);
+                        ds.characteristics.retain(|c| {
+                            !(c.target() == &target && c.name() == note_name)
+                        });
                     } else {
                         for tok in split_names(arg) {
-                            let target = if tok.eq_ignore_ascii_case("_dta") {
+                            let target = if tok.eq_ignore_ascii_case("_dta") || tok.eq_ignore_ascii_case("dta") {
                                 CharacteristicTarget::Dataset
                             } else {
                                 let resolved = ds
@@ -6377,21 +6469,122 @@ impl Interpreter {
                     }
                 }
             }
-            "" | "list" | "l" if !quiet => {
-                if let Some(ds) = &self.dataset {
-                    for c in &ds.characteristics {
-                        if c.name().starts_with("note") && c.name() != "note0" {
-                            println!(
-                                "{}: {}: {}",
-                                c.target().as_variable_name(),
-                                c.name(),
-                                c.value()
-                            );
+            return Ok(());
+        }
+
+        // Handle `notes search <text>`
+        if sub_low == "search" {
+            let needle = strip_quotes(after_sub.trim()).to_ascii_lowercase();
+            if let Some(ds) = &self.dataset {
+                if !quiet {
+                    for (tname, items) in collect_notes(ds, None) {
+                        let matches: Vec<_> = items
+                            .into_iter()
+                            .filter(|(_, txt)| txt.to_ascii_lowercase().contains(&needle))
+                            .collect();
+                        if !matches.is_empty() {
+                            println!("{tname}:");
+                            for (n, txt) in matches {
+                                println!("{:>4}.  {txt}", n);
+                            }
                         }
                     }
                 }
             }
-            _ => {}
+            return Ok(());
+        }
+
+        // Handle `note: text` / `notes: text` / `note var: text`
+        let (target_opt, text_opt) = if cmd_low.ends_with(':') {
+            (Some("_dta".to_string()), Some(trimmed.to_string()))
+        } else if trimmed.is_empty() {
+            (None, None)
+        } else if let Some(after_colon) = trimmed.strip_prefix(':') {
+            (Some("_dta".to_string()), Some(after_colon.trim().to_string()))
+        } else if let Some(colon_pos) = trimmed.find(':') {
+            let lhs = trimmed[..colon_pos].trim();
+            let rhs = trimmed[colon_pos + 1..].trim();
+            if !lhs.contains(' ') {
+                (Some(lhs.to_string()), Some(rhs.to_string()))
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
+
+        if let (Some(target_name), Some(raw_text)) = (target_opt, text_opt) {
+            let note_text = expand_ts(&strip_smcl(&raw_text));
+            let ds = self
+                .dataset
+                .as_mut()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let target = resolve_target(ds, &target_name)?;
+            let current_n: usize = ds
+                .characteristics
+                .iter()
+                .filter(|c| c.target() == &target && c.name().starts_with("note") && c.name() != "note0")
+                .filter_map(|c| c.name()[4..].parse::<usize>().ok())
+                .max()
+                .unwrap_or(0);
+            let next_n = current_n + 1;
+            ds.set_characteristic(target.clone(), "note0", &next_n.to_string())?;
+            ds.set_characteristic(target, &format!("note{next_n}"), &note_text)?;
+            return Ok(());
+        }
+
+        // Handle `notes`, `notes list`, `notes <var|_dta> [in <#>]`
+        if !quiet {
+            if let Some(ds) = &self.dataset {
+                if sub_low.is_empty() || sub_low == "list" || sub_low == "l" {
+                    let arg = if sub_low.is_empty() { "" } else { after_sub.trim() };
+                    let (ft, only_num) = if arg.is_empty() {
+                        (None, None)
+                    } else {
+                        let parts: Vec<&str> = arg.split_whitespace().collect();
+                        let t = resolve_target(ds, parts[0]).ok();
+                        let n = if parts.len() == 3 && parts[1].eq_ignore_ascii_case("in") {
+                            parts[2].parse::<usize>().ok()
+                        } else {
+                            None
+                        };
+                        (t, n)
+                    };
+                    for (tname, items) in collect_notes(ds, ft.as_ref()) {
+                        let shown: Vec<_> = match only_num {
+                            Some(n) => items.into_iter().filter(|(k, _)| *k == n).collect(),
+                            None => items,
+                        };
+                        if !shown.is_empty() {
+                            println!("{tname}:");
+                            for (n, txt) in shown {
+                                println!("{:>4}.  {txt}", n);
+                            }
+                        }
+                    }
+                } else {
+                    let parts: Vec<&str> = trimmed.split_whitespace().collect();
+                    if let Ok(t) = resolve_target(ds, parts[0]) {
+                        let only_num = if parts.len() == 3 && parts[1].eq_ignore_ascii_case("in") {
+                            parts[2].parse::<usize>().ok()
+                        } else {
+                            None
+                        };
+                        for (tname, items) in collect_notes(ds, Some(&t)) {
+                            let shown: Vec<_> = match only_num {
+                                Some(n) => items.into_iter().filter(|(k, _)| *k == n).collect(),
+                                None => items,
+                            };
+                            if !shown.is_empty() {
+                                println!("{tname}:");
+                                for (n, txt) in shown {
+                                    println!("{:>4}.  {txt}", n);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         Ok(())
     }

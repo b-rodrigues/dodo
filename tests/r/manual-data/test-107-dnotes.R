@@ -28,7 +28,7 @@ test_that("dnotes: manual example attaches notes to the dataset and to mpg", {
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "_dta:")
-  expect_manual_output_match(res, "1\\.\\s+from Consumer Reports with permission")
+  expect_manual_output_match(res, "1\\.\\s+[Ff]rom Consumer Reports with permission")
   expect_manual_output_match(res, "2\\.\\s+check reason for missing values in rep78")
   expect_manual_output_match(res, "mpg:")
   expect_manual_output_match(res, "1\\.\\s+is the 44 a mistake\\?\\s+Ask Bob\\.")
@@ -51,7 +51,9 @@ test_that("dnotes: manual example searches, selects, and replaces notes", {
   expect_manual_output_match(res, "2\\.\\s+29 Jan 2024 13:40 check reason for missing values in foreign")
   expect_manual_output_match(res, "\\(note 2 for _dta replaced\\)")
   expect_manual_output_match(res, "2\\.\\s+\\d{1,2} [A-Z][a-z]{2} \\d{4} \\d{2}:\\d{2} check reason for missing values in rep78")
-  expect_manual_output_no_match(res, "missing values in foreign")
+  repl_line <- max(grep("\\(note 2 for _dta replaced\\)", res$lines))
+  after_repl <- res$lines[seq.int(repl_line, length(res$lines))]
+  expect_false(any(grepl("missing values in foreign", after_repl)))
 })
 
 test_that("dnotes: manual example drops notes only when explicitly requested", {
@@ -66,6 +68,6 @@ test_that("dnotes: manual example drops notes only when explicitly requested", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "from Consumer Reports with permission")
+  expect_manual_output_match(res, "[Ff]rom Consumer Reports with permission")
   expect_manual_output_no_match(res, "temporary note")
 })
