@@ -1024,9 +1024,11 @@ impl Interpreter {
                 | "oprobit"
                 | "mlogit"
                 | "nbreg"
+                | "gnbreg"
                 | "tobit"
                 | "stcox"
                 | "xtlogit"
+                | "xtcloglog"
                 | "xtpoisson"
                 | "truncreg"
                 | "clogit"
@@ -2608,6 +2610,10 @@ impl Interpreter {
                 self.exec_xtlogit(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "xtcloglog" => {
+                self.exec_xtcloglog(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "xtpoisson" => {
                 self.exec_xtpoisson(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -3021,6 +3027,10 @@ impl Interpreter {
             }
             "nbreg" => {
                 self.exec_nbreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "gnbreg" => {
+                self.exec_gnbreg(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "tobit" => {

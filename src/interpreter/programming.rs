@@ -1815,7 +1815,19 @@ impl Interpreter {
         let first_lower = first.to_ascii_lowercase();
         match first_lower.as_str() {
             "score" => {
-                let (lhs, rhs) = after
+                let (main, opts) = split_comma(after);
+                let mut eq_filter: Option<String> = None;
+                for opt in split_option_tokens(opts) {
+                    if let Some(inner) = parse_paren_option(&opt, &["equation", "eq"]) {
+                        let s = strip_quotes(inner.trim()).to_string();
+                        if !s.is_empty() {
+                            eq_filter = Some(s);
+                        }
+                    } else if opt.eq_ignore_ascii_case("missing") || opt.eq_ignore_ascii_case("replace") {
+                        // accepted
+                    }
+                }
+                let (lhs, rhs_full) = main
                     .split_once('=')
                     .ok_or_else(|| rc_err(198, "matrix score requires 'newvar = matrix'"))?;
                 let lhs_toks = split_names(lhs.trim());
@@ -1833,17 +1845,47 @@ impl Interpreter {
                     [nv] => (VariableType::Float, nv.clone()),
                     _ => return Err(rc_err(198, format!("invalid matrix score target: {lhs}"))),
                 };
-                let mname = rhs.trim();
+                let (mname_raw, qualifiers) = split_qualifiers(rhs_full.trim())?;
+                let mname = mname_raw.trim();
                 let mat = self
                     .matrices
                     .get(mname)
                     .or_else(|| self.e_matrices.get(mname))
                     .cloned()
                     .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
+                let target_eq: Option<String> = if let Some(ref ef) = eq_filter {
+                    if let Some(num_s) = ef.strip_prefix('#') {
+                        let idx: usize = num_s
+                            .trim()
+                            .parse::<usize>()
+                            .map_err(|_| rc_err(303, format!("equation {ef} not found")))?;
+                        let mut uniq: Vec<String> = Vec::new();
+                        for eq in &mat.col_eqs {
+                            if !uniq.iter().any(|u| u.eq_ignore_ascii_case(eq)) {
+                                uniq.push(eq.clone());
+                            }
+                        }
+                        if idx == 0 || idx > uniq.len() {
+                            return Err(rc_err(303, format!("equation {ef} not found")));
+                        }
+                        Some(uniq[idx - 1].clone())
+                    } else {
+                        Some(ef.clone())
+                    }
+                } else {
+                    None
+                };
                 let vals = {
                     let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+                    let mask = self.selected_mask(ds, &qualifiers)?;
                     let mut col_map: Vec<(Option<usize>, f64)> = Vec::with_capacity(mat.cols);
                     for j in 0..mat.cols {
+                        if let Some(ref teq) = target_eq {
+                            let ceq = mat.col_eqs.get(j).map(String::as_str).unwrap_or("");
+                            if !ceq.eq_ignore_ascii_case(teq) {
+                                continue;
+                            }
+                        }
                         let cn = mat.col_names.get(j).map(String::as_str).unwrap_or("");
                         let b = mat.data.get(j).copied().unwrap_or(0.0);
                         if cn == "_cons" {
@@ -1853,7 +1895,11 @@ impl Interpreter {
                         }
                     }
                     let mut out = Vec::with_capacity(ds.row_count());
-                    for row in &ds.rows {
+                    for (r, row) in ds.rows.iter().enumerate() {
+                        if !mask[r] {
+                            out.push(Cell::Missing);
+                            continue;
+                        }
                         let mut s = 0.0;
                         let mut ok = true;
                         for &(co, b) in &col_map {

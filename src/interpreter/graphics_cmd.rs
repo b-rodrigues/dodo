@@ -3492,7 +3492,12 @@ impl Interpreter {
             || r_title
                 .as_deref()
                 .is_some_and(|t| t.to_ascii_lowercase().contains("marginal effect"));
-        let is_contrast = matches!(self.r_results.get("cmd"), Some(Cell::String(s)) if s == "contrast")
+        let is_pwcompare = matches!(
+            self.r_results.get("cmd"),
+            Some(Cell::String(s)) if s.eq_ignore_ascii_case("pwcompare")
+        );
+        let is_contrast = is_pwcompare
+            || matches!(self.r_results.get("cmd"), Some(Cell::String(s)) if s == "contrast")
             || r_title
                 .as_deref()
                 .is_some_and(|t| t.to_ascii_lowercase().starts_with("contrast"))
@@ -3559,27 +3564,32 @@ impl Interpreter {
 
         // Compose unique identifying variable list for results-window message
         let mut id_vars: Vec<String> = Vec::new();
-        for av in &varying_at_names {
-            if !id_vars.iter().any(|x| x.eq_ignore_ascii_case(av)) {
-                id_vars.push(av.clone());
+        if is_pwcompare && estimates.len() >= 2 && self.r_matrices.contains_key("V") {
+            id_vars.push("_pw1".to_string());
+            id_vars.push("_pw0".to_string());
+        } else {
+            for av in &varying_at_names {
+                if !id_vars.iter().any(|x| x.eq_ignore_ascii_case(av)) {
+                    id_vars.push(av.clone());
+                }
             }
-        }
-        for mv in split_names(&r_margin_vars) {
-            if !id_vars.iter().any(|x| x.eq_ignore_ascii_case(&mv)) {
-                id_vars.push(mv);
+            for mv in split_names(&r_margin_vars) {
+                if !id_vars.iter().any(|x| x.eq_ignore_ascii_case(&mv)) {
+                    id_vars.push(mv);
+                }
             }
-        }
-        if id_vars.is_empty() && self.r_matrices.contains_key("at") {
-            id_vars.push("_at".to_string());
-        }
-        if id_vars.is_empty() && is_after_proportion {
-            if let Some(Cell::String(vl)) = self.e_results.get("varlist") {
-                id_vars.extend(split_names(vl));
+            if id_vars.is_empty() && self.r_matrices.contains_key("at") {
+                id_vars.push("_at".to_string());
             }
-            if let Some(Cell::String(ov)) = self.e_results.get("over") {
-                for v in split_names(ov) {
-                    if !id_vars.iter().any(|x| x.eq_ignore_ascii_case(&v)) {
-                        id_vars.push(v);
+            if id_vars.is_empty() && is_after_proportion {
+                if let Some(Cell::String(vl)) = self.e_results.get("varlist") {
+                    id_vars.extend(split_names(vl));
+                }
+                if let Some(Cell::String(ov)) = self.e_results.get("over") {
+                    for v in split_names(ov) {
+                        if !id_vars.iter().any(|x| x.eq_ignore_ascii_case(&v)) {
+                            id_vars.push(v);
+                        }
                     }
                 }
             }
@@ -3603,7 +3613,110 @@ impl Interpreter {
         let mut dim_names: Vec<String> = Vec::new();
         let mut points: Vec<MpPoint> = Vec::with_capacity(m_len);
 
-        if all_have_at {
+        if is_pwcompare && m_len >= 2 && self.r_matrices.contains_key("V") {
+            let vm = self.r_matrices.get("V").unwrap();
+            if vm.rows == m_len && vm.cols == m_len {
+                let mut codes: Vec<String> = (1..=m_len).map(|i| i.to_string()).collect();
+                if let Some(b_vs) = self.r_matrices.get("b_vs") {
+                    let mut p = 0usize;
+                    for i in 0..m_len {
+                        for j in (i + 1)..m_len {
+                            if let Some(cn) = b_vs.col_names.get(p) {
+                                let core = cn.split('.').next().unwrap_or(cn.as_str());
+                                if let Some((jc, ic)) = core.split_once("vs") {
+                                    if !ic.is_empty() && !jc.is_empty() {
+                                        codes[i] = ic.to_string();
+                                        codes[j] = jc.to_string();
+                                    }
+                                }
+                            }
+                            p += 1;
+                        }
+                    }
+                }
+                let level = level_override
+                    .or_else(|| self.r_results.get("level").and_then(Cell::as_number))
+                    .unwrap_or(self.level);
+                let is_bonf = matches!(
+                    self.r_results.get("mcmethod_vs"),
+                    Some(Cell::String(s)) if s.eq_ignore_ascii_case("bonferroni")
+                );
+                let n_pairs = m_len * (m_len - 1) / 2;
+                let adj_alpha = if is_bonf && n_pairs > 0 {
+                    (1.0 - level / 100.0) / n_pairs as f64
+                } else {
+                    1.0 - level / 100.0
+                };
+                let df_r = self.r_matrices.get("table").and_then(|tbl| {
+                    if tbl.rows >= 7 && tbl.cols >= 1 {
+                        let d = tbl.data[6 * tbl.cols];
+                        if d.is_finite() && d > 0.0 {
+                            Some(d)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                });
+                let crit = if let Some(d) = df_r {
+                    crate::regression::t_inv_two_sided(adj_alpha, d)
+                } else {
+                    crate::regression::normal_inv_cdf(1.0 - adj_alpha / 2.0)
+                };
+                if unique_pw {
+                    dim_names.push("_pw".to_string());
+                    for i in 0..m_len {
+                        for j in (i + 1)..m_len {
+                            let diff = estimates[j] - estimates[i];
+                            let v = (vm.data[i * m_len + i] + vm.data[j * m_len + j]
+                                - 2.0 * vm.data[i * m_len + j])
+                            .max(0.0);
+                            let se = v.sqrt();
+                            let ll = diff - crit * se;
+                            let ul = diff + crit * se;
+                            let has_ci = !noci && se.is_finite() && se > 0.0;
+                            points.push(MpPoint {
+                                dims: vec![format!("{} vs {}", codes[j], codes[i])],
+                                y: diff,
+                                ll,
+                                ul,
+                                has_ci,
+                            });
+                        }
+                    }
+                } else {
+                    dim_names.push("_pw0".to_string());
+                    dim_names.push("_pw1".to_string());
+                    for j in 0..m_len {
+                        for i in 0..m_len {
+                            if j == i {
+                                continue;
+                            }
+                            let diff = estimates[j] - estimates[i];
+                            let v = (vm.data[i * m_len + i] + vm.data[j * m_len + j]
+                                - 2.0 * vm.data[i * m_len + j])
+                            .max(0.0);
+                            let se = v.sqrt();
+                            let ll = diff - crit * se;
+                            let ul = diff + crit * se;
+                            let has_ci = !noci && se.is_finite() && se > 0.0;
+                            points.push(MpPoint {
+                                dims: vec![codes[i].clone(), codes[j].clone()],
+                                y: diff,
+                                ll,
+                                ul,
+                                has_ci,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        if !points.is_empty() {
+            // already populated from pwcompare
+        } else if all_have_at {
             // e.g. "(Female vs Male)@20–29" or "(Diabetic vs Not diabetic)@20–29#Male"
             let first_rhs_len = raw_labels[0]
                 .split_once('@')

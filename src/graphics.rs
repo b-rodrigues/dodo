@@ -434,6 +434,320 @@ pub fn render_histogram_svg(
     ))
 }
 
+#[derive(Debug, Clone)]
+pub struct GladderOptions {
+    pub title: Option<String>,
+    pub xtitle: String,
+    pub ytitle: String,
+    pub caption: String,
+    pub hist_mode: HistMode,
+    pub bins: Option<usize>,
+    pub show_normal: bool,
+    pub hide_xlabels: bool,
+    pub hide_ylabels: bool,
+}
+
+pub fn render_gladder_svg(vals: &[f64], opts: &GladderOptions) -> Result<String, String> {
+    if vals.is_empty() {
+        return Err("gladder: no non-missing observations".to_string());
+    }
+
+    type TransFn = fn(f64) -> Option<f64>;
+    let transforms: [(&str, TransFn); 9] = [
+        ("Cubic", |x| {
+            let v = x * x * x;
+            v.is_finite().then_some(v)
+        }),
+        ("Square", |x| {
+            let v = x * x;
+            v.is_finite().then_some(v)
+        }),
+        ("Identity", |x| x.is_finite().then_some(x)),
+        ("Square root", |x| {
+            (x >= 0.0).then(|| x.sqrt()).filter(|v| v.is_finite())
+        }),
+        ("Log", |x| {
+            (x > 0.0).then(|| x.ln()).filter(|v| v.is_finite())
+        }),
+        ("1/Square root", |x| {
+            (x > 0.0).then(|| -1.0 / x.sqrt()).filter(|v| v.is_finite())
+        }),
+        ("Inverse", |x| {
+            (x != 0.0).then(|| -1.0 / x).filter(|v| v.is_finite())
+        }),
+        ("1/Square", |x| {
+            (x != 0.0).then(|| -1.0 / (x * x)).filter(|v| v.is_finite())
+        }),
+        ("1/Cubic", |x| {
+            (x != 0.0)
+                .then(|| -1.0 / (x * x * x))
+                .filter(|v| v.is_finite())
+        }),
+    ];
+
+    let w = 900.0;
+    let h = 720.0;
+    let ml = if opts.ytitle.is_empty() { 26.0 } else { 44.0 };
+    let mr = 22.0;
+    let mt = if opts.title.is_some() { 50.0 } else { 22.0 };
+    let mb = 56.0;
+    let col_gap = 16.0;
+    let row_gap = 18.0;
+    let cell_w = (w - ml - mr - 2.0 * col_gap) / 3.0;
+    let cell_h = (h - mt - mb - 2.0 * row_gap) / 3.0;
+
+    let mut svg = String::new();
+    svg.push_str(&format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n"
+    ));
+    svg.push_str("<rect width=\"100%\" height=\"100%\" fill=\"#eaf2f3\"/>\n");
+
+    if let Some(ref title) = opts.title {
+        if !title.is_empty() {
+            svg.push_str(&format!(
+                "<text x=\"{:.2}\" y=\"28\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"bold\" fill=\"#1e2d53\">{}</text>\n",
+                w / 2.0,
+                xml_escape(title)
+            ));
+        }
+    }
+
+    let inv_sqrt_2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
+
+    for (idx, (label, tf)) in transforms.iter().enumerate() {
+        let row = idx / 3;
+        let col = idx % 3;
+        let cx = ml + (col as f64) * (cell_w + col_gap);
+        let cy = mt + (row as f64) * (cell_h + row_gap);
+
+        let pml = if opts.hide_ylabels { 10.0 } else { 42.0 };
+        let pmr = 10.0;
+        let pmt = 24.0;
+        let pmb = if opts.hide_xlabels { 10.0 } else { 22.0 };
+        let px = cx + pml;
+        let py = cy + pmt;
+        let pw = (cell_w - pml - pmr).max(20.0);
+        let ph = (cell_h - pmt - pmb).max(20.0);
+
+        // Panel title
+        svg.push_str(&format!(
+            "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#1e2d53\">{}</text>\n",
+            px + pw / 2.0,
+            cy + 16.0,
+            xml_escape(label)
+        ));
+
+        // Panel plot box
+        svg.push_str(&format!(
+            "<rect x=\"{px:.2}\" y=\"{py:.2}\" width=\"{pw:.2}\" height=\"{ph:.2}\" fill=\"#ffffff\" stroke=\"#cccccc\" stroke-width=\"1\"/>\n"
+        ));
+
+        // Transform values; leave panel blank if undefined for any observation
+        let tvals: Vec<f64> = vals.iter().filter_map(|&x| tf(x)).collect();
+        if tvals.len() != vals.len() || tvals.is_empty() {
+            continue;
+        }
+
+        let n = tvals.len();
+        let nf = n as f64;
+        let min_v = tvals.iter().copied().fold(f64::INFINITY, f64::min);
+        let max_v = tvals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let n_bins = opts
+            .bins
+            .unwrap_or_else(|| {
+                let mut uniq = tvals.clone();
+                uniq.sort_by(|a, b| a.total_cmp(b));
+                uniq.dedup_by(|a, b| (*a - *b).abs() == 0.0);
+                let nu = uniq.len().max(1) as f64;
+                if nu <= 1.0 {
+                    1
+                } else {
+                    nu.sqrt()
+                        .min(10.0 * nu.log10())
+                        .round()
+                        .clamp(1.0, 1000.0) as usize
+                }
+            })
+            .max(1);
+        let span = if (max_v - min_v).abs() < 1e-12 {
+            1.0
+        } else {
+            max_v - min_v
+        };
+        let width = span / (n_bins as f64);
+
+        let mut counts = vec![0usize; n_bins];
+        for &v in &tvals {
+            let mut b = ((v - min_v) / width).floor() as usize;
+            if b >= n_bins {
+                b = n_bins - 1;
+            }
+            counts[b] += 1;
+        }
+
+        let heights: Vec<f64> = counts
+            .iter()
+            .map(|&c| match opts.hist_mode {
+                HistMode::Frequency => c as f64,
+                HistMode::Fraction => (c as f64) / nf,
+                HistMode::Percent => 100.0 * (c as f64) / nf,
+                HistMode::Density => (c as f64) / (nf * width),
+            })
+            .collect();
+
+        let scale_factor = match opts.hist_mode {
+            HistMode::Density => 1.0,
+            HistMode::Fraction => width,
+            HistMode::Percent => 100.0 * width,
+            HistMode::Frequency => nf * width,
+        };
+
+        let normal_params = if opts.show_normal && n >= 2 {
+            let mean = tvals.iter().sum::<f64>() / nf;
+            let var = tvals
+                .iter()
+                .map(|&x| {
+                    let d = x - mean;
+                    d * d
+                })
+                .sum::<f64>()
+                / (nf - 1.0);
+            let sd = var.sqrt();
+            if sd.is_finite() && sd > 0.0 {
+                Some((mean, sd))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let max_bar = heights.iter().copied().fold(0.0_f64, f64::max);
+        let max_norm = normal_params
+            .map(|(_, sd)| scale_factor * inv_sqrt_2pi / sd)
+            .unwrap_or(0.0);
+        let max_y = max_bar.max(max_norm).max(1e-9);
+
+        let (x_lo, x_hi, x_ticks) = nice_ticks(min_v, min_v + span, 4);
+        let (y_lo, y_hi, y_ticks) = nice_ticks(0.0, max_y * 1.05, 4);
+
+        let sx = |x: f64| px + (x - x_lo) / (x_hi - x_lo) * pw;
+        let sy = |y: f64| py + ph - (y - y_lo) / (y_hi - y_lo) * ph;
+
+        // Horizontal gridlines and y ticks
+        for &yt in &y_ticks {
+            let gy = sy(yt);
+            svg.push_str(&format!(
+                "<line x1=\"{px:.2}\" y1=\"{gy:.2}\" x2=\"{:.2}\" y2=\"{gy:.2}\" stroke=\"#e6ecec\" stroke-width=\"0.8\"/>\n",
+                px + pw
+            ));
+            if !opts.hide_ylabels {
+                svg.push_str(&format!(
+                    "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#222222\">{}</text>\n",
+                    px - 5.0,
+                    gy + 3.0,
+                    xml_escape(&format_tick(yt))
+                ));
+            }
+        }
+
+        // X ticks
+        if !opts.hide_xlabels {
+            for &xt in &x_ticks {
+                let gx = sx(xt);
+                svg.push_str(&format!(
+                    "<line x1=\"{gx:.2}\" y1=\"{:.2}\" x2=\"{gx:.2}\" y2=\"{:.2}\" stroke=\"#444444\" stroke-width=\"0.8\"/>\n",
+                    py + ph,
+                    py + ph + 3.5
+                ));
+                svg.push_str(&format!(
+                    "<text x=\"{gx:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#222222\">{}</text>\n",
+                    py + ph + 13.0,
+                    xml_escape(&format_tick(xt))
+                ));
+            }
+        }
+
+        // Histogram bars
+        let base_y = sy(0.0);
+        for (b, &bh) in heights.iter().enumerate() {
+            let bx0 = sx(min_v + (b as f64) * width);
+            let bx1 = sx(min_v + ((b + 1) as f64) * width);
+            let by = sy(bh);
+            let rect_h = (base_y - by).max(0.0);
+            let rect_w = (bx1 - bx0).max(1.0);
+            svg.push_str(&format!(
+                "<rect x=\"{bx0:.2}\" y=\"{by:.2}\" width=\"{rect_w:.2}\" height=\"{rect_h:.2}\" fill=\"#cac27e\" stroke=\"#d7d29e\" stroke-width=\"0.8\"/>\n"
+            ));
+        }
+
+        // Overlaid fitted normal density curve
+        if let Some((mean, sd)) = normal_params {
+            let steps = 80usize;
+            let mut d = String::new();
+            for i in 0..=steps {
+                let frac = (i as f64) / (steps as f64);
+                let x = x_lo + frac * (x_hi - x_lo);
+                let z = (x - mean) / sd;
+                let y = scale_factor * (inv_sqrt_2pi / sd) * (-0.5 * z * z).exp();
+                let gx = sx(x);
+                let gy = sy(y);
+                if i == 0 {
+                    d.push_str(&format!("M {gx:.2} {gy:.2}"));
+                } else {
+                    d.push_str(&format!(" L {gx:.2} {gy:.2}"));
+                }
+            }
+            svg.push_str(&format!(
+                "<path d=\"{d}\" fill=\"none\" stroke=\"#1a476f\" stroke-width=\"1.5\"/>\n"
+            ));
+        }
+
+        // Panel axes
+        svg.push_str(&format!(
+            "<line x1=\"{px:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#222222\" stroke-width=\"1\"/>\n",
+            py + ph,
+            px + pw,
+            py + ph
+        ));
+        svg.push_str(&format!(
+            "<line x1=\"{px:.2}\" y1=\"{py:.2}\" x2=\"{px:.2}\" y2=\"{:.2}\" stroke=\"#222222\" stroke-width=\"1\"/>\n",
+            py + ph
+        ));
+    }
+
+    // Overall y-axis label
+    if !opts.ytitle.is_empty() {
+        let mid_y = mt + (h - mt - mb) / 2.0;
+        svg.push_str(&format!(
+            "<text x=\"18\" y=\"{mid_y:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#222222\" transform=\"rotate(-90 18 {mid_y:.2})\">{}</text>\n",
+            xml_escape(&opts.ytitle)
+        ));
+    }
+
+    // Overall x-axis title
+    if !opts.xtitle.is_empty() {
+        let mid_x = ml + (w - ml - mr) / 2.0;
+        svg.push_str(&format!(
+            "<text x=\"{mid_x:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#222222\">{}</text>\n",
+            h - 30.0,
+            xml_escape(&opts.xtitle)
+        ));
+    }
+
+    // Caption
+    if !opts.caption.is_empty() {
+        svg.push_str(&format!(
+            "<text x=\"{ml:.2}\" y=\"{:.2}\" text-anchor=\"start\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#333333\">{}</text>\n",
+            h - 10.0,
+            xml_escape(&opts.caption)
+        ));
+    }
+
+    svg.push_str("</svg>\n");
+    Ok(svg)
+}
+
 pub fn render_twoway_svg(
     series_list: &[Series],
     x_label: &str,

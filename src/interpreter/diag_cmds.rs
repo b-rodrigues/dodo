@@ -1375,22 +1375,91 @@ impl Interpreter {
         let (main, opts) = split_comma(rest);
         let (var_str, qualifiers) = split_qualifiers(main)?;
         let (gopts, saving) = self.parse_graph_options(opts);
-        let svg_res = {
+        let mut show_normal = true;
+        let mut l1title_override: Option<String> = None;
+        let mut caption_override: Option<String> = None;
+        let mut hide_xlabels = false;
+        let mut hide_ylabels = false;
+        for opt in split_option_tokens(opts) {
+            let low = opt.to_ascii_lowercase();
+            if low == "nonormal" || low == "nonorm" {
+                show_normal = false;
+            } else if low == "normal" || low == "norm" {
+                show_normal = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["l1title", "l1"]) {
+                l1title_override = Some(strip_quotes(inner.trim()).to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["caption", "cap"]) {
+                caption_override = Some(strip_quotes(inner.trim()).to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["xlabel", "xlab", "xla"]) {
+                if inner.trim().eq_ignore_ascii_case("none") {
+                    hide_xlabels = true;
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["ylabel", "ylab", "yla"]) {
+                if inner.trim().eq_ignore_ascii_case("none") {
+                    hide_ylabels = true;
+                }
+            }
+        }
+        let svg = {
             let ds = self
                 .dataset
                 .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
             let mask = self.selected_mask(ds, &qualifiers)?;
             let cols = expand_varlist_columns(ds, &var_str)?;
-            let vname = &ds.variables[*cols.first().ok_or("gladder requires a variable")?].name;
-            crate::graphics::render_histogram_svg(ds, vname, &mask, &gopts).map(|(s, _)| s)
+            if cols.is_empty() {
+                return Err(rc_err(102, "varlist required"));
+            }
+            if cols.len() > 1 {
+                return Err(rc_err(103, "too many variables specified"));
+            }
+            let col = cols[0];
+            if is_string_type(ds.variables[col].storage_type) {
+                return Err(rc_err(109, "type mismatch"));
+            }
+            let vals: Vec<f64> = ds
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|&(r, _)| mask[r])
+                .filter_map(|(_, row)| row[col].as_number())
+                .filter(|v| v.is_finite())
+                .collect();
+            if vals.is_empty() {
+                return Err(rc_err(2000, "no observations"));
+            }
+            let var_meta = &ds.variables[col];
+            let default_xtitle = if var_meta.label.trim().is_empty() {
+                var_meta.name.clone()
+            } else {
+                var_meta.label.clone()
+            };
+            let default_ytitle = match gopts.hist_mode {
+                crate::graphics::HistMode::Density => "Density",
+                crate::graphics::HistMode::Frequency => "Frequency",
+                crate::graphics::HistMode::Fraction => "Fraction",
+                crate::graphics::HistMode::Percent => "Percent",
+            };
+            let gladder_opts = crate::graphics::GladderOptions {
+                title: gopts.title.clone(),
+                xtitle: gopts.xtitle.clone().unwrap_or(default_xtitle),
+                ytitle: l1title_override
+                    .or(gopts.ytitle.clone())
+                    .unwrap_or_else(|| default_ytitle.to_string()),
+                caption: caption_override
+                    .unwrap_or_else(|| "Histograms by transformation".to_string()),
+                hist_mode: gopts.hist_mode,
+                bins: gopts.bins,
+                show_normal,
+                hide_xlabels,
+                hide_ylabels,
+            };
+            crate::graphics::render_gladder_svg(&vals, &gladder_opts)?
         };
-        if let Ok(svg) = svg_res {
-            self.maybe_save_svg(&svg, saving)?;
-            self.last_graph_svg = Some(svg);
-        }
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
         if !quiet {
-            println!("(gladder histogram rendered; use `graph export file.svg, replace` to save)");
+            println!("(gladder histogram matrix rendered; use `graph export file.svg, replace` to save)");
         }
         Ok(())
     }
