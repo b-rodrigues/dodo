@@ -901,6 +901,39 @@ impl Interpreter {
                         }
                         println!("{}", "-".repeat(78));
                     } else {
+                        if fitted.df_m > 0 && fitted.df_r > 0 && (fitted.mss > 0.0 || fitted.rss > 0.0) {
+                            let ms_m = fitted.mss / (fitted.df_m as f64);
+                            let ms_r = fitted.rss / (fitted.df_r as f64);
+                            let tss = fitted.mss + fitted.rss;
+                            let df_t = fitted.df_m + fitted.df_r;
+                            let ms_t = if df_t > 0 { tss / (df_t as f64) } else { 0.0 };
+                            let f_val = fitted.f_stat.unwrap_or_else(|| if ms_r > 0.0 { ms_m / ms_r } else { 0.0 });
+                            let p_f = crate::regression::f_sf(f_val, fitted.df_m as f64, fitted.df_r as f64);
+                            println!(
+                                "      Source         SS           df       MS      Number of obs   = {:>9}",
+                                coef_table::fmt_int_commas(fitted.n_obs)
+                            );
+                            println!(
+                                "             ----------------------------------   F({:>2}, {:>2})        = {:>9.2}",
+                                fitted.df_m, fitted.df_r, f_val
+                            );
+                            println!(
+                                "       Model   {:>11} {:>8} {:>11}   Prob > F        = {:>9.4}",
+                                coef_table::fmt_g(fitted.mss, 11), fitted.df_m, coef_table::fmt_g(ms_m, 11), p_f
+                            );
+                            println!(
+                                "    Residual   {:>11} {:>8} {:>11}   R-squared       = {:>9.4}",
+                                coef_table::fmt_g(fitted.rss, 11), fitted.df_r, coef_table::fmt_g(ms_r, 11), fitted.r2
+                            );
+                            println!(
+                                "             ----------------------------------   Adj R-squared   = {:>9.4}",
+                                fitted.r2_a
+                            );
+                            println!(
+                                "       Total   {:>11} {:>8} {:>11}   Root MSE        = {:>9}",
+                                coef_table::fmt_g(tss, 11), df_t, coef_table::fmt_g(ms_t, 11), coef_table::fmt_g(fitted.rmse, 7)
+                            );
+                        }
                         coef_table::print_stata_coef_table(
                             &fitted,
                             self.dataset.as_ref(),
@@ -3475,8 +3508,11 @@ impl Interpreter {
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
             if !quiet {
                 if !noheader {
+                    let is_rob = !matches!(fitted.vce, VceMode::Oim | VceMode::Ols);
+                    let chi2_val = fitted.chi2.unwrap_or(0.0);
+                    let chi2_p = crate::regression::chi2_sf(chi2_val, fitted.df_m as f64);
                     println!(
-                        "{:<48} Number of obs = {:>9}",
+                        "{:<48}Number of obs = {:>9}",
                         match fitted.kind {
                             ModelKind::Probit => "Probit regression",
                             ModelKind::Cloglog => "Complementary log-log regression",
@@ -3484,12 +3520,26 @@ impl Interpreter {
                         },
                         coef_table::fmt_int_commas(fitted.n_obs)
                     );
-                    if let Some(ll) = fitted.ll {
-                        println!(
-                            "Log likelihood = {:<24.6} Pseudo R2     = {:>9.4}",
-                            ll,
-                            fitted.r2_p.unwrap_or(0.0)
-                        );
+                    if is_rob {
+                        println!("{:<48}Wald chi2({}) = {:>9.2}", "", fitted.df_m, chi2_val);
+                        println!("{:<48}Prob > chi2   = {:>9.4}", "", chi2_p);
+                        if let Some(ll) = fitted.ll {
+                            println!(
+                                "{:<48}Pseudo R2     = {:>9.4}",
+                                format!("Log pseudolikelihood = {}", coef_table::fmt_g(ll, 10)),
+                                fitted.r2_p.unwrap_or(0.0)
+                            );
+                        }
+                    } else {
+                        println!("{:<48}LR chi2({})   = {:>9.2}", "", fitted.df_m, chi2_val);
+                        println!("{:<48}Prob > chi2   = {:>9.4}", "", chi2_p);
+                        if let Some(ll) = fitted.ll {
+                            println!(
+                                "{:<48}Pseudo R2     = {:>9.4}",
+                                format!("Log likelihood = {}", coef_table::fmt_g(ll, 10)),
+                                fitted.r2_p.unwrap_or(0.0)
+                            );
+                        }
                     }
                 }
                 if !notable {
@@ -5139,13 +5189,23 @@ impl Interpreter {
                 let chi2_v = fitted.chi2.unwrap_or(0.0);
                 let chi2_p = crate::regression::chi2_sf(chi2_v, fitted.df_m as f64);
                 let r2_p = fitted.r2_p.unwrap_or(0.0);
+                let is_rob = !matches!(fitted.vce, VceMode::Oim | VceMode::Ols);
                 println!("{:<48}Number of obs = {obs_s}", "Poisson regression");
-                println!("{:<48}LR chi2({})   = {chi2_v:.2}", "", fitted.df_m);
-                println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
-                println!(
-                    "{:<48}Pseudo R2     = {r2_p:.4}",
-                    format!("Log likelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
-                );
+                if is_rob {
+                    println!("{:<48}Wald chi2({}) = {chi2_v:.2}", "", fitted.df_m);
+                    println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
+                    println!(
+                        "{:<48}Pseudo R2     = {r2_p:.4}",
+                        format!("Log pseudolikelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
+                    );
+                } else {
+                    println!("{:<48}LR chi2({})   = {chi2_v:.2}", "", fitted.df_m);
+                    println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
+                    println!(
+                        "{:<48}Pseudo R2     = {r2_p:.4}",
+                        format!("Log likelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
+                    );
+                }
                 coef_table::print_stata_coef_table_opts(
                     &fitted,
                     self.dataset.as_ref(),
@@ -5375,13 +5435,23 @@ impl Interpreter {
             let chi2_v = fitted.chi2.unwrap_or(0.0);
             let chi2_p = crate::regression::chi2_sf(chi2_v, fitted.df_m as f64);
             let r2_p = fitted.r2_p.unwrap_or(0.0);
+            let is_rob = !matches!(fitted.vce, VceMode::Oim | VceMode::Ols);
             println!("{:<48}Number of obs = {obs_s}", "Poisson regression");
-            println!("{:<48}LR chi2({})   = {chi2_v:.2}", "", fitted.df_m);
-            println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
-            println!(
-                "{:<48}Pseudo R2     = {r2_p:.4}",
-                format!("Log likelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
-            );
+            if is_rob {
+                println!("{:<48}Wald chi2({}) = {chi2_v:.2}", "", fitted.df_m);
+                println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
+                println!(
+                    "{:<48}Pseudo R2     = {r2_p:.4}",
+                    format!("Log pseudolikelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
+                );
+            } else {
+                println!("{:<48}LR chi2({})   = {chi2_v:.2}", "", fitted.df_m);
+                println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
+                println!(
+                    "{:<48}Pseudo R2     = {r2_p:.4}",
+                    format!("Log likelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
+                );
+            }
             let ds_ref = self.dataset.as_ref();
             coef_table::print_stata_coef_table_opts(
                 &fitted,

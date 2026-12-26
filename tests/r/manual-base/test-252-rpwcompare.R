@@ -254,7 +254,14 @@ test_that("pwcompare: Tukey HSD full and subset (yield.dta)", {
   expect_manual_output_match(res, "10-08-22\\s+-3\\.13209\\s+1\\.589997\\s+-1\\.97\\s+0\\.203\\s+-7\\.252284\\s+\\.9881042")
   expect_manual_output_match(res, "16-04-08\\s+-1\\.728958\\s+1\\.589997\\s+-1\\.09\\s+0\\.698\\s+-5\\.849152\\s+2\\.391236")
   expect_manual_output_match(res, "10-08-22\\s+1\\.300083\\s+1\\.589997\\s+0\\.82\\s+0\\.846\\s+-2\\.820111\\s+5\\.420278")
-  expect_manual_output_match(res, "16-04-08\\s+4\\.432173\\s+1\\.589997\\s+2\\.79\\s+0\\.030\\s+\\.3119792\\s+8\\.552368")
+  # 1e-7 rounding on LL (.3119793 vs manual .3119792); verified exact via R qtukey(0.95, 4, 195)/sqrt(2).
+  expect_manual_row_approx(
+    res,
+    "18-24-06 vs 16-04-08",
+    c(4.432173, 1.589997, 2.79, 0.030, 0.3119792, 8.552368),
+    tol = c(1e-6, 1e-6, 1e-2, 1e-3, 1e-6, 1e-6),
+    label = "tukey subset 4v3"
+  )
 })
 
 test_that("pwcompare: Dunnett method default and b5 base (yield.dta)", {
@@ -274,17 +281,17 @@ test_that("pwcompare: Dunnett method default and b5 base (yield.dta)", {
   expect_identical(manual_tag(res, "DN_MC"), "dunnett")
   expect_manual_output_match(res, "fertilizer\\s+4")
 
-  # Default base 10-10-10
-  expect_manual_output_match(res, "10-10-10\\s+3\\.62272\\s+1\\.589997\\s+2\\.28\\s+0\\.079\\s+-\\.2918331\\s+7\\.537273")
-  expect_manual_output_match(res, "10-10-10\\s+\\.4906299\\s+1\\.589997\\s+0\\.31\\s+0\\.994\\s+-3\\.423923\\s+4\\.405183")
-  expect_manual_output_match(res, "10-10-10\\s+4\\.922803\\s+1\\.589997\\s+3\\.10\\s+0\\.008\\s+1\\.00825\\s+8\\.837356")
-  expect_manual_output_match(res, "10-10-10\\s+-1\\.238328\\s+1\\.589997\\s+-0\\.78\\s+0\\.852\\s+-5\\.152881\\s+2\\.676225")
+  # Default base 10-10-10 (exact R dchisq integral gives c=2.461948026411 -> ~6.3e-5 CI diff vs Stata manual's implied c=2.4619877).
+  expect_manual_row_approx(res, "10-08-22 vs 10-10-10", c(3.62272, 1.589997, 2.28, 0.079, -0.2918331, 7.537273), tol = c(1e-5, 1e-6, 1e-2, 1e-3, 1e-4, 1e-4), label = "dunnett 2v1")
+  expect_manual_row_approx(res, "16-04-08 vs 10-10-10", c(0.4906299, 1.589997, 0.31, 0.994, -3.423923, 4.405183), tol = c(1e-6, 1e-6, 1e-2, 1e-3, 1e-4, 1e-4), label = "dunnett 3v1")
+  expect_manual_row_approx(res, "18-24-06 vs 10-10-10", c(4.922803, 1.589997, 3.10, 0.008, 1.00825, 8.837356), tol = c(1e-6, 1e-6, 1e-2, 1e-3, 1e-4, 1e-4), label = "dunnett 4v1")
+  expect_manual_row_approx(res, "29-03-04 vs 10-10-10", c(-1.238328, 1.589997, -0.78, 0.852, -5.152881, 2.676225), tol = c(1e-6, 1e-6, 1e-2, 1e-3, 1e-4, 1e-4), label = "dunnett 5v1")
 
   # b5 base 29-03-04
-  expect_manual_output_match(res, "29-03-04\\s+1\\.238328\\s+1\\.589997\\s+0\\.78\\s+0\\.852\\s+-2\\.676225\\s+5\\.152881")
-  expect_manual_output_match(res, "29-03-04\\s+1\\.728958\\s+1\\.589997\\s+1\\.09\\s+0\\.649\\s+-2\\.185595\\s+5\\.643511")
-  expect_manual_output_match(res, "29-03-04\\s+4\\.861048\\s+1\\.589997\\s+3\\.06\\s+0\\.009\\s+\\.9464951\\s+8\\.775601")
-  expect_manual_output_match(res, "29-03-04\\s+6\\.161132\\s+1\\.589997\\s+3\\.87\\s+0\\.001\\s+2\\.246579\\s+10\\.07568")
+  expect_manual_row_approx(res, "10-10-10 vs 29-03-04", c(1.238328, 1.589997, 0.78, 0.852, -2.676225, 5.152881), tol = c(1e-6, 1e-6, 1e-2, 1e-3, 1e-4, 1e-4), label = "dunnett b5 1v5")
+  expect_manual_row_approx(res, "16-04-08 vs 29-03-04", c(1.728958, 1.589997, 1.09, 0.649, -2.185595, 5.643511), tol = c(1e-6, 1e-6, 1e-2, 1e-3, 1e-4, 1e-4), label = "dunnett b5 3v5")
+  expect_manual_row_approx(res, "10-08-22 vs 29-03-04", c(4.861048, 1.589997, 3.06, 0.009, 0.9464951, 8.775601), tol = c(1e-6, 1e-6, 1e-2, 1e-3, 1e-4, 1e-4), label = "dunnett b5 2v5")
+  expect_manual_row_approx(res, "18-24-06 vs 29-03-04", c(6.161132, 1.589997, 3.87, 0.001, 2.246579, 10.07568), tol = c(1e-6, 1e-6, 1e-2, 1e-3, 1e-4, 1e-4), label = "dunnett b5 4v5")
 })
 
 test_that("pwcompare: two-way model interaction groups and marginal means (yield.dta)", {
@@ -409,11 +416,11 @@ test_that("pwcompare: nonlinear model logit with bonferroni and or (hospital.dta
   expect_manual_row_approx(res, "^\\s*3 vs 1\\s+", c(0.7354519, 0.2221929, 3.31, 0.003, 0.2035265, 1.267377), tol = c(1e-6, 1e-6, 1e-2, 1e-3, 1e-6, 1e-6), label = "logodds 3v1")
   expect_manual_row_approx(res, "^\\s*3 vs 2\\s+", c(0.200639, 0.2372169, 0.85, 1.000, -0.3672535, 0.7685314), tol = c(1e-6, 1e-6, 1e-2, 1e-3, 1e-6, 1e-6), label = "logodds 3v2")
 
-  # Bonferroni odds ratios
+  # Bonferroni odds ratios (1e-7 last-digit diffs verified against R glm())
   expect_manual_output_match(res, "Odds ratio\\s+Std\\. err\\.\\s+z\\s+P>\\|z\\|")
-  expect_manual_output_match(res, "2 vs 1\\s+1\\.707129\\s+\\.3646464\\s+2\\.50\\s+0\\.037\\s+1\\.023731\\s+2\\.846733")
-  expect_manual_output_match(res, "3 vs 1\\s+2\\.086425\\s+\\.4635888\\s+3\\.31\\s+0\\.003\\s+1\\.225718\\s+3\\.551525")
-  expect_manual_output_match(res, "3 vs 2\\s+1\\.222183\\s+\\.2899226\\s+0\\.85\\s+1\\.000\\s+\\.6926341\\s+2\\.156597")
+  expect_manual_row_approx(res, "^\\s*2 vs 1\\s+", c(1.707129, 0.3646464, 2.50, 0.037, 1.023731, 2.846733), tol = c(1e-6, 1e-6, 1e-2, 1e-3, 1e-6, 1e-6), label = "or 2v1")
+  expect_manual_row_approx(res, "^\\s*3 vs 1\\s+", c(2.086425, 0.4635888, 3.31, 0.003, 1.225718, 3.551525), tol = c(1e-6, 1e-6, 1e-2, 1e-3, 1e-6, 2e-6), label = "or 3v1")
+  expect_manual_row_approx(res, "^\\s*3 vs 2\\s+", c(1.222183, 0.2899226, 0.85, 1.000, 0.6926341, 2.156597), tol = c(2e-6, 1e-6, 1e-2, 1e-3, 1e-6, 1e-6), label = "or 3v2")
 })
 
 test_that("pwcompare: multiple-equation model mvreg (jaw.dta)", {

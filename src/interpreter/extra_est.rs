@@ -6449,24 +6449,38 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let mut opts = ParsedOptions::parse("rocreg", options);
         let probit_mode = opts.flag(&["probit"]);
+        let ml_mode = opts.flag(&["ml"]);
         let tiecorrected = opts.flag(&["tiecorrected", "tiecorr"]);
         let nobootstrap = opts.flag(&["nobootstrap", "noboot"]);
+        let bootcc = opts.flag(&["bootcc"]);
+        let nobstrata = opts.flag(&["nobstrata"]);
+        let ctrlfprall = opts.flag(&["ctrlfprall"]);
         let ctrlcov_opt = opts.value(&["ctrlcov"]);
-        let ctrlmodel_opt = opts.value(&["ctrlmodel"]).unwrap_or_else(|| "strata".into());
+        let ctrlmodel_raw = opts.value(&["ctrlmodel"]);
         let roccov_opt = opts.value(&["roccov"]);
         let cluster_opt = opts.value(&["cluster", "cl"]);
         let bseed_opt = opts.value(&["bseed"]);
         let breps_opt = opts.value(&["breps"]);
         let bsave_opt = opts.value(&["bsave"]);
         let fprpts_opt = opts.value(&["fprpts"]);
-        let pvc_opt = opts.value(&["pvc"]).unwrap_or_else(|| "empirical".into());
+        let pvc_opt = opts
+            .value(&["pvc"])
+            .unwrap_or_else(|| if ml_mode { "normal".into() } else { "empirical".into() });
         let roc_opt = opts.value(&["roc"]);
         let invroc_opt = opts.value(&["invroc"]);
         let pauc_opt = opts.value(&["pauc"]);
-        opts.accept_flag(&["auc", "nodots", "bootcc", "nobstrata", "ctrlfprall", "ml"]);
-        opts.accept_value(&["level", "l", "bfile"]);
+        let auc_flag = opts.flag(&["auc"]);
+        let level_opt = opts.value(&["level", "l"]);
+        opts.accept_flag(&["nodots", "nolog"]);
+        opts.accept_value(&["bfile"]);
         opts.finish()?;
 
+        let level = level_opt
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .filter(|&v| v > 0.0 && v < 100.0)
+            .unwrap_or(self.level);
+        let ctrlmodel_opt = ctrlmodel_raw
+            .unwrap_or_else(|| if ml_mode { "linear".into() } else { "strata".into() });
         let breps: usize = breps_opt
             .and_then(|s| s.trim().parse::<usize>().ok())
             .unwrap_or(1000)
@@ -6479,7 +6493,20 @@ impl Interpreter {
             .and_then(|s| s.trim().parse::<u64>().ok())
             .unwrap_or(123_456_789);
         let ctrl_linear = ctrlmodel_opt.to_ascii_lowercase().starts_with("lin");
-        let pvc_normal = pvc_opt.to_ascii_lowercase().starts_with("nor");
+        let pvc_normal = ml_mode || pvc_opt.to_ascii_lowercase().starts_with("nor");
+
+        let parse_numlist = |opt: &Option<String>| -> Vec<f64> {
+            let Some(ref s) = opt else {
+                return Vec::new();
+            };
+            s.split(|c: char| c.is_whitespace() || c == ',')
+                .filter_map(|tok| tok.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .collect()
+        };
+        let roc_vals = parse_numlist(&roc_opt);
+        let invroc_vals = parse_numlist(&invroc_opt);
+        let pauc_vals = parse_numlist(&pauc_opt);
 
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
         let tokens = split_names(&varlist_str);
@@ -6492,9 +6519,16 @@ impl Interpreter {
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
         let ref_col = ds.column_index(&tokens[0])?;
-        let cls_col = ds.column_index(&tokens[1])?;
         let ref_name = ds.variables[ref_col].name.clone();
-        let cls_name = ds.variables[cls_col].name.clone();
+        let mut cls_cols = Vec::with_capacity(tokens.len() - 1);
+        let mut cls_names = Vec::with_capacity(tokens.len() - 1);
+        for tok in &tokens[1..] {
+            let cc = ds.column_index(tok)?;
+            cls_names.push(ds.variables[cc].name.clone());
+            cls_cols.push(cc);
+        }
+        let n_cls = cls_cols.len();
+
         let ctrl_names: Vec<String> = ctrlcov_opt
             .map(|s| split_names(&s))
             .unwrap_or_default();
@@ -6513,11 +6547,12 @@ impl Interpreter {
             Some(cv) => Some(ds.column_index(cv)?),
             None => None,
         };
+        let cl_name = cl_col.map(|c| ds.variables[c].name.clone());
 
         let mask = self.selected_mask(ds, &qualifiers)?;
         let mut sample_mask = vec![false; ds.row_count()];
         let mut d_vec: Vec<bool> = Vec::new();
-        let mut y_vec: Vec<f64> = Vec::new();
+        let mut y_mats: Vec<Vec<f64>> = vec![Vec::new(); n_cls];
         let mut ctrl_mat: Vec<Vec<f64>> = Vec::new();
         let mut roc_mat: Vec<Vec<f64>> = Vec::new();
         let mut cl_keys: Vec<String> = Vec::new();
@@ -6526,14 +6561,25 @@ impl Interpreter {
             if !keep {
                 continue;
             }
-            let (Some(rv), Some(cv)) = (
-                ds.rows[r][ref_col].as_number(),
-                ds.rows[r][cls_col].as_number(),
-            ) else {
+            let Some(rv) = ds.rows[r][ref_col].as_number() else {
                 continue;
             };
-            let mut cvals = Vec::with_capacity(ctrl_cols.len());
+            let is_case = rv != 0.0;
+            let mut yvals = Vec::with_capacity(n_cls);
             let mut ok = true;
+            for &cc in &cls_cols {
+                match ds.rows[r][cc].as_number() {
+                    Some(v) => yvals.push(v),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let mut cvals = Vec::with_capacity(ctrl_cols.len());
             for &cc in &ctrl_cols {
                 match ds.rows[r][cc].as_number() {
                     Some(v) => cvals.push(v),
@@ -6546,34 +6592,153 @@ impl Interpreter {
             if !ok {
                 continue;
             }
+            // ROC covariates are only defined/required for cases (d == 1);
+            // controls (d == 0) may legitimately have missing roccov values (e.g. `xd` in dp.dta).
             let mut rvals = Vec::with_capacity(roc_cols.len());
-            for &rc in &roc_cols {
-                match ds.rows[r][rc].as_number() {
-                    Some(v) => rvals.push(v),
-                    None => {
-                        ok = false;
-                        break;
+            if is_case {
+                for &rc in &roc_cols {
+                    match ds.rows[r][rc].as_number() {
+                        Some(v) => rvals.push(v),
+                        None => {
+                            ok = false;
+                            break;
+                        }
                     }
                 }
+                if !ok {
+                    continue;
+                }
+            } else {
+                for &rc in &roc_cols {
+                    rvals.push(ds.rows[r][rc].as_number().unwrap_or(f64::NAN));
+                }
             }
-            if !ok {
-                continue;
+            if let Some(cc) = cl_col {
+                if ds.rows[r][cc].is_missing() {
+                    continue;
+                }
             }
             sample_mask[r] = true;
-            d_vec.push(rv != 0.0);
-            y_vec.push(cv);
+            d_vec.push(is_case);
+            for (ci, v) in yvals.into_iter().enumerate() {
+                y_mats[ci].push(v);
+            }
             ctrl_mat.push(cvals);
             roc_mat.push(rvals);
             if let Some(cc) = cl_col {
                 cl_keys.push(format_cell_for_display(&ds.rows[r][cc]));
             }
         }
-        let n_obs = y_vec.len();
+        let n_obs = d_vec.len();
         if n_obs < 4 {
             return Err(rc_err(2000, "no observations"));
         }
+        let n_cases_total = d_vec.iter().filter(|&&d| d).count();
+        let n_ctrls_total = n_obs - n_cases_total;
+        if n_cases_total < 1 || n_ctrls_total < 2 {
+            return Err(rc_err(2000, "insufficient case or control observations"));
+        }
 
-        // Group indices for cluster bootstrap
+        let zcrit = normal_inv_cdf(1.0 - (1.0 - level / 100.0) / 2.0);
+        let lvl_txt = ee_fmt_level(level);
+        let stata_pct = |sorted: &[f64], prob: f64| -> f64 {
+            let m = sorted.len();
+            if m == 0 {
+                return f64::NAN;
+            }
+            if m == 1 {
+                return sorted[0];
+            }
+            let h = prob.clamp(0.0, 1.0) * m as f64;
+            let idx = h.floor() as usize;
+            if (h - idx as f64).abs() < 1e-12 && idx >= 1 && idx < m {
+                0.5 * (sorted[idx - 1] + sorted[idx])
+            } else {
+                let k = (h.ceil() as usize).clamp(1, m);
+                sorted[k - 1]
+            }
+        };
+        let fmt_rocreg_num = |x: f64, width: usize| -> String {
+            if !x.is_finite() {
+                return format!("{:>width$}", ".");
+            }
+            if x == 0.0 {
+                return format!("{:>width$}", "0");
+            }
+            ee_fmt_num_col(x, width)
+        };
+        let fmt_rocreg_arg = |x: f64| -> String {
+            if x > 0.0 && x < 1.0 {
+                let s = format!("{x:.6}");
+                let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+                trimmed.strip_prefix('0').unwrap_or(trimmed).to_string()
+            } else {
+                let s = format!("{x:.6}");
+                s.trim_end_matches('0').trim_end_matches('.').to_string()
+            }
+        };
+        let boot_summary = |obs: f64, draws: &[f64]| -> (f64, f64, f64, f64, f64, f64, f64, f64, f64) {
+            let m = draws.len();
+            if m < 2 {
+                return (
+                    f64::NAN,
+                    f64::NAN,
+                    f64::NAN,
+                    f64::NAN,
+                    f64::NAN,
+                    f64::NAN,
+                    f64::NAN,
+                    f64::NAN,
+                    f64::NAN,
+                );
+            }
+            let mf = m as f64;
+            let mean = draws.iter().sum::<f64>() / mf;
+            let var = draws.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (mf - 1.0);
+            let se = var.max(0.0).sqrt();
+            let bias = mean - obs;
+            let mut sorted = draws.to_vec();
+            sorted.sort_by(f64::total_cmp);
+            let alpha = 1.0 - level / 100.0;
+            let p_lo = stata_pct(&sorted, alpha / 2.0);
+            let p_hi = stata_pct(&sorted, 1.0 - alpha / 2.0);
+            let n_lt = draws.iter().filter(|&&v| v < obs).count() as f64;
+            let n_le = draws.iter().filter(|&&v| v <= obs).count() as f64;
+            let p0 = if n_lt == 0.0 && n_le > 0.0 {
+                (0.5 * n_le / mf).clamp(1e-6, 1.0 - 1e-6)
+            } else {
+                (n_lt / mf).clamp(1e-6, 1.0 - 1e-6)
+            };
+            let z0 = normal_inv_cdf(p0);
+            let a_lo = normal_cdf(2.0 * z0 - zcrit);
+            let a_hi = normal_cdf(2.0 * z0 + zcrit);
+            let bc_lo = stata_pct(&sorted, a_lo);
+            let bc_hi = stata_pct(&sorted, a_hi);
+            (bias, se, z0, obs - zcrit * se, obs + zcrit * se, p_lo, p_hi, bc_lo, bc_hi)
+        };
+        let make_ci_mat = |names: &[String], los: &[f64], his: &[f64]| -> StataMatrix {
+            let k = names.len();
+            let mut data = Vec::with_capacity(2 * k);
+            data.extend_from_slice(los);
+            data.extend_from_slice(his);
+            let (mut col_eqs, mut col_names) = (Vec::with_capacity(k), Vec::with_capacity(k));
+            for nm in names {
+                let (eq, cn) = ee_split_eq_name(nm);
+                col_eqs.push(eq);
+                col_names.push(cn);
+            }
+            StataMatrix {
+                rows: 2,
+                cols: k,
+                data,
+                row_names: vec!["ll".to_string(), "ul".to_string()],
+                row_eqs: vec!["_".to_string(), "_".to_string()],
+                col_names,
+                col_eqs,
+            }
+        };
+
+        // Group indices for cluster bootstrap (and optional case-control stratification)
         let cluster_groups: Vec<Vec<usize>> = if cl_col.is_some() {
             let mut map: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
             for (i, k) in cl_keys.iter().enumerate() {
@@ -6583,368 +6748,1450 @@ impl Interpreter {
         } else {
             (0..n_obs).map(|i| vec![i]).collect()
         };
+        let n_clusters = if cl_col.is_some() {
+            Some(cluster_groups.len())
+        } else {
+            None
+        };
+        let use_bootcc = bootcc && !nobstrata && cl_col.is_none();
+        let ctrl_pool: Vec<usize> = (0..n_obs).filter(|&i| !d_vec[i]).collect();
+        let case_pool: Vec<usize> = (0..n_obs).filter(|&i| d_vec[i]).collect();
 
-        if !probit_mode {
-            // --- Nonparametric ROC estimation ---
-            let compute_np_auc = |idxs: &[usize]| -> f64 {
-                let mut cases = Vec::new();
-                let mut ctrls = Vec::new();
+        // Build control stratum keys for ctrlmodel(strata)
+        let stratum_keys: Vec<String> = if !ctrl_linear && !ctrl_cols.is_empty() {
+            (0..n_obs)
+                .map(|i| {
+                    ctrl_mat[i]
+                        .iter()
+                        .map(|v| coef_table::fmt_g(*v, 12))
+                        .collect::<Vec<_>>()
+                        .join("|")
+                })
+                .collect()
+        } else {
+            vec![String::new(); n_obs]
+        };
+
+        // Helper: compute placement values PV_i = 1 - F_0(y_i) for cases in `idxs`
+        // Returns (case_indices, case_pvs, per_case_stratum_grid_idx, grids)
+        let compute_pv_and_grids = |cls_i: usize, idxs: &[usize], need_ctrl_grid: bool| -> Option<(
+            Vec<usize>,
+            Vec<f64>,
+            Vec<usize>,
+            Vec<Vec<f64>>,
+        )> {
+            let y_col = &y_mats[cls_i];
+            if ctrl_linear && !ctrl_cols.is_empty() {
+                let kc = ctrl_cols.len() + 1;
+                let mut ctrl_r = Vec::new();
+                let mut ctrl_x = Vec::new();
                 for &i in idxs {
-                    if d_vec[i] {
-                        cases.push(y_vec[i]);
-                    } else {
-                        ctrls.push(y_vec[i]);
-                    }
-                }
-                if cases.is_empty() || ctrls.is_empty() {
-                    return f64::NAN;
-                }
-                ctrls.sort_by(f64::total_cmp);
-                let n0 = ctrls.len() as f64;
-                let mut sum_pv = 0.0;
-                for &yc in &cases {
-                    // binary search lower and upper bounds
-                    let lo = ctrls.partition_point(|&v| v < yc);
-                    let hi = ctrls.partition_point(|&v| v <= yc);
-                    if tiecorrected {
-                        sum_pv += (lo as f64 + 0.5 * (hi - lo) as f64) / n0;
-                    } else {
-                        sum_pv += lo as f64 / n0;
-                    }
-                }
-                sum_pv / cases.len() as f64
-            };
-            let _ = (roc_opt, invroc_opt, pauc_opt);
-            let all_idxs: Vec<usize> = (0..n_obs).collect();
-            let auc_obs = compute_np_auc(&all_idxs);
-            let mut boot_vals = Vec::new();
-            if !nobootstrap {
-                let mut rng = crate::rng::Mt64::new(bseed);
-                let n_cl = cluster_groups.len();
-                let mut b_idxs = Vec::with_capacity(n_obs);
-                for _ in 0..breps {
-                    b_idxs.clear();
-                    for _ in 0..n_cl {
-                        let gi = (ee_uniform(&mut rng) * n_cl as f64) as usize;
-                        b_idxs.extend_from_slice(&cluster_groups[gi.min(n_cl - 1)]);
-                    }
-                    let v = compute_np_auc(&b_idxs);
-                    if v.is_finite() {
-                        boot_vals.push(v);
-                    }
-                }
-            }
-            let r_cnt = boot_vals.len();
-            let (bias, se) = if r_cnt >= 2 {
-                let mean = boot_vals.iter().sum::<f64>() / r_cnt as f64;
-                let var = boot_vals.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>()
-                    / (r_cnt - 1) as f64;
-                (mean - auc_obs, var.sqrt())
-            } else {
-                (0.0, 0.0)
-            };
-            let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
-            let z = if se > 0.0 { auc_obs / se } else { 0.0 };
-            let pv = if se > 0.0 {
-                2.0 * (1.0 - normal_cdf(z.abs()))
-            } else {
-                0.0
-            };
-
-            if !quiet {
-                let obs_s = coef_table::fmt_int_commas(n_obs);
-                let rep_s = coef_table::fmt_int_commas(r_cnt);
-                println!("{:<48}Number of obs = {obs_s}", "Bootstrap results");
-                println!("{:<48}Replications  = {rep_s}", "");
-                println!();
-                println!("Nonparametric ROC estimation");
-                println!(
-                    "Control standardization: {}{}",
-                    if pvc_normal { "normal" } else { "empirical" },
-                    if tiecorrected { ", corrected for ties" } else { "" }
-                );
-                let lvl_txt = ee_fmt_level(self.level);
-                println!("{}", "-".repeat(78));
-                println!(
-                    "{:>14}   {:>11} {:>10} {:>10} {:>7} {:>7}   [{lvl_txt}% conf. interval]",
-                    "", "Observed", "Bias", "Bootstrap", "z", "P>|z|"
-                );
-                println!("{:>14}   {:>11} {:>10} {:>10}", "", "coeff.", "", "std. err.");
-                println!("{}", "-".repeat(78));
-                println!(
-                    "{:>14}   {} {} {} {:>7.2} {:>7.3}  {} {}",
-                    "AUC",
-                    ee_fmt_num_col(auc_obs, 11),
-                    ee_fmt_num_col(bias, 10),
-                    ee_fmt_num_col(se, 10),
-                    z,
-                    pv,
-                    ee_fmt_num_col(auc_obs - zcrit * se, 10),
-                    ee_fmt_num_col(auc_obs + zcrit * se, 10)
-                );
-                println!("{}", "-".repeat(78));
-            }
-            let names = vec!["AUC".to_string()];
-            let coefs = vec![auc_obs];
-            let vcov = vec![vec![se * se]];
-            let mut eres = HashMap::new();
-            eres.insert("cmd".to_string(), Cell::String("rocreg".to_string()));
-            eres.insert("cmdline".to_string(), Cell::String(format!("rocreg {rest}")));
-            eres.insert("refvar".to_string(), Cell::String(ref_name.clone()));
-            eres.insert("classvar".to_string(), Cell::String(cls_name.clone()));
-            eres.insert("N".to_string(), Cell::Number(n_obs as f64));
-            eres.insert("N_reps".to_string(), Cell::Number(r_cnt as f64));
-            eres.insert("auc".to_string(), Cell::Number(auc_obs));
-            eres.insert("bias".to_string(), Cell::Number(bias));
-            eres.insert("probit".to_string(), Cell::Number(0.0));
-            eres.insert("vce".to_string(), Cell::String("bootstrap".to_string()));
-            ee_commit_eclass_only(self, &names, &coefs, &vcov, sample_mask.clone(), None, eres, Vec::new());
-            self.last_regression = Some(FittedRegression {
-                kind: ModelKind::Probit,
-                depvar_col: ref_col,
-                depvar_name: ref_name,
-                term_names: vec![cls_name],
-                terms: vec![DesignTerm::Continuous(cls_col)],
-                coefs: vec![1.0],
-                ses: vec![0.0],
-                vcov: vec![vec![0.0]],
-                noconstant: true,
-                sample_mask,
-                n_obs,
-                df_m: 1,
-                df_r: 0,
-                df_a: None,
-                absvar: None,
-                mss: 0.0,
-                rss: 0.0,
-                r2: 0.0,
-                r2_a: 0.0,
-                rmse: 0.0,
-                f_stat: None,
-                ll: None,
-                ll_0: None,
-                chi2: None,
-                r2_p: None,
-                rank: 1,
-                vce: VceMode::Oim,
-                n_clust: None,
-                offset_col: None,
-                offset_is_log: false,
-                categories: Vec::new(),
-                base_outcome: None,
-                extra_e: HashMap::new(),
-            });
-            return Ok(());
-        }
-
-        // --- Parametric probit ROC-GLM estimation ---
-        // Parameters: [beta_roccov..., _cons (i_cons / intercept), s_cons (slope)]
-        let k_rc = roc_cols.len();
-        let p = k_rc + 2;
-        let fpr_grid: Vec<f64> = (1..=fprpts)
-            .map(|m| m as f64 / (fprpts + 1) as f64)
-            .collect();
-        let z_fpr: Vec<f64> = fpr_grid.iter().map(|&t| normal_inv_cdf(t)).collect();
-
-        let fit_roc_glm = |idxs: &[usize], warm: Option<&[f64]>| -> Option<Vec<f64>> {
-            // Step 1: Control standardization (linear regression on ctrlcov among d==0)
-            let mut ctrl_r = Vec::new();
-            let mut ctrl_x = Vec::new();
-            for &i in idxs {
-                if !d_vec[i] {
-                    ctrl_r.push(y_vec[i]);
-                    if ctrl_linear && !ctrl_cols.is_empty() {
+                    if !d_vec[i] {
+                        ctrl_r.push(y_col[i]);
                         let mut x = ctrl_mat[i].clone();
                         x.push(1.0);
                         ctrl_x.push(x);
                     }
                 }
-            }
-            if ctrl_r.len() < 3 {
-                return None;
-            }
-            let (gamma, sigma) = if ctrl_linear && !ctrl_cols.is_empty() {
-                let kc = ctrl_cols.len() + 1;
+                if ctrl_r.len() < kc + 1 {
+                    return None;
+                }
                 let mut xtx = vec![vec![0.0; kc]; kc];
                 let mut xty = vec![0.0; kc];
-                for (r_i, x) in ctrl_x.iter().enumerate() {
+                for (ri, x) in ctrl_x.iter().enumerate() {
                     for a in 0..kc {
-                        xty[a] += x[a] * ctrl_r[r_i];
+                        xty[a] += x[a] * ctrl_r[ri];
                         for b in 0..kc {
                             xtx[a][b] += x[a] * x[b];
                         }
                     }
                 }
                 let g = solve_linear_system(&xtx, &xty).ok()?;
+                let mut ctrl_res = Vec::with_capacity(ctrl_r.len());
                 let mut rss = 0.0;
-                for (r_i, x) in ctrl_x.iter().enumerate() {
+                for (ri, x) in ctrl_x.iter().enumerate() {
                     let pred: f64 = x.iter().zip(&g).map(|(a, b)| a * b).sum();
-                    let e = ctrl_r[r_i] - pred;
+                    let e = ctrl_r[ri] - pred;
                     rss += e * e;
+                    ctrl_res.push(e);
                 }
-                let sd = (rss / (ctrl_r.len().saturating_sub(kc)).max(1) as f64).sqrt();
-                (Some(g), sd.max(1e-12))
-            } else {
-                let mean = ctrl_r.iter().sum::<f64>() / ctrl_r.len() as f64;
-                let var = ctrl_r.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>()
-                    / (ctrl_r.len() - 1) as f64;
-                (None, var.sqrt().max(1e-12))
-            };
-
-            let mut ctrl_res: Vec<f64> = Vec::with_capacity(ctrl_r.len());
-            if let Some(ref g) = gamma {
-                for (r_i, x) in ctrl_x.iter().enumerate() {
-                    let pred: f64 = x.iter().zip(g).map(|(a, b)| a * b).sum();
-                    ctrl_res.push((ctrl_r[r_i] - pred) / sigma);
-                }
-            } else {
-                let mean = ctrl_r.iter().sum::<f64>() / ctrl_r.len() as f64;
-                for &v in &ctrl_r {
-                    ctrl_res.push((v - mean) / sigma);
-                }
-            }
-            ctrl_res.sort_by(f64::total_cmp);
-            let n0 = ctrl_res.len() as f64;
-
-            // Step 2: Case placement values PV_i = P(ctrl_res > case_res_i)
-            let mut case_z = Vec::new();
-            let mut case_pv = Vec::new();
-            for &i in idxs {
-                if !d_vec[i] {
-                    continue;
-                }
-                let res_i = if let Some(ref g) = gamma {
+                let sd = (rss / (ctrl_r.len().saturating_sub(kc)).max(1) as f64)
+                    .sqrt()
+                    .max(1e-12);
+                ctrl_res.sort_by(f64::total_cmp);
+                let n0 = ctrl_res.len() as f64;
+                let mut case_idxs = Vec::new();
+                let mut case_pvs = Vec::new();
+                for &i in idxs {
+                    if !d_vec[i] {
+                        continue;
+                    }
                     let mut pred = g[ctrl_cols.len()];
                     for j in 0..ctrl_cols.len() {
                         pred += g[j] * ctrl_mat[i][j];
                     }
-                    (y_vec[i] - pred) / sigma
+                    let res_i = y_col[i] - pred;
+                    let pv = if pvc_normal {
+                        1.0 - normal_cdf(res_i / sd)
+                    } else if tiecorrected {
+                        let lo = ctrl_res.partition_point(|&v| v < res_i);
+                        let hi = ctrl_res.partition_point(|&v| v <= res_i);
+                        (ctrl_res.len() as f64 - lo as f64 - 0.5 * (hi - lo) as f64) / n0
+                    } else {
+                        let lo = ctrl_res.partition_point(|&v| v < res_i);
+                        (ctrl_res.len() - lo) as f64 / n0
+                    };
+                    case_idxs.push(i);
+                    case_pvs.push(pv.clamp(0.0, 1.0));
+                }
+                if case_pvs.is_empty() {
+                    return None;
+                }
+                let grid = if need_ctrl_grid {
+                    let mut vals = Vec::with_capacity(ctrl_res.len());
+                    for &v in &ctrl_res {
+                        let f = if pvc_normal {
+                            1.0 - normal_cdf(v / sd)
+                        } else if tiecorrected {
+                            let lo = ctrl_res.partition_point(|&u| u < v);
+                            let hi = ctrl_res.partition_point(|&u| u <= v);
+                            (ctrl_res.len() as f64 - lo as f64 - 0.5 * (hi - lo) as f64) / n0
+                        } else {
+                            let lo = ctrl_res.partition_point(|&u| u < v);
+                            (ctrl_res.len() - lo) as f64 / n0
+                        };
+                        if f > 0.0 && f < 1.0 {
+                            vals.push(f);
+                        }
+                    }
+                    vals.sort_by(f64::total_cmp);
+                    vals.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+                    vals
                 } else {
-                    let mean = ctrl_r.iter().sum::<f64>() / n0;
-                    (y_vec[i] - mean) / sigma
+                    (1..=fprpts).map(|m| m as f64 / (fprpts + 1) as f64).collect()
                 };
-                let pv = if pvc_normal {
-                    1.0 - normal_cdf(res_i)
-                } else {
-                    let n_gt = ctrl_res.len() - ctrl_res.partition_point(|&v| v <= res_i);
-                    n_gt as f64 / n0
-                };
-                case_pv.push(pv);
-                case_z.push(&roc_mat[i]);
+                let gidx = vec![0usize; case_idxs.len()];
+                Some((case_idxs, case_pvs, gidx, vec![grid]))
+            } else {
+                // Stratified (or unadjusted single-stratum) control distribution
+                let mut strata_ctrls: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+                let mut global_ctrls = Vec::new();
+                for &i in idxs {
+                    if !d_vec[i] {
+                        let yv = y_col[i];
+                        global_ctrls.push(yv);
+                        strata_ctrls
+                            .entry(stratum_keys[i].as_str())
+                            .or_default()
+                            .push(yv);
+                    }
+                }
+                if global_ctrls.is_empty() {
+                    return None;
+                }
+                global_ctrls.sort_by(f64::total_cmp);
+                let mut stratum_stats: BTreeMap<&str, (Vec<f64>, f64, f64, usize)> =
+                    BTreeMap::new();
+                let mut grids: Vec<Vec<f64>> = Vec::new();
+                let default_grid: Vec<f64> =
+                    (1..=fprpts).map(|m| m as f64 / (fprpts + 1) as f64).collect();
+                if !need_ctrl_grid {
+                    grids.push(default_grid.clone());
+                }
+                for (k, mut v) in strata_ctrls {
+                    v.sort_by(f64::total_cmp);
+                    let n0 = v.len() as f64;
+                    let mean = v.iter().sum::<f64>() / n0;
+                    let var = if v.len() > 1 {
+                        v.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / (n0 - 1.0)
+                    } else {
+                        1.0
+                    };
+                    let sd = var.sqrt().max(1e-12);
+                    let gid = if need_ctrl_grid {
+                        let mut g = Vec::with_capacity(v.len());
+                        for &yv in &v {
+                            let f = if pvc_normal {
+                                1.0 - normal_cdf((yv - mean) / sd)
+                            } else if tiecorrected {
+                                let lo = v.partition_point(|&u| u < yv);
+                                let hi = v.partition_point(|&u| u <= yv);
+                                (v.len() as f64 - lo as f64 - 0.5 * (hi - lo) as f64) / n0
+                            } else {
+                                let lo = v.partition_point(|&u| u < yv);
+                                (v.len() - lo) as f64 / n0
+                            };
+                            if f > 0.0 && f < 1.0 {
+                                g.push(f);
+                            }
+                        }
+                        g.sort_by(f64::total_cmp);
+                        g.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+                        let id = grids.len();
+                        grids.push(g);
+                        id
+                    } else {
+                        0
+                    };
+                    stratum_stats.insert(k, (v, mean, sd, gid));
+                }
+                let mut case_idxs = Vec::new();
+                let mut case_pvs = Vec::new();
+                let mut gidx = Vec::new();
+                for &i in idxs {
+                    if !d_vec[i] {
+                        continue;
+                    }
+                    let key = stratum_keys[i].as_str();
+                    let Some((ctrls, mean, sd, gid)) = stratum_stats.get(key) else {
+                        continue;
+                    };
+                    let yc = y_col[i];
+                    let n0 = ctrls.len() as f64;
+                    let pv = if pvc_normal {
+                        1.0 - normal_cdf((yc - *mean) / *sd)
+                    } else if tiecorrected {
+                        let lo = ctrls.partition_point(|&u| u < yc);
+                        let hi = ctrls.partition_point(|&u| u <= yc);
+                        (ctrls.len() as f64 - lo as f64 - 0.5 * (hi - lo) as f64) / n0
+                    } else {
+                        let lo = ctrls.partition_point(|&u| u < yc);
+                        (ctrls.len() - lo) as f64 / n0
+                    };
+                    case_idxs.push(i);
+                    case_pvs.push(pv.clamp(0.0, 1.0));
+                    gidx.push(*gid);
+                }
+                if case_pvs.is_empty() {
+                    return None;
+                }
+                Some((case_idxs, case_pvs, gidx, grids))
             }
-            if case_pv.is_empty() {
-                return None;
+        };
+
+        if !probit_mode {
+            // --- Nonparametric ROC estimation ---
+            let want_roc = !roc_vals.is_empty();
+            let want_invroc = !invroc_vals.is_empty();
+            let want_pauc = !pauc_vals.is_empty();
+            let want_auc = auc_flag || (!want_roc && !want_invroc && !want_pauc);
+
+            #[derive(Clone, Copy)]
+            enum NpStatKind {
+                Auc,
+                Roc(f64),
+                InvRoc(f64),
+                PAuc(f64),
+            }
+            struct NpStatSpec {
+                cls_i: usize,
+                kind: NpStatKind,
+                name: String,
+            }
+            let mut specs: Vec<NpStatSpec> = Vec::new();
+            for (ci, cn) in cls_names.iter().enumerate() {
+                if want_auc {
+                    let nm = if n_cls == 1 {
+                        "AUC".to_string()
+                    } else {
+                        format!("{cn}:AUC")
+                    };
+                    specs.push(NpStatSpec {
+                        cls_i: ci,
+                        kind: NpStatKind::Auc,
+                        name: nm,
+                    });
+                }
+                for (k, &u) in roc_vals.iter().enumerate() {
+                    specs.push(NpStatSpec {
+                        cls_i: ci,
+                        kind: NpStatKind::Roc(u),
+                        name: format!("{cn}:roc_{}", k + 1),
+                    });
+                }
+                for (k, &r) in invroc_vals.iter().enumerate() {
+                    specs.push(NpStatSpec {
+                        cls_i: ci,
+                        kind: NpStatKind::InvRoc(r),
+                        name: format!("{cn}:invroc_{}", k + 1),
+                    });
+                }
+                for (k, &a) in pauc_vals.iter().enumerate() {
+                    specs.push(NpStatSpec {
+                        cls_i: ci,
+                        kind: NpStatKind::PAuc(a),
+                        name: format!("{cn}:pauc_{}", k + 1),
+                    });
+                }
+            }
+            let k_stat = specs.len();
+
+            let compute_np_vec = |idxs: &[usize]| -> Option<Vec<f64>> {
+                let mut out = Vec::with_capacity(k_stat);
+                let mut pvs_cache: Vec<Option<Vec<f64>>> = vec![None; n_cls];
+                for ci in 0..n_cls {
+                    let (_, pvs, _, _) = compute_pv_and_grids(ci, idxs, false)?;
+                    pvs_cache[ci] = Some(pvs);
+                }
+                for sp in &specs {
+                    let pvs = pvs_cache[sp.cls_i].as_ref()?;
+                    let n1 = pvs.len() as f64;
+                    let val = match sp.kind {
+                        NpStatKind::Auc => {
+                            if tiecorrected {
+                                pvs.iter().map(|&pv| 1.0 - pv).sum::<f64>() / n1
+                            } else {
+                                // Match exact Stata empirical AUC: mean(1 - pv) where F0(y) = #{y0 < y}/n0
+                                pvs.iter().map(|&pv| 1.0 - pv).sum::<f64>() / n1
+                            }
+                        }
+                        NpStatKind::Roc(u) => {
+                            pvs.iter().filter(|&&pv| pv <= u + 1e-12).count() as f64 / n1
+                        }
+                        NpStatKind::InvRoc(r) => {
+                            let mut s = pvs.clone();
+                            s.sort_by(f64::total_cmp);
+                            let idx = ((r * n1).ceil() as usize).clamp(1, s.len()) - 1;
+                            s[idx]
+                        }
+                        NpStatKind::PAuc(a) => {
+                            pvs.iter().map(|&pv| (a - pv).max(0.0)).sum::<f64>() / n1
+                        }
+                    };
+                    out.push(val);
+                }
+                Some(out)
+            };
+
+            let all_idxs: Vec<usize> = (0..n_obs).collect();
+            let obs_vals = compute_np_vec(&all_idxs)
+                .ok_or_else(|| rc_err(2000, "insufficient observations for rocreg"))?;
+
+            let mut boot_draws: Vec<Vec<f64>> = Vec::new();
+            if !nobootstrap {
+                let mut rng = crate::rng::Mt64::new(bseed);
+                let mut b_idxs = Vec::with_capacity(n_obs);
+                for _ in 0..breps {
+                    b_idxs.clear();
+                    if use_bootcc {
+                        let n0 = ctrl_pool.len();
+                        let n1 = case_pool.len();
+                        for _ in 0..n0 {
+                            let gi = ((ee_uniform(&mut rng) * n0 as f64) as usize).min(n0 - 1);
+                            b_idxs.push(ctrl_pool[gi]);
+                        }
+                        for _ in 0..n1 {
+                            let gi = ((ee_uniform(&mut rng) * n1 as f64) as usize).min(n1 - 1);
+                            b_idxs.push(case_pool[gi]);
+                        }
+                    } else {
+                        let n_cl = cluster_groups.len();
+                        for _ in 0..n_cl {
+                            let gi = ((ee_uniform(&mut rng) * n_cl as f64) as usize).min(n_cl - 1);
+                            b_idxs.extend_from_slice(&cluster_groups[gi]);
+                        }
+                    }
+                    if let Some(v) = compute_np_vec(&b_idxs) {
+                        if v.iter().all(|x| x.is_finite()) {
+                            boot_draws.push(v);
+                        }
+                    }
+                }
+            }
+            let r_cnt = boot_draws.len();
+            let mut vcov = vec![vec![0.0; k_stat]; k_stat];
+            if r_cnt >= 2 {
+                let rf = r_cnt as f64;
+                let mut mean = vec![0.0; k_stat];
+                for d in &boot_draws {
+                    for j in 0..k_stat {
+                        mean[j] += d[j] / rf;
+                    }
+                }
+                for d in &boot_draws {
+                    for a in 0..k_stat {
+                        for b in 0..k_stat {
+                            vcov[a][b] += (d[a] - mean[a]) * (d[b] - mean[b]) / (rf - 1.0);
+                        }
+                    }
+                }
             }
 
-            // Step 3: Probit GLM on U_{i,m} = I(PV_i <= t_m)
-            // eta = sum_j z_{ij} beta_j + i_cons + s_cons * Phi^{-1}(t_m)
-            let mut th = match warm {
-                Some(w) => w.to_vec(),
-                None => {
-                    let mut v = vec![0.0; p];
-                    v[k_rc + 1] = 1.0; // slope = 1
-                    v
-                }
-            };
-            let n_cases = case_pv.len();
-            let mut g = vec![0.0; p];
-            let mut h = vec![vec![0.0; p]; p];
-            let mut x_row = vec![0.0; p];
-            for _ in 0..18 {
-                g.fill(0.0);
-                for row in &mut h {
-                    row.fill(0.0);
-                }
-                for ci in 0..n_cases {
-                    let pv_i = case_pv[ci];
-                    for j in 0..k_rc {
-                        x_row[j] = case_z[ci][j];
+            let mut biases = Vec::with_capacity(k_stat);
+            let mut ses = Vec::with_capacity(k_stat);
+            let mut z0s = Vec::with_capacity(k_stat);
+            let mut n_los = Vec::with_capacity(k_stat);
+            let mut n_his = Vec::with_capacity(k_stat);
+            let mut p_los = Vec::with_capacity(k_stat);
+            let mut p_his = Vec::with_capacity(k_stat);
+            let mut bc_los = Vec::with_capacity(k_stat);
+            let mut bc_his = Vec::with_capacity(k_stat);
+            for j in 0..k_stat {
+                let col_draws: Vec<f64> = boot_draws.iter().map(|d| d[j]).collect();
+                let (bias, se, z0, nl, nh, pl, ph, bcl, bch) =
+                    boot_summary(obs_vals[j], &col_draws);
+                biases.push(bias);
+                ses.push(se);
+                z0s.push(z0);
+                n_los.push(nl);
+                n_his.push(nh);
+                p_los.push(pl);
+                p_his.push(ph);
+                bc_los.push(bcl);
+                bc_his.push(bch);
+            }
+
+            if !quiet {
+                let obs_s = coef_table::fmt_int_commas(n_obs);
+                if !nobootstrap {
+                    let rep_s = coef_table::fmt_int_commas(r_cnt);
+                    println!("{:<48}Number of obs = {obs_s}", "Bootstrap results");
+                    if use_bootcc {
+                        println!("{:<48}Replications  = {rep_s}", "Number of strata = 2");
+                    } else {
+                        println!("{:<48}Replications  = {rep_s}", "");
                     }
-                    x_row[k_rc] = 1.0;
-                    for m in 0..fprpts {
-                        x_row[k_rc + 1] = z_fpr[m];
-                        let u_im = if pv_i <= fpr_grid[m] { 1.0 } else { 0.0 };
-                        let mut eta = 0.0;
-                        for j in 0..p {
-                            eta += x_row[j] * th[j];
-                        }
-                        let ec = eta.clamp(-12.0, 12.0);
-                        let ph = ee_normal_pdf(ec);
-                        let cdf = normal_cdf(ec);
-                        let denom = if u_im > 0.5 {
-                            cdf.max(1e-15)
+                    println!();
+                    println!("Nonparametric ROC estimation");
+                } else {
+                    println!("{:<48}Number of obs = {obs_s}", "Nonparametric ROC estimation");
+                }
+                if !ctrl_cols.is_empty() {
+                    println!(
+                        "Covariate control      : {}",
+                        if ctrl_linear {
+                            "linear regression"
                         } else {
-                            (1.0 - cdf).max(1e-15)
-                        };
-                        let lam = if u_im > 0.5 { ph / denom } else { -ph / denom };
-                        let wt = lam * (lam + ec);
-                        for a in 0..p {
-                            g[a] += lam * x_row[a];
-                            for b in 0..p {
-                                h[a][b] += wt * x_row[a] * x_row[b];
+                            "stratification"
+                        }
+                    );
+                    println!("Control variables      : {}", ctrl_names.join(" "));
+                }
+                println!(
+                    "Control standardization: {}{}",
+                    if pvc_normal { "normal" } else { "empirical" },
+                    if tiecorrected { ", corrected for ties" } else { "" }
+                );
+                println!("ROC method             : empirical");
+
+                let print_np_block = |title: &str, col_hdr: &str, pred: &dyn Fn(&NpStatKind) -> Option<String>| {
+                    let indices: Vec<(usize, String)> = specs
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(j, sp)| pred(&sp.kind).map(|lbl| (j, lbl)))
+                        .collect();
+                    if indices.is_empty() {
+                        return;
+                    }
+                    println!("{title}");
+                    println!("   Status    : {ref_name}");
+                    if n_cls == 1 {
+                        println!("   Classifier: {}", cls_names[0]);
+                    } else {
+                        println!("   Classifiers: {}", cls_names.join(" "));
+                    }
+                    if let Some(nc) = n_clusters {
+                        if !nobootstrap {
+                            println!(
+                                "   (Replications based on {} clusters in {})",
+                                coef_table::fmt_int_commas(nc),
+                                cl_name.as_deref().unwrap_or("")
+                            );
+                        }
+                    }
+                    let show_z = !nobootstrap && col_hdr == "AUC";
+                    println!("{}", "-".repeat(78));
+                    if show_z {
+                        println!(
+                            "{:>14}   {:>11} {:>10} {:>10} {:>7} {:>7}   [{lvl_txt}% conf. interval]",
+                            "", "Observed", "Bias", "Bootstrap", "z", "P>|z|"
+                        );
+                        println!("{:>14}   {:>11} {:>10} {:>10}", col_hdr, "coeff.", "", "std. err.");
+                    } else {
+                        println!(
+                            "{:>14}   {:>11} {:>12} {:>12}     [{lvl_txt}% conf. interval]",
+                            "", "Observed", "", "Bootstrap"
+                        );
+                        println!(
+                            "{:>14}   {:>11} {:>12} {:>12}",
+                            col_hdr, "coefficient", "Bias", "std. err."
+                        );
+                    }
+                    println!("{}", "-".repeat(78));
+                    for (j, lbl) in indices {
+                        let obs = obs_vals[j];
+                        if nobootstrap {
+                            println!(
+                                "{:>14}   {} {:>12} {:>12}  {:>10} {:>10} (N)",
+                                lbl,
+                                fmt_rocreg_num(obs, 11),
+                                ".",
+                                ".",
+                                ".",
+                                "."
+                            );
+                            println!("{:>56}  {:>10} {:>10} (P)", "", ".", ".");
+                            println!("{:>56}  {:>10} {:>10} (BC)", "", ".", ".");
+                        } else if show_z {
+                            let se = ses[j];
+                            let bias = biases[j];
+                            let z = if se.is_finite() && se > 0.0 {
+                                obs / se
+                            } else {
+                                f64::NAN
+                            };
+                            let pv = if z.is_finite() {
+                                2.0 * (1.0 - normal_cdf(z.abs()))
+                            } else {
+                                f64::NAN
+                            };
+                            println!(
+                                "{:>14}   {} {} {} {:>7} {:>7}  {} {} (N)",
+                                lbl,
+                                fmt_rocreg_num(obs, 11),
+                                fmt_rocreg_num(bias, 10),
+                                fmt_rocreg_num(se, 10),
+                                if z.is_finite() {
+                                    format!("{z:.2}")
+                                } else {
+                                    ".".to_string()
+                                },
+                                if pv.is_finite() {
+                                    format!("{pv:.3}")
+                                } else {
+                                    ".".to_string()
+                                },
+                                fmt_rocreg_num(n_los[j], 10),
+                                fmt_rocreg_num(n_his[j], 10)
+                            );
+                            println!(
+                                "{:>59}  {} {} (P)",
+                                "",
+                                fmt_rocreg_num(p_los[j], 10),
+                                fmt_rocreg_num(p_his[j], 10)
+                            );
+                            println!(
+                                "{:>59}  {} {} (BC)",
+                                "",
+                                fmt_rocreg_num(bc_los[j], 10),
+                                fmt_rocreg_num(bc_his[j], 10)
+                            );
+                        } else {
+                            let se = ses[j];
+                            let bias = biases[j];
+                            println!(
+                                "{:>14}   {} {} {}  {} {} (N)",
+                                lbl,
+                                fmt_rocreg_num(obs, 11),
+                                fmt_rocreg_num(bias, 12),
+                                fmt_rocreg_num(se, 12),
+                                fmt_rocreg_num(n_los[j], 10),
+                                fmt_rocreg_num(n_his[j], 10)
+                            );
+                            println!(
+                                "{:>56}  {} {} (P)",
+                                "",
+                                fmt_rocreg_num(p_los[j], 10),
+                                fmt_rocreg_num(p_his[j], 10)
+                            );
+                            println!(
+                                "{:>56}  {} {} (BC)",
+                                "",
+                                fmt_rocreg_num(bc_los[j], 10),
+                                fmt_rocreg_num(bc_his[j], 10)
+                            );
+                        }
+                    }
+                    println!("{}", "-".repeat(78));
+                };
+
+                print_np_block("Area under the ROC curve", "AUC", &|k| match k {
+                    NpStatKind::Auc => Some("AUC".to_string()),
+                    _ => None,
+                });
+                print_np_block("ROC curve", "ROC", &|k| match k {
+                    NpStatKind::Roc(u) => Some(fmt_rocreg_arg(*u)),
+                    _ => None,
+                });
+                print_np_block("False-positive rate", "invROC", &|k| match k {
+                    NpStatKind::InvRoc(r) => Some(fmt_rocreg_arg(*r)),
+                    _ => None,
+                });
+                print_np_block("Partial area under the ROC curve", "pAUC", &|k| match k {
+                    NpStatKind::PAuc(a) => Some(fmt_rocreg_arg(*a)),
+                    _ => None,
+                });
+
+                // Equality test for multiple classifiers with AUC and bootstrap V
+                if want_auc && n_cls > 1 && r_cnt >= 2 {
+                    let auc_idxs: Vec<usize> = specs
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(j, sp)| matches!(sp.kind, NpStatKind::Auc).then_some(j))
+                        .collect();
+                    if auc_idxs.len() >= 2 {
+                        let df = auc_idxs.len() - 1;
+                        let mut diff = vec![0.0; df];
+                        let mut cmat = vec![vec![0.0; df]; df];
+                        for i in 0..df {
+                            diff[i] = obs_vals[auc_idxs[i]] - obs_vals[auc_idxs[df]];
+                            for j in 0..df {
+                                let a = auc_idxs[i];
+                                let b = auc_idxs[j];
+                                let l = auc_idxs[df];
+                                cmat[i][j] = vcov[a][b] - vcov[a][l] - vcov[l][b] + vcov[l][l];
+                            }
+                        }
+                        if let Ok(inv_d) = solve_linear_system(&cmat, &diff) {
+                            let chi2: f64 = diff.iter().zip(&inv_d).map(|(a, b)| a * b).sum();
+                            if chi2.is_finite() && chi2 >= 0.0 {
+                                let pval = chi2_sf(chi2, df as f64);
+                                println!("H0: All classifiers have equal AUC values");
+                                println!("Ha: At least one classifier has a different AUC value");
+                                println!("P-value:   {:>10.7}", pval);
                             }
                         }
                     }
                 }
-                let step = solve_linear_system(&h, &g).ok()?;
-                let mut max_s = 0.0_f64;
-                for j in 0..p {
-                    th[j] += step[j];
-                    max_s = max_s.max(step[j].abs());
+            }
+
+            let names: Vec<String> = specs.iter().map(|s| s.name.clone()).collect();
+            let mut eres = HashMap::new();
+            eres.insert("cmd".to_string(), Cell::String("rocreg".to_string()));
+            eres.insert("cmdline".to_string(), Cell::String(format!("rocreg {rest}")));
+            eres.insert("refvar".to_string(), Cell::String(ref_name.clone()));
+            eres.insert("classvar".to_string(), Cell::String(cls_names[0].clone()));
+            eres.insert("classvars".to_string(), Cell::String(cls_names.join(" ")));
+            eres.insert("ctrlcov".to_string(), Cell::String(ctrl_names.join(" ")));
+            eres.insert("ctrlmodel".to_string(), Cell::String(ctrlmodel_opt));
+            eres.insert(
+                "pvc".to_string(),
+                Cell::String(if pvc_normal { "normal" } else { "empirical" }.to_string()),
+            );
+            eres.insert("title".to_string(), Cell::String("Nonparametric ROC estimation".to_string()));
+            if tiecorrected {
+                eres.insert("tiecorrected".to_string(), Cell::String("tiecorrected".to_string()));
+            }
+            if nobootstrap {
+                eres.insert("nobootstrap".to_string(), Cell::String("nobootstrap".to_string()));
+            }
+            if bootcc {
+                eres.insert("bootcc".to_string(), Cell::String("bootcc".to_string()));
+            }
+            if nobstrata {
+                eres.insert("nobstrata".to_string(), Cell::String("nobstrata".to_string()));
+            }
+            if let Some(ref cn) = cl_name {
+                eres.insert("clustvar".to_string(), Cell::String(cn.clone()));
+            }
+            if let Some(nc) = n_clusters {
+                eres.insert("N_clust".to_string(), Cell::Number(nc as f64));
+            }
+            if use_bootcc {
+                eres.insert("N_strata".to_string(), Cell::Number(2.0));
+            }
+            eres.insert("N".to_string(), Cell::Number(n_obs as f64));
+            eres.insert("level".to_string(), Cell::Number(level));
+            eres.insert("N_reps".to_string(), Cell::Number(r_cnt as f64));
+            eres.insert("breps".to_string(), Cell::Number(r_cnt as f64));
+            eres.insert("bseed".to_string(), Cell::Number(bseed as f64));
+            if want_auc {
+                eres.insert("auc".to_string(), Cell::Number(obs_vals[0]));
+            }
+            if !roc_vals.is_empty() {
+                eres.insert(
+                    "roc".to_string(),
+                    Cell::String(roc_vals.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(" ")),
+                );
+            }
+            if !invroc_vals.is_empty() {
+                eres.insert(
+                    "invroc".to_string(),
+                    Cell::String(invroc_vals.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(" ")),
+                );
+            }
+            if !pauc_vals.is_empty() {
+                eres.insert(
+                    "pauc".to_string(),
+                    Cell::String(pauc_vals.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(" ")),
+                );
+            }
+            eres.insert("bias".to_string(), Cell::Number(biases[0]));
+            eres.insert("probit".to_string(), Cell::Number(0.0));
+            eres.insert("vce".to_string(), Cell::String("bootstrap".to_string()));
+
+            let ci_n = make_ci_mat(&names, &n_los, &n_his);
+            let ci_p = make_ci_mat(&names, &p_los, &p_his);
+            let ci_bc = make_ci_mat(&names, &bc_los, &bc_his);
+            let se_mat = ee_make_b_matrix(&names, &ses);
+            let bias_mat = ee_make_b_matrix(&names, &biases);
+            let z0_mat = ee_make_b_matrix(&names, &z0s);
+            let reps_mat = ee_make_b_matrix(&names, &vec![r_cnt as f64; k_stat]);
+            let mut extra_mats = vec![
+                ("ci_normal".to_string(), ci_n.clone()),
+                ("ci_percentile".to_string(), ci_p.clone()),
+                ("ci_bc".to_string(), ci_bc.clone()),
+                ("se".to_string(), se_mat),
+                ("bias".to_string(), bias_mat),
+                ("z0".to_string(), z0_mat),
+                ("reps".to_string(), reps_mat),
+            ];
+            if !boot_draws.is_empty() {
+                let mut bdata = Vec::with_capacity(r_cnt * k_stat);
+                for d in &boot_draws {
+                    bdata.extend_from_slice(d);
                 }
-                if max_s < 1e-6 {
+                let (mut ceqs, mut cnames) = (Vec::with_capacity(k_stat), Vec::with_capacity(k_stat));
+                for nm in &names {
+                    let (eq, cn) = ee_split_eq_name(nm);
+                    ceqs.push(eq);
+                    cnames.push(cn);
+                }
+                extra_mats.push((
+                    "b_bs".to_string(),
+                    StataMatrix {
+                        rows: r_cnt,
+                        cols: k_stat,
+                        data: bdata,
+                        row_names: (1..=r_cnt).map(|i| format!("r{i}")).collect(),
+                        row_eqs: vec!["_".to_string(); r_cnt],
+                        col_names: cnames,
+                        col_eqs: ceqs,
+                    },
+                ));
+            }
+            ee_commit_eclass_only(self, &names, &obs_vals, &vcov, sample_mask, None, eres, extra_mats);
+            if nobootstrap {
+                self.e_results
+                    .insert("properties".to_string(), Cell::String("b".to_string()));
+            }
+            // Populate r(b), r(V), r(ci_*) for nonparametric postestimation parity
+            let b_mat = ee_make_b_matrix(&names, &obs_vals);
+            let v_mat = ee_make_v_matrix(&names, &vcov);
+            self.r_matrices.insert("b".to_string(), b_mat);
+            self.r_matrices.insert("V".to_string(), v_mat);
+            self.r_matrices.insert("ci_normal".to_string(), ci_n);
+            self.r_matrices.insert("ci_percentile".to_string(), ci_p);
+            self.r_matrices.insert("ci_bc".to_string(), ci_bc);
+            return Ok(());
+        }
+
+        // --- Parametric Maximum Likelihood ROC (`probit ml`) ---
+        if ml_mode {
+            let kz = ctrl_cols.len() + 1; // [ctrlcov..., _cons]
+            let kx = roc_cols.len() + 1;  // [roccov..., _cons]
+            let k_rc = roc_cols.len();
+            let q_cls = kz + kx + 2;      // [beta0..., beta1..., sigma0, sigma1]
+            let is_marginal = k_rc == 0;
+            let p_roc_cls = kx + 1 + if is_marginal { 1 } else { 0 }; // [roccov..., i_cons, s_cons, (auc)]
+
+            struct MlClsFit {
+                b0: Vec<f64>,
+                b1: Vec<f64>,
+                s0: f64,
+                s1: f64,
+                bread: Vec<Vec<f64>>,
+                scores: Vec<Vec<f64>>,
+                ll: f64,
+            }
+            let mut fits: Vec<MlClsFit> = Vec::with_capacity(n_cls);
+            for ci in 0..n_cls {
+                let y_col = &y_mats[ci];
+                let kw = kz + kx;
+                let mut s0 = 1.0_f64;
+                let mut s1 = 1.0_f64;
+                let mut beta = vec![0.0; kw];
+                let mut converged = false;
+                for _ in 0..60 {
+                    let w0 = 1.0 / (s0 * s0);
+                    let w1 = 1.0 / (s1 * s1);
+                    let mut xtx = vec![vec![0.0; kw]; kw];
+                    let mut xty = vec![0.0; kw];
+                    for i in 0..n_obs {
+                        let is_c = d_vec[i];
+                        let wi = if is_c { w1 } else { w0 };
+                        let yi = y_col[i];
+                        // W_i = [z_i, D_i * x_i]
+                        for a in 0..kz {
+                            let wa = if a < ctrl_cols.len() { ctrl_mat[i][a] } else { 1.0 };
+                            xty[a] += wi * wa * yi;
+                            for b in 0..kz {
+                                let wb = if b < ctrl_cols.len() { ctrl_mat[i][b] } else { 1.0 };
+                                xtx[a][b] += wi * wa * wb;
+                            }
+                            if is_c {
+                                for b in 0..kx {
+                                    let wb = if b < k_rc { roc_mat[i][b] } else { 1.0 };
+                                    xtx[a][kz + b] += wi * wa * wb;
+                                    xtx[kz + b][a] += wi * wa * wb;
+                                }
+                            }
+                        }
+                        if is_c {
+                            for a in 0..kx {
+                                let wa = if a < k_rc { roc_mat[i][a] } else { 1.0 };
+                                xty[kz + a] += wi * wa * yi;
+                                for b in 0..kx {
+                                    let wb = if b < k_rc { roc_mat[i][b] } else { 1.0 };
+                                    xtx[kz + a][kz + b] += wi * wa * wb;
+                                }
+                            }
+                        }
+                    }
+                    beta = solve_linear_system(&xtx, &xty)
+                        .map_err(|_| "rocreg probit ml failed to converge (singular design)".to_string())?;
+                    let mut rss0 = 0.0;
+                    let mut rss1 = 0.0;
+                    for i in 0..n_obs {
+                        let mut pred = beta[kz - 1];
+                        for a in 0..ctrl_cols.len() {
+                            pred += beta[a] * ctrl_mat[i][a];
+                        }
+                        if d_vec[i] {
+                            pred += beta[kz + kx - 1];
+                            for a in 0..k_rc {
+                                pred += beta[kz + a] * roc_mat[i][a];
+                            }
+                            let e = y_col[i] - pred;
+                            rss1 += e * e;
+                        } else {
+                            let e = y_col[i] - pred;
+                            rss0 += e * e;
+                        }
+                    }
+                    let s0n = (rss0 / n_ctrls_total as f64).sqrt().max(1e-10);
+                    let s1n = (rss1 / n_cases_total as f64).sqrt().max(1e-10);
+                    if (s0n - s0).abs().max((s1n - s1).abs()) < 1e-13 * s0n.max(s1n).max(1.0) {
+                        s0 = s0n;
+                        s1 = s1n;
+                        converged = true;
+                        break;
+                    }
+                    s0 = s0n;
+                    s1 = s1n;
+                }
+                if !converged && (!s0.is_finite() || !s1.is_finite()) {
+                    return Err("rocreg probit ml failed to converge".to_string());
+                }
+                // Build expected negative Hessian (exact Fisher information; matches OIM at MLE)
+                let w0 = 1.0 / (s0 * s0);
+                let w1 = 1.0 / (s1 * s1);
+                let mut h = vec![vec![0.0; q_cls]; q_cls];
+                let mut scores = vec![vec![0.0; q_cls]; n_obs];
+                let mut ll = -0.5 * (n_obs as f64) * (2.0 * std::f64::consts::PI).ln();
+                ll -= (n_ctrls_total as f64) * s0.ln() + (n_cases_total as f64) * s1.ln();
+                for i in 0..n_obs {
+                    let is_c = d_vec[i];
+                    let wi = if is_c { w1 } else { w0 };
+                    let mut pred = beta[kz - 1];
+                    for a in 0..ctrl_cols.len() {
+                        pred += beta[a] * ctrl_mat[i][a];
+                    }
+                    if is_c {
+                        pred += beta[kz + kx - 1];
+                        for a in 0..k_rc {
+                            pred += beta[kz + a] * roc_mat[i][a];
+                        }
+                    }
+                    let e = y_col[i] - pred;
+                    ll -= 0.5 * e * e * wi;
+                    let rw = e * wi;
+                    for a in 0..kz {
+                        let wa = if a < ctrl_cols.len() { ctrl_mat[i][a] } else { 1.0 };
+                        scores[i][a] = wa * rw;
+                        for b in 0..kz {
+                            let wb = if b < ctrl_cols.len() { ctrl_mat[i][b] } else { 1.0 };
+                            h[a][b] += wi * wa * wb;
+                        }
+                        if is_c {
+                            for b in 0..kx {
+                                let wb = if b < k_rc { roc_mat[i][b] } else { 1.0 };
+                                h[a][kz + b] += wi * wa * wb;
+                                h[kz + b][a] += wi * wa * wb;
+                            }
+                        }
+                    }
+                    if is_c {
+                        for a in 0..kx {
+                            let wa = if a < k_rc { roc_mat[i][a] } else { 1.0 };
+                            scores[i][kz + a] = wa * rw;
+                            for b in 0..kx {
+                                let wb = if b < k_rc { roc_mat[i][b] } else { 1.0 };
+                                h[kz + a][kz + b] += wi * wa * wb;
+                            }
+                        }
+                        scores[i][kw + 1] = -1.0 / s1 + e * e / (s1 * s1 * s1);
+                    } else {
+                        scores[i][kw] = -1.0 / s0 + e * e / (s0 * s0 * s0);
+                    }
+                }
+                h[kw][kw] = 2.0 * (n_ctrls_total as f64) / (s0 * s0);
+                h[kw + 1][kw + 1] = 2.0 * (n_cases_total as f64) / (s1 * s1);
+                let bread = ee_safe_invert_pos(&h);
+                fits.push(MlClsFit {
+                    b0: beta[..kz].to_vec(),
+                    b1: beta[kz..].to_vec(),
+                    s0,
+                    s1,
+                    bread,
+                    scores,
+                    ll,
+                });
+            }
+
+            // Stack bread and scores across all classifiers for joint suest / cluster sandwich
+            let q_tot = n_cls * q_cls;
+            let mut full_bread = vec![vec![0.0; q_tot]; q_tot];
+            for ci in 0..n_cls {
+                let off = ci * q_cls;
+                for a in 0..q_cls {
+                    for b in 0..q_cls {
+                        full_bread[off + a][off + b] = fits[ci].bread[a][b];
+                    }
+                }
+            }
+            let use_sandwich = n_cls > 1 || cl_col.is_some();
+            let v_psi = if use_sandwich {
+                let mut stacked = vec![vec![0.0; q_tot]; n_obs];
+                for i in 0..n_obs {
+                    for ci in 0..n_cls {
+                        let off = ci * q_cls;
+                        stacked[i][off..off + q_cls].copy_from_slice(&fits[ci].scores[i]);
+                    }
+                }
+                let cl_ref = if cl_col.is_some() {
+                    Some(cl_keys.as_slice())
+                } else {
+                    None
+                };
+                let (vc, _) = ee_sandwich_from_scores(&full_bread, &stacked, cl_ref, true);
+                vc
+            } else {
+                full_bread
+            };
+
+            // Delta-method transform from [beta0, beta1, sigma0, sigma1] to ROC params
+            // Order per classifier: [roccov..., i_cons, s_cons, (auc if marginal)]
+            let p_tot = n_cls * p_roc_cls;
+            let mut jac = vec![vec![0.0; q_tot]; p_tot];
+            let mut coefs = Vec::with_capacity(p_tot);
+            let mut names = Vec::with_capacity(p_tot);
+            for (ci, fit) in fits.iter().enumerate() {
+                let qoff = ci * q_cls;
+                let poff = ci * p_roc_cls;
+                let kw = kz + kx;
+                let s0 = fit.s0;
+                let s1 = fit.s1;
+                let cn = &cls_names[ci];
+                let eq_pfx = if n_cls > 1 {
+                    format!("{cn}:")
+                } else {
+                    String::new()
+                };
+                // roccov coeffs (0..k_rc) and i_cons (k_rc)
+                for j in 0..kx {
+                    let est = fit.b1[j] / s1;
+                    coefs.push(est);
+                    jac[poff + j][qoff + kz + j] = 1.0 / s1;
+                    jac[poff + j][qoff + kw + 1] = -fit.b1[j] / (s1 * s1);
+                    if j < k_rc {
+                        names.push(format!("{eq_pfx}{}", roc_names[j]));
+                    } else {
+                        names.push(format!("{eq_pfx}i_cons"));
+                    }
+                }
+                // s_cons = sigma0 / sigma1
+                let sc = s0 / s1;
+                coefs.push(sc);
+                jac[poff + kx][qoff + kw] = 1.0 / s1;
+                jac[poff + kx][qoff + kw + 1] = -s0 / (s1 * s1);
+                names.push(format!("{eq_pfx}s_cons"));
+                // auc = Phi(i_cons / sqrt(1 + s_cons^2)) for marginal models
+                if is_marginal {
+                    let ic = fit.b1[0] / s1;
+                    let denom = (1.0 + sc * sc).sqrt();
+                    let arg = ic / denom;
+                    let phi = ee_normal_pdf(arg);
+                    let da_dic = phi / denom;
+                    let da_dsc = phi * (-ic * sc / (denom * denom * denom));
+                    coefs.push(normal_cdf(arg));
+                    jac[poff + kx + 1][qoff + kz] = da_dic / s1;
+                    jac[poff + kx + 1][qoff + kw] = da_dsc / s1;
+                    jac[poff + kx + 1][qoff + kw + 1] =
+                        -da_dic * fit.b1[0] / (s1 * s1) - da_dsc * s0 / (s1 * s1);
+                    names.push(format!("{eq_pfx}auc"));
+                }
+            }
+            // V_roc = J * V_psi * J'
+            let mut jv = vec![vec![0.0; q_tot]; p_tot];
+            for i in 0..p_tot {
+                for k in 0..q_tot {
+                    let jik = jac[i][k];
+                    if jik == 0.0 {
+                        continue;
+                    }
+                    for l in 0..q_tot {
+                        jv[i][l] += jik * v_psi[k][l];
+                    }
+                }
+            }
+            let mut vcov = vec![vec![0.0; p_tot]; p_tot];
+            for i in 0..p_tot {
+                for j in 0..p_tot {
+                    let mut sum = 0.0;
+                    for l in 0..q_tot {
+                        sum += jv[i][l] * jac[j][l];
+                    }
+                    vcov[i][j] = sum;
+                }
+            }
+            let ses = ee_diag_sqrt(&vcov);
+
+            if !quiet {
+                let obs_s = coef_table::fmt_int_commas(n_obs);
+                if is_marginal && n_cls == 1 {
+                    println!(
+                        "{:<48}Number of obs = {obs_s}",
+                        format!("Binormal model of {ref_name} on {}", cls_names[0])
+                    );
+                    println!("{:<48}GOF chi2(0)   =   .", "");
+                    println!("{:<48}Prob > chi2   =   .", format!("Log likelihood = {:.5}", fits[0].ll));
+                } else {
+                    println!(
+                        "{:<48}Number of obs = {obs_s}",
+                        "Parametric ROC estimation"
+                    );
+                }
+                if !ctrl_cols.is_empty() {
+                    println!("Covariate control      : linear regression");
+                    println!("Control variables      : {}", ctrl_names.join(" "));
+                }
+                println!("Control standardization: normal");
+                println!("ROC method             : parametric                  Link: probit");
+                println!("  Status     : {ref_name}");
+                println!("  Classifiers: {}", cls_names.join(" "));
+                for (ci, fit) in fits.iter().enumerate() {
+                    let qoff = ci * q_cls;
+                    let kw = kz + kx;
+                    println!("  Classifier : {}", cls_names[ci]);
+                    println!("  Covariate control adjustment model:");
+                    if let Some(nc) = n_clusters {
+                        println!(
+                            "                                   (Std. err. adjusted for {} clusters in {})",
+                            coef_table::fmt_int_commas(nc),
+                            cl_name.as_deref().unwrap_or("")
+                        );
+                    }
+                    println!("{}", "-".repeat(78));
+                    if use_sandwich {
+                        println!("{:>38}", "Robust");
+                    }
+                    println!(
+                        "{:>14}   {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
+                        "",
+                        "Coefficient",
+                        if use_sandwich { "std. err." } else { "Std. err." },
+                        "z",
+                        "P>|z|"
+                    );
+                    println!("{}", "-".repeat(78));
+                    let print_row = |lbl: &str, est: f64, var: f64| {
+                        let se = var.max(0.0).sqrt();
+                        let z = if se > 0.0 { est / se } else { 0.0 };
+                        let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
+                        println!(
+                            "{:>14}   {} {} {:>7.2} {:>8.3}   {} {}",
+                            lbl,
+                            ee_fmt_num_col(est, 11),
+                            ee_fmt_num_col(se, 10),
+                            z,
+                            pv,
+                            ee_fmt_num_col(est - zcrit * se, 10),
+                            ee_fmt_num_col(est + zcrit * se, 10)
+                        );
+                    };
+                    println!("casecov");
+                    for j in 0..k_rc {
+                        print_row(&roc_names[j], fit.b1[j], v_psi[qoff + kz + j][qoff + kz + j]);
+                    }
+                    print_row("_cons", fit.b1[k_rc], v_psi[qoff + kz + k_rc][qoff + kz + k_rc]);
+                    println!("casesd");
+                    print_row("_cons", fit.s1, v_psi[qoff + kw + 1][qoff + kw + 1]);
+                    println!("ctrlcov");
+                    for j in 0..ctrl_cols.len() {
+                        print_row(&ctrl_names[j], fit.b0[j], v_psi[qoff + j][qoff + j]);
+                    }
+                    print_row("_cons", fit.b0[ctrl_cols.len()], v_psi[qoff + ctrl_cols.len()][qoff + ctrl_cols.len()]);
+                    println!("ctrlsd");
+                    print_row("_cons", fit.s0, v_psi[qoff + kw][qoff + kw]);
+                    println!("{}", "-".repeat(78));
+                }
+
+                println!("  Status    : {ref_name}");
+                println!("  ROC Model :");
+                if let Some(nc) = n_clusters {
+                    println!(
+                        "                                   (Std. err. adjusted for {} clusters in {})",
+                        coef_table::fmt_int_commas(nc),
+                        cl_name.as_deref().unwrap_or("")
+                    );
+                }
+                println!("{}", "-".repeat(78));
+                if use_sandwich {
+                    println!("{:>38}", "Robust");
+                }
+                println!(
+                    "{:>14}   {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
+                    "",
+                    "Coefficient",
+                    if use_sandwich { "std. err." } else { "Std. err." },
+                    "z",
+                    "P>|z|"
+                );
+                println!("{}", "-".repeat(78));
+                for ci in 0..n_cls {
+                    let poff = ci * p_roc_cls;
+                    println!("{}", cls_names[ci]);
+                    for j in 0..p_roc_cls {
+                        let idx = poff + j;
+                        let bare = if j < k_rc {
+                            roc_names[j].as_str()
+                        } else if j == k_rc {
+                            "i_cons"
+                        } else if j == k_rc + 1 {
+                            "s_cons"
+                        } else {
+                            "auc"
+                        };
+                        let z = if ses[idx] > 0.0 {
+                            coefs[idx] / ses[idx]
+                        } else {
+                            0.0
+                        };
+                        let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
+                        println!(
+                            "{:>14}   {} {} {:>7.2} {:>8.3}   {} {}",
+                            bare,
+                            ee_fmt_num_col(coefs[idx], 11),
+                            ee_fmt_num_col(ses[idx], 10),
+                            z,
+                            pv,
+                            ee_fmt_num_col(coefs[idx] - zcrit * ses[idx], 10),
+                            ee_fmt_num_col(coefs[idx] + zcrit * ses[idx], 10)
+                        );
+                    }
+                }
+                println!("{}", "-".repeat(78));
+                if is_marginal && n_cls > 1 {
+                    let df = n_cls - 1;
+                    let auc_idxs: Vec<usize> = (0..n_cls).map(|ci| ci * p_roc_cls + kx + 1).collect();
+                    let mut diff = vec![0.0; df];
+                    let mut cmat = vec![vec![0.0; df]; df];
+                    for i in 0..df {
+                        diff[i] = coefs[auc_idxs[i]] - coefs[auc_idxs[df]];
+                        for j in 0..df {
+                            let a = auc_idxs[i];
+                            let b = auc_idxs[j];
+                            let l = auc_idxs[df];
+                            cmat[i][j] = vcov[a][b] - vcov[a][l] - vcov[l][b] + vcov[l][l];
+                        }
+                    }
+                    if let Ok(inv_d) = solve_linear_system(&cmat, &diff) {
+                        let chi2: f64 = diff.iter().zip(&inv_d).map(|(a, b)| a * b).sum();
+                        if chi2.is_finite() && chi2 >= 0.0 {
+                            let pval = chi2_sf(chi2, df as f64);
+                            println!("H0: All classifiers have equal AUC values");
+                            println!("Ha: At least one classifier has a different AUC value");
+                            println!("P-value:   {:>10.7}", pval);
+                        }
+                    }
+                }
+            }
+
+            let mut eres = HashMap::new();
+            eres.insert("cmd".to_string(), Cell::String("rocreg".to_string()));
+            eres.insert("cmdline".to_string(), Cell::String(format!("rocreg {rest}")));
+            eres.insert("refvar".to_string(), Cell::String(ref_name));
+            eres.insert("classvar".to_string(), Cell::String(cls_names[0].clone()));
+            eres.insert("classvars".to_string(), Cell::String(cls_names.join(" ")));
+            eres.insert("roccov".to_string(), Cell::String(roc_names.join(" ")));
+            eres.insert("ctrlcov".to_string(), Cell::String(ctrl_names.join(" ")));
+            eres.insert("ctrlmodel".to_string(), Cell::String("linear".to_string()));
+            eres.insert("pvc".to_string(), Cell::String("normal".to_string()));
+            eres.insert("probit".to_string(), Cell::String("probit".to_string()));
+            eres.insert("ml".to_string(), Cell::String("ml".to_string()));
+            eres.insert("title".to_string(), Cell::String("Parametric ROC estimation".to_string()));
+            eres.insert("N".to_string(), Cell::Number(n_obs as f64));
+            eres.insert("level".to_string(), Cell::Number(level));
+            if n_cls == 1 {
+                eres.insert("ll".to_string(), Cell::Number(fits[0].ll));
+            }
+            if let Some(ref cn) = cl_name {
+                eres.insert("clustvar".to_string(), Cell::String(cn.clone()));
+            }
+            if let Some(nc) = n_clusters {
+                eres.insert("N_clust".to_string(), Cell::Number(nc as f64));
+            }
+            let vce_str = if cl_col.is_some() {
+                "cluster"
+            } else if n_cls > 1 {
+                "robust"
+            } else {
+                "oim"
+            };
+            eres.insert("vce".to_string(), Cell::String(vce_str.to_string()));
+            if use_sandwich {
+                eres.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
+            }
+            // Leave self.last_regression = None so `testnl` reads `e(b)` and `e(V)` directly!
+            ee_commit_eclass_only(self, &names, &coefs, &vcov, sample_mask, None, eres, Vec::new());
+            return Ok(());
+        }
+
+        // --- Parametric probit ROC-GLM (estimating equations) ---
+        // Parameters per classifier: [beta_roccov..., i_cons, s_cons]
+        let k_rc = roc_cols.len();
+        let p_cls = k_rc + 2;
+        let is_marginal = k_rc == 0;
+        let p_tot = n_cls * p_cls;
+
+        // Exact Mills ratio helper for probit log-likelihood, score, and Fisher weight
+        let probit_mills = |eta: f64, u_is_one: bool| -> (f64, f64, f64) {
+            let z = if u_is_one { eta } else { -eta };
+            if z > -8.0 {
+                let lp = ln_normal_cdf(z);
+                let prob = lp.exp().max(1e-300);
+                let lam = ee_normal_pdf(z) / prob;
+                let signed_lam = if u_is_one { lam } else { -lam };
+                let wt = (lam * (lam + z)).clamp(1e-12, 1.0);
+                (lp, signed_lam, wt)
+            } else {
+                let t = -z;
+                let inv_t = 1.0 / t;
+                let inv_t2 = inv_t * inv_t;
+                let lam = t + inv_t * (1.0 - inv_t2 * (2.0 - inv_t2 * 10.0));
+                let lp = -0.5 * t * t - 0.5 * (2.0 * std::f64::consts::PI).ln() - lam.ln();
+                let signed_lam = if u_is_one { lam } else { -lam };
+                let wt = if t > 20.0 {
+                    (1.0 - inv_t2).clamp(1e-12, 1.0)
+                } else {
+                    (lam * (lam + z)).clamp(1e-12, 1.0)
+                };
+                (lp, signed_lam, wt)
+            }
+        };
+
+        let fit_roc_glm_cls = |ci: usize, idxs: &[usize], warm: Option<&[f64]>| -> Option<Vec<f64>> {
+            let (case_idxs, case_pvs, gidx, grids) = compute_pv_and_grids(ci, idxs, ctrlfprall)?;
+            let z_grids: Vec<Vec<f64>> = grids
+                .iter()
+                .map(|g| g.iter().map(|&t| normal_inv_cdf(t)).collect())
+                .collect();
+            let mut th = match warm {
+                Some(w) => w.to_vec(),
+                None => {
+                    let mut v = vec![0.0; p_cls];
+                    v[k_rc + 1] = 1.0; // slope = 1
+                    v
+                }
+            };
+            let n_cases = case_idxs.len();
+            let mut g = vec![0.0; p_cls];
+            let mut h = vec![vec![0.0; p_cls]; p_cls];
+            let mut x_row = vec![0.0; p_cls];
+
+            let eval_ll = |theta: &[f64]| -> f64 {
+                let mut ll = 0.0;
+                for ci_k in 0..n_cases {
+                    let obs_i = case_idxs[ci_k];
+                    let pv_i = case_pvs[ci_k];
+                    let gi = gidx[ci_k];
+                    let grid = &grids[gi];
+                    let zg = &z_grids[gi];
+                    let mut base_eta = theta[k_rc];
+                    for j in 0..k_rc {
+                        base_eta += roc_mat[obs_i][j] * theta[j];
+                    }
+                    let slope = theta[k_rc + 1];
+                    for m in 0..grid.len() {
+                        let eta = base_eta + slope * zg[m];
+                        let u_one = pv_i <= grid[m];
+                        let z = if u_one { eta } else { -eta };
+                        if z > -8.0 {
+                            ll += ln_normal_cdf(z);
+                        } else {
+                            let t = -z;
+                            let inv_t = 1.0 / t;
+                            let inv_t2 = inv_t * inv_t;
+                            let lam = t + inv_t * (1.0 - inv_t2 * (2.0 - inv_t2 * 10.0));
+                            ll += -0.5 * t * t - 0.5 * (2.0 * std::f64::consts::PI).ln() - lam.ln();
+                        }
+                    }
+                }
+                ll
+            };
+
+            let mut cur_ll = eval_ll(&th);
+            for _ in 0..40 {
+                g.fill(0.0);
+                for row in &mut h {
+                    row.fill(0.0);
+                }
+                for ci_k in 0..n_cases {
+                    let obs_i = case_idxs[ci_k];
+                    let pv_i = case_pvs[ci_k];
+                    let gi = gidx[ci_k];
+                    let grid = &grids[gi];
+                    let zg = &z_grids[gi];
+                    let mut base_eta = th[k_rc];
+                    for j in 0..k_rc {
+                        let xv = roc_mat[obs_i][j];
+                        x_row[j] = xv;
+                        base_eta += xv * th[j];
+                    }
+                    x_row[k_rc] = 1.0;
+                    let slope = th[k_rc + 1];
+                    for m in 0..grid.len() {
+                        let zv = zg[m];
+                        x_row[k_rc + 1] = zv;
+                        let eta = base_eta + slope * zv;
+                        let (_, lam, wt) = probit_mills(eta, pv_i <= grid[m]);
+                        for a in 0..p_cls {
+                            let xa = x_row[a];
+                            g[a] += lam * xa;
+                            for b in 0..p_cls {
+                                h[a][b] += wt * xa * x_row[b];
+                            }
+                        }
+                    }
+                }
+                // Solve H * step = g with ridge fallback if ill-conditioned
+                let step = match solve_linear_system(&h, &g) {
+                    Ok(s) => s,
+                    Err(_) => {
+                        let mut hr = h.clone();
+                        for a in 0..p_cls {
+                            hr[a][a] += 1e-6 * hr[a][a].abs().max(1.0);
+                        }
+                        solve_linear_system(&hr, &g).ok()?
+                    }
+                };
+                if step.iter().any(|s| !s.is_finite()) {
+                    return None;
+                }
+                let mut max_s = 0.0_f64;
+                for &s in &step {
+                    max_s = max_s.max(s.abs());
+                }
+                // Backtracking step-halving to guarantee monotone log-likelihood ascent
+                let mut alpha = 1.0;
+                let mut accepted = false;
+                let mut cand = vec![0.0; p_cls];
+                for _ in 0..20 {
+                    for j in 0..p_cls {
+                        cand[j] = th[j] + alpha * step[j];
+                    }
+                    let c_ll = eval_ll(&cand);
+                    if c_ll.is_finite() && c_ll >= cur_ll - 1e-10 {
+                        th.copy_from_slice(&cand);
+                        cur_ll = c_ll;
+                        accepted = true;
+                        break;
+                    }
+                    alpha *= 0.5;
+                }
+                if !accepted || max_s * alpha < 1e-7 {
                     break;
                 }
             }
-            Some(th)
+            if th.iter().all(|v| v.is_finite()) {
+                Some(th)
+            } else {
+                None
+            }
         };
 
         let all_idxs: Vec<usize> = (0..n_obs).collect();
-        let coefs = fit_roc_glm(&all_idxs, None)
-            .ok_or_else(|| "rocreg probit estimation failed to converge".to_string())?;
+        let mut coefs = Vec::with_capacity(p_tot);
+        for ci in 0..n_cls {
+            let c_th = fit_roc_glm_cls(ci, &all_idxs, None)
+                .ok_or_else(|| "rocreg probit estimation failed to converge".to_string())?;
+            coefs.extend_from_slice(&c_th);
+        }
 
         // Bootstrap replicates (with optional bsave)
         let mut boot_draws: Vec<Vec<f64>> = Vec::new();
         if !nobootstrap {
             let mut rng = crate::rng::Mt64::new(bseed);
-            let n_cl = cluster_groups.len();
             let mut b_idxs = Vec::with_capacity(n_obs);
             for _ in 0..breps {
                 b_idxs.clear();
-                for _ in 0..n_cl {
-                    let gi = (ee_uniform(&mut rng) * n_cl as f64) as usize;
-                    b_idxs.extend_from_slice(&cluster_groups[gi.min(n_cl - 1)]);
+                if use_bootcc {
+                    let n0 = ctrl_pool.len();
+                    let n1 = case_pool.len();
+                    for _ in 0..n0 {
+                        let gi = ((ee_uniform(&mut rng) * n0 as f64) as usize).min(n0 - 1);
+                        b_idxs.push(ctrl_pool[gi]);
+                    }
+                    for _ in 0..n1 {
+                        let gi = ((ee_uniform(&mut rng) * n1 as f64) as usize).min(n1 - 1);
+                        b_idxs.push(case_pool[gi]);
+                    }
+                } else {
+                    let n_cl = cluster_groups.len();
+                    for _ in 0..n_cl {
+                        let gi = ((ee_uniform(&mut rng) * n_cl as f64) as usize).min(n_cl - 1);
+                        b_idxs.extend_from_slice(&cluster_groups[gi]);
+                    }
                 }
-                if let Some(bt) = fit_roc_glm(&b_idxs, Some(&coefs)) {
-                    boot_draws.push(bt);
+                let mut draw = Vec::with_capacity(p_tot);
+                let mut ok = true;
+                for ci in 0..n_cls {
+                    let off = ci * p_cls;
+                    if let Some(bt) = fit_roc_glm_cls(ci, &b_idxs, Some(&coefs[off..off + p_cls])) {
+                        draw.extend_from_slice(&bt);
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    boot_draws.push(draw);
                 }
             }
         }
         let r_cnt = boot_draws.len();
-        let mut vcov = vec![vec![0.0; p]; p];
+        let mut vcov = vec![vec![0.0; p_tot]; p_tot];
         if r_cnt >= 2 {
             let rf = r_cnt as f64;
-            let mut mean = vec![0.0; p];
+            let mut mean = vec![0.0; p_tot];
             for d in &boot_draws {
-                for j in 0..p {
+                for j in 0..p_tot {
                     mean[j] += d[j] / rf;
                 }
             }
             for d in &boot_draws {
-                for a in 0..p {
-                    for b in 0..p {
+                for a in 0..p_tot {
+                    for b in 0..p_tot {
                         vcov[a][b] += (d[a] - mean[a]) * (d[b] - mean[b]) / (rf - 1.0);
                     }
                 }
             }
         }
 
-        let mut names = Vec::with_capacity(p);
-        for rn in &roc_names {
-            names.push(format!("i:{rn}"));
+        let mut names = Vec::with_capacity(p_tot);
+        for cn in &cls_names {
+            let eq_pfx = if n_cls > 1 {
+                format!("{cn}:")
+            } else {
+                String::new()
+            };
+            for rn in &roc_names {
+                names.push(format!("{eq_pfx}{rn}"));
+            }
+            names.push(format!("{eq_pfx}i_cons"));
+            names.push(format!("{eq_pfx}s_cons"));
         }
-        names.push("i:_cons".to_string());
-        names.push("s:_cons".to_string());
 
         // Save bootstrap replicates dataset if bsave() specified
         let mut bfile_saved = String::new();
@@ -6959,14 +8206,31 @@ impl Interpreter {
             } else {
                 self.cwd.join(&fname)
             };
-            let mut vars = Vec::with_capacity(p);
-            for (j, nm) in names.iter().enumerate() {
+            let mut vars = Vec::with_capacity(p_tot);
+            for ci in 0..n_cls {
+                let cn = &cls_names[ci];
+                for j in 0..k_rc {
+                    vars.push(VariableMeta {
+                        name: format!("{cn}_b_{}", roc_names[j]),
+                        storage_type: VariableType::Double,
+                        format: "%9.0g".to_string(),
+                        value_label: String::new(),
+                        label: format!("{cn}:{}", roc_names[j]),
+                    });
+                }
                 vars.push(VariableMeta {
-                    name: format!("_b_{}", j + 1),
+                    name: format!("{cn}_b_i_cons"),
                     storage_type: VariableType::Double,
                     format: "%9.0g".to_string(),
                     value_label: String::new(),
-                    label: nm.clone(),
+                    label: format!("{cn}:i_cons"),
+                });
+                vars.push(VariableMeta {
+                    name: format!("{cn}_b_s_cons"),
+                    storage_type: VariableType::Double,
+                    format: "%9.0g".to_string(),
+                    value_label: String::new(),
+                    label: format!("{cn}:s_cons"),
                 });
             }
             let rows: Vec<Vec<Cell>> = boot_draws
@@ -6976,7 +8240,7 @@ impl Interpreter {
             let bds = Dataset {
                 release: Release::V118,
                 byte_order: ByteOrder::LittleEndian,
-                dataset_label: "rocreg bootstrap replicates".to_string(),
+                dataset_label: "bootstrap: rocregstat".to_string(),
                 timestamp: None,
                 variables: vars,
                 rows,
@@ -6994,18 +8258,43 @@ impl Interpreter {
             let obs_s = coef_table::fmt_int_commas(n_obs);
             println!(
                 "{:<48}Number of obs = {obs_s}",
-                "Parametric ROC estimation"
+                "Bootstrap results"
             );
             println!("{:<48}Replications  = {}", "", coef_table::fmt_int_commas(r_cnt));
-            let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
-            let lvl_txt = ee_fmt_level(self.level);
+            println!();
+            println!("Parametric ROC estimation");
+            if !ctrl_cols.is_empty() {
+                println!(
+                    "Covariate control      : {}",
+                    if ctrl_linear {
+                        "linear regression"
+                    } else {
+                        "stratification"
+                    }
+                );
+                println!("Control variables      : {}", ctrl_names.join(" "));
+            }
+            println!(
+                "Control standardization: {}",
+                if pvc_normal { "normal" } else { "empirical" }
+            );
+            println!("ROC method             : parametric                  Link: probit");
+            println!("  Status    : {ref_name}");
+            println!("  Classifier: {}", cls_names.join(" "));
+            if let Some(nc) = n_clusters {
+                println!(
+                    "                               (Replications based on {} clusters in {})",
+                    coef_table::fmt_int_commas(nc),
+                    cl_name.as_deref().unwrap_or("")
+                );
+            }
             println!("{}", "-".repeat(78));
             println!(
                 "{:>14}   {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
                 "", "Coefficient", "Std. err.", "z", "P>|z|"
             );
             println!("{}", "-".repeat(78));
-            for i in 0..p {
+            for i in 0..p_tot {
                 let z = if ses[i] > 0.0 { coefs[i] / ses[i] } else { 0.0 };
                 let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
                 println!(
@@ -7019,79 +8308,111 @@ impl Interpreter {
                     ee_fmt_num_col(coefs[i] + zcrit * ses[i], 10)
                 );
             }
+            if is_marginal {
+                for ci in 0..n_cls {
+                    let off = ci * p_cls;
+                    let ic = coefs[off];
+                    let sc = coefs[off + 1];
+                    let auc_est = normal_cdf(ic / (1.0 + sc * sc).sqrt());
+                    let auc_draws: Vec<f64> = boot_draws
+                        .iter()
+                        .map(|d| normal_cdf(d[off] / (1.0 + d[off + 1] * d[off + 1]).sqrt()))
+                        .collect();
+                    let (_, a_se, _, a_lo, a_hi, _, _, _, _) = boot_summary(auc_est, &auc_draws);
+                    let z = if a_se.is_finite() && a_se > 0.0 {
+                        auc_est / a_se
+                    } else {
+                        0.0
+                    };
+                    let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
+                    println!(
+                        "{:>14}   {} {} {:>7.2} {:>8.3}   {} {}",
+                        "AUC",
+                        ee_fmt_num_col(auc_est, 11),
+                        fmt_rocreg_num(a_se, 10),
+                        z,
+                        pv,
+                        fmt_rocreg_num(a_lo, 10),
+                        fmt_rocreg_num(a_hi, 10)
+                    );
+                }
+            }
             println!("{}", "-".repeat(78));
         }
 
         let mut eres = HashMap::new();
         eres.insert("cmd".to_string(), Cell::String("rocreg".to_string()));
         eres.insert("cmdline".to_string(), Cell::String(format!("rocreg {rest}")));
-        eres.insert("refvar".to_string(), Cell::String(ref_name.clone()));
-        eres.insert("classvar".to_string(), Cell::String(cls_name.clone()));
+        eres.insert("refvar".to_string(), Cell::String(ref_name));
+        eres.insert("classvar".to_string(), Cell::String(cls_names[0].clone()));
+        eres.insert("classvars".to_string(), Cell::String(cls_names.join(" ")));
         eres.insert("roccov".to_string(), Cell::String(roc_names.join(" ")));
         eres.insert("ctrlcov".to_string(), Cell::String(ctrl_names.join(" ")));
         eres.insert("ctrlmodel".to_string(), Cell::String(ctrlmodel_opt));
+        eres.insert(
+            "pvc".to_string(),
+            Cell::String(if pvc_normal { "normal" } else { "empirical" }.to_string()),
+        );
         eres.insert("probit".to_string(), Cell::Number(1.0));
+        eres.insert("title".to_string(), Cell::String("Parametric ROC estimation".to_string()));
         eres.insert("N".to_string(), Cell::Number(n_obs as f64));
         eres.insert("N_reps".to_string(), Cell::Number(r_cnt as f64));
+        eres.insert("breps".to_string(), Cell::Number(r_cnt as f64));
+        eres.insert("level".to_string(), Cell::Number(level));
         eres.insert("vce".to_string(), Cell::String("bootstrap".to_string()));
+        if ctrlfprall {
+            eres.insert("ctrlfprall".to_string(), Cell::String("ctrlfprall".to_string()));
+        } else {
+            eres.insert("fprpts".to_string(), Cell::Number(fprpts as f64));
+        }
+        if let Some(ref cn) = cl_name {
+            eres.insert("clustvar".to_string(), Cell::String(cn.clone()));
+        }
+        if let Some(nc) = n_clusters {
+            eres.insert("N_clust".to_string(), Cell::Number(nc as f64));
+        }
         if !bfile_saved.is_empty() {
             eres.insert("bfile".to_string(), Cell::String(bfile_saved));
         }
         let mut extra_mats = Vec::new();
         if !boot_draws.is_empty() {
-            let mut bdata = Vec::with_capacity(r_cnt * p);
+            let mut bdata = Vec::with_capacity(r_cnt * p_tot);
             for d in &boot_draws {
                 bdata.extend_from_slice(d);
+            }
+            let (mut ceqs, mut cnames) = (Vec::with_capacity(p_tot), Vec::with_capacity(p_tot));
+            for nm in &names {
+                let (eq, cn) = ee_split_eq_name(nm);
+                ceqs.push(eq);
+                cnames.push(cn);
             }
             extra_mats.push((
                 "b_boot".to_string(),
                 StataMatrix {
                     rows: r_cnt,
-                    cols: p,
+                    cols: p_tot,
+                    data: bdata.clone(),
+                    row_names: (1..=r_cnt).map(|i| format!("r{i}")).collect(),
+                    row_eqs: vec!["_".to_string(); r_cnt],
+                    col_names: cnames.clone(),
+                    col_eqs: ceqs.clone(),
+                },
+            ));
+            extra_mats.push((
+                "b_bs".to_string(),
+                StataMatrix {
+                    rows: r_cnt,
+                    cols: p_tot,
                     data: bdata,
                     row_names: (1..=r_cnt).map(|i| format!("r{i}")).collect(),
                     row_eqs: vec!["_".to_string(); r_cnt],
-                    col_names: names.clone(),
-                    col_eqs: vec!["_".to_string(); p],
+                    col_names: cnames,
+                    col_eqs: ceqs,
                 },
             ));
         }
-        ee_commit_eclass_only(self, &names, &coefs, &vcov, sample_mask.clone(), None, eres, extra_mats);
-        self.last_regression = Some(FittedRegression {
-            kind: ModelKind::Probit,
-            depvar_col: ref_col,
-            depvar_name: ref_name,
-            term_names: vec![cls_name],
-            terms: vec![DesignTerm::Continuous(cls_col)],
-            coefs: vec![1.0],
-            ses: vec![0.0],
-            vcov: vec![vec![0.0]],
-            noconstant: true,
-            sample_mask,
-            n_obs,
-            df_m: 1,
-            df_r: 0,
-            df_a: None,
-            absvar: None,
-            mss: 0.0,
-            rss: 0.0,
-            r2: 0.0,
-            r2_a: 0.0,
-            rmse: 0.0,
-            f_stat: None,
-            ll: None,
-            ll_0: None,
-            chi2: None,
-            r2_p: None,
-            rank: 1,
-            vce: VceMode::Oim,
-            n_clust: None,
-            offset_col: None,
-            offset_is_log: false,
-            categories: Vec::new(),
-            base_outcome: None,
-            extra_e: HashMap::new(),
-        });
+        // Leave self.last_regression = None so `testnl` reads `e(b)` and `e(V)` directly!
+        ee_commit_eclass_only(self, &names, &coefs, &vcov, sample_mask, None, eres, extra_mats);
         Ok(())
     }
 }

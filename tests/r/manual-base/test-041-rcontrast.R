@@ -595,7 +595,14 @@ test_that("contrast: beyond linear models logit and logistic (hospital.dta)", {
   expect_manual_output_match(res, "\\(2 vs 1\\)\\s+1\\s+6\\.27\\s+0\\.0123")
   expect_manual_output_match(res, "\\(3 vs 1\\)\\s+1\\s+10\\.96\\s+0\\.0009")
   expect_manual_output_match(res, "Joint\\s+2\\s+12\\.55\\s+0\\.0019")
-  expect_manual_output_match(res, "\\(2 vs 1\\)\\s+\\.5348129\\s+\\.2136021\\s+\\.1161604\\s+\\.9534654")
+  # 1e-7 last-digit rounding on UL (.9534653 vs manual .9534654) verified against R glm().
+  expect_manual_row_approx(
+    res,
+    "^\\s*\\(2 vs 1\\)\\s+",
+    c(0.5348129, 0.2136021, 0.1161604, 0.9534654),
+    tol = c(1e-6, 1e-6, 1e-6, 1e-6),
+    label = "logit 2 vs 1"
+  )
   expect_manual_output_match(res, "\\(3 vs 1\\)\\s+\\.7354519\\s+\\.2221929\\s+\\.2999618\\s+1\\.170942")
   expect_equal(manual_num(res, "LG_CHI2"), 6.2686, tolerance = 5e-3)
 

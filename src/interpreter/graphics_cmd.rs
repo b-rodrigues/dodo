@@ -3056,6 +3056,13 @@ impl Interpreter {
     }
 
     pub(super) fn exec_rocplot(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let is_rocreg = matches!(
+            self.e_results.get("cmd"),
+            Some(Cell::String(s)) if s == "rocreg"
+        );
+        if is_rocreg {
+            return self.exec_rocregplot_impl(rest, quiet);
+        }
         let (_, opts_str) = split_comma(rest);
         let confband = split_option_tokens(opts_str)
             .iter()
@@ -3222,6 +3229,832 @@ impl Interpreter {
                 println!("Area under curve = {area:.4} se(area) = {se:.4}");
             }
             println!("(rocplot rendered; use `graph export file.svg, replace` to save)");
+        }
+        Ok(())
+    }
+
+    fn exec_rocregplot_impl(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        const PALETTE: [&str; 6] = [
+            "#1a476f", "#90353b", "#55752f", "#e37e00", "#6e8e84", "#c10534",
+        ];
+        const INV_SQRT_2PI: f64 = 0.398_942_280_401_432_7;
+        let normal_pdf = |x: f64| INV_SQRT_2PI * (-0.5 * x * x).exp();
+        let (_, opts_str) = split_comma(rest);
+        let (mut gopts, saving) = self.parse_graph_options(opts_str);
+
+        let mut classvars_opt: Option<Vec<String>> = None;
+        let mut at_specs: Vec<(usize, Vec<(String, f64)>)> = Vec::new();
+        let mut roc_vals: Vec<f64> = Vec::new();
+        let mut invroc_vals: Vec<f64> = Vec::new();
+        let mut bfile_opt: Option<String> = None;
+        let mut btype = "n".to_string();
+        let mut norefline = false;
+        let mut level = self.level;
+
+        let parse_nums = |s: &str| -> Vec<f64> {
+            s.split(|c: char| c.is_whitespace() || c == ',')
+                .filter_map(|t| t.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .collect()
+        };
+        let parse_at = |s: &str| -> Vec<(String, f64)> {
+            // Normalize spaces around '=' so `var = 1` and `var=1` both parse cleanly
+            let mut norm = String::with_capacity(s.len());
+            let chars: Vec<char> = s.chars().collect();
+            for i in 0..chars.len() {
+                if chars[i] == '=' {
+                    while norm.ends_with(' ') {
+                        norm.pop();
+                    }
+                    norm.push('=');
+                } else if chars[i] == ' ' && norm.ends_with('=') {
+                    continue;
+                } else {
+                    norm.push(chars[i]);
+                }
+            }
+            let mut out = Vec::new();
+            for tok in norm.split(|c: char| c.is_whitespace() || c == ',') {
+                let t = tok.trim();
+                if let Some((k, v)) = t.split_once('=') {
+                    if let Ok(num) = v.trim().parse::<f64>() {
+                        if num.is_finite() {
+                            out.push((k.trim().to_string(), num));
+                        }
+                    }
+                }
+            }
+            out
+        };
+
+        for opt in split_option_tokens(opts_str) {
+            let low = opt.to_ascii_lowercase();
+            if low == "norefline" || low == "noref" {
+                norefline = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["classvars", "classvar"]) {
+                let vs = split_names(inner.trim());
+                if !vs.is_empty() {
+                    classvars_opt = Some(vs);
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["roc"]) {
+                roc_vals.extend(parse_nums(inner.trim()));
+            } else if let Some(inner) = parse_paren_option(&opt, &["invroc"]) {
+                invroc_vals.extend(parse_nums(inner.trim()));
+            } else if let Some(inner) = parse_paren_option(&opt, &["bfile"]) {
+                let (fname, _) = split_comma(inner.trim());
+                bfile_opt = Some(strip_quotes(fname.trim()).to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["btype"]) {
+                let t = inner.trim().to_ascii_lowercase();
+                if matches!(t.as_str(), "n" | "p" | "bc") {
+                    btype = t;
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                if let Ok(v) = inner.trim().parse::<f64>() {
+                    if v > 0.0 && v < 100.0 {
+                        level = v;
+                    }
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["at"]) {
+                at_specs.push((0, parse_at(inner.trim())));
+            } else if let Some(open) = opt.find('(') {
+                if opt.ends_with(')') {
+                    let name = opt[..open].trim().to_ascii_lowercase();
+                    if let Some(num_s) = name.strip_prefix("at") {
+                        if let Ok(idx) = num_s.parse::<usize>() {
+                            let inner = &opt[open + 1..opt.len() - 1];
+                            at_specs.push((idx, parse_at(inner.trim())));
+                        }
+                    }
+                }
+            }
+        }
+        at_specs.sort_by_key(|(idx, _)| *idx);
+
+        // Extract rocreg metadata from e()
+        let ref_name = match self.e_results.get("refvar") {
+            Some(Cell::String(s)) => s.clone(),
+            _ => return Err(rc_err(301, "last estimates not found")),
+        };
+        let all_classvars: Vec<String> = self
+            .e_results
+            .get("classvars")
+            .and_then(|c| match c {
+                Cell::String(s) => Some(split_names(s)),
+                _ => None,
+            })
+            .filter(|v| !v.is_empty())
+            .or_else(|| {
+                self.e_results.get("classvar").and_then(|c| match c {
+                    Cell::String(s) if !s.trim().is_empty() => Some(vec![s.trim().to_string()]),
+                    _ => None,
+                })
+            })
+            .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let selected_cls: Vec<String> = match classvars_opt {
+            Some(req) => {
+                let mut out = Vec::new();
+                for r in req {
+                    if let Some(found) = all_classvars.iter().find(|c| c.eq_ignore_ascii_case(&r)) {
+                        out.push(found.clone());
+                    } else {
+                        return Err(rc_err(111, format!("variable {r} not in estimation classvars")));
+                    }
+                }
+                out
+            }
+            None => all_classvars.clone(),
+        };
+        let roccov_names: Vec<String> = self
+            .e_results
+            .get("roccov")
+            .and_then(|c| match c {
+                Cell::String(s) => Some(split_names(s)),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let is_probit = match self.e_results.get("probit") {
+            Some(Cell::Number(n)) => *n != 0.0,
+            Some(Cell::String(s)) => s.trim().eq_ignore_ascii_case("probit"),
+            _ => false,
+        };
+        let is_ml = matches!(
+            self.e_results.get("ml"),
+            Some(Cell::String(s)) if s.trim().eq_ignore_ascii_case("ml")
+        );
+        let sample_mask = self
+            .e_sample
+            .clone()
+            .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+
+        // Always use Stata 19 rocregplot axis titles unless explicitly overridden
+        if gopts.xtitle.is_none() {
+            gopts.xtitle = Some("False-positive rate".to_string());
+        }
+        if gopts.ytitle.is_none() {
+            gopts.ytitle = Some("True-positive rate (ROC)".to_string());
+        }
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(3, "no data in memory"))?;
+        let ref_col = ds.column_index(&ref_name)?;
+        let var_legend_label = |vname: &str| -> String {
+            if let Ok(col) = ds.column_index(vname) {
+                let lbl = ds.variables[col].label.trim();
+                if !lbl.is_empty() {
+                    return lbl.to_string();
+                }
+            }
+            vname.to_string()
+        };
+
+        let compute_emp_roc = |cls_name: &str| -> (Vec<f64>, Vec<f64>) {
+            let Ok(yc) = ds.column_index(cls_name) else {
+                return (vec![0.0, 1.0], vec![0.0, 1.0]);
+            };
+            let mut pairs: Vec<(f64, bool)> = Vec::new();
+            for r in 0..ds.row_count() {
+                if !sample_mask.get(r).copied().unwrap_or(false) {
+                    continue;
+                }
+                if let (Some(score), Some(y)) =
+                    (ds.rows[r][yc].as_number(), ds.rows[r][ref_col].as_number())
+                {
+                    if score.is_finite() {
+                        pairs.push((score, y != 0.0));
+                    }
+                }
+            }
+            let pos = pairs.iter().filter(|&&(_, is_p)| is_p).count() as f64;
+            let neg = pairs.iter().filter(|&&(_, is_p)| !is_p).count() as f64;
+            if pos <= 0.0 || neg <= 0.0 {
+                return (vec![0.0, 1.0], vec![0.0, 1.0]);
+            }
+            pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let mut fprs = vec![0.0];
+            let mut tprs = vec![0.0];
+            let mut tp = 0.0;
+            let mut fp = 0.0;
+            for &(_, is_p) in &pairs {
+                if is_p {
+                    tp += 1.0;
+                } else {
+                    fp += 1.0;
+                }
+                fprs.push(fp / neg);
+                tprs.push(tp / pos);
+            }
+            (fprs, tprs)
+        };
+
+        // --- Nonparametric rocregplot ---
+        if !is_probit {
+            let mut series = Vec::new();
+            for cn in &selected_cls {
+                let (fprs, tprs) = compute_emp_roc(cn);
+                series.push(crate::graphics::Series {
+                    label: var_legend_label(cn),
+                    kind: crate::graphics::PlotKind::Line,
+                    xs: fprs,
+                    ys: tprs,
+                });
+            }
+            if !norefline {
+                series.push(crate::graphics::Series {
+                    label: "Reference".to_string(),
+                    kind: crate::graphics::PlotKind::Line,
+                    xs: vec![0.0, 1.0],
+                    ys: vec![0.0, 1.0],
+                });
+            }
+            let svg = crate::graphics::render_twoway_svg(&series, "False-positive rate", &gopts)?;
+            self.maybe_save_svg(&svg, saving)?;
+            self.last_graph_svg = Some(svg);
+            if !quiet {
+                println!("(rocregplot rendered; use `graph export file.svg, replace` to save)");
+            }
+            return Ok(());
+        }
+
+        // --- Parametric probit rocregplot ---
+        let b_mat = self
+            .e_matrices
+            .get("b")
+            .cloned()
+            .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let v_mat = self
+            .e_matrices
+            .get("V")
+            .cloned()
+            .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let multi_cls = all_classvars.len() > 1;
+        let k_rc = roccov_names.len();
+        let p_cls = k_rc + 2;
+
+        let find_param_idx = |cls_name: &str, bare: &str| -> Option<usize> {
+            // Exact equation + name match first
+            if let Some(j) = (0..b_mat.cols).find(|&j| {
+                b_mat.col_eqs.get(j).map(|e| e.eq_ignore_ascii_case(cls_name)).unwrap_or(false)
+                    && b_mat.col_names.get(j).map(|n| n.eq_ignore_ascii_case(bare)).unwrap_or(false)
+            }) {
+                return Some(j);
+            }
+            if !multi_cls {
+                if let Some(j) = (0..b_mat.cols).find(|&j| {
+                    b_mat.col_names.get(j).map(|n| n.eq_ignore_ascii_case(bare)).unwrap_or(false)
+                }) {
+                    return Some(j);
+                }
+                if bare == "i_cons" {
+                    if let Some(j) = (0..b_mat.cols).find(|&j| {
+                        let eq = b_mat.col_eqs.get(j).map(String::as_str).unwrap_or("");
+                        let cn = b_mat.col_names.get(j).map(String::as_str).unwrap_or("");
+                        eq.eq_ignore_ascii_case("i") && cn.eq_ignore_ascii_case("_cons")
+                    }) {
+                        return Some(j);
+                    }
+                }
+            }
+            None
+        };
+
+        // Load optional bootstrap replicate draws
+        let boot_draws_opt: Option<Vec<Vec<f64>>> = if let Some(ref bf) = bfile_opt {
+            let mut fname = bf.clone();
+            if !fname.to_ascii_lowercase().ends_with(".dta") {
+                fname.push_str(".dta");
+            }
+            let path = if Path::new(&fname).is_absolute() {
+                PathBuf::from(&fname)
+            } else {
+                self.cwd.join(&fname)
+            };
+            let bds = Dataset::from_dta(&path)
+                .map_err(|e| rc_err(601, format!("cannot open bfile {fname}: {e}")))?;
+            // Map each selected classifier's parameter names to column indices in bds
+            let mut col_map: Vec<usize> = Vec::with_capacity(p_cls);
+            let c0 = &selected_cls[0];
+            for rn in &roccov_names {
+                if let Some(idx) = bds.variable_index(&format!("{c0}_b_{rn}")) {
+                    col_map.push(idx);
+                }
+            }
+            if let Some(idx) = bds.variable_index(&format!("{c0}_b_i_cons")) {
+                col_map.push(idx);
+            }
+            if let Some(idx) = bds.variable_index(&format!("{c0}_b_s_cons")) {
+                col_map.push(idx);
+            }
+            if col_map.len() != p_cls {
+                col_map = (0..p_cls.min(bds.variables.len())).collect();
+            }
+            if col_map.len() == p_cls {
+                let mut draws = Vec::with_capacity(bds.row_count());
+                for row in &bds.rows {
+                    let mut v = Vec::with_capacity(p_cls);
+                    let mut ok = true;
+                    for &ci in &col_map {
+                        match row.get(ci).and_then(Cell::as_number) {
+                            Some(x) if x.is_finite() => v.push(x),
+                            _ => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if ok {
+                        draws.push(v);
+                    }
+                }
+                Some(draws)
+            } else {
+                None
+            }
+        } else if !is_ml {
+            self.e_matrices
+                .get("b_bs")
+                .or_else(|| self.e_matrices.get("b_boot"))
+                .map(|m| {
+                    let mut draws = Vec::with_capacity(m.rows);
+                    for r in 0..m.rows {
+                        draws.push(m.data[r * m.cols..(r + 1) * m.cols].to_vec());
+                    }
+                    draws
+                })
+        } else {
+            None
+        };
+
+        // Compute sample means of roccov variables (for unspecified covariates in at#())
+        let mut rc_means = vec![0.0; k_rc];
+        for (j, rn) in roccov_names.iter().enumerate() {
+            if let Ok(col) = ds.column_index(rn) {
+                let mut sum = 0.0;
+                let mut cnt = 0.0;
+                for r in 0..ds.row_count() {
+                    if !sample_mask.get(r).copied().unwrap_or(false) {
+                        continue;
+                    }
+                    if let Some(v) = ds.rows[r][col].as_number() {
+                        if v.is_finite() {
+                            sum += v;
+                            cnt += 1.0;
+                        }
+                    }
+                }
+                if cnt > 0.0 {
+                    rc_means[j] = sum / cnt;
+                }
+            }
+        }
+
+        let zcrit = crate::regression::normal_inv_cdf(1.0 - (1.0 - level / 100.0) / 2.0);
+        let lvl_txt = coef_table::fmt_level(level);
+        let fmt_num = |x: f64, w: usize| -> String {
+            if !x.is_finite() {
+                return format!("{:>w$}", ".");
+            }
+            let s = coef_table::fmt_g(x, w.min(9));
+            format!("{s:>w$}")
+        };
+        let fmt_arg = |x: f64| -> String {
+            if x > 0.0 && x < 1.0 {
+                let s = format!("{x:.6}");
+                let t = s.trim_end_matches('0').trim_end_matches('.');
+                t.strip_prefix('0').unwrap_or(t).to_string()
+            } else {
+                let s = format!("{x:.6}");
+                s.trim_end_matches('0').trim_end_matches('.').to_string()
+            }
+        };
+        let stata_pct = |sorted: &[f64], prob: f64| -> f64 {
+            let m = sorted.len();
+            if m == 0 {
+                return f64::NAN;
+            }
+            if m == 1 {
+                return sorted[0];
+            }
+            let h = prob.clamp(0.0, 1.0) * m as f64;
+            let idx = h.floor() as usize;
+            if (h - idx as f64).abs() < 1e-12 && idx >= 1 && idx < m {
+                0.5 * (sorted[idx - 1] + sorted[idx])
+            } else {
+                let k = (h.ceil() as usize).clamp(1, m);
+                sorted[k - 1]
+            }
+        };
+        let boot_ci = |obs: f64, draws: &[f64]| -> (f64, f64, f64, f64, f64, f64, f64, f64) {
+            let m = draws.len();
+            if m < 2 {
+                return (f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN);
+            }
+            let mf = m as f64;
+            let mean = draws.iter().sum::<f64>() / mf;
+            let var = draws.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (mf - 1.0);
+            let se = var.max(0.0).sqrt();
+            let bias = mean - obs;
+            let mut sorted = draws.to_vec();
+            sorted.sort_by(f64::total_cmp);
+            let alpha = 1.0 - level / 100.0;
+            let p_lo = stata_pct(&sorted, alpha / 2.0);
+            let p_hi = stata_pct(&sorted, 1.0 - alpha / 2.0);
+            let n_lt = draws.iter().filter(|&&v| v < obs).count() as f64;
+            let p0 = (n_lt / mf).clamp(1e-6, 1.0 - 1e-6);
+            let z0 = crate::regression::normal_inv_cdf(p0);
+            let bc_lo = stata_pct(&sorted, crate::regression::normal_cdf(2.0 * z0 - zcrit));
+            let bc_hi = stata_pct(&sorted, crate::regression::normal_cdf(2.0 * z0 + zcrit));
+            (bias, se, obs - zcrit * se, obs + zcrit * se, p_lo, p_hi, bc_lo, bc_hi)
+        };
+
+        // Helper: extract (theta_cls, V_cls) for one classifier
+        let extract_cls_params = |cls_name: &str| -> Result<(Vec<f64>, Vec<Vec<f64>>), String> {
+            let mut idxs = Vec::with_capacity(p_cls);
+            for rn in &roccov_names {
+                idxs.push(
+                    find_param_idx(cls_name, rn)
+                        .ok_or_else(|| format!("parameter {cls_name}:{rn} not found in e(b)"))?,
+                );
+            }
+            idxs.push(
+                find_param_idx(cls_name, "i_cons")
+                    .ok_or_else(|| format!("parameter {cls_name}:i_cons not found in e(b)"))?,
+            );
+            idxs.push(
+                find_param_idx(cls_name, "s_cons")
+                    .ok_or_else(|| format!("parameter {cls_name}:s_cons not found in e(b)"))?,
+            );
+            let theta: Vec<f64> = idxs.iter().map(|&j| b_mat.data[j]).collect();
+            let mut v_sub = vec![vec![0.0; p_cls]; p_cls];
+            for a in 0..p_cls {
+                for b in 0..p_cls {
+                    v_sub[a][b] = v_mat.data[idxs[a] * v_mat.cols + idxs[b]];
+                }
+            }
+            Ok((theta, v_sub))
+        };
+
+        let eval_roc = |theta: &[f64], x_rc: &[f64], u: f64| -> f64 {
+            let mut a = theta[k_rc];
+            for j in 0..k_rc {
+                a += theta[j] * x_rc[j];
+            }
+            let s = theta[k_rc + 1];
+            crate::regression::normal_cdf(a + s * crate::regression::normal_inv_cdf(u))
+        };
+        let eval_invroc = |theta: &[f64], x_rc: &[f64], r: f64| -> f64 {
+            let mut a = theta[k_rc];
+            for j in 0..k_rc {
+                a += theta[j] * x_rc[j];
+            }
+            let s = theta[k_rc + 1];
+            crate::regression::normal_cdf((crate::regression::normal_inv_cdf(r) - a) / s)
+        };
+        let delta_se_roc = |theta: &[f64], v_sub: &[Vec<f64>], x_rc: &[f64], u: f64| -> f64 {
+            let zu = crate::regression::normal_inv_cdf(u);
+            let mut eta = theta[k_rc] + theta[k_rc + 1] * zu;
+            for j in 0..k_rc {
+                eta += theta[j] * x_rc[j];
+            }
+            let phi = normal_pdf(eta);
+            let mut g = Vec::with_capacity(p_cls);
+            for j in 0..k_rc {
+                g.push(phi * x_rc[j]);
+            }
+            g.push(phi);
+            g.push(phi * zu);
+            let mut var = 0.0;
+            for a in 0..p_cls {
+                for b in 0..p_cls {
+                    var += g[a] * v_sub[a][b] * g[b];
+                }
+            }
+            var.max(0.0).sqrt()
+        };
+        let delta_se_invroc = |theta: &[f64], v_sub: &[Vec<f64>], x_rc: &[f64], r: f64| -> f64 {
+            let zr = crate::regression::normal_inv_cdf(r);
+            let mut a = theta[k_rc];
+            for j in 0..k_rc {
+                a += theta[j] * x_rc[j];
+            }
+            let s = theta[k_rc + 1];
+            let eta = (zr - a) / s;
+            let fac = -normal_pdf(eta) / s;
+            let mut g = Vec::with_capacity(p_cls);
+            for j in 0..k_rc {
+                g.push(fac * x_rc[j]);
+            }
+            g.push(fac);
+            g.push(fac * eta);
+            let mut var = 0.0;
+            for i in 0..p_cls {
+                for j in 0..p_cls {
+                    var += g[i] * v_sub[i][j] * g[j];
+                }
+            }
+            var.max(0.0).sqrt()
+        };
+
+        let mut series: Vec<crate::graphics::Series> = Vec::new();
+        // (x, y, lo, hi, is_horiz, color)
+        let mut overlays: Vec<(f64, f64, f64, f64, bool, &'static str)> = Vec::new();
+        let npts = 100usize;
+
+        let build_curve = |theta: &[f64], x_rc: &[f64]| -> (Vec<f64>, Vec<f64>) {
+            let mut fprs = Vec::with_capacity(npts + 2);
+            let mut tprs = Vec::with_capacity(npts + 2);
+            fprs.push(0.0);
+            tprs.push(0.0);
+            for k in 1..=npts {
+                let u = k as f64 / (npts + 1) as f64;
+                fprs.push(u);
+                tprs.push(eval_roc(theta, x_rc, u));
+            }
+            fprs.push(1.0);
+            tprs.push(1.0);
+            (fprs, tprs)
+        };
+
+        let print_stat_tables = |cls_name: &str,
+                                 at_tag: Option<(usize, &[(String, f64)], &[f64])>,
+                                 theta: &[f64],
+                                 v_sub: &[Vec<f64>],
+                                 x_rc: &[f64],
+                                 color: &'static str,
+                                 overlays: &mut Vec<(f64, f64, f64, f64, bool, &'static str)>| {
+            let has_roc = !roc_vals.is_empty();
+            let has_inv = !invroc_vals.is_empty();
+            if !has_roc && !has_inv {
+                return;
+            }
+            let print_one_mode = |is_inv: bool, args: &[f64], overlays: &mut Vec<(f64, f64, f64, f64, bool, &'static str)>| {
+                if !quiet {
+                    if let Some((at_i, _, _)) = at_tag {
+                        if at_i <= 1 {
+                            println!(
+                                "{}",
+                                if is_inv {
+                                    "False-positive rate"
+                                } else {
+                                    "ROC curve"
+                                }
+                            );
+                            println!("   Status    : {ref_name}");
+                            println!("   Classifier: {cls_name}");
+                        }
+                        println!("Under covariates:");
+                        println!("{:>24}", if at_i > 0 { format!("at{at_i}") } else { "at".to_string() });
+                        for (j, rn) in roccov_names.iter().enumerate() {
+                            println!("{:>14}  {:>10}", rn, fmt_num(x_rc[j], 10));
+                        }
+                    } else {
+                        println!(
+                            "{}",
+                            if is_inv {
+                                "False-positive rate"
+                            } else {
+                                "ROC curve"
+                            }
+                        );
+                        println!("   Status    : {ref_name}");
+                        println!("   Classifier: {cls_name}");
+                    }
+                    if is_ml {
+                        println!("{}", "-".repeat(78));
+                        println!(
+                            "{:>14}   {:>11} {:>12}     [{lvl_txt}% conf. interval]",
+                            if is_inv { "invROC" } else { "ROC" },
+                            "Coefficient",
+                            "Std. err."
+                        );
+                        println!("{}", "-".repeat(78));
+                    } else {
+                        println!("{}", "-".repeat(78));
+                        println!(
+                            "{:>14}   {:>11} {:>10} {:>10}     [{lvl_txt}% conf. interval]",
+                            "", "Observed", "", "Bootstrap"
+                        );
+                        println!(
+                            "{:>14}   {:>11} {:>10} {:>10}",
+                            if is_inv { "invROC" } else { "ROC" },
+                            "coefficient",
+                            "Bias",
+                            "std. err."
+                        );
+                        println!("{}", "-".repeat(78));
+                    }
+                }
+                for &arg in args {
+                    let obs = if is_inv {
+                        eval_invroc(theta, x_rc, arg)
+                    } else {
+                        eval_roc(theta, x_rc, arg)
+                    };
+                    let (ci_l, ci_u) = if is_ml {
+                        let se = if is_inv {
+                            delta_se_invroc(theta, v_sub, x_rc, arg)
+                        } else {
+                            delta_se_roc(theta, v_sub, x_rc, arg)
+                        };
+                        let lo = obs - zcrit * se;
+                        let hi = obs + zcrit * se;
+                        if !quiet {
+                            println!(
+                                "{:>14}   {} {}     {} {}",
+                                fmt_arg(arg),
+                                fmt_num(obs, 11),
+                                fmt_num(se, 12),
+                                fmt_num(lo, 10),
+                                fmt_num(hi, 10)
+                            );
+                        }
+                        (lo, hi)
+                    } else if let Some(ref draws) = boot_draws_opt {
+                        let dvals: Vec<f64> = draws
+                            .iter()
+                            .map(|th| {
+                                if is_inv {
+                                    eval_invroc(th, x_rc, arg)
+                                } else {
+                                    eval_roc(th, x_rc, arg)
+                                }
+                            })
+                            .filter(|v| v.is_finite())
+                            .collect();
+                        let (bias, se, nl, nh, pl, ph, bcl, bch) = boot_ci(obs, &dvals);
+                        if !quiet {
+                            println!(
+                                "{:>14}   {} {} {}     {} {} (N)",
+                                fmt_arg(arg),
+                                fmt_num(obs, 11),
+                                fmt_num(bias, 10),
+                                fmt_num(se, 10),
+                                fmt_num(nl, 10),
+                                fmt_num(nh, 10)
+                            );
+                            println!("{:>56} {} {} (P)", "", fmt_num(pl, 10), fmt_num(ph, 10));
+                            println!("{:>56} {} {} (BC)", "", fmt_num(bcl, 10), fmt_num(bch, 10));
+                        }
+                        match btype.as_str() {
+                            "p" => (pl, ph),
+                            "bc" => (bcl, bch),
+                            _ => (nl, nh),
+                        }
+                    } else {
+                        if !quiet {
+                            println!(
+                                "{:>14}   {} {:>10} {:>10}     {:>10} {:>10} (N)",
+                                fmt_arg(arg),
+                                fmt_num(obs, 11),
+                                ".",
+                                ".",
+                                ".",
+                                "."
+                            );
+                        }
+                        (obs, obs)
+                    };
+                    if is_inv {
+                        overlays.push((obs, arg, ci_l, ci_u, true, color));
+                    } else {
+                        overlays.push((arg, obs, ci_l, ci_u, false, color));
+                    }
+                }
+                if !quiet {
+                    println!("{}", "-".repeat(78));
+                }
+            };
+            if has_roc {
+                print_one_mode(false, &roc_vals, overlays);
+            }
+            if has_inv {
+                print_one_mode(true, &invroc_vals, overlays);
+            }
+        };
+
+        if !at_specs.is_empty() || k_rc > 0 {
+            // Covariate-specific parametric ROC curves
+            let cls_name = &selected_cls[0];
+            let (theta, v_sub) = extract_cls_params(cls_name)?;
+            let eff_ats: Vec<(usize, Vec<(String, f64)>)> = if at_specs.is_empty() {
+                vec![(0, Vec::new())]
+            } else {
+                at_specs.clone()
+            };
+            for (curve_i, (at_idx, assigns)) in eff_ats.iter().enumerate() {
+                let mut x_rc = rc_means.clone();
+                for (var, val) in assigns {
+                    if let Some(j) = roccov_names.iter().position(|rn| rn.eq_ignore_ascii_case(var)) {
+                        x_rc[j] = *val;
+                    }
+                }
+                let (fprs, tprs) = build_curve(&theta, &x_rc);
+                let label = if *at_idx > 0 {
+                    format!("At {at_idx}")
+                } else if eff_ats.len() == 1 {
+                    var_legend_label(cls_name)
+                } else {
+                    format!("At {}", curve_i + 1)
+                };
+                let color = PALETTE[curve_i % PALETTE.len()];
+                series.push(crate::graphics::Series {
+                    label,
+                    kind: crate::graphics::PlotKind::Line,
+                    xs: fprs,
+                    ys: tprs,
+                });
+                print_stat_tables(
+                    cls_name,
+                    Some((*at_idx, assigns.as_slice(), &x_rc)),
+                    &theta,
+                    &v_sub,
+                    &x_rc,
+                    color,
+                    &mut overlays,
+                );
+            }
+        } else {
+            // Marginal parametric ROC curves (single or multiple classifiers)
+            let empty_x: Vec<f64> = Vec::new();
+            for (ci, cls_name) in selected_cls.iter().enumerate() {
+                let (theta, v_sub) = extract_cls_params(cls_name)?;
+                let base_lbl = var_legend_label(cls_name);
+                let color = PALETTE[ci % PALETTE.len()];
+                let (emp_x, emp_y) = compute_emp_roc(cls_name);
+                series.push(crate::graphics::Series {
+                    label: base_lbl.clone(),
+                    kind: crate::graphics::PlotKind::Scatter,
+                    xs: emp_x,
+                    ys: emp_y,
+                });
+                let (fprs, tprs) = build_curve(&theta, &empty_x);
+                series.push(crate::graphics::Series {
+                    label: format!("{base_lbl} fit"),
+                    kind: crate::graphics::PlotKind::Line,
+                    xs: fprs,
+                    ys: tprs,
+                });
+                print_stat_tables(cls_name, None, &theta, &v_sub, &empty_x, color, &mut overlays);
+            }
+        }
+
+        if !norefline {
+            series.push(crate::graphics::Series {
+                label: "Reference".to_string(),
+                kind: crate::graphics::PlotKind::Line,
+                xs: vec![0.0, 1.0],
+                ys: vec![0.0, 1.0],
+            });
+        }
+
+        let mut svg = crate::graphics::render_twoway_svg(&series, "False-positive rate", &gopts)?;
+        if !overlays.is_empty() {
+            let show_legend = series.len() > 1;
+            let extra_top = (if gopts.title.is_some() { 25.0 } else { 0.0 })
+                + (if gopts.subtitle.is_some() { 18.0 } else { 0.0 });
+            let extra_bot = (if show_legend { 30.0 } else { 0.0 })
+                + (if gopts.note.is_some() { 18.0 } else { 0.0 });
+            let h = 500.0 + extra_bot + if gopts.subtitle.is_some() { 18.0 } else { 0.0 };
+            let ml = 75.0_f64;
+            let mr = 30.0_f64;
+            let mt = 30.0 + extra_top;
+            let mb = 65.0 + extra_bot;
+            let pw = 720.0 - ml - mr;
+            let ph = h - mt - mb;
+            let sx = |x: f64| ml + x.clamp(0.0, 1.0) * pw;
+            let sy = |y: f64| mt + ph - y.clamp(0.0, 1.0) * ph;
+            let mut extra = String::new();
+            for (x, y, lo, hi, is_horiz, color) in &overlays {
+                if lo.is_finite() && hi.is_finite() {
+                    if *is_horiz {
+                        let (x1, x2, py) = (sx(*lo), sx(*hi), sy(*y));
+                        extra.push_str(&format!(
+                            "<line x1=\"{x1:.2}\" y1=\"{py:.2}\" x2=\"{x2:.2}\" y2=\"{py:.2}\" stroke=\"{color}\" stroke-width=\"1.8\"/>\n"
+                        ));
+                    } else {
+                        let (px, y1, y2) = (sx(*x), sy(*lo), sy(*hi));
+                        extra.push_str(&format!(
+                            "<line x1=\"{px:.2}\" y1=\"{y1:.2}\" x2=\"{px:.2}\" y2=\"{y2:.2}\" stroke=\"{color}\" stroke-width=\"1.8\"/>\n"
+                        ));
+                    }
+                }
+                if x.is_finite() && y.is_finite() {
+                    extra.push_str(&format!(
+                        "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"4.2\" fill=\"{color}\" stroke=\"#ffffff\" stroke-width=\"1\"/>\n",
+                        sx(*x),
+                        sy(*y)
+                    ));
+                }
+            }
+            if let Some(pos) = svg.rfind("</svg>") {
+                svg.insert_str(pos, &extra);
+            }
+        }
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            println!("(rocregplot rendered; use `graph export file.svg, replace` to save)");
         }
         Ok(())
     }

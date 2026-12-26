@@ -20,6 +20,7 @@ impl Interpreter {
         let mut saving_replace = false;
         let mut do_bca = false;
         let mut fweights_varlist: Option<String> = None;
+        let mut iweights_varlist: Option<String> = None;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["reps", "rep", "r"]) {
                 reps = inner
@@ -39,6 +40,8 @@ impl Interpreter {
                 strata_var = Some(inner);
             } else if let Some(inner) = parse_paren_option(&opt, &["fweights", "fweight", "fw"]) {
                 fweights_varlist = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["iweights", "iweight", "iw"]) {
+                iweights_varlist = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["saving"]) {
                 let (p, sopts) = split_comma(&inner);
                 saving_path = Some(strip_quotes(p.trim()).to_string());
@@ -143,48 +146,72 @@ impl Interpreter {
             ((u * (upper as f64)).floor() as usize).min(upper - 1)
         };
 
+        if fweights_varlist.is_some() && iweights_varlist.is_some() {
+            return Err(rc_err(198, "fweights() and iweights() may not be combined"));
+        }
         let fw_cols: Option<Vec<usize>> = match &fweights_varlist {
             Some(vl) => Some(expand_varlist_columns(&orig_ds, vl)?),
             None => None,
         };
-        let eff_reps = fw_cols.as_ref().map(|v| v.len()).unwrap_or(reps);
+        let iw_cols: Option<Vec<usize>> = match &iweights_varlist {
+            Some(vl) => Some(expand_varlist_columns(&orig_ds, vl)?),
+            None => None,
+        };
+        let eff_reps = fw_cols
+            .as_ref()
+            .or(iw_cols.as_ref())
+            .map(|v| v.len())
+            .unwrap_or(reps);
+        let (cmd_main, cmd_opts) = split_comma(cmd);
         let mut samples: Vec<Vec<f64>> = Vec::with_capacity(eff_reps);
         for rep_idx in 0..eff_reps {
-            let mut boot_rows = Vec::with_capacity(n_orig);
-            if let Some(ref fcols) = fw_cols {
-                let wcol = fcols[rep_idx];
-                for (r, row) in orig_ds.rows.iter().enumerate() {
-                    let w = row[wcol].as_number().unwrap_or(0.0).round() as isize;
-                    for _ in 0..w.max(0) {
-                        boot_rows.push(orig_ds.rows[r].clone());
+            let rep_ok = if let Some(ref icols) = iw_cols {
+                let wvar_name = &orig_ds.variables[icols[rep_idx]].name;
+                let weighted_cmd = if cmd_opts.trim().is_empty() {
+                    format!("{} [iweight={wvar_name}]", cmd_main.trim())
+                } else {
+                    format!("{} [iweight={wvar_name}], {}", cmd_main.trim(), cmd_opts.trim())
+                };
+                self.dataset = Some(orig_ds.clone());
+                self.exec_command(&weighted_cmd, true).is_ok()
+            } else {
+                let mut boot_rows = Vec::with_capacity(n_orig);
+                if let Some(ref fcols) = fw_cols {
+                    let wcol = fcols[rep_idx];
+                    for (r, row) in orig_ds.rows.iter().enumerate() {
+                        let w = row[wcol].as_number().unwrap_or(0.0).round() as isize;
+                        for _ in 0..w.max(0) {
+                            boot_rows.push(orig_ds.rows[r].clone());
+                        }
                     }
-                }
-            } else if let Some(ref groups) = cluster_groups {
-                let g_cnt = groups.len();
-                for _ in 0..g_cnt {
-                    let g_idx = draw_idx(&self.rng_state, g_cnt);
-                    for &r in &groups[g_idx] {
-                        boot_rows.push(orig_ds.rows[r].clone());
+                } else if let Some(ref groups) = cluster_groups {
+                    let g_cnt = groups.len();
+                    for _ in 0..g_cnt {
+                        let g_idx = draw_idx(&self.rng_state, g_cnt);
+                        for &r in &groups[g_idx] {
+                            boot_rows.push(orig_ds.rows[r].clone());
+                        }
                     }
-                }
-            } else if let Some(ref groups) = strata_groups {
-                for grp in groups {
-                    let ng = grp.len();
-                    for _ in 0..ng {
-                        let pick = grp[draw_idx(&self.rng_state, ng)];
+                } else if let Some(ref groups) = strata_groups {
+                    for grp in groups {
+                        let ng = grp.len();
+                        for _ in 0..ng {
+                            let pick = grp[draw_idx(&self.rng_state, ng)];
+                            boot_rows.push(orig_ds.rows[pick].clone());
+                        }
+                    }
+                } else {
+                    for _ in 0..n_orig {
+                        let pick = draw_idx(&self.rng_state, n_orig);
                         boot_rows.push(orig_ds.rows[pick].clone());
                     }
                 }
-            } else {
-                for _ in 0..n_orig {
-                    let pick = draw_idx(&self.rng_state, n_orig);
-                    boot_rows.push(orig_ds.rows[pick].clone());
-                }
-            }
-            let mut boot_ds = orig_ds.clone();
-            boot_ds.rows = boot_rows;
-            self.dataset = Some(boot_ds);
-            if self.exec_command(cmd, true).is_err() {
+                let mut boot_ds = orig_ds.clone();
+                boot_ds.rows = boot_rows;
+                self.dataset = Some(boot_ds);
+                self.exec_command(cmd, true).is_ok()
+            };
+            if !rep_ok {
                 continue;
             }
             let rep_vals: Option<Vec<f64>> = if let Some(ref exprs) = exprs_opt {

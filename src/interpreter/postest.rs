@@ -28,6 +28,17 @@ impl Interpreter {
         let mut at_specs: Vec<(String, Vec<f64>)> = Vec::new();
         let mut at_mean_vars: Vec<String> = Vec::new();
         let mut at_gen_specs: Vec<(String, String)> = Vec::new();
+        #[derive(Clone)]
+        struct AtScenario {
+            is_asobserved: bool,
+            gens: Vec<(String, String)>,
+            vals: Vec<(String, Vec<f64>)>,
+            means: Vec<String>,
+            legend_lines: Vec<String>,
+        }
+        let mut at_scenarios: Vec<AtScenario> = Vec::new();
+        let mut over_vars: Vec<String> = Vec::new();
+        let mut subpop_var: Option<String> = None;
         let mut k_at: usize = 0;
         let mut atmeans = false;
         let mut noesample = false;
@@ -40,6 +51,13 @@ impl Interpreter {
         let mut predict_opt_raw: Option<String> = None;
         let mut post_results = false;
         let mut contrast_nowald = false;
+        let mut contrast_overjoint = false;
+        let mut contrast_atjoint = false;
+        let mut contrast_marginswithin = false;
+        let mut contrast_effects = false;
+        let mut contrast_show_zp = false;
+        let mut contrast_overall = false;
+        let mut contrast_at_op: Option<String> = None;
         let mut do_contrast = false;
         let mut do_pwcompare = false;
         let mut pw_groups = false;
@@ -69,12 +87,20 @@ impl Interpreter {
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["at"]) {
                 k_at += 1;
+                let mut scen = AtScenario {
+                    is_asobserved: false,
+                    gens: Vec::new(),
+                    vals: Vec::new(),
+                    means: Vec::new(),
+                    legend_lines: Vec::new(),
+                };
                 // Parse e.g. `collgrad=(0 1)`, `x=5`, `mrate=(0(.2)2)`, `x=generate(expr)`,
-                // or multiple pairs `education = 17 parent = 1`.
+                // `(asobserved) _all`, or multiple pairs `education = 17 parent = 1`.
                 let s = inner.trim();
                 let mut pos = 0usize;
                 let sb = s.as_bytes();
                 let mut in_stat_mean = false;
+                let mut in_stat_asobs = false;
                 while pos < sb.len() {
                     while pos < sb.len() && (sb[pos].is_ascii_whitespace() || sb[pos] == b',') {
                         pos += 1;
@@ -86,6 +112,11 @@ impl Interpreter {
                         if let Some(rel) = s[pos..].find(')') {
                             let tag = s[pos + 1..pos + rel].trim().to_ascii_lowercase();
                             in_stat_mean = tag == "mean";
+                            in_stat_asobs = tag == "asobserved" || tag == "asobs";
+                            if in_stat_asobs && !scen.is_asobserved {
+                                scen.is_asobserved = true;
+                                scen.legend_lines.push("(asobserved)".to_string());
+                            }
                             pos += rel + 1;
                             continue;
                         }
@@ -101,13 +132,19 @@ impl Interpreter {
                     }
                     if pos >= sb.len() || sb[pos] != b'=' {
                         if in_stat_mean && !vname.is_empty() {
-                            at_mean_vars.push(vname);
+                            at_mean_vars.push(vname.clone());
+                            scen.means.push(vname);
+                            pos = save_pos;
+                            continue;
+                        }
+                        if in_stat_asobs {
                             pos = save_pos;
                             continue;
                         }
                         break;
                     }
                     in_stat_mean = false;
+                    in_stat_asobs = false;
                     pos += 1;
                     while pos < sb.len() && sb[pos].is_ascii_whitespace() {
                         pos += 1;
@@ -148,9 +185,13 @@ impl Interpreter {
                     let rhs_low = rhs_raw.to_ascii_lowercase();
                     if rhs_low.starts_with("generate(") && rhs_raw.ends_with(')') {
                         let expr = rhs_raw[9..rhs_raw.len() - 1].trim().to_string();
+                        scen.legend_lines.push(format!("{vname} = {expr}"));
+                        scen.gens.push((vname.clone(), expr.clone()));
                         at_gen_specs.push((vname, expr));
                     } else if rhs_low.starts_with("gen(") && rhs_raw.ends_with(')') {
                         let expr = rhs_raw[4..rhs_raw.len() - 1].trim().to_string();
+                        scen.legend_lines.push(format!("{vname} = {expr}"));
+                        scen.gens.push((vname.clone(), expr.clone()));
                         at_gen_specs.push((vname, expr));
                     } else {
                         let rhs = rhs_raw.trim_start_matches('(').trim_end_matches(')');
@@ -211,10 +252,12 @@ impl Interpreter {
                             out
                         };
                         if !vals.is_empty() {
+                            scen.vals.push((vname.clone(), vals.clone()));
                             at_specs.push((vname, vals));
                         }
                     }
                 }
+                at_scenarios.push(scen);
             } else if let Some(inner) =
                 parse_paren_option(&opt, &["expression", "exp", "expr"])
             {
@@ -286,12 +329,45 @@ impl Interpreter {
                 || opt.eq_ignore_ascii_case("nofvlabel")
             {
                 // accepted options
+            } else if let Some(inner) = parse_paren_option(&opt, &["over"]) {
+                for tok in split_names(inner.trim()) {
+                    if !tok.trim().is_empty() {
+                        over_vars.push(tok.trim().to_string());
+                    }
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["subpop"]) {
+                let s = inner.trim();
+                if !s.is_empty() {
+                    subpop_var = Some(s.to_string());
+                }
             } else if opt.eq_ignore_ascii_case("contrast") {
                 do_contrast = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["contrast"]) {
-                let _ = inner;
-                contrast_nowald = true;
                 do_contrast = true;
+                for sub in split_option_tokens(inner.trim()) {
+                    let sl = sub.to_ascii_lowercase();
+                    if sl == "nowald" {
+                        contrast_nowald = true;
+                    } else if sl == "overjoint" {
+                        contrast_overjoint = true;
+                    } else if sl == "atjoint" {
+                        contrast_atjoint = true;
+                    } else if sl == "marginswithin" {
+                        contrast_marginswithin = true;
+                    } else if sl == "effects" || sl == "eff" {
+                        contrast_effects = true;
+                        contrast_show_zp = true;
+                    } else if sl == "cieffects" || sl == "cieff" {
+                        contrast_effects = true;
+                    } else if sl == "pveffects" || sl == "pveff" {
+                        contrast_effects = true;
+                        contrast_show_zp = true;
+                    } else if sl == "overall" {
+                        contrast_overall = true;
+                    } else if let Some(ac) = parse_paren_option(&sub, &["atcontrast", "at"]) {
+                        contrast_at_op = Some(ac.trim().to_string());
+                    }
+                }
             } else if opt.eq_ignore_ascii_case("pwcompare") {
                 do_pwcompare = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["pwcompare"]) {
@@ -392,6 +468,83 @@ impl Interpreter {
         };
         if est_rows.is_empty() {
             return Err("margins: estimation sample is empty".to_string());
+        }
+
+        // Implicit contrast mode: enable automatically when any term in marginlist or over()
+        // carries a Stata contrast operator (r., rb#., ar., a., g., gw., h., hw., j., jw., p., q.).
+        let has_contrast_op = |tok: &str| -> bool {
+            let t = tok.trim();
+            if let Some((op_raw, _)) = t.split_once('.') {
+                let ol = op_raw.trim().to_ascii_lowercase();
+                if matches!(ol.as_str(), "r" | "ar" | "a" | "g" | "gw" | "h" | "hw" | "j" | "jw" | "p" | "q") {
+                    return true;
+                }
+                if ol.starts_with("rb") && ol[2..].chars().all(|c| c.is_ascii_digit()) && ol.len() > 2 {
+                    return true;
+                }
+                if (ol.starts_with("p(") || ol.starts_with("q(")) && ol.ends_with(')') {
+                    return true;
+                }
+            }
+            false
+        };
+        if !do_contrast
+            && (split_names(main.trim()).iter().any(|t| has_contrast_op(t))
+                || over_vars.iter().any(|t| has_contrast_op(t)))
+        {
+            do_contrast = true;
+        }
+
+        // Route contrast mode cleanly when compatible (preserving legacy `contrast(nowald)`
+        // behavior for `betareg`/`ivprobit`/`gmm` tests that expect it verbatim).
+        let is_legacy_nowald = contrast_nowald
+            && over_vars.is_empty()
+            && !contrast_effects
+            && !contrast_overjoint
+            && !contrast_atjoint
+            && !contrast_marginswithin
+            && contrast_at_op.is_none()
+            && !at_scenarios.iter().any(|s| s.is_asobserved);
+        if do_contrast
+            && dydx_vars.is_none()
+            && !main.trim().contains('#')
+            && !main.trim().contains('@')
+            && !is_legacy_nowald
+            && matches!(
+                reg.kind,
+                ModelKind::Ols | ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog | ModelKind::Poisson
+            )
+            && !matches!(
+                reg.extra_e.get("cmd"),
+                Some(Cell::String(c)) if matches!(c.as_str(), "betareg" | "ivprobit" | "ivfprobit" | "zip" | "zinb" | "ziologit" | "zioprobit" | "churdle" | "hetoprobit" | "tpoisson" | "intreg")
+            )
+        {
+            let at_scens_simple: Vec<(bool, Vec<(String, String)>, Vec<(String, Vec<f64>)>, Vec<String>)> =
+                at_scenarios
+                    .iter()
+                    .map(|s| (s.is_asobserved, s.gens.clone(), s.vals.clone(), s.legend_lines.clone()))
+                    .collect();
+            return self.exec_margins_contrast(
+                main,
+                &reg,
+                &est_rows,
+                &over_vars,
+                subpop_var.as_deref(),
+                &at_scens_simple,
+                &at_specs,
+                contrast_overjoint,
+                contrast_atjoint,
+                contrast_marginswithin,
+                contrast_effects,
+                contrast_show_zp,
+                contrast_overall,
+                contrast_nowald,
+                contrast_at_op.as_deref(),
+                is_unconditional,
+                post_results,
+                noatlegend,
+                quiet,
+            );
         }
 
         let s_env = self.scalar_env();
@@ -2627,6 +2780,1611 @@ impl Interpreter {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+    fn exec_margins_contrast(
+        &mut self,
+        main: &str,
+        reg: &FittedRegression,
+        est_rows: &[usize],
+        over_vars: &[String],
+        subpop_var: Option<&str>,
+        at_scens: &[(bool, Vec<(String, String)>, Vec<(String, Vec<f64>)>, Vec<String>)],
+        at_specs: &[(String, Vec<f64>)],
+        contrast_overjoint: bool,
+        contrast_atjoint: bool,
+        contrast_marginswithin: bool,
+        contrast_effects: bool,
+        contrast_show_zp: bool,
+        contrast_overall: bool,
+        contrast_nowald: bool,
+        contrast_at_op: Option<&str>,
+        is_unconditional: bool,
+        post_results: bool,
+        noatlegend: bool,
+        quiet: bool,
+    ) -> Result<(), String> {
+        #[derive(Clone, PartialEq, Eq)]
+        enum McOp {
+            None,
+            Ref(usize),
+            RevAdj,
+            Adj,
+            Grand,
+            GrandW,
+            Helmert,
+            HelmertW,
+            RevHelmert,
+            RevHelmertW,
+            Poly(Vec<usize>),
+            PolySeq(Vec<usize>),
+        }
+        let parse_mc_op_str = |op_raw: &str| -> Result<McOp, String> {
+            let ol = op_raw.trim().to_ascii_lowercase();
+            let op = if ol.is_empty() {
+                McOp::None
+            } else if ol == "r" {
+                McOp::Ref(0)
+            } else if let Some(rest_b) = ol.strip_prefix("rb") {
+                let idx = rest_b.parse::<usize>().unwrap_or(1).saturating_sub(1);
+                McOp::Ref(idx)
+            } else if ol == "ar" {
+                McOp::RevAdj
+            } else if ol == "a" {
+                McOp::Adj
+            } else if ol == "g" {
+                McOp::Grand
+            } else if ol == "gw" {
+                McOp::GrandW
+            } else if ol == "h" {
+                McOp::Helmert
+            } else if ol == "hw" {
+                McOp::HelmertW
+            } else if ol == "j" {
+                McOp::RevHelmert
+            } else if ol == "jw" {
+                McOp::RevHelmertW
+            } else if ol == "p" {
+                McOp::Poly(Vec::new())
+            } else if let Some(inner) = ol.strip_prefix("p(").and_then(|s| s.strip_suffix(')')) {
+                let degs = inner
+                    .replace(',', " ")
+                    .split_whitespace()
+                    .filter_map(|s| s.parse::<usize>().ok())
+                    .collect();
+                McOp::Poly(degs)
+            } else if ol == "q" {
+                McOp::PolySeq(Vec::new())
+            } else if let Some(inner) = ol.strip_prefix("q(").and_then(|s| s.strip_suffix(')')) {
+                let degs = inner
+                    .replace(',', " ")
+                    .split_whitespace()
+                    .filter_map(|s| s.parse::<usize>().ok())
+                    .collect();
+                McOp::PolySeq(degs)
+            } else if ol == "i" {
+                McOp::None
+            } else {
+                return Err(rc_err(198, format!("contrast operator '{op_raw}.' not implemented")));
+            };
+            Ok(op)
+        };
+        let parse_mc_term = |tok: &str| -> Result<(McOp, String), String> {
+            let t = tok.trim();
+            if let Some((op_raw, vname)) = t.split_once('.') {
+                Ok((parse_mc_op_str(op_raw)?, vname.trim().to_string()))
+            } else {
+                Ok((McOp::None, t.to_string()))
+            }
+        };
+        let at_op: Option<McOp> = match contrast_at_op {
+            Some(raw) => {
+                let op_part = raw.split_once('.').map(|(a, _)| a).unwrap_or(raw);
+                let parsed = parse_mc_op_str(op_part)?;
+                if parsed == McOp::None { None } else { Some(parsed) }
+            }
+            None => None,
+        };
+
+        let poly_names = ["linear", "quadratic", "cubic", "quartic", "quintic", "degree 6", "degree 7"];
+        let build_poly = |coords: &[f64], want_degs: &[usize]| -> Vec<(String, Vec<f64>)> {
+            let k = coords.len();
+            let x_mean = coords.iter().sum::<f64>() / k as f64;
+            let mut basis: Vec<Vec<f64>> = vec![vec![1.0 / (k as f64).sqrt(); k]];
+            let mut out = Vec::new();
+            for deg in 1..k {
+                let mut v: Vec<f64> = coords.iter().map(|&x| (x - x_mean).powi(deg as i32)).collect();
+                for b in &basis {
+                    let dot: f64 = v.iter().zip(b.iter()).map(|(a, c)| a * c).sum();
+                    for j in 0..k {
+                        v[j] -= dot * b[j];
+                    }
+                }
+                let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
+                if norm > 1e-12 {
+                    for a in &mut v {
+                        *a /= norm;
+                    }
+                }
+                basis.push(v.clone());
+                if want_degs.is_empty() || want_degs.contains(&deg) {
+                    let nm = poly_names
+                        .get(deg - 1)
+                        .map(|s| format!("({s})"))
+                        .unwrap_or_else(|| format!("(deg {deg})"));
+                    out.push((nm, v));
+                }
+            }
+            out
+        };
+        let build_op_rows = |op: &McOp, lvls: &[f64], lbls: &[String], counts: &[usize], use_base_word: bool| -> Vec<(String, Vec<f64>)> {
+            let k = lvls.len();
+            if k < 2 {
+                return Vec::new();
+            }
+            match op {
+                McOp::None | McOp::Ref(_) => {
+                    let base = match op {
+                        McOp::Ref(b) => (*b).min(k - 1),
+                        _ => 0,
+                    };
+                    let mut out = Vec::new();
+                    for j in 0..k {
+                        if j == base {
+                            continue;
+                        }
+                        let mut w = vec![0.0; k];
+                        w[j] = 1.0;
+                        w[base] = -1.0;
+                        let base_lbl = if use_base_word { "base" } else { lbls[base].as_str() };
+                        out.push((format!("({} vs {base_lbl})", lbls[j]), w));
+                    }
+                    out
+                }
+                McOp::RevAdj => {
+                    (1..k)
+                        .map(|j| {
+                            let mut w = vec![0.0; k];
+                            w[j] = 1.0;
+                            w[j - 1] = -1.0;
+                            (format!("({} vs {})", lbls[j], lbls[j - 1]), w)
+                        })
+                        .collect()
+                }
+                McOp::Adj => {
+                    (0..(k - 1))
+                        .map(|j| {
+                            let mut w = vec![0.0; k];
+                            w[j] = 1.0;
+                            w[j + 1] = -1.0;
+                            (format!("({} vs {})", lbls[j], lbls[j + 1]), w)
+                        })
+                        .collect()
+                }
+                McOp::Grand => {
+                    (0..k)
+                        .map(|j| {
+                            let mut w = vec![-1.0 / k as f64; k];
+                            w[j] += 1.0;
+                            (format!("({} vs mean)", lbls[j]), w)
+                        })
+                        .collect()
+                }
+                McOp::GrandW => {
+                    let tot = counts.iter().sum::<usize>() as f64;
+                    let denom = if tot > 0.0 { tot } else { k as f64 };
+                    (0..k)
+                        .map(|j| {
+                            let mut w: Vec<f64> = (0..k)
+                                .map(|l| -((if tot > 0.0 { counts[l] as f64 } else { 1.0 }) / denom))
+                                .collect();
+                            w[j] += 1.0;
+                            (format!("({} vs mean)", lbls[j]), w)
+                        })
+                        .collect()
+                }
+                McOp::Helmert => {
+                    (0..(k - 1))
+                        .map(|i| {
+                            let rem = (k - 1 - i) as f64;
+                            let mut w = vec![0.0; k];
+                            w[i] = 1.0;
+                            for j in (i + 1)..k {
+                                w[j] = -1.0 / rem;
+                            }
+                            let lbl = if i == k - 2 {
+                                format!("({} vs {})", lbls[i], lbls[k - 1])
+                            } else {
+                                format!("({} vs >{})", lbls[i], lbls[i])
+                            };
+                            (lbl, w)
+                        })
+                        .collect()
+                }
+                McOp::HelmertW => {
+                    (0..(k - 1))
+                        .map(|i| {
+                            let w_sub = counts[(i + 1)..k].iter().sum::<usize>() as f64;
+                            let mut w = vec![0.0; k];
+                            w[i] = 1.0;
+                            if w_sub > 0.0 {
+                                for j in (i + 1)..k {
+                                    w[j] = -(counts[j] as f64) / w_sub;
+                                }
+                            } else {
+                                let rem = (k - 1 - i) as f64;
+                                for j in (i + 1)..k {
+                                    w[j] = -1.0 / rem;
+                                }
+                            }
+                            let lbl = if i == k - 2 {
+                                format!("({} vs {})", lbls[i], lbls[k - 1])
+                            } else {
+                                format!("({} vs >{})", lbls[i], lbls[i])
+                            };
+                            (lbl, w)
+                        })
+                        .collect()
+                }
+                McOp::RevHelmert => {
+                    (1..k)
+                        .map(|i| {
+                            let prev = i as f64;
+                            let mut w = vec![0.0; k];
+                            for j in 0..i {
+                                w[j] = -1.0 / prev;
+                            }
+                            w[i] = 1.0;
+                            let lbl = if i == 1 {
+                                format!("({} vs {})", lbls[1], lbls[0])
+                            } else {
+                                format!("({} vs <{})", lbls[i], lbls[i])
+                            };
+                            (lbl, w)
+                        })
+                        .collect()
+                }
+                McOp::RevHelmertW => {
+                    (1..k)
+                        .map(|i| {
+                            let w_prev = counts[0..i].iter().sum::<usize>() as f64;
+                            let mut w = vec![0.0; k];
+                            if w_prev > 0.0 {
+                                for j in 0..i {
+                                    w[j] = -(counts[j] as f64) / w_prev;
+                                }
+                            } else {
+                                let prev = i as f64;
+                                for j in 0..i {
+                                    w[j] = -1.0 / prev;
+                                }
+                            }
+                            w[i] = 1.0;
+                            let lbl = if i == 1 {
+                                format!("({} vs {})", lbls[1], lbls[0])
+                            } else {
+                                format!("({} vs <{})", lbls[i], lbls[i])
+                            };
+                            (lbl, w)
+                        })
+                        .collect()
+                }
+                McOp::Poly(degs) => build_poly(lvls, degs),
+                McOp::PolySeq(degs) => {
+                    let seq: Vec<f64> = (1..=k).map(|i| i as f64).collect();
+                    build_poly(&seq, degs)
+                }
+            }
+        };
+
+        let eval_mu = |eta: f64| -> f64 {
+            match reg.kind {
+                ModelKind::Logit => 1.0 / (1.0 + (-eta).exp()),
+                ModelKind::Probit => normal_cdf(eta),
+                ModelKind::Cloglog => 1.0 - (-eta.exp()).exp(),
+                ModelKind::Poisson => eta.exp(),
+                _ => eta,
+            }
+        };
+        let eval_dmu = |eta: f64| -> f64 {
+            match reg.kind {
+                ModelKind::Logit => {
+                    let p = 1.0 / (1.0 + (-eta).exp());
+                    p * (1.0 - p)
+                }
+                ModelKind::Probit => (-0.5 * eta * eta).exp() / (2.0 * std::f64::consts::PI).sqrt(),
+                ModelKind::Cloglog => {
+                    let ee = eta.exp();
+                    ee * (-ee).exp()
+                }
+                ModelKind::Poisson => eta.exp(),
+                _ => 1.0,
+            }
+        };
+
+        let use_t = reg.kind == ModelKind::Ols && reg.df_r > 0;
+        let alpha = 1.0 - self.level / 100.0;
+        let crit = if use_t {
+            crate::regression::t_inv_two_sided(alpha, reg.df_r as f64)
+        } else {
+            normal_inv_cdf(1.0 - alpha / 2.0)
+        };
+        let k_coef = reg.coefs.len();
+        let n_est = est_rows.len();
+
+        let compute_wald = |l_rows: &[Vec<f64>], ests: &[f64], vm: &[Vec<f64>]| -> (usize, f64, f64) {
+            let q = l_rows.len();
+            let m = ests.len();
+            if q == 0 {
+                return (0, f64::NAN, f64::NAN);
+            }
+            let mut d = vec![0.0; q];
+            for a in 0..q {
+                for j in 0..m {
+                    d[a] += l_rows[a][j] * ests[j];
+                }
+            }
+            let mut vd = vec![vec![0.0; q]; q];
+            for a in 0..q {
+                for b in 0..q {
+                    let mut s = 0.0;
+                    for i in 0..m {
+                        let la = l_rows[a][i];
+                        if la == 0.0 { continue; }
+                        for j in 0..m {
+                            let lb = l_rows[b][j];
+                            if lb == 0.0 { continue; }
+                            s += la * vm[i][j] * lb;
+                        }
+                    }
+                    vd[a][b] = s;
+                }
+            }
+            let w = if q == 1 {
+                if vd[0][0] > 0.0 { d[0] * d[0] / vd[0][0] } else { f64::NAN }
+            } else if let Ok(vdi) = invert_matrix(&vd) {
+                let mut acc = 0.0;
+                for a in 0..q {
+                    for b in 0..q {
+                        acc += d[a] * vdi[a][b] * d[b];
+                    }
+                }
+                acc
+            } else {
+                f64::NAN
+            };
+            if !w.is_finite() {
+                return (q, f64::NAN, f64::NAN);
+            }
+            if use_t {
+                let f = w / q as f64;
+                (q, f, crate::regression::f_sf(f, q as f64, reg.df_r as f64))
+            } else {
+                (q, w, chi2_sf(w, q as f64))
+            }
+        };
+
+        let m_terms: Vec<(McOp, String)> = split_names(main.trim())
+            .into_iter()
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| parse_mc_term(&t))
+            .collect::<Result<Vec<_>, _>>()?;
+        let o_terms: Vec<(McOp, String)> = over_vars
+            .iter()
+            .map(|t| parse_mc_term(t))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let use_scenario_eval = at_scens
+            .iter()
+            .any(|(is_asobs, gens, _, _)| *is_asobs || !gens.is_empty());
+        let is_adjusted_pred = !use_scenario_eval && !at_specs.is_empty();
+        let title_str = if is_adjusted_pred {
+            "Contrasts of adjusted predictions"
+        } else {
+            "Contrasts of predictive margins"
+        };
+
+        let (
+            n_sub_opt,
+            at_legends,
+            wald_blocks, // Vec<(header_opt, Vec<(label, df, stat, p)>)>
+            effect_blocks, // Vec<(header_opt, Vec<(label, est, se, z, p, ll, ul)>)>
+            all_c_labels,
+            all_c_ests,
+            all_c_vcov,
+            all_l_rows,
+            l_cols,
+            k_terms_cnt,
+            r_wald_stats,
+            r_wald_ps,
+            r_wald_dfs,
+        ) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+
+            let subpop_mask_est: Vec<bool> = if let Some(sv) = subpop_var {
+                let scol = dataset.column_index(sv)?;
+                est_rows
+                    .iter()
+                    .map(|&r| {
+                        dataset.rows[r][scol]
+                            .as_number()
+                            .is_some_and(|v| v.is_finite() && v != 0.0)
+                    })
+                    .collect()
+            } else {
+                vec![true; n_est]
+            };
+            let n_sub: usize = subpop_mask_est.iter().filter(|&&b| b).count();
+            if n_sub == 0 {
+                return Err(rc_err(2000, "subpopulation is empty"));
+            }
+            let n_sub_opt = subpop_var.map(|_| n_sub);
+
+            // Precompute parameter influence functions phi_i = H^{-1} g_i for vce(unconditional).
+            let phi_rows: Option<Vec<Vec<f64>>> = if is_unconditional && n_est >= 2 {
+                let mut h = vec![vec![0.0; k_coef]; k_coef];
+                let mut scores: Vec<(f64, Vec<f64>)> = Vec::with_capacity(n_est);
+                let mut ok_all = true;
+                for &r in est_rows {
+                    let row = &dataset.rows[r];
+                    let Some(y) = row[reg.depvar_col].as_number() else {
+                        ok_all = false;
+                        break;
+                    };
+                    let mut x = Vec::with_capacity(k_coef);
+                    for t in &reg.terms {
+                        match t.eval(row) {
+                            Some(v) => x.push(v),
+                            None => {
+                                ok_all = false;
+                                break;
+                            }
+                        }
+                    }
+                    if !ok_all { break; }
+                    if !reg.noconstant {
+                        x.push(1.0);
+                    }
+                    if x.len() != k_coef {
+                        ok_all = false;
+                        break;
+                    }
+                    let mut eta: f64 = x.iter().zip(&reg.coefs).map(|(a, b)| a * b).sum();
+                    if let Some(oc) = reg.offset_col {
+                        if let Some(ov) = row[oc].as_number() {
+                            eta += if reg.offset_is_log { ov.ln() } else { ov };
+                        }
+                    }
+                    let (wt, sr) = match reg.kind {
+                        ModelKind::Poisson => {
+                            let mu = eta.exp();
+                            (mu, y - mu)
+                        }
+                        ModelKind::Logit => {
+                            let p = 1.0 / (1.0 + (-eta).exp());
+                            (p * (1.0 - p), y - p)
+                        }
+                        ModelKind::Probit => {
+                            let p = normal_cdf(eta);
+                            let ph = (-0.5 * eta * eta).exp() / (2.0 * std::f64::consts::PI).sqrt();
+                            let denom = (p * (1.0 - p)).max(1e-15);
+                            (ph * ph / denom, (y - p) * ph / denom)
+                        }
+                        ModelKind::Cloglog => {
+                            let ee = eta.exp();
+                            let p = 1.0 - (-ee).exp();
+                            let dp = ee * (-ee).exp();
+                            let denom = (p * (1.0 - p)).max(1e-15);
+                            (dp * dp / denom, (y - p) * dp / denom)
+                        }
+                        _ => (1.0, y - eta),
+                    };
+                    for a in 0..k_coef {
+                        let wxa = wt * x[a];
+                        for b in 0..k_coef {
+                            h[a][b] += wxa * x[b];
+                        }
+                    }
+                    scores.push((sr, x));
+                }
+                if ok_all {
+                    invert_matrix(&h).ok().map(|h_inv| {
+                        scores
+                            .into_iter()
+                            .map(|(sr, x)| {
+                                let mut phi = vec![0.0; k_coef];
+                                for a in 0..k_coef {
+                                    let mut s = 0.0;
+                                    for b in 0..k_coef {
+                                        s += h_inv[a][b] * x[b];
+                                    }
+                                    phi[a] = s * sr;
+                                }
+                                phi
+                            })
+                            .collect()
+                    })
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            // Build _at scenarios (each has per-est_row overrides + legend lines).
+            struct EvalAtPt {
+                fixed_ov: Vec<(usize, f64)>,
+                gen_ov: Vec<(usize, Vec<f64>)>,
+                legend: Vec<String>,
+            }
+            let mut at_pts: Vec<EvalAtPt> = Vec::new();
+            if use_scenario_eval {
+                for (_, gens, vals, leg) in at_scens {
+                    let mut fixed_ov = Vec::new();
+                    for (vn, vs) in vals {
+                        let col = dataset.column_index(vn)?;
+                        if let Some(&v0) = vs.first() {
+                            fixed_ov.push((col, v0));
+                        }
+                    }
+                    let mut gen_ov = Vec::new();
+                    for (vn, expr) in gens {
+                        let col = dataset.column_index(vn)?;
+                        let mut row_env = self.scalar_env();
+                        row_env.dataset = Some(dataset);
+                        let mut cvals = Vec::with_capacity(n_est);
+                        for &r in est_rows {
+                            row_env.row = Some(r);
+                            let v = evaluate(expr, &row_env)
+                                .ok()
+                                .and_then(|c| c.as_number())
+                                .unwrap_or(f64::NAN);
+                            cvals.push(v);
+                        }
+                        gen_ov.push((col, cvals));
+                    }
+                    at_pts.push(EvalAtPt {
+                        fixed_ov,
+                        gen_ov,
+                        legend: leg.clone(),
+                    });
+                }
+            } else if !at_specs.is_empty() {
+                let mut grid: Vec<(Vec<(usize, f64)>, Vec<String>)> = vec![(Vec::new(), Vec::new())];
+                for (vn, vals) in at_specs {
+                    let col = dataset.column_index(vn)?;
+                    let mut next = Vec::with_capacity(grid.len() * vals.len());
+                    for (ov, lg) in &grid {
+                        for &v in vals {
+                            let mut nov = ov.clone();
+                            nov.push((col, v));
+                            let mut nlg = lg.clone();
+                            nlg.push(format!("{vn} = {}", coef_table::fmt_g(v, 9)));
+                            next.push((nov, nlg));
+                        }
+                    }
+                    grid = next;
+                }
+                for (ov, lg) in grid {
+                    at_pts.push(EvalAtPt {
+                        fixed_ov: ov,
+                        gen_ov: Vec::new(),
+                        legend: lg,
+                    });
+                }
+            }
+            let at_legends: Vec<Vec<String>> = at_pts.iter().map(|p| p.legend.clone()).collect();
+
+            // Helper: evaluate a single cell (mean, analytic gradient, optional per-est_row preds)
+            let eval_cell = |extra_ov: &[(usize, f64)], at_pt: Option<&EvalAtPt>, row_keep: &[bool]| -> (f64, Vec<f64>, Option<Vec<f64>>) {
+                let mut sum = 0.0;
+                let mut grad = vec![0.0; k_coef];
+                let mut cnt = 0usize;
+                let mut preds_opt = if is_unconditional { Some(vec![f64::NAN; n_est]) } else { None };
+                let mut x = vec![0.0; k_coef];
+                for (ei, &r) in est_rows.iter().enumerate() {
+                    if !row_keep[ei] {
+                        continue;
+                    }
+                    let mut row = dataset.rows[r].clone();
+                    if let Some(ap) = at_pt {
+                        for &(c, v) in &ap.fixed_ov {
+                            row[c] = Cell::Number(v);
+                        }
+                        for (c, vals) in &ap.gen_ov {
+                            row[*c] = Cell::Number(vals[ei]);
+                        }
+                    }
+                    for &(c, v) in extra_ov {
+                        row[c] = Cell::Number(v);
+                    }
+                    let mut ok = true;
+                    for (j, t) in reg.terms.iter().enumerate() {
+                        match t.eval(&row) {
+                            Some(v) => x[j] = v,
+                            None => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if !ok { continue; }
+                    if !reg.noconstant {
+                        x[reg.terms.len()] = 1.0;
+                    }
+                    let mut eta = 0.0;
+                    for j in 0..k_coef {
+                        eta += x[j] * reg.coefs[j];
+                    }
+                    if let Some(oc) = reg.offset_col {
+                        if let Some(ov) = row[oc].as_number() {
+                            eta += if reg.offset_is_log { ov.ln() } else { ov };
+                        }
+                    }
+                    let mu = eval_mu(eta);
+                    let dmu = eval_dmu(eta);
+                    if !mu.is_finite() { continue; }
+                    sum += mu;
+                    for j in 0..k_coef {
+                        grad[j] += dmu * x[j];
+                    }
+                    if let Some(ref mut pv) = preds_opt {
+                        pv[ei] = mu;
+                    }
+                    cnt += 1;
+                }
+                if cnt > 0 {
+                    let cf = cnt as f64;
+                    for j in 0..k_coef {
+                        grad[j] /= cf;
+                    }
+                    (sum / cf, grad, preds_opt)
+                } else {
+                    (f64::NAN, grad, preds_opt)
+                }
+            };
+
+            let build_cell_vcov = |means: &[f64], grads: &[Vec<f64>], preds_list: &[Option<Vec<f64>>], keeps: &[&[bool]]| -> Vec<Vec<f64>> {
+                let m = means.len();
+                if let Some(ref phis) = phi_rows {
+                    let mut vc = vec![vec![0.0; m]; m];
+                    let cnts: Vec<f64> = keeps
+                        .iter()
+                        .map(|kp| kp.iter().filter(|&&b| b).count() as f64)
+                        .collect();
+                    let mut psi = vec![0.0; m];
+                    for ei in 0..n_est {
+                        let phi = &phis[ei];
+                        for cm in 0..m {
+                            let cov_t = if keeps[cm][ei] && cnts[cm] > 0.0 {
+                                if let Some(ref pv) = preds_list[cm] {
+                                    if pv[ei].is_finite() { (pv[ei] - means[cm]) / cnts[cm] } else { 0.0 }
+                                } else {
+                                    0.0
+                                }
+                            } else {
+                                0.0
+                            };
+                            let mut par_t = 0.0;
+                            for j in 0..k_coef {
+                                par_t += grads[cm][j] * phi[j];
+                            }
+                            psi[cm] = cov_t + par_t;
+                        }
+                        for a in 0..m {
+                            let pa = psi[a];
+                            for b in 0..m {
+                                vc[a][b] += pa * psi[b];
+                            }
+                        }
+                    }
+                    let scale = if n_est > 1 { n_est as f64 / (n_est - 1) as f64 } else { 1.0 };
+                    for a in 0..m {
+                        for b in 0..m {
+                            vc[a][b] *= scale;
+                        }
+                    }
+                    vc
+                } else {
+                    let mut vc = vec![vec![0.0; m]; m];
+                    for a in 0..m {
+                        for b in 0..m {
+                            let mut s = 0.0;
+                            for i in 0..k_coef {
+                                let gi = grads[a][i];
+                                if gi == 0.0 { continue; }
+                                for j in 0..k_coef {
+                                    let gj = grads[b][j];
+                                    if gj == 0.0 { continue; }
+                                    s += gi * reg.vcov[i][j] * gj;
+                                }
+                            }
+                            vc[a][b] = s;
+                        }
+                    }
+                    vc
+                }
+            };
+
+            let collect_levels = |vn: &str| -> Result<(usize, Vec<f64>, Vec<String>, Vec<usize>), String> {
+                let col = dataset.column_index(vn)?;
+                let mut map: std::collections::BTreeMap<u64, (f64, usize)> = std::collections::BTreeMap::new();
+                for (ei, &r) in est_rows.iter().enumerate() {
+                    if !subpop_mask_est[ei] {
+                        continue;
+                    }
+                    if let Some(v) = dataset.rows[r][col].as_number() {
+                        let e = map.entry(v.to_bits()).or_insert((v, 0));
+                        e.1 += 1;
+                    }
+                }
+                let mut pairs: Vec<(f64, usize)> = map.into_values().collect();
+                pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let lvls: Vec<f64> = pairs.iter().map(|p| p.0).collect();
+                let counts: Vec<usize> = pairs.iter().map(|p| p.1).collect();
+                let lbls: Vec<String> = lvls
+                    .iter()
+                    .map(|&lv| {
+                        let ls = if lv.fract() == 0.0 { format!("{lv:.0}") } else { format!("{lv}") };
+                        coef_table::lookup_value_label(Some(dataset), vn, &ls).unwrap_or(ls)
+                    })
+                    .collect();
+                Ok((col, lvls, lbls, counts))
+            };
+
+            let mut wald_blocks: Vec<(Option<String>, Vec<(String, usize, f64, f64)>)> = Vec::new();
+            let mut effect_blocks: Vec<(Option<String>, Vec<(String, f64, f64, f64, f64, f64, f64)>)> = Vec::new();
+            let mut all_c_labels: Vec<String> = Vec::new();
+            let mut all_c_ests: Vec<f64> = Vec::new();
+            let mut all_l_rows: Vec<Vec<f64>> = Vec::new();
+            let mut r_wald_stats: Vec<f64> = Vec::new();
+            let mut r_wald_ps: Vec<f64> = Vec::new();
+            let mut r_wald_dfs: Vec<f64> = Vec::new();
+            let l_cols: usize;
+            let k_terms_cnt: usize;
+            let mut final_c_vcov: Vec<Vec<f64>>;
+
+            let push_effects_and_cov = |hdr: Option<String>,
+                                        c_lbls: &[String],
+                                        c_l_rows: &[Vec<f64>],
+                                        cell_means: &[f64],
+                                        cell_vcov: &[Vec<f64>],
+                                        eff_blocks: &mut Vec<(Option<String>, Vec<(String, f64, f64, f64, f64, f64, f64)>)>,
+                                        ac_lbls: &mut Vec<String>,
+                                        ac_ests: &mut Vec<f64>,
+                                        ac_lrows: &mut Vec<Vec<f64>>| -> Vec<Vec<f64>> {
+                let qc = c_l_rows.len();
+                let m = cell_means.len();
+                let mut c_vc = vec![vec![0.0; qc]; qc];
+                let mut rows = Vec::with_capacity(qc);
+                for a in 0..qc {
+                    let mut est = 0.0;
+                    for j in 0..m {
+                        est += c_l_rows[a][j] * cell_means[j];
+                    }
+                    for b in 0..qc {
+                        let mut s = 0.0;
+                        for i in 0..m {
+                            let la = c_l_rows[a][i];
+                            if la == 0.0 { continue; }
+                            for j in 0..m {
+                                let lb = c_l_rows[b][j];
+                                if lb == 0.0 { continue; }
+                                s += la * cell_vcov[i][j] * lb;
+                            }
+                        }
+                        c_vc[a][b] = s;
+                    }
+                    let se = c_vc[a][a].max(0.0).sqrt();
+                    let z = if se > 0.0 { est / se } else { f64::NAN };
+                    let pv = if z.is_finite() {
+                        if use_t {
+                            crate::regression::t_two_sided_p(z.abs(), reg.df_r as f64)
+                        } else {
+                            2.0 * (1.0 - normal_cdf(z.abs()))
+                        }
+                    } else {
+                        f64::NAN
+                    };
+                    rows.push((c_lbls[a].clone(), est, se, z, pv, est - crit * se, est + crit * se));
+                    ac_lbls.push(c_lbls[a].clone());
+                    ac_ests.push(est);
+                    ac_lrows.push(c_l_rows[a].clone());
+                }
+                eff_blocks.push((hdr, rows));
+                c_vc
+            };
+
+            if m_terms.is_empty() && at_pts.len() >= 2 {
+                // Ex 9: `margins, at(...) at(...) contrast(atcontrast(r._at))`
+                k_terms_cnt = 1;
+                let n_at = at_pts.len();
+                let mut cell_means = Vec::with_capacity(n_at);
+                let mut cell_grads = Vec::with_capacity(n_at);
+                let mut cell_preds = Vec::with_capacity(n_at);
+                let mut keeps: Vec<&[bool]> = Vec::with_capacity(n_at);
+                for ap in &at_pts {
+                    let (m, g, pr) = eval_cell(&[], Some(ap), &subpop_mask_est);
+                    cell_means.push(m);
+                    cell_grads.push(g);
+                    cell_preds.push(pr);
+                    keeps.push(&subpop_mask_est);
+                }
+                let cell_vcov = build_cell_vcov(&cell_means, &cell_grads, &cell_preds, &keeps);
+                let at_lvls: Vec<f64> = (1..=n_at).map(|i| i as f64).collect();
+                let at_lbls: Vec<String> = (1..=n_at).map(|i| i.to_string()).collect();
+                let at_cnts = vec![n_sub; n_at];
+                let op_use = at_op.as_ref().unwrap_or(&McOp::Ref(0));
+                let op_rows = build_op_rows(op_use, &at_lvls, &at_lbls, &at_cnts, false);
+                let c_lbls: Vec<String> = op_rows.iter().map(|(l, _)| l.clone()).collect();
+                let c_lrows: Vec<Vec<f64>> = op_rows.iter().map(|(_, w)| w.clone()).collect();
+                l_cols = n_at;
+                let (j_df, j_stat, j_p) = compute_wald(&c_lrows, &cell_means, &cell_vcov);
+                if c_lrows.len() == 1 {
+                    wald_blocks.push((None, vec![("_at".to_string(), j_df, j_stat, j_p)]));
+                    r_wald_stats.push(j_stat);
+                    r_wald_ps.push(j_p);
+                    r_wald_dfs.push(j_df as f64);
+                } else {
+                    let mut wrows = Vec::new();
+                    for (lbl, lrow) in c_lbls.iter().zip(&c_lrows) {
+                        let (df1, s1, p1) = compute_wald(std::slice::from_ref(lrow), &cell_means, &cell_vcov);
+                        wrows.push((lbl.clone(), df1, s1, p1));
+                        r_wald_stats.push(s1);
+                        r_wald_ps.push(p1);
+                        r_wald_dfs.push(df1 as f64);
+                    }
+                    wrows.push(("Joint".to_string(), j_df, j_stat, j_p));
+                    wald_blocks.push((Some("_at".to_string()), wrows));
+                }
+                final_c_vcov = push_effects_and_cov(
+                    Some("_at".to_string()),
+                    &c_lbls,
+                    &c_lrows,
+                    &cell_means,
+                    &cell_vcov,
+                    &mut effect_blocks,
+                    &mut all_c_labels,
+                    &mut all_c_ests,
+                    &mut all_l_rows,
+                );
+            } else if o_terms.len() == 1 && m_terms.len() == 1 {
+                // Ex 2b, 3a, 3b, 4a, 4b: one margin var + one over() var
+                k_terms_cnt = 1;
+                let (ref o_op, ref o_vn) = o_terms[0];
+                let (ref m_op, ref m_vn) = m_terms[0];
+                let (o_col, o_lvls, o_lbls, o_cnts) = collect_levels(o_vn)?;
+                let (m_col, m_lvls, m_lbls, m_cnts) = collect_levels(m_vn)?;
+                let n_o = o_lvls.len();
+                let n_m = m_lvls.len();
+                let mut o_keeps: Vec<Vec<bool>> = Vec::with_capacity(n_o);
+                for &ov in &o_lvls {
+                    let kp: Vec<bool> = est_rows
+                        .iter()
+                        .enumerate()
+                        .map(|(ei, &r)| {
+                            subpop_mask_est[ei]
+                                && dataset.rows[r][o_col]
+                                    .as_number()
+                                    .is_some_and(|v| (v - ov).abs() < 1e-12)
+                        })
+                        .collect();
+                    o_keeps.push(kp);
+                }
+                // Cell layout: idx = gi * n_m + mi
+                let n_cells = n_o * n_m;
+                l_cols = n_cells;
+                let mut cell_means = Vec::with_capacity(n_cells);
+                let mut cell_grads = Vec::with_capacity(n_cells);
+                let mut cell_preds = Vec::with_capacity(n_cells);
+                let mut keeps_ref: Vec<&[bool]> = Vec::with_capacity(n_cells);
+                for gi in 0..n_o {
+                    for mi in 0..n_m {
+                        let ov = [(m_col, m_lvls[mi])];
+                        let (m, g, pr) = eval_cell(&ov, None, &o_keeps[gi]);
+                        cell_means.push(m);
+                        cell_grads.push(g);
+                        cell_preds.push(pr);
+                        keeps_ref.push(&o_keeps[gi]);
+                    }
+                }
+                let cell_vcov = build_cell_vcov(&cell_means, &cell_grads, &cell_preds, &keeps_ref);
+
+                if *o_op == McOp::None && !contrast_overjoint {
+                    // Ex 2b: contrast m_vn within each level of o_vn
+                    let m_rows = build_op_rows(m_op, &m_lvls, &m_lbls, &m_cnts, false);
+                    let mut c_lbls = Vec::new();
+                    let mut c_lrows = Vec::new();
+                    for (mlbl, mw) in &m_rows {
+                        for gi in 0..n_o {
+                            let mut w = vec![0.0; n_cells];
+                            for mi in 0..n_m {
+                                w[gi * n_m + mi] = mw[mi];
+                            }
+                            c_lbls.push(format!("{mlbl} {}", o_lbls[gi]));
+                            c_lrows.push(w);
+                        }
+                    }
+                    let hdr = format!("{m_vn}@{o_vn}");
+                    let mut wrows = Vec::new();
+                    for (lbl, lrow) in c_lbls.iter().zip(&c_lrows) {
+                        let (df1, s1, p1) = compute_wald(std::slice::from_ref(lrow), &cell_means, &cell_vcov);
+                        wrows.push((lbl.clone(), df1, s1, p1));
+                        r_wald_stats.push(s1);
+                        r_wald_ps.push(p1);
+                        r_wald_dfs.push(df1 as f64);
+                    }
+                    let (j_df, j_stat, j_p) = compute_wald(&c_lrows, &cell_means, &cell_vcov);
+                    wrows.push(("Joint".to_string(), j_df, j_stat, j_p));
+                    wald_blocks.push((Some(hdr.clone()), wrows));
+                    final_c_vcov = push_effects_and_cov(
+                        Some(hdr),
+                        &c_lbls,
+                        &c_lrows,
+                        &cell_means,
+                        &cell_vcov,
+                        &mut effect_blocks,
+                        &mut all_c_labels,
+                        &mut all_c_ests,
+                        &mut all_l_rows,
+                    );
+                } else if *o_op != McOp::None && *m_op == McOp::None && contrast_marginswithin {
+                    // Ex 4b: marginswithin — contrast o_vn within each level of m_vn
+                    let o_rows = build_op_rows(o_op, &o_lvls, &o_lbls, &o_cnts, false);
+                    let mut c_lbls = Vec::new();
+                    let mut c_lrows = Vec::new();
+                    for (olbl, ow) in &o_rows {
+                        for mi in 0..n_m {
+                            let mut w = vec![0.0; n_cells];
+                            for gi in 0..n_o {
+                                w[gi * n_m + mi] = ow[gi];
+                            }
+                            c_lbls.push(format!("{olbl} {}", m_lbls[mi]));
+                            c_lrows.push(w);
+                        }
+                    }
+                    let hdr = format!("{o_vn}@{m_vn}");
+                    let mut wrows = Vec::new();
+                    for (lbl, lrow) in c_lbls.iter().zip(&c_lrows) {
+                        let (df1, s1, p1) = compute_wald(std::slice::from_ref(lrow), &cell_means, &cell_vcov);
+                        wrows.push((lbl.clone(), df1, s1, p1));
+                        r_wald_stats.push(s1);
+                        r_wald_ps.push(p1);
+                        r_wald_dfs.push(df1 as f64);
+                    }
+                    let (j_df, j_stat, j_p) = compute_wald(&c_lrows, &cell_means, &cell_vcov);
+                    wrows.push(("Joint".to_string(), j_df, j_stat, j_p));
+                    wald_blocks.push((Some(hdr.clone()), wrows));
+                    final_c_vcov = push_effects_and_cov(
+                        Some(hdr),
+                        &c_lbls,
+                        &c_lrows,
+                        &cell_means,
+                        &cell_vcov,
+                        &mut effect_blocks,
+                        &mut all_c_labels,
+                        &mut all_c_ests,
+                        &mut all_l_rows,
+                    );
+                } else {
+                    // Ex 3a, 3b, 4a: double differences (Kronecker product of o_rows x m_rows)
+                    let o_op_use = if *o_op == McOp::None { &McOp::Ref(0) } else { o_op };
+                    let m_op_use = if *m_op == McOp::None { &McOp::Ref(0) } else { m_op };
+                    let o_rows = build_op_rows(o_op_use, &o_lvls, &o_lbls, &o_cnts, false);
+                    let m_rows = build_op_rows(m_op_use, &m_lvls, &m_lbls, &m_cnts, *m_op == McOp::None);
+                    let hdr = format!("{o_vn}#{m_vn}");
+                    let mut c_lbls = Vec::new();
+                    let mut c_lrows = Vec::new();
+                    for (olbl, ow) in &o_rows {
+                        for (mlbl, mw) in &m_rows {
+                            let mut w = vec![0.0; n_cells];
+                            for gi in 0..n_o {
+                                for mi in 0..n_m {
+                                    w[gi * n_m + mi] = ow[gi] * mw[mi];
+                                }
+                            }
+                            c_lbls.push(format!("{olbl} {mlbl}"));
+                            c_lrows.push(w);
+                        }
+                    }
+                    let mut wrows = Vec::new();
+                    if *o_op == McOp::None && contrast_overjoint {
+                        // Ex 3b: joint across o_vn for each m_vn contrast
+                        for (mi_c, (mlbl, _)) in m_rows.iter().enumerate() {
+                            let sub_l: Vec<Vec<f64>> = (0..o_rows.len())
+                                .map(|oi_c| c_lrows[oi_c * m_rows.len() + mi_c].clone())
+                                .collect();
+                            let (df_g, s_g, p_g) = compute_wald(&sub_l, &cell_means, &cell_vcov);
+                            wrows.push((format!("(joint) {mlbl}"), df_g, s_g, p_g));
+                            r_wald_stats.push(s_g);
+                            r_wald_ps.push(p_g);
+                            r_wald_dfs.push(df_g as f64);
+                        }
+                    } else if *m_op == McOp::None {
+                        // Ex 4a: joint across m_vn for each o_vn contrast
+                        for (oi_c, (olbl, _)) in o_rows.iter().enumerate() {
+                            let sub_l: Vec<Vec<f64>> = (0..m_rows.len())
+                                .map(|mi_c| c_lrows[oi_c * m_rows.len() + mi_c].clone())
+                                .collect();
+                            let (df_g, s_g, p_g) = compute_wald(&sub_l, &cell_means, &cell_vcov);
+                            wrows.push((format!("{olbl} (joint)"), df_g, s_g, p_g));
+                            r_wald_stats.push(s_g);
+                            r_wald_ps.push(p_g);
+                            r_wald_dfs.push(df_g as f64);
+                        }
+                    } else {
+                        // Ex 3a: individual 1-df tests
+                        for (lbl, lrow) in c_lbls.iter().zip(&c_lrows) {
+                            let (df1, s1, p1) = compute_wald(std::slice::from_ref(lrow), &cell_means, &cell_vcov);
+                            wrows.push((lbl.clone(), df1, s1, p1));
+                            r_wald_stats.push(s1);
+                            r_wald_ps.push(p1);
+                            r_wald_dfs.push(df1 as f64);
+                        }
+                    }
+                    let (j_df, j_stat, j_p) = compute_wald(&c_lrows, &cell_means, &cell_vcov);
+                    wrows.push(("Joint".to_string(), j_df, j_stat, j_p));
+                    wald_blocks.push((Some(hdr.clone()), wrows));
+
+                    let emit_effects = contrast_effects || (*o_op != McOp::None && *m_op != McOp::None);
+                    if emit_effects {
+                        final_c_vcov = push_effects_and_cov(
+                            Some(hdr),
+                            &c_lbls,
+                            &c_lrows,
+                            &cell_means,
+                            &cell_vcov,
+                            &mut effect_blocks,
+                            &mut all_c_labels,
+                            &mut all_c_ests,
+                            &mut all_l_rows,
+                        );
+                    } else {
+                        // Still populate r(b), r(V), r(L) for stored results.
+                        all_c_labels = c_lbls;
+                        all_c_ests = c_lrows
+                            .iter()
+                            .map(|lr| lr.iter().zip(&cell_means).map(|(a, b)| a * b).sum())
+                            .collect();
+                        let qc = c_lrows.len();
+                        final_c_vcov = vec![vec![0.0; qc]; qc];
+                        for a in 0..qc {
+                            for b in 0..qc {
+                                let mut s = 0.0;
+                                for i in 0..n_cells {
+                                    for j in 0..n_cells {
+                                        s += c_lrows[a][i] * cell_vcov[i][j] * c_lrows[b][j];
+                                    }
+                                }
+                                final_c_vcov[a][b] = s;
+                            }
+                        }
+                        all_l_rows = c_lrows;
+                    }
+                }
+            } else if at_pts.len() >= 2 && m_terms.len() == 1 {
+                // Ex 5a, 5b, 6: one margin var + multiple at() scenarios
+                k_terms_cnt = 1;
+                let (ref m_op, ref m_vn) = m_terms[0];
+                let (m_col, m_lvls, m_lbls, m_cnts) = collect_levels(m_vn)?;
+                let n_a = at_pts.len();
+                let n_m = m_lvls.len();
+                let n_cells = n_a * n_m;
+                l_cols = n_cells;
+                let mut cell_means = Vec::with_capacity(n_cells);
+                let mut cell_grads = Vec::with_capacity(n_cells);
+                let mut cell_preds = Vec::with_capacity(n_cells);
+                let mut keeps_ref: Vec<&[bool]> = Vec::with_capacity(n_cells);
+                for ai in 0..n_a {
+                    for mi in 0..n_m {
+                        let ov = [(m_col, m_lvls[mi])];
+                        let (m, g, pr) = eval_cell(&ov, Some(&at_pts[ai]), &subpop_mask_est);
+                        cell_means.push(m);
+                        cell_grads.push(g);
+                        cell_preds.push(pr);
+                        keeps_ref.push(&subpop_mask_est);
+                    }
+                }
+                let cell_vcov = build_cell_vcov(&cell_means, &cell_grads, &cell_preds, &keeps_ref);
+                let at_lvls: Vec<f64> = (1..=n_a).map(|i| i as f64).collect();
+                let at_lbls: Vec<String> = (1..=n_a).map(|i| i.to_string()).collect();
+                let at_cnts = vec![n_sub; n_a];
+
+                if at_op.is_none() && !contrast_atjoint {
+                    // Ex 5a: contrast m_vn within each _at
+                    let m_rows = build_op_rows(m_op, &m_lvls, &m_lbls, &m_cnts, false);
+                    let mut c_lbls = Vec::new();
+                    let mut c_lrows = Vec::new();
+                    for (mlbl, mw) in &m_rows {
+                        for ai in 0..n_a {
+                            let mut w = vec![0.0; n_cells];
+                            for mi in 0..n_m {
+                                w[ai * n_m + mi] = mw[mi];
+                            }
+                            c_lbls.push(format!("{mlbl} {}", ai + 1));
+                            c_lrows.push(w);
+                        }
+                    }
+                    let hdr = format!("{m_vn}@_at");
+                    let mut wrows = Vec::new();
+                    for (lbl, lrow) in c_lbls.iter().zip(&c_lrows) {
+                        let (df1, s1, p1) = compute_wald(std::slice::from_ref(lrow), &cell_means, &cell_vcov);
+                        wrows.push((lbl.clone(), df1, s1, p1));
+                        r_wald_stats.push(s1);
+                        r_wald_ps.push(p1);
+                        r_wald_dfs.push(df1 as f64);
+                    }
+                    let (j_df, j_stat, j_p) = compute_wald(&c_lrows, &cell_means, &cell_vcov);
+                    wrows.push(("Joint".to_string(), j_df, j_stat, j_p));
+                    wald_blocks.push((Some(hdr.clone()), wrows));
+                    final_c_vcov = push_effects_and_cov(
+                        Some(hdr),
+                        &c_lbls,
+                        &c_lrows,
+                        &cell_means,
+                        &cell_vcov,
+                        &mut effect_blocks,
+                        &mut all_c_labels,
+                        &mut all_c_ests,
+                        &mut all_l_rows,
+                    );
+                } else {
+                    // Ex 5b (atjoint) or Ex 6 (atcontrast(r))
+                    let a_op_use = at_op.as_ref().unwrap_or(&McOp::Ref(0));
+                    let m_op_use = if *m_op == McOp::None { &McOp::Ref(0) } else { m_op };
+                    let a_rows = build_op_rows(a_op_use, &at_lvls, &at_lbls, &at_cnts, false);
+                    let m_rows = build_op_rows(m_op_use, &m_lvls, &m_lbls, &m_cnts, false);
+                    let hdr = format!("_at#{m_vn}");
+                    let mut c_lbls = Vec::new();
+                    let mut c_lrows = Vec::new();
+                    for (albl, aw) in &a_rows {
+                        for (mlbl, mw) in &m_rows {
+                            let mut w = vec![0.0; n_cells];
+                            for ai in 0..n_a {
+                                for mi in 0..n_m {
+                                    w[ai * n_m + mi] = aw[ai] * mw[mi];
+                                }
+                            }
+                            c_lbls.push(format!("{albl} {mlbl}"));
+                            c_lrows.push(w);
+                        }
+                    }
+                    let mut wrows = Vec::new();
+                    if at_op.is_none() && contrast_atjoint {
+                        for (mi_c, (mlbl, _)) in m_rows.iter().enumerate() {
+                            let sub_l: Vec<Vec<f64>> = (0..a_rows.len())
+                                .map(|ai_c| c_lrows[ai_c * m_rows.len() + mi_c].clone())
+                                .collect();
+                            let (df_g, s_g, p_g) = compute_wald(&sub_l, &cell_means, &cell_vcov);
+                            wrows.push((format!("(joint) {mlbl}"), df_g, s_g, p_g));
+                            r_wald_stats.push(s_g);
+                            r_wald_ps.push(p_g);
+                            r_wald_dfs.push(df_g as f64);
+                        }
+                    } else {
+                        for (lbl, lrow) in c_lbls.iter().zip(&c_lrows) {
+                            let (df1, s1, p1) = compute_wald(std::slice::from_ref(lrow), &cell_means, &cell_vcov);
+                            wrows.push((lbl.clone(), df1, s1, p1));
+                            r_wald_stats.push(s1);
+                            r_wald_ps.push(p1);
+                            r_wald_dfs.push(df1 as f64);
+                        }
+                    }
+                    let (j_df, j_stat, j_p) = compute_wald(&c_lrows, &cell_means, &cell_vcov);
+                    wrows.push(("Joint".to_string(), j_df, j_stat, j_p));
+                    wald_blocks.push((Some(hdr.clone()), wrows));
+
+                    let emit_effects = contrast_effects || at_op.is_some();
+                    if emit_effects {
+                        final_c_vcov = push_effects_and_cov(
+                            Some(hdr),
+                            &c_lbls,
+                            &c_lrows,
+                            &cell_means,
+                            &cell_vcov,
+                            &mut effect_blocks,
+                            &mut all_c_labels,
+                            &mut all_c_ests,
+                            &mut all_l_rows,
+                        );
+                    } else {
+                        all_c_labels = c_lbls;
+                        all_c_ests = c_lrows
+                            .iter()
+                            .map(|lr| lr.iter().zip(&cell_means).map(|(a, b)| a * b).sum())
+                            .collect();
+                        let qc = c_lrows.len();
+                        final_c_vcov = vec![vec![0.0; qc]; qc];
+                        for a in 0..qc {
+                            for b in 0..qc {
+                                let mut s = 0.0;
+                                for i in 0..n_cells {
+                                    for j in 0..n_cells {
+                                        s += c_lrows[a][i] * cell_vcov[i][j] * c_lrows[b][j];
+                                    }
+                                }
+                                final_c_vcov[a][b] = s;
+                            }
+                        }
+                        all_l_rows = c_lrows;
+                    }
+                }
+            } else {
+                // Ex 1, 2a, 7, 8: one or more margin vars, no over(), <= 1 at()
+                let single_at = at_pts.first();
+                let mut total_cells = 0usize;
+                let mut var_results = Vec::new();
+                for (m_op, m_vn) in &m_terms {
+                    let (m_col, m_lvls, m_lbls, m_cnts) = collect_levels(m_vn)?;
+                    if m_lvls.len() < 2 { continue; }
+                    let n_m = m_lvls.len();
+                    let mut cmeans = Vec::with_capacity(n_m);
+                    let mut cgrads = Vec::with_capacity(n_m);
+                    let mut cpreds = Vec::with_capacity(n_m);
+                    let mut keeps_ref: Vec<&[bool]> = Vec::with_capacity(n_m);
+                    for &lv in &m_lvls {
+                        let ov = [(m_col, lv)];
+                        let (m, g, pr) = eval_cell(&ov, single_at, &subpop_mask_est);
+                        cmeans.push(m);
+                        cgrads.push(g);
+                        cpreds.push(pr);
+                        keeps_ref.push(&subpop_mask_est);
+                    }
+                    let cvc = build_cell_vcov(&cmeans, &cgrads, &cpreds, &keeps_ref);
+                    let op_use = if *m_op == McOp::None { &McOp::Ref(0) } else { m_op };
+                    let op_rows = build_op_rows(op_use, &m_lvls, &m_lbls, &m_cnts, false);
+                    total_cells += n_m;
+                    var_results.push((m_vn.clone(), m_op.clone(), cmeans, cvc, op_rows));
+                }
+                k_terms_cnt = var_results.len();
+                l_cols = total_cells;
+                let mut col_offset = 0usize;
+                let mut global_c_vars: Vec<Vec<Vec<f64>>> = Vec::new();
+                for (m_vn, m_op, cmeans, cvc, op_rows) in &var_results {
+                    let n_m = cmeans.len();
+                    let c_lbls: Vec<String> = op_rows.iter().map(|(l, _)| l.clone()).collect();
+                    let local_l: Vec<Vec<f64>> = op_rows.iter().map(|(_, w)| w.clone()).collect();
+                    let (j_df, j_stat, j_p) = compute_wald(&local_l, cmeans, cvc);
+                    if *m_op == McOp::None {
+                        wald_blocks.push((None, vec![(m_vn.clone(), j_df, j_stat, j_p)]));
+                        r_wald_stats.push(j_stat);
+                        r_wald_ps.push(j_p);
+                        r_wald_dfs.push(j_df as f64);
+                    } else if local_l.len() == 1 {
+                        wald_blocks.push((None, vec![(m_vn.clone(), j_df, j_stat, j_p)]));
+                        r_wald_stats.push(j_stat);
+                        r_wald_ps.push(j_p);
+                        r_wald_dfs.push(j_df as f64);
+                    } else {
+                        let mut wrows = Vec::new();
+                        for (lbl, lr) in c_lbls.iter().zip(&local_l) {
+                            let (df1, s1, p1) = compute_wald(std::slice::from_ref(lr), cmeans, cvc);
+                            wrows.push((lbl.clone(), df1, s1, p1));
+                            r_wald_stats.push(s1);
+                            r_wald_ps.push(p1);
+                            r_wald_dfs.push(df1 as f64);
+                        }
+                        wrows.push(("Joint".to_string(), j_df, j_stat, j_p));
+                        wald_blocks.push((Some(m_vn.clone()), wrows));
+                    }
+                    let mut pad_l = Vec::with_capacity(local_l.len());
+                    for lr in &local_l {
+                        let mut full = vec![0.0; total_cells];
+                        full[col_offset..col_offset + n_m].copy_from_slice(lr);
+                        pad_l.push(full);
+                    }
+                    if *m_op != McOp::None || contrast_effects {
+                        let cv = push_effects_and_cov(
+                            Some(m_vn.clone()),
+                            &c_lbls,
+                            &local_l,
+                            cmeans,
+                            cvc,
+                            &mut effect_blocks,
+                            &mut Vec::new(),
+                            &mut Vec::new(),
+                            &mut Vec::new(),
+                        );
+                        global_c_vars.push(cv);
+                        for (a, lbl) in c_lbls.iter().enumerate() {
+                            let est: f64 = local_l[a].iter().zip(cmeans).map(|(x, y)| x * y).sum();
+                            all_c_labels.push(lbl.clone());
+                            all_c_ests.push(est);
+                            all_l_rows.push(pad_l[a].clone());
+                        }
+                    } else {
+                        for (a, lbl) in c_lbls.iter().enumerate() {
+                            let est: f64 = local_l[a].iter().zip(cmeans).map(|(x, y)| x * y).sum();
+                            all_c_labels.push(lbl.clone());
+                            all_c_ests.push(est);
+                            all_l_rows.push(pad_l[a].clone());
+                        }
+                        let qc = local_l.len();
+                        let mut cv = vec![vec![0.0; qc]; qc];
+                        for a in 0..qc {
+                            for b in 0..qc {
+                                let mut s = 0.0;
+                                for i in 0..n_m {
+                                    for j in 0..n_m {
+                                        s += local_l[a][i] * cvc[i][j] * local_l[b][j];
+                                    }
+                                }
+                                cv[a][b] = s;
+                            }
+                        }
+                        global_c_vars.push(cv);
+                    }
+                    col_offset += n_m;
+                }
+                let qc_tot = all_c_ests.len();
+                final_c_vcov = vec![vec![0.0; qc_tot]; qc_tot];
+                let mut off = 0usize;
+                for cv in &global_c_vars {
+                    let s = cv.len();
+                    for a in 0..s {
+                        for b in 0..s {
+                            final_c_vcov[off + a][off + b] = cv[a][b];
+                        }
+                    }
+                    off += s;
+                }
+            }
+
+            (
+                n_sub_opt,
+                at_legends,
+                wald_blocks,
+                effect_blocks,
+                all_c_labels,
+                all_c_ests,
+                final_c_vcov,
+                all_l_rows,
+                l_cols,
+                k_terms_cnt,
+                r_wald_stats,
+                r_wald_ps,
+                r_wald_dfs,
+            )
+        };
+
+        // Build stored matrices r(b), r(V), r(table), r(L), r(chi2)/r(F), r(p), r(df).
+        let q_tot = all_c_ests.len();
+        let mut r_b = StataMatrix::filled(1, q_tot, 0.0);
+        r_b.data = all_c_ests.clone();
+        r_b.row_names = vec!["y1".to_string()];
+        r_b.col_names = all_c_labels.clone();
+        let mut r_v = StataMatrix::filled(q_tot, q_tot, 0.0);
+        for i in 0..q_tot {
+            for j in 0..q_tot {
+                r_v.data[i * q_tot + j] = all_c_vcov[i][j];
+            }
+        }
+        r_v.row_names = all_c_labels.clone();
+        r_v.col_names = all_c_labels.clone();
+        let mut r_table = StataMatrix::filled(9, q_tot, f64::NAN);
+        r_table.row_names = vec![
+            "b".into(), "se".into(), "z".into(), "pvalue".into(),
+            "ll".into(), "ul".into(), "df".into(), "crit".into(), "eform".into(),
+        ];
+        r_table.col_names = all_c_labels.clone();
+        for i in 0..q_tot {
+            let b = all_c_ests[i];
+            let se = all_c_vcov[i][i].max(0.0).sqrt();
+            let z = if se > 0.0 { b / se } else { f64::NAN };
+            let pv = if z.is_finite() {
+                if use_t { crate::regression::t_two_sided_p(z.abs(), reg.df_r as f64) } else { 2.0 * (1.0 - normal_cdf(z.abs())) }
+            } else { f64::NAN };
+            r_table.data[i] = b;
+            r_table.data[q_tot + i] = se;
+            r_table.data[2 * q_tot + i] = z;
+            r_table.data[3 * q_tot + i] = pv;
+            r_table.data[4 * q_tot + i] = b - crit * se;
+            r_table.data[5 * q_tot + i] = b + crit * se;
+            r_table.data[6 * q_tot + i] = if use_t { reg.df_r as f64 } else { f64::NAN };
+            r_table.data[7 * q_tot + i] = crit;
+            r_table.data[8 * q_tot + i] = 0.0;
+        }
+        let mut r_l = StataMatrix::filled(q_tot, l_cols.max(1), 0.0);
+        if l_cols > 0 {
+            for (ri, lr) in all_l_rows.iter().enumerate() {
+                for (ci, &val) in lr.iter().enumerate() {
+                    r_l.data[ri * l_cols + ci] = val;
+                }
+            }
+        }
+        let n_w = r_wald_stats.len().max(1);
+        let mut r_stat_mat = StataMatrix::filled(1, n_w, f64::NAN);
+        let mut r_p_mat = StataMatrix::filled(1, n_w, f64::NAN);
+        let mut r_df_mat = StataMatrix::filled(1, n_w, f64::NAN);
+        if !r_wald_stats.is_empty() {
+            r_stat_mat.data = r_wald_stats;
+            r_p_mat.data = r_wald_ps;
+            r_df_mat.data = r_wald_dfs;
+        }
+        let stat_mat_name = if use_t { "F" } else { "chi2" };
+        let overall_str = if contrast_overall { "overall".to_string() } else { String::new() };
+        let vce_label = match &reg.vce {
+            VceMode::Ols => "OLS",
+            VceMode::Oim => "OIM",
+            VceMode::Robust => "Robust",
+            VceMode::Hc2 => "HC2",
+            VceMode::Hc3 => "HC3",
+            VceMode::Cluster(_) => "Cluster",
+        };
+
+        self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(n_est as f64));
+        if let Some(ns) = n_sub_opt {
+            self.r_results.insert("N_sub".to_string(), Cell::Number(ns as f64));
+        }
+        self.r_results.insert("k_terms".to_string(), Cell::Number(k_terms_cnt as f64));
+        self.r_results.insert("cmd".to_string(), Cell::String("contrast".to_string()));
+        self.r_results.insert("cmd2".to_string(), Cell::String("margins".to_string()));
+        self.r_results.insert("overall".to_string(), Cell::String(overall_str.clone()));
+        self.r_results.insert("level".to_string(), Cell::Number(self.level));
+        self.r_results.insert("title".to_string(), Cell::String(title_str.to_string()));
+        self.r_results.insert("model_vce".to_string(), Cell::String(vce_label.to_ascii_lowercase()));
+        self.r_results.insert(
+            "vce".to_string(),
+            Cell::String(if is_unconditional { "unconditional" } else { "delta" }.to_string()),
+        );
+        self.r_matrices.clear();
+        self.r_matrices.insert("b".to_string(), r_b.clone());
+        self.r_matrices.insert("V".to_string(), r_v.clone());
+        self.r_matrices.insert("table".to_string(), r_table);
+        self.r_matrices.insert("L".to_string(), r_l.clone());
+        self.r_matrices.insert(stat_mat_name.to_string(), r_stat_mat.clone());
+        self.r_matrices.insert("p".to_string(), r_p_mat.clone());
+        self.r_matrices.insert("df".to_string(), r_df_mat.clone());
+
+        if post_results {
+            let mut posted = reg.clone();
+            posted.term_names = all_c_labels.clone();
+            posted.terms.clear();
+            posted.coefs = all_c_ests.clone();
+            posted.ses = (0..q_tot).map(|i| all_c_vcov[i][i].max(0.0).sqrt()).collect();
+            posted.vcov = all_c_vcov.clone();
+            posted.noconstant = true;
+            posted.rank = q_tot;
+            self.e_results.insert("cmd".to_string(), Cell::String("contrast".to_string()));
+            self.e_results.insert("cmd2".to_string(), Cell::String("margins".to_string()));
+            self.e_results.insert("k_terms".to_string(), Cell::Number(k_terms_cnt as f64));
+            self.e_results.insert("overall".to_string(), Cell::String(overall_str));
+            self.e_results.insert("N".to_string(), Cell::Number(n_est as f64));
+            self.e_results.insert("properties".to_string(), Cell::String("b V".to_string()));
+            self.e_matrices.insert("b".to_string(), r_b);
+            self.e_matrices.insert("V".to_string(), r_v);
+            self.e_matrices.insert("L".to_string(), r_l);
+            self.e_matrices.insert(stat_mat_name.to_string(), r_stat_mat);
+            self.e_matrices.insert("p".to_string(), r_p_mat);
+            self.e_matrices.insert("df".to_string(), r_df_mat);
+            self.b_coefs = Some(posted.coef_map());
+            self.se_coefs = Some(posted.se_map());
+            self.last_regression = Some(posted);
+        }
+
+        if !quiet {
+            println!(
+                "{title_str:<48}Number of obs   = {}",
+                coef_table::fmt_int_commas(n_est)
+            );
+            if let Some(ns) = n_sub_opt {
+                println!(
+                    "{:<48}Subpop. no. obs = {}",
+                    "",
+                    coef_table::fmt_int_commas(ns)
+                );
+            }
+            if !is_unconditional {
+                println!("Model VCE: {vce_label}");
+            }
+            let expr_line = match reg.kind {
+                ModelKind::Poisson => "Predicted number of events, predict()".to_string(),
+                ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog => {
+                    format!("Pr({}), predict()", reg.depvar_name)
+                }
+                _ => "Linear prediction, predict()".to_string(),
+            };
+            println!("Expression: {expr_line}");
+            if !o_terms.is_empty() {
+                let onames: Vec<&str> = o_terms.iter().map(|(_, v)| v.as_str()).collect();
+                println!("Over:       {}", onames.join(" "));
+            }
+            if !noatlegend && !at_legends.is_empty() {
+                for (i, lines) in at_legends.iter().enumerate() {
+                    for (li, line) in lines.iter().enumerate() {
+                        if li == 0 {
+                            println!("{:>2}._at: {line}", i + 1);
+                        } else {
+                            println!("        {line}");
+                        }
+                    }
+                }
+            }
+            if !contrast_nowald && !wald_blocks.is_empty() {
+                let stat_hdr = if use_t { "F" } else { "chi2" };
+                let p_hdr = if use_t { "P>F" } else { "P>chi2" };
+                let lbl_w = wald_blocks
+                    .iter()
+                    .flat_map(|(h, rs)| h.iter().map(|s| s.len()).chain(rs.iter().map(|r| r.0.len())))
+                    .max()
+                    .unwrap_or(12)
+                    .max(16);
+                let line_w = lbl_w + 30;
+                println!("{}", "-".repeat(line_w));
+                println!("{:>lbl_w$}   {:>5}   {:>9}   {:>8}", "", "df", stat_hdr, p_hdr);
+                println!("{}", "-".repeat(line_w));
+                for (hdr, rows) in &wald_blocks {
+                    if let Some(h) = hdr {
+                        println!("{h:>lbl_w$}");
+                    }
+                    for (rlbl, df_v, s_v, p_v) in rows {
+                        println!("{rlbl:>lbl_w$}   {df_v:>5}   {s_v:>9.2}   {p_v:>8.4}");
+                    }
+                    println!();
+                }
+                println!("{}", "-".repeat(line_w));
+            }
+            if !effect_blocks.is_empty() {
+                println!();
+                let se_hdr = if is_unconditional { "Unconditional" } else { "Delta-method" };
+                let lvl_txt = coef_table::fmt_level(self.level);
+                let lbl_w = effect_blocks
+                    .iter()
+                    .flat_map(|(h, rs)| h.iter().map(|s| s.len()).chain(rs.iter().map(|r| r.0.len())))
+                    .max()
+                    .unwrap_or(12)
+                    .max(20);
+                let line_w = if contrast_show_zp { lbl_w + 68 } else { lbl_w + 52 };
+                println!("{}", "-".repeat(line_w));
+                println!("{:>lbl_w$}   {:>11} {:>10}", "", "", se_hdr);
+                if contrast_show_zp {
+                    let st_name = if use_t { "t" } else { "z" };
+                    println!(
+                        "{:>lbl_w$}   {:>11} {:>10} {:>7} {:>7}   [{lvl_txt}% conf. interval]",
+                        "", "Contrast", "std. err.", st_name, format!("P>|{st_name}|")
+                    );
+                } else {
+                    println!(
+                        "{:>lbl_w$}   {:>11} {:>10}   [{lvl_txt}% conf. interval]",
+                        "", "Contrast", "std. err."
+                    );
+                }
+                println!("{}", "-".repeat(line_w));
+                for (hdr, rows) in &effect_blocks {
+                    if let Some(h) = hdr {
+                        println!("{h:>lbl_w$}");
+                    }
+                    for (rlbl, est, se, z, pv, lo, hi) in rows {
+                        if contrast_show_zp {
+                            println!(
+                                "{rlbl:>lbl_w$}   {:>11} {:>10} {:>7.2} {:>7.3}   {:>11} {:>11}",
+                                coef_table::fmt_g(*est, 9),
+                                coef_table::fmt_g(*se, 9),
+                                z,
+                                pv,
+                                coef_table::fmt_g(*lo, 9),
+                                coef_table::fmt_g(*hi, 9)
+                            );
+                        } else {
+                            println!(
+                                "{rlbl:>lbl_w$}   {:>11} {:>10}   {:>11} {:>11}",
+                                coef_table::fmt_g(*est, 9),
+                                coef_table::fmt_g(*se, 9),
+                                coef_table::fmt_g(*lo, 9),
+                                coef_table::fmt_g(*hi, 9)
+                            );
+                        }
+                    }
+                }
+                println!("{}", "-".repeat(line_w));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn exec_estat(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         // Estimators that register `e(estat_cmd)` own their `estat` subcommands.
         if let Some(Cell::String(cmd)) = self.e_results.get("estat_cmd") {
@@ -2687,6 +4445,7 @@ impl Interpreter {
             "dualci" => return self.exec_estat_dualci(quiet),
             "coefplot" => return Ok(()),
             "endogeffects" => return self.exec_estat_endogeffects(&full_after, quiet),
+            "nproc" => return self.exec_estat_nproc(&full_after, quiet),
             other => return Err(format!("estat {other} is not implemented")),
         }
         let mut opts = ParsedOptions::parse("estat hettest", opts_part);
@@ -15116,6 +16875,17 @@ impl Interpreter {
         let Some(newvar) = newvars.into_iter().next() else {
             return Err(rc_err(198, "predict requires a new variable name"));
         };
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum RocPredStat {
+            Auc,
+            Roc,
+            InvRoc,
+            Pauc,
+        }
+        let mut stat = RocPredStat::Auc;
+        let mut at_var: Option<String> = None;
+        let mut classvar_opt: Option<String> = None;
+        let mut intpts: usize = 1000;
         let mut se_var: Option<String> = None;
         let mut ci_stub: Option<String> = None;
         let mut bfile_opt: Option<String> = None;
@@ -15124,7 +16894,23 @@ impl Interpreter {
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
             if low == "auc" {
-                // default statistic
+                stat = RocPredStat::Auc;
+            } else if low == "roc" {
+                stat = RocPredStat::Roc;
+            } else if low == "invroc" {
+                stat = RocPredStat::InvRoc;
+            } else if low == "pauc" {
+                stat = RocPredStat::Pauc;
+            } else if let Some(inner) = parse_paren_option(&opt, &["at"]) {
+                at_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["classvar", "classv"]) {
+                classvar_opt = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["intpts"]) {
+                let n = inner
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid intpts({inner})")))?;
+                intpts = n.max(10);
             } else if let Some(inner) = parse_paren_option(&opt, &["se"]) {
                 se_var = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["ci"]) {
@@ -15148,12 +16934,16 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not implemented after rocreg")));
             }
         }
+        if stat != RocPredStat::Auc && at_var.is_none() {
+            return Err(rc_err(198, "option at(varname) required for roc, invroc, or pauc"));
+        }
 
-        let b_mat = self
+        let b_mat_full = self
             .e_matrices
             .get("b")
             .cloned()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let v_mat_full = self.e_matrices.get("V").cloned();
         let roccov_names: Vec<String> = self
             .e_results
             .get("roccov")
@@ -15162,13 +16952,113 @@ impl Interpreter {
                 _ => None,
             })
             .unwrap_or_default();
-        let p = b_mat.data.len();
+
+        // Select parameter vector and covariance matrix for requested classifier (if multi-classifier).
+        let (theta_obs, theta_indices, v_sub): (Vec<f64>, Vec<usize>, Option<Vec<Vec<f64>>>) =
+            if let Some(ref cv) = classvar_opt {
+                let cv_low = cv.to_ascii_lowercase();
+                // 1) Check dedicated per-classifier matrices e(b_<cv>) / e(V_<cv>)
+                let alt_b_key = format!("b_{cv}");
+                let alt_v_key = format!("V_{cv}");
+                if let Some(bm) = self.e_matrices.get(&alt_b_key) {
+                    let th = bm.data.clone();
+                    let p_sub = th.len();
+                    let vm = self.e_matrices.get(&alt_v_key).and_then(|m| {
+                        if m.rows == p_sub && m.cols == p_sub {
+                            Some(
+                                (0..p_sub)
+                                    .map(|r| (0..p_sub).map(|c| m.data[r * p_sub + c]).collect())
+                                    .collect(),
+                            )
+                        } else {
+                            None
+                        }
+                    });
+                    (th, (0..p_sub).collect(), vm)
+                } else {
+                    // 2) Match columns in e(b) by equation prefix or name prefix `<cv>:` / `<cv>`
+                    let matched: Vec<usize> = (0..b_mat_full.data.len())
+                        .filter(|&j| {
+                            let eq = b_mat_full.col_eqs.get(j).map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+                            let nm = b_mat_full.col_names.get(j).map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+                            eq == cv_low
+                                || eq.starts_with(&format!("{cv_low}:"))
+                                || eq.starts_with(&format!("{cv_low}_"))
+                                || nm.starts_with(&format!("{cv_low}:"))
+                        })
+                        .collect();
+                    if !matched.is_empty() {
+                        let th: Vec<f64> = matched.iter().map(|&j| b_mat_full.data[j]).collect();
+                        let _p_sub = matched.len();
+                        let p_full = b_mat_full.data.len();
+                        let vm = v_mat_full.as_ref().and_then(|m| {
+                            if m.rows == p_full && m.cols == p_full {
+                                Some(
+                                    matched
+                                        .iter()
+                                        .map(|&r| matched.iter().map(|&c| m.data[r * p_full + c]).collect())
+                                        .collect(),
+                                )
+                            } else {
+                                None
+                            }
+                        });
+                        (th, matched, vm)
+                    } else {
+                        // 3) Check e(classvar) single-classifier match
+                        let cls_list: Vec<String> = self
+                            .e_results
+                            .get("classvar")
+                            .and_then(|c| match c {
+                                Cell::String(s) => Some(s.split_whitespace().map(|x| x.to_ascii_lowercase()).collect()),
+                                _ => None,
+                            })
+                            .unwrap_or_default();
+                        if cls_list.len() == 1 && cls_list[0] == cv_low {
+                            let p_full = b_mat_full.data.len();
+                            let vm = v_mat_full.as_ref().and_then(|m| {
+                                if m.rows == p_full && m.cols == p_full {
+                                    Some(
+                                        (0..p_full)
+                                            .map(|r| (0..p_full).map(|c| m.data[r * p_full + c]).collect())
+                                            .collect(),
+                                    )
+                                } else {
+                                    None
+                                }
+                            });
+                            (b_mat_full.data.clone(), (0..p_full).collect(), vm)
+                        } else {
+                            return Err(rc_err(
+                                198,
+                                format!("classifier {cv} not found in last rocreg estimates"),
+                            ));
+                        }
+                    }
+                }
+            } else {
+                let p_full = b_mat_full.data.len();
+                let vm = v_mat_full.as_ref().and_then(|m| {
+                    if m.rows == p_full && m.cols == p_full {
+                        Some(
+                            (0..p_full)
+                                .map(|r| (0..p_full).map(|c| m.data[r * p_full + c]).collect())
+                                .collect(),
+                        )
+                    } else {
+                        None
+                    }
+                });
+                (b_mat_full.data.clone(), (0..p_full).collect(), vm)
+            };
+
+        let p = theta_obs.len();
         let k_rc = roccov_names.len();
         if p < k_rc + 2 {
-            return Err(rc_err(301, "rocreg predict auc requires parametric probit estimates"));
+            return Err(rc_err(301, "rocreg predict requires parametric probit estimates"));
         }
 
-        // Load bootstrap replicate matrix (either from bfile() or in-memory).
+        // Load bootstrap replicate matrix (from bfile() when provided).
         let boot_draws: Vec<Vec<f64>> = if let Some(ref bf) = bfile_opt {
             let mut fname = bf.clone();
             if !fname.to_ascii_lowercase().ends_with(".dta") {
@@ -15181,12 +17071,13 @@ impl Interpreter {
             };
             let bds = Dataset::from_dta(&path)
                 .map_err(|e| rc_err(601, format!("cannot open bfile {fname}: {e}")))?;
+            let max_idx = theta_indices.iter().copied().max().unwrap_or(0);
             let mut draws = Vec::with_capacity(bds.row_count());
             for row in &bds.rows {
-                if row.len() >= p {
+                if row.len() > max_idx {
                     let mut v = Vec::with_capacity(p);
                     let mut ok = true;
-                    for j in 0..p {
+                    for &j in &theta_indices {
                         if let Some(x) = row[j].as_number() {
                             v.push(x);
                         } else {
@@ -15223,8 +17114,121 @@ impl Interpreter {
                 sorted[k - 1]
             }
         };
+        let norm_pdf = |x: f64| -> f64 {
+            (-0.5 * x * x).exp() / (2.0 * std::f64::consts::PI).sqrt()
+        };
+        let eval_stat = |theta: &[f64], x_rc: &[f64], at_val: f64| -> f64 {
+            let mut a = theta[k_rc];
+            for j in 0..k_rc {
+                a += theta[j] * x_rc[j];
+            }
+            let s = theta[k_rc + 1];
+            match stat {
+                RocPredStat::Auc => normal_cdf(a / (1.0 + s * s).sqrt()),
+                RocPredStat::Roc => {
+                    if !at_val.is_finite() || at_val <= 0.0 || at_val >= 1.0 {
+                        f64::NAN
+                    } else {
+                        normal_cdf(a + s * normal_inv_cdf(at_val))
+                    }
+                }
+                RocPredStat::InvRoc => {
+                    if !at_val.is_finite() || at_val <= 0.0 || at_val >= 1.0 || s.abs() < 1e-12 {
+                        f64::NAN
+                    } else {
+                        normal_cdf((normal_inv_cdf(at_val) - a) / s)
+                    }
+                }
+                RocPredStat::Pauc => {
+                    if !at_val.is_finite() || at_val <= 0.0 || at_val > 1.0 {
+                        f64::NAN
+                    } else {
+                        let n = intpts;
+                        let h = at_val / n as f64;
+                        let f_end = if s > 0.0 { 0.0 } else if s < 0.0 { 1.0 } else { normal_cdf(a) };
+                        let mut sum = 0.5 * f_end;
+                        for m in 1..n {
+                            let t = m as f64 * h;
+                            sum += normal_cdf(a + s * normal_inv_cdf(t));
+                        }
+                        if at_val < 1.0 {
+                            sum += 0.5 * normal_cdf(a + s * normal_inv_cdf(at_val));
+                        } else {
+                            let f1 = if s > 0.0 { 1.0 } else if s < 0.0 { 0.0 } else { normal_cdf(a) };
+                            sum += 0.5 * f1;
+                        }
+                        sum * h
+                    }
+                }
+            }
+        };
+        let eval_grad = |theta: &[f64], x_rc: &[f64], at_val: f64| -> Vec<f64> {
+            let mut a = theta[k_rc];
+            for j in 0..k_rc {
+                a += theta[j] * x_rc[j];
+            }
+            let s = theta[k_rc + 1];
+            let mut g = vec![0.0; p];
+            match stat {
+                RocPredStat::Auc => {
+                    let denom2 = 1.0 + s * s;
+                    let denom = denom2.sqrt();
+                    let ph = norm_pdf(a / denom);
+                    for j in 0..k_rc {
+                        g[j] = x_rc[j] * ph / denom;
+                    }
+                    g[k_rc] = ph / denom;
+                    g[k_rc + 1] = -ph * a * s / (denom2 * denom);
+                }
+                RocPredStat::Roc => {
+                    let zf = normal_inv_cdf(at_val);
+                    let ph = norm_pdf(a + s * zf);
+                    for j in 0..k_rc {
+                        g[j] = x_rc[j] * ph;
+                    }
+                    g[k_rc] = ph;
+                    g[k_rc + 1] = ph * zf;
+                }
+                RocPredStat::InvRoc => {
+                    let z = (normal_inv_cdf(at_val) - a) / s;
+                    let ph = norm_pdf(z);
+                    for j in 0..k_rc {
+                        g[j] = -x_rc[j] * ph / s;
+                    }
+                    g[k_rc] = -ph / s;
+                    g[k_rc + 1] = -ph * z / s;
+                }
+                RocPredStat::Pauc => {
+                    let n = intpts;
+                    let h = at_val / n as f64;
+                    let mut int_b0 = 0.0;
+                    let mut int_s = 0.0;
+                    for m in 1..n {
+                        let t = m as f64 * h;
+                        let zt = normal_inv_cdf(t);
+                        let ph = norm_pdf(a + s * zt);
+                        int_b0 += ph;
+                        int_s += ph * zt;
+                    }
+                    if at_val < 1.0 {
+                        let zt = normal_inv_cdf(at_val);
+                        let ph = norm_pdf(a + s * zt);
+                        int_b0 += 0.5 * ph;
+                        int_s += 0.5 * ph * zt;
+                    }
+                    int_b0 *= h;
+                    int_s *= h;
+                    for j in 0..k_rc {
+                        g[j] = x_rc[j] * int_b0;
+                    }
+                    g[k_rc] = int_b0;
+                    g[k_rc + 1] = int_s;
+                }
+            }
+            g
+        };
 
-        let (auc_col, se_col, cil_col, ciu_col) = {
+        let (pred_col, se_col, cil_col, ciu_col) = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -15234,19 +17238,15 @@ impl Interpreter {
                 .iter()
                 .map(|nm| ds.column_index(nm))
                 .collect::<Result<Vec<_>, _>>()?;
+            let at_col = match at_var {
+                Some(ref av) => Some(ds.column_index(av)?),
+                None => None,
+            };
             let nr = ds.row_count();
-            let mut auc_v = vec![Cell::Missing; nr];
+            let mut pred_v = vec![Cell::Missing; nr];
             let mut se_v = vec![Cell::Missing; nr];
             let mut cil_v = vec![Cell::Missing; nr];
             let mut ciu_v = vec![Cell::Missing; nr];
-            let eval_auc = |theta: &[f64], x_rc: &[f64]| -> f64 {
-                let mut a = theta[k_rc];
-                for j in 0..k_rc {
-                    a += theta[j] * x_rc[j];
-                }
-                let s = theta[k_rc + 1];
-                normal_cdf(a / (1.0 + s * s).sqrt())
-            };
             for r in 0..nr {
                 if !mask[r] {
                     continue;
@@ -15265,58 +17265,540 @@ impl Interpreter {
                 if !ok {
                     continue;
                 }
-                let est = eval_auc(&b_mat.data, &x_rc);
-                auc_v[r] = Cell::Number(est);
-                if (se_var.is_some() || ci_stub.is_some()) && boot_draws.len() >= 2 {
-                    let mut dvals: Vec<f64> = boot_draws
-                        .iter()
-                        .map(|th| eval_auc(th, &x_rc))
-                        .filter(|v| v.is_finite())
-                        .collect();
-                    if dvals.len() >= 2 {
-                        let m = dvals.len() as f64;
-                        let mean = dvals.iter().sum::<f64>() / m;
-                        let var = dvals.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>()
-                            / (m - 1.0);
+                let at_val = match at_col {
+                    Some(ac) => match ds.rows[r][ac].as_number() {
+                        Some(v) => v,
+                        None => continue,
+                    },
+                    None => f64::NAN,
+                };
+                let est = eval_stat(&theta_obs, &x_rc, at_val);
+                if !est.is_finite() {
+                    continue;
+                }
+                pred_v[r] = Cell::Number(est);
+                if se_var.is_some() || ci_stub.is_some() {
+                    if boot_draws.len() >= 2 {
+                        let mut dvals: Vec<f64> = boot_draws
+                            .iter()
+                            .map(|th| eval_stat(th, &x_rc, at_val))
+                            .filter(|v| v.is_finite())
+                            .collect();
+                        if dvals.len() >= 2 {
+                            let m = dvals.len() as f64;
+                            let mean = dvals.iter().sum::<f64>() / m;
+                            let var = dvals.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>()
+                                / (m - 1.0);
+                            let se = var.max(0.0).sqrt();
+                            se_v[r] = Cell::Number(se);
+                            if ci_stub.is_some() {
+                                let (lo, hi) = match btype.as_str() {
+                                    "p" => {
+                                        dvals.sort_by(f64::total_cmp);
+                                        let alpha = 1.0 - level / 100.0;
+                                        (stata_pct(&dvals, alpha / 2.0), stata_pct(&dvals, 1.0 - alpha / 2.0))
+                                    }
+                                    "bc" => {
+                                        let n_lt = dvals.iter().filter(|&&v| v < est).count() as f64;
+                                        let p0 = (n_lt / m).clamp(1e-6, 1.0 - 1e-6);
+                                        let z0 = normal_inv_cdf(p0);
+                                        let a_lo = normal_cdf(2.0 * z0 - zcrit);
+                                        let a_hi = normal_cdf(2.0 * z0 + zcrit);
+                                        dvals.sort_by(f64::total_cmp);
+                                        (stata_pct(&dvals, a_lo), stata_pct(&dvals, a_hi))
+                                    }
+                                    _ => (est - zcrit * se, est + zcrit * se),
+                                };
+                                cil_v[r] = Cell::Number(lo);
+                                ciu_v[r] = Cell::Number(hi);
+                            }
+                        }
+                    } else if let Some(ref vm) = v_sub {
+                        // ML / Wald delta method using e(V).
+                        let g = eval_grad(&theta_obs, &x_rc, at_val);
+                        let mut var = 0.0;
+                        for a in 0..p {
+                            for b in 0..p {
+                                var += g[a] * vm[a][b] * g[b];
+                            }
+                        }
                         let se = var.max(0.0).sqrt();
                         se_v[r] = Cell::Number(se);
                         if ci_stub.is_some() {
-                            let (lo, hi) = match btype.as_str() {
-                                "p" => {
-                                    dvals.sort_by(f64::total_cmp);
-                                    let alpha = 1.0 - level / 100.0;
-                                    (stata_pct(&dvals, alpha / 2.0), stata_pct(&dvals, 1.0 - alpha / 2.0))
-                                }
-                                "bc" => {
-                                    let n_lt = dvals.iter().filter(|&&v| v < est).count() as f64;
-                                    let p0 = (n_lt / m).clamp(1e-6, 1.0 - 1e-6);
-                                    let z0 = normal_inv_cdf(p0);
-                                    let a_lo = normal_cdf(2.0 * z0 - zcrit);
-                                    let a_hi = normal_cdf(2.0 * z0 + zcrit);
-                                    dvals.sort_by(f64::total_cmp);
-                                    (stata_pct(&dvals, a_lo), stata_pct(&dvals, a_hi))
-                                }
-                                _ => (est - zcrit * se, est + zcrit * se),
-                            };
-                            cil_v[r] = Cell::Number(lo);
-                            ciu_v[r] = Cell::Number(hi);
+                            cil_v[r] = Cell::Number(est - zcrit * se);
+                            ciu_v[r] = Cell::Number(est + zcrit * se);
                         }
                     }
                 }
             }
-            (auc_v, se_v, cil_v, ciu_v)
+            (pred_v, se_v, cil_v, ciu_v)
         };
         let ds_mut = self
             .dataset
             .as_mut()
             .ok_or_else(|| rc_err(3, "no data in memory"))?;
-        ds_mut.add_variable(newvar, storage_type, auc_col)?;
+        ds_mut.add_variable(newvar, storage_type, pred_col)?;
         if let Some(sv) = se_var {
             ds_mut.add_variable(sv, VariableType::Float, se_col)?;
         }
         if let Some(cs) = ci_stub {
-            ds_mut.add_variable(format!("{cs}l"), VariableType::Float, cil_col)?;
-            ds_mut.add_variable(format!("{cs}u"), VariableType::Float, ciu_col)?;
+            ds_mut.add_variable(format!("{cs}_l"), VariableType::Float, cil_col)?;
+            ds_mut.add_variable(format!("{cs}_u"), VariableType::Float, ciu_col)?;
+        }
+        Ok(())
+    }
+
+    fn exec_estat_nproc(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let is_rocreg = matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "rocreg");
+        if !is_rocreg {
+            return Err(rc_err(301, "estat nproc requires previous rocreg estimates"));
+        }
+        let (_main, options) = split_comma(rest.trim());
+        let parse_numlist = |raw: &str| -> Result<Vec<f64>, String> {
+            let mut out = Vec::new();
+            for tok in raw.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()) {
+                let v = tok.parse::<f64>().map_err(|_| rc_err(198, format!("invalid numlist value: {tok}")))?;
+                out.push(v);
+            }
+            Ok(out)
+        };
+        #[derive(Clone, Copy)]
+        enum NpStat {
+            Auc,
+            Roc(f64),
+            InvRoc(f64),
+            Pauc(f64),
+        }
+        let parse_np_opts = |opt_str: &str| -> Result<(Vec<NpStat>, Option<u64>, Option<usize>, bool, bool, bool, bool, Option<String>), String> {
+            let mut stats = Vec::new();
+            let mut bseed = None;
+            let mut breps = None;
+            let mut bootcc = false;
+            let mut tiecorrected = false;
+            let mut nobootstrap = false;
+            let mut pvc_normal = false;
+            let mut cluster_var = None;
+            for opt in split_option_tokens(opt_str) {
+                let low = opt.to_ascii_lowercase();
+                if low == "auc" {
+                    stats.push(NpStat::Auc);
+                } else if let Some(inner) = parse_paren_option(&opt, &["roc"]) {
+                    for v in parse_numlist(&inner)? {
+                        stats.push(NpStat::Roc(v));
+                    }
+                } else if let Some(inner) = parse_paren_option(&opt, &["invroc"]) {
+                    for v in parse_numlist(&inner)? {
+                        stats.push(NpStat::InvRoc(v));
+                    }
+                } else if let Some(inner) = parse_paren_option(&opt, &["pauc"]) {
+                    for v in parse_numlist(&inner)? {
+                        stats.push(NpStat::Pauc(v));
+                    }
+                } else if let Some(inner) = parse_paren_option(&opt, &["bseed"]) {
+                    bseed = inner.trim().parse::<u64>().ok();
+                } else if let Some(inner) = parse_paren_option(&opt, &["breps"]) {
+                    breps = inner.trim().parse::<usize>().ok();
+                } else if low == "bootcc" {
+                    bootcc = true;
+                } else if low == "tiecorrected" || low == "tiecorr" {
+                    tiecorrected = true;
+                } else if low == "nobootstrap" || low == "noboot" {
+                    nobootstrap = true;
+                } else if let Some(inner) = parse_paren_option(&opt, &["pvc"]) {
+                    pvc_normal = inner.trim().to_ascii_lowercase().starts_with("nor");
+                } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                    cluster_var = Some(inner.trim().to_string());
+                }
+            }
+            Ok((stats, bseed, breps, bootcc, tiecorrected, nobootstrap, pvc_normal, cluster_var))
+        };
+
+        let opts_to_parse = if options.trim().is_empty() { rest.trim() } else { options.trim() };
+        let (new_stats, _, _, _, _, _, _, _) = parse_np_opts(opts_to_parse)?;
+        if new_stats.is_empty() {
+            return Err(rc_err(198, "estat nproc requires at least one of auc, roc(), invroc(), or pauc()"));
+        }
+        for s in &new_stats {
+            match *s {
+                NpStat::Roc(v) if !(v > 0.0 && v < 1.0) => {
+                    return Err(rc_err(198, "roc() values must be in (0, 1)"));
+                }
+                NpStat::InvRoc(v) if !(v > 0.0 && v < 1.0) => {
+                    return Err(rc_err(198, "invroc() values must be in (0, 1)"));
+                }
+                NpStat::Pauc(v) if !(v > 0.0 && v <= 1.0) => {
+                    return Err(rc_err(198, "pauc() values must be in (0, 1]"));
+                }
+                _ => {}
+            }
+        }
+
+        let cmdline = match self.e_results.get("cmdline") {
+            Some(Cell::String(s)) => s.clone(),
+            _ => String::new(),
+        };
+        let (_, prev_opts) = split_comma(&cmdline);
+        let (mut prev_stats, bseed_opt, breps_opt, bootcc, tiecorrected, nobootstrap, pvc_normal, cluster_var) =
+            parse_np_opts(prev_opts)?;
+        if prev_stats.is_empty() {
+            prev_stats.push(NpStat::Auc);
+        }
+        let mut all_stats: Vec<NpStat> = prev_stats;
+        all_stats.extend_from_slice(&new_stats);
+
+        let bseed = bseed_opt.unwrap_or(123_456_789);
+        let breps = breps_opt.unwrap_or(1000).max(2);
+        let ref_name = match self.e_results.get("refvar") {
+            Some(Cell::String(s)) => s.clone(),
+            _ => return Err(rc_err(301, "e(refvar) not found")),
+        };
+        let cls_name = match self.e_results.get("classvar") {
+            Some(Cell::String(s)) => s.split_whitespace().next().unwrap_or("").to_string(),
+            _ => return Err(rc_err(301, "e(classvar) not found")),
+        };
+        let sample_mask = self
+            .last_regression
+            .as_ref()
+            .map(|r| r.sample_mask.clone())
+            .or_else(|| self.e_sample.clone())
+            .ok_or_else(|| rc_err(301, "last estimation sample not found"))?;
+
+        let (d_vec, y_vec, cl_keys) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let ref_col = ds.column_index(&ref_name)?;
+            let cls_col = ds.column_index(&cls_name)?;
+            let cl_col = match cluster_var {
+                Some(ref cv) => Some(ds.column_index(cv)?),
+                None => None,
+            };
+            let mut dv = Vec::new();
+            let mut yv = Vec::new();
+            let mut ck = Vec::new();
+            for (r, &keep) in sample_mask.iter().enumerate() {
+                if !keep || r >= ds.rows.len() {
+                    continue;
+                }
+                let (Some(rv), Some(cv)) = (ds.rows[r][ref_col].as_number(), ds.rows[r][cls_col].as_number()) else {
+                    continue;
+                };
+                dv.push(rv != 0.0);
+                yv.push(cv);
+                if let Some(cc) = cl_col {
+                    ck.push(format_cell_for_display(&ds.rows[r][cc]));
+                }
+            }
+            (dv, yv, ck)
+        };
+        let n_obs = y_vec.len();
+        if n_obs < 2 {
+            return Err(rc_err(2000, "no observations"));
+        }
+
+        let eval_all = |idxs: &[usize]| -> Vec<f64> {
+            let mut cases = Vec::new();
+            let mut ctrls = Vec::new();
+            for &i in idxs {
+                if d_vec[i] {
+                    cases.push(y_vec[i]);
+                } else {
+                    ctrls.push(y_vec[i]);
+                }
+            }
+            if cases.is_empty() || ctrls.is_empty() {
+                return vec![f64::NAN; all_stats.len()];
+            }
+            let n1 = cases.len();
+            let n0 = ctrls.len() as f64;
+            let mut pvs = Vec::with_capacity(n1);
+            if pvc_normal {
+                let mean = ctrls.iter().sum::<f64>() / n0;
+                let var = ctrls.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / (n0 - 1.0).max(1.0);
+                let sd = var.sqrt().max(1e-12);
+                for &yc in &cases {
+                    pvs.push(1.0 - normal_cdf((yc - mean) / sd));
+                }
+            } else {
+                ctrls.sort_by(f64::total_cmp);
+                for &yc in &cases {
+                    let lo = ctrls.partition_point(|&v| v < yc);
+                    let hi = ctrls.partition_point(|&v| v <= yc);
+                    let n_gt = ctrls.len() - hi;
+                    let pv = if tiecorrected {
+                        (n_gt as f64 + 0.5 * (hi - lo) as f64) / n0
+                    } else {
+                        n_gt as f64 / n0
+                    };
+                    pvs.push(pv);
+                }
+            }
+            let mut pvs_sorted = pvs.clone();
+            pvs_sorted.sort_by(f64::total_cmp);
+            let n1f = n1 as f64;
+            all_stats
+                .iter()
+                .map(|st| match *st {
+                    NpStat::Auc => 1.0 - pvs.iter().sum::<f64>() / n1f,
+                    NpStat::Roc(u) => pvs_sorted.partition_point(|&pv| pv <= u) as f64 / n1f,
+                    NpStat::InvRoc(r) => {
+                        let k = ((r * n1f).ceil() as usize).clamp(1, n1);
+                        pvs_sorted[k - 1]
+                    }
+                    NpStat::Pauc(u) => pvs.iter().map(|&pv| (u - pv).max(0.0)).sum::<f64>() / n1f,
+                })
+                .collect()
+        };
+
+        let all_idxs: Vec<usize> = (0..n_obs).collect();
+        let obs = eval_all(&all_idxs);
+        let k_st = all_stats.len();
+
+        let case_idxs: Vec<usize> = (0..n_obs).filter(|&i| d_vec[i]).collect();
+        let ctrl_idxs: Vec<usize> = (0..n_obs).filter(|&i| !d_vec[i]).collect();
+        let cluster_groups: Vec<Vec<usize>> = if !cl_keys.is_empty() {
+            let mut map: std::collections::BTreeMap<&str, Vec<usize>> = std::collections::BTreeMap::new();
+            for (i, k) in cl_keys.iter().enumerate() {
+                map.entry(k.as_str()).or_default().push(i);
+            }
+            map.into_values().collect()
+        } else {
+            (0..n_obs).map(|i| vec![i]).collect()
+        };
+
+        let mut boot_draws: Vec<Vec<f64>> = Vec::new();
+        if !nobootstrap {
+            let mut rng = crate::rng::Mt64::new(bseed);
+            let next_u = |r: &mut crate::rng::Mt64| -> f64 {
+                (r.next_u64() >> 11) as f64 / 9_007_199_254_740_992.0
+            };
+            let mut b_idxs = Vec::with_capacity(n_obs);
+            for _ in 0..breps {
+                b_idxs.clear();
+                if bootcc && !case_idxs.is_empty() && !ctrl_idxs.is_empty() {
+                    let n1 = case_idxs.len();
+                    let n0 = ctrl_idxs.len();
+                    for _ in 0..n1 {
+                        let gi = ((next_u(&mut rng) * n1 as f64) as usize).min(n1 - 1);
+                        b_idxs.push(case_idxs[gi]);
+                    }
+                    for _ in 0..n0 {
+                        let gi = ((next_u(&mut rng) * n0 as f64) as usize).min(n0 - 1);
+                        b_idxs.push(ctrl_idxs[gi]);
+                    }
+                } else {
+                    let n_cl = cluster_groups.len();
+                    for _ in 0..n_cl {
+                        let gi = ((next_u(&mut rng) * n_cl as f64) as usize).min(n_cl - 1);
+                        b_idxs.extend_from_slice(&cluster_groups[gi]);
+                    }
+                }
+                let vals = eval_all(&b_idxs);
+                if vals.iter().all(|v| v.is_finite()) {
+                    boot_draws.push(vals);
+                }
+            }
+        }
+        let r_cnt = boot_draws.len();
+        let mut means = vec![0.0; k_st];
+        let mut v_data = vec![0.0; k_st * k_st];
+        if r_cnt >= 2 {
+            let rf = r_cnt as f64;
+            for d in &boot_draws {
+                for j in 0..k_st {
+                    means[j] += d[j] / rf;
+                }
+            }
+            for d in &boot_draws {
+                for a in 0..k_st {
+                    for b in 0..k_st {
+                        v_data[a * k_st + b] += (d[a] - means[a]) * (d[b] - means[b]) / (rf - 1.0);
+                    }
+                }
+            }
+        } else {
+            means = obs.clone();
+        }
+        let bias: Vec<f64> = (0..k_st).map(|j| means[j] - obs[j]).collect();
+        let ses: Vec<f64> = (0..k_st).map(|j| v_data[j * k_st + j].max(0.0).sqrt()).collect();
+        let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
+        let stata_pct = |sorted: &[f64], prob: f64| -> f64 {
+            let m = sorted.len();
+            if m == 0 {
+                return f64::NAN;
+            }
+            if m == 1 {
+                return sorted[0];
+            }
+            let p_cl = prob.clamp(0.0, 1.0);
+            let h = p_cl * m as f64;
+            let idx = h.floor() as usize;
+            if (h - idx as f64).abs() < 1e-12 && idx >= 1 && idx < m {
+                0.5 * (sorted[idx - 1] + sorted[idx])
+            } else {
+                let k = (h.ceil() as usize).clamp(1, m);
+                sorted[k - 1]
+            }
+        };
+        let mut ci_n_data = vec![0.0; 2 * k_st];
+        let mut ci_p_data = vec![0.0; 2 * k_st];
+        let mut ci_bc_data = vec![0.0; 2 * k_st];
+        let alpha = 1.0 - self.level / 100.0;
+        for j in 0..k_st {
+            ci_n_data[j] = obs[j] - zcrit * ses[j];
+            ci_n_data[k_st + j] = obs[j] + zcrit * ses[j];
+            if r_cnt >= 2 {
+                let mut col: Vec<f64> = boot_draws.iter().map(|d| d[j]).collect();
+                col.sort_by(f64::total_cmp);
+                ci_p_data[j] = stata_pct(&col, alpha / 2.0);
+                ci_p_data[k_st + j] = stata_pct(&col, 1.0 - alpha / 2.0);
+                let n_lt = col.iter().filter(|&&v| v < obs[j]).count() as f64;
+                let p0 = (n_lt / r_cnt as f64).clamp(1e-6, 1.0 - 1e-6);
+                let z0 = normal_inv_cdf(p0);
+                ci_bc_data[j] = stata_pct(&col, normal_cdf(2.0 * z0 - zcrit));
+                ci_bc_data[k_st + j] = stata_pct(&col, normal_cdf(2.0 * z0 + zcrit));
+            } else {
+                ci_p_data[j] = ci_n_data[j];
+                ci_p_data[k_st + j] = ci_n_data[k_st + j];
+                ci_bc_data[j] = ci_n_data[j];
+                ci_bc_data[k_st + j] = ci_n_data[k_st + j];
+            }
+        }
+
+        // Column names: auc, roc_1, ..., invroc_1, ..., pauc_1, ...
+        let mut col_names = Vec::with_capacity(k_st);
+        let mut i_roc = 0usize;
+        let mut i_inv = 0usize;
+        let mut i_pauc = 0usize;
+        for st in &all_stats {
+            match *st {
+                NpStat::Auc => col_names.push("auc".to_string()),
+                NpStat::Roc(_) => {
+                    i_roc += 1;
+                    col_names.push(format!("roc_{i_roc}"));
+                }
+                NpStat::InvRoc(_) => {
+                    i_inv += 1;
+                    col_names.push(format!("invroc_{i_inv}"));
+                }
+                NpStat::Pauc(_) => {
+                    i_pauc += 1;
+                    col_names.push(format!("pauc_{i_pauc}"));
+                }
+            }
+        }
+        let col_eqs = vec![cls_name.clone(); k_st];
+        let r_b = StataMatrix {
+            rows: 1,
+            cols: k_st,
+            data: obs.clone(),
+            row_names: vec![cls_name.clone()],
+            row_eqs: vec!["_".to_string()],
+            col_names: col_names.clone(),
+            col_eqs: col_eqs.clone(),
+        };
+        let r_v = StataMatrix {
+            rows: k_st,
+            cols: k_st,
+            data: v_data,
+            row_names: col_names.clone(),
+            row_eqs: col_eqs.clone(),
+            col_names: col_names.clone(),
+            col_eqs: col_eqs.clone(),
+        };
+        let mk_ci = |d: Vec<f64>| StataMatrix {
+            rows: 2,
+            cols: k_st,
+            data: d,
+            row_names: vec!["ll".to_string(), "ul".to_string()],
+            row_eqs: vec!["_".to_string(), "_".to_string()],
+            col_names: col_names.clone(),
+            col_eqs: col_eqs.clone(),
+        };
+        self.r_results.clear();
+        self.r_matrices.clear();
+        self.r_matrices.insert("b".to_string(), r_b);
+        self.r_matrices.insert("V".to_string(), r_v);
+        self.r_matrices.insert("ci_normal".to_string(), mk_ci(ci_n_data.clone()));
+        self.r_matrices.insert("ci_percentile".to_string(), mk_ci(ci_p_data.clone()));
+        self.r_matrices.insert("ci_bc".to_string(), mk_ci(ci_bc_data.clone()));
+
+        if !quiet {
+            let obs_s = coef_table::fmt_int_commas(n_obs);
+            let rep_s = coef_table::fmt_int_commas(r_cnt);
+            println!("Bootstrap results");
+            if bootcc {
+                println!("{:<48}Number of obs = {obs_s}", "Number of strata = 2");
+            } else {
+                println!("{:<48}Number of obs = {obs_s}", "");
+            }
+            println!("{:<48}Replications  = {rep_s}", "");
+            println!("Nonparametric ROC estimation");
+            println!(
+                "Control standardization: {}{}",
+                if pvc_normal { "normal" } else { "empirical" },
+                if tiecorrected { ", corrected for ties" } else { "" }
+            );
+            println!("ROC method             : empirical");
+            let lvl_txt = coef_table::fmt_level(self.level);
+            let print_group = |title: &str, col_hdr: &str, idxs: &[usize], args: &[f64]| {
+                if idxs.is_empty() {
+                    return;
+                }
+                println!();
+                println!("{title}");
+                println!("   Status    : {ref_name}");
+                println!("   Classifier: {cls_name}");
+                println!("{}", "-".repeat(78));
+                println!("{:>12}   {:>11} {:>10} {:>10}", "", "Observed", "", "Bootstrap");
+                println!("{col_hdr:>12}   {:>11} {:>10} {:>10}     [{lvl_txt}% conf. interval]", "coefficient", "Bias", "std. err.");
+                println!("{}", "-".repeat(78));
+                for (&j, &arg) in idxs.iter().zip(args.iter()) {
+                    let arg_s = if arg.is_nan() { String::new() } else { coef_table::fmt_g(arg, 9) };
+                    println!(
+                        "{arg_s:>12}   {:>11} {:>10} {:>10}   {:>11} {:>11} (N)",
+                        coef_table::fmt_g(obs[j], 9),
+                        coef_table::fmt_g(bias[j], 9),
+                        coef_table::fmt_g(ses[j], 9),
+                        coef_table::fmt_g(ci_n_data[j], 9),
+                        coef_table::fmt_g(ci_n_data[k_st + j], 9)
+                    );
+                    println!(
+                        "{:>12}   {:>11} {:>10} {:>10}   {:>11} {:>11} (P)",
+                        "", "", "", "",
+                        coef_table::fmt_g(ci_p_data[j], 9),
+                        coef_table::fmt_g(ci_p_data[k_st + j], 9)
+                    );
+                    println!(
+                        "{:>12}   {:>11} {:>10} {:>10}   {:>11} {:>11} (BC)",
+                        "", "", "", "",
+                        coef_table::fmt_g(ci_bc_data[j], 9),
+                        coef_table::fmt_g(ci_bc_data[k_st + j], 9)
+                    );
+                }
+                println!("{}", "-".repeat(78));
+            };
+            let mut g_auc = Vec::new();
+            let mut a_auc = Vec::new();
+            let mut g_roc = Vec::new();
+            let mut a_roc = Vec::new();
+            let mut g_inv = Vec::new();
+            let mut a_inv = Vec::new();
+            let mut g_pauc = Vec::new();
+            let mut a_pauc = Vec::new();
+            for (j, st) in all_stats.iter().enumerate() {
+                match *st {
+                    NpStat::Auc => { g_auc.push(j); a_auc.push(f64::NAN); }
+                    NpStat::Roc(v) => { g_roc.push(j); a_roc.push(v); }
+                    NpStat::InvRoc(v) => { g_inv.push(j); a_inv.push(v); }
+                    NpStat::Pauc(v) => { g_pauc.push(j); a_pauc.push(v); }
+                }
+            }
+            print_group("Area under the ROC curve", "AUC", &g_auc, &a_auc);
+            print_group("ROC value", "ROC", &g_roc, &a_roc);
+            print_group("False-positive rate", "invROC", &g_inv, &a_inv);
+            print_group("Partial area under the ROC curve", "pAUC", &g_pauc, &a_pauc);
         }
         Ok(())
     }

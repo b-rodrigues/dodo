@@ -39,6 +39,53 @@ fn draw_normal(rng: &RefCell<crate::rng::Mt64>) -> f64 {
     (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
 }
 
+/// Marsaglia-Tsang Gamma(shape, 1) sampler with boost for shape < 1.
+fn draw_gamma(rng: &RefCell<crate::rng::Mt64>, shape: f64) -> f64 {
+    if shape < 1.0 {
+        let g = draw_gamma(rng, shape + 1.0);
+        let u = draw_uniform(rng).max(1e-300);
+        return g * u.powf(1.0 / shape);
+    }
+    let d = shape - 1.0 / 3.0;
+    let c = 1.0 / (9.0 * d).sqrt();
+    for _ in 0..10_000 {
+        let x = draw_normal(rng);
+        let v = 1.0 + c * x;
+        if v <= 0.0 {
+            continue;
+        }
+        let v3 = v * v * v;
+        let u = draw_uniform(rng);
+        let x2 = x * x;
+        if u < 1.0 - 0.0331 * x2 * x2 || u.max(1e-300).ln() < 0.5 * x2 + d * (1.0 - v3 + v3.ln()) {
+            return d * v3;
+        }
+    }
+    shape
+}
+
+fn format_with_stata_fmt(x: f64, fmt_opt: Option<&str>, fallback_p: bool) -> String {
+    if !x.is_finite() || x >= 8.98e307 {
+        return ".".to_string();
+    }
+    if let Some(f) = fmt_opt {
+        let s = f.trim().trim_start_matches('%');
+        if let Some(core) = s.strip_suffix('f').or_else(|| s.strip_suffix('F')) {
+            if let Some((_, dec_s)) = core.split_once('.') {
+                if let Ok(dec) = dec_s.parse::<usize>() {
+                    let v = if x == 0.0 { 0.0 } else { x };
+                    return format!("{v:.dec$}");
+                }
+            }
+        }
+    }
+    if fallback_p {
+        format!("{x:.3}")
+    } else {
+        coef_table::fmt_g(x, 9)
+    }
+}
+
 fn group_rows_by_vars(ds: &Dataset, rows: &[usize], var_names: &[String]) -> Result<Vec<Vec<usize>>, String> {
     let cols: Vec<usize> = var_names
         .iter()
@@ -3373,6 +3420,7 @@ impl Interpreter {
         let mut idcluster_var: Option<String> = None;
         let mut seed_opt: Option<u64> = None;
         let mut prior_raw: Option<String> = None;
+        let mut id_vars: Vec<String> = Vec::new();
 
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["reps", "r"]) {
@@ -3397,8 +3445,8 @@ impl Interpreter {
                 idcluster_var = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["priorpowers"]) {
                 prior_raw = Some(inner.trim().to_string());
-            } else if parse_paren_option(&opt, &["id"]).is_some() {
-                // accepted
+            } else if let Some(inner) = parse_paren_option(&opt, &["id"]) {
+                id_vars = split_names(&inner);
             } else {
                 return Err(rc_err(198, format!("rwgen option is not implemented: {opt}")));
             }
@@ -3406,6 +3454,7 @@ impl Interpreter {
         if let Some(s) = seed_opt {
             self.rng_state.borrow_mut().reseed(s);
         }
+        let rngstate_str = self.rng_state.borrow().to_state_string();
 
         let (mask, n_orig) = {
             let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
@@ -3441,17 +3490,28 @@ impl Interpreter {
 
         let mut new_cols: Vec<(String, VariableType, Vec<Cell>)> = Vec::with_capacity(reps);
         let mut idcluster_cells: Option<Vec<Cell>> = None;
+        let mut n_strata_count: Option<usize> = None;
+        let mut n_clust_count: Option<usize> = None;
+        let prior_label = prior_raw.clone().unwrap_or_else(|| "-1".to_string());
 
         {
             let ds = self.dataset.as_ref().unwrap();
             if sub == "bsample" {
                 let cluster_groups = if !cluster_vars.is_empty() {
-                    Some(group_rows_by_vars(ds, &eligible, &cluster_vars)?)
+                    let cg = group_rows_by_vars(ds, &eligible, &cluster_vars)?;
+                    n_clust_count = Some(cg.len());
+                    Some(cg)
                 } else {
                     None
                 };
-                let strata_groups = if cluster_groups.is_none() && !strata_vars.is_empty() {
-                    Some(group_rows_by_vars(ds, &eligible, &strata_vars)?)
+                let strata_groups = if !strata_vars.is_empty() {
+                    let sg = group_rows_by_vars(ds, &eligible, &strata_vars)?;
+                    n_strata_count = Some(sg.len());
+                    if cluster_groups.is_none() {
+                        Some(sg)
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 };
@@ -3507,24 +3567,71 @@ impl Interpreter {
                     new_cols.push((format!("{stub}{rep}"), VariableType::Long, cells));
                 }
             } else {
-                // rwgen bayes: Dirichlet/Exp(1) weights normalized to sum to N_eligible
-                let prior_power = prior_raw
-                    .as_deref()
-                    .and_then(|s| s.parse::<f64>().ok())
-                    .unwrap_or(-1.0);
-                let _ = prior_power;
-                let ne = eligible.len() as f64;
-                for rep in 1..=reps {
-                    let mut draws = vec![0.0_f64; eligible.len()];
-                    let mut sum = 0.0;
-                    for d in &mut draws {
-                        let e = -draw_uniform(&self.rng_state).max(1e-15).ln();
-                        *d = e;
-                        sum += e;
+                // rwgen bayes: Dirichlet(n_k + l_k + 1) over unique groups defined by id()
+                // (or all existing variables when id() is omitted). Weights are w_k / n_k so
+                // duplicates share w_k evenly and total sum across eligible observations is 1.
+                let prior_const: Option<f64> = match &prior_raw {
+                    None => Some(-1.0),
+                    Some(s) => s.trim().parse::<f64>().ok(),
+                };
+                let prior_col: Option<usize> = if prior_const.is_none() {
+                    let pname = prior_raw.as_deref().unwrap();
+                    let ci = ds.column_index(pname)?;
+                    let canon = ds.variables[ci].name.to_ascii_lowercase();
+                    if id_vars.iter().any(|v| {
+                        ds.column_index(v)
+                            .map(|ic| ds.variables[ic].name.to_ascii_lowercase() == canon)
+                            .unwrap_or_else(|_| v.eq_ignore_ascii_case(&canon))
+                    }) {
+                        return Err(rc_err(
+                            198,
+                            format!("priorpowers() variable {pname} may not be specified in id()"),
+                        ));
                     }
+                    Some(ci)
+                } else {
+                    None
+                };
+                let group_vars: Vec<String> = if !id_vars.is_empty() {
+                    id_vars.clone()
+                } else {
+                    ds.variables.iter().map(|v| v.name.clone()).collect()
+                };
+                let groups = group_rows_by_vars(ds, &eligible, &group_vars)?;
+                let mut shapes: Vec<f64> = Vec::with_capacity(groups.len());
+                for grp in &groups {
+                    let nk = grp.len() as f64;
+                    let lk = if let Some(pc) = prior_col {
+                        ds.rows[grp[0]][pc]
+                            .as_number()
+                            .ok_or_else(|| rc_err(459, "priorpowers() variable contains missing values"))?
+                    } else {
+                        prior_const.unwrap_or(-1.0)
+                    };
+                    let a = nk + lk + 1.0;
+                    if !a.is_finite() || a <= 1e-3 || a >= 1e8 {
+                        return Err(rc_err(
+                            498,
+                            format!("invalid posterior Dirichlet parameter {a}; must satisfy 1e-3 < a < 1e8"),
+                        ));
+                    }
+                    shapes.push(a);
+                }
+                for rep in 1..=reps {
+                    let mut draws = vec![0.0_f64; groups.len()];
+                    let mut sum = 0.0_f64;
+                    for (k, &a) in shapes.iter().enumerate() {
+                        let g = draw_gamma(&self.rng_state, a);
+                        draws[k] = g;
+                        sum += g;
+                    }
+                    let denom = sum.max(1e-300);
                     let mut cells = vec![Cell::Number(0.0); n_orig];
-                    for (idx, &r) in eligible.iter().enumerate() {
-                        cells[r] = Cell::Number(ne * draws[idx] / sum.max(1e-30));
+                    for (k, grp) in groups.iter().enumerate() {
+                        let w_each = (draws[k] / denom) / (grp.len() as f64);
+                        for &r in grp {
+                            cells[r] = Cell::Number(w_each);
+                        }
                     }
                     new_cols.push((format!("{stub}{rep}"), VariableType::Double, cells));
                 }
@@ -3540,6 +3647,7 @@ impl Interpreter {
             ds.add_variable(vname.clone(), vtype, cells)?;
             rwlist.push(vname);
         }
+        let idcluster_saved = idcluster_var.clone();
         if let (Some(idc_name), Some(idc_cells)) = (idcluster_var, idcluster_cells) {
             if ds.variable_index(&idc_name).is_some() {
                 let _ = ds.drop_variable(&idc_name);
@@ -3549,11 +3657,36 @@ impl Interpreter {
 
         self.r_results.clear();
         self.r_results.insert("N".to_string(), Cell::Number(eligible.len() as f64));
-        self.r_results.insert("reps".to_string(), Cell::Number(reps as f64));
+        self.r_results.insert("N_reps".to_string(), Cell::Number(reps as f64));
+        self.r_results.insert("method".to_string(), Cell::String(sub.clone()));
         self.r_results.insert("stub".to_string(), Cell::String(stub.clone()));
-        self.r_results.insert("cmd".to_string(), Cell::String("rwgen".to_string()));
-        self.r_results.insert("subcmd".to_string(), Cell::String(sub));
-        self.r_results.insert("rwlist".to_string(), Cell::String(rwlist.join(" ")));
+        self.r_results.insert("rngstate".to_string(), Cell::String(rngstate_str));
+        self.r_results.insert("newvarlist".to_string(), Cell::String(rwlist.join(" ")));
+        if sub == "bsample" {
+            if let Some(ns) = n_strata_count {
+                self.r_results.insert("N_strata".to_string(), Cell::Number(ns as f64));
+            }
+            if let Some(nc) = n_clust_count {
+                self.r_results.insert("N_clust".to_string(), Cell::Number(nc as f64));
+            }
+            if let Some(ref se) = size_expr {
+                self.r_results.insert("size".to_string(), Cell::String(se.clone()));
+            }
+            if !strata_vars.is_empty() {
+                self.r_results.insert("strata".to_string(), Cell::String(strata_vars.join(" ")));
+            }
+            if !cluster_vars.is_empty() {
+                self.r_results.insert("cluster".to_string(), Cell::String(cluster_vars.join(" ")));
+            }
+            if let Some(ref idc) = idcluster_saved {
+                self.r_results.insert("idcluster".to_string(), Cell::String(idc.clone()));
+            }
+        } else {
+            if !id_vars.is_empty() {
+                self.r_results.insert("id".to_string(), Cell::String(id_vars.join(" ")));
+            }
+            self.r_results.insert("priorpowers".to_string(), Cell::String(prior_label));
+        }
         if !quiet {
             println!("Generated {reps} replicate weight variables: {stub}1-{stub}{reps}");
         }
@@ -3941,19 +4074,82 @@ impl Interpreter {
                         .e_results
                         .get("cmd")
                         .and_then(|c| if let Cell::String(s) = c { Some(s.clone()) } else { None })
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    let cmdline = self
+                        .e_results
+                        .get("cmdline")
+                        .and_then(|c| if let Cell::String(s) = c { Some(s.clone()) } else { None })
                         .unwrap_or_default();
-                    if cmd == "regress" {
+                    let (_, cl_opts) = split_comma(&cmdline);
+                    let cl_opt_toks = split_option_tokens(cl_opts);
+                    let has_or = cl_opt_toks.iter().any(|t| t.eq_ignore_ascii_case("or"));
+                    let has_coef = cl_opt_toks.iter().any(|t| t.eq_ignore_ascii_case("coef"));
+                    if cmd == "regress" || cmd == "reg" {
                         Self::print_regress_anova_header(reg);
+                        coef_table::print_stata_coef_table(
+                            reg,
+                            self.dataset.as_ref(),
+                            &reg.depvar_name,
+                            if reg.df_r > 0 { Some(reg.df_r as f64) } else { None },
+                            None,
+                            self.level,
+                            &[],
+                        );
+                    } else if matches!(cmd.as_str(), "logistic" | "logit" | "probit") {
+                        let label = if cmd == "probit" {
+                            "Probit regression"
+                        } else {
+                            "Logistic regression"
+                        };
+                        let obs_s = coef_table::fmt_int_commas(reg.n_obs);
+                        let chi2_val = reg.chi2.unwrap_or(0.0);
+                        let chi2_p = chi2_sf(chi2_val, reg.df_m as f64);
+                        let is_rob = !matches!(reg.vce, VceMode::Oim | VceMode::Ols);
+                        println!("{label:<48}Number of obs = {obs_s}");
+                        if is_rob {
+                            println!("{:<48}Wald chi2({}) = {chi2_val:.2}", "", reg.df_m);
+                            println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
+                            println!(
+                                "{:<48}Pseudo R2     = {:.4}",
+                                format!("Log pseudolikelihood = {}", coef_table::fmt_g(reg.ll.unwrap_or(0.0), 10)),
+                                reg.r2_p.unwrap_or(0.0)
+                            );
+                        } else {
+                            println!("{:<48}LR chi2({})   = {chi2_val:.2}", "", reg.df_m);
+                            println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
+                            println!(
+                                "{:<48}Pseudo R2     = {:.4}",
+                                format!("Log likelihood = {}", coef_table::fmt_g(reg.ll.unwrap_or(0.0), 10)),
+                                reg.r2_p.unwrap_or(0.0)
+                            );
+                        }
+                        let is_or = (cmd == "logistic" && !has_coef) || (cmd == "logit" && has_or);
+                        let eform = if is_or { Some("Odds ratio") } else { None };
+                        coef_table::print_stata_coef_table_opts(
+                            reg,
+                            self.dataset.as_ref(),
+                            &reg.depvar_name,
+                            None,
+                            eform,
+                            is_or,
+                            self.level,
+                            &[],
+                        );
+                        if is_or && !reg.noconstant {
+                            println!("Note: _cons estimates baseline odds.");
+                        }
+                    } else {
+                        coef_table::print_stata_coef_table(
+                            reg,
+                            self.dataset.as_ref(),
+                            &reg.depvar_name,
+                            if reg.df_r > 0 { Some(reg.df_r as f64) } else { None },
+                            None,
+                            self.level,
+                            &[],
+                        );
                     }
-                    coef_table::print_stata_coef_table(
-                        reg,
-                        self.dataset.as_ref(),
-                        &reg.depvar_name,
-                        if reg.df_r > 0 { Some(reg.df_r as f64) } else { None },
-                        None,
-                        self.level,
-                        &[],
-                    );
                 }
                 return Ok(());
             }
@@ -3973,6 +4169,8 @@ impl Interpreter {
         let mut use_lr = false;
         let mut noci = false;
         let mut nopvalues = false;
+        let mut cformat_opt: Option<String> = None;
+        let mut pformat_opt: Option<String> = None;
 
         for opt in split_option_tokens(sw_opts) {
             let low = opt.to_ascii_lowercase();
@@ -4002,7 +4200,11 @@ impl Interpreter {
                 noci = true;
             } else if low == "nopvalues" || low == "nopv" {
                 nopvalues = true;
-            } else if parse_paren_option(&opt, &["level", "l", "cformat", "pformat", "sformat"]).is_some()
+            } else if let Some(inner) = parse_paren_option(&opt, &["cformat"]) {
+                cformat_opt = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["pformat"]) {
+                pformat_opt = Some(inner.trim().to_string());
+            } else if parse_paren_option(&opt, &["level", "l", "sformat"]).is_some()
                 || low == "nolstretch"
             {
                 // accepted
@@ -4013,6 +4215,9 @@ impl Interpreter {
         if pr_opt.is_none() && pe_opt.is_none() {
             return Err(rc_err(198, "stepwise requires pr(#) and/or pe(#)"));
         }
+        if forward && (pr_opt.is_none() || pe_opt.is_none()) {
+            return Err(rc_err(198, "forward requires both pr(#) and pe(#)"));
+        }
 
         let (cmd_main, cmd_opts) = split_comma(cmd_line);
         let (est_cmd, after_cmd) = split_word(cmd_main.trim());
@@ -4022,6 +4227,7 @@ impl Interpreter {
             return Err("stepwise requires at least one candidate term".to_string());
         }
         let orig_ds = self.dataset.clone().ok_or_else(|| rc_err(3, "no data in memory"))?;
+        let raw_terms_for_notes = raw_terms.clone();
         // Expand unparenthesized factor variables `i.var` into individual level terms
         // (while keeping parenthesized `(i.var)` grouped as a single term).
         let mut terms: Vec<Vec<String>> = Vec::new();
@@ -4053,13 +4259,167 @@ impl Interpreter {
             format!(" {tail}")
         };
         let all_rhs: Vec<String> = terms.iter().flat_map(|t| t.iter().cloned()).collect();
-        let full_cmd = format!("{est_cmd} {depvar} {}{tail_suffix}{opts_suffix}", all_rhs.join(" "));
-        self.exec_command(&full_cmd, true)?;
-        let full_mask = self
-            .last_regression
-            .as_ref()
-            .map(|r| r.sample_mask.clone())
-            .unwrap_or_else(|| vec![true; orig_ds.row_count()]);
+        let est_cmd_low = est_cmd.to_ascii_lowercase();
+        let is_binary_mle = matches!(est_cmd_low.as_str(), "logit" | "logistic" | "probit");
+
+        // Track terms omitted due to separation or collinearity/estimability.
+        let mut omitted_terms = vec![false; n_terms];
+        let mut estimability_notes: Vec<String> = Vec::new();
+        let mut sep_omitted_obs: usize = 0;
+
+        // Build constant estimation sample mask.
+        let full_mask: Vec<bool>;
+        let mut full_reg_opt: Option<FittedRegression> = None;
+
+        if is_binary_mle {
+            let (tail_no_w, weight_raw) = split_weight_clause(&tail)?;
+            let (_, qualifiers) = split_qualifiers(&tail_no_w)?;
+            let mut m = self.selected_mask(&orig_ds, &qualifiers)?;
+            let dep_col = orig_ds.column_index(&depvar)?;
+            let w_col = match &weight_raw {
+                Some((_, wvar)) => Some(orig_ds.column_index(wvar)?),
+                None => None,
+            };
+            let mut rhs_cols: Vec<usize> = Vec::new();
+            for tok in &all_rhs {
+                for part in tok.split('#') {
+                    let p_clean = part.trim();
+                    if p_clean.is_empty() {
+                        continue;
+                    }
+                    let vname = if let Some((_, rest_v)) = p_clean.split_once('.') {
+                        rest_v
+                    } else {
+                        p_clean
+                    };
+                    if let Ok(ci) = orig_ds.column_index(vname) {
+                        if !rhs_cols.contains(&ci) {
+                            rhs_cols.push(ci);
+                        }
+                    }
+                }
+            }
+            for (r, row) in orig_ds.rows.iter().enumerate() {
+                if !m[r] {
+                    continue;
+                }
+                if row[dep_col].as_number().is_none() {
+                    m[r] = false;
+                    continue;
+                }
+                if let Some(wc) = w_col {
+                    match row[wc].as_number() {
+                        Some(w) if w > 0.0 => {}
+                        _ => {
+                            m[r] = false;
+                            continue;
+                        }
+                    }
+                }
+                if rhs_cols.iter().any(|&ci| row[ci].as_number().is_none()) {
+                    m[r] = false;
+                }
+            }
+            // Detect one-way causation / perfect prediction on single-variable binary terms
+            // before fitting the full binary MLE model so separation doesn't crash with r(430).
+            loop {
+                let mut found_sep = false;
+                for ti in 0..n_terms {
+                    if omitted_terms[ti] || terms[ti].len() != 1 {
+                        continue;
+                    }
+                    let tok = &terms[ti][0];
+                    if tok.contains('#') || tok.contains('.') {
+                        continue;
+                    }
+                    let Ok(ci) = orig_ds.column_index(tok) else {
+                        continue;
+                    };
+                    let mut vals: Vec<u64> = Vec::new();
+                    let mut distinct: Vec<f64> = Vec::new();
+                    for (r, &keep) in m.iter().enumerate() {
+                        if !keep {
+                            continue;
+                        }
+                        if let Some(v) = orig_ds.rows[r][ci].as_number() {
+                            let norm = if v == 0.0 { 0.0 } else { v };
+                            let bits = norm.to_bits();
+                            if !vals.contains(&bits) {
+                                vals.push(bits);
+                                distinct.push(norm);
+                                if distinct.len() > 2 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if distinct.len() != 2 {
+                        continue;
+                    }
+                    for &cand_v in &distinct {
+                        let mut cnt_eq = 0usize;
+                        let mut pos_eq = 0usize;
+                        let mut cnt_ne = 0usize;
+                        let mut pos_ne = 0usize;
+                        for (r, &keep) in m.iter().enumerate() {
+                            if !keep {
+                                continue;
+                            }
+                            let xv = orig_ds.rows[r][ci].as_number().unwrap();
+                            let yv = orig_ds.rows[r][dep_col].as_number().unwrap();
+                            let is_pos = yv != 0.0;
+                            if (xv - cand_v).abs() == 0.0 {
+                                cnt_eq += 1;
+                                if is_pos {
+                                    pos_eq += 1;
+                                }
+                            } else {
+                                cnt_ne += 1;
+                                if is_pos {
+                                    pos_ne += 1;
+                                }
+                            }
+                        }
+                        if cnt_eq > 0
+                            && (pos_eq == 0 || pos_eq == cnt_eq)
+                            && cnt_ne > 0
+                            && pos_ne > 0
+                            && pos_ne < cnt_ne
+                        {
+                            let canon = orig_ds.variables[ci].name.clone();
+                            estimability_notes.push(format!(
+                                "note: {canon} omitted because of estimability."
+                            ));
+                            omitted_terms[ti] = true;
+                            sep_omitted_obs += cnt_eq;
+                            for (r, keep) in m.iter_mut().enumerate() {
+                                if *keep {
+                                    let xv = orig_ds.rows[r][ci].as_number().unwrap();
+                                    if (xv - cand_v).abs() == 0.0 {
+                                        *keep = false;
+                                    }
+                                }
+                            }
+                            found_sep = true;
+                            break;
+                        }
+                    }
+                }
+                if !found_sep {
+                    break;
+                }
+            }
+            full_mask = m;
+        } else {
+            let full_cmd = format!("{est_cmd} {depvar} {}{tail_suffix}{opts_suffix}", all_rhs.join(" "));
+            self.exec_command(&full_cmd, true)?;
+            full_mask = self
+                .last_regression
+                .as_ref()
+                .map(|r| r.sample_mask.clone())
+                .unwrap_or_else(|| vec![true; orig_ds.row_count()]);
+            full_reg_opt = self.last_regression.clone();
+        }
 
         let mut sub_ds = orig_ds.clone();
         sub_ds.rows = orig_ds
@@ -4070,6 +4430,103 @@ impl Interpreter {
             .collect();
         let sub_est_rows: Vec<usize> = (0..sub_ds.row_count()).collect();
         self.dataset = Some(sub_ds.clone());
+
+        // For binary MLE, now fit the non-separated full model on sub_ds to detect any
+        // remaining collinearity/estimability omissions.
+        if is_binary_mle {
+            let active_rhs: Vec<String> = terms
+                .iter()
+                .enumerate()
+                .filter(|(ti, _)| !omitted_terms[*ti])
+                .flat_map(|(_, t)| t.iter().cloned())
+                .collect();
+            let fit_cmd = if active_rhs.is_empty() {
+                format!("{est_cmd} {depvar}{opts_suffix}")
+            } else {
+                format!("{est_cmd} {depvar} {}{opts_suffix}", active_rhs.join(" "))
+            };
+            self.exec_command(&fit_cmd, true)?;
+            full_reg_opt = self.last_regression.clone();
+        }
+
+        // Collect factor base-level estimability notes (e.g., `0b.foreign`, `1b.a`).
+        let mut noted_vars: Vec<String> = Vec::new();
+        for blk in &raw_terms_for_notes {
+            for tok in blk {
+                let low = tok.to_ascii_lowercase();
+                if tok.contains('#') || low.starts_with("ibn.") {
+                    continue;
+                }
+                let is_i = low.starts_with("i.");
+                let is_ib = low.starts_with("ib") && low.contains('.');
+                if !is_i && !is_ib {
+                    continue;
+                }
+                let Some((prefix, var_part)) = tok.split_once('.') else {
+                    continue;
+                };
+                let Ok(ci) = sub_ds.column_index(var_part) else {
+                    continue;
+                };
+                let canon = sub_ds.variables[ci].name.clone();
+                let base_val_opt = if is_ib {
+                    prefix[2..].parse::<f64>().ok()
+                } else {
+                    sub_est_rows
+                        .iter()
+                        .filter_map(|&r| sub_ds.rows[r][ci].as_number())
+                        .fold(None::<f64>, |acc, v| Some(acc.map_or(v, |a| a.min(v))))
+                };
+                if let Some(bv) = base_val_opt {
+                    let b_str = if bv.fract() == 0.0 {
+                        format!("{:.0}", bv)
+                    } else {
+                        format!("{bv}")
+                    };
+                    let lbl = format!("{b_str}b.{canon}");
+                    let note = format!("note: {lbl} omitted because of estimability.");
+                    if !estimability_notes.contains(&note) {
+                        estimability_notes.push(note);
+                        noted_vars.push(lbl);
+                    }
+                }
+            }
+        }
+
+        // Collect collinearity / estimability notes from the full model fit, and mark
+        // any single-variable omitted term as inactive so stepwise does not drop it as p = 1.0.
+        if let Some(ref full_reg) = full_reg_opt {
+            let pnames = full_reg.param_names();
+            for (j, nm) in pnames.iter().enumerate() {
+                if nm == "_cons" {
+                    continue;
+                }
+                if full_reg.coefs[j] == 0.0 && full_reg.ses[j] == 0.0 {
+                    let note = format!("note: {nm} omitted because of estimability.");
+                    if !estimability_notes.contains(&note) {
+                        estimability_notes.push(note);
+                        noted_vars.push(nm.clone());
+                    }
+                    for (ti, tvec) in terms.iter().enumerate() {
+                        if tvec.len() == 1 {
+                            let t_canon = orig_ds
+                                .column_index(&tvec[0])
+                                .map(|ci| orig_ds.variables[ci].name.clone())
+                                .unwrap_or_else(|_| tvec[0].clone());
+                            if t_canon.eq_ignore_ascii_case(nm) || tvec[0].eq_ignore_ascii_case(nm) {
+                                omitted_terms[ti] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if sep_omitted_obs > 0 {
+            estimability_notes.push(format!(
+                "note: {sep_omitted_obs} obs omitted because of estimability."
+            ));
+        }
+        let _ = noted_vars;
 
         let build_cmd = |active: &[bool]| -> String {
             let mut rhs: Vec<String> = Vec::new();
@@ -4145,12 +4602,17 @@ impl Interpreter {
         };
 
         let start_forward = pr_opt.is_none() || (pe_opt.is_some() && forward);
-        let mut active = vec![!start_forward; n_terms];
-        if lockterm1 {
+        let mut active: Vec<bool> = (0..n_terms)
+            .map(|i| !start_forward && !omitted_terms[i])
+            .collect();
+        if lockterm1 && !omitted_terms[0] {
             active[0] = true;
         }
 
         if !quiet {
+            for note in &estimability_notes {
+                println!("{note}");
+            }
             let test_lbl = if use_lr { "LR test" } else { "Wald test" };
             let start_lbl = if start_forward {
                 "begin with empty model:"
@@ -4200,11 +4662,13 @@ impl Interpreter {
         let try_add_one = |interp: &mut Interpreter, active: &mut Vec<bool>, pe: f64| -> Result<bool, String> {
             let candidates: Vec<usize> = if hierarchical {
                 (0..n_terms)
-                    .find(|&i| !active[i])
+                    .find(|&i| !active[i] && !omitted_terms[i])
                     .into_iter()
                     .collect()
             } else {
-                (0..n_terms).filter(|&i| !active[i]).collect()
+                (0..n_terms)
+                    .filter(|&i| !active[i] && !omitted_terms[i])
+                    .collect()
             };
             if candidates.is_empty() {
                 return Ok(false);
@@ -4287,7 +4751,8 @@ impl Interpreter {
         } else {
             format!("{est_cmd} {depvar} {}{final_opts_sfx}", final_rhs.join(" "))
         };
-        self.exec_command(&final_cmd, quiet || noci || nopvalues)?;
+        let custom_table = noci || nopvalues || cformat_opt.is_some() || pformat_opt.is_some();
+        self.exec_command(&final_cmd, quiet || custom_table)?;
         // Restore original dataset and remap e(sample) back to original row indices.
         self.dataset = Some(orig_ds.clone());
         let orig_indices: Vec<usize> = full_mask
@@ -4305,14 +4770,42 @@ impl Interpreter {
             fit.sample_mask = remapped.clone();
             self.e_sample = Some(remapped);
         }
-        if !quiet && (noci || nopvalues) {
+        if !quiet && custom_table {
             if let Some(ref reg) = self.last_regression.clone() {
-                if est_cmd.eq_ignore_ascii_case("regress") || est_cmd.eq_ignore_ascii_case("reg") {
+                let cmd_opt_toks = split_option_tokens(cmd_opts);
+                let is_or = (est_cmd_low == "logistic"
+                    && !cmd_opt_toks.iter().any(|t| t.eq_ignore_ascii_case("coef")))
+                    || (est_cmd_low == "logit"
+                        && cmd_opt_toks.iter().any(|t| t.eq_ignore_ascii_case("or")));
+                if est_cmd_low == "regress" || est_cmd_low == "reg" {
                     Self::print_regress_anova_header(reg);
+                } else if is_binary_mle {
+                    let label = if est_cmd_low == "probit" {
+                        "Probit regression"
+                    } else {
+                        "Logistic regression"
+                    };
+                    let chi2_val = reg.chi2.unwrap_or(0.0);
+                    let chi2_p = chi2_sf(chi2_val, reg.df_m as f64);
+                    println!("{label:<48}Number of obs = {}", coef_table::fmt_int_commas(reg.n_obs));
+                    println!("{:<48}LR chi2({})   = {chi2_val:.2}", "", reg.df_m);
+                    println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
+                    println!(
+                        "{:<48}Pseudo R2     = {:.4}",
+                        format!("Log likelihood = {}", coef_table::fmt_g(reg.ll.unwrap_or(0.0), 10)),
+                        reg.r2_p.unwrap_or(0.0)
+                    );
                 }
                 let pnames = reg.param_names();
                 println!("{}", "-".repeat(78));
-                let mut hdr = format!("{:>12} {:>12} {:>10} {:>8}", reg.depvar_name, "Coefficient", "Std. err.", if reg.df_r > 0 { "t" } else { "z" });
+                let coef_lbl = if is_or { "Odds ratio" } else { "Coefficient" };
+                let mut hdr = format!(
+                    "{:>12} {:>12} {:>10} {:>8}",
+                    reg.depvar_name,
+                    coef_lbl,
+                    "Std. err.",
+                    if reg.df_r > 0 { "t" } else { "z" }
+                );
                 if !nopvalues {
                     hdr.push_str(&format!(" {:>8}", if reg.df_r > 0 { "P>|t|" } else { "P>|z|" }));
                 }
@@ -4335,16 +4828,38 @@ impl Interpreter {
                     } else {
                         2.0 * (1.0 - crate::regression::normal_cdf(stat.abs()))
                     };
-                    let mut line = format!("{:>12} {:>12} {:>10} {:>8.2}", pnames[j], coef_table::fmt_g(b, 9), coef_table::fmt_g(se, 9), stat);
+                    let (cb, cse, clo, chi) = if is_or {
+                        let eb = b.exp();
+                        (eb, eb * se, (b - zcrit * se).exp(), (b + zcrit * se).exp())
+                    } else {
+                        (b, se, b - zcrit * se, b + zcrit * se)
+                    };
+                    let mut line = format!(
+                        "{:>12} {:>12} {:>10} {:>8.2}",
+                        pnames[j],
+                        format_with_stata_fmt(cb, cformat_opt.as_deref(), false),
+                        format_with_stata_fmt(cse, cformat_opt.as_deref(), false),
+                        stat
+                    );
                     if !nopvalues {
-                        line.push_str(&format!(" {:>8.3}", pv));
+                        line.push_str(&format!(
+                            " {:>8}",
+                            format_with_stata_fmt(pv, pformat_opt.as_deref(), true)
+                        ));
                     }
                     if !noci {
-                        line.push_str(&format!("   {:>10} {:>10}", coef_table::fmt_g(b - zcrit * se, 9), coef_table::fmt_g(b + zcrit * se, 9)));
+                        line.push_str(&format!(
+                            "   {:>10} {:>10}",
+                            format_with_stata_fmt(clo, cformat_opt.as_deref(), false),
+                            format_with_stata_fmt(chi, cformat_opt.as_deref(), false)
+                        ));
                     }
                     println!("{line}");
                 }
                 println!("{}", "-".repeat(78));
+                if is_or && !reg.noconstant {
+                    println!("Note: _cons estimates baseline odds.");
+                }
             }
         }
         self.e_results.insert("stepwise".to_string(), Cell::String("stepwise".to_string()));

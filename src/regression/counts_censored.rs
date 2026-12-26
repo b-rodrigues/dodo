@@ -297,7 +297,32 @@ pub fn fit_poisson_mle(
     };
 
     let ses = diag_sqrt(&vcov);
-    let chi2 = (2.0 * (current_ll - ll_0)).max(0.0);
+    let is_rob = !matches!(vce, VceMode::Ols | VceMode::Oim);
+    let chi2 = if is_rob {
+        let slope_cols: Vec<usize> = active_cols
+            .iter()
+            .copied()
+            .filter(|&c| noconstant || c < p - 1)
+            .collect();
+        let m = slope_cols.len();
+        if m == 0 {
+            0.0
+        } else {
+            let mut r_mat = vec![vec![0.0; p]; m];
+            for (ri, &ci) in slope_cols.iter().enumerate() {
+                r_mat[ri][ci] = 1.0;
+            }
+            let q = vec![0.0; m];
+            wald_stat(&beta, &vcov, &r_mat, &q).unwrap_or(0.0)
+        }
+    } else {
+        (2.0 * (current_ll - ll_0)).max(0.0)
+    };
+    let mut extra_e = HashMap::new();
+    extra_e.insert(
+        "chi2type".to_string(),
+        Cell::String(if is_rob { "Wald" } else { "LR" }.to_string()),
+    );
     let r2_p = if ll_0.abs() > 0.0 {
         1.0 - current_ll / ll_0
     } else {
@@ -342,7 +367,7 @@ pub fn fit_poisson_mle(
         offset_is_log,
         categories: Vec::new(),
         base_outcome: None,
-        extra_e: HashMap::new(),
+        extra_e,
     })
 }
 
