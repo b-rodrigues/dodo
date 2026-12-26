@@ -26,8 +26,13 @@ test_that("predictnl: manual example output", {
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Probit\\s+regression\\s+Number\\s+of\\s+obs\\s+=\\s+189")
-  expect_manual_output_match(res, "lwt\\s+-\\.0095164\\s+\\.0036875\\s+-2\\.58\\s+0\\.010\\s+-\\.0167438\\s+-\\.0022891")
-  expect_manual_output_match(res, "smoke\\s+\\.3487004\\s+\\.2041772\\s+1\\.71\\s+0\\.088\\s+-\\.0514794\\s+\\.7488803")
-  expect_manual_output_match(res, "ptl\\s+\\.365667\\s+\\.1921201\\s+1\\.90\\s+0\\.057\\s+-\\.0108815\\s+\\.7422154")
+  expect_manual_output_match(res, "180\\.\\s+\\.2363556\\s+\\.042707\\s+120\\s+Nonsmoker\\s+0\\s+0")
+  expect_manual_output_match(res, "181\\.\\s+\\.6577712\\s+\\.1580714\\s+154\\s+Nonsmoker\\s+1\\s+1")
+  expect_manual_output_match(res, "185\\.\\s+\\.4477045\\s+\\.079889\\s+95\\s+Smoker\\s+0\\s+0")
+  expect_manual_output_match(res, "189\\.\\s+\\.7316517\\s+\\.1361469\\s+130\\s+Smoker\\s+0\\s+1")
+  expect_true(
+    sum(grepl("^\\s*180\\.\\s+\\.2363556\\s+\\.042707\\s+120\\s+Nonsmoker\\s+0\\s+0", res$lines)) >= 2L,
+    info = paste("Expected both predictnl calls to list row 180\n", res$output)
+  )
 })
 

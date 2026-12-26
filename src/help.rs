@@ -110,6 +110,14 @@ const HELP_ENTRIES: &[HelpEntry] = &[
     },
     // --- Core Estimation ---
     HelpEntry {
+        name: "print",
+        aliases: &[],
+        section: "[R] translate",
+        summary: "Print and translate a file (text or SMCL log) to output",
+        syntax: "print filename [, like(txt|smcl)]",
+        manual_slug: "rtranslate",
+    },
+    HelpEntry {
         name: "regress",
         aliases: &["reg", "regr", "regre", "regres"],
         section: "[R] regress",

@@ -4,13 +4,15 @@
 #   use "fullauto.dta"
 #   ologit rep77 foreign length mpg
 #   predict poor fair avg good exc
+#   list exc good make model rep78 if rep77>=., sep(4) divider
 
 test_that("ologitpostestimation: manual example output", {
   res <- run_manual_example(
     c(
       "use \"fullauto.dta\"",
       "ologit rep77 foreign length mpg",
-      "predict poor fair avg good exc"
+      "predict poor fair avg good exc",
+      "list exc good make model rep78 if rep77>=., sep(4) divider"
     )
     , data = c("fullauto")
   )

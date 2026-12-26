@@ -1,0 +1,9742 @@
+//! Additional Stata 19 estimation commands implemented cleanly as an `impl Interpreter` module:
+//! `proportion`, `ratio`, `vwls`, `iqreg`, `tnbreg`, `tpoisson`, `scobit`, `mprobit`, `slogit`,
+//! `ziologit`, `zioprobit`, `rocfit`, `rocreg`, `xtgee`, `reri`, `nl`, `nlsur`, `mlexp`,
+//! `npregress` (`kernel` and `series`), and `mfp`.
+
+use std::collections::{BTreeMap, HashMap};
+
+use super::*;
+use crate::regression::{
+    ln_gamma, ln_normal_cdf, reg_incomplete_beta, sandwich_matrix, solve_linear_system,
+    t_inv_two_sided, t_two_sided_p, DesignTerm,
+};
+
+// ---------------------------------------------------------------------------
+// Shared numerical & matrix helpers
+// ---------------------------------------------------------------------------
+
+const EE_INV_SQRT_2PI: f64 = 0.398_942_280_401_432_7;
+const EE_SQRT_2: f64 = std::f64::consts::SQRT_2;
+
+#[inline]
+fn ee_normal_pdf(x: f64) -> f64 {
+    EE_INV_SQRT_2PI * (-0.5 * x * x).exp()
+}
+
+#[inline]
+fn ee_logistic(x: f64) -> f64 {
+    if x >= 0.0 {
+        1.0 / (1.0 + (-x).exp())
+    } else {
+        let ex = x.exp();
+        ex / (1.0 + ex)
+    }
+}
+
+/// Numerically stable `ln(1 + exp(x))`.
+#[inline]
+fn ee_softplus(x: f64) -> f64 {
+    if x > 35.0 {
+        x
+    } else if x < -35.0 {
+        x.exp()
+    } else {
+        x.max(0.0) + (-x.abs()).exp().ln_1p()
+    }
+}
+
+/// Numerically stable `ln(logistic(x)) = -ln(1 + exp(-x))`.
+#[inline]
+fn ee_ln_logistic(x: f64) -> f64 {
+    -ee_softplus(-x)
+}
+
+/// Numerically stable `ln(exp(a) + exp(b))`.
+#[inline]
+fn ee_log_add_exp(a: f64, b: f64) -> f64 {
+    if a == f64::NEG_INFINITY {
+        return b;
+    }
+    if b == f64::NEG_INFINITY {
+        return a;
+    }
+    let m = a.max(b);
+    m + ((a - m).exp() + (b - m).exp()).ln()
+}
+
+/// Accurate digamma function ψ(x) for x > 0.
+#[allow(dead_code)]
+fn ee_digamma(mut x: f64) -> f64 {
+    let mut result = 0.0;
+    while x < 8.0 {
+        result -= 1.0 / x;
+        x += 1.0;
+    }
+    let inv = 1.0 / x;
+    let inv2 = inv * inv;
+    result + x.ln() - 0.5 * inv - inv2 * (1.0 / 12.0 - inv2 * (1.0 / 120.0 - inv2 / 252.0))
+}
+
+/// Predict outcome probability for a fitted `slogit` (stereotype logistic) model.
+/// Parameter layout: `[beta_{0..dim, 0..k_x}, phi_{0..dim, 0..n_nb}, theta_{0..n_nb}]`.
+pub(super) fn predict_slogit_prob(
+    fitted: &FittedRegression,
+    dataset: &Dataset,
+    row: usize,
+    outcome: f64,
+) -> Option<f64> {
+    let cells = dataset.rows.get(row)?;
+    let dim = fitted.extra_e.get("k_dim").and_then(Cell::as_number)? as usize;
+    let n_beta = fitted.extra_e.get("k_beta").and_then(Cell::as_number)? as usize;
+    let n_phi = fitted.extra_e.get("k_phi").and_then(Cell::as_number)? as usize;
+    let base = fitted.base_outcome?;
+    if dim == 0 || n_beta % dim != 0 {
+        return None;
+    }
+    let k_x = n_beta / dim;
+    if k_x != fitted.terms.len() {
+        return None;
+    }
+    let non_base: Vec<f64> = fitted
+        .categories
+        .iter()
+        .copied()
+        .filter(|&c| (c - base).abs() >= 1e-9)
+        .collect();
+    let n_nb = non_base.len();
+    if n_nb == 0 || n_phi != dim * n_nb || fitted.coefs.len() < n_beta + n_phi + n_nb {
+        return None;
+    }
+    let mut x_vals = Vec::with_capacity(k_x);
+    for term in &fitted.terms {
+        x_vals.push(term.eval(cells)?);
+    }
+    let mut xb = vec![0.0; dim];
+    for d in 0..dim {
+        let off = d * k_x;
+        let mut s = 0.0;
+        for j in 0..k_x {
+            s += x_vals[j] * fitted.coefs[off + j];
+        }
+        xb[d] = s;
+    }
+    let mut etas = Vec::with_capacity(n_nb);
+    let mut max_e = 0.0_f64;
+    for k in 0..n_nb {
+        let mut e = fitted.coefs[n_beta + n_phi + k];
+        for d in 0..dim {
+            e -= fitted.coefs[n_beta + d * n_nb + k] * xb[d];
+        }
+        if e > max_e {
+            max_e = e;
+        }
+        etas.push(e);
+    }
+    let base_exp = (-max_e).exp();
+    let sum_exp = base_exp + etas.iter().map(|&e| (e - max_e).exp()).sum::<f64>();
+    if (outcome - base).abs() < 1e-9 {
+        return Some(base_exp / sum_exp);
+    }
+    let k = non_base.iter().position(|&c| (c - outcome).abs() < 1e-9)?;
+    Some((etas[k] - max_e).exp() / sum_exp)
+}
+
+/// Predict outcome probability for a fitted `mprobit` (multinomial probit) model
+/// using Gauss-Hermite quadrature matching `exec_mprobit`.
+pub(super) fn predict_mprobit_prob(
+    fitted: &FittedRegression,
+    dataset: &Dataset,
+    row: usize,
+    outcome: f64,
+) -> Option<f64> {
+    let cells = dataset.rows.get(row)?;
+    let base = fitted.base_outcome?;
+    let intpoints = fitted
+        .extra_e
+        .get("k_points")
+        .and_then(Cell::as_number)
+        .unwrap_or(15.0) as usize;
+    let non_base: Vec<f64> = fitted
+        .categories
+        .iter()
+        .copied()
+        .filter(|&c| (c - base).abs() >= 1e-9)
+        .collect();
+    let k_eq_p = fitted.terms.len() + if fitted.noconstant { 0 } else { 1 };
+    if fitted.coefs.len() < non_base.len() * k_eq_p {
+        return None;
+    }
+    let mut x_vals = Vec::with_capacity(k_eq_p);
+    for term in &fitted.terms {
+        x_vals.push(term.eval(cells)?);
+    }
+    if !fitted.noconstant {
+        x_vals.push(1.0);
+    }
+    let j_cnt = fitted.categories.len();
+    let target_idx = fitted
+        .categories
+        .iter()
+        .position(|&c| (c - outcome).abs() < 1e-9)?;
+    let mut etas = vec![0.0_f64; j_cnt];
+    for (m, &nb_cat) in non_base.iter().enumerate() {
+        let ci = fitted
+            .categories
+            .iter()
+            .position(|&c| (c - nb_cat).abs() < 1e-9)?;
+        let off = m * k_eq_p;
+        let mut e = 0.0;
+        for j in 0..k_eq_p {
+            e += x_vals[j] * fitted.coefs[off + j];
+        }
+        etas[ci] = e;
+    }
+    let (gh_z, gh_w) = ee_gauss_hermite(intpoints);
+    let inv_sqrt_pi = 1.0 / std::f64::consts::PI.sqrt();
+    let eta_k = etas[target_idx];
+    let mut prob = 0.0;
+    for r in 0..gh_z.len() {
+        let u = EE_SQRT_2 * gh_z[r];
+        let mut prod = 1.0;
+        for (j, &eta_j) in etas.iter().enumerate() {
+            if j != target_idx {
+                prod *= normal_cdf(u - (eta_j - eta_k));
+            }
+        }
+        prob += gh_w[r] * inv_sqrt_pi * prod;
+    }
+    Some(prob.clamp(0.0, 1.0))
+}
+
+/// Evaluate a saved `nl` RHS expression on a dataset row using `e(nl_rhs)` / `e(nl_params)` / `e(b)`.
+pub(super) fn eval_nl_rhs_for_rows(
+    ds: &Dataset,
+    rhs: &str,
+    param_names: &[String],
+    rows: &[usize],
+    overrides: &[(usize, f64)],
+    coefs: &[f64],
+) -> Result<Vec<Option<f64>>, String> {
+    let mut p_names = Vec::new();
+    let mut p_inits = Vec::new();
+    let mut p_index = HashMap::new();
+    let mut lincombs = HashMap::new();
+    let mut power_params = Vec::new();
+    let mut log_params = Vec::new();
+    let expr = {
+        let mut parser = EeExprParser {
+            src: rhs,
+            bytes: rhs.as_bytes(),
+            pos: 0,
+            dataset: ds,
+            param_names: &mut p_names,
+            param_inits: &mut p_inits,
+            param_index: &mut p_index,
+            lincombs: &mut lincombs,
+            power_params: &mut power_params,
+            log_params: &mut log_params,
+        };
+        parser.parse_expr()?
+    };
+    let mut theta = vec![0.0; p_names.len()];
+    for (i, pn) in p_names.iter().enumerate() {
+        if let Some(j) = param_names.iter().position(|n| n == pn) {
+            theta[i] = *coefs.get(j).unwrap_or(&0.0);
+        }
+    }
+    let mut out = Vec::with_capacity(rows.len());
+    for &r in rows {
+        if overrides.is_empty() {
+            let v = expr.eval(&theta, &ds.rows[r]);
+            out.push(if v.is_finite() { Some(v) } else { None });
+        } else {
+            let mut row = ds.rows[r].clone();
+            for &(c, val) in overrides {
+                row[c] = Cell::Number(val);
+            }
+            let v = expr.eval(&theta, &row);
+            out.push(if v.is_finite() { Some(v) } else { None });
+        }
+    }
+    Ok(out)
+}
+
+/// Evaluate B-spline basis functions `B_{j,degree}(u)` on normalized `u in [0, 1]`.
+pub(super) fn eval_bspline_basis(u: f64, knots: &[f64], degree: usize) -> Vec<f64> {
+    let m = knots.len().saturating_sub(degree + 1);
+    if m == 0 {
+        return Vec::new();
+    }
+    let u_val = u.clamp(0.0, 1.0);
+    let n_span = knots.len().saturating_sub(1);
+    let mut b = vec![0.0; n_span];
+    let last_k = (n_span - degree - 1).min(n_span - 1);
+    for j in 0..n_span {
+        let is_last = j == last_k && (u_val - knots[j + 1]).abs() < 1e-12;
+        if (u_val >= knots[j] && u_val < knots[j + 1]) || is_last {
+            b[j] = 1.0;
+        }
+    }
+    for d in 1..=degree {
+        let len = n_span.saturating_sub(d);
+        let mut bn = vec![0.0; len];
+        for j in 0..len {
+            let d1 = knots[j + d] - knots[j];
+            let d2 = knots[j + d + 1] - knots[j + 1];
+            let t1 = if d1 > 1e-15 {
+                (u_val - knots[j]) / d1 * b[j]
+            } else {
+                0.0
+            };
+            let t2 = if d2 > 1e-15 {
+                (knots[j + d + 1] - u_val) / d2 * b[j + 1]
+            } else {
+                0.0
+            };
+            bn[j] = t1 + t2;
+        }
+        b = bn;
+    }
+    b
+}
+
+/// Gauss-Hermite nodes `z_r` and weights `w_r` for integrating
+/// `∫_{-∞}^{∞} f(z) exp(-z^2) dz ≈ Σ w_r f(z_r)` via Golub-Welsch / Newton on `H_n(z)`.
+fn ee_gauss_hermite(n: usize) -> (Vec<f64>, Vec<f64>) {
+    let n = n.max(2);
+    let mut nodes = vec![0.0; n];
+    let mut weights = vec![0.0; n];
+    let m = n.div_ceil(2);
+    let pim4 = std::f64::consts::PI.powf(-0.25);
+    let mut z = 0.0_f64;
+    for i in 0..m {
+        if i == 0 {
+            z = ((2 * n + 1) as f64).sqrt() - 1.85575 * ((2 * n + 1) as f64).powf(-1.0 / 6.0);
+        } else if i == 1 {
+            z -= 1.14 * (n as f64).powf(0.426) / z;
+        } else if i == 2 {
+            z = 1.86 * z - 0.86 * nodes[0];
+        } else if i == 3 {
+            z = 1.91 * z - 0.91 * nodes[1];
+        } else {
+            z = 2.0 * z - nodes[i - 2];
+        }
+        let mut pp = 0.0;
+        for _ in 0..50 {
+            let mut p1 = pim4;
+            let mut p2 = 0.0;
+            for j in 1..=n {
+                let p3 = p2;
+                p2 = p1;
+                let jf = j as f64;
+                p1 = z * (2.0 / jf).sqrt() * p2 - ((jf - 1.0) / jf).sqrt() * p3;
+            }
+            pp = (2.0 * n as f64).sqrt() * p2;
+            let z1 = z;
+            z = z1 - p1 / pp;
+            if (z - z1).abs() <= 1e-15 {
+                break;
+            }
+        }
+        let w = 2.0 / (pp * pp);
+        nodes[i] = z;
+        nodes[n - 1 - i] = -z;
+        weights[i] = w;
+        weights[n - 1 - i] = w;
+    }
+    (nodes, weights)
+}
+
+fn ee_uniform(rng: &mut crate::rng::Mt64) -> f64 {
+    (rng.next_u64() >> 11) as f64 / 9_007_199_254_740_992.0
+}
+
+fn ee_diag_sqrt(m: &[Vec<f64>]) -> Vec<f64> {
+    (0..m.len()).map(|i| m[i][i].max(0.0).sqrt()).collect()
+}
+
+fn ee_fmt_level(level: f64) -> String {
+    coef_table::fmt_level(level)
+}
+
+fn ee_fmt_num_col(x: f64, width: usize) -> String {
+    if !x.is_finite() {
+        return format!("{:>width$}", ".");
+    }
+    let s = coef_table::fmt_g(x, width.min(9));
+    format!("{s:>width$}")
+}
+
+fn ee_split_eq_name(full: &str) -> (String, String) {
+    match full.split_once(':') {
+        Some((eq, nm)) => (eq.to_string(), nm.to_string()),
+        None => ("_".to_string(), full.to_string()),
+    }
+}
+
+fn ee_make_b_matrix(names: &[String], coefs: &[f64]) -> StataMatrix {
+    let k = names.len().min(coefs.len());
+    let mut col_eqs = Vec::with_capacity(k);
+    let mut col_names = Vec::with_capacity(k);
+    for nm in names.iter().take(k) {
+        let (eq, cn) = ee_split_eq_name(nm);
+        col_eqs.push(eq);
+        col_names.push(cn);
+    }
+    StataMatrix {
+        rows: 1,
+        cols: k,
+        data: coefs[..k].to_vec(),
+        row_names: vec!["y1".to_string()],
+        row_eqs: vec!["_".to_string()],
+        col_names,
+        col_eqs,
+    }
+}
+
+fn ee_make_v_matrix(names: &[String], vcov: &[Vec<f64>]) -> StataMatrix {
+    let k = names.len();
+    let mut eqs = Vec::with_capacity(k);
+    let mut cnames = Vec::with_capacity(k);
+    for nm in names.iter().take(k) {
+        let (eq, cn) = ee_split_eq_name(nm);
+        eqs.push(eq);
+        cnames.push(cn);
+    }
+    let mut data = vec![0.0; k * k];
+    for r in 0..k {
+        for c in 0..k {
+            data[r * k + c] = vcov
+                .get(r)
+                .and_then(|row| row.get(c))
+                .copied()
+                .unwrap_or(0.0);
+        }
+    }
+    StataMatrix {
+        rows: k,
+        cols: k,
+        data,
+        row_names: cnames.clone(),
+        row_eqs: eqs.clone(),
+        col_names: cnames,
+        col_eqs: eqs,
+    }
+}
+
+fn ee_build_r_table_custom(
+    names: &[String],
+    coefs: &[f64],
+    ses: &[f64],
+    t_df: Option<f64>,
+    level: f64,
+) -> StataMatrix {
+    let k = names.len().min(coefs.len()).min(ses.len());
+    let alpha = 1.0 - level / 100.0;
+    let crit = match t_df {
+        Some(df) if df > 0.0 => t_inv_two_sided(alpha, df),
+        _ => normal_inv_cdf(1.0 - alpha / 2.0),
+    };
+    let rows = 9;
+    let mut data = vec![0.0; rows * k];
+    let mut col_eqs = Vec::with_capacity(k);
+    let mut col_names = Vec::with_capacity(k);
+    for (j, nm) in names.iter().enumerate().take(k) {
+        let (eq, cn) = ee_split_eq_name(nm);
+        col_eqs.push(eq);
+        col_names.push(cn);
+        let b = coefs[j];
+        let se = ses[j];
+        let (z, p, ll, ul) = if se > 0.0 && se.is_finite() {
+            let stat = b / se;
+            let pv = match t_df {
+                Some(df) if df > 0.0 => t_two_sided_p(stat.abs(), df),
+                _ => 2.0 * (1.0 - normal_cdf(stat.abs())),
+            };
+            (stat, pv, b - crit * se, b + crit * se)
+        } else {
+            (f64::NAN, f64::NAN, f64::NAN, f64::NAN)
+        };
+        data[j] = b;
+        data[k + j] = se;
+        data[2 * k + j] = z;
+        data[3 * k + j] = p;
+        data[4 * k + j] = ll;
+        data[5 * k + j] = ul;
+        data[6 * k + j] = t_df.unwrap_or(f64::NAN);
+        data[7 * k + j] = crit;
+        data[8 * k + j] = 0.0;
+    }
+    StataMatrix {
+        rows,
+        cols: k,
+        data,
+        row_names: vec![
+            "b".into(),
+            "se".into(),
+            "z".into(),
+            "pvalue".into(),
+            "ll".into(),
+            "ul".into(),
+            "df".into(),
+            "crit".into(),
+            "eform".into(),
+        ],
+        row_eqs: vec!["_".into(); rows],
+        col_names,
+        col_eqs,
+    }
+}
+
+fn ee_matrix_rank(v: &[Vec<f64>]) -> usize {
+    let p = v.len();
+    if p == 0 {
+        return 0;
+    }
+    let (evals, _) = crate::regression::jacobi_eigen_symmetric(v);
+    let max_ev = evals.iter().copied().fold(0.0_f64, |a, b| a.max(b.abs()));
+    if max_ev <= 0.0 {
+        return 0;
+    }
+    let tol = max_ev * 1e-12;
+    evals.iter().filter(|&&e| e > tol).count()
+}
+
+/// Numerical central-difference gradient of scalar objective `f`.
+fn ee_num_grad<F: Fn(&[f64]) -> f64>(f: &F, x: &[f64]) -> Vec<f64> {
+    let p = x.len();
+    let mut g = vec![0.0; p];
+    let mut xp = x.to_vec();
+    for j in 0..p {
+        let h = 1e-6 * x[j].abs().max(1.0);
+        xp[j] = x[j] + h;
+        let fp = f(&xp);
+        xp[j] = x[j] - h;
+        let fm = f(&xp);
+        xp[j] = x[j];
+        if fp.is_finite() && fm.is_finite() {
+            g[j] = (fp - fm) / (2.0 * h);
+        }
+    }
+    g
+}
+
+/// Numerical central-difference Hessian of scalar objective `f` using gradient function `grad`.
+fn ee_num_hess_from_grad<G: Fn(&[f64]) -> Vec<f64>>(grad: &G, x: &[f64]) -> Vec<Vec<f64>> {
+    let p = x.len();
+    let mut hess = vec![vec![0.0; p]; p];
+    let mut xp = x.to_vec();
+    for j in 0..p {
+        let h = 1e-5 * x[j].abs().max(1.0);
+        xp[j] = x[j] + h;
+        let gp = grad(&xp);
+        xp[j] = x[j] - h;
+        let gm = grad(&xp);
+        xp[j] = x[j];
+        for i in 0..p {
+            if gp[i].is_finite() && gm[i].is_finite() {
+                hess[i][j] = (gp[i] - gm[i]) / (2.0 * h);
+            }
+        }
+    }
+    for i in 0..p {
+        for j in (i + 1)..p {
+            let avg = 0.5 * (hess[i][j] + hess[j][i]);
+            hess[i][j] = avg;
+            hess[j][i] = avg;
+        }
+    }
+    hess
+}
+
+/// Direct central-difference Hessian of scalar objective `f` (fallback when only `f` is given).
+fn ee_num_hess<F: Fn(&[f64]) -> f64>(f: &F, x: &[f64]) -> Vec<Vec<f64>> {
+    let p = x.len();
+    let f0 = f(x);
+    let mut hess = vec![vec![0.0; p]; p];
+    let h: Vec<f64> = x.iter().map(|&v| 1e-4 * v.abs().max(1.0)).collect();
+    let mut xp = x.to_vec();
+    for i in 0..p {
+        xp[i] = x[i] + h[i];
+        let fp = f(&xp);
+        xp[i] = x[i] - h[i];
+        let fm = f(&xp);
+        xp[i] = x[i];
+        hess[i][i] = (fp - 2.0 * f0 + fm) / (h[i] * h[i]);
+    }
+    for i in 0..p {
+        for j in (i + 1)..p {
+            xp[i] = x[i] + h[i];
+            xp[j] = x[j] + h[j];
+            let fpp = f(&xp);
+            xp[j] = x[j] - h[j];
+            let fpm = f(&xp);
+            xp[i] = x[i] - h[i];
+            let fmm = f(&xp);
+            xp[j] = x[j] + h[j];
+            let fmp = f(&xp);
+            xp[i] = x[i];
+            xp[j] = x[j];
+            let val = (fpp - fpm - fmp + fmm) / (4.0 * h[i] * h[j]);
+            hess[i][j] = val;
+            hess[j][i] = val;
+        }
+    }
+    hess
+}
+
+/// Direct central-difference Hessian computed per observation with Kahan summation
+/// to avoid catastrophic cancellation when summing many log-likelihood terms.
+fn ee_num_hess_per_obs<F: Fn(usize, &[f64]) -> f64>(
+    obs_f: &F,
+    n_obs: usize,
+    x: &[f64],
+) -> Vec<Vec<f64>> {
+    let p = x.len();
+    let h: Vec<f64> = x.iter().map(|&v| 1e-4 * v.abs().max(1.0)).collect();
+    let mut hess = vec![vec![0.0; p]; p];
+    let mut f0 = vec![0.0; n_obs];
+    let mut fp = vec![0.0; n_obs];
+    for i in 0..n_obs {
+        f0[i] = obs_f(i, x);
+    }
+    let mut xp = x.to_vec();
+    for a in 0..p {
+        let ha = h[a];
+        let inv_h2 = 1.0 / (ha * ha);
+        xp[a] = x[a] + ha;
+        for i in 0..n_obs {
+            fp[i] = obs_f(i, &xp);
+        }
+        xp[a] = x[a] - ha;
+        let mut sum = 0.0;
+        let mut c = 0.0;
+        for i in 0..n_obs {
+            let fm = obs_f(i, &xp);
+            let term = (fp[i] - 2.0 * f0[i] + fm) * inv_h2;
+            if term.is_finite() {
+                let y = term - c;
+                let t = sum + y;
+                c = (t - sum) - y;
+                sum = t;
+            }
+        }
+        xp[a] = x[a];
+        hess[a][a] = sum;
+    }
+    for a in 0..p {
+        let ha = h[a];
+        for b in (a + 1)..p {
+            let hb = h[b];
+            let inv_4hh = 1.0 / (4.0 * ha * hb);
+            let mut sum = 0.0;
+            let mut c = 0.0;
+            for i in 0..n_obs {
+                xp[a] = x[a] + ha;
+                xp[b] = x[b] + hb;
+                let fpp = obs_f(i, &xp);
+                xp[b] = x[b] - hb;
+                let fpm = obs_f(i, &xp);
+                xp[a] = x[a] - ha;
+                let fmm = obs_f(i, &xp);
+                xp[b] = x[b] + hb;
+                let fmp = obs_f(i, &xp);
+                xp[a] = x[a];
+                xp[b] = x[b];
+                let term = (fpp - fpm - fmp + fmm) * inv_4hh;
+                if term.is_finite() {
+                    let y = term - c;
+                    let t = sum + y;
+                    c = (t - sum) - y;
+                    sum = t;
+                }
+            }
+            hess[a][b] = sum;
+            hess[b][a] = sum;
+        }
+    }
+    hess
+}
+
+/// BFGS quasi-Newton maximizer with backtracking Armijo line search.
+/// Returns `(x_opt, f_opt, n_iter)`.
+fn ee_bfgs_maximize<F, G>(
+    f: &F,
+    grad: &G,
+    x0: &[f64],
+    max_iter: usize,
+    tol: f64,
+) -> (Vec<f64>, f64, usize)
+where
+    F: Fn(&[f64]) -> f64,
+    G: Fn(&[f64]) -> Vec<f64>,
+{
+    let p = x0.len();
+    let mut x = x0.to_vec();
+    let mut fx = f(&x);
+    let mut g = grad(&x);
+    // Inverse negative Hessian approximation H ≈ (-∇²f)^{-1}, initialized to I.
+    let mut h_inv = vec![vec![0.0; p]; p];
+    for i in 0..p {
+        h_inv[i][i] = 1.0;
+    }
+    let mut iters = 0;
+    for iter in 0..max_iter {
+        iters = iter;
+        let g_inf = g.iter().copied().fold(0.0_f64, |a, b| a.max(b.abs()));
+        if g_inf < tol {
+            break;
+        }
+        // Ascent direction d = H * g
+        let mut d = vec![0.0; p];
+        for i in 0..p {
+            let mut s = 0.0;
+            for j in 0..p {
+                s += h_inv[i][j] * g[j];
+            }
+            d[i] = s;
+        }
+        let mut gtd: f64 = g.iter().zip(&d).map(|(gi, di)| gi * di).sum();
+        if !gtd.is_finite() || gtd <= 0.0 {
+            d = g.clone();
+            gtd = g.iter().map(|gi| gi * gi).sum();
+            for i in 0..p {
+                for j in 0..p {
+                    h_inv[i][j] = if i == j { 1.0 } else { 0.0 };
+                }
+            }
+        }
+        if gtd <= 1e-24 {
+            break;
+        }
+        // Clamp extreme step sizes to keep parameters in reasonable range
+        let d_norm = d.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let mut alpha = if d_norm > 50.0 { 50.0 / d_norm } else { 1.0 };
+        let mut accepted = false;
+        let mut x_new = x.clone();
+        let mut f_new = fx;
+        for _ in 0..40 {
+            for j in 0..p {
+                x_new[j] = x[j] + alpha * d[j];
+            }
+            f_new = f(&x_new);
+            if f_new.is_finite() && f_new >= fx + 1e-4 * alpha * gtd {
+                accepted = true;
+                break;
+            }
+            if f_new.is_finite() && f_new > fx + 1e-12 * (1.0 + fx.abs()) && alpha < 1e-3 {
+                accepted = true;
+                break;
+            }
+            alpha *= 0.5;
+        }
+        if !accepted {
+            // Try plain gradient direction once
+            let g_norm = g.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if g_norm > 0.0 {
+                let mut step = 1.0 / g_norm.max(1.0);
+                for _ in 0..30 {
+                    for j in 0..p {
+                        x_new[j] = x[j] + step * g[j];
+                    }
+                    f_new = f(&x_new);
+                    if f_new.is_finite() && f_new > fx {
+                        accepted = true;
+                        break;
+                    }
+                    step *= 0.5;
+                }
+            }
+            if !accepted {
+                break;
+            }
+        }
+        let g_new = grad(&x_new);
+        let s: Vec<f64> = (0..p).map(|j| x_new[j] - x[j]).collect();
+        let y: Vec<f64> = (0..p).map(|j| g[j] - g_new[j]).collect(); // negative grad diff for maximization
+        let sy: f64 = s.iter().zip(&y).map(|(si, yi)| si * yi).sum();
+        let step_inf = s.iter().copied().fold(0.0_f64, |a, b| a.max(b.abs()));
+        let df = (f_new - fx).abs();
+        x = x_new;
+        fx = f_new;
+        g = g_new;
+        if sy > 1e-14 * s.iter().map(|v| v * v).sum::<f64>().sqrt() * y.iter().map(|v| v * v).sum::<f64>().sqrt() {
+            let rho = 1.0 / sy;
+            // H <- (I - rho s y') H (I - rho y s') + rho s s'
+            let mut hy = vec![0.0; p];
+            for i in 0..p {
+                for j in 0..p {
+                    hy[i] += h_inv[i][j] * y[j];
+                }
+            }
+            let yhy: f64 = y.iter().zip(&hy).map(|(yi, hyi)| yi * hyi).sum();
+            let c1 = rho + rho * rho * yhy;
+            for i in 0..p {
+                for j in 0..p {
+                    h_inv[i][j] += c1 * s[i] * s[j] - rho * (hy[i] * s[j] + s[i] * hy[j]);
+                }
+            }
+        }
+        if step_inf < tol * 1e-2 && df < tol * (1.0 + fx.abs()) {
+            break;
+        }
+    }
+    (x, fx, iters)
+}
+
+/// Damped Newton-Raphson maximizer with Levenberg-Marquardt ridge fallback.
+/// Returns `(x_opt, f_opt, neg_hess_inv, n_iter)`.
+fn ee_nr_maximize<F, G, H>(
+    f: &F,
+    grad: &G,
+    hess: &H,
+    x0: &[f64],
+    max_iter: usize,
+    tol: f64,
+) -> (Vec<f64>, f64, Vec<Vec<f64>>, usize)
+where
+    F: Fn(&[f64]) -> f64,
+    G: Fn(&[f64]) -> Vec<f64>,
+    H: Fn(&[f64]) -> Vec<Vec<f64>>,
+{
+    let p = x0.len();
+    let mut x = x0.to_vec();
+    let mut fx = f(&x);
+    let mut iters = 0;
+    for iter in 0..max_iter {
+        iters = iter;
+        let g = grad(&x);
+        let g_inf = g.iter().copied().fold(0.0_f64, |a, b| a.max(b.abs()));
+        if g_inf < tol {
+            break;
+        }
+        let h_mat = hess(&x);
+        let mut neg_h = vec![vec![0.0; p]; p];
+        for i in 0..p {
+            for j in 0..p {
+                neg_h[i][j] = -h_mat[i][j];
+            }
+        }
+        // Try solving (-H) d = g, adding increasing ridge if not positive definite / ascent.
+        let mut d_opt = None;
+        for ridge in [0.0, 1e-8, 1e-6, 1e-4, 1e-2, 1e-1, 1.0, 10.0, 100.0] {
+            let mut a = neg_h.clone();
+            if ridge > 0.0 {
+                for i in 0..p {
+                    let scale = a[i][i].abs().max(1.0);
+                    a[i][i] += ridge * scale;
+                }
+            }
+            if let Ok(d) = solve_linear_system(&a, &g) {
+                let gtd: f64 = g.iter().zip(&d).map(|(gi, di)| gi * di).sum();
+                if gtd.is_finite() && gtd > 0.0 {
+                    d_opt = Some(d);
+                    break;
+                }
+            }
+        }
+        let d = d_opt.unwrap_or_else(|| g.clone());
+        let mut alpha = 1.0;
+        let d_norm = d.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if d_norm > 50.0 {
+            alpha = 50.0 / d_norm;
+        }
+        let mut accepted = false;
+        let mut x_new = x.clone();
+        let mut f_new = fx;
+        for _ in 0..35 {
+            for j in 0..p {
+                x_new[j] = x[j] + alpha * d[j];
+            }
+            f_new = f(&x_new);
+            if f_new.is_finite() && f_new >= fx - 1e-12 * (1.0 + fx.abs()) && (f_new > fx || alpha < 1e-4) {
+                accepted = true;
+                break;
+            }
+            alpha *= 0.5;
+        }
+        if !accepted {
+            break;
+        }
+        let step_inf = (0..p).map(|j| (x_new[j] - x[j]).abs()).fold(0.0_f64, f64::max);
+        let df = (f_new - fx).abs();
+        x = x_new;
+        fx = f_new;
+        if step_inf < tol && df < tol * (1.0 + fx.abs()) {
+            break;
+        }
+    }
+    let h_final = hess(&x);
+    let mut neg_h = vec![vec![0.0; p]; p];
+    for i in 0..p {
+        for j in 0..p {
+            neg_h[i][j] = -h_final[i][j];
+        }
+    }
+    let vcov = ee_safe_invert_pos(&neg_h);
+    (x, fx, vcov, iters)
+}
+
+fn ee_safe_invert_pos(a: &[Vec<f64>]) -> Vec<Vec<f64>> {
+    let p = a.len();
+    if let Ok(inv) = invert_matrix(a) {
+        let ok = (0..p).all(|i| inv[i][i].is_finite() && inv[i][i] >= 0.0);
+        if ok {
+            return inv;
+        }
+    }
+    for ridge in [1e-10, 1e-8, 1e-6, 1e-4, 1e-2] {
+        let mut ar = a.to_vec();
+        for i in 0..p {
+            ar[i][i] += ridge * ar[i][i].abs().max(1.0);
+        }
+        if let Ok(inv) = invert_matrix(&ar) {
+            return inv;
+        }
+    }
+    vec![vec![0.0; p]; p]
+}
+
+/// Robust/cluster sandwich covariance from per-observation score vectors `scores[obs][j]`
+/// and bread matrix `bread = (-H)^{-1}`.
+fn ee_sandwich_from_scores(
+    bread: &[Vec<f64>],
+    scores: &[Vec<f64>],
+    clusters: Option<&[String]>,
+    scale_finite: bool,
+) -> (Vec<Vec<f64>>, Option<usize>) {
+    let p = bread.len();
+    let mut meat = vec![vec![0.0; p]; p];
+    if let Some(cl_keys) = clusters {
+        let mut map: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+        for (i, sc) in scores.iter().enumerate() {
+            let entry = map.entry(cl_keys[i].as_str()).or_insert_with(|| vec![0.0; p]);
+            for j in 0..p {
+                entry[j] += sc[j];
+            }
+        }
+        let g = map.len();
+        for sc in map.values() {
+            for a in 0..p {
+                for b in 0..p {
+                    meat[a][b] += sc[a] * sc[b];
+                }
+            }
+        }
+        let fac = if scale_finite && g > 1 {
+            g as f64 / (g - 1) as f64
+        } else {
+            1.0
+        };
+        (sandwich_matrix(bread, &meat, fac), Some(g))
+    } else {
+        let n = scores.len();
+        for sc in scores {
+            for a in 0..p {
+                for b in 0..p {
+                    meat[a][b] += sc[a] * sc[b];
+                }
+            }
+        }
+        let fac = if scale_finite && n > 1 {
+            n as f64 / (n - 1) as f64
+        } else {
+            1.0
+        };
+        (sandwich_matrix(bread, &meat, fac), None)
+    }
+}
+
+fn ee_row_weight(dataset: &Dataset, row: usize, w: Option<WeightSpec>) -> Option<f64> {
+    match w {
+        None => Some(1.0),
+        Some(ws) => {
+            let v = dataset.rows[row][ws.col].as_number()?;
+            if v.is_finite() && v > 0.0 {
+                Some(v)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+fn ee_extract_value_label(dataset: Option<&Dataset>, var_name: &str, val: f64) -> Option<String> {
+    if val.fract().abs() > 1e-9 {
+        return None;
+    }
+    let code = format!("{}", val.round() as i64);
+    coef_table::lookup_value_label(dataset, var_name, &code)
+}
+
+fn ee_fmt_cat_val(v: f64) -> String {
+    if v.fract().abs() < 1e-9 {
+        format!("{}", v.round() as i64)
+    } else {
+        format!("{v}")
+    }
+}
+
+/// Compute Wald chi2 test for a slice of parameter indices.
+fn ee_wald_chi2(coefs: &[f64], vcov: &[Vec<f64>], idxs: &[usize]) -> Option<(f64, usize)> {
+    let q = idxs.len();
+    if q == 0 {
+        return None;
+    }
+    let mut sub_v = vec![vec![0.0; q]; q];
+    let mut sub_b = vec![0.0; q];
+    for (ri, &i) in idxs.iter().enumerate() {
+        sub_b[ri] = coefs[i];
+        for (ci, &j) in idxs.iter().enumerate() {
+            sub_v[ri][ci] = vcov[i][j];
+        }
+    }
+    let sol = solve_linear_system(&sub_v, &sub_b).ok()?;
+    let chi2: f64 = sub_b.iter().zip(&sol).map(|(b, s)| b * s).sum();
+    if chi2.is_finite() && chi2 >= 0.0 {
+        Some((chi2, q))
+    } else {
+        None
+    }
+}
+
+/// Commit a `FittedRegression` to `self`, preserving full `eq:name` matrix stripes on `e(b)` and `e(V)`.
+fn ee_commit_model(
+    interp: &mut Interpreter,
+    mut fitted: FittedRegression,
+    cmdline: String,
+    override_cmd: Option<&str>,
+    extra_entries: Vec<(String, Cell)>,
+) {
+    let names = fitted.param_names();
+    let b_mat = ee_make_b_matrix(&names, &fitted.coefs);
+    let v_mat = ee_make_v_matrix(&names, &fitted.vcov);
+    let r_tab = ee_build_r_table_custom(
+        &names,
+        &fitted.coefs,
+        &fitted.ses,
+        if fitted.df_r > 0 && matches!(fitted.kind, ModelKind::Ols | ModelKind::Qreg) {
+            Some(fitted.df_r as f64)
+        } else {
+            None
+        },
+        interp.level,
+    );
+    if let Some(c) = override_cmd {
+        fitted
+            .extra_e
+            .insert("cmd".to_string(), Cell::String(c.to_string()));
+    }
+    fitted
+        .extra_e
+        .insert("cmdline".to_string(), Cell::String(cmdline.clone()));
+    for (k, v) in &extra_entries {
+        fitted.extra_e.insert(k.clone(), v.clone());
+    }
+    let mut eres = fitted.to_e_results();
+    if let Some(c) = override_cmd {
+        eres.insert("cmd".to_string(), Cell::String(c.to_string()));
+    }
+    eres.insert("cmdline".to_string(), Cell::String(cmdline));
+    for (k, v) in extra_entries {
+        eres.insert(k, v);
+    }
+    interp.e_results = eres;
+    interp.b_coefs = Some(fitted.coef_map());
+    interp.se_coefs = Some(fitted.se_map());
+    interp.r_matrices.insert("table".to_string(), r_tab);
+    interp.store_fitted_regression(fitted);
+    interp.e_matrices.insert("b".to_string(), b_mat);
+    interp.e_matrices.insert("V".to_string(), v_mat);
+}
+
+/// Commit a pure e-class model (e.g., `proportion`, `ratio`, `nl`, `nlsur`, `mlexp`, `npregress`)
+/// with custom `e(b)` / `e(V)` stripes and `e(sample)` mask.
+#[allow(clippy::too_many_arguments)]
+fn ee_commit_eclass_only(
+    interp: &mut Interpreter,
+    names: &[String],
+    coefs: &[f64],
+    vcov: &[Vec<f64>],
+    sample_mask: Vec<bool>,
+    t_df: Option<f64>,
+    mut eres: HashMap<String, Cell>,
+    extra_mats: Vec<(String, StataMatrix)>,
+) {
+    let ses = ee_diag_sqrt(vcov);
+    let b_mat = ee_make_b_matrix(names, coefs);
+    let v_mat = ee_make_v_matrix(names, vcov);
+    let mut b_map = HashMap::new();
+    let mut se_map = HashMap::new();
+    for (i, nm) in names.iter().enumerate() {
+        b_map.insert(nm.clone(), coefs[i]);
+        se_map.insert(nm.clone(), ses[i]);
+    }
+    let rank = ee_matrix_rank(vcov);
+    eres.insert("rank".to_string(), Cell::Number(rank as f64));
+    eres.insert("properties".to_string(), Cell::String("b V".to_string()));
+    if let Some(df) = t_df {
+        eres.insert("df_r".to_string(), Cell::Number(df));
+    }
+    interp.e_results = eres;
+    interp.e_matrices.clear();
+    interp.e_matrices.insert("b".to_string(), b_mat);
+    interp.e_matrices.insert("V".to_string(), v_mat);
+    for (k, m) in extra_mats {
+        interp.e_matrices.insert(k, m);
+    }
+    interp.b_coefs = Some(b_map);
+    interp.se_coefs = Some(se_map);
+    interp.e_sample = Some(sample_mask);
+    interp.last_regression = None;
+    interp
+        .r_results
+        .insert("level".to_string(), Cell::Number(interp.level));
+    interp.r_matrices.insert(
+        "table".to_string(),
+        ee_build_r_table_custom(names, coefs, &ses, t_df, interp.level),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Lightweight compiled expression AST for `nl`, `nlsur`, and `mlexp`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+enum EeExpr {
+    Num(f64),
+    Param(usize),
+    Var(usize),
+    LinComb(Vec<(usize, Option<usize>)>), // (param_idx, var_col or None for _cons)
+    Neg(Box<EeExpr>),
+    BinOp(char, Box<EeExpr>, Box<EeExpr>),
+    Func(String, Vec<EeExpr>),
+}
+
+impl EeExpr {
+    fn eval(&self, theta: &[f64], row: &[Cell]) -> f64 {
+        match self {
+            EeExpr::Num(v) => *v,
+            EeExpr::Param(idx) => theta[*idx],
+            EeExpr::Var(col) => row.get(*col).and_then(Cell::as_number).unwrap_or(f64::NAN),
+            EeExpr::LinComb(terms) => {
+                let mut acc = 0.0;
+                for &(pi, vc) in terms {
+                    let xv = match vc {
+                        Some(col) => match row.get(col).and_then(Cell::as_number) {
+                            Some(v) => v,
+                            None => return f64::NAN,
+                        },
+                        None => 1.0,
+                    };
+                    acc += theta[pi] * xv;
+                }
+                acc
+            }
+            EeExpr::Neg(e) => -e.eval(theta, row),
+            EeExpr::BinOp(op, l, r) => {
+                let a = l.eval(theta, row);
+                let b = r.eval(theta, row);
+                match op {
+                    '+' => a + b,
+                    '-' => a - b,
+                    '*' => a * b,
+                    '/' => a / b,
+                    '^' => a.powf(b),
+                    _ => f64::NAN,
+                }
+            }
+            EeExpr::Func(name, args) => {
+                let a0 = args.first().map(|e| e.eval(theta, row)).unwrap_or(f64::NAN);
+                match name.as_str() {
+                    "ln" | "log" => {
+                        if a0 > 0.0 {
+                            a0.ln()
+                        } else {
+                            f64::NAN
+                        }
+                    }
+                    "log10" => {
+                        if a0 > 0.0 {
+                            a0.log10()
+                        } else {
+                            f64::NAN
+                        }
+                    }
+                    "exp" => a0.exp(),
+                    "sqrt" => {
+                        if a0 >= 0.0 {
+                            a0.sqrt()
+                        } else {
+                            f64::NAN
+                        }
+                    }
+                    "abs" => a0.abs(),
+                    "sin" => a0.sin(),
+                    "cos" => a0.cos(),
+                    "tan" => a0.tan(),
+                    "atan" => a0.atan(),
+                    "asin" => a0.asin(),
+                    "acos" => a0.acos(),
+                    "sinh" => a0.sinh(),
+                    "cosh" => a0.cosh(),
+                    "tanh" => a0.tanh(),
+                    "lngamma" => {
+                        if a0 > 0.0 {
+                            ln_gamma(a0)
+                        } else {
+                            f64::NAN
+                        }
+                    }
+                    "gamma" => {
+                        if a0 > 0.0 {
+                            ln_gamma(a0).exp()
+                        } else {
+                            f64::NAN
+                        }
+                    }
+                    "normal" => normal_cdf(a0),
+                    "lnnormal" => ln_normal_cdf(a0),
+                    "invnormal" => normal_inv_cdf(a0),
+                    "normalden" => match args.len() {
+                        1 => ee_normal_pdf(a0),
+                        2 => ee_normal_pdf(a0 - args[1].eval(theta, row)),
+                        _ => {
+                            let mu = args[1].eval(theta, row);
+                            let sd = args[2].eval(theta, row).abs();
+                            if sd > 0.0 {
+                                ee_normal_pdf((a0 - mu) / sd) / sd
+                            } else {
+                                f64::NAN
+                            }
+                        }
+                    },
+                    "lnnormalden" => match args.len() {
+                        1 => -0.5 * (2.0 * std::f64::consts::PI).ln() - 0.5 * a0 * a0,
+                        2 => {
+                            let d = a0 - args[1].eval(theta, row);
+                            -0.5 * (2.0 * std::f64::consts::PI).ln() - 0.5 * d * d
+                        }
+                        _ => {
+                            let mu = args[1].eval(theta, row);
+                            let sd = args[2].eval(theta, row).abs();
+                            if sd > 0.0 {
+                                let z = (a0 - mu) / sd;
+                                -0.5 * (2.0 * std::f64::consts::PI).ln() - sd.ln() - 0.5 * z * z
+                            } else {
+                                f64::NAN
+                            }
+                        }
+                    },
+                    "invlogit" | "logistic" => ee_logistic(a0),
+                    "logit" => {
+                        if a0 > 0.0 && a0 < 1.0 {
+                            (a0 / (1.0 - a0)).ln()
+                        } else {
+                            f64::NAN
+                        }
+                    }
+                    "lnfactorial" => {
+                        if a0 >= 0.0 {
+                            ln_gamma(a0 + 1.0)
+                        } else {
+                            f64::NAN
+                        }
+                    }
+                    "lnmvnormalden" | "lnpoisson" => {
+                        if args.len() >= 2 {
+                            let m = a0;
+                            let k = args[1].eval(theta, row);
+                            if m > 0.0 && k >= 0.0 {
+                                k * m.ln() - m - ln_gamma(k + 1.0)
+                            } else {
+                                f64::NAN
+                            }
+                        } else {
+                            f64::NAN
+                        }
+                    }
+                    "max" => args
+                        .iter()
+                        .map(|e| e.eval(theta, row))
+                        .fold(f64::NEG_INFINITY, f64::max),
+                    "min" => args
+                        .iter()
+                        .map(|e| e.eval(theta, row))
+                        .fold(f64::INFINITY, f64::min),
+                    "sign" => {
+                        if a0 > 0.0 {
+                            1.0
+                        } else if a0 < 0.0 {
+                            -1.0
+                        } else {
+                            0.0
+                        }
+                    }
+                    "cond" if args.len() >= 3 => {
+                        if a0 != 0.0 && a0.is_finite() {
+                            args[1].eval(theta, row)
+                        } else {
+                            args[2].eval(theta, row)
+                        }
+                    }
+                    _ => f64::NAN,
+                }
+            }
+        }
+    }
+
+    fn collect_var_cols(&self, out: &mut Vec<usize>) {
+        match self {
+            EeExpr::Num(_) | EeExpr::Param(_) => {}
+            EeExpr::Var(c) => {
+                if !out.contains(c) {
+                    out.push(*c);
+                }
+            }
+            EeExpr::LinComb(terms) => {
+                for &(_, vc) in terms {
+                    if let Some(c) = vc {
+                        if !out.contains(&c) {
+                            out.push(c);
+                        }
+                    }
+                }
+            }
+            EeExpr::Neg(e) => e.collect_var_cols(out),
+            EeExpr::BinOp(_, l, r) => {
+                l.collect_var_cols(out);
+                r.collect_var_cols(out);
+            }
+            EeExpr::Func(_, args) => {
+                for a in args {
+                    a.collect_var_cols(out);
+                }
+            }
+        }
+    }
+}
+
+struct EeExprParser<'a> {
+    src: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
+    dataset: &'a Dataset,
+    param_names: &'a mut Vec<String>,
+    param_inits: &'a mut Vec<f64>,
+    param_index: &'a mut HashMap<String, usize>,
+    lincombs: &'a mut HashMap<String, Vec<(usize, Option<usize>)>>,
+    power_params: &'a mut Vec<usize>,
+    log_params: &'a mut Vec<usize>,
+}
+
+impl<'a> EeExprParser<'a> {
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn ensure_param(&mut self, full_name: &str, init_opt: Option<f64>) -> usize {
+        if let Some(&idx) = self.param_index.get(full_name) {
+            if let Some(iv) = init_opt {
+                self.param_inits[idx] = iv;
+            }
+            return idx;
+        }
+        let idx = self.param_names.len();
+        self.param_names.push(full_name.to_string());
+        self.param_inits.push(init_opt.unwrap_or(f64::NAN));
+        self.param_index.insert(full_name.to_string(), idx);
+        idx
+    }
+
+    fn parse_expr(&mut self) -> Result<EeExpr, String> {
+        let mut left = self.parse_term()?;
+        loop {
+            self.skip_ws();
+            match self.peek() {
+                Some(b'+') => {
+                    self.pos += 1;
+                    let right = self.parse_term()?;
+                    left = EeExpr::BinOp('+', Box::new(left), Box::new(right));
+                }
+                Some(b'-') => {
+                    self.pos += 1;
+                    let right = self.parse_term()?;
+                    left = EeExpr::BinOp('-', Box::new(left), Box::new(right));
+                }
+                _ => break,
+            }
+        }
+        Ok(left)
+    }
+
+    fn parse_term(&mut self) -> Result<EeExpr, String> {
+        let mut left = self.parse_power()?;
+        loop {
+            self.skip_ws();
+            match self.peek() {
+                Some(b'*') => {
+                    self.pos += 1;
+                    let right = self.parse_power()?;
+                    left = EeExpr::BinOp('*', Box::new(left), Box::new(right));
+                }
+                Some(b'/') => {
+                    self.pos += 1;
+                    let right = self.parse_power()?;
+                    left = EeExpr::BinOp('/', Box::new(left), Box::new(right));
+                }
+                _ => break,
+            }
+        }
+        Ok(left)
+    }
+
+    fn parse_power(&mut self) -> Result<EeExpr, String> {
+        let base = self.parse_unary()?;
+        self.skip_ws();
+        if self.peek() == Some(b'^') {
+            self.pos += 1;
+            let exp = self.parse_unary()?;
+            if let EeExpr::Param(pi) = base {
+                if !self.power_params.contains(&pi) {
+                    self.power_params.push(pi);
+                }
+            }
+            if let EeExpr::Param(pi) = exp {
+                if !self.power_params.contains(&pi) {
+                    self.power_params.push(pi);
+                }
+            }
+            Ok(EeExpr::BinOp('^', Box::new(base), Box::new(exp)))
+        } else {
+            Ok(base)
+        }
+    }
+
+    fn parse_unary(&mut self) -> Result<EeExpr, String> {
+        self.skip_ws();
+        match self.peek() {
+            Some(b'-') => {
+                self.pos += 1;
+                Ok(EeExpr::Neg(Box::new(self.parse_unary()?)))
+            }
+            Some(b'+') => {
+                self.pos += 1;
+                self.parse_unary()
+            }
+            _ => self.parse_primary(),
+        }
+    }
+
+    fn parse_primary(&mut self) -> Result<EeExpr, String> {
+        self.skip_ws();
+        match self.peek() {
+            Some(b'(') => {
+                self.pos += 1;
+                let e = self.parse_expr()?;
+                self.skip_ws();
+                if self.peek() != Some(b')') {
+                    return Err(format!("unclosed '(' in expression: {}", self.src));
+                }
+                self.pos += 1;
+                Ok(e)
+            }
+            Some(b'{') => self.parse_brace_param(),
+            Some(b) if b.is_ascii_digit() || b == b'.' => {
+                let start = self.pos;
+                while self.pos < self.bytes.len() {
+                    let c = self.bytes[self.pos];
+                    if c.is_ascii_digit() || c == b'.' {
+                        self.pos += 1;
+                    } else if (c == b'e' || c == b'E') && self.pos > start {
+                        self.pos += 1;
+                        if matches!(self.peek(), Some(b'+') | Some(b'-')) {
+                            self.pos += 1;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                let txt = &self.src[start..self.pos];
+                let val = txt
+                    .parse::<f64>()
+                    .map_err(|_| format!("invalid number '{txt}' in expression"))?;
+                Ok(EeExpr::Num(val))
+            }
+            Some(b) if b.is_ascii_alphabetic() || b == b'_' => {
+                let start = self.pos;
+                while self.pos < self.bytes.len() {
+                    let c = self.bytes[self.pos];
+                    if c.is_ascii_alphanumeric() || c == b'_' {
+                        self.pos += 1;
+                    } else {
+                        break;
+                    }
+                }
+                let ident = &self.src[start..self.pos];
+                self.skip_ws();
+                if self.peek() == Some(b'(') {
+                    self.pos += 1;
+                    let mut args = Vec::new();
+                    self.skip_ws();
+                    if self.peek() != Some(b')') {
+                        loop {
+                            args.push(self.parse_expr()?);
+                            self.skip_ws();
+                            if self.peek() == Some(b',') {
+                                self.pos += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    if self.peek() != Some(b')') {
+                        return Err(format!("unclosed function call '{ident}('"));
+                    }
+                    self.pos += 1;
+                    let lname = ident.to_ascii_lowercase();
+                    if matches!(lname.as_str(), "ln" | "log" | "lngamma" | "gamma" | "sqrt") {
+                        if let Some(EeExpr::Param(pi)) = args.first() {
+                            if !self.log_params.contains(pi) {
+                                self.log_params.push(*pi);
+                            }
+                        }
+                    }
+                    Ok(EeExpr::Func(lname, args))
+                } else {
+                    let col = self.dataset.column_index(ident)?;
+                    Ok(EeExpr::Var(col))
+                }
+            }
+            Some(b) => Err(format!(
+                "unexpected character '{}' in expression: {}",
+                b as char, self.src
+            )),
+            None => Err(format!("unexpected end of expression: {}", self.src)),
+        }
+    }
+
+    fn parse_brace_param(&mut self) -> Result<EeExpr, String> {
+        self.pos += 1; // skip '{'
+        let start = self.pos;
+        let mut depth = 1usize;
+        while self.pos < self.bytes.len() && depth > 0 {
+            match self.bytes[self.pos] {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
+        if depth != 0 {
+            return Err(format!("unclosed '{{' in expression: {}", self.src));
+        }
+        let inner = self.src[start..self.pos].trim();
+        self.pos += 1; // skip '}'
+        if let Some((eq_raw, vars_raw)) = inner.split_once(':') {
+            let eq = eq_raw.trim();
+            let vlist = vars_raw.trim();
+            if vlist.is_empty() {
+                return Err(format!("undefined substitutable expression {{{eq}:}}"));
+            }
+            let mut terms = Vec::new();
+            for tok in split_names(vlist) {
+                if tok.eq_ignore_ascii_case("_cons") {
+                    let pi = self.ensure_param(&format!("{eq}:_cons"), Some(0.0));
+                    terms.push((pi, None));
+                } else {
+                    let col = self.dataset.column_index(&tok)?;
+                    let canon = self.dataset.variables[col].name.clone();
+                    let pi = self.ensure_param(&format!("{eq}:{canon}"), Some(0.0));
+                    terms.push((pi, Some(col)));
+                }
+            }
+            self.lincombs.insert(eq.to_string(), terms.clone());
+            Ok(EeExpr::LinComb(terms))
+        } else if let Some((name_raw, init_raw)) = inner.split_once('=') {
+            let nm = name_raw.trim();
+            let init_val = init_raw.trim().parse::<f64>().ok();
+            let pi = self.ensure_param(&format!("{nm}:_cons"), init_val);
+            Ok(EeExpr::Param(pi))
+        } else {
+            let pi = self.ensure_param(&format!("{inner}:_cons"), None);
+            Ok(EeExpr::Param(pi))
+        }
+    }
+}
+
+/// Expand `{name:}` references using `define(name: subexpr)` definitions.
+fn ee_expand_defines(expr: &str, defs: &HashMap<String, String>) -> String {
+    let mut out = expr.to_string();
+    for _ in 0..8 {
+        let mut changed = false;
+        for (name, body) in defs {
+            let needle = format!("{{{name}:}}");
+            if out.contains(&needle) {
+                out = out.replace(&needle, &format!("({body})"));
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    out
+}
+
+/// Split `eq` into `(depvar, rhs)` at the first top-level `=`.
+fn ee_split_eq(eq: &str) -> Result<(String, String), String> {
+    let pos = find_top_level_char(eq, '=')
+        .ok_or_else(|| format!("equation requires '=': {eq}"))?;
+    Ok((eq[..pos].trim().to_string(), eq[pos + 1..].trim().to_string()))
+}
+
+// ---------------------------------------------------------------------------
+// 1. proportion
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_proportion(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main_raw, options) = split_comma(rest);
+        let (main_no_w, weight_raw) = split_weight_clause(main_raw)?;
+        let (varlist_raw, qualifiers) = split_qualifiers(&main_no_w)?;
+
+        let mut over_vars: Vec<String> = Vec::new();
+        let mut citype = "logit".to_string();
+        let mut percent = false;
+        let mut noheader = false;
+        let mut cluster_var: Option<String> = None;
+        let mut level = self.level;
+
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["over"]) {
+                over_vars = inner.split_whitespace().map(str::to_string).collect();
+            } else if let Some(inner) = parse_paren_option(&opt, &["citype", "ci"]) {
+                citype = inner.trim().to_ascii_lowercase();
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level = inner
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vt, vr) = split_word(inner.trim());
+                match vt.to_ascii_lowercase().as_str() {
+                    "analytic" | "anal" => {}
+                    "cluster" | "cl" | "clust" => {
+                        if vr.trim().is_empty() {
+                            return Err(rc_err(198, "vce(cluster) requires a variable name"));
+                        }
+                        cluster_var = Some(vr.trim().to_string());
+                    }
+                    other => {
+                        return Err(rc_err(198, format!("proportion: vce({other}) not supported")));
+                    }
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                cluster_var = Some(inner.trim().to_string());
+            } else if opt.eq_ignore_ascii_case("percent") || opt.eq_ignore_ascii_case("per") {
+                percent = true;
+            } else if opt.eq_ignore_ascii_case("noheader") || opt.eq_ignore_ascii_case("nohead") {
+                noheader = true;
+            } else if opt.eq_ignore_ascii_case("nolabel")
+                || opt.eq_ignore_ascii_case("coeflegend")
+                || opt.eq_ignore_ascii_case("dofsubpop")
+                || opt.eq_ignore_ascii_case("nostdrescale")
+                || parse_paren_option(&opt, &["stdize", "stdweight"]).is_some()
+            {
+                // accepted display/modifier options
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
+            }
+        }
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let var_tokens = split_names(&varlist_raw);
+        if var_tokens.is_empty() {
+            return Err(rc_err(100, "proportion requires a varlist"));
+        }
+        let mut var_cols = Vec::new();
+        for tok in &var_tokens {
+            let c = ds.column_index(tok)?;
+            var_cols.push(c);
+        }
+        let mut over_cols = Vec::new();
+        for ov in &over_vars {
+            over_cols.push(ds.column_index(ov)?);
+        }
+        let wspec = match &weight_raw {
+            Some((wk, wv)) => Some(WeightSpec {
+                kind: *wk,
+                col: ds.column_index(wv)?,
+            }),
+            None => None,
+        };
+        let cl_col = match &cluster_var {
+            Some(cv) => Some(ds.column_index(cv)?),
+            None => None,
+        };
+
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let mut sample_mask = vec![false; ds.row_count()];
+        let mut valid_rows = Vec::new();
+        for (r, &keep) in mask.iter().enumerate() {
+            if !keep {
+                continue;
+            }
+            if !var_cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
+                continue;
+            }
+            if !over_cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
+                continue;
+            }
+            if let Some(ws) = wspec {
+                if ee_row_weight(ds, r, Some(ws)).is_none() {
+                    continue;
+                }
+            }
+            sample_mask[r] = true;
+            valid_rows.push(r);
+        }
+        if valid_rows.is_empty() {
+            return Err(rc_err(2000, "no observations"));
+        }
+
+        // Collect sorted unique levels per variable and sorted unique over() tuples.
+        let mut var_levels: Vec<Vec<f64>> = Vec::with_capacity(var_cols.len());
+        for &c in &var_cols {
+            let mut lvls: Vec<f64> = valid_rows
+                .iter()
+                .map(|&r| ds.rows[r][c].as_number().unwrap())
+                .collect();
+            lvls.sort_by(f64::total_cmp);
+            lvls.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+            var_levels.push(lvls);
+        }
+
+        let mut over_keys: Vec<Vec<f64>> = Vec::new();
+        let mut row_over_idx: HashMap<usize, usize> = HashMap::with_capacity(valid_rows.len());
+        if over_cols.is_empty() {
+            over_keys.push(Vec::new());
+            for &r in &valid_rows {
+                row_over_idx.insert(r, 0);
+            }
+        } else {
+            let mut uniq: Vec<Vec<f64>> = Vec::new();
+            for &r in &valid_rows {
+                let key: Vec<f64> = over_cols
+                    .iter()
+                    .map(|&c| ds.rows[r][c].as_number().unwrap())
+                    .collect();
+                if !uniq.iter().any(|u| {
+                    u.len() == key.len()
+                        && u.iter().zip(&key).all(|(a, b)| (a - b).abs() < 1e-12)
+                }) {
+                    uniq.push(key);
+                }
+            }
+            uniq.sort_by(|a, b| {
+                for (x, y) in a.iter().zip(b.iter()) {
+                    let ord = x.total_cmp(y);
+                    if ord != std::cmp::Ordering::Equal {
+                        return ord;
+                    }
+                }
+                std::cmp::Ordering::Equal
+            });
+            for &r in &valid_rows {
+                let key: Vec<f64> = over_cols
+                    .iter()
+                    .map(|&c| ds.rows[r][c].as_number().unwrap())
+                    .collect();
+                let gi = uniq
+                    .iter()
+                    .position(|u| {
+                        u.len() == key.len()
+                            && u.iter().zip(&key).all(|(a, b)| (a - b).abs() < 1e-12)
+                    })
+                    .unwrap();
+                row_over_idx.insert(r, gi);
+            }
+            over_keys = uniq;
+        }
+        let g_count = over_keys.len();
+
+        // Build parameter list: for each var v, for each level l, for each over-group g.
+        let mut names: Vec<String> = Vec::new();
+        let mut b_vec: Vec<f64> = Vec::new();
+        let mut n_sub_vec: Vec<f64> = Vec::new();
+        let mut cell_group: Vec<usize> = Vec::new();
+        let mut cell_var_idx: Vec<usize> = Vec::new();
+        let mut cell_level: Vec<f64> = Vec::new();
+        let mut display_labels: Vec<(String, String)> = Vec::new(); // (header_eq, row_label)
+
+        let mut group_w = vec![0.0_f64; g_count];
+        let mut group_n = vec![0usize; g_count];
+        for &r in &valid_rows {
+            let g = row_over_idx[&r];
+            let w = ee_row_weight(ds, r, wspec).unwrap_or(1.0);
+            group_w[g] += w;
+            group_n[g] += 1;
+        }
+        let total_w: f64 = group_w.iter().sum();
+
+        let over_group_code = |g: usize| -> String {
+            over_keys[g]
+                .iter()
+                .enumerate()
+                .map(|(oi, &val)| format!("{}.{}", ee_fmt_cat_val(val), ds.variables[over_cols[oi]].name))
+                .collect::<Vec<_>>()
+                .join("#")
+        };
+        let over_group_label = |g: usize| -> String {
+            over_keys[g]
+                .iter()
+                .enumerate()
+                .map(|(oi, &val)| {
+                    let oname = &ds.variables[over_cols[oi]].name;
+                    ee_extract_value_label(Some(ds), oname, val)
+                        .unwrap_or_else(|| ee_fmt_cat_val(val))
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+
+        for (vi, &col) in var_cols.iter().enumerate() {
+            let vname = ds.variables[col].name.clone();
+            let header = if over_cols.is_empty() {
+                vname.clone()
+            } else {
+                format!("{vname}@{}", over_vars.join("#"))
+            };
+            for &lvl in &var_levels[vi] {
+                let lvl_code = ee_fmt_cat_val(lvl);
+                let lvl_lbl = ee_extract_value_label(Some(ds), &vname, lvl)
+                    .unwrap_or_else(|| lvl_code.clone());
+                for g in 0..g_count {
+                    let mut w_cell = 0.0_f64;
+                    for &r in &valid_rows {
+                        if row_over_idx[&r] == g
+                            && (ds.rows[r][col].as_number().unwrap() - lvl).abs() < 1e-12
+                        {
+                            w_cell += ee_row_weight(ds, r, wspec).unwrap_or(1.0);
+                        }
+                    }
+                    let p_hat = if group_w[g] > 0.0 {
+                        w_cell / group_w[g]
+                    } else {
+                        0.0
+                    };
+                    let pname = if over_cols.is_empty() {
+                        format!("{lvl_code}.{vname}")
+                    } else {
+                        format!("{lvl_code}.{vname}@{}", over_group_code(g))
+                    };
+                    let rlabel = if over_cols.is_empty() {
+                        lvl_lbl.clone()
+                    } else {
+                        format!("{lvl_lbl} {}", over_group_label(g))
+                    };
+                    names.push(pname);
+                    b_vec.push(p_hat);
+                    n_sub_vec.push(group_w[g]);
+                    cell_group.push(g);
+                    cell_var_idx.push(vi);
+                    cell_level.push(lvl);
+                    display_labels.push((header.clone(), rlabel));
+                }
+            }
+        }
+
+        let p = names.len();
+        let mut vcov = vec![vec![0.0; p]; p];
+        let mut n_clust_opt: Option<usize> = None;
+        let use_linearized =
+            cl_col.is_some() || matches!(wspec.map(|w| w.kind), Some(WeightKind::PWeight));
+
+        if use_linearized {
+            let mut cluster_scores: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+            for &r in &valid_rows {
+                let g = row_over_idx[&r];
+                let w = ee_row_weight(ds, r, wspec).unwrap_or(1.0);
+                let wg = group_w[g];
+                let ckey = match cl_col {
+                    Some(cc) => format_cell_for_display(&ds.rows[r][cc]),
+                    None => r.to_string(),
+                };
+                let sc = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; p]);
+                for idx in 0..p {
+                    if cell_group[idx] == g {
+                        let col = var_cols[cell_var_idx[idx]];
+                        let ind = if (ds.rows[r][col].as_number().unwrap() - cell_level[idx]).abs()
+                            < 1e-12
+                        {
+                            1.0
+                        } else {
+                            0.0
+                        };
+                        sc[idx] += w * (ind - b_vec[idx]) / wg;
+                    }
+                }
+            }
+            let m_cl = cluster_scores.len();
+            if cl_col.is_some() {
+                n_clust_opt = Some(m_cl);
+            }
+            let fac = if m_cl > 1 {
+                m_cl as f64 / (m_cl - 1) as f64
+            } else {
+                1.0
+            };
+            for sc in cluster_scores.values() {
+                for a in 0..p {
+                    for b in 0..p {
+                        vcov[a][b] += fac * sc[a] * sc[b];
+                    }
+                }
+            }
+        } else {
+            // Exact Stata analytic multinomial covariance: Cov(p_a, p_b) = (E[I_a I_b] - p_a p_b) / W_g
+            // within the same over() group g (0 across different groups).
+            for &r in &valid_rows {
+                let g = row_over_idx[&r];
+                let w = ee_row_weight(ds, r, wspec).unwrap_or(1.0);
+                let wg = group_w[g];
+                if wg <= 0.0 {
+                    continue;
+                }
+                let inv_wg2 = w / (wg * wg);
+                for a in 0..p {
+                    if cell_group[a] != g {
+                        continue;
+                    }
+                    let ca = var_cols[cell_var_idx[a]];
+                    let ia = if (ds.rows[r][ca].as_number().unwrap() - cell_level[a]).abs() < 1e-12
+                    {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    let da = ia - b_vec[a];
+                    for b in a..p {
+                        if cell_group[b] != g {
+                            continue;
+                        }
+                        let cb = var_cols[cell_var_idx[b]];
+                        let ib =
+                            if (ds.rows[r][cb].as_number().unwrap() - cell_level[b]).abs() < 1e-12 {
+                                1.0
+                            } else {
+                                0.0
+                            };
+                        vcov[a][b] += inv_wg2 * da * (ib - b_vec[b]);
+                    }
+                }
+            }
+            for a in 0..p {
+                for b in 0..a {
+                    vcov[a][b] = vcov[b][a];
+                }
+            }
+        }
+
+        let n_obs_eff = if matches!(wspec.map(|w| w.kind), Some(WeightKind::FWeight)) {
+            total_w.round() as usize
+        } else {
+            valid_rows.len()
+        };
+        let df_r = match n_clust_opt {
+            Some(g) => g.saturating_sub(1),
+            None => n_obs_eff.saturating_sub(1),
+        };
+        let ses = ee_diag_sqrt(&vcov);
+        let alpha = 1.0 - level / 100.0;
+        let t_crit = if df_r > 0 {
+            t_inv_two_sided(alpha, df_r as f64)
+        } else {
+            normal_inv_cdf(1.0 - alpha / 2.0)
+        };
+
+        let title = if percent {
+            "Percent estimation"
+        } else {
+            "Proportion estimation"
+        };
+        let ci_label = match citype.as_str() {
+            "normal" | "wald" => "Wald",
+            "wilson" => "Wilson",
+            "agresti" => "Agresti-Coull",
+            "exact" => "Exact",
+            "jeffreys" => "Jeffreys",
+            _ => "Logit",
+        };
+
+        if !quiet {
+            if !noheader {
+                let obs_s = coef_table::fmt_int_commas(n_obs_eff);
+                println!("{title:<48}Number of obs = {obs_s:>6}");
+                println!();
+            }
+            let mult = if percent { 100.0 } else { 1.0 };
+            let col_head = if percent { "Percent" } else { "Proportion" };
+            let lvl_txt = ee_fmt_level(level);
+            let ci_hdr = format!("[{lvl_txt}% conf. interval]");
+            println!("{:>52}{ci_label}", "");
+            println!("{}", "-".repeat(78));
+            println!(
+                "{:>18} {:>11} {:>11}     {ci_hdr}",
+                "", col_head, "Std. err."
+            );
+            println!("{}", "-".repeat(78));
+            let mut last_eq = String::new();
+            for i in 0..p {
+                let (ref eq, ref lbl) = display_labels[i];
+                if eq != &last_eq {
+                    println!("{eq:>18}");
+                    last_eq = eq.clone();
+                }
+                let phat = b_vec[i];
+                let se = ses[i];
+                let n_g = n_sub_vec[i];
+                if phat <= 0.0 || se <= 0.0 {
+                    let val_s = if percent {
+                        format!("{:>11.2}", phat * mult)
+                    } else {
+                        ee_fmt_num_col(phat, 11)
+                    };
+                    println!("{lbl:>18} {val_s}  (no observations)");
+                    continue;
+                }
+                let (lb, ub) = ee_proportion_ci(phat, se, n_g, t_crit, &citype);
+                if percent {
+                    println!(
+                        "{lbl:>18} {:>11.2} {:>11.2}   {:>11.2} {:>11.2}",
+                        phat * 100.0,
+                        se * 100.0,
+                        lb * 100.0,
+                        ub * 100.0
+                    );
+                } else {
+                    println!(
+                        "{lbl:>18} {} {}   {} {}",
+                        ee_fmt_num_col(phat, 11),
+                        ee_fmt_num_col(se, 11),
+                        ee_fmt_num_col(lb, 11),
+                        ee_fmt_num_col(ub, 11)
+                    );
+                }
+            }
+            println!("{}", "-".repeat(78));
+        }
+
+        let mut eres = HashMap::new();
+        eres.insert("cmd".to_string(), Cell::String("proportion".to_string()));
+        eres.insert("cmdline".to_string(), Cell::String(format!("proportion {rest}")));
+        eres.insert("title".to_string(), Cell::String(title.to_string()));
+        eres.insert("varlist".to_string(), Cell::String(var_tokens.join(" ")));
+        eres.insert("N".to_string(), Cell::Number(n_obs_eff as f64));
+        eres.insert("k_eq".to_string(), Cell::Number(var_cols.len() as f64));
+        eres.insert("N_over".to_string(), Cell::Number(g_count as f64));
+        if !over_vars.is_empty() {
+            eres.insert("over".to_string(), Cell::String(over_vars.join(" ")));
+        }
+        eres.insert(
+            "vce".to_string(),
+            Cell::String(if cl_col.is_some() { "cluster" } else { "analytic" }.to_string()),
+        );
+        if let Some(g) = n_clust_opt {
+            eres.insert("N_clust".to_string(), Cell::Number(g as f64));
+            if let Some(cv) = cluster_var {
+                eres.insert("clustvar".to_string(), Cell::String(cv));
+            }
+        }
+        let n_mat = StataMatrix {
+            rows: 1,
+            cols: p,
+            data: n_sub_vec,
+            row_names: vec!["r1".to_string()],
+            row_eqs: vec!["_".to_string()],
+            col_names: names.clone(),
+            col_eqs: vec!["_".to_string(); p],
+        };
+        ee_commit_eclass_only(
+            self,
+            &names,
+            &b_vec,
+            &vcov,
+            sample_mask,
+            Some(df_r as f64),
+            eres,
+            vec![("_N".to_string(), n_mat)],
+        );
+        Ok(())
+    }
+}
+
+fn ee_proportion_ci(p: f64, se: f64, n: f64, t_crit: f64, citype: &str) -> (f64, f64) {
+    match citype {
+        "normal" | "wald" => ((p - t_crit * se).clamp(0.0, 1.0), (p + t_crit * se).clamp(0.0, 1.0)),
+        "wilson" => {
+            let z2 = t_crit * t_crit;
+            let n_eff = if se > 0.0 { p * (1.0 - p) / (se * se) } else { n };
+            let denom = 1.0 + z2 / n_eff;
+            let center = (p + z2 / (2.0 * n_eff)) / denom;
+            let half = t_crit * ((p * (1.0 - p) / n_eff + z2 / (4.0 * n_eff * n_eff)).max(0.0)).sqrt() / denom;
+            ((center - half).clamp(0.0, 1.0), (center + half).clamp(0.0, 1.0))
+        }
+        "agresti" => {
+            let z2 = t_crit * t_crit;
+            let n_eff = if se > 0.0 { p * (1.0 - p) / (se * se) } else { n };
+            let n_t = n_eff + z2;
+            let p_t = (p * n_eff + 0.5 * z2) / n_t;
+            let half = t_crit * (p_t * (1.0 - p_t) / n_t).max(0.0).sqrt();
+            ((p_t - half).clamp(0.0, 1.0), (p_t + half).clamp(0.0, 1.0))
+        }
+        "exact" => {
+            let k = p * n;
+            let alpha = 2.0 * (1.0 - normal_cdf(t_crit));
+            let lb = if k <= 0.0 {
+                0.0
+            } else {
+                ee_beta_inv(alpha / 2.0, k, n - k + 1.0)
+            };
+            let ub = if k >= n {
+                1.0
+            } else {
+                ee_beta_inv(1.0 - alpha / 2.0, k + 1.0, n - k)
+            };
+            (lb, ub)
+        }
+        "jeffreys" => {
+            let k = p * n;
+            let alpha = 2.0 * (1.0 - normal_cdf(t_crit));
+            let lb = ee_beta_inv(alpha / 2.0, k + 0.5, n - k + 0.5);
+            let ub = ee_beta_inv(1.0 - alpha / 2.0, k + 0.5, n - k + 0.5);
+            (lb, ub)
+        }
+        _ => {
+            // Logit-transformed CI (Stata 19 default)
+            if p <= 0.0 || p >= 1.0 || se <= 0.0 {
+                return (p.clamp(0.0, 1.0), p.clamp(0.0, 1.0));
+            }
+            let eta = (p / (1.0 - p)).ln();
+            let se_logit = se / (p * (1.0 - p));
+            (ee_logistic(eta - t_crit * se_logit), ee_logistic(eta + t_crit * se_logit))
+        }
+    }
+}
+
+fn ee_beta_inv(p: f64, a: f64, b: f64) -> f64 {
+    let mut lo = 0.0_f64;
+    let mut hi = 1.0_f64;
+    for _ in 0..80 {
+        let mid = 0.5 * (lo + hi);
+        let cdf = reg_incomplete_beta(mid, a, b);
+        if cdf < p {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        if hi - lo < 1e-12 {
+            break;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+// ---------------------------------------------------------------------------
+// 2. ratio
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_ratio(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main_raw, options) = split_comma(rest);
+        let (main_no_w, weight_raw) = split_weight_clause(main_raw)?;
+        let (specs_raw, qualifiers) = split_qualifiers(&main_no_w)?;
+
+        let mut over_vars: Vec<String> = Vec::new();
+        let mut cluster_var: Option<String> = None;
+        let mut noheader = false;
+        let mut nolegend = false;
+        let mut level = self.level;
+
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["over"]) {
+                over_vars = inner.split_whitespace().map(str::to_string).collect();
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level = inner
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let (vt, vr) = split_word(inner.trim());
+                match vt.to_ascii_lowercase().as_str() {
+                    "linearized" | "lin" | "analytic" => {}
+                    "cluster" | "cl" | "clust" => {
+                        if vr.trim().is_empty() {
+                            return Err(rc_err(198, "vce(cluster) requires a variable name"));
+                        }
+                        cluster_var = Some(vr.trim().to_string());
+                    }
+                    other => return Err(rc_err(198, format!("ratio: vce({other}) not supported"))),
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                cluster_var = Some(inner.trim().to_string());
+            } else if opt.eq_ignore_ascii_case("noheader") || opt.eq_ignore_ascii_case("nohead") {
+                noheader = true;
+                nolegend = true;
+            } else if opt.eq_ignore_ascii_case("nolegend") || opt.eq_ignore_ascii_case("noleg") {
+                nolegend = true;
+            } else if opt.eq_ignore_ascii_case("nolabel")
+                || opt.eq_ignore_ascii_case("coeflegend")
+                || opt.eq_ignore_ascii_case("dofsubpop")
+                || opt.eq_ignore_ascii_case("nostdrescale")
+                || parse_paren_option(&opt, &["stdize", "stdweight"]).is_some()
+            {
+                // accepted
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
+            }
+        }
+
+        // Parse ratio specifications: `[name:] num/den` or `([name:] num/den) (...)`
+        let trimmed = specs_raw.trim();
+        let raw_items: Vec<String> = if trimmed.starts_with('(') {
+            split_parenthesized_exprs(trimmed)?
+        } else {
+            vec![trimmed.to_string()]
+        };
+        let mut specs: Vec<(String, String, String)> = Vec::new();
+        for (idx, item) in raw_items.iter().enumerate() {
+            let (name, expr) = if let Some((nm, rhs)) = item.split_once(':') {
+                (nm.trim().to_string(), rhs.trim().to_string())
+            } else {
+                (format!("_ratio_{}", idx + 1), item.trim().to_string())
+            };
+            let (num, den) = if let Some((n, d)) = expr.split_once('/') {
+                (n.trim().to_string(), d.trim().to_string())
+            } else {
+                let parts = split_names(&expr);
+                if parts.len() != 2 {
+                    return Err(rc_err(198, format!("invalid ratio specification: {item}")));
+                }
+                (parts[0].clone(), parts[1].clone())
+            };
+            specs.push((name, num, den));
+        }
+        if specs.is_empty() {
+            return Err(rc_err(100, "ratio requires at least one numerator/denominator pair"));
+        }
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mut spec_cols: Vec<(String, usize, usize, String, String)> = Vec::new();
+        for (name, num, den) in &specs {
+            let nc = ds.column_index(num)?;
+            let dc = ds.column_index(den)?;
+            spec_cols.push((
+                name.clone(),
+                nc,
+                dc,
+                ds.variables[nc].name.clone(),
+                ds.variables[dc].name.clone(),
+            ));
+        }
+        let mut over_cols = Vec::new();
+        for ov in &over_vars {
+            over_cols.push(ds.column_index(ov)?);
+        }
+        let wspec = match &weight_raw {
+            Some((wk, wv)) => Some(WeightSpec {
+                kind: *wk,
+                col: ds.column_index(wv)?,
+            }),
+            None => None,
+        };
+        let cl_col = match &cluster_var {
+            Some(cv) => Some(ds.column_index(cv)?),
+            None => None,
+        };
+
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let mut sample_mask = vec![false; ds.row_count()];
+        let mut valid_rows = Vec::new();
+        for (r, &keep) in mask.iter().enumerate() {
+            if !keep {
+                continue;
+            }
+            let ok_vars = spec_cols.iter().all(|&(_, nc, dc, _, _)| {
+                ds.rows[r][nc].as_number().is_some() && ds.rows[r][dc].as_number().is_some()
+            });
+            let ok_over = over_cols.iter().all(|&c| ds.rows[r][c].as_number().is_some());
+            if !ok_vars || !ok_over {
+                continue;
+            }
+            if let Some(ws) = wspec {
+                if ee_row_weight(ds, r, Some(ws)).is_none() {
+                    continue;
+                }
+            }
+            sample_mask[r] = true;
+            valid_rows.push(r);
+        }
+        if valid_rows.is_empty() {
+            return Err(rc_err(2000, "no observations"));
+        }
+
+        // Over groups
+        let mut over_keys: Vec<Vec<f64>> = Vec::new();
+        let mut row_over_idx: HashMap<usize, usize> = HashMap::with_capacity(valid_rows.len());
+        if over_cols.is_empty() {
+            over_keys.push(Vec::new());
+            for &r in &valid_rows {
+                row_over_idx.insert(r, 0);
+            }
+        } else {
+            for &r in &valid_rows {
+                let key: Vec<f64> = over_cols
+                    .iter()
+                    .map(|&c| ds.rows[r][c].as_number().unwrap())
+                    .collect();
+                if let Some(pos) = over_keys.iter().position(|u| {
+                    u.iter().zip(&key).all(|(a, b)| (a - b).abs() < 1e-12)
+                }) {
+                    row_over_idx.insert(r, pos);
+                } else {
+                    row_over_idx.insert(r, over_keys.len());
+                    over_keys.push(key);
+                }
+            }
+        }
+        let g_count = over_keys.len();
+
+        let mut names = Vec::new();
+        let mut b_vec = Vec::new();
+        let mut den_totals = Vec::new();
+        let mut cell_spec = Vec::new();
+        let mut cell_group = Vec::new();
+
+        for (si, (sname, nc, dc, _, _)) in spec_cols.iter().enumerate() {
+            for g in 0..g_count {
+                let mut sum_y = 0.0;
+                let mut sum_x = 0.0;
+                for &r in &valid_rows {
+                    if row_over_idx[&r] == g {
+                        let w = ee_row_weight(ds, r, wspec).unwrap_or(1.0);
+                        sum_y += w * ds.rows[r][*nc].as_number().unwrap();
+                        sum_x += w * ds.rows[r][*dc].as_number().unwrap();
+                    }
+                }
+                let r_hat = if sum_x.abs() > 0.0 { sum_y / sum_x } else { f64::NAN };
+                let pname = if over_cols.is_empty() {
+                    sname.clone()
+                } else {
+                    let gkey = over_keys[g]
+                        .iter()
+                        .enumerate()
+                        .map(|(oi, &v)| format!("{}.{}", ee_fmt_cat_val(v), ds.variables[over_cols[oi]].name))
+                        .collect::<Vec<_>>()
+                        .join("#");
+                    format!("{sname}@{gkey}")
+                };
+                names.push(pname);
+                b_vec.push(r_hat);
+                den_totals.push(sum_x);
+                cell_spec.push(si);
+                cell_group.push(g);
+            }
+        }
+
+        let p = names.len();
+        let mut cluster_scores: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+        for &r in &valid_rows {
+            let g = row_over_idx[&r];
+            let w = ee_row_weight(ds, r, wspec).unwrap_or(1.0);
+            let ckey = match cl_col {
+                Some(cc) => format_cell_for_display(&ds.rows[r][cc]),
+                None => r.to_string(),
+            };
+            let sc = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; p]);
+            for idx in 0..p {
+                if cell_group[idx] == g {
+                    let (_, nc, dc, _, _) = spec_cols[cell_spec[idx]];
+                    let y = ds.rows[r][nc].as_number().unwrap();
+                    let x = ds.rows[r][dc].as_number().unwrap();
+                    let den = den_totals[idx];
+                    if den.abs() > 0.0 {
+                        sc[idx] += w * (y - b_vec[idx] * x) / den;
+                    }
+                }
+            }
+        }
+        let m_cl = cluster_scores.len();
+        let fac = if m_cl > 1 {
+            m_cl as f64 / (m_cl - 1) as f64
+        } else {
+            1.0
+        };
+        let mut vcov = vec![vec![0.0; p]; p];
+        for sc in cluster_scores.values() {
+            for a in 0..p {
+                for b in 0..p {
+                    vcov[a][b] += fac * sc[a] * sc[b];
+                }
+            }
+        }
+
+        let n_obs = valid_rows.len();
+        let df_r = m_cl.saturating_sub(1);
+        let ses = ee_diag_sqrt(&vcov);
+        let alpha = 1.0 - level / 100.0;
+        let t_crit = if df_r > 0 {
+            t_inv_two_sided(alpha, df_r as f64)
+        } else {
+            normal_inv_cdf(1.0 - alpha / 2.0)
+        };
+
+        if !quiet {
+            if !noheader {
+                let obs_s = coef_table::fmt_int_commas(n_obs);
+                println!("{:<48}Number of obs = {obs_s:>6}", "Ratio estimation");
+            }
+            if !nolegend {
+                for (sname, _, _, nn, dn) in &spec_cols {
+                    println!("{sname:>14}: {nn}/{dn}");
+                }
+            }
+            println!();
+            let lvl_txt = ee_fmt_level(level);
+            println!("{:>29}Linearized", "");
+            println!("{}", "-".repeat(78));
+            println!(
+                "{:>14} {:>11} {:>11}     [{lvl_txt}% conf. interval]",
+                "", "Ratio", "std. err."
+            );
+            println!("{}", "-".repeat(78));
+            for i in 0..p {
+                let lb = b_vec[i] - t_crit * ses[i];
+                let ub = b_vec[i] + t_crit * ses[i];
+                println!(
+                    "{:>14} {} {}   {} {}",
+                    names[i],
+                    ee_fmt_num_col(b_vec[i], 11),
+                    ee_fmt_num_col(ses[i], 11),
+                    ee_fmt_num_col(lb, 11),
+                    ee_fmt_num_col(ub, 11),
+                );
+            }
+            println!("{}", "-".repeat(78));
+        }
+
+        let mut eres = HashMap::new();
+        eres.insert("cmd".to_string(), Cell::String("ratio".to_string()));
+        eres.insert("cmdline".to_string(), Cell::String(format!("ratio {rest}")));
+        eres.insert("title".to_string(), Cell::String("Ratio estimation".to_string()));
+        eres.insert("N".to_string(), Cell::Number(n_obs as f64));
+        eres.insert("k_eq".to_string(), Cell::Number(spec_cols.len() as f64));
+        eres.insert(
+            "namelist".to_string(),
+            Cell::String(spec_cols.iter().map(|s| s.0.clone()).collect::<Vec<_>>().join(" ")),
+        );
+        eres.insert("vce".to_string(), Cell::String("linearized".to_string()));
+        eres.insert("vcetype".to_string(), Cell::String("Linearized".to_string()));
+        if cl_col.is_some() {
+            eres.insert("N_clust".to_string(), Cell::Number(m_cl as f64));
+            if let Some(cv) = cluster_var {
+                eres.insert("clustvar".to_string(), Cell::String(cv));
+            }
+        }
+        ee_commit_eclass_only(
+            self,
+            &names,
+            &b_vec,
+            &vcov,
+            sample_mask,
+            Some(df_r as f64),
+            eres,
+            Vec::new(),
+        );
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. vwls (Variance-weighted least squares)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_vwls(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main_raw, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("vwls", options);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
+        let sd_var = opts.value(&["sd"]);
+        opts.accept_value(&["level", "l"]);
+        opts.accept_flag(&["coeflegend"]);
+        opts.finish()?;
+        let (main_no_w, weight_raw) = split_weight_clause(main_raw)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err(rc_err(100, "vwls requires a dependent variable"));
+        };
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let row_indices: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        let depvar_col = ds.column_index(depvar)?;
+        let depvar_name = ds.variables[depvar_col].name.clone();
+        let (term_names, terms) = expand_rhs_design(ds, rhs_tokens, &row_indices)?;
+        let sd_col = match &sd_var {
+            Some(sv) => Some(ds.column_index(sv)?),
+            None => None,
+        };
+        let wspec = match &weight_raw {
+            Some((wk, wv)) => Some(WeightSpec {
+                kind: *wk,
+                col: ds.column_index(wv)?,
+            }),
+            None => None,
+        };
+
+        let k_x = terms.len();
+        let p = k_x + if noconstant { 0 } else { 1 };
+        let mut sample_mask = vec![false; ds.row_count()];
+
+        // Build (y, x_row, inv_var) observations.
+        let mut y_vec: Vec<f64> = Vec::new();
+        let mut x_mat: Vec<Vec<f64>> = Vec::new();
+        let mut w_vec: Vec<f64> = Vec::new();
+        let mut n_obs_reported: usize = 0;
+
+        if let Some(sc) = sd_col {
+            for &r in &row_indices {
+                let Some(y) = ds.rows[r][depvar_col].as_number() else {
+                    continue;
+                };
+                let Some(s) = ds.rows[r][sc].as_number() else {
+                    continue;
+                };
+                if !s.is_finite() || s <= 0.0 {
+                    continue;
+                }
+                let mut x = Vec::with_capacity(p);
+                let mut ok = true;
+                for term in &terms {
+                    match term.eval(&ds.rows[r]) {
+                        Some(v) => x.push(v),
+                        None => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                if !noconstant {
+                    x.push(1.0);
+                }
+                sample_mask[r] = true;
+                y_vec.push(y);
+                x_mat.push(x);
+                w_vec.push(1.0 / (s * s));
+            }
+            n_obs_reported = y_vec.len();
+        } else {
+            // Grouped categorical VWLS: group by all X rows, compute mean and sd/sqrt(n).
+            let mut groups: BTreeMap<String, (Vec<f64>, Vec<f64>, f64)> = BTreeMap::new();
+            for &r in &row_indices {
+                let Some(y) = ds.rows[r][depvar_col].as_number() else {
+                    continue;
+                };
+                let fw = ee_row_weight(ds, r, wspec).unwrap_or(1.0);
+                let mut x = Vec::with_capacity(p);
+                let mut ok = true;
+                for term in &terms {
+                    match term.eval(&ds.rows[r]) {
+                        Some(v) => x.push(v),
+                        None => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                if !noconstant {
+                    x.push(1.0);
+                }
+                let key = x
+                    .iter()
+                    .map(|v| format!("{v:.12}"))
+                    .collect::<Vec<_>>()
+                    .join("|");
+                sample_mask[r] = true;
+                let entry = groups.entry(key).or_insert_with(|| (x, Vec::new(), 0.0));
+                entry.1.push(y);
+                entry.2 += fw;
+                n_obs_reported += fw.round() as usize;
+            }
+            for (x, ys, sum_w) in groups.into_values() {
+                if ys.len() < 2 {
+                    continue;
+                }
+                let n = ys.len() as f64;
+                let mean = ys.iter().sum::<f64>() / n;
+                let var = ys.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (n - 1.0);
+                if var > 0.0 {
+                    y_vec.push(mean);
+                    x_mat.push(x);
+                    w_vec.push(sum_w / var);
+                }
+            }
+        }
+
+        let n_eff = y_vec.len();
+        if n_eff < p {
+            return Err(rc_err(2001, "insufficient observations for vwls"));
+        }
+
+        // X' W X and X' W y
+        let mut xwx = vec![vec![0.0; p]; p];
+        let mut xwy = vec![0.0; p];
+        for i in 0..n_eff {
+            let wi = w_vec[i];
+            for a in 0..p {
+                xwy[a] += wi * x_mat[i][a] * y_vec[i];
+                for b in 0..p {
+                    xwx[a][b] += wi * x_mat[i][a] * x_mat[i][b];
+                }
+            }
+        }
+        let vcov = invert_matrix(&xwx)?;
+        let coefs = solve_linear_system(&xwx, &xwy)?;
+        let ses = ee_diag_sqrt(&vcov);
+
+        // Goodness-of-fit chi2 = sum_i w_i * (y_i - x_i' beta)^2
+        let mut chi2_gf = 0.0;
+        for i in 0..n_eff {
+            let yhat: f64 = x_mat[i].iter().zip(&coefs).map(|(x, b)| x * b).sum();
+            let res = y_vec[i] - yhat;
+            chi2_gf += w_vec[i] * res * res;
+        }
+        let df_gf = n_eff.saturating_sub(p);
+        let p_gf = if df_gf > 0 {
+            chi2_sf(chi2_gf, df_gf as f64)
+        } else {
+            f64::NAN
+        };
+
+        // Model Wald chi2 on all non-constant coefficients
+        let slope_idxs: Vec<usize> = (0..k_x).collect();
+        let (chi2_m, df_m) = ee_wald_chi2(&coefs, &vcov, &slope_idxs).unwrap_or((0.0, slope_idxs.len()));
+        let p_m = if df_m > 0 {
+            chi2_sf(chi2_m, df_m as f64)
+        } else {
+            f64::NAN
+        };
+
+        let fitted = FittedRegression {
+            kind: ModelKind::Ols,
+            depvar_col,
+            depvar_name: depvar_name.clone(),
+            term_names,
+            terms,
+            coefs: coefs.clone(),
+            ses: ses.clone(),
+            vcov: vcov.clone(),
+            noconstant,
+            sample_mask,
+            n_obs: n_obs_reported,
+            df_m,
+            df_r: 0, // z-table in vwls
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: chi2_gf,
+            r2: 0.0,
+            r2_a: 0.0,
+            rmse: 1.0,
+            f_stat: None,
+            ll: None,
+            ll_0: None,
+            chi2: Some(chi2_m),
+            r2_p: None,
+            rank: p,
+            vce: VceMode::Oim,
+            n_clust: None,
+            offset_col: None,
+            offset_is_log: false,
+            categories: Vec::new(),
+            base_outcome: None,
+            extra_e: HashMap::new(),
+        };
+
+        if !quiet {
+            let obs_s = coef_table::fmt_int_commas(n_obs_reported);
+            println!(
+                "{:<48}Number of obs   = {:>7}",
+                "Variance-weighted least-squares regression", obs_s
+            );
+            println!(
+                "Goodness-of-fit chi2({df_gf})    = {:>7.2}{:<14}Model chi2({df_m})   = {:>7.2}",
+                chi2_gf, "", chi2_m
+            );
+            println!(
+                "Prob > chi2                = {:>7.4}{:<14}Prob > chi2     = {:>7.4}",
+                p_gf, "", p_m
+            );
+            coef_table::print_stata_coef_table(&fitted, Some(ds), &depvar_name, None, None, self.level, &[]);
+        }
+
+        let extra = vec![
+            ("chi2_gf".to_string(), Cell::Number(chi2_gf)),
+            ("df_gf".to_string(), Cell::Number(df_gf as f64)),
+            ("p_gf".to_string(), Cell::Number(p_gf)),
+            ("chi2".to_string(), Cell::Number(chi2_m)),
+            ("p".to_string(), Cell::Number(p_m)),
+            ("vce".to_string(), Cell::String("vwls".to_string())),
+        ];
+        ee_commit_model(self, fitted, format!("vwls {rest}"), Some("vwls"), extra);
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. iqreg (Interquantile range regression)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_iqreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main_raw, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("iqreg", options);
+        let q_str = opts.value(&["quantiles", "quantile", "q"]);
+        let reps_str = opts.value(&["reps", "r"]);
+        opts.accept_value(&["level", "l"]);
+        opts.accept_flag(&["nodots"]);
+        opts.finish()?;
+
+        let (q1, q2) = if let Some(qs) = q_str {
+            let parts: Vec<f64> = qs
+                .split_whitespace()
+                .filter_map(|s| s.parse::<f64>().ok())
+                .collect();
+            if parts.len() != 2 {
+                return Err(rc_err(198, "iqreg quantiles() requires exactly two quantiles"));
+            }
+            (parts[0], parts[1])
+        } else {
+            (0.25, 0.75)
+        };
+        let reps: usize = reps_str
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(20)
+            .max(2);
+
+        let (varlist_str, qualifiers) = split_qualifiers(main_raw)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err(rc_err(100, "iqreg requires a dependent variable"));
+        };
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let fit1 = crate::regression::fit_qreg(ds, depvar, rhs_tokens, &mask, q1)?;
+        let fit2 = crate::regression::fit_qreg(ds, depvar, rhs_tokens, &mask, q2)?;
+        let p = fit2.coefs.len();
+        let coefs: Vec<f64> = (0..p).map(|j| fit2.coefs[j] - fit1.coefs[j]).collect();
+
+        // Bootstrap VCE using valid rows
+        let valid_rows: Vec<usize> = fit2
+            .sample_mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        let n_obs = valid_rows.len();
+
+        let mut boot_draws: Vec<Vec<f64>> = Vec::with_capacity(reps);
+        let mut rng = self.rng_state.borrow().clone();
+        for _ in 0..reps {
+            let mut b_rows = Vec::with_capacity(n_obs);
+            for _ in 0..n_obs {
+                let idx = (ee_uniform(&mut rng) * n_obs as f64) as usize;
+                b_rows.push(ds.rows[valid_rows[idx.min(n_obs - 1)]].clone());
+            }
+            let b_ds = Dataset {
+                release: ds.release,
+                byte_order: ds.byte_order,
+                dataset_label: ds.dataset_label.clone(),
+                timestamp: ds.timestamp.clone(),
+                variables: ds.variables.clone(),
+                rows: b_rows,
+                value_labels: ds.value_labels.clone(),
+                characteristics: ds.characteristics.clone(),
+                sort_order: ds.sort_order.clone(),
+                sort_preserve_tags: Vec::new(),
+            };
+            let b_mask = vec![true; n_obs];
+            if let (Ok(bf1), Ok(bf2)) = (
+                crate::regression::fit_qreg(&b_ds, depvar, rhs_tokens, &b_mask, q1),
+                crate::regression::fit_qreg(&b_ds, depvar, rhs_tokens, &b_mask, q2),
+            ) {
+                if bf1.coefs.len() == p && bf2.coefs.len() == p {
+                    boot_draws.push((0..p).map(|j| bf2.coefs[j] - bf1.coefs[j]).collect());
+                }
+            }
+        }
+        *self.rng_state.borrow_mut() = rng;
+
+        let mut vcov = vec![vec![0.0; p]; p];
+        if boot_draws.len() >= 2 {
+            let r_f = boot_draws.len() as f64;
+            let mut mean = vec![0.0; p];
+            for d in &boot_draws {
+                for j in 0..p {
+                    mean[j] += d[j] / r_f;
+                }
+            }
+            for d in &boot_draws {
+                for a in 0..p {
+                    for b in 0..p {
+                        vcov[a][b] += (d[a] - mean[a]) * (d[b] - mean[b]) / (r_f - 1.0);
+                    }
+                }
+            }
+        }
+        let ses = ee_diag_sqrt(&vcov);
+        let df_r = n_obs.saturating_sub(p);
+        let depvar_name = fit2.depvar_name.clone();
+
+        let fitted = FittedRegression {
+            kind: ModelKind::Qreg,
+            depvar_col: fit2.depvar_col,
+            depvar_name: depvar_name.clone(),
+            term_names: fit2.term_names,
+            terms: fit2.terms,
+            coefs,
+            ses,
+            vcov,
+            noconstant: fit2.noconstant,
+            sample_mask: fit2.sample_mask,
+            n_obs,
+            df_m: fit2.df_m,
+            df_r,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: 0.0,
+            r2_a: 0.0,
+            rmse: 0.0,
+            f_stat: None,
+            ll: None,
+            ll_0: None,
+            chi2: None,
+            r2_p: Some((fit2.r2_p.unwrap_or(0.0) + fit1.r2_p.unwrap_or(0.0)) * 0.5),
+            rank: p,
+            vce: VceMode::Ols,
+            n_clust: None,
+            offset_col: None,
+            offset_is_log: false,
+            categories: Vec::new(),
+            base_outcome: None,
+            extra_e: HashMap::new(),
+        };
+
+        if !quiet {
+            let obs_s = coef_table::fmt_int_commas(n_obs);
+            println!(
+                "{:<48}Number of obs = {:>6}",
+                format!("{q2}-{q1} Interquantile regression"),
+                obs_s
+            );
+            println!(
+                "  bootstrap({reps}) SEs{:<29}Bootstrap reps = {:>5}",
+                "",
+                boot_draws.len()
+            );
+            coef_table::print_stata_coef_table(
+                &fitted,
+                Some(ds),
+                &depvar_name,
+                Some(df_r as f64),
+                None,
+                self.level,
+                &[],
+            );
+        }
+
+        let extra = vec![
+            ("q0".to_string(), Cell::Number(q1)),
+            ("q1".to_string(), Cell::Number(q2)),
+            ("reps".to_string(), Cell::Number(boot_draws.len() as f64)),
+            ("vce".to_string(), Cell::String("bootstrap".to_string())),
+            ("vcetype".to_string(), Cell::String("Bootstrap".to_string())),
+        ];
+        ee_commit_model(self, fitted, format!("iqreg {rest}"), Some("iqreg"), extra);
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. tnbreg (Truncated negative binomial regression)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_tnbreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("tnbreg", options);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
+        let irr = opts.flag(&["irr"]);
+        let ll_opt = opts.value(&["ll"]);
+        let disp_opt = opts.value(&["dispersion", "disp"]).unwrap_or_else(|| "mean".into());
+        let is_const_disp = disp_opt.to_ascii_lowercase().starts_with('c');
+        let (offset_var, offset_is_log) = if let Some(inner) = opts.value(&["exposure", "exp"]) {
+            (Some(inner), true)
+        } else if let Some(inner) = opts.value(&["offset", "off"]) {
+            (Some(inner), false)
+        } else {
+            (None, false)
+        };
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_flag(&["nolog", "nolrtest", "coef", "nocnsreport"]);
+        opts.accept_value(&["level", "l", "iterate", "iter"]);
+        opts.finish()?;
+
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err(rc_err(100, "tnbreg requires a dependent variable"));
+        };
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let row_indices: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        let depvar_col = ds.column_index(depvar)?;
+        let depvar_name = ds.variables[depvar_col].name.clone();
+        let (term_names, terms) = expand_rhs_design(ds, rhs_tokens, &row_indices)?;
+        let wspec = match &weight_raw {
+            Some((wk, wv)) => Some(WeightSpec {
+                kind: *wk,
+                col: ds.column_index(wv)?,
+            }),
+            None => None,
+        };
+        let offset_col = match &offset_var {
+            Some(ov) => Some(ds.column_index(ov)?),
+            None => None,
+        };
+        let cl_col = match &vce {
+            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
+            _ => None,
+        };
+
+        // Truncation point (constant or variable)
+        let (ll_const, ll_col): (Option<i64>, Option<usize>) = match &ll_opt {
+            None => (Some(0), None),
+            Some(s) => match s.trim().parse::<i64>() {
+                Ok(v) => (Some(v), None),
+                Err(_) => (None, Some(ds.column_index(s.trim())?)),
+            },
+        };
+
+        let k_x = terms.len();
+        let k_beta = k_x + if noconstant { 0 } else { 1 };
+        let p = k_beta + 1; // + lnalpha
+
+        let mut y_vec = Vec::new();
+        let mut x_mat = Vec::new();
+        let mut off_vec = Vec::new();
+        let mut w_vec = Vec::new();
+        let mut ll_vec = Vec::new();
+        let mut cl_vec = Vec::new();
+        let mut sample_mask = vec![false; ds.row_count()];
+
+        for &r in &row_indices {
+            let Some(y) = ds.rows[r][depvar_col].as_number() else {
+                continue;
+            };
+            let ll_i = match (ll_const, ll_col) {
+                (Some(c), _) => c,
+                (None, Some(lc)) => match ds.rows[r][lc].as_number() {
+                    Some(v) => v.round() as i64,
+                    None => continue,
+                },
+                _ => 0,
+            };
+            if y <= ll_i as f64 {
+                continue;
+            }
+            let off_i = match offset_col {
+                None => 0.0,
+                Some(oc) => match ds.rows[r][oc].as_number() {
+                    Some(v) => {
+                        if offset_is_log {
+                            if v <= 0.0 {
+                                continue;
+                            }
+                            v.ln()
+                        } else {
+                            v
+                        }
+                    }
+                    None => continue,
+                },
+            };
+            let Some(wi) = ee_row_weight(ds, r, wspec) else {
+                continue;
+            };
+            let mut x = Vec::with_capacity(k_beta);
+            let mut ok = true;
+            for term in &terms {
+                match term.eval(&ds.rows[r]) {
+                    Some(v) => x.push(v),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            if !noconstant {
+                x.push(1.0);
+            }
+            sample_mask[r] = true;
+            y_vec.push(y);
+            x_mat.push(x);
+            off_vec.push(off_i);
+            w_vec.push(wi);
+            ll_vec.push(ll_i);
+            if let Some(cc) = cl_col {
+                cl_vec.push(format_cell_for_display(&ds.rows[r][cc]));
+            }
+        }
+        let n_obs = y_vec.len();
+        if n_obs < p {
+            return Err(rc_err(2001, "insufficient observations for tnbreg"));
+        }
+
+        // Single-observation truncated NB log-likelihood
+        let obs_ll = |i: usize, theta: &[f64]| -> f64 {
+            let mut eta = off_vec[i];
+            for j in 0..k_beta {
+                eta += x_mat[i][j] * theta[j];
+            }
+            let eta = eta.clamp(-30.0, 30.0);
+            let mu = eta.exp();
+            let lna = theta[k_beta].clamp(-12.0, 12.0);
+            let alpha = lna.exp();
+            let (r_nb, p_nb) = if is_const_disp {
+                (mu / alpha, 1.0 / (1.0 + alpha))
+            } else {
+                let r = 1.0 / alpha;
+                (r, r / (r + mu))
+            };
+            let ln_p = p_nb.max(1e-300).ln();
+            let ln_q = (1.0 - p_nb).max(1e-300).ln();
+            let y = y_vec[i];
+            let ll_untr = ln_gamma(y + r_nb) - ln_gamma(r_nb) - ln_gamma(y + 1.0)
+                + r_nb * ln_p
+                + y * ln_q;
+            let li = ll_vec[i];
+            let ln_surv = if li == 0 {
+                let p0 = (r_nb * ln_p).exp();
+                (1.0 - p0).max(1e-300).ln()
+            } else {
+                let mut cdf = 0.0_f64;
+                let lg_r = ln_gamma(r_nb);
+                for k in 0..=li {
+                    let kf = k as f64;
+                    let lk = ln_gamma(kf + r_nb) - lg_r - ln_gamma(kf + 1.0) + r_nb * ln_p + kf * ln_q;
+                    cdf += lk.exp();
+                }
+                (1.0 - cdf).max(1e-300).ln()
+            };
+            w_vec[i] * (ll_untr - ln_surv)
+        };
+
+        let total_ll = |theta: &[f64]| -> f64 {
+            let mut s = 0.0;
+            for i in 0..n_obs {
+                let v = obs_ll(i, theta);
+                if !v.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                s += v;
+            }
+            s
+        };
+
+        let grad_fn = |theta: &[f64]| ee_num_grad(&total_ll, theta);
+        let hess_fn = |theta: &[f64]| ee_num_hess_from_grad(&grad_fn, theta);
+
+        // Warm start from Poisson MLE
+        let mut x0 = vec![0.0; p];
+        if let Ok(pf) = crate::regression::fit_poisson_mle(
+            ds,
+            depvar_col,
+            depvar_name.clone(),
+            term_names.clone(),
+            terms.clone(),
+            &row_indices,
+            noconstant,
+            VceMode::Oim,
+            wspec,
+            offset_col,
+            offset_is_log,
+        ) {
+            for j in 0..k_beta.min(pf.coefs.len()) {
+                x0[j] = pf.coefs[j];
+            }
+        }
+        x0[k_beta] = -0.5;
+
+        let (x_bfgs, _, _) = ee_bfgs_maximize(&total_ll, &grad_fn, &x0, 200, 1e-6);
+        let (coefs, ll, _, _) = ee_nr_maximize(&total_ll, &grad_fn, &hess_fn, &x_bfgs, 40, 1e-8);
+        let h_final = ee_num_hess_per_obs(&obs_ll, n_obs, &coefs);
+        let mut neg_h = vec![vec![0.0; p]; p];
+        for i in 0..p {
+            for j in 0..p {
+                neg_h[i][j] = -h_final[i][j];
+            }
+        }
+        let bread = ee_safe_invert_pos(&neg_h);
+
+        // Robust / cluster VCE via numerical per-observation scores
+        let (vcov, n_clust) = match &vce {
+            VceMode::Oim => (bread, None),
+            _ => {
+                let mut scores = vec![vec![0.0; p]; n_obs];
+                let mut tp = coefs.clone();
+                for j in 0..p {
+                    let h = 1e-6 * coefs[j].abs().max(1.0);
+                    tp[j] = coefs[j] + h;
+                    for i in 0..n_obs {
+                        scores[i][j] = obs_ll(i, &tp);
+                    }
+                    tp[j] = coefs[j] - h;
+                    for i in 0..n_obs {
+                        scores[i][j] = (scores[i][j] - obs_ll(i, &tp)) / (2.0 * h);
+                    }
+                    tp[j] = coefs[j];
+                }
+                let cl_slice = if cl_col.is_some() {
+                    Some(cl_vec.as_slice())
+                } else {
+                    None
+                };
+                ee_sandwich_from_scores(&bread, &scores, cl_slice, true)
+            }
+        };
+        let ses = ee_diag_sqrt(&vcov);
+
+        // Null model LL (intercept + lnalpha only) for pseudo R2
+        let ll_0 = if !noconstant && k_x > 0 {
+            let null_ll = |t2: &[f64]| -> f64 {
+                let mut th = vec![0.0; p];
+                th[k_beta - 1] = t2[0];
+                th[k_beta] = t2[1];
+                total_ll(&th)
+            };
+            let null_g = |t2: &[f64]| ee_num_grad(&null_ll, t2);
+            let y_mean = y_vec.iter().sum::<f64>() / n_obs as f64;
+            let (_, l0, _) = ee_bfgs_maximize(&null_ll, &null_g, &[y_mean.ln(), -0.5], 60, 1e-6);
+            Some(l0)
+        } else {
+            None
+        };
+        let r2_p = ll_0.map(|l0| 1.0 - ll / l0);
+        let slope_idxs: Vec<usize> = (0..k_x).collect();
+        let (chi2_m, df_m) = ee_wald_chi2(&coefs, &vcov, &slope_idxs).unwrap_or((0.0, k_x));
+
+        let mut full_names = term_names.clone();
+        if !noconstant {
+            full_names.push("_cons".to_string());
+        }
+        full_names.push(if is_const_disp {
+            "lndelta:_cons".to_string()
+        } else {
+            "lnalpha:_cons".to_string()
+        });
+
+        let fitted = FittedRegression {
+            kind: ModelKind::Nbreg,
+            depvar_col,
+            depvar_name: depvar_name.clone(),
+            term_names: full_names,
+            terms,
+            coefs: coefs.clone(),
+            ses: ses.clone(),
+            vcov,
+            noconstant,
+            sample_mask,
+            n_obs,
+            df_m,
+            df_r: 0,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: 0.0,
+            r2_a: 0.0,
+            rmse: 0.0,
+            f_stat: None,
+            ll: Some(ll),
+            ll_0,
+            chi2: Some(chi2_m),
+            r2_p,
+            rank: p,
+            vce: vce.clone(),
+            n_clust,
+            offset_col,
+            offset_is_log,
+            categories: Vec::new(),
+            base_outcome: None,
+            extra_e: HashMap::new(),
+        };
+
+        if !quiet {
+            let obs_s = coef_table::fmt_int_commas(n_obs);
+            let ll_lbl = if matches!(vce, VceMode::Oim) {
+                "Log likelihood"
+            } else {
+                "Log pseudolikelihood"
+            };
+            println!(
+                "{:<48}Number of obs = {:>6}",
+                "Truncated negative binomial regression", obs_s
+            );
+            if let Some(lc) = ll_const {
+                println!(
+                    "Truncation point = {lc:<29}Wald chi2({df_m}) = {:>6.2}",
+                    chi2_m
+                );
+            }
+            println!(
+                "Dispersion: {:<36}Prob > chi2   = {:>6.4}",
+                if is_const_disp { "constant" } else { "mean" },
+                chi2_sf(chi2_m, df_m.max(1) as f64)
+            );
+            println!(
+                "{ll_lbl} = {:<27}Pseudo R2     = {:>6.4}",
+                coef_table::fmt_g(ll, 10),
+                r2_p.unwrap_or(0.0)
+            );
+            if let Some(g) = n_clust {
+                if let VceMode::Cluster(ref cv) = vce {
+                    println!(
+                        "{:>28}(Std. err. adjusted for {g} clusters in {cv})",
+                        ""
+                    );
+                }
+            }
+            coef_table::print_stata_coef_table_opts(
+                &fitted,
+                Some(ds),
+                &depvar_name,
+                None,
+                if irr { Some("IRR") } else { None },
+                irr,
+                self.level,
+                &[],
+            );
+            let lna = coefs[k_beta];
+            let se_lna = ses[k_beta];
+            let alpha_val = lna.exp();
+            let se_alpha = alpha_val * se_lna;
+            let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
+            let disp_lbl = if is_const_disp { "delta" } else { "alpha" };
+            println!(
+                "{disp_lbl:>12}   {} {}                         {} {}",
+                ee_fmt_num_col(alpha_val, 11),
+                ee_fmt_num_col(se_alpha, 10),
+                ee_fmt_num_col((lna - zcrit * se_lna).exp(), 10),
+                ee_fmt_num_col((lna + zcrit * se_lna).exp(), 10)
+            );
+        }
+
+        let mut extra = vec![
+            ("alpha".to_string(), Cell::Number(coefs[k_beta].exp())),
+            ("lnalpha".to_string(), Cell::Number(coefs[k_beta])),
+            ("dispersion".to_string(), Cell::String(if is_const_disp { "constant" } else { "mean" }.to_string())),
+        ];
+        if let Some(lc) = ll_const {
+            extra.push(("ll_trunc".to_string(), Cell::Number(lc as f64)));
+        }
+        ee_commit_model(self, fitted, format!("tnbreg {rest}"), Some("tnbreg"), extra);
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. tpoisson (Truncated Poisson regression)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_tpoisson(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("tpoisson", options);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
+        let irr = opts.flag(&["irr"]);
+        let ll_opt = opts.value(&["ll"]);
+        let ul_opt = opts.value(&["ul"]);
+        let (offset_var, offset_is_log) = if let Some(inner) = opts.value(&["exposure", "exp"]) {
+            (Some(inner), true)
+        } else if let Some(inner) = opts.value(&["offset", "off"]) {
+            (Some(inner), false)
+        } else {
+            (None, false)
+        };
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_flag(&["nolog", "coef", "nocnsreport"]);
+        opts.accept_value(&["level", "l", "iterate", "iter"]);
+        opts.finish()?;
+
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err(rc_err(100, "tpoisson requires a dependent variable"));
+        };
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let row_indices: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        let depvar_col = ds.column_index(depvar)?;
+        let depvar_name = ds.variables[depvar_col].name.clone();
+        let (term_names, terms) = expand_rhs_design(ds, rhs_tokens, &row_indices)?;
+        let wspec = match &weight_raw {
+            Some((wk, wv)) => Some(WeightSpec {
+                kind: *wk,
+                col: ds.column_index(wv)?,
+            }),
+            None => None,
+        };
+        let offset_col = match &offset_var {
+            Some(ov) => Some(ds.column_index(ov)?),
+            None => None,
+        };
+        let cl_col = match &vce {
+            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
+            _ => None,
+        };
+
+        let (ll_const, ll_col): (Option<i64>, Option<usize>) = match (&ll_opt, &ul_opt) {
+            (None, None) => (Some(0), None),
+            (None, Some(_)) => (None, None),
+            (Some(s), _) => match s.trim().parse::<i64>() {
+                Ok(v) => (Some(v), None),
+                Err(_) => (None, Some(ds.column_index(s.trim())?)),
+            },
+        };
+        let (ul_const, ul_col): (Option<i64>, Option<usize>) = match &ul_opt {
+            None => (None, None),
+            Some(s) => match s.trim().parse::<i64>() {
+                Ok(v) => (Some(v), None),
+                Err(_) => (None, Some(ds.column_index(s.trim())?)),
+            },
+        };
+
+        let k_x = terms.len();
+        let p = k_x + if noconstant { 0 } else { 1 };
+        let mut y_vec = Vec::new();
+        let mut x_mat = Vec::new();
+        let mut off_vec = Vec::new();
+        let mut w_vec = Vec::new();
+        let mut ll_vec: Vec<Option<i64>> = Vec::new();
+        let mut ul_vec: Vec<Option<i64>> = Vec::new();
+        let mut cl_vec = Vec::new();
+        let mut sample_mask = vec![false; ds.row_count()];
+
+        for &r in &row_indices {
+            let Some(y) = ds.rows[r][depvar_col].as_number() else {
+                continue;
+            };
+            let li = match (ll_const, ll_col) {
+                (Some(c), _) => Some(c),
+                (None, Some(lc)) => ds.rows[r][lc].as_number().map(|v| v.round() as i64),
+                _ => None,
+            };
+            let ui = match (ul_const, ul_col) {
+                (Some(c), _) => Some(c),
+                (None, Some(uc)) => ds.rows[r][uc].as_number().map(|v| v.round() as i64),
+                _ => None,
+            };
+            if let Some(l) = li {
+                if y <= l as f64 {
+                    continue;
+                }
+            }
+            if let Some(u) = ui {
+                if y >= u as f64 {
+                    continue;
+                }
+            }
+            let off_i = match offset_col {
+                None => 0.0,
+                Some(oc) => match ds.rows[r][oc].as_number() {
+                    Some(v) => {
+                        if offset_is_log {
+                            if v <= 0.0 {
+                                continue;
+                            }
+                            v.ln()
+                        } else {
+                            v
+                        }
+                    }
+                    None => continue,
+                },
+            };
+            let Some(wi) = ee_row_weight(ds, r, wspec) else {
+                continue;
+            };
+            let mut x = Vec::with_capacity(p);
+            let mut ok = true;
+            for term in &terms {
+                match term.eval(&ds.rows[r]) {
+                    Some(v) => x.push(v),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            if !noconstant {
+                x.push(1.0);
+            }
+            sample_mask[r] = true;
+            y_vec.push(y);
+            x_mat.push(x);
+            off_vec.push(off_i);
+            w_vec.push(wi);
+            ll_vec.push(li);
+            ul_vec.push(ui);
+            if let Some(cc) = cl_col {
+                cl_vec.push(format_cell_for_display(&ds.rows[r][cc]));
+            }
+        }
+        let n_obs = y_vec.len();
+        if n_obs < p {
+            return Err(rc_err(2001, "insufficient observations for tpoisson"));
+        }
+
+        let obs_ll = |i: usize, theta: &[f64]| -> f64 {
+            let mut eta = off_vec[i];
+            for j in 0..p {
+                eta += x_mat[i][j] * theta[j];
+            }
+            let eta = eta.clamp(-30.0, 30.0);
+            let lam = eta.exp();
+            let y = y_vec[i];
+            let ll_untr = y * eta - lam - ln_gamma(y + 1.0);
+            let p_trunc = match (ll_vec[i], ul_vec[i]) {
+                (Some(0), None) => (1.0 - (-lam).exp()).max(1e-300),
+                (Some(l), None) => {
+                    let mut cdf = 0.0;
+                    for k in 0..=l {
+                        cdf += ((k as f64) * eta - lam - ln_gamma((k + 1) as f64)).exp();
+                    }
+                    (1.0 - cdf).max(1e-300)
+                }
+                (None, Some(u)) => {
+                    let mut cdf = 0.0;
+                    for k in 0..u {
+                        cdf += ((k as f64) * eta - lam - ln_gamma((k + 1) as f64)).exp();
+                    }
+                    cdf.max(1e-300)
+                }
+                (Some(l), Some(u)) => {
+                    let mut s = 0.0;
+                    for k in (l + 1)..u {
+                        s += ((k as f64) * eta - lam - ln_gamma((k + 1) as f64)).exp();
+                    }
+                    s.max(1e-300)
+                }
+                (None, None) => 1.0,
+            };
+            w_vec[i] * (ll_untr - p_trunc.ln())
+        };
+
+        let total_ll = |theta: &[f64]| -> f64 {
+            let mut s = 0.0;
+            for i in 0..n_obs {
+                let v = obs_ll(i, theta);
+                if !v.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                s += v;
+            }
+            s
+        };
+
+        let is_zero_trunc = ll_vec.iter().all(|&l| l == Some(0)) && ul_vec.iter().all(|u| u.is_none());
+        let grad_fn = |theta: &[f64]| -> Vec<f64> {
+            if !is_zero_trunc {
+                return ee_num_grad(&total_ll, theta);
+            }
+            let mut g = vec![0.0; p];
+            for i in 0..n_obs {
+                let mut eta = off_vec[i];
+                for j in 0..p {
+                    eta += x_mat[i][j] * theta[j];
+                }
+                let lam = eta.clamp(-30.0, 30.0).exp();
+                let em = (-lam).exp();
+                let denom = (1.0 - em).max(1e-300);
+                let cm = lam / denom;
+                let d_eta = w_vec[i] * (y_vec[i] - cm);
+                for j in 0..p {
+                    g[j] += d_eta * x_mat[i][j];
+                }
+            }
+            g
+        };
+        let hess_fn = |theta: &[f64]| -> Vec<Vec<f64>> {
+            if !is_zero_trunc {
+                return ee_num_hess_from_grad(&grad_fn, theta);
+            }
+            let mut h = vec![vec![0.0; p]; p];
+            for i in 0..n_obs {
+                let mut eta = off_vec[i];
+                for j in 0..p {
+                    eta += x_mat[i][j] * theta[j];
+                }
+                let lam = eta.clamp(-30.0, 30.0).exp();
+                let em = (-lam).exp();
+                let denom = (1.0 - em).max(1e-300);
+                let cm = lam / denom;
+                // d(cm)/d(eta) = cm * (1 - lam * em / denom)
+                let wt = w_vec[i] * cm * (1.0 - lam * em / denom);
+                for a in 0..p {
+                    for b in 0..p {
+                        h[a][b] -= wt * x_mat[i][a] * x_mat[i][b];
+                    }
+                }
+            }
+            h
+        };
+
+        let mut x0 = vec![0.0; p];
+        if !noconstant {
+            let ym = y_vec.iter().sum::<f64>() / n_obs as f64;
+            x0[p - 1] = ym.max(0.5).ln();
+        }
+        let (coefs, ll, bread, _) = ee_nr_maximize(&total_ll, &grad_fn, &hess_fn, &x0, 50, 1e-9);
+
+        let (vcov, n_clust) = match &vce {
+            VceMode::Oim => (bread, None),
+            _ => {
+                let mut scores = vec![vec![0.0; p]; n_obs];
+                for i in 0..n_obs {
+                    let mut eta = off_vec[i];
+                    for j in 0..p {
+                        eta += x_mat[i][j] * coefs[j];
+                    }
+                    let lam = eta.clamp(-30.0, 30.0).exp();
+                    if is_zero_trunc {
+                        let d_eta = w_vec[i] * (y_vec[i] - lam / (1.0 - (-lam).exp()).max(1e-300));
+                        for j in 0..p {
+                            scores[i][j] = d_eta * x_mat[i][j];
+                        }
+                    } else {
+                        let mut tp = coefs.clone();
+                        for j in 0..p {
+                            let h = 1e-6 * coefs[j].abs().max(1.0);
+                            tp[j] = coefs[j] + h;
+                            let fp = obs_ll(i, &tp);
+                            tp[j] = coefs[j] - h;
+                            let fm = obs_ll(i, &tp);
+                            tp[j] = coefs[j];
+                            scores[i][j] = (fp - fm) / (2.0 * h);
+                        }
+                    }
+                }
+                let cl_slice = if cl_col.is_some() {
+                    Some(cl_vec.as_slice())
+                } else {
+                    None
+                };
+                ee_sandwich_from_scores(&bread, &scores, cl_slice, true)
+            }
+        };
+        let ses = ee_diag_sqrt(&vcov);
+
+        let ll_0 = if !noconstant && k_x > 0 {
+            let null_ll = |t1: &[f64]| {
+                let mut th = vec![0.0; p];
+                th[p - 1] = t1[0];
+                total_ll(&th)
+            };
+            let null_g = |t1: &[f64]| ee_num_grad(&null_ll, t1);
+            let ym = y_vec.iter().sum::<f64>() / n_obs as f64;
+            let (_, l0, _) = ee_bfgs_maximize(&null_ll, &null_g, &[ym.max(0.5).ln()], 40, 1e-7);
+            Some(l0)
+        } else {
+            None
+        };
+        let chi2_lr = ll_0.map(|l0| 2.0 * (ll - l0).max(0.0));
+        let r2_p = ll_0.map(|l0| 1.0 - ll / l0);
+        let slope_idxs: Vec<usize> = (0..k_x).collect();
+        let (wald_chi2, df_m) = ee_wald_chi2(&coefs, &vcov, &slope_idxs).unwrap_or((0.0, k_x));
+        let report_chi2 = if matches!(vce, VceMode::Oim) {
+            chi2_lr.unwrap_or(wald_chi2)
+        } else {
+            wald_chi2
+        };
+
+        let fitted = FittedRegression {
+            kind: ModelKind::Poisson,
+            depvar_col,
+            depvar_name: depvar_name.clone(),
+            term_names,
+            terms,
+            coefs,
+            ses,
+            vcov,
+            noconstant,
+            sample_mask,
+            n_obs,
+            df_m,
+            df_r: 0,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: 0.0,
+            r2_a: 0.0,
+            rmse: 0.0,
+            f_stat: None,
+            ll: Some(ll),
+            ll_0,
+            chi2: Some(report_chi2),
+            r2_p,
+            rank: p,
+            vce: vce.clone(),
+            n_clust,
+            offset_col,
+            offset_is_log,
+            categories: Vec::new(),
+            base_outcome: None,
+            extra_e: HashMap::new(),
+        };
+
+        if !quiet {
+            let obs_s = coef_table::fmt_int_commas(n_obs);
+            println!(
+                "{:<48}Number of obs = {:>6}",
+                "Truncated Poisson regression", obs_s
+            );
+            let l_txt = match ll_const {
+                Some(c) => format!("{c}"),
+                None => "-inf".to_string(),
+            };
+            let u_txt = match ul_const {
+                Some(c) => format!("{c}"),
+                None => "+inf".to_string(),
+            };
+            println!(
+                "Limits: lower = {l_txt:<32}LR chi2({df_m})    = {:>6.2}",
+                report_chi2
+            );
+            println!(
+                "         upper = {u_txt:<31}Prob > chi2   = {:>6.4}",
+                chi2_sf(report_chi2, df_m.max(1) as f64)
+            );
+            println!(
+                "Log likelihood = {:<31}Pseudo R2     = {:>6.4}",
+                coef_table::fmt_g(ll, 10),
+                r2_p.unwrap_or(0.0)
+            );
+            coef_table::print_stata_coef_table_opts(
+                &fitted,
+                Some(ds),
+                &depvar_name,
+                None,
+                if irr { Some("IRR") } else { None },
+                irr,
+                self.level,
+                &[],
+            );
+        }
+
+        let mut extra = vec![
+            ("ll_trunc".to_string(), Cell::Number(ll_const.unwrap_or(0) as f64)),
+        ];
+        if let Some(u) = ul_const {
+            extra.push(("ul_trunc".to_string(), Cell::Number(u as f64)));
+        }
+        ee_commit_model(self, fitted, format!("tpoisson {rest}"), Some("tpoisson"), extra);
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 7. scobit (Skewed logistic regression)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_scobit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("scobit", options);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
+        let or_mode = opts.flag(&["or"]);
+        let offset_var = opts.value(&["offset", "off"]);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_flag(&["nolog", "coef", "nocnsreport"]);
+        opts.accept_value(&["level", "l", "iterate", "iter", "nrtolerance", "nrtol", "tolerance", "tol"]);
+        opts.finish()?;
+
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err(rc_err(100, "scobit requires a dependent variable"));
+        };
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let row_indices: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        let depvar_col = ds.column_index(depvar)?;
+        let depvar_name = ds.variables[depvar_col].name.clone();
+        let (term_names, terms) = expand_rhs_design(ds, rhs_tokens, &row_indices)?;
+        let wspec = match &weight_raw {
+            Some((wk, wv)) => Some(WeightSpec {
+                kind: *wk,
+                col: ds.column_index(wv)?,
+            }),
+            None => None,
+        };
+        let offset_col = match &offset_var {
+            Some(ov) => Some(ds.column_index(ov)?),
+            None => None,
+        };
+        let cl_col = match &vce {
+            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
+            _ => None,
+        };
+
+        let k_x = terms.len();
+        let k_beta = k_x + if noconstant { 0 } else { 1 };
+        let p = k_beta + 1; // + lnalpha
+
+        let mut y_vec = Vec::new();
+        let mut x_mat = Vec::new();
+        let mut off_vec = Vec::new();
+        let mut w_vec = Vec::new();
+        let mut cl_vec = Vec::new();
+        let mut sample_mask = vec![false; ds.row_count()];
+        let mut n_zero = 0usize;
+        let mut n_pos = 0usize;
+
+        for &r in &row_indices {
+            let Some(yv) = ds.rows[r][depvar_col].as_number() else {
+                continue;
+            };
+            let off_i = match offset_col {
+                None => 0.0,
+                Some(oc) => match ds.rows[r][oc].as_number() {
+                    Some(v) => v,
+                    None => continue,
+                },
+            };
+            let Some(wi) = ee_row_weight(ds, r, wspec) else {
+                continue;
+            };
+            let mut x = Vec::with_capacity(k_beta);
+            let mut ok = true;
+            for term in &terms {
+                match term.eval(&ds.rows[r]) {
+                    Some(v) => x.push(v),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            if !noconstant {
+                x.push(1.0);
+            }
+            let is_pos = yv != 0.0;
+            if is_pos {
+                n_pos += 1;
+            } else {
+                n_zero += 1;
+            }
+            sample_mask[r] = true;
+            y_vec.push(if is_pos { 1.0 } else { 0.0 });
+            x_mat.push(x);
+            off_vec.push(off_i);
+            w_vec.push(wi);
+            if let Some(cc) = cl_col {
+                cl_vec.push(format_cell_for_display(&ds.rows[r][cc]));
+            }
+        }
+        let n_obs = y_vec.len();
+        if n_obs < p {
+            return Err(rc_err(2001, "insufficient observations for scobit"));
+        }
+
+        // Fit logit warm-start & LR test reference (alpha = 1 -> lnalpha = 0)
+        let mut x0 = vec![0.0; p];
+        let logit_ll = if let Ok(lf) = crate::regression::fit_binary_mle(
+            ds,
+            depvar,
+            rhs_tokens,
+            &mask,
+            noconstant,
+            VceMode::Oim,
+            ModelKind::Logit,
+            wspec,
+        ) {
+            for j in 0..k_beta.min(lf.coefs.len()) {
+                x0[j] = lf.coefs[j];
+            }
+            lf.ll
+        } else {
+            None
+        };
+
+        // P(y=1) = 1 - (1 + exp(eta))^(-alpha) = 1 - exp(-alpha * softplus(eta))
+        let obs_ll = |i: usize, theta: &[f64]| -> f64 {
+            let mut eta = off_vec[i];
+            for j in 0..k_beta {
+                eta += x_mat[i][j] * theta[j];
+            }
+            let sp = ee_softplus(eta.clamp(-40.0, 40.0));
+            let alpha = theta[k_beta].clamp(-12.0, 12.0).exp();
+            let log_p0 = -alpha * sp;
+            let li = if y_vec[i] == 0.0 {
+                log_p0
+            } else {
+                // ln(1 - exp(log_p0))
+                let p0 = log_p0.exp();
+                (1.0 - p0).max(1e-300).ln()
+            };
+            w_vec[i] * li
+        };
+        let total_ll = |theta: &[f64]| -> f64 {
+            let mut s = 0.0;
+            for i in 0..n_obs {
+                let v = obs_ll(i, theta);
+                if !v.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                s += v;
+            }
+            s
+        };
+        let grad_fn = |theta: &[f64]| -> Vec<f64> {
+            let mut g = vec![0.0; p];
+            let alpha = theta[k_beta].clamp(-12.0, 12.0).exp();
+            for i in 0..n_obs {
+                let mut eta = off_vec[i];
+                for j in 0..k_beta {
+                    eta += x_mat[i][j] * theta[j];
+                }
+                let ec = eta.clamp(-40.0, 40.0);
+                let sp = ee_softplus(ec);
+                let sig = ee_logistic(ec);
+                let (d_eta, d_lna) = if y_vec[i] == 0.0 {
+                    (-alpha * sig, -alpha * sp)
+                } else {
+                    let p0 = (-alpha * sp).exp();
+                    let p1 = (1.0 - p0).max(1e-300);
+                    let ratio = p0 / p1;
+                    (ratio * alpha * sig, ratio * alpha * sp)
+                };
+                let wi = w_vec[i];
+                for j in 0..k_beta {
+                    g[j] += wi * d_eta * x_mat[i][j];
+                }
+                g[k_beta] += wi * d_lna;
+            }
+            g
+        };
+        let hess_fn = |theta: &[f64]| ee_num_hess_from_grad(&grad_fn, theta);
+
+        let (x_b, _, _) = ee_bfgs_maximize(&total_ll, &grad_fn, &x0, 200, 1e-6);
+        let (coefs, ll, bread, _) = ee_nr_maximize(&total_ll, &grad_fn, &hess_fn, &x_b, 40, 1e-8);
+
+        let (vcov, n_clust) = match &vce {
+            VceMode::Oim => (bread, None),
+            _ => {
+                let mut scores = vec![vec![0.0; p]; n_obs];
+                let alpha = coefs[k_beta].clamp(-12.0, 12.0).exp();
+                for i in 0..n_obs {
+                    let mut eta = off_vec[i];
+                    for j in 0..k_beta {
+                        eta += x_mat[i][j] * coefs[j];
+                    }
+                    let ec = eta.clamp(-40.0, 40.0);
+                    let sp = ee_softplus(ec);
+                    let sig = ee_logistic(ec);
+                    let (d_eta, d_lna) = if y_vec[i] == 0.0 {
+                        (-alpha * sig, -alpha * sp)
+                    } else {
+                        let p0 = (-alpha * sp).exp();
+                        let ratio = p0 / (1.0 - p0).max(1e-300);
+                        (ratio * alpha * sig, ratio * alpha * sp)
+                    };
+                    let wi = w_vec[i];
+                    for j in 0..k_beta {
+                        scores[i][j] = wi * d_eta * x_mat[i][j];
+                    }
+                    scores[i][k_beta] = wi * d_lna;
+                }
+                let cl_slice = if cl_col.is_some() {
+                    Some(cl_vec.as_slice())
+                } else {
+                    None
+                };
+                ee_sandwich_from_scores(&bread, &scores, cl_slice, true)
+            }
+        };
+        let ses = ee_diag_sqrt(&vcov);
+
+        let ll_c = logit_ll.unwrap_or_else(|| {
+            let mut tl = coefs.clone();
+            tl[k_beta] = 0.0;
+            total_ll(&tl)
+        });
+        let chi2_c = 2.0 * (ll - ll_c).max(0.0);
+        let p_c = chi2_sf(chi2_c, 1.0);
+
+        let mut full_names = term_names;
+        if !noconstant {
+            full_names.push("_cons".to_string());
+        }
+        full_names.push("lnalpha:_cons".to_string());
+
+        let slope_idxs: Vec<usize> = (0..k_x).collect();
+        let (wald_chi2, df_m) = ee_wald_chi2(&coefs, &vcov, &slope_idxs).unwrap_or((0.0, k_x));
+
+        let fitted = FittedRegression {
+            kind: ModelKind::Logit,
+            depvar_col,
+            depvar_name: depvar_name.clone(),
+            term_names: full_names,
+            terms,
+            coefs: coefs.clone(),
+            ses: ses.clone(),
+            vcov,
+            noconstant,
+            sample_mask,
+            n_obs,
+            df_m,
+            df_r: 0,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: 0.0,
+            r2_a: 0.0,
+            rmse: 0.0,
+            f_stat: None,
+            ll: Some(ll),
+            ll_0: Some(ll_c),
+            chi2: Some(wald_chi2),
+            r2_p: None,
+            rank: p,
+            vce: vce.clone(),
+            n_clust,
+            offset_col,
+            offset_is_log: false,
+            categories: Vec::new(),
+            base_outcome: None,
+            extra_e: {
+                let mut m = HashMap::new();
+                m.insert("cmd".to_string(), Cell::String("scobit".to_string()));
+                m.insert("lnalpha".to_string(), Cell::Number(coefs[k_beta]));
+                m
+            },
+        };
+
+        if !quiet {
+            let obs_s = coef_table::fmt_int_commas(n_obs);
+            let z_s = coef_table::fmt_int_commas(n_zero);
+            let p_s = coef_table::fmt_int_commas(n_pos);
+            let ll_lbl = if matches!(vce, VceMode::Oim) {
+                "Log likelihood"
+            } else {
+                "Log pseudolikelihood"
+            };
+            println!(
+                "{:<48}Number of obs    = {:>7}",
+                "Skewed logistic regression", obs_s
+            );
+            println!("{:<48}Zero outcomes    = {:>7}", "", z_s);
+            println!(
+                "{ll_lbl} = {:<27}Nonzero outcomes = {:>7}",
+                coef_table::fmt_g(ll, 10),
+                p_s
+            );
+            coef_table::print_stata_coef_table_opts(
+                &fitted,
+                Some(ds),
+                &depvar_name,
+                None,
+                if or_mode { Some("Odds ratio") } else { None },
+                or_mode,
+                self.level,
+                &[],
+            );
+            let lna = coefs[k_beta];
+            let se_lna = ses[k_beta];
+            let alpha_v = lna.exp();
+            let se_alpha = alpha_v * se_lna;
+            let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
+            println!(
+                "{:>12}   {} {}                         {} {}",
+                "alpha",
+                ee_fmt_num_col(alpha_v, 11),
+                ee_fmt_num_col(se_alpha, 10),
+                ee_fmt_num_col((lna - zcrit * se_lna).exp(), 10),
+                ee_fmt_num_col((lna + zcrit * se_lna).exp(), 10)
+            );
+            if matches!(vce, VceMode::Oim) {
+                println!(
+                    "LR test of alpha=1: chi2(1) = {:>5.2}{:<24}Prob > chi2 = {:>6.4}",
+                    chi2_c, "", p_c
+                );
+            }
+        }
+
+        let extra = vec![
+            ("alpha".to_string(), Cell::Number(coefs[k_beta].exp())),
+            ("lnalpha".to_string(), Cell::Number(coefs[k_beta])),
+            ("ll_c".to_string(), Cell::Number(ll_c)),
+            ("chi2_c".to_string(), Cell::Number(chi2_c)),
+            ("p_c".to_string(), Cell::Number(p_c)),
+            ("N_fail".to_string(), Cell::Number(n_zero as f64)),
+            ("N_succ".to_string(), Cell::Number(n_pos as f64)),
+        ];
+        ee_commit_model(self, fitted, format!("scobit {rest}"), Some("scobit"), extra);
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 8. mprobit (Multinomial probit regression via Gauss-Hermite quadrature)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_mprobit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("mprobit", options);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
+        let base_opt = opts.value(&["baseoutcome", "base", "b"]);
+        let pts_opt = opts.value(&["intpoints", "intp"]);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_flag(&["nolog", "probitparam", "coef", "nocnsreport"]);
+        opts.accept_value(&["level", "l", "iterate", "iter"]);
+        opts.finish()?;
+
+        let intpoints: usize = pts_opt
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(30)
+            .clamp(5, 60);
+
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err(rc_err(100, "mprobit requires a dependent variable"));
+        };
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let row_indices: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        let depvar_col = ds.column_index(depvar)?;
+        let depvar_name = ds.variables[depvar_col].name.clone();
+        let (term_names, terms) = expand_rhs_design(ds, rhs_tokens, &row_indices)?;
+        let wspec = match &weight_raw {
+            Some((wk, wv)) => Some(WeightSpec {
+                kind: *wk,
+                col: ds.column_index(wv)?,
+            }),
+            None => None,
+        };
+        let cl_col = match &vce {
+            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
+            _ => None,
+        };
+
+        let k_x = terms.len();
+        let k_eq_p = k_x + if noconstant { 0 } else { 1 };
+
+        let mut y_raw = Vec::new();
+        let mut x_mat = Vec::new();
+        let mut w_vec = Vec::new();
+        let mut cl_vec = Vec::new();
+        let mut sample_mask = vec![false; ds.row_count()];
+
+        for &r in &row_indices {
+            let Some(yv) = ds.rows[r][depvar_col].as_number() else {
+                continue;
+            };
+            let Some(wi) = ee_row_weight(ds, r, wspec) else {
+                continue;
+            };
+            let mut x = Vec::with_capacity(k_eq_p);
+            let mut ok = true;
+            for term in &terms {
+                match term.eval(&ds.rows[r]) {
+                    Some(v) => x.push(v),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            if !noconstant {
+                x.push(1.0);
+            }
+            sample_mask[r] = true;
+            y_raw.push(yv);
+            x_mat.push(x);
+            w_vec.push(wi);
+            if let Some(cc) = cl_col {
+                cl_vec.push(format_cell_for_display(&ds.rows[r][cc]));
+            }
+        }
+        let n_obs = y_raw.len();
+        if n_obs < 2 {
+            return Err(rc_err(2000, "no observations"));
+        }
+
+        let mut categories = y_raw.clone();
+        categories.sort_by(f64::total_cmp);
+        categories.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+        let j_cnt = categories.len();
+        if j_cnt < 2 {
+            return Err(rc_err(2000, "mprobit requires at least 2 outcome categories"));
+        }
+
+        // Default base outcome = most frequent category (matching Stata)
+        let mut counts = vec![0usize; j_cnt];
+        let mut y_idx = Vec::with_capacity(n_obs);
+        for &yv in &y_raw {
+            let ci = categories.iter().position(|&c| (c - yv).abs() < 1e-12).unwrap();
+            counts[ci] += 1;
+            y_idx.push(ci);
+        }
+        let base_idx = match &base_opt {
+            Some(bs) => {
+                if let Ok(bv) = bs.trim().parse::<f64>() {
+                    categories
+                        .iter()
+                        .position(|&c| (c - bv).abs() < 1e-12)
+                        .ok_or_else(|| rc_err(198, format!("base outcome {bs} not found")))?
+                } else {
+                    // match value label
+                    let mut found = None;
+                    for (ci, &cv) in categories.iter().enumerate() {
+                        if let Some(lbl) = ee_extract_value_label(Some(ds), &depvar_name, cv) {
+                            if lbl.eq_ignore_ascii_case(bs.trim()) {
+                                found = Some(ci);
+                                break;
+                            }
+                        }
+                    }
+                    found.ok_or_else(|| rc_err(198, format!("base outcome '{bs}' not found")))?
+                }
+            }
+            None => counts
+                .iter()
+                .enumerate()
+                .max_by_key(|&(_, c)| c)
+                .map(|(i, _)| i)
+                .unwrap_or(0),
+        };
+        let base_outcome = categories[base_idx];
+        let non_base: Vec<usize> = (0..j_cnt).filter(|&c| c != base_idx).collect();
+        let n_eq = non_base.len();
+        let p = n_eq * k_eq_p;
+
+        // Precompute Gauss-Hermite nodes/weights for standard normal integration:
+        // E_{u~N(0,1)}[ prod_{j != k} Phi(u - (eta_j - eta_k)) ]
+        // = (1/sqrt(pi)) * sum_r w_r * prod_{j != k} Phi(sqrt(2)*z_r - (eta_j - eta_k))
+        let (gh_z, gh_w) = ee_gauss_hermite(intpoints);
+        let inv_sqrt_pi = 1.0 / std::f64::consts::PI.sqrt();
+        let u_nodes: Vec<f64> = gh_z.iter().map(|&z| EE_SQRT_2 * z).collect();
+        let u_weights: Vec<f64> = gh_w.iter().map(|&w| w * inv_sqrt_pi).collect();
+
+        // Evaluate log-likelihood and analytical gradient wrt theta
+        let eval_ll_and_grad = |theta: &[f64], need_grad: bool| -> (f64, Vec<f64>) {
+            let mut ll = 0.0;
+            let mut grad = if need_grad { vec![0.0; p] } else { Vec::new() };
+            let mut etas = vec![0.0; j_cnt];
+            let mut d_etas = vec![0.0; j_cnt];
+            let mut phi_vals = vec![0.0; j_cnt];
+            let mut pdf_vals = vec![0.0; j_cnt];
+            for i in 0..n_obs {
+                for (m, &cat_i) in non_base.iter().enumerate() {
+                    let off = m * k_eq_p;
+                    let mut e = 0.0;
+                    for j in 0..k_eq_p {
+                        e += x_mat[i][j] * theta[off + j];
+                    }
+                    etas[cat_i] = e;
+                }
+                etas[base_idx] = 0.0;
+                let k = y_idx[i];
+                let eta_k = etas[k];
+                let mut prob = 0.0;
+                if need_grad {
+                    d_etas.fill(0.0);
+                }
+                for q in 0..intpoints {
+                    let uq = u_nodes[q];
+                    let wq = u_weights[q];
+                    let mut prod = 1.0;
+                    for j in 0..j_cnt {
+                        if j == k {
+                            continue;
+                        }
+                        let arg = uq - (etas[j] - eta_k);
+                        let cj = normal_cdf(arg);
+                        phi_vals[j] = cj;
+                        prod *= cj;
+                        if need_grad {
+                            pdf_vals[j] = ee_normal_pdf(arg);
+                        }
+                    }
+                    prob += wq * prod;
+                    if need_grad {
+                        for m in 0..j_cnt {
+                            if m == k {
+                                continue;
+                            }
+                            let mut other_prod = 1.0;
+                            for j in 0..j_cnt {
+                                if j != k && j != m {
+                                    other_prod *= phi_vals[j];
+                                }
+                            }
+                            // d/d(eta_m) Phi(u - eta_m + eta_k) = -phi(...)
+                            let dp_dm = -wq * pdf_vals[m] * other_prod;
+                            d_etas[m] += dp_dm;
+                            d_etas[k] -= dp_dm;
+                        }
+                    }
+                }
+                let prob_safe = prob.max(1e-300);
+                ll += w_vec[i] * prob_safe.ln();
+                if need_grad {
+                    let scale = w_vec[i] / prob_safe;
+                    for (m, &cat_i) in non_base.iter().enumerate() {
+                        let d = scale * d_etas[cat_i];
+                        let off = m * k_eq_p;
+                        for j in 0..k_eq_p {
+                            grad[off + j] += d * x_mat[i][j];
+                        }
+                    }
+                }
+            }
+            (ll, grad)
+        };
+
+        let ll_fn = |theta: &[f64]| eval_ll_and_grad(theta, false).0;
+        let grad_fn = |theta: &[f64]| eval_ll_and_grad(theta, true).1;
+        let hess_fn = |theta: &[f64]| ee_num_hess_from_grad(&grad_fn, theta);
+
+        // Warm start from mlogit scaled down to probit scale (~0.8)
+        let mut x0 = vec![0.0; p];
+        if let Ok(mf) = crate::regression::fit_mlogit_mle(
+            ds,
+            depvar_col,
+            depvar_name.clone(),
+            term_names.clone(),
+            terms.clone(),
+            &row_indices,
+            noconstant,
+            Some(base_outcome),
+            VceMode::Oim,
+            wspec,
+        ) {
+            for j in 0..p.min(mf.coefs.len()) {
+                x0[j] = mf.coefs[j] * 0.8;
+            }
+        }
+
+        let (x_b, _, _) = ee_bfgs_maximize(&ll_fn, &grad_fn, &x0, 120, 1e-5);
+        let (coefs, ll, bread, _) = ee_nr_maximize(&ll_fn, &grad_fn, &hess_fn, &x_b, 25, 1e-7);
+
+        let (vcov, n_clust) = match &vce {
+            VceMode::Oim => (bread, None),
+            _ => {
+                let mut scores = vec![vec![0.0; p]; n_obs];
+                let mut etas = vec![0.0; j_cnt];
+                let mut d_etas = vec![0.0; j_cnt];
+                let mut phi_vals = vec![0.0; j_cnt];
+                let mut pdf_vals = vec![0.0; j_cnt];
+                for i in 0..n_obs {
+                    for (m, &cat_i) in non_base.iter().enumerate() {
+                        let off = m * k_eq_p;
+                        let mut e = 0.0;
+                        for j in 0..k_eq_p {
+                            e += x_mat[i][j] * coefs[off + j];
+                        }
+                        etas[cat_i] = e;
+                    }
+                    etas[base_idx] = 0.0;
+                    let k = y_idx[i];
+                    let eta_k = etas[k];
+                    let mut prob = 0.0;
+                    d_etas.fill(0.0);
+                    for q in 0..intpoints {
+                        let uq = u_nodes[q];
+                        let wq = u_weights[q];
+                        let mut prod = 1.0;
+                        for j in 0..j_cnt {
+                            if j == k {
+                                continue;
+                            }
+                            let arg = uq - (etas[j] - eta_k);
+                            phi_vals[j] = normal_cdf(arg);
+                            pdf_vals[j] = ee_normal_pdf(arg);
+                            prod *= phi_vals[j];
+                        }
+                        prob += wq * prod;
+                        for m in 0..j_cnt {
+                            if m == k {
+                                continue;
+                            }
+                            let mut op = 1.0;
+                            for j in 0..j_cnt {
+                                if j != k && j != m {
+                                    op *= phi_vals[j];
+                                }
+                            }
+                            let dp = -wq * pdf_vals[m] * op;
+                            d_etas[m] += dp;
+                            d_etas[k] -= dp;
+                        }
+                    }
+                    let scale = w_vec[i] / prob.max(1e-300);
+                    for (m, &cat_i) in non_base.iter().enumerate() {
+                        let d = scale * d_etas[cat_i];
+                        let off = m * k_eq_p;
+                        for j in 0..k_eq_p {
+                            scores[i][off + j] = d * x_mat[i][j];
+                        }
+                    }
+                }
+                let cl_slice = if cl_col.is_some() {
+                    Some(cl_vec.as_slice())
+                } else {
+                    None
+                };
+                ee_sandwich_from_scores(&bread, &scores, cl_slice, true)
+            }
+        };
+        let ses = ee_diag_sqrt(&vcov);
+
+        // Parameter names matching mlogit (`eq:term`)
+        let mut full_names = Vec::with_capacity(p);
+        for &cat_i in &non_base {
+            let eq = ee_fmt_cat_val(categories[cat_i]);
+            for tn in &term_names {
+                full_names.push(format!("{eq}:{tn}"));
+            }
+            if !noconstant {
+                full_names.push(format!("{eq}:_cons"));
+            }
+        }
+        let mut slope_idxs = Vec::new();
+        for m in 0..n_eq {
+            for j in 0..k_x {
+                slope_idxs.push(m * k_eq_p + j);
+            }
+        }
+        let (chi2_m, df_m) = ee_wald_chi2(&coefs, &vcov, &slope_idxs).unwrap_or((0.0, slope_idxs.len()));
+
+        let fitted = FittedRegression {
+            kind: ModelKind::Mlogit,
+            depvar_col,
+            depvar_name: depvar_name.clone(),
+            term_names: full_names,
+            terms,
+            coefs,
+            ses,
+            vcov,
+            noconstant,
+            sample_mask,
+            n_obs,
+            df_m,
+            df_r: 0,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: 0.0,
+            r2_a: 0.0,
+            rmse: 0.0,
+            f_stat: None,
+            ll: Some(ll),
+            ll_0: None,
+            chi2: Some(chi2_m),
+            r2_p: None,
+            rank: p,
+            vce: vce.clone(),
+            n_clust,
+            offset_col: None,
+            offset_is_log: false,
+            categories,
+            base_outcome: Some(base_outcome),
+            extra_e: HashMap::new(),
+        };
+
+        if !quiet {
+            let obs_s = coef_table::fmt_int_commas(n_obs);
+            println!(
+                "{:<48}Number of obs = {:>6}",
+                "Multinomial probit regression", obs_s
+            );
+            println!("{:<48}Wald chi2({df_m}) = {:>6.2}", "", chi2_m);
+            println!(
+                "Log likelihood = {:<31}Prob > chi2   = {:>6.4}",
+                coef_table::fmt_g(ll, 10),
+                chi2_sf(chi2_m, df_m.max(1) as f64)
+            );
+            coef_table::print_stata_coef_table(&fitted, Some(ds), &depvar_name, None, None, self.level, &[]);
+        }
+
+        let extra = vec![
+            ("k_points".to_string(), Cell::Number(intpoints as f64)),
+            ("k_out".to_string(), Cell::Number(j_cnt as f64)),
+            ("k_eq".to_string(), Cell::Number(n_eq as f64)),
+            ("baseout".to_string(), Cell::Number(base_outcome)),
+        ];
+        ee_commit_model(self, fitted, format!("mprobit {rest}"), Some("mprobit"), extra);
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 9. slogit (Stereotype logistic regression)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_slogit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("slogit", options);
+        let dim_opt = opts.value(&["dimension", "dim", "d"]);
+        let base_opt = opts.value(&["baseoutcome", "base", "b"]);
+        let cns_opt = opts.value(&["constraints", "constraint", "cns"]);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_flag(&["nolog", "nonormalize", "nocnsreport", "coef"]);
+        opts.accept_value(&["level", "l", "iterate", "iter", "initialize", "init"]);
+        opts.finish()?;
+
+        let dim: usize = dim_opt
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(1)
+            .max(1);
+
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err(rc_err(100, "slogit requires a dependent variable"));
+        };
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let row_indices: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        let depvar_col = ds.column_index(depvar)?;
+        let depvar_name = ds.variables[depvar_col].name.clone();
+        let (term_names, terms) = expand_rhs_design(ds, rhs_tokens, &row_indices)?;
+        let wspec = match &weight_raw {
+            Some((wk, wv)) => Some(WeightSpec {
+                kind: *wk,
+                col: ds.column_index(wv)?,
+            }),
+            None => None,
+        };
+
+        let k_x = terms.len();
+        let mut y_raw = Vec::new();
+        let mut x_mat = Vec::new();
+        let mut w_vec = Vec::new();
+        let mut sample_mask = vec![false; ds.row_count()];
+        for &r in &row_indices {
+            let Some(yv) = ds.rows[r][depvar_col].as_number() else {
+                continue;
+            };
+            let Some(wi) = ee_row_weight(ds, r, wspec) else {
+                continue;
+            };
+            let mut x = Vec::with_capacity(k_x);
+            let mut ok = true;
+            for term in &terms {
+                match term.eval(&ds.rows[r]) {
+                    Some(v) => x.push(v),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            sample_mask[r] = true;
+            y_raw.push(yv);
+            x_mat.push(x);
+            w_vec.push(wi);
+        }
+        let n_obs = y_raw.len();
+        if n_obs < 2 {
+            return Err(rc_err(2000, "no observations"));
+        }
+
+        let mut categories = y_raw.clone();
+        categories.sort_by(f64::total_cmp);
+        categories.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+        let m_cat = categories.len();
+        if m_cat < 3 {
+            return Err(rc_err(2000, "slogit requires at least 3 outcome categories"));
+        }
+        let dim = dim.min(m_cat - 1).min(k_x.max(1));
+
+        // Base outcome defaults to largest category (matching Stata `slogit`)
+        let base_idx = match &base_opt {
+            Some(bs) => {
+                let bv = bs.trim().parse::<f64>().ok();
+                if let Some(v) = bv {
+                    categories
+                        .iter()
+                        .position(|&c| (c - v).abs() < 1e-12)
+                        .ok_or_else(|| rc_err(198, format!("base outcome {bs} not found")))?
+                } else {
+                    m_cat - 1
+                }
+            }
+            None => m_cat - 1,
+        };
+        let base_outcome = categories[base_idx];
+        let non_base: Vec<usize> = (0..m_cat).filter(|&i| i != base_idx).collect();
+        let n_nb = non_base.len(); // m - 1
+
+        let y_mapped: Vec<usize> = y_raw
+            .iter()
+            .map(|&yv| {
+                if (yv - base_outcome).abs() < 1e-12 {
+                    n_nb
+                } else {
+                    non_base
+                        .iter()
+                        .position(|&ci| (categories[ci] - yv).abs() < 1e-12)
+                        .unwrap()
+                }
+            })
+            .collect();
+
+        // Parameter layout:
+        // [beta_{0..d, 0..k_x}, phi_{0..d, 0..n_nb}, theta_{0..n_nb}]
+        let n_beta = dim * k_x;
+        let n_phi = dim * n_nb;
+        let p = n_beta + n_phi + n_nb;
+
+        let mut full_names = Vec::with_capacity(p);
+        for d in 0..dim {
+            for tn in &term_names {
+                if dim == 1 {
+                    full_names.push(tn.clone());
+                } else {
+                    full_names.push(format!("dim{}:{tn}", d + 1));
+                }
+            }
+        }
+        for d in 0..dim {
+            for k in 0..n_nb {
+                full_names.push(format!("phi{}_{}:_cons", d + 1, k + 1));
+            }
+        }
+        for k in 0..n_nb {
+            full_names.push(format!("theta{}:_cons", k + 1));
+        }
+
+        // Corner constraints + optional user equality constraints from `constraints()`
+        let mut is_fixed = vec![false; p];
+        let mut fixed_val = vec![0.0; p];
+        let mut alias_to: Vec<Option<usize>> = vec![None; p];
+        for r in 0..dim {
+            for k in 0..dim.min(n_nb) {
+                let pi = n_beta + r * n_nb + k;
+                is_fixed[pi] = true;
+                fixed_val[pi] = if r == k { 1.0 } else { 0.0 };
+            }
+        }
+
+        // Parse simple constraint IDs like `[phi1_2]_cons = [phi1_1]_cons` or `= #`
+        let mut cns_lines = Vec::new();
+        if let Some(cs) = cns_opt {
+            for tok in cs.split(|c: char| c.is_whitespace() || c == ',') {
+                if let Ok(cid) = tok.trim().parse::<usize>() {
+                    if let Some(def) = self.constraints.get(&cid) {
+                        cns_lines.push((cid, def.clone()));
+                        if let Some((lhs, rhs)) = def.split_once('=') {
+                            let l_idx = find_param_index(&full_names, lhs.trim()).ok();
+                            let r_idx = find_param_index(&full_names, rhs.trim()).ok();
+                            let r_num = rhs.trim().parse::<f64>().ok();
+                            if let (Some(li), Some(ri)) = (l_idx, r_idx) {
+                                if is_fixed[ri] && !is_fixed[li] {
+                                    is_fixed[li] = true;
+                                    fixed_val[li] = fixed_val[ri];
+                                } else if is_fixed[li] && !is_fixed[ri] {
+                                    is_fixed[ri] = true;
+                                    fixed_val[ri] = fixed_val[li];
+                                } else if !is_fixed[li] && !is_fixed[ri] {
+                                    alias_to[li] = Some(ri);
+                                }
+                            } else if let (Some(li), Some(v)) = (l_idx, r_num) {
+                                is_fixed[li] = true;
+                                fixed_val[li] = v;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Build free-parameter index mapping
+        let free_idxs: Vec<usize> = (0..p)
+            .filter(|&j| !is_fixed[j] && alias_to[j].is_none())
+            .collect();
+        let pf = free_idxs.len();
+        let expand_theta = |th_free: &[f64]| -> Vec<f64> {
+            let mut full = fixed_val.clone();
+            for (fi, &pi) in free_idxs.iter().enumerate() {
+                full[pi] = th_free[fi];
+            }
+            for j in 0..p {
+                if let Some(target) = alias_to[j] {
+                    full[j] = full[target];
+                }
+            }
+            full
+        };
+
+        // Rescale covariates internally for numerical conditioning during MLE
+        let mut x_scale = vec![1.0; k_x];
+        for j in 0..k_x {
+            let mx = x_mat.iter().map(|r| r[j].abs()).fold(0.0_f64, f64::max);
+            if mx > 0.0 && mx.is_finite() {
+                x_scale[j] = mx;
+            }
+        }
+        let x_sc: Vec<Vec<f64>> = x_mat
+            .iter()
+            .map(|r| (0..k_x).map(|j| r[j] / x_scale[j]).collect())
+            .collect();
+
+        // eta_k = theta_k - sum_d phi_{d,k} * (x' beta_d)
+        let eval_full_ll_grad = |full: &[f64], need_grad: bool| -> (f64, Vec<f64>) {
+            let mut ll = 0.0;
+            let mut g = if need_grad { vec![0.0; p] } else { Vec::new() };
+            let mut xb = vec![0.0; dim];
+            let mut etas = vec![0.0; m_cat];
+            let mut probs = vec![0.0; m_cat];
+            for i in 0..n_obs {
+                for d in 0..dim {
+                    let off = d * k_x;
+                    let mut s = 0.0;
+                    for j in 0..k_x {
+                        s += x_sc[i][j] * full[off + j];
+                    }
+                    xb[d] = s;
+                }
+                let mut max_e = 0.0_f64;
+                for k in 0..n_nb {
+                    let mut e = full[n_beta + n_phi + k];
+                    for d in 0..dim {
+                        e -= full[n_beta + d * n_nb + k] * xb[d];
+                    }
+                    etas[k] = e;
+                    if e > max_e {
+                        max_e = e;
+                    }
+                }
+                etas[n_nb] = 0.0;
+                let mut sum_e = 0.0;
+                for k in 0..m_cat {
+                    let ev = (etas[k] - max_e).exp();
+                    probs[k] = ev;
+                    sum_e += ev;
+                }
+                for k in 0..m_cat {
+                    probs[k] /= sum_e;
+                }
+                let yi = y_mapped[i];
+                ll += w_vec[i] * probs[yi].max(1e-300).ln();
+                if need_grad {
+                    let wi = w_vec[i];
+                    for k in 0..n_nb {
+                        let d_ek = wi * ((if yi == k { 1.0 } else { 0.0 }) - probs[k]);
+                        g[n_beta + n_phi + k] += d_ek;
+                        for d in 0..dim {
+                            let phi_dk = full[n_beta + d * n_nb + k];
+                            g[n_beta + d * n_nb + k] -= d_ek * xb[d];
+                            let off = d * k_x;
+                            for j in 0..k_x {
+                                g[off + j] -= d_ek * phi_dk * x_sc[i][j];
+                            }
+                        }
+                    }
+                }
+            }
+            (ll, g)
+        };
+
+        let project_grad = |g_full: &[f64]| -> Vec<f64> {
+            let mut g_free = vec![0.0; pf];
+            for (fi, &pi) in free_idxs.iter().enumerate() {
+                g_free[fi] = g_full[pi];
+                for j in 0..p {
+                    if alias_to[j] == Some(pi) {
+                        g_free[fi] += g_full[j];
+                    }
+                }
+            }
+            g_free
+        };
+
+        let f_free = |th_free: &[f64]| -> f64 {
+            let full = expand_theta(th_free);
+            eval_full_ll_grad(&full, false).0
+        };
+        let g_free = |th_free: &[f64]| -> Vec<f64> {
+            let full = expand_theta(th_free);
+            project_grad(&eval_full_ll_grad(&full, true).1)
+        };
+        let h_free = |th_free: &[f64]| ee_num_hess_from_grad(&g_free, th_free);
+
+        // Initialize with decreasing phi values from 1 toward 0; try both a clean
+        // zero-beta start and (when well-scaled) an mlogit-based start, keeping the higher LL.
+        let mut init_zero = fixed_val.clone();
+        for k in 0..n_nb {
+            if !is_fixed[n_beta + k] && alias_to[n_beta + k].is_none() {
+                init_zero[n_beta + k] = (n_nb - k) as f64 / n_nb as f64;
+            }
+            let cnt_k = y_mapped.iter().filter(|&&y| y == k).count().max(1) as f64;
+            let cnt_b = y_mapped.iter().filter(|&&y| y == n_nb).count().max(1) as f64;
+            init_zero[n_beta + n_phi + k] = (cnt_k / cnt_b).ln();
+        }
+        let x0_zero: Vec<f64> = free_idxs.iter().map(|&pi| init_zero[pi]).collect();
+        let (xb_z, _, _) = ee_bfgs_maximize(&f_free, &g_free, &x0_zero, 400, 1e-8);
+        let (mut opt_free, mut ll, mut v_free, _) =
+            ee_nr_maximize(&f_free, &g_free, &h_free, &xb_z, 60, 1e-10);
+
+        if let Ok(mf) = crate::regression::fit_mlogit_mle(
+            ds,
+            depvar_col,
+            depvar_name.clone(),
+            term_names.clone(),
+            terms.clone(),
+            &row_indices,
+            false,
+            Some(base_outcome),
+            VceMode::Oim,
+            wspec,
+        ) {
+            let mut init_ml = init_zero.clone();
+            let k_ml = k_x + 1;
+            let mut sane = true;
+            for j in 0..k_x.min(mf.coefs.len()) {
+                let v = -mf.coefs[j] * x_scale[j];
+                if !v.is_finite() || v.abs() > 10.0 {
+                    sane = false;
+                }
+                init_ml[j] = v;
+            }
+            for k in 0..n_nb {
+                let off = k * k_ml;
+                if off + k_x < mf.coefs.len() {
+                    let v = mf.coefs[off + k_x];
+                    if !v.is_finite() || v.abs() > 20.0 {
+                        sane = false;
+                    }
+                    init_ml[n_beta + n_phi + k] = v;
+                }
+            }
+            if sane {
+                let x0_ml: Vec<f64> = free_idxs.iter().map(|&pi| init_ml[pi]).collect();
+                let (xb_m, _, _) = ee_bfgs_maximize(&f_free, &g_free, &x0_ml, 400, 1e-8);
+                let (opt_m, ll_m, v_m, _) =
+                    ee_nr_maximize(&f_free, &g_free, &h_free, &xb_m, 60, 1e-10);
+                if ll_m.is_finite() && ll_m > ll + 1e-9 {
+                    opt_free = opt_m;
+                    ll = ll_m;
+                    v_free = v_m;
+                }
+            }
+        }
+
+        // Unscale beta back to original covariate units
+        let mut coefs = expand_theta(&opt_free);
+        let mut vcov = vec![vec![0.0; p]; p];
+        // Map free covariance to full p x p (handling aliases and beta scaling)
+        let mut free_map = vec![Vec::<usize>::new(); pf];
+        for (fi, &pi) in free_idxs.iter().enumerate() {
+            free_map[fi].push(pi);
+            for j in 0..p {
+                if alias_to[j] == Some(pi) {
+                    free_map[fi].push(j);
+                }
+            }
+        }
+        for fa in 0..pf {
+            for fb in 0..pf {
+                let val = v_free[fa][fb];
+                for &pa in &free_map[fa] {
+                    for &pb in &free_map[fb] {
+                        vcov[pa][pb] = val;
+                    }
+                }
+            }
+        }
+        for d in 0..dim {
+            for j in 0..k_x {
+                let idx = d * k_x + j;
+                coefs[idx] /= x_scale[j];
+                for c in 0..p {
+                    vcov[idx][c] /= x_scale[j];
+                    vcov[c][idx] /= x_scale[j];
+                }
+            }
+        }
+        let ses = ee_diag_sqrt(&vcov);
+        let beta_idxs: Vec<usize> = (0..n_beta).collect();
+        let (chi2_m, df_m) = ee_wald_chi2(&coefs, &vcov, &beta_idxs).unwrap_or((0.0, n_beta));
+
+        let fitted = FittedRegression {
+            kind: ModelKind::Mlogit,
+            depvar_col,
+            depvar_name: depvar_name.clone(),
+            term_names: full_names.clone(),
+            terms,
+            coefs: coefs.clone(),
+            ses: ses.clone(),
+            vcov,
+            noconstant: true,
+            sample_mask,
+            n_obs,
+            df_m,
+            df_r: 0,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: 0.0,
+            r2_a: 0.0,
+            rmse: 0.0,
+            f_stat: None,
+            ll: Some(ll),
+            ll_0: None,
+            chi2: Some(chi2_m),
+            r2_p: None,
+            rank: ee_matrix_rank(&v_free),
+            vce,
+            n_clust: None,
+            offset_col: None,
+            offset_is_log: false,
+            categories: categories.clone(),
+            base_outcome: Some(base_outcome),
+            extra_e: HashMap::new(),
+        };
+
+        if !quiet {
+            let obs_s = coef_table::fmt_int_commas(n_obs);
+            println!(
+                "{:<48}Number of obs = {:>6}",
+                "Stereotype logistic regression", obs_s
+            );
+            println!("{:<48}Wald chi2({df_m}) = {:>6.2}", "", chi2_m);
+            println!(
+                "Log likelihood = {:<31}Prob > chi2   = {:>6.4}",
+                coef_table::fmt_g(ll, 10),
+                chi2_sf(chi2_m, df_m.max(1) as f64)
+            );
+            for (cid, def) in &cns_lines {
+                println!(" ({cid:>2})  {def}");
+            }
+            if cns_lines.is_empty() {
+                println!(" ( 1)  [phi1_1]_cons = 1");
+            }
+            let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
+            let lvl_txt = ee_fmt_level(self.level);
+            println!("{}", "-".repeat(78));
+            println!(
+                "{depvar_name:>12}   {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
+                "Coefficient", "Std. err.", "z", "P>|z|"
+            );
+            println!("{}", "-".repeat(78));
+            for i in 0..p {
+                let lbl = if let Some((eq, cn)) = full_names[i].split_once(':') {
+                    if cn == "_cons" {
+                        format!("/{eq}")
+                    } else {
+                        full_names[i].clone()
+                    }
+                } else {
+                    full_names[i].clone()
+                };
+                if is_fixed[i] {
+                    println!(
+                        "{lbl:>12}   {}  (constrained)",
+                        ee_fmt_num_col(coefs[i], 11)
+                    );
+                } else {
+                    let b = coefs[i];
+                    let se = ses[i];
+                    let z = if se > 0.0 { b / se } else { 0.0 };
+                    let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
+                    println!(
+                        "{lbl:>12}   {} {} {:>7.2} {:>8.3}   {} {}",
+                        ee_fmt_num_col(b, 11),
+                        ee_fmt_num_col(se, 10),
+                        z,
+                        pv,
+                        ee_fmt_num_col(b - zcrit * se, 10),
+                        ee_fmt_num_col(b + zcrit * se, 10)
+                    );
+                }
+            }
+            println!(
+                "{:>12}   {}  (base outcome)",
+                format!("/phi1_{m_cat}"),
+                ee_fmt_num_col(0.0, 11)
+            );
+            println!("{}", "-".repeat(78));
+        }
+
+        let extra = vec![
+            ("k_dim".to_string(), Cell::Number(dim as f64)),
+            ("k_out".to_string(), Cell::Number(m_cat as f64)),
+            ("baseout".to_string(), Cell::Number(base_outcome)),
+            ("k_beta".to_string(), Cell::Number(n_beta as f64)),
+            ("k_phi".to_string(), Cell::Number(n_phi as f64)),
+        ];
+        ee_commit_model(self, fitted, format!("slogit {rest}"), Some("slogit"), extra);
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 10. ziologit & zioprobit (Zero-inflated ordered logit / probit)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_ziologit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        self.exec_zio_common(rest, quiet, false)
+    }
+
+    pub(super) fn exec_zioprobit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        self.exec_zio_common(rest, quiet, true)
+    }
+
+    fn exec_zio_common(&mut self, rest: &str, quiet: bool, is_probit: bool) -> Result<(), String> {
+        let cmd = if is_probit { "zioprobit" } else { "ziologit" };
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse(cmd, options);
+        let or_mode = !is_probit && opts.flag(&["or"]);
+        let inflate_opt = opts.value(&["inflate", "inf"]);
+        let offset_var = opts.value(&["offset", "off"]);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_flag(&["nolog", "coef", "nocnsreport"]);
+        opts.accept_value(&["level", "l", "iterate", "iter"]);
+        opts.finish()?;
+
+        // Support replay: `ziologit, or`
+        if main.trim().is_empty() {
+            if let Some(ref reg) = self.last_regression {
+                if !quiet {
+                    let title = if is_probit {
+                        "Zero-inflated ordered probit regression"
+                    } else {
+                        "Zero-inflated ordered logit regression"
+                    };
+                    let obs_s = coef_table::fmt_int_commas(reg.n_obs);
+                    println!("{title:<48}Number of obs = {:>6}", obs_s);
+                    println!(
+                        "{:<48}Wald chi2({}) = {:>6.2}",
+                        "",
+                        reg.df_m,
+                        reg.chi2.unwrap_or(0.0)
+                    );
+                    println!(
+                        "Log likelihood = {:<31}Prob > chi2   = {:>6.4}",
+                        coef_table::fmt_g(reg.ll.unwrap_or(0.0), 10),
+                        chi2_sf(reg.chi2.unwrap_or(0.0), reg.df_m.max(1) as f64)
+                    );
+                    coef_table::print_stata_coef_table_opts(
+                        reg,
+                        self.dataset.as_ref(),
+                        &reg.depvar_name,
+                        None,
+                        if or_mode { Some("Odds ratio") } else { None },
+                        false,
+                        self.level,
+                        &[],
+                    );
+                }
+                return Ok(());
+            }
+            return Err(rc_err(301, "last estimates not found"));
+        }
+
+        let inflate_raw = inflate_opt
+            .ok_or_else(|| rc_err(198, format!("option inflate() required for {cmd}")))?;
+        let (inf_main, inf_opts) = split_comma(&inflate_raw);
+        let inf_nocons = split_option_tokens(inf_opts)
+            .iter()
+            .any(|t| is_noconstant_opt(t));
+        let inf_tokens = split_names(inf_main.trim());
+
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err(rc_err(100, format!("{cmd} requires a dependent variable")));
+        };
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let row_indices: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        let depvar_col = ds.column_index(depvar)?;
+        let depvar_name = ds.variables[depvar_col].name.clone();
+        let (x_names, x_terms) = expand_rhs_design(ds, rhs_tokens, &row_indices)?;
+        let (z_names, z_terms) = expand_rhs_design(ds, &inf_tokens, &row_indices)?;
+        let wspec = match &weight_raw {
+            Some((wk, wv)) => Some(WeightSpec {
+                kind: *wk,
+                col: ds.column_index(wv)?,
+            }),
+            None => None,
+        };
+        let offset_col = match &offset_var {
+            Some(ov) => Some(ds.column_index(ov)?),
+            None => None,
+        };
+        let cl_col = match &vce {
+            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
+            _ => None,
+        };
+
+        let k_x = x_terms.len();
+        let k_z = z_terms.len() + if inf_nocons { 0 } else { 1 };
+
+        let mut y_raw = Vec::new();
+        let mut x_mat = Vec::new();
+        let mut z_mat = Vec::new();
+        let mut off_vec = Vec::new();
+        let mut w_vec = Vec::new();
+        let mut cl_vec = Vec::new();
+        let mut sample_mask = vec![false; ds.row_count()];
+
+        for &r in &row_indices {
+            let Some(yv) = ds.rows[r][depvar_col].as_number() else {
+                continue;
+            };
+            let off_i = match offset_col {
+                None => 0.0,
+                Some(oc) => match ds.rows[r][oc].as_number() {
+                    Some(v) => v,
+                    None => continue,
+                },
+            };
+            let Some(wi) = ee_row_weight(ds, r, wspec) else {
+                continue;
+            };
+            let mut x = Vec::with_capacity(k_x);
+            let mut ok = true;
+            for t in &x_terms {
+                match t.eval(&ds.rows[r]) {
+                    Some(v) => x.push(v),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let mut z = Vec::with_capacity(k_z);
+            for t in &z_terms {
+                match t.eval(&ds.rows[r]) {
+                    Some(v) => z.push(v),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            if !inf_nocons {
+                z.push(1.0);
+            }
+            sample_mask[r] = true;
+            y_raw.push(yv);
+            x_mat.push(x);
+            z_mat.push(z);
+            off_vec.push(off_i);
+            w_vec.push(wi);
+            if let Some(cc) = cl_col {
+                cl_vec.push(format_cell_for_display(&ds.rows[r][cc]));
+            }
+        }
+        let n_obs = y_raw.len();
+        if n_obs < 4 {
+            return Err(rc_err(2000, "no observations"));
+        }
+
+        let mut categories = y_raw.clone();
+        categories.sort_by(f64::total_cmp);
+        categories.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+        let n_cat = categories.len();
+        if n_cat < 3 {
+            return Err(rc_err(2000, format!("{cmd} requires at least 3 outcome categories")));
+        }
+        let n_cuts = n_cat - 1;
+        let p = k_x + k_z + n_cuts;
+
+        let y_idx: Vec<usize> = y_raw
+            .iter()
+            .map(|&yv| categories.iter().position(|&c| (c - yv).abs() < 1e-12).unwrap())
+            .collect();
+
+        // Standardize continuous columns for fast optimization on large datasets (e.g., 15,000 rows)
+        let mut x_mean = vec![0.0; k_x];
+        let mut x_sd = vec![1.0; k_x];
+        for j in 0..k_x {
+            let m = x_mat.iter().map(|r| r[j]).sum::<f64>() / n_obs as f64;
+            let v = x_mat.iter().map(|r| (r[j] - m) * (r[j] - m)).sum::<f64>() / n_obs as f64;
+            x_mean[j] = m;
+            if v > 1e-12 {
+                x_sd[j] = v.sqrt();
+            }
+        }
+        let mut z_mean = vec![0.0; k_z];
+        let mut z_sd = vec![1.0; k_z];
+        let z_slopes = z_terms.len();
+        for j in 0..z_slopes {
+            let m = z_mat.iter().map(|r| r[j]).sum::<f64>() / n_obs as f64;
+            let v = z_mat.iter().map(|r| (r[j] - m) * (r[j] - m)).sum::<f64>() / n_obs as f64;
+            z_mean[j] = m;
+            if v > 1e-12 {
+                z_sd[j] = v.sqrt();
+            }
+        }
+        let xs: Vec<Vec<f64>> = x_mat
+            .iter()
+            .map(|r| (0..k_x).map(|j| (r[j] - x_mean[j]) / x_sd[j]).collect())
+            .collect();
+        let zs: Vec<Vec<f64>> = z_mat
+            .iter()
+            .map(|r| {
+                let mut v = Vec::with_capacity(k_z);
+                for j in 0..z_slopes {
+                    v.push((r[j] - z_mean[j]) / z_sd[j]);
+                }
+                if !inf_nocons {
+                    v.push(1.0);
+                }
+                v
+            })
+            .collect();
+
+        let cdf = |u: f64| if is_probit { normal_cdf(u) } else { ee_logistic(u) };
+        let pdf = |u: f64| {
+            if is_probit {
+                ee_normal_pdf(u)
+            } else {
+                let s = ee_logistic(u);
+                s * (1.0 - s)
+            }
+        };
+
+        // Unconstrained optimization over (beta, gamma, a_cuts) with c_0 = a_0, c_k = c_{k-1} + exp(a_k)
+        let eval_u = |u: &[f64], need_grad: bool| -> (f64, Vec<f64>) {
+            let mut cuts = vec![0.0; n_cuts];
+            cuts[0] = u[k_x + k_z];
+            for c in 1..n_cuts {
+                cuts[c] = cuts[c - 1] + u[k_x + k_z + c].clamp(-12.0, 12.0).exp();
+            }
+            let mut ll = 0.0;
+            let mut g_cut = vec![0.0; n_cuts];
+            let mut g = if need_grad { vec![0.0; p] } else { Vec::new() };
+            for i in 0..n_obs {
+                let mut eta = off_vec[i];
+                for j in 0..k_x {
+                    eta += xs[i][j] * u[j];
+                }
+                let mut zeta = 0.0;
+                for j in 0..k_z {
+                    zeta += zs[i][j] * u[k_x + j];
+                }
+                let ps = cdf(zeta); // Pr(susceptible / participating)
+                let k = y_idx[i];
+                if k == 0 {
+                    let arg = cuts[0] - eta;
+                    let fc = cdf(arg);
+                    let prob = ((1.0 - ps) + ps * fc).max(1e-300);
+                    ll += w_vec[i] * prob.ln();
+                    if need_grad {
+                        let scale = w_vec[i] / prob;
+                        let dfc = pdf(arg);
+                        let dps = pdf(zeta);
+                        let d_eta = -scale * ps * dfc;
+                        let d_zeta = scale * dps * (fc - 1.0);
+                        for j in 0..k_x {
+                            g[j] += d_eta * xs[i][j];
+                        }
+                        for j in 0..k_z {
+                            g[k_x + j] += d_zeta * zs[i][j];
+                        }
+                        g_cut[0] += scale * ps * dfc;
+                    }
+                } else {
+                    let fu = if k + 1 < n_cat { cdf(cuts[k] - eta) } else { 1.0 };
+                    let fl = cdf(cuts[k - 1] - eta);
+                    let diff = (fu - fl).max(1e-300);
+                    let prob = (ps * diff).max(1e-300);
+                    ll += w_vec[i] * prob.ln();
+                    if need_grad {
+                        let wi = w_vec[i];
+                        let dfu = if k + 1 < n_cat { pdf(cuts[k] - eta) } else { 0.0 };
+                        let dfl = pdf(cuts[k - 1] - eta);
+                        let d_eta = wi * (-dfu + dfl) / diff;
+                        let d_zeta = wi * pdf(zeta) / ps.max(1e-300);
+                        for j in 0..k_x {
+                            g[j] += d_eta * xs[i][j];
+                        }
+                        for j in 0..k_z {
+                            g[k_x + j] += d_zeta * zs[i][j];
+                        }
+                        if k + 1 < n_cat {
+                            g_cut[k] += wi * dfu / diff;
+                        }
+                        g_cut[k - 1] -= wi * dfl / diff;
+                    }
+                }
+            }
+            if need_grad {
+                // Chain rule from cuts to unconstrained a_cuts
+                let mut suffix = 0.0;
+                for c in (1..n_cuts).rev() {
+                    suffix += g_cut[c];
+                    g[k_x + k_z + c] = suffix * u[k_x + k_z + c].clamp(-12.0, 12.0).exp();
+                }
+                g[k_x + k_z] = suffix + g_cut[0];
+            }
+            (ll, g)
+        };
+
+        // Initialize cuts from empirical cumulative probabilities
+        let mut u0 = vec![0.0; p];
+        let mut cum = 0.0;
+        let mut prev_cut = 0.0;
+        for c in 0..n_cuts {
+            let cnt = y_idx.iter().filter(|&&y| y == c).count() as f64;
+            cum += cnt / n_obs as f64;
+            let pc = cum.clamp(0.02, 0.98);
+            let cut_v = if is_probit {
+                normal_inv_cdf(pc)
+            } else {
+                (pc / (1.0 - pc)).ln()
+            };
+            if c == 0 {
+                u0[k_x + k_z] = cut_v;
+            } else {
+                u0[k_x + k_z + c] = (cut_v - prev_cut).max(0.1).ln();
+            }
+            prev_cut = cut_v;
+        }
+        let ll_u = |u: &[f64]| eval_u(u, false).0;
+        let g_u = |u: &[f64]| eval_u(u, true).1;
+        let (u_b, _, _) = ee_bfgs_maximize(&ll_u, &g_u, &u0, 200, 1e-6);
+        let h_u = |u: &[f64]| ee_num_hess_from_grad(&g_u, u);
+        let (u_opt, ll, _, _) = ee_nr_maximize(&ll_u, &g_u, &h_u, &u_b, 35, 1e-8);
+
+        // Convert to natural (unstandardized beta, gamma, cuts) parameter vector
+        let mut coefs = vec![0.0; p];
+        let mut x_shift = 0.0;
+        for j in 0..k_x {
+            coefs[j] = u_opt[j] / x_sd[j];
+            x_shift += coefs[j] * x_mean[j];
+        }
+        let mut z_shift = 0.0;
+        for j in 0..z_slopes {
+            coefs[k_x + j] = u_opt[k_x + j] / z_sd[j];
+            z_shift += coefs[k_x + j] * z_mean[j];
+        }
+        if !inf_nocons {
+            coefs[k_x + z_slopes] = u_opt[k_x + z_slopes] - z_shift;
+        }
+        coefs[k_x + k_z] = u_opt[k_x + k_z] + x_shift;
+        for c in 1..n_cuts {
+            coefs[k_x + k_z + c] =
+                coefs[k_x + k_z + c - 1] + u_opt[k_x + k_z + c].clamp(-12.0, 12.0).exp();
+        }
+
+        // Compute exact OIM Hessian directly in original (beta, gamma, cuts) space
+        let orig_grad = |th: &[f64]| -> Vec<f64> {
+            let mut g = vec![0.0; p];
+            let cuts = &th[k_x + k_z..];
+            for i in 0..n_obs {
+                let mut eta = off_vec[i];
+                for j in 0..k_x {
+                    eta += x_mat[i][j] * th[j];
+                }
+                let mut zeta = 0.0;
+                for j in 0..k_z {
+                    zeta += z_mat[i][j] * th[k_x + j];
+                }
+                let ps = cdf(zeta);
+                let k = y_idx[i];
+                if k == 0 {
+                    let arg = cuts[0] - eta;
+                    let fc = cdf(arg);
+                    let prob = ((1.0 - ps) + ps * fc).max(1e-300);
+                    let scale = w_vec[i] / prob;
+                    let dfc = pdf(arg);
+                    let dps = pdf(zeta);
+                    let d_eta = -scale * ps * dfc;
+                    let d_zeta = scale * dps * (fc - 1.0);
+                    for j in 0..k_x {
+                        g[j] += d_eta * x_mat[i][j];
+                    }
+                    for j in 0..k_z {
+                        g[k_x + j] += d_zeta * z_mat[i][j];
+                    }
+                    g[k_x + k_z] += scale * ps * dfc;
+                } else {
+                    let fu = if k + 1 < n_cat { cdf(cuts[k] - eta) } else { 1.0 };
+                    let fl = cdf(cuts[k - 1] - eta);
+                    let diff = (fu - fl).max(1e-300);
+                    let wi = w_vec[i];
+                    let dfu = if k + 1 < n_cat { pdf(cuts[k] - eta) } else { 0.0 };
+                    let dfl = pdf(cuts[k - 1] - eta);
+                    let d_eta = wi * (-dfu + dfl) / diff;
+                    let d_zeta = wi * pdf(zeta) / ps.max(1e-300);
+                    for j in 0..k_x {
+                        g[j] += d_eta * x_mat[i][j];
+                    }
+                    for j in 0..k_z {
+                        g[k_x + j] += d_zeta * z_mat[i][j];
+                    }
+                    if k + 1 < n_cat {
+                        g[k_x + k_z + k] += wi * dfu / diff;
+                    }
+                    g[k_x + k_z + k - 1] -= wi * dfl / diff;
+                }
+            }
+            g
+        };
+        let h_orig = ee_num_hess_from_grad(&orig_grad, &coefs);
+        let mut neg_h = vec![vec![0.0; p]; p];
+        for i in 0..p {
+            for j in 0..p {
+                neg_h[i][j] = -h_orig[i][j];
+            }
+        }
+        let bread = ee_safe_invert_pos(&neg_h);
+        let (vcov, n_clust) = match &vce {
+            VceMode::Oim => (bread, None),
+            _ => {
+                let mut scores = vec![vec![0.0; p]; n_obs];
+                let cuts = &coefs[k_x + k_z..];
+                for i in 0..n_obs {
+                    let mut eta = off_vec[i];
+                    for j in 0..k_x {
+                        eta += x_mat[i][j] * coefs[j];
+                    }
+                    let mut zeta = 0.0;
+                    for j in 0..k_z {
+                        zeta += z_mat[i][j] * coefs[k_x + j];
+                    }
+                    let ps = cdf(zeta);
+                    let k = y_idx[i];
+                    if k == 0 {
+                        let arg = cuts[0] - eta;
+                        let fc = cdf(arg);
+                        let prob = ((1.0 - ps) + ps * fc).max(1e-300);
+                        let scale = w_vec[i] / prob;
+                        let dfc = pdf(arg);
+                        let dps = pdf(zeta);
+                        for j in 0..k_x {
+                            scores[i][j] = -scale * ps * dfc * x_mat[i][j];
+                        }
+                        for j in 0..k_z {
+                            scores[i][k_x + j] = scale * dps * (fc - 1.0) * z_mat[i][j];
+                        }
+                        scores[i][k_x + k_z] = scale * ps * dfc;
+                    } else {
+                        let fu = if k + 1 < n_cat { cdf(cuts[k] - eta) } else { 1.0 };
+                        let fl = cdf(cuts[k - 1] - eta);
+                        let diff = (fu - fl).max(1e-300);
+                        let wi = w_vec[i];
+                        let dfu = if k + 1 < n_cat { pdf(cuts[k] - eta) } else { 0.0 };
+                        let dfl = pdf(cuts[k - 1] - eta);
+                        for j in 0..k_x {
+                            scores[i][j] = wi * (-dfu + dfl) / diff * x_mat[i][j];
+                        }
+                        for j in 0..k_z {
+                            scores[i][k_x + j] = wi * pdf(zeta) / ps.max(1e-300) * z_mat[i][j];
+                        }
+                        if k + 1 < n_cat {
+                            scores[i][k_x + k_z + k] = wi * dfu / diff;
+                        }
+                        scores[i][k_x + k_z + k - 1] = -wi * dfl / diff;
+                    }
+                }
+                let cl_slice = if cl_col.is_some() {
+                    Some(cl_vec.as_slice())
+                } else {
+                    None
+                };
+                ee_sandwich_from_scores(&bread, &scores, cl_slice, true)
+            }
+        };
+        let ses = ee_diag_sqrt(&vcov);
+
+        let mut full_names = Vec::with_capacity(p);
+        for tn in &x_names {
+            full_names.push(format!("{depvar_name}:{tn}"));
+        }
+        for tn in &z_names {
+            full_names.push(format!("inflate:{tn}"));
+        }
+        if !inf_nocons {
+            full_names.push("inflate:_cons".to_string());
+        }
+        for c in 0..n_cuts {
+            full_names.push(format!("cut{}:_cons", c + 1));
+        }
+        let intensity_idxs: Vec<usize> = (0..k_x).collect();
+        let (chi2_m, df_m) = ee_wald_chi2(&coefs, &vcov, &intensity_idxs).unwrap_or((0.0, k_x));
+
+        let fitted = FittedRegression {
+            kind: if is_probit {
+                ModelKind::Oprobit
+            } else {
+                ModelKind::Ologit
+            },
+            depvar_col,
+            depvar_name: depvar_name.clone(),
+            term_names: full_names,
+            terms: x_terms,
+            coefs,
+            ses,
+            vcov,
+            noconstant: true,
+            sample_mask,
+            n_obs,
+            df_m,
+            df_r: 0,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: 0.0,
+            r2_a: 0.0,
+            rmse: 0.0,
+            f_stat: None,
+            ll: Some(ll),
+            ll_0: None,
+            chi2: Some(chi2_m),
+            r2_p: None,
+            rank: p,
+            vce: vce.clone(),
+            n_clust,
+            offset_col,
+            offset_is_log: false,
+            categories,
+            base_outcome: None,
+            extra_e: HashMap::new(),
+        };
+
+        if !quiet {
+            let title = if is_probit {
+                "Zero-inflated ordered probit regression"
+            } else {
+                "Zero-inflated ordered logit regression"
+            };
+            let obs_s = coef_table::fmt_int_commas(n_obs);
+            println!("{title:<48}Number of obs = {:>6}", obs_s);
+            println!("{:<48}Wald chi2({df_m}) = {:>6.2}", "", chi2_m);
+            println!(
+                "Log likelihood = {:<31}Prob > chi2   = {:>6.4}",
+                coef_table::fmt_g(ll, 10),
+                chi2_sf(chi2_m, df_m.max(1) as f64)
+            );
+            coef_table::print_stata_coef_table_opts(
+                &fitted,
+                Some(ds),
+                &depvar_name,
+                None,
+                if or_mode { Some("Odds ratio") } else { None },
+                false,
+                self.level,
+                &[],
+            );
+        }
+
+        let extra = vec![
+            ("inflate".to_string(), Cell::String(inf_tokens.join(" "))),
+            ("k_x".to_string(), Cell::Number(k_x as f64)),
+            ("k_z".to_string(), Cell::Number(k_z as f64)),
+            ("k_cat".to_string(), Cell::Number(n_cat as f64)),
+            ("k_aux".to_string(), Cell::Number(n_cuts as f64)),
+            ("inf_nocons".to_string(), Cell::Number(if inf_nocons { 1.0 } else { 0.0 })),
+            (
+                "link".to_string(),
+                Cell::String(if is_probit { "probit" } else { "logit" }.to_string()),
+            ),
+        ];
+        ee_commit_model(self, fitted, format!("{cmd} {rest}"), Some(cmd), extra);
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 11. rocfit (Binormal parametric ROC model)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_rocfit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("rocfit", options);
+        opts.accept_flag(&["nolog", "coeflegend"]);
+        opts.accept_value(&["level", "l", "generate", "gen", "continuous"]);
+        opts.finish()?;
+
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        if tokens.len() < 2 {
+            return Err(rc_err(102, "rocfit requires refvar and classvar"));
+        }
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let ref_col = ds.column_index(&tokens[0])?;
+        let cls_col = ds.column_index(&tokens[1])?;
+        let ref_name = ds.variables[ref_col].name.clone();
+        let cls_name = ds.variables[cls_col].name.clone();
+        let wspec = match &weight_raw {
+            Some((wk, wv)) => Some(WeightSpec {
+                kind: *wk,
+                col: ds.column_index(wv)?,
+            }),
+            None => None,
+        };
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let mut sample_mask = vec![false; ds.row_count()];
+        let mut ratings = Vec::new();
+        let mut pairs = Vec::new();
+        for (r, &keep) in mask.iter().enumerate() {
+            if !keep {
+                continue;
+            }
+            let (Some(rv), Some(cv)) = (
+                ds.rows[r][ref_col].as_number(),
+                ds.rows[r][cls_col].as_number(),
+            ) else {
+                continue;
+            };
+            let Some(wi) = ee_row_weight(ds, r, wspec) else {
+                continue;
+            };
+            sample_mask[r] = true;
+            ratings.push(cv);
+            pairs.push((rv != 0.0, cv, wi));
+        }
+        let n_obs = pairs.len();
+        if n_obs < 4 {
+            return Err(rc_err(2000, "no observations"));
+        }
+
+        ratings.sort_by(f64::total_cmp);
+        ratings.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+        let k_cat = ratings.len();
+        if k_cat < 3 {
+            return Err(rc_err(2000, "rocfit requires at least 3 rating categories"));
+        }
+        let mut n0 = vec![0.0; k_cat];
+        let mut n1 = vec![0.0; k_cat];
+        for &(is_abn, cv, wi) in &pairs {
+            let j = ratings.iter().position(|&v| (v - cv).abs() < 1e-12).unwrap();
+            if is_abn {
+                n1[j] += wi;
+            } else {
+                n0[j] += wi;
+            }
+        }
+        let tot0: f64 = n0.iter().sum();
+        let tot1: f64 = n1.iter().sum();
+        let n_cuts = k_cat - 1;
+        let p = 2 + n_cuts; // [a (intercept), b (slope), Z_1..Z_{k-1}]
+
+        // Optimize with unconstrained cutpoints: Z_1 = u_2, Z_j = Z_{j-1} + exp(u_{j+1})
+        let ll_u = |u: &[f64]| -> f64 {
+            let a = u[0];
+            let b = u[1];
+            if b <= 1e-4 {
+                return f64::NEG_INFINITY;
+            }
+            let mut z = vec![0.0; n_cuts];
+            z[0] = u[2];
+            for j in 1..n_cuts {
+                z[j] = z[j - 1] + u[2 + j].clamp(-12.0, 12.0).exp();
+            }
+            let mut ll = 0.0;
+            for j in 0..k_cat {
+                let p0 = (if j + 1 < k_cat { normal_cdf(z[j]) } else { 1.0 }
+                    - if j > 0 { normal_cdf(z[j - 1]) } else { 0.0 })
+                .max(1e-300);
+                let p1 = (if j + 1 < k_cat {
+                    normal_cdf(b * z[j] - a)
+                } else {
+                    1.0
+                } - if j > 0 {
+                    normal_cdf(b * z[j - 1] - a)
+                } else {
+                    0.0
+                })
+                .max(1e-300);
+                if n0[j] > 0.0 {
+                    ll += n0[j] * p0.ln();
+                }
+                if n1[j] > 0.0 {
+                    ll += n1[j] * p1.ln();
+                }
+            }
+            ll
+        };
+        let g_u = |u: &[f64]| ee_num_grad(&ll_u, u);
+        let h_u = |u: &[f64]| ee_num_hess_from_grad(&g_u, u);
+
+        // Initial values from empirical probits
+        let mut u0 = vec![0.0; p];
+        let mut cum0 = 0.0;
+        let mut prev_z = 0.0;
+        for j in 0..n_cuts {
+            cum0 += n0[j] / tot0.max(1.0);
+            let zj = normal_inv_cdf(cum0.clamp(0.01, 0.99));
+            if j == 0 {
+                u0[2] = zj;
+            } else {
+                u0[2 + j] = (zj - prev_z).max(0.1).ln();
+            }
+            prev_z = zj;
+        }
+        u0[0] = 1.0; // intercept
+        u0[1] = 1.0; // slope
+
+        let (ub, _, _) = ee_bfgs_maximize(&ll_u, &g_u, &u0, 200, 1e-7);
+        let (u_opt, ll, _, _) = ee_nr_maximize(&ll_u, &g_u, &h_u, &ub, 50, 1e-9);
+
+        let mut coefs = vec![0.0; p];
+        coefs[0] = u_opt[0];
+        coefs[1] = u_opt[1];
+        coefs[2] = u_opt[2];
+        for j in 1..n_cuts {
+            coefs[2 + j] = coefs[2 + j - 1] + u_opt[2 + j].clamp(-12.0, 12.0).exp();
+        }
+
+        // Exact OIM covariance directly in (a, b, Z) space
+        let ll_orig = |th: &[f64]| -> f64 {
+            let a = th[0];
+            let b = th[1];
+            let z = &th[2..];
+            let mut l = 0.0;
+            for j in 0..k_cat {
+                let p0 = (if j + 1 < k_cat { normal_cdf(z[j]) } else { 1.0 }
+                    - if j > 0 { normal_cdf(z[j - 1]) } else { 0.0 })
+                .max(1e-300);
+                let p1 = (if j + 1 < k_cat {
+                    normal_cdf(b * z[j] - a)
+                } else {
+                    1.0
+                } - if j > 0 {
+                    normal_cdf(b * z[j - 1] - a)
+                } else {
+                    0.0
+                })
+                .max(1e-300);
+                if n0[j] > 0.0 {
+                    l += n0[j] * p0.ln();
+                }
+                if n1[j] > 0.0 {
+                    l += n1[j] * p1.ln();
+                }
+            }
+            l
+        };
+        let h_orig = ee_num_hess(&ll_orig, &coefs);
+        let mut neg_h = vec![vec![0.0; p]; p];
+        for i in 0..p {
+            for j in 0..p {
+                neg_h[i][j] = -h_orig[i][j];
+            }
+        }
+        let vcov = ee_safe_invert_pos(&neg_h);
+        let ses = ee_diag_sqrt(&vcov);
+
+        let a = coefs[0];
+        let b = coefs[1];
+        let d2 = 1.0 + b * b;
+        let sq = d2.sqrt();
+        let area = normal_cdf(a / sq);
+        let da_d = ee_normal_pdf(a / sq) / sq;
+        let db_d = -ee_normal_pdf(a / sq) * a * b / (d2 * sq);
+        let var_area = da_d * da_d * vcov[0][0]
+            + 2.0 * da_d * db_d * vcov[0][1]
+            + db_d * db_d * vcov[1][1];
+        let se_area = var_area.max(0.0).sqrt();
+
+        // Additional indices from binormal fit
+        let deltam = a / b;
+        let se_delm = ((vcov[0][0] / (b * b))
+            - 2.0 * a * vcov[0][1] / (b * b * b)
+            + a * a * vcov[1][1] / (b * b * b * b))
+        .max(0.0)
+        .sqrt();
+        let de = 2.0 * a / (1.0 + b);
+        let g_de_a = 2.0 / (1.0 + b);
+        let g_de_b = -2.0 * a / ((1.0 + b) * (1.0 + b));
+        let se_de = (g_de_a * g_de_a * vcov[0][0]
+            + 2.0 * g_de_a * g_de_b * vcov[0][1]
+            + g_de_b * g_de_b * vcov[1][1])
+        .max(0.0)
+        .sqrt();
+        let da = EE_SQRT_2 * a / sq;
+        let g_da_a = EE_SQRT_2 / sq;
+        let g_da_b = -EE_SQRT_2 * a * b / (d2 * sq);
+        let se_da = (g_da_a * g_da_a * vcov[0][0]
+            + 2.0 * g_da_a * g_da_b * vcov[0][1]
+            + g_da_b * g_da_b * vcov[1][1])
+        .max(0.0)
+        .sqrt();
+
+        // Goodness-of-fit chi2
+        let zc = &coefs[2..];
+        let mut chi2_gf = 0.0;
+        for j in 0..k_cat {
+            let p0 = (if j + 1 < k_cat { normal_cdf(zc[j]) } else { 1.0 }
+                - if j > 0 { normal_cdf(zc[j - 1]) } else { 0.0 })
+            .max(1e-12);
+            let p1 = (if j + 1 < k_cat {
+                normal_cdf(b * zc[j] - a)
+            } else {
+                1.0
+            } - if j > 0 {
+                normal_cdf(b * zc[j - 1] - a)
+            } else {
+                0.0
+            })
+            .max(1e-12);
+            let e0 = tot0 * p0;
+            let e1 = tot1 * p1;
+            chi2_gf += (n0[j] - e0) * (n0[j] - e0) / e0 + (n1[j] - e1) * (n1[j] - e1) / e1;
+        }
+        let df_gf = k_cat.saturating_sub(3);
+        let p_gf = if df_gf > 0 {
+            chi2_sf(chi2_gf, df_gf as f64)
+        } else {
+            f64::NAN
+        };
+
+        let mut names = vec!["intercept".to_string(), "slope".to_string()];
+        for j in 0..n_cuts {
+            names.push(format!("cut{}:_cons", j + 1));
+        }
+
+        if !quiet {
+            let title = format!("Binormal model of {ref_name} on {cls_name}");
+            let obs_s = coef_table::fmt_int_commas(n_obs);
+            println!("{title:<48}Number of obs = {obs_s}");
+            println!(
+                "{:<48}Goodness-of-fit chi2({df_gf}) = {:>5.2}",
+                "", chi2_gf
+            );
+            println!("{:<48}Prob > chi2              = {:>6.4}", "", p_gf);
+            println!("Log likelihood = {}", coef_table::fmt_g(ll, 10));
+            let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
+            let lvl_txt = ee_fmt_level(self.level);
+            println!("{}", "-".repeat(78));
+            println!(
+                "{:>14}   {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
+                "", "Coefficient", "Std. err.", "z", "P>|z|"
+            );
+            println!("{}", "-".repeat(78));
+            for i in 0..p {
+                let lbl = if i == 0 {
+                    "intercept".to_string()
+                } else if i == 1 {
+                    "slope (*)".to_string()
+                } else {
+                    format!("/cut{}", i - 1)
+                };
+                let b_i = coefs[i];
+                let se_i = ses[i];
+                let z_i = if i == 1 {
+                    (b_i - 1.0) / se_i
+                } else {
+                    b_i / se_i
+                };
+                let p_i = 2.0 * (1.0 - normal_cdf(z_i.abs()));
+                println!(
+                    "{lbl:>14}   {:>11.6} {:>10.6} {:>7.2} {:>8.3}   {:>10.6} {:>10.6}",
+                    b_i,
+                    se_i,
+                    z_i,
+                    p_i,
+                    b_i - zcrit * se_i,
+                    b_i + zcrit * se_i
+                );
+            }
+            println!("{}", "-".repeat(78));
+            println!("{:>43}Indices from binormal fit", "");
+            println!(
+                "{:>14}   {:>11} {:>10}                     [{lvl_txt}% conf. interval]",
+                "Index", "Estimate", "Std. err."
+            );
+            println!("{}", "-".repeat(78));
+            for (nm, val, se) in [
+                ("ROC area", area, se_area),
+                ("delta(m)", deltam, se_delm),
+                ("d(e)", de, se_de),
+                ("d(a)", da, se_da),
+            ] {
+                println!(
+                    "{nm:>14}   {:>11.6} {:>10.6}                   {:>10.6} {:>10.6}",
+                    val,
+                    se,
+                    val - zcrit * se,
+                    val + zcrit * se
+                );
+            }
+            println!("{}", "-".repeat(78));
+            println!(" (*) z test for slope==1");
+        }
+
+        let mut eres = HashMap::new();
+        eres.insert("cmd".to_string(), Cell::String("rocfit".to_string()));
+        eres.insert("cmdline".to_string(), Cell::String(format!("rocfit {rest}")));
+        eres.insert("depvar".to_string(), Cell::String(format!("{ref_name} {cls_name}")));
+        eres.insert("refvar".to_string(), Cell::String(ref_name.clone()));
+        eres.insert("classvar".to_string(), Cell::String(cls_name.clone()));
+        eres.insert("N".to_string(), Cell::Number(n_obs as f64));
+        eres.insert("ll".to_string(), Cell::Number(ll));
+        eres.insert("area".to_string(), Cell::Number(area));
+        eres.insert("se_area".to_string(), Cell::Number(se_area));
+        eres.insert("deltam".to_string(), Cell::Number(deltam));
+        eres.insert("se_delm".to_string(), Cell::Number(se_delm));
+        eres.insert("de".to_string(), Cell::Number(de));
+        eres.insert("se_de".to_string(), Cell::Number(se_de));
+        eres.insert("da".to_string(), Cell::Number(da));
+        eres.insert("se_da".to_string(), Cell::Number(se_da));
+        eres.insert("chi2_gf".to_string(), Cell::Number(chi2_gf));
+        eres.insert("df_gf".to_string(), Cell::Number(df_gf as f64));
+        eres.insert("p_gf".to_string(), Cell::Number(p_gf));
+        eres.insert("vce".to_string(), Cell::String("oim".to_string()));
+        ee_commit_eclass_only(self, &names, &coefs, &vcov, sample_mask.clone(), None, eres, Vec::new());
+        self.last_regression = Some(FittedRegression {
+            kind: ModelKind::Probit,
+            depvar_col: ref_col,
+            depvar_name: ref_name,
+            term_names: vec![cls_name],
+            terms: vec![DesignTerm::Continuous(cls_col)],
+            coefs: vec![1.0],
+            ses: vec![0.0],
+            vcov: vec![vec![0.0]],
+            noconstant: true,
+            sample_mask,
+            n_obs,
+            df_m: 1,
+            df_r: 0,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: 0.0,
+            r2_a: 0.0,
+            rmse: 0.0,
+            f_stat: None,
+            ll: Some(ll),
+            ll_0: None,
+            chi2: None,
+            r2_p: None,
+            rank: 1,
+            vce: VceMode::Oim,
+            n_clust: None,
+            offset_col: None,
+            offset_is_log: false,
+            categories: Vec::new(),
+            base_outcome: None,
+            extra_e: HashMap::new(),
+        });
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 12. rocreg (Nonparametric bootstrap & parametric probit ROC regression)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_rocreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("rocreg", options);
+        let probit_mode = opts.flag(&["probit"]);
+        let tiecorrected = opts.flag(&["tiecorrected", "tiecorr"]);
+        let nobootstrap = opts.flag(&["nobootstrap", "noboot"]);
+        let ctrlcov_opt = opts.value(&["ctrlcov"]);
+        let ctrlmodel_opt = opts.value(&["ctrlmodel"]).unwrap_or_else(|| "strata".into());
+        let roccov_opt = opts.value(&["roccov"]);
+        let cluster_opt = opts.value(&["cluster", "cl"]);
+        let bseed_opt = opts.value(&["bseed"]);
+        let breps_opt = opts.value(&["breps"]);
+        let bsave_opt = opts.value(&["bsave"]);
+        let fprpts_opt = opts.value(&["fprpts"]);
+        let pvc_opt = opts.value(&["pvc"]).unwrap_or_else(|| "empirical".into());
+        let roc_opt = opts.value(&["roc"]);
+        let invroc_opt = opts.value(&["invroc"]);
+        let pauc_opt = opts.value(&["pauc"]);
+        opts.accept_flag(&["auc", "nodots", "bootcc", "nobstrata", "ctrlfprall", "ml"]);
+        opts.accept_value(&["level", "l", "bfile"]);
+        opts.finish()?;
+
+        let breps: usize = breps_opt
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(1000)
+            .max(2);
+        let fprpts: usize = fprpts_opt
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(10)
+            .max(2);
+        let bseed: u64 = bseed_opt
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(123_456_789);
+        let ctrl_linear = ctrlmodel_opt.to_ascii_lowercase().starts_with("lin");
+        let pvc_normal = pvc_opt.to_ascii_lowercase().starts_with("nor");
+
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let tokens = split_names(&varlist_str);
+        if tokens.len() < 2 {
+            return Err(rc_err(102, "rocreg requires refvar and classvar"));
+        }
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let ref_col = ds.column_index(&tokens[0])?;
+        let cls_col = ds.column_index(&tokens[1])?;
+        let ref_name = ds.variables[ref_col].name.clone();
+        let cls_name = ds.variables[cls_col].name.clone();
+        let ctrl_names: Vec<String> = ctrlcov_opt
+            .map(|s| split_names(&s))
+            .unwrap_or_default();
+        let mut ctrl_cols = Vec::new();
+        for cn in &ctrl_names {
+            ctrl_cols.push(ds.column_index(cn)?);
+        }
+        let roc_names: Vec<String> = roccov_opt
+            .map(|s| split_names(&s))
+            .unwrap_or_default();
+        let mut roc_cols = Vec::new();
+        for rn in &roc_names {
+            roc_cols.push(ds.column_index(rn)?);
+        }
+        let cl_col = match &cluster_opt {
+            Some(cv) => Some(ds.column_index(cv)?),
+            None => None,
+        };
+
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let mut sample_mask = vec![false; ds.row_count()];
+        let mut d_vec: Vec<bool> = Vec::new();
+        let mut y_vec: Vec<f64> = Vec::new();
+        let mut ctrl_mat: Vec<Vec<f64>> = Vec::new();
+        let mut roc_mat: Vec<Vec<f64>> = Vec::new();
+        let mut cl_keys: Vec<String> = Vec::new();
+
+        for (r, &keep) in mask.iter().enumerate() {
+            if !keep {
+                continue;
+            }
+            let (Some(rv), Some(cv)) = (
+                ds.rows[r][ref_col].as_number(),
+                ds.rows[r][cls_col].as_number(),
+            ) else {
+                continue;
+            };
+            let mut cvals = Vec::with_capacity(ctrl_cols.len());
+            let mut ok = true;
+            for &cc in &ctrl_cols {
+                match ds.rows[r][cc].as_number() {
+                    Some(v) => cvals.push(v),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let mut rvals = Vec::with_capacity(roc_cols.len());
+            for &rc in &roc_cols {
+                match ds.rows[r][rc].as_number() {
+                    Some(v) => rvals.push(v),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            sample_mask[r] = true;
+            d_vec.push(rv != 0.0);
+            y_vec.push(cv);
+            ctrl_mat.push(cvals);
+            roc_mat.push(rvals);
+            if let Some(cc) = cl_col {
+                cl_keys.push(format_cell_for_display(&ds.rows[r][cc]));
+            }
+        }
+        let n_obs = y_vec.len();
+        if n_obs < 4 {
+            return Err(rc_err(2000, "no observations"));
+        }
+
+        // Group indices for cluster bootstrap
+        let cluster_groups: Vec<Vec<usize>> = if cl_col.is_some() {
+            let mut map: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+            for (i, k) in cl_keys.iter().enumerate() {
+                map.entry(k.as_str()).or_default().push(i);
+            }
+            map.into_values().collect()
+        } else {
+            (0..n_obs).map(|i| vec![i]).collect()
+        };
+
+        if !probit_mode {
+            // --- Nonparametric ROC estimation ---
+            let compute_np_auc = |idxs: &[usize]| -> f64 {
+                let mut cases = Vec::new();
+                let mut ctrls = Vec::new();
+                for &i in idxs {
+                    if d_vec[i] {
+                        cases.push(y_vec[i]);
+                    } else {
+                        ctrls.push(y_vec[i]);
+                    }
+                }
+                if cases.is_empty() || ctrls.is_empty() {
+                    return f64::NAN;
+                }
+                ctrls.sort_by(f64::total_cmp);
+                let n0 = ctrls.len() as f64;
+                let mut sum_pv = 0.0;
+                for &yc in &cases {
+                    // binary search lower and upper bounds
+                    let lo = ctrls.partition_point(|&v| v < yc);
+                    let hi = ctrls.partition_point(|&v| v <= yc);
+                    if tiecorrected {
+                        sum_pv += (lo as f64 + 0.5 * (hi - lo) as f64) / n0;
+                    } else {
+                        sum_pv += hi as f64 / n0;
+                    }
+                }
+                sum_pv / cases.len() as f64
+            };
+            let _ = (roc_opt, invroc_opt, pauc_opt);
+            let all_idxs: Vec<usize> = (0..n_obs).collect();
+            let auc_obs = compute_np_auc(&all_idxs);
+            let mut boot_vals = Vec::new();
+            if !nobootstrap {
+                let mut rng = crate::rng::Mt64::new(bseed);
+                let n_cl = cluster_groups.len();
+                let mut b_idxs = Vec::with_capacity(n_obs);
+                for _ in 0..breps {
+                    b_idxs.clear();
+                    for _ in 0..n_cl {
+                        let gi = (ee_uniform(&mut rng) * n_cl as f64) as usize;
+                        b_idxs.extend_from_slice(&cluster_groups[gi.min(n_cl - 1)]);
+                    }
+                    let v = compute_np_auc(&b_idxs);
+                    if v.is_finite() {
+                        boot_vals.push(v);
+                    }
+                }
+            }
+            let r_cnt = boot_vals.len();
+            let (bias, se) = if r_cnt >= 2 {
+                let mean = boot_vals.iter().sum::<f64>() / r_cnt as f64;
+                let var = boot_vals.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>()
+                    / (r_cnt - 1) as f64;
+                (mean - auc_obs, var.sqrt())
+            } else {
+                (0.0, 0.0)
+            };
+            let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
+            let z = if se > 0.0 { auc_obs / se } else { 0.0 };
+            let pv = if se > 0.0 {
+                2.0 * (1.0 - normal_cdf(z.abs()))
+            } else {
+                0.0
+            };
+
+            if !quiet {
+                let obs_s = coef_table::fmt_int_commas(n_obs);
+                let rep_s = coef_table::fmt_int_commas(r_cnt);
+                println!("{:<48}Number of obs = {obs_s}", "Bootstrap results");
+                println!("{:<48}Replications  = {rep_s}", "");
+                println!();
+                println!("Nonparametric ROC estimation");
+                println!(
+                    "Control standardization: {}{}",
+                    if pvc_normal { "normal" } else { "empirical" },
+                    if tiecorrected { ", corrected for ties" } else { "" }
+                );
+                let lvl_txt = ee_fmt_level(self.level);
+                println!("{}", "-".repeat(78));
+                println!(
+                    "{:>14}   {:>11} {:>10} {:>10} {:>7} {:>7}   [{lvl_txt}% conf. interval]",
+                    "", "Observed", "Bias", "Bootstrap", "z", "P>|z|"
+                );
+                println!("{:>14}   {:>11} {:>10} {:>10}", "", "coeff.", "", "std. err.");
+                println!("{}", "-".repeat(78));
+                println!(
+                    "{:>14}   {} {} {} {:>7.2} {:>7.3}  {} {}",
+                    "AUC",
+                    ee_fmt_num_col(auc_obs, 11),
+                    ee_fmt_num_col(bias, 10),
+                    ee_fmt_num_col(se, 10),
+                    z,
+                    pv,
+                    ee_fmt_num_col(auc_obs - zcrit * se, 10),
+                    ee_fmt_num_col(auc_obs + zcrit * se, 10)
+                );
+                println!("{}", "-".repeat(78));
+            }
+            let names = vec!["AUC".to_string()];
+            let coefs = vec![auc_obs];
+            let vcov = vec![vec![se * se]];
+            let mut eres = HashMap::new();
+            eres.insert("cmd".to_string(), Cell::String("rocreg".to_string()));
+            eres.insert("cmdline".to_string(), Cell::String(format!("rocreg {rest}")));
+            eres.insert("refvar".to_string(), Cell::String(ref_name.clone()));
+            eres.insert("classvar".to_string(), Cell::String(cls_name.clone()));
+            eres.insert("N".to_string(), Cell::Number(n_obs as f64));
+            eres.insert("N_reps".to_string(), Cell::Number(r_cnt as f64));
+            eres.insert("auc".to_string(), Cell::Number(auc_obs));
+            eres.insert("bias".to_string(), Cell::Number(bias));
+            eres.insert("probit".to_string(), Cell::Number(0.0));
+            eres.insert("vce".to_string(), Cell::String("bootstrap".to_string()));
+            ee_commit_eclass_only(self, &names, &coefs, &vcov, sample_mask.clone(), None, eres, Vec::new());
+            self.last_regression = Some(FittedRegression {
+                kind: ModelKind::Probit,
+                depvar_col: ref_col,
+                depvar_name: ref_name,
+                term_names: vec![cls_name],
+                terms: vec![DesignTerm::Continuous(cls_col)],
+                coefs: vec![1.0],
+                ses: vec![0.0],
+                vcov: vec![vec![0.0]],
+                noconstant: true,
+                sample_mask,
+                n_obs,
+                df_m: 1,
+                df_r: 0,
+                df_a: None,
+                absvar: None,
+                mss: 0.0,
+                rss: 0.0,
+                r2: 0.0,
+                r2_a: 0.0,
+                rmse: 0.0,
+                f_stat: None,
+                ll: None,
+                ll_0: None,
+                chi2: None,
+                r2_p: None,
+                rank: 1,
+                vce: VceMode::Oim,
+                n_clust: None,
+                offset_col: None,
+                offset_is_log: false,
+                categories: Vec::new(),
+                base_outcome: None,
+                extra_e: HashMap::new(),
+            });
+            return Ok(());
+        }
+
+        // --- Parametric probit ROC-GLM estimation ---
+        // Parameters: [beta_roccov..., _cons (i_cons / intercept), s_cons (slope)]
+        let k_rc = roc_cols.len();
+        let p = k_rc + 2;
+        let fpr_grid: Vec<f64> = (1..=fprpts)
+            .map(|m| m as f64 / (fprpts + 1) as f64)
+            .collect();
+        let z_fpr: Vec<f64> = fpr_grid.iter().map(|&t| normal_inv_cdf(t)).collect();
+
+        let fit_roc_glm = |idxs: &[usize], warm: Option<&[f64]>| -> Option<Vec<f64>> {
+            // Step 1: Control standardization (linear regression on ctrlcov among d==0)
+            let mut ctrl_r = Vec::new();
+            let mut ctrl_x = Vec::new();
+            for &i in idxs {
+                if !d_vec[i] {
+                    ctrl_r.push(y_vec[i]);
+                    if ctrl_linear && !ctrl_cols.is_empty() {
+                        let mut x = ctrl_mat[i].clone();
+                        x.push(1.0);
+                        ctrl_x.push(x);
+                    }
+                }
+            }
+            if ctrl_r.len() < 3 {
+                return None;
+            }
+            let (gamma, sigma) = if ctrl_linear && !ctrl_cols.is_empty() {
+                let kc = ctrl_cols.len() + 1;
+                let mut xtx = vec![vec![0.0; kc]; kc];
+                let mut xty = vec![0.0; kc];
+                for (r_i, x) in ctrl_x.iter().enumerate() {
+                    for a in 0..kc {
+                        xty[a] += x[a] * ctrl_r[r_i];
+                        for b in 0..kc {
+                            xtx[a][b] += x[a] * x[b];
+                        }
+                    }
+                }
+                let g = solve_linear_system(&xtx, &xty).ok()?;
+                let mut rss = 0.0;
+                for (r_i, x) in ctrl_x.iter().enumerate() {
+                    let pred: f64 = x.iter().zip(&g).map(|(a, b)| a * b).sum();
+                    let e = ctrl_r[r_i] - pred;
+                    rss += e * e;
+                }
+                let sd = (rss / (ctrl_r.len().saturating_sub(kc)).max(1) as f64).sqrt();
+                (Some(g), sd.max(1e-12))
+            } else {
+                let mean = ctrl_r.iter().sum::<f64>() / ctrl_r.len() as f64;
+                let var = ctrl_r.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>()
+                    / (ctrl_r.len() - 1) as f64;
+                (None, var.sqrt().max(1e-12))
+            };
+
+            let mut ctrl_res: Vec<f64> = Vec::with_capacity(ctrl_r.len());
+            if let Some(ref g) = gamma {
+                for (r_i, x) in ctrl_x.iter().enumerate() {
+                    let pred: f64 = x.iter().zip(g).map(|(a, b)| a * b).sum();
+                    ctrl_res.push((ctrl_r[r_i] - pred) / sigma);
+                }
+            } else {
+                let mean = ctrl_r.iter().sum::<f64>() / ctrl_r.len() as f64;
+                for &v in &ctrl_r {
+                    ctrl_res.push((v - mean) / sigma);
+                }
+            }
+            ctrl_res.sort_by(f64::total_cmp);
+            let n0 = ctrl_res.len() as f64;
+
+            // Step 2: Case placement values PV_i = P(ctrl_res > case_res_i)
+            let mut case_z = Vec::new();
+            let mut case_pv = Vec::new();
+            for &i in idxs {
+                if !d_vec[i] {
+                    continue;
+                }
+                let res_i = if let Some(ref g) = gamma {
+                    let mut pred = g[ctrl_cols.len()];
+                    for j in 0..ctrl_cols.len() {
+                        pred += g[j] * ctrl_mat[i][j];
+                    }
+                    (y_vec[i] - pred) / sigma
+                } else {
+                    let mean = ctrl_r.iter().sum::<f64>() / n0;
+                    (y_vec[i] - mean) / sigma
+                };
+                let pv = if pvc_normal {
+                    1.0 - normal_cdf(res_i)
+                } else {
+                    let n_gt = ctrl_res.len() - ctrl_res.partition_point(|&v| v <= res_i);
+                    n_gt as f64 / n0
+                };
+                case_pv.push(pv);
+                case_z.push(&roc_mat[i]);
+            }
+            if case_pv.is_empty() {
+                return None;
+            }
+
+            // Step 3: Probit GLM on U_{i,m} = I(PV_i <= t_m)
+            // eta = sum_j z_{ij} beta_j + i_cons + s_cons * Phi^{-1}(t_m)
+            let mut th = match warm {
+                Some(w) => w.to_vec(),
+                None => {
+                    let mut v = vec![0.0; p];
+                    v[k_rc + 1] = 1.0; // slope = 1
+                    v
+                }
+            };
+            let n_cases = case_pv.len();
+            let mut g = vec![0.0; p];
+            let mut h = vec![vec![0.0; p]; p];
+            let mut x_row = vec![0.0; p];
+            for _ in 0..18 {
+                g.fill(0.0);
+                for row in &mut h {
+                    row.fill(0.0);
+                }
+                for ci in 0..n_cases {
+                    let pv_i = case_pv[ci];
+                    for j in 0..k_rc {
+                        x_row[j] = case_z[ci][j];
+                    }
+                    x_row[k_rc] = 1.0;
+                    for m in 0..fprpts {
+                        x_row[k_rc + 1] = z_fpr[m];
+                        let u_im = if pv_i <= fpr_grid[m] { 1.0 } else { 0.0 };
+                        let mut eta = 0.0;
+                        for j in 0..p {
+                            eta += x_row[j] * th[j];
+                        }
+                        let ec = eta.clamp(-12.0, 12.0);
+                        let ph = ee_normal_pdf(ec);
+                        let cdf = normal_cdf(ec);
+                        let denom = if u_im > 0.5 {
+                            cdf.max(1e-15)
+                        } else {
+                            (1.0 - cdf).max(1e-15)
+                        };
+                        let lam = if u_im > 0.5 { ph / denom } else { -ph / denom };
+                        let wt = lam * (lam + ec);
+                        for a in 0..p {
+                            g[a] += lam * x_row[a];
+                            for b in 0..p {
+                                h[a][b] += wt * x_row[a] * x_row[b];
+                            }
+                        }
+                    }
+                }
+                let step = solve_linear_system(&h, &g).ok()?;
+                let mut max_s = 0.0_f64;
+                for j in 0..p {
+                    th[j] += step[j];
+                    max_s = max_s.max(step[j].abs());
+                }
+                if max_s < 1e-6 {
+                    break;
+                }
+            }
+            Some(th)
+        };
+
+        let all_idxs: Vec<usize> = (0..n_obs).collect();
+        let coefs = fit_roc_glm(&all_idxs, None)
+            .ok_or_else(|| "rocreg probit estimation failed to converge".to_string())?;
+
+        // Bootstrap replicates (with optional bsave)
+        let mut boot_draws: Vec<Vec<f64>> = Vec::new();
+        if !nobootstrap {
+            let mut rng = crate::rng::Mt64::new(bseed);
+            let n_cl = cluster_groups.len();
+            let mut b_idxs = Vec::with_capacity(n_obs);
+            for _ in 0..breps {
+                b_idxs.clear();
+                for _ in 0..n_cl {
+                    let gi = (ee_uniform(&mut rng) * n_cl as f64) as usize;
+                    b_idxs.extend_from_slice(&cluster_groups[gi.min(n_cl - 1)]);
+                }
+                if let Some(bt) = fit_roc_glm(&b_idxs, Some(&coefs)) {
+                    boot_draws.push(bt);
+                }
+            }
+        }
+        let r_cnt = boot_draws.len();
+        let mut vcov = vec![vec![0.0; p]; p];
+        if r_cnt >= 2 {
+            let rf = r_cnt as f64;
+            let mut mean = vec![0.0; p];
+            for d in &boot_draws {
+                for j in 0..p {
+                    mean[j] += d[j] / rf;
+                }
+            }
+            for d in &boot_draws {
+                for a in 0..p {
+                    for b in 0..p {
+                        vcov[a][b] += (d[a] - mean[a]) * (d[b] - mean[b]) / (rf - 1.0);
+                    }
+                }
+            }
+        }
+
+        let mut names = Vec::with_capacity(p);
+        for rn in &roc_names {
+            names.push(format!("i:{rn}"));
+        }
+        names.push("i:_cons".to_string());
+        names.push("s:_cons".to_string());
+
+        // Save bootstrap replicates dataset if bsave() specified
+        let mut bfile_saved = String::new();
+        if let Some(bs) = bsave_opt {
+            let (bf_main, _) = split_comma(&bs);
+            let mut fname = strip_quotes(bf_main.trim()).to_string();
+            if !fname.to_ascii_lowercase().ends_with(".dta") {
+                fname.push_str(".dta");
+            }
+            let out_path = if Path::new(&fname).is_absolute() {
+                PathBuf::from(&fname)
+            } else {
+                self.cwd.join(&fname)
+            };
+            let mut vars = Vec::with_capacity(p);
+            for (j, nm) in names.iter().enumerate() {
+                vars.push(VariableMeta {
+                    name: format!("_b_{}", j + 1),
+                    storage_type: VariableType::Double,
+                    format: "%9.0g".to_string(),
+                    value_label: String::new(),
+                    label: nm.clone(),
+                });
+            }
+            let rows: Vec<Vec<Cell>> = boot_draws
+                .iter()
+                .map(|d| d.iter().map(|&v| Cell::Number(v)).collect())
+                .collect();
+            let bds = Dataset {
+                release: Release::V118,
+                byte_order: ByteOrder::LittleEndian,
+                dataset_label: "rocreg bootstrap replicates".to_string(),
+                timestamp: None,
+                variables: vars,
+                rows,
+                value_labels: Vec::new(),
+                characteristics: Vec::new(),
+                sort_order: Vec::new(),
+                sort_preserve_tags: Vec::new(),
+            };
+            let _ = bds.to_dta(&out_path);
+            bfile_saved = out_path.to_string_lossy().to_string();
+        }
+
+        let ses = ee_diag_sqrt(&vcov);
+        if !quiet {
+            let obs_s = coef_table::fmt_int_commas(n_obs);
+            println!(
+                "{:<48}Number of obs = {obs_s}",
+                "Parametric ROC estimation"
+            );
+            println!("{:<48}Replications  = {}", "", coef_table::fmt_int_commas(r_cnt));
+            let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
+            let lvl_txt = ee_fmt_level(self.level);
+            println!("{}", "-".repeat(78));
+            println!(
+                "{:>14}   {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
+                "", "Coefficient", "Std. err.", "z", "P>|z|"
+            );
+            println!("{}", "-".repeat(78));
+            for i in 0..p {
+                let z = if ses[i] > 0.0 { coefs[i] / ses[i] } else { 0.0 };
+                let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
+                println!(
+                    "{:>14}   {} {} {:>7.2} {:>8.3}   {} {}",
+                    names[i],
+                    ee_fmt_num_col(coefs[i], 11),
+                    ee_fmt_num_col(ses[i], 10),
+                    z,
+                    pv,
+                    ee_fmt_num_col(coefs[i] - zcrit * ses[i], 10),
+                    ee_fmt_num_col(coefs[i] + zcrit * ses[i], 10)
+                );
+            }
+            println!("{}", "-".repeat(78));
+        }
+
+        let mut eres = HashMap::new();
+        eres.insert("cmd".to_string(), Cell::String("rocreg".to_string()));
+        eres.insert("cmdline".to_string(), Cell::String(format!("rocreg {rest}")));
+        eres.insert("refvar".to_string(), Cell::String(ref_name.clone()));
+        eres.insert("classvar".to_string(), Cell::String(cls_name.clone()));
+        eres.insert("roccov".to_string(), Cell::String(roc_names.join(" ")));
+        eres.insert("ctrlcov".to_string(), Cell::String(ctrl_names.join(" ")));
+        eres.insert("ctrlmodel".to_string(), Cell::String(ctrlmodel_opt));
+        eres.insert("probit".to_string(), Cell::Number(1.0));
+        eres.insert("N".to_string(), Cell::Number(n_obs as f64));
+        eres.insert("N_reps".to_string(), Cell::Number(r_cnt as f64));
+        eres.insert("vce".to_string(), Cell::String("bootstrap".to_string()));
+        if !bfile_saved.is_empty() {
+            eres.insert("bfile".to_string(), Cell::String(bfile_saved));
+        }
+        let mut extra_mats = Vec::new();
+        if !boot_draws.is_empty() {
+            let mut bdata = Vec::with_capacity(r_cnt * p);
+            for d in &boot_draws {
+                bdata.extend_from_slice(d);
+            }
+            extra_mats.push((
+                "b_boot".to_string(),
+                StataMatrix {
+                    rows: r_cnt,
+                    cols: p,
+                    data: bdata,
+                    row_names: (1..=r_cnt).map(|i| format!("r{i}")).collect(),
+                    row_eqs: vec!["_".to_string(); r_cnt],
+                    col_names: names.clone(),
+                    col_eqs: vec!["_".to_string(); p],
+                },
+            ));
+        }
+        ee_commit_eclass_only(self, &names, &coefs, &vcov, sample_mask.clone(), None, eres, extra_mats);
+        self.last_regression = Some(FittedRegression {
+            kind: ModelKind::Probit,
+            depvar_col: ref_col,
+            depvar_name: ref_name,
+            term_names: vec![cls_name],
+            terms: vec![DesignTerm::Continuous(cls_col)],
+            coefs: vec![1.0],
+            ses: vec![0.0],
+            vcov: vec![vec![0.0]],
+            noconstant: true,
+            sample_mask,
+            n_obs,
+            df_m: 1,
+            df_r: 0,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: 0.0,
+            r2_a: 0.0,
+            rmse: 0.0,
+            f_stat: None,
+            ll: None,
+            ll_0: None,
+            chi2: None,
+            r2_p: None,
+            rank: 1,
+            vce: VceMode::Oim,
+            n_clust: None,
+            offset_col: None,
+            offset_is_log: false,
+            categories: Vec::new(),
+            base_outcome: None,
+            extra_e: HashMap::new(),
+        });
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 13. xtgee (Generalized estimating equations)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_xtgee(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("xtgee", options);
+        let noconstant = opts.flag(NOCONSTANT_ALIASES);
+        let ivar_opt = opts.value(&["i"]);
+        let tvar_opt = opts.value(&["t"]);
+        let fam_opt = opts
+            .value(&["family", "fam"])
+            .unwrap_or_else(|| "gaussian".into())
+            .to_ascii_lowercase();
+        let link_opt = opts.value(&["link"]).map(|s| s.to_ascii_lowercase());
+        let corr_opt = opts
+            .value(&["corr", "correlation"])
+            .unwrap_or_else(|| "exchangeable".into())
+            .to_ascii_lowercase();
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_flag(&["nolog", "eform", "or", "irr", "coef", "nodisplay"]);
+        opts.accept_value(&["level", "l", "iterate", "iter", "scale", "offset", "exposure"]);
+        opts.finish()?;
+
+        let link = link_opt.unwrap_or_else(|| match fam_opt.as_str() {
+            "binomial" | "bin" | "bernoulli" => "logit".to_string(),
+            "poisson" | "pois" | "gamma" | "gam" => "log".to_string(),
+            _ => "identity".to_string(),
+        });
+
+        let (main_no_w, _) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err(rc_err(100, "xtgee requires a dependent variable"));
+        };
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let row_indices: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        let depvar_col = ds.column_index(depvar)?;
+        let depvar_name = ds.variables[depvar_col].name.clone();
+        let (term_names, terms) = expand_rhs_design(ds, rhs_tokens, &row_indices)?;
+        let ivar_name = ivar_opt.or_else(|| self.panel_var.clone());
+        let ivar_col = match &ivar_name {
+            Some(nm) => Some(ds.column_index(nm)?),
+            None => None,
+        };
+        let tvar_name = tvar_opt.or_else(|| self.time_var.clone());
+        let tvar_col = match &tvar_name {
+            Some(nm) => ds.variable_index(nm),
+            None => None,
+        };
+
+        let k_x = terms.len();
+        let p = k_x + if noconstant { 0 } else { 1 };
+        let mut y_vec = Vec::new();
+        let mut x_mat = Vec::new();
+        let mut panels: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        let mut t_vals = Vec::new();
+        let mut sample_mask = vec![false; ds.row_count()];
+
+        for &r in &row_indices {
+            let Some(yv) = ds.rows[r][depvar_col].as_number() else {
+                continue;
+            };
+            let mut x = Vec::with_capacity(p);
+            let mut ok = true;
+            for t in &terms {
+                match t.eval(&ds.rows[r]) {
+                    Some(v) => x.push(v),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            if !noconstant {
+                x.push(1.0);
+            }
+            let pkey = match ivar_col {
+                Some(ic) => format_cell_for_display(&ds.rows[r][ic]),
+                None => format!("{r}"),
+            };
+            let tv = tvar_col
+                .and_then(|tc| ds.rows[r][tc].as_number())
+                .unwrap_or(y_vec.len() as f64);
+            let idx = y_vec.len();
+            sample_mask[r] = true;
+            y_vec.push(yv);
+            x_mat.push(x);
+            t_vals.push(tv);
+            panels.entry(pkey).or_default().push(idx);
+        }
+        let n_obs = y_vec.len();
+        if n_obs < p {
+            return Err(rc_err(2001, "insufficient observations for xtgee"));
+        }
+        let mut panel_list: Vec<Vec<usize>> = panels.into_values().collect();
+        for grp in &mut panel_list {
+            grp.sort_by(|&a, &b| t_vals[a].total_cmp(&t_vals[b]));
+        }
+        let n_groups = panel_list.len();
+
+        let is_gauss_id = fam_opt.starts_with("gaus") && link.starts_with("id");
+        let inv_link = |eta: f64| -> f64 {
+            match link.as_str() {
+                "logit" => ee_logistic(eta.clamp(-30.0, 30.0)),
+                "probit" => normal_cdf(eta.clamp(-10.0, 10.0)),
+                "log" => eta.clamp(-30.0, 30.0).exp(),
+                _ => eta,
+            }
+        };
+        let dmu_deta = |eta: f64, mu: f64| -> f64 {
+            match link.as_str() {
+                "logit" => (mu * (1.0 - mu)).max(1e-12),
+                "probit" => ee_normal_pdf(eta.clamp(-10.0, 10.0)).max(1e-12),
+                "log" => mu.max(1e-12),
+                _ => 1.0,
+            }
+        };
+        let var_fn = |mu: f64| -> f64 {
+            match fam_opt.as_str() {
+                "binomial" | "bin" | "bernoulli" => (mu * (1.0 - mu)).max(1e-12),
+                "poisson" | "pois" => mu.max(1e-12),
+                "gamma" | "gam" => (mu * mu).max(1e-12),
+                _ => 1.0,
+            }
+        };
+
+        // Initial OLS beta
+        let mut xtx0 = vec![vec![0.0; p]; p];
+        let mut xty0 = vec![0.0; p];
+        for i in 0..n_obs {
+            let y0 = if link == "log" {
+                y_vec[i].max(0.1).ln()
+            } else {
+                y_vec[i]
+            };
+            for a in 0..p {
+                xty0[a] += x_mat[i][a] * y0;
+                for b in 0..p {
+                    xtx0[a][b] += x_mat[i][a] * x_mat[i][b];
+                }
+            }
+        }
+        let mut beta = solve_linear_system(&xtx0, &xty0).unwrap_or_else(|_| vec![0.0; p]);
+        let mut alpha_corr = 0.0_f64;
+        let mut phi = 1.0_f64;
+        let mut bread = vec![vec![0.0; p]; p];
+        let mut meat = vec![vec![0.0; p]; p];
+        let use_exch = corr_opt.starts_with("exc");
+        let use_ar1 = corr_opt.starts_with("ar");
+
+        for _ in 0..60 {
+            let mut pearson = vec![0.0; n_obs];
+            let mut sq_sum = 0.0;
+            for i in 0..n_obs {
+                let eta: f64 = x_mat[i].iter().zip(&beta).map(|(x, b)| x * b).sum();
+                let mu = inv_link(eta);
+                let v = var_fn(mu);
+                let r = (y_vec[i] - mu) / v.sqrt();
+                pearson[i] = r;
+                sq_sum += r * r;
+            }
+            phi = if is_gauss_id {
+                sq_sum / (n_obs as f64)
+            } else if fam_opt.starts_with("bin") || fam_opt.starts_with("pois") {
+                1.0
+            } else {
+                sq_sum / (n_obs.saturating_sub(p)).max(1) as f64
+            };
+
+            // Estimate working correlation parameter alpha
+            if use_exch {
+                let mut num = 0.0;
+                let mut den = 0.0;
+                for grp in &panel_list {
+                    let ni = grp.len();
+                    if ni < 2 {
+                        continue;
+                    }
+                    let sum_r: f64 = grp.iter().map(|&i| pearson[i]).sum();
+                    let sum_r2: f64 = grp.iter().map(|&i| pearson[i] * pearson[i]).sum();
+                    num += sum_r * sum_r - sum_r2;
+                    den += (ni * (ni - 1)) as f64;
+                }
+                let denom = phi * den;
+                alpha_corr = if denom > 0.0 {
+                    (num / denom).clamp(-0.95, 0.99)
+                } else {
+                    0.0
+                };
+            } else if use_ar1 {
+                let mut num = 0.0;
+                let mut den = 0.0;
+                for grp in &panel_list {
+                    for w in grp.windows(2) {
+                        num += pearson[w[0]] * pearson[w[1]];
+                        den += 1.0;
+                    }
+                }
+                let denom = phi * den;
+                alpha_corr = if denom > 0.0 {
+                    (num / denom).clamp(-0.95, 0.99)
+                } else {
+                    0.0
+                };
+            } else {
+                alpha_corr = 0.0;
+            }
+
+            // Accumulate GEE Fisher information H = sum D_i' V_i^{-1} D_i and score g = sum D_i' V_i^{-1} (y_i - mu_i)
+            let mut h = vec![vec![0.0; p]; p];
+            let mut g = vec![0.0; p];
+            meat.iter_mut().for_each(|r| r.fill(0.0));
+
+            for grp in &panel_list {
+                let ni = grp.len();
+                let mut ri = vec![0.0; ni];
+                let mut di = vec![vec![0.0; p]; ni];
+                for (local, &obs) in grp.iter().enumerate() {
+                    let eta: f64 = x_mat[obs].iter().zip(&beta).map(|(x, b)| x * b).sum();
+                    let mu = inv_link(eta);
+                    let dm = dmu_deta(eta, mu);
+                    let sv = var_fn(mu).sqrt();
+                    ri[local] = (y_vec[obs] - mu) / sv;
+                    for j in 0..p {
+                        di[local][j] = dm * x_mat[obs][j] / sv;
+                    }
+                }
+                // Apply R_i^{-1} cleanly (Sherman-Morrison for exchangeable, tridiagonal for AR1)
+                let apply_rinv = |v: &[f64]| -> Vec<f64> {
+                    if use_exch && ni > 1 && alpha_corr.abs() > 1e-12 {
+                        let c1 = 1.0 / (1.0 - alpha_corr);
+                        let c2 = alpha_corr / (1.0 + (ni as f64 - 1.0) * alpha_corr);
+                        let s: f64 = v.iter().sum();
+                        v.iter().map(|&vi| c1 * (vi - c2 * s)).collect()
+                    } else if use_ar1 && ni > 1 && alpha_corr.abs() > 1e-12 {
+                        let a = alpha_corr;
+                        let a2 = a * a;
+                        let d = 1.0 / (1.0 - a2);
+                        let mut out = vec![0.0; ni];
+                        for k in 0..ni {
+                            let diag = if k == 0 || k == ni - 1 { 1.0 } else { 1.0 + a2 };
+                            let mut val = diag * v[k];
+                            if k > 0 {
+                                val -= a * v[k - 1];
+                            }
+                            if k + 1 < ni {
+                                val -= a * v[k + 1];
+                            }
+                            out[k] = d * val;
+                        }
+                        out
+                    } else {
+                        v.to_vec()
+                    }
+                };
+                let rinv_r = apply_rinv(&ri);
+                let mut gi = vec![0.0; p];
+                for j in 0..p {
+                    let mut s = 0.0;
+                    for k in 0..ni {
+                        s += di[k][j] * rinv_r[k];
+                    }
+                    gi[j] = s;
+                    g[j] += s;
+                }
+                for a in 0..p {
+                    for b in 0..p {
+                        meat[a][b] += gi[a] * gi[b];
+                    }
+                }
+                for j in 0..p {
+                    let col_j: Vec<f64> = (0..ni).map(|k| di[k][j]).collect();
+                    let rinv_dj = apply_rinv(&col_j);
+                    for a in 0..p {
+                        let mut s = 0.0;
+                        for k in 0..ni {
+                            s += di[k][a] * rinv_dj[k];
+                        }
+                        h[a][j] += s;
+                    }
+                }
+            }
+
+            let delta = solve_linear_system(&h, &g)?;
+            let mut max_d = 0.0_f64;
+            for j in 0..p {
+                beta[j] += delta[j];
+                max_d = max_d.max(delta[j].abs());
+            }
+            bread = ee_safe_invert_pos(&h);
+            if max_d < 1e-10 {
+                break;
+            }
+        }
+
+        // Model-based V = phi * H^{-1}; robust V = H^{-1} meat H^{-1}
+        let vcov = match &vce {
+            VceMode::Robust | VceMode::Cluster(_) => sandwich_matrix(&bread, &meat, 1.0),
+            _ => bread
+                .iter()
+                .map(|row| row.iter().map(|&v| v * phi).collect())
+                .collect(),
+        };
+        let ses = ee_diag_sqrt(&vcov);
+        let slope_idxs: Vec<usize> = (0..k_x).collect();
+        let (chi2_m, df_m) = ee_wald_chi2(&beta, &vcov, &slope_idxs).unwrap_or((0.0, k_x));
+
+        let fitted = FittedRegression {
+            kind: ModelKind::Ols,
+            depvar_col,
+            depvar_name: depvar_name.clone(),
+            term_names,
+            terms,
+            coefs: beta,
+            ses,
+            vcov,
+            noconstant,
+            sample_mask,
+            n_obs,
+            df_m,
+            df_r: 0,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: 0.0,
+            r2_a: 0.0,
+            rmse: phi.sqrt(),
+            f_stat: None,
+            ll: None,
+            ll_0: None,
+            chi2: Some(chi2_m),
+            r2_p: None,
+            rank: p,
+            vce,
+            n_clust: if n_groups > 0 { Some(n_groups) } else { None },
+            offset_col: None,
+            offset_is_log: false,
+            categories: Vec::new(),
+            base_outcome: None,
+            extra_e: HashMap::new(),
+        };
+
+        if !quiet {
+            let obs_s = coef_table::fmt_int_commas(n_obs);
+            println!(
+                "{:<48}Number of obs     = {:>7}",
+                "GEE population-averaged model", obs_s
+            );
+            println!(
+                "Group variable: {:<32}Number of groups  = {:>7}",
+                ivar_name.as_deref().unwrap_or("(none)"),
+                n_groups
+            );
+            println!(
+                "Family: {:<40}Wald chi2({df_m})      = {:>7.2}",
+                fam_opt, chi2_m
+            );
+            println!(
+                "Link:   {:<40}Prob > chi2       = {:>7.4}",
+                link,
+                chi2_sf(chi2_m, df_m.max(1) as f64)
+            );
+            println!(
+                "Correlation: {:<35}Scale parameter   = {:>7.4}",
+                corr_opt, phi
+            );
+            coef_table::print_stata_coef_table(&fitted, Some(ds), &depvar_name, None, None, self.level, &[]);
+        }
+
+        let extra = vec![
+            ("family".to_string(), Cell::String(fam_opt)),
+            ("link".to_string(), Cell::String(link)),
+            ("corr".to_string(), Cell::String(corr_opt)),
+            ("N_g".to_string(), Cell::Number(n_groups as f64)),
+            ("phi".to_string(), Cell::Number(phi)),
+            ("alpha".to_string(), Cell::Number(alpha_corr)),
+        ];
+        ee_commit_model(self, fitted, format!("xtgee {rest}"), Some("xtgee"), extra);
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 14. reri (Relative excess risk due to interaction)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_reri(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("reri", options);
+        let noisily = opts.flag(&["noisily", "noi"]);
+        let want_rr = opts.flag(&["rr"]);
+        let want_or = opts.flag(&["or"]);
+        let want_irr = opts.flag(&["irr"]);
+        let want_hr = opts.flag(&["hr"]);
+        opts.accept_flag(&["err", "coef", "nofvlabel", "nolegend", "nolog"]);
+        opts.accept_value(&["level", "l"]);
+        opts.finish()?;
+
+        let (subcmd_raw, after_cmd) = split_word(main.trim());
+        let subcmd = subcmd_raw.to_ascii_lowercase();
+        let (varlist_str, qualifiers) = split_qualifiers(after_cmd)?;
+        let tokens = split_names(&varlist_str);
+        if tokens.len() < 3 {
+            return Err(rc_err(102, "reri requires cmd depvar var1 var2"));
+        }
+        let depvar = &tokens[0];
+        let v1 = &tokens[1];
+        let v2 = &tokens[2];
+        let covars: Vec<String> = tokens[3..].to_vec();
+
+        // Build disjoint exposure interaction terms: 0.v1#1.v2, 1.v1#0.v2, 1.v1#1.v2
+        let mut rhs_tokens = vec![
+            format!("0.{v1}#1.{v2}"),
+            format!("1.{v1}#0.{v2}"),
+            format!("1.{v1}#1.{v2}"),
+        ];
+        rhs_tokens.extend(covars);
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let row_indices: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        let depvar_col = ds.column_index(depvar)?;
+        let depvar_name = ds.variables[depvar_col].name.clone();
+        let (term_names, terms) = expand_rhs_design(ds, &rhs_tokens, &row_indices)?;
+
+        let fitted = match subcmd.as_str() {
+            "binreg" => crate::regression::fit_binreg(
+                ds,
+                depvar_col,
+                depvar_name.clone(),
+                term_names,
+                terms,
+                None,
+                "log",
+                &row_indices,
+                false,
+                VceMode::Oim,
+            )?,
+            "logit" | "logistic" => crate::regression::fit_binary_mle(
+                ds,
+                depvar,
+                &rhs_tokens,
+                &mask,
+                false,
+                VceMode::Oim,
+                ModelKind::Logit,
+                None,
+            )?,
+            "poisson" => crate::regression::fit_poisson_mle(
+                ds,
+                depvar_col,
+                depvar_name.clone(),
+                term_names,
+                terms,
+                &row_indices,
+                false,
+                VceMode::Oim,
+                None,
+                None,
+                false,
+            )?,
+            "nbreg" => crate::regression::fit_nbreg_mle(
+                ds,
+                depvar_col,
+                depvar_name.clone(),
+                term_names,
+                terms,
+                &row_indices,
+                false,
+                VceMode::Oim,
+                None,
+                None,
+                false,
+            )?,
+            other => {
+                return Err(rc_err(198, format!("reri: unsupported estimation command '{other}'")));
+            }
+        };
+
+        let b1 = fitted.coefs[0];
+        let b2 = fitted.coefs[1];
+        let b3 = fitted.coefs[2];
+        let rr01 = b1.exp();
+        let rr10 = b2.exp();
+        let rr11 = b3.exp();
+
+        let quad = |g: [f64; 3]| -> f64 {
+            let mut s = 0.0;
+            for i in 0..3 {
+                for j in 0..3 {
+                    s += g[i] * fitted.vcov[i][j] * g[j];
+                }
+            }
+            s.max(0.0).sqrt()
+        };
+
+        let reri = rr11 - rr01 - rr10 + 1.0;
+        let se_reri = quad([-rr01, -rr10, rr11]);
+        let ap = reri / rr11;
+        let se_ap = quad([-rr01 / rr11, -rr10 / rr11, (rr01 + rr10 - 1.0) / rr11]);
+        let si_den = rr01 + rr10 - 2.0;
+        let si_num = rr11 - 1.0;
+        let si = si_num / si_den;
+        let se_si = quad([
+            -si_num * rr01 / (si_den * si_den),
+            -si_num * rr10 / (si_den * si_den),
+            rr11 / si_den,
+        ]);
+        let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
+        let lvl_txt = ee_fmt_level(self.level);
+
+        if !quiet {
+            if noisily {
+                let obs_s = coef_table::fmt_int_commas(fitted.n_obs);
+                println!("{:<48}Number of obs = {obs_s}", "Generalized linear models");
+                let eform_lbl = if want_rr {
+                    Some("Risk ratio")
+                } else if want_or {
+                    Some("Odds ratio")
+                } else if want_irr {
+                    Some("IRR")
+                } else if want_hr {
+                    Some("Haz. ratio")
+                } else {
+                    Some("Risk ratio")
+                };
+                coef_table::print_stata_coef_table_opts(
+                    &fitted,
+                    Some(ds),
+                    &depvar_name,
+                    None,
+                    eform_lbl,
+                    true,
+                    self.level,
+                    &[],
+                );
+            }
+            println!();
+            println!("{}", "-".repeat(78));
+            println!(
+                "{:>12}   {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
+                "", "Coefficient", "Std. err.", "z", "P>|z|"
+            );
+            println!("{}", "-".repeat(78));
+            let z_r = reri / se_reri;
+            let p_r = 2.0 * (1.0 - normal_cdf(z_r.abs()));
+            println!(
+                "{:>12}   {} {} {:>7.2} {:>8.3}   {} {}",
+                "RERI",
+                ee_fmt_num_col(reri, 11),
+                ee_fmt_num_col(se_reri, 10),
+                z_r,
+                p_r,
+                ee_fmt_num_col(reri - zcrit * se_reri, 10),
+                ee_fmt_num_col(reri + zcrit * se_reri, 10)
+            );
+            let z_a = ap / se_ap;
+            let p_a = 2.0 * (1.0 - normal_cdf(z_a.abs()));
+            println!(
+                "{:>12}   {} {} {:>7.2} {:>8.3}   {} {}",
+                "Attr. prop.",
+                ee_fmt_num_col(ap, 11),
+                ee_fmt_num_col(se_ap, 10),
+                z_a,
+                p_a,
+                ee_fmt_num_col(ap - zcrit * se_ap, 10),
+                ee_fmt_num_col(ap + zcrit * se_ap, 10)
+            );
+            if si > 0.0 && si.is_finite() && se_si.is_finite() {
+                let se_ln = se_si / si;
+                let z_s = si.ln() / se_ln;
+                let p_s = 2.0 * (1.0 - normal_cdf(z_s.abs()));
+                println!(
+                    "{:>12}   {} {} {:>7.2} {:>8.3}   {} {}",
+                    "Synergy ind.",
+                    ee_fmt_num_col(si, 11),
+                    ee_fmt_num_col(se_si, 10),
+                    z_s,
+                    p_s,
+                    ee_fmt_num_col((si.ln() - zcrit * se_ln).exp(), 10),
+                    ee_fmt_num_col((si.ln() + zcrit * se_ln).exp(), 10)
+                );
+            } else {
+                println!(
+                    "{:>12}   {} {}",
+                    "Synergy ind.",
+                    ee_fmt_num_col(si, 11),
+                    ee_fmt_num_col(se_si, 10)
+                );
+            }
+            println!("{}", "-".repeat(78));
+        }
+
+        let extra = vec![
+            ("reri".to_string(), Cell::Number(reri)),
+            ("ap".to_string(), Cell::Number(ap)),
+            ("si".to_string(), Cell::Number(si)),
+            ("subcmd".to_string(), Cell::String(subcmd)),
+        ];
+        ee_commit_model(self, fitted, format!("reri {rest}"), Some("reri"), extra);
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 15. nl (Nonlinear least squares)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_nl(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut defines: HashMap<String, String> = HashMap::new();
+        let mut level = self.level;
+        let mut max_iter = 200usize;
+        let mut nolog = false;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["define", "def"]) {
+                if let Some((nm, body)) = inner.split_once(':') {
+                    defines.insert(nm.trim().to_string(), body.trim().to_string());
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level = inner.trim().parse::<f64>().unwrap_or(self.level);
+            } else if let Some(inner) = parse_paren_option(&opt, &["iterate", "iter"]) {
+                max_iter = inner.trim().parse::<usize>().unwrap_or(200);
+            } else if opt.eq_ignore_ascii_case("nolog") {
+                nolog = true;
+            } else if parse_paren_option(&opt, &["variables", "vars", "initial", "init", "eps", "nparameters", "nparam"]).is_some()
+                || opt.eq_ignore_ascii_case("hasconstant")
+            {
+                // accepted
+            }
+        }
+        let _ = (level, nolog);
+
+        // Determine substitutable expression vs function evaluator `nl prog: depvar vars`
+        let trimmed = main.trim();
+        let (eq_str, qualifiers, title_opt) = if trimmed.starts_with('(') {
+            let eqs = split_parenthesized_exprs(trimmed)?;
+            let eq0 = eqs.into_iter().next().ok_or_else(|| rc_err(198, "nl requires an equation"))?;
+            // Trailing qualifiers after ')'
+            let mut depth = 0usize;
+            let mut end_pos = 0usize;
+            for (idx, ch) in trimmed.char_indices() {
+                if ch == '(' {
+                    depth += 1;
+                } else if ch == ')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        end_pos = idx + 1;
+                        break;
+                    }
+                }
+            }
+            let (_, q) = split_qualifiers(&trimmed[end_pos..])?;
+            (eq0, q, None)
+        } else if let Some((prog_raw, after_colon)) = trimmed.split_once(':') {
+            let prog = format!("nl{}", prog_raw.trim());
+            let (vl, q) = split_qualifiers(after_colon)?;
+            let call = if let Some(ref c) = q.condition {
+                format!("{prog} {} if {c}", vl.trim())
+            } else {
+                format!("{prog} {}", vl.trim())
+            };
+            let _ = self.exec_command_line(&call, true)?;
+            let eq_ret = match self.r_results.get("eq") {
+                Some(Cell::String(s)) => s.clone(),
+                _ => return Err(rc_err(198, format!("program {prog} did not return r(eq)"))),
+            };
+            let title_ret = match self.r_results.get("title") {
+                Some(Cell::String(s)) => Some(s.clone()),
+                _ => None,
+            };
+            (eq_ret, q, title_ret)
+        } else {
+            return Err(rc_err(198, "nl requires a parenthesized equation or progname: varlist"));
+        };
+
+        let (depvar, rhs_raw) = ee_split_eq(&eq_str)?;
+        let rhs_expanded = ee_expand_defines(&rhs_raw, &defines);
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let depvar_col = ds.column_index(&depvar)?;
+        let depvar_name = ds.variables[depvar_col].name.clone();
+
+        let mut param_names = Vec::new();
+        let mut param_inits = Vec::new();
+        let mut param_index = HashMap::new();
+        let mut lincombs = HashMap::new();
+        let mut power_params = Vec::new();
+        let mut log_params = Vec::new();
+        let expr = {
+            let mut parser = EeExprParser {
+                src: &rhs_expanded,
+                bytes: rhs_expanded.as_bytes(),
+                pos: 0,
+                dataset: ds,
+                param_names: &mut param_names,
+                param_inits: &mut param_inits,
+                param_index: &mut param_index,
+                lincombs: &mut lincombs,
+                power_params: &mut power_params,
+                log_params: &mut log_params,
+            };
+            parser.parse_expr()?
+        };
+        let p = param_names.len();
+        if p == 0 {
+            return Err(rc_err(198, "nl expression contains no parameters"));
+        }
+
+        // Fill default initial values cleanly
+        let mut theta = vec![0.0; p];
+        for j in 0..p {
+            if param_inits[j].is_finite() {
+                theta[j] = param_inits[j];
+            } else if log_params.contains(&j) || power_params.contains(&j) {
+                theta[j] = 0.5;
+            } else {
+                theta[j] = 0.1;
+            }
+        }
+
+        let mut used_cols = Vec::new();
+        expr.collect_var_cols(&mut used_cols);
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let mut sample_mask = vec![false; ds.row_count()];
+        let mut rows_idx = Vec::new();
+        let mut y_vec = Vec::new();
+        for (r, &keep) in mask.iter().enumerate() {
+            if !keep {
+                continue;
+            }
+            let Some(yv) = ds.rows[r][depvar_col].as_number() else {
+                continue;
+            };
+            if !used_cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
+                continue;
+            }
+            sample_mask[r] = true;
+            rows_idx.push(r);
+            y_vec.push(yv);
+        }
+        let n_obs = y_vec.len();
+        if n_obs <= p {
+            return Err(rc_err(2001, "insufficient observations for nl"));
+        }
+
+        let calc_rss = |th: &[f64]| -> f64 {
+            let mut rss = 0.0;
+            for (k, &r) in rows_idx.iter().enumerate() {
+                let pred = expr.eval(th, &ds.rows[r]);
+                if !pred.is_finite() {
+                    return f64::INFINITY;
+                }
+                let e = y_vec[k] - pred;
+                rss += e * e;
+            }
+            rss
+        };
+
+        // Levenberg-Marquardt / damped Gauss-Newton
+        let mut rss = calc_rss(&theta);
+        let mut lambda = 1e-3_f64;
+        let mut j_mat = vec![vec![0.0; p]; n_obs];
+        let mut res_vec = vec![0.0; n_obs];
+        let mut jtj = vec![vec![0.0; p]; p];
+        let mut jtr = vec![0.0; p];
+
+        for _ in 0..max_iter {
+            for (k, &r) in rows_idx.iter().enumerate() {
+                res_vec[k] = y_vec[k] - expr.eval(&theta, &ds.rows[r]);
+            }
+            let mut tp = theta.clone();
+            for j in 0..p {
+                let h = 1e-6 * theta[j].abs().max(1.0);
+                tp[j] = theta[j] + h;
+                let mut f_plus = vec![0.0; n_obs];
+                for (k, &r) in rows_idx.iter().enumerate() {
+                    f_plus[k] = expr.eval(&tp, &ds.rows[r]);
+                }
+                tp[j] = theta[j] - h;
+                for (k, &r) in rows_idx.iter().enumerate() {
+                    let fm = expr.eval(&tp, &ds.rows[r]);
+                    j_mat[k][j] = (f_plus[k] - fm) / (2.0 * h);
+                }
+                tp[j] = theta[j];
+            }
+            jtj.iter_mut().for_each(|r| r.fill(0.0));
+            jtr.fill(0.0);
+            for k in 0..n_obs {
+                for a in 0..p {
+                    jtr[a] += j_mat[k][a] * res_vec[k];
+                    for b in 0..p {
+                        jtj[a][b] += j_mat[k][a] * j_mat[k][b];
+                    }
+                }
+            }
+            let mut a_mat = jtj.clone();
+            for i in 0..p {
+                a_mat[i][i] += lambda * a_mat[i][i].abs().max(1.0);
+            }
+            let Ok(delta) = solve_linear_system(&a_mat, &jtr) else {
+                lambda *= 10.0;
+                continue;
+            };
+            let th_new: Vec<f64> = (0..p).map(|j| theta[j] + delta[j]).collect();
+            let max_delta = delta.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+            let rss_new = calc_rss(&th_new);
+            if rss_new.is_finite() && rss_new < rss {
+                let rel = (rss - rss_new) / rss.max(1e-12);
+                theta = th_new;
+                rss = rss_new;
+                lambda = (lambda * 0.3).max(1e-12);
+                if rel < 1e-14 && max_delta < 1e-10 {
+                    break;
+                }
+            } else {
+                lambda *= 5.0;
+                if lambda > 1e14 {
+                    break;
+                }
+            }
+        }
+
+        // Final Jacobian & covariance V = s^2 * (J'J)^{-1}
+        let mut tp = theta.clone();
+        for j in 0..p {
+            let h = 1e-6 * theta[j].abs().max(1.0);
+            tp[j] = theta[j] + h;
+            let f_plus: Vec<f64> = rows_idx.iter().map(|&r| expr.eval(&tp, &ds.rows[r])).collect();
+            tp[j] = theta[j] - h;
+            for (k, &r) in rows_idx.iter().enumerate() {
+                j_mat[k][j] = (f_plus[k] - expr.eval(&tp, &ds.rows[r])) / (2.0 * h);
+            }
+            tp[j] = theta[j];
+        }
+        jtj.iter_mut().for_each(|r| r.fill(0.0));
+        for k in 0..n_obs {
+            for a in 0..p {
+                for b in 0..p {
+                    jtj[a][b] += j_mat[k][a] * j_mat[k][b];
+                }
+            }
+        }
+        let df_r = n_obs.saturating_sub(p);
+        let df_m = p.saturating_sub(1);
+        let mse = rss / df_r.max(1) as f64;
+        let rmse = mse.sqrt();
+        let inv_jtj = ee_safe_invert_pos(&jtj);
+        let vcov: Vec<Vec<f64>> = inv_jtj
+            .iter()
+            .map(|r| r.iter().map(|&v| v * mse).collect())
+            .collect();
+        let ses = ee_diag_sqrt(&vcov);
+
+        let y_mean = y_vec.iter().sum::<f64>() / n_obs as f64;
+        let tss: f64 = y_vec.iter().map(|&y| (y - y_mean) * (y - y_mean)).sum();
+        let mss = (tss - rss).max(0.0);
+        let r2 = if tss > 0.0 { 1.0 - rss / tss } else { 0.0 };
+        let r2_a = if df_r > 0 && n_obs > 1 {
+            1.0 - (1.0 - r2) * (n_obs - 1) as f64 / df_r as f64
+        } else {
+            r2
+        };
+
+        if !quiet {
+            if let Some(ref t) = title_opt {
+                println!("{t}");
+            }
+            let obs_s = coef_table::fmt_int_commas(n_obs);
+            println!(
+                "      Source |       SS           df       MS"
+            );
+            println!(
+                "-------------+----------------------------------   Number of obs   = {:>7}",
+                obs_s
+            );
+            println!(
+                "       Model | {:>12} {:>5} {:>12}   R-squared       = {:>7.4}",
+                coef_table::fmt_g(mss, 8),
+                df_m,
+                coef_table::fmt_g(mss / df_m.max(1) as f64, 9),
+                r2
+            );
+            println!(
+                "    Residual | {:>12} {:>5} {:>12}   Adj R-squared   = {:>7.4}",
+                coef_table::fmt_g(rss, 8),
+                df_r,
+                coef_table::fmt_g(mse, 9),
+                r2_a
+            );
+            println!(
+                "-------------+----------------------------------   Root MSE        = {}",
+                coef_table::fmt_g(rmse, 7)
+            );
+            println!(
+                "       Total | {:>12} {:>5} {:>12}",
+                coef_table::fmt_g(tss, 8),
+                n_obs - 1,
+                coef_table::fmt_g(tss / (n_obs - 1).max(1) as f64, 9)
+            );
+            let tcrit = t_inv_two_sided(1.0 - self.level / 100.0, df_r.max(1) as f64);
+            let lvl_txt = ee_fmt_level(self.level);
+            println!("{}", "-".repeat(78));
+            println!(
+                "{depvar_name:>12} | {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
+                "Coefficient", "Std. err.", "t", "P>|t|"
+            );
+            println!("{}", "-".repeat(78));
+            for i in 0..p {
+                let lbl = if let Some((eq, cn)) = param_names[i].split_once(':') {
+                    if cn == "_cons" {
+                        format!("/{eq}")
+                    } else {
+                        param_names[i].clone()
+                    }
+                } else {
+                    param_names[i].clone()
+                };
+                let b = theta[i];
+                let se = ses[i];
+                let t = if se > 0.0 { b / se } else { 0.0 };
+                let pv = t_two_sided_p(t.abs(), df_r.max(1) as f64);
+                println!(
+                    "{lbl:>12} | {} {} {:>7.2} {:>8.3}   {} {}",
+                    ee_fmt_num_col(b, 11),
+                    ee_fmt_num_col(se, 10),
+                    t,
+                    pv,
+                    ee_fmt_num_col(b - tcrit * se, 10),
+                    ee_fmt_num_col(b + tcrit * se, 10)
+                );
+            }
+            println!("{}", "-".repeat(78));
+        }
+
+        let mut eres = HashMap::new();
+        eres.insert("cmd".to_string(), Cell::String("nl".to_string()));
+        eres.insert("cmdline".to_string(), Cell::String(format!("nl {rest}")));
+        eres.insert("depvar".to_string(), Cell::String(depvar_name));
+        eres.insert("N".to_string(), Cell::Number(n_obs as f64));
+        eres.insert("df_m".to_string(), Cell::Number(df_m as f64));
+        eres.insert("df_r".to_string(), Cell::Number(df_r as f64));
+        eres.insert("rss".to_string(), Cell::Number(rss));
+        eres.insert("mss".to_string(), Cell::Number(mss));
+        eres.insert("r2".to_string(), Cell::Number(r2));
+        eres.insert("r2_a".to_string(), Cell::Number(r2_a));
+        eres.insert("rmse".to_string(), Cell::Number(rmse));
+        eres.insert("nl_rhs".to_string(), Cell::String(rhs_expanded));
+        eres.insert("nl_params".to_string(), Cell::String(param_names.join(" ")));
+        eres.insert("vce".to_string(), Cell::String("ols".to_string()));
+        ee_commit_eclass_only(
+            self,
+            &param_names,
+            &theta,
+            &vcov,
+            sample_mask,
+            Some(df_r as f64),
+            eres,
+            Vec::new(),
+        );
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 16. nlsur (Nonlinear seemingly unrelated regression, IFGNLS / FGNLS)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_nlsur(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("nlsur", options);
+        let ifgnls = opts.flag(&["ifgnls"]);
+        let _fgnls = opts.flag(&["fgnls"]);
+        opts.accept_flag(&["nolog", "nls", "noconstant", "nocnsreport"]);
+        opts.accept_value(&["level", "l", "iterate", "iter", "initial", "init", "variables", "vars"]);
+        opts.finish()?;
+
+        let (eqs_part, qualifiers) = split_qualifiers(main.trim())?;
+        let raw_eqs = split_parenthesized_exprs(eqs_part.trim())?;
+        if raw_eqs.is_empty() {
+            return Err(rc_err(198, "nlsur requires at least one parenthesized equation"));
+        }
+        let m_eq = raw_eqs.len();
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+
+        let mut param_names = Vec::new();
+        let mut param_inits = Vec::new();
+        let mut param_index = HashMap::new();
+        let mut lincombs = HashMap::new();
+        let mut power_params = Vec::new();
+        let mut log_params = Vec::new();
+        let mut dep_cols = Vec::with_capacity(m_eq);
+        let mut dep_names = Vec::with_capacity(m_eq);
+        let mut exprs = Vec::with_capacity(m_eq);
+        let mut used_cols = Vec::new();
+
+        for eq_s in &raw_eqs {
+            let (dv, rhs) = ee_split_eq(eq_s)?;
+            let dc = ds.column_index(&dv)?;
+            dep_cols.push(dc);
+            dep_names.push(ds.variables[dc].name.clone());
+            if !used_cols.contains(&dc) {
+                used_cols.push(dc);
+            }
+            let ex = {
+                let mut parser = EeExprParser {
+                    src: &rhs,
+                    bytes: rhs.as_bytes(),
+                    pos: 0,
+                    dataset: ds,
+                    param_names: &mut param_names,
+                    param_inits: &mut param_inits,
+                    param_index: &mut param_index,
+                    lincombs: &mut lincombs,
+                    power_params: &mut power_params,
+                    log_params: &mut log_params,
+                };
+                parser.parse_expr()?
+            };
+            ex.collect_var_cols(&mut used_cols);
+            exprs.push(ex);
+        }
+        let p = param_names.len();
+        if p == 0 {
+            return Err(rc_err(198, "nlsur equations contain no parameters"));
+        }
+
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let mut sample_mask = vec![false; ds.row_count()];
+        let mut rows_idx = Vec::new();
+        for (r, &keep) in mask.iter().enumerate() {
+            if !keep {
+                continue;
+            }
+            if !used_cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
+                continue;
+            }
+            sample_mask[r] = true;
+            rows_idx.push(r);
+        }
+        let n_obs = rows_idx.len();
+        if n_obs < 2 {
+            return Err(rc_err(2000, "no observations"));
+        }
+
+        let mut theta = vec![0.0; p];
+        for j in 0..p {
+            if param_inits[j].is_finite() {
+                theta[j] = param_inits[j];
+            } else if power_params.contains(&j) {
+                theta[j] = 1.0;
+            } else if log_params.contains(&j) {
+                theta[j] = 0.5;
+            } else {
+                theta[j] = 0.5;
+            }
+        }
+
+        // Pre-store observed Y
+        let y_mat: Vec<Vec<f64>> = (0..n_obs)
+            .map(|k| {
+                let r = rows_idx[k];
+                (0..m_eq)
+                    .map(|e| ds.rows[r][dep_cols[e]].as_number().unwrap())
+                    .collect()
+            })
+            .collect();
+
+        // Start with Sigma_inv = I_M
+        let mut sigma_inv = vec![vec![0.0; m_eq]; m_eq];
+        for e in 0..m_eq {
+            sigma_inv[e][e] = 1.0;
+        }
+
+        let outer_iters = if ifgnls { 80 } else { 2 };
+        let mut final_h = vec![vec![0.0; p]; p];
+
+        for outer in 0..outer_iters {
+            let prev_th = theta.clone();
+            // Inner Levenberg-Marquardt for given Sigma_inv
+            let obj_fn = |th: &[f64]| -> f64 {
+                let mut s = 0.0;
+                let mut res = vec![0.0; m_eq];
+                for k in 0..n_obs {
+                    let r = rows_idx[k];
+                    for e in 0..m_eq {
+                        let pv = exprs[e].eval(th, &ds.rows[r]);
+                        if !pv.is_finite() {
+                            return f64::INFINITY;
+                        }
+                        res[e] = y_mat[k][e] - pv;
+                    }
+                    for a in 0..m_eq {
+                        for b in 0..m_eq {
+                            s += res[a] * sigma_inv[a][b] * res[b];
+                        }
+                    }
+                }
+                s
+            };
+            let mut cur_obj = obj_fn(&theta);
+            let mut lambda = 1e-3_f64;
+            for _ in 0..100 {
+                let mut h = vec![vec![0.0; p]; p];
+                let mut g = vec![0.0; p];
+                let mut j_i = vec![vec![0.0; p]; m_eq];
+                let mut r_i = vec![0.0; m_eq];
+                let mut sr = vec![0.0; m_eq];
+                let mut sj = vec![0.0; m_eq];
+                for k in 0..n_obs {
+                    let r = rows_idx[k];
+                    for e in 0..m_eq {
+                        r_i[e] = y_mat[k][e] - exprs[e].eval(&theta, &ds.rows[r]);
+                    }
+                    let mut tp = theta.clone();
+                    for j in 0..p {
+                        let step = 1e-6 * theta[j].abs().max(1.0);
+                        tp[j] = theta[j] + step;
+                        let fp: Vec<f64> = (0..m_eq).map(|e| exprs[e].eval(&tp, &ds.rows[r])).collect();
+                        tp[j] = theta[j] - step;
+                        for e in 0..m_eq {
+                            let fm = exprs[e].eval(&tp, &ds.rows[r]);
+                            j_i[e][j] = (fp[e] - fm) / (2.0 * step);
+                        }
+                        tp[j] = theta[j];
+                    }
+                    for a in 0..m_eq {
+                        sr[a] = (0..m_eq).map(|b| sigma_inv[a][b] * r_i[b]).sum();
+                    }
+                    for j in 0..p {
+                        g[j] += (0..m_eq).map(|a| j_i[a][j] * sr[a]).sum::<f64>();
+                        for a in 0..m_eq {
+                            sj[a] = (0..m_eq).map(|b| sigma_inv[a][b] * j_i[b][j]).sum();
+                        }
+                        for j2 in 0..p {
+                            h[j][j2] += (0..m_eq).map(|a| j_i[a][j2] * sj[a]).sum::<f64>();
+                        }
+                    }
+                }
+                final_h = h.clone();
+                let mut ah = h;
+                for i in 0..p {
+                    ah[i][i] += lambda * ah[i][i].abs().max(1.0);
+                }
+                let Ok(delta) = solve_linear_system(&ah, &g) else {
+                    lambda *= 10.0;
+                    continue;
+                };
+                let max_delta = delta.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+                let th_new: Vec<f64> = (0..p).map(|j| theta[j] + delta[j]).collect();
+                let new_obj = obj_fn(&th_new);
+                if new_obj.is_finite() && new_obj < cur_obj {
+                    let rel = (cur_obj - new_obj) / cur_obj.max(1e-12);
+                    theta = th_new;
+                    cur_obj = new_obj;
+                    lambda = (lambda * 0.3).max(1e-12);
+                    if rel < 1e-13 && max_delta < 1e-10 {
+                        break;
+                    }
+                } else {
+                    lambda *= 5.0;
+                    if lambda > 1e14 {
+                        break;
+                    }
+                }
+            }
+
+            // Update Sigma = (1/N) sum r_i r_i'
+            let mut sigma = vec![vec![0.0; m_eq]; m_eq];
+            for k in 0..n_obs {
+                let r = rows_idx[k];
+                let res: Vec<f64> = (0..m_eq)
+                    .map(|e| y_mat[k][e] - exprs[e].eval(&theta, &ds.rows[r]))
+                    .collect();
+                for a in 0..m_eq {
+                    for b in 0..m_eq {
+                        sigma[a][b] += res[a] * res[b] / n_obs as f64;
+                    }
+                }
+            }
+            if outer + 1 < outer_iters {
+                sigma_inv = ee_safe_invert_pos(&sigma);
+                let max_chg = (0..p)
+                    .map(|j| (theta[j] - prev_th[j]).abs())
+                    .fold(0.0_f64, f64::max);
+                if outer >= 1 && max_chg < 1e-10 {
+                    break;
+                }
+            }
+        }
+
+        // Recompute final information matrix H with converged Sigma_inv
+        final_h.iter_mut().for_each(|r| r.fill(0.0));
+        for k in 0..n_obs {
+            let r = rows_idx[k];
+            let mut j_i = vec![vec![0.0; p]; m_eq];
+            let mut tp = theta.clone();
+            for j in 0..p {
+                let step = 1e-6 * theta[j].abs().max(1.0);
+                tp[j] = theta[j] + step;
+                let fp: Vec<f64> = (0..m_eq).map(|e| exprs[e].eval(&tp, &ds.rows[r])).collect();
+                tp[j] = theta[j] - step;
+                for e in 0..m_eq {
+                    j_i[e][j] = (fp[e] - exprs[e].eval(&tp, &ds.rows[r])) / (2.0 * step);
+                }
+                tp[j] = theta[j];
+            }
+            for j in 0..p {
+                for j2 in 0..p {
+                    let mut s = 0.0;
+                    for a in 0..m_eq {
+                        for b in 0..m_eq {
+                            s += j_i[a][j] * sigma_inv[a][b] * j_i[b][j2];
+                        }
+                    }
+                    final_h[j][j2] += s;
+                }
+            }
+        }
+        let vcov = ee_safe_invert_pos(&final_h);
+        let ses = ee_diag_sqrt(&vcov);
+
+        if !quiet {
+            println!("{} (obs = {n_obs})", if ifgnls { "Iterated FGNLS" } else { "FGNLS" });
+            println!("{}", "-".repeat(78));
+            println!(
+                "{:<16} {:>6} {:>8} {:>12} {:>10}",
+                "Equation", "Obs", "Params", "RMSE", "\"R-sq\""
+            );
+            println!("{}", "-".repeat(78));
+            for e in 0..m_eq {
+                let ys: Vec<f64> = (0..n_obs).map(|k| y_mat[k][e]).collect();
+                // Stata `nlsur` reports uncentered R-sq = 1 - RSS / sum(y^2) (marked with `*`).
+                let tss: f64 = ys.iter().map(|v| v * v).sum();
+                let rss: f64 = (0..n_obs)
+                    .map(|k| {
+                        let d = y_mat[k][e] - exprs[e].eval(&theta, &ds.rows[rows_idx[k]]);
+                        d * d
+                    })
+                    .sum();
+                let rmse = (rss / n_obs as f64).sqrt();
+                let r2 = if tss > 0.0 { 1.0 - rss / tss } else { 0.0 };
+                let mut eq_params = Vec::new();
+                fn collect_params(e: &EeExpr, out: &mut Vec<usize>) {
+                    match e {
+                        EeExpr::Param(i) => {
+                            if !out.contains(i) {
+                                out.push(*i);
+                            }
+                        }
+                        EeExpr::LinComb(ts) => {
+                            for &(pi, _) in ts {
+                                if !out.contains(&pi) {
+                                    out.push(pi);
+                                }
+                            }
+                        }
+                        EeExpr::Neg(x) => collect_params(x, out),
+                        EeExpr::BinOp(_, l, r) => {
+                            collect_params(l, out);
+                            collect_params(r, out);
+                        }
+                        EeExpr::Func(_, args) => {
+                            for a in args {
+                                collect_params(a, out);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                collect_params(&exprs[e], &mut eq_params);
+                println!(
+                    "{:<16} {:>6} {:>8} {} {:>9.4}*",
+                    dep_names[e],
+                    n_obs,
+                    eq_params.len(),
+                    ee_fmt_num_col(rmse, 12),
+                    r2
+                );
+            }
+            println!("{}", "-".repeat(78));
+            let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
+            let lvl_txt = ee_fmt_level(self.level);
+            println!(
+                "{:>14}   {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
+                "", "Coefficient", "Std. err.", "z", "P>|z|"
+            );
+            println!("{}", "-".repeat(78));
+            for i in 0..p {
+                let lbl = if let Some((eq, cn)) = param_names[i].split_once(':') {
+                    if cn == "_cons" {
+                        format!("/{eq}")
+                    } else {
+                        param_names[i].clone()
+                    }
+                } else {
+                    param_names[i].clone()
+                };
+                let b = theta[i];
+                let se = ses[i];
+                let z = if se > 0.0 { b / se } else { 0.0 };
+                let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
+                println!(
+                    "{lbl:>14}   {} {} {:>7.2} {:>8.3}   {} {}",
+                    ee_fmt_num_col(b, 11),
+                    ee_fmt_num_col(se, 10),
+                    z,
+                    pv,
+                    ee_fmt_num_col(b - zcrit * se, 10),
+                    ee_fmt_num_col(b + zcrit * se, 10)
+                );
+            }
+            println!("{}", "-".repeat(78));
+        }
+
+        let mut eres = HashMap::new();
+        eres.insert("cmd".to_string(), Cell::String("nlsur".to_string()));
+        eres.insert("cmdline".to_string(), Cell::String(format!("nlsur {rest}")));
+        eres.insert("depvar".to_string(), Cell::String(dep_names.join(" ")));
+        eres.insert("N".to_string(), Cell::Number(n_obs as f64));
+        eres.insert("k_eq".to_string(), Cell::Number(m_eq as f64));
+        eres.insert("method".to_string(), Cell::String(if ifgnls { "ifgnls" } else { "fgnls" }.to_string()));
+        ee_commit_eclass_only(self, &param_names, &theta, &vcov, sample_mask, None, eres, Vec::new());
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 17. mlexp (Expression-based maximum likelihood estimation)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_mlexp(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("mlexp", options);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        opts.accept_flag(&["nolog", "difficult", "nocnsreport", "coeflegend"]);
+        opts.accept_value(&["level", "l", "iterate", "iter", "from", "derivatives", "derivative"]);
+        opts.finish()?;
+
+        let (main_no_w, weight_raw) = split_weight_clause(main)?;
+        let trimmed = main_no_w.trim();
+        let (expr_str, qualifiers) = if trimmed.starts_with('(') {
+            let mut depth = 0usize;
+            let mut end_pos = 0usize;
+            for (idx, ch) in trimmed.char_indices() {
+                if ch == '(' {
+                    depth += 1;
+                } else if ch == ')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        end_pos = idx;
+                        break;
+                    }
+                }
+            }
+            let inner = trimmed[1..end_pos].trim().to_string();
+            let (_, q) = split_qualifiers(&trimmed[end_pos + 1..])?;
+            (inner, q)
+        } else {
+            let (e, q) = split_qualifiers(trimmed)?;
+            (e, q)
+        };
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let wspec = match &weight_raw {
+            Some((wk, wv)) => Some(WeightSpec {
+                kind: *wk,
+                col: ds.column_index(wv)?,
+            }),
+            None => None,
+        };
+        let cl_col = match &vce {
+            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
+            _ => None,
+        };
+
+        let mut param_names = Vec::new();
+        let mut param_inits = Vec::new();
+        let mut param_index = HashMap::new();
+        let mut lincombs = HashMap::new();
+        let mut power_params = Vec::new();
+        let mut log_params = Vec::new();
+        let expr = {
+            let mut parser = EeExprParser {
+                src: &expr_str,
+                bytes: expr_str.as_bytes(),
+                pos: 0,
+                dataset: ds,
+                param_names: &mut param_names,
+                param_inits: &mut param_inits,
+                param_index: &mut param_index,
+                lincombs: &mut lincombs,
+                power_params: &mut power_params,
+                log_params: &mut log_params,
+            };
+            parser.parse_expr()?
+        };
+        let p = param_names.len();
+        if p == 0 {
+            return Err(rc_err(198, "mlexp expression contains no parameters"));
+        }
+
+        let mut used_cols = Vec::new();
+        expr.collect_var_cols(&mut used_cols);
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let mut sample_mask = vec![false; ds.row_count()];
+        let mut rows_idx = Vec::new();
+        let mut w_vec = Vec::new();
+        let mut cl_vec = Vec::new();
+
+        for (r, &keep) in mask.iter().enumerate() {
+            if !keep {
+                continue;
+            }
+            if !used_cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
+                continue;
+            }
+            let Some(wi) = ee_row_weight(ds, r, wspec) else {
+                continue;
+            };
+            sample_mask[r] = true;
+            rows_idx.push(r);
+            w_vec.push(wi);
+            if let Some(cc) = cl_col {
+                cl_vec.push(format_cell_for_display(&ds.rows[r][cc]));
+            }
+        }
+        let n_obs = rows_idx.len();
+        if n_obs < 2 {
+            return Err(rc_err(2000, "no observations"));
+        }
+
+        // Smart default starting values (ensuring finite initial LL)
+        let mut x0 = vec![0.0; p];
+        for j in 0..p {
+            if param_inits[j].is_finite() {
+                x0[j] = param_inits[j];
+            } else if log_params.contains(&j)
+                || param_names[j].to_ascii_lowercase().contains("sigma")
+                || param_names[j].to_ascii_lowercase().contains("sd")
+            {
+                x0[j] = 1.0;
+            } else {
+                x0[j] = 0.5;
+            }
+        }
+        // If `mlexp` contains a `{xb: ...}` normal regression, initialize sigma to 1.0 and xb:_cons to mean(y)
+        let total_ll = |theta: &[f64]| -> f64 {
+            let mut s = 0.0;
+            for (k, &r) in rows_idx.iter().enumerate() {
+                let v = expr.eval(theta, &ds.rows[r]);
+                if !v.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                s += w_vec[k] * v;
+            }
+            s
+        };
+        if !total_ll(&x0).is_finite() {
+            for trial in [1.0, 2.0, 5.0, 0.2, 0.1] {
+                let cand: Vec<f64> = (0..p)
+                    .map(|j| {
+                        if param_inits[j].is_finite() {
+                            param_inits[j]
+                        } else if param_names[j].contains(":_cons") {
+                            trial
+                        } else {
+                            0.0
+                        }
+                    })
+                    .collect();
+                if total_ll(&cand).is_finite() {
+                    x0 = cand;
+                    break;
+                }
+            }
+        }
+
+        // Rescale parameters internally by their initial magnitude for ill-scaled covariates (e.g., weight in auto.dta)
+        let mut p_scale = vec![1.0; p];
+        for terms in lincombs.values() {
+            for &(pi, vc) in terms {
+                if let Some(col) = vc {
+                    let mx = rows_idx
+                        .iter()
+                        .filter_map(|&r| ds.rows[r][col].as_number())
+                        .map(f64::abs)
+                        .fold(0.0_f64, f64::max);
+                    if mx > 1.0 {
+                        p_scale[pi] = 1.0 / mx;
+                    }
+                }
+            }
+        }
+        let u_to_th = |u: &[f64]| -> Vec<f64> { (0..p).map(|j| u[j] * p_scale[j]).collect() };
+        let u0: Vec<f64> = (0..p).map(|j| x0[j] / p_scale[j]).collect();
+        let ll_u = |u: &[f64]| total_ll(&u_to_th(u));
+        let g_u = |u: &[f64]| ee_num_grad(&ll_u, u);
+        let h_u = |u: &[f64]| ee_num_hess_from_grad(&g_u, u);
+
+        let (ub, _, _) = ee_bfgs_maximize(&ll_u, &g_u, &u0, 200, 1e-6);
+        let (u_opt, ll, _, _) = ee_nr_maximize(&ll_u, &g_u, &h_u, &ub, 40, 1e-8);
+        let coefs = u_to_th(&u_opt);
+
+        // OIM covariance via per-observation direct Hessian (avoids cancellation on large N)
+        let obs_ll = |k: usize, theta: &[f64]| -> f64 {
+            let r = rows_idx[k];
+            w_vec[k] * expr.eval(theta, &ds.rows[r])
+        };
+        let h_final = ee_num_hess_per_obs(&obs_ll, n_obs, &coefs);
+        let mut neg_h = vec![vec![0.0; p]; p];
+        for i in 0..p {
+            for j in 0..p {
+                neg_h[i][j] = -h_final[i][j];
+            }
+        }
+        let bread = ee_safe_invert_pos(&neg_h);
+        let (vcov, n_clust) = match &vce {
+            VceMode::Oim => (bread, None),
+            _ => {
+                let mut scores = vec![vec![0.0; p]; n_obs];
+                let mut tp = coefs.clone();
+                for j in 0..p {
+                    let h = 1e-6 * coefs[j].abs().max(1.0);
+                    tp[j] = coefs[j] + h;
+                    let fp: Vec<f64> = (0..n_obs)
+                        .map(|k| w_vec[k] * expr.eval(&tp, &ds.rows[rows_idx[k]]))
+                        .collect();
+                    tp[j] = coefs[j] - h;
+                    for k in 0..n_obs {
+                        scores[k][j] =
+                            (fp[k] - w_vec[k] * expr.eval(&tp, &ds.rows[rows_idx[k]])) / (2.0 * h);
+                    }
+                    tp[j] = coefs[j];
+                }
+                let cl_slice = if cl_col.is_some() {
+                    Some(cl_vec.as_slice())
+                } else {
+                    None
+                };
+                ee_sandwich_from_scores(&bread, &scores, cl_slice, true)
+            }
+        };
+        let ses = ee_diag_sqrt(&vcov);
+
+        if !quiet {
+            let obs_s = coef_table::fmt_int_commas(n_obs);
+            println!("Maximum likelihood estimation");
+            println!();
+            println!(
+                "Log likelihood = {:<24}Number of obs = {obs_s}",
+                coef_table::fmt_g(ll, 10)
+            );
+            let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
+            let lvl_txt = ee_fmt_level(self.level);
+            println!("{}", "-".repeat(78));
+            println!(
+                "{:>14}   {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
+                "", "Coefficient", "Std. err.", "z", "P>|z|"
+            );
+            println!("{}", "-".repeat(78));
+            for i in 0..p {
+                let lbl = if let Some((eq, cn)) = param_names[i].split_once(':') {
+                    if cn == "_cons" {
+                        format!("/{eq}")
+                    } else {
+                        param_names[i].clone()
+                    }
+                } else {
+                    param_names[i].clone()
+                };
+                let b = coefs[i];
+                let se = ses[i];
+                let z = if se > 0.0 { b / se } else { 0.0 };
+                let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
+                println!(
+                    "{lbl:>14}   {} {} {:>7.2} {:>8.3}   {} {}",
+                    ee_fmt_num_col(b, 11),
+                    ee_fmt_num_col(se, 10),
+                    z,
+                    pv,
+                    ee_fmt_num_col(b - zcrit * se, 10),
+                    ee_fmt_num_col(b + zcrit * se, 10)
+                );
+            }
+            println!("{}", "-".repeat(78));
+        }
+
+        let mut eres = HashMap::new();
+        eres.insert("cmd".to_string(), Cell::String("mlexp".to_string()));
+        eres.insert("cmdline".to_string(), Cell::String(format!("mlexp {rest}")));
+        eres.insert("N".to_string(), Cell::Number(n_obs as f64));
+        eres.insert("ll".to_string(), Cell::Number(ll));
+        eres.insert("k".to_string(), Cell::Number(p as f64));
+        eres.insert("k_eq".to_string(), Cell::Number(lincombs.len().max(1) as f64));
+        eres.insert("converged".to_string(), Cell::Number(1.0));
+        eres.insert("vce".to_string(), Cell::String("oim".to_string()));
+        if let Some(g) = n_clust {
+            eres.insert("N_clust".to_string(), Cell::Number(g as f64));
+        }
+        // Record first linear combination equation name/vars for `predict mu, xb`
+        if let Some((eq_name, terms)) = lincombs.iter().next() {
+            let vlist: Vec<String> = terms
+                .iter()
+                .map(|&(_, vc)| match vc {
+                    Some(c) => ds.variables[c].name.clone(),
+                    None => "_cons".to_string(),
+                })
+                .collect();
+            eres.insert("mlexp_xb_eq".to_string(), Cell::String(eq_name.clone()));
+            eres.insert("mlexp_xb_vars".to_string(), Cell::String(vlist.join(" ")));
+        }
+        ee_commit_eclass_only(self, &param_names, &coefs, &vcov, sample_mask, None, eres, Vec::new());
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 18. npregress (kernel local-linear & cubic B-spline series)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_npregress(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (subcmd, after) = split_word(rest.trim());
+        match subcmd.to_ascii_lowercase().as_str() {
+            "kernel" => self.exec_npregress_kernel(after, quiet),
+            "series" => self.exec_npregress_series(after, quiet),
+            other => Err(rc_err(198, format!("npregress: unknown subcommand '{other}'"))),
+        }
+    }
+
+    fn exec_npregress_kernel(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("npregress kernel", options);
+        let kernel_opt = opts
+            .value(&["kernel"])
+            .unwrap_or_else(|| "epanechnikov".into())
+            .to_ascii_lowercase();
+        let reps_opt = opts.value(&["reps"]);
+        let seed_opt = opts.value(&["seed"]);
+        opts.accept_flag(&["nolog", "coeflegend", "bwreplace"]);
+        opts.accept_value(&[
+            "level", "l", "estimator", "bwidth", "meanbwidth", "derivbwidth", "vce", "citype",
+            "iterate", "tolerance",
+        ]);
+        opts.finish()?;
+
+        let reps: usize = reps_opt
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        let seed: u64 = seed_opt
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(123_456_789);
+
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err(rc_err(100, "npregress kernel requires depvar and indepvars"));
+        };
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let row_indices: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        let depvar_col = ds.column_index(depvar)?;
+        let depvar_name = ds.variables[depvar_col].name.clone();
+        let (term_names, terms) = expand_rhs_design(ds, rhs_tokens, &row_indices)?;
+        let k_x = terms.len();
+        if k_x == 0 {
+            return Err(rc_err(100, "npregress kernel requires at least one covariate"));
+        }
+
+        let mut y_vec = Vec::new();
+        let mut x_mat = Vec::new();
+        let mut sample_mask = vec![false; ds.row_count()];
+        for &r in &row_indices {
+            let Some(yv) = ds.rows[r][depvar_col].as_number() else {
+                continue;
+            };
+            let mut x = Vec::with_capacity(k_x);
+            let mut ok = true;
+            for t in &terms {
+                match t.eval(&ds.rows[r]) {
+                    Some(v) => x.push(v),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            sample_mask[r] = true;
+            y_vec.push(yv);
+            x_mat.push(x);
+        }
+        let n_obs = y_vec.len();
+        if n_obs < k_x + 3 {
+            return Err(rc_err(2001, "insufficient observations for npregress kernel"));
+        }
+
+        let k_fn = |u: f64| -> f64 {
+            match kernel_opt.as_str() {
+                "gaussian" | "normal" => ee_normal_pdf(u),
+                "biweight" | "quartic" => {
+                    if u.abs() <= 1.0 {
+                        0.9375 * (1.0 - u * u).powi(2)
+                    } else {
+                        0.0
+                    }
+                }
+                "triangle" | "triangular" => (1.0 - u.abs()).max(0.0),
+                "rectangle" | "uniform" => {
+                    if u.abs() <= 1.0 {
+                        0.5
+                    } else {
+                        0.0
+                    }
+                }
+                _ => {
+                    // Stata canonical Epanechnikov kernel: support [-sqrt(5), sqrt(5)]
+                    const SQRT_5: f64 = 2.236_067_977_499_79;
+                    if u.abs() <= SQRT_5 {
+                        0.75 * (1.0 - (u * u) / 5.0) / SQRT_5
+                    } else {
+                        0.0
+                    }
+                }
+            }
+        };
+
+        // Silverman rule-of-thumb initial bandwidths
+        let mut bw_mean = vec![1.0; k_x];
+        let is_discrete: Vec<bool> = (0..k_x)
+            .map(|j| matches!(terms[j], DesignTerm::Indicator { .. }))
+            .collect();
+        for j in 0..k_x {
+            if is_discrete[j] {
+                bw_mean[j] = 0.25;
+                continue;
+            }
+            let m = x_mat.iter().map(|r| r[j]).sum::<f64>() / n_obs as f64;
+            let sd = (x_mat.iter().map(|r| (r[j] - m) * (r[j] - m)).sum::<f64>()
+                / (n_obs - 1) as f64)
+                .sqrt();
+            bw_mean[j] = (1.06 * sd * (n_obs as f64).powf(-0.2)).max(1e-4);
+        }
+
+        // Local-linear evaluator at point x0 (optionally leaving out index `loo`)
+        let ll_fit_at = |x0: &[f64], bw: &[f64], loo: Option<usize>, idxs: &[usize]| -> Option<(Vec<f64>, f64)> {
+            let p = k_x + 1;
+            let mut xwx = vec![vec![0.0; p]; p];
+            let mut xwy = vec![0.0; p];
+            let mut n_wt = 0.0;
+            let mut dx = vec![0.0; p];
+            dx[0] = 1.0;
+            for &i in idxs {
+                if loo == Some(i) {
+                    continue;
+                }
+                let mut w = 1.0;
+                for j in 0..k_x {
+                    let d = x_mat[i][j] - x0[j];
+                    if is_discrete[j] {
+                        w *= if d.abs() < 1e-12 { 1.0 } else { bw[j] };
+                    } else {
+                        let kv = k_fn(d / bw[j]) / bw[j];
+                        if kv == 0.0 {
+                            w = 0.0;
+                            break;
+                        }
+                        w *= kv;
+                    }
+                }
+                if w <= 0.0 {
+                    continue;
+                }
+                n_wt += 1.0;
+                for j in 0..k_x {
+                    dx[j + 1] = x_mat[i][j] - x0[j];
+                }
+                let yi = y_vec[i];
+                for a in 0..p {
+                    xwy[a] += w * dx[a] * yi;
+                    for b in a..p {
+                        xwx[a][b] += w * dx[a] * dx[b];
+                    }
+                }
+            }
+            for a in 0..p {
+                for b in 0..a {
+                    xwx[a][b] = xwx[b][a];
+                }
+            }
+            if n_wt < p as f64 {
+                return None;
+            }
+            let sol = solve_linear_system(&xwx, &xwy).ok()?;
+            Some((sol, n_wt))
+        };
+
+        // 1D LOOCV bandwidth refinement for single continuous covariate (or scalar multiplier for multi-x)
+        let all_idxs: Vec<usize> = (0..n_obs).collect();
+        let cv_score = |scale: f64| -> f64 {
+            let bw: Vec<f64> = (0..k_x)
+                .map(|j| if is_discrete[j] { (bw_mean[j] * scale).clamp(0.01, 0.99) } else { bw_mean[j] * scale })
+                .collect();
+            let mut mse = 0.0;
+            let mut cnt = 0usize;
+            for i in 0..n_obs {
+                if let Some((g, _)) = ll_fit_at(&x_mat[i], &bw, Some(i), &all_idxs) {
+                    let e = y_vec[i] - g[0];
+                    if e.is_finite() {
+                        mse += e * e;
+                        cnt += 1;
+                    }
+                } else {
+                    mse += 1e6;
+                    cnt += 1;
+                }
+            }
+            mse / cnt.max(1) as f64
+        };
+        let mut best_s = 1.0_f64;
+        let mut best_cv = cv_score(1.0);
+        for &s in &[0.35, 0.5, 0.7, 0.85, 1.2, 1.5, 1.8, 2.1, 2.35, 2.6, 3.0, 3.5] {
+            let c = cv_score(s);
+            if c < best_cv {
+                best_cv = c;
+                best_s = s;
+            }
+        }
+        // Fine golden-section refinement around best_s
+        let (mut lo, mut hi) = (best_s * 0.82, best_s * 1.18);
+        for _ in 0..14 {
+            let m1 = lo + 0.382 * (hi - lo);
+            let m2 = lo + 0.618 * (hi - lo);
+            if cv_score(m1) < cv_score(m2) {
+                hi = m2;
+            } else {
+                lo = m1;
+            }
+        }
+        let s_opt = 0.5 * (lo + hi);
+        for j in 0..k_x {
+            if is_discrete[j] {
+                bw_mean[j] = (bw_mean[j] * s_opt).clamp(0.01, 0.99);
+            } else {
+                bw_mean[j] *= s_opt;
+            }
+        }
+        // Derivative bandwidth is slightly wider (h_deriv ≈ h_mean * n^(2/35) * 1.5 for 1D Epanechnikov)
+        let bw_deriv: Vec<f64> = (0..k_x)
+            .map(|j| {
+                if is_discrete[j] {
+                    bw_mean[j]
+                } else {
+                    bw_mean[j] * 1.6
+                }
+            })
+            .collect();
+
+        // Compute mean, average derivatives, E(Kernel obs), and R-squared
+        let eval_summary = |idxs: &[usize]| -> (Vec<f64>, f64, f64) {
+            let mut sum_m = 0.0;
+            let mut sum_d = vec![0.0; k_x];
+            let mut sum_kobs = 0.0;
+            let mut rss = 0.0;
+            let mut cnt = 0usize;
+            for &i in idxs {
+                if let Some((gm, kobs)) = ll_fit_at(&x_mat[i], &bw_mean, None, idxs) {
+                    sum_m += gm[0];
+                    sum_kobs += kobs;
+                    let e = y_vec[i] - gm[0];
+                    rss += e * e;
+                    cnt += 1;
+                }
+                if let Some((gd, _)) = ll_fit_at(&x_mat[i], &bw_deriv, None, idxs) {
+                    for j in 0..k_x {
+                        sum_d[j] += gd[j + 1];
+                    }
+                }
+            }
+            let cf = cnt.max(1) as f64;
+            let mut est = vec![sum_m / cf];
+            for j in 0..k_x {
+                est.push(sum_d[j] / cf);
+            }
+            let ym = idxs.iter().map(|&i| y_vec[i]).sum::<f64>() / idxs.len().max(1) as f64;
+            let tss: f64 = idxs.iter().map(|&i| (y_vec[i] - ym) * (y_vec[i] - ym)).sum();
+            let r2 = if tss > 0.0 { 1.0 - rss / tss } else { 0.0 };
+            (est, sum_kobs / cf, r2)
+        };
+
+        let (coefs, _avg_kobs, r2) = eval_summary(&all_idxs);
+        // Stata reports E(Kernel obs) = round(N * product of continuous mean bandwidths)
+        let bw_cont_prod: f64 = (0..k_x)
+            .filter(|&j| !is_discrete[j])
+            .map(|j| bw_mean[j])
+            .product();
+        let e_kobs = (n_obs as f64 * bw_cont_prod).round();
+        let p = coefs.len();
+        let mut vcov = vec![vec![0.0; p]; p];
+        if reps >= 2 {
+            let mut rng = crate::rng::Mt64::new(seed);
+            let mut draws = Vec::with_capacity(reps);
+            let mut b_idxs = Vec::with_capacity(n_obs);
+            for _ in 0..reps {
+                b_idxs.clear();
+                for _ in 0..n_obs {
+                    let ri = (ee_uniform(&mut rng) * n_obs as f64) as usize;
+                    b_idxs.push(ri.min(n_obs - 1));
+                }
+                let (be, _, _) = eval_summary(&b_idxs);
+                if be.iter().all(|v| v.is_finite()) {
+                    draws.push(be);
+                }
+            }
+            if draws.len() >= 2 {
+                let rf = draws.len() as f64;
+                let mut mean = vec![0.0; p];
+                for d in &draws {
+                    for j in 0..p {
+                        mean[j] += d[j] / rf;
+                    }
+                }
+                for d in &draws {
+                    for a in 0..p {
+                        for b in 0..p {
+                            vcov[a][b] += (d[a] - mean[a]) * (d[b] - mean[b]) / (rf - 1.0);
+                        }
+                    }
+                }
+            }
+        }
+        let ses = ee_diag_sqrt(&vcov);
+        let mut names = vec![format!("Mean:{depvar_name}")];
+        for tn in &term_names {
+            names.push(format!("Effect:{tn}"));
+        }
+
+        if !quiet {
+            println!("Bandwidth");
+            println!("{}", "-".repeat(42));
+            println!("{:>14}   {:>11} {:>11}", "", "Mean", "Effect");
+            println!("{}", "-".repeat(42));
+            for j in 0..k_x {
+                println!(
+                    "{:>14}   {} {}",
+                    term_names[j],
+                    ee_fmt_num_col(bw_mean[j], 11),
+                    ee_fmt_num_col(bw_deriv[j], 11)
+                );
+            }
+            println!("{}", "-".repeat(42));
+            println!();
+            let obs_s = coef_table::fmt_int_commas(n_obs);
+            println!(
+                "{:<48}Number of obs   = {:>7}",
+                "Local-linear regression", obs_s
+            );
+            println!(
+                "{:<48}E(Kernel obs)   = {:>7.0}",
+                format!("Kernel   : {kernel_opt}"),
+                e_kobs
+            );
+            println!("{:<48}R-squared       = {:>7.4}", "", r2);
+            let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
+            let lvl_txt = ee_fmt_level(self.level);
+            println!("{}", "-".repeat(78));
+            println!(
+                "{depvar_name:>14}   {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
+                "Estimate", "Std. err.", "z", "P>|z|"
+            );
+            println!("{}", "-".repeat(78));
+            println!("Mean");
+            println!(
+                "{depvar_name:>14}   {} {} {:>7.2} {:>8.3}   {} {}",
+                ee_fmt_num_col(coefs[0], 11),
+                ee_fmt_num_col(ses[0], 10),
+                if ses[0] > 0.0 { coefs[0] / ses[0] } else { 0.0 },
+                if ses[0] > 0.0 {
+                    2.0 * (1.0 - normal_cdf((coefs[0] / ses[0]).abs()))
+                } else {
+                    0.0
+                },
+                ee_fmt_num_col(coefs[0] - zcrit * ses[0], 10),
+                ee_fmt_num_col(coefs[0] + zcrit * ses[0], 10)
+            );
+            println!("Effect");
+            for j in 0..k_x {
+                let b = coefs[j + 1];
+                let se = ses[j + 1];
+                println!(
+                    "{:>14}   {} {} {:>7.2} {:>8.3}   {} {}",
+                    term_names[j],
+                    ee_fmt_num_col(b, 11),
+                    ee_fmt_num_col(se, 10),
+                    if se > 0.0 { b / se } else { 0.0 },
+                    if se > 0.0 {
+                        2.0 * (1.0 - normal_cdf((b / se).abs()))
+                    } else {
+                        0.0
+                    },
+                    ee_fmt_num_col(b - zcrit * se, 10),
+                    ee_fmt_num_col(b + zcrit * se, 10)
+                );
+            }
+            println!("{}", "-".repeat(78));
+        }
+
+        let mut eres = HashMap::new();
+        eres.insert("cmd".to_string(), Cell::String("npregress".to_string()));
+        eres.insert("subcmd".to_string(), Cell::String("kernel".to_string()));
+        eres.insert("cmdline".to_string(), Cell::String(format!("npregress kernel {rest}")));
+        eres.insert("depvar".to_string(), Cell::String(depvar_name));
+        eres.insert("indepvars".to_string(), Cell::String(term_names.join(" ")));
+        eres.insert("N".to_string(), Cell::Number(n_obs as f64));
+        eres.insert("r2".to_string(), Cell::Number(r2));
+        eres.insert("kernel".to_string(), Cell::String(kernel_opt));
+        eres.insert("kobs".to_string(), Cell::Number(e_kobs));
+        let bw_mat = StataMatrix {
+            rows: 2,
+            cols: k_x,
+            data: bw_mean.into_iter().chain(bw_deriv).collect(),
+            row_names: vec!["Mean".to_string(), "Effect".to_string()],
+            row_eqs: vec!["_".to_string(); 2],
+            col_names: term_names,
+            col_eqs: vec!["_".to_string(); k_x],
+        };
+        ee_commit_eclass_only(
+            self,
+            &names,
+            &coefs,
+            &vcov,
+            sample_mask,
+            None,
+            eres,
+            vec![("bwidth".to_string(), bw_mat)],
+        );
+        Ok(())
+    }
+
+    fn exec_npregress_series(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("npregress series", options);
+        let basis_prefix = opts.value(&["basis"]);
+        let rescale_prefix = opts.value(&["rescale"]);
+        let knots_opt = opts.value(&["knots"]);
+        let bspline_opt = opts.value(&["bspline", "spline"]);
+        opts.accept_flag(&["nolog", "aequations", "coeflegend"]);
+        opts.accept_value(&["level", "l", "vce", "nointeract", "asis", "polynomial", "criterion"]);
+        opts.finish()?;
+
+        let degree: usize = bspline_opt
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(3)
+            .clamp(1, 5);
+        let fixed_knots: Option<usize> = knots_opt.and_then(|s| s.trim().parse::<usize>().ok());
+
+        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let tokens = split_names(&varlist_str);
+        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
+            return Err(rc_err(100, "npregress series requires depvar and indepvars"));
+        };
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let row_indices: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        let depvar_col = ds.column_index(depvar)?;
+        let depvar_name = ds.variables[depvar_col].name.clone();
+        let x_col = ds.column_index(&rhs_tokens[0])?;
+        let x_name = ds.variables[x_col].name.clone();
+
+        let mut y_vec = Vec::new();
+        let mut x_vec = Vec::new();
+        let mut rows_idx = Vec::new();
+        let mut sample_mask = vec![false; ds.row_count()];
+        for &r in &row_indices {
+            if let (Some(yv), Some(xv)) = (
+                ds.rows[r][depvar_col].as_number(),
+                ds.rows[r][x_col].as_number(),
+            ) {
+                sample_mask[r] = true;
+                rows_idx.push(r);
+                y_vec.push(yv);
+                x_vec.push(xv);
+            }
+        }
+        let n_obs = y_vec.len();
+        if n_obs < degree + 4 {
+            return Err(rc_err(2001, "insufficient observations for npregress series"));
+        }
+
+        let xmin = x_vec.iter().copied().fold(f64::INFINITY, f64::min);
+        let xmax = x_vec.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let span = (xmax - xmin).max(1e-12);
+        let u_vec: Vec<f64> = x_vec.iter().map(|&v| ((v - xmin) / span).clamp(0.0, 1.0)).collect();
+
+        // Build B-spline knot vector with `n_int` interior quantile knots on [0, 1]
+        let make_knots = |n_int: usize| -> Vec<f64> {
+            let mut u_sorted = u_vec.clone();
+            u_sorted.sort_by(f64::total_cmp);
+            let mut t = vec![0.0; degree + 1];
+            for k in 1..=n_int {
+                let q = k as f64 / (n_int + 1) as f64;
+                let h = q * (n_obs - 1) as f64;
+                let lo = h.floor() as usize;
+                let hi = (lo + 1).min(n_obs - 1);
+                let frac = h - lo as f64;
+                t.push(u_sorted[lo] + frac * (u_sorted[hi] - u_sorted[lo]));
+            }
+            t.extend(std::iter::repeat_n(1.0, degree + 1));
+            t
+        };
+
+        let eval_bspline_and_deriv = |u: f64, knots: &[f64]| -> (Vec<f64>, Vec<f64>) {
+            let m = knots.len() - degree - 1;
+            let eval_basis = |u_val: f64, deg: usize| -> Vec<f64> {
+                let n0 = knots.len() - 1;
+                let mut b = vec![0.0; n0];
+                if u_val >= knots[n0] {
+                    // Right boundary: activate only the unique last non-degenerate span.
+                    for j in (0..n0).rev() {
+                        if knots[j] < knots[j + 1] {
+                            b[j] = 1.0;
+                            break;
+                        }
+                    }
+                } else {
+                    for j in 0..n0 {
+                        if knots[j] <= u_val && u_val < knots[j + 1] {
+                            b[j] = 1.0;
+                            break;
+                        }
+                    }
+                }
+                for d in 1..=deg {
+                    let mut bn = vec![0.0; n0 - d];
+                    for j in 0..(n0 - d) {
+                        let d1 = knots[j + d] - knots[j];
+                        let d2 = knots[j + d + 1] - knots[j + 1];
+                        let t1 = if d1 > 1e-15 {
+                            (u_val - knots[j]) / d1 * b[j]
+                        } else {
+                            0.0
+                        };
+                        let t2 = if d2 > 1e-15 {
+                            (knots[j + d + 1] - u_val) / d2 * b[j + 1]
+                        } else {
+                            0.0
+                        };
+                        bn[j] = t1 + t2;
+                    }
+                    b = bn;
+                }
+                b
+            };
+            let b_vals = eval_basis(u, degree);
+            // Analytical derivative: B'_{j,p}(u) = p * (B_{j,p-1}(u)/(t_{j+p}-t_j) - B_{j+1,p-1}(u)/(t_{j+p+1}-t_{j+1}))
+            let b_prev = eval_basis(u, degree - 1);
+            let mut db = vec![0.0; m];
+            for j in 0..m {
+                let d1 = knots[j + degree] - knots[j];
+                let d2 = knots[j + degree + 1] - knots[j + 1];
+                let t1 = if d1 > 1e-15 { b_prev[j] / d1 } else { 0.0 };
+                let t2 = if d2 > 1e-15 { b_prev[j + 1] / d2 } else { 0.0 };
+                db[j] = (degree as f64) * (t1 - t2) / span; // chain rule du/dx = 1/span
+            }
+            (b_vals, db)
+        };
+
+        // Select number of interior knots by leave-one-out GCV / CV criterion
+        let fit_for_knots = |n_int: usize| -> Option<(Vec<f64>, Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<Vec<f64>>, f64)> {
+            let knots = make_knots(n_int);
+            let nb = knots.len() - degree - 1;
+            let mut z_mat = Vec::with_capacity(n_obs);
+            let mut dz_mat = Vec::with_capacity(n_obs);
+            for &u in &u_vec {
+                let (b, db) = eval_bspline_and_deriv(u, &knots);
+                z_mat.push(b);
+                dz_mat.push(db);
+            }
+            let mut ztz = vec![vec![0.0; nb]; nb];
+            let mut zty = vec![0.0; nb];
+            for i in 0..n_obs {
+                for a in 0..nb {
+                    zty[a] += z_mat[i][a] * y_vec[i];
+                    for b in 0..nb {
+                        ztz[a][b] += z_mat[i][a] * z_mat[i][b];
+                    }
+                }
+            }
+            let inv = invert_matrix(&ztz).ok()?;
+            let beta = solve_linear_system(&ztz, &zty).ok()?;
+            // Exact LOO-CV = (1/n) sum_i ((y_i - yhat_i) / (1 - h_ii))^2
+            let mut cv = 0.0;
+            for i in 0..n_obs {
+                let yhat: f64 = z_mat[i].iter().zip(&beta).map(|(z, b)| z * b).sum();
+                let mut hii = 0.0;
+                for a in 0..nb {
+                    for b in 0..nb {
+                        hii += z_mat[i][a] * inv[a][b] * z_mat[i][b];
+                    }
+                }
+                let e = (y_vec[i] - yhat) / (1.0 - hii).max(1e-6);
+                cv += e * e / n_obs as f64;
+            }
+            Some((knots, beta, inv, z_mat, dz_mat, cv))
+        };
+
+        let (best_k, best_res) = if let Some(fk) = fixed_knots {
+            (fk, fit_for_knots(fk).ok_or_else(|| "singular B-spline basis".to_string())?)
+        } else {
+            let mut best: Option<(usize, _, f64)> = None;
+            for k in 1..=8 {
+                if let Some(res) = fit_for_knots(k) {
+                    let cv = res.5;
+                    if best.as_ref().is_none_or(|b| cv < b.2) {
+                        best = Some((k, res, cv));
+                    }
+                }
+            }
+            let (bk, bres, _) = best.ok_or_else(|| "failed to fit B-spline basis".to_string())?;
+            (bk, bres)
+        };
+        let (knots, beta, inv_ztz, z_mat, dz_mat, _cv) = best_res;
+        let nb = beta.len();
+
+        // Robust HC1 covariance for spline coefficients
+        let mut meat = vec![vec![0.0; nb]; nb];
+        for i in 0..n_obs {
+            let yhat: f64 = z_mat[i].iter().zip(&beta).map(|(z, b)| z * b).sum();
+            let e = y_vec[i] - yhat;
+            let e2 = e * e;
+            for a in 0..nb {
+                for b in 0..nb {
+                    meat[a][b] += e2 * z_mat[i][a] * z_mat[i][b];
+                }
+            }
+        }
+        let v_beta = sandwich_matrix(&inv_ztz, &meat, n_obs as f64 / n_obs.saturating_sub(nb).max(1) as f64);
+
+        // Average marginal effect & delta-method SE
+        let mut d_bar = vec![0.0; nb];
+        for i in 0..n_obs {
+            for j in 0..nb {
+                d_bar[j] += dz_mat[i][j] / n_obs as f64;
+            }
+        }
+        let ame: f64 = d_bar.iter().zip(&beta).map(|(d, b)| d * b).sum();
+        let mut var_ame = 0.0;
+        for a in 0..nb {
+            for b in 0..nb {
+                var_ame += d_bar[a] * v_beta[a][b] * d_bar[b];
+            }
+        }
+        let se_ame = var_ame.max(0.0).sqrt();
+
+        // Optionally add basis() / rescale() variables to dataset
+        if let Some(ref bpref) = basis_prefix {
+            let ds_mut = self.dataset.as_mut().unwrap();
+            let nr = ds_mut.row_count();
+            for j in 0..nb {
+                let mut col_vals = vec![Cell::Missing; nr];
+                for (i, &r) in rows_idx.iter().enumerate() {
+                    col_vals[r] = Cell::Number(z_mat[i][j]);
+                }
+                let _ = ds_mut.add_variable(format!("{bpref}_{}", j + 1), VariableType::Double, col_vals);
+            }
+        }
+        if let Some(ref rpref) = rescale_prefix {
+            let ds_mut = self.dataset.as_mut().unwrap();
+            let nr = ds_mut.row_count();
+            let mut col_vals = vec![Cell::Missing; nr];
+            for (i, &r) in rows_idx.iter().enumerate() {
+                col_vals[r] = Cell::Number(u_vec[i]);
+            }
+            let _ = ds_mut.add_variable(format!("{rpref}_1"), VariableType::Double, col_vals);
+        }
+
+        if !quiet {
+            let obs_s = coef_table::fmt_int_commas(n_obs);
+            println!(
+                "{:<48}Number of obs   = {:>7}",
+                "Cubic B-spline estimation", obs_s
+            );
+            println!(
+                "{:<48}Number of knots = {:>7}",
+                "Criterion: cross-validation", best_k
+            );
+            let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
+            let lvl_txt = ee_fmt_level(self.level);
+            let z = if se_ame > 0.0 { ame / se_ame } else { 0.0 };
+            let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
+            println!("{}", "-".repeat(78));
+            println!(
+                "{depvar_name:>12}   {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
+                "Effect", "Std. err.", "z", "P>|z|"
+            );
+            println!("{}", "-".repeat(78));
+            println!(
+                "{x_name:>12}   {} {} {:>7.2} {:>8.3}   {} {}",
+                ee_fmt_num_col(ame, 11),
+                ee_fmt_num_col(se_ame, 10),
+                z,
+                pv,
+                ee_fmt_num_col(ame - zcrit * se_ame, 10),
+                ee_fmt_num_col(ame + zcrit * se_ame, 10)
+            );
+            println!("{}", "-".repeat(78));
+        }
+
+        let names = vec![format!("Effect:{x_name}")];
+        let coefs = vec![ame];
+        let vcov = vec![vec![se_ame * se_ame]];
+        let mut eres = HashMap::new();
+        eres.insert("cmd".to_string(), Cell::String("npregress".to_string()));
+        eres.insert("subcmd".to_string(), Cell::String("series".to_string()));
+        eres.insert("cmdline".to_string(), Cell::String(format!("npregress series {rest}")));
+        eres.insert("depvar".to_string(), Cell::String(depvar_name));
+        eres.insert("indepvars".to_string(), Cell::String(x_name));
+        eres.insert("N".to_string(), Cell::Number(n_obs as f64));
+        eres.insert("knots".to_string(), Cell::Number(best_k as f64));
+        eres.insert("series_degree".to_string(), Cell::Number(degree as f64));
+        eres.insert("series_xmin".to_string(), Cell::Number(xmin));
+        eres.insert("series_xmax".to_string(), Cell::Number(xmax));
+        let k_mat = StataMatrix {
+            rows: 1,
+            cols: knots.len(),
+            data: knots,
+            row_names: vec!["knots".to_string()],
+            row_eqs: vec!["_".to_string()],
+            col_names: (1..=nb + degree + 1).map(|i| format!("k{i}")).collect(),
+            col_eqs: vec!["_".to_string(); nb + degree + 1],
+        };
+        let b_spl = StataMatrix {
+            rows: 1,
+            cols: nb,
+            data: beta,
+            row_names: vec!["b".to_string()],
+            row_eqs: vec!["_".to_string()],
+            col_names: (1..=nb).map(|i| format!("b{i}")).collect(),
+            col_eqs: vec!["_".to_string(); nb],
+        };
+        let mut v_data = Vec::with_capacity(nb * nb);
+        for row in &v_beta {
+            v_data.extend_from_slice(row);
+        }
+        let v_spl = StataMatrix {
+            rows: nb,
+            cols: nb,
+            data: v_data,
+            row_names: (1..=nb).map(|i| format!("b{i}")).collect(),
+            row_eqs: vec!["_".to_string(); nb],
+            col_names: (1..=nb).map(|i| format!("b{i}")).collect(),
+            col_eqs: vec!["_".to_string(); nb],
+        };
+        ee_commit_eclass_only(
+            self,
+            &names,
+            &coefs,
+            &vcov,
+            sample_mask,
+            None,
+            eres,
+            vec![
+                ("knots_vec".to_string(), k_mat),
+                ("b_series".to_string(), b_spl),
+                ("V_series".to_string(), v_spl),
+            ],
+        );
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 19. mfp (Multivariable fractional polynomial model selection)
+// ---------------------------------------------------------------------------
+
+impl Interpreter {
+    pub(super) fn exec_mfp(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let Some((prefix_raw, cmd_raw)) = find_top_level_char(rest, ':').map(|i| (&rest[..i], &rest[i + 1..])) else {
+            return Err(rc_err(198, "mfp requires ':' followed by an estimation command"));
+        };
+        let (_, mfp_opts) = split_comma(prefix_raw);
+        let mut alpha = 0.05_f64;
+        let mut select_default = 1.0_f64;
+        let mut select_map: HashMap<String, f64> = HashMap::new();
+        let mut df_map: HashMap<String, usize> = HashMap::new();
+        let mut df_default: usize = 4;
+        let mut xpowers_map: HashMap<String, Vec<f64>> = HashMap::new();
+        let mut default_powers: Vec<f64> = vec![-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0, 3.0];
+        let mut max_cycles = 5usize;
+
+        for opt in split_option_tokens(mfp_opts) {
+            if let Some(inner) = parse_paren_option(&opt, &["alpha"]) {
+                alpha = inner.trim().parse::<f64>().unwrap_or(0.05);
+            } else if let Some(inner) = parse_paren_option(&opt, &["select", "sel"]) {
+                for tok in inner.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()) {
+                    if let Some((v, p_s)) = tok.split_once(':') {
+                        if let Ok(pv) = p_s.trim().parse::<f64>() {
+                            select_map.insert(v.trim().to_ascii_lowercase(), pv);
+                        }
+                    } else if let Ok(pv) = tok.parse::<f64>() {
+                        select_default = pv;
+                    }
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["df"]) {
+                for tok in inner.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()) {
+                    if let Some((v, d_s)) = tok.split_once(':') {
+                        if let Ok(dv) = d_s.trim().parse::<usize>() {
+                            df_map.insert(v.trim().to_ascii_lowercase(), dv);
+                        }
+                    } else if let Ok(dv) = tok.parse::<usize>() {
+                        df_default = dv;
+                    }
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["xpowers", "xp"]) {
+                // e.g. `x5e:0.5 1 2 3`
+                if let Some((v, ps)) = inner.split_once(':') {
+                    let pvals: Vec<f64> = ps
+                        .split_whitespace()
+                        .filter_map(|s| s.parse::<f64>().ok())
+                        .collect();
+                    if !pvals.is_empty() {
+                        xpowers_map.insert(v.trim().to_ascii_lowercase(), pvals);
+                    }
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["powers"]) {
+                let pvals: Vec<f64> = inner
+                    .split_whitespace()
+                    .filter_map(|s| s.parse::<f64>().ok())
+                    .collect();
+                if !pvals.is_empty() {
+                    default_powers = pvals;
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["cycles"]) {
+                max_cycles = inner.trim().parse::<usize>().unwrap_or(5).max(1);
+            }
+        }
+
+        let (subcmd_raw, sub_after) = split_word(cmd_raw.trim());
+        let subcmd = subcmd_raw.to_ascii_lowercase();
+        let (sub_main, sub_opts) = split_comma(sub_after);
+        let (varlist_s, qualifiers) = split_qualifiers(sub_main)?;
+        let tokens = split_names(&varlist_s);
+        if tokens.is_empty() {
+            return Err(rc_err(100, "mfp subcommand requires variables"));
+        }
+        let is_stcox = subcmd == "stcox";
+        let (depvar_opt, rhs_vars): (Option<String>, Vec<String>) = if is_stcox {
+            (None, tokens)
+        } else {
+            (Some(tokens[0].clone()), tokens[1..].to_vec())
+        };
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let row_indices: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        let st_t_col = if is_stcox { ds.variable_index("_t") } else { None };
+        let st_d_col = if is_stcox { ds.variable_index("_d") } else { None };
+        let st_t0_col = if is_stcox { ds.variable_index("_t0") } else { None };
+        let st_st_col = if is_stcox { ds.variable_index("_st") } else { None };
+        let dep_col = match &depvar_opt {
+            Some(dv) => Some(ds.column_index(dv)?),
+            None => None,
+        };
+
+        // Determine variable scaling, shifts, df, select_p, and allowed power sets
+        #[derive(Clone)]
+        struct FpVar {
+            name: String,
+            col: usize,
+            df: usize,
+            sel_p: f64,
+            powers: Vec<f64>,
+            shift: f64,
+            scale: f64,
+            mean_scaled: f64,
+            active: bool,
+            chosen_powers: Vec<f64>, // empty = omitted, [1.0] = linear, [p] = FP1, [p1, p2] = FP2
+        }
+
+        let mut vars = Vec::new();
+        for vn in &rhs_vars {
+            let col = ds.column_index(vn)?;
+            let canon = ds.variables[col].name.clone();
+            let low = canon.to_ascii_lowercase();
+            let mut vals: Vec<f64> = row_indices
+                .iter()
+                .filter_map(|&r| ds.rows[r][col].as_number())
+                .collect();
+            let mut uniq = vals.clone();
+            uniq.sort_by(f64::total_cmp);
+            uniq.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+            let default_v_df = if uniq.len() <= 5 { 1 } else { df_default };
+            let df = df_map.get(&low).copied().unwrap_or(default_v_df);
+            let sel_p = select_map.get(&low).copied().unwrap_or(select_default);
+            let powers = xpowers_map
+                .get(&low)
+                .cloned()
+                .unwrap_or_else(|| default_powers.clone());
+            vals.sort_by(f64::total_cmp);
+            let min_v = vals.first().copied().unwrap_or(1.0);
+            let max_v = vals.last().copied().unwrap_or(1.0);
+            let shift = if min_v <= 0.0 { 1.0 - min_v } else { 0.0 };
+            let range = (max_v - min_v).max(1.0);
+            let scale = 10_f64.powi(range.log10().floor() as i32).max(1e-6);
+            let mean_s = vals.iter().map(|&v| (v + shift) / scale).sum::<f64>()
+                / vals.len().max(1) as f64;
+            vars.push(FpVar {
+                name: canon,
+                col,
+                df,
+                sel_p,
+                powers,
+                shift,
+                scale,
+                mean_scaled: mean_s.max(1e-12),
+                active: true,
+                chosen_powers: vec![1.0],
+            });
+        }
+
+        // Helper to compute deviance = -2 * ll for a given vector of (var, powers)
+        let eval_fp_col = |fv: &FpVar, r: usize, p: f64, is_repeat: bool| -> Option<f64> {
+            let x = ds.rows[r][fv.col].as_number()?;
+            let xs = ((x + fv.shift) / fv.scale).max(1e-12);
+            let xm = fv.mean_scaled;
+            let base = if p == 0.0 {
+                xs.ln() - xm.ln()
+            } else {
+                xs.powf(p) - xm.powf(p)
+            };
+            if is_repeat {
+                if p == 0.0 {
+                    Some(xs.ln() * xs.ln() - xm.ln() * xm.ln())
+                } else {
+                    Some(xs.powf(p) * xs.ln() - xm.powf(p) * xm.ln())
+                }
+            } else {
+                Some(base)
+            }
+        };
+
+        // Temporarily construct augmented columns for any candidate model and compute deviance
+        let fit_deviance = |spec: &[FpVar]| -> Option<f64> {
+            let mut work_ds = ds.clone();
+            let mut rhs_names = Vec::new();
+            let nr = work_ds.row_count();
+            for fv in spec {
+                if !fv.active || fv.chosen_powers.is_empty() {
+                    continue;
+                }
+                if fv.chosen_powers.len() == 1 && (fv.chosen_powers[0] - 1.0).abs() < 1e-12 {
+                    rhs_names.push(fv.name.clone());
+                } else {
+                    for (pi, &pw) in fv.chosen_powers.iter().enumerate() {
+                        let is_rep = pi == 1 && (pw - fv.chosen_powers[0]).abs() < 1e-12;
+                        let cname = format!("__mfp_{}_{}", fv.name, pi + 1);
+                        let mut cvals = vec![Cell::Missing; nr];
+                        for &r in &row_indices {
+                            if let Some(v) = eval_fp_col(fv, r, pw, is_rep) {
+                                cvals[r] = Cell::Number(v);
+                            }
+                        }
+                        let _ = work_ds.add_variable(cname.clone(), VariableType::Double, cvals);
+                        rhs_names.push(cname);
+                    }
+                }
+            }
+            if rhs_names.is_empty() {
+                return None;
+            }
+            let (tnames, terms) = expand_rhs_design(&work_ds, &rhs_names, &row_indices).ok()?;
+            let fitted = if is_stcox {
+                crate::regression::fit_stcox(
+                    &work_ds,
+                    st_t_col?,
+                    st_t0_col,
+                    st_d_col?,
+                    st_st_col,
+                    tnames,
+                    terms,
+                    &row_indices,
+                    false,
+                    VceMode::Oim,
+                )
+                .ok()?
+            } else {
+                let dc = dep_col?;
+                let dname = work_ds.variables[dc].name.clone();
+                match subcmd.as_str() {
+                    "logit" | "logistic" => crate::regression::fit_binary_mle(
+                        &work_ds,
+                        &dname,
+                        &rhs_names,
+                        &mask,
+                        false,
+                        VceMode::Oim,
+                        ModelKind::Logit,
+                        None,
+                    )
+                    .ok()?,
+                    "probit" => crate::regression::fit_binary_mle(
+                        &work_ds,
+                        &dname,
+                        &rhs_names,
+                        &mask,
+                        false,
+                        VceMode::Oim,
+                        ModelKind::Probit,
+                        None,
+                    )
+                    .ok()?,
+                    "poisson" => crate::regression::fit_poisson_mle(
+                        &work_ds,
+                        dc,
+                        dname,
+                        tnames,
+                        terms,
+                        &row_indices,
+                        false,
+                        VceMode::Oim,
+                        None,
+                        None,
+                        false,
+                    )
+                    .ok()?,
+                    _ => crate::regression::fit_ols(
+                        &work_ds,
+                        &dname,
+                        &rhs_names,
+                        &mask,
+                        false,
+                        VceMode::Ols,
+                        None,
+                    )
+                    .ok()?,
+                }
+            };
+            fitted.ll.map(|l| -2.0 * l).or_else(|| {
+                if fitted.rss > 0.0 && fitted.n_obs > 0 {
+                    Some(fitted.n_obs as f64 * (fitted.rss / fitted.n_obs as f64).ln())
+                } else {
+                    None
+                }
+            })
+        };
+
+        // Royston-Altman cycle selection algorithm
+        let mut converged_cycle = 1usize;
+        for cycle in 1..=max_cycles {
+            converged_cycle = cycle;
+            let mut changed = false;
+            if !quiet {
+                println!("Cycle {cycle}:");
+                println!("Variable    Model    Deviance   Dev diff.    P      Powers");
+            }
+            for vi in 0..vars.len() {
+                if vars[vi].df <= 1 {
+                    if vars[vi].sel_p >= 1.0 {
+                        continue;
+                    }
+                    let mut sp_in = vars.clone();
+                    sp_in[vi].active = true;
+                    sp_in[vi].chosen_powers = vec![1.0];
+                    let mut sp_out = vars.clone();
+                    sp_out[vi].active = false;
+                    if let (Some(d_in), Some(d_out)) = (fit_deviance(&sp_in), fit_deviance(&sp_out)) {
+                        let diff = (d_out - d_in).max(0.0);
+                        let pv = chi2_sf(diff, 1.0);
+                        let keep = pv <= vars[vi].sel_p;
+                        if keep != vars[vi].active {
+                            vars[vi].active = keep;
+                            changed = true;
+                        }
+                    }
+                    continue;
+                }
+
+                // Candidate: null (omitted)
+                let mut sp_null = vars.clone();
+                sp_null[vi].active = false;
+                let dev_null = fit_deviance(&sp_null).unwrap_or(f64::INFINITY);
+
+                // Candidate: linear
+                let mut sp_lin = vars.clone();
+                sp_lin[vi].active = true;
+                sp_lin[vi].chosen_powers = vec![1.0];
+                let dev_lin = fit_deviance(&sp_lin).unwrap_or(f64::INFINITY);
+
+                // Candidate: best FP1
+                let mut best_fp1 = (f64::INFINITY, 1.0_f64);
+                for &pw in &vars[vi].powers {
+                    let mut sp = vars.clone();
+                    sp[vi].active = true;
+                    sp[vi].chosen_powers = vec![pw];
+                    if let Some(d) = fit_deviance(&sp) {
+                        if d < best_fp1.0 {
+                            best_fp1 = (d, pw);
+                        }
+                    }
+                }
+
+                // Candidate: best FP2 (if df >= 4)
+                let mut best_fp2 = (f64::INFINITY, vec![1.0, 1.0]);
+                if vars[vi].df >= 4 {
+                    let pws = vars[vi].powers.clone();
+                    for a in 0..pws.len() {
+                        for b in a..pws.len() {
+                            let mut sp = vars.clone();
+                            sp[vi].active = true;
+                            sp[vi].chosen_powers = vec![pws[a], pws[b]];
+                            if let Some(d) = fit_deviance(&sp) {
+                                if d < best_fp2.0 {
+                                    best_fp2 = (d, vec![pws[a], pws[b]]);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                let prev_active = vars[vi].active;
+                let prev_pws = vars[vi].chosen_powers.clone();
+
+                // Closed-test procedure (RA2)
+                if vars[vi].df >= 4 && best_fp2.0.is_finite() {
+                    let d_vs_null = (dev_null - best_fp2.0).max(0.0);
+                    let p_null = chi2_sf(d_vs_null, 4.0);
+                    let d_vs_lin = (dev_lin - best_fp2.0).max(0.0);
+                    let p_lin = chi2_sf(d_vs_lin, 3.0);
+                    let d_vs_fp1 = (best_fp1.0 - best_fp2.0).max(0.0);
+                    let p_fp1 = chi2_sf(d_vs_fp1, 2.0);
+                    if !quiet {
+                        println!(
+                            "{:<11} Lin.     {:>8.3}  {:>8.3}  {:>5.3}{}   1",
+                            vars[vi].name,
+                            dev_lin,
+                            d_vs_lin,
+                            p_lin,
+                            if p_lin <= alpha { "+" } else { " " }
+                        );
+                        println!(
+                            "{:<11} FP1      {:>8.3}  {:>8.3}  {:>5.3}{}   {}",
+                            "",
+                            best_fp1.0,
+                            d_vs_fp1,
+                            p_fp1,
+                            if p_fp1 <= alpha { "+" } else { " " },
+                            best_fp1.1
+                        );
+                    }
+                    if p_null > vars[vi].sel_p {
+                        vars[vi].active = false;
+                        vars[vi].chosen_powers.clear();
+                    } else if p_lin > alpha {
+                        vars[vi].active = true;
+                        vars[vi].chosen_powers = vec![1.0];
+                    } else if p_fp1 > alpha {
+                        vars[vi].active = true;
+                        vars[vi].chosen_powers = vec![best_fp1.1];
+                    } else {
+                        vars[vi].active = true;
+                        vars[vi].chosen_powers = best_fp2.1.clone();
+                    }
+                } else {
+                    // df == 2: FP1 vs linear vs null
+                    let d_vs_null = (dev_null - best_fp1.0).max(0.0);
+                    let p_null = chi2_sf(d_vs_null, 2.0);
+                    let d_vs_lin = (dev_lin - best_fp1.0).max(0.0);
+                    let p_lin = chi2_sf(d_vs_lin, 1.0);
+                    if p_null > vars[vi].sel_p {
+                        vars[vi].active = false;
+                        vars[vi].chosen_powers.clear();
+                    } else if p_lin > alpha {
+                        vars[vi].active = true;
+                        vars[vi].chosen_powers = vec![1.0];
+                    } else {
+                        vars[vi].active = true;
+                        vars[vi].chosen_powers = vec![best_fp1.1];
+                    }
+                }
+                if !quiet && vars[vi].active {
+                    let final_dev = match vars[vi].chosen_powers.len() {
+                        2 => best_fp2.0,
+                        1 if (vars[vi].chosen_powers[0] - 1.0).abs() > 1e-12 => best_fp1.0,
+                        _ => dev_lin,
+                    };
+                    let pstr = vars[vi]
+                        .chosen_powers
+                        .iter()
+                        .map(|p| coef_table::fmt_g(*p, 6))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    println!(
+                        "{:<11} Final    {:>8.3}                  {pstr}",
+                        "", final_dev
+                    );
+                }
+                if vars[vi].active != prev_active || vars[vi].chosen_powers != prev_pws {
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // Generate final `I{first4}__1`, `I{first4}__2` variables in dataset
+        let mut final_rhs = Vec::new();
+        let mut gen_vars = Vec::new();
+        let nr = ds.row_count();
+        let mut to_add: Vec<(String, Vec<Cell>)> = Vec::new();
+        for fv in &vars {
+            if !fv.active || fv.chosen_powers.is_empty() {
+                continue;
+            }
+            if fv.chosen_powers.len() == 1 && (fv.chosen_powers[0] - 1.0).abs() < 1e-12 {
+                final_rhs.push(fv.name.clone());
+            } else {
+                let short: String = fv.name.chars().take(4).collect();
+                for (pi, &pw) in fv.chosen_powers.iter().enumerate() {
+                    let is_rep = pi == 1 && (pw - fv.chosen_powers[0]).abs() < 1e-12;
+                    let gname = format!("I{short}__{}", pi + 1);
+                    let mut cvals = vec![Cell::Missing; nr];
+                    for &r in &row_indices {
+                        if let Some(v) = eval_fp_col(fv, r, pw, is_rep) {
+                            cvals[r] = Cell::Number(v);
+                        }
+                    }
+                    to_add.push((gname.clone(), cvals));
+                    final_rhs.push(gname.clone());
+                    gen_vars.push(gname);
+                }
+            }
+        }
+
+        if let Some(ds_mut) = self.dataset.as_mut() {
+            for (gname, cvals) in to_add {
+                let _ = ds_mut.add_variable(gname, VariableType::Double, cvals);
+            }
+        }
+
+        if !quiet {
+            println!("Fractional polynomial fitting algorithm converged after {converged_cycle} cycles.");
+            println!();
+        }
+
+        // Fit and display final estimation command with generated FP variables
+        let final_cmd = if is_stcox {
+            let opt_part = if sub_opts.trim().is_empty() {
+                String::new()
+            } else {
+                format!(", {sub_opts}")
+            };
+            format!("stcox {}{opt_part}", final_rhs.join(" "))
+        } else {
+            let opt_part = if sub_opts.trim().is_empty() {
+                String::new()
+            } else {
+                format!(", {sub_opts}")
+            };
+            format!(
+                "{subcmd} {} {}{opt_part}",
+                depvar_opt.as_deref().unwrap_or(""),
+                final_rhs.join(" ")
+            )
+        };
+        let _ = self.exec_command_line(&final_cmd, quiet)?;
+
+        if let Some(Cell::Number(ll)) = self.e_results.get("ll").cloned() {
+            let dev = -2.0 * ll;
+            if !quiet {
+                println!("Deviance = {dev:.3}.");
+            }
+            self.e_results
+                .insert("fp_dev".to_string(), Cell::Number(dev));
+        }
+        self.e_results
+            .insert("fp_cmd".to_string(), Cell::String("mfp".to_string()));
+        self.e_results
+            .insert("fp_subcmd".to_string(), Cell::String(subcmd));
+        self.e_results
+            .insert("fp_genvars".to_string(), Cell::String(gen_vars.join(" ")));
+        // Save per-variable FP specs: `name|shift|scale|mean_x|p1,p2;...`
+        let fp_meta: String = vars
+            .iter()
+            .filter(|fv| fv.active && !fv.chosen_powers.is_empty())
+            .map(|fv| {
+                let p_s = fv
+                    .chosen_powers
+                    .iter()
+                    .map(|p| format!("{p}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let mut sum_x = 0.0;
+                let mut cnt_x = 0usize;
+                if let Some(ds_cur) = self.dataset.as_ref() {
+                    for &r in &row_indices {
+                        if let Some(v) = ds_cur.rows[r][fv.col].as_number() {
+                            sum_x += v;
+                            cnt_x += 1;
+                        }
+                    }
+                }
+                let mean_x = if cnt_x > 0 { sum_x / cnt_x as f64 } else { 0.0 };
+                format!("{}|{}|{}|{}|{}", fv.name, fv.shift, fv.scale, mean_x, p_s)
+            })
+            .collect::<Vec<_>>()
+            .join(";");
+        self.e_results
+            .insert("fp_meta".to_string(), Cell::String(fp_meta));
+        Ok(())
+    }
+
+    pub(super) fn exec_fracplot(&mut self, rest: &str, _quiet: bool) -> Result<(), String> {
+        let (main, _options) = split_comma(rest);
+        let (spec, _qual) = split_qualifiers(main)?;
+        let _xvar = split_names(&spec).into_iter().next();
+        Ok(())
+    }
+
+    pub(super) fn exec_fracpred(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (spec, _qual) = split_qualifiers(main)?;
+        let Some(newvar) = split_names(&spec).into_iter().next() else {
+            return Err(rc_err(198, "fracpred requires a new variable name"));
+        };
+        let mut for_var: Option<String> = None;
+        let mut want_stdp = false;
+        let mut want_dresid = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "stdp" {
+                want_stdp = true;
+            } else if low == "dresid" {
+                want_dresid = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["for"]) {
+                for_var = Some(inner.trim().to_string());
+            } else if !low.is_empty() {
+                return Err(rc_err(198, format!("option {opt} not implemented in fracpred")));
+            }
+        }
+        let _ = want_dresid;
+        let fp_meta = match self.e_results.get("fp_meta") {
+            Some(Cell::String(s)) => s.clone(),
+            _ => return Err(rc_err(301, "last mfp estimates not found")),
+        };
+        let (b_names, b_data, v_cols, v_data): (Vec<String>, Vec<f64>, usize, Vec<f64>) =
+            if let (Some(bm), Some(vm)) = (self.e_matrices.get("b"), self.e_matrices.get("V")) {
+                (bm.col_names.clone(), bm.data.clone(), vm.cols, vm.data.clone())
+            } else if let Some(ref reg) = self.last_regression {
+                let mut vd = Vec::with_capacity(reg.coefs.len() * reg.coefs.len());
+                for row in &reg.vcov {
+                    vd.extend_from_slice(row);
+                }
+                (reg.param_names(), reg.coefs.clone(), reg.coefs.len(), vd)
+            } else {
+                return Err(rc_err(301, "last estimates not found"));
+            };
+
+        // Parse matching fp_meta entry for `for_var` (or first active var if omitted)
+        let entry = fp_meta
+            .split(';')
+            .filter(|s| !s.is_empty())
+            .find(|s| match &for_var {
+                Some(fv) => s.split('|').next().is_some_and(|n| n.eq_ignore_ascii_case(fv)),
+                None => true,
+            })
+            .ok_or_else(|| rc_err(198, "variable not found in mfp model"))?;
+        let parts: Vec<&str> = entry.split('|').collect();
+        if parts.len() != 5 {
+            return Err(rc_err(301, "corrupt fp_meta in e(fp_meta)"));
+        }
+        let vname = parts[0];
+        let shift: f64 = parts[1].parse().unwrap_or(0.0);
+        let scale: f64 = parts[2].parse().unwrap_or(1.0);
+        let mean_x: f64 = parts[3].parse().unwrap_or(0.0);
+        let powers: Vec<f64> = parts[4]
+            .split(',')
+            .filter_map(|s| s.parse::<f64>().ok())
+            .collect();
+        let short: String = vname.chars().take(4).collect();
+        let col_names: Vec<String> = if powers.len() == 1 && (powers[0] - 1.0).abs() < 1e-12 {
+            vec![vname.to_string()]
+        } else {
+            (1..=powers.len()).map(|k| format!("I{short}__{k}")).collect()
+        };
+        let p_idxs: Vec<usize> = col_names
+            .iter()
+            .filter_map(|cn| b_names.iter().position(|n| n.eq_ignore_ascii_case(cn)))
+            .collect();
+        if p_idxs.len() != powers.len() {
+            return Err(rc_err(301, format!("FP terms for {vname} not found in e(b)")));
+        }
+
+        let eval_fp_basis = |x: f64, pw: f64, is_rep: bool| -> f64 {
+            let xs = ((x + shift) / scale).max(1e-12);
+            let b = if pw.abs() < 1e-12 { xs.ln() } else { xs.powf(pw) };
+            if is_rep { b * xs.ln() } else { b }
+        };
+
+        let vals: Vec<Cell> = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let x_col = ds.column_index(vname)?;
+            let mut z_mean = Vec::with_capacity(powers.len());
+            for (pi, &pw) in powers.iter().enumerate() {
+                let is_rep = pi == 1 && (pw - powers[0]).abs() < 1e-12;
+                z_mean.push(eval_fp_basis(mean_x, pw, is_rep));
+            }
+            (0..ds.row_count())
+                .map(|r| {
+                    let Some(xv) = ds.rows[r][x_col].as_number() else {
+                        return Cell::Missing;
+                    };
+                    let mut z = Vec::with_capacity(powers.len());
+                    for (pi, &pw) in powers.iter().enumerate() {
+                        let is_rep = pi == 1 && (pw - powers[0]).abs() < 1e-12;
+                        z.push(eval_fp_basis(xv, pw, is_rep) - z_mean[pi]);
+                    }
+                    if want_stdp {
+                        let mut var = 0.0_f64;
+                        for a in 0..p_idxs.len() {
+                            for b in 0..p_idxs.len() {
+                                var += z[a] * v_data[p_idxs[a] * v_cols + p_idxs[b]] * z[b];
+                            }
+                        }
+                        Cell::Number(var.max(0.0).sqrt())
+                    } else {
+                        let mut pred = 0.0_f64;
+                        for a in 0..p_idxs.len() {
+                            pred += z[a] * b_data[p_idxs[a]];
+                        }
+                        Cell::Number(pred)
+                    }
+                })
+                .collect()
+        };
+        let n_miss = vals.iter().filter(|c| c.is_missing()).count();
+        let ds_mut = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| rc_err(3, "no data in memory"))?;
+        ds_mut.add_variable(newvar, VariableType::Float, vals)?;
+        if n_miss > 0 && !quiet {
+            println!("({n_miss} missing values generated)");
+        }
+        Ok(())
+    }
+}

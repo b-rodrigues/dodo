@@ -1,7 +1,8 @@
 # Stata 19 Base Reference Manual — net search
 # https://www.stata.com/manuals/rnetsearch.pdf
 #
-# Manual examples:
+# Manual examples (rnetsearch.pdf prints no static output because results come
+# from the live stata.com web index):
 #   net search random effect
 #   net search weesie
 #   net search weesie, nosj
@@ -19,5 +20,6 @@ test_that("netsearch: manual example commands", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "Search of web resources|packages? found|Stata Journal")
+  expect_manual_output_match(res, "\\(contacting https://www\\.stata\\.com\\)")
+  expect_manual_output_match(res, "([0-9]+ packages? found|no matches found)")
 })

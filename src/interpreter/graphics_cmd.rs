@@ -180,6 +180,18 @@ impl Interpreter {
                     trailing_opts = o.trim().to_string();
                 }
             }
+        } else if trimmed.contains("||") {
+            let parts: Vec<&str> = trimmed.split("||").collect();
+            for p in &parts {
+                let pt = p.trim();
+                if !pt.is_empty() {
+                    layers.push(pt.to_string());
+                }
+            }
+            if let Some(last) = layers.last() {
+                let (_, opts) = split_comma(last);
+                trailing_opts = opts.trim().to_string();
+            }
         } else {
             let (main, opts) = split_comma(trimmed);
             layers.push(main.trim().to_string());
@@ -308,5 +320,1035 @@ impl Interpreter {
                 "GUI/graph command 'graph {subcmd}' is not supported in headless mode (SVG export via `graph export file.svg` is supported; pass --allow-gui-noop to skip)"
             ))
         }
+    }
+
+    pub(super) fn exec_kdensity(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&var_str);
+        let Some(vname) = names.first() else {
+            return Err("kdensity requires a variable name".to_string());
+        };
+        let mut bw_opt: Option<f64> = None;
+        let mut kernel = "epanechnikov".to_string();
+        let mut n_grid: usize = 50;
+        let mut gen_vars: Vec<String> = Vec::new();
+        let mut at_var: Option<String> = None;
+        let mut nograph = false;
+        let (gopts, saving) = self.parse_graph_options(opts_str);
+        for opt in split_option_tokens(opts_str) {
+            let low = opt.to_ascii_lowercase();
+            if low == "nograph" || low == "nogr" {
+                nograph = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["bwidth", "bw"]) {
+                bw_opt = Some(inner.trim().parse::<f64>().map_err(|_| format!("invalid bwidth({inner})"))?);
+            } else if let Some(inner) = parse_paren_option(&opt, &["kernel", "k"]) {
+                let kl = inner.trim().to_ascii_lowercase();
+                kernel = match kl.as_str() {
+                    "ep" | "epa" | "epan" | "epanechnikov" => "epanechnikov".to_string(),
+                    "epan2" => "epan2".to_string(),
+                    "bi" | "biw" | "biweight" => "biweight".to_string(),
+                    "co" | "cos" | "cosine" => "cosine".to_string(),
+                    "ga" | "gau" | "gaussian" => "gaussian".to_string(),
+                    "pa" | "par" | "parzen" => "parzen".to_string(),
+                    "re" | "rec" | "rectangle" => "rectangle".to_string(),
+                    "tr" | "tri" | "triangle" => "triangle".to_string(),
+                    other => other.to_string(),
+                };
+            } else if let Some(inner) = parse_paren_option(&opt, &["n"]) {
+                n_grid = inner.trim().parse::<usize>().unwrap_or(50).max(1);
+            } else if let Some(inner) = parse_paren_option(&opt, &["generate", "gen"]) {
+                gen_vars = split_names(&inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["at"]) {
+                at_var = Some(inner.trim().to_string());
+            }
+        }
+        let (vals, at_vals) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let vc = ds.column_index(vname)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut v = Vec::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel {
+                    if let Some(x) = ds.rows[r][vc].as_number() {
+                        v.push(x);
+                    }
+                }
+            }
+            let av = if let Some(ref atn) = at_var {
+                let ac = ds.column_index(atn)?;
+                Some(ds.rows.iter().map(|row| row[ac].as_number()).collect::<Vec<_>>())
+            } else {
+                None
+            };
+            (v, av)
+        };
+        if vals.len() < 2 {
+            return Err("kdensity: insufficient observations".to_string());
+        }
+        let n = vals.len();
+        let nf = n as f64;
+        let mean = vals.iter().sum::<f64>() / nf;
+        let var = vals.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (nf - 1.0);
+        let sd = var.max(0.0).sqrt();
+        let mut sorted = vals.clone();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        // Stata type-2 quartiles (average at exact integer boundary)
+        let stata_q = |p: f64| -> f64 {
+            let h = nf * p;
+            if (h - h.floor()).abs() < 1e-12 {
+                let i = (h.floor() as usize).clamp(1, n);
+                if i < n {
+                    0.5 * (sorted[i - 1] + sorted[i])
+                } else {
+                    sorted[n - 1]
+                }
+            } else {
+                let i = (h.ceil() as usize).clamp(1, n);
+                sorted[i - 1]
+            }
+        };
+        let iqr = stata_q(0.75) - stata_q(0.25);
+        let m = if iqr > 0.0 { sd.min(iqr / 1.349) } else { sd };
+        let bw = bw_opt.unwrap_or_else(|| 0.9 * m / nf.powf(0.2));
+        let eval_kernel = |z: f64| -> f64 {
+            match kernel.as_str() {
+                "epanechnikov" => {
+                    let s5 = 5.0_f64.sqrt();
+                    if z.abs() < s5 { 0.75 * (1.0 - z * z / 5.0) / s5 } else { 0.0 }
+                }
+                "epan2" => {
+                    if z.abs() < 1.0 { 0.75 * (1.0 - z * z) } else { 0.0 }
+                }
+                "biweight" => {
+                    if z.abs() < 1.0 { (15.0 / 16.0) * (1.0 - z * z).powi(2) } else { 0.0 }
+                }
+                "cosine" => {
+                    if z.abs() < 0.5 { 1.0 + (2.0 * std::f64::consts::PI * z).cos() } else { 0.0 }
+                }
+                "gaussian" => {
+                    (-0.5 * z * z).exp() / (2.0 * std::f64::consts::PI).sqrt()
+                }
+                "parzen" => {
+                    let az = z.abs();
+                    if az <= 0.5 {
+                        (4.0 / 3.0) - 8.0 * az * az + 8.0 * az * az * az
+                    } else if az <= 1.0 {
+                        (8.0 / 3.0) * (1.0 - az).powi(3)
+                    } else {
+                        0.0
+                    }
+                }
+                "rectangle" => {
+                    if z.abs() < 1.0 { 0.5 } else { 0.0 }
+                }
+                "triangle" => {
+                    if z.abs() < 1.0 { 1.0 - z.abs() } else { 0.0 }
+                }
+                _ => {
+                    let s5 = 5.0_f64.sqrt();
+                    if z.abs() < s5 { 0.75 * (1.0 - z * z / 5.0) / s5 } else { 0.0 }
+                }
+            }
+        };
+        let (xs, ds_vals): (Vec<Option<f64>>, Vec<Option<f64>>) = if let Some(ref av) = at_vals {
+            let xs = av.clone();
+            let dv = av
+                .iter()
+                .map(|ox| {
+                    ox.map(|x| {
+                        vals.iter().map(|&v| eval_kernel((x - v) / bw)).sum::<f64>() / (nf * bw)
+                    })
+                })
+                .collect();
+            (xs, dv)
+        } else {
+            let xmin = sorted[0];
+            let xmax = sorted[n - 1];
+            let lo = xmin - 0.0;
+            let hi = xmax + 0.0;
+            let step = if n_grid > 1 { (hi - lo) / ((n_grid - 1) as f64) } else { 0.0 };
+            let xs: Vec<Option<f64>> = (0..n_grid).map(|i| Some(lo + (i as f64) * step)).collect();
+            let dv = xs
+                .iter()
+                .map(|ox| {
+                    ox.map(|x| {
+                        vals.iter().map(|&v| eval_kernel((x - v) / bw)).sum::<f64>() / (nf * bw)
+                    })
+                })
+                .collect();
+            (xs, dv)
+        };
+        if !gen_vars.is_empty() {
+            let ds = self.dataset.as_mut().unwrap();
+            let nrows = ds.row_count();
+            let add_col = |ds: &mut Dataset, name: &str, data: &[Option<f64>]| {
+                if let Some(idx) = ds.variables.iter().position(|v| v.name == name) {
+                    for r in 0..nrows {
+                        ds.rows[r][idx] = data.get(r).and_then(|x| *x).map_or(Cell::Missing, Cell::Number);
+                    }
+                } else {
+                    ds.variables.push(VariableMeta {
+                        name: name.to_string(),
+                        storage_type: VariableType::Float,
+                        format: "%9.0g".to_string(),
+                        value_label: String::new(),
+                        label: String::new(),
+                    });
+                    for r in 0..nrows {
+                        ds.rows[r].push(data.get(r).and_then(|x| *x).map_or(Cell::Missing, Cell::Number));
+                    }
+                }
+            };
+            if gen_vars.len() >= 2 {
+                add_col(ds, &gen_vars[0], &xs);
+                add_col(ds, &gen_vars[1], &ds_vals);
+            } else {
+                add_col(ds, &gen_vars[0], &ds_vals);
+            }
+        }
+        self.r_results.clear();
+        self.r_results.insert("bwidth".to_string(), Cell::Number(bw));
+        self.r_results.insert("n".to_string(), Cell::Number(xs.len() as f64));
+        self.r_results.insert("scale".to_string(), Cell::Number(1.0));
+        self.r_results.insert("kernel".to_string(), Cell::String(kernel.clone()));
+        if !nograph {
+            let pxs: Vec<f64> = xs.iter().zip(&ds_vals).filter_map(|(a, b)| a.zip(*b).map(|(x, _)| x)).collect();
+            let pys: Vec<f64> = xs.iter().zip(&ds_vals).filter_map(|(a, b)| a.zip(*b).map(|(_, y)| y)).collect();
+            if !pxs.is_empty() {
+                let series = vec![crate::graphics::Series {
+                    label: "kdensity".to_string(),
+                    kind: crate::graphics::PlotKind::Line,
+                    xs: pxs,
+                    ys: pys,
+                }];
+                if let Ok(svg) = crate::graphics::render_twoway_svg(&series, vname, &gopts) {
+                    self.maybe_save_svg(&svg, saving)?;
+                    self.last_graph_svg = Some(svg);
+                }
+            }
+        }
+        if !quiet {
+            println!("kernel = {kernel}, bandwidth = {bw:.4}");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_lowess(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&var_str);
+        if names.len() < 2 {
+            return Err("lowess requires yvar and xvar".to_string());
+        }
+        let mut bw = 0.8_f64;
+        let mut gen_var: Option<String> = None;
+        let mut nograph = false;
+        let (gopts, saving) = self.parse_graph_options(opts_str);
+        for opt in split_option_tokens(opts_str) {
+            let low = opt.to_ascii_lowercase();
+            if low == "nograph" || low == "nogr" {
+                nograph = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["bwidth", "bw"]) {
+                bw = inner.trim().parse::<f64>().unwrap_or(0.8).clamp(0.01, 1.0);
+            } else if let Some(inner) = parse_paren_option(&opt, &["generate", "gen"]) {
+                gen_var = Some(inner.trim().to_string());
+            }
+        }
+        let (rows, xs, ys, xname, yname) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let yc = ds.column_index(&names[0])?;
+            let xc = ds.column_index(&names[1])?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let (mut rows, mut xs, mut ys) = (Vec::new(), Vec::new(), Vec::new());
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel {
+                    if let (Some(x), Some(y)) = (ds.rows[r][xc].as_number(), ds.rows[r][yc].as_number()) {
+                        rows.push(r);
+                        xs.push(x);
+                        ys.push(y);
+                    }
+                }
+            }
+            (rows, xs, ys, names[1].clone(), names[0].clone())
+        };
+        let n = xs.len();
+        if n < 3 {
+            return Err("lowess: insufficient observations".to_string());
+        }
+        let k = ((bw * n as f64).floor() as usize).clamp(3, n);
+        let mut yhat = vec![0.0_f64; n];
+        for i in 0..n {
+            let x0 = xs[i];
+            let mut dists: Vec<(f64, usize)> = (0..n).map(|j| ((xs[j] - x0).abs(), j)).collect();
+            dists.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let dmax = dists[k - 1].0.max(1e-12);
+            let mut sw = 0.0;
+            let mut swx = 0.0;
+            let mut swxx = 0.0;
+            let mut swy = 0.0;
+            let mut swxy = 0.0;
+            for &(d, j) in &dists[..k] {
+                let u = (d / dmax).min(1.0);
+                let w = (1.0 - u * u * u).powi(3);
+                let dx = xs[j] - x0;
+                sw += w;
+                swx += w * dx;
+                swxx += w * dx * dx;
+                swy += w * ys[j];
+                swxy += w * dx * ys[j];
+            }
+            let det = sw * swxx - swx * swx;
+            yhat[i] = if det.abs() > 1e-15 {
+                (swxx * swy - swx * swxy) / det
+            } else if sw > 0.0 {
+                swy / sw
+            } else {
+                ys[i]
+            };
+        }
+        if let Some(ref gn) = gen_var {
+            let ds = self.dataset.as_mut().unwrap();
+            let nrows = ds.row_count();
+            let mut col = vec![Cell::Missing; nrows];
+            for (&r, &v) in rows.iter().zip(&yhat) {
+                col[r] = Cell::Number(v);
+            }
+            ds.variables.push(VariableMeta {
+                name: gn.clone(),
+                storage_type: VariableType::Float,
+                format: "%9.0g".to_string(),
+                value_label: String::new(),
+                label: String::new(),
+            });
+            for (r, c) in col.into_iter().enumerate() {
+                ds.rows[r].push(c);
+            }
+        }
+        self.r_results.clear();
+        self.r_results.insert("bwidth".to_string(), Cell::Number(bw));
+        self.r_results.insert("N".to_string(), Cell::Number(n as f64));
+        if !nograph {
+            let mut order: Vec<usize> = (0..n).collect();
+            order.sort_by(|&a, &b| xs[a].total_cmp(&xs[b]));
+            let sxs: Vec<f64> = order.iter().map(|&i| xs[i]).collect();
+            let sys: Vec<f64> = order.iter().map(|&i| yhat[i]).collect();
+            let series = vec![
+                crate::graphics::Series { label: yname, kind: crate::graphics::PlotKind::Scatter, xs, ys },
+                crate::graphics::Series { label: "lowess".to_string(), kind: crate::graphics::PlotKind::Line, xs: sxs, ys: sys },
+            ];
+            let svg = crate::graphics::render_twoway_svg(&series, &xname, &gopts)?;
+            self.maybe_save_svg(&svg, saving)?;
+            self.last_graph_svg = Some(svg);
+        }
+        if !quiet {
+            println!("bandwidth = {}", coef_table::fmt_g(bw, 8));
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_lpoly(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&var_str);
+        if names.len() < 2 {
+            return Err("lpoly requires yvar and xvar".to_string());
+        }
+        let mut degree: usize = 0;
+        let mut bw_opt: Option<f64> = None;
+        let mut kernel = "epanechnikov".to_string();
+        let mut n_grid: Option<usize> = None;
+        let mut gen_vars: Vec<String> = Vec::new();
+        let mut nograph = false;
+        let (gopts, saving) = self.parse_graph_options(opts_str);
+        for opt in split_option_tokens(opts_str) {
+            let low = opt.to_ascii_lowercase();
+            if low == "nograph" || low == "nogr" {
+                nograph = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["degree", "deg"]) {
+                degree = inner.trim().parse::<usize>().unwrap_or(0);
+            } else if let Some(inner) = parse_paren_option(&opt, &["bwidth", "bw"]) {
+                bw_opt = Some(inner.trim().parse::<f64>().map_err(|_| format!("invalid bwidth({inner})"))?);
+            } else if let Some(inner) = parse_paren_option(&opt, &["kernel", "k"]) {
+                kernel = inner.trim().to_ascii_lowercase();
+            } else if let Some(inner) = parse_paren_option(&opt, &["n"]) {
+                n_grid = inner.trim().parse::<usize>().ok();
+            } else if let Some(inner) = parse_paren_option(&opt, &["generate", "gen"]) {
+                gen_vars = split_names(&inner);
+            }
+        }
+        let (xs, ys, xname, yname) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let yc = ds.column_index(&names[0])?;
+            let xc = ds.column_index(&names[1])?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let (mut xs, mut ys) = (Vec::new(), Vec::new());
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel {
+                    if let (Some(x), Some(y)) = (ds.rows[r][xc].as_number(), ds.rows[r][yc].as_number()) {
+                        xs.push(x);
+                        ys.push(y);
+                    }
+                }
+            }
+            (xs, ys, names[1].clone(), names[0].clone())
+        };
+        let n = xs.len();
+        if n < degree + 2 {
+            return Err("lpoly: insufficient observations".to_string());
+        }
+        let xmin = xs.iter().cloned().fold(f64::INFINITY, f64::min);
+        let xmax = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let rng = (xmax - xmin).max(1e-12);
+        // Fan & Gijbels (1996) rule-of-thumb bandwidth using a global polynomial of degree p+2
+        let bw = bw_opt.unwrap_or_else(|| {
+            let p = degree;
+            let q = (p + 4).min(n.saturating_sub(1)).min(5);
+            let cols = q + 1;
+            let mut xtx = vec![vec![0.0_f64; cols]; cols];
+            let mut xty = vec![0.0_f64; cols];
+            let xmean = xs.iter().sum::<f64>() / (n as f64);
+            for i in 0..n {
+                let z = (xs[i] - xmean) / rng;
+                let mut pw = vec![1.0_f64; cols];
+                for j in 1..cols {
+                    pw[j] = pw[j - 1] * z;
+                }
+                for a in 0..cols {
+                    xty[a] += pw[a] * ys[i];
+                    for b in 0..cols {
+                        xtx[a][b] += pw[a] * pw[b];
+                    }
+                }
+            }
+            let beta = crate::regression::invert_matrix(&xtx).map(|inv| {
+                let mut b = vec![0.0_f64; cols];
+                for a in 0..cols {
+                    for c in 0..cols {
+                        b[a] += inv[a][c] * xty[c];
+                    }
+                }
+                b
+            }).unwrap_or_else(|_| vec![0.0; cols]);
+            let mut rss = 0.0;
+            let mut sum_d2 = 0.0;
+            let deriv_order = (p + 1).min(q);
+            for i in 0..n {
+                let z = (xs[i] - xmean) / rng;
+                let mut pred = 0.0;
+                let mut zp = 1.0;
+                for j in 0..cols {
+                    pred += beta[j] * zp;
+                    zp *= z;
+                }
+                rss += (ys[i] - pred).powi(2);
+                let mut d = 0.0;
+                for j in deriv_order..cols {
+                    let mut fac = 1.0;
+                    for k in 0..deriv_order {
+                        fac *= (j - k) as f64;
+                    }
+                    d += beta[j] * fac * z.powi((j - deriv_order) as i32);
+                }
+                let d_orig = d / rng.powi(deriv_order as i32);
+                sum_d2 += d_orig * d_orig;
+            }
+            let sigma2 = (rss / ((n - cols).max(1) as f64)).max(1e-12);
+            let c_kp = match (kernel.as_str(), p) {
+                ("epanechnikov", 0) => 1.7188,
+                ("epanechnikov", 1) => 1.7188,
+                ("epanechnikov", 2) => 2.5231,
+                ("epanechnikov", 3) => 2.2750,
+                _ => 2.0,
+            };
+            if sum_d2 > 1e-18 {
+                c_kp * (sigma2 * rng / sum_d2).powf(1.0 / ((2 * p + 3) as f64))
+            } else {
+                0.2 * rng
+            }
+        });
+        let ng = n_grid.unwrap_or_else(|| n.min(50)).max(2);
+        let step = rng / ((ng - 1) as f64);
+        let gxs: Vec<f64> = (0..ng).map(|i| xmin + i as f64 * step).collect();
+        let p1 = degree + 1;
+        let gys: Vec<f64> = gxs
+            .iter()
+            .map(|&x0| {
+                let mut xtx = vec![vec![0.0_f64; p1]; p1];
+                let mut xty = vec![0.0_f64; p1];
+                for i in 0..n {
+                    let u = (xs[i] - x0) / bw;
+                    let w = if u.abs() < 5.0_f64.sqrt() {
+                        0.75 * (1.0 - u * u / 5.0) / 5.0_f64.sqrt()
+                    } else {
+                        0.0
+                    };
+                    if w <= 0.0 {
+                        continue;
+                    }
+                    let mut pw = vec![1.0_f64; p1];
+                    for j in 1..p1 {
+                        pw[j] = pw[j - 1] * (xs[i] - x0);
+                    }
+                    for a in 0..p1 {
+                        xty[a] += w * pw[a] * ys[i];
+                        for b in 0..p1 {
+                            xtx[a][b] += w * pw[a] * pw[b];
+                        }
+                    }
+                }
+                crate::regression::invert_matrix(&xtx)
+                    .map(|inv| (0..p1).map(|c| inv[0][c] * xty[c]).sum::<f64>())
+                    .unwrap_or(0.0)
+            })
+            .collect();
+        if gen_vars.len() >= 2 {
+            let ds = self.dataset.as_mut().unwrap();
+            let nrows = ds.row_count();
+            for (nm, vals) in [(gen_vars[0].as_str(), &gxs), (gen_vars[1].as_str(), &gys)] {
+                ds.variables.push(VariableMeta {
+                    name: nm.to_string(),
+                    storage_type: VariableType::Float,
+                    format: "%9.0g".to_string(),
+                    value_label: String::new(),
+                    label: String::new(),
+                });
+                for r in 0..nrows {
+                    ds.rows[r].push(vals.get(r).map_or(Cell::Missing, |&v| Cell::Number(v)));
+                }
+            }
+        }
+        self.r_results.clear();
+        self.r_results.insert("bwidth".to_string(), Cell::Number(bw));
+        self.r_results.insert("degree".to_string(), Cell::Number(degree as f64));
+        self.r_results.insert("ngrid".to_string(), Cell::Number(ng as f64));
+        self.r_results.insert("kernel".to_string(), Cell::String(kernel.clone()));
+        if !nograph {
+            let series = vec![
+                crate::graphics::Series { label: yname, kind: crate::graphics::PlotKind::Scatter, xs, ys },
+                crate::graphics::Series { label: "lpoly".to_string(), kind: crate::graphics::PlotKind::Line, xs: gxs, ys: gys },
+            ];
+            let svg = crate::graphics::render_twoway_svg(&series, &xname, &gopts)?;
+            self.maybe_save_svg(&svg, saving)?;
+            self.last_graph_svg = Some(svg);
+        }
+        if !quiet {
+            println!("kernel = {kernel}, degree = {degree}, bandwidth = {bw:.2}");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_rvfplot(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (_, opts_str) = split_comma(rest);
+        let (gopts, saving) = self.parse_graph_options(opts_str);
+        let (xs, ys): (Vec<f64>, Vec<f64>) = {
+            let Some(ref fitted) = self.last_regression else {
+                return Err(crate::errors::rc_err(301, "last estimates not found"));
+            };
+            let Some(ds) = self.dataset.as_ref() else {
+                return Err("no data in memory".to_string());
+            };
+            (0..ds.row_count())
+                .filter_map(|r| {
+                    if !fitted.sample_mask.get(r).copied().unwrap_or(false) {
+                        return None;
+                    }
+                    fitted.predict_xb(ds, r).zip(fitted.predict_residual(ds, r))
+                })
+                .unzip()
+        };
+        if xs.is_empty() {
+            return Err("rvfplot: no fitted values available".to_string());
+        }
+        let series = vec![crate::graphics::Series {
+            label: "Residuals".to_string(),
+            kind: crate::graphics::PlotKind::Scatter,
+            xs,
+            ys,
+        }];
+        let svg = crate::graphics::render_twoway_svg(&series, "Fitted values", &gopts)?;
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            println!("(rvfplot rendered; use `graph export file.svg, replace` to save)");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_cchart(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&var_str);
+        if names.len() < 2 {
+            return Err("cchart requires defect_var and unit_var".to_string());
+        }
+        let (gopts, saving) = self.parse_graph_options(opts_str);
+        let (xs, ys) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let yc = ds.column_index(&names[0])?;
+            let xc = ds.column_index(&names[1])?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let (mut xs, mut ys) = (Vec::new(), Vec::new());
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel {
+                    if let (Some(x), Some(y)) = (ds.rows[r][xc].as_number(), ds.rows[r][yc].as_number()) {
+                        xs.push(x);
+                        ys.push(y);
+                    }
+                }
+            }
+            (xs, ys)
+        };
+        if ys.is_empty() {
+            return Err("cchart: no observations".to_string());
+        }
+        let cbar = ys.iter().sum::<f64>() / (ys.len() as f64);
+        let s = cbar.max(0.0).sqrt();
+        let ucl = cbar + 3.0 * s;
+        let lcl = (cbar - 3.0 * s).max(0.0);
+        let out_cnt = ys.iter().filter(|&&y| y > ucl || y < lcl).count();
+        self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(ys.len() as f64));
+        self.r_results.insert("cbar".to_string(), Cell::Number(cbar));
+        self.r_results.insert("ucl".to_string(), Cell::Number(ucl));
+        self.r_results.insert("lcl".to_string(), Cell::Number(lcl));
+        self.r_results.insert("out".to_string(), Cell::Number(out_cnt as f64));
+        let series = vec![crate::graphics::Series {
+            label: names[0].clone(),
+            kind: crate::graphics::PlotKind::Connected,
+            xs,
+            ys,
+        }];
+        let svg = crate::graphics::render_twoway_svg(&series, &names[1], &gopts)?;
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            println!("UCL = {}", coef_table::fmt_g(ucl, 9));
+            println!("CL  = {}", coef_table::fmt_g(cbar, 9));
+            println!("LCL = {}", coef_table::fmt_g(lcl, 9));
+            println!("{out_cnt} units are out of control.");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_serrbar(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&var_str);
+        if names.len() < 3 {
+            return Err("serrbar requires mvar, svar, and xvar".to_string());
+        }
+        let (gopts, saving) = self.parse_graph_options(opts_str);
+        let mut scale = 1.0_f64;
+        for opt in split_option_tokens(opts_str) {
+            if let Some(inner) = parse_paren_option(&opt, &["scale"]) {
+                scale = inner.trim().parse::<f64>().unwrap_or(1.0);
+            }
+        }
+        let (xs, ys, lo, hi) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let mc = ds.column_index(&names[0])?;
+            let sc = ds.column_index(&names[1])?;
+            let xc = ds.column_index(&names[2])?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let (mut xs, mut ys, mut lo, mut hi) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel {
+                    if let (Some(m), Some(s), Some(x)) = (
+                        ds.rows[r][mc].as_number(),
+                        ds.rows[r][sc].as_number(),
+                        ds.rows[r][xc].as_number(),
+                    ) {
+                        xs.push(x);
+                        ys.push(m);
+                        lo.push(m - scale * s);
+                        hi.push(m + scale * s);
+                    }
+                }
+            }
+            (xs, ys, lo, hi)
+        };
+        let series = vec![
+            crate::graphics::Series { label: names[0].clone(), kind: crate::graphics::PlotKind::Scatter, xs: xs.clone(), ys },
+            crate::graphics::Series { label: "lower".to_string(), kind: crate::graphics::PlotKind::Scatter, xs: xs.clone(), ys: lo },
+            crate::graphics::Series { label: "upper".to_string(), kind: crate::graphics::PlotKind::Scatter, xs, ys: hi },
+        ];
+        let svg = crate::graphics::render_twoway_svg(&series, &names[2], &gopts)?;
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            println!("(serrbar rendered; use `graph export file.svg, replace` to save)");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_smooth(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        // Syntax: smooth smoother[,twice] varname [if] [in], generate(newvar)
+        let trimmed = rest.trim();
+        let (first_tok, after_first) = split_word(trimmed);
+        let (smoother, mut twice, after_sm) = if let Some((sm, mod_tok)) = first_tok.split_once(',') {
+            (sm.trim(), mod_tok.trim().eq_ignore_ascii_case("twice"), after_first.trim())
+        } else {
+            (first_tok.trim(), false, after_first.trim())
+        };
+        let (main, opts_str) = split_comma(after_sm);
+        let mut vpart = main.trim();
+        if let Some(after_tw) = vpart.strip_prefix("twice") {
+            twice = true;
+            vpart = after_tw.trim();
+        }
+        let mut gen_var: Option<String> = None;
+        for opt in split_option_tokens(opts_str) {
+            if let Some(inner) = parse_paren_option(&opt, &["generate", "gen"]) {
+                gen_var = Some(inner.trim().to_string());
+            } else if opt.eq_ignore_ascii_case("twice") {
+                twice = true;
+            }
+        }
+        let (var_str, qualifiers) = split_qualifiers(vpart)?;
+        let vname = var_str.trim();
+        let Some(gn) = gen_var else {
+            return Err("smooth requires generate(newvar)".to_string());
+        };
+        let (rows, ys) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let vc = ds.column_index(vname)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let (mut rows, mut ys) = (Vec::new(), Vec::new());
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel {
+                    if let Some(y) = ds.rows[r][vc].as_number() {
+                        rows.push(r);
+                        ys.push(y);
+                    }
+                }
+            }
+            (rows, ys)
+        };
+        let running_median = |data: &[f64], w: usize| -> Vec<f64> {
+            let n = data.len();
+            if n == 0 || w <= 1 {
+                return data.to_vec();
+            }
+            let half = w / 2;
+            (0..n)
+                .map(|i| {
+                    let lo = i.saturating_sub(half);
+                    let hi = (i + half + 1).min(n);
+                    let mut win: Vec<f64> = data[lo..hi].to_vec();
+                    win.sort_by(|a, b| a.total_cmp(b));
+                    let m = win.len();
+                    if m % 2 == 1 { win[m / 2] } else { 0.5 * (win[m / 2 - 1] + win[m / 2]) }
+                })
+                .collect()
+        };
+        let apply_smooth = |mut x: Vec<f64>| -> Vec<f64> {
+            let sm_low = smoother.to_ascii_lowercase();
+            let seq = if sm_low.is_empty() { "3rs" } else { sm_low.as_str() };
+            for ch in seq.chars() {
+                match ch {
+                    '3' | '4' | '5' | '7' | '9' => {
+                        let w = ch.to_digit(10).unwrap() as usize;
+                        x = running_median(&x, w);
+                    }
+                    '2' => {
+                        if x.len() >= 2 {
+                            let mut out = x.clone();
+                            for i in 1..x.len() {
+                                out[i] = 0.5 * (x[i - 1] + x[i]);
+                            }
+                            x = out;
+                        }
+                    }
+                    'h' => {
+                        if x.len() >= 3 {
+                            let mut out = x.clone();
+                            for i in 1..x.len() - 1 {
+                                out[i] = 0.25 * x[i - 1] + 0.5 * x[i] + 0.25 * x[i + 1];
+                            }
+                            x = out;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            x
+        };
+        let mut sm = apply_smooth(ys.clone());
+        if twice {
+            let resid: Vec<f64> = ys.iter().zip(&sm).map(|(y, s)| y - s).collect();
+            let r_sm = apply_smooth(resid);
+            sm = sm.iter().zip(&r_sm).map(|(a, b)| a + b).collect();
+        }
+        let smoother_label = smoother.to_string();
+        let ds = self.dataset.as_mut().unwrap();
+        let nrows = ds.row_count();
+        let mut col = vec![Cell::Missing; nrows];
+        for (&r, &v) in rows.iter().zip(&sm) {
+            col[r] = Cell::Number(v);
+        }
+        ds.variables.push(VariableMeta {
+            name: gn.clone(),
+            storage_type: VariableType::Float,
+            format: "%9.0g".to_string(),
+            value_label: String::new(),
+            label: format!("{smoother_label} {vname}"),
+        });
+        for (r, c) in col.into_iter().enumerate() {
+            ds.rows[r].push(c);
+        }
+        if !quiet {
+            println!("({} observations smoothed)", sm.len());
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_spikeplot(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let (main, weight_opt) = split_weight_clause(main)?;
+        let (var_str, qualifiers) = split_qualifiers(&main)?;
+        let names = split_names(&var_str);
+        let Some(vname) = names.first() else {
+            return Err("spikeplot requires a variable name".to_string());
+        };
+        let (gopts, saving) = self.parse_graph_options(opts_str);
+        let (xs, ys) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let vc = ds.column_index(vname)?;
+            let wc = match &weight_opt {
+                Some((_, wv)) => Some(ds.column_index(wv)?),
+                None => None,
+            };
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut bins: std::collections::BTreeMap<i64, (f64, f64)> = std::collections::BTreeMap::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel {
+                    if let Some(x) = ds.rows[r][vc].as_number() {
+                        let w = wc.and_then(|c| ds.rows[r][c].as_number()).unwrap_or(1.0);
+                        let key = (x * 1e6).round() as i64;
+                        let entry = bins.entry(key).or_insert((x, 0.0));
+                        entry.1 += w;
+                    }
+                }
+            }
+            let xs: Vec<f64> = bins.values().map(|p| p.0).collect();
+            let ys: Vec<f64> = bins.values().map(|p| p.1).collect();
+            (xs, ys)
+        };
+        let series = vec![crate::graphics::Series {
+            label: vname.clone(),
+            kind: crate::graphics::PlotKind::Bar,
+            xs,
+            ys,
+        }];
+        let svg = crate::graphics::render_twoway_svg(&series, vname, &gopts)?;
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            println!("(spikeplot rendered; use `graph export file.svg, replace` to save)");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_sunflower(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&var_str);
+        if names.len() < 2 {
+            return Err("sunflower requires yvar and xvar".to_string());
+        }
+        let mut binwid = 0.0_f64;
+        let mut petalw = 1usize;
+        let mut dark = 13usize;
+        let (gopts, saving) = self.parse_graph_options(opts_str);
+        for opt in split_option_tokens(opts_str) {
+            if let Some(inner) = parse_paren_option(&opt, &["binwid", "binw", "binwidth"]) {
+                binwid = inner.trim().parse::<f64>().unwrap_or(0.0);
+            } else if let Some(inner) = parse_paren_option(&opt, &["petalw", "petalweight", "pw"]) {
+                petalw = inner.trim().parse::<usize>().unwrap_or(1).max(1);
+            } else if let Some(inner) = parse_paren_option(&opt, &["dark"]) {
+                dark = inner.trim().parse::<usize>().unwrap_or(13).max(1);
+            }
+        }
+        let (xs, ys) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let yc = ds.column_index(&names[0])?;
+            let xc = ds.column_index(&names[1])?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let (mut xs, mut ys) = (Vec::new(), Vec::new());
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel {
+                    if let (Some(x), Some(y)) = (ds.rows[r][xc].as_number(), ds.rows[r][yc].as_number()) {
+                        xs.push(x);
+                        ys.push(y);
+                    }
+                }
+            }
+            (xs, ys)
+        };
+        if xs.is_empty() {
+            return Err("sunflower: no observations".to_string());
+        }
+        let xmin = xs.iter().cloned().fold(f64::INFINITY, f64::min);
+        let xmax = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let ymin = ys.iter().cloned().fold(f64::INFINITY, f64::min);
+        let ymax = ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let xrng = (xmax - xmin).max(1e-12);
+        let yrng = (ymax - ymin).max(1e-12);
+        let dx = if binwid > 0.0 { binwid } else { xrng / 40.0 };
+        let dy = dx * (yrng / xrng) * (3.0_f64.sqrt() / 2.0);
+        // Hexagonal binning matching Stata's sunflower plot (row step dy, shifted odd rows)
+        let mut counts: std::collections::BTreeMap<(i64, i64), usize> = std::collections::BTreeMap::new();
+        for (&x, &y) in xs.iter().zip(&ys) {
+            let row = ((y - ymin) / dy).round() as i64;
+            let shift = if row % 2 != 0 { 0.5 * dx } else { 0.0 };
+            let col = ((x - xmin - shift) / dx).round() as i64;
+            *counts.entry((row, col)).or_insert(0) += 1;
+        }
+        let max_obs = counts.values().copied().max().unwrap_or(0);
+        let mut by_type_petals: std::collections::BTreeMap<(u8, usize), (usize, usize, usize)> = std::collections::BTreeMap::new();
+        for &c in counts.values() {
+            if c < 3 {
+                continue;
+            }
+            if c < dark {
+                let p = c;
+                let e = by_type_petals.entry((0, p)).or_insert((0, 0, 0));
+                e.0 += 1;
+                e.1 += p;
+                e.2 += c;
+            } else {
+                let p = ((c as f64) / (petalw as f64)).round() as usize;
+                let e = by_type_petals.entry((1, p)).or_insert((0, 0, 0));
+                e.0 += 1;
+                e.1 += p * petalw;
+                e.2 += c;
+            }
+        }
+        let series = vec![crate::graphics::Series {
+            label: names[0].clone(),
+            kind: crate::graphics::PlotKind::Scatter,
+            xs,
+            ys,
+        }];
+        let svg = crate::graphics::render_twoway_svg(&series, &names[1], &gopts)?;
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            println!("Bin width          = {}", coef_table::fmt_g(dx, 9));
+            println!("Bin height         = {}", coef_table::fmt_g(dy, 9));
+            println!("Bin aspect ratio   = {}", coef_table::fmt_g(dy / dx, 9));
+            println!("Max obs in a bin   = {max_obs}");
+            println!("Light              = 3");
+            println!("Dark               = {dark}");
+            println!("Petal weight       = {petalw}");
+            println!();
+            println!("  Flower   Petal  No. of    No. of   No. of   No. of");
+            println!("    type  weight  petals   flowers  est. obs  actual obs");
+            println!("{}", "-".repeat(56));
+            for (&(tp, petals), &(flowers, est_obs, act_obs)) in &by_type_petals {
+                let (tname, pw) = if tp == 0 { ("light", 1) } else { ("dark", petalw) };
+                println!("{tname:>8}  {pw:>6}  {petals:>6}  {flowers:>8}  {est_obs:>8}  {act_obs:>10}");
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_marginsplot(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (_, opts_str) = split_comma(rest);
+        let (gopts, saving) = self.parse_graph_options(opts_str);
+        let (xs, ys): (Vec<f64>, Vec<f64>) = if let Some(b) = self.r_matrices.get("b") {
+            ((1..=b.cols).map(|i| i as f64).collect(), b.data.clone())
+        } else if let Some(ref fit) = self.last_regression {
+            ((1..=fit.coefs.len()).map(|i| i as f64).collect(), fit.coefs.clone())
+        } else if let Some(b) = self.e_matrices.get("b") {
+            ((1..=b.cols).map(|i| i as f64).collect(), b.data.clone())
+        } else {
+            return Err(crate::errors::rc_err(301, "previous command was not margins"));
+        };
+        let series = vec![crate::graphics::Series {
+            label: "Margins".to_string(),
+            kind: crate::graphics::PlotKind::Connected,
+            xs,
+            ys,
+        }];
+        let svg = crate::graphics::render_twoway_svg(&series, "Factor", &gopts)?;
+        if !quiet {
+            if let Some(Cell::String(mv)) = self.r_results.get("margin_vars") {
+                if !mv.is_empty() {
+                    println!("Variables that uniquely identify margins: {mv}");
+                }
+            }
+        }
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            println!("(marginsplot rendered; use `graph export file.svg, replace` to save)");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_rocplot(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (_, opts_str) = split_comma(rest);
+        let (gopts, saving) = self.parse_graph_options(opts_str);
+        let (xs, ys): (Vec<f64>, Vec<f64>) = if let Some(ref fitted) = self.last_regression {
+            if let Some(ds) = self.dataset.as_ref() {
+                if let Ok(yc) = ds.column_index(&fitted.depvar_name) {
+                    let mut pairs: Vec<(f64, bool)> = Vec::new();
+                    for r in 0..ds.row_count() {
+                        if !fitted.sample_mask.get(r).copied().unwrap_or(false) {
+                            continue;
+                        }
+                        if let (Some(score), Some(y)) =
+                            (fitted.predict_xb(ds, r), ds.rows[r][yc].as_number())
+                        {
+                            if score.is_finite() {
+                                pairs.push((score, y > 0.0));
+                            }
+                        }
+                    }
+                    let pos = pairs.iter().filter(|&&(_, is_p)| is_p).count() as f64;
+                    let neg = pairs.iter().filter(|&&(_, is_p)| !is_p).count() as f64;
+                    if pos > 0.0 && neg > 0.0 {
+                        pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
+                        let mut fprs = vec![0.0];
+                        let mut tprs = vec![0.0];
+                        let mut tp = 0.0;
+                        let mut fp = 0.0;
+                        for &(_, is_p) in &pairs {
+                            if is_p { tp += 1.0; } else { fp += 1.0; }
+                            fprs.push(fp / neg);
+                            tprs.push(tp / pos);
+                        }
+                        (fprs, tprs)
+                    } else {
+                        (vec![0.0, 1.0], vec![0.0, 1.0])
+                    }
+                } else {
+                    (vec![0.0, 1.0], vec![0.0, 1.0])
+                }
+            } else {
+                (vec![0.0, 1.0], vec![0.0, 1.0])
+            }
+        } else {
+            return Err(crate::errors::rc_err(301, "last estimates not found"));
+        };
+        let series = vec![
+            crate::graphics::Series { label: "ROC".to_string(), kind: crate::graphics::PlotKind::Line, xs, ys },
+            crate::graphics::Series { label: "Reference".to_string(), kind: crate::graphics::PlotKind::Line, xs: vec![0.0, 1.0], ys: vec![0.0, 1.0] },
+        ];
+        let svg = crate::graphics::render_twoway_svg(&series, "1 - Specificity", &gopts)?;
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            if let (Some(area), Some(se)) = (
+                self.e_results.get("area").and_then(Cell::as_number),
+                self.e_results.get("se_area").and_then(Cell::as_number),
+            ) {
+                println!("Area under curve = {area:.4} se(area) = {se:.4}");
+            }
+            println!("(rocplot rendered; use `graph export file.svg, replace` to save)");
+        }
+        Ok(())
     }
 }

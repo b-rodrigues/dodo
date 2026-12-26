@@ -16,7 +16,7 @@ test_that("kwallis: manual example 1 Kruskal-Wallis rank test", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "Kruskal- Wallis equality-of-populations rank test")
+  expect_manual_output_match(res, "Kruskal-\\s*Wallis equality-of-populations rank test")
   expect_manual_output_match(res, "region\\s+Obs\\s+Rank sum")
   expect_manual_output_match(res, "1\\s+9\\s+376\\.50")
   expect_manual_output_match(res, "2\\s+12\\s+294\\.00")

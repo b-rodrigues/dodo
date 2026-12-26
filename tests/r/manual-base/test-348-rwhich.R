@@ -8,7 +8,7 @@ test_that("which: manual example output", {
   res <- run_manual_example(
     c(
       "which summarize",
-      "capture which junk",
+      "capture noisily which junk",
       'display "WHICH_RC=" _rc'
     )
   )

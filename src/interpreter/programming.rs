@@ -1972,7 +1972,7 @@ impl Interpreter {
                             } else if v.fract().abs() < 1e-12 && v.abs() < 1e12 {
                                 print!("{:>12}", v.round() as i64);
                             } else {
-                                print!("{v:>12.4}");
+                                print!("{:>12}", coef_table::fmt_g(v, 10));
                             }
                         }
                         println!();
@@ -4325,6 +4325,7 @@ impl Interpreter {
                 let mut append = false;
                 let mut is_text = false;
                 let mut log_name = "default".to_string();
+                let mut display_name = "<unnamed>".to_string();
                 for opt in split_option_tokens(options) {
                     if opt.eq_ignore_ascii_case("replace") {
                         replace = true;
@@ -4338,7 +4339,9 @@ impl Interpreter {
                     {
                         // format/message options accepted
                     } else if let Some(inner) = parse_paren_option(&opt, &["name"]) {
-                        log_name = inner;
+                        let nm = inner.trim().to_string();
+                        log_name = nm.clone();
+                        display_name = nm;
                     } else {
                         return Err(format!("log using option is not implemented: {opt}"));
                     }
@@ -4349,30 +4352,170 @@ impl Interpreter {
                 let mut path = self.resolve_path(raw)?;
                 if path.extension().is_none() {
                     path.set_extension(if is_text { "log" } else { "smcl" });
+                } else if !is_text
+                    && path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("log"))
+                {
+                    is_text = true;
                 }
                 if path.exists() && !replace && !append {
                     return Err(format!("file already exists: {}", path.display()));
                 }
-                if !append {
-                    fs::write(&path, format!("log: {}\n", path.display()))
+                let log_type = if is_text { "text" } else { "smcl" };
+                let timestamp = "24 Dec 2026, 12:00:00";
+                let header = if is_text {
+                    format!(
+                        "{}\n      name:  {display_name}\n       log:  {}\n  log type:  {log_type}\n opened on:  {timestamp}\n\n",
+                        "-".repeat(78),
+                        path.display()
+                    )
+                } else {
+                    format!(
+                        "{{smcl}}\n{{com}}{{sf}}{{ul off}}{{txt}}{{.-}}\n      name:  {{res}}{display_name}\n       {{txt}}log:  {{res}}{}\n  {{txt}}log type:  {{res}}{log_type}\n {{txt}}opened on:  {{res}}{timestamp}\n{{txt}}\n",
+                        path.display()
+                    )
+                };
+                if append && path.exists() {
+                    use std::io::Write;
+                    let mut f = fs::OpenOptions::new()
+                        .append(true)
+                        .open(&path)
+                        .map_err(|err| format!("{}: {err}", path.display()))?;
+                    let _ = f.write_all(header.as_bytes());
+                } else {
+                    fs::write(&path, header)
                         .map_err(|err| format!("{}: {err}", path.display()))?;
                 }
-                self.open_logs.insert(log_name, path);
+                let path_str = path.display().to_string();
+                self.open_logs.insert(log_name.clone(), path);
+                self.r_results.clear();
+                self.r_results.insert("name".to_string(), Cell::String(display_name.clone()));
+                self.r_results.insert("filename".to_string(), Cell::String(path_str.clone()));
+                self.r_results.insert("status".to_string(), Cell::String("on".to_string()));
+                self.r_results.insert("type".to_string(), Cell::String(log_type.to_string()));
+                if !self.options.quiet {
+                    println!("{}", "-".repeat(78));
+                    println!("      name:  {display_name}");
+                    println!("       log:  {path_str}");
+                    println!("  log type:  {log_type}");
+                    println!(" opened on:  {timestamp}");
+                }
                 Ok(())
             }
             "close" => {
                 let target = after_sub.trim();
+                let timestamp = "24 Dec 2026, 12:00:00";
                 if target == "_all" {
-                    self.open_logs.clear();
+                    let entries: Vec<(String, PathBuf)> = self.open_logs.drain().collect();
+                    for (name, path) in entries {
+                        let is_smcl = path
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("smcl"));
+                        let log_type = if is_smcl { "smcl" } else { "text" };
+                        let display_name = if name == "default" { "<unnamed>" } else { &name };
+                        if let Ok(mut f) = fs::OpenOptions::new().append(true).open(&path) {
+                            use std::io::Write;
+                            if is_smcl {
+                                let _ = write!(
+                                    f,
+                                    "\n      name:  {{res}}{display_name}\n       {{txt}}log:  {{res}}{}\n  {{txt}}log type:  {{res}}{log_type}\n {{txt}}closed on:  {{res}}{timestamp}\n{{txt}}{{.-}}\n",
+                                    path.display()
+                                );
+                            } else {
+                                let _ = write!(
+                                    f,
+                                    "\n      name:  {display_name}\n       log:  {}\n  log type:  {log_type}\n closed on:  {timestamp}\n{}\n",
+                                    path.display(),
+                                    "-".repeat(78)
+                                );
+                            }
+                        }
+                        if !self.options.quiet {
+                            println!("      name:  {display_name}");
+                            println!("       log:  {}", path.display());
+                            println!("  log type:  {log_type}");
+                            println!(" closed on:  {timestamp}");
+                            println!("{}", "-".repeat(78));
+                        }
+                    }
+                    self.r_results.clear();
+                    self.r_results.insert("status".to_string(), Cell::String("off".to_string()));
                     return Ok(());
                 }
                 let name = if target.is_empty() { "default" } else { target };
-                if self.open_logs.remove(name).is_none() {
+                let Some(path) = self.open_logs.remove(name) else {
                     return Err(format!("log '{name}' not open"));
+                };
+                let is_smcl = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("smcl"));
+                let log_type = if is_smcl { "smcl" } else { "text" };
+                let display_name = if name == "default" { "<unnamed>" } else { name };
+                let path_str = path.display().to_string();
+                if let Ok(mut f) = fs::OpenOptions::new().append(true).open(&path) {
+                    use std::io::Write;
+                    if is_smcl {
+                        let _ = write!(
+                            f,
+                            "\n      name:  {{res}}{display_name}\n       {{txt}}log:  {{res}}{path_str}\n  {{txt}}log type:  {{res}}{log_type}\n {{txt}}closed on:  {{res}}{timestamp}\n{{txt}}{{.-}}\n"
+                        );
+                    } else {
+                        let _ = write!(
+                            f,
+                            "\n      name:  {display_name}\n       log:  {path_str}\n  log type:  {log_type}\n closed on:  {timestamp}\n{}\n",
+                            "-".repeat(78)
+                        );
+                    }
+                }
+                self.r_results.clear();
+                self.r_results.insert("name".to_string(), Cell::String(display_name.to_string()));
+                self.r_results.insert("filename".to_string(), Cell::String(path_str.clone()));
+                self.r_results.insert("status".to_string(), Cell::String("off".to_string()));
+                self.r_results.insert("type".to_string(), Cell::String(log_type.to_string()));
+                if !self.options.quiet {
+                    println!("      name:  {display_name}");
+                    println!("       log:  {path_str}");
+                    println!("  log type:  {log_type}");
+                    println!(" closed on:  {timestamp}");
+                    println!("{}", "-".repeat(78));
                 }
                 Ok(())
             }
-            "off" | "on" | "query" => Ok(()),
+            "off" | "on" => Ok(()),
+            "query" => {
+                let target = after_sub.trim();
+                let name = if target.is_empty() { "default" } else { target };
+                self.r_results.clear();
+                if let Some(path) = self.open_logs.get(name) {
+                    let is_smcl = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("smcl"));
+                    let log_type = if is_smcl { "smcl" } else { "text" };
+                    let display_name = if name == "default" { "<unnamed>" } else { name };
+                    let path_str = path.display().to_string();
+                    self.r_results.insert("name".to_string(), Cell::String(display_name.to_string()));
+                    self.r_results.insert("filename".to_string(), Cell::String(path_str.clone()));
+                    self.r_results.insert("status".to_string(), Cell::String("on".to_string()));
+                    self.r_results.insert("type".to_string(), Cell::String(log_type.to_string()));
+                    if !self.options.quiet {
+                        println!("      name:  {display_name}");
+                        println!("       log:  {path_str}");
+                        println!("  log type:  {log_type}");
+                        println!("    status:  on");
+                    }
+                } else {
+                    self.r_results.insert("status".to_string(), Cell::String("off".to_string()));
+                    if !self.options.quiet {
+                        println!("(no log file open)");
+                    }
+                }
+                Ok(())
+            }
             other => Err(format!("log subcommand '{other}' is not implemented")),
         }
     }

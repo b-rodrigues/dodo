@@ -18,9 +18,11 @@ test_that("predict: manual example output", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "Model\\s+427\\.990298\\s+1\\s+427\\.990298\\s+Prob\\s+>\\s+F\\s+=\\s+0\\.0005")
-  expect_manual_output_match(res, "Residual\\s+489\\.873338\\s+20\\s+24\\.4936669\\s+R-squared\\s+=\\s+0\\.4663")
   expect_manual_output_match(res, "weight\\s+-\\.010426\\s+\\.0024942\\s+-4\\.18\\s+0\\.000\\s+-\\.0156287\\s+-\\.0052232")
-  expect_manual_output_match(res, "_cons\\s+48\\.9183\\s+5\\.871851\\s+8\\.33\\s+0\\.000\\s+36\\.66983\\s+61\\.16676")
+  expect_manual_output_match(res, "\\(option xb assumed; fitted values\\)")
+  expect_manual_output_match(res, "\\(52 missing values generated\\)")
+  expect_manual_output_match(res, "mpg\\s+22\\s+24\\.77273\\s+6\\.611187\\s+14\\s+41")
+  expect_manual_output_match(res, "weight\\s+22\\s+2315\\.909\\s+433\\.0035\\s+1760\\s+3420")
+  expect_manual_output_match(res, "pmpg\\s+22\\s+24\\.77273\\s+4\\.514476\\s+13\\.26152\\s+30\\.56861")
 })
 

@@ -24,6 +24,8 @@ test_that("search: manual example searches", {
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Search of web resources from Stata and other users")
-  expect_manual_output_match(res, "Return code 131")
-  expect_manual_output_match(res, "not possible with test")
+  expect_manual_output_match(res, "\\(end of search\\)")
+  expect_manual_output_match(res, "\\[P\\]\\s+error\\s+.*Return code 131")
+  expect_manual_output_match(res, "not possible with test;")
+  expect_manual_output_match(res, "Use testnl\\.")
 })

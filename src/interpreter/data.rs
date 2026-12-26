@@ -3297,6 +3297,7 @@ impl Interpreter {
         r_map.insert("k".to_string(), Cell::Number(k as f64));
         r_map.insert("width".to_string(), Cell::Number(width as f64));
         r_map.insert("widthmax".to_string(), Cell::Number(393_216.0));
+        r_map.insert("changed".to_string(), Cell::Number(0.0));
         r_map.insert(
             "datalabel".to_string(),
             Cell::String(dataset.dataset_label.clone()),
@@ -3371,7 +3372,10 @@ impl Interpreter {
                     | "nodivider"
             ) || parse_paren_option(
                 &opt,
-                &["abbreviate", "ab", "abb", "sep", "separator", "sepby"],
+                &[
+                    "abbreviate", "abbreviat", "abbrevia", "abbrevi", "abbrev", "abbre", "abbr",
+                    "abb", "ab", "sep", "separator", "sepby",
+                ],
             )
             .is_some()
             {

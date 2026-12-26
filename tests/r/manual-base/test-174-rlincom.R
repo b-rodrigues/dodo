@@ -29,7 +29,8 @@ test_that("lincom: manual example 1 linear combinations after regression", {
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
-  expect_manual_output_match(res, "y\\s+148\\s+x1\\s+1\\.457113\\s+1\\.07461")
+  expect_manual_output_match(res, "Number of obs\\s+=\\s+148")
+  expect_manual_output_match(res, "x1\\s+1\\.457113\\s+1\\.07461")
   expect_manual_output_match(res, "R-squared\\s+=\\s+0\\.6670")
   expect_manual_output_match(res, "\\( 1\\)\\s+- x1 \\+ x2 = 0")
   expect_manual_output_match(res, "\\.7645682\\s+\\.9950282\\s+0\\.77\\s+0\\.444\\s+-1\\.20218\\s+2\\.731316")

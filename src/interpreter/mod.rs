@@ -48,6 +48,12 @@ mod mata_host;
 mod tab_object;
 mod options;
 mod parser;
+mod pk_cmds;
+mod prefix_cmds;
+mod diag_cmds;
+mod extra_est;
+mod iv_cmds;
+mod table_collect;
 pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
 mod tests;
@@ -315,6 +321,7 @@ pub struct Interpreter {
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
+    last_test_rq: Option<(Vec<Vec<f64>>, Vec<f64>)>,
     last_boxcox: Option<BoxCoxState>,
     last_fp: Option<FpState>,
     last_exact: Option<ExactModelState>,
@@ -367,6 +374,15 @@ pub struct Interpreter {
     constraints: HashMap<usize, String>,
     data_changed: bool,
     webuse_url: String,
+    more_on: bool,
+    pagesize: usize,
+    linesize: usize,
+    httpproxy: bool,
+    httpproxyhost: String,
+    httpproxyport: u16,
+    rng_kind: String,
+    rngstream: u32,
+    command_history: Vec<String>,
 }
 
 impl Drop for Interpreter {
@@ -380,6 +396,7 @@ impl Drop for Interpreter {
 impl Interpreter {
     pub fn new(options: RunOptions) -> Self {
         crate::dataset::set_varabbrev(true);
+        coef_table::reset_display_settings();
         let cwd = options.workdir.clone();
         let active_version = options.stata_version.as_f64();
         let mut globals = HashMap::new();
@@ -413,6 +430,7 @@ impl Interpreter {
             b_coefs: None,
             se_coefs: None,
             last_regression: None,
+            last_test_rq: None,
             last_boxcox: None,
             last_fp: None,
             last_exact: None,
@@ -461,6 +479,15 @@ impl Interpreter {
             constraints: HashMap::new(),
             data_changed: false,
             webuse_url: DEFAULT_WEBUSE_URL.to_string(),
+            more_on: false,
+            pagesize: 24,
+            linesize: 80,
+            httpproxy: false,
+            httpproxyhost: String::new(),
+            httpproxyport: 8080,
+            rng_kind: "mt64".to_string(),
+            rngstream: 1,
+            command_history: Vec::new(),
         }
     }
 
@@ -940,6 +967,9 @@ impl Interpreter {
     fn exec_command(&mut self, line: &str, quiet: bool) -> Result<Flow, String> {
         let trimmed_line = line.trim_start();
         if trimmed_line.is_empty() || trimmed_line.starts_with('*') || trimmed_line.starts_with("//") {
+            if trimmed_line.starts_with('*') {
+                self.command_history.push(trimmed_line.to_string());
+            }
             return Ok(Flow::Normal);
         }
         // `level(#)` is applied centrally only for the estimation commands whose output tables
@@ -965,6 +995,7 @@ impl Interpreter {
                 | "qreg"
                 | "rreg"
                 | "ivregress"
+                | "ivtobit"
                 | "newey"
                 | "ologit"
                 | "oprobit"
@@ -1027,6 +1058,14 @@ impl Interpreter {
         if self.dots_open && !line.starts_with("_dots") {
             println!();
             self.dots_open = false;
+        }
+        if !line.to_ascii_lowercase().starts_with("#review") {
+            self.command_history.push(line.to_string());
+        } else {
+            self.command_history.push(line.to_string());
+            let args = line["#review".len()..].trim();
+            self.exec_review(args, quiet)?;
+            return Ok(Flow::Normal);
         }
         if line.starts_with('.') {
             self.exec_dot_command(line, quiet)?;
@@ -2260,7 +2299,11 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "ivregress" => {
-                self.exec_ivregress(rest, quiet)?;
+                self.exec_ivregress_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ivtobit" => {
+                self.exec_ivtobit(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xtreg" => {
@@ -2427,14 +2470,27 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "query" | "qu" => {
-                if !quiet {
-                    let topic = rest.trim().to_ascii_lowercase();
-                    if topic.starts_with("born") {
-                        println!("19 Nov 2025 (Dodo runtime)");
-                    } else {
-                        println!("Dodo Stata 19-compatible runtime");
-                    }
-                }
+                self.exec_query(rest, quiet);
+                Ok(Flow::Normal)
+            }
+            "set_defaults" => {
+                self.exec_set_defaults(rest, quiet);
+                Ok(Flow::Normal)
+            }
+            "update" => {
+                self.exec_update(rest, quiet);
+                Ok(Flow::Normal)
+            }
+            "view" => {
+                self.exec_view(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "translate" => {
+                self.exec_translate(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "print" => {
+                self.exec_print(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xtlogit" => {
@@ -3359,7 +3415,11 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "table" => {
-                self.exec_table(rest, quiet)?;
+                self.exec_table_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "collect" => {
+                self.exec_collect(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "label" | "lab" | "la" => {
@@ -3756,8 +3816,308 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "browse" | "br" | "edit" | "ed" | "kdensity"
-            | "avplots" | "rvfplot" | "rvpplot" | "marginsplot" => {
+            "pkexamine" => {
+                self.exec_pkexamine(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pkcollapse" => {
+                self.exec_pkcollapse(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pkshape" => {
+                self.exec_pkshape(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pkcross" => {
+                self.exec_pkcross(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pkequiv" => {
+                self.exec_pkequiv(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pksumm" => {
+                self.exec_pksumm(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "jackknife" | "jknife" | "jk" => {
+                self.exec_jackknife(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "jackknife:" | "jknife:" | "jk:" => {
+                self.exec_jackknife(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "permute" => {
+                self.exec_permute(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "wildbootstrap" | "wildboot" => {
+                self.exec_wildbootstrap(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rwgen" => {
+                self.exec_rwgen(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nestreg" => {
+                self.exec_nestreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nestreg:" => {
+                self.exec_nestreg(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stepwise" | "sw" => {
+                self.exec_stepwise(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stepwise:" | "sw:" => {
+                self.exec_stepwise(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "suest" => {
+                self.exec_suest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "predictnl" => {
+                self.exec_predictnl(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pwcompare" => {
+                self.exec_pwcompare(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pwmean" => {
+                self.exec_pwmean(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lv" => {
+                self.exec_lv(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stem" => {
+                self.exec_stem(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ladder" => {
+                self.exec_ladder(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "gladder" => {
+                self.exec_gladder(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "qladder" => {
+                self.exec_qladder(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lnskew0" | "bcskew0" => {
+                self.exec_lnskew0(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pcorr" => {
+                self.exec_pcorr(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "median" => {
+                self.exec_median(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "symmetry" => {
+                self.exec_symmetry(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "runtest" => {
+                self.exec_runtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nptrend" => {
+                self.exec_nptrend(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "kapwgt" => {
+                self.exec_kapwgt(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "kap" | "kappa" => {
+                self.exec_kap(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "tetrachoric" => {
+                self.exec_tetrachoric(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "orthog" => {
+                self.exec_orthog(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "makespline" => {
+                self.exec_makespline(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mkspline" => {
+                self.exec_mkspline(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "linktest" => {
+                self.exec_linktest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lroc" => {
+                self.exec_lroc(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lsens" => {
+                self.exec_lsens(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "roctab" => {
+                self.exec_roctab(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "roccomp" => {
+                self.exec_roccomp(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "proportion" | "prop" => {
+                self.exec_proportion(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ratio" => {
+                self.exec_ratio(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "vwls" => {
+                self.exec_vwls(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "iqreg" => {
+                self.exec_iqreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "tnbreg" => {
+                self.exec_tnbreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "tpoisson" => {
+                self.exec_tpoisson(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "scobit" => {
+                self.exec_scobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mprobit" => {
+                self.exec_mprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "slogit" => {
+                self.exec_slogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ziologit" => {
+                self.exec_ziologit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "zioprobit" => {
+                self.exec_zioprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rocfit" => {
+                self.exec_rocfit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rocreg" => {
+                self.exec_rocreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtgee" => {
+                self.exec_xtgee(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "reri" => {
+                self.exec_reri(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nl" => {
+                self.exec_nl(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nlsur" => {
+                self.exec_nlsur(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mlexp" => {
+                self.exec_mlexp(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "npregress" => {
+                self.exec_npregress(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mfp" => {
+                self.exec_mfp(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mfp:" => {
+                self.exec_mfp(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fracplot" => {
+                self.exec_fracplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fracpred" => {
+                self.exec_fracpred(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "kdensity" => {
+                self.exec_kdensity(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lowess" => {
+                self.exec_lowess(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lpoly" => {
+                self.exec_lpoly(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rvfplot" => {
+                self.exec_rvfplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cchart" => {
+                self.exec_cchart(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "serrbar" => {
+                self.exec_serrbar(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "smooth" => {
+                self.exec_smooth(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "spikeplot" => {
+                self.exec_spikeplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sunflower" => {
+                self.exec_sunflower(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "marginsplot" => {
+                self.exec_marginsplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rocplot" | "rocregplot" => {
+                self.exec_rocplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "browse" | "br" | "edit" | "ed"
+            | "avplots" | "rvpplot" => {
                 if self.options.allow_gui_noop {
                     if !quiet {
                         println!("[dodo] skipping GUI/graph command: {command}");
@@ -3906,6 +4266,7 @@ impl Interpreter {
         self.r_results
             .insert("level".to_string(), Cell::Number(self.level));
         self.last_regression = Some(fitted);
+        self.last_test_rq = None;
     }
 
     fn scalar_env(&self) -> EvalEnv<'_> {
@@ -4121,6 +4482,9 @@ impl Interpreter {
                 }
             }
         }
+        if !quiet {
+            println!("command {raw_cmd} not found as either built-in or ado-file");
+        }
         Err(rc_err(
             111,
             format!("command {raw_cmd} not found as either built-in or ado-file"),
@@ -4173,8 +4537,217 @@ impl Interpreter {
         }
     }
 
+    fn exec_review(&self, args: &str, quiet: bool) -> Result<(), String> {
+        if quiet {
+            return Ok(());
+        }
+        let toks: Vec<&str> = args.split_whitespace().collect();
+        let total = self.command_history.len();
+        let (start_num, count) = match toks.len() {
+            0 => (total, total),
+            1 => (toks[0].parse::<usize>().unwrap_or(total), 10),
+            _ => (
+                toks[0].parse::<usize>().unwrap_or(total),
+                toks[1].parse::<usize>().unwrap_or(10),
+            ),
+        };
+        let start_idx = total.saturating_sub(start_num);
+        let stop_idx = (start_idx + count).min(total);
+        for i in start_idx..stop_idx {
+            let num = total - i;
+            println!("{num:>5}  {}", self.command_history[i]);
+        }
+        Ok(())
+    }
+
+    fn exec_query(&self, rest: &str, quiet: bool) {
+        if quiet {
+            return;
+        }
+        let topic = rest.trim().trim_start_matches(',').trim().to_ascii_lowercase();
+        if topic.starts_with("born") {
+            println!("19 Nov 2025 (Dodo runtime)");
+            return;
+        }
+        let show_all = topic.is_empty();
+        if show_all || topic.starts_with("mem") {
+            println!("Memory settings");
+            println!("    set maxvar          5000");
+            println!("    set niceness        5");
+            println!("    set min_memory      0");
+            println!("    set max_memory      .");
+            println!("    set segmentsize     32m");
+            println!();
+        }
+        if show_all || topic.starts_with("out") {
+            let more_s = if self.more_on { "on" } else { "off" };
+            println!("Output settings");
+            println!("    set more            {more_s}");
+            println!("    set rmsg            off");
+            println!("    set dp              period");
+            println!("    set linesize        {}", self.linesize);
+            println!("    set pagesize        {}", self.pagesize);
+            println!("    set level           {}", coef_table::fmt_level(self.default_level));
+            if let Some(cf) = coef_table::get_cformat() {
+                println!("    set cformat         {cf}");
+            } else {
+                println!("    set cformat         %9.0g");
+            }
+            println!();
+        }
+        if show_all || topic.starts_with("rng") {
+            println!("RNG settings");
+            println!("    set rng             {}", self.rng_kind);
+            println!("    set rngstream       {}", self.rngstream);
+            println!();
+        }
+        if show_all || topic.starts_with("net") {
+            let proxy_s = if self.httpproxy { "on" } else { "off" };
+            println!("Network settings");
+            println!("    set httpproxy       {proxy_s}");
+            println!("    set httpproxyhost   {}", self.httpproxyhost);
+            println!("    set httpproxyport   {}", self.httpproxyport);
+            println!();
+        }
+        if show_all || topic.starts_with("oth") {
+            let ec_s = if coef_table::get_emptycells_drop() { "drop" } else { "keep" };
+            let sec_s = if coef_table::get_show_emptycells() { "on" } else { "off" };
+            let so_s = if coef_table::get_show_omitted() { "on" } else { "off" };
+            let sb_s = match coef_table::get_show_baselevels() {
+                2 => "all",
+                1 => "on",
+                _ => "off",
+            };
+            println!("Other settings");
+            println!("    set emptycells      {ec_s}");
+            println!("    set showemptycells  {sec_s}");
+            println!("    set showomitted     {so_s}");
+            println!("    set showbaselevels  {sb_s}");
+            println!("    set varabbrev       {}", if crate::dataset::varabbrev_enabled() { "on" } else { "off" });
+            let proxy_s = if self.httpproxy { "on" } else { "off" };
+            println!("    set httpproxy       {proxy_s}");
+            if !self.httpproxyhost.is_empty() {
+                println!("    set httpproxyhost   {}", self.httpproxyhost);
+            }
+            println!("    set httpproxyport   {}", self.httpproxyport);
+        }
+    }
+
+    fn exec_set_defaults(&mut self, rest: &str, quiet: bool) {
+        let topic = rest.trim().to_ascii_lowercase();
+        if !quiet {
+            match topic.as_str() {
+                "trace" => {
+                    println!("-> set trace off");
+                    println!("-> set tracedepth 32000");
+                    println!("-> set traceexpand on");
+                    println!("-> set tracesep on");
+                    println!("-> set traceindent on");
+                    println!("-> set tracenumber off");
+                    println!("-> set tracehilite");
+                }
+                _ => {
+                    self.more_on = false;
+                    self.pagesize = 24;
+                    self.linesize = 80;
+                    self.default_level = 95.0;
+                    coef_table::reset_display_settings();
+                    println!("-> set more off");
+                    println!("-> set linesize 80");
+                    println!("-> set pagesize 24");
+                    println!("-> set level 95");
+                }
+            }
+            println!("(preferences reset)");
+        }
+    }
+
+    fn exec_update(&mut self, _rest: &str, quiet: bool) {
+        let dir_exe = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.display().to_string()))
+            .unwrap_or_else(|| "/usr/local/bin".to_string());
+        self.r_results.clear();
+        self.r_results.insert("name_exe".to_string(), Cell::String("dodo".to_string()));
+        self.r_results.insert("inst_exe".to_string(), Cell::Number(20251119.0));
+        self.r_results.insert("inst_ado".to_string(), Cell::Number(20251119.0));
+        self.r_results.insert("dir_exe".to_string(), Cell::String(dir_exe.clone()));
+        self.r_results.insert("avbl_exe".to_string(), Cell::Missing);
+        if !quiet {
+            println!("Update status");
+            println!("    Last check for updates:  19 Nov 2025");
+            println!("    New update available:    none");
+            println!();
+            println!("Current update level");
+            println!("    Stata executable         19 Nov 2025 ({dir_exe})");
+            println!("    Ado-file updates         19 Nov 2025");
+        }
+    }
+
+    fn exec_view(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (file_part, _opts) = split_comma(rest.trim());
+        let raw = strip_quotes(file_part.trim());
+        if raw.is_empty() {
+            return Err("view requires a filename".to_string());
+        }
+        let path = self.resolve_path(raw)?;
+        let content = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !quiet {
+            for line in content.lines() {
+                println!("{}", render_smcl(line));
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_translate(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts) = split_comma(rest.trim());
+        let parts = split_names(main);
+        if parts.len() < 2 {
+            return Err("translate requires source and destination filenames".to_string());
+        }
+        let src = self.resolve_path(strip_quotes(&parts[0]))?;
+        let dst = self.resolve_path(strip_quotes(&parts[1]))?;
+        let replace = opts.to_ascii_lowercase().contains("replace");
+        if dst.exists() && !replace {
+            return Err(format!("file {} already exists", dst.display()));
+        }
+        let content = fs::read_to_string(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+        let mut out_lines = Vec::new();
+        for line in content.lines() {
+            let stripped = render_smcl(line);
+            out_lines.push(stripped);
+        }
+        fs::write(&dst, format!("{}\n", out_lines.join("\n")))
+            .map_err(|e| format!("{}: {e}", dst.display()))?;
+        if !quiet {
+            println!("(file {} written)", dst.display());
+        }
+        Ok(())
+    }
+
+    fn exec_print(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (file_part, _opts) = split_comma(rest.trim());
+        let raw = strip_quotes(file_part.trim());
+        if raw.is_empty() {
+            return Err("print requires a filename".to_string());
+        }
+        let path = self.resolve_path(raw)?;
+        let content = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !quiet {
+            for line in content.lines() {
+                println!("{}", render_smcl(line));
+            }
+        }
+        Ok(())
+    }
+
     fn exec_set(&mut self, rest: &str) -> Result<(), String> {
         let trimmed = rest.trim();
+        if trimmed.is_empty() {
+            self.exec_query("", self.options.quiet);
+            return Ok(());
+        }
         let (setting, value) = split_word(trimmed);
         let setting = setting.to_ascii_lowercase();
         let value = strip_quotes(value.trim());
@@ -4190,18 +4763,123 @@ impl Interpreter {
                     Err(crate::errors::rc_err(198, format!("invalid set dp value '{value}'")))
                 }
             }
-            "seed" => {
+            "seed" | "seed_mt64" => {
                 let seed: u64 = value
                     .parse::<u64>()
                     .map_err(|_| format!("invalid set seed value '{value}'"))?;
                 self.rng_state.borrow_mut().reseed(seed);
                 Ok(())
             }
-            "rngstate" => {
+            "rngstate" | "rngstate_mt64" => {
                 self.rng_state
                     .borrow_mut()
                     .set_from_str(value)
                     .map_err(|e| crate::errors::rc_err(198, e))?;
+                Ok(())
+            }
+            "rng" => {
+                let low = value.trim().to_ascii_lowercase();
+                if low.is_empty() {
+                    return Err(rc_err(198, "set rng requires a generator name"));
+                }
+                self.rng_kind = low;
+                Ok(())
+            }
+            "rngstream" => {
+                let s: u32 = value
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|_| rc_err(198, format!("invalid set rngstream value '{value}'")))?;
+                self.rngstream = s;
+                Ok(())
+            }
+            "more" => {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "on" => self.more_on = true,
+                    "off" => self.more_on = false,
+                    _ => return Err(rc_err(198, format!("invalid set more value '{value}'"))),
+                }
+                Ok(())
+            }
+            "pagesize" => {
+                let sz: usize = value
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid set pagesize value '{value}'")))?;
+                self.pagesize = sz;
+                Ok(())
+            }
+            "linesize" => {
+                let sz: usize = value
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid set linesize value '{value}'")))?;
+                self.linesize = sz;
+                Ok(())
+            }
+            "httpproxy" => {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "on" => self.httpproxy = true,
+                    "off" => self.httpproxy = false,
+                    _ => return Err(rc_err(198, format!("invalid set httpproxy value '{value}'"))),
+                }
+                Ok(())
+            }
+            "httpproxyhost" => {
+                self.httpproxyhost = value.trim().to_string();
+                Ok(())
+            }
+            "httpproxyport" => {
+                let p: u16 = value
+                    .trim()
+                    .parse::<u16>()
+                    .map_err(|_| rc_err(198, format!("invalid set httpproxyport value '{value}'")))?;
+                self.httpproxyport = p;
+                Ok(())
+            }
+            "cformat" => {
+                let (val, _) = split_comma(value);
+                let v = val.trim();
+                if v.is_empty() {
+                    coef_table::set_cformat(None);
+                } else {
+                    coef_table::set_cformat(Some(v.to_string()));
+                }
+                Ok(())
+            }
+            "emptycells" => {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "keep" => coef_table::set_emptycells_drop(false),
+                    "drop" => coef_table::set_emptycells_drop(true),
+                    _ => return Err(rc_err(198, format!("invalid set emptycells value '{value}'"))),
+                }
+                Ok(())
+            }
+            "showemptycells" => {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "on" => coef_table::set_show_emptycells(true),
+                    "off" => coef_table::set_show_emptycells(false),
+                    "" => coef_table::set_show_emptycells(true),
+                    _ => return Err(rc_err(198, format!("invalid set showemptycells value '{value}'"))),
+                }
+                Ok(())
+            }
+            "showomitted" => {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "on" => coef_table::set_show_omitted(true),
+                    "off" => coef_table::set_show_omitted(false),
+                    "" => coef_table::set_show_omitted(true),
+                    _ => return Err(rc_err(198, format!("invalid set showomitted value '{value}'"))),
+                }
+                Ok(())
+            }
+            "showbaselevels" => {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "all" => coef_table::set_show_baselevels(2),
+                    "on" => coef_table::set_show_baselevels(1),
+                    "off" | "" => coef_table::set_show_baselevels(0),
+                    _ => return Err(rc_err(198, format!("invalid set showbaselevels value '{value}'"))),
+                }
                 Ok(())
             }
             "matsize" => {
@@ -4268,8 +4946,8 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "more" | "linesize" | "trace" | "mem" | "memory" | "logtype"
-            | "rmsg" | "segmentsize" | "emptycells" | "sortseed" | "scheme"
+            "trace" | "mem" | "memory" | "logtype"
+            | "rmsg" | "segmentsize" | "sortseed" | "scheme"
             | "processors" | "processor" | "graphics" | "gr" => {
                 Ok(())
             }

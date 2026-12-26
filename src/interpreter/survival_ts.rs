@@ -465,7 +465,16 @@ impl Interpreter {
         self.r_results.insert("df".to_string(), Cell::Number(df));
         self.r_results.insert("p".to_string(), Cell::Number(p));
         if !quiet {
-            println!("Likelihood-ratio test ({m1_name} vs {m2_name}): LR chi2({df:.0}) = {chi2:.4}, Prob > chi2 = {p:.4}");
+            let (nested, full) = if m1.rank <= m2.rank {
+                (m1_name.as_str(), m2_name)
+            } else {
+                (m2_name, m1_name.as_str())
+            };
+            println!("Likelihood-ratio test");
+            println!("Assumption: {nested} nested within {full}");
+            println!();
+            println!(" LR chi2({df:.0}) = {chi2:>6.2}");
+            println!("Prob > chi2 = {p:>6.4}");
         }
         Ok(())
     }

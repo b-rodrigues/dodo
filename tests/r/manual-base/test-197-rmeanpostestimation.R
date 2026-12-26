@@ -21,6 +21,6 @@ test_that("meanpostestimation: estat sd after mean on fuel data", {
   expect_manual_output_match(res, "Mean estimation\\s+Number of obs\\s*=\\s*12")
   expect_manual_output_match(res, "mpg1\\s+21\\s+\\.7881701")
   expect_manual_output_match(res, "mpg2\\s+22\\.75\\s+\\.9384465")
-  expect_manual_output_match(res, "mpg1\\s+2\\.730301")
-  expect_manual_output_match(res, "mpg2\\s+3\\.250874")
+  expect_manual_output_match(res, "mpg1\\s+21\\s+2\\.730301")
+  expect_manual_output_match(res, "mpg2\\s+22\\.75\\s+3\\.250874")
 })

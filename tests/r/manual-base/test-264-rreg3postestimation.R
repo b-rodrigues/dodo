@@ -39,10 +39,13 @@ test_that("reg3postestimation: manual example output", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "price\\s+-1\\.014345\\s+\\.3742036\\s+-2\\.71\\s+0\\.007")
+  expect_manual_output_match(res, "price\\s+\\.5773133\\s+\\.1749974\\s+3\\.30\\s+0\\.001")
   expect_manual_output_match(res, "\\(49 real changes made\\)")
   expect_manual_output_match(res, "option xb assumed; fitted values")
-  expect_manual_output_match(res, "demand\\s+49")
-  expect_manual_output_match(res, "supply\\s+49")
+  # Expected summary stats at mean exogenous values from [R] reg3 Ex 2 coefficients
+  expect_manual_output_match(res, "demand\\s+49\\s+12\\.618\\d*\\s+2\\.924\\d*\\s+6\\.76(79|8)\\d*\\s+19\\.03[67]\\d*")
+  expect_manual_output_match(res, "supply\\s+49\\s+12\\.618\\d*\\s+1\\.664\\d*\\s+8\\.965\\d*\\s+15\\.94[78]\\d*")
   expect_manual_plot_saved(res, "fitted.svg")
 })
 

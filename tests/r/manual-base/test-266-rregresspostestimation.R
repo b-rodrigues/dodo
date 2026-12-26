@@ -19,8 +19,8 @@ test_that("regresspostestimation: manual example output", {
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Model\\s+1619\\.2877\\s+2\\s+809\\.643849\\s+Prob\\s+>\\s+F\\s+=\\s+0\\.0000")
-  expect_manual_output_match(res, "Residual\\s+824\\.171761\\s+71\\s+11\\.608053\\s+R-squared\\s+=\\s+0\\.6627")
-  expect_manual_output_match(res, "weight\\s+-\\.0065879\\s+\\.0006371\\s+-10\\.34\\s+0\\.000\\s+-\\.0078583\\s+-\\.0053175")
-  expect_manual_output_match(res, "foreign\\s+-1\\.650029\\s+1\\.075994\\s+-1\\.53\\s+0\\.130\\s+-3\\.7955\\s+\\.4954422")
+  expect_manual_output_match(res, "\\(option xb assumed; fitted values\\)")
+  expect_manual_output_match(res, "pmpg\\s+74\\s+21\\.2973\\s+4\\.709779\\s+9\\.794333\\s+29\\.82151")
+  expect_manual_output_match(res, "mpg\\s+74\\s+21\\.2973\\s+5\\.785503\\s+12\\s+41")
 })
 

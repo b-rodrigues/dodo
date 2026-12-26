@@ -95,7 +95,7 @@ pub fn fit_poisson_mle(
     }
 
     let n = y.len();
-    if n <= p {
+    if n < p {
         return Err("insufficient observations".to_string());
     }
     let sum_w: f64 = w_vec.iter().sum();
@@ -1637,7 +1637,7 @@ pub fn fit_glm_gamma_log(
         sample_mask[row_idx] = true;
     }
     let n = y.len();
-    if n <= p {
+    if n < p {
         return Err("insufficient observations".to_string());
     }
 

@@ -101,6 +101,30 @@ pub(super) fn strip_factor_prefix(part: &str) -> (bool, FactorBase, &str) {
             return (true, base, &rest[dot + 1..]);
         }
         (false, FactorBase::DefaultFirst, part)
+    } else if let Some(rest) = part
+        .strip_prefix('b')
+        .or_else(|| part.strip_prefix('B'))
+    {
+        if let Some(dot) = rest.find('.') {
+            let spec = rest[..dot].trim();
+            let spec_unwrapped = spec
+                .strip_prefix('(')
+                .and_then(|s| s.strip_suffix(')'))
+                .unwrap_or(spec)
+                .trim()
+                .to_ascii_lowercase();
+            let base = match spec_unwrapped.as_str() {
+                "n" | "none" => Some(FactorBase::None),
+                "first" => Some(FactorBase::DefaultFirst),
+                "last" => Some(FactorBase::Last),
+                "freq" => Some(FactorBase::Freq),
+                other => other.parse::<f64>().ok().map(FactorBase::Specific),
+            };
+            if let Some(base) = base {
+                return (true, base, &rest[dot + 1..]);
+            }
+        }
+        (false, FactorBase::DefaultFirst, part)
     } else if let Some((prefix, rest)) = part.split_once('.') {
         if !prefix.is_empty() && !rest.is_empty() && !rest.contains('.') {
             let pl = prefix.to_ascii_lowercase();
@@ -371,20 +395,29 @@ pub fn expand_rhs_design(
     rhs_tokens: &[String],
     est_rows: &[usize],
 ) -> Result<(Vec<String>, Vec<DesignTerm>), String> {
-    // Collect continuous variables that appear as main effects (standalone or via `##`).
+    // Collect continuous and factor variables that appear as main effects (standalone or via `##`).
     let mut main_cont_vars: Vec<String> = Vec::new();
+    let mut main_factor_vars: Vec<String> = Vec::new();
     for tok in rhs_tokens {
         if tok.contains("##") {
             for part in tok.split("##") {
                 if let Some(rest) = part.strip_prefix("c.").or_else(|| part.strip_prefix("C.")) {
                     main_cont_vars.push(rest.to_ascii_lowercase());
+                } else {
+                    let (_, _, base) = strip_factor_prefix(part);
+                    main_factor_vars.push(base.to_ascii_lowercase());
                 }
             }
         } else if !tok.contains('#') {
             if let Some(rest) = tok.strip_prefix("c.").or_else(|| tok.strip_prefix("C.")) {
                 main_cont_vars.push(rest.to_ascii_lowercase());
-            } else if !tok.contains('.') {
-                main_cont_vars.push(tok.to_ascii_lowercase());
+            } else {
+                let (is_fac, _, base) = strip_factor_prefix(tok);
+                if is_fac {
+                    main_factor_vars.push(base.to_ascii_lowercase());
+                } else if !tok.contains('.') {
+                    main_cont_vars.push(tok.to_ascii_lowercase());
+                }
             }
         }
     }
@@ -402,8 +435,17 @@ pub fn expand_rhs_design(
                         .map(|r| r.to_ascii_lowercase())
                 })
                 .collect();
-            let all_levels = !cont_parts.is_empty()
-                && cont_parts.iter().any(|cv| !main_cont_vars.contains(cv));
+            let all_levels = if !cont_parts.is_empty() {
+                cont_parts.iter().any(|cv| !main_cont_vars.contains(cv))
+            } else {
+                // Pure-factor `#` interaction (e.g. `rep78#foreign`): Stata keeps all cells
+                // (using `ibn.` on each factor) when main effects aren't separately included.
+                parts.iter().all(|p| {
+                    let (_, _, base) = strip_factor_prefix(p);
+                    let bl = base.to_ascii_lowercase();
+                    !main_cont_vars.contains(&bl) && !main_factor_vars.contains(&bl)
+                })
+            };
             expand_hash_token(dataset, &parts, est_rows, all_levels)?
         } else {
             expand_rhs_token(dataset, token, est_rows)?

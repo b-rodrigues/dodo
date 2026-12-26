@@ -27,7 +27,13 @@ test_that("pkequiv: manual example output", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "ratio \\(%\\)\\s+80\\s+125\\s+91\\.087\\s+116\\.210\\s+102\\.885")
+  expect_manual_output_match(res, "Bootstrap prob\\. that confidence interval is within equivalence limits\\s*=\\s*0\\.901")
+  expect_manual_output_match(res, "Upper\\s*=\\s*-2\\.816\\s+p-value\\s*=\\s*0\\.0069")
+  expect_manual_output_match(res, "Lower\\s*=\\s*3\\.638\\s+p-value\\s*=\\s*0\\.0013")
   expect_manual_output_match(res, "difference\\s+-30\\.296\\s+30\\.296\\s+-11\\.332\\s+26\\.416\\s+7\\.542")
-  expect_manual_output_match(res, "The\\s+90%\\s+CI\\s+for\\s+the\\s+ratio\\s+of\\s+arithmetic\\s+means,\\s+\\[92\\.519%,\\s+117\\.439%\\],\\s+is\\s+not\\s+exactly\\s+the\\s+same\\s+as\\s+the")
+  expect_manual_output_match(res, "ratio \\(%\\)\\s+80\\s+120\\s+92\\.519\\s+117\\.439\\s+104\\.979")
+  expect_manual_output_match(res, "Upper\\s*=\\s*-2\\.123\\s+p-value\\s*=\\s*0\\.0260")
+  expect_manual_output_match(res, "Lower\\s*=\\s*3\\.531\\s+p-value\\s*=\\s*0\\.0017")
 })
 

@@ -2730,8 +2730,15 @@ pub(crate) fn render_smcl(input: &str) -> String {
                     low.as_str(),
                     "txt" | "res" | "err" | "inp" | "text" | "result" | "error" | "input"
                         | "bf" | "it" | "sf" | "ul" | "ul off" | "ul on" | "smcl" | "asis"
-                        | "p_end" | "reset"
+                        | "p_end" | "reset" | "com"
                 ) {
+                    i += rel_end + 2;
+                    continue;
+                }
+                if low == ".-" {
+                    for _ in 0..78 {
+                        out.push('-');
+                    }
                     i += rel_end + 2;
                     continue;
                 }
@@ -3591,6 +3598,53 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         .position(|p| p.eq_ignore_ascii_case(target) || canon_factor(p) == target_canon)
     {
         return Ok(pos);
+    }
+    // Also match `#` interactions regardless of part order and optional `c.` prefix
+    // (e.g. `smokes#3.agecat` matching `3.agecat#c.smokes`).
+    if target.contains('#') {
+        let sorted_parts = |s: &str| -> Vec<String> {
+            let mut v: Vec<String> = canon_factor(s)
+                .split('#')
+                .map(|part| {
+                    part.strip_prefix("c.")
+                        .unwrap_or(part)
+                        .to_string()
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        let t_parts = sorted_parts(target);
+        if let Some(pos) = param_names
+            .iter()
+            .position(|p| p.contains('#') && sorted_parts(p) == t_parts)
+        {
+            return Ok(pos);
+        }
+    }
+    // Support Stata `var@lvl.overvar` syntax (e.g. `heartatk@1.sex` after `total ..., over(sex)`).
+    if let Some((lhs_var, rhs_over)) = target.split_once('@') {
+        let lvl = rhs_over
+            .split_once('.')
+            .map(|(l, _)| l)
+            .unwrap_or(rhs_over)
+            .trim();
+        let eq_lvl = format!("{}:{lvl}", lhs_var.trim());
+        if let Some(pos) = param_names
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(&eq_lvl) || p.eq_ignore_ascii_case(lvl))
+        {
+            return Ok(pos);
+        }
+        // Also try matching `c.var@lvl.overvar`
+        let c_pref = format!("c.{target}");
+        let c_canon = canon_factor(&c_pref);
+        if let Some(pos) = param_names
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(&c_pref) || canon_factor(p) == c_canon)
+        {
+            return Ok(pos);
+        }
     }
     // Fall back to unambiguous variable-name abbreviation (e.g. `educ` -> `education`)
     if !target.contains(':') && !target.contains('.') && !target.contains('#') {
@@ -4559,7 +4613,7 @@ pub(super) fn compute_collapse_stat(
                     }
                 }
                 "median" | "p50" => Ok(weighted_percentile(&mut pairs, 50.0)),
-                "iqr" => {
+                "iqr" | "q" => {
                     let q75 = weighted_percentile(&mut pairs, 75.0);
                     let q25 = weighted_percentile(&mut pairs, 25.0);
                     match (q75, q25) {
@@ -4669,14 +4723,12 @@ pub(super) fn print_tab_summary_row(label: &str, vals: &[f64], weights: Option<&
     let kind = weights.map(|_| WeightKind::FWeight);
     let stats = summary_stats(vals, weights, kind);
     let count = stats.n.round() as usize;
+    let mean_s = super::coef_table::fmt_g(stats.mean, 10);
     if let Some(var) = stats.var.filter(|v| v.is_finite() && *v >= 0.0) {
-        let sd = var.sqrt();
-        println!(
-            "{label:>12} | {:>11.4} {sd:>11.4} {count:>10}",
-            stats.mean
-        );
+        let sd_s = super::coef_table::fmt_g(var.sqrt(), 10);
+        println!("{label:>12}   {mean_s:>10} {sd_s:>10} {count:>10}");
     } else {
-        println!("{label:>12} | {:>11.4}           . {count:>10}", stats.mean);
+        println!("{label:>12}   {mean_s:>10}          . {count:>10}");
     }
 }
 
@@ -4913,6 +4965,7 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "cd"
             | "clear"
             | "codebook"
+            | "collect"
             | "collapse"
             | "compress"
             | "confirm"
@@ -4973,6 +5026,7 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "inspect"
             | "isid"
             | "ivregress"
+            | "ivtobit"
             | "keep"
             | "l"
             | "la"
@@ -5098,6 +5152,19 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "datasig"
             | "unab"
             | "xtset"
+            | "pkexamine" | "pkcollapse" | "pkshape" | "pkcross" | "pkequiv" | "pksumm"
+            | "jackknife" | "permute" | "wildbootstrap" | "rwgen" | "nestreg" | "stepwise"
+            | "suest" | "predictnl" | "pwcompare" | "pwmean"
+            | "lv" | "stem" | "ladder" | "gladder" | "qladder" | "lnskew0" | "bcskew0"
+            | "pcorr" | "median" | "symmetry" | "runtest" | "nptrend" | "kapwgt" | "kap"
+            | "kappa" | "tetrachoric" | "orthog" | "makespline" | "mkspline" | "linktest"
+            | "lroc" | "lsens" | "roctab" | "roccomp"
+            | "proportion" | "ratio" | "vwls" | "iqreg" | "tnbreg" | "tpoisson" | "scobit"
+            | "mprobit" | "slogit" | "ziologit" | "zioprobit" | "rocfit" | "rocreg" | "xtgee"
+            | "reri" | "nl" | "nlsur" | "mlexp" | "npregress" | "mfp"
+            | "kdensity" | "lowess" | "lpoly" | "rvfplot" | "cchart" | "serrbar" | "smooth"
+            | "spikeplot" | "sunflower" | "marginsplot" | "rocplot" | "rocregplot"
+            | "set_defaults" | "update" | "view" | "translate" | "print" | "query"
     )
 }
 

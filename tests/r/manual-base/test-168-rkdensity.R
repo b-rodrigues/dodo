@@ -45,11 +45,11 @@ test_that("kdensity: manual examples 2-4 generated densities and comparisons", {
       "kdensity weight, kernel(parzen) nograph generate(x2 parzen)",
       "confirm variable x epan x2 parzen",
       "kdensity weight, nograph generate(x fx)",
+      'display "EW=" r(bwidth)',
       "kdensity weight if foreign==0, nograph generate(fx0) at(x)",
       "kdensity weight if foreign==1, nograph generate(fx1) at(x)",
       "confirm variable fx fx0 fx1 x",
-      "count",
-      'display "EW=" r(bwidth)'
+      "count"
     )
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)

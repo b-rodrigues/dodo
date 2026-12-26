@@ -9,7 +9,7 @@
 test_that("simulate: manual example output", {
   res <- run_manual_example(
     c(
-      "program drop lnsim",
+      "capture program drop lnsim",
       "program lnsim, rclass",
       "    version 19",
       "    drop _all",
@@ -28,7 +28,8 @@ test_that("simulate: manual example output", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "mean\\s+float\\s+%9\\.0g\\s+r\\(mean\\)")
+  expect_manual_output_match(res, "var\\s+float\\s+%9\\.0g\\s+r\\(Var\\)")
   expect_manual_output_match(res, "mean\\s+1,000\\s+1\\.630648\\s+\\.2173062\\s+1\\.106372\\s+2\\.612052")
   expect_manual_output_match(res, "var\\s+1,000\\s+4\\.60798\\s+4\\.502166\\s+\\.966087\\s+70\\.5597")
 })
-

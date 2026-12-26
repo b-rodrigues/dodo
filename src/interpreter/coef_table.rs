@@ -2,6 +2,84 @@
 //! `_coef_table`, `_coef_table_header`, and `ereturn post/matrix`.
 
 use super::*;
+use std::cell::RefCell;
+
+thread_local! {
+    static CFORMAT: RefCell<Option<String>> = const { RefCell::new(None) };
+    static SHOW_EMPTYCELLS: RefCell<bool> = const { RefCell::new(true) };
+    static SHOW_OMITTED: RefCell<bool> = const { RefCell::new(true) };
+    static SHOW_BASELEVELS: RefCell<u8> = const { RefCell::new(0) }; // 0=default/off, 1=baselevels, 2=all
+    static EMPTYCELLS_DROP: RefCell<bool> = const { RefCell::new(false) };
+}
+
+pub(super) fn reset_display_settings() {
+    CFORMAT.with(|c| *c.borrow_mut() = None);
+    SHOW_EMPTYCELLS.with(|c| *c.borrow_mut() = true);
+    SHOW_OMITTED.with(|c| *c.borrow_mut() = true);
+    SHOW_BASELEVELS.with(|c| *c.borrow_mut() = 0);
+    EMPTYCELLS_DROP.with(|c| *c.borrow_mut() = false);
+}
+
+pub(super) fn set_cformat(fmt: Option<String>) {
+    CFORMAT.with(|c| *c.borrow_mut() = fmt);
+}
+
+pub(super) fn get_cformat() -> Option<String> {
+    CFORMAT.with(|c| c.borrow().clone())
+}
+
+pub(super) fn set_show_emptycells(on: bool) {
+    SHOW_EMPTYCELLS.with(|c| *c.borrow_mut() = on);
+}
+
+pub(super) fn get_show_emptycells() -> bool {
+    SHOW_EMPTYCELLS.with(|c| *c.borrow())
+}
+
+pub(super) fn set_show_omitted(on: bool) {
+    SHOW_OMITTED.with(|c| *c.borrow_mut() = on);
+}
+
+pub(super) fn get_show_omitted() -> bool {
+    SHOW_OMITTED.with(|c| *c.borrow())
+}
+
+pub(super) fn set_show_baselevels(mode: u8) {
+    SHOW_BASELEVELS.with(|c| *c.borrow_mut() = mode);
+}
+
+pub(super) fn get_show_baselevels() -> u8 {
+    SHOW_BASELEVELS.with(|c| *c.borrow())
+}
+
+pub(super) fn set_emptycells_drop(drop: bool) {
+    EMPTYCELLS_DROP.with(|c| *c.borrow_mut() = drop);
+}
+
+pub(super) fn get_emptycells_drop() -> bool {
+    EMPTYCELLS_DROP.with(|c| *c.borrow())
+}
+
+pub(super) fn fmt_with_cformat(x: f64, width: usize, fmt_override: Option<&str>) -> String {
+    if !x.is_finite() || x >= 8.98e307 {
+        return ".".to_string();
+    }
+    let active = fmt_override
+        .map(str::to_string)
+        .or_else(get_cformat);
+    if let Some(ref f) = active {
+        let s = f.trim().trim_start_matches('%');
+        if let Some(core) = s.strip_suffix('f').or_else(|| s.strip_suffix('F')) {
+            if let Some((_, dec_s)) = core.split_once('.') {
+                if let Ok(dec) = dec_s.parse::<usize>() {
+                    let v = if x == 0.0 { 0.0 } else { x };
+                    return format!("{v:.dec$}");
+                }
+            }
+        }
+    }
+    fmt_g(x, width)
+}
 
 /// Format a non-negative integer with thousands commas (e.g., `28494` -> `"28,494"`).
 pub(super) fn fmt_int_commas(x: usize) -> String {
@@ -79,6 +157,14 @@ pub(super) fn print_stata_coef_table_opts(
 
     let mut last_eq = String::new();
     let mut last_factor_var = String::new();
+    if fitted.kind == crate::regression::ModelKind::Mlogit {
+        if let Some(base_code) = fitted.base_outcome {
+            let base_str = format!("{}", base_code as i64);
+            let base_label = lookup_value_label(dataset, depvar, &base_str)
+                .unwrap_or(base_str);
+            println!("{base_label:<12}  (base outcome)");
+        }
+    }
     for (i, raw_name) in names.iter().enumerate().take(n) {
         let (eq_raw, term_name) = match raw_name.split_once(':') {
             Some((eq, nm)) => (Some(eq), nm),
@@ -98,13 +184,30 @@ pub(super) fn print_stata_coef_table_opts(
         let is_simple_factor = term_name.contains('.') && !term_name.contains('#') && !term_name.contains('(');
         let display_name = if is_simple_factor {
             if let Some((lvl_part, vname)) = term_name.split_once('.') {
-                let code_part = lvl_part.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o');
+                let is_ts = crate::dataset::parse_ts_op(term_name).is_some();
+                let code_part = if is_ts {
+                    if lvl_part.eq_ignore_ascii_case("L") {
+                        "L1.".to_string()
+                    } else if lvl_part.eq_ignore_ascii_case("F") {
+                        "F1.".to_string()
+                    } else if lvl_part.eq_ignore_ascii_case("D") {
+                        "D1.".to_string()
+                    } else {
+                        format!("{lvl_part}.")
+                    }
+                } else {
+                    lvl_part.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o').to_string()
+                };
                 if vname != last_factor_var {
                     println!("{vname:>12}");
                     last_factor_var = vname.to_string();
                 }
-                lookup_value_label(dataset, vname, code_part)
-                    .unwrap_or_else(|| code_part.to_string())
+                if is_ts {
+                    code_part
+                } else {
+                    lookup_value_label(dataset, vname, &code_part)
+                        .unwrap_or(code_part)
+                }
             } else {
                 last_factor_var.clear();
                 term_name.to_string()
@@ -160,13 +263,31 @@ pub(super) fn print_stata_coef_table_opts(
             format!("{s:.2}")
         };
         let p_str = if p.is_finite() { format!("{p:.3}") } else { ".".to_string() };
-        println!(
-            "{display_name:>12}   {:>11} {:>10} {s_str:>7} {p_str:>8} {:>11} {:>11}",
-            fmt_g(c, 9),
-            fmt_g(e, 9),
-            fmt_g(l, 9),
-            fmt_g(h, 9)
-        );
+        if term_name.starts_with("/cut")
+            && matches!(
+                fitted.kind,
+                crate::regression::ModelKind::Ologit | crate::regression::ModelKind::Oprobit
+            )
+            && !matches!(fitted.extra_e.get("cmd"), Some(Cell::String(c)) if c == "heckoprobit")
+        {
+            println!(
+                "{display_name:>12}   {:>11} {:>10} {:>7} {:>8} {:>11} {:>11}",
+                fmt_with_cformat(c, 9, None),
+                fmt_with_cformat(e, 9, None),
+                "",
+                "",
+                fmt_with_cformat(l, 9, None),
+                fmt_with_cformat(h, 9, None)
+            );
+        } else {
+            println!(
+                "{display_name:>12}   {:>11} {:>10} {s_str:>7} {p_str:>8} {:>11} {:>11}",
+                fmt_with_cformat(c, 9, None),
+                fmt_with_cformat(e, 9, None),
+                fmt_with_cformat(l, 9, None),
+                fmt_with_cformat(h, 9, None)
+            );
+        }
     }
     println!("{}", "-".repeat(78));
 }

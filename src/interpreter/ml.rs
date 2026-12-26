@@ -1589,9 +1589,9 @@ impl Interpreter {
                     }
                 } else {
                     for (ii, &i) in free.iter().enumerate() {
-                        let hi = 1e-5 * b[i].abs().max(1.0);
+                        let hi = 1e-4 * b[i].abs().max(1e-3);
                         for &j in &free[ii..] {
-                            let hj = 1e-5 * b[j].abs().max(1.0);
+                            let hj = 1e-4 * b[j].abs().max(1e-3);
                             if i == j {
                                 let mut bp = b.to_vec();
                                 let mut bm = b.to_vec();
@@ -1909,14 +1909,44 @@ impl Interpreter {
             self.e_results.insert("wexp".to_string(), Cell::String(we.clone()));
         }
 
+        // Compute model Wald chi2 over non-constant terms.
+        let mut wald_opt: Option<(usize, f64, f64)> = None;
+        if let (Some(bm), Some(vm)) = (self.e_matrices.get("b"), self.e_matrices.get("V")) {
+            let slope_idxs: Vec<usize> = (0..bm.cols)
+                .filter(|&j| bm.col_names.get(j).map(|s| s != "_cons").unwrap_or(true))
+                .collect();
+            let df_w = slope_idxs.len();
+            if df_w > 0 {
+                let bs: Vec<f64> = slope_idxs.iter().map(|&j| bm.data[j]).collect();
+                let vs: Vec<Vec<f64>> = slope_idxs
+                    .iter()
+                    .map(|&a| slope_idxs.iter().map(|&b| vm.data[a * vm.cols + b]).collect())
+                    .collect();
+                if let Ok(sol) = crate::regression::solve_linear_system(&vs, &bs) {
+                    let w: f64 = bs.iter().zip(&sol).map(|(a, b)| a * b).sum::<f64>().max(0.0);
+                    let pv = crate::regression::chi2_sf(w, df_w as f64);
+                    self.e_results.insert("chi2".to_string(), Cell::Number(w));
+                    self.e_results.insert("p".to_string(), Cell::Number(pv));
+                    wald_opt = Some((df_w, w, pv));
+                }
+            }
+        }
+
         // Print output table
         if !quiet && !nooutput {
             if !st.title.is_empty() {
                 self.ml_emit(&format!("\n{}\n", st.title));
             }
-            self.ml_emit(&format!(
-                "Number of obs = {n_obs:>10}\nLog likelihood = {lnf:>12.5}\n\n"
-            ));
+            if let Some((df_w, w, pv)) = wald_opt {
+                self.ml_emit(&format!(
+                    "{:<48}Number of obs = {:>10}\n{:<48}Wald chi2({df_w})  = {:>10.2}\nLog likelihood = {lnf:<31.6}Prob > chi2   = {:>10.4}\n\n",
+                    "", n_obs, "", w, pv
+                ));
+            } else {
+                self.ml_emit(&format!(
+                    "Number of obs = {n_obs:>10}\nLog likelihood = {lnf:>12.6}\n\n"
+                ));
+            }
             let saved_level = self.level;
             self.level = level;
             let _ = self.exec_coef_table(&format!(", level({level})"), false);

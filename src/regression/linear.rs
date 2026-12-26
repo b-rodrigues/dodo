@@ -51,7 +51,10 @@ pub fn fit_ols(
             let Some(wv) = row[ws.col].as_number() else {
                 continue;
             };
-            if wv <= 0.0 {
+            if wv == 0.0 {
+                continue;
+            }
+            if wv < 0.0 {
                 return Err("weights must be strictly positive".to_string());
             }
             if ws.kind == WeightKind::FWeight && (wv.fract()).abs() > 1e-12 {
@@ -118,7 +121,32 @@ pub fn fit_ols(
         }
     }
 
-    let (coefs, r_mat, rank) = solve_ols_qr(a_w, y_w);
+    // Place `_cons` first during QR collinearity detection so redundant regressors
+    // (e.g. `x = race`) are omitted rather than the intercept, matching Stata.
+    let col_order: Vec<usize> = if !noconstant {
+        let mut ord = Vec::with_capacity(p);
+        ord.push(p - 1);
+        ord.extend(0..(p - 1));
+        ord
+    } else {
+        (0..p).collect()
+    };
+    let a_w_ord: Vec<Vec<f64>> = a_w
+        .iter()
+        .map(|row| col_order.iter().map(|&c| row[c]).collect())
+        .collect();
+    let (coefs_ord, r_ord, rank) = solve_ols_qr(a_w_ord, y_w);
+    let mut coefs = vec![0.0_f64; p];
+    for (pos, &orig_c) in col_order.iter().enumerate() {
+        coefs[orig_c] = coefs_ord[pos];
+    }
+    let xtx_inv_ord = compute_xtx_inv(&r_ord, p);
+    let mut xtx_inv = vec![vec![0.0_f64; p]; p];
+    for (pa, &ca) in col_order.iter().enumerate() {
+        for (pb, &cb) in col_order.iter().enumerate() {
+            xtx_inv[ca][cb] = xtx_inv_ord[pa][pb];
+        }
+    }
 
     let sum_w: f64 = norm_w.iter().sum();
     let y_mean = y.iter().zip(&norm_w).map(|(&yi, &wi)| yi * wi).sum::<f64>() / sum_w;
@@ -167,7 +195,6 @@ pub fn fit_ols(
 
     let (vcov, ses, n_clust) = match &effective_vce {
         VceMode::Ols | VceMode::Oim => {
-            let xtx_inv = compute_xtx_inv(&r_mat, p);
             let s2 = rmse * rmse;
             let vcov = scale_matrix(&xtx_inv, s2);
             let ses = diag_sqrt(&vcov);
@@ -189,14 +216,13 @@ pub fn fit_ols(
                     }
                 }
             }
-            let bread = compute_xtx_inv(&r_mat, p);
-            let vcov = sandwich_matrix(&bread, &meat, scale);
+            let vcov = sandwich_matrix(&xtx_inv, &meat, scale);
             let ses = diag_sqrt(&vcov);
             (vcov, ses, None)
         }
         VceMode::Hc2 | VceMode::Hc3 => {
             let is_hc3 = matches!(effective_vce, VceMode::Hc3);
-            let bread = compute_xtx_inv(&r_mat, p);
+            let bread = &xtx_inv;
             let mut meat = vec![vec![0.0; p]; p];
             for i in 0..n_rows {
                 let mut h_i = 0.0;
@@ -230,7 +256,7 @@ pub fn fit_ols(
             if k_cl == 0 || k_cl > 6 {
                 return Err("vce(cluster) supports 1 to 6 cluster variables".to_string());
             }
-            let bread = compute_xtx_inv(&r_mat, p);
+            let bread = &xtx_inv;
             let mut total_meat = vec![vec![0.0; p]; p];
             let mut min_g = usize::MAX;
             for mask_bits in 1usize..(1usize << k_cl) {
@@ -811,6 +837,23 @@ pub fn compute_wald_test(
                 p_value: p_val,
             })
         }
+        ModelKind::Mlogit
+            if reg.df_r > 0
+                && matches!(
+                    reg.extra_e.get("cmd"),
+                    Some(Cell::String(s)) if s == "sureg" || s == "reg3"
+                ) =>
+        {
+            let f_val = w / (m as f64);
+            let p_val = f_sf(f_val, m as f64, reg.df_r as f64);
+            Ok(WaldTestResult {
+                stat: f_val,
+                is_f: true,
+                df: m,
+                df_r: Some(reg.df_r),
+                p_value: p_val,
+            })
+        }
         _ => {
             let p_val = chi2_sf(w, m as f64);
             Ok(WaldTestResult {
@@ -1351,6 +1394,23 @@ pub fn fit_rreg(
         }
     }
 
+    let f_stat = if df_m > 0 && p > 1 {
+        let mut v_ss = vec![vec![0.0; df_m]; df_m];
+        for r in 0..df_m {
+            for c in 0..df_m {
+                v_ss[r][c] = vcov[r][c];
+            }
+        }
+        solve_linear_system(&v_ss, &coefs[..df_m])
+            .ok()
+            .map(|sol| {
+                let q: f64 = coefs[..df_m].iter().zip(&sol).map(|(a, b)| a * b).sum();
+                q / (df_m as f64)
+            })
+    } else {
+        None
+    };
+
     let fitted = FittedRegression {
         kind: ModelKind::Rreg,
         depvar_col,
@@ -1372,7 +1432,7 @@ pub fn fit_rreg(
         r2: 0.0,
         r2_a: 0.0,
         rmse,
-        f_stat: None,
+        f_stat,
         ll: None,
         ll_0: None,
         chi2: None,
@@ -2302,7 +2362,7 @@ pub fn fit_sureg(
         sample_mask,
         n_obs: n,
         df_m: k_total.saturating_sub(m),
-        df_r: if small { n.saturating_sub(k_eq[0]) } else { 0 },
+        df_r: if small { k_eq.iter().map(|&ki| n.saturating_sub(ki)).sum() } else { 0 },
         df_a: None,
         absvar: None,
         mss: 0.0,
