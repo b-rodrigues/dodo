@@ -464,12 +464,42 @@ impl Interpreter {
                 return Err(format!("lrtest option is not implemented: {opt}"));
             }
         }
-        let names = split_names(main.trim());
-        if names.is_empty() {
+        // Parse modelspec groups: either `m1 m2` or parenthesized composite groups `(m1) (m2 m3 ...)`.
+        let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+        let mtrimmed = main.trim();
+        if mtrimmed.contains('(') {
+            let mut cur = mtrimmed;
+            while let Some(lp) = cur.find('(') {
+                let before = cur[..lp].trim();
+                for nm in split_names(before) {
+                    groups.push((nm.clone(), vec![nm]));
+                }
+                let rest_g = &cur[lp + 1..];
+                let Some(rp) = rest_g.find(')') else {
+                    return Err(rc_err(198, "unmatched '(' in lrtest"));
+                };
+                let inside = rest_g[..rp].trim();
+                let mems = split_names(inside);
+                if mems.is_empty() {
+                    return Err(rc_err(198, "empty modelspec group in lrtest"));
+                }
+                groups.push((format!("({})", mems.join(" ")), mems));
+                cur = rest_g[rp + 1..].trim();
+            }
+            for nm in split_names(cur) {
+                groups.push((nm.clone(), vec![nm]));
+            }
+        } else {
+            for nm in split_names(mtrimmed) {
+                groups.push((nm.clone(), vec![nm]));
+            }
+        }
+        if groups.is_empty() {
             return Err(rc_err(198, "lrtest requires at least one stored estimation name"));
         }
-        let m1_name = &names[0];
-        let m2_name = names.get(1).map(String::as_str).unwrap_or(".");
+        if groups.len() == 1 {
+            groups.push((".".to_string(), vec![".".to_string()]));
+        }
         let resolve = |nm: &str| -> Result<&FittedRegression, String> {
             if nm == "." {
                 self.last_regression
@@ -481,23 +511,35 @@ impl Interpreter {
                     .ok_or_else(|| rc_err(111, format!("estimation '{nm}' not found")))
             }
         };
-        let m1 = resolve(m1_name)?;
-        let m2 = resolve(m2_name)?;
-        let (Some(ll1), Some(ll2)) = (m1.ll, m2.ll) else {
-            return Err(rc_err(301, "lrtest requires likelihood-based estimation results"));
+        let sum_group = |mems: &[String]| -> Result<(f64, usize), String> {
+            let mut ll_sum = 0.0_f64;
+            let mut rank_sum = 0usize;
+            for nm in mems {
+                let m = resolve(nm)?;
+                let Some(ll) = m.ll else {
+                    return Err(rc_err(301, "lrtest requires likelihood-based estimation results"));
+                };
+                ll_sum += ll;
+                rank_sum += m.rank;
+            }
+            Ok((ll_sum, rank_sum))
         };
+        let (m1_name, m1_mems) = (&groups[0].0, &groups[0].1);
+        let (m2_name, m2_mems) = (&groups[1].0, &groups[1].1);
+        let (ll1, rank1) = sum_group(m1_mems)?;
+        let (ll2, rank2) = sum_group(m2_mems)?;
         let chi2 = (2.0 * (ll1 - ll2).abs()).max(0.0);
-        let df = df_override.unwrap_or_else(|| m1.rank.abs_diff(m2.rank).max(1) as f64);
+        let df = df_override.unwrap_or_else(|| rank1.abs_diff(rank2).max(1) as f64);
         let p = chi2_sf(chi2, df);
         self.r_results.clear();
         self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
         self.r_results.insert("df".to_string(), Cell::Number(df));
         self.r_results.insert("p".to_string(), Cell::Number(p));
         if !quiet {
-            let (nested, full) = if m1.rank <= m2.rank {
-                (m1_name.as_str(), m2_name)
+            let (nested, full) = if rank1 <= rank2 {
+                (m1_name.as_str(), m2_name.as_str())
             } else {
-                (m2_name, m1_name.as_str())
+                (m2_name.as_str(), m1_name.as_str())
             };
             println!("Likelihood-ratio test");
             println!("Assumption: {nested} nested within {full}");

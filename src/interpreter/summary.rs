@@ -2771,17 +2771,132 @@ impl Interpreter {
 
     #[allow(clippy::needless_range_loop)]
     pub(super) fn exec_spearman(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum SpearStat {
+            Rho,
+            Obs,
+            P,
+        }
+
+        fn spearman_beta_p(rx: &[f64], ry: &[f64], rho: f64, sxx: f64, syy: f64, t_c: f64) -> (f64, f64, f64) {
+            let n = rx.len();
+            if n < 3 || sxx <= 0.0 || syy <= 0.0 {
+                return (0.0, 0.0, 1.0);
+            }
+            if n >= 4 {
+                let nf = n as f64;
+                let mx = rx.iter().sum::<f64>() / nf;
+                let my = ry.iter().sum::<f64>() / nf;
+                let mut sx2 = 0.0;
+                let mut sx3 = 0.0;
+                let mut sx4 = 0.0;
+                let mut sy2 = 0.0;
+                let mut sy3 = 0.0;
+                let mut sy4 = 0.0;
+                for i in 0..n {
+                    let dx = rx[i] - mx;
+                    let dx2 = dx * dx;
+                    sx2 += dx2;
+                    sx3 += dx2 * dx;
+                    sx4 += dx2 * dx2;
+                    let dy = ry[i] - my;
+                    let dy2 = dy * dy;
+                    sy2 += dy2;
+                    sy3 += dy2 * dy;
+                    sy4 += dy2 * dy2;
+                }
+                let v = sx2 * sy2 / (nf - 1.0);
+                if v > 0.0 {
+                    let mu3 = nf * sx3 * sy3 / ((nf - 1.0) * (nf - 2.0));
+                    let bx = sx2 * sx2;
+                    let by = sy2 * sy2;
+                    let mu4 = sx4 * sy4 / nf
+                        + 4.0 * sx4 * sy4 / (nf * (nf - 1.0))
+                        + 3.0 * (bx - sx4) * (by - sy4) / (nf * (nf - 1.0))
+                        + 6.0 * (2.0 * sx4 - bx) * (2.0 * sy4 - by)
+                            / (nf * (nf - 1.0) * (nf - 2.0))
+                        + 9.0 * (2.0 * sx4 - bx) * (2.0 * sy4 - by)
+                            / (nf * (nf - 1.0) * (nf - 2.0) * (nf - 3.0));
+                    let g3 = mu3 / (v * v.sqrt());
+                    let g4 = mu4 / (v * v);
+                    let denom_r = 6.0 + 3.0 * g3 * g3 - 2.0 * g4;
+                    if denom_r > 0.0 {
+                        let r = 6.0 * (g4 - g3 * g3 - 1.0) / denom_r;
+                        let d_denom = (r + 2.0) * (r + 3.0) * g4 - 3.0 * (r - 6.0) * (r + 1.0);
+                        if r > 0.0 && d_denom > 0.0 {
+                            let d = (1.0 - 24.0 * (r + 1.0) / d_denom).max(0.0);
+                            if d < 1.0 {
+                                let sd = d.sqrt();
+                                let a = 0.5 * r * (1.0 - sd);
+                                let b = 0.5 * r * (1.0 + sd);
+                                let (alpha, beta) = if g3 > 0.0 { (a, b) } else { (b, a) };
+                                if alpha > 0.0 && beta > 0.0 {
+                                    let sc = (v * (alpha + beta + 1.0) / (alpha * beta)).sqrt();
+                                    let l = -alpha * sc;
+                                    let u = beta * sc;
+                                    let span = u - l;
+                                    if span > 0.0 && span.is_finite() {
+                                        let s = ((t_c - l) / span).clamp(0.0, 1.0);
+                                        let p_l = crate::regression::reg_incomplete_beta(s, alpha, beta);
+                                        let p_u = crate::regression::reg_incomplete_beta(1.0 - s, beta, alpha);
+                                        let p_two = (2.0 * p_l.min(p_u)).min(1.0);
+                                        return (p_l, p_u, p_two);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if rho.abs() >= 1.0 {
+                if rho >= 0.0 { (1.0, 0.0, 0.0) } else { (0.0, 1.0, 0.0) }
+            } else {
+                let t = rho * (((n - 2) as f64) / (1.0 - rho * rho)).sqrt();
+                let p_two = t_two_sided_p(t.abs(), (n - 2) as f64);
+                let p_u = if t >= 0.0 { 0.5 * p_two } else { 1.0 - 0.5 * p_two };
+                let p_l = 1.0 - p_u;
+                (p_l, p_u, p_two)
+            }
+        }
+
         let (main, options) = split_comma(rest);
         let mut pairwise = false;
+        let mut force_matrix = false;
+        let mut bonferroni = false;
+        let mut sidak = false;
+        let mut print_alpha: Option<f64> = None;
+        let mut star_alpha: Option<f64> = None;
+        let mut stats: Vec<SpearStat> = vec![SpearStat::Rho];
         for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("pw") {
+            let low = opt.to_ascii_lowercase();
+            if low == "pw" {
                 pairwise = true;
-            } else if opt.eq_ignore_ascii_case("matrix")
-                || opt.eq_ignore_ascii_case("bonferroni")
-                || opt.eq_ignore_ascii_case("sidak")
-                || parse_paren_option(&opt, &["stats", "print", "star"]).is_some()
-            {
-                // accepted
+            } else if matches!(low.as_str(), "mat" | "matr" | "matri" | "matrix") {
+                force_matrix = true;
+            } else if matches!(low.as_str(), "bon" | "bonf" | "bonfe" | "bonfer" | "bonferr" | "bonferro" | "bonferron" | "bonferroni") {
+                bonferroni = true;
+            } else if matches!(low.as_str(), "sid" | "sida" | "sidak") {
+                sidak = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["stats", "stat"]) {
+                let mut parsed = Vec::new();
+                for tok in inner.split_whitespace() {
+                    match tok.to_ascii_lowercase().as_str() {
+                        "rho" => parsed.push(SpearStat::Rho),
+                        "obs" => parsed.push(SpearStat::Obs),
+                        "p" => parsed.push(SpearStat::P),
+                        other => return Err(rc_err(198, format!("invalid stats({other})"))),
+                    }
+                }
+                if parsed.is_empty() || parsed.len() > 3 {
+                    return Err(rc_err(198, format!("invalid stats({inner})")));
+                }
+                stats = parsed;
+            } else if let Some(inner) = parse_paren_option(&opt, &["print", "prin", "pri", "pr"]) {
+                let v = inner.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid print({inner})")))?;
+                print_alpha = Some(v);
+            } else if let Some(inner) = parse_paren_option(&opt, &["star", "sta", "st"]) {
+                let v = inner.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid star({inner})")))?;
+                star_alpha = Some(v);
             } else {
                 return Err(format!("spearman option is not implemented: {opt}"));
             }
@@ -2834,14 +2949,23 @@ impl Interpreter {
         };
 
         let mut rho_mat = vec![0.0; cols * cols];
-        let mut p_mat = vec![0.0; cols * cols];
+        let mut p_mat = vec![f64::NAN; cols * cols];
+        let mut nobs_mat = vec![0.0; cols * cols];
         let mut last_n = 0usize;
         let mut last_rho = 0.0;
         let mut last_p = 1.0;
+        let mut last_p_l = 0.0;
+        let mut last_p_u = 0.0;
+        let mut min_n = usize::MAX;
+        let mut max_n = 0usize;
+        let mut sum_pair_n = 0usize;
+        let mut pair_count = 0usize;
 
         for a in 0..cols {
+            let n_diag = data_cols[a].iter().filter(|v| v.is_some()).count();
             rho_mat[a * cols + a] = 1.0;
-            p_mat[a * cols + a] = 0.0;
+            p_mat[a * cols + a] = f64::NAN;
+            nobs_mat[a * cols + a] = n_diag as f64;
             for b in (a + 1)..cols {
                 let mut xv = Vec::new();
                 let mut yv = Vec::new();
@@ -2852,7 +2976,11 @@ impl Interpreter {
                     }
                 }
                 let n = xv.len();
-                let (rho, p) = if n >= 3 {
+                min_n = min_n.min(n);
+                max_n = max_n.max(n);
+                sum_pair_n += n;
+                pair_count += 1;
+                let (rho, p_l, p_u, p) = if n >= 3 {
                     let rx = compute_midranks(&xv);
                     let ry = compute_midranks(&yv);
                     let mx = rx.iter().sum::<f64>() / (n as f64);
@@ -2872,33 +3000,80 @@ impl Interpreter {
                     } else {
                         0.0
                     };
-                    let p_val = if r.abs() >= 1.0 {
-                        0.0
-                    } else {
-                        let t = r * (((n - 2) as f64) / (1.0 - r * r)).sqrt();
-                        t_two_sided_p(t.abs(), (n - 2) as f64)
-                    };
-                    (r, p_val)
+                    let (pl, pu, pv) = spearman_beta_p(&rx, &ry, r, sxx, syy, sxy);
+                    (r, pl, pu, pv)
                 } else {
-                    (0.0, 1.0)
+                    (0.0, 0.0, 0.0, 1.0)
                 };
                 rho_mat[a * cols + b] = rho;
                 rho_mat[b * cols + a] = rho;
                 p_mat[a * cols + b] = p;
                 p_mat[b * cols + a] = p;
+                nobs_mat[a * cols + b] = n as f64;
+                nobs_mat[b * cols + a] = n as f64;
                 last_n = n;
                 last_rho = rho;
+                last_p_l = p_l;
+                last_p_u = p_u;
                 last_p = p;
             }
         }
+        if min_n == usize::MAX {
+            min_n = 0;
+        }
+        let avg_n = if pair_count > 0 {
+            (sum_pair_n as f64 / pair_count as f64).round() as usize
+        } else {
+            0
+        };
+
+        if pair_count > 1 && (bonferroni || sidak) {
+            let kf = pair_count as f64;
+            for a in 0..cols {
+                for b in (a + 1)..cols {
+                    let p_raw = p_mat[a * cols + b];
+                    let p_adj = if !p_raw.is_finite() {
+                        p_raw
+                    } else if bonferroni {
+                        (p_raw * kf).min(1.0)
+                    } else if p_raw >= 1.0 {
+                        1.0
+                    } else if p_raw <= 0.0 {
+                        0.0
+                    } else {
+                        (-(kf * (-p_raw).ln_1p()).exp_m1()).clamp(0.0, 1.0)
+                    };
+                    p_mat[a * cols + b] = p_adj;
+                    p_mat[b * cols + a] = p_adj;
+                }
+            }
+            last_p = p_mat[(cols - 2) * cols + (cols - 1)];
+        }
 
         self.r_results.clear();
+        self.r_matrices.clear();
         self.r_results
             .insert("N".to_string(), Cell::Number(last_n as f64));
         self.r_results
             .insert("rho".to_string(), Cell::Number(last_rho));
         self.r_results
             .insert("p".to_string(), Cell::Number(last_p));
+        self.r_results
+            .insert("p_l".to_string(), Cell::Number(last_p_l));
+        self.r_results
+            .insert("p_u".to_string(), Cell::Number(last_p_u));
+        self.r_matrices.insert(
+            "Nobs".to_string(),
+            StataMatrix {
+                rows: cols,
+                cols,
+                data: nobs_mat.clone(),
+                row_names: col_names.clone(),
+                col_names: col_names.clone(),
+                row_eqs: vec![String::new(); cols],
+                col_eqs: vec![String::new(); cols],
+            },
+        );
         self.r_matrices.insert(
             "Rho".to_string(),
             StataMatrix {
@@ -2924,32 +3099,89 @@ impl Interpreter {
             },
         );
         if !quiet {
-            if cols == 2 {
+            if cols == 2 && !force_matrix {
+                println!("Number of observations = {:>6}", last_n);
+                println!("        Spearman's rho = {:>6.4}", last_rho);
                 println!(
-                    "Number of observations = {last_n}, Spearman's rho = {last_rho:.4}, Prob > |t| = {last_p:.4}"
+                    "Test of H0: {} and {} are independent",
+                    col_names[0], col_names[1]
                 );
+                println!("                  Prob = {:>6.4}", last_p);
             } else {
-                println!("(obs={last_n})\n");
+                if min_n == max_n {
+                    println!("Number of observations = {min_n}");
+                } else {
+                    println!("Number of observations:");
+                    println!("                      min = {min_n}");
+                    println!("                      avg = {avg_n}");
+                    println!("                      max = {max_n}");
+                }
+                if stats.len() > 1 {
+                    println!("\n   Key\n");
+                    for st in &stats {
+                        let label = match st {
+                            SpearStat::Rho => "rho",
+                            SpearStat::Obs => "Number of obs",
+                            SpearStat::P => "p-value",
+                        };
+                        println!("    {label}");
+                    }
+                }
+                println!();
+                let abbrev8 = |name: &str| -> String {
+                    let chars: Vec<char> = name.chars().collect();
+                    if chars.len() <= 8 {
+                        name.to_string()
+                    } else {
+                        let mut s: String = chars[..6].iter().collect();
+                        s.push('~');
+                        s.push(chars[chars.len() - 1]);
+                        s
+                    }
+                };
                 let w = col_names.iter().map(|s| s.len()).max().unwrap_or(8).max(12);
                 print!("{:>w$}  ", "");
                 for cn in &col_names {
-                    let s: String = cn.chars().take(8).collect();
-                    print!(" {:>9}", s);
+                    print!(" {:>9}", abbrev8(cn));
                 }
                 println!();
-                println!("{}", "-".repeat(w + 2 + cols * 10));
                 for r in 0..cols {
-                    let rn: String = col_names[r].chars().take(w).collect();
-                    print!("{rn:>w$}  ");
-                    for c in 0..=r {
-                        print!(" {:>9.4}", rho_mat[r * cols + c]);
-                    }
-                    println!();
-                    if r > 0 {
-                        print!("{:>w$}  ", "");
-                        for c in 0..r {
-                            print!(" {:>9.4}", p_mat[r * cols + c]);
+                    for (si, st) in stats.iter().enumerate() {
+                        if si == 0 {
+                            let rn: String = col_names[r].chars().take(w).collect();
+                            print!("{rn:>w$}  ");
+                        } else {
+                            print!("{:>w$}  ", "");
                         }
+                        for c in 0..=r {
+                            let idx = r * cols + c;
+                            let pv = p_mat[idx];
+                            let hide = c < r && print_alpha.is_some_and(|pa| pv.is_finite() && pv > pa);
+                            match st {
+                                SpearStat::Rho => {
+                                    if hide {
+                                        print!(" {:>9}", "");
+                                    } else if c < r && star_alpha.is_some_and(|sa| pv.is_finite() && pv <= sa) {
+                                        print!(" {:>8.4}*", rho_mat[idx]);
+                                    } else {
+                                        print!(" {:>9.4}", rho_mat[idx]);
+                                    }
+                                }
+                                SpearStat::Obs => {
+                                    print!(" {:>9.0}", nobs_mat[idx]);
+                                }
+                                SpearStat::P => {
+                                    if c == r || !pv.is_finite() {
+                                        print!(" {:>9}", ".");
+                                    } else {
+                                        print!(" {:>9.4}", pv);
+                                    }
+                                }
+                            }
+                        }
+                        println!();
+                    }
+                    if r + 1 < cols {
                         println!();
                     }
                 }
@@ -2960,17 +3192,57 @@ impl Interpreter {
 
     #[allow(clippy::needless_range_loop)]
     pub(super) fn exec_ktau(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum KtauStat {
+            TauA,
+            TauB,
+            Score,
+            Se,
+            Obs,
+            P,
+        }
+
         let (main, options) = split_comma(rest);
         let mut pairwise = false;
+        let mut force_matrix = false;
+        let mut bonferroni = false;
+        let mut sidak = false;
+        let mut print_alpha: Option<f64> = None;
+        let mut star_alpha: Option<f64> = None;
+        let mut stats: Vec<KtauStat> = vec![KtauStat::TauA];
         for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("pw") {
+            let low = opt.to_ascii_lowercase();
+            if low == "pw" {
                 pairwise = true;
-            } else if opt.eq_ignore_ascii_case("matrix")
-                || opt.eq_ignore_ascii_case("bonferroni")
-                || opt.eq_ignore_ascii_case("sidak")
-                || parse_paren_option(&opt, &["stats", "print", "star"]).is_some()
-            {
-                // accepted
+            } else if matches!(low.as_str(), "mat" | "matr" | "matri" | "matrix") {
+                force_matrix = true;
+            } else if matches!(low.as_str(), "bon" | "bonf" | "bonfe" | "bonfer" | "bonferr" | "bonferro" | "bonferron" | "bonferroni") {
+                bonferroni = true;
+            } else if matches!(low.as_str(), "sid" | "sida" | "sidak") {
+                sidak = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["stats", "stat"]) {
+                let mut parsed = Vec::new();
+                for tok in inner.split_whitespace() {
+                    match tok.to_ascii_lowercase().as_str() {
+                        "taua" => parsed.push(KtauStat::TauA),
+                        "taub" => parsed.push(KtauStat::TauB),
+                        "score" => parsed.push(KtauStat::Score),
+                        "se" => parsed.push(KtauStat::Se),
+                        "obs" => parsed.push(KtauStat::Obs),
+                        "p" => parsed.push(KtauStat::P),
+                        other => return Err(rc_err(198, format!("invalid stats({other})"))),
+                    }
+                }
+                if parsed.is_empty() || parsed.len() > 6 {
+                    return Err(rc_err(198, format!("invalid stats({inner})")));
+                }
+                stats = parsed;
+            } else if let Some(inner) = parse_paren_option(&opt, &["print", "prin", "pri", "pr"]) {
+                let v = inner.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid print({inner})")))?;
+                print_alpha = Some(v);
+            } else if let Some(inner) = parse_paren_option(&opt, &["star", "sta", "st"]) {
+                let v = inner.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid star({inner})")))?;
+                star_alpha = Some(v);
             } else {
                 return Err(format!("ktau option is not implemented: {opt}"));
             }
@@ -3029,22 +3301,40 @@ impl Interpreter {
 
         let mut tau_a_mat = vec![0.0; cols * cols];
         let mut tau_b_mat = vec![0.0; cols * cols];
-        let mut p_mat = vec![0.0; cols * cols];
+        let mut score_mat = vec![0.0; cols * cols];
+        let mut se_score_mat = vec![0.0; cols * cols];
+        let mut nobs_mat = vec![0.0; cols * cols];
+        let mut p_mat = vec![f64::NAN; cols * cols];
         let mut last_n = 0usize;
         let mut last_tau_a = 0.0;
         let mut last_tau_b = 0.0;
         let mut last_score = 0.0;
         let mut last_se = 0.0;
         let mut last_p = 1.0;
+        let mut min_n = usize::MAX;
+        let mut max_n = 0usize;
+        let mut sum_pair_n = 0usize;
+        let mut pair_count = 0usize;
 
         for a in 0..cols {
             let xv: Vec<f64> = data_cols[a].iter().filter_map(|&v| v).collect();
             let n = xv.len();
-            let n0 = (n as f64) * ((n as f64) - 1.0) / 2.0;
-            let (tx, _, _, _) = tie_terms(&xv);
+            let nf = n as f64;
+            let n0 = nf * (nf - 1.0) / 2.0;
+            let (tx, vx1, vx2, vx3) = tie_terms(&xv);
+            let var_diag = if n >= 3 {
+                (nf * (nf - 1.0) * (2.0 * nf + 5.0) - vx1 - vx1) / 18.0
+                    + (vx2 * vx2) / (9.0 * nf * (nf - 1.0) * (nf - 2.0))
+                    + (vx3 * vx3) / (2.0 * nf * (nf - 1.0))
+            } else {
+                0.0
+            };
             tau_a_mat[a * cols + a] = if n0 > 0.0 { (n0 - tx) / n0 } else { 1.0 };
             tau_b_mat[a * cols + a] = 1.0;
-            p_mat[a * cols + a] = 0.0;
+            score_mat[a * cols + a] = n0 - tx;
+            se_score_mat[a * cols + a] = var_diag.max(0.0).sqrt();
+            nobs_mat[a * cols + a] = nf;
+            p_mat[a * cols + a] = f64::NAN;
             for b in (a + 1)..cols {
                 let mut xv = Vec::new();
                 let mut yv = Vec::new();
@@ -3055,6 +3345,10 @@ impl Interpreter {
                     }
                 }
                 let n = xv.len();
+                min_n = min_n.min(n);
+                max_n = max_n.max(n);
+                sum_pair_n += n;
+                pair_count += 1;
                 let nf = n as f64;
                 let mut concordant = 0.0;
                 let mut discordant = 0.0;
@@ -3095,6 +3389,12 @@ impl Interpreter {
                 tau_a_mat[b * cols + a] = tau_a;
                 tau_b_mat[a * cols + b] = tau_b;
                 tau_b_mat[b * cols + a] = tau_b;
+                score_mat[a * cols + b] = score;
+                score_mat[b * cols + a] = score;
+                se_score_mat[a * cols + b] = se_score;
+                se_score_mat[b * cols + a] = se_score;
+                nobs_mat[a * cols + b] = nf;
+                nobs_mat[b * cols + a] = nf;
                 p_mat[a * cols + b] = p_val;
                 p_mat[b * cols + a] = p_val;
                 last_n = n;
@@ -3105,8 +3405,40 @@ impl Interpreter {
                 last_p = p_val;
             }
         }
+        if min_n == usize::MAX {
+            min_n = 0;
+        }
+        let avg_n = if pair_count > 0 {
+            (sum_pair_n as f64 / pair_count as f64).round() as usize
+        } else {
+            0
+        };
+
+        if pair_count > 1 && (bonferroni || sidak) {
+            let kf = pair_count as f64;
+            for a in 0..cols {
+                for b in (a + 1)..cols {
+                    let p_raw = p_mat[a * cols + b];
+                    let p_adj = if !p_raw.is_finite() {
+                        p_raw
+                    } else if bonferroni {
+                        (p_raw * kf).min(1.0)
+                    } else if p_raw >= 1.0 {
+                        1.0
+                    } else if p_raw <= 0.0 {
+                        0.0
+                    } else {
+                        (-(kf * (-p_raw).ln_1p()).exp_m1()).clamp(0.0, 1.0)
+                    };
+                    p_mat[a * cols + b] = p_adj;
+                    p_mat[b * cols + a] = p_adj;
+                }
+            }
+            last_p = p_mat[(cols - 2) * cols + (cols - 1)];
+        }
 
         self.r_results.clear();
+        self.r_matrices.clear();
         self.r_results
             .insert("N".to_string(), Cell::Number(last_n as f64));
         self.r_results
@@ -3120,7 +3452,19 @@ impl Interpreter {
         self.r_results
             .insert("p".to_string(), Cell::Number(last_p));
         self.r_matrices.insert(
-            "tau_a".to_string(),
+            "Nobs".to_string(),
+            StataMatrix {
+                rows: cols,
+                cols,
+                data: nobs_mat.clone(),
+                row_names: col_names.clone(),
+                col_names: col_names.clone(),
+                row_eqs: vec![String::new(); cols],
+                col_eqs: vec![String::new(); cols],
+            },
+        );
+        self.r_matrices.insert(
+            "Tau_a".to_string(),
             StataMatrix {
                 rows: cols,
                 cols,
@@ -3132,7 +3476,7 @@ impl Interpreter {
             },
         );
         self.r_matrices.insert(
-            "tau_b".to_string(),
+            "Tau_b".to_string(),
             StataMatrix {
                 rows: cols,
                 cols,
@@ -3143,38 +3487,148 @@ impl Interpreter {
                 col_eqs: vec![String::new(); cols],
             },
         );
+        self.r_matrices.insert(
+            "Score".to_string(),
+            StataMatrix {
+                rows: cols,
+                cols,
+                data: score_mat.clone(),
+                row_names: col_names.clone(),
+                col_names: col_names.clone(),
+                row_eqs: vec![String::new(); cols],
+                col_eqs: vec![String::new(); cols],
+            },
+        );
+        self.r_matrices.insert(
+            "Se_Score".to_string(),
+            StataMatrix {
+                rows: cols,
+                cols,
+                data: se_score_mat.clone(),
+                row_names: col_names.clone(),
+                col_names: col_names.clone(),
+                row_eqs: vec![String::new(); cols],
+                col_eqs: vec![String::new(); cols],
+            },
+        );
+        self.r_matrices.insert(
+            "P".to_string(),
+            StataMatrix {
+                rows: cols,
+                cols,
+                data: p_mat.clone(),
+                row_names: col_names.clone(),
+                col_names: col_names.clone(),
+                row_eqs: vec![String::new(); cols],
+                col_eqs: vec![String::new(); cols],
+            },
+        );
         if !quiet {
-            if cols == 2 {
+            if cols == 2 && !force_matrix {
+                println!("Number of observations = {:>6}", last_n);
+                println!("       Kendall's tau-a = {:>6.4}", last_tau_a);
+                println!("       Kendall's tau-b = {:>6.4}", last_tau_b);
+                println!("       Kendall's score = {:>6.0}", last_score);
+                println!("           SE of score = {:>6.3}", last_se);
                 println!(
-                    "Number of observations = {last_n}, Kendall's tau-a = {last_tau_a:.4}, tau-b = {last_tau_b:.4}, Prob > |z| = {last_p:.4}"
+                    "Test of H0: {} and {} are independent",
+                    col_names[0], col_names[1]
                 );
+                println!("                  Prob = {:>6.4}", last_p);
             } else {
-                println!("(obs={last_n})\n");
+                if min_n == max_n {
+                    println!("Number of observations = {min_n}");
+                } else {
+                    println!("Number of observations:");
+                    println!("                      min = {min_n}");
+                    println!("                      avg = {avg_n}");
+                    println!("                      max = {max_n}");
+                }
+                if stats.len() > 1 {
+                    println!("\n   Key\n");
+                    for st in &stats {
+                        let label = match st {
+                            KtauStat::TauA => "tau_a",
+                            KtauStat::TauB => "tau_b",
+                            KtauStat::Score => "score",
+                            KtauStat::Se => "se of score",
+                            KtauStat::Obs => "Number of obs",
+                            KtauStat::P => "p-value",
+                        };
+                        println!("    {label}");
+                    }
+                }
+                println!();
+                let abbrev8 = |name: &str| -> String {
+                    let chars: Vec<char> = name.chars().collect();
+                    if chars.len() <= 8 {
+                        name.to_string()
+                    } else {
+                        let mut s: String = chars[..6].iter().collect();
+                        s.push('~');
+                        s.push(chars[chars.len() - 1]);
+                        s
+                    }
+                };
                 let w = col_names.iter().map(|s| s.len()).max().unwrap_or(8).max(12);
                 print!("{:>w$}  ", "");
                 for cn in &col_names {
-                    let s: String = cn.chars().take(8).collect();
-                    print!(" {:>9}", s);
+                    print!(" {:>9}", abbrev8(cn));
                 }
                 println!();
-                println!("{}", "-".repeat(w + 2 + cols * 10));
                 for r in 0..cols {
-                    let rn: String = col_names[r].chars().take(w).collect();
-                    print!("{rn:>w$}  ");
-                    for c in 0..=r {
-                        print!(" {:>9.4}", tau_a_mat[r * cols + c]);
-                    }
-                    println!();
-                    if r > 0 {
-                        print!("{:>w$}  ", "");
-                        for c in 0..r {
-                            print!(" {:>9.4}", tau_b_mat[r * cols + c]);
+                    for (si, st) in stats.iter().enumerate() {
+                        if si == 0 {
+                            let rn: String = col_names[r].chars().take(w).collect();
+                            print!("{rn:>w$}  ");
+                        } else {
+                            print!("{:>w$}  ", "");
+                        }
+                        for c in 0..=r {
+                            let idx = r * cols + c;
+                            let pv = p_mat[idx];
+                            let hide = c < r && print_alpha.is_some_and(|pa| pv.is_finite() && pv > pa);
+                            let star = c < r && star_alpha.is_some_and(|sa| pv.is_finite() && pv <= sa);
+                            match st {
+                                KtauStat::TauA => {
+                                    if hide {
+                                        print!(" {:>9}", "");
+                                    } else if star {
+                                        print!(" {:>8.4}*", tau_a_mat[idx]);
+                                    } else {
+                                        print!(" {:>9.4}", tau_a_mat[idx]);
+                                    }
+                                }
+                                KtauStat::TauB => {
+                                    if hide {
+                                        print!(" {:>9}", "");
+                                    } else if star {
+                                        print!(" {:>8.4}*", tau_b_mat[idx]);
+                                    } else {
+                                        print!(" {:>9.4}", tau_b_mat[idx]);
+                                    }
+                                }
+                                KtauStat::Score => {
+                                    print!(" {:>9.4}", score_mat[idx]);
+                                }
+                                KtauStat::Se => {
+                                    print!(" {:>9.4}", se_score_mat[idx]);
+                                }
+                                KtauStat::Obs => {
+                                    print!(" {:>9.0}", nobs_mat[idx]);
+                                }
+                                KtauStat::P => {
+                                    if c == r || !pv.is_finite() {
+                                        print!(" {:>9}", ".");
+                                    } else {
+                                        print!(" {:>9.4}", pv);
+                                    }
+                                }
+                            }
                         }
                         println!();
-                        print!("{:>w$}  ", "");
-                        for c in 0..r {
-                            print!(" {:>9.4}", p_mat[r * cols + c]);
-                        }
+                    }
+                    if r + 1 < cols {
                         println!();
                     }
                 }

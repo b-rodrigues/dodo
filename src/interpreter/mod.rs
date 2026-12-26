@@ -4020,6 +4020,14 @@ impl Interpreter {
                 self.exec_orthog(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "orthpoly" => {
+                self.exec_orthpoly(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "compare" | "comp" => {
+                self.exec_compare(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "makespline" => {
                 self.exec_makespline(rest, quiet)?;
                 Ok(Flow::Normal)

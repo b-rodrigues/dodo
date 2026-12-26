@@ -5019,64 +5019,140 @@ impl Interpreter {
     // =======================================================================
     // 16. lroc — ROC curve area after binary estimation
     // =======================================================================
-    pub(super) fn exec_lroc(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let reg = self
-            .last_regression
-            .clone()
-            .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-        if !matches!(
-            reg.kind,
-            ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog
-        ) {
-            return Err(rc_err(
-                321,
-                "lroc requires logit, logistic, probit, or cloglog estimation results",
-            ));
+    fn diag_beta_probs(
+        ds: &Dataset,
+        mat: &StataMatrix,
+        depvar: &str,
+        mask: &[bool],
+    ) -> Result<(Vec<f64>, Vec<f64>, String), String> {
+        let dc = ds.column_index(depvar)?;
+        let dep_name = ds.variables[dc].name.clone();
+        let coefs: Vec<(Option<usize>, f64)> = mat
+            .col_names
+            .iter()
+            .enumerate()
+            .map(|(j, nm)| {
+                let v = mat.data.get(j).copied().unwrap_or(0.0);
+                if nm == "_cons" {
+                    (None, v)
+                } else {
+                    (ds.column_index(nm).ok(), v)
+                }
+            })
+            .collect();
+        // Verify every non-_cons column matched a variable
+        for (j, nm) in mat.col_names.iter().enumerate() {
+            if nm != "_cons" && coefs[j].0.is_none() {
+                return Err(rc_err(111, format!("variable {nm} not found")));
+            }
         }
+        let mut ps = Vec::new();
+        let mut ns = Vec::new();
+        for (r, &sel) in mask.iter().enumerate() {
+            if !sel { continue; }
+            let Some(y) = ds.rows[r][dc].as_number() else { continue };
+            let mut eta = 0.0_f64;
+            let mut ok = true;
+            for &(col_opt, b) in &coefs {
+                match col_opt {
+                    None => eta += b,
+                    Some(c) => match ds.rows[r][c].as_number() {
+                        Some(xv) => eta += b * xv,
+                        None => { ok = false; break; }
+                    },
+                }
+            }
+            if !ok { continue; }
+            let p = 1.0 / (1.0 + (-eta).exp());
+            if y != 0.0 { ps.push(p); } else { ns.push(p); }
+        }
+        Ok((ps, ns, dep_name))
+    }
+
+    pub(super) fn exec_lroc(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, opts) = split_comma(rest);
         let mut nograph = false;
         let mut all_obs = false;
+        let mut beta_mat: Option<String> = None;
         for opt in split_option_tokens(opts) {
             let low = opt.to_ascii_lowercase();
             if low == "nograph" {
                 nograph = true;
             } else if low == "all" {
                 all_obs = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["beta"]) {
+                beta_mat = Some(inner.trim().to_string());
             }
         }
         let saving = diag_parse_saving(opts);
-        let (_, qualifiers) = split_qualifiers(main)?;
+        let (var_str, qualifiers) = split_qualifiers(main)?;
 
-        let (pos, neg, depvar): (Vec<f64>, Vec<f64>, String) = {
-            let ds = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            let mask = if all_obs || qualifiers.condition.is_some() || qualifiers.in_range.is_some()
-            {
-                self.selected_mask(ds, &qualifiers)?
-            } else {
-                reg.sample_mask.clone()
-            };
-            let mut ps = Vec::new();
-            let mut ns = Vec::new();
-            for (r, &sel) in mask.iter().enumerate() {
-                if !sel {
-                    continue;
+        let (pos, neg, depvar, model_lbl): (Vec<f64>, Vec<f64>, String, &'static str) =
+            if let Some(mname) = beta_mat {
+                let mat = self
+                    .matrices
+                    .get(&mname)
+                    .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?
+                    .clone();
+                let dname = var_str.trim();
+                if dname.is_empty() {
+                    return Err(rc_err(198, "lroc, beta() requires a dependent variable"));
                 }
-                if let (Some(y), Some(p)) = (
-                    ds.rows[r][reg.depvar_col].as_number(),
-                    diag_predict_proba(&reg, ds, r),
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mask = self.selected_mask(ds, &qualifiers)?;
+                let (ps, ns, dn) = Self::diag_beta_probs(ds, &mat, dname, &mask)?;
+                (ps, ns, dn, "Logistic")
+            } else {
+                let reg = self
+                    .last_regression
+                    .clone()
+                    .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+                if !matches!(
+                    reg.kind,
+                    ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog
                 ) {
-                    if y != 0.0 {
-                        ps.push(p);
-                    } else {
-                        ns.push(p);
+                    return Err(rc_err(
+                        321,
+                        "lroc requires logit, logistic, probit, or cloglog estimation results",
+                    ));
+                }
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mask = if all_obs || qualifiers.condition.is_some() || qualifiers.in_range.is_some()
+                {
+                    self.selected_mask(ds, &qualifiers)?
+                } else {
+                    reg.sample_mask.clone()
+                };
+                let mut ps = Vec::new();
+                let mut ns = Vec::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    if let (Some(y), Some(p)) = (
+                        ds.rows[r][reg.depvar_col].as_number(),
+                        diag_predict_proba(&reg, ds, r),
+                    ) {
+                        if y != 0.0 {
+                            ps.push(p);
+                        } else {
+                            ns.push(p);
+                        }
                     }
                 }
-            }
-            (ps, ns, reg.depvar_name.clone())
-        };
+                let lbl = match reg.kind {
+                    ModelKind::Probit => "Probit",
+                    ModelKind::Cloglog => "Complementary log-log",
+                    _ => "Logistic",
+                };
+                (ps, ns, reg.depvar_name.clone(), lbl)
+            };
         let n = pos.len() + neg.len();
         let (area, _, _) = diag_roc_delong(&pos, &neg);
 
@@ -5094,11 +5170,6 @@ impl Interpreter {
         }
 
         if !quiet {
-            let model_lbl = match reg.kind {
-                ModelKind::Probit => "Probit",
-                ModelKind::Cloglog => "Complementary log-log",
-                _ => "Logistic",
-            };
             println!();
             println!("{model_lbl} model for {depvar}");
             println!();
@@ -5117,19 +5188,6 @@ impl Interpreter {
     // 17. lsens — Sensitivity and specificity vs probability cutoff
     // =======================================================================
     pub(super) fn exec_lsens(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let reg = self
-            .last_regression
-            .clone()
-            .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-        if !matches!(
-            reg.kind,
-            ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog
-        ) {
-            return Err(rc_err(
-                321,
-                "lsens requires logit, logistic, probit, or cloglog estimation results",
-            ));
-        }
         let (main, opts) = split_comma(rest);
         let mut all_obs = false;
         let mut nograph = false;
@@ -5137,6 +5195,7 @@ impl Interpreter {
         let mut genprob: Option<String> = None;
         let mut gensens: Option<String> = None;
         let mut genspec: Option<String> = None;
+        let mut beta_mat: Option<String> = None;
         for opt in split_option_tokens(opts) {
             let low = opt.to_ascii_lowercase();
             if low == "all" {
@@ -5145,6 +5204,8 @@ impl Interpreter {
                 nograph = true;
             } else if low == "replace" {
                 replace = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["beta"]) {
+                beta_mat = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["genprob"]) {
                 genprob = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["gensens"]) {
@@ -5154,9 +5215,39 @@ impl Interpreter {
             }
         }
         let saving = diag_parse_saving(opts);
-        let (_, qualifiers) = split_qualifiers(main)?;
+        let (var_str, qualifiers) = split_qualifiers(main)?;
 
-        let (pos, neg): (Vec<f64>, Vec<f64>) = {
+        let (pos, neg): (Vec<f64>, Vec<f64>) = if let Some(mname) = beta_mat {
+            let mat = self
+                .matrices
+                .get(&mname)
+                .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?
+                .clone();
+            let dname = var_str.trim();
+            if dname.is_empty() {
+                return Err(rc_err(198, "lsens, beta() requires a dependent variable"));
+            }
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let (ps, ns, _) = Self::diag_beta_probs(ds, &mat, dname, &mask)?;
+            (ps, ns)
+        } else {
+            let reg = self
+                .last_regression
+                .clone()
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            if !matches!(
+                reg.kind,
+                ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog
+            ) {
+                return Err(rc_err(
+                    321,
+                    "lsens requires logit, logistic, probit, or cloglog estimation results",
+                ));
+            }
             let ds = self
                 .dataset
                 .as_ref()
@@ -5265,6 +5356,208 @@ impl Interpreter {
         self.r_results.clear();
         self.r_results
             .insert("N".to_string(), Cell::Number(n as f64));
+        Ok(())
+    }
+
+    // =======================================================================
+    // 17b. orthpoly — Orthogonal polynomials (Forsythe / Golub & Van Loan)
+    // =======================================================================
+    pub(super) fn exec_orthpoly(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut gen_raw: Option<String> = None;
+        let mut degree: usize = 1;
+        let mut poly_name: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["generate", "gen"]) {
+                gen_raw = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["degree", "deg", "d"]) {
+                degree = inner
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid degree({inner})")))?;
+            } else if let Some(inner) = parse_paren_option(&opt, &["poly", "p"]) {
+                poly_name = Some(inner.trim().to_string());
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
+            }
+        }
+        if degree == 0 {
+            return Err(rc_err(198, "degree() must be >= 1"));
+        }
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let vname = var_str.trim();
+        let (rows, xs) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let vc = ds.column_index(vname)?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut rows = Vec::new();
+            let mut xs = Vec::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if sel {
+                    if let Some(xv) = ds.rows[r][vc].as_number() {
+                        rows.push(r);
+                        xs.push(xv);
+                    }
+                }
+            }
+            (rows, xs)
+        };
+        let n = xs.len();
+        if n <= degree {
+            return Err(rc_err(2001, "insufficient observations"));
+        }
+        let nf = n as f64;
+        // Build orthonormal-up-to-sqrt(N) polynomials via three-term recurrence:
+        //   q_0(x) = 1
+        //   q_k(x) = ((x - a_k) * q_{k-1}(x) - b_k * q_{k-2}(x)) / c_k
+        // keeping exact monomial coefficients poly_coeffs[k][j] = coef of x^j.
+        let mut q_vals: Vec<Vec<f64>> = Vec::with_capacity(degree + 1);
+        let mut poly_coeffs: Vec<Vec<f64>> = Vec::with_capacity(degree + 1);
+        q_vals.push(vec![1.0; n]);
+        let mut c0 = vec![0.0; degree + 1];
+        c0[0] = 1.0;
+        poly_coeffs.push(c0);
+
+        let mut b_prev = 0.0_f64;
+        for k in 1..=degree {
+            let qm1 = &q_vals[k - 1];
+            let a_k: f64 = (0..n).map(|i| xs[i] * qm1[i] * qm1[i]).sum::<f64>() / nf;
+            let mut raw_q = vec![0.0; n];
+            let mut raw_c = vec![0.0; degree + 1];
+            for i in 0..n {
+                let prev2 = if k >= 2 { b_prev * q_vals[k - 2][i] } else { 0.0 };
+                raw_q[i] = (xs[i] - a_k) * qm1[i] - prev2;
+            }
+            for j in 0..=degree {
+                if j >= 1 { raw_c[j] += poly_coeffs[k - 1][j - 1]; }
+                raw_c[j] -= a_k * poly_coeffs[k - 1][j];
+                if k >= 2 { raw_c[j] -= b_prev * poly_coeffs[k - 2][j]; }
+            }
+            let norm = (raw_q.iter().map(|v| v * v).sum::<f64>() / nf).sqrt();
+            if norm <= 1e-14 {
+                return Err(rc_err(498, "orthpoly: polynomial is collinear"));
+            }
+            for v in &mut raw_q { *v /= norm; }
+            for c in &mut raw_c { *c /= norm; }
+            b_prev = norm;
+            q_vals.push(raw_q);
+            poly_coeffs.push(raw_c);
+        }
+
+        if let Some(gr) = gen_raw {
+            let names: Vec<String> = if let Some(stub) = gr.strip_suffix('*') {
+                (1..=degree).map(|k| format!("{stub}{k}")).collect()
+            } else {
+                split_names(&gr)
+            };
+            if names.len() != degree {
+                return Err(rc_err(198, format!("generate() requires {degree} variable names")));
+            }
+            let ds = self.dataset.as_mut().unwrap();
+            let nrows = ds.row_count();
+            for (k, nm) in names.iter().enumerate() {
+                let mut col = vec![Cell::Missing; nrows];
+                for (&r, &v) in rows.iter().zip(&q_vals[k + 1]) {
+                    col[r] = Cell::Number(v);
+                }
+                diag_set_or_add_var(ds, nm, VariableType::Double, col, None, None, true)?;
+            }
+        }
+        if let Some(pn) = poly_name {
+            // P is (degree+1) x (degree+1):
+            //   rows: deg1..deg{d}, _cons  (matching e(b) order: pw1..pw{d}, _cons)
+            //   cols: deg1..deg{d}, _cons  (power of x: x^1..x^{d}, x^0)
+            let dim = degree + 1;
+            let mut data = vec![0.0_f64; dim * dim];
+            for k in 1..=degree {
+                let row = k - 1;
+                for j in 1..=degree {
+                    data[row * dim + (j - 1)] = poly_coeffs[k][j];
+                }
+                data[row * dim + degree] = poly_coeffs[k][0];
+            }
+            data[degree * dim + degree] = 1.0;
+            let mut sm = StataMatrix::new(dim, dim, data);
+            let mut lbls: Vec<String> = (1..=degree).map(|j| format!("deg{j}")).collect();
+            lbls.push("_cons".to_string());
+            sm.row_names = lbls.clone();
+            sm.col_names = lbls;
+            self.matrices.insert(pn, sm);
+        }
+        let _ = quiet;
+        Ok(())
+    }
+
+    // =======================================================================
+    // 17c. compare — Compare two variables
+    // =======================================================================
+    pub(super) fn exec_compare(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, _) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&var_str);
+        if names.len() != 2 {
+            return Err(rc_err(198, "compare requires exactly two variable names"));
+        }
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(3, "no data in memory"))?;
+        let c1 = ds.column_index(&names[0])?;
+        let c2 = ds.column_index(&names[1])?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let (mut lt, mut eq, mut gt, mut m1, mut m2, mut mb) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+        let mut diffs = Vec::new();
+        for (r, &sel) in mask.iter().enumerate() {
+            if !sel { continue; }
+            match (ds.rows[r][c1].as_number(), ds.rows[r][c2].as_number()) {
+                (Some(a), Some(b)) => {
+                    let d = a - b;
+                    diffs.push(d);
+                    if d < 0.0 { lt += 1; } else if d > 0.0 { gt += 1; } else { eq += 1; }
+                }
+                (None, Some(_)) => m1 += 1,
+                (Some(_), None) => m2 += 1,
+                (None, None) => mb += 1,
+            }
+        }
+        let joint = lt + eq + gt;
+        let total = joint + m1 + m2 + mb;
+        let (d_min, d_mean, d_max) = if !diffs.is_empty() {
+            let mn = diffs.iter().copied().fold(f64::INFINITY, f64::min);
+            let mx = diffs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let mu = diffs.iter().sum::<f64>() / (diffs.len() as f64);
+            (mn, mu, mx)
+        } else {
+            (f64::NAN, f64::NAN, f64::NAN)
+        };
+        if !quiet {
+            println!("                                        ---------- Difference ----------");
+            println!("                            Count       Minimum      Average     Maximum");
+            println!("------------------------------------------------------------------------");
+            if lt > 0 { println!("{:<24}{lt:>9}", format!("{}<{}", names[0], names[1])); }
+            if eq > 0 { println!("{:<24}{eq:>9}", format!("{}=={}", names[0], names[1])); }
+            if gt > 0 { println!("{:<24}{gt:>9}", format!("{}>{}", names[0], names[1])); }
+            println!("                       ----------");
+            println!(
+                "Jointly defined         {joint:>9}   {:>11}  {:>11}  {:>11}",
+                coef_table::fmt_g(d_min, 9),
+                coef_table::fmt_g(d_mean, 9),
+                coef_table::fmt_g(d_max, 9)
+            );
+            if m1 > 0 { println!("{:<24}{m1:>9}", format!("{} missing only", names[0])); }
+            if m2 > 0 { println!("{:<24}{m2:>9}", format!("{} missing only", names[1])); }
+            if mb > 0 { println!("{:<24}{mb:>9}", "Jointly missing"); }
+            println!("                       ----------");
+            println!("Total                   {total:>9}");
+        }
+        self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(total as f64));
+        self.r_results.insert("N_lt".to_string(), Cell::Number(lt as f64));
+        self.r_results.insert("N_eq".to_string(), Cell::Number(eq as f64));
+        self.r_results.insert("N_gt".to_string(), Cell::Number(gt as f64));
         Ok(())
     }
 
