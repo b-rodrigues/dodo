@@ -527,6 +527,126 @@ pub fn manual_url_for(topic: &str) -> String {
     }
 }
 
+pub fn all_topic_names() -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = HELP_ENTRIES.iter().map(|e| e.name).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+pub fn format_list() -> String {
+    let mut out = String::from("Built-in Dodo help topics (run `dodo help <topic>` for syntax & manual URL):\n\n");
+    for entry in HELP_ENTRIES {
+        let alias_note = if entry.aliases.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", entry.aliases.join(", "))
+        };
+        out.push_str(&format!(
+            "  {:<12} {:<26} {}{}\n",
+            entry.name, entry.section, entry.summary, alias_note
+        ));
+    }
+    out.push_str(&format!(
+        "\nTotal: {} documented topics. Full command list: docs/implemented.md",
+        HELP_ENTRIES.len()
+    ));
+    out
+}
+
+pub fn format_search(query: &str) -> String {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return format_list();
+    }
+    let matches: Vec<&HelpEntry> = HELP_ENTRIES
+        .iter()
+        .filter(|e| {
+            e.name.to_ascii_lowercase().contains(&q)
+                || e.section.to_ascii_lowercase().contains(&q)
+                || e.summary.to_ascii_lowercase().contains(&q)
+                || e.syntax.to_ascii_lowercase().contains(&q)
+                || e.aliases
+                    .iter()
+                    .any(|a| a.to_ascii_lowercase().contains(&q))
+        })
+        .collect();
+    if matches.is_empty() {
+        let mut msg = format!("No built-in help entries matched '{query}'.");
+        let suggestions = suggest_topics(&q, 5);
+        if !suggestions.is_empty() {
+            msg.push_str(&format!("\nDid you mean: {}?", suggestions.join(", ")));
+        }
+        return msg;
+    }
+    let mut out = format!("Help entries matching '{query}':\n\n");
+    for e in matches {
+        out.push_str(&format!(
+            "  {:<12} {:<26} {}\n    {}\n",
+            e.name, e.section, e.summary, e.syntax
+        ));
+    }
+    out.trim_end().to_string()
+}
+
+pub fn edit_distance(a: &str, b: &str) -> usize {
+    let a_chars: Vec<char> = a.chars().collect();
+    let b_chars: Vec<char> = b.chars().collect();
+    let m = a_chars.len();
+    let n = b_chars.len();
+    if m == 0 {
+        return n;
+    }
+    if n == 0 {
+        return m;
+    }
+    let mut prev: Vec<usize> = (0..=n).collect();
+    let mut curr = vec![0usize; n + 1];
+    for i in 1..=m {
+        curr[0] = i;
+        for j in 1..=n {
+            let cost = usize::from(a_chars[i - 1] != b_chars[j - 1]);
+            curr[j] = (prev[j] + 1)
+                .min(curr[j - 1] + 1)
+                .min(prev[j - 1] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[n]
+}
+
+pub fn suggest_topics(query: &str, max_suggestions: usize) -> Vec<&'static str> {
+    let q = query.trim().trim_end_matches(':').to_ascii_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let max_dist = match q.len() {
+        0..=2 => 1,
+        3..=5 => 2,
+        _ => 3,
+    };
+    let mut scored: Vec<(usize, &'static str)> = HELP_ENTRIES
+        .iter()
+        .filter_map(|e| {
+            let mut best = edit_distance(&q, e.name);
+            for alias in e.aliases {
+                best = best.min(edit_distance(&q, alias));
+            }
+            if e.name.starts_with(&q) || e.name.contains(&q) {
+                best = best.min(1);
+            }
+            (best <= max_dist).then_some((best, e.name))
+        })
+        .collect();
+    scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    scored.dedup_by(|a, b| a.1 == b.1);
+    scored
+        .into_iter()
+        .take(max_suggestions)
+        .map(|(_, name)| name)
+        .collect()
+}
+
 pub fn format_help(topic: &str) -> String {
     let clean = topic.trim();
     let help_cgi = format!("https://www.stata.com/help.cgi?{clean}");
@@ -537,8 +657,14 @@ pub fn format_help(topic: &str) -> String {
             entry.name, entry.section, entry.summary, entry.syntax
         )
     } else {
+        let suggestions = suggest_topics(clean, 5);
+        let did_you_mean = if suggestions.is_empty() {
+            String::new()
+        } else {
+            format!("\n  Did you mean: {}?\n", suggestions.join(", "))
+        };
         format!(
-            "No built-in Dodo help entry for '{clean}'.\n\n  Stata web help: {help_cgi}\n  Full command list: docs/implemented.md\n  Tip: pass `--open` to open the Stata web help page in your browser."
+            "No built-in Dodo help entry for '{clean}'.{did_you_mean}\n  Stata web help: {help_cgi}\n  Full command list: docs/implemented.md\n  Tip: pass `--open` to open the Stata web help page in your browser."
         )
     }
 }
